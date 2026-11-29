@@ -28,6 +28,12 @@ further down this file (#3290).
 - **Ephemeral launch-secret scrubbing** — see `v6.6.0`'s own entry below.
 - Each `v6.x.y` section below is this index's real, line-free record of what shipped in that version.
 
+## v6.6.10 — Fleet Shell chat reliability and AI usage visibility
+
+- **AI Model Usage popover sizing (#3362)** — `public/style.css`: the usage popover fits all three engines' cards, quota bars, calibration inputs, and probe controls in a standard desktop viewport.
+- **In-flight composer queue and draft preservation (#3360)** — `public/v6-shell.js#shiftQueuedPrompt`: clears and queues follow-up text while a send is active, drains the queue FIFO, preserves newer drafts, and retries transient history-event failures.
+- **Antigravity thought tucking and choice detection (#3361)** — `public/v6-shell.js#extractLiveTurns`/`#extractMultiChoice`: moves internal thoughts behind the Thoughts toggle and avoids treating a mid-line question mark as a multi-choice prompt.
+
 ## v6.6.9 — Fleet sprint visibility and Fleet Shell reliability
 
 - **Fleet sprint data fallback (#3356)** — `server.js#_v6LoadLaneQueueSprintData`/`#_v6ChooseSprintDataSource` and `GET /api/sprint-waves`/`GET /api/sprint-reports/:version`: fleet car tables in `LANE_QUEUE.md` now supply sprint data when persisted wave runs are absent or older.

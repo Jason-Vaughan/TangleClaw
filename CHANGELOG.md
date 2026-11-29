@@ -4,6 +4,23 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.6.10] - 2026-11-28
+
+### Fixed
+- Composer `Enter` while a send is in flight now clears and queues the typed message instead of
+  stalling, auto-draining queued follow-ups in FIFO order once the active send finishes; mid-send
+  typing no longer gets wiped by the post-send draft clear; `recordUserEvent` retries a transient
+  connection failure instead of failing immediately, with a clear, auto-clearing status message
+  when the history log still cannot be saved. Pre-tool and glued internal-thought text on the
+  Antigravity engine now tucks Under the Hood behind a new `Thoughts` verbosity toggle instead of
+  concatenating onto the visible reply, and `extractMultiChoice` no longer misreads a
+  colon-introduced list following a mid-line `?` as a multi-choice question (#3360, #3361).
+- The AI Model Usage popover (`#v6EngineUsagePopover`) is wider and taller
+  (`min-width: min(560px, calc(100vw - 32px))`, `max-height: min(88vh,
+  880px)`, up from `320px`/`min(75vh, 580px)`), so all 3 engines' usage
+  cards, quota bars, calibration inputs and probe controls fit on screen
+  without scrolling on a standard desktop viewport. (#3362)
+
 ## [6.6.9] - 2026-11-28
 
 ### Fixed
