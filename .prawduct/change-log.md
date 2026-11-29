@@ -41,6 +41,63 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-28 — v6 chat composer in-flight queue drain, draft preservation & thought-tucking, Car V6610-W1-A
+
+<!-- prawduct: type=fixed | scope=v6610-w1-a -->
+
+- Fixed #3360/#3361, two operator-reported v6 Fleet Shell chat regressions in `public/v6-shell.js`:
+  1. **Composer `Enter`-while-sending now queues instead of stalling (#3360):** submitting
+     non-empty text while a send is still in flight for that project immediately clears
+     `chatDrafts` and `#v6ChatInput.value` (so the typed message does not sit stuck in the
+     textarea as if `Enter` did nothing) and queues it via `queuePrompt`. A new
+     `shiftQueuedPrompt(projectId)` shell method pops the oldest queued prompt in FIFO order;
+     `sendChat`'s own `finally` block calls it (awaited, not fired-and-forgotten, so the drain
+     chain stays part of the original caller's promise) once `sendsInFlight` for that project
+     drops to `0`, so queued follow-ups send themselves automatically without the operator
+     re-pressing Enter. Stale-queue retirement at display time was already covered by the
+     pre-existing `tcV6OpenQueuedPrompts` filter (drops a queued entry whose text already
+     appears among sent/live turns) — no separate mutation was needed for that half of the
+     acceptance criteria.
+  2. **Mid-send typing no longer wiped (#3360):** `clearChatDraft(projectId, onlyIfMatches)`
+     gained an optional guard — when passed, it only deletes the stored draft if it still equals
+     `onlyIfMatches` (or is empty). `deliverChat` now calls `clearChatDraft(chat.project.id,
+     draft)` after its `/command` POST resolves, so new text the operator typed while the send
+     was in flight survives instead of being unconditionally wiped post-await.
+  3. **`recordUserEvent` retries a transient failure, not only `SEQ_CONFLICT` (#3360):** the
+     events-list read and the events POST each get one retry when the failure looks transient
+     (`api.lastErrorCode == null`, the page's own `Connection lost` shape) rather than a real
+     structured server refusal. When recording still fails after the message itself sent
+     successfully, the status line reads `Sent to ${name} (history log could not be saved:
+     ${recorded} — no need to resend).` and is marked `autoClearOnPoll: true` — the one narrow,
+     named exception to `setLive`'s own "never touches the composer" contract, repainting only
+     `#v6ChatStatus` directly on the next successful live poll. Every OTHER `chat.send` warning
+     (e.g. the rename engine-state warning, a real choice the operator must actively dismiss)
+     is left alone, since only this one marker opts in.
+  4. **Pre-tool and glued internal-thought tucking on Antigravity (#3361):** `extractLiveTurns`
+     now flushes any reply text accumulated before a tool-call line as its own
+     `{ role: 'assistant', text, thought: true }` turn (`flushThought`, mirroring `flush`'s own
+     reset) when `engine === 'antigravity'`, instead of concatenating it onto the top of the
+     post-tool reply. A glued internal-thought prefix at the START of a reply
+     (`/^((?:Let's|Let us|I'll|I will|First,|Now let's|Aha!|Wait|Look at)[^\n]*?[.!?])(?=[A-Z*\[\`"])/`)
+     is split into its own thought turn the same way. `VERBOSITY_DEFAULT` gains `thoughts:
+     false` (backward-compatible in `isVerbosity`); `turnKind`/`shownInChat`/`TURN_KIND_LABELS`
+     recognize the new `'thought'` kind, tucked Under the Hood by default behind a new
+     `Thoughts` checkbox (`id="v6ChatVerbosityThoughts"`). `openPrior` and `latestReplyText`
+     both exclude `thought: true` turns, so an internal pre-tool thought never feeds
+     `extractMultiChoice`/`openQuestions`/`extractOperatorTodo`.
+  5. **`extractMultiChoice` no longer misreads a colon-introduced list after a mid-line "?"
+     (#3361):** when the preceding line has no `MULTI_CHOICE_PROMPT` wording and only
+     `asksQuestion` matched, it must now also end in `?` (`/\?["')\]]*\s*$/`) — a line like
+     `"Why is X? Let's check why:"` followed by a numbered list is no longer read as a
+     multi-choice question just because a `?` appears somewhere mid-line.
+  - 25 new regression tests added in `test/v6-b1-ui-shell.test.js` covering every item above
+    (auto-drain + composer clears immediately; draft preservation across an in-flight send;
+    `recordUserEvent`'s retry vs. no-retry paths; the `autoClearOnPoll` repaint without a
+    composer rebuild; `flushThought`/glued-prefix splitting on antigravity only; the `Thoughts`
+    checkbox end-to-end; `extractMultiChoice`'s hardened end-of-line guard). `node --test
+    test/v6-b1-ui-shell.test.js`: 910 pass, 0 fail. Full-suite verification runs on CI per this
+    sprint's Host CPU Guardrail.
+
 ## 2026-11-28 — Fleet sprint visibility and Fleet Shell reliability, Wave 2 release
 
 <!-- prawduct: type=fixed | scope=v669-w2-rel -->

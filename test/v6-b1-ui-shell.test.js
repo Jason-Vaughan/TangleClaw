@@ -2462,7 +2462,138 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     });
     await m.settle();
     await typeAndSend(m, 'x');
-    assert.match(m.root.innerHTML, /is-warning[^>]*>Sent to TC-Lane-PM, but it could not be recorded in the conversation: boom</);
+    assert.match(m.root.innerHTML, /is-warning[^>]*>Sent to TC-Lane-PM \(history log could not be saved: boom — no need to resend\)\./);
+  });
+
+  // #3360: the recorded-failure warning marks itself safe to clear on the
+  // next successful live poll, but any OTHER chat.send warning (a rename
+  // engine-state warning, say) must survive one, since it is a real
+  // choice the operator has to actively dismiss.
+  it('a recorded-failure warning auto-clears on the next successful live poll, without touching the composer', async () => {
+    const m = mountChat({
+      mutate: (url, body, api) => {
+        if (url.endsWith('/conversation/events')) { api.lastError = 'boom'; api.lastErrorCode = 'INTERNAL'; return null; }
+        return { ok: true };
+      }
+    });
+    await m.settle();
+    await typeAndSend(m, 'x');
+    assert.match(m.root.innerHTML, /is-warning[^>]*>Sent to TC-Lane-PM \(history log could not be saved: boom — no need to resend\)\./);
+    const statusEl = m.doc.getElementById('v6ChatStatus');
+    const input = m.doc.getElementById('v6ChatInput');
+    input.value = 'still typing, must survive the poll';
+    input.dispatch('input');
+    // More than one timer runs at once (the sidebar refresh alongside the
+    // chat's own poll) — firing every uncancelled one is simplest and
+    // harmless; only the chat poll actually matters here.
+    const polls = m.timers.filter((t) => !t.cleared);
+    assert.ok(polls.length, 'at least the chat poll timer must be running');
+    for (const poll of polls) await poll.fn();
+    await m.settle();
+    // The mini-dom's `root.innerHTML` is a cached string from the last FULL
+    // render (test/_mini-dom.js's own documented limitation) — it never
+    // reflects a direct child mutation like setLive's surgical repaint, so
+    // the warning clearing and the composer surviving untouched are both
+    // asserted on the live elements directly, the same way #9319's "the
+    // chat was not redrawn" check does.
+    assert.strictEqual(m.doc.getElementById('v6ChatStatus'), statusEl, 'no full composer rebuild happened');
+    assert.strictEqual(m.doc.getElementById('v6ChatInput'), input, 'no full composer rebuild happened');
+    assert.equal(statusEl.innerHTML, '', 'the warning cleared itself once the poll succeeded');
+    assert.equal(input.value, 'still typing, must survive the poll', 'the live poll never touches the composer');
+  });
+
+  // #3360: a genuinely new network/connection failure reading the events
+  // list is retried once (not silently treated as "no events yet, write
+  // seq=1") before being reported — same recovery SEQ_CONFLICT already got.
+  it('recordUserEvent retries once on a transient connection failure reading the events list, then succeeds', async () => {
+    // The page's own api() helper models a transient "Connection lost" as
+    // a `null` return with `lastErrorCode` left at `null` (never a
+    // structured code) — the first GET here reproduces that shape
+    // exactly, falling through to real data on the retry.
+    let getAttempts = 0;
+    const m = mountChat({
+      map: {
+        '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': () => {
+          getAttempts++;
+          return getAttempts === 1 ? null : { events: [{ seq: 1 }] };
+        }
+      }
+    });
+    await m.settle();
+    await typeAndSend(m, 'x');
+    assert.equal(getAttempts, 2, 'retried exactly once after the transient failure');
+    assert.match(m.root.innerHTML, /is-ok[^>]*>Sent to TC-Lane-PM\./, 'recorded successfully once the retry\'s second attempt sees real events');
+  });
+
+  it('recordUserEvent does NOT retry a real, structured server refusal reading the events list', async () => {
+    let getAttempts = 0;
+    const m = mountChat({
+      map: {
+        '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': (url, apiFn) => {
+          getAttempts++;
+          m.api.lastError = 'forbidden'; m.api.lastErrorCode = 'FORBIDDEN';
+          return null;
+        }
+      }
+    });
+    await m.settle();
+    await typeAndSend(m, 'x');
+    assert.equal(getAttempts, 1, 'a real structured refusal is reported immediately, never retried');
+    assert.match(m.root.innerHTML, /is-warning[^>]*>Sent to TC-Lane-PM \(history log could not be saved: forbidden — no need to resend\)\./);
+  });
+
+  // #3360: beginSend already clears the composer synchronously, but
+  // deliverChat's post-await clearChatDraft used to unconditionally wipe
+  // whatever the operator typed NEXT while the first send was still on the
+  // wire -- it must only clear the draft it started with.
+  it('new text typed into the composer while a send is in flight survives the post-send clearChatDraft (#3360)', async () => {
+    let releaseCommand;
+    const m = mountChat({
+      mutate: (url) => {
+        if (url.endsWith('/command')) return new Promise((resolve) => { releaseCommand = () => resolve({ ok: true }); });
+        return { ok: true };
+      }
+    });
+    await m.settle();
+    const input = m.doc.getElementById('v6ChatInput');
+    input.value = 'first message';
+    input.dispatch('input');
+    m.doc.getElementById('v6ChatForm').dispatch('submit');
+    await new Promise((r) => setImmediate(r));
+    assert.ok(releaseCommand, 'the /command call is in flight');
+    assert.equal(input.value, '', 'beginSend already cleared the composer synchronously');
+    // The operator starts typing something new while the first send is
+    // still in flight.
+    input.value = 'new draft while sending';
+    input.dispatch('input');
+    releaseCommand();
+    await m.settle();
+    // A successful send always re-renders the whole page (loadConversation),
+    // so the new composer's value comes back through the fresh markup
+    // string, not the stale `input` handle from before the rebuild.
+    assert.match(m.root.innerHTML, /<textarea id="v6ChatInput"[^>]*>new draft while sending<\/textarea>/,
+      'the new draft survives deliverChat\'s post-await clearChatDraft');
+  });
+
+  it('an empty message typed after the send still gets cleared by the post-send clearChatDraft (#3360)', async () => {
+    let releaseCommand;
+    const m = mountChat({
+      mutate: (url) => {
+        if (url.endsWith('/command')) return new Promise((resolve) => { releaseCommand = () => resolve({ ok: true }); });
+        return { ok: true };
+      }
+    });
+    await m.settle();
+    const input = m.doc.getElementById('v6ChatInput');
+    input.value = 'first message';
+    input.dispatch('input');
+    m.doc.getElementById('v6ChatForm').dispatch('submit');
+    await new Promise((r) => setImmediate(r));
+    assert.ok(releaseCommand, 'the /command call is in flight');
+    releaseCommand();
+    await m.settle();
+    assert.match(m.root.innerHTML, /<textarea id="v6ChatInput"[^>]*><\/textarea>/,
+      'an untouched (still empty) draft is cleared as before');
   });
 
   it('an empty or blank message sends nothing', async () => {
@@ -2749,7 +2880,14 @@ describe('Project Delegate Chat review fixes (#3047)', () => {
       '/api/sessions/TC-Lane-PM/status': { active: true, sessionId: 1592 },
       '/api/sessions/TC-Lane-A/status': { active: true, sessionId: 1660 },
       '/api/v6/projects/12/sessions/1592/conversation/events': { events: [] },
-      '/api/v6/projects/10/sessions/1660/conversation/events': { events: [] }
+      '/api/v6/projects/10/sessions/1660/conversation/events': { events: [] },
+      // #3360: recordUserEvent's own events-list GET always appends this
+      // query string — missing it here (both of this mount's sessions)
+      // used to fall through silently to seq=1 rather than fail; the
+      // retry/no-silent-wrong-seq hardening below now surfaces that gap
+      // as a real failure unless it is actually mapped.
+      '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': { events: [] },
+      '/api/v6/projects/10/sessions/1660/conversation/events?includeDeleted=1': { events: [] }
     };
     const api = async (url) => { calls.push(url); if (url === '/api/projects') return { projects: rows }; return map[url] === undefined ? null : map[url]; };
     const mutateCalls = [];
@@ -2787,7 +2925,7 @@ describe('Project Delegate Chat review fixes (#3047)', () => {
     assert.match(m.root.innerHTML, /<textarea id="v6ChatInput"[^>]*>for the PM only<\/textarea>/, 'the draft is still there on return');
   });
 
-  it('a second Enter or Send while the first is still sending is ignored, and Send is disabled meanwhile', async () => {
+  it('a second Enter or Send while the first is still sending is queued (not dropped), and Send is disabled meanwhile (#3360)', async () => {
     const m = mountPair({ hold: true });
     await m.settle();
     const input = m.doc.getElementById('v6ChatInput');
@@ -2800,11 +2938,18 @@ describe('Project Delegate Chat review fixes (#3047)', () => {
     assert.doesNotMatch(m.root.innerHTML, /<textarea id="v6ChatInput"[^>]*disabled/);
     assert.match(m.root.innerHTML, /<button type="submit"[^>]*disabled/);
     assert.doesNotMatch(m.root.innerHTML, /<button type="button" id="v6ChatForceSend"[^>]*disabled/);
+    input.value = 'twice';
+    input.dispatch('input');
     m.doc.getElementById('v6ChatForm').dispatch('submit');
-    await m.live.sendChat('once');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(m.mutateCalls.filter((c) => c.url.endsWith('/command')).length, 1, 'still just the first send — the second queued instead');
+    // #3360: release the first held /command call, then (a tick later, once
+    // the auto-drained second send reaches its own apiMutate) the second.
+    m.release();
+    await new Promise((r) => setImmediate(r));
     m.release();
     await m.settle();
-    assert.equal(m.mutateCalls.filter((c) => c.url.endsWith('/command')).length, 1);
+    assert.equal(m.mutateCalls.filter((c) => c.url.endsWith('/command')).length, 2, 'the queued second message auto-drained once the first settled');
     assert.match(m.root.innerHTML, /Sent to TC-Lane-PM\./);
   });
 
@@ -4728,6 +4873,62 @@ describe('tcV6ExtractLiveTurns keeps indented replies after a tool line (#3057)'
   it('a blank line between reply paragraphs keeps both in one turn', () => {
     const out = run(['> go', '⏺ First paragraph.', '', '  Second paragraph.'], 'claude');
     assert.deepEqual(out.turns[1], { role: 'assistant', text: 'First paragraph.\nSecond paragraph.' });
+  });
+});
+
+describe('tcV6ExtractLiveTurns tucks antigravity pre-tool and glued thoughts (#3361)', () => {
+  const G = loadV6Shell();
+  const run = (lines, engine) => plain(G.tcV6ExtractLiveTurns(lines, engine || 'antigravity', []));
+
+  it('flushes reply text accumulated before a tool call as its own thought turn, on antigravity only', () => {
+    const out = run(['❯ fix the button', 'Let me check the file first.', '● Explored 3 files',
+      'The button now confirms on a second click.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Let me check the file first.', thought: true },
+      { role: 'assistant', text: 'The button now confirms on a second click.' }
+    ]);
+  });
+
+  it('does not tuck a pre-tool reply on any other engine', () => {
+    const out = run(['> fix the button', 'Let me check the file first.', '⏺ Explored 3 files',
+      'The button now confirms on a second click.'], 'claude');
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Let me check the file first.\nThe button now confirms on a second click.' }
+    ]);
+  });
+
+  it('splits a glued internal-thought prefix off the start of a reply, on antigravity only', () => {
+    const out = run(['❯ fix the button', 'Let\'s check the file.The button now confirms on a second click.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Let\'s check the file.', thought: true },
+      { role: 'assistant', text: 'The button now confirms on a second click.' }
+    ]);
+  });
+
+  it('leaves a properly spaced sentence alone -- the glued prefix needs no space after its punctuation', () => {
+    const out = run(['❯ fix the button', 'Let\'s check the file. The button now confirms on a second click.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Let\'s check the file. The button now confirms on a second click.' }
+    ]);
+  });
+
+  it('never matches the glued prefix pattern after the first line of a reply', () => {
+    const out = run(['❯ fix the button', 'Here is the summary.', 'Wait, let me also check the other file.Done now.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Here is the summary.\nWait, let me also check the other file.Done now.' }
+    ]);
+  });
+
+  it('excludes thought turns from the pending question and from latestReplyText', () => {
+    const out = run(['❯ fix the button', 'Let me check the file first.', '● Explored 3 files',
+      'Should I proceed?']);
+    assert.equal(out.question, 'Should I proceed?');
+    assert.deepEqual(out.questions, ['Should I proceed?']);
   });
 });
 
@@ -7184,6 +7385,20 @@ describe('the unified 3-category Waiting-on panel (#3105)', () => {
       assert.notEqual(G.tcV6ExtractMultiChoice('Reply with one of the following:\n1. Yes\n2. No'), null);
       assert.notEqual(G.tcV6ExtractMultiChoice('Pick which option fits:\n1. Yes\n2. No'), null);
     });
+
+    // #3361: asksQuestion's own "?" check matches anywhere in the line, so a
+    // line that asks a real question and then trails off into a colon-
+    // introduced list was read as the question itself — require the
+    // question to actually END in "?" when it isn't one of MULTI_CHOICE_
+    // PROMPT's imperative-choice phrases.
+    it('does not read a colon-introduced list after an embedded "?" as a multi-choice question (#3361)', () => {
+      assert.equal(G.tcV6ExtractMultiChoice('Why is X? Let\'s check why:\n1. Reason A\n2. Reason B'), null);
+    });
+
+    it('still reads a real question ending in "?" even with trailing punctuation (#3361)', () => {
+      assert.deepEqual(plain(G.tcV6ExtractMultiChoice('Should I do this?"\n1. Yes\n2. No')),
+        { question: 'Should I do this?"', choices: ['Yes', 'No'] });
+    });
   });
 
   describe('tcV6ExtractOperatorTodo', () => {
@@ -8854,7 +9069,7 @@ describe('the verbosity filter on Under the Hood (#3082)', () => {
     box.dispatch('change');
     assert.match(doc.getElementById('v6ChatLive').innerHTML, /Acked\./);
     assert.equal(doc.getElementById('v6ChatTuckedCount').innerHTML, '');
-    assert.deepEqual(JSON.parse(storage.data.tc_v6_chat_verbosity), { blockers: true, milestones: true, chatter: true });
+    assert.deepEqual(JSON.parse(storage.data.tc_v6_chat_verbosity), { blockers: true, milestones: true, chatter: true, thoughts: false });
     // A later visit starts from the remembered choice.
     const next = makeDocument([]);
     const root2 = next.doc.createElement('div');
@@ -8866,6 +9081,45 @@ describe('the verbosity filter on Under the Hood (#3082)', () => {
     const html = root2.innerHTML;
     assert.match(html.slice(html.indexOf('id="v6ChatLive"'), html.indexOf('id="v6ChatRecordedTail"')), /Acked\./);
     assert.match(html, /<input type="checkbox" id="v6ChatShowChatter" data-verbosity="chatter" checked>/);
+  });
+
+  // #3361: a thought turn tucks Under the Hood by default, with its own
+  // checkbox and label, independent of chatter's own box.
+  it('tucks a thought turn by default, with its own unchecked box and "Thought" label', () => {
+    const html = G.tcV6ConversationViewMarkup({ project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], live: { turns: [{ role: 'assistant', text: 'Let me check the file.', thought: true },
+        { role: 'assistant', text: 'Done.' }] } } });
+    const live = liveOf(html);
+    assert.doesNotMatch(live, /Let me check the file\./);
+    assert.match(live, /Done\./);
+    assert.match(html, /<li class="v6-chat-tucked-item is-thought"><span class="v6-chat-tucked-kind">Thought<\/span> <span class="v6-conversation-content">Let me check the file\.<\/span><\/li>/);
+    assert.match(html, /<input type="checkbox" id="v6ChatVerbosityThoughts" data-verbosity="thoughts">/);
+  });
+
+  it('shows a thought turn in the chat once its own box is checked', () => {
+    const html = G.tcV6ConversationViewMarkup({ project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], live: { turns: [{ role: 'assistant', text: 'Let me check the file.', thought: true }] },
+        verbosity: { blockers: true, milestones: true, chatter: false, thoughts: true } } });
+    assert.match(liveOf(html), /Let me check the file\./);
+    assert.match(html, /<input type="checkbox" id="v6ChatVerbosityThoughts" data-verbosity="thoughts" checked>/);
+  });
+
+  it('the Thoughts box toggles the chat in place and is remembered, independent of the chatter box', () => {
+    const storage = makeStorage();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const shell = G.tcCreateV6Shell(doc, { root, window: makeFakeWindow('#/projects/x'), storage });
+    shell.setDetail({ kind: 'conversation', view: { project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], live: { turns: [{ role: 'assistant', text: 'Let me check the file.', thought: true }] } } } });
+    assert.doesNotMatch(doc.getElementById('v6ChatLive').innerHTML, /Let me check the file\./);
+    const box = doc.getElementById('v6ChatVerbosityThoughts');
+    box.checked = true;
+    box.setAttribute('data-verbosity', 'thoughts');
+    box.dispatch('change');
+    assert.match(doc.getElementById('v6ChatLive').innerHTML, /Let me check the file\./);
+    assert.deepEqual(JSON.parse(storage.data.tc_v6_chat_verbosity), { blockers: true, milestones: true, chatter: false, thoughts: true });
   });
 });
 
@@ -9013,7 +9267,7 @@ describe('Force Send (#3082 item 3, Ruling A757)', () => {
     await m.settle();
   });
 
-  it('a plain send while busy also surfaces in Waiting on: AI (#3105, PRR-A R1 C2), and never auto-fires once idle', async () => {
+  it('a plain send while busy also surfaces in Waiting on: AI (#3105, PRR-A R1 C2), clears the composer immediately, and auto-drains once idle (#3360)', async () => {
     const m = mountForce({ hold: true });
     await m.settle();
     m.type('first');
@@ -9025,12 +9279,18 @@ describe('Force Send (#3082 item 3, Ruling A757)', () => {
     assert.equal(m.commands.length, 1, 'still just the first — the second queued instead of warning-and-dropping');
     assert.match(m.root.innerHTML, /AI \(1\)/);
     assert.match(m.root.innerHTML, /<span class="v6-chat-question-text">queued one<\/span>/);
-    // Releasing the held first send must NOT auto-fire the queued one.
+    // #3360: queuing leaves the composer empty immediately, not stuck
+    // holding the typed text as if Enter had done nothing.
+    assert.match(m.root.innerHTML, /<textarea id="v6ChatInput"[^>]*><\/textarea>/);
+    // #3360: once the held first send resolves and frees the lock, the
+    // queued follow-up drains automatically, in FIFO order.
     m.release();
     await m.settle();
     await new Promise((r) => setImmediate(r));
-    assert.equal(m.commands.length, 1, 'the queued prompt stayed queued; it is not sent until Force or dismiss');
-    assert.match(m.root.innerHTML, /AI \(1\)/);
+    await m.settle();
+    assert.equal(m.commands.length, 2, 'the queued prompt auto-drained once the first send freed the lock');
+    assert.deepEqual(m.commands[1], { command: 'queued one', enter: true });
+    assert.doesNotMatch(m.root.innerHTML, /AI \(1\)/, 'drained, so Waiting on: AI no longer holds it');
   });
 
   it('the keyboard shortcut forces too, and a forced send leaves the next plain one plain', async () => {
