@@ -2079,6 +2079,7 @@ Status is polled every 2 minutes from official status pages. Hover over the engi
 | Claude Code | status.claude.com | Atlassian Statuspage |
 | Codex | status.openai.com | Atlassian Statuspage |
 | Antigravity | status.cloud.google.com | Google Incidents |
+| Grok Build | status.x.ai | RSS Incidents |
 | Aider | None (upstream-dependent) | — |
 
 ### Engine profile `statusPage` field
@@ -2094,10 +2095,10 @@ Each engine profile includes a `statusPage` field (object or `null`):
 }
 ```
 
-- **`adapter`** — Parser type: `"atlassian"` (Atlassian Statuspage) or `"google-incidents"` (Google Cloud)
-- **`url`** — JSON API endpoint to poll
+- **`adapter`** — Parser type: `"atlassian"` (Atlassian Statuspage), `"google-incidents"` (Google Cloud), or `"rss-incidents"` (RSS incident feed, e.g. status.x.ai)
+- **`url`** — API/feed endpoint to poll (JSON for `atlassian`/`google-incidents`, RSS/XML for `rss-incidents`)
 - **`componentId`** / **`componentName`** — For Atlassian: identifies the specific component to monitor
-- **`productName`** — For Google: product name to filter incidents by
+- **`productName`** — For Google/RSS: product name to filter incidents by
 
 Set to `null` for engines without a known upstream status page.
 

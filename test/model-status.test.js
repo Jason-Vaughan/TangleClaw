@@ -2,6 +2,8 @@
 
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { setLevel } = require('../lib/logger');
 
 setLevel('error');
@@ -437,6 +439,154 @@ describe('model-status', () => {
       ];
       const result = modelStatus._parseGoogleIncidents(json, { productName: 'Gemini' });
       assert.equal(result.status, 'major_outage');
+    });
+  });
+
+  describe('_parseRssIncidents (#3384)', () => {
+    // A trimmed, otherwise-verbatim excerpt of the real status.x.ai/feed.xml
+    // (fetched 2026-11-29): 2 of its 224 items, both resolved.
+    const ALL_RESOLVED_FEED = `<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>SpaceXAI System Status</title>
+    <link>https://status.x.ai</link>
+    <description>Incident history for xAI services.</description>
+    <item>
+      <title>[Grok Build and Cursor: Automations] Elevated errors affecting chat and agent requests</title>
+      <link>https://status.x.ai/automations/ps_502521fc26eb22b9</link>
+      <guid isPermaLink="false">ps_502521fc26eb22b9</guid>
+      <description><![CDATA[<h3>Status: RESOLVED</h3><p>Severity: outage</p><p>Resolved: Fri, 27 Nov 2026 16:30:54 GMT</p>]]></description>
+      <pubDate>Fri, 27 Nov 2026 15:57:55 GMT</pubDate>
+      <category>outage</category>
+      <category>resolved</category>
+    </item>
+    <item>
+      <title>[Grok Build and Cursor: Cloud Agents] Elevated errors affecting chat and agent requests</title>
+      <link>https://status.x.ai/cloud-agents/ps_502521fc26eb22b9</link>
+      <guid isPermaLink="false">ps_502521fc26eb22b9</guid>
+      <description><![CDATA[<h3>Status: RESOLVED</h3><p>Severity: outage</p><p>Resolved: Fri, 27 Nov 2026 16:30:54 GMT</p>]]></description>
+      <pubDate>Fri, 27 Nov 2026 15:57:55 GMT</pubDate>
+      <category>disruption</category>
+      <category>resolved</category>
+    </item>
+  </channel>
+</rss>`;
+
+    it('an all-resolved real status.x.ai/feed.xml excerpt reports operational', () => {
+      const result = modelStatus._parseRssIncidents(ALL_RESOLVED_FEED, { productName: 'Grok' });
+      assert.equal(result.status, 'operational');
+      assert.equal(result.message, null);
+    });
+
+    it('an active Grok Build outage item reports partial_outage with its title', () => {
+      const xml = `<rss><channel>
+        <item>
+          <title>[Grok Build] Elevated errors affecting chat and agent requests</title>
+          <description><![CDATA[<h3>Status: INVESTIGATING</h3><p>Severity: outage</p>]]></description>
+          <category>outage</category>
+        </item>
+      </channel></rss>`;
+      const result = modelStatus._parseRssIncidents(xml, { productName: 'Grok' });
+      assert.equal(result.status, 'partial_outage');
+      assert.equal(result.message, 'Elevated errors affecting chat and agent requests');
+    });
+
+    it('a title with no leading bracketed label passes through unchanged', () => {
+      const xml = `<rss><channel>
+        <item>
+          <title>Elevated errors affecting chat and agent requests</title>
+          <description><![CDATA[<h3>Status: INVESTIGATING</h3><p>Severity: outage</p>]]></description>
+          <category>outage</category>
+        </item>
+      </channel></rss>`;
+      const result = modelStatus._parseRssIncidents(xml, {});
+      assert.equal(result.message, 'Elevated errors affecting chat and agent requests');
+    });
+
+    it('escalates to major_outage when the active item is also critical', () => {
+      const xml = `<rss><channel>
+        <item>
+          <title>[Grok Build] Full service disruption</title>
+          <description><![CDATA[<h3>Status: INVESTIGATING</h3><p>Severity: outage</p><p>This is a critical incident.</p>]]></description>
+          <category>outage</category>
+        </item>
+      </channel></rss>`;
+      const result = modelStatus._parseRssIncidents(xml, { productName: 'Grok' });
+      assert.equal(result.status, 'major_outage');
+    });
+
+    it('a non-outage active item (investigating, no outage category) reports degraded', () => {
+      const xml = `<rss><channel>
+        <item>
+          <title>[Grok Build] Elevated latency on some requests</title>
+          <description><![CDATA[<h3>Status: INVESTIGATING</h3><p>We are investigating elevated latency.</p>]]></description>
+        </item>
+      </channel></rss>`;
+      const result = modelStatus._parseRssIncidents(xml, { productName: 'Grok' });
+      assert.equal(result.status, 'degraded');
+    });
+
+    it('ignores an active item for a different product when productName is "Grok"', () => {
+      const xml = `<rss><channel>
+        <item>
+          <title>[Codex] Elevated errors affecting chat and agent requests</title>
+          <description><![CDATA[<h3>Status: INVESTIGATING</h3><p>Severity: outage</p>]]></description>
+          <category>outage</category>
+        </item>
+      </channel></rss>`;
+      const result = modelStatus._parseRssIncidents(xml, { productName: 'Grok' });
+      assert.equal(result.status, 'operational');
+      assert.equal(result.message, null);
+    });
+
+    it('matches productName as a substring of a longer title, case-insensitively', () => {
+      const xml = `<rss><channel>
+        <item>
+          <title>[GROK BUILD AND CURSOR: DESKTOP] Elevated errors</title>
+          <description><![CDATA[<h3>Status: INVESTIGATING</h3><p>Severity: outage</p>]]></description>
+          <category>outage</category>
+        </item>
+      </channel></rss>`;
+      const result = modelStatus._parseRssIncidents(xml, { productName: 'Grok' });
+      assert.equal(result.status, 'partial_outage');
+    });
+
+    it('returns unknown for malformed XML (no rss/channel markers)', () => {
+      const result = modelStatus._parseRssIncidents('<html><body>not a feed</body></html>', { productName: 'Grok' });
+      assert.equal(result.status, 'unknown');
+    });
+
+    it('returns unknown for non-string input', () => {
+      const result = modelStatus._parseRssIncidents(null, { productName: 'Grok' });
+      assert.equal(result.status, 'unknown');
+    });
+
+    it('returns operational for an empty feed with no items at all', () => {
+      const result = modelStatus._parseRssIncidents('<rss><channel></channel></rss>', { productName: 'Grok' });
+      assert.equal(result.status, 'operational');
+    });
+
+    it('with no productName configured, every unresolved item counts', () => {
+      const xml = `<rss><channel>
+        <item>
+          <title>[Codex] Elevated errors</title>
+          <description><![CDATA[<h3>Status: INVESTIGATING</h3><p>Severity: outage</p>]]></description>
+          <category>outage</category>
+        </item>
+      </channel></rss>`;
+      const result = modelStatus._parseRssIncidents(xml, {});
+      assert.equal(result.status, 'partial_outage');
+    });
+  });
+
+  describe('grok.json statusPage configuration (#3384)', () => {
+    it('declares the rss-incidents adapter against status.x.ai/feed.xml for Grok', () => {
+      const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'grok.json'), 'utf8'));
+      assert.deepEqual(profile.statusPage, {
+        adapter: 'rss-incidents',
+        url: 'https://status.x.ai/feed.xml',
+        productName: 'Grok'
+      });
     });
   });
 

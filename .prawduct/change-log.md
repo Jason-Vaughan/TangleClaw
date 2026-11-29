@@ -49,11 +49,46 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   1. **`lib/master.js`:** added `Object.freeze({ key: 'admin-grok', name: 'Admin-Grok', wired: false, panel: null })` to `ADMIN_FLEET_UTILITY_SEATS`, right after `admin-agy`.
   2. **`lib/usage-windows.js`:** added `grok: 'grok'` to `USAGE_PROBE_BINARY`. `_probeGrokUsageViaUtilitySession` launches a disposable `tc-util-grok` session with the lowest-usage model flags
      (`--model grok-4.7 --reasoning-effort low --no-memory --no-subagents`), dismisses either a folder-trust prompt or Grok's home menu, sends `/usage`, and reads the rendered modal back.
-     `_parseGrokUsagePane` reads a paid-tier weekly/5-hour remaining percentage and `Next reset` when present, reports `weeklyRemainingPct: 0` for a rate-limit/credit-exhaustion banner, and
-     falls back to the live header context meter (or `100` for a bare Free-tier modal) otherwise. `_runUsageProbe('grok', ...)` now returns a real `'configured'` reading instead of the
-     `'not-configured'` short-circuit Car V670-W1-B (#3373) shipped before this probe existed.
+     `_parseGrokUsagePane` reads a paid-tier weekly/5-hour remaining percentage and `Next reset` when present, and maps the EXPLICIT weekly-limit exhaustion banner to `weeklyRemainingPct: 0`.
+     Neither the live context-window meter nor a fabricated percentage is ever used for a weekly reading (PRR-B R1/R2, PM Ruling Option A): the Free-tier promotional modal and the generic
+     free-usage-limit banner (which establishes no weekly window) both report an honest `note` with the percentage left `null` instead. `_runUsageProbe('grok', ...)` now returns a real
+     `'configured'` reading instead of the `'not-configured'` short-circuit Car V670-W1-B (#3373) shipped before this probe existed.
   3. **`public/api-helper.js`:** added `grok: 'Grok Build'` to `TC_V6_USAGE_PROVIDER_TITLES`, so the usage popover's Grok card titles itself correctly instead of showing the bare provider key.
   4. **`public/sw.js`:** bumped `CACHE_NAME` from `tangleclaw-v3-82` to `tangleclaw-v3-83` for the `api-helper.js` change above.
+
+## 2026-11-29 — Grok Build server status polling, Car V671-W1-A
+
+<!-- prawduct: type=added | scope=v671-w1-a -->
+
+- Added #3384: the sidebar's Grok Build (`GK`) badge now reflects live operational/incident
+  status, polled from xAI's `status.x.ai/feed.xml` RSS incident feed.
+  1. **`lib/model-status.js`:** added a new `'rss-incidents'` adapter to `_pollEngine` —
+     fetches with an RSS/XML-first `Accept` header and reads the body as text rather than
+     JSON (every other adapter's `res.json()` path), then calls the new `_parseRssIncidents`.
+     `_parseRssIncidents` extracts `<item>` blocks, filters to the ones matching
+     `config.productName` (case-insensitive substring against `<title>`/`<description>`,
+     verified against the real feed's `[Grok Build and Cursor: <surface>] ...` title shape)
+     that are not resolved (`<category>resolved</category>` or a `Status: RESOLVED` line —
+     both forms appear in the real feed), and maps the worst remaining active item: an
+     `outage` category/`Severity: outage` line to `partial_outage`, escalated to
+     `major_outage` when the item also mentions "critical"; anything else active maps to
+     `degraded`. Returns `operational` with no active matching items, `unknown` for a
+     response that isn't RSS/XML shaped at all (fails closed rather than guessing).
+  2. **`data/engines/grok.json`:** `statusPage` was `null` (added, not yet wired, in Car
+     V670-W1-A); now `{ adapter: 'rss-incidents', url: 'https://status.x.ai/feed.xml',
+     productName: 'Grok' }`.
+  - `test/model-status.test.js`: new coverage for `_parseRssIncidents`, including a trimmed
+    but otherwise verbatim excerpt of the REAL live feed (fetched during this car, all 224
+    of its current items resolved) for the all-resolved → operational case, a synthetic
+    active-outage case (→ `partial_outage`, escalating to `major_outage` when critical), a
+    non-outage active case (→ `degraded`), a different-product item correctly ignored when
+    `productName` is `'Grok'`, case-insensitive substring matching against a longer real
+    title, malformed/non-XML input (→ `unknown`), and `grok.json`'s own `statusPage` shape.
+  - Round 2 (R-Gate R1 fix dispatch): per issue #3384's own text ("with the item `<title>`
+    (stripped of leading `[...]` prefix or clean text) as `message`"), strip a leading
+    bracketed label from the extracted title before using it as `message`.
+  - `node --test test/model-status.test.js test/engines.test.js`: 281 pass, 0 fail (the
+    prefix-strip fix verified to fail without it). `node scripts/test-stage.js 1`: green.
 
 ## 2026-11-29 — Native Grok Build engine, Aider per-seat model selection, service-token auth gate, Car V670-W1-A
 
