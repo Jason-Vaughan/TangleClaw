@@ -390,6 +390,92 @@ describe('medusa-wake — Grok\'s inline vertical box borders (#3373)', () => {
       assert.equal(result.text, 'draft│');
     });
   });
+
+  describe('a 2-space-indented Grok composer still has its trailing │ border stripped (#3389)', () => {
+    // Grok's own composer box is not always drawn flush against column 0 —
+    // a real live capture showed it indented by 2 columns. `_isTrailingVBorder`
+    // must anchor on the row's first NON-BLANK cell, not literally `cells[0]`,
+    // or an indented row's leading │ is never recognised and its trailing │
+    // border leaks into the extracted draft text.
+    const GROK_EMPTY_LINE_INDENTED = '  │ ❯                              │';
+    const GROK_TYPED_LINE_INDENTED = '  │ ❯ hello grok                    │';
+
+    it('_composerEmpty reads the indented empty composer as empty', () => {
+      assert.equal(wake._composerEmpty({ x: 6, line: GROK_EMPTY_LINE_INDENTED }, GROK), true);
+    });
+
+    it('_composerEmpty reads indented typed text as non-empty, trailing border not mistaken for it', () => {
+      assert.equal(wake._composerEmpty({ x: 16, line: GROK_TYPED_LINE_INDENTED }, GROK), false);
+    });
+
+    it('locateComposer finds the indented glyph-led row', () => {
+      const lines = ['some transcript', GROK_EMPTY_LINE_INDENTED];
+      const cursor = { x: 6, line: GROK_EMPTY_LINE_INDENTED };
+      const located = wake.locateComposer(lines, cursor, GROK);
+      assert.equal(located.located, true);
+      assert.equal(located.composer, GROK_EMPTY_LINE_INDENTED);
+    });
+
+    it('readComposerDraft reads the indented draft text, trailing border stripped', () => {
+      const lines = ['some transcript', GROK_TYPED_LINE_INDENTED];
+      const cursor = { x: 16, line: GROK_TYPED_LINE_INDENTED };
+      const result = wake.readComposerDraft(lines, cursor, GROK);
+      assert.equal(result.state, 'draft');
+      assert.equal(result.text, 'hello grok');
+    });
+
+    it('an indented but UNBOXED composer (no leading │) still preserves a typed trailing │', () => {
+      // firstNonBlank here is the glyph itself, not a │ — this must never be
+      // mistaken for Grok's doubly-boxed shape, exactly as the flush-left
+      // unboxed case (PRR-B R1, above) is never mistaken for it either.
+      const line = '  ❯ draft│';
+      const result = wake.readComposerDraft([line], { x: 10, line }, CLAUDE);
+      assert.equal(result.state, 'draft');
+      assert.equal(result.text, 'draft│');
+    });
+  });
+});
+
+describe('medusa-wake — Grok\'s opening home screen no longer deadlocks on a missing idleMarker (#3389)', () => {
+  // The real engine profile, post-fix: idleMarker is null. Live capture: on
+  // the opening home screen (before the first turn or modal dismissal), the
+  // row below the composer's own bottom border ("╰─…─ Grok 4.7 …─╯") renders
+  // only "[stable]" -- "Shift+Tab:mode" is absent entirely. During
+  // generation, "Shift+Tab:mode" persists ALONGSIDE "Ctrl+c:cancel", so no
+  // single string is present at every at-rest moment and absent at every
+  // busy one -- requiring it as a positive at-rest marker deadlocked
+  // _awaitPaneReady/assessSessionIdle on every fresh Grok launch.
+  const GROK_FULL = wake.ENGINE_WAKE_PROFILES.grok;
+  const GROK_BOX_TOP = '╭──────────────────────────────────╮';
+  const GROK_BOX_BOTTOM = '╰────────────────── Grok 4.7 ───────╯';
+
+  it('idleMarker is null on the real grok.json profile', () => {
+    assert.equal(GROK_FULL.idleMarker, null);
+  });
+
+  it('the opening home screen ([stable], no idleMarker text at all) reads as at rest', () => {
+    const lines = [GROK_BOX_TOP, GROK_EMPTY_LINE, GROK_BOX_BOTTOM, '[stable]'];
+    assert.deepEqual(wake._assessActivity(lines, GROK_FULL), { working: false, reason: null });
+  });
+
+  it('a post-turn idle footer (Shift+Tab:mode present, Ctrl+c:cancel absent) still reads as at rest', () => {
+    // Regression guard: this case was ALREADY correct before the fix (the
+    // marker string IS present), so idleMarker: null must not change it.
+    const lines = [GROK_BOX_TOP, GROK_EMPTY_LINE, GROK_BOX_BOTTOM, 'Shift+Tab:mode  │  Ctrl+x:shortcuts'];
+    assert.deepEqual(wake._assessActivity(lines, GROK_FULL), { working: false, reason: null });
+  });
+
+  it('a turn in flight (Ctrl+c:cancel present) still reads as working, idleMarker unaffected', () => {
+    const lines = [GROK_BOX_TOP, GROK_EMPTY_LINE, GROK_BOX_BOTTOM, 'Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts'];
+    assert.deepEqual(wake._assessActivity(lines, GROK_FULL), { working: true, reason: 'turn-in-flight' });
+  });
+
+  it('assessSessionIdle reaches idle on the opening home screen rather than deadlocking', () => {
+    const lines = [GROK_BOX_TOP, GROK_EMPTY_LINE, GROK_BOX_BOTTOM, '[stable]'];
+    const result = wake.assessSessionIdle({ lines, profile: GROK_FULL, mustBeTypeable: false, idleTicks: 1 });
+    assert.equal(result.idle, true);
+    assert.equal(result.reason, 'at-rest');
+  });
 });
 
 /**
