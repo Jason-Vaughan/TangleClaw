@@ -11857,9 +11857,14 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
           { dir: 'out', text: 'tc message send tc-lane-int "ready?"', to: 'tc-lane-int' }]
       } } } });
     shell.queuePrompt(1, 'queued while busy');
-    assert.match(root.innerHTML, /v6-waiting-on-todo-list/, 'the ToDo item should render');
+    // Critic verify-resolutions observation: the wrapping `<ol>` these two
+    // classes name is ALWAYS present (`todoWrapMarkup`'s/`aiWrapMarkup`'s
+    // own doc comment), so matching the class alone would pass even if the
+    // seeded content below never rendered — assert the real seeded text
+    // instead, so the later `doesNotMatch` checks are provably before/after.
+    assert.match(root.innerHTML, /Review the PR\./, 'the ToDo item should render');
     assert.match(root.innerHTML, /Should I proceed\?/, 'the YOU question should render');
-    assert.match(root.innerHTML, /v6-waiting-on-ai-list/, 'the AI queue item should render');
+    assert.match(root.innerHTML, /queued while busy/, 'the AI queue item should render');
     assert.match(root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'the Fleet items should render');
     assert.ok(doc.getElementById('v6WaitingOnClearAll'), 'Clear all should render once anything is shown');
     doc.getElementById('v6WaitingOnClearAll').dispatch('click');
