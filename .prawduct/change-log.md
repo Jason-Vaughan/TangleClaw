@@ -41,6 +41,38 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-29 — Grok indented-composer border stripping and opening-screen idle deadlock, Car V672-W1-A
+
+<!-- prawduct: type=fixed | scope=v672-w1-a -->
+
+- Fixed #3389: two independent Grok wake/idle bugs.
+  1. **`lib/medusa-wake.js`'s `_isTrailingVBorder` (border stripping):** anchored on `cells[0]`
+     literally, so a real 2-space-indented Grok composer row (a live capture showed Grok's
+     own composer box is not always drawn flush against column 0) was never recognised as
+     doubly-boxed, leaking its trailing `│` border into the extracted draft text. Now finds
+     the row's first NON-BLANK cell and anchors there instead — `firstNonBlank !== -1 &&
+     cells[firstNonBlank].ch === '│'` and `i > firstNonBlank` — while an unboxed composer
+     (where the first non-blank cell is the glyph, not `│`) still preserves an operator's own
+     typed trailing `│` exactly as before (PRR-B R1, #3373).
+  2. **`data/engines/grok.json`'s `idleMarker` (opening-screen deadlock):** was
+     `"Shift+Tab:mode"`, a positive at-rest marker `_assessActivity` requires present before
+     calling a pane idle. Live capture: on Grok's initial opening home screen (before the
+     first turn or modal dismissal), the row below the composer's own bottom border renders
+     only `"[stable]"` — `"Shift+Tab:mode"` is absent entirely, deadlocking
+     `_awaitPaneReady`/`assessSessionIdle` on every fresh launch. During generation,
+     `"Shift+Tab:mode"` persists ALONGSIDE `"Ctrl+c:cancel"`, so no single string is present
+     at every at-rest moment and absent at every busy one. Now `null` (matching Claude Code's
+     profile) — `busyMarker`, `promptPattern`, `_composerEmpty`, and the transcript movement
+     digest continue to guard idle detection without it.
+  - `test/medusa-wake.test.js`: new coverage for both fixes — 2-space-indented Grok composer
+    rows across `_composerEmpty`/`locateComposer`/`readComposerDraft` (plus a regression
+    guard: an indented but UNBOXED composer still preserves a typed trailing `│`), and the
+    opening-home-screen/post-turn-idle/busy footer cases across `_assessActivity` and
+    `assessSessionIdle` against the real derived `grok` profile.
+  - `node --test test/medusa-wake.test.js test/engine-wake-profiles.test.js`: 327 pass, 0 fail
+    (both fixes verified to fail without their respective change). `node scripts/test-stage.js
+    1`: green.
+
 ## 2026-11-29 — Parse the REAL SuperGrok /usage modal, Car V671-W1-B2 (#3381 follow-up)
 
 <!-- prawduct: type=added | scope=v671-w1-b2 -->

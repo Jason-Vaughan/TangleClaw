@@ -70,7 +70,7 @@
       "promptGlyph": "❯",
       "promptPad": null,
       "placeholderSgr": [90],
-      "idleMarker": "Shift+Tab:mode",
+      "idleMarker": null,
       "evidence": {
         "busyMarker": {
           "verifiedOn": "2026-11-28",
@@ -93,8 +93,8 @@
           "source": "grok 1.0.92 (b06756fd6256) live tmux capture: the empty composer's placeholder region renders with SGR 90 (bright black)."
         },
         "idleMarker": {
-          "verifiedOn": "2026-11-28",
-          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: \"Shift+Tab:mode\" is present at rest in the footer shortcuts row and absent during generation (replaced by the busy-state footer naming Ctrl+c:cancel)."
+          "verifiedOn": "2026-11-29",
+          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: on Grok's initial opening home screen (before the first turn or modal dismissal), the row below \"╰─…─ Grok 4.7 … ─╯\" renders only \"[stable]\", with \"Shift+Tab:mode\" absent entirely — and during generation \"Shift+Tab:mode\" persists alongside \"Ctrl+c:cancel\" (\"Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts\"), so there is no single string present at every at-rest moment and absent at every busy one. Requiring \"Shift+Tab:mode\" as a positive at-rest marker deadlocked _awaitPaneReady/assessSessionIdle on fresh Grok launches (#3389). Declared null (matching Claude Code's profile): busyMarker, promptPattern, _composerEmpty and the transcript movement digest continue to guard idle detection without it."
         }
       }
     }
