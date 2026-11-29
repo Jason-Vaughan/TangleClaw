@@ -675,7 +675,7 @@ describe('_readGrokActiveModel (#3367/#3369)', () => {
   });
 });
 
-describe('AIDER_ADAPTER (#3368: observation only, but reads the desired profile back — see its own doc comment)', () => {
+describe('AIDER_ADAPTER (#3368: observation only, same shape as CODEX_ADAPTER/GROK_ADAPTER)', () => {
   it('is registered', () => {
     assert.equal(reconciler.getAdapter('aider'), reconciler.AIDER_ADAPTER);
   });
@@ -692,18 +692,102 @@ describe('AIDER_ADAPTER (#3368: observation only, but reads the desired profile 
     await assert.rejects(() => reconciler.AIDER_ADAPTER.issueEffortMode('s', {}), /observation only/);
   });
 
-  it('observes the desired profile it is handed, never an independent record', async () => {
-    const desired = { engine: 'aider', model: 'llama-3.3-70b-instruct', effort: null };
-    const observed = await reconciler.AIDER_ADAPTER.observeActiveProfile('s', {}, desired);
-    assert.deepEqual(observed, desired);
+  it('observes through the shared trusted-source path, tagged with its own engine id', async () => {
+    const observed = await reconciler.AIDER_ADAPTER.observeActiveProfile('s', {
+      readTrustedActiveProfile: fakeObserved({ engine: 'aider', model: 'llama-3.3-70b-instruct' })
+    });
+    assert.deepEqual(observed, { engine: 'aider', model: 'llama-3.3-70b-instruct' });
   });
 
-  it('a real reconcile() call verifies an Aider launch immediately, never holding on an unsupported-engine refusal', async () => {
-    reconciler.setDesiredProfile('r-aider', { engine: 'aider', model: 'llama-3.3-70b-instruct', effort: null });
-    const result = await reconciler.reconcile('r-aider', 'session-aider', {});
+  // #3368, PRR-A round 1 on PR #3377: a mid-session /model switch must be
+  // observed as the NEW model, not the one the session launched with —
+  // the exact gap the adapter's earlier "echo desired back" shortcut had.
+  it('a reconcile() call holds (never falsely verifies) when Aider switched to a different model than requested', async () => {
+    reconciler.setDesiredProfile('r-aider-switch', { engine: 'aider', model: 'llama-3.3-70b-instruct', effort: null });
+    const result = await reconciler.reconcile('r-aider-switch', 'session-aider', {
+      readTrustedActiveProfile: fakeObserved({ engine: 'aider', model: 'qwen2.5-72b-instruct' })
+    });
+    assert.equal(result.ok, false);
+    assert.equal(reconciler.getAdmissionState('r-aider-switch'), 'held');
+  });
+
+  it('a reconcile() call verifies once the observed model matches the requested one', async () => {
+    reconciler.setDesiredProfile('r-aider-match', { engine: 'aider', model: 'llama-3.3-70b-instruct', effort: null });
+    const result = await reconciler.reconcile('r-aider-match', 'session-aider', {
+      readTrustedActiveProfile: fakeObserved({ engine: 'aider', model: 'llama-3.3-70b-instruct' })
+    });
     assert.equal(result.ok, true);
-    assert.equal(result.state, 'verified');
-    assert.equal(reconciler.getAdmissionState('r-aider'), 'verified');
+    assert.equal(reconciler.getAdmissionState('r-aider-match'), 'verified');
+  });
+});
+
+describe('_readAiderActiveModel (#3368, PRR-A round 1 on PR #3377)', () => {
+  let tmpProject;
+  beforeEach(() => {
+    tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-aider-project-'));
+  });
+  afterEach(() => {
+    fs.rmSync(tmpProject, { recursive: true, force: true });
+  });
+
+  it('returns null when neither the chat history nor the config file exists', () => {
+    assert.equal(reconciler._readAiderActiveModel({ projectPath: tmpProject }), null);
+  });
+
+  it('returns null with no projectPath', () => {
+    assert.equal(reconciler._readAiderActiveModel({}), null);
+  });
+
+  it('reads the launch-time model from .aider.conf.yml when no chat history exists yet', () => {
+    fs.writeFileSync(path.join(tmpProject, '.aider.conf.yml'), 'read:\n  - .tangleclaw/aider-conventions.md\nmodel: "llama-3.3-70b-instruct"\n');
+    assert.deepEqual(reconciler._readAiderActiveModel({ projectPath: tmpProject }),
+      { engine: 'aider', model: 'llama-3.3-70b-instruct' });
+  });
+
+  it('prefers the chat history\'s own "Main model:" banner over the config file once a session has started', () => {
+    fs.writeFileSync(path.join(tmpProject, '.aider.conf.yml'), 'model: "llama-3.3-70b-instruct"\n');
+    fs.writeFileSync(path.join(tmpProject, '.aider.chat.history.md'),
+      '# aider chat started\n\nAider v0.86.2\nMain model: qwen2.5-72b-instruct with diff edit format\nWeak model: none\n');
+    assert.deepEqual(reconciler._readAiderActiveModel({ projectPath: tmpProject }),
+      { engine: 'aider', model: 'qwen2.5-72b-instruct' });
+  });
+
+  it('a mid-session /model switch is read as the NEW model: the LAST "Main model:" line wins', () => {
+    fs.writeFileSync(path.join(tmpProject, '.aider.chat.history.md'), [
+      'Aider v0.86.2',
+      'Main model: llama-3.3-70b-instruct with diff edit format',
+      '',
+      '#### fix the bug',
+      'some reply',
+      '',
+      '> /model qwen2.5-72b-instruct',
+      'Aider v0.86.2',
+      'Main model: qwen2.5-72b-instruct with diff edit format'
+    ].join('\n'));
+    assert.deepEqual(reconciler._readAiderActiveModel({ projectPath: tmpProject }),
+      { engine: 'aider', model: 'qwen2.5-72b-instruct' });
+  });
+
+  it('a literal "> /model <id>" echo with no following confirmation banner still counts as the latest switch', () => {
+    fs.writeFileSync(path.join(tmpProject, '.aider.chat.history.md'), [
+      'Aider v0.86.2',
+      'Main model: llama-3.3-70b-instruct with diff edit format',
+      '',
+      '> /model deepseek-v3'
+    ].join('\n'));
+    assert.deepEqual(reconciler._readAiderActiveModel({ projectPath: tmpProject }),
+      { engine: 'aider', model: 'deepseek-v3' });
+  });
+
+  it('fails closed (never falls through to the config file) when the chat history exists but names no model at all', () => {
+    fs.writeFileSync(path.join(tmpProject, '.aider.conf.yml'), 'model: "llama-3.3-70b-instruct"\n');
+    fs.writeFileSync(path.join(tmpProject, '.aider.chat.history.md'), '# aider chat started\n\n#### hello\nsome reply\n');
+    assert.equal(reconciler._readAiderActiveModel({ projectPath: tmpProject }), null);
+  });
+
+  it('fails closed when the config file exists but has no model key', () => {
+    fs.writeFileSync(path.join(tmpProject, '.aider.conf.yml'), 'read:\n  - .tangleclaw/aider-conventions.md\n');
+    assert.equal(reconciler._readAiderActiveModel({ projectPath: tmpProject }), null);
   });
 });
 

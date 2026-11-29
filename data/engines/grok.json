@@ -48,12 +48,7 @@
     "roster": {
       "source": "static-list",
       "models": [
-        {
-          "id": "grok-4.7",
-          "label": "Grok 4.7",
-          "efforts": ["low", "medium", "high", "xhigh"],
-          "defaultEffort": "high"
-        }
+        { "id": "grok-4.7", "label": "Grok 4.7" }
       ],
       "evidence": {
         "verifiedOn": "2026-11-28",
@@ -73,7 +68,7 @@
       "busyMarker": "Ctrl+c:cancel",
       "promptPattern": "^\\s*│\\s*❯\\s*│\\s*$",
       "promptGlyph": "❯",
-      "promptPad": "│",
+      "promptPad": null,
       "placeholderSgr": [90],
       "idleMarker": "Shift+Tab:mode",
       "evidence": {
@@ -91,7 +86,7 @@
         },
         "promptPad": {
           "verifiedOn": "2026-11-28",
-          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: \"│\" is the boxed composer's own left/right border character, immediately surrounding the prompt glyph and placeholder."
+          "source": "grok 1.0.92 (b06756fd6256) live tmux capture confirms the single cell between the glyph and the placeholder is a plain space, not a padded/colored cell (unlike Codex's background-padded space). The surrounding \"│\" characters are the boxed composer's own left/right box-drawing border, not the glyph's pad — handled separately in lib/medusa-wake.js's own border stripping (Car V670-W1-B, #3373), so this field is declared null rather than naming a border character as the pad."
         },
         "placeholderSgr": {
           "verifiedOn": "2026-11-28",

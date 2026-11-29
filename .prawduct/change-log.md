@@ -72,11 +72,14 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   `--model`/`modelArgv` launch-argument mechanism Codex/Claude/Grok already use — a `models`
   block (static-list roster, a starter set of 4 well-known open-weight model ids) added to
   `data/engines/aider.json`. Also registered `AIDER_ADAPTER` in `lib/profile-reconciler.js`
-  (`lib/profile-reconciler.js`) for the same reason as Grok's adapter above, but observing the
-  resource's own *desired* profile rather than an independent out-of-band record: Aider has no
-  runtime model-switch mechanism of any kind, so "what TangleClaw asked for" and "what is
-  running" are the same fact for this one engine by construction — see that adapter's own doc
-  comment.
+  for the same reason as Grok's adapter below. `AIDER_ADAPTER`'s first version echoed the
+  resource's own desired profile back as its own "observation," on the assumption Aider has no
+  runtime model-switch mechanism at all — wrong: Aider's own `/model <id>` chat command DOES
+  switch the active model mid-session, so that shortcut would have falsely verified a session
+  that had switched away from what was launched. Added `_readAiderActiveModel`, reading the
+  last `Main model:`/`> /model <id>` line in `<projectPath>/.aider.chat.history.md`, falling
+  back to `.aider.conf.yml`'s own `model:` key only when no chat history exists yet, and failing
+  closed (never verified by default) when neither names a model.
 - Fixed #3366: `GET /api/service-token` and `POST /api/service-token/rotate` now require a
   signed-in operator. The GET route needed `_requireSignedInOperator` called directly in its own
   handler rather than via the route-level `signedInOperator` option every other such route uses —
@@ -100,11 +103,19 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
     assertion that would otherwise regress (a hardcoded engine-id list) or needed new coverage for
     genuinely new, safety-relevant logic — so tests were added there rather than shipped
     uncovered. Flagged here rather than silently expanding scope without a word.
+  - Round 2 (R-Gate R1 fix dispatch): fixed PRR-A's finding above on `AIDER_ADAPTER` (the
+    mid-session `/model`-switch gap), and `data/engines/grok.json`'s `promptPad` (now `null` —
+    the leading/trailing `│` are box-drawing borders Car V670-W1-B's own `lib/medusa-wake.js`
+    strips separately, not the glyph's own pad cell) plus removing two inert roster fields
+    (`efforts`/`defaultEffort`) a cumulative Critic review found: nothing reads them (the real
+    effort axis is `ENGINE_EFFORT.grok`), and they contradicted the adjacent authoritative
+    comment.
   - `node --test test/engines.test.js test/engine-models.test.js test/v6-f2-code-doc-parity.test.js
     test/profile-reconciler.test.js test/transcript.test.js test/v6-b2-conversation-layer.test.js
-    test/api-service-token.test.js`: 680 pass, 0 fail (every guard/behavior pair added in review
+    test/api-service-token.test.js`: 689 pass, 0 fail (every guard/behavior pair added in review
     verified to fail without its respective fix: the GET-route no-op, the Grok/Aider adapter
-    registrations). `node scripts/test-stage.js 1`: green. Full-suite verification runs on CI.
+    registrations, Aider's stale-echo observation). `node scripts/test-stage.js 1`: green.
+    Full-suite verification via the remote testament pool. CI also runs the full suite.
 
 ## 2026-11-29 — Async tmux pane reads for the engine-error monitor and engine-health probe loop, Car V6611-W1-A
 
