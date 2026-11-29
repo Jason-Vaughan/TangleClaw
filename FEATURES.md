@@ -30,7 +30,7 @@ further down this file (#3290).
 
 ## v6.7.0 — Native xAI Grok Build engine support
 
-- **Grok Build engine and usage integration (#3367, #3373)** — `data/engines/grok.json`, `lib/engines.js`, and `lib/usage-calibration.js`: native `grok` CLI launch with Interactive/Bypass modes, model and reasoning-effort selection, transcript capture, live TUI/context-meter parsing, rolling 5-hour/7-day usage, trusted-folder pre-seeding, rate-limit detection, and calibrated usage schema v85.
+- **Grok Build engine and usage integration (#3367, #3373)** — `data/engines/grok.json`, `lib/engines.js`, and `lib/usage-windows.js`: native `grok` CLI launch with Interactive/Bypass modes, model and reasoning-effort selection, transcript capture, live TUI/context-meter parsing, rolling 5-hour/7-day usage, trusted-folder pre-seeding, rate-limit detection, and calibrated usage schema v85.
 - **Grok in the V6 shell (#3374)** — `public/v6-shell.js`, `public/style.css`: Grok engine selectors, fleet/sidebar badge and accent, usage card/popover, and chat-stream recognition.
 - **Grok guide and website parity (#3375)** — `docs/engine-guide.md` and `website/src/app/page.tsx`: setup, device-auth login, configuration, launch modes, engine badges, and orchestration documentation.
 - **Aider model selection and service-token authorization (#3368, #3366)** — Aider accepts per-seat model selection; service-token read/rotate endpoints require a signed-in operator.
