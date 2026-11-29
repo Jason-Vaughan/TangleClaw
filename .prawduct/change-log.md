@@ -41,6 +41,21 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-29 — Admin-Grok utility seat and an automated lowest-usage Grok /usage probe, Car V671-W1-B
+
+<!-- prawduct: type=added | scope=v671-w1-b -->
+
+- Added #3381: an `Admin-Grok` Admin Fleet utility seat and automated usage probing for Grok.
+  1. **`lib/master.js`:** added `Object.freeze({ key: 'admin-grok', name: 'Admin-Grok', wired: false, panel: null })` to `ADMIN_FLEET_UTILITY_SEATS`, right after `admin-agy`.
+  2. **`lib/usage-windows.js`:** added `grok: 'grok'` to `USAGE_PROBE_BINARY`. `_probeGrokUsageViaUtilitySession` launches a disposable `tc-util-grok` session with the lowest-usage model flags
+     (`--model grok-4.7 --reasoning-effort low --no-memory --no-subagents`), dismisses either a folder-trust prompt or Grok's home menu, sends `/usage`, and reads the rendered modal back.
+     `_parseGrokUsagePane` reads a paid-tier weekly/5-hour remaining percentage and `Next reset` when present, and maps the EXPLICIT weekly-limit exhaustion banner to `weeklyRemainingPct: 0`.
+     Neither the live context-window meter nor a fabricated percentage is ever used for a weekly reading (PRR-B R1/R2, PM Ruling Option A): the Free-tier promotional modal and the generic
+     free-usage-limit banner (which establishes no weekly window) both report an honest `note` with the percentage left `null` instead. `_runUsageProbe('grok', ...)` now returns a real
+     `'configured'` reading instead of the `'not-configured'` short-circuit Car V670-W1-B (#3373) shipped before this probe existed.
+  3. **`public/api-helper.js`:** added `grok: 'Grok Build'` to `TC_V6_USAGE_PROVIDER_TITLES`, so the usage popover's Grok card titles itself correctly instead of showing the bare provider key.
+  4. **`public/sw.js`:** bumped `CACHE_NAME` from `tangleclaw-v3-82` to `tangleclaw-v3-83` for the `api-helper.js` change above.
+
 ## 2026-11-29 — Grok Build server status polling, Car V671-W1-A
 
 <!-- prawduct: type=added | scope=v671-w1-a -->

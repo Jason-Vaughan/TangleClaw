@@ -7200,7 +7200,7 @@
   // degraded-refresh note without hiding the last-known-good bars.
 
   /** @type {Object<string, string>} */
-  const TC_V6_USAGE_PROVIDER_TITLES = Object.freeze({ claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' });
+  const TC_V6_USAGE_PROVIDER_TITLES = Object.freeze({ claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok Build' });
 
   /**
    * A human-readable countdown to a quota window's reset (#3209).
