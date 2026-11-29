@@ -700,7 +700,7 @@
                   <tr><td><code>t5_release_pr_merged</code></td><td><code>2026-11-29T01:03:56Z</code></td><td>2026-11-28 17:03:56 PST · Release PR #3365 merged at 9aadcb2d0a6b39ee777aecf853d16b37265fb49b</td></tr>
                   <tr><td><code>t6_release_tag_published</code></td><td><code>2026-11-29T01:23:46Z</code></td><td>2026-11-28 17:23:46 PST · GitHub Release v6.6.10 published_at receipt</td></tr>
                   <tr><td><code>t7_live_deploy_completed</code></td><td><code>2026-11-29T01:27:09Z</code></td><td>2026-11-28 17:27:09 PST · Post-publication GET /api/health returned status ok and version 6.6.10</td></tr>
-                  <tr><td><code>t8_observer_certification</code></td><td><code>2026-11-29T01:31:40Z</code></td><td>2026-11-28 17:31:40 PST · Observer Gate 4 validation and SQLite settlement certification</td></tr>
+                  <tr><td><code>t8_observer_certification</code></td><td><code>2026-11-29T01:33:54Z</code></td><td>2026-11-28 17:33:54 PST · Observer Gate 4 validation and SQLite settlement certification</td></tr>
                   <tr><td><strong>Full Engineering Window (<code>T_eng</code>)</strong></td><td><strong><code>1.41 hrs</code></strong></td><td><strong>1.41h from earliest feature commit to post-publication live health observation; elapsed wall time, not active builder time</strong></td></tr>
                   <tr><td><strong>Inter-Release Deploy Cadence</strong></td><td><code>4.25 hrs</code></td><td>4.25h from v6.6.9 post-publication health observation to v6.6.10 post-publication health observation</td></tr>
                   <tr><td><strong>Cross-Version Pipeline Overlap</strong></td><td><code>0.00 hrs (0.0%)</code></td><td>Not measured; no retained overlapping-run receipt. Zero is not inferred.</td></tr>
@@ -801,7 +801,7 @@
     "t5_release_pr_merged": "2026-11-29T01:03:56Z",
     "t6_release_tag_published": "2026-11-29T01:23:46Z",
     "t7_live_deploy_completed": "2026-11-29T01:27:09Z",
-    "t8_observer_certification_completed": "2026-11-29T01:31:40Z",
+    "t8_observer_certification_completed": "2026-11-29T01:33:54Z",
     "t1_pst": "2026-11-28 14:54:06 PST \u00b7 Earliest retained car-scope issue activity (#3360 opened)",
     "t2_pst": "2026-11-28 16:02:47 PST \u00b7 Earliest feature branch commit f43eef79 on PR #3363",
     "t3_pst": "2026-11-28 16:03:26 PST \u00b7 PR #3363 opened",
@@ -809,15 +809,15 @@
     "t5_pst": "2026-11-28 17:03:56 PST \u00b7 Release PR #3365 merged at 9aadcb2d0a6b39ee777aecf853d16b37265fb49b",
     "t6_pst": "2026-11-28 17:23:46 PST \u00b7 GitHub Release v6.6.10 published_at receipt",
     "t7_pst": "2026-11-28 17:27:09 PST \u00b7 Post-publication GET /api/health returned status ok and version 6.6.10",
-    "t8_pst": "2026-11-28 17:31:40 PST \u00b7 Observer Gate 4 validation and SQLite settlement certification"
+    "t8_pst": "2026-11-28 17:33:54 PST \u00b7 Observer Gate 4 validation and SQLite settlement certification"
   },
   "durations": {
     "full_engineering_window_hrs": 1.41,
     "full_engineering_window_human": "1.41h from earliest feature commit to post-publication live health observation; elapsed wall time, not active builder time",
     "authorization_to_deploy_hrs": 2.55,
     "authorization_to_deploy_human": "2.55h from earliest retained issue activity to post-publication live health observation; not an authorization-time measurement",
-    "authorization_to_certification_hrs": 2.63,
-    "authorization_to_certification_human": "2.63h from earliest retained issue activity to Gate 4 certification; not an authorization-time measurement",
+    "authorization_to_certification_hrs": 2.66,
+    "authorization_to_certification_human": "2.66h from earliest retained issue activity to Gate 4 certification; not an authorization-time measurement",
     "commit_to_merge_window_hrs": 1.02,
     "commit_to_merge_window_human": "1.02h from earliest feature commit to release PR merge",
     "inter_release_merge_cadence_hrs": 4.41,
@@ -893,6 +893,7 @@
   }
 }
       </script>
+      <!-- TANGLECLAW_CANONICAL_METRICS_END -->
       <!-- TANGLECLAW_CANONICAL_METRICS_END -->
       <!-- TANGLECLAW_CANONICAL_METRICS_END -->
       <!-- TANGLECLAW_CANONICAL_METRICS_END -->
@@ -1091,7 +1092,7 @@
 </div>
 <div class="pm-item warn" data-kaizen-id="KZ-v6610-06" data-kaizen-class="B_WORKFLOW">
 <h4>2. Live queue closeout synchronization is not evidenced</h4>
-<p>The charter requires sync-board.sh, but no final board synchronization receipt is retained here. <strong>Fix / Guardrail:</strong> record the sync result or an explicit reason it was not run in the Gate 4 evidence bundle.</p>
+<p>The initial Gate 4 dispatch omitted a board-sync receipt. The scheduled <code>sync-board.sh</code> cycle completed at <code>2026-11-29T01:32:56Z</code>, refreshed roadmap artifacts, and published settled sprint reports to <code>gh-pages</code>. <strong>Fix / Guardrail:</strong> include the scheduler completion time and publication result in the Gate 4 evidence bundle.</p>
 </div>
 <div class="pm-item warn" data-kaizen-id="KZ-v6610-07" data-kaizen-class="B_WORKFLOW">
 <h4>3. Operational telemetry coverage is incomplete</h4>
@@ -1204,7 +1205,7 @@
 <tr><td>Gate 3</td><td>PR #3365 and release workflow</td><td>Release PR merged; workflow and publication confirmed.</td></tr>
 <tr><td>Gate 4</td><td>Report validator and settleReportGate</td><td>Repository validator passes; final report settled and eight findings ingested into SQLite.</td></tr>
 </tbody></table></div></div>
-<div class="subcard"><h3>Release and verification summary</h3><p>GitHub Release <a href="https://github.com/Jason-Vaughan/TangleClaw/releases/tag/v6.6.10">v6.6.10</a> was published at 01:23:46Z. The successful release workflow ran against 9aadcb2d0a6b39ee777aecf853d16b37265fb49b, and the annotated v6.6.10 tag resolves to that same commit. At 01:27:09Z the live health endpoint returned status ok and version 6.6.10. Milestone #121 closed with all three chartered issues closed.</p><p>PR #3363 delivered the in-flight composer queue drain, stale queue retirement, mid-send draft preservation, event-record retry and thought visibility improvements. PR #3364 expanded the AI Model Usage popover. Full suite ran on GitHub Actions; this report closeout did not run the full local suite because the charter prohibits that on the host.</p><p>Open evidence gap: the charter requests <code>sync-board.sh</code>; no completion receipt was present in the closeout dispatch. Board synchronization is therefore not claimed as verified in this report.</p></div>
+<div class="subcard"><h3>Release and verification summary</h3><p>GitHub Release <a href="https://github.com/Jason-Vaughan/TangleClaw/releases/tag/v6.6.10">v6.6.10</a> was published at 01:23:46Z. The successful release workflow ran against 9aadcb2d0a6b39ee777aecf853d16b37265fb49b, and the annotated v6.6.10 tag resolves to that same commit. At 01:27:09Z the live health endpoint returned status ok and version 6.6.10. Milestone #121 closed with all three chartered issues closed.</p><p>PR #3363 delivered the in-flight composer queue drain, stale queue retirement, mid-send draft preservation, event-record retry and thought visibility improvements. PR #3364 expanded the AI Model Usage popover. Full suite ran on GitHub Actions; this report closeout did not run the full local suite because the charter prohibits that on the host.</p><p>Board synchronization is verified: the <code>sync-board.sh</code> cycle completed at <code>2026-11-29T01:32:56Z</code>; its log reports refreshed roadmap artifacts and successful publication of settled sprint reports to <code>gh-pages</code>. The status sidecar reports <code>state: ok</code> at <code>2026-11-29T01:32:56Z</code>.</p></div>
 <h3>Gate 1–4 Closeout Matrix</h3><div class="table-wrap"><table><thead><tr><th>Gate</th><th>Owner</th><th>Receipt</th><th>State</th></tr></thead><tbody><tr><td>Gate 1 · I-Gate</td><td>PRR A/B</td><td>PR #3363 R2 and #3364 R1 passed per PM; complete severity-round ledger unavailable.</td><td>PASS</td></tr><tr><td>Gate 2 · A-Gate</td><td>TC-Lane-Arc</td><td>Rulings A1327–A1332 reported approved for features and release.</td><td>PASS</td></tr><tr><td>Gate 3 · Release</td><td>TC-Lane-INT</td><td>PR #3365 merged, workflow success, release published, live health current.</td><td>PASS</td></tr><tr><td>Gate 4 · O-Gate</td><td>TC-Lane-Obsr</td><td>All-report validation and mandatory SQLite settlement completed.</td><td>PASS</td></tr></tbody></table></div>
 
     <section class="section" id="waves">
