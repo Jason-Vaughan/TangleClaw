@@ -11852,7 +11852,16 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
         { dir: 'out', text: 'tc message send tc-lane-int "ready?"', to: 'tc-lane-int' }]);
     shell.setDetail({ kind: 'conversation', view: { project: { id: 1, name: 'P' }, sessionId: 2, events: [],
       chat: { status: 'active', members: [], live: {
-        turns: [{ role: 'assistant', text: 'YOUR TURN:\n1. Review the PR.\n\nShould I proceed?' }],
+        turns: [{ role: 'assistant', text: 'YOUR TURN:\n1. Review the PR.' }],
+        // R-Gate R2 (PRR-A): `openQuestions`/`askedQuestions` read
+        // `live.questions`/`live.question` directly — NEVER derived from
+        // `turns`' own reply text — so a real YOU question needs its own
+        // field here, not just text that happens to also appear in the
+        // chat transcript (which the PREVIOUS version of this test only
+        // ever proved incidentally, via root.innerHTML matching the
+        // reply's own rendered prose, not the Waiting-on panel's actual
+        // #v6ChatQuestion recognition of it).
+        questions: ['Should I proceed?'],
         switchboard: [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' },
           { dir: 'out', text: 'tc message send tc-lane-int "ready?"', to: 'tc-lane-int' }]
       } } } });
@@ -11863,6 +11872,13 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
     // seeded content below never rendered — assert the real seeded text
     // instead, so the later `doesNotMatch` checks are provably before/after.
     assert.match(root.innerHTML, /Review the PR\./, 'the ToDo item should render');
+    // #v6ChatQuestion's own bare id-stand-in node (this mini-DOM's flat
+    // id-parsing) starts with an empty .innerHTML of its own until a
+    // TARGETED paint (`paintQuestions()`) explicitly assigns to it — the
+    // initial full render's content lives only in `root.innerHTML`'s raw
+    // string, same convention this file's own poll-vs-full-render comments
+    // already document elsewhere. Checked there before the click; the own
+    // node's `.innerHTML` is what's checked AFTER, once a real paint has run.
     assert.match(root.innerHTML, /Should I proceed\?/, 'the YOU question should render');
     assert.match(root.innerHTML, /queued while busy/, 'the AI queue item should render');
     assert.match(root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'the Fleet items should render');
