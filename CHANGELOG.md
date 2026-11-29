@@ -4,6 +4,11 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.6.11] - 2026-11-28
+
+### Fixed
+- The engine-error pane monitor and engine-health probe loop now read tmux panes asynchronously, preventing synchronous subprocess spawns from blocking dashboard and API requests during periodic checks at 30+ active sessions. `capturePane` also avoids two redundant `has-session` spawns per call (#3369).
+
 ## [6.6.10] - 2026-11-28
 
 ### Fixed
