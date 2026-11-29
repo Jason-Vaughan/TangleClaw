@@ -61,7 +61,7 @@
       "sections": [
         { "anchor": "engine-guide", "heading": "Engine Guide" },
         { "anchor": "how-engines-work", "heading": "How Engines Work" },
-        { "anchor": "built-in-engines", "heading": "Built-in Engines", "summary": "Claude Code, Codex, Aider, Antigravity, Grok Build, OpenClaw." },
+        { "anchor": "built-in-engines", "heading": "Built-in Engines", "summary": "Claude Code, Codex, Aider, Antigravity, OpenClaw." },
         { "anchor": "engine-detection", "heading": "Engine Detection" },
         { "anchor": "creating-a-custom-engine-profile", "heading": "Creating a Custom Engine Profile", "summary": "The engine profile JSON fields, detection strategies, capabilities, launch sequences." },
         { "anchor": "config-file-generation", "heading": "Config File Generation" },

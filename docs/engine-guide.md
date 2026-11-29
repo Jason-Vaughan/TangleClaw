@@ -64,7 +64,7 @@ Engine profiles live in `~/.tangleclaw/engines/`. TangleClaw ships with six buil
 - **Login**: `grok login --device-auth` (device-code OAuth; the default `grok login` opens a browser instead)
 - **Interaction model**: Session-based (spawns in tmux)
 - **Config file**: `AGENTS.md` (Markdown, project root), written as a **managed block** via the same `antigravity-md` generator Antigravity uses — Grok Build shares the `AGENTS.md` multi-vendor convention, so TangleClaw splices only its own `BEGIN:tangleclaw`/`END:tangleclaw` region and leaves the rest of the file untouched.
-- **Slash commands**: None
+- **Slash commands**: `/help` (browse commands and shortcuts), `/clear` (start a new session), `/compact` (compact conversation history), `/model` (switch the active model) — one of dozens the real CLI ships (verified against [docs.x.ai/build/modes-and-commands](https://docs.x.ai/build/modes-and-commands); `/help` lists the full set)
 - **Launch modes**: Interactive (default), Bypass (`--always-approve`, isolated environments only — same "eyes open" posture as the other engines' bypass modes)
 - **Models**: `grok-4.7` (default) with `low`/`medium`/`high`/`xhigh` reasoning effort, read from the installed CLI's own model roster
 - **Capabilities**: Prime prompt, config file, wake signature (live-measured on the installed `grok` CLI's own tmux pane — see `wake` below)
