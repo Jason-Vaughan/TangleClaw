@@ -4984,10 +4984,21 @@ describe('tcV6ExtractLiveTurns recognizes Grok (#3374)', () => {
     ]);
   });
 
-  it('strips a trailing wall-clock time from the echoed prompt row', () => {
-    const out = run(['❯ fix the button 2:34 PM', 'Done.']);
+  it('strips a right-aligned trailing wall-clock time from the echoed prompt row', () => {
+    const out = run(['❯ fix the button                                                    2:34 PM', 'Done.']);
     assert.deepEqual(out.turns, [
       { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
+
+  // #3374 R-Gate R2 (PRR-B): a single-space-prefixed time at the end of a GENUINE user prompt
+  // ("schedule this for 8:43 PM") must survive — only 2+ spaces of real right-column padding
+  // means chrome, same threshold the assistant/thought-line strip already uses.
+  it('never strips a single-space natural time from a genuine Grok user prompt', () => {
+    const out = run(['❯ schedule this for 8:43 PM', 'Done.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'schedule this for 8:43 PM' },
       { role: 'assistant', text: 'Done.' }
     ]);
   });

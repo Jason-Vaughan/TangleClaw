@@ -3285,11 +3285,16 @@
       if (prompt && !indented) {
         flush();
         block = null;
-        // #3374: Grok's own echoed prompt row carries a trailing wall-clock
-        // time ("fix the button 2:34 PM") no other engine's prompt echo
-        // does — stripped before `said` becomes the recognized user text,
-        // never kept as part of it.
-        const said = (engine === 'grok' ? prompt[1].replace(/\s+\d{1,2}:\d{2}\s*[AP]M\s*$/i, '') : prompt[1]).trim();
+        // #3374 (R-Gate R2, PRR-B): Grok's own echoed prompt row carries a
+        // right-aligned trailing wall-clock time ("fix the button
+        // 2:34 PM") no other engine's prompt echo does — stripped before
+        // `said` becomes the recognized user text, never kept as part of
+        // it. Requires 2+ spaces of real right-column padding, same as
+        // the assistant/thought-line strip below, so a genuine user
+        // prompt that happens to end in a single-space time ("schedule
+        // this for 8:43 PM") is never mistaken for the chrome and loses
+        // its own real content.
+        const said = (engine === 'grok' ? prompt[1].replace(/ {2,}\d{1,2}:\d{2}\s*[AP]M\s*$/i, '') : prompt[1]).trim();
         // An empty prompt is the input box the engine always draws, not the
         // operator speaking: it neither ends nor starts anything. Codex's
         // own input box is never empty -- it draws its placeholder text
