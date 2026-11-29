@@ -110,12 +110,18 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
     (`efforts`/`defaultEffort`) a cumulative Critic review found: nothing reads them (the real
     effort axis is `ENGINE_EFFORT.grok`), and they contradicted the adjacent authoritative
     comment.
-  - `node --test test/engines.test.js test/engine-models.test.js test/v6-f2-code-doc-parity.test.js
-    test/profile-reconciler.test.js test/transcript.test.js test/v6-b2-conversation-layer.test.js
-    test/api-service-token.test.js`: 689 pass, 0 fail (every guard/behavior pair added in review
-    verified to fail without its respective fix: the GET-route no-op, the Grok/Aider adapter
-    registrations, Aider's stale-echo observation). `node scripts/test-stage.js 1`: green.
-    Full-suite verification via the remote testament pool. CI also runs the full suite.
+  - Round 3 (CI run 46230785637 on the R2 head): fixed 3 stale parity-list assertions CI caught
+    that this car's own changes needed to update but hadn't — `test/engine-wake-profiles.test.js`
+    (the live-probed engine set now includes `grok`), `test/launch-binding-routes.test.js`
+    (`POST /api/service-token/rotate` belongs in `SIGNED_IN_OPERATOR`), and
+    `test/signed-in-operator-routes.test.js` (`classA()` needed a real request for the same
+    route).
+  - `node --test` across the 10 affected test files: 792 pass, 0 fail (every guard/behavior pair
+    added in review verified to fail without its respective fix: the GET-route no-op, the
+    Grok/Aider adapter registrations, Aider's stale-echo observation). `node scripts/test-stage.js
+    1`: green. A fresh GitHub Actions CI run against the R3 head (46232545714) passed clean —
+    35,284 tests, 0 failures, 0 errors — and its JUnit artifact is recorded as this car's test
+    evidence.
 
 ## 2026-11-29 — Async tmux pane reads for the engine-error monitor and engine-health probe loop, Car V6611-W1-A
 
