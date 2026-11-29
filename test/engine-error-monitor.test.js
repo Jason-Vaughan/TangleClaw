@@ -96,6 +96,44 @@ describe('engine-error-monitor — pane reads', () => {
     monitor.start({ intervalMs: 60000 });
     monitor.stop();
   });
+
+  // #3369: capturePane is now awaited, so a tick scanning many sessions
+  // can take longer than the 4s tick cadence. These two tests pin the
+  // overlap and generation guards that keep a slow tick from racing the
+  // next scheduled one, or from mutating state a mid-flight stop() cleared.
+  it('a second tick while the first is still awaiting capturePane is a no-op (in-flight guard)', async () => {
+    let releaseFirst;
+    let captures = 0;
+    monitor._internal.listLiveAll = () => [tmuxSession(1)];
+    monitor._internal.capturePane = () => {
+      captures += 1;
+      return new Promise((resolve) => { releaseFirst = () => resolve({ lines: ['ok'] }); });
+    };
+    const firstTick = monitor._internal.tick();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(captures, 1, 'the first tick started its capture');
+    const secondTick = monitor._internal.tick();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(captures, 1, 'a tick already in flight blocks a second one from starting its own capture');
+    releaseFirst();
+    await firstTick;
+    await secondTick;
+    assert.deepEqual(observed.map((o) => o.id), [1], 'the in-flight tick still completed its own scan exactly once');
+  });
+
+  it('stop() mid-tick is honored: the tick abandons itself instead of mutating state stop() just cleared', async () => {
+    let releaseCapture;
+    monitor._internal.listLiveAll = () => [tmuxSession(2)];
+    monitor._internal.capturePane = () => new Promise((resolve) => { releaseCapture = () => resolve({ lines: ['ok'] }); });
+    const tick = monitor._internal.tick();
+    await new Promise((r) => setImmediate(r));
+    assert.ok(releaseCapture, 'the capture is in flight');
+    monitor.stop();
+    releaseCapture();
+    await tick;
+    assert.deepEqual(observed, [], 'the stale tick never observed engine errors for state stop() already cleared');
+    assert.deepEqual(forgotten, [], 'and never called forgetEngineErrors either');
+  });
 });
 
 describe('pane output cannot request or open a wrap (#2027)', () => {
