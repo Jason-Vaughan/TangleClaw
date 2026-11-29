@@ -22,7 +22,7 @@ export default function Home() {
     },
     {
       title: "Coordinate across AI engines",
-      desc: "Medusa connects Claude Code, Codex, Antigravity, Aider and OpenClaw. Engine profiles declare what each integration can actually do."
+      desc: "Medusa connects Claude Code, Codex, Antigravity, Grok Build, Aider and OpenClaw. Engine profiles declare what each integration can actually do."
     },
     {
       title: "Governance that improves",
@@ -69,7 +69,7 @@ export default function Home() {
     { title: "Multi-agent fleet architecture", desc: "Versioned, portable Fleet Packs define a fleet once — PM, Architect, parallel Builders, dual reviewers, Integrator, Observer — reusable for software teams and non-SDLC fleets alike." },
     { title: "Conversation-first workspace", desc: "A unified chat surface, a collapsible raw-CLI terminal view, a Sprints & Cars board, a Charter & Roadmap drawer, an interactive Sprint Reports hub, and a project/fleet wizard." },
     { title: "Autonomous release trains", desc: "File-disjoint parallel waves, idle-builder look-ahead onto the next version, and a 4-gate merge broker pinned to the exact commit SHA before anything merges." },
-    { title: "Cross-engine orchestration", desc: "Claude, Codex, Antigravity and Aider run side by side over the Medusa switchboard, with live per-provider quota probing and delegate failover." },
+    { title: "Cross-engine orchestration", desc: "Claude, Codex, Antigravity, Grok Build and Aider run side by side over the Medusa switchboard, with live per-provider quota probing and delegate failover." },
     { title: "Governed continuity", desc: "Generation-bound continuity capsules, managed coordinator rotations, and structured session wraps that survive context clears and machine restarts." },
     { title: "Local-first security", desc: "Ephemeral launch-secret scrubbing, shared-document locking and attestation, PortHub collision prevention, and Tailscale/MagicDNS remote control — all on your own hardware." }
   ];
@@ -156,6 +156,8 @@ export default function Home() {
               <span>Codex</span>
               <span>&middot;</span>
               <span>Antigravity</span>
+              <span>&middot;</span>
+              <span>Grok Build</span>
               <span>&middot;</span>
               <span>Aider</span>
               <span>&middot;</span>
