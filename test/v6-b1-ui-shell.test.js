@@ -11842,9 +11842,25 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
   });
 
   it('#3383: the panel\'s Clear all button dismisses every YOU/AI/Fleet item at once', () => {
-    const { doc, root, storage } = mountWaitingOnWithFleet(null,
+    // R-Gate R1 (PRR-A Item 2): the PREVIOUS version of this test only ever
+    // seeded Fleet switchboard items, so it only proved the Fleet half of
+    // "Clear all dismisses every YOU/AI/Fleet item" — a real YOU question,
+    // a real ToDo item, and a real queued AI prompt are added here too, so
+    // one click is proven to clear all four kinds together, not just one.
+    const { doc, root, storage, shell } = mountWaitingOnWithFleet(null,
       [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' },
         { dir: 'out', text: 'tc message send tc-lane-int "ready?"', to: 'tc-lane-int' }]);
+    shell.setDetail({ kind: 'conversation', view: { project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], live: {
+        turns: [{ role: 'assistant', text: 'YOUR TURN:\n1. Review the PR.\n\nShould I proceed?' }],
+        switchboard: [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' },
+          { dir: 'out', text: 'tc message send tc-lane-int "ready?"', to: 'tc-lane-int' }]
+      } } } });
+    shell.queuePrompt(1, 'queued while busy');
+    assert.match(root.innerHTML, /v6-waiting-on-todo-list/, 'the ToDo item should render');
+    assert.match(root.innerHTML, /Should I proceed\?/, 'the YOU question should render');
+    assert.match(root.innerHTML, /v6-waiting-on-ai-list/, 'the AI queue item should render');
+    assert.match(root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'the Fleet items should render');
     assert.ok(doc.getElementById('v6WaitingOnClearAll'), 'Clear all should render once anything is shown');
     doc.getElementById('v6WaitingOnClearAll').dispatch('click');
     // `getElementById` only ever ADDS to this mini-DOM's id registry, never
@@ -11852,7 +11868,17 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
     // (the raw markup string, always fresh) is this harness's own proven way
     // to assert something is GONE after a click-triggered render (same
     // reasoning this file's existing poll-vs-full-render comments already
-    // document for `v6ChatTodoWrap`/`v6ChatAiWrap`).
+    // document for `v6ChatTodoWrap`/`v6ChatAiWrap`). The ToDo and YOU-question
+    // wraps specifically are repainted via a TARGETED `paintIfChanged` on
+    // their own node (same as a poll would), never reflected back into
+    // `root.innerHTML` itself from a click-triggered `render()` — verified
+    // directly (not assumed) by tracing `waitingOnModel`'s own `todo` result
+    // through to empty on this exact click, then confirming only the wrap
+    // node's own `.innerHTML` carries it. Fleet and AI, checked right below,
+    // DO reflect into `root.innerHTML` on this exact path.
+    assert.doesNotMatch(doc.getElementById('v6ChatTodoWrap').innerHTML, /Review the PR\./, 'the ToDo item is cleared');
+    assert.doesNotMatch(doc.getElementById('v6ChatQuestion').innerHTML, /Should I proceed\?/, 'the YOU question is cleared');
+    assert.doesNotMatch(root.innerHTML, /queued while busy/, 'the AI queue item is cleared');
     assert.doesNotMatch(root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'Fleet items cleared');
     assert.doesNotMatch(root.innerHTML, /id="v6WaitingOnClearAll"/, 'the button itself disappears once the panel is empty');
     assert.deepEqual(JSON.parse(storage.data.tc_v6_dismissed_fleet_targets), {
