@@ -460,6 +460,68 @@ describe('tmux', () => {
         try { tmux.killSession(testSession); } catch (_) {}
       }
     });
+
+    // Driven through `tmux._async.execFile` (the same seam
+    // test/tmux-read-pane-async.test.js's readPaneAsync tests use), since
+    // neither of these two shapes is reachable with a real session: a TCC
+    // attach-proxy pane needs a real TCC-authorized server bootstrap
+    // (out of this car's file envelope), and the Antigravity survey prompt
+    // needs the real CLI. The real tmux binary never actually runs in
+    // either of these two tests.
+    it('resolves a TCC attach-proxy pane to the real session on TCC_SOCKET, for both display-message reads and the capture itself', async () => {
+      const saved = tmux._async.execFile;
+      const respond = (args) => {
+        if (args[0] === 'has-session') return '';
+        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{alternate_on},#{pane_current_command}')) return '1,tmux'; // the proxy shape
+        if (args[0] === '-L' && args.includes('#{alternate_on}')) return '0'; // the real session, not in alt screen
+        if (args[0] === '-L' && args.includes('capture-pane')) return 'captured-on-tcc-socket';
+        throw new Error(`unexpected tmux args: ${JSON.stringify(args)}`);
+      };
+      tmux._async.execFile = (file, args, options, callback) => {
+        process.nextTick(() => {
+          try { callback(null, respond(args)); } catch (err) { callback(err); }
+        });
+      };
+      try {
+        const result = await tmux.capturePaneAsync('fake-tcc-session', { full: true, timeout: 5000 });
+        assert.deepEqual(result, { lines: ['captured-on-tcc-socket'], alternateScreen: false });
+      } finally {
+        tmux._async.execFile = saved;
+      }
+    });
+
+    it('dismisses the Antigravity survey prompt and re-captures once, same as the sync version', async () => {
+      const saved = tmux._async.execFile;
+      let captureCalls = 0;
+      let sawDismissKey = false;
+      const respond = (args) => {
+        if (args[0] === 'has-session') return '';
+        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash'; // not a proxy
+        if (args[0] === 'send-keys') { sawDismissKey = args.includes('0'); return ''; }
+        if (args[0] === 'capture-pane') {
+          captureCalls += 1;
+          return captureCalls === 1
+            ? "Help us improve: [1] Good [2] Fine [3] Bad [0] Skip\nHow's the CLI experience so far?"
+            : 'normal prompt restored';
+        }
+        throw new Error(`unexpected tmux args: ${JSON.stringify(args)}`);
+      };
+      tmux._async.execFile = (file, args, options, callback) => {
+        process.nextTick(() => {
+          try { callback(null, respond(args)); } catch (err) { callback(err); }
+        });
+      };
+      try {
+        const result = await tmux.capturePaneAsync('fake-survey-session', { full: true, timeout: 5000 });
+        assert.deepEqual(result.lines, ['normal prompt restored']);
+        assert.equal(captureCalls, 2, 'captured once, dismissed the survey, then re-captured once');
+        assert.ok(sawDismissKey, 'sent the dismiss key ("0") before re-capturing');
+      } finally {
+        tmux._async.execFile = saved;
+      }
+    });
   });
 
   describe('cursorInfo - error cases (#1103)', () => {

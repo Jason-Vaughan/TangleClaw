@@ -76,11 +76,20 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
     `execFileSync('tmux', ...)` calls were creating/reading sessions on this process's own
     ambient tmux server instead of the true default one `lib/tmux.js` strips `TMUX` to target,
     so 2 of its own `describe` blocks failed whenever the suite ran from inside any tmux pane.
-  - 8 net new regression tests added across `test/tmux.test.js`, `test/engine-error-monitor.test.js`
-    and `test/engine-health.test.js` (both guard pairs verified to fail without their respective
-    fix). `node --test test/engine-error-monitor.test.js test/engine-health.test.js
-    test/tmux.test.js`: 203 pass, 0 fail. `node scripts/test-stage.js 1`: green. Full-suite
-    verification runs on CI per this sprint's Host CPU Guardrail.
+  - 10 net new regression tests added across `test/tmux.test.js`, `test/engine-error-monitor.test.js`
+    and `test/engine-health.test.js`, including a stubbed-`tmux._async.execFile` pair covering
+    `capturePaneAsync`'s TCC attach-proxy resolution and its Antigravity survey auto-dismiss —
+    neither had async-specific coverage, and both are previously-real bug classes in this exact
+    file. All 4 guard/behavior pairs added in review verified to fail without their respective
+    fix. Also: `probeTmuxEngineAsync` now tracks a single deadline across both its sequential
+    calls instead of applying the full timeout to each (worst case was up to 2x the documented
+    budget); `_ensureMinWindowWidthAsync` is called via `module.exports.x()` like every sibling,
+    restoring this file's stubbability convention; both new overlap guards (`_running`,
+    `_probeInFlight`) now log a warning when they skip a tick/round, so sustained overload has a
+    diagnostic signal instead of a silent cadence degradation. `node --test
+    test/engine-error-monitor.test.js test/engine-health.test.js test/tmux.test.js`: 205 pass,
+    0 fail. `node scripts/test-stage.js 1`: green. Full-suite verification runs on CI per this
+    sprint's Host CPU Guardrail.
 
 ## 2026-11-28 — Fleet Shell chat reliability and AI usage visibility, Wave 2 v6.6.10
 
