@@ -488,7 +488,19 @@ describe('model-status', () => {
       </channel></rss>`;
       const result = modelStatus._parseRssIncidents(xml, { productName: 'Grok' });
       assert.equal(result.status, 'partial_outage');
-      assert.equal(result.message, '[Grok Build] Elevated errors affecting chat and agent requests');
+      assert.equal(result.message, 'Elevated errors affecting chat and agent requests');
+    });
+
+    it('a title with no leading bracketed label passes through unchanged', () => {
+      const xml = `<rss><channel>
+        <item>
+          <title>Elevated errors affecting chat and agent requests</title>
+          <description><![CDATA[<h3>Status: INVESTIGATING</h3><p>Severity: outage</p>]]></description>
+          <category>outage</category>
+        </item>
+      </channel></rss>`;
+      const result = modelStatus._parseRssIncidents(xml, {});
+      assert.equal(result.message, 'Elevated errors affecting chat and agent requests');
     });
 
     it('escalates to major_outage when the active item is also critical', () => {

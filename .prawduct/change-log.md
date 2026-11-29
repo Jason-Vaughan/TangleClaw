@@ -69,8 +69,11 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
     non-outage active case (→ `degraded`), a different-product item correctly ignored when
     `productName` is `'Grok'`, case-insensitive substring matching against a longer real
     title, malformed/non-XML input (→ `unknown`), and `grok.json`'s own `statusPage` shape.
-  - `node --test test/model-status.test.js test/engines.test.js`: 280 pass, 0 fail.
-    `node scripts/test-stage.js 1`: green.
+  - Round 2 (R-Gate R1 fix dispatch): per issue #3384's own text ("with the item `<title>`
+    (stripped of leading `[...]` prefix or clean text) as `message`"), strip a leading
+    bracketed label from the extracted title before using it as `message`.
+  - `node --test test/model-status.test.js test/engines.test.js`: 281 pass, 0 fail (the
+    prefix-strip fix verified to fail without it). `node scripts/test-stage.js 1`: green.
 
 ## 2026-11-29 — Native Grok Build engine, Aider per-seat model selection, service-token auth gate, Car V670-W1-A
 
