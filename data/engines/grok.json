@@ -99,5 +99,5 @@
       }
     }
   },
-  "statusPage": null
+  "statusPage": { "adapter": "rss-incidents", "url": "https://status.x.ai/feed.xml", "productName": "Grok" }
 }
