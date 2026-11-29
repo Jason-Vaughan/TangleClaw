@@ -701,7 +701,7 @@
                   <tr><td><code>t5_release_pr_merged</code></td><td><code>2026-11-29T03:33:39Z</code></td><td>2026-11-28 19:33:39 PST · PR #3371 merged as release SHA ac070c711392b14aac2748ed18500bac3aa5b8d3</td></tr>
                   <tr><td><code>t6_release_tag_published</code></td><td><code>2026-11-29T03:52:10Z</code></td><td>2026-11-28 19:52:10 PST · GitHub Release v6.6.11 published_at</td></tr>
                   <tr><td><code>t7_live_deploy_completed</code></td><td><code>2026-11-29T03:53:57Z</code></td><td>2026-11-28 19:53:57 PST · Post-publication GET /api/health: status ok, version 6.6.11</td></tr>
-                  <tr><td><code>t8_observer_certification</code></td><td><code>2026-11-29T03:58:29Z</code></td><td>2026-11-28 19:58:29 PST · Observer report validation and Gate 4 SQLite settlement</td></tr>
+                  <tr><td><code>t8_observer_certification</code></td><td><code>2026-11-29T04:02:21Z</code></td><td>2026-11-28 20:02:21 PST · Observer report validation and Gate 4 SQLite settlement</td></tr>
                   <tr><td><strong>Full Engineering Window (<code>T_eng</code>)</strong></td><td><strong><code>1.08 hrs</code></strong></td><td><strong>1.08h from earliest feature commit to post-publication live health observation; elapsed wall time, not builder-active time</strong></td></tr>
                   <tr><td><strong>Inter-Release Deploy Cadence</strong></td><td><code>2.45 hrs</code></td><td>2.45h between post-publication health observations for v6.6.10 and v6.6.11</td></tr>
                   <tr><td><strong>Cross-Version Pipeline Overlap</strong></td><td><code>Unavailable</code></td><td>Unavailable; no retained overlapping-run receipt. Zero is not inferred.</td></tr>
@@ -802,7 +802,7 @@
     "t5_release_pr_merged": "2026-11-29T03:33:39Z",
     "t6_release_tag_published": "2026-11-29T03:52:10Z",
     "t7_live_deploy_completed": "2026-11-29T03:53:57Z",
-    "t8_observer_certification_completed": "2026-11-29T03:58:29Z",
+    "t8_observer_certification_completed": "2026-11-29T04:02:21Z",
     "t1_pst": "2026-11-28 18:09:25 PST \u00b7 Issue #3369 created",
     "t2_pst": "2026-11-28 18:48:55 PST \u00b7 Earliest PR #3370 feature commit 37e107e7",
     "t3_pst": "2026-11-28 18:51:26 PST \u00b7 PR #3370 opened",
@@ -810,15 +810,15 @@
     "t5_pst": "2026-11-28 19:33:39 PST \u00b7 PR #3371 merged as release SHA ac070c711392b14aac2748ed18500bac3aa5b8d3",
     "t6_pst": "2026-11-28 19:52:10 PST \u00b7 GitHub Release v6.6.11 published_at",
     "t7_pst": "2026-11-28 19:53:57 PST \u00b7 Post-publication GET /api/health: status ok, version 6.6.11",
-    "t8_pst": "2026-11-28 19:58:29 PST \u00b7 Observer report validation and Gate 4 SQLite settlement"
+    "t8_pst": "2026-11-28 20:02:21 PST \u00b7 Observer report validation and Gate 4 SQLite settlement"
   },
   "durations": {
     "full_engineering_window_hrs": 1.08,
     "full_engineering_window_human": "1.08h from earliest feature commit to post-publication live health observation; elapsed wall time, not builder-active time",
     "authorization_to_deploy_hrs": 1.74,
     "authorization_to_deploy_human": "1.74h from earliest retained issue activity to post-publication health; not an authorization-time measurement",
-    "authorization_to_certification_hrs": 1.82,
-    "authorization_to_certification_human": "1.82h from earliest retained issue activity to Gate 4; not an authorization-time measurement",
+    "authorization_to_certification_hrs": 1.88,
+    "authorization_to_certification_human": "1.88h from earliest retained issue activity to Gate 4; not an authorization-time measurement",
     "commit_to_merge_window_hrs": 0.75,
     "commit_to_merge_window_human": "0.75h from first feature commit to release PR merge",
     "inter_release_merge_cadence_hrs": 2.5,
@@ -890,6 +890,8 @@
   }
 }
       </script>
+      <!-- TANGLECLAW_CANONICAL_METRICS_END -->
+      <!-- TANGLECLAW_CANONICAL_METRICS_END -->
       <!-- TANGLECLAW_CANONICAL_METRICS_END -->
       <!-- TANGLECLAW_CANONICAL_METRICS_END -->
       <div class="section-header">
@@ -1083,8 +1085,12 @@
 <p>The dispatch reports 113/113 release-parity tests while PR #3371 body reports 115 across six release/versioning files. No matching run artifact was attached to reconcile the two totals. <strong>Fix / Guardrail:</strong> attach workflow/test command and run receipt for every reported count.</p>
 </div>
 <div class="pm-item warn" data-kaizen-id="KZ-v6611-08" data-kaizen-class="B_WORKFLOW">
-<h4>4. Operational timing and defect telemetry are incomplete</h4>
+<h4>5. Operational timing and defect telemetry are incomplete</h4>
 <p>No retained per-lane active-time, operator intervention, retry/rebase, role-token, or independent post-merge defect-audit receipts were supplied. <strong>Fix / Guardrail:</strong> retain event-source ledgers or label metrics unavailable; do not infer zeros.</p>
+</div>
+<div class="pm-item warn" data-kaizen-id="KZ-v6611-09" data-kaizen-class="B_WORKFLOW">
+<h4>6. Initial closeout draft omitted the board-sync receipt</h4>
+<p>The charter-required <code>roadmap-board/sync-board.sh</code> completed on 2026-11-29; its log records roadmap generation and atomic cache publication at 20:00:26 PST, followed by sanitized roadmap and sprint report publication to <code>gh-pages</code>. The initial closeout draft did not include that receipt. <strong>Fix / Guardrail:</strong> include the sync completion and public publication receipt in the final report and PM handoff.</p>
 </div>
 </div></div>
       <h3 style="margin:20px 0 10px;">4-Gate Release Verification Matrix (Rule #283.5)</h3>
@@ -1182,6 +1188,7 @@
 <tr><td>PRR severity totals</td><td>Selected rulings only</td><td>Complete per-round B/W/N counts unavailable.</td></tr>
 <tr><td>Role/model token totals</td><td>No token ledger</td><td>Unavailable; schema estimate is not metered usage.</td></tr>
 <tr><td>Post-merge defect audit</td><td>No independent audit receipt</td><td>Unavailable; health checks establish version/service health, not defect absence.</td></tr>
+<tr><td>Board sync</td><td>Charter sync-board.sh log + gh-pages publish</td><td>Completed; roadmap cache atomically published at 20:00:26 PST and sanitized roadmap and sprint reports published to gh-pages.</td></tr>
 <tr><td>Gate 1</td><td>PM dispatch</td><td>PR #3370 R1 and PR #3371 R1 reported PASS B=0/W=0; no complete review-round ledger supplied.</td></tr>
 <tr><td>Gate 2</td><td>PM dispatch</td><td>Rulings A1334–A1337 reported approved.</td></tr>
 <tr><td>Gate 3</td><td>Release PR/workflow/release</td><td>PR #3371 merged, release workflow succeeded, tag and live health match.</td></tr>
