@@ -2,6 +2,7 @@
 
 ## Current release
 
+- [v6.7.0 — Native xAI Grok Build engine support](v6.7.0.md)
 - [v6.6.11 — Asynchronous engine monitors and event-loop responsiveness](v6.6.11.md)
 - [v6.6.10 — Fleet Shell chat reliability and AI usage visibility](v6.6.10.md)
 - [v6.6.9 — Fleet sprint visibility and Fleet Shell reliability](v6.6.9.md)

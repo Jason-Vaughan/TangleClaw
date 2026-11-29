@@ -18,7 +18,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
 </p>
 
-**Latest release:** `v6.6.11` — “keeps periodic engine checks from blocking dashboard and API requests” ([release status](docs/releases/v6.6.11.md) · [📊 **Autonomous Sprint Reports Hub**](https://jason-vaughan.github.io/TangleClaw/reports/) · [`v6.6.11` Sprint Report](https://jason-vaughan.github.io/TangleClaw/reports/v6.6.11/) · [`v5.68.0–v5.71.0` 4-Sprint Kaizen Retrospective](https://jason-vaughan.github.io/TangleClaw/reports/v5.68.0-v5.71.0-retrospective/)).
+**Latest release:** `v6.7.0` — “adds native xAI Grok Build support across the engine, usage meters and V6 shell” ([release status](docs/releases/v6.7.0.md) · [📊 **Autonomous Sprint Reports Hub**](https://jason-vaughan.github.io/TangleClaw/reports/) · [`v6.7.0` Sprint Report](https://jason-vaughan.github.io/TangleClaw/reports/v6.7.0/) · [`v5.68.0–v5.71.0` 4-Sprint Kaizen Retrospective](https://jason-vaughan.github.io/TangleClaw/reports/v5.68.0-v5.71.0-retrospective/)).
 
 One AI coding agent is easy. Five are not. They forget what the last session decided, edit the same files, fight over the same ports, and wait silently for an answer you did not know they needed. You end up watching terminals.
 
@@ -36,7 +36,7 @@ TangleClaw is the layer above the agents that deals with that. It runs on your o
 - **Fewer collisions.** A built-in port registry refuses a port another project holds, and each session knows which project it owns, so work that belongs to another project's session is flagged before it happens.
 - **A dashboard on any device.** Launch, watch and steer sessions from a browser or an installed phone app, behind a login and TLS that first-run setup configures for you.
 
-It works with **Claude Code, Codex, Antigravity and Aider** locally, and with OpenClaw sessions on a remote host. You write your instructions once and TangleClaw produces each engine's own configuration.
+It works with **Claude Code, Codex, Antigravity, Aider and xAI Grok Build** locally, and with OpenClaw sessions on a remote host. You write your instructions once and TangleClaw produces each engine's own configuration.
 
 ### What it is not
 
@@ -52,7 +52,7 @@ TangleClaw is developed with TangleClaw. Its own Builder, Project Manager and re
 
 ```bash
 # macOS. What the installer does, and what you need first: Quick Start, below
-git clone --branch v6.6.11 https://github.com/Jason-Vaughan/TangleClaw.git
+git clone --branch v6.7.0 https://github.com/Jason-Vaughan/TangleClaw.git
 cd TangleClaw && ./deploy/install.sh
 ```
 
@@ -72,7 +72,7 @@ Then open the dashboard, finish the short first-run setup, and launch a session 
 | **Multi-agent fleet architecture** | Versioned, portable Fleet Packs (`FleetPack v1alpha1`) define a fleet once — PM coordinator, Architect, parallel Builders, dual reviewers, Integrator, Observer — reusable for SDLC fleets and non-SDLC fleets (creative studios, research cells, solo workspaces) alike. |
 | **Conversation-first workspace** | A unified chat surface with rich link previews, a collapsible raw-CLI/interactive terminal view, a Sprints & Cars board, a Charter & Roadmap drawer, an interactive Sprint Reports hub, and a project/fleet creation wizard. |
 | **Autonomous release trains** | File-disjoint parallel waves across lanes, idle-builder look-ahead onto the next version while the current one is in review, and a 4-gate merge broker (Architect, Observer, Reviewer, CI) pinned to the exact commit SHA before anything merges. |
-| **Cross-engine orchestration** | Claude Code, Codex, Antigravity and Aider run side by side over the Medusa switchboard, with live per-provider quota probing, reset countdowns, and delegate failover. |
+| **Cross-engine orchestration** | Claude Code, Codex, Antigravity, Aider and Grok Build run side by side over the Medusa switchboard, with live per-provider quota probing, reset countdowns, and delegate failover. |
 | **Governed continuity** | Generation-bound continuity capsules, managed coordinator rotations, and structured session wraps that survive context clears, engine switches, and machine restarts. |
 | **Local-first security** | Ephemeral launch-secret scrubbing, shared-document locking and attestation, PortHub collision prevention, and Tailscale/MagicDNS remote and mobile control — all on your own hardware. |
 
@@ -80,7 +80,7 @@ Then open the dashboard, finish the short first-run setup, and launch a session 
 
 - **Persistent sessions** — AI engine sessions run in tmux, surviving network drops, device switches, and reconnects. Close your laptop, switch devices, pick up where you left off
 - **Session continuity** — every session ends with a structured wrap: a per-session summary, an updated project changelog, and a resume prime so the next session starts with "we left off at X — continue?" instead of a cold open. Full transcripts are snapshotted at wrap and everything is searchable from a per-project **Session History & Search** drawer — filter by date, tags, type, or files touched, then drill from summary into the raw transcript
-- **Four local engines, plus remote OpenClaw** — [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Antigravity](https://antigravity.google/) (Google's Gemini CLI successor), and [Aider](https://aider.chat) run locally; [OpenClaw](https://github.com/Jason-Vaughan/OpenClaw) sessions run on a remote host and attach through its connection registry. Write rules once — TangleClaw generates engine-native config so every agent gets the same instructions
+- **Five local engines, plus remote OpenClaw** — [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Antigravity](https://antigravity.google/) (Google's Gemini CLI successor), [Aider](https://aider.chat), and [xAI Grok Build](https://x.ai/cli) run locally; [OpenClaw](https://github.com/Jason-Vaughan/OpenClaw) sessions run on a remote host and attach through its connection registry. Write rules once — TangleClaw generates engine-native config so every agent gets the same instructions
 - **Launch mode selector** — pick a permission mode when you start a session: Interactive, Accept Edits, Plan Only, Auto, or Bypass. The mode propagates to the engine natively, including remote OpenClaw sessions via ClawBridge
 - **Secure remote access** — a reversible [Caddy ingress](deploy/INGRESS.md), set up for you during first-run setup, puts TLS and a password gate in front of everything (dashboard, terminals, APIs), with a break-glass admin reset and machine-to-machine **service tokens** so other projects' scripts can still call the PortHub and shared-docs APIs
 - **Project Master** — a persistent, fleet-aware assistant session (🧠 in the header) that sees cross-project status: what's running, what's idle, what shipped. Available as a landing-page pane and an in-session drawer
@@ -119,6 +119,7 @@ Then open the dashboard, finish the short first-run setup, and launch a session 
 - **Session memory** — file-based, per-project memory at `.tangleclaw/memories/` with a `MEMORY.md` index, injected into every engine config so all engines follow the same convention
 
 ### Engines
+- **[xAI Grok Build](https://x.ai/cli)** — native `grok` CLI profile with Interactive/Bypass launch modes, model and reasoning-effort selection, Grok usage/context meters, and transcript capture ([Engine Guide](docs/engine-guide.md#built-in-engines))
 - **Engine-native config generation** — `CLAUDE.md`, `.codex.yaml`, `AGENTS.md`, `.aider.conf.yml` generated automatically from your rules, regenerated on every server boot so changes land without a relaunch. Where the file is a shared convention another tool also writes (Antigravity's `AGENTS.md`), TangleClaw splices a marked block and leaves the rest of the file untouched
 - **Custom engines** — adding a new engine is a single JSON profile, no code changes
 - **Orchestration launch-binder** — per-project binding to an orchestration profile (`~/.tangleclaw/orchestration-profiles.json`): the engine launches with the profile's base URL, model, and key injected via environment (never argv). Unbound projects launch exactly as before
@@ -204,7 +205,7 @@ Most importantly, TangleClaw enforces strict safety boundaries, ensuring that wh
 ## Quick Start
 
 ```bash
-git clone --branch v6.6.11 https://github.com/Jason-Vaughan/TangleClaw.git
+git clone --branch v6.7.0 https://github.com/Jason-Vaughan/TangleClaw.git
 cd TangleClaw
 ./deploy/install.sh
 ```
