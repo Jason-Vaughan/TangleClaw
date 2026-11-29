@@ -7108,6 +7108,50 @@ describe('switchboard traffic leaves the conversation (#3076)', () => {
     assert.deepEqual(out.turns[1], { role: 'assistant', text: 'I used tc message send to tell them.' });
   });
 
+  // #3383: a collapsed/truncated tool-call summary line can still match
+  // MEDUSA_SEND's own regex but hand medusaSendTarget a fragment of the
+  // summary's own chrome, never a real recipient.
+  it('never extracts a fake recipient from a collapsed tool-summary line\'s own chrome', () => {
+    const ctrlO = run(['⏺ Ran 2 commands (tc message read · tc message send --in...) (ctrl+o to expand)']);
+    assert.equal(ctrlO.switchboard[0].to, null, '"(ctrl+o" is chrome, not a recipient');
+    const truncated = run(['⏺ Ran 7 commands (+1 · ... · tc message send tang...: failed) (ctrl+o to expand)']);
+    assert.equal(truncated.switchboard[0].to, null, '"tang...:" is a truncated fragment, not a recipient');
+  });
+
+  it('never extracts a recipient immediately followed by ": failed" even when it is otherwise a clean token', () => {
+    const out = run(['⏺ Bash(tc message send tc-lane-pm : failed)']);
+    assert.equal(out.switchboard[0].to, null);
+  });
+
+  it('still extracts a real recipient with hyphens and underscores, unaffected by the new validation', () => {
+    const out = run(['⏺ Bash(tc message send tc-lane-pm_04 "status?")']);
+    assert.equal(out.switchboard[0].to, 'tc-lane-pm_04');
+  });
+
+  // #3383: reading, acking or closing the Medusa inbox is inbound sync
+  // traffic — proof the session moved past its inbox even with no raw
+  // [TangleClaw Switchboard] wake banner in the pane.
+  it('tc message read/ack/close and /medusa/read are inbound switchboard sync, same as a real wake', () => {
+    const read = run(['⏺ Bash(tc message read)']);
+    assert.deepEqual(read.switchboard, [{ dir: 'in', text: '⏺ Bash(tc message read)' }]);
+    const ack = run(['$ tc message ack abc123']);
+    assert.deepEqual(ack.switchboard, [{ dir: 'in', text: '$ tc message ack abc123' }]);
+    const close = run(['⏺ Bash(tc message close exchange-1)']);
+    assert.deepEqual(close.switchboard, [{ dir: 'in', text: '⏺ Bash(tc message close exchange-1)' }]);
+    const curl = run(['$ curl .../medusa/read']);
+    assert.deepEqual(curl.switchboard, [{ dir: 'in', text: '$ curl .../medusa/read' }]);
+  });
+
+  it('clears a prior outbound wait once a read/ack/close line follows it, with no raw wake banner needed', () => {
+    const out = run(['⏺ Bash(tc message send tc-lane-pm "status?")', '⏺ Bash(tc message read)']);
+    assert.deepEqual(out.switchboard, [
+      { dir: 'out', text: '⏺ Bash(tc message send tc-lane-pm "status?")', to: 'tc-lane-pm' },
+      { dir: 'in', text: '⏺ Bash(tc message read)' }
+    ]);
+    const model = plain(G.tcV6WaitingOnModel({ switchboard: out.switchboard, turns: [] }, {}));
+    assert.deepEqual(model.fleet, [], 'fleetWaitingList already clears on any dir:in item following a send');
+  });
+
   it('a recorded wake leaves the stream and is listed Under the Hood, escaped; a pane copy of it is not listed twice', () => {
     const html = G.tcV6ConversationViewMarkup({ project: { id: 1, name: 'P' }, sessionId: 2,
       events: [{ seq: 1, role: 'user', content: 'real ask' }, { seq: 2, role: 'user', content: '[TangleClaw Switchboard] <b>1</b> unread' }],
@@ -11699,6 +11743,67 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
     const { doc, storage } = mountChatWithLayout({ tc_v6_waiting_on_collapsed: '"not an object of arrays"' });
     doc.getElementById('v6WaitingOnToggle-you').dispatch('click');
     assert.deepEqual(JSON.parse(storage.data.tc_v6_waiting_on_collapsed), { 1: ['you'] });
+  });
+
+  /**
+   * A full, FIRST-render mount with real Fleet-Member switchboard traffic
+   * already in `chat.live` from the start (#3383) — the same pattern the
+   * Clear-button tests above use (`live` passed straight into the initial
+   * `setDetail`, never added afterward via a separate `setLive` poll), so
+   * `root.innerHTML` reflects it immediately with no poll-repaint subtlety.
+   * @param {object} [storageSeed]
+   * @param {Array<object>} [switchboard]
+   * @returns {{shell: object, doc: object, root: object, storage: object}}
+   */
+  function mountWaitingOnWithFleet(storageSeed, switchboard) {
+    const storage = makeStorage(storageSeed);
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const shell = G.tcCreateV6Shell(doc, { root, window: makeFakeWindow('#/projects/x'), storage });
+    shell.setDetail({ kind: 'conversation', view: { project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], live: { turns: [], switchboard: switchboard || [] } } } });
+    return { shell, doc, root, storage };
+  }
+
+  // #3383: dismissedFleetTargets now persists the same way waitingOnCollapsed
+  // already does (BLOCKING 1b above). Driven through the Clear all button
+  // (provably clickable by a fixed id) rather than the per-item ✕, which
+  // this mini-DOM's flat, id-only `withIdParsingInnerHTML` cannot locate —
+  // it renders every element as a bare `id`-keyed stand-in with no class
+  // or attribute info, so a class selector finds nothing; both buttons
+  // call the SAME `dismissFleetTargets`, so this proves the same thing.
+  it('#3383: a Fleet Member dismissal persists across a reload, seeded from storage like waitingOnCollapsed', () => {
+    const { doc, root, storage } = mountWaitingOnWithFleet(null,
+      [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' }]);
+    assert.match(root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'a Fleet Member dismiss button should render for the outstanding send');
+    doc.getElementById('v6WaitingOnClearAll').dispatch('click');
+    const key = 'tc-lane-pm::tc message send tc-lane-pm "status?"';
+    assert.deepEqual(JSON.parse(storage.data.tc_v6_dismissed_fleet_targets), { 1: [key] });
+    // Seeded back from storage on a fresh mount — the dismissal survives.
+    const second = mountWaitingOnWithFleet({ tc_v6_dismissed_fleet_targets: storage.data.tc_v6_dismissed_fleet_targets },
+      [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' }]);
+    assert.doesNotMatch(second.root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'the dismissed send stays dismissed after reload');
+  });
+
+  it('#3383: the panel\'s Clear all button dismisses every YOU/AI/Fleet item at once', () => {
+    const { doc, root, storage } = mountWaitingOnWithFleet(null,
+      [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' },
+        { dir: 'out', text: 'tc message send tc-lane-int "ready?"', to: 'tc-lane-int' }]);
+    assert.ok(doc.getElementById('v6WaitingOnClearAll'), 'Clear all should render once anything is shown');
+    doc.getElementById('v6WaitingOnClearAll').dispatch('click');
+    // `getElementById` only ever ADDS to this mini-DOM's id registry, never
+    // removes a stale entry once a re-render drops that id — `root.innerHTML`
+    // (the raw markup string, always fresh) is this harness's own proven way
+    // to assert something is GONE after a click-triggered render (same
+    // reasoning this file's existing poll-vs-full-render comments already
+    // document for `v6ChatTodoWrap`/`v6ChatAiWrap`).
+    assert.doesNotMatch(root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'Fleet items cleared');
+    assert.doesNotMatch(root.innerHTML, /id="v6WaitingOnClearAll"/, 'the button itself disappears once the panel is empty');
+    assert.deepEqual(JSON.parse(storage.data.tc_v6_dismissed_fleet_targets), {
+      1: ['tc-lane-pm::tc message send tc-lane-pm "status?"', 'tc-lane-int::tc message send tc-lane-int "ready?"']
+    });
   });
 
   it('BLOCKING 1a: clampSidebarWidth itself, used by the handle\'s own drag/keydown math, still clamps to [180, 480]', () => {

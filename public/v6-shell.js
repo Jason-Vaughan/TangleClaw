@@ -2698,6 +2698,12 @@
     /^Reading launch context via tc start next/i,
     /^\[TangleClaw( Switchboard)?\]/,
     /^\$?\s*tc\s+(message|start|workload|control|rules|whoami|branch|docs|sessions|capabilities)\b/,
+    // #3383: a raw `curl .../medusa/read`-shaped line (unlike `tc message
+    // read`, not anchored to line start — it can follow a shell prompt,
+    // a pipe, or sit inside a longer command) is chrome the same way the
+    // `tc ...` line above is, and needs to reach {@link MEDUSA_READ_SYNC}'s
+    // own check below rather than being read as the assistant's own reply.
+    /\/medusa\/read\b/,
     /^[╭╮╰╯│─━┌┐└┘├┤═║╔╗╚╝\s]+$/,
     /^[─━═]{3,}/,
     // The hint as the UI draws it — a line of its own, or a trailing
@@ -2942,6 +2948,19 @@
   /** A pane line that sends a Medusa message: outbound traffic (#3076). */
   const MEDUSA_SEND = /\btc\s+message\s+send\b/;
 
+  /**
+   * A pane line that reads, acks or closes the Medusa inbox — inbound sync
+   * traffic (#3383): proof the session has synchronized with its inbox even
+   * with no raw `[TangleClaw Switchboard]` wake banner in the pane (one that
+   * already read/acked via CLI or a timer never prints one). Pushed to
+   * `switchboard` as a `dir: 'in'` item the same shape a real wake is, so
+   * {@link fleetWaitingList} clears prior outbound `tc message send` waits
+   * that were already handled — without this, every earlier `tc message
+   * send` the pane ever showed stayed stuck in "Waiting on:" for the whole
+   * scrollback buffer, since nothing else ever told it the inbox moved on.
+   */
+  const MEDUSA_READ_SYNC = /\btc\s+message\s+(?:read|ack|close)\b|\/medusa\/read\b/;
+
   /** A markdown list marker in front of a question (#3079): `1.`, `2)`, `-`, `*`, `•`. */
   const QUESTION_PREFIX = /^(?:\d+[.)]|[-*•])\s+/;
 
@@ -3038,7 +3057,24 @@
       const tok = tokens[i];
       if (FLAGS_WITH_VALUE.has(tok)) { i++; continue; }
       if (tok.startsWith('--')) continue;
-      return tok.replace(/^['"]|['"]$/g, '') || null;
+      // #3383: a collapsed/truncated tool-call summary line ("● Ran 2
+      // commands (tc message read · tc message send --in...) (ctrl+o to
+      // expand)") can still match the regex above and hand this loop a
+      // fragment of the SUMMARY's own chrome, never a real recipient —
+      // "(ctrl+o" or "tang...:" are not Medusa workspace handles. Validated
+      // three ways before trusting it, and `null` (not a later token) on any
+      // failure — a line that fails even one of these isn't a real `tc
+      // message send <to> ...` invocation at all: the candidate itself must
+      // be a bare handle/slug (no punctuation a real one never has); an
+      // ellipsis anywhere in the tokens skipped to reach it means the
+      // summary truncated something before this point; and a literal
+      // ": failed" immediately after it means this is a status report of a
+      // send that didn't go anywhere, not evidence of one that did.
+      const candidate = tok.replace(/^['"]|['"]$/g, '');
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/.test(candidate)) return null;
+      if (tokens.slice(0, i).some((t) => t.includes('...') || t.includes('…'))) return null;
+      if (tokens[i + 1] === ':' && /^failed\b/i.test(tokens[i + 2] || '')) return null;
+      return candidate;
     }
     return null;
   }
@@ -3424,6 +3460,7 @@
       if (indented && block === 'tool' && (/^[⎿└]/.test(text) || /^\s{4,}/.test(line))) return;
       if (tools.some((re) => re.test(text))) {
         if (MEDUSA_SEND.test(text)) switchboard.push({ dir: 'out', text, to: medusaSendTarget(text) });
+        if (MEDUSA_READ_SYNC.test(text)) switchboard.push({ dir: 'in', text });
         // #3361/#3374: Antigravity's and Grok's own pre-tool reasoning
         // (printed, then a tool call, then the real user-facing reply) was
         // still sitting in `reply[]` here — left alone, it would glue onto
@@ -3436,6 +3473,7 @@
       // Chrome and boilerplate are dropped, but do not swallow what follows.
       if (LIVE_NOISE.some((re) => re.test(text))) {
         if (MEDUSA_SEND.test(text)) switchboard.push({ dir: 'out', text, to: medusaSendTarget(text) });
+        if (MEDUSA_READ_SYNC.test(text)) switchboard.push({ dir: 'in', text });
         block = null;
         return;
       }
@@ -4804,6 +4842,21 @@
   }
 
   /**
+   * The whole panel's own Clear all button (#3383), wrapped the same way
+   * {@link youClearMarkup} is so a poll can replace it in one piece as the
+   * panel crosses the empty/has-items boundary — one click dismisses
+   * every YOU question, every ToDo item, the whole AI queue, and every
+   * Fleet Member send currently shown, across every section at once,
+   * rather than requiring the operator to work through each section's own
+   * narrower Clear separately.
+   * @param {boolean} anyItems
+   * @returns {string} HTML for inside `#v6WaitingOnClearAllWrap`.
+   */
+  function clearAllMarkup(anyItems) {
+    return anyItems ? '<button type="button" id="v6WaitingOnClearAll" class="v6-waiting-on-clear-all">Clear all</button>' : '';
+  }
+
+  /**
    * The unified Waiting-on panel (#3131): one outer `Waiting on:` header
    * over collapsible per-actor sections — YOU (CLI gates, multi-choice,
    * direct questions and the operator's ToDo, merged under one count),
@@ -4839,6 +4892,7 @@
     const anyItems = youCount > 0 || model.ai.length > 0 || (model.fleet || []).length > 0;
     return `<div id="v6ChatWaitingOn" class="v6-waiting-on-panel${anyItems ? ' has-items' : ''}">
         <h3 class="v6-waiting-on-heading">Waiting on:</h3>
+        <span id="v6WaitingOnClearAllWrap">${clearAllMarkup(anyItems)}</span>
         ${you}${ai}<div id="v6ChatWaitingOnFleet" class="v6-waiting-on-fleet-wrap">${fleetSections}</div>
       </div>`;
   }
@@ -8886,11 +8940,18 @@
     const dismissedTodoItems = new Map();
     // #3131: each chat's Fleet-Member dismissals, by the outstanding send's
     // `target::text` key — a new send to the same target clears it, same
-    // shape as {@link dismissedTodoItems}.
-    const dismissedFleetTargets = new Map();
+    // shape as {@link dismissedTodoItems}. #3383: persisted, unlike
+    // `dismissedTodoItems`/`dismissedQuestions` above (which stay
+    // in-memory on purpose — a ToDo/question dismissal is tied to one
+    // specific still-latest reply, which a reload has no way to re-derive
+    // identically): a stuck Fleet Member wait can otherwise sit in the
+    // pane's scrollback for a very long time, so the operator's ✕ on it
+    // needs to survive a reload the same way {@link waitingOnCollapsed}'s
+    // own fold state already does.
+    const dismissedFleetTargets = new Map(Object.entries(prefs.get('tc_v6_dismissed_fleet_targets', {}, isStringArrayMap)));
     // #3131: each chat's folded/unfolded Waiting-on sections ('you', 'ai',
-    // `fleet:<target>`). #3133 PRR-B R1 BLOCKING 1b: persisted, unlike the
-    // dismissal maps above (which stay in-memory on purpose) — a fold is a
+    // `fleet:<target>`). #3133 PRR-B R1 BLOCKING 1b: persisted, same as
+    // `dismissedFleetTargets` above and for the same reason — a fold is a
     // durable layout preference the operator sets once per chat, not a
     // one-shot dismissal of a specific send.
     const waitingOnCollapsed = new Map(Object.entries(prefs.get('tc_v6_waiting_on_collapsed', {}, isStringArrayMap)));
@@ -10370,6 +10431,7 @@
       const set = dismissedFleetTargets.get(key) || [];
       keys.forEach((k) => { if (!set.includes(k)) set.push(k); });
       dismissedFleetTargets.set(key, set);
+      prefs.set('tc_v6_dismissed_fleet_targets', Object.fromEntries(dismissedFleetTargets));
       render();
     }
 
@@ -10421,6 +10483,19 @@
       const key = chatTargetKey();
       const dismissed = new Set(dismissedTodoFor(key));
       return extractOperatorTodo(latestReplyText(chat && chat.live)).filter((t) => !dismissed.has(t));
+    }
+
+    /**
+     * The Fleet-Member outstanding sends the chat on screen still shows
+     * (#3383), less what's been dismissed — the same freshly-recomputed
+     * shape {@link todoNow} uses, so the Clear all button always acts on
+     * what is actually shown at click time, never a possibly-stale render.
+     * @returns {string[]} Dismissal keys (`target::text`).
+     */
+    function fleetNow() {
+      const chat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
+      const key = chatTargetKey();
+      return fleetWaitingList(chat && chat.live && chat.live.switchboard, dismissedFleetFor(key)).map((f) => f.key);
     }
 
     /**
@@ -10502,11 +10577,12 @@
       paintIfChanged(doc.getElementById('v6ChatAiWrap'), aiWrapMarkup(model.ai));
       setSectionClass('ai', model.ai.length > 0);
       paintIfChanged(doc.getElementById('v6ChatWaitingOnFleet'), fleetSectionsMarkup(model.fleet, folded));
+      // #3383: the panel's own Clear all button, same whole-wrap-replace
+      // reasoning as the three paintIfChanged calls above.
+      const anyItems = waitingOnYouCount(model) > 0 || model.ai.length > 0 || model.fleet.length > 0;
+      paintIfChanged(doc.getElementById('v6WaitingOnClearAllWrap'), clearAllMarkup(anyItems));
       const panel = doc.getElementById('v6ChatWaitingOn');
-      if (panel) {
-        const anyItems = waitingOnYouCount(model) > 0 || model.ai.length > 0 || model.fleet.length > 0;
-        panel.className = `v6-waiting-on-panel${anyItems ? ' has-items' : ''}`;
-      }
+      if (panel) panel.className = `v6-waiting-on-panel${anyItems ? ' has-items' : ''}`;
       wireWaitingOn();
     }
 
@@ -10569,6 +10645,20 @@
       const clearAi = doc.getElementById('v6WaitingOnAiClear');
       if (clearAi) {
         clearAi.addEventListener('click', () => {
+          const key = chatTargetKey();
+          if (key != null) chatQueues.set(key, []);
+          render();
+        });
+      }
+      // #3383: one click across every section at once — each call below is
+      // a no-op on an empty list, so this is safe regardless of which
+      // sections currently hold anything.
+      const clearAll = doc.getElementById('v6WaitingOnClearAll');
+      if (clearAll) {
+        clearAll.addEventListener('click', () => {
+          dismissQuestions(questionsNow());
+          dismissTodoItems(todoNow());
+          dismissFleetTargets(fleetNow());
           const key = chatTargetKey();
           if (key != null) chatQueues.set(key, []);
           render();
