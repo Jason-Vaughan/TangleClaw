@@ -41,6 +41,37 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-29 — Grok Build server status polling, Car V671-W1-A
+
+<!-- prawduct: type=added | scope=v671-w1-a -->
+
+- Added #3384: the sidebar's Grok Build (`GK`) badge now reflects live operational/incident
+  status, polled from xAI's `status.x.ai/feed.xml` RSS incident feed.
+  1. **`lib/model-status.js`:** added a new `'rss-incidents'` adapter to `_pollEngine` —
+     fetches with an RSS/XML-first `Accept` header and reads the body as text rather than
+     JSON (every other adapter's `res.json()` path), then calls the new `_parseRssIncidents`.
+     `_parseRssIncidents` extracts `<item>` blocks, filters to the ones matching
+     `config.productName` (case-insensitive substring against `<title>`/`<description>`,
+     verified against the real feed's `[Grok Build and Cursor: <surface>] ...` title shape)
+     that are not resolved (`<category>resolved</category>` or a `Status: RESOLVED` line —
+     both forms appear in the real feed), and maps the worst remaining active item: an
+     `outage` category/`Severity: outage` line to `partial_outage`, escalated to
+     `major_outage` when the item also mentions "critical"; anything else active maps to
+     `degraded`. Returns `operational` with no active matching items, `unknown` for a
+     response that isn't RSS/XML shaped at all (fails closed rather than guessing).
+  2. **`data/engines/grok.json`:** `statusPage` was `null` (added, not yet wired, in Car
+     V670-W1-A); now `{ adapter: 'rss-incidents', url: 'https://status.x.ai/feed.xml',
+     productName: 'Grok' }`.
+  - `test/model-status.test.js`: new coverage for `_parseRssIncidents`, including a trimmed
+    but otherwise verbatim excerpt of the REAL live feed (fetched during this car, all 224
+    of its current items resolved) for the all-resolved → operational case, a synthetic
+    active-outage case (→ `partial_outage`, escalating to `major_outage` when critical), a
+    non-outage active case (→ `degraded`), a different-product item correctly ignored when
+    `productName` is `'Grok'`, case-insensitive substring matching against a longer real
+    title, malformed/non-XML input (→ `unknown`), and `grok.json`'s own `statusPage` shape.
+  - `node --test test/model-status.test.js test/engines.test.js`: 280 pass, 0 fail.
+    `node scripts/test-stage.js 1`: green.
+
 ## 2026-11-29 — Native Grok Build engine, Aider per-seat model selection, service-token auth gate, Car V670-W1-A
 
 <!-- prawduct: type=added | scope=v670-w1-a -->
