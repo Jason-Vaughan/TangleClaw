@@ -2368,6 +2368,24 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
   });
 
   describe('_parseGrokUsagePane (#3381)', () => {
+    it('reads the REAL SuperGrok /usage modal (live-captured on the Operator\'s own paid account, 2026-11-29): the bar is USED quota, inverted to remaining', () => {
+      // Verbatim capture (#3381 follow-up): a 30-block bar with 2 filled =
+      // 6% USED, so weeklyRemainingPct must be 94, never 6.
+      const text = '│  Context usage  Usage limit  Session info                                                        │\n'
+        + '│─────────────────────────────────────────────────────────────────────────────────────────────────────────│\n'
+        + '│  Weekly limit (SuperGrok)                                                                        │\n'
+        + '│                                                                                                  │\n'
+        + '│  ██░░░░░░░░░░░░░░░░░░░░░░░░░░  6%                                                              │\n'
+        + '│  Resets: November 29, 22:15                                                                      │\n'
+        + '│                                                                                                  │\n'
+        + '│  Session usage: no model calls yet in this session.                                              │';
+      const nowMs = Date.parse('2026-11-29T20:00:00Z');
+      const result = uw._parseGrokUsagePane(text, nowMs);
+      assert.equal(result.weeklyRemainingPct, 94);
+      // November 29, 22:15 Pacific is PST (UTC-8) by then -> 06:15 UTC the next day.
+      assert.equal(result.weeklyResetAt, '2026-11-30T06:15:00.000Z');
+    });
+
     it('reads a paid-tier weekly-left percentage, a 5-hour figure, and a parseable Next reset', () => {
       const text = 'Weekly limit left: 72%\n5-hour limit left: 88%\nNext reset: 2026-12-05T00:00:00Z │';
       const result = uw._parseGrokUsagePane(text, Date.now());

@@ -41,6 +41,24 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-29 — Parse the REAL SuperGrok /usage modal, Car V671-W1-B2 (#3381 follow-up)
+
+<!-- prawduct: type=added | scope=v671-w1-b2 -->
+
+- Fixed #3381: `lib/usage-windows.js`'s `_parseGrokUsagePane` only checked a speculative
+  "Weekly limit left: NN%" line format, which never matches the REAL SuperGrok `/usage`
+  modal — live-captured once the Operator signed into their own paid SuperGrok account
+  and `tc-util-grok` ran the real probe. The real modal draws a weekly progress bar
+  (`██░░░░...  6%`, USED quota) and a `Resets: November 29, 22:15` line (24-hour, no
+  explicit timezone). Added `GROK_USAGE_WEEKLY_BAR_RE` (inverts the bar's percentage to
+  `weeklyRemainingPct = 100 - used`) and `GROK_USAGE_RESETS_24H_RE` plus a new
+  `_resolveGrokResetAtMs` helper (resolves the 24-hour reset text as Pacific time, with
+  the same next-year wrap `_resolveCliResetAtMs` uses — never `Date.parse`, which
+  defaults a bare "Month Day, HH:MM" string to the wrong year). Checked FIRST, ahead of
+  the older speculative format, since it is the one shape now verified against a real
+  paid-tier pane. Added a unit test with the exact real capture, asserting
+  `weeklyRemainingPct: 94` and the resolved ISO `weeklyResetAt`.
+
 ## 2026-11-29 — Admin-Grok utility seat and an automated lowest-usage Grok /usage probe, Car V671-W1-B
 
 <!-- prawduct: type=added | scope=v671-w1-b -->
