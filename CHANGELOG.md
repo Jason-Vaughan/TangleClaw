@@ -4,6 +4,17 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.7.0] - 2026-11-28
+
+### Added
+- Native xAI Grok Build CLI (`grok`) engine support: a declarative profile with live-measured wake markers, Interactive and Bypass launch modes, model and reasoning-effort selection, transcript capture, v6 Tier-A chat classification, Grok TUI prompt/tool/thought recognition, and per-engine shell, fleet, and usage UI (#3367, #3373, #3374).
+- Grok usage aggregation for rolling 5-hour and 7-day windows, live context-meter parsing, calibrated usage support (schema v84→v85), best-effort trusted-folder pre-seeding for new worktrees, API/rate-limit error detection, and composer support for Grok's inline prompt borders (#3373).
+- Documented Grok Build installation, device-auth login, shared `AGENTS.md` configuration, and launch modes in the engine guide; added Grok to the public website's engine badges and orchestration descriptions (#3375).
+
+### Changed
+- Aider now supports per-seat open-weight model selection through its native `--model` launch argument (#3368).
+- Service-token read and rotation endpoints now require a signed-in operator (#3366).
+
 ## [6.6.11] - 2026-11-28
 
 ### Fixed
