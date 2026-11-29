@@ -41,6 +41,12 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-28 — Fleet Shell chat reliability and AI usage visibility, Wave 2 v6.6.10
+
+<!-- prawduct: type=fixed | scope=v6610-w2-rel -->
+
+- Shipped Wave 2 for v6.6.10 (#3360, #3361, #3362): the Fleet Shell composer reliably queues and drains follow-up messages while preserving new drafts, Antigravity internal thoughts tuck behind a Thoughts toggle, and the AI Model Usage popover fits all three engines' controls in a standard desktop viewport.
+
 ## 2026-11-28 — v6 chat composer in-flight queue drain, draft preservation & thought-tucking, Car V6610-W1-A
 
 <!-- prawduct: type=fixed | scope=v6610-w1-a -->
