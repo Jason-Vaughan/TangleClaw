@@ -75,6 +75,63 @@ describe('engine-errors — codex-json parser', () => {
   });
 });
 
+describe('engine-errors — grok-error parser (#3373)', () => {
+  // UNVERIFIED against a live grok CLI failure (see parseGrokError's own
+  // doc comment) — these fixtures exercise the conservative text-match
+  // contract itself, not a captured real shape.
+  it('reads an HTTP status explicitly labeled as one: "HTTP NNN"', () => {
+    // "too many requests" is NOT the literal "rate limit" phrase this
+    // parser matches on -- a status-only line classifies as 'api_error',
+    // never guessing a rate-limit type just because 429 is the status.
+    const parsed = engineErrors.parseGrokError('Error: HTTP 429 - too many requests');
+    assert.ok(parsed);
+    assert.equal(parsed.status, 429);
+    assert.equal(parsed.type, 'api_error');
+    assert.match(parsed.message, /too many requests/);
+  });
+
+  it('reads an HTTP status explicitly labeled as one: "status: NNN"', () => {
+    const parsed = engineErrors.parseGrokError('Request failed, status: 503 Service Unavailable');
+    assert.ok(parsed);
+    assert.equal(parsed.status, 503);
+    assert.equal(parsed.type, 'api_error');
+  });
+
+  it('reads an HTTP status explicitly labeled as one: "Error NNN"', () => {
+    const parsed = engineErrors.parseGrokError('Error 500 Internal Server Error');
+    assert.ok(parsed);
+    assert.equal(parsed.status, 500);
+  });
+
+  it('reads the words "rate limit"/"rate-limited" even with no status code at all, defaulting status to 429', () => {
+    const parsed = engineErrors.parseGrokError('xAI API rate limit exceeded, please retry later');
+    assert.ok(parsed);
+    assert.equal(parsed.status, 429);
+    assert.equal(parsed.type, 'rate_limit_error');
+    const hyphenated = engineErrors.parseGrokError('You have been rate-limited');
+    assert.ok(hyphenated);
+    assert.equal(hyphenated.type, 'rate_limit_error');
+  });
+
+  it('never matches a bare 3-digit number with no "HTTP"/"status"/"Error" label — ordinary output, not a failure', () => {
+    assert.equal(engineErrors.parseGrokError('Processed 400 lines of context successfully'), null);
+    assert.equal(engineErrors.parseGrokError('Thinking about your request...'), null);
+    assert.equal(engineErrors.parseGrokError(''), null);
+    assert.equal(engineErrors.parseGrokError(null), null);
+  });
+
+  it('never reports a 2xx/3xx status as a failure, even if explicitly labeled', () => {
+    assert.equal(engineErrors.parseGrokError('status: 200 OK'), null);
+    assert.equal(engineErrors.parseGrokError('HTTP 304 Not Modified'), null);
+  });
+
+  it('is registered under PARSERS as "grok-error", reachable by name like every other strategy', () => {
+    assert.equal(typeof engineErrors.PARSERS['grok-error'], 'function');
+    assert.ok(engineErrors.PARSER_NAMES.includes('grok-error'));
+    assert.equal(engineErrors.PARSERS['grok-error'], engineErrors.parseGrokError);
+  });
+});
+
 describe('engine-errors — validatePatterns', () => {
   it('an absent field is fine; a present one must be an array of { regex, parser }', () => {
     assert.deepEqual(engineErrors.validatePatterns(undefined), []);

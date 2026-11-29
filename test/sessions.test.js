@@ -6571,3 +6571,73 @@ describe('#3216 R5: snapshotExistingSessionIdsAsync matches the sync version exa
     assert.deepEqual([...asyncResult].sort(), ['session-A', 'session-B']);
   });
 });
+
+describe('_ensureGrokFolderTrust (#3373)', () => {
+  let sessions;
+  let tmpDir;
+
+  before(() => {
+    sessions = require('../lib/sessions');
+  });
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-grok-trust-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function tomlPath() {
+    return path.join(tmpDir, '.grok', 'trusted_folders.toml');
+  }
+
+  it('creates ~/.grok/trusted_folders.toml with the project\'s own table when none exists yet', () => {
+    const written = sessions._ensureGrokFolderTrust('/repo/p1', { homedir: () => tmpDir });
+    assert.equal(written, true);
+    const content = fs.readFileSync(tomlPath(), 'utf8');
+    assert.match(content, /\[folders\."\/repo\/p1"\]/);
+    assert.match(content, /trusted = true/);
+  });
+
+  it('appends a second project\'s table, preserving the first\'s exactly', () => {
+    sessions._ensureGrokFolderTrust('/repo/p1', { homedir: () => tmpDir });
+    const written = sessions._ensureGrokFolderTrust('/repo/p2', { homedir: () => tmpDir });
+    assert.equal(written, true);
+    const content = fs.readFileSync(tomlPath(), 'utf8');
+    assert.match(content, /\[folders\."\/repo\/p1"\][^[]*trusted = true/);
+    assert.match(content, /\[folders\."\/repo\/p2"\][^[]*trusted = true/);
+  });
+
+  it('is a no-op (returns false, writes nothing new) when the project is already trusted', () => {
+    sessions._ensureGrokFolderTrust('/repo/p1', { homedir: () => tmpDir });
+    const before = fs.readFileSync(tomlPath(), 'utf8');
+    const written = sessions._ensureGrokFolderTrust('/repo/p1', { homedir: () => tmpDir });
+    assert.equal(written, false);
+    const after = fs.readFileSync(tomlPath(), 'utf8');
+    assert.equal(after, before);
+    assert.equal((after.match(/\/repo\/p1/g) || []).length, 1, 'never a duplicate table for the same project');
+  });
+
+  it('escapes a double quote and a backslash in the project path so the TOML key stays well-formed', () => {
+    sessions._ensureGrokFolderTrust('/repo/weird"path\\here', { homedir: () => tmpDir });
+    const content = fs.readFileSync(tomlPath(), 'utf8');
+    assert.match(content, /\[folders\."\/repo\/weird\\"path\\\\here"\]/);
+  });
+
+  it('never throws, and returns false, when the dependency it is given throws (e.g. an unreadable home directory)', () => {
+    assert.doesNotThrow(() => {
+      const written = sessions._ensureGrokFolderTrust('/repo/p1', { homedir: () => { throw new Error('boom'); } });
+      assert.equal(written, false);
+    });
+  });
+
+  it('never throws, and returns false, when writeFile itself fails', () => {
+    const written = sessions._ensureGrokFolderTrust('/repo/p1', {
+      homedir: () => tmpDir,
+      writeFile: () => { throw new Error('disk full'); }
+    });
+    assert.equal(written, false);
+    assert.ok(!fs.existsSync(tomlPath()), 'a failed write must not leave a partial file behind');
+  });
+});
