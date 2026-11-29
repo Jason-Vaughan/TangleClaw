@@ -2386,9 +2386,21 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       assert.equal(result.weeklyRemainingPct, 70);
     });
 
-    it('reports weeklyRemainingPct: 0 for the two REAL exhaustion strings (grok 1.0.92\'s own binary string table)', () => {
-      assert.equal(uw._parseGrokUsagePane('You hit your weekly limit for this account.', Date.now()).weeklyRemainingPct, 0);
-      assert.equal(uw._parseGrokUsagePane('You hit your free usage limit for this account.', Date.now()).weeklyRemainingPct, 0);
+    it('reports weeklyRemainingPct: 0 for the EXPLICIT weekly-limit exhaustion banner', () => {
+      const result = uw._parseGrokUsagePane('You hit your weekly limit for this account.', Date.now());
+      assert.equal(result.weeklyRemainingPct, 0);
+    });
+
+    it('never infers a weekly percentage from the GENERIC free-usage-limit banner (PRR-B R2, a narrower repeat of R1)', () => {
+      // "You hit your free usage limit." (the other real string in grok
+      // 1.0.92's own binary table) establishes only that SOME free
+      // allotment is gone -- never that it's specifically weekly, or when
+      // it resets. Mapping it to weeklyRemainingPct: 0 would be the exact
+      // same category-to-weekly inference R1 already removed.
+      const result = uw._parseGrokUsagePane('You hit your free usage limit for this account.', Date.now());
+      assert.equal(result.weeklyRemainingPct, null);
+      assert.match(result.note, /free usage limit/);
+      assert.match(result.note, /no weekly window/);
     });
 
     // Real pane, captured live on `grok` 1.0.92, session `grok-test`, 2026-11-29
