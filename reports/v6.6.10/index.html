@@ -700,10 +700,10 @@
                   <tr><td><code>t5_release_pr_merged</code></td><td><code>2026-11-29T01:03:56Z</code></td><td>2026-11-28 17:03:56 PST · Release PR #3365 merged at 9aadcb2d0a6b39ee777aecf853d16b37265fb49b</td></tr>
                   <tr><td><code>t6_release_tag_published</code></td><td><code>2026-11-29T01:23:46Z</code></td><td>2026-11-28 17:23:46 PST · GitHub Release v6.6.10 published_at receipt</td></tr>
                   <tr><td><code>t7_live_deploy_completed</code></td><td><code>2026-11-29T01:27:09Z</code></td><td>2026-11-28 17:27:09 PST · Post-publication GET /api/health returned status ok and version 6.6.10</td></tr>
-                  <tr><td><code>t8_observer_certification</code></td><td><code>2026-11-29T01:33:54Z</code></td><td>2026-11-28 17:33:54 PST · Observer Gate 4 validation and SQLite settlement certification</td></tr>
+                  <tr><td><code>t8_observer_certification</code></td><td><code>2026-11-29T01:37:07Z</code></td><td>2026-11-28 17:37:07 PST · Observer Gate 4 validation and SQLite settlement certification</td></tr>
                   <tr><td><strong>Full Engineering Window (<code>T_eng</code>)</strong></td><td><strong><code>1.41 hrs</code></strong></td><td><strong>1.41h from earliest feature commit to post-publication live health observation; elapsed wall time, not active builder time</strong></td></tr>
                   <tr><td><strong>Inter-Release Deploy Cadence</strong></td><td><code>4.25 hrs</code></td><td>4.25h from v6.6.9 post-publication health observation to v6.6.10 post-publication health observation</td></tr>
-                  <tr><td><strong>Cross-Version Pipeline Overlap</strong></td><td><code>0.00 hrs (0.0%)</code></td><td>Not measured; no retained overlapping-run receipt. Zero is not inferred.</td></tr>
+                  <tr><td><strong>Cross-Version Pipeline Overlap</strong></td><td><code>Unavailable</code></td><td>Not measured; no retained overlapping-run receipt. Zero is not inferred.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -801,7 +801,7 @@
     "t5_release_pr_merged": "2026-11-29T01:03:56Z",
     "t6_release_tag_published": "2026-11-29T01:23:46Z",
     "t7_live_deploy_completed": "2026-11-29T01:27:09Z",
-    "t8_observer_certification_completed": "2026-11-29T01:33:54Z",
+    "t8_observer_certification_completed": "2026-11-29T01:37:07Z",
     "t1_pst": "2026-11-28 14:54:06 PST \u00b7 Earliest retained car-scope issue activity (#3360 opened)",
     "t2_pst": "2026-11-28 16:02:47 PST \u00b7 Earliest feature branch commit f43eef79 on PR #3363",
     "t3_pst": "2026-11-28 16:03:26 PST \u00b7 PR #3363 opened",
@@ -809,24 +809,24 @@
     "t5_pst": "2026-11-28 17:03:56 PST \u00b7 Release PR #3365 merged at 9aadcb2d0a6b39ee777aecf853d16b37265fb49b",
     "t6_pst": "2026-11-28 17:23:46 PST \u00b7 GitHub Release v6.6.10 published_at receipt",
     "t7_pst": "2026-11-28 17:27:09 PST \u00b7 Post-publication GET /api/health returned status ok and version 6.6.10",
-    "t8_pst": "2026-11-28 17:33:54 PST \u00b7 Observer Gate 4 validation and SQLite settlement certification"
+    "t8_pst": "2026-11-28 17:37:07 PST \u00b7 Observer Gate 4 validation and SQLite settlement certification"
   },
   "durations": {
     "full_engineering_window_hrs": 1.41,
     "full_engineering_window_human": "1.41h from earliest feature commit to post-publication live health observation; elapsed wall time, not active builder time",
     "authorization_to_deploy_hrs": 2.55,
     "authorization_to_deploy_human": "2.55h from earliest retained issue activity to post-publication live health observation; not an authorization-time measurement",
-    "authorization_to_certification_hrs": 2.66,
-    "authorization_to_certification_human": "2.66h from earliest retained issue activity to Gate 4 certification; not an authorization-time measurement",
+    "authorization_to_certification_hrs": 2.72,
+    "authorization_to_certification_human": "2.72h from earliest retained issue activity to Gate 4 certification; not an authorization-time measurement",
     "commit_to_merge_window_hrs": 1.02,
     "commit_to_merge_window_human": "1.02h from earliest feature commit to release PR merge",
     "inter_release_merge_cadence_hrs": 4.41,
     "inter_release_merge_cadence_human": "4.41h from v6.6.9 release PR #3359 merge to v6.6.10 release PR #3365 merge",
     "inter_release_deploy_cadence_hrs": 4.25,
     "inter_release_deploy_cadence_human": "4.25h from v6.6.9 post-publication health observation to v6.6.10 post-publication health observation",
-    "pipeline_overlap_hrs": 0.0,
+    "pipeline_overlap_hrs": null,
     "pipeline_overlap_human": "Not measured; no retained overlapping-run receipt. Zero is not inferred.",
-    "pipeline_overlap_pct": 0.0
+    "pipeline_overlap_pct": null
   },
   "completion": {
     "chartered_active_issues": 3,
@@ -893,6 +893,8 @@
   }
 }
       </script>
+      <!-- TANGLECLAW_CANONICAL_METRICS_END -->
+      <!-- TANGLECLAW_CANONICAL_METRICS_END -->
       <!-- TANGLECLAW_CANONICAL_METRICS_END -->
       <!-- TANGLECLAW_CANONICAL_METRICS_END -->
       <!-- TANGLECLAW_CANONICAL_METRICS_END -->
