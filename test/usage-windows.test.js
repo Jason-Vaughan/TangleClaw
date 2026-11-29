@@ -2254,6 +2254,160 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
     });
   });
 
+  describe('refreshUsageProbe — grok (disposable utility-session prober, #3381)', () => {
+    /**
+     * Same shape as the codex `fakeTmux` above, plus `sendKeys` (grok's
+     * probe sends `/usage` as text, not a raw key) and `createdCommand`
+     * recorded directly so a test can assert the launch flags without
+     * reaching into `calls.created.options`.
+     * @param {string[]} paneSequence
+     * @returns {object}
+     */
+    function fakeGrokTmux(paneSequence) {
+      const calls = { created: null, killed: [], rawKeys: [], sentKeys: [] };
+      let reads = 0;
+      return {
+        calls,
+        hasSession: () => false,
+        createSession: (name, options) => { calls.created = { name, options }; },
+        killSession: (name) => { calls.killed.push(name); },
+        sendRawKey: (name, key) => { calls.rawKeys.push(key); },
+        sendKeys: (name, text) => { calls.sentKeys.push(text); },
+        readPaneAsync: () => {
+          const lines = paneSequence[Math.min(reads, paneSequence.length - 1)].split('\n');
+          reads += 1;
+          return Promise.resolve({ cap: { lines, alternateScreen: true }, cursor: null });
+        }
+      };
+    }
+
+    it('launches with the lowest-usage model flags and tears the session down afterward', async () => {
+      const probeStore = fakeProbeStore();
+      const tmux = fakeGrokTmux(['Weekly limit left: 72%']);
+      const result = await uw.refreshUsageProbe('grok', {
+        probeStore, tmux, execFileAsync: () => Promise.resolve(''), startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0
+      });
+      assert.equal(result.status, 'configured');
+      assert.equal(result.weeklyRemainingPct, 72);
+      assert.equal(result.source, 'cli-status-pane');
+      assert.equal(tmux.calls.created.options.command, 'grok --model grok-4.7 --reasoning-effort low --no-memory --no-subagents');
+      assert.deepEqual(tmux.calls.sentKeys, ['/usage']);
+      assert.deepEqual(tmux.calls.killed, ['tc-util-grok']);
+    });
+
+    it('accepts the one-time folder-trust dialog, then sends /usage and reads the real modal', async () => {
+      const probeStore = fakeProbeStore();
+      const tmux = fakeGrokTmux([
+        'Do you trust the contents of this directory?',
+        'Weekly limit left: 55%'
+      ]);
+      const result = await uw.refreshUsageProbe('grok', {
+        probeStore, tmux, execFileAsync: () => Promise.resolve(''), startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0
+      });
+      assert.equal(result.weeklyRemainingPct, 55);
+      assert.deepEqual(tmux.calls.rawKeys, ['y', 'Enter']);
+    });
+
+    it('dismisses the home menu (Resume session / New worktree) with a single Enter', async () => {
+      const probeStore = fakeProbeStore();
+      const tmux = fakeGrokTmux([
+        'Resume session\nNew worktree',
+        'Weekly limit left: 40%'
+      ]);
+      const result = await uw.refreshUsageProbe('grok', {
+        probeStore, tmux, execFileAsync: () => Promise.resolve(''), startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0
+      });
+      assert.equal(result.weeklyRemainingPct, 40);
+      assert.deepEqual(tmux.calls.rawKeys, ['Enter']);
+    });
+
+    it('sends one more Enter when the composer still shows the unsubmitted /usage draft', async () => {
+      const probeStore = fakeProbeStore();
+      const tmux = fakeGrokTmux([
+        '(composer at rest)',
+        '│ ❯ /usage',
+        'Weekly limit left: 90%'
+      ]);
+      const result = await uw.refreshUsageProbe('grok', {
+        probeStore, tmux, execFileAsync: () => Promise.resolve(''), startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0
+      });
+      assert.equal(result.weeklyRemainingPct, 90);
+      assert.deepEqual(tmux.calls.rawKeys, ['Enter']);
+    });
+
+    it('tears the session down even when the pane never shows a recognizable usage reading', async () => {
+      const tmux = fakeGrokTmux(['(nothing recognizable)']);
+      const result = await uw.refreshUsageProbe('grok', {
+        probeStore: fakeProbeStore(), tmux, execFileAsync: () => Promise.resolve(''), startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0
+      });
+      assert.equal(result.status, 'configured');
+      assert.equal(result.weeklyRemainingPct, null);
+      assert.match(result.error, /no recognizable usage reading/);
+      assert.deepEqual(tmux.calls.killed, ['tc-util-grok']);
+    });
+
+    it('tears the session down even when the pane read throws', async () => {
+      const tmux = fakeGrokTmux(['irrelevant']);
+      tmux.readPaneAsync = () => Promise.reject(new Error('tmux pane read failed'));
+      const result = await uw.refreshUsageProbe('grok', {
+        probeStore: fakeProbeStore(), tmux, execFileAsync: () => Promise.resolve(''), startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0
+      });
+      assert.equal(result.status, 'not-configured');
+      assert.deepEqual(tmux.calls.killed, ['tc-util-grok']);
+    });
+
+    it('clears a stale same-named session left over from a previous cycle before starting a fresh one', async () => {
+      const tmux = fakeGrokTmux(['Weekly limit left: 85%']);
+      tmux.hasSession = () => true;
+      const result = await uw.refreshUsageProbe('grok', {
+        probeStore: fakeProbeStore(), tmux, execFileAsync: () => Promise.resolve(''), startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0
+      });
+      assert.equal(result.weeklyRemainingPct, 85);
+      assert.deepEqual(tmux.calls.killed, ['tc-util-grok', 'tc-util-grok']);
+    });
+  });
+
+  describe('_parseGrokUsagePane (#3381)', () => {
+    it('reads a paid-tier weekly-left percentage, a 5-hour figure, and a parseable Next reset', () => {
+      const text = 'Weekly limit left: 72%\n5-hour limit left: 88%\nNext reset: 2026-12-05T00:00:00Z │';
+      const result = uw._parseGrokUsagePane(text, Date.now());
+      assert.equal(result.weeklyRemainingPct, 72);
+      assert.equal(result.fiveHourRemainingPct, 88);
+      assert.equal(result.weeklyResetAt, '2026-12-05T00:00:00.000Z');
+    });
+
+    it('reads a "Current week ...: NN% left" shaped line', () => {
+      const result = uw._parseGrokUsagePane('Current week (all models): 64% left', Date.now());
+      assert.equal(result.weeklyRemainingPct, 64);
+    });
+
+    it('reads a "NN% used" line and inverts it to remaining', () => {
+      const result = uw._parseGrokUsagePane('Weekly: 30% used', Date.now());
+      assert.equal(result.weeklyRemainingPct, 70);
+    });
+
+    it('reports weeklyRemainingPct: 0 for a rate-limit / credit-exhaustion banner, ASCII and curly apostrophe alike', () => {
+      assert.equal(uw._parseGrokUsagePane('You hit your weekly limit for this account.', Date.now()).weeklyRemainingPct, 0);
+      assert.equal(uw._parseGrokUsagePane("You’ve hit the credit limit for this period.", Date.now()).weeklyRemainingPct, 0);
+      assert.equal(uw._parseGrokUsagePane("You've hit your spending cap.", Date.now()).weeklyRemainingPct, 0);
+    });
+
+    it('falls back to the live header context meter when no paid weekly line is present', () => {
+      const text = 'Unlock all features with SuperGrok\n30k / 256k │ [Dashboard]';
+      const result = uw._parseGrokUsagePane(text, Date.now());
+      assert.equal(result.weeklyRemainingPct, Math.round((100 - (30 / 256) * 100) * 10) / 10);
+    });
+
+    it('falls back to 100 for a bare Free-tier modal with no header meter in view at all', () => {
+      const result = uw._parseGrokUsagePane('Grok 4.7 is here, try it out for free', Date.now());
+      assert.equal(result.weeklyRemainingPct, 100);
+    });
+
+    it('returns null when nothing recognizable is present at all', () => {
+      assert.equal(uw._parseGrokUsagePane('just some ordinary transcript text', Date.now()), null);
+    });
+  });
+
   describe('refreshAllUsageProbes / getUsageProbeSnapshot', () => {
     it('refreshes every provider in parallel and keys the result by provider', async () => {
       const probeStore = fakeProbeStore();
@@ -2262,7 +2416,14 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
         createSession: () => {},
         killSession: () => {},
         sendRawKey: () => {},
-        readPaneAsync: () => Promise.resolve({ cap: { lines: ['Context 100% left · weekly 10% left'] }, cursor: null })
+        sendKeys: () => {},
+        // Grok and Codex each run their own disposable utility session
+        // (#3373/#3381) and share this one mock — keyed by session name so
+        // both get a pane shaped for their own parser.
+        readPaneAsync: (sessionName) => Promise.resolve({
+          cap: { lines: [sessionName === 'tc-util-grok' ? 'Weekly limit left: 30%' : 'Context 100% left · weekly 10% left'] },
+          cursor: null
+        })
       };
       const execFileAsync = (cmd) => Promise.resolve(
         cmd === 'claude' ? 'Current week (all models): 50% used' : 'Gemini Models\tWeekly Limit Remaining\t20%\t2026-12-01T00:00:00Z'
@@ -2272,11 +2433,11 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       assert.equal(all.claude.weeklyRemainingPct, 50);
       assert.equal(all.antigravity.weeklyRemainingPct, 20);
       assert.equal(all.codex.weeklyRemainingPct, 10);
-      // grok has no CLI-print probe mode at all (#3373) — it short-circuits
-      // to a clean 'not-configured' result without ever reaching the mocked
-      // execFileAsync above, so it never conflicts with claude/codex's own
-      // real binary-name dispatch inside that mock.
-      assert.equal(all.grok.status, 'not-configured');
+      // grok runs its own disposable utility session (#3381), same shape as
+      // codex's — reads its own 'Weekly limit left' modal text from the
+      // session-keyed mock above.
+      assert.equal(all.grok.status, 'configured');
+      assert.equal(all.grok.weeklyRemainingPct, 30);
     });
 
     it('getUsageProbeSnapshot reads what was persisted without re-probing', async () => {

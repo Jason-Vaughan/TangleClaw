@@ -31,6 +31,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const loadApiHelperGlobals = require('./_api-helper-globals');
 
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
 
@@ -199,5 +200,14 @@ describe('#3276 (V6-040): no unreclaimable dead space below the chat composer', 
     // carries its own (larger) margin-top, unaffected by the chat override.
     const base = ruleBodyFor('.v6-shell-watermark');
     assert.match(base, /margin-top:\s*16px;/);
+  });
+});
+
+describe('Car V671-W1-B: the Grok popover card titles itself "Grok Build" (#3381)', () => {
+  const G = loadApiHelperGlobals();
+
+  it('tcV6RenderEngineUsageCardMarkup titles a grok card "Grok Build", not the bare provider key', () => {
+    const html = G.tcV6RenderEngineUsageCardMarkup('grok', { status: 'configured', weeklyRemainingPct: 72 }, null, {});
+    assert.match(html, /<h4 class="v6-usage-card-title">Grok Build<\/h4>/);
   });
 });

@@ -827,6 +827,8 @@ describe('getMasterStatus', () => {
     assert.ok(advisor && advisor.wired === true, 'Admin-Advisor maps onto the real Advisor panel');
     const claude = status.adminFleet.utilitySeats.find((s) => s.key === 'admin-claude');
     assert.ok(claude && claude.wired === false, 'a seat with no backing session is an honest placeholder, not a fake live one');
+    const grok = status.adminFleet.utilitySeats.find((s) => s.key === 'admin-grok');
+    assert.ok(grok && grok.wired === false, 'Admin-Grok (#3381) is present and an honest unwired placeholder, like admin-claude/codex/agy');
   });
 });
 
