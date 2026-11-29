@@ -371,6 +371,25 @@ describe('medusa-wake — Grok\'s inline vertical box borders (#3373)', () => {
       assert.equal(result.text, 'x');
     });
   });
+
+  describe('a non-Grok (unboxed) composer never has its own typed trailing │ mistaken for a border (PRR-B R1)', () => {
+    // `_isTrailingVBorder` must require the SAME row to ALSO open with a
+    // leading │ before it treats a trailing one as decoration -- an
+    // ordinary engine's row (Claude: glyph + pad, no box at all) never
+    // opens with │, so an operator who genuinely typed one as the literal
+    // last character of their draft must get it back.
+    it('_composerEmpty still reads this as holding real input, not empty', () => {
+      const line = '❯ draft│';
+      assert.equal(wake._composerEmpty({ x: 8, line }, CLAUDE), false);
+    });
+
+    it('readComposerDraft preserves the operator\'s own trailing │ character', () => {
+      const line = '❯ draft│';
+      const result = wake.readComposerDraft([line], { x: 8, line }, CLAUDE);
+      assert.equal(result.state, 'draft');
+      assert.equal(result.text, 'draft│');
+    });
+  });
 });
 
 /**
