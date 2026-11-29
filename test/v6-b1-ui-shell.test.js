@@ -2454,18 +2454,6 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     assert.match(m.root.innerHTML, /<textarea id="v6ChatInput"[^>]*>keep me<\/textarea>/);
   });
 
-  /**
-   * LANE_ROWS with project 12 (TC-Lane-PM, this describe block's default
-   * chat delegate) carrying a `_liveSession.startupReadiness` of the given
-   * state (#3390) — every other row untouched.
-   * @param {string} state
-   * @returns {object[]}
-   */
-  function laneRowsWithStartupState(state) {
-    return LANE_ROWS.map((p) => (p.id === 12
-      ? Object.assign({}, p, { _liveSession: { startupReadiness: { state } } }) : p));
-  }
-
   it('#3390: an unforced "tc start next" send auto-passes startupIntervention: true', async () => {
     const m = mountChat();
     await m.settle();
@@ -2476,19 +2464,19 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     assert.equal(m.mutateCalls[0].body.priority, undefined);
   });
 
-  it('#3390: an unforced send during a needs-attention launch auto-passes startupIntervention: true', async () => {
-    const m = mountChat({ map: { '/api/projects': { projects: laneRowsWithStartupState('needs-attention') } } });
-    await m.settle();
-    await typeAndSend(m, 'what happened?');
-    assert.equal(m.mutateCalls[0].body.startupIntervention, true);
-  });
-
-  it('#3390: an ordinary unforced send during "starting" omits startupIntervention, and a STARTUP_NOT_READY refusal shows the actionable hint', async () => {
+  // #3390 R2: deliberately NOT keyed on the session being needs-attention —
+  // the server's admission gate (`lib/routes/sessions.js`) treats
+  // `startupIntervention: true` as an unconditional bypass, so auto-passing
+  // it for an ORDINARY message just because the session happens to be stuck
+  // would let that message through the very gate it exists to enforce. This
+  // is exactly the pre-existing scenario `test/v6-browser-shell-and-
+  // conversation-e2e.test.js`'s #3047 coverage already locks down (an
+  // ordinary "status please" during needs-attention stays refused).
+  it('#3390: an ordinary unforced send omits startupIntervention regardless of the session\'s own readiness state, and the refusal message carries no suffix', async () => {
     const m = mountChat({
-      map: { '/api/projects': { projects: laneRowsWithStartupState('starting') } },
       mutate: (url, body, api) => {
         if (url.endsWith('/command')) {
-          api.lastError = 'the session has not finished starting yet';
+          api.lastError = 'This session\'s launch is not yet ready (needs-attention).';
           api.lastErrorCode = 'STARTUP_NOT_READY';
           return null;
         }
@@ -2496,37 +2484,44 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
       }
     });
     await m.settle();
-    await typeAndSend(m, 'hello');
-    assert.equal(m.mutateCalls[0].body.startupIntervention, undefined, '"starting" alone is not "needs-attention"');
-    assert.match(m.root.innerHTML,
-      /Not sent: the session has not finished starting yet — use ⚡ Force \(or send tc start next\) to intervene during startup</);
+    await typeAndSend(m, 'status please');
+    assert.equal(m.mutateCalls[0].body.startupIntervention, undefined);
+    assert.match(m.root.innerHTML, /is-error[^>]*>Not sent: This session&#39;s launch is not yet ready \(needs-attention\)\.</);
   });
 
-  it('#3390: the live poll propagates a fresh startupReadiness onto the project, so a later send reads it', async () => {
-    // The initial mount itself reads /status twice (route resolution, then
-    // the chat's own first load) before the poll tick below ever runs —
-    // verified directly (not assumed) by tracing every /status call this
-    // mount makes — so the "still starting" response has to survive both.
+  it('#3390: the live poll propagates a fresh startupReadiness onto the project\'s own session field', async () => {
+    // The initial mount reads /status exactly once before the poll tick
+    // below ever runs — verified directly (not assumed) by tracing every
+    // /status call this mount makes — so only that first call needs the
+    // "still starting" response.
     let tick = 0;
     const m = mountChat({
       map: {
-        '/api/projects': { projects: laneRowsWithStartupState('starting') },
-        '/api/sessions/TC-Lane-PM/status': () => (tick++ < 2
+        '/api/projects': {
+          projects: LANE_ROWS.map((p) => (p.id === 12
+            ? Object.assign({}, p, { session: { active: true, startupReadiness: { state: 'starting' } } }) : p))
+        },
+        '/api/sessions/TC-Lane-PM/status': () => (tick++ < 1
           ? { active: true, sessionId: 1592, idle: false }
           : { active: true, sessionId: 1592, idle: false, startupReadiness: { state: 'needs-attention' } })
       }
     });
     await m.settle();
-    await typeAndSend(m, 'first, while still starting');
-    assert.equal(m.mutateCalls[0].body.startupIntervention, undefined, 'still "starting" on the very first read');
+    // #3390 R2: the real field the server populates (and `memberIndicators`
+    // already reads for the sidebar's own status pill) is
+    // `project.session.startupReadiness` — `_liveSession` in `lib/projects.js`
+    // is the NAME OF THE SERVER-SIDE HELPER FUNCTION that builds `session`,
+    // never a property on the project object itself. `live.getProjects()`
+    // returns this controller's own live project list (the same objects
+    // `deliverChat`/the poll both read and write), so a direct read off it
+    // is the one honest way to observe the poll's own side effect — nothing
+    // in the chat pane or sidebar renders this field in a way this file's
+    // existing mount helpers reach.
+    const before = (m.live.getProjects() || []).find((p) => p.id === 12);
+    assert.equal(before.session.startupReadiness.state, 'starting', 'still "starting" before any poll tick');
     await m.timers[0].fn();
-    await typeAndSend(m, 'second, after the poll caught the change');
-    // mutateCalls[1] is the FIRST message's own conversation-event record
-    // (typeAndSend's command send is followed by a second apiMutate call
-    // recording it), not a second command — the second command itself is
-    // mutateCalls[2].
-    assert.equal(m.mutateCalls[2].body.command, 'second, after the poll caught the change');
-    assert.equal(m.mutateCalls[2].body.startupIntervention, true, 'the poll propagated needs-attention onto the project in time for this send');
+    const after = (m.live.getProjects() || []).find((p) => p.id === 12);
+    assert.equal(after.session.startupReadiness.state, 'needs-attention', 'the poll propagated the fresh state onto the same project object');
   });
 
   it('retries the record once on a seq conflict, with a freshly read seq', async () => {
