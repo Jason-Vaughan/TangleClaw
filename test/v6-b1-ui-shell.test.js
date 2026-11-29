@@ -2454,6 +2454,76 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     assert.match(m.root.innerHTML, /<textarea id="v6ChatInput"[^>]*>keep me<\/textarea>/);
   });
 
+  it('#3390: an unforced "tc start next" send auto-passes startupIntervention: true', async () => {
+    const m = mountChat();
+    await m.settle();
+    await typeAndSend(m, 'tc start next');
+    assert.equal(m.mutateCalls[0].body.startupIntervention, true);
+    // priority/operatorHeaders stay strictly forced-only — this widens
+    // only which sends ALSO carry startupIntervention.
+    assert.equal(m.mutateCalls[0].body.priority, undefined);
+  });
+
+  // #3390 R2: deliberately NOT keyed on the session being needs-attention —
+  // the server's admission gate (`lib/routes/sessions.js`) treats
+  // `startupIntervention: true` as an unconditional bypass, so auto-passing
+  // it for an ORDINARY message just because the session happens to be stuck
+  // would let that message through the very gate it exists to enforce. This
+  // is exactly the pre-existing scenario `test/v6-browser-shell-and-
+  // conversation-e2e.test.js`'s #3047 coverage already locks down (an
+  // ordinary "status please" during needs-attention stays refused).
+  it('#3390: an ordinary unforced send omits startupIntervention regardless of the session\'s own readiness state, and the refusal message carries no suffix', async () => {
+    const m = mountChat({
+      mutate: (url, body, api) => {
+        if (url.endsWith('/command')) {
+          api.lastError = 'This session\'s launch is not yet ready (needs-attention).';
+          api.lastErrorCode = 'STARTUP_NOT_READY';
+          return null;
+        }
+        return { ok: true };
+      }
+    });
+    await m.settle();
+    await typeAndSend(m, 'status please');
+    assert.equal(m.mutateCalls[0].body.startupIntervention, undefined);
+    assert.match(m.root.innerHTML, /is-error[^>]*>Not sent: This session&#39;s launch is not yet ready \(needs-attention\)\.</);
+  });
+
+  it('#3390: the live poll propagates a fresh startupReadiness onto the project\'s own session field', async () => {
+    // The initial mount reads /status exactly once before the poll tick
+    // below ever runs — verified directly (not assumed) by tracing every
+    // /status call this mount makes — so only that first call needs the
+    // "still starting" response.
+    let tick = 0;
+    const m = mountChat({
+      map: {
+        '/api/projects': {
+          projects: LANE_ROWS.map((p) => (p.id === 12
+            ? Object.assign({}, p, { session: { active: true, startupReadiness: { state: 'starting' } } }) : p))
+        },
+        '/api/sessions/TC-Lane-PM/status': () => (tick++ < 1
+          ? { active: true, sessionId: 1592, idle: false }
+          : { active: true, sessionId: 1592, idle: false, startupReadiness: { state: 'needs-attention' } })
+      }
+    });
+    await m.settle();
+    // #3390 R2: the real field the server populates (and `memberIndicators`
+    // already reads for the sidebar's own status pill) is
+    // `project.session.startupReadiness` — `_liveSession` in `lib/projects.js`
+    // is the NAME OF THE SERVER-SIDE HELPER FUNCTION that builds `session`,
+    // never a property on the project object itself. `live.getProjects()`
+    // returns this controller's own live project list (the same objects
+    // `deliverChat`/the poll both read and write), so a direct read off it
+    // is the one honest way to observe the poll's own side effect — nothing
+    // in the chat pane or sidebar renders this field in a way this file's
+    // existing mount helpers reach.
+    const before = (m.live.getProjects() || []).find((p) => p.id === 12);
+    assert.equal(before.session.startupReadiness.state, 'starting', 'still "starting" before any poll tick');
+    await m.timers[0].fn();
+    const after = (m.live.getProjects() || []).find((p) => p.id === 12);
+    assert.equal(after.session.startupReadiness.state, 'needs-attention', 'the poll propagated the fresh state onto the same project object');
+  });
+
   it('retries the record once on a seq conflict, with a freshly read seq', async () => {
     let reads = 0;
     const m = mountChat({

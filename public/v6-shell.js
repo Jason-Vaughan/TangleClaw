@@ -7010,6 +7010,20 @@
           const lastSent = lastSentFor(current.project);
           const thumbs = thumbsFor(current.project, current.view.events, nextLive);
           const statusBusy = isSessionStatusBusy(nextSessionStatus);
+          // #3390 R2: keep this chat's own project's `session.startupReadiness`
+          // fresh on every poll tick, not just at load — the field
+          // `memberIndicators` already reads for the sidebar's own
+          // "attention"/"starting" pill (`lib/projects.js#enrichProject` sets
+          // it via its internal `_liveSession()` helper; that helper's name
+          // is not a property path — the real field is `project.session
+          // .startupReadiness`, confirmed against both the server source and
+          // this file's own existing `r.session.startupReadiness` read).
+          // Otherwise the sidebar keeps showing however startup looked when
+          // this project's row was last fetched, never reflecting completion
+          // while this chat conversation stays open polling only its own feed.
+          if (nextSessionStatus && nextSessionStatus.startupReadiness && current.project && current.project.session) {
+            current.project.session.startupReadiness = nextSessionStatus.startupReadiness;
+          }
           // #3360: a recordUserEvent-failure warning marks itself safe to
           // clear on the next successful poll (this one: every read above
           // resolved) — never any OTHER warning the composer can show,
@@ -7218,7 +7232,25 @@
         if (message.length > MAX_COMMAND_CHARS) command = longPromptCommand(message, saved.relPath);
         toRecord = recordedText(message, saved.relPath, launchId);
       }
-      const body = forced ? { command, enter: true, priority: true, startupIntervention: true } : { command, enter: true };
+      // #3390: an unforced `tc start next` (or `tc start ack`/`tc start
+      // ready`, etc.) IS the operator's own startup intervention — the
+      // same intent `forced` already carries — without this, `POST
+      // .../command` refuses it with `409 STARTUP_NOT_READY` and the
+      // operator has to discover ⚡ Force or Classic View on their own.
+      // #3390 R2: deliberately NOT keyed on the session's own
+      // `needs-attention` state alone — the server's admission gate
+      // treats `startupIntervention: true` as an unconditional bypass
+      // (`lib/routes/sessions.js`'s `if (body.startupIntervention !==
+      // true && !priority)`), so auto-passing it for an ORDINARY message
+      // merely because the session happens to be stuck would let that
+      // message straight through the gate it exists to enforce — exactly
+      // the regression #3047's own pre-existing E2E coverage
+      // (`test/v6-browser-shell-and-conversation-e2e.test.js`) catches.
+      // `priority`/`operatorHeaders()` stay strictly for `forced === true`.
+      const isStartupIntervention = Boolean(forced || /\btc\s+start\b/i.test(command));
+      const body = forced
+        ? { command, enter: true, priority: true, startupIntervention: true }
+        : (isStartupIntervention ? { command, enter: true, startupIntervention: true } : { command, enter: true });
       const commandUrl = `/api/sessions/${encodeURIComponent(name)}/command`;
       // A priority command needs the operator's full write proof (the route
       // refuses an install with the login off without its open token), which
@@ -7248,6 +7280,12 @@
       if (sent) attachments.delete(String(chat.project.id));
       if (!sent) {
         settle(draft);
+        // #3390 R2: no appended hint here — once `isStartupIntervention` is
+        // scoped to `forced`/`tc start` only (see above), every remaining
+        // `STARTUP_NOT_READY` refusal is exactly #3047's own pre-existing
+        // ordinary-message-during-not-ready case
+        // (`test/v6-browser-shell-and-conversation-e2e.test.js`), which
+        // asserts this exact server-provided text with nothing appended.
         if (onScreen(chat)) showSend({ kind: 'error', message: `Not sent: ${proofError || api.lastError || 'the server refused it'}` });
         return;
       }
