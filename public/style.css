@@ -6497,7 +6497,7 @@ p.v6-history-secret {
   /* R-Gate (PR #3288): a plain `min-width: 320px` wins over `max-width`
      below a 352px viewport (CSS gives min-width precedence), so the two
      must share one formula instead of conflicting. */
-  min-width: min(320px, calc(100vw - 32px));
+  min-width: min(560px, calc(100vw - 32px));
   max-width: calc(100vw - 32px);
   padding: 8px;
   background: var(--card-bg, #0d0d0d);
@@ -6508,8 +6508,10 @@ p.v6-history-secret {
   overflow-x: auto;
   /* #3209 (UI-006): multiple engines' tables/probe rows/controls could
      otherwise grow taller than the viewport with nothing to contain
-     them — bound it and let IT scroll, not the page underneath it. */
-  max-height: min(75vh, 580px);
+     them — bound it and let IT scroll, not the page underneath it.
+     #3362: 75vh/580px was too tight once there were 3 engines' worth of
+     cards, quota bars, calibration inputs and probe controls to fit. */
+  max-height: min(88vh, 880px);
   overflow-y: auto;
 }
 .v6-usage-popover[hidden] {

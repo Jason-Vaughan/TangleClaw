@@ -1957,7 +1957,7 @@ describe('Car V6510-W1-C: shared loading indicator & per-engine usage card styli
 
   it('#v6EngineUsagePopover is bounded and scrolls internally, so multiple engine cards cannot grow past the viewport', () => {
     const rule = body('.v6-usage-popover');
-    assert.match(rule, /max-height: min\(75vh, 580px\);/);
+    assert.match(rule, /max-height: min\(88vh, 880px\);/);
     assert.match(rule, /overflow-y: auto;/);
   });
 
