@@ -4916,6 +4916,14 @@ describe('tcV6ExtractLiveTurns tucks antigravity pre-tool and glued thoughts (#3
     ]);
   });
 
+  it('never splits the glued prefix on any other engine, even on identical text', () => {
+    const out = run(['> fix the button', 'Let\'s check the file.The button now confirms on a second click.'], 'claude');
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Let\'s check the file.The button now confirms on a second click.' }
+    ]);
+  });
+
   it('never matches the glued prefix pattern after the first line of a reply', () => {
     const out = run(['❯ fix the button', 'Here is the summary.', 'Wait, let me also check the other file.Done now.']);
     assert.deepEqual(out.turns, [
@@ -5027,7 +5035,7 @@ describe('the busy clock in the mounted shell and live controller (#3057)', () =
    * A chat on a fake clock: `peeks` are what each read of the pane shows.
    * @param {Array<Array<string>>} peeks
    */
-  function mountBusyChat(peeks) {
+  function mountBusyChat(peeks, engine) {
     const G = loadV6Shell();
     const { doc } = makeDocument([]);
     const root = doc.createElement('div');
@@ -5035,7 +5043,7 @@ describe('the busy clock in the mounted shell and live controller (#3057)', () =
     doc.body.appendChild(root);
     let n = 0;
     let clock = 1000000;
-    const rows = [{ id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }];
+    const rows = [{ id: 12, name: 'TC-Lane-PM', engine: { id: engine || 'claude' } }];
     const api = async (url) => {
       if (url === '/api/projects') return { projects: rows };
       if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1592 };
@@ -5142,6 +5150,26 @@ describe('the busy clock in the mounted shell and live controller (#3057)', () =
     await silent.polls[silent.polls.length - 1]();
     assert.equal(silent.activity().innerHTML, '', 'a fourth read with no engine activity ends it');
     assert.equal(silent.ticks.size, 0);
+  });
+
+  // #3361: lastReply() must skip a thought turn the same way
+  // openPrior/latestReplyText already do, or an antigravity pre-tool/glued
+  // reasoning line (landing BEFORE the real reply) ends the Working wait
+  // the instant it appears, not when the real reply does.
+  it('on antigravity, a pre-tool thought line alone does not end the Working wait', async () => {
+    const before = ['❯ earlier', '● Ran npm test', 'Earlier reply.'];
+    const thoughtOnly = before.concat(['❯ go', 'Let me check the file first.', '● Explored 3 files']);
+    const withReply = thoughtOnly.concat(['The button now confirms.']);
+    const m = mountBusyChat([before, thoughtOnly, thoughtOnly, withReply], 'antigravity');
+    await m.settle();
+    m.doc.getElementById('v6ChatInput').value = 'go';
+    m.doc.getElementById('v6ChatForm').dispatch('submit');
+    await m.settle();
+    assert.equal(labelIn(m.root.innerHTML), 'Working', 'first read after the send');
+    await m.polls[m.polls.length - 1]();
+    assert.equal(labelIn(m.activity().innerHTML), 'Working', 'a pre-tool thought alone must not end the wait');
+    await m.polls[m.polls.length - 1]();
+    assert.equal(m.activity().innerHTML, '', 'the wait ends once the real (non-thought) reply appears');
   });
 });
 

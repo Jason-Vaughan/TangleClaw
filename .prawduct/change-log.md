@@ -90,12 +90,14 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
      `asksQuestion` matched, it must now also end in `?` (`/\?["')\]]*\s*$/`) — a line like
      `"Why is X? Let's check why:"` followed by a numbered list is no longer read as a
      multi-choice question just because a `?` appears somewhere mid-line.
-  - 25 new regression tests added in `test/v6-b1-ui-shell.test.js` covering every item above
+  - 18 net new regression tests added in `test/v6-b1-ui-shell.test.js` covering every item above
     (auto-drain + composer clears immediately; draft preservation across an in-flight send;
     `recordUserEvent`'s retry vs. no-retry paths; the `autoClearOnPoll` repaint without a
     composer rebuild; `flushThought`/glued-prefix splitting on antigravity only; the `Thoughts`
-    checkbox end-to-end; `extractMultiChoice`'s hardened end-of-line guard). `node --test
-    test/v6-b1-ui-shell.test.js`: 910 pass, 0 fail. Full-suite verification runs on CI per this
+    checkbox end-to-end; `extractMultiChoice`'s hardened end-of-line guard; `lastReply`'s own
+    thought-turn exclusion, fixing a pre-tool thought on antigravity ending the "Working" wait
+    before the real reply arrived). `node --test
+    test/v6-b1-ui-shell.test.js`: 912 pass, 0 fail. Full-suite verification runs on CI per this
     sprint's Host CPU Guardrail.
 
 ## 2026-11-28 — Fleet sprint visibility and Fleet Shell reliability, Wave 2 release

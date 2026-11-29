@@ -6649,7 +6649,9 @@
      */
     function lastReply(live) {
       const turns = live && Array.isArray(live.turns) ? live.turns : [];
-      for (let i = turns.length - 1; i >= 0; i--) if (turns[i] && turns[i].role === 'assistant') return turns[i].text;
+      for (let i = turns.length - 1; i >= 0; i--) {
+        if (turns[i] && turns[i].role === 'assistant' && turns[i].thought !== true) return turns[i].text;
+      }
       return null;
     }
 
