@@ -4992,6 +4992,44 @@ describe('tcV6ExtractLiveTurns recognizes Grok (#3374)', () => {
     ]);
   });
 
+  // #3374 R-Gate R1 (PRR-B live grok 1.0.92 capture): Grok right-pads a
+  // trailing wall-clock time on its OWN assistant/thought lines too, not
+  // just the echoed prompt — e.g. "DONE                    8:43 PM".
+  it('strips a right-aligned trailing wall-clock time from an assistant reply line', () => {
+    const out = run(['❯ fix the button', 'DONE                                                                8:43 PM']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'DONE' }
+    ]);
+  });
+
+  it('strips a right-aligned trailing wall-clock time from a pre-tool thought line too', () => {
+    const out = run(['❯ fix the button',
+      'I\'ll run that command...                                            8:43 PM',
+      '◈ Ran grep -rn button', 'Done.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'I\'ll run that command...', thought: true },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
+
+  it('never strips a single-space, ordinary-prose time ("...at 8:43 PM") — only 2+ spaces of real right-column padding counts', () => {
+    const out = run(['❯ fix the button', 'I finished at 8:43 PM']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'I finished at 8:43 PM' }
+    ]);
+  });
+
+  it('never strips the right-aligned time on any other engine, same as the prompt-echo strip\'s own exclusivity', () => {
+    const out = plain(G.tcV6ExtractLiveTurns(['> fix the button', 'DONE                                                                8:43 PM'], 'claude', []));
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'DONE                                                                8:43 PM' }
+    ]);
+  });
+
   it('recognizes the boxed composer\'s prompt row (│ ❯ … │) the same as a bare one', () => {
     const out = run(['│ ❯ fix the button │', 'Done.']);
     assert.deepEqual(out.turns, [

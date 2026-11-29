@@ -3472,6 +3472,14 @@
       menuActive = false;
       const hadBullet = LIVE_BULLET.test(text);
       let replyText = text.replace(LIVE_BULLET, '');
+      // #3374 (R-Gate R1, PRR-B live grok 1.0.92 capture): Grok right-pads
+      // a trailing wall-clock time on its own assistant/thought lines too
+      // ("DONE                    8:43 PM"), not just the echoed prompt
+      // row this file already strips it from — 2+ spaces before the time
+      // (its real right-column padding) distinguishes this from ordinary
+      // single-space prose that happens to end in a time ("...at 8:43 PM"),
+      // which must survive untouched.
+      if (engine === 'grok') replyText = replyText.replace(/ {2,}\d{1,2}:\d{2}\s*[AP]M\s*$/i, '');
       // #3361: Antigravity can glue a post-tool internal-thought prefix
       // directly onto the start of the real reply with no space after
       // its own sentence-ending punctuation ("Let's reply
