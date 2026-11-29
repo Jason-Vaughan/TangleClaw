@@ -28,6 +28,10 @@ further down this file (#3290).
 - **Ephemeral launch-secret scrubbing** — see `v6.6.0`'s own entry below.
 - Each `v6.x.y` section below is this index's real, line-free record of what shipped in that version.
 
+## v6.6.11 — Asynchronous engine monitors and event-loop responsiveness
+
+- **Non-blocking engine monitor pane reads (#3369)** — `lib/tmux.js#capturePaneAsync`, `lib/engine-error-monitor.js`, and `lib/engine-health.js`: periodic engine-error and health checks read tmux panes asynchronously, avoiding event-loop stalls; in-flight guards prevent overlapping checks and stale updates after stop.
+
 ## v6.6.10 — Fleet Shell chat reliability and AI usage visibility
 
 - **AI Model Usage popover sizing (#3362)** — `public/style.css`: the usage popover fits all three engines' cards, quota bars, calibration inputs, and probe controls in a standard desktop viewport.
