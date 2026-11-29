@@ -123,6 +123,47 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
     35,284 tests, 0 failures, 0 errors — and its JUnit artifact is recorded as this car's test
     evidence.
 
+## 2026-11-29 — Grok Build engine integration across the v6 shell UI, Car V670-W1-C
+
+<!-- prawduct: type=added | scope=v670-w1-c-3374 -->
+
+- Added #3374 (split from #3367, `v6.7.0: Native xAI Grok Build CLI Engine Integration`):
+  Grok Build (`grok`) now renders across `public/v6-shell.js`/`public/style.css`:
+  1. **Engine badge & accent token:** `grok: 'GK'` in `ENGINE_CODES`, `--engine-grok` CSS
+     custom property, so Grok projects and fleet seats render a distinct badge across the
+     Left Sidebar and Fleet/Sprint views.
+  2. **Wizard engine selectors:** `'grok'` added to `WIZARD_ENGINES`, reaching every one of
+     its 3 consumers (New Workspace Project, Convert-to-Fleet default engine, Provision Fleet
+     default engine) with no per-function change needed.
+  3. **Usage pill bar & popover:** `{ key: 'grok', label: 'Grok', name: 'Grok Build' }` added
+     to `USAGE_ENGINES` and `grok: 'https://console.x.ai/'` to `USAGE_ACCOUNT_LINKS`. The
+     popover's `.v6-usage-engine-cards` container gained a 2×2 responsive grid (at
+     `min-width: 600px`, single column below it) so all 4 engine cards fit `.v6-usage-popover`
+     without scrolling on an ordinary window.
+  4. **Chat-stream parsing (`extractLiveTurns`):** a new `grok` entry in `LIVE_ENGINE_NOISE`
+     (`/^◈\s+/` for tool-call rows, `/^◆\s*Thought\b/` for the thinking recap — split into two
+     precise patterns rather than the dispatch's own combined `[◈◆]` suggestion, since the
+     issue's own fuller prose distinguishes tool rows from thought rows); `grok` added to the
+     existing antigravity-only pre-tool-narrative-flush conditional, so Grok's own pre-tool
+     reasoning tucks into Under the Hood's `Thoughts` the same way antigravity's already does
+     (#3361); a Grok-specific trailing-wall-clock-time strip on the echoed prompt row only
+     (`said`); and new global `LIVE_NOISE` entries for the top header bar, the 3-line opt-in
+     telemetry banner, the boxed composer's bottom border (naming the active model), and the
+     footer shortcuts line. The boxed composer's top border and its `│ ❯ … │` prompt-echo
+     line, and the "Worked for `<n>`s" turn footer, needed no new code — already covered by
+     this file's existing generic box-border and `LIVE_DONE_RE` patterns respectively.
+  - **Scope note:** did not implement a blanket "strip a trailing timestamp from every reply
+    line" — the issue's own regex is concrete only for the prompt-echo row; a line's trailing
+    `\d{1,2}:\d{2}\s*[AP]M` elsewhere could be real content a user typed or pasted, so this
+    stays narrow until a real Grok transcript confirms assistant reply lines carry the same
+    trailing chrome.
+  - Live-browser visual verification of the 4-card grid was not performed: this sandbox cannot
+    reach `scripts/with-scratch-server.js`'s loopback port from Claude-in-Chrome (already
+    documented, #3258/Car V661-W1-C, same session) — verified instead via this repo's own
+    established source-level CSS-regression-test pattern
+    (`test/v6-usage-popover-and-composer-layout.test.js`), the same approach that file's own
+    header already documents using for the popover's prior geometry work.
+
 ## 2026-11-29 — Async tmux pane reads for the engine-error monitor and engine-health probe loop, Car V6611-W1-A
 
 <!-- prawduct: type=fixed | scope=v6611-w1-a -->

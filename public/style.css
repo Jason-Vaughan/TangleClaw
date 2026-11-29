@@ -33,6 +33,7 @@
   --engine-claude: #8BC34A;
   --engine-codex: #42A5F5;
   --engine-aider: #AB47BC;
+  --engine-grok: #FF6B35;
   --radius-btn: 6px;
   --radius-card: 10px;
   --radius-modal: 12px;
@@ -6554,6 +6555,29 @@ p.v6-history-secret {
 }
 .v6-usage-engine-card:last-child {
   margin-bottom: 0;
+}
+/* #3374: the engine cards' own container (`public/v6-shell.js`'s
+   `.v6-usage-engine-cards` wrapper div). Single column stack below the
+   breakpoint, same as always; at a width wide enough to actually hold
+   two side by side, switch to a 2×2 grid so a 4th card (Grok) fits the
+   popover's own max-height without scrolling on an ordinary window. */
+.v6-usage-engine-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+@media (min-width: 600px) {
+  .v6-usage-engine-cards {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  /* Only a direct grid-child card: one nested inside
+     `.v6-usage-engine-card-wrap` (the manual-calibration variant) keeps
+     its own margin, which separates it from that wrap's calibrate
+     controls below it, not from another grid cell. */
+  .v6-usage-engine-cards > .v6-usage-engine-card {
+    margin-bottom: 0;
+  }
 }
 .v6-usage-card-header {
   display: flex;
