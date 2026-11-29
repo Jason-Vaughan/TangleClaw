@@ -1564,9 +1564,14 @@
    * Which switchboard-triggered replies the chat shows (#3082), by kind; the
    * rest are tucked Under the Hood. Direct chat and questions always show.
    */
-  const VERBOSITY_DEFAULT = Object.freeze({ blockers: true, milestones: true, chatter: false });
+  // #3361: `thoughts` governs internal pre-tool/glued reasoning turns
+  // (tucked Under the Hood by default, same as the other 3 kinds) —
+  // optional in `isVerbosity` so a stored, pre-#3361 3-key value is still
+  // accepted as valid and defaults to `false` where it is read, below.
+  const VERBOSITY_DEFAULT = Object.freeze({ blockers: true, milestones: true, chatter: false, thoughts: false });
   const isVerbosity = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
-    && ['blockers', 'milestones', 'chatter'].every((k) => typeof v[k] === 'boolean');
+    && ['blockers', 'milestones', 'chatter'].every((k) => typeof v[k] === 'boolean')
+    && (v.thoughts === undefined || typeof v.thoughts === 'boolean');
 
   /** Every metric a B4 telemetry bar carries, in its own listed display order, mirroring `lib/v6/b4-telemetry-header.js#METRIC_KEYS`. */
   const TELEMETRY_METRIC_LABELS = Object.freeze({
@@ -3140,6 +3145,19 @@
       replyLineLen = 0;
       inFence = false;
     };
+    // #3361: pre-tool reasoning sitting in `reply[]` when a tool call
+    // starts must not glue onto whatever reply eventually follows the
+    // tool's own output — flushed here as its own tucked "thought" turn
+    // instead, mirroring `flush`'s own reset but never its
+    // `answered`/trailing-block bookkeeping, which is about real,
+    // user-facing replies only.
+    const flushThought = () => {
+      if (reply.length) turns.push({ role: 'assistant', text: reply.join('\n'), thought: true });
+      reply = [];
+      replyBlockStart = 0;
+      replyLineLen = 0;
+      inFence = false;
+    };
     // #3167: a reply line soft-wrapped by the terminal's own column width
     // (not a genuine newline in the engine's own text) is unwrapped into the
     // same flowing line as what it continues — joined with a single space —
@@ -3380,6 +3398,11 @@
       if (indented && block === 'tool' && (/^[⎿└]/.test(text) || /^\s{4,}/.test(line))) return;
       if (tools.some((re) => re.test(text))) {
         if (MEDUSA_SEND.test(text)) switchboard.push({ dir: 'out', text, to: medusaSendTarget(text) });
+        // #3361: Antigravity's own pre-tool reasoning (printed, then a
+        // tool call, then the real user-facing reply) was still sitting
+        // in `reply[]` here — left alone, it would glue onto the post-
+        // tool reply as one turn. Tucked away as its own thought turn.
+        if (engine === 'antigravity' && reply.length) flushThought();
         block = 'tool';
         return;
       }
@@ -3425,7 +3448,24 @@
       block = 'reply';
       activity = null;
       menuActive = false;
-      appendReplyLine(text.replace(LIVE_BULLET, ''), LIVE_BULLET.test(text));
+      const hadBullet = LIVE_BULLET.test(text);
+      let replyText = text.replace(LIVE_BULLET, '');
+      // #3361: Antigravity can glue a post-tool internal-thought prefix
+      // directly onto the start of the real reply with no space after
+      // its own sentence-ending punctuation ("Let's reply
+      // concisely...improvement.We are good to go..."). Only checked at
+      // the first line of a fresh reply block (`reply.length === 0` —
+      // this is the one place every new reply's first line arrives,
+      // whether after a tool call or not), so it is split out as its own
+      // thought turn before the visible reply itself is appended.
+      if (engine === 'antigravity' && reply.length === 0) {
+        const glued = /^((?:Let's|Let us|I'll|I will|First,|Now let's|Aha!|Wait|Look at)[^\n]*?[.!?])(?=[A-Z*\[`"])/.exec(replyText);
+        if (glued) {
+          turns.push({ role: 'assistant', text: glued[1], thought: true });
+          replyText = replyText.slice(glued[1].length);
+        }
+      }
+      appendReplyLine(replyText, hadBullet);
     });
     flush();
     const last = turns[turns.length - 1];
@@ -3444,11 +3484,15 @@
     // this closure never flushed as a reply (never the case here, since
     // `since..length-1` is exactly the assistant turns `flush()` produced
     // this same call), so the `t.text` fallback is purely defensive.
+    // #3361: a `thought: true` turn (internal pre-tool/glued reasoning,
+    // tucked Under the Hood by default) is excluded here — it is never
+    // what the operator is actually waiting on an answer about, however
+    // many stray `?`s its own internal reasoning happens to contain.
     const openPrior = last && last.role === 'assistant' && !answered
-      ? turns.slice(since, -1).map((t, i) => {
-        const idx = since + i;
-        return trailingBlockByTurnIndex.has(idx) ? trailingBlockByTurnIndex.get(idx) : t.text;
-      })
+      ? turns.slice(since, -1)
+        .map((t, i) => ({ t, idx: since + i }))
+        .filter(({ t }) => t.thought !== true)
+        .map(({ t, idx }) => (trailingBlockByTurnIndex.has(idx) ? trailingBlockByTurnIndex.get(idx) : t.text))
       : [];
     const trailingBlock = last && last.role === 'assistant' && !answered ? lastReplyTrailingBlock.split('\n') : [];
     const tail = last && last.role === 'assistant' && !answered ? last.text.split('\n').pop() : '';
@@ -4100,6 +4144,11 @@
    * @returns {'direct'|'question'|'blocker'|'milestone'|'chatter'}
    */
   function turnKind(turn) {
+    // #3361: an internal thought turn is marked directly, by its own
+    // `thought: true` flag — checked first, since a thought is an
+    // ordinary live reply, never a switchboard-triggered one, so it
+    // would otherwise always read as `direct` from the check below.
+    if (turn && turn.thought === true) return 'thought';
     if (!turn || turn.role !== 'assistant' || turn.trigger !== 'switchboard') return 'direct';
     const text = String(turn.text || '');
     if (text.split('\n').some(asksQuestion)) return 'question';
@@ -4111,20 +4160,21 @@
   /**
    * Whether the chat shows a turn, or tucks it Under the Hood (#3082).
    * @param {object} turn
-   * @param {{blockers: boolean, milestones: boolean, chatter: boolean}} [verbosity]
+   * @param {{blockers: boolean, milestones: boolean, chatter: boolean, thoughts: boolean}} [verbosity]
    * @returns {boolean}
    */
   function shownInChat(turn, verbosity) {
     const v = isVerbosity(verbosity) ? verbosity : VERBOSITY_DEFAULT;
     const kind = turnKind(turn);
+    if (kind === 'thought') return Boolean(v.thoughts);
     if (kind === 'blocker') return v.blockers;
     if (kind === 'milestone') return v.milestones;
     if (kind === 'chatter') return v.chatter;
     return true;
   }
 
-  /** What each tucked kind is called (#3082). */
-  const TURN_KIND_LABELS = Object.freeze({ blocker: 'Blocker', milestone: 'Milestone', chatter: 'Fleet chatter' });
+  /** What each tucked kind is called (#3082, #3361). */
+  const TURN_KIND_LABELS = Object.freeze({ blocker: 'Blocker', milestone: 'Milestone', chatter: 'Fleet chatter', thought: 'Thought' });
 
   /**
    * The switchboard-triggered replies the filter tucked away (#3082), for
@@ -4178,6 +4228,7 @@
           ${box('v6ChatShowBlockers', 'blockers', 'Blockers')}
           ${box('v6ChatShowMilestones', 'milestones', 'Milestones')}
           ${box('v6ChatShowChatter', 'chatter', 'Fleet chatter')}
+          ${box('v6ChatVerbosityThoughts', 'thoughts', 'Thoughts')}
           <span class="v6-chat-verbosity-fixed">In Peek Under the Hood's raw output —</span>
           <label class="v6-chat-verbosity-option v6-chat-verbosity-option--traffic"><input type="checkbox" id="v6ChatHideHoodTraffic"${hideTraffic ? ' checked' : ''}> Hide Medusa &amp; fleet chatter</label>
         </fieldset>`;
@@ -4210,7 +4261,10 @@
     const turns = live && Array.isArray(live.turns) ? live.turns : [];
     let i = turns.length - 1;
     while (i >= 0 && !(turns[i] && turns[i].role === 'user')) i--;
-    return turns.slice(i + 1).filter((t) => t && t.role === 'assistant').map((t) => String(t.text || '')).join('\n');
+    // #3361: a thought turn's own internal reasoning never feeds
+    // extractMultiChoice/openQuestions/extractOperatorTodo through here
+    // — same reason `openPrior` excludes it above.
+    return turns.slice(i + 1).filter((t) => t && t.role === 'assistant' && t.thought !== true).map((t) => String(t.text || '')).join('\n');
   }
 
   /** A CLI folder-trust prompt (#3105). */
@@ -4285,7 +4339,17 @@
     // required above) is not enough. The preceding line must actually ASK
     // something, or explicitly invite a choice in words, or this was never
     // a question in the first place.
-    if (!asksQuestion(question) && !MULTI_CHOICE_PROMPT.test(question)) return null;
+    if (!MULTI_CHOICE_PROMPT.test(question)) {
+      if (!asksQuestion(question)) return null;
+      // #3361: `asksQuestion` can match a `?` anywhere mid-line, not only
+      // at the end — "Why is X? Let's check why:" asks a rhetorical
+      // question mid-sentence but actually INTRODUCES the numbered list
+      // with a colon, same shape as the declarative-list case right
+      // above. Relying on `asksQuestion` alone (no MULTI_CHOICE_PROMPT
+      // wording) needs the stronger signal that the line itself really
+      // ends in a question mark.
+      if (!/\?["')\]]*\s*$/.test(question)) return null;
+    }
     return { question, choices };
   }
 
@@ -6585,7 +6649,9 @@
      */
     function lastReply(live) {
       const turns = live && Array.isArray(live.turns) ? live.turns : [];
-      for (let i = turns.length - 1; i >= 0; i--) if (turns[i] && turns[i].role === 'assistant') return turns[i].text;
+      for (let i = turns.length - 1; i >= 0; i--) {
+        if (turns[i] && turns[i].role === 'assistant' && turns[i].thought !== true) return turns[i].text;
+      }
       return null;
     }
 
@@ -6821,9 +6887,19 @@
           const lastSent = lastSentFor(current.project);
           const thumbs = thumbsFor(current.project, current.view.events, nextLive);
           const statusBusy = isSessionStatusBusy(nextSessionStatus);
-          current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy }) });
+          // #3360: a recordUserEvent-failure warning marks itself safe to
+          // clear on the next successful poll (this one: every read above
+          // resolved) — never any OTHER warning the composer can show,
+          // which this flag deliberately does not opt into. `setLive`
+          // itself never touches the composer on an ordinary poll (so
+          // mid-typing survives it); this is the one narrow, explicit
+          // exception, carried as its own flag rather than folded into
+          // the composer-rebuilding path `showChat`/`setDetail` use.
+          const clearSendWarning = Boolean(current.view.chat.send && current.view.chat.send.autoClearOnPoll);
+          const nextSend = clearSendWarning ? null : current.view.chat.send;
+          current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, send: nextSend }) });
           const sh = getShell();
-          if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy });
+          if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, clearSendWarning });
           else if (sh && typeof sh.setPeek === 'function') sh.setPeek(next);
         }, CHAT_POLL_MS);
       }
@@ -6873,14 +6949,27 @@
       const base = `/api/v6/projects/${encodeURIComponent(chat.project.id)}/sessions/${encodeURIComponent(chat.sessionId)}`;
       for (let attempt = 0; attempt < 2; attempt++) {
         const all = await api(`${base}/conversation/events?includeDeleted=1`);
-        const seqs = (all && Array.isArray(all.events) ? all.events : [])
+        // #3360: a transient `Connection lost` reading the events list
+        // (the page's own `api` helper clears `lastErrorCode` to `null`
+        // for exactly this case, never for a structured server refusal)
+        // deserves the same one retry a SEQ_CONFLICT gets below — letting
+        // it fall through to `seqs = []`/`next = 1` instead would silently
+        // write the wrong sequence number once real events already exist.
+        if (!all) {
+          if (attempt === 0 && api.lastErrorCode == null) continue;
+          return api.lastError || 'the server refused it';
+        }
+        const seqs = (Array.isArray(all.events) ? all.events : [])
           .map((e) => Number(e && e.seq)).filter((n) => Number.isSafeInteger(n));
         const next = (seqs.length ? Math.max(...seqs) : 0) + 1;
         const ok = await apiMutate(`${base}/conversation/events`, 'POST', {
           launchId: chat.launchId || 'v6-chat-ui', seq: next, tier: 'A', adapter: 'v6-chat-ui', role: 'user', content: message
         });
         if (ok) return true;
-        if (api.lastErrorCode !== 'SEQ_CONFLICT') return api.lastError || 'the server refused it';
+        // #3360: retry on SEQ_CONFLICT (as before) or a transient
+        // connection failure (`lastErrorCode` null); anything else is a
+        // real, structured refusal worth reporting immediately.
+        if (api.lastErrorCode !== 'SEQ_CONFLICT' && api.lastErrorCode != null) return api.lastError || 'the server refused it';
       }
       return api.lastError || 'another writer kept taking the next sequence number';
     }
@@ -6942,6 +7031,25 @@
         if (!left && onScreen(chat) && current.view) {
           current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { inFlight: false }) });
           showChat(getShell());
+        }
+        // #3360: this project's own send lock is free again — drain the
+        // next queued follow-up (if any) in FIFO order, same as the
+        // operator pressing ⚡ Force on it themselves, rather than leaving
+        // it stranded in Waiting on: AI until they do. Only while this
+        // project is still the one on screen: `sendChat` always acts on
+        // `current`, so draining while the operator has since navigated
+        // elsewhere would misdirect the queued text to whatever chat they
+        // are looking at now instead of the project the queue belongs to.
+        if (!left && onScreen(chat)) {
+          const sh = getShell();
+          const next = sh && typeof sh.shiftQueuedPrompt === 'function' ? sh.shiftQueuedPrompt(chat.project.id) : null;
+          // Awaited, not fired-and-forgotten: this ties the drained send's
+          // own lifecycle to the ORIGINAL sendChat call's promise, so a
+          // caller awaiting that one (every real caller does, through
+          // `onSendChat`) transitively waits for the whole FIFO chain to
+          // finish draining too, instead of it running invisibly in the
+          // background with nothing to settle on.
+          if (next && next.text) await sendChat(next.text);
         }
       }
     }
@@ -7008,9 +7116,12 @@
       if (sent) awaitingReply = { projectId: String(chat.project.id), reply: before, reads: 0 };
       // Once it is in the session the draft is spent, even if the operator
       // has moved to another chat meanwhile: left saved, it would come back
-      // pre-filled and one Enter would send it twice.
+      // pre-filled and one Enter would send it twice. #3360: but only THIS
+      // draft — passing it as the guard means new text typed into the
+      // composer while this send was in flight survives instead of being
+      // silently wiped by a clear that was really only owed to the old one.
       const shellNow = getShell();
-      if (sent && shellNow && typeof shellNow.clearChatDraft === 'function') shellNow.clearChatDraft(chat.project.id);
+      if (sent && shellNow && typeof shellNow.clearChatDraft === 'function') shellNow.clearChatDraft(chat.project.id, draft);
       if (sent) attachments.delete(String(chat.project.id));
       if (!sent) {
         settle(draft);
@@ -7028,9 +7139,18 @@
         sentWhole.set(String(pid), whole);
       }
       if (!onScreen(chat)) { settle(); return; }
+      // #3360: the session already has the message — a failed history
+      // write is a local bookkeeping gap, never a reason to resend it, so
+      // the warning says so explicitly rather than reading as "try again".
       await loadConversation(chat.project, chat.mine, chat.ctx, recorded === true
         ? { kind: 'ok', message: `Sent to ${name}.` }
-        : { kind: 'warning', message: `Sent to ${name}, but it could not be recorded in the conversation: ${recorded}` });
+        // #3360: autoClearOnPoll marks this specific warning (not every
+        // warning this composer can show — a rename's engine-state warning
+        // below, for one, is a real choice the operator must actively
+        // dismiss) as safe to clear the moment a live poll next succeeds,
+        // so it does not sit at the bottom of the composer forever once
+        // the message itself is already safely in the session.
+        : { kind: 'warning', message: `Sent to ${name} (history log could not be saved: ${recorded} — no need to resend).`, autoClearOnPoll: true });
       settle();
     }
 
@@ -8517,8 +8637,12 @@
     let hoodFullScreen = false;
     let hoodInteractive = false;
     let hoodBuffer = '';
-    // #3082: which switchboard-triggered replies the chat shows, kept across visits.
-    let verbosity = Object.assign({}, prefs.get('tc_v6_chat_verbosity', VERBOSITY_DEFAULT, isVerbosity));
+    // #3082: which switchboard-triggered replies the chat shows, kept
+    // across visits. #3361: VERBOSITY_DEFAULT first, then the stored
+    // value on top — a pre-#3361 stored object has no `thoughts` key at
+    // all, so without the default underneath it `verbosity.thoughts`
+    // would read `undefined`, not the intended `false`.
+    let verbosity = Object.assign({}, VERBOSITY_DEFAULT, prefs.get('tc_v6_chat_verbosity', VERBOSITY_DEFAULT, isVerbosity));
     // #3191: Medusa/fleet chatter tucked away by default, kept across visits.
     let hideHoodTraffic = prefs.get('tc_v6_chat_hide_hood_traffic', true, (x) => typeof x === 'boolean');
     // #3139: global — off by default (Ruling A752's click-to-reveal stays
@@ -10711,7 +10835,11 @@
     function wireVerbosity() {
       const traffic = doc.getElementById('v6ChatHideHoodTraffic');
       if (traffic) traffic.addEventListener('change', (evt) => applyHideHoodTraffic(Boolean(evt && evt.target ? evt.target.checked : traffic.checked)));
-      ['v6ChatShowBlockers', 'v6ChatShowMilestones', 'v6ChatShowChatter'].forEach((id) => {
+      // #3361: v6ChatVerbosityThoughts joins the same shared handler — its
+      // own `data-verbosity="thoughts"` attribute is what `key` below
+      // reads, so the id-keyed fallback map never needs a `thoughts`
+      // entry of its own.
+      ['v6ChatShowBlockers', 'v6ChatShowMilestones', 'v6ChatShowChatter', 'v6ChatVerbosityThoughts'].forEach((id) => {
         const box = doc.getElementById(id);
         if (!box) return;
         box.addEventListener('change', (evt) => {
@@ -11845,9 +11973,11 @@
        * replaced too; `medusa`, when the update carries it, is the latest
        * status.
        * @param {{peek: object|null, live: {turns: Array, question: string|null, activity: string|null}|null,
-       *   medusa?: object|null, statusBusy?: boolean}} update - `statusBusy` (#3167) is the
+       *   medusa?: object|null, statusBusy?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
        *   session status poll's own idle===false signal, read by chatBusyLabel alongside
        *   live.activity; omitted (not merely falsy) keeps whatever is already on screen.
+       *   `clearSendWarning` (#3360) is the one exception to "never the
+       *   composer" — true clears a `chat.send` marked `autoClearOnPoll`.
        */
       setLive(update) {
         if (!detail || detail.kind !== 'conversation' || !detail.view) return;
@@ -11857,9 +11987,21 @@
         const medusa = update && 'medusa' in update ? update.medusa : detail.view.chat && detail.view.chat.medusa;
         const thumbs = update && update.thumbs ? update.thumbs : (detail.view.chat && detail.view.chat.thumbs);
         const statusBusy = update && 'statusBusy' in update ? update.statusBusy : (detail.view.chat && detail.view.chat.statusBusy);
+        // #3360: the one narrow, explicit exception to this method's own
+        // "never the composer" rule — a recordUserEvent-failure warning
+        // marked `autoClearOnPoll` clears itself once a poll succeeds,
+        // never any other `chat.send` status (a rename warning, say, is a
+        // real choice the operator must actively dismiss, so it is left
+        // alone here regardless of `clearSendWarning`).
+        const priorSend = detail.view.chat && detail.view.chat.send;
+        const send = update && update.clearSendWarning ? null : priorSend;
         detail = Object.assign({}, detail, {
-          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy }) })
+          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, send }) })
         });
+        if (update && update.clearSendWarning) {
+          const statusEl = doc.getElementById('v6ChatStatus');
+          if (statusEl) { statusEl.innerHTML = ''; statusEl.className = 'v6-chat-send-status'; }
+        }
         // #3327: through paintIfChanged — a raw assignment wiped any active
         // selection inside the switchboard list on every 4s live poll.
         paintIfChanged(doc.getElementById('v6ChatSwitchboard'), switchboardMarkup(switchboardItems(detail.view.events, live)));
@@ -11949,9 +12091,19 @@
       /**
        * Forget a chat's composer text once it has been sent.
        * @param {*} [projectId] - The project it was sent to; the chat on screen when omitted.
+       * @param {string} [onlyIfMatches] - #3360: when given, only delete the
+       *   stored draft if it still equals this text (or is empty/unset) —
+       *   `deliverChat`'s own post-`await` clear passes the text it sent, so
+       *   it never wipes NEW text the operator typed into the composer
+       *   while that send was still on its way.
        */
-      clearChatDraft(projectId) {
-        chatDrafts.delete(projectId != null ? String(projectId) : chatTargetKey());
+      clearChatDraft(projectId, onlyIfMatches) {
+        const key = projectId != null ? String(projectId) : chatTargetKey();
+        if (onlyIfMatches !== undefined) {
+          const stored = chatDrafts.get(key);
+          if (stored && stored !== onlyIfMatches) return;
+        }
+        chatDrafts.delete(key);
         persistChatDrafts();
       },
       /**
@@ -12049,7 +12201,35 @@
         const list = chatQueues.get(key) || [];
         list.push({ id: `${key}-${now()}-${++queueSeq}`, text: trimmed });
         chatQueues.set(key, list);
+        // #3360: the composer is leaving this text behind for the queue, so
+        // it must not keep sitting in #v6ChatInput as if Enter did nothing —
+        // same draft-clear `beginSend` does for an actual send, scoped to
+        // this project's own stored draft and, only if it is the one on
+        // screen, the visible textarea too.
+        chatDrafts.delete(key);
+        persistChatDrafts();
+        if (chatTargetKey() === key) {
+          const input = doc.getElementById('v6ChatInput');
+          if (input) input.value = '';
+        }
+        render();
+      },
+      /**
+       * Pop and return the oldest still-pending queued prompt for
+       * `projectId` (#3360), for the controller's own auto-drain once a
+       * send finishes. `null` when nothing is queued.
+       * @param {*} projectId
+       * @returns {{id: string, text: string}|null}
+       */
+      shiftQueuedPrompt(projectId) {
+        const key = projectId != null ? String(projectId) : null;
+        if (key == null) return null;
+        const list = chatQueues.get(key) || [];
+        if (!list.length) return null;
+        const [next, ...rest] = list;
+        chatQueues.set(key, rest);
         if (chatTargetKey() === key) render();
+        return next || null;
       },
       /**
        * The usage routes' latest answers (#3085): redraws the meter.
