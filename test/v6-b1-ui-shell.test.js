@@ -5089,6 +5089,49 @@ describe('tcV6ExtractLiveTurns recognizes Grok (#3374)', () => {
       { role: 'assistant', text: 'Let me check the file first.\nThe button now confirms on a second click.' }
     ]);
   });
+
+  // #3374 follow-up (Operator-reported, live grok-test capture,
+  // Screenshot-2026-11-29-at-10.12.52-AM.png): Grok's real reply never
+  // surfaced at all. Root cause: Grok indents EVERYTHING it draws by a
+  // fixed number of spaces — its own echoed prompt, its empty composer
+  // box, and its real reply — which cascaded into three failures at once:
+  // the indented prompt fell through into `reply[]` as prose; the
+  // "◆ Thought for Ns" recap right after it then flushed THAT prose as a
+  // bogus thought turn and set block='tool'; and the real reply, also
+  // indented past the generic 4+-space "this is tool output" threshold,
+  // was swallowed as that tool's own output and discarded along with the
+  // "Worked for Ns" footer. This reproduces the exact fixture lines from
+  // the live capture end to end.
+  it('recovers Grok\'s real reply from a live grok-test capture (Operator-reported regression)', () => {
+    const out = run([
+      '     ❯ are you aware your inside a TangleClaw system?            10:10 AM',
+      '     ◆ Thought for 0.9s',
+      '     Yes. This session is a TangleClaw-managed pane — I can see the project context around me.',
+      '     Worked for 4.9s',
+      '  │ ❯       │'
+    ]);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'are you aware your inside a TangleClaw system?' },
+      { role: 'assistant', text: 'Yes. This session is a TangleClaw-managed pane — I can see the project context around me.' }
+    ]);
+    assert.equal(out.activity, null, '"Worked for 4.9s" settles activity, same as every other engine\'s turn-end recap');
+  });
+
+  it('never turns Grok\'s own empty, indented composer box into a spurious assistant turn', () => {
+    const out = run(['❯ fix the button', 'Done.', '  │ ❯       │']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
+
+  it('still swallows Grok\'s own real tool-output marker lines under a tool block, indentation aside', () => {
+    const out = run(['❯ fix the button', '◈ Ran grep -rn button', '     ⎿ 3 matches found', 'Done.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
 });
 
 // ── #3057 (Car V624-W1-A): Show Fleet from the chat, the busy clock, and the target's version and branch ──

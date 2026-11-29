@@ -2779,10 +2779,12 @@
     // recap, the same shape Codex's already listed above.
     antigravity: [/^[○●]/, /^▸\s*Thought\b/],
     aider: [/^Tokens:/, /^Applied edit to /, /^Commit [0-9a-f]{7,}\b/, /^(Repo-map|Main model|Weak model|Git repo|Aider v)\b/, /^Added .+ to the chat\b/],
-    // #3374: a tool call (`◈ Ran …`, `◈ Read …`, `◈ Edited …`) and Grok's
-    // own "◆ Thought" recap header — the same shape Codex's/Antigravity's
-    // "▸ Thought" recap above, no body text of its own to keep.
-    grok: [/^◈\s+/, /^◆\s*Thought\b/]
+    // #3374: a tool call (`◈ Ran …`, `◈ Read …`, `◈ Edited …`). Grok's own
+    // "◆ Thought" recap header is NOT listed here (unlike Codex's/
+    // Antigravity's "▸ Thought" above) — follow-up fix moved it to the
+    // generic completed-turn-recap check further down, which runs before
+    // this table is ever consulted, so an entry here would be unreachable.
+    grok: [/^◈\s+/]
   });
 
   /**
@@ -2812,7 +2814,13 @@
   // HH:MM clock time after the middle dot, with no "done" word at all
   // ("Worked for 2m 9s · 11:11") -- allow that shape too, alongside
   // Claude's own "· done 12:57 AM".
-  const LIVE_DONE_RE = /^(?:[\u2736\u273B\u273D\u2722]\s+)?\S+\s+for\s+\d+[hms0-9\s]*(?:\u00B7\s*(?:done\b|\d{1,2}:\d{2})|$)|\b\u00B7\s*done\s+\d{1,2}:\d{2}/i;
+  // #3374 follow-up (Operator-reported): Grok's own "Worked for 4.9s"
+  // names a FRACTIONAL duration -- the digit-run must tolerate the
+  // decimal point too, or it stops matching right at the "." and the
+  // whole check fails, leaving the footer to glue onto the end of the
+  // real reply via appendReplyLine's own line-wrap-merge instead of
+  // being dropped here.
+  const LIVE_DONE_RE = /^(?:[\u2736\u273B\u273D\u2722]\s+)?\S+\s+for\s+\d+[hms0-9.\s]*(?:\u00B7\s*(?:done\b|\d{1,2}:\d{2})|$)|\b\u00B7\s*done\s+\d{1,2}:\d{2}/i;
 
   /**
    * #3181: a footer that means the engine is at rest, not working \u2014 the
@@ -3290,6 +3298,17 @@
         return;
       }
       const indented = /^\s/.test(line);
+      // #3374 follow-up (Operator-reported live grok-test capture): Grok
+      // indents EVERYTHING it draws by a fixed number of spaces — its own
+      // echoed prompt, its empty composer box, and its real replies —
+      // the same shape Antigravity's own 2-space-indented reply prose
+      // already needed an outright exclusion for elsewhere in this
+      // function (#3057/R-Gate R2 BLOCKING 1): on Grok, raw indentation
+      // tells you nothing about whether a line is a genuine top-level
+      // utterance or a tool's own continuation, so it must never gate
+      // prompt recognition the way it correctly does for every other
+      // engine.
+      const promptBlockedByIndent = indented && engine !== 'grok';
       // The rest of a wrapped wake: indented under it (#3076).
       // An indented line carries on a typed notice only while the words so
       // far still read as one of TangleClaw's own notices; anything else —
@@ -3304,7 +3323,7 @@
         block = null;
       }
       const prompt = LIVE_PROMPT.exec(text);
-      const promptText = prompt && !indented ? prompt[1].trim() : '';
+      const promptText = prompt && !promptBlockedByIndent ? prompt[1].trim() : '';
       if (SWITCHBOARD_TEXT.test(promptText) || SWITCHBOARD_TEXT.test(text)) {
         // A wake is the switchboard speaking, not the operator: it does not
         // answer a question.
@@ -3318,7 +3337,7 @@
         block = promptText ? 'wake' : null;
         return;
       }
-      if (prompt && !indented) {
+      if (prompt && !promptBlockedByIndent) {
         flush();
         block = null;
         // #3374 (R-Gate R2, PRR-B): Grok's own echoed prompt row carries a
@@ -3413,7 +3432,14 @@
       // 12:57 AM") matches LIVE_BUSY's own leading-glyph test below — check
       // and return on it first so it clears any prior spinner activity
       // instead of sticking as busy forever after the turn actually ended.
-      if (LIVE_DONE_RE.test(text) || /^[✶✻✽✢]\s+Thought for\b/i.test(text)) {
+      // #3374 follow-up: Grok's own "◆ Thought for 0.9s" is a completed-
+      // thought timing recap, the same shape as the generic glyphs right
+      // above — never a tool call with output under it, so it must be
+      // settled HERE (block=null) rather than reaching `tools.some()`
+      // below and setting block='tool', which the next line (Grok's own
+      // indented real reply) would then risk reading as that tool's
+      // output.
+      if (LIVE_DONE_RE.test(text) || /^[✶✻✽✢]\s+Thought for\b/i.test(text) || /^◆\s*Thought\b/i.test(text)) {
         activity = null;
         block = null;
         return;
@@ -3456,8 +3482,16 @@
         return;
       }
       // Under a tool line, only its output marker or a deeper indent is
-      // output; Antigravity indents its reply prose by two spaces (#3057).
-      if (indented && block === 'tool' && (/^[⎿└]/.test(text) || /^\s{4,}/.test(line))) return;
+      // output; Antigravity indents its reply prose by two spaces (#3057),
+      // never enough to cross this 4+-space test. #3374 follow-up: Grok
+      // indents its OWN real reply prose by enough to cross it (5 spaces),
+      // so the generic depth test would misread Grok's real reply as this
+      // tool's output — Grok gets its own narrower marker-only test, the
+      // same shape Antigravity's full exclusion elsewhere in this function
+      // already sets as precedent for "indentation depth tells you
+      // nothing on this engine."
+      const toolOutputMarker = engine === 'grok' ? /^[⎿└│╭╰]/ : /^[⎿└]/;
+      if (indented && block === 'tool' && (toolOutputMarker.test(text) || (engine !== 'grok' && /^\s{4,}/.test(line)))) return;
       if (tools.some((re) => re.test(text))) {
         if (MEDUSA_SEND.test(text)) switchboard.push({ dir: 'out', text, to: medusaSendTarget(text) });
         if (MEDUSA_READ_SYNC.test(text)) switchboard.push({ dir: 'in', text });
