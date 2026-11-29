@@ -1672,7 +1672,7 @@
 
   /** The AI engines every Wizard workflow offers (#3114); also the inline
    * engine picker's own options (#3153) — one list, not two to drift. */
-  const WIZARD_ENGINES = Object.freeze(['claude', 'codex', 'antigravity', 'aider']);
+  const WIZARD_ENGINES = Object.freeze(['claude', 'codex', 'antigravity', 'aider', 'grok']);
 
   /**
    * The inline, direct engine picker (#3153): a `<select>` an operator can
@@ -1933,7 +1933,8 @@
   const USAGE_ENGINES = Object.freeze([
     { key: 'claude', label: 'Claude', name: 'Claude' },
     { key: 'codex', label: 'Codex', name: 'Codex' },
-    { key: 'antigravity', label: 'AGY', name: 'Antigravity' }
+    { key: 'antigravity', label: 'AGY', name: 'Antigravity' },
+    { key: 'grok', label: 'Grok', name: 'Grok Build' }
   ]);
 
   /** @param {*} v @returns {number|null} A remaining percentage, 0–100, or null. */
@@ -2146,7 +2147,8 @@
   const USAGE_ACCOUNT_LINKS = Object.freeze({
     claude: 'https://claude.ai/settings/usage',
     codex: 'https://chatgpt.com/codex/settings/usage',
-    antigravity: 'https://antigravity.google/'
+    antigravity: 'https://antigravity.google/',
+    grok: 'https://console.x.ai/'
   });
 
   /** The automated probe's refresh cadences (#3132), mirroring `lib/usage-windows.js#USAGE_PROBE_INTERVALS`'s own keys. */
@@ -2737,7 +2739,18 @@
     // mistaken for an assistant reply. The "send immediately" footer hint
     // that accompanies it is dropped the same way.
     /^▸\s+(?!Thought\b)/,
-    /\(alt\+m to send immediately\)/i
+    /\(alt\+m to send immediately\)/i,
+    // #3374: Grok's own top header bar (ending "… │ [Dashboard]"), its
+    // opt-in telemetry banner (3 lines), the boxed composer's bottom
+    // border naming the active model ("╰─…─ Grok 4.7 …─╯" — the top
+    // border and the middle `│ ❯ … │` content line are already covered
+    // above and by `LIVE_PROMPT` respectively), and its footer shortcuts.
+    /\[Dashboard\]\s*$/,
+    /^Help improve Grok\b/i,
+    /^Off by default\.\s*Opt-in to allow\b/i,
+    /^Read Terms and Privacy Policy\.?\s*$/i,
+    /^╰.*╯\s*$/,
+    /Shift\+Tab:mode\b|Ctrl\+x:shortcuts\b/i
   ]);
 
   /**
@@ -2759,7 +2772,11 @@
     // #3191: "▸ Thought for 11s, 144 tokens" — Antigravity's own thinking
     // recap, the same shape Codex's already listed above.
     antigravity: [/^[○●]/, /^▸\s*Thought\b/],
-    aider: [/^Tokens:/, /^Applied edit to /, /^Commit [0-9a-f]{7,}\b/, /^(Repo-map|Main model|Weak model|Git repo|Aider v)\b/, /^Added .+ to the chat\b/]
+    aider: [/^Tokens:/, /^Applied edit to /, /^Commit [0-9a-f]{7,}\b/, /^(Repo-map|Main model|Weak model|Git repo|Aider v)\b/, /^Added .+ to the chat\b/],
+    // #3374: a tool call (`◈ Ran …`, `◈ Read …`, `◈ Edited …`) and Grok's
+    // own "◆ Thought" recap header — the same shape Codex's/Antigravity's
+    // "▸ Thought" recap above, no body text of its own to keep.
+    grok: [/^◈\s+/, /^◆\s*Thought\b/]
   });
 
   /**
@@ -3032,7 +3049,7 @@
    * assistant is waiting on, and what it is busy doing. Display only — the
    * pane is not a record, so nothing here is written to the B2 conversation.
    * @param {Array<string>|null} lines - The pane's lines (`GET .../peek`).
-   * @param {string} engine - `claude`, `codex`, `antigravity` or `aider`; anything else uses every engine's markers.
+   * @param {string} engine - `claude`, `codex`, `antigravity`, `aider` or `grok`; anything else uses every engine's markers.
    * @param {Array<string>} knownUserTexts - User messages already recorded, not to repeat.
    * The switchboard's own traffic is kept apart (#3076): its wakes and every
    * `tc message send` the pane shows, in order, for Under the Hood. The
@@ -3268,7 +3285,16 @@
       if (prompt && !indented) {
         flush();
         block = null;
-        const said = prompt[1].trim();
+        // #3374 (R-Gate R2, PRR-B): Grok's own echoed prompt row carries a
+        // right-aligned trailing wall-clock time ("fix the button
+        // 2:34 PM") no other engine's prompt echo does — stripped before
+        // `said` becomes the recognized user text, never kept as part of
+        // it. Requires 2+ spaces of real right-column padding, same as
+        // the assistant/thought-line strip below, so a genuine user
+        // prompt that happens to end in a single-space time ("schedule
+        // this for 8:43 PM") is never mistaken for the chrome and loses
+        // its own real content.
+        const said = (engine === 'grok' ? prompt[1].replace(/ {2,}\d{1,2}:\d{2}\s*[AP]M\s*$/i, '') : prompt[1]).trim();
         // An empty prompt is the input box the engine always draws, not the
         // operator speaking: it neither ends nor starts anything. Codex's
         // own input box is never empty -- it draws its placeholder text
@@ -3398,11 +3424,12 @@
       if (indented && block === 'tool' && (/^[⎿└]/.test(text) || /^\s{4,}/.test(line))) return;
       if (tools.some((re) => re.test(text))) {
         if (MEDUSA_SEND.test(text)) switchboard.push({ dir: 'out', text, to: medusaSendTarget(text) });
-        // #3361: Antigravity's own pre-tool reasoning (printed, then a
-        // tool call, then the real user-facing reply) was still sitting
-        // in `reply[]` here — left alone, it would glue onto the post-
-        // tool reply as one turn. Tucked away as its own thought turn.
-        if (engine === 'antigravity' && reply.length) flushThought();
+        // #3361/#3374: Antigravity's and Grok's own pre-tool reasoning
+        // (printed, then a tool call, then the real user-facing reply) was
+        // still sitting in `reply[]` here — left alone, it would glue onto
+        // the post-tool reply as one turn. Tucked away as its own thought
+        // turn.
+        if ((engine === 'antigravity' || engine === 'grok') && reply.length) flushThought();
         block = 'tool';
         return;
       }
@@ -3450,6 +3477,14 @@
       menuActive = false;
       const hadBullet = LIVE_BULLET.test(text);
       let replyText = text.replace(LIVE_BULLET, '');
+      // #3374 (R-Gate R1, PRR-B live grok 1.0.92 capture): Grok right-pads
+      // a trailing wall-clock time on its own assistant/thought lines too
+      // ("DONE                    8:43 PM"), not just the echoed prompt
+      // row this file already strips it from — 2+ spaces before the time
+      // (its real right-column padding) distinguishes this from ordinary
+      // single-space prose that happens to end in a time ("...at 8:43 PM"),
+      // which must survive untouched.
+      if (engine === 'grok') replyText = replyText.replace(/ {2,}\d{1,2}:\d{2}\s*[AP]M\s*$/i, '');
       // #3361: Antigravity can glue a post-tool internal-thought prefix
       // directly onto the start of the real reply with no space after
       // its own sentence-ending punctuation ("Let's reply
@@ -5273,7 +5308,7 @@
   }
 
   /** Short engine codes for the sidebar badge (#3053); other engines use their first two letters. */
-  const ENGINE_CODES = Object.freeze({ antigravity: 'AG', claude: 'CC', codex: 'CX', aider: 'AI' });
+  const ENGINE_CODES = Object.freeze({ antigravity: 'AG', claude: 'CC', codex: 'CX', aider: 'AI', grok: 'GK' });
 
   /** Engine health values the badge colours; anything else is unknown. */
   const ENGINE_HEALTH = Object.freeze(['operational', 'degraded', 'outage']);
