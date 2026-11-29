@@ -34,6 +34,23 @@
   },
   "defaultLaunchMode": "default",
   "persistent": null,
+  "models": {
+    "flag": "--model",
+    "offered": ["llama-3.3-70b-instruct", "qwen2.5-72b-instruct", "qwen2.5-coder-32b-instruct", "deepseek-v3"],
+    "roster": {
+      "source": "static-list",
+      "models": [
+        { "id": "llama-3.3-70b-instruct", "label": "Llama 3.3 70B" },
+        { "id": "qwen2.5-72b-instruct", "label": "Qwen 2.5 72B" },
+        { "id": "qwen2.5-coder-32b-instruct", "label": "Qwen 2.5 Coder 32B" },
+        { "id": "deepseek-v3", "label": "DeepSeek V3" }
+      ],
+      "evidence": {
+        "verifiedOn": "2026-11-28",
+        "source": "#3368: a starter set of well-known open-weight model ids served by common OpenAI-compatible routers (LiteLLM, vLLM, a local endpoint), picked to be valid model ids under lib/engine-models.js's MODEL_ID (no `/` or `:`, so a provider-routed id like `ollama/llama3.3:70b` must be aliased to a plain name at the router, never entered here directly). Not exhaustive and not account-gated — unlike Codex's per-account roster, this list exists so the Sidebar/Header/Fleet Wizard selector has something to offer; edit this file directly to add another model this project's router exposes under a MODEL_ID-safe name."
+      }
+    }
+  },
   "capabilities": {
     "launchSequence": {
       "supported": false,

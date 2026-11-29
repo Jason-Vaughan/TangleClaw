@@ -166,6 +166,11 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   'POST /api/merge-queue/entries/:id/operator-gate',
   'POST /api/merge-queue/entries/:id/settle-landing',
   'POST /api/rules/global/reset',
+  // #3366: rotates the TangleClaw service token — GET /api/service-token
+  // is a non-mutating route and sits outside this list by construction
+  // (checked directly via _requireSignedInOperator in its own handler,
+  // since the guard never resolves access kind for a non-mutating method).
+  'POST /api/service-token/rotate',
   'POST /api/session-rules',
   'POST /api/session-rules/:id/restore',
   'POST /api/session-rules/promote',

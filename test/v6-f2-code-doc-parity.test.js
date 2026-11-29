@@ -340,7 +340,7 @@ describe('extractRepository (this repo, read-only)', () => {
     assert.ok(fam.CLI.rows.some((r) => r.id === 'whoami'));
     assert.ok(fam.ROUTES.rows.some((r) => r.method === 'GET' && r.path === '/api/health'));
     assert.ok(fam['PROJECT-CONFIG'].rows.some((r) => r.key === 'engine'));
-    assert.deepEqual(fam.ENGINES.rows.map((r) => r.id), ['aider', 'antigravity', 'claude', 'codex', 'openclaw']);
+    assert.deepEqual(fam.ENGINES.rows.map((r) => r.id), ['aider', 'antigravity', 'claude', 'codex', 'grok', 'openclaw']);
     assert.deepEqual(f2.extractRepository(ROOT, { engineOmittedFields: [] }).ENGINES.flags.map((x) => x.severity).filter((v, i, a) => a.indexOf(v) === i), ['blocking'],
       'an explicitly empty omission list makes every unprojected profile field fail closed, never silently dropped');
     assert.deepEqual(fam['PROJECT-CONFIG'].flags, []);

@@ -132,6 +132,11 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       r('PUT', '/api/rules/global', '/api/rules/global', { content: '# Changed global rules\n' }),
       r('POST', '/api/rules/global/reset', '/api/rules/global/reset'),
       r('POST', '/api/master/rules/restore-defaults', '/api/master/rules/restore-defaults'),
+      // #3366: rotates the fleet service token. SERVICE_TOKEN_DISABLED (the
+      // gate itself being off) is a distinct refusal from this file's own
+      // check and is not in REFUSED_BY_THIS_CHECK, so it does not interfere
+      // with any of this file's three classA() loops.
+      r('POST', '/api/service-token/rotate', '/api/service-token/rotate'),
       r('PUT', '/api/learnings/:id/tier', `/api/learnings/${learning.id}/tier`, { tier: 'active' }),
       r('POST', '/api/coordinator-roles', '/api/coordinator-roles', { projectId: beta.id, role: 'architect' }),
       r('POST', '/api/control/assignments/:id/release', `/api/control/assignments/${assignmentId}/release`,
@@ -231,7 +236,7 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       .sort();
     const tested = classA().map((r) => `${r.method} ${r.pattern}`).filter((k) => k !== 'PATCH /api/projects/:name').sort();
     assert.deepEqual(tested, registered);
-    assert.equal(classA().length, 24);
+    assert.equal(classA().length, 25);
   });
 
   describe('with no login in force (open)', () => {

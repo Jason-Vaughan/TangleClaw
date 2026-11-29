@@ -19,9 +19,11 @@ describe('transcript (CC-4b #376, Codex #2074)', () => {
   let tmp; // sandbox root
   let home; // fake ~/.claude
   let codexHome; // fake ~/.codex
+  let grokHome; // fake ~/.grok
   let projectPath;
   let realClaudeHome;
   let realCodexHome;
+  let realGrokHome;
 
   /** Write a JSONL transcript into the fake ~/.claude for the given cwd. */
   function writeTranscript(dirName, uuid, cwd, extraLines = []) {
@@ -61,19 +63,38 @@ describe('transcript (CC-4b #376, Codex #2074)', () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-transcript-'));
     home = path.join(tmp, 'claude-home');
     codexHome = path.join(tmp, 'codex-home');
+    grokHome = path.join(tmp, 'grok-home');
     projectPath = path.join(tmp, 'proj');
     fs.mkdirSync(projectPath, { recursive: true });
     realClaudeHome = transcript._internal.claudeHome;
     realCodexHome = transcript._internal.codexHome;
+    realGrokHome = transcript._internal.grokHome;
     transcript._internal.claudeHome = () => home;
     transcript._internal.codexHome = () => codexHome;
+    transcript._internal.grokHome = () => grokHome;
   });
 
   afterEach(() => {
     transcript._internal.claudeHome = realClaudeHome;
     transcript._internal.codexHome = realCodexHome;
+    transcript._internal.grokHome = realGrokHome;
     fs.rmSync(tmp, { recursive: true, force: true });
   });
+
+  /**
+   * Write a `chat_history.jsonl` into the fake `~/.grok/sessions/<encoded
+   * cwd>/<sessionId>/`, matching the directory shape live-measured on
+   * `grok 1.0.92`/#3367: one subdirectory per session, keyed by the
+   * project's own cwd, so no content-based identity match is needed the
+   * way Codex's flat rollout directory requires.
+   */
+  function writeGrokChatHistory({ sessionId, cwd, lines = [] }) {
+    const dir = path.join(grokHome, 'sessions', encodeURIComponent(cwd), sessionId);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'chat_history.jsonl');
+    fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + (lines.length ? '\n' : ''));
+    return file;
+  }
 
   describe('_normalizeHarness', () => {
     it('maps engine ids to adapter keys', () => {
@@ -270,6 +291,40 @@ describe('transcript (CC-4b #376, Codex #2074)', () => {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'README.md'), JSON.stringify({ type: 'session_meta', payload: { id: 'x', cwd: projectPath, timestamp: START } }));
       assert.equal(transcript.resolve('codex', projectPath, { engineId: 'codex', startedAt: START }), null);
+    });
+  });
+
+  describe('resolve (Grok adapter, #3367)', () => {
+    it('resolves the newest chat_history.jsonl under this cwd\'s own session directory', () => {
+      writeGrokChatHistory({ sessionId: 'older', cwd: projectPath, lines: [{ role: 'user', content: 'hi' }] });
+      const newer = writeGrokChatHistory({ sessionId: 'newer', cwd: projectPath, lines: [{ role: 'user', content: 'hi again' }] });
+      // mtime, not filename, decides "newest" — touch the older one first so
+      // the natural write order alone cannot be what makes this pass.
+      const future = new Date(Date.now() + 60000);
+      fs.utimesSync(newer, future, future);
+      assert.equal(transcript.resolve('grok', projectPath, { engineId: 'grok' }), newer);
+    });
+
+    it('ignores a different project\'s own sessions directory — no content-based match needed, the path is already cwd-scoped', () => {
+      writeGrokChatHistory({ sessionId: 's1', cwd: '/some/other/project', lines: [{ role: 'user', content: 'hi' }] });
+      assert.equal(transcript.resolve('grok', projectPath, { engineId: 'grok' }), null);
+    });
+
+    it('returns null when ~/.grok/sessions has no entry for this cwd at all', () => {
+      assert.equal(transcript.resolve('grok', projectPath, { engineId: 'grok' }), null);
+    });
+
+    it('skips a session subdirectory with no chat_history.jsonl yet, rather than erroring', () => {
+      fs.mkdirSync(path.join(grokHome, 'sessions', encodeURIComponent(projectPath), 'empty-session'), { recursive: true });
+      const real = writeGrokChatHistory({ sessionId: 'real-session', cwd: projectPath, lines: [{ role: 'user', content: 'hi' }] });
+      assert.equal(transcript.resolve('grok', projectPath, { engineId: 'grok' }), real);
+    });
+
+    it('a non-directory entry under the cwd\'s sessions folder is never considered', () => {
+      const dir = path.join(grokHome, 'sessions', encodeURIComponent(projectPath));
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'README.md'), 'not a session');
+      assert.equal(transcript.resolve('grok', projectPath, { engineId: 'grok' }), null);
     });
   });
 
