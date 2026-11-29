@@ -41,44 +41,46 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
-## 2026-11-29 — Native xAI Grok Build CLI engine integration: usage windows, trust pre-seed, boxed composer, Car V670-W1-B
+## 2026-11-29 — Grok Build engine integration across the v6 shell UI, Car V670-W1-C
 
-<!-- prawduct: type=added | scope=v670-w1-b -->
+<!-- prawduct: type=added | scope=v670-w1-c-3374 -->
 
-- Added #3373: native support for the xAI Grok Build CLI engine, Wave 1 of the Grok engine train
-  (epic #3367, Milestone #125).
-  1. **`lib/usage-windows.js`:** added `'grok'` to `PROVIDERS`, making it first-class alongside
-     Claude, Codex and Antigravity. `parseGrokSessions` aggregates Grok's 5-hour/7-day rolling
-     usage from `~/.grok/sessions/<encodedCwd>/<sessionId>/usage.json`'s `turns[]`, reusing the
-     existing `_scanFiles` bounded-scan/cache machinery. `parseSessionTerminalUsage` gained a
-     Grok-specific branch reading its TUI's top-right context meter (`<used>k / <max>k │
-     [Dashboard]`) and computing a remaining percentage from the two raw numbers, since Grok has
-     no literal percentage to read directly and no CLI-print usage probe (`_runUsageProbe`
-     reports `not-configured` for it rather than guessing a binary that does not exist).
-  2. **`lib/store/_schema.js`:** schema v84->v85 (`_migrateUsageCalibrationGrokV85`/
-     `_verifyUsageCalibrationGrokV85`) widens `usage_calibration`'s provider CHECK to admit
-     `'grok'`, following the v83->v84 Antigravity rebuild-and-verify pattern exactly — grok is now
-     a fully calibration-ready provider, not one that `calibrateUsage` would validate and then
-     fail to INSERT.
-  3. **`lib/sessions.js`:** `_ensureGrokFolderTrust` best-effort pre-seeds
-     `~/.grok/trusted_folders.toml` with the launching project's path on every Grok launch, so a
-     fresh git worktree never blocks on Grok's interactive "Do you trust the contents of this
-     directory?" screen. Never throws; a failure logs a warning and lets the launch proceed.
-  4. **`lib/engine-errors.js`:** `parseGrokError` (registered as `'grok-error'` in `PARSERS`)
-     detects an explicitly-labeled HTTP status (`HTTP NNN`/`status: NNN`/`Error NNN`, 4xx/5xx
-     only) or the phrase "rate limit"/"rate-limited" — conservative and explicitly documented as
-     unverified against a live Grok CLI failure, pending a captured real shape.
-  5. **`lib/medusa-wake.js`:** Grok frames its single-row composer in a box, pipes on both sides
-     of the glyph (`│ ❯ draft │`), with no horizontal divider rows at all — a shape no other
-     profiled engine draws. Added `_glyphLeads` (tolerates one leading vertical border cell before
-     the glyph, fixing `locateComposer`, `_paneDigest`, and three other call sites that all used
-     the same `trimStart().startsWith(glyph)` check) and `_isTrailingVBorder` (recognizes the
-     row's own right-hand border structurally, independent of any engine profile's
-     `decorativeRe`, so it is never read as typed input in `_composerEmpty`,
-     `_composerHoldsOnlyTerminalReply` and `_draftFromRegion`).
-  6. **`lib/tmux.js`/`test/tmux.test.js`:** absorbed 2 TCC attach-proxy/Antigravity-survey-dismiss
-     `capturePaneAsync` unit tests from the #3369 follow-up branch, verified passing as-is against
-     this branch's `lib/tmux.js`.
+- Added #3374 (split from #3367, `v6.7.0: Native xAI Grok Build CLI Engine Integration`):
+  Grok Build (`grok`) now renders across `public/v6-shell.js`/`public/style.css`:
+  1. **Engine badge & accent token:** `grok: 'GK'` in `ENGINE_CODES`, `--engine-grok` CSS
+     custom property, so Grok projects and fleet seats render a distinct badge across the
+     Left Sidebar and Fleet/Sprint views.
+  2. **Wizard engine selectors:** `'grok'` added to `WIZARD_ENGINES`, reaching every one of
+     its 3 consumers (New Workspace Project, Convert-to-Fleet default engine, Provision Fleet
+     default engine) with no per-function change needed.
+  3. **Usage pill bar & popover:** `{ key: 'grok', label: 'Grok', name: 'Grok Build' }` added
+     to `USAGE_ENGINES` and `grok: 'https://console.x.ai/'` to `USAGE_ACCOUNT_LINKS`. The
+     popover's `.v6-usage-engine-cards` container gained a 2×2 responsive grid (at
+     `min-width: 600px`, single column below it) so all 4 engine cards fit `.v6-usage-popover`
+     without scrolling on an ordinary window.
+  4. **Chat-stream parsing (`extractLiveTurns`):** a new `grok` entry in `LIVE_ENGINE_NOISE`
+     (`/^◈\s+/` for tool-call rows, `/^◆\s*Thought\b/` for the thinking recap — split into two
+     precise patterns rather than the dispatch's own combined `[◈◆]` suggestion, since the
+     issue's own fuller prose distinguishes tool rows from thought rows); `grok` added to the
+     existing antigravity-only pre-tool-narrative-flush conditional, so Grok's own pre-tool
+     reasoning tucks into Under the Hood's `Thoughts` the same way antigravity's already does
+     (#3361); a Grok-specific trailing-wall-clock-time strip on the echoed prompt row only
+     (`said`); and new global `LIVE_NOISE` entries for the top header bar, the 3-line opt-in
+     telemetry banner, the boxed composer's bottom border (naming the active model), and the
+     footer shortcuts line. The boxed composer's top border and its `│ ❯ … │` prompt-echo
+     line, and the "Worked for `<n>`s" turn footer, needed no new code — already covered by
+     this file's existing generic box-border and `LIVE_DONE_RE` patterns respectively.
+  - **Scope note:** did not implement a blanket "strip a trailing timestamp from every reply
+    line" — the issue's own regex is concrete only for the prompt-echo row; a line's trailing
+    `\d{1,2}:\d{2}\s*[AP]M` elsewhere could be real content a user typed or pasted, so this
+    stays narrow until a real Grok transcript confirms assistant reply lines carry the same
+    trailing chrome.
+  - Live-browser visual verification of the 4-card grid was not performed: this sandbox cannot
+    reach `scripts/with-scratch-server.js`'s loopback port from Claude-in-Chrome (already
+    documented, #3258/Car V661-W1-C, same session) — verified instead via this repo's own
+    established source-level CSS-regression-test pattern
+    (`test/v6-usage-popover-and-composer-layout.test.js`), the same approach that file's own
+    header already documents using for the popover's prior geometry work.
 
 ## 2026-11-29 — Async tmux pane reads for the engine-error monitor and engine-health probe loop, Car V6611-W1-A
 

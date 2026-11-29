@@ -280,6 +280,25 @@ describe('tcV6TelemetryHeaderMarkup (#2981 B4 render hook)', () => {
   });
 });
 
+describe('WIZARD_ENGINES includes grok across every engine selector (#3374)', () => {
+  const G = loadV6Shell();
+
+  it('offers grok in the standalone workspace form\'s engine select', () => {
+    const html = G.tcV6WizardStandaloneMarkup({});
+    assert.match(html, /<select id="v6WizardStandaloneEngine" class="filter-input">[\s\S]*?<option value="grok">grok<\/option>/);
+  });
+
+  it('offers grok in the convert-to-fleet form\'s default-engine-for-new-seats select', () => {
+    const html = G.tcV6WizardConvertMarkup({}, [{ seatId: '1', role: 'PM' }]);
+    assert.match(html, /<select id="v6WizardConvertEngine" class="filter-input">[\s\S]*?<option value="grok">grok<\/option>/);
+  });
+
+  it('offers grok in the Provision Fleet form\'s default-engine select, once a template is picked', () => {
+    const html = G.tcV6WizardTemplatesMarkup([{ id: 't1', name: 'T1' }], 't1', { seats: [] }, {});
+    assert.match(html, /<select id="v6WizardFleetEngine" class="filter-input">[\s\S]*?<option value="grok">grok<\/option>/);
+  });
+});
+
 describe('tcV6FleetWizardMarkup (#2981 C2 render hook)', () => {
   const G = loadV6Shell();
   it('renders a launch button per template with its seat count', () => {
@@ -4403,6 +4422,9 @@ describe('tcV6MemberIndicators (#3053 item 4, Option A)', () => {
     assert.equal(ind({ engine: { id: 'codex' } }, health).engine.code, 'CX');
     assert.equal(ind({ engine: { id: 'antigravity' } }, health).engine.health, 'outage');
     assert.equal(ind({ engine: { id: 'aider' } }, health).engine.code, 'AI');
+    // #3374: grok gets its own short code, distinct from a derived
+    // first-two-letters fallback ('GR').
+    assert.equal(ind({ engine: { id: 'grok' } }, health).engine.code, 'GK');
     assert.deepEqual(ind({ engine: { id: 'openclaw' } }, health).engine, { code: 'OP', name: 'openclaw', health: 'unknown' });
     assert.equal(ind({}).engine, null);
   });
@@ -4937,6 +4959,135 @@ describe('tcV6ExtractLiveTurns tucks antigravity pre-tool and glued thoughts (#3
       'Should I proceed?']);
     assert.equal(out.question, 'Should I proceed?');
     assert.deepEqual(out.questions, ['Should I proceed?']);
+  });
+});
+
+describe('tcV6ExtractLiveTurns recognizes Grok (#3374)', () => {
+  const G = loadV6Shell();
+  const run = (lines) => plain(G.tcV6ExtractLiveTurns(lines, 'grok', []));
+
+  it('tucks pre-tool narrative before a ◈ tool call as its own thought turn, same as antigravity', () => {
+    const out = run(['❯ fix the button', 'Let me check the file first.', '◈ Ran grep -rn button',
+      'The button now confirms on a second click.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Let me check the file first.', thought: true },
+      { role: 'assistant', text: 'The button now confirms on a second click.' }
+    ]);
+  });
+
+  it('drops a bare "◆ Thought" recap header the same way codex/antigravity drop "▸ Thought"', () => {
+    const out = run(['❯ fix the button', '◆ Thought', 'The button now confirms on a second click.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'The button now confirms on a second click.' }
+    ]);
+  });
+
+  it('strips a right-aligned trailing wall-clock time from the echoed prompt row', () => {
+    const out = run(['❯ fix the button                                                    2:34 PM', 'Done.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
+
+  // #3374 R-Gate R2 (PRR-B): a single-space-prefixed time at the end of a GENUINE user prompt
+  // ("schedule this for 8:43 PM") must survive — only 2+ spaces of real right-column padding
+  // means chrome, same threshold the assistant/thought-line strip already uses.
+  it('never strips a single-space natural time from a genuine Grok user prompt', () => {
+    const out = run(['❯ schedule this for 8:43 PM', 'Done.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'schedule this for 8:43 PM' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
+
+  // #3374 R-Gate R1 (PRR-B live grok 1.0.92 capture): Grok right-pads a
+  // trailing wall-clock time on its OWN assistant/thought lines too, not
+  // just the echoed prompt — e.g. "DONE                    8:43 PM".
+  it('strips a right-aligned trailing wall-clock time from an assistant reply line', () => {
+    const out = run(['❯ fix the button', 'DONE                                                                8:43 PM']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'DONE' }
+    ]);
+  });
+
+  it('strips a right-aligned trailing wall-clock time from a pre-tool thought line too', () => {
+    const out = run(['❯ fix the button',
+      'I\'ll run that command...                                            8:43 PM',
+      '◈ Ran grep -rn button', 'Done.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'I\'ll run that command...', thought: true },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
+
+  it('never strips a single-space, ordinary-prose time ("...at 8:43 PM") — only 2+ spaces of real right-column padding counts', () => {
+    const out = run(['❯ fix the button', 'I finished at 8:43 PM']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'I finished at 8:43 PM' }
+    ]);
+  });
+
+  it('never strips the right-aligned time on any other engine, same as the prompt-echo strip\'s own exclusivity', () => {
+    const out = plain(G.tcV6ExtractLiveTurns(['> fix the button', 'DONE                                                                8:43 PM'], 'claude', []));
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'DONE                                                                8:43 PM' }
+    ]);
+  });
+
+  it('recognizes the boxed composer\'s prompt row (│ ❯ … │) the same as a bare one', () => {
+    const out = run(['│ ❯ fix the button │', 'Done.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
+
+  it('strips the top header bar, the opt-in telemetry banner, the boxed composer\'s bottom border, and footer shortcuts', () => {
+    const out = run([
+      'main ~/project │ [Dashboard]',
+      'Help improve Grok by sharing usage data. [Opt out] [Opt in]',
+      'Off by default. Opt-in to allow SpaceXSI to use your data.',
+      'Read Terms and Privacy Policy.',
+      '❯ fix the button',
+      'Done.',
+      '╭──────────────────────────────╮',
+      '│ ❯                            │',
+      '╰──────── Grok 4.7 (high) ─────╯',
+      'Shift+Tab:mode │ Ctrl+x:shortcuts'
+    ]);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
+
+  it('drops the "Worked for <n>s" turn footer the same generic way every other engine\'s timing recap is dropped', () => {
+    const out = run(['❯ fix the button', 'Done.', 'Worked for 12s']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+    assert.equal(out.activity, null);
+  });
+
+  it('never tucks a pre-tool reply on any other engine, same as antigravity\'s own exclusivity', () => {
+    // #3374: `◈` is grok's own tool-call glyph, so it means nothing to any
+    // other engine's rules — claude's own real marker (`⏺`) proves the
+    // SAME exclusivity the #3361 antigravity test above already covers.
+    const out = plain(G.tcV6ExtractLiveTurns(
+      ['> fix the button', 'Let me check the file first.', '⏺ Explored 3 files',
+        'The button now confirms on a second click.'], 'claude', []));
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Let me check the file first.\nThe button now confirms on a second click.' }
+    ]);
   });
 });
 
@@ -10181,9 +10332,9 @@ describe('one top bar in the v6 shell (Rulings A764, A765)', () => {
   });
 });
 
-// ── #3085 frontend (Car V6210-W1-A): the 3-engine usage meter ──
+// ── #3085 frontend (Car V6210-W1-A): the usage meter, grown to 4 engines by #3374 ──
 
-describe('the 3-engine usage meter (#3085, Contract A753-1)', () => {
+describe('the usage meter (#3085, Contract A753-1; grown to 4 engines by #3374)', () => {
   const G = loadV6Shell();
   const windows = (over) => Object.assign({
     resetSchedule: { nextWeeklyResetAt: '2026-11-19T14:00:00.000Z', hoursUntilWeeklyReset: 106.5 },
@@ -10195,13 +10346,15 @@ describe('the 3-engine usage meter (#3085, Contract A753-1)', () => {
   }, over || {});
   const model = (w, sess) => plain(G.tcV6UsageMeterModel(w, sess));
 
-  it('always shows all three engines, summing each one\'s models; a missing engine counts as none', () => {
+  it('always shows all four engines, summing each one\'s models; a missing engine counts as none', () => {
     const m = model(windows());
-    assert.deepEqual(m.engines.map((e) => [e.key, e.label]), [['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'AGY']]);
+    assert.deepEqual(m.engines.map((e) => [e.key, e.label]),
+      [['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'AGY'], ['grok', 'Grok']]);
     assert.deepEqual(m.engines[0].tokens, { fiveHour: 1500, weekly: 7500, sprint: 700 });
     assert.deepEqual(m.engines[2].tokens, { fiveHour: 0, weekly: 0, sprint: 0 });
+    assert.deepEqual(m.engines[3].tokens, { fiveHour: 0, weekly: 0, sprint: 0 });
     assert.equal(m.resetHours, 106.5);
-    assert.deepEqual(model(null).engines.map((e) => e.state), ['unknown', 'unknown', 'unknown']);
+    assert.deepEqual(model(null).engines.map((e) => e.state), ['unknown', 'unknown', 'unknown', 'unknown']);
   });
 
   it('a session reading that only reports the calibration back is not live; a combined one says so (O-Gate N2)', () => {
@@ -10216,7 +10369,8 @@ describe('the 3-engine usage meter (#3085, Contract A753-1)', () => {
   it('% left is the lowest a live session reports, else the calibration (both REMAINING), else unknown', () => {
     const live = { sessions: [{ engine: 'codex', weeklyRemainingPct: 7 }, { engine: 'codex', fiveHourRemainingPct: 0 }, { engine: 'claude', weeklyRemainingPct: null }] };
     const m = model(windows(), live);
-    assert.deepEqual(m.engines.map((e) => [e.remainingPct, e.source, e.sessions]), [[40, 'calibrated', 1], [0, 'live', 2], [null, 'none', 0]]);
+    assert.deepEqual(m.engines.map((e) => [e.remainingPct, e.source, e.sessions]),
+      [[40, 'calibrated', 1], [0, 'live', 2], [null, 'none', 0], [null, 'none', 0]]);
     // A live reading wins over a calibration on file, even a more hopeful one.
     const both = model(windows(), { sessions: [{ engine: 'claude', weeklyRemainingPct: 3 }] });
     assert.deepEqual([both.engines[0].remainingPct, both.engines[0].source, both.engines[0].state], [3, 'live', 'critical']);
@@ -10242,7 +10396,7 @@ describe('the 3-engine usage meter (#3085, Contract A753-1)', () => {
   it('draws a pill per engine with its state classes, a fill as wide as what is left, and a summary to screen readers', () => {
     const html = G.tcV6UsageMeterMarkup(G.tcV6UsageMeterModel(windows({ calibration: { claude: { weeklyPct: 40 }, codex: { weeklyPct: 20 }, antigravity: { weeklyPct: 3 } } })), { open: false });
     assert.match(html, /<button type="button" id="v6EngineUsageMeter" class="v6-usage-meter" aria-expanded="false" aria-controls="v6EngineUsagePopover"/);
-    assert.match(html, /aria-label="Engine usage: Claude 40% left, Codex 20% left, Antigravity 3% left\. Open the breakdown\."/);
+    assert.match(html, /aria-label="Engine usage: Claude 40% left, Codex 20% left, Antigravity 3% left, Grok Build no reading\. Open the breakdown\."/);
     assert.match(html, /<span class="v6-usage-pill is-healthy is-green" data-engine="claude"[^>]*>[\s\S]*?style="width: 40%"[\s\S]*?40% left/);
     assert.match(html, /<span class="v6-usage-pill is-warning is-amber" data-engine="codex"/);
     assert.match(html, /<span class="v6-usage-pill is-critical is-red" data-engine="antigravity"/);
@@ -10256,7 +10410,7 @@ describe('the 3-engine usage meter (#3085, Contract A753-1)', () => {
     assert.doesNotMatch(html, /v6EngineUsagePopover"[^>]*hidden/);
     assert.match(html, /<p class="v6-usage-reset">Resets in 4d 10h<\/p>/);
     assert.match(html, /<tr data-engine="claude"><th scope="row">Claude<\/th><td>1\.5k<\/td><td>7\.5k<\/td><td>700<\/td><td>1<\/td><td>40%<\/td>/);
-    for (const key of ['claude', 'codex', 'antigravity']) {
+    for (const key of ['claude', 'codex', 'antigravity', 'grok']) {
       assert.match(html, new RegExp(`id="v6UsageWeekly-${key}"`));
       assert.match(html, new RegExp(`id="v6UsageFiveHour-${key}"`));
       assert.match(html, new RegExp(`<button type="button" id="v6UsageSave-${key}"`));
@@ -10293,7 +10447,8 @@ describe('the 3-engine usage meter (#3085, Contract A753-1)', () => {
     const probe = {
       claude: { status: 'configured', weeklyRemainingPct: 62, fiveHourRemainingPct: 80, observedAt: '2026-11-22T13:05:00Z' },
       codex: { status: 'not-configured', error: 'no recognizable quota item' },
-      antigravity: null
+      antigravity: null,
+      grok: null
     };
 
     it('renders exactly one card per engine, in order, each carrying its own data-engine', () => {
@@ -10302,13 +10457,14 @@ describe('the 3-engine usage meter (#3085, Contract A753-1)', () => {
       assert.deepEqual(cards, [
         '<div class="v6-usage-engine-card" data-engine="claude">',
         '<div class="v6-usage-engine-card" data-engine="codex">',
-        '<div class="v6-usage-engine-card" data-engine="antigravity">'
+        '<div class="v6-usage-engine-card" data-engine="antigravity">',
+        '<div class="v6-usage-engine-card" data-engine="grok">'
       ]);
     });
 
     it('each card carries both a "Provider-reported" and a "Local estimate" labelled section', () => {
       const html = G.tcV6UsageMeterMarkup(G.tcV6UsageMeterModel(windows()), { open: true, probe });
-      for (const engine of ['claude', 'codex', 'antigravity']) {
+      for (const engine of ['claude', 'codex', 'antigravity', 'grok']) {
         const card = new RegExp(`<div class="v6-usage-engine-card" data-engine="${engine}">([\\s\\S]*?)</table></div></div>`).exec(html);
         assert.ok(card, `no card found for ${engine}`);
         assert.match(card[1], /data-kind="provider-probed">\s*<p class="v6-usage-engine-card-kind-label">Provider-reported<\/p>/);
@@ -10364,9 +10520,9 @@ describe('the 3-engine usage meter (#3085, Contract A753-1)', () => {
         tcV6RenderEngineUsageCardMarkup: (...args) => { calls.push(args); return '<section class="fake-shared-card"></section>'; }
       });
       const windowsFx = { resetSchedule: {}, byProviderModel: {}, calibration: {} };
-      const probe = { claude: { status: 'configured', weeklyRemainingPct: 50, fiveHourRemainingPct: 80 }, codex: null, antigravity: null };
+      const probe = { claude: { status: 'configured', weeklyRemainingPct: 50, fiveHourRemainingPct: 80 }, codex: null, antigravity: null, grok: null };
       Gd.tcV6UsageMeterMarkup(Gd.tcV6UsageMeterModel(windowsFx), { open: true, probe });
-      assert.equal(calls.length, 3, 'called once per engine');
+      assert.equal(calls.length, 4, 'called once per engine');
       const [providerKey, probeReading, tokenEstimate, opts] = calls[0];
       assert.equal(providerKey, 'claude');
       assert.equal(probeReading, probe.claude);

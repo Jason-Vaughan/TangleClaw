@@ -12,7 +12,7 @@ Each engine is a JSON profile that tells TangleClaw:
 - What **slash commands** the engine supports (shown as pills in the command bar)
 - What **capabilities** the engine has (prime prompt support, co-author format, etc.)
 
-Engine profiles live in `~/.tangleclaw/engines/`. TangleClaw ships with five built-in profiles, copied there on first run.
+Engine profiles live in `~/.tangleclaw/engines/`. TangleClaw ships with six built-in profiles, copied there on first run.
 
 ## Built-in Engines
 
@@ -54,6 +54,20 @@ Engine profiles live in `~/.tangleclaw/engines/`. TangleClaw ships with five bui
 - **Launch modes**: Interactive (default), Sandbox (`--sandbox`), Bypass (`--dangerously-skip-permissions`, containers/VMs only). Antigravity has no Auto-Edit/Plan-Only approval modes (verified against agy v1.0.10)
 - **Capabilities**: Prime prompt, config file
 - **Status monitoring**: reuses the `google-incidents` adapter with `productName: "Gemini"` — agy fronts Gemini models, and model-serving incidents on the Google status page carry that name
+
+### Grok Build
+
+[Grok Build](https://x.ai/cli) is xAI's terminal-native coding agent.
+
+- **Command**: `grok`
+- **Install**: `curl -fsSL https://x.ai/cli/install.sh | bash`
+- **Login**: `grok login --device-auth` (device-code OAuth; the default `grok login` opens a browser instead)
+- **Interaction model**: Session-based (spawns in tmux)
+- **Config file**: `AGENTS.md` (Markdown, project root), written as a **managed block** via the same `antigravity-md` generator Antigravity uses — Grok Build shares the `AGENTS.md` multi-vendor convention, so TangleClaw splices only its own `BEGIN:tangleclaw`/`END:tangleclaw` region and leaves the rest of the file untouched.
+- **Slash commands**: `/compact` (compact conversation history), `/context` (view context usage), `/usage` (view credit usage) — one of dozens the real CLI ships (verified against [docs.x.ai/build/modes-and-commands](https://docs.x.ai/build/modes-and-commands); `/help` lists the full set)
+- **Launch modes**: Interactive (default), Bypass (`--always-approve`, isolated environments only — same "eyes open" posture as the other engines' bypass modes)
+- **Models**: `grok-4.7` (default) with `low`/`medium`/`high`/`xhigh` reasoning effort, read from the installed CLI's own model roster
+- **Capabilities**: Prime prompt, config file, wake signature (live-measured on the installed `grok` CLI's own tmux pane — see `wake` below)
 
 ### OpenClaw
 

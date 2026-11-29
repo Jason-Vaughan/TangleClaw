@@ -72,7 +72,7 @@ describe('#3270 (V6-026): .v6-usage-popover never overflows the viewport to the 
     assert.equal(minWidthMatch[2], maxWidthMatch[1], 'the two must share the same viewport-margin subtrahend');
   });
 
-  it('#3362: min-width grows to min(560px, calc(100vw - 32px)) and max-height to min(88vh, 880px), so 3 engine cards fit without scrolling', () => {
+  it('#3362: min-width grows to min(560px, calc(100vw - 32px)) and max-height to min(88vh, 880px), so the engine cards fit without scrolling', () => {
     assert.match(body, /min-width:\s*min\(560px,\s*calc\(100vw\s*-\s*32px\)\);/);
     const minWidthMatch = body.match(/min-width:\s*min\(\s*(\d+)px\s*,/);
     assert.ok(Number(minWidthMatch[1]) >= 520, 'min-width\'s own px floor must be at least 520px');
@@ -133,6 +133,41 @@ describe('#3270 (V6-026): .v6-usage-popover never overflows the viewport to the 
     const width = preFixEffectiveWidth(vw);
     const left = (vw - 16) - width;
     assert.ok(left < 0, `sanity check: the pre-fix formula must overflow left at ${vw}px (got left=${left})`);
+  });
+});
+
+describe('#3374: --engine-grok accent token', () => {
+  it('declares --engine-grok alongside the other engine accent tokens', () => {
+    assert.match(CSS, /--engine-grok:\s*#[0-9A-Fa-f]{6};/);
+  });
+});
+
+describe('#3374: the 4th engine card (Grok Build) fits .v6-usage-popover without scrolling', () => {
+  // `ruleBodyFor` finds the first top-level `{selector} { ... }` rule; the
+  // grid lives inside a `@media (min-width: 600px) { ... }` block, so this
+  // reads the media block's own body directly instead.
+  const mediaMatch = CSS.match(/@media \(min-width: 600px\) \{([\s\S]*?)\n\}\n/);
+
+  it('lays the engine cards out in a 2×2 grid at a width wide enough to hold two side by side', () => {
+    assert.ok(mediaMatch, '.v6-usage-engine-cards must gain a grid layout inside a min-width media query');
+    const gridBody = mediaMatch[1].match(/\.v6-usage-engine-cards\s*\{([^}]*)\}/);
+    assert.ok(gridBody, '.v6-usage-engine-cards must have its own rule inside the media query');
+    assert.match(gridBody[1], /display:\s*grid;/);
+    assert.match(gridBody[1], /grid-template-columns:\s*repeat\(2,\s*1fr\);/);
+  });
+
+  it('stacks as a single column below that breakpoint, same as it always has', () => {
+    const body = ruleBodyFor('.v6-usage-engine-cards');
+    assert.ok(body, '.v6-usage-engine-cards must have its own base rule');
+    assert.match(body, /display:\s*flex;/);
+    assert.match(body, /flex-direction:\s*column;/);
+  });
+
+  it('zeroes a direct grid-child card\'s own margin inside the grid, so the grid gap alone spaces cards apart', () => {
+    assert.ok(mediaMatch, '.v6-usage-engine-cards must gain a grid layout inside a min-width media query');
+    const overrideBody = mediaMatch[1].match(/\.v6-usage-engine-cards > \.v6-usage-engine-card\s*\{([^}]*)\}/);
+    assert.ok(overrideBody, '.v6-usage-engine-cards > .v6-usage-engine-card must have its own scoped override inside the media query');
+    assert.match(overrideBody[1], /margin-bottom:\s*0;/);
   });
 });
 
