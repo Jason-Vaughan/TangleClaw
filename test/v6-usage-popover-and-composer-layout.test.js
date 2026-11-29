@@ -72,6 +72,13 @@ describe('#3270 (V6-026): .v6-usage-popover never overflows the viewport to the 
     assert.equal(minWidthMatch[2], maxWidthMatch[1], 'the two must share the same viewport-margin subtrahend');
   });
 
+  it('#3362: min-width grows to min(560px, calc(100vw - 32px)) and max-height to min(88vh, 880px), so 3 engine cards fit without scrolling', () => {
+    assert.match(body, /min-width:\s*min\(560px,\s*calc\(100vw\s*-\s*32px\)\);/);
+    const minWidthMatch = body.match(/min-width:\s*min\(\s*(\d+)px\s*,/);
+    assert.ok(Number(minWidthMatch[1]) >= 520, 'min-width\'s own px floor must be at least 520px');
+    assert.match(body, /max-height:\s*min\(88vh,\s*880px\);/);
+  });
+
   it('R-Gate R3: computed bounding-box geometry stays inside the viewport at every required width', () => {
     // Parsed from the real rule, not hardcoded, so this tracks style.css rather than a
     // snapshot of it: min-width's fixed literal (320), min-width's calc() subtrahend (32,
