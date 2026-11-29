@@ -395,6 +395,73 @@ describe('tmux', () => {
     });
   });
 
+  // #3369 — capturePaneAsync is capturePane's async sibling (execFile, not
+  // execSync), preserving the same contract: existence check, min-width
+  // restoration, TCC-proxy target resolution, and the survey auto-dismiss.
+  describe('capturePaneAsync (#3369)', () => {
+    it('rejects for a non-existent session, same message as the sync version', async () => {
+      await assert.rejects(
+        () => tmux.capturePaneAsync('__nonexistent_test_session__'),
+        /does not exist/
+      );
+    });
+
+    it('captures the same real pane output the sync version does', async () => {
+      const testSession = uniqueSessionName('async-cap');
+      try {
+        tmux.createSession(testSession, { command: 'exec bash' });
+        tmux.sendKeys(testSession, 'echo async-capture-test');
+        const { execSync } = require('node:child_process');
+        execSync('sleep 0.5');
+        const asyncCapture = await tmux.capturePaneAsync(testSession, { full: true });
+        const syncCapture = tmux.capturePane(testSession, { full: true });
+        assert.ok(Array.isArray(asyncCapture.lines));
+        assert.equal(asyncCapture.alternateScreen, false);
+        assert.ok(asyncCapture.lines.join('\n').includes('async-capture-test'),
+          `Expected captured output to include the echoed text, got: ${asyncCapture.lines.join('\n').slice(0, 200)}`);
+        // Same pane, read twice a moment apart: not byte-identical in
+        // general (a real shell can print between the two reads), but the
+        // async reader must see the SAME real content the sync one does,
+        // not a different target or an empty/truncated capture.
+        assert.equal(asyncCapture.alternateScreen, syncCapture.alternateScreen);
+        assert.deepEqual(asyncCapture.lines, syncCapture.lines);
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+
+    it('returns alternateScreen true and visible content for a TUI pane, same as the sync version', async () => {
+      const testSession = uniqueSessionName('async-altcap');
+      try {
+        tmux.createSession(testSession, { command: 'exec bash' });
+        tmux.sendKeys(testSession, 'echo hello-async-alt-test | less');
+        const capture = await waitForCaptureAsync(testSession,
+          (cap) => cap.alternateScreen && cap.lines.join('\n').includes('hello-async-alt-test'),
+          'less on the alternate screen (async)');
+        assert.equal(capture.alternateScreen, true);
+        assert.ok(capture.lines.join('\n').includes('hello-async-alt-test'));
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+
+    it('respects options.lines the same way the sync version does', async () => {
+      const testSession = uniqueSessionName('async-lines');
+      try {
+        tmux.createSession(testSession, { command: 'exec bash' });
+        for (let i = 0; i < 10; i++) tmux.sendKeys(testSession, `echo async-line-${i}`);
+        const { execSync } = require('node:child_process');
+        execSync('sleep 1');
+        const limited = await tmux.capturePaneAsync(testSession, { lines: 3 });
+        const full = await tmux.capturePaneAsync(testSession, { full: true });
+        assert.ok(full.lines.length >= limited.lines.length,
+          `Full (${full.lines.length}) should be >= limited (${limited.lines.length})`);
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+  });
+
   describe('cursorInfo - error cases (#1103)', () => {
     it('should throw for non-existent session', () => {
       assert.throws(
@@ -1243,6 +1310,27 @@ describe('tmux', () => {
         assert.fail(`timed out after 10s waiting for ${what}; last lines:\n${lines.slice(-10).join('\n')}`);
       }
       execSync('sleep 0.1');
+    }
+  }
+
+  /**
+   * The async sibling of {@link waitForCapture}, for `capturePaneAsync` (#3369).
+   * @param {string} session - tmux session name
+   * @param {(cap: {lines: string[], alternateScreen: boolean}) => boolean} predicate - receives the raw `capturePaneAsync` result
+   * @param {string} what - what is awaited, for the failure message
+   * @returns {Promise<{lines: string[], alternateScreen: boolean}>} the capture that satisfied `predicate`
+   */
+  async function waitForCaptureAsync(session, predicate, what) {
+    const deadline = Date.now() + 10000;
+    let cap;
+    for (;;) {
+      cap = await tmux.capturePaneAsync(session, { full: true });
+      if (predicate(cap)) return cap;
+      if (Date.now() >= deadline) {
+        const lines = cap.lines.map((l) => l.trimEnd());
+        assert.fail(`timed out after 10s waiting for ${what}; last lines:\n${lines.slice(-10).join('\n')}`);
+      }
+      await new Promise((r) => setTimeout(r, 100));
     }
   }
 

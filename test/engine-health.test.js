@@ -1,6 +1,6 @@
 'use strict';
 
-const { describe, it, before, after, beforeEach } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -10,6 +10,18 @@ const { execFileSync } = require('node:child_process');
 const { setLevel } = require('../lib/logger');
 const engineHealth = require('../lib/engine-health');
 const { uniqueSessionName } = require('./_tmux-session-names');
+
+// #3130's own fix (test/tmux.test.js) never reached this file: `lib/tmux.js`'s
+// default-socket calls strip `TMUX` from their own child env so they target
+// the TRUE default server rather than whatever socket this process's own
+// ambient `$TMUX` names (e.g. a TangleClaw-launched Builder pane, which can
+// itself be running on `tangleclaw-tcc-authorized`) — but this file's raw
+// `execFileSync` calls against the default server (no `-L`) do not go
+// through that stripping, so without this they check a DIFFERENT server
+// than production code does whenever this suite runs from inside any tmux
+// pane. node:test gives each test FILE its own process, so this is scoped
+// to this file alone.
+delete process.env.TMUX;
 
 setLevel('error');
 
@@ -432,6 +444,67 @@ describe('engine-health-routes — HTTP surface (#109)', () => {
       assert.equal(off.data.suppressed, false);
       assert.ok(!routes._suppressed.has('eh-suppress'));
       store.sessions.kill(bound.sessionId, 'test cleanup');
+    });
+  });
+
+  // #3369: `_probeOnceAsync` awaits a real probe per session, so a round
+  // scanning a fleet can itself take longer than `DEFAULT_PROBE_INTERVAL_MS`.
+  // These two pin the overlap and generation guards that keep a slow round
+  // from racing the next scheduled one, or from mutating state a mid-flight
+  // `stopEngineHealthProbeLoop()` call meant to leave alone. Driven through
+  // the `_probeTmuxEngineAsync` seam with a deferred probe, rather than a
+  // real tmux session, so the guard — not tmux's own timing — is what the
+  // assertions depend on.
+  describe('_probeOnceAsync — in-flight and generation guards (#3369)', () => {
+    let savedProbe;
+    beforeEach(() => { savedProbe = routes._probeTmuxEngineAsync; });
+    afterEach(() => { routes._probeTmuxEngineAsync = savedProbe; });
+
+    it('a second round while the first is still awaiting the tmux probe is a no-op (in-flight guard)', async () => {
+      const project = makeProject('eh-async-inflight');
+      const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'fake-tmux-session' });
+      try {
+        let releaseFirst;
+        let probes = 0;
+        routes._probeTmuxEngineAsync = () => {
+          probes += 1;
+          return new Promise((resolve) => { releaseFirst = () => resolve({ answered: true, live: true, cause: null, lines: ['ok'] }); });
+        };
+        const firstRound = routes._probeOnceAsync();
+        await new Promise((r) => setImmediate(r));
+        assert.equal(probes, 1, 'the first round started its probe');
+        const secondRound = routes._probeOnceAsync();
+        await new Promise((r) => setImmediate(r));
+        assert.equal(probes, 1, 'a round already in flight blocks a second one from starting its own probe');
+        releaseFirst();
+        await firstRound;
+        await secondRound;
+        assert.equal(routes._tracker.get('eh-async-inflight').state, STATES.HEALTHY,
+          'the in-flight round still completed its own probe exactly once');
+      } finally {
+        store.sessions.kill(session.id, 'test cleanup');
+      }
+    });
+
+    it('stopEngineHealthProbeLoop() mid-round is honored: the round abandons itself instead of mutating state it just cleared', async () => {
+      const project = makeProject('eh-async-stop-midround');
+      const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'fake-tmux-session-2' });
+      try {
+        let releaseProbe;
+        routes._probeTmuxEngineAsync = () => new Promise((resolve) => {
+          releaseProbe = () => resolve({ answered: true, live: true, cause: null, lines: ['ok'] });
+        });
+        const round = routes._probeOnceAsync();
+        await new Promise((r) => setImmediate(r));
+        assert.ok(releaseProbe, 'the probe is in flight');
+        routes.stopEngineHealthProbeLoop();
+        releaseProbe();
+        await round;
+        assert.ok(!routes._tracker.has('eh-async-stop-midround'),
+          'the stale round never recorded a classification for state stop() already means to leave alone');
+      } finally {
+        store.sessions.kill(session.id, 'test cleanup');
+      }
     });
   });
 

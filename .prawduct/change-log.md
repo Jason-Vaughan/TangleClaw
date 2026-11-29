@@ -41,6 +41,47 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-29 — Async tmux pane reads for the engine-error monitor and engine-health probe loop, Car V6611-W1-A
+
+<!-- prawduct: type=fixed | scope=v6611-w1-a -->
+
+- Fixed #3369: at 30+ active sessions, the dashboard and API routes stalled for seconds at a
+  time because two periodic background loops read tmux panes synchronously, blocking the
+  single-threaded Node.js event loop for the duration of every `execSync` subprocess spawn.
+  1. **`lib/tmux.js`:** added `capturePaneAsync(session, options = {})`, the async sibling of
+     `capturePane` — uses `execFile` (`_execAsync`) instead of `execSync`, and preserves every
+     behavior the sync version has: session-existence verification (`probeSessionAsync`), TCC
+     attach-proxy target resolution, minimum window width restoration, and the Antigravity CLI
+     survey auto-dismiss with its one re-capture. Also eliminated 2 redundant synchronous
+     `has-session` subprocess spawns inside `capturePane` itself — `ensureMinWindowWidth` and
+     `_resolveCapturePaneTarget` both re-checked existence `capturePane` had already verified;
+     both now take an optional `{ _sessionVerified: true }` to skip that redundant check, while
+     every other (direct) caller of either function is unaffected and still checks as before.
+  2. **`lib/engine-error-monitor.js`:** `_internal.capturePane` now defaults to
+     `capturePaneAsync`; `_scanSession` is `async` and awaits it (existing tests that stub
+     `_internal.capturePane` with a synchronous function still work — `await` on a non-Promise
+     resolves immediately). Added an in-flight overlap guard (`_running`) so a tick already in
+     progress is never joined by a second, concurrently-running one, and a generation counter
+     (`_generation`, bumped by `stop()`) so a tick whose capture is still in flight when `stop()`
+     runs abandons itself instead of mutating `_seen` or observing errors against state `stop()`
+     already cleared.
+  3. **`lib/engine-health.js` & `lib/routes/engine-health-routes.js`:** added
+     `probeTmuxEngineAsync`, the async sibling of `probeTmuxEngine`. The probe loop's `setInterval`
+     now runs a new `_probeOnceAsync` (the synchronous `_probeOnce` is untouched and still exported
+     for existing tests) with the identical in-flight/generation guard shape as the error monitor,
+     through a `_probeTmuxEngineAsync` seam so a test can drive the guards with a deferred probe.
+  - Also fixed, found while verifying this car against a real tmux session on this host (every
+    TangleClaw session itself runs inside a tmux pane): `test/engine-health.test.js` never got
+    the `delete process.env.TMUX` fix #3130 already gave `test/tmux.test.js` — its raw
+    `execFileSync('tmux', ...)` calls were creating/reading sessions on this process's own
+    ambient tmux server instead of the true default one `lib/tmux.js` strips `TMUX` to target,
+    so 2 of its own `describe` blocks failed whenever the suite ran from inside any tmux pane.
+  - 8 net new regression tests added across `test/tmux.test.js`, `test/engine-error-monitor.test.js`
+    and `test/engine-health.test.js` (both guard pairs verified to fail without their respective
+    fix). `node --test test/engine-error-monitor.test.js test/engine-health.test.js
+    test/tmux.test.js`: 203 pass, 0 fail. `node scripts/test-stage.js 1`: green. Full-suite
+    verification runs on CI per this sprint's Host CPU Guardrail.
+
 ## 2026-11-28 — Fleet Shell chat reliability and AI usage visibility, Wave 2 v6.6.10
 
 <!-- prawduct: type=fixed | scope=v6610-w2-rel -->
