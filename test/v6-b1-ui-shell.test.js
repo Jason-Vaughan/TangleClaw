@@ -2454,6 +2454,81 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     assert.match(m.root.innerHTML, /<textarea id="v6ChatInput"[^>]*>keep me<\/textarea>/);
   });
 
+  /**
+   * LANE_ROWS with project 12 (TC-Lane-PM, this describe block's default
+   * chat delegate) carrying a `_liveSession.startupReadiness` of the given
+   * state (#3390) — every other row untouched.
+   * @param {string} state
+   * @returns {object[]}
+   */
+  function laneRowsWithStartupState(state) {
+    return LANE_ROWS.map((p) => (p.id === 12
+      ? Object.assign({}, p, { _liveSession: { startupReadiness: { state } } }) : p));
+  }
+
+  it('#3390: an unforced "tc start next" send auto-passes startupIntervention: true', async () => {
+    const m = mountChat();
+    await m.settle();
+    await typeAndSend(m, 'tc start next');
+    assert.equal(m.mutateCalls[0].body.startupIntervention, true);
+    // priority/operatorHeaders stay strictly forced-only — this widens
+    // only which sends ALSO carry startupIntervention.
+    assert.equal(m.mutateCalls[0].body.priority, undefined);
+  });
+
+  it('#3390: an unforced send during a needs-attention launch auto-passes startupIntervention: true', async () => {
+    const m = mountChat({ map: { '/api/projects': { projects: laneRowsWithStartupState('needs-attention') } } });
+    await m.settle();
+    await typeAndSend(m, 'what happened?');
+    assert.equal(m.mutateCalls[0].body.startupIntervention, true);
+  });
+
+  it('#3390: an ordinary unforced send during "starting" omits startupIntervention, and a STARTUP_NOT_READY refusal shows the actionable hint', async () => {
+    const m = mountChat({
+      map: { '/api/projects': { projects: laneRowsWithStartupState('starting') } },
+      mutate: (url, body, api) => {
+        if (url.endsWith('/command')) {
+          api.lastError = 'the session has not finished starting yet';
+          api.lastErrorCode = 'STARTUP_NOT_READY';
+          return null;
+        }
+        return { ok: true };
+      }
+    });
+    await m.settle();
+    await typeAndSend(m, 'hello');
+    assert.equal(m.mutateCalls[0].body.startupIntervention, undefined, '"starting" alone is not "needs-attention"');
+    assert.match(m.root.innerHTML,
+      /Not sent: the session has not finished starting yet — use ⚡ Force \(or send tc start next\) to intervene during startup</);
+  });
+
+  it('#3390: the live poll propagates a fresh startupReadiness onto the project, so a later send reads it', async () => {
+    // The initial mount itself reads /status twice (route resolution, then
+    // the chat's own first load) before the poll tick below ever runs —
+    // verified directly (not assumed) by tracing every /status call this
+    // mount makes — so the "still starting" response has to survive both.
+    let tick = 0;
+    const m = mountChat({
+      map: {
+        '/api/projects': { projects: laneRowsWithStartupState('starting') },
+        '/api/sessions/TC-Lane-PM/status': () => (tick++ < 2
+          ? { active: true, sessionId: 1592, idle: false }
+          : { active: true, sessionId: 1592, idle: false, startupReadiness: { state: 'needs-attention' } })
+      }
+    });
+    await m.settle();
+    await typeAndSend(m, 'first, while still starting');
+    assert.equal(m.mutateCalls[0].body.startupIntervention, undefined, 'still "starting" on the very first read');
+    await m.timers[0].fn();
+    await typeAndSend(m, 'second, after the poll caught the change');
+    // mutateCalls[1] is the FIRST message's own conversation-event record
+    // (typeAndSend's command send is followed by a second apiMutate call
+    // recording it), not a second command — the second command itself is
+    // mutateCalls[2].
+    assert.equal(m.mutateCalls[2].body.command, 'second, after the poll caught the change');
+    assert.equal(m.mutateCalls[2].body.startupIntervention, true, 'the poll propagated needs-attention onto the project in time for this send');
+  });
+
   it('retries the record once on a seq conflict, with a freshly read seq', async () => {
     let reads = 0;
     const m = mountChat({

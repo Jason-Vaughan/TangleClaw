@@ -7010,6 +7010,14 @@
           const lastSent = lastSentFor(current.project);
           const thumbs = thumbsFor(current.project, current.view.events, nextLive);
           const statusBusy = isSessionStatusBusy(nextSessionStatus);
+          // #3390: keep this chat's own project's `_liveSession.startupReadiness`
+          // fresh on every poll tick, not just at load — otherwise the header's
+          // lifecycle stage pill (and `deliverChat`'s own `needs-attention`
+          // read, #3390 deliverable 1) stays however startup looked when the
+          // conversation was first opened, never reflecting its own completion.
+          if (nextSessionStatus && nextSessionStatus.startupReadiness && current.project && current.project._liveSession) {
+            current.project._liveSession.startupReadiness = nextSessionStatus.startupReadiness;
+          }
           // #3360: a recordUserEvent-failure warning marks itself safe to
           // clear on the next successful poll (this one: every read above
           // resolved) — never any OTHER warning the composer can show,
@@ -7218,7 +7226,20 @@
         if (message.length > MAX_COMMAND_CHARS) command = longPromptCommand(message, saved.relPath);
         toRecord = recordedText(message, saved.relPath, launchId);
       }
-      const body = forced ? { command, enter: true, priority: true, startupIntervention: true } : { command, enter: true };
+      // #3390: an unforced `tc start next` (or any send while this chat's
+      // own project is currently `needs-attention`) is the operator
+      // actively trying to UNSTICK a stalled launch, the same intent
+      // `forced` already carries — without this, `POST .../command`
+      // refuses it with `409 STARTUP_NOT_READY` and the operator has to
+      // discover ⚡ Force or Classic View on their own. `priority` and
+      // `operatorHeaders()` stay strictly for `forced === true` — this
+      // only widens which sends also carry `startupIntervention`.
+      const isStartupIntervention = Boolean(forced || /\btc\s+start\b/i.test(command)
+        || (chat && chat.project && chat.project._liveSession && chat.project._liveSession.startupReadiness
+          && chat.project._liveSession.startupReadiness.state === 'needs-attention'));
+      const body = forced
+        ? { command, enter: true, priority: true, startupIntervention: true }
+        : (isStartupIntervention ? { command, enter: true, startupIntervention: true } : { command, enter: true });
       const commandUrl = `/api/sessions/${encodeURIComponent(name)}/command`;
       // A priority command needs the operator's full write proof (the route
       // refuses an install with the login off without its open token), which
@@ -7248,7 +7269,16 @@
       if (sent) attachments.delete(String(chat.project.id));
       if (!sent) {
         settle(draft);
-        if (onScreen(chat)) showSend({ kind: 'error', message: `Not sent: ${proofError || api.lastError || 'the server refused it'}` });
+        if (onScreen(chat)) {
+          // #3390: a 409 STARTUP_NOT_READY refusal (this exact send's own
+          // `isStartupIntervention` didn't apply, or the server itself
+          // disagreed) leaves the operator to discover ⚡ Force/Classic
+          // View on their own otherwise — name the way out explicitly.
+          const base = proofError || api.lastError || 'the server refused it';
+          const hint = api.lastErrorCode === 'STARTUP_NOT_READY'
+            ? ' — use ⚡ Force (or send tc start next) to intervene during startup' : '';
+          showSend({ kind: 'error', message: `Not sent: ${base}${hint}` });
+        }
         return;
       }
       // A delivered message is recorded against the chat it was sent from,
