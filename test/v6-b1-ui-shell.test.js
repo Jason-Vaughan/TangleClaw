@@ -7128,6 +7128,17 @@ describe('switchboard traffic leaves the conversation (#3076)', () => {
     assert.equal(out.switchboard[0].to, 'tc-lane-pm_04');
   });
 
+  // Critic R1 BLOCKING: the two tests above both reject via the candidate's
+  // own shape regex ("(ctrl+o" and "tang...:" each contain a disallowed
+  // character outright) -- neither ever exercises the OTHER check: an
+  // ellipsis in a token SKIPPED to reach an otherwise shape-valid candidate
+  // (here, a --in-reply-to flag's own truncated VALUE, not the candidate
+  // itself).
+  it('never extracts a shape-valid recipient when a skipped flag value was itself truncated', () => {
+    const out = run(['⏺ Bash(tc message send --in-reply-to msg-123... tc-lane-pm "reply")']);
+    assert.equal(out.switchboard[0].to, null, 'the truncated --in-reply-to value, though skipped, still means something upstream was cut off');
+  });
+
   // #3383: reading, acking or closing the Medusa inbox is inbound sync
   // traffic — proof the session moved past its inbox even with no raw
   // [TangleClaw Switchboard] wake banner in the pane.
