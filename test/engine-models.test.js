@@ -489,14 +489,17 @@ describe('#2188 engine-models', () => {
       //
       // #3214 R-Gate R2: this is NOT just an observability nicety — `getAdapter`
       // (lib/profile-reconciler.js) has no control adapter registered for
-      // antigravity/aider either, so a project that selected a model for either
-      // would have `_scheduleModelReconciliation` (lib/sessions.js) run after
-      // every launch, resolve `UNSUPPORTED_ENGINE`, and set that session's
+      // antigravity, so a project that selected a model for it would have
+      // `_scheduleModelReconciliation` (lib/sessions.js) run after every
+      // launch, resolve `UNSUPPORTED_ENGINE`, and set that session's
       // admission state to 'held' PERMANENTLY — `_modelAdmissionBlock` then
       // refuses ordinary `injectCommand` sends to it forever, since nothing
-      // ever flips an unsupported engine to 'verified'. Giving either engine a
+      // ever flips an unsupported engine to 'verified'. Giving this engine a
       // real `models` block (briefly done, then reverted, in this car) would
       // have been a live admission-lock regression, not just a UI gap.
+      // (#3367/#3369: aider and grok joined codex/claude with a real adapter
+      // registered — see the dedicated assertions for each below — so this
+      // is the one remaining engine for which that risk still applies.)
       assert.deepEqual(models.selectionState(bundled('antigravity')), { state: 'none' });
       assert.equal(models.checkSelection(bundled('antigravity'), 'gemini-3.1-pro-high', cache(LISTED)).code, 'ENGINE_HAS_NO_MODELS');
     });
@@ -504,11 +507,39 @@ describe('#2188 engine-models', () => {
     // #3214: Claude now offers a static-list roster (its `--model` flag
     // takes a fixed set of aliases/ids, not an account-queried one — see
     // the dedicated describe block below), so it joins Codex as the second
-    // engine with an `ok` models block.
+    // engine with an `ok` models block. #3367/#3368/#3369 add grok and
+    // aider, each with their own dedicated assertions below (and a
+    // registered `lib/profile-reconciler.js` adapter — see the Antigravity
+    // test above for why that pairing matters).
     it('every other engine offers none either', () => {
-      for (const id of ids.filter((i) => i !== 'codex' && i !== 'claude')) {
+      for (const id of ids.filter((i) => !['codex', 'claude', 'aider', 'grok'].includes(i))) {
         assert.deepEqual(models.selectionState(bundled(id)), { state: 'none' }, id);
       }
+    });
+
+    it('Grok offers its one current model via a static-list roster, never account-queried (#3367)', () => {
+      const grok = bundled('grok');
+      assert.deepEqual(models.selectionState(grok), { state: 'ok' });
+      assert.deepEqual(grok.models.offered, ['grok-4.7']);
+      assert.equal(grok.models.flag, '--model');
+      assert.equal(grok.models.roster.source, 'static-list');
+      const avail = models.offeredWithAvailability(grok);
+      assert.deepEqual(avail.models.map((m) => m.id), ['grok-4.7']);
+      assert.ok(avail.models.every((m) => m.available === true), 'a static list never reports a model unavailable');
+      const profileReconciler = require('../lib/profile-reconciler');
+      assert.ok(profileReconciler.getAdapter('grok'), 'grok needs a registered adapter or every selected launch would hold forever (#3214 R-Gate R2)');
+    });
+
+    it('Aider offers its starter open-weight model list via a static-list roster (#3368)', () => {
+      const aider = bundled('aider');
+      assert.deepEqual(models.selectionState(aider), { state: 'ok' });
+      assert.equal(aider.models.flag, '--model');
+      assert.equal(aider.models.roster.source, 'static-list');
+      const avail = models.offeredWithAvailability(aider);
+      assert.deepEqual(avail.models.map((m) => m.id), aider.models.offered);
+      assert.ok(avail.models.every((m) => m.available === true), 'a static list never reports a model unavailable');
+      const profileReconciler = require('../lib/profile-reconciler');
+      assert.ok(profileReconciler.getAdapter('aider'), 'aider needs a registered adapter or every selected launch would hold forever (#3214 R-Gate R2)');
     });
 
     it('Claude offers its 3 current model tiers via a static-list roster, never account-queried', () => {

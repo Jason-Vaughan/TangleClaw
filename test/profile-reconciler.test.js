@@ -571,6 +571,142 @@ describe('CODEX_ADAPTER (PRR-A finding 1, round 2 on PR #2757: observation only)
   });
 });
 
+// #3367/#3369: closes the exact admission-lock gap this file's own "every
+// other engine offers none either" test (test/engine-models.test.js)
+// documents — a `models` block with no registered adapter holds every
+// selected-model launch at UNSUPPORTED_ENGINE forever.
+describe('GROK_ADAPTER (#3367/#3369: observation only, same shape as CODEX_ADAPTER)', () => {
+  it('is registered', () => {
+    assert.equal(reconciler.getAdapter('grok'), reconciler.GROK_ADAPTER);
+  });
+
+  it('claims no controls at all — observation only, no measured evidence for any Grok control yet', () => {
+    assert.equal(reconciler.GROK_ADAPTER.supports('clear'), false);
+    assert.equal(reconciler.GROK_ADAPTER.supports('explicitModel'), false);
+    assert.equal(reconciler.GROK_ADAPTER.supports('effortMode'), false);
+  });
+
+  it('throws rather than silently no-op if a direct caller asks it to issue a control anyway', async () => {
+    await assert.rejects(() => reconciler.GROK_ADAPTER.issueClear('s'), /observation only/);
+    await assert.rejects(() => reconciler.GROK_ADAPTER.issueModel('s', 'x'), /observation only/);
+    await assert.rejects(() => reconciler.GROK_ADAPTER.issueEffortMode('s', {}), /observation only/);
+  });
+
+  it('observes through the shared trusted-source path, tagged with its own engine id', async () => {
+    const observed = await reconciler.GROK_ADAPTER.observeActiveProfile('s', {
+      readTrustedActiveProfile: fakeObserved({ engine: 'grok', model: 'grok-4.7' })
+    });
+    assert.deepEqual(observed, { engine: 'grok', model: 'grok-4.7' });
+  });
+});
+
+describe('_readGrokActiveModel (#3367/#3369)', () => {
+  let tmpHome;
+  beforeEach(() => {
+    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-grok-home-'));
+  });
+  afterEach(() => {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  });
+
+  function writeActiveSessions(rows) {
+    fs.writeFileSync(path.join(tmpHome, 'active_sessions.json'), JSON.stringify(rows));
+  }
+
+  function writeSummary(cwd, sessionId, summary) {
+    const dir = path.join(tmpHome, 'sessions', encodeURIComponent(cwd), sessionId);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify(summary));
+  }
+
+  it('returns null when active_sessions.json does not exist at all', () => {
+    assert.equal(reconciler._readGrokActiveModel({ grokHome: tmpHome, projectPath: '/project', startedAtMs: Date.now() }), null);
+  });
+
+  it('fails closed when projectPath or startedAtMs is missing, even with a real matching session present', () => {
+    writeActiveSessions([{ session_id: 's1', cwd: '/project', opened_at: new Date().toISOString() }]);
+    writeSummary('/project', 's1', { current_model_id: 'grok-4.7' });
+    assert.equal(reconciler._readGrokActiveModel({ grokHome: tmpHome, startedAtMs: Date.now() }), null, 'missing projectPath');
+    assert.equal(reconciler._readGrokActiveModel({ grokHome: tmpHome, projectPath: '/project' }), null, 'missing startedAtMs');
+  });
+
+  it('resolves the session id via the active-sessions index, then reads its summary.json', () => {
+    const startedAtMs = Date.now() - 1000;
+    writeActiveSessions([{ session_id: 's1', cwd: '/project', opened_at: new Date(startedAtMs + 200).toISOString() }]);
+    writeSummary('/project', 's1', { current_model_id: 'grok-4.7' });
+    const result = reconciler._readGrokActiveModel({ grokHome: tmpHome, projectPath: '/project', startedAtMs });
+    assert.deepEqual(result, { engine: 'grok', model: 'grok-4.7' });
+  });
+
+  it('skips a session opened before startedAtMs — it belongs to an earlier launch', () => {
+    const startedAtMs = Date.now();
+    writeActiveSessions([{ session_id: 's1', cwd: '/project', opened_at: new Date(startedAtMs - 60000).toISOString() }]);
+    writeSummary('/project', 's1', { current_model_id: 'grok-4.7' });
+    assert.equal(reconciler._readGrokActiveModel({ grokHome: tmpHome, projectPath: '/project', startedAtMs }), null);
+  });
+
+  it('returns null when two sessions for the same cwd opened at the exact same instant — ambiguous beats wrong', () => {
+    const startedAtMs = Date.now() - 1000;
+    const openedAt = new Date(startedAtMs + 200).toISOString();
+    writeActiveSessions([
+      { session_id: 's1', cwd: '/project', opened_at: openedAt },
+      { session_id: 's2', cwd: '/project', opened_at: openedAt }
+    ]);
+    writeSummary('/project', 's1', { current_model_id: 'grok-4.7' });
+    writeSummary('/project', 's2', { current_model_id: 'grok-4.7' });
+    assert.equal(reconciler._readGrokActiveModel({ grokHome: tmpHome, projectPath: '/project', startedAtMs }), null);
+  });
+
+  it('goes straight to the session when engineSessionId is already known, skipping the index entirely', () => {
+    const startedAtMs = Date.now() - 1000;
+    // No active_sessions.json at all — the index lookup would fail, but it is never consulted.
+    writeSummary('/project', 'known-session', { current_model_id: 'grok-4.7' });
+    const result = reconciler._readGrokActiveModel({
+      grokHome: tmpHome, projectPath: '/project', startedAtMs, engineSessionId: 'known-session'
+    });
+    assert.deepEqual(result, { engine: 'grok', model: 'grok-4.7' });
+  });
+
+  it('returns null when summary.json has no current_model_id', () => {
+    const startedAtMs = Date.now() - 1000;
+    writeActiveSessions([{ session_id: 's1', cwd: '/project', opened_at: new Date(startedAtMs + 200).toISOString() }]);
+    writeSummary('/project', 's1', { reasoning_effort: 'high' });
+    assert.equal(reconciler._readGrokActiveModel({ grokHome: tmpHome, projectPath: '/project', startedAtMs }), null);
+  });
+});
+
+describe('AIDER_ADAPTER (#3368: observation only, but reads the desired profile back — see its own doc comment)', () => {
+  it('is registered', () => {
+    assert.equal(reconciler.getAdapter('aider'), reconciler.AIDER_ADAPTER);
+  });
+
+  it('claims no controls at all', () => {
+    assert.equal(reconciler.AIDER_ADAPTER.supports('clear'), false);
+    assert.equal(reconciler.AIDER_ADAPTER.supports('explicitModel'), false);
+    assert.equal(reconciler.AIDER_ADAPTER.supports('effortMode'), false);
+  });
+
+  it('throws rather than silently no-op if a direct caller asks it to issue a control anyway', async () => {
+    await assert.rejects(() => reconciler.AIDER_ADAPTER.issueClear('s'), /observation only/);
+    await assert.rejects(() => reconciler.AIDER_ADAPTER.issueModel('s', 'x'), /observation only/);
+    await assert.rejects(() => reconciler.AIDER_ADAPTER.issueEffortMode('s', {}), /observation only/);
+  });
+
+  it('observes the desired profile it is handed, never an independent record', async () => {
+    const desired = { engine: 'aider', model: 'llama-3.3-70b-instruct', effort: null };
+    const observed = await reconciler.AIDER_ADAPTER.observeActiveProfile('s', {}, desired);
+    assert.deepEqual(observed, desired);
+  });
+
+  it('a real reconcile() call verifies an Aider launch immediately, never holding on an unsupported-engine refusal', async () => {
+    reconciler.setDesiredProfile('r-aider', { engine: 'aider', model: 'llama-3.3-70b-instruct', effort: null });
+    const result = await reconciler.reconcile('r-aider', 'session-aider', {});
+    assert.equal(result.ok, true);
+    assert.equal(result.state, 'verified');
+    assert.equal(reconciler.getAdmissionState('r-aider'), 'verified');
+  });
+});
+
 describe('getAdmissionState (PRR-A finding 1, round 2 on PR #2757)', () => {
   it('is "pending" before any reconciliation has run for a resource', () => {
     assert.equal(reconciler.getAdmissionState('never-reconciled'), 'pending');

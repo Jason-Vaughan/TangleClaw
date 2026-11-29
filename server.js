@@ -2740,7 +2740,18 @@ route('POST', '/api/caddy-drift/resolve', (req, res, _params, body) => {
 // GET /api/service-token — reveal the raw fleet token for the Settings
 // "reveal" display. 404 when the gate is off or no token is set (nothing to
 // reveal); the redacted config API never carries the raw value.
-route('GET', '/api/service-token', (_req, res) => {
+//
+// #3366: the route-level `signedInOperator` option (as POST .../rotate below
+// uses it) is a no-op for a GET — `launch-binding-guard.js#judge` returns
+// `{ allowed: true, via: 'not-mutating' }` for every non-mutating method
+// BEFORE it ever resolves the caller's access kind, so the dispatcher's own
+// `matched.options.signedInOperator && binding.via === KINDS.OPERATOR` check
+// never reaches `_requireSignedInOperator` for this route at all. Called
+// directly in the handler instead, the same way `choosingRecoveryMode`'s own
+// conditional admission does a few routes up — the one way a GET route gets
+// this guard's protection.
+route('GET', '/api/service-token', (req, res) => {
+  if (!_requireSignedInOperator(req, res, { action: 'read the TangleClaw service token' })) return;
   const config = store.config.load();
   if (!config.serviceTokenEnabled || !config.serviceToken) {
     return errorResponse(res, 404, 'No service token is configured', 'NO_SERVICE_TOKEN');
@@ -2761,7 +2772,7 @@ route('POST', '/api/service-token/rotate', (_req, res) => {
   store.config.save(config);
   log.info('AUTH-4 service token rotated');
   jsonResponse(res, 200, { token: config.serviceToken });
-});
+}, { signedInOperator: { action: 'rotate the TangleClaw service token' } });
 
 // The setup routes are registered from their own module, at the position they
 // held; the credential decision, the ingress door reader and the sign-in helper

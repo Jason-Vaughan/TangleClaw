@@ -1,0 +1,108 @@
+{
+  "id": "grok",
+  "name": "Grok Build",
+  "command": "grok",
+  "interactionModel": "session",
+  "configFormat": {
+    "filename": "AGENTS.md",
+    "syntax": "markdown",
+    "generator": "antigravity-md",
+    "mergeStrategy": "managed-block",
+    "discovery": {
+      "verifiedOn": "2026-11-28",
+      "source": "grok inspect, run in a managed project on grok 1.0.92 (b06756fd6256): confirms AGENTS.md is read as a project rule file.",
+      "note": "Grok loads global rules from ~/.grok/ and then every directory from the repo root down to the working directory, reading any of AGENTS.md, Agents.md, AGENT.md, CLAUDE.md, Claude.md and CLAUDE.local.md plus every *.md in .grok/rules/ (.claude/rules/ and .cursor/rules/ for compatibility). Files ignored by .gitignore are skipped. AGENTS.md is a multi-vendor convention shared with the Antigravity profile, so this profile merges a managed block rather than owning the file. Because Grok also reads CLAUDE.md, a project that previously ran Claude Code feeds Grok both carriers."
+    }
+  },
+  "coAuthorFormat": null,
+  "commands": [
+    { "label": "Compact", "input": "/compact", "description": "Compact conversation history" },
+    { "label": "Context", "input": "/context", "description": "View context usage" },
+    { "label": "Usage", "input": "/usage", "description": "View credit usage" }
+  ],
+  "install": {
+    "command": "curl -fsSL https://x.ai/cli/install.sh | bash",
+    "docsUrl": "https://docs.x.ai/build/overview"
+  },
+  "detection": {
+    "strategy": "which",
+    "target": "grok"
+  },
+  "launch": {
+    "shellCommand": "grok",
+    "args": ["--no-auto-update"],
+    "env": {
+      "GROK_DISABLE_AUTOUPDATER": "1"
+    },
+    "startupDelay": 5000
+  },
+  "launchModes": {
+    "default": { "label": "Interactive", "args": [], "description": "Asks before any tool call that is not already allowed (Grok's Ask mode)" },
+    "bypassPermissions": { "label": "Bypass", "args": ["--always-approve"], "description": "Approves every tool call automatically with no sandbox", "warning": "Only use in isolated environments" }
+  },
+  "defaultLaunchMode": "default",
+  "persistent": null,
+  "models": {
+    "flag": "--model",
+    "offered": ["grok-4.7"],
+    "roster": {
+      "source": "static-list",
+      "models": [
+        {
+          "id": "grok-4.7",
+          "label": "Grok 4.7",
+          "efforts": ["low", "medium", "high", "xhigh"],
+          "defaultEffort": "high"
+        }
+      ],
+      "evidence": {
+        "verifiedOn": "2026-11-28",
+        "source": "grok models & ~/.grok/models_cache.json on grok 1.0.92 (b06756fd6256): default model grok-4.7 (\"Grok 4.7\", context_window 256000, supports_reasoning_effort true with levels low/medium/high [default]/xhigh via --reasoning-effort <EFFORT> / --effort <EFFORT>)."
+      }
+    }
+  },
+  "capabilities": {
+    "launchSequence": { "supported": true },
+    "supportsSlashCommands": true,
+    "supportsPrimePrompt": true,
+    "supportsConfigFile": true,
+    "supportsCoAuthor": false,
+    "supportsSubagentDispatch": true,
+    "supportsSilentPrime": false,
+    "wake": {
+      "busyMarker": "Ctrl+c:cancel",
+      "promptPattern": "^\\s*│\\s*❯\\s*│\\s*$",
+      "promptGlyph": "❯",
+      "promptPad": "│",
+      "placeholderSgr": [90],
+      "idleMarker": "Shift+Tab:mode",
+      "evidence": {
+        "busyMarker": {
+          "verifiedOn": "2026-11-28",
+          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: the footer status row reads \"Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts\" while a turn is in flight (spinner \"⠼ Waiting for response…\")."
+        },
+        "promptPattern": {
+          "verifiedOn": "2026-11-28",
+          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: the at-rest composer row is exactly \"│ ❯                                                          │\" inside the boxed composer border."
+        },
+        "promptGlyph": {
+          "verifiedOn": "2026-11-28",
+          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: \"❯\" is the composer glyph, inside the boxed border."
+        },
+        "promptPad": {
+          "verifiedOn": "2026-11-28",
+          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: \"│\" is the boxed composer's own left/right border character, immediately surrounding the prompt glyph and placeholder."
+        },
+        "placeholderSgr": {
+          "verifiedOn": "2026-11-28",
+          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: the empty composer's placeholder region renders with SGR 90 (bright black)."
+        },
+        "idleMarker": {
+          "verifiedOn": "2026-11-28",
+          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: \"Shift+Tab:mode\" is present at rest in the footer shortcuts row and absent during generation (replaced by the busy-state footer naming Ctrl+c:cancel)."
+        }
+      }
+    }
+  },
+  "statusPage": null
+}

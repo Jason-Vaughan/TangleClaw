@@ -41,6 +41,71 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-29 — Native Grok Build engine, Aider per-seat model selection, service-token auth gate, Car V670-W1-A
+
+<!-- prawduct: type=added | scope=v670-w1-a -->
+
+- Added #3367: native engine support for xAI's Grok Build CLI (`grok`).
+  1. **`data/engines/grok.json`:** a declarative profile with the `AGENTS.md` shared managed-block
+     carrier (`antigravity-md` generator), a 2-launch-mode picker (`default`/Interactive,
+     `bypassPermissions`/Bypass, per Operator decision — no `sandbox`/`fullAuto`), live-measured
+     `capabilities.wake` markers on `grok 1.0.92` (`promptPattern`/`promptGlyph`/`promptPad`/
+     `busyMarker`/`idleMarker`/`placeholderSgr`, each with its own `evidence` block, matching
+     `data/engines/antigravity.json`'s shape), and a `models` block (static-list roster, one model
+     `grok-4.7`).
+  2. **`lib/engines.js`:** added a `grok` entry to `ENGINE_EFFORT` (`--effort`, `low`/`medium`/
+     `high`/`xhigh`, static and engine-wide like Claude's).
+  3. **`lib/profile-reconciler.js`:** added `_readGrokActiveModel` (resolves the live session via
+     `~/.grok/active_sessions.json`'s own index, then reads `current_model_id` from that session's
+     `summary.json` — no content-scanning needed, unlike Codex's flat rollout directory) and
+     `GROK_ADAPTER` (observation-only, same shape as `CODEX_ADAPTER`). Registering an adapter is
+     what prevents the admission-lock regression this file's own test suite documents: a `models`
+     block with no adapter registered would hold every model-selected Grok launch at
+     `UNSUPPORTED_ENGINE`/`held` forever.
+  4. **`lib/transcript.js`:** added `_grokResolve` (newest `chat_history.jsonl` under
+     `~/.grok/sessions/<encodeURIComponent(cwd)>/`'s own per-session subdirectories — Grok's
+     directory layout is already cwd-keyed, so no content-based identity match is needed the way
+     Codex's flat rollout directory requires).
+  5. **`lib/v6/b2-conversation-layer.js`:** added `'grok'` to `TIER_A_ADAPTERS`.
+  6. **`test/v6-f2-code-doc-parity.test.js`:** updated the expected `ENGINES` row ids.
+- Added #3368: per-seat open-weight model selection for Aider, via the same generic
+  `--model`/`modelArgv` launch-argument mechanism Codex/Claude/Grok already use — a `models`
+  block (static-list roster, a starter set of 4 well-known open-weight model ids) added to
+  `data/engines/aider.json`. Also registered `AIDER_ADAPTER` in `lib/profile-reconciler.js`
+  (`lib/profile-reconciler.js`) for the same reason as Grok's adapter above, but observing the
+  resource's own *desired* profile rather than an independent out-of-band record: Aider has no
+  runtime model-switch mechanism of any kind, so "what TangleClaw asked for" and "what is
+  running" are the same fact for this one engine by construction — see that adapter's own doc
+  comment.
+- Fixed #3366: `GET /api/service-token` and `POST /api/service-token/rotate` now require a
+  signed-in operator. The GET route needed `_requireSignedInOperator` called directly in its own
+  handler rather than via the route-level `signedInOperator` option every other such route uses —
+  `lib/launch-binding-guard.js#judge` returns early for every non-mutating HTTP method before it
+  ever resolves the caller's access kind, so the dispatcher's own automatic check
+  (`matched.options.signedInOperator && binding.via === KINDS.OPERATOR`) can never fire for a GET
+  route at all. Caught empirically (the route-level option alone left the raw token fully
+  readable by an unauthenticated same-origin request, exactly as before this fix) rather than
+  assumed from the option simply being set.
+  - Found and fixed while verifying this, outside this car's own three issues: a real admission-
+    lock regression risk in `lib/profile-reconciler.js` for BOTH Grok and Aider's new `models`
+    blocks (see the dedicated adapters above) — a `models` block with no registered adapter holds
+    every model-selected launch at `UNSUPPORTED_ENGINE`/`held` forever, exactly the live
+    regression `test/engine-models.test.js`'s own "Antigravity offers no model selection" test
+    already documents happened once before (#3214 R-Gate R2) and was reverted.
+  - `test/profile-reconciler.test.js`, `test/transcript.test.js`, `test/v6-b2-conversation-layer.test.js`
+    and `test/api-service-token.test.js` are outside this car's originally dispatched test-file
+    list, but each tests a file this car's own dispatched scope required editing
+    (`lib/profile-reconciler.js`, `lib/transcript.js`, `lib/v6/b2-conversation-layer.js`,
+    `server.js`), no other car this sprint touches any of them, and each had either an existing
+    assertion that would otherwise regress (a hardcoded engine-id list) or needed new coverage for
+    genuinely new, safety-relevant logic — so tests were added there rather than shipped
+    uncovered. Flagged here rather than silently expanding scope without a word.
+  - `node --test test/engines.test.js test/engine-models.test.js test/v6-f2-code-doc-parity.test.js
+    test/profile-reconciler.test.js test/transcript.test.js test/v6-b2-conversation-layer.test.js
+    test/api-service-token.test.js`: 680 pass, 0 fail (every guard/behavior pair added in review
+    verified to fail without its respective fix: the GET-route no-op, the Grok/Aider adapter
+    registrations). `node scripts/test-stage.js 1`: green. Full-suite verification runs on CI.
+
 ## 2026-11-29 — Async tmux pane reads for the engine-error monitor and engine-health probe loop, Car V6611-W1-A
 
 <!-- prawduct: type=fixed | scope=v6611-w1-a -->

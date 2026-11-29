@@ -43,15 +43,16 @@ function seedSession(db, projectId, engineId = 'claude') {
 }
 
 describe('classifyAdapterTier (#2982 deliverable 1)', () => {
-  it('TIER_A_ADAPTERS/TIER_B_ADAPTERS name exactly the adapters #2982 names', () => {
-    assert.deepEqual(b2.TIER_A_ADAPTERS, ['claude', 'codex', 'antigravity']);
+  it('TIER_A_ADAPTERS/TIER_B_ADAPTERS name exactly the adapters #2982 names (grok added in #3367)', () => {
+    assert.deepEqual(b2.TIER_A_ADAPTERS, ['claude', 'codex', 'antigravity', 'grok']);
     assert.deepEqual(b2.TIER_B_ADAPTERS, ['aider']);
   });
 
-  it('classifies the three Tier-A structured adapters', () => {
+  it('classifies the four Tier-A structured adapters', () => {
     assert.equal(b2.classifyAdapterTier('claude'), 'A');
     assert.equal(b2.classifyAdapterTier('codex'), 'A');
     assert.equal(b2.classifyAdapterTier('antigravity'), 'A');
+    assert.equal(b2.classifyAdapterTier('grok'), 'A');
   });
 
   it('classifies aider as the Tier-B pane-derived fallback', () => {

@@ -18,7 +18,7 @@ setLevel('error');
 
 const store = require('../lib/store');
 const { createServer } = require('../server');
-const { bindProject, operatorHeaders } = require('./_shared-docs-callers');
+const { bindProject, operatorHeaders, signInOperator } = require('./_shared-docs-callers');
 
 /** HTTP request; returns { status, data }. */
 function request(server, method, urlPath, body, extraHeaders = {}) {
@@ -175,12 +175,21 @@ describe('AUTH-4 — service-token gate over HTTP', () => {
   });
 });
 
-describe('AUTH-4b — service-token management endpoints', () => {
+// #3366: with NO login configured at all (a fresh scratch store, the login
+// gate left "open"), `operatorHeaders`' same-origin browser shape is enough
+// to be classified as the operator for an ORDINARY route — but these two
+// routes additionally demand a REAL signed-in session (`signedInOperator`),
+// which a same-origin shape alone never carries. This is the one scenario
+// where `_requireSignedInOperator`'s own 403 is reachable at all: once the
+// gate is actually enabled (the describe block below), an unauthenticated
+// request is refused earlier, by the generic auth middleware, with its own
+// different 401 — covered by that block's own "no sign-in at all" tests.
+describe('AUTH-4b — service-token routes demand a real sign-in even while the login gate is open (#3366)', () => {
   let tmpDir;
   let server;
 
   before(async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-api-svc-token-mgmt-'));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-api-svc-token-open-gate-'));
     store._setBasePath(tmpDir);
     store.init();
     server = createServer();
@@ -193,21 +202,74 @@ describe('AUTH-4b — service-token management endpoints', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('reveal: 403, same-origin shape alone is not a signed-in session', async () => {
+    const { status, data } = await request(server, 'GET', '/api/service-token', null, operatorHeaders(server));
+    assert.equal(status, 403);
+    assert.equal(data.code, 'LOGIN_GATE_REQUIRED');
+  });
+
+  it('rotate: 403, same-origin shape alone is not a signed-in session', async () => {
+    const { status, data } = await request(server, 'POST', '/api/service-token/rotate', {}, operatorHeaders(server));
+    assert.equal(status, 403);
+    assert.equal(data.code, 'LOGIN_GATE_REQUIRED');
+  });
+});
+
+describe('AUTH-4b — service-token management endpoints', () => {
+  let tmpDir;
+  let server;
+  let signedIn;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-api-svc-token-mgmt-'));
+    store._setBasePath(tmpDir);
+    store.init();
+    server = createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // #3366: both routes below now require a signed-in operator. GET's own
+    // gate is only enforced in the handler (see server.js's own comment on
+    // that route for why the route-level option alone is a no-op there), so
+    // a real sign-in is needed for both, not just the mutating rotate route.
+    // The login gate must be turned on first (and no account yet) or
+    // `signInOperator` has nothing to create/sign in to.
+    const config = store.config.load();
+    store.config.save({ ...config, authEnabled: true, basicAuthUser: null, basicAuthHash: null });
+    signedIn = await signInOperator(server);
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('reveal: 401 with no session at all, once the login gate is actually enabled (#3366)', async () => {
+    const { status, data } = await request(server, 'GET', '/api/service-token', null, operatorHeaders(server));
+    assert.equal(status, 401);
+    assert.equal(data.code, 'UNAUTHENTICATED');
+  });
+
+  it('rotate: 401 with no session at all, once the login gate is actually enabled (#3366)', async () => {
+    const { status, data } = await request(server, 'POST', '/api/service-token/rotate', {}, operatorHeaders(server));
+    assert.equal(status, 401);
+    assert.equal(data.code, 'UNAUTHENTICATED');
+  });
+
   it('reveal: 404 while the gate is off', async () => {
-    const { status, data } = await request(server, 'GET', '/api/service-token');
+    const { status, data } = await request(server, 'GET', '/api/service-token', null, signedIn);
     assert.equal(status, 404);
     assert.equal(data.code, 'NO_SERVICE_TOKEN');
   });
 
   it('rotate: 409 while the gate is off (nothing to rotate)', async () => {
-    const { status, data } = await request(server, 'POST', '/api/service-token/rotate', {}, operatorHeaders(server));
+    const { status, data } = await request(server, 'POST', '/api/service-token/rotate', {}, signedIn);
     assert.equal(status, 409);
     assert.equal(data.code, 'SERVICE_TOKEN_DISABLED');
   });
 
   it('reveal: returns the raw token once the gate is enabled', async () => {
-    await request(server, 'PATCH', '/api/config', { serviceTokenEnabled: true }, operatorHeaders(server));
-    const { status, data } = await request(server, 'GET', '/api/service-token');
+    await request(server, 'PATCH', '/api/config', { serviceTokenEnabled: true }, signedIn);
+    const { status, data } = await request(server, 'GET', '/api/service-token', null, signedIn);
     assert.equal(status, 200);
     assert.match(data.token, /^tcsk_/);
     assert.equal(data.token, store.config.load().serviceToken, 'reveal must match the persisted token');
@@ -215,7 +277,7 @@ describe('AUTH-4b — service-token management endpoints', () => {
 
   it('rotate: issues a NEW token, persists it, and invalidates the old one', async () => {
     const before = store.config.load().serviceToken;
-    const { status, data } = await request(server, 'POST', '/api/service-token/rotate', {}, operatorHeaders(server));
+    const { status, data } = await request(server, 'POST', '/api/service-token/rotate', {}, signedIn);
     assert.equal(status, 200);
     assert.match(data.token, /^tcsk_/);
     assert.notEqual(data.token, before, 'rotate must produce a different token');
@@ -229,8 +291,8 @@ describe('AUTH-4b — service-token management endpoints', () => {
   });
 
   it('reveal: 404 again after disabling (no raw token leaks while off)', async () => {
-    await request(server, 'PATCH', '/api/config', { serviceTokenEnabled: false }, operatorHeaders(server));
-    const { status } = await request(server, 'GET', '/api/service-token');
+    await request(server, 'PATCH', '/api/config', { serviceTokenEnabled: false }, signedIn);
+    const { status } = await request(server, 'GET', '/api/service-token', null, signedIn);
     assert.equal(status, 404);
   });
 });
