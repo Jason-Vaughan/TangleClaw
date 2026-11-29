@@ -2386,21 +2386,31 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       assert.equal(result.weeklyRemainingPct, 70);
     });
 
-    it('reports weeklyRemainingPct: 0 for a rate-limit / credit-exhaustion banner, ASCII and curly apostrophe alike', () => {
+    it('reports weeklyRemainingPct: 0 for the two REAL exhaustion strings (grok 1.0.92\'s own binary string table)', () => {
       assert.equal(uw._parseGrokUsagePane('You hit your weekly limit for this account.', Date.now()).weeklyRemainingPct, 0);
-      assert.equal(uw._parseGrokUsagePane("You’ve hit the credit limit for this period.", Date.now()).weeklyRemainingPct, 0);
-      assert.equal(uw._parseGrokUsagePane("You've hit your spending cap.", Date.now()).weeklyRemainingPct, 0);
+      assert.equal(uw._parseGrokUsagePane('You hit your free usage limit for this account.', Date.now()).weeklyRemainingPct, 0);
     });
 
-    it('falls back to the live header context meter when no paid weekly line is present', () => {
-      const text = 'Unlock all features with SuperGrok\n30k / 256k │ [Dashboard]';
-      const result = uw._parseGrokUsagePane(text, Date.now());
-      assert.equal(result.weeklyRemainingPct, Math.round((100 - (30 / 256) * 100) * 10) / 10);
+    // Real pane, captured live on `grok` 1.0.92, session `grok-test`, 2026-11-29
+    // (PRR-B R1/#3381; PM Ruling, Option A):
+    const GROK_FREE_TIER_PANE = 'main ~/D/Projects/grok-test [Click here to Upgrade]   39k / 256k │ [Dashboard]\n'
+      + '┃  Unlock all features with SuperGrok.\n'
+      + '┃  1 (○) Upgrade to SuperGrok        For everyday coding and productivity tasks\n'
+      + '┃  2 (○) Upgrade to SuperGrok Plus   Significantly higher usage and rate limits\n'
+      + '┃  3 (○) Upgrade to SuperGrok Heavy  Get the most out of Grok Build. Highest usage limits.\n'
+      + '┃  ↑/↓ navigate · y copy   Enter:submit';
+
+    it('never conflates the Free-tier modal\'s context-window header meter (39k / 256k) into weeklyRemainingPct (PRR-B R1 BLOCKING)', () => {
+      const result = uw._parseGrokUsagePane(GROK_FREE_TIER_PANE, Date.now());
+      assert.equal(result.weeklyRemainingPct, null);
+      assert.equal(result.fiveHourRemainingPct, null);
     });
 
-    it('falls back to 100 for a bare Free-tier modal with no header meter in view at all', () => {
-      const result = uw._parseGrokUsagePane('Grok 4.7 is here, try it out for free', Date.now());
-      assert.equal(result.weeklyRemainingPct, 100);
+    it('reports the Free promotional tier honestly via note, never a fabricated 100%', () => {
+      const result = uw._parseGrokUsagePane(GROK_FREE_TIER_PANE, Date.now());
+      assert.equal(result.weeklyRemainingPct, null);
+      assert.match(result.note, /Free promotional tier/);
+      assert.match(result.note, /upgraded to SuperGrok/);
     });
 
     it('returns null when nothing recognizable is present at all', () => {
