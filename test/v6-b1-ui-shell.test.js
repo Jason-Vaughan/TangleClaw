@@ -5089,6 +5089,49 @@ describe('tcV6ExtractLiveTurns recognizes Grok (#3374)', () => {
       { role: 'assistant', text: 'Let me check the file first.\nThe button now confirms on a second click.' }
     ]);
   });
+
+  // #3374 follow-up (Operator-reported, live grok-test capture,
+  // Screenshot-2026-11-29-at-10.12.52-AM.png): Grok's real reply never
+  // surfaced at all. Root cause: Grok indents EVERYTHING it draws by a
+  // fixed number of spaces — its own echoed prompt, its empty composer
+  // box, and its real reply — which cascaded into three failures at once:
+  // the indented prompt fell through into `reply[]` as prose; the
+  // "◆ Thought for Ns" recap right after it then flushed THAT prose as a
+  // bogus thought turn and set block='tool'; and the real reply, also
+  // indented past the generic 4+-space "this is tool output" threshold,
+  // was swallowed as that tool's own output and discarded along with the
+  // "Worked for Ns" footer. This reproduces the exact fixture lines from
+  // the live capture end to end.
+  it('recovers Grok\'s real reply from a live grok-test capture (Operator-reported regression)', () => {
+    const out = run([
+      '     ❯ are you aware your inside a TangleClaw system?            10:10 AM',
+      '     ◆ Thought for 0.9s',
+      '     Yes. This session is a TangleClaw-managed pane — I can see the project context around me.',
+      '     Worked for 4.9s',
+      '  │ ❯       │'
+    ]);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'are you aware your inside a TangleClaw system?' },
+      { role: 'assistant', text: 'Yes. This session is a TangleClaw-managed pane — I can see the project context around me.' }
+    ]);
+    assert.equal(out.activity, null, '"Worked for 4.9s" settles activity, same as every other engine\'s turn-end recap');
+  });
+
+  it('never turns Grok\'s own empty, indented composer box into a spurious assistant turn', () => {
+    const out = run(['❯ fix the button', 'Done.', '  │ ❯       │']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
+
+  it('still swallows Grok\'s own real tool-output marker lines under a tool block, indentation aside', () => {
+    const out = run(['❯ fix the button', '◈ Ran grep -rn button', '     ⎿ 3 matches found', 'Done.']);
+    assert.deepEqual(out.turns, [
+      { role: 'user', text: 'fix the button' },
+      { role: 'assistant', text: 'Done.' }
+    ]);
+  });
 });
 
 // ── #3057 (Car V624-W1-A): Show Fleet from the chat, the busy clock, and the target's version and branch ──
@@ -7106,6 +7149,61 @@ describe('switchboard traffic leaves the conversation (#3076)', () => {
     assert.deepEqual(out.switchboard.map((x) => x.dir), ['out', 'out']);
     assert.match(out.switchboard[0].text, /^⏺ Bash\(tc message send --in-reply-to m1/);
     assert.deepEqual(out.turns[1], { role: 'assistant', text: 'I used tc message send to tell them.' });
+  });
+
+  // #3383: a collapsed/truncated tool-call summary line can still match
+  // MEDUSA_SEND's own regex but hand medusaSendTarget a fragment of the
+  // summary's own chrome, never a real recipient.
+  it('never extracts a fake recipient from a collapsed tool-summary line\'s own chrome', () => {
+    const ctrlO = run(['⏺ Ran 2 commands (tc message read · tc message send --in...) (ctrl+o to expand)']);
+    assert.equal(ctrlO.switchboard[0].to, null, '"(ctrl+o" is chrome, not a recipient');
+    const truncated = run(['⏺ Ran 7 commands (+1 · ... · tc message send tang...: failed) (ctrl+o to expand)']);
+    assert.equal(truncated.switchboard[0].to, null, '"tang...:" is a truncated fragment, not a recipient');
+  });
+
+  it('never extracts a recipient immediately followed by ": failed" even when it is otherwise a clean token', () => {
+    const out = run(['⏺ Bash(tc message send tc-lane-pm : failed)']);
+    assert.equal(out.switchboard[0].to, null);
+  });
+
+  it('still extracts a real recipient with hyphens and underscores, unaffected by the new validation', () => {
+    const out = run(['⏺ Bash(tc message send tc-lane-pm_04 "status?")']);
+    assert.equal(out.switchboard[0].to, 'tc-lane-pm_04');
+  });
+
+  // Critic R1 BLOCKING: the two tests above both reject via the candidate's
+  // own shape regex ("(ctrl+o" and "tang...:" each contain a disallowed
+  // character outright) -- neither ever exercises the OTHER check: an
+  // ellipsis in a token SKIPPED to reach an otherwise shape-valid candidate
+  // (here, a --in-reply-to flag's own truncated VALUE, not the candidate
+  // itself).
+  it('never extracts a shape-valid recipient when a skipped flag value was itself truncated', () => {
+    const out = run(['⏺ Bash(tc message send --in-reply-to msg-123... tc-lane-pm "reply")']);
+    assert.equal(out.switchboard[0].to, null, 'the truncated --in-reply-to value, though skipped, still means something upstream was cut off');
+  });
+
+  // #3383: reading, acking or closing the Medusa inbox is inbound sync
+  // traffic — proof the session moved past its inbox even with no raw
+  // [TangleClaw Switchboard] wake banner in the pane.
+  it('tc message read/ack/close and /medusa/read are inbound switchboard sync, same as a real wake', () => {
+    const read = run(['⏺ Bash(tc message read)']);
+    assert.deepEqual(read.switchboard, [{ dir: 'in', text: '⏺ Bash(tc message read)' }]);
+    const ack = run(['$ tc message ack abc123']);
+    assert.deepEqual(ack.switchboard, [{ dir: 'in', text: '$ tc message ack abc123' }]);
+    const close = run(['⏺ Bash(tc message close exchange-1)']);
+    assert.deepEqual(close.switchboard, [{ dir: 'in', text: '⏺ Bash(tc message close exchange-1)' }]);
+    const curl = run(['$ curl .../medusa/read']);
+    assert.deepEqual(curl.switchboard, [{ dir: 'in', text: '$ curl .../medusa/read' }]);
+  });
+
+  it('clears a prior outbound wait once a read/ack/close line follows it, with no raw wake banner needed', () => {
+    const out = run(['⏺ Bash(tc message send tc-lane-pm "status?")', '⏺ Bash(tc message read)']);
+    assert.deepEqual(out.switchboard, [
+      { dir: 'out', text: '⏺ Bash(tc message send tc-lane-pm "status?")', to: 'tc-lane-pm' },
+      { dir: 'in', text: '⏺ Bash(tc message read)' }
+    ]);
+    const model = plain(G.tcV6WaitingOnModel({ switchboard: out.switchboard, turns: [] }, {}));
+    assert.deepEqual(model.fleet, [], 'fleetWaitingList already clears on any dir:in item following a send');
   });
 
   it('a recorded wake leaves the stream and is listed Under the Hood, escaped; a pane copy of it is not listed twice', () => {
@@ -11699,6 +11797,114 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
     const { doc, storage } = mountChatWithLayout({ tc_v6_waiting_on_collapsed: '"not an object of arrays"' });
     doc.getElementById('v6WaitingOnToggle-you').dispatch('click');
     assert.deepEqual(JSON.parse(storage.data.tc_v6_waiting_on_collapsed), { 1: ['you'] });
+  });
+
+  /**
+   * A full, FIRST-render mount with real Fleet-Member switchboard traffic
+   * already in `chat.live` from the start (#3383) — the same pattern the
+   * Clear-button tests above use (`live` passed straight into the initial
+   * `setDetail`, never added afterward via a separate `setLive` poll), so
+   * `root.innerHTML` reflects it immediately with no poll-repaint subtlety.
+   * @param {object} [storageSeed]
+   * @param {Array<object>} [switchboard]
+   * @returns {{shell: object, doc: object, root: object, storage: object}}
+   */
+  function mountWaitingOnWithFleet(storageSeed, switchboard) {
+    const storage = makeStorage(storageSeed);
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const shell = G.tcCreateV6Shell(doc, { root, window: makeFakeWindow('#/projects/x'), storage });
+    shell.setDetail({ kind: 'conversation', view: { project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], live: { turns: [], switchboard: switchboard || [] } } } });
+    return { shell, doc, root, storage };
+  }
+
+  // #3383: dismissedFleetTargets now persists the same way waitingOnCollapsed
+  // already does (BLOCKING 1b above). Driven through the Clear all button
+  // (provably clickable by a fixed id) rather than the per-item ✕, which
+  // this mini-DOM's flat, id-only `withIdParsingInnerHTML` cannot locate —
+  // it renders every element as a bare `id`-keyed stand-in with no class
+  // or attribute info, so a class selector finds nothing; both buttons
+  // call the SAME `dismissFleetTargets`, so this proves the same thing.
+  it('#3383: a Fleet Member dismissal persists across a reload, seeded from storage like waitingOnCollapsed', () => {
+    const { doc, root, storage } = mountWaitingOnWithFleet(null,
+      [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' }]);
+    assert.match(root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'a Fleet Member dismiss button should render for the outstanding send');
+    doc.getElementById('v6WaitingOnClearAll').dispatch('click');
+    const key = 'tc-lane-pm::tc message send tc-lane-pm "status?"';
+    assert.deepEqual(JSON.parse(storage.data.tc_v6_dismissed_fleet_targets), { 1: [key] });
+    // Seeded back from storage on a fresh mount — the dismissal survives.
+    const second = mountWaitingOnWithFleet({ tc_v6_dismissed_fleet_targets: storage.data.tc_v6_dismissed_fleet_targets },
+      [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' }]);
+    assert.doesNotMatch(second.root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'the dismissed send stays dismissed after reload');
+  });
+
+  it('#3383: the panel\'s Clear all button dismisses every YOU/AI/Fleet item at once', () => {
+    // R-Gate R1 (PRR-A Item 2): the PREVIOUS version of this test only ever
+    // seeded Fleet switchboard items, so it only proved the Fleet half of
+    // "Clear all dismisses every YOU/AI/Fleet item" — a real YOU question,
+    // a real ToDo item, and a real queued AI prompt are added here too, so
+    // one click is proven to clear all four kinds together, not just one.
+    const { doc, root, storage, shell } = mountWaitingOnWithFleet(null,
+      [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' },
+        { dir: 'out', text: 'tc message send tc-lane-int "ready?"', to: 'tc-lane-int' }]);
+    shell.setDetail({ kind: 'conversation', view: { project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], live: {
+        turns: [{ role: 'assistant', text: 'YOUR TURN:\n1. Review the PR.' }],
+        // R-Gate R2 (PRR-A): `openQuestions`/`askedQuestions` read
+        // `live.questions`/`live.question` directly — NEVER derived from
+        // `turns`' own reply text — so a real YOU question needs its own
+        // field here, not just text that happens to also appear in the
+        // chat transcript (which the PREVIOUS version of this test only
+        // ever proved incidentally, via root.innerHTML matching the
+        // reply's own rendered prose, not the Waiting-on panel's actual
+        // #v6ChatQuestion recognition of it).
+        questions: ['Should I proceed?'],
+        switchboard: [{ dir: 'out', text: 'tc message send tc-lane-pm "status?"', to: 'tc-lane-pm' },
+          { dir: 'out', text: 'tc message send tc-lane-int "ready?"', to: 'tc-lane-int' }]
+      } } } });
+    shell.queuePrompt(1, 'queued while busy');
+    // Critic verify-resolutions observation: the wrapping `<ol>` these two
+    // classes name is ALWAYS present (`todoWrapMarkup`'s/`aiWrapMarkup`'s
+    // own doc comment), so matching the class alone would pass even if the
+    // seeded content below never rendered — assert the real seeded text
+    // instead, so the later `doesNotMatch` checks are provably before/after.
+    assert.match(root.innerHTML, /Review the PR\./, 'the ToDo item should render');
+    // #v6ChatQuestion's own bare id-stand-in node (this mini-DOM's flat
+    // id-parsing) starts with an empty .innerHTML of its own until a
+    // TARGETED paint (`paintQuestions()`) explicitly assigns to it — the
+    // initial full render's content lives only in `root.innerHTML`'s raw
+    // string, same convention this file's own poll-vs-full-render comments
+    // already document elsewhere. Checked there before the click; the own
+    // node's `.innerHTML` is what's checked AFTER, once a real paint has run.
+    assert.match(root.innerHTML, /Should I proceed\?/, 'the YOU question should render');
+    assert.match(root.innerHTML, /queued while busy/, 'the AI queue item should render');
+    assert.match(root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'the Fleet items should render');
+    assert.ok(doc.getElementById('v6WaitingOnClearAll'), 'Clear all should render once anything is shown');
+    doc.getElementById('v6WaitingOnClearAll').dispatch('click');
+    // `getElementById` only ever ADDS to this mini-DOM's id registry, never
+    // removes a stale entry once a re-render drops that id — `root.innerHTML`
+    // (the raw markup string, always fresh) is this harness's own proven way
+    // to assert something is GONE after a click-triggered render (same
+    // reasoning this file's existing poll-vs-full-render comments already
+    // document for `v6ChatTodoWrap`/`v6ChatAiWrap`). The ToDo and YOU-question
+    // wraps specifically are repainted via a TARGETED `paintIfChanged` on
+    // their own node (same as a poll would), never reflected back into
+    // `root.innerHTML` itself from a click-triggered `render()` — verified
+    // directly (not assumed) by tracing `waitingOnModel`'s own `todo` result
+    // through to empty on this exact click, then confirming only the wrap
+    // node's own `.innerHTML` carries it. Fleet and AI, checked right below,
+    // DO reflect into `root.innerHTML` on this exact path.
+    assert.doesNotMatch(doc.getElementById('v6ChatTodoWrap').innerHTML, /Review the PR\./, 'the ToDo item is cleared');
+    assert.doesNotMatch(doc.getElementById('v6ChatQuestion').innerHTML, /Should I proceed\?/, 'the YOU question is cleared');
+    assert.doesNotMatch(root.innerHTML, /queued while busy/, 'the AI queue item is cleared');
+    assert.doesNotMatch(root.innerHTML, /v6-waiting-on-fleet-dismiss/, 'Fleet items cleared');
+    assert.doesNotMatch(root.innerHTML, /id="v6WaitingOnClearAll"/, 'the button itself disappears once the panel is empty');
+    assert.deepEqual(JSON.parse(storage.data.tc_v6_dismissed_fleet_targets), {
+      1: ['tc-lane-pm::tc message send tc-lane-pm "status?"', 'tc-lane-int::tc message send tc-lane-int "ready?"']
+    });
   });
 
   it('BLOCKING 1a: clampSidebarWidth itself, used by the handle\'s own drag/keydown math, still clamps to [180, 480]', () => {
