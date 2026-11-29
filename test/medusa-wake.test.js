@@ -299,6 +299,81 @@ describe('medusa-wake — _composerEmpty (cursor-based input detection, #1103)',
 });
 
 /**
+ * Grok's own composer draws a box around its ONE row, pipes on both sides
+ * of the glyph (`promptPad: null`, `promptGlyph: '❯'`, no horizontal
+ * dividers at all — #3373). Measured shape, pending a live capture:
+ * `│ ❯ <draft>   │`, right-padded to the box's own width.
+ */
+const GROK = { promptGlyph: '❯', promptPad: null };
+const GROK_EMPTY_LINE = '│ ❯                              │';
+const GROK_TYPED_LINE = '│ ❯ hello grok                    │';
+
+describe('medusa-wake — Grok\'s inline vertical box borders (#3373)', () => {
+  describe('_composerEmpty tolerates the leading and trailing pipe', () => {
+    it('reads the empty composer as empty, cursor right after the glyph', () => {
+      assert.equal(wake._composerEmpty({ x: 3, line: GROK_EMPTY_LINE }, GROK), true);
+    });
+
+    it('reads typed text as non-empty, and the trailing border is not mistaken for it', () => {
+      assert.equal(wake._composerEmpty({ x: 14, line: GROK_TYPED_LINE }, GROK), false);
+    });
+
+    it('still reads empty with the cursor right after the typed text (nothing MORE typed)', () => {
+      const line = '│ ❯ hi                            │';
+      assert.equal(wake._composerEmpty({ x: 5, line }, GROK), false, 'control: "hi" itself is input between glyph and cursor');
+    });
+
+    it('returns null, not true/false, when the cursor\'s row carries no glyph at all (not this composer)', () => {
+      assert.equal(wake._composerEmpty({ x: 2, line: '  no glyph here' }, GROK), null);
+    });
+  });
+
+  describe('locateComposer finds the glyph-led row despite the leading border', () => {
+    it('locates a single boxed row with no horizontal divider above or below it', () => {
+      const lines = ['some transcript', GROK_EMPTY_LINE];
+      const cursor = { x: 3, line: GROK_EMPTY_LINE };
+      const located = wake.locateComposer(lines, cursor, GROK);
+      assert.equal(located.located, true);
+      assert.equal(located.composer, GROK_EMPTY_LINE);
+      assert.equal(located.cursorIndex, 0);
+    });
+
+    it('anchors on the LAST matching row, not a coincidental earlier one in scrollback', () => {
+      const lines = [GROK_EMPTY_LINE, 'unrelated output', GROK_TYPED_LINE];
+      const cursor = { x: 14, line: GROK_TYPED_LINE };
+      const located = wake.locateComposer(lines, cursor, GROK);
+      assert.equal(located.located, true);
+      assert.equal(located.rows.length, 1);
+      assert.equal(located.composer, GROK_TYPED_LINE);
+    });
+  });
+
+  describe('readComposerDraft reads the typed text without the box borders leaking in', () => {
+    it('reports empty state for an empty boxed composer', () => {
+      const result = wake.readComposerDraft([GROK_EMPTY_LINE], { x: 3, line: GROK_EMPTY_LINE }, GROK);
+      assert.equal(result.state, 'empty');
+      assert.equal(result.text, '');
+    });
+
+    it('reads the draft text, trimmed of both the leading glyph/pad and the trailing border/padding', () => {
+      const lines = ['some transcript', GROK_TYPED_LINE];
+      const cursor = { x: 14, line: GROK_TYPED_LINE };
+      const result = wake.readComposerDraft(lines, cursor, GROK);
+      assert.equal(result.state, 'draft');
+      assert.equal(result.text, 'hello grok');
+      assert.equal(result.draftPresent, true);
+    });
+
+    it('never includes the trailing │ border itself as part of the draft text', () => {
+      const line = '│ ❯ x│';
+      const result = wake.readComposerDraft([line], { x: 5, line }, GROK);
+      assert.equal(result.state, 'draft');
+      assert.equal(result.text, 'x');
+    });
+  });
+});
+
+/**
  * Live antigravity captures from 2026-08-21 (#1105). Written with ``
  * escapes rather than raw control bytes: the raw form is invisible in every
  * viewer, which is how the Claude-only assumption survived review in the first

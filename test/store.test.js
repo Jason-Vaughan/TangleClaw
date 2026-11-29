@@ -1113,6 +1113,40 @@ describe('the schema module and the facade seam (#2248)', () => {
       }
     });
 
+    it('_migrateUsageCalibrationGrokV85 rebuilds a pre-v85 table in place, preserving every row (#3373)', () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-store-v85-3373-'));
+      try {
+        store._setBasePath(tmpDir);
+        store.init();
+        const db = store.getDb();
+        const schema = require('../lib/store/_schema');
+        // Downgrade to the pre-v85 shape (no 'grok' in the CHECK) in place.
+        db.exec(`
+          DROP TABLE usage_calibration;
+          CREATE TABLE usage_calibration (
+            provider      TEXT    PRIMARY KEY CHECK (provider IN ('claude','codex','antigravity')),
+            weekly_pct    REAL    CHECK (weekly_pct IS NULL OR (weekly_pct >= 0 AND weekly_pct <= 100)),
+            five_hour_pct REAL    CHECK (five_hour_pct IS NULL OR (five_hour_pct >= 0 AND five_hour_pct <= 100)),
+            calibrated_at INTEGER NOT NULL
+          );
+          INSERT INTO usage_calibration (provider, weekly_pct, five_hour_pct, calibrated_at)
+            VALUES ('claude', 40, 12.5, 1111), ('codex', NULL, 77, 2222), ('antigravity', 20, 30, 3333);
+        `);
+        schema._migrateUsageCalibrationGrokV85();
+        const rows = db.prepare('SELECT provider, weekly_pct, five_hour_pct, calibrated_at FROM usage_calibration ORDER BY provider').all();
+        assert.deepEqual(rows.map((r) => ({ ...r })), [
+          { provider: 'antigravity', weekly_pct: 20, five_hour_pct: 30, calibrated_at: 3333 },
+          { provider: 'claude', weekly_pct: 40, five_hour_pct: 12.5, calibrated_at: 1111 },
+          { provider: 'codex', weekly_pct: null, five_hour_pct: 77, calibrated_at: 2222 }
+        ]);
+        assert.doesNotThrow(() => db.prepare('INSERT INTO usage_calibration (provider, weekly_pct, five_hour_pct, calibrated_at) VALUES (?, ?, ?, ?)')
+          .run('grok', 5, 5, 4444), 'grok is now admitted by the rebuilt CHECK');
+      } finally {
+        try { store.close(); } catch { /* already closed */ }
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it('_migrateLaunchRecoveryPeerClearanceV79 rebuilds a pre-v79 table in place, preserving every row', () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-store-v79-3092-'));
       try {

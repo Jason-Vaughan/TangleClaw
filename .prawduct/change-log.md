@@ -41,6 +41,45 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-29 — Native xAI Grok Build CLI engine integration: usage windows, trust pre-seed, boxed composer, Car V670-W1-B
+
+<!-- prawduct: type=added | scope=v670-w1-b -->
+
+- Added #3373: native support for the xAI Grok Build CLI engine, Wave 1 of the Grok engine train
+  (epic #3367, Milestone #125).
+  1. **`lib/usage-windows.js`:** added `'grok'` to `PROVIDERS`, making it first-class alongside
+     Claude, Codex and Antigravity. `parseGrokSessions` aggregates Grok's 5-hour/7-day rolling
+     usage from `~/.grok/sessions/<encodedCwd>/<sessionId>/usage.json`'s `turns[]`, reusing the
+     existing `_scanFiles` bounded-scan/cache machinery. `parseSessionTerminalUsage` gained a
+     Grok-specific branch reading its TUI's top-right context meter (`<used>k / <max>k │
+     [Dashboard]`) and computing a remaining percentage from the two raw numbers, since Grok has
+     no literal percentage to read directly and no CLI-print usage probe (`_runUsageProbe`
+     reports `not-configured` for it rather than guessing a binary that does not exist).
+  2. **`lib/store/_schema.js`:** schema v84->v85 (`_migrateUsageCalibrationGrokV85`/
+     `_verifyUsageCalibrationGrokV85`) widens `usage_calibration`'s provider CHECK to admit
+     `'grok'`, following the v83->v84 Antigravity rebuild-and-verify pattern exactly — grok is now
+     a fully calibration-ready provider, not one that `calibrateUsage` would validate and then
+     fail to INSERT.
+  3. **`lib/sessions.js`:** `_ensureGrokFolderTrust` best-effort pre-seeds
+     `~/.grok/trusted_folders.toml` with the launching project's path on every Grok launch, so a
+     fresh git worktree never blocks on Grok's interactive "Do you trust the contents of this
+     directory?" screen. Never throws; a failure logs a warning and lets the launch proceed.
+  4. **`lib/engine-errors.js`:** `parseGrokError` (registered as `'grok-error'` in `PARSERS`)
+     detects an explicitly-labeled HTTP status (`HTTP NNN`/`status: NNN`/`Error NNN`, 4xx/5xx
+     only) or the phrase "rate limit"/"rate-limited" — conservative and explicitly documented as
+     unverified against a live Grok CLI failure, pending a captured real shape.
+  5. **`lib/medusa-wake.js`:** Grok frames its single-row composer in a box, pipes on both sides
+     of the glyph (`│ ❯ draft │`), with no horizontal divider rows at all — a shape no other
+     profiled engine draws. Added `_glyphLeads` (tolerates one leading vertical border cell before
+     the glyph, fixing `locateComposer`, `_paneDigest`, and three other call sites that all used
+     the same `trimStart().startsWith(glyph)` check) and `_isTrailingVBorder` (recognizes the
+     row's own right-hand border structurally, independent of any engine profile's
+     `decorativeRe`, so it is never read as typed input in `_composerEmpty`,
+     `_composerHoldsOnlyTerminalReply` and `_draftFromRegion`).
+  6. **`lib/tmux.js`/`test/tmux.test.js`:** absorbed 2 TCC attach-proxy/Antigravity-survey-dismiss
+     `capturePaneAsync` unit tests from the #3369 follow-up branch, verified passing as-is against
+     this branch's `lib/tmux.js`.
+
 ## 2026-11-29 — Async tmux pane reads for the engine-error monitor and engine-health probe loop, Car V6611-W1-A
 
 <!-- prawduct: type=fixed | scope=v6611-w1-a -->

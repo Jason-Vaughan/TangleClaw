@@ -347,6 +347,147 @@ describe('lib/usage-windows — parseAntigravityTranscripts', () => {
   });
 });
 
+describe('lib/usage-windows — parseGrokSessions (#3373)', () => {
+  it('sums usage from every turn in a session\'s usage.json, keyed by the session directory name', () => {
+    withTmpDir((dir) => {
+      const sessionDir = path.join(dir, encodeURIComponent('/repo/p'), 'sess-1');
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(path.join(sessionDir, 'usage.json'), JSON.stringify({
+        turns: [
+          {
+            turnNumber: 1, endedAt: '2026-11-28T22:21:40Z', inputTokens: 100, outputTokens: 50,
+            cachedReadTokens: 10, cacheCreationTokens: 5, reasoningTokens: 20, totalTokens: 150,
+            modelCalls: 1, costUsdTicks: 42, primaryModelId: 'grok-4.7'
+          },
+          {
+            turnNumber: 2, endedAt: '2026-11-28T22:25:00Z', inputTokens: 30, outputTokens: 15,
+            cachedReadTokens: 0, cacheCreationTokens: 0, reasoningTokens: 0, totalTokens: 45,
+            modelCalls: 1, costUsdTicks: 10, primaryModelId: 'grok-4.7'
+          }
+        ]
+      }));
+      const records = uw.parseGrokSessions(dir);
+      assert.equal(records.length, 2);
+      assert.ok(records.every((r) => r.provider === 'grok'));
+      assert.ok(records.every((r) => r.sessionId === 'sess-1'));
+      assert.ok(records.every((r) => r.model === 'grok-4.7'));
+      assert.equal(records[0].inputTokens, 100);
+      assert.equal(records[0].outputTokens, 50);
+      assert.equal(records[0].cacheReadInputTokens, 10, 'cachedReadTokens -> cacheReadInputTokens');
+      assert.equal(records[0].cacheCreationInputTokens, 5, 'cacheCreationTokens -> cacheCreationInputTokens');
+    });
+  });
+
+  it('answers with no records for a directory that does not exist', () => {
+    assert.deepEqual(uw.parseGrokSessions('/nonexistent/path/for/this/test'), []);
+  });
+
+  it('skips a usage.json that is not valid JSON, or carries no turns array at all', () => {
+    withTmpDir((dir) => {
+      const cwdDir = path.join(dir, encodeURIComponent('/repo/p'));
+      fs.mkdirSync(path.join(cwdDir, 'sess-bad-json'), { recursive: true });
+      fs.writeFileSync(path.join(cwdDir, 'sess-bad-json', 'usage.json'), 'not even json');
+      fs.mkdirSync(path.join(cwdDir, 'sess-no-turns'), { recursive: true });
+      fs.writeFileSync(path.join(cwdDir, 'sess-no-turns', 'usage.json'), JSON.stringify({ somethingElse: true }));
+      assert.deepEqual(uw.parseGrokSessions(dir), []);
+    });
+  });
+
+  it('skips one malformed turn without dropping the rest of the same file\'s turns', () => {
+    withTmpDir((dir) => {
+      const sessionDir = path.join(dir, encodeURIComponent('/repo/p'), 'sess-1');
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(path.join(sessionDir, 'usage.json'), JSON.stringify({
+        turns: [
+          { turnNumber: 1, endedAt: 'not a real date', inputTokens: 999, outputTokens: 999, primaryModelId: 'grok-4.7' },
+          { turnNumber: 2, endedAt: '2026-11-28T22:25:00Z', inputTokens: 30, outputTokens: 15, primaryModelId: 'grok-4.7' },
+          null,
+          'not an object'
+        ]
+      }));
+      const records = uw.parseGrokSessions(dir);
+      assert.equal(records.length, 1);
+      assert.equal(records[0].inputTokens, 30);
+    });
+  });
+
+  it('aggregates across multiple encoded-cwd directories and multiple sessions within each', () => {
+    withTmpDir((dir) => {
+      const mk = (cwd, sessionId, tokens) => {
+        const sessionDir = path.join(dir, encodeURIComponent(cwd), sessionId);
+        fs.mkdirSync(sessionDir, { recursive: true });
+        fs.writeFileSync(path.join(sessionDir, 'usage.json'), JSON.stringify({
+          turns: [{ turnNumber: 1, endedAt: '2026-11-28T22:21:40Z', inputTokens: tokens, outputTokens: tokens, primaryModelId: 'grok-4.7' }]
+        }));
+      };
+      mk('/repo/p1', 'sess-a', 10);
+      mk('/repo/p1', 'sess-b', 20);
+      mk('/repo/p2', 'sess-c', 30);
+      const records = uw.parseGrokSessions(dir);
+      assert.equal(records.length, 3);
+      assert.deepEqual(records.map((r) => r.inputTokens).sort((a, b) => a - b), [10, 20, 30]);
+    });
+  });
+
+  it('a session directory with no usage.json at all contributes nothing, not an error', () => {
+    withTmpDir((dir) => {
+      fs.mkdirSync(path.join(dir, encodeURIComponent('/repo/p'), 'sess-empty'), { recursive: true });
+      assert.deepEqual(uw.parseGrokSessions(dir), []);
+    });
+  });
+});
+
+describe('lib/usage-windows — parseSessionTerminalUsage for grok\'s context meter (#3373)', () => {
+  it('computes contextRemainingPct from the used/max "k" pair, never a literal percentage', () => {
+    const result = uw.parseSessionTerminalUsage('30k / 256k │ [Dashboard]', 'grok');
+    assert.equal(result.contextRemainingPct, Math.round((100 - 30 / 256 * 100) * 10) / 10);
+    assert.equal(result.weeklyRemainingPct, null);
+    assert.equal(result.fiveHourRemainingPct, null);
+    assert.equal(result.source, 'terminal-statusline');
+  });
+
+  it('reads the bottom-most matching line when the pane has several', () => {
+    const result = uw.parseSessionTerminalUsage(['30k / 256k │ [Dashboard]', 'some other line', '64k / 256k │ [Dashboard]'].join('\n'), 'grok');
+    assert.equal(result.contextRemainingPct, Math.round((100 - 64 / 256 * 100) * 10) / 10);
+  });
+
+  it('answers all-null when no line matches the grok context-meter shape', () => {
+    const result = uw.parseSessionTerminalUsage('nothing resembling a context meter here', 'grok');
+    assert.deepEqual(result, { contextRemainingPct: null, weeklyRemainingPct: null, fiveHourRemainingPct: null, source: null });
+  });
+
+  it('never reads the grok pattern for claude/codex, or the claude/codex pattern for grok', () => {
+    // The Claude-shaped `| NN% left` text must not accidentally satisfy
+    // grok's own used/max "k" pattern, and vice versa.
+    assert.equal(uw.parseSessionTerminalUsage('p1 | Sonnet 5 | 66% left', 'grok').contextRemainingPct, null);
+    assert.equal(uw.parseSessionTerminalUsage('30k / 256k │ [Dashboard]', 'claude').contextRemainingPct, null);
+  });
+});
+
+describe('lib/usage-windows — grok is a fully calibration-ready provider (#3373, usage_calibration v85)', () => {
+  it('is a first-class provider for both window aggregation and calibration', () => {
+    assert.ok(uw.PROVIDERS.includes('grok'));
+    const result = uw.calibrateUsage({ provider: 'grok', weeklyPct: 10, fiveHourPct: 20 });
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    const stored = store.usageCalibration.get('grok');
+    assert.equal(stored.weeklyPct, 10);
+    assert.equal(stored.fiveHourPct, 20);
+  });
+
+  it('getCalibration("grok") reads back what was just calibrated', () => {
+    uw.calibrateUsage({ provider: 'grok', weeklyPct: 33, fiveHourPct: 44 });
+    const cal = uw.getCalibration('grok');
+    assert.equal(cal.weeklyPct, 33);
+    assert.equal(cal.fiveHourPct, 44);
+  });
+
+  it('records a calibration for each of the 4 providers independently', () => {
+    for (const provider of ['claude', 'codex', 'antigravity', 'grok']) {
+      assert.equal(uw.calibrateUsage({ provider, weeklyPct: 10, fiveHourPct: 20 }).ok, true, provider);
+    }
+  });
+});
+
 describe('lib/usage-windows — getUsageWindows composition', () => {
   it('composes windows, reset schedule, calibration and a recommended policy', () => {
     withTmpDir((dir) => {
@@ -604,9 +745,9 @@ describe('lib/usage-windows — bound-cache & pre-warm (#2766)', () => {
     let scans = 0;
     const deps = { readdir: () => { scans += 1; return []; } };
     const cold = uw.getUsageWindows({ deps });
-    assert.equal(scans, 3, 'the cold call scans all three providers\' directories once each');
+    assert.equal(scans, 4, 'the cold call scans all four providers\' directories once each');
     const warm = uw.getUsageWindows({ deps });
-    assert.equal(scans, 3, 'the warm call must not scan again — this is the budget #2766 asks for, not a slower-but-still-bounded scan');
+    assert.equal(scans, 4, 'the warm call must not scan again — this is the budget #2766 asks for, not a slower-but-still-bounded scan');
     assert.equal(warm, cold, 'the exact cached object is served, not a fresh recomputation that merely looks equal');
   });
 
@@ -616,7 +757,7 @@ describe('lib/usage-windows — bound-cache & pre-warm (#2766)', () => {
     const deps = { readdir: () => { scans += 1; return []; } };
     uw.getUsageWindows({ deps, nowMs: Date.now() });
     uw.getUsageWindows({ deps, nowMs: Date.now() });
-    assert.equal(scans, 6, 'a call that supplies nowMs must bypass the cache every time, exactly like before #2766');
+    assert.equal(scans, 8, 'a call that supplies nowMs must bypass the cache every time, exactly like before #2766');
   });
 
   it('a stale entry (older than USAGE_WINDOWS_CACHE_TTL_MS) is recomputed rather than served indefinitely', () => {
@@ -624,11 +765,11 @@ describe('lib/usage-windows — bound-cache & pre-warm (#2766)', () => {
     let scans = 0;
     const deps = { readdir: () => { scans += 1; return []; } };
     uw.getUsageWindows({ deps });
-    assert.equal(scans, 3);
+    assert.equal(scans, 4);
     const entry = uw._usageWindowsCacheForTests().get('claude');
     entry.computedAtMs -= (uw.USAGE_WINDOWS_CACHE_TTL_MS + 1);
     uw.getUsageWindows({ deps });
-    assert.equal(scans, 6, 'past the TTL, the next call must pay for a fresh scan rather than keep serving stale data forever');
+    assert.equal(scans, 8, 'past the TTL, the next call must pay for a fresh scan rather than keep serving stale data forever');
   });
 
   it('different policyProvider values each get their own cache entry, so one does not shadow the other', () => {
@@ -636,12 +777,12 @@ describe('lib/usage-windows — bound-cache & pre-warm (#2766)', () => {
     let scans = 0;
     const deps = { readdir: () => { scans += 1; return []; } };
     uw.getUsageWindows({ deps, policyProvider: 'claude' });
-    assert.equal(scans, 3);
+    assert.equal(scans, 4);
     uw.getUsageWindows({ deps, policyProvider: 'codex' });
-    assert.equal(scans, 6, 'a different provider key is a cache miss, not a hit against claude\'s entry');
+    assert.equal(scans, 8, 'a different provider key is a cache miss, not a hit against claude\'s entry');
     uw.getUsageWindows({ deps, policyProvider: 'claude' });
     uw.getUsageWindows({ deps, policyProvider: 'codex' });
-    assert.equal(scans, 6, 'both keys are now warm');
+    assert.equal(scans, 8, 'both keys are now warm');
   });
 });
 
@@ -1288,12 +1429,13 @@ describe('lib/usage-windows — three engines (#3085, Ruling A753)', () => {
   /** Nothing to read anywhere: every provider's tree is empty. */
   const EMPTY = { readdir: () => [], stat: () => ({ mtimeMs: 1, size: 1 }), readFile: () => '' };
 
-  it('reports all three providers in byProviderModel and calibration, even with no records', () => {
+  it('reports all four providers in byProviderModel and calibration, even with no records', () => {
     const result = uw.getUsageWindows({ deps: EMPTY, aggregatesStore: { upsertMany: () => {} } });
-    assert.deepEqual(Object.keys(result.byProviderModel).sort(), ['antigravity', 'claude', 'codex']);
-    for (const p of ['antigravity', 'claude', 'codex']) assert.deepEqual(result.byProviderModel[p], {}, p);
-    assert.deepEqual(Object.keys(result.calibration).sort(), ['antigravity', 'claude', 'codex']);
+    assert.deepEqual(Object.keys(result.byProviderModel).sort(), ['antigravity', 'claude', 'codex', 'grok']);
+    for (const p of ['antigravity', 'claude', 'codex', 'grok']) assert.deepEqual(result.byProviderModel[p], {}, p);
+    assert.deepEqual(Object.keys(result.calibration).sort(), ['antigravity', 'claude', 'codex', 'grok']);
     assert.equal(result.calibration.antigravity, null);
+    assert.equal(result.calibration.grok, null, 'getCalibration reads grok as null too, even though it is not calibration-ready yet');
   });
 
   it('splits a bounded scan budget fairly, so a large slow Claude tree cannot starve Codex', () => {
@@ -1420,8 +1562,12 @@ describe('usage_calibration v83 -> v84: Antigravity becomes a calibrated provide
     store.init();
   }
 
-  it('the current schema version is 84, and a fresh store accepts an Antigravity calibration', () => {
-    assert.equal(store.CURRENT_SCHEMA_VERSION, 84);
+  it('a fresh store (now at the current schema version, >= 84) accepts an Antigravity calibration', () => {
+    // #3373: the schema has since moved on to v85 (grok) -- this test's own
+    // point is that a fresh install's `usage_calibration` already admits
+    // antigravity, at whatever the current version is, not a specific
+    // version number frozen in time.
+    assert.ok(store.CURRENT_SCHEMA_VERSION >= 84);
     assert.equal(uw.calibrateUsage({ provider: 'antigravity', weeklyPct: 33, fiveHourPct: 66 }).ok, true);
     assert.deepEqual(
       { w: uw.getCalibration('antigravity').weeklyPct, f: uw.getCalibration('antigravity').fiveHourPct }, { w: 33, f: 66 });
@@ -1434,7 +1580,10 @@ describe('usage_calibration v83 -> v84: Antigravity becomes a calibrated provide
       { provider: 'claude', weekly_pct: 40, five_hour_pct: 12.5, calibrated_at: 1111 },
       { provider: 'codex', weekly_pct: null, five_hour_pct: 77, calibrated_at: 2222 }
     ]);
-    assert.equal(store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 84);
+    // #3373: reopening a v83 store now runs every pending migration, not
+    // just this one -- it lands on the CURRENT version (v85, grok's own
+    // step included), not frozen at 84.
+    assert.equal(store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v, store.CURRENT_SCHEMA_VERSION);
     assert.equal(uw.calibrateUsage({ provider: 'antigravity', weeklyPct: 5 }).ok, true);
     assert.equal(uw.getCalibration('antigravity').weeklyPct, 5);
     assert.equal(uw.getCalibration('claude').weeklyPct, 40);
@@ -1453,23 +1602,121 @@ describe('usage_calibration v83 -> v84: Antigravity becomes a calibrated provide
 
   it('the v84 postcondition refuses a rebuild that lost or changed a row, or did not widen the CHECK', () => {
     const schema = require('../lib/store/_schema');
-    uw.calibrateUsage({ provider: 'claude', weeklyPct: 40, calibratedAt: 1111 });
-    const rows = store.getDb().prepare('SELECT provider, weekly_pct, five_hour_pct, calibrated_at FROM usage_calibration ORDER BY provider').all();
+    const db = store.getDb();
+    // #3373: the live store is now always at v85 (CHECK admits grok too) --
+    // construct a table in EXACTLY v84's own shape (3 providers) to test
+    // the v84 verify function's success path in isolation, since v85's
+    // later widening is not a shape this function was ever meant to admit.
+    db.exec('DROP TABLE usage_calibration');
+    db.exec(`CREATE TABLE usage_calibration (
+      provider      TEXT    PRIMARY KEY CHECK (provider IN ('claude','codex','antigravity')),
+      weekly_pct    REAL    CHECK (weekly_pct IS NULL OR (weekly_pct >= 0 AND weekly_pct <= 100)),
+      five_hour_pct REAL    CHECK (five_hour_pct IS NULL OR (five_hour_pct >= 0 AND five_hour_pct <= 100)),
+      calibrated_at INTEGER NOT NULL
+    )`);
+    db.prepare('INSERT INTO usage_calibration VALUES (?, ?, ?, ?)').run('claude', 40, null, 1111);
+    const rows = db.prepare('SELECT provider, weekly_pct, five_hour_pct, calibrated_at FROM usage_calibration ORDER BY provider').all();
     assert.doesNotThrow(() => schema._verifyUsageCalibrationAntigravityV84(rows));
     assert.throws(() => schema._verifyUsageCalibrationAntigravityV84([...rows, { provider: 'codex', weekly_pct: 1, five_hour_pct: null, calibrated_at: 2 }]),
       /rows changed across the rebuild/);
     assert.throws(() => schema._verifyUsageCalibrationAntigravityV84([{ ...rows[0], weekly_pct: 41 }]), /rows changed/);
-    const db = store.getDb();
     db.exec('DROP TABLE usage_calibration');
     db.exec("CREATE TABLE usage_calibration (provider TEXT PRIMARY KEY CHECK (provider IN ('claude','codex')), weekly_pct REAL, five_hour_pct REAL, calibrated_at INTEGER NOT NULL)");
     assert.throws(() => schema._verifyUsageCalibrationAntigravityV84([]), /without "antigravity" in its provider CHECK/);
   });
 
   it('every provider usage windows reports can now be calibrated, and nothing else', () => {
+    // #3373: grok joined too, in its own v84->v85 migration below -- this
+    // test only exercises the v83->v84 (Antigravity) step, so it stays
+    // scoped to the 3 providers that migration itself admits.
     for (const provider of ['claude', 'codex', 'antigravity']) assert.equal(uw.calibrateUsage({ provider, weeklyPct: 50 }).ok, true, provider);
     const bad = uw.calibrateUsage({ provider: 'gemini', weeklyPct: 50 });
     assert.equal(bad.ok, false);
-    assert.match(bad.errors.join(' '), /provider must be one of claude, codex, antigravity/);
+    assert.match(bad.errors.join(' '), /provider must be one of claude, codex, antigravity, grok/);
+  });
+});
+
+describe('usage_calibration v84 -> v85: Grok becomes a calibrated provider (#3373)', () => {
+  // Same technique as the v83->v84 suite above: swap in the OLD (v84) table
+  // shape, roll schema_version back to 84, reopen the store so only the v85
+  // step runs.
+  const OLD_DDL = `CREATE TABLE usage_calibration (
+      provider      TEXT    PRIMARY KEY CHECK (provider IN ('claude','codex','antigravity')),
+      weekly_pct    REAL    CHECK (weekly_pct IS NULL OR (weekly_pct >= 0 AND weekly_pct <= 100)),
+      five_hour_pct REAL    CHECK (five_hour_pct IS NULL OR (five_hour_pct >= 0 AND five_hour_pct <= 100)),
+      calibrated_at INTEGER NOT NULL
+    )`;
+
+  /** Put the store back to a v84 usage_calibration holding three calibrations, then reopen it. */
+  function reopenFromV84() {
+    const db = store.getDb();
+    db.exec('DROP TABLE usage_calibration');
+    db.exec(OLD_DDL);
+    db.prepare('INSERT INTO usage_calibration VALUES (?, ?, ?, ?)').run('claude', 40, 12.5, 1111);
+    db.prepare('INSERT INTO usage_calibration VALUES (?, ?, ?, ?)').run('codex', null, 77, 2222);
+    db.prepare('INSERT INTO usage_calibration VALUES (?, ?, ?, ?)').run('antigravity', 20, 30, 3333);
+    // A real v84 install has a v84 row; an EMPTY schema_version reads as a
+    // fresh install, which is stamped current without migrating.
+    db.prepare('DELETE FROM schema_version WHERE version > 84').run();
+    db.prepare('INSERT INTO schema_version (version) VALUES (84)').run();
+    assert.throws(() => db.prepare('INSERT INTO usage_calibration VALUES (?, ?, ?, ?)').run('grok', 1, 1, 1),
+      /CHECK/, 'precondition: the v84 table refuses grok');
+    store.close();
+    store._setBasePath(_storeTmpDir);
+    store.init();
+  }
+
+  it('the current schema version is 85, and a fresh store accepts a Grok calibration', () => {
+    assert.equal(store.CURRENT_SCHEMA_VERSION, 85);
+    assert.equal(uw.calibrateUsage({ provider: 'grok', weeklyPct: 33, fiveHourPct: 66 }).ok, true);
+    assert.deepEqual(
+      { w: uw.getCalibration('grok').weeklyPct, f: uw.getCalibration('grok').fiveHourPct }, { w: 33, f: 66 });
+  });
+
+  it('upgrades a v84 table in place, keeping every existing calibration exactly, and then admits Grok', () => {
+    reopenFromV84();
+    const rows = store.getDb().prepare('SELECT provider, weekly_pct, five_hour_pct, calibrated_at FROM usage_calibration ORDER BY provider').all();
+    assert.deepEqual(rows.map((r) => ({ ...r })), [
+      { provider: 'antigravity', weekly_pct: 20, five_hour_pct: 30, calibrated_at: 3333 },
+      { provider: 'claude', weekly_pct: 40, five_hour_pct: 12.5, calibrated_at: 1111 },
+      { provider: 'codex', weekly_pct: null, five_hour_pct: 77, calibrated_at: 2222 }
+    ]);
+    assert.equal(store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 85);
+    assert.equal(uw.calibrateUsage({ provider: 'grok', weeklyPct: 5 }).ok, true);
+    assert.equal(uw.getCalibration('grok').weeklyPct, 5);
+    assert.equal(uw.getCalibration('claude').weeklyPct, 40);
+  });
+
+  it('is a no-op when run again on a table that already admits Grok', () => {
+    uw.calibrateUsage({ provider: 'codex', weeklyPct: 9 });
+    const schema = require('../lib/store/_schema');
+    const ddlBefore = store.getDb().prepare("SELECT sql FROM sqlite_master WHERE name = 'usage_calibration'").get().sql;
+    schema._migrateUsageCalibrationGrokV85();
+    schema._migrateUsageCalibrationGrokV85();
+    const ddlAfter = store.getDb().prepare("SELECT sql FROM sqlite_master WHERE name = 'usage_calibration'").get().sql;
+    assert.equal(ddlAfter, ddlBefore);
+    assert.equal(uw.getCalibration('codex').weeklyPct, 9);
+  });
+
+  it('the v85 postcondition refuses a rebuild that lost or changed a row, or did not widen the CHECK', () => {
+    const schema = require('../lib/store/_schema');
+    uw.calibrateUsage({ provider: 'claude', weeklyPct: 40, calibratedAt: 1111 });
+    const rows = store.getDb().prepare('SELECT provider, weekly_pct, five_hour_pct, calibrated_at FROM usage_calibration ORDER BY provider').all();
+    assert.doesNotThrow(() => schema._verifyUsageCalibrationGrokV85(rows));
+    assert.throws(() => schema._verifyUsageCalibrationGrokV85([...rows, { provider: 'codex', weekly_pct: 1, five_hour_pct: null, calibrated_at: 2 }]),
+      /rows changed across the rebuild/);
+    assert.throws(() => schema._verifyUsageCalibrationGrokV85([{ ...rows[0], weekly_pct: 41 }]), /rows changed/);
+    const db = store.getDb();
+    db.exec('DROP TABLE usage_calibration');
+    db.exec("CREATE TABLE usage_calibration (provider TEXT PRIMARY KEY CHECK (provider IN ('claude','codex','antigravity')), weekly_pct REAL, five_hour_pct REAL, calibrated_at INTEGER NOT NULL)");
+    assert.throws(() => schema._verifyUsageCalibrationGrokV85([]), /without "grok" in its provider CHECK/);
+  });
+
+  it('every provider usage windows reports can now be calibrated, and nothing else', () => {
+    for (const provider of ['claude', 'codex', 'antigravity', 'grok']) assert.equal(uw.calibrateUsage({ provider, weeklyPct: 50 }).ok, true, provider);
+    const bad = uw.calibrateUsage({ provider: 'gemini', weeklyPct: 50 });
+    assert.equal(bad.ok, false);
+    assert.match(bad.errors.join(' '), /provider must be one of claude, codex, antigravity, grok/);
   });
 });
 
@@ -2021,10 +2268,15 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
         cmd === 'claude' ? 'Current week (all models): 50% used' : 'Gemini Models\tWeekly Limit Remaining\t20%\t2026-12-01T00:00:00Z'
       );
       const all = await uw.refreshAllUsageProbes({ probeStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0 });
-      assert.deepEqual(Object.keys(all).sort(), ['antigravity', 'claude', 'codex']);
+      assert.deepEqual(Object.keys(all).sort(), ['antigravity', 'claude', 'codex', 'grok']);
       assert.equal(all.claude.weeklyRemainingPct, 50);
       assert.equal(all.antigravity.weeklyRemainingPct, 20);
       assert.equal(all.codex.weeklyRemainingPct, 10);
+      // grok has no CLI-print probe mode at all (#3373) — it short-circuits
+      // to a clean 'not-configured' result without ever reaching the mocked
+      // execFileAsync above, so it never conflicts with claude/codex's own
+      // real binary-name dispatch inside that mock.
+      assert.equal(all.grok.status, 'not-configured');
     });
 
     it('getUsageProbeSnapshot reads what was persisted without re-probing', async () => {
@@ -2032,8 +2284,9 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       await uw.refreshUsageProbe('claude', { probeStore, execFileAsync: () => Promise.resolve('Current week (all models): 25% used') });
       assert.equal(uw.getUsageProbeSnapshot('claude', { probeStore }).weeklyRemainingPct, 75);
       assert.equal(uw.getUsageProbeSnapshot('codex', { probeStore }), null); // never probed in this test
+      assert.equal(uw.getUsageProbeSnapshot('grok', { probeStore }), null); // never probed in this test
       const all = uw.getUsageProbeSnapshot(undefined, { probeStore });
-      assert.deepEqual(Object.keys(all).sort(), ['antigravity', 'claude', 'codex']);
+      assert.deepEqual(Object.keys(all).sort(), ['antigravity', 'claude', 'codex', 'grok']);
     });
 
     // #3208: one provider's probe failing (an ordinary not-configured/
@@ -2097,7 +2350,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
         cmd === 'claude' ? 'Current week (all models): 50% used' : 'Gemini Models\tWeekly Limit Remaining\t20%\t2026-12-01T00:00:00Z'
       );
       const all = await uw.refreshAllUsageProbes({ probeStore: writeFailingStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0 });
-      assert.deepEqual(Object.keys(all).sort(), ['antigravity', 'claude', 'codex']);
+      assert.deepEqual(Object.keys(all).sort(), ['antigravity', 'claude', 'codex', 'grok']);
       assert.equal(all.codex.weeklyRemainingPct, null);
       assert.equal(all.codex.refreshDegraded, true);
       assert.match(all.codex.lastRefreshError, /store write exploded/);
@@ -2268,8 +2521,8 @@ describe('HTTP routes — GET /api/usage/probe, POST /api/usage/refresh, POST /a
   it('GET /api/usage/probe returns a provider-keyed snapshot (nothing probed yet) plus the configured interval', async () => {
     const res = await httpRequest('GET', '/api/usage/probe');
     assert.equal(res.status, 200);
-    assert.deepEqual(Object.keys(res.body.usage).sort(), ['antigravity', 'claude', 'codex']);
-    assert.deepEqual(res.body.usage, { claude: null, codex: null, antigravity: null });
+    assert.deepEqual(Object.keys(res.body.usage).sort(), ['antigravity', 'claude', 'codex', 'grok']);
+    assert.deepEqual(res.body.usage, { claude: null, codex: null, antigravity: null, grok: null });
     assert.equal(res.body.interval, uw.DEFAULT_USAGE_PROBE_INTERVAL);
   });
 
