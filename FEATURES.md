@@ -28,9 +28,9 @@ further down this file (#3290).
 - **Ephemeral launch-secret scrubbing** — see `v6.6.0`'s own entry below.
 - Each `v6.x.y` section below is this index's real, line-free record of what shipped in that version.
 
-## v6.7.1 — Grok usage and incident visibility, Fleet Shell waiting panel reliability
+## v6.7.1 — Grok usage parsing and incident visibility, Fleet Shell waiting panel reliability
 
-- **Admin-Grok utility seat and usage probe (#3381)** — `lib/master.js#ADMIN_FLEET_UTILITY_SEATS`, `lib/usage-windows.js#_parseGrokUsagePane`/`#_runUsageProbe`, `public/api-helper.js`, and `public/sw.js`: adds a disposable lowest-usage Grok `/usage` probe and labels the usage card “Grok Build” without treating the context-window meter as weekly quota.
+- **Admin-Grok utility seat and usage probe (#3381)** — `lib/master.js#ADMIN_FLEET_UTILITY_SEATS`, `lib/usage-windows.js#_parseGrokUsagePane`/`#_runUsageProbe`, `public/api-helper.js`, and `public/sw.js`: adds a disposable lowest-usage Grok `/usage` probe, labels the usage card “Grok Build,” and parses the real SuperGrok weekly progress bar into remaining quota and its Pacific reset time.
 - **Grok Build live incident status (#3384)** — `lib/model-status.js#_parseRssIncidents`, `data/engines/grok.json`, and `public/v6-shell.js`: polls xAI's RSS incident feed and maps matching active incidents to the sidebar status.
 - **Fleet Shell Waiting On cleanup (#3383)** — `public/v6-shell.js#medusaSendTarget`/`#fleetWaitingList` and `test/v6-b1-ui-shell.test.js`: syncs prior outbound items on inbound Medusa activity, persists Fleet Member dismissals, and adds a panel-wide “Clear all” action.
 

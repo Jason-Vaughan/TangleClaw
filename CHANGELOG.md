@@ -11,6 +11,7 @@ All notable changes to TangleClaw are documented in this file.
 - Added live Grok Build operational status from xAI's RSS incident feed, with active incident filtering and severity mapping (#3384).
 
 ### Fixed
+- Fixed Grok's automated `/usage` probe to parse the real SuperGrok weekly progress bar as used quota, report 94% remaining for the captured 6%-used state, and resolve the displayed reset time as Pacific time. The earlier “Weekly limit left” format remains a fallback (#3381).
 - Fixed stale Fleet Member entries in the v6 `Waiting on:` panel. Medusa inbox read/ack/close activity now clears earlier outbound items, Fleet Member dismissals persist, and a new “Clear all” action clears the panel (#3383).
 
 ## [6.7.0] - 2026-11-28
