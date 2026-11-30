@@ -85,6 +85,11 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
     the pre-existing contract, not these new calls' own behavior, which
     `test/v675-settings-bridge-advisor.test.js` covers directly). Flagged here rather than
     silently expanding scope without a word.
+  - `test/engine-picker-gating.test.js` is likewise outside this car's envelope, but its own
+    guard against fetching the raw, unprojected `GET /api/engines/:id` (#736) flagged the
+    new `GET /api/engines/:id/models`/`/effort` fetches too — a false positive, since each
+    is its own dedicated, already-projected route; widened its exception regex alongside
+    the existing `/inventory` one, verified it still catches a bare per-id fetch.
   - `test/v675-settings-bridge-advisor.test.js` (new): covers both issues — the route
     preservation (static + a real-execution `_gsShowCategory` harness proving no
     `replaceState` call fires while a return hash is held), the Reach list's search/select/
