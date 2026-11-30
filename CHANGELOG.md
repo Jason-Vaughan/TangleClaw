@@ -4,6 +4,29 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.7.4] - 2026-11-30
+
+### Fixed
+- Fixed the v6 Chat UI across four related issues: a dismissible connection-saturation
+  warning banner and background-tab poll yielding when several v6 tabs/windows share the
+  browser's 6-connection HTTP/1.1 limit (#3407); Under the Hood now swaps into the entire
+  upper reply area instead of a cramped middle drawer, its Full Screen mode stays scoped to
+  the central pane instead of covering the whole window, and a redundant resizer is hidden
+  when the upper pane already has its own (#3413 D1); the CLI's own dimmed suggested-next-
+  prompt now renders as ghost placeholder text with Tab-to-accept instead of leaking into
+  chat turns or questions (#3413 D2); a color-coded `Context NN%` pill in the chat header
+  shows the session's own context-window remaining percentage, separate from the account-
+  level usage meter (#3413 D3); the Fleet Sidebar now hydrates synchronously from a cached
+  snapshot on boot, before the network `GET /api/projects` round trip resolves (#3414 Part
+  2); and wrapped URLs and Markdown links now stitch cleanly across blockquote/box-drawing
+  continuation bars, indented terminal panes, and backticked link labels, with duplicate
+  consecutive bare URLs collapsed (#3415) (`public/v6-shell.js`, `public/style.css`).
+- Fleet View no longer opens an SSH version read for every OpenClaw
+  connection while that panel is closed. A version and an offline (null) SSH
+  result both stay cached for five minutes and share one in-flight read, and
+  the startup-prompt editor reuses the project list the page already loaded
+  (#3414).
+
 ## [6.7.3] - 2026-11-30
 
 ### Fixed
