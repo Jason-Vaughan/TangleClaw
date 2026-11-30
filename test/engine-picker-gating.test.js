@@ -225,12 +225,23 @@ describe('engine picker gating (#707)', () => {
         // because neither literally ends `/api/engines/inventory` right
         // after the opening quote.
         //
+        // `/api/engines/${id}/models` and `/api/engines/${id}/effort` are
+        // ALSO excluded (#3419): each is its own dedicated, already-
+        // projected route (`engineModels.offeredWithAvailability`/
+        // `offeredEffortsWithAvailability`, server.js's own comment on
+        // `/models` distinguishes it from the raw `:id` endpoint by name),
+        // returning `{models: [{id, label, ...}]}`/`{levels: [{id, label,
+        // ...}]}` — never the raw profile's unprojected `name`, so #736's
+        // blank-label risk does not apply to either. Still catches a bare
+        // per-id fetch (`'/api/engines/' + id`) or any OTHER per-id
+        // sub-route, since only these two specific suffixes are excepted.
+        //
         // The trailing slash is the discriminator: the roster is
         // `'/api/engines'` and is projected. Deliberately NOT requiring a
         // character after it — the realistic caller writes
         // `'/api/engines/' + id`, where the next character is the closing
         // quote, and a pattern demanding a literal id matched none of them.
-        assert.doesNotMatch(src, /['"`]\/api\/engines\/(?!inventory['"`])/,
+        assert.doesNotMatch(src, /['"`]\/api\/engines\/(?!inventory['"`]|\$\{[^}]*\}\/(?:models|effort)\b)/,
           `${rel} fetches the unprojected single-engine endpoint — route it through the roster, `
           + 'or project that response first (#736)');
       }
