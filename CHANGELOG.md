@@ -4,6 +4,30 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.7.3] - 2026-11-30
+
+### Fixed
+- Fixed two dir-scanner overload risks: an unregistered-directory walk now serializes
+  behind the same single-threaded facts-refresh queue every other scanner request uses
+  (rather than racing it with its own independent deadline), one slow repo's git read can
+  no longer consume a whole walk's remaining time budget, and `GET /api/projects?archived=true`
+  no longer blocks behind 100+ serial cold-cache scans (#3404).
+- Fixed four V6 shell issues: the live-chat poll and the piggybacked Fleet Sidebar refresh
+  are now both single-flight and no longer serialize against each other, so a slow sidebar
+  read never delays the chat's own 3-second peek update; a project whose `tmux` status check
+  times out (`session.active === null`) keeps its previously-known live session instead of
+  flashing the fleet offline or showing "Start Fleet" on a running session; the optimistic
+  "Sending..." bubble now clears as soon as the message is recorded instead of staying stuck
+  through the conversation reload that follows; and a Gate closeout or an invitation to kick
+  off the next sprint now surfaces in chat by default, while a reply that merely mentions the
+  Switchboard marker in its own prose is no longer misread as a fresh incoming wake (#3405).
+- Fixed OpenClaw's update-available check firing a GHCR lookup for every connection on every
+  dashboard poll: `checkUpdateAvailable` now short-circuits with no remote call at all when a
+  connection's current version couldn't be read (an offline SSH host), and the default GHCR
+  latest-tag fetch is now cached for 5 minutes and single-flighted, so concurrently polling
+  connections share one lookup instead of each firing their own (`lib/openclaw-version.js`,
+  #3406).
+
 ## [6.7.2] - 2026-11-29
 
 ### Fixed
