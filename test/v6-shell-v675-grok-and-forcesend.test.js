@@ -202,23 +202,54 @@ describe('Send Immediately button and Alt+M (#3417)', () => {
     assert.doesNotMatch(hidden, /v6ChatSendImmediately/);
   });
 
-  it('a click calls onSendKeys with Escape then m', () => {
-    const calls = [];
+  /**
+   * Record each POST and answer the keys route with `keysOk`.
+   * @param {boolean} keysOk
+   * @returns {{urls: Array, fetch: function}}
+   */
+  function recordFetch(keysOk) {
+    const urls = [];
+    const fetch = (url, init) => {
+      urls.push([url, JSON.parse(init.body)]);
+      if (String(url).endsWith('/keys')) return Promise.resolve({ ok: keysOk, status: keysOk ? 200 : 404 });
+      return Promise.resolve({ ok: true, status: 200 });
+    };
+    return { urls, fetch };
+  }
+
+  const queuedSend = [
+    ['/api/sessions/TC-Lane-D/keys', { keys: ['Escape', 'm'] }],
+    ['/api/sessions/TC-Lane-D/command', { rawKey: 'Escape' }],
+    ['/api/sessions/TC-Lane-D/command', { command: 'm', enter: false }]
+  ];
+
+  it('a click posts the keys route and falls back when that answer is not ok', async () => {
+    const { urls, fetch } = recordFetch(false);
     const { doc } = mountShell({
-      onSendKeys: (name, keys) => calls.push([name, plain(keys)]),
+      fetch,
       detail: { kind: 'conversation', view: view(true) }
     });
     doc.getElementById('v6ChatSendImmediately').dispatch('click');
-    assert.deepEqual(calls, [['TC-Lane-D', ['Escape', 'm']]]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(urls, queuedSend);
   });
 
-  it('Alt+M and the macOS µ chord preventDefault and send the same keys', () => {
-    const calls = [];
+  it('stops after an ok keys response', async () => {
+    const { urls, fetch } = recordFetch(true);
+    const { doc } = mountShell({
+      fetch,
+      detail: { kind: 'conversation', view: view(true) }
+    });
+    doc.getElementById('v6ChatSendImmediately').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(urls, [queuedSend[0]]);
+  });
+
+  it('Alt+M and the macOS µ chord preventDefault and send the same keys', async () => {
+    const { urls, fetch } = recordFetch(false);
     const prevented = [];
     const keydowns = new Map();
-    const { doc, shell } = mountShell({
-      onSendKeys: (name, keys) => calls.push([name, plain(keys)])
-    });
+    const { doc, shell } = mountShell({ fetch });
     const register = doc._register.bind(doc);
     doc._register = (el) => {
       const add = el.addEventListener.bind(el);
@@ -231,32 +262,14 @@ describe('Send Immediately button and Alt+M (#3417)', () => {
     shell.setDetail({ kind: 'conversation', view: view(true) });
     const onKey = keydowns.get('v6ChatView');
     assert.equal(typeof onKey, 'function');
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
     onKey({ altKey: true, code: 'KeyM', key: 'm', preventDefault() { prevented.push('m'); } });
+    await settle();
     onKey({ altKey: true, key: 'µ', preventDefault() { prevented.push('µ'); } });
+    await settle();
     onKey({ altKey: false, key: 'm', preventDefault() { prevented.push('plain'); } });
+    await settle();
     assert.deepEqual(prevented, ['m', 'µ']);
-    assert.deepEqual(calls, [
-      ['TC-Lane-D', ['Escape', 'm']],
-      ['TC-Lane-D', ['Escape', 'm']]
-    ]);
-  });
-
-  it('without onSendKeys, posts the keys route and falls back when that answer is not ok', async () => {
-    const urls = [];
-    const { doc } = mountShell({
-      fetch: (url, init) => {
-        urls.push([url, JSON.parse(init.body)]);
-        if (String(url).endsWith('/keys')) return Promise.resolve({ ok: false, status: 404 });
-        return Promise.resolve({ ok: true, status: 200 });
-      },
-      detail: { kind: 'conversation', view: view(true) }
-    });
-    doc.getElementById('v6ChatSendImmediately').dispatch('click');
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(urls, [
-      ['/api/sessions/TC-Lane-D/keys', { keys: ['Escape', 'm'] }],
-      ['/api/sessions/TC-Lane-D/command', { rawKey: 'Escape' }],
-      ['/api/sessions/TC-Lane-D/command', { command: 'm', enter: false }]
-    ]);
+    assert.deepEqual(urls, queuedSend.concat(queuedSend));
   });
 });

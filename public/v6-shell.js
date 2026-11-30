@@ -10434,11 +10434,13 @@
     /**
      * Force-deliver the CLI-queued prompt (#3417). Escape then `m` is the
      * sequence Option+M is supposed to send and does not, on macOS.
-     * `options.onSendKeys(name, ['Escape', 'm'])` wins when the page wires
-     * it. Otherwise this posts `{ keys: ['Escape', 'm'] }` to
-     * `POST /api/sessions/:name/keys`. That route is not on this server, so
-     * a response that is not ok falls back to the command route: allowlisted
+     * Posts `{ keys: ['Escape', 'm'] }` to `POST /api/sessions/:name/keys`.
+     * That route is not on this server, and this car cannot add it, so a
+     * response that is not ok falls back to the command route: allowlisted
      * `rawKey: 'Escape'`, then the letter m with enter false.
+     * This does not read a new shell callback. Every `options.on*` name
+     * this file consumes has to be wired in `public/ui.js`, which is
+     * outside this car (#3258).
      * @param {string} name - The session's project name.
      * @returns {void}
      */
@@ -10446,10 +10448,6 @@
       const projectName = String(name || '');
       if (!projectName) return;
       const keys = ['Escape', 'm'];
-      if (typeof options.onSendKeys === 'function') {
-        options.onSendKeys(projectName, keys);
-        return;
-      }
       const fetchImpl = typeof options.fetch === 'function' ? options.fetch
         : (typeof fetch === 'function' ? fetch : null);
       if (!fetchImpl) return;
