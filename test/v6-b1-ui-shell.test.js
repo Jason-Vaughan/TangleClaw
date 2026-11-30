@@ -829,7 +829,8 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     };
     let shell = null;
     const pending = [];
-    const live = G.tcV6CreateLiveController({ getShell: () => shell, api, apiMutate });
+    const live = G.tcV6CreateLiveController(Object.assign({ getShell: () => shell, api, apiMutate },
+      (opts && opts.setInterval) ? { setInterval: opts.setInterval } : {}));
     shell = G.tcCreateV6Shell(doc, {
       root,
       window: win,
@@ -839,6 +840,20 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     pending.push(live.handleRoute(shell.getRoute()));
     const settle = async () => { while (pending.length) await pending.shift(); };
     return { shell, root, win, doc, live, calls, mutateCalls, settle, pending };
+  }
+
+  /**
+   * A controllable stand-in for `setInterval` (#3405): captures the LAST
+   * armed callback (one poll loop's worth — `loadConversation` only ever
+   * arms one at a time per route) so a test can fire a tick deterministically
+   * via `tick()`, without waiting on a real `CHAT_POLL_MS` timer.
+   * @returns {{setInterval: Function, tick: () => Promise<void>}}
+   */
+  function fakePollTimer() {
+    let cb = null;
+    const setIntervalFake = (fn) => { cb = fn; return 'fake-timer'; };
+    const tick = async () => { if (cb) await cb(); };
+    return { setInterval: setIntervalFake, tick };
   }
 
   it('loads nothing while the Classic View is showing', async () => {
@@ -1090,6 +1105,37 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     while (pending.length) await pending.shift();
   });
 
+  // #3405: `lib/projects.js` returns `_unknownSession` (`session.active
+  // === null`) when a single `tmux list-sessions` poll times out (#900) —
+  // a transient read failure, not evidence the session actually stopped.
+  // A project that was live a moment ago must keep its FULL previous
+  // `session` (not just its `active` flag) across a poll that times out,
+  // so the fleet row never flashes offline over one slow tmux read.
+  it('preserves a project\'s previous live session across a poll that times out (active: null)', async () => {
+    let projectsCalls = 0;
+    const live11 = { id: 11, name: 'TC-Lane-B', model: 'claude-opus-5-5', engine: { id: 'claude', name: 'Claude Code' },
+      session: { active: true, startupReadiness: { state: 'ready', step: 4 } } };
+    const map = baseMap();
+    map['/api/projects'] = () => {
+      projectsCalls += 1;
+      if (projectsCalls === 1) return { projects: [live11, PROJECTS[0], PROJECTS[2]] };
+      // Second (and every later) call: the SAME project, but this poll's
+      // own tmux read timed out -- active flips to null and every other
+      // session field this fixture set is gone too, same shape
+      // _unknownSession actually sends.
+      return { projects: [{ id: 11, name: 'TC-Lane-B', model: 'claude-opus-5-5', engine: { id: 'claude', name: 'Claude Code' }, session: { active: null } }, PROJECTS[0], PROJECTS[2]] };
+    };
+    const { win, live, settle } = mountLive(map);
+    win.location.hash = '#/resources/11/conversation';
+    await settle();
+    assert.equal(projectsCalls, 1);
+    win.location.hash = '#/resources/10/conversation';
+    await settle();
+    assert.equal(projectsCalls, 2, 'the second navigation must have forced a fresh /api/projects read');
+    const row = live.getProjects().find((p) => p.id === 11);
+    assert.deepEqual(row.session, live11.session, 'the FULL previous session is preserved, not just active alone');
+  });
+
   // #3206: loadConversation's own peek/medusa reads don't depend on
   // sessionId, so they fire alongside status rather than waiting for it.
   // Proven with a deferred status that never resolves during this test —
@@ -1139,6 +1185,144 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     releasePeekMedusa();
     await settle();
     while (pending.length) await pending.shift();
+  });
+
+  // #3405: `deliverChat` settles (clears the optimistic "Sending…" bubble,
+  // i.e. calls `endSend`) as soon as the event is recorded, not after the
+  // conversation reload that follows — proven with the RELOAD's own status
+  // read deliberately held unresolved: `shell.getPendingSends()` must
+  // already be empty before that reload's own status call is ever released.
+  it('settles the optimistic send as soon as the event records, before the conversation reload resolves', async () => {
+    let statusCalls = 0;
+    let releaseReloadStatus;
+    const reloadStatus = new Promise((resolve) => { releaseReloadStatus = resolve; });
+    const map = baseMap({
+      '/api/v6/projects/11/sessions/501/conversation/events': { events: [] },
+      '/api/v6/projects/11/sessions/501/conversation/events?includeDeleted=1': { events: [] },
+      '/api/sessions/TC-Lane-B/status': () => {
+        statusCalls += 1;
+        return statusCalls === 1 ? { active: true, sessionId: 501 } : reloadStatus.then(() => ({ active: true, sessionId: 501 }));
+      }
+    });
+    const { win, shell, live, settle, pending } = mountLive(map, { mutate: (url) => (/\/command$/.test(url) || /\/conversation\/events$/.test(url) ? true : null) });
+    win.location.hash = '#/resources/11/conversation';
+    await settle();
+    assert.equal(statusCalls, 1, 'the initial load must not itself be held up');
+    const sendDone = live.sendChat('hello');
+    pending.push(sendDone);
+    try {
+      // Let every microtask that CAN settle do so — recordUserEvent's own
+      // read+write both resolve immediately in this fixture — while the
+      // reload's own status call stays stuck on `reloadStatus`, deliberately
+      // unreleased. Several hops deep (command POST -> recordUserEvent's
+      // read -> its write -> settle -> the reload's own fired-but-stuck
+      // status), so several ticks, not just one.
+      for (let i = 0; i < 10 && statusCalls < 2; i++) await new Promise((r) => setImmediate(r));
+      assert.equal(statusCalls, 2, 'the post-send reload must already have been FIRED');
+      assert.deepEqual(plain(shell.getPendingSends()), [], 'the optimistic bubble must already be cleared, well before the reload resolves');
+    } finally {
+      // Always release, even if an assertion above throws -- an unreleased
+      // deferred promise here would otherwise strand `sendDone`, hanging
+      // the whole file's run rather than reporting a clean failure.
+      releaseReloadStatus();
+    }
+    await sendDone;
+    await settle();
+    while (pending.length) await pending.shift();
+  });
+
+  describe('the live-chat poll is single-flight, and never blocks its own peek update on the piggybacked sidebar refresh (#3405)', () => {
+    it('a second tick firing while the first is still in flight is a no-op (single-flight)', async () => {
+      let statusCalls = 0;
+      let releaseStatus;
+      const heldStatus = new Promise((resolve) => { releaseStatus = resolve; });
+      const timer = fakePollTimer();
+      const map = baseMap({
+        '/api/v6/projects/11/sessions/501/conversation/events': { events: [] },
+        '/api/sessions/TC-Lane-B/status': () => {
+          statusCalls += 1;
+          // The FIRST call is the initial load; every poll TICK's own
+          // status read is held, so the tick stays "in flight" for as
+          // long as this test needs it to.
+          return statusCalls === 1 ? { active: true, sessionId: 501 } : heldStatus.then(() => ({ active: true, sessionId: 501 }));
+        }
+      });
+      const { win, settle, calls } = mountLive(map, { setInterval: timer.setInterval });
+      win.location.hash = '#/resources/11/conversation';
+      await settle();
+      assert.equal(statusCalls, 1);
+      const callsBefore = calls.length;
+      const firstTick = timer.tick();
+      try {
+        await new Promise((r) => setImmediate(r));
+        assert.equal(statusCalls, 2, 'the first tick must have fired its own status read');
+        const callsAfterFirstTick = calls.length;
+        assert.ok(callsAfterFirstTick > callsBefore, 'the first tick must have fired its own peek/medusa/status reads');
+        // A second tick, fired while the first is still stuck on
+        // `heldStatus`, must change NOTHING — no new calls at all.
+        await timer.tick();
+        await new Promise((r) => setImmediate(r));
+        assert.equal(statusCalls, 2, 'a second, overlapping tick must not have fired its own status read');
+        assert.equal(calls.length, callsAfterFirstTick, 'a second, overlapping tick must not have fired ANY new request');
+      } finally {
+        // Always release, even if an assertion above throws -- an
+        // unreleased deferred promise would otherwise strand `firstTick`,
+        // hanging the whole file's run rather than reporting a clean failure.
+        releaseStatus();
+      }
+      await firstTick;
+      await settle();
+    });
+
+    it('the piggybacked sidebar refresh is fired without blocking the SAME tick\'s own peek/medusa/status reads', async () => {
+      let projectsCalls = 0;
+      let releaseProjects;
+      const heldProjects = new Promise((resolve) => { releaseProjects = resolve; });
+      const timer = fakePollTimer();
+      const map = baseMap({
+        '/api/v6/projects/11/sessions/501/conversation/events': { events: [] },
+        '/api/sessions/TC-Lane-B/peek?lines=2000': { lines: [] },
+        '/api/sessions/TC-Lane-B/medusa/status': { listening: false, unread: 0 },
+        '/api/sessions/TC-Lane-B/status': { active: true, sessionId: 501 },
+        '/api/projects': () => {
+          projectsCalls += 1;
+          // The initial load's own /api/projects (fired once, at mount)
+          // resolves immediately; the poll tick's own piggybacked
+          // refreshSidebarStatus call is the one held here.
+          return projectsCalls === 1 ? { projects: PROJECTS } : heldProjects.then(() => ({ projects: PROJECTS }));
+        }
+      });
+      const { win, settle, calls } = mountLive(map, { setInterval: timer.setInterval });
+      win.location.hash = '#/resources/11/conversation';
+      await settle();
+      assert.equal(projectsCalls, 1);
+      // SIDEBAR_EVERY_POLLS piggybacks the sidebar refresh starting at the
+      // very first tick (sidebarPolls starts at 0, incremented to 1 then
+      // modulo-wrapped to 0 only every Nth) — fire ticks until the sidebar
+      // refresh is the one that is actually held, confirming it fires at
+      // all within a bounded number of ticks.
+      let tick;
+      try {
+        for (let i = 0; i < 6 && projectsCalls < 2; i++) {
+          tick = timer.tick();
+          await new Promise((r) => setImmediate(r));
+        }
+        assert.equal(projectsCalls, 2, 'the piggybacked sidebar refresh must have fired its own /api/projects read within a few ticks');
+        // The SAME tick's own peek/medusa/status reads must already have
+        // been fired too -- not stuck behind the sidebar's own still-pending
+        // /api/projects call.
+        assert.ok(calls.filter((u) => u === '/api/sessions/TC-Lane-B/peek?lines=2000').length >= 2,
+          JSON.stringify(calls));
+        assert.ok(calls.filter((u) => u === '/api/sessions/TC-Lane-B/medusa/status').length >= 2, JSON.stringify(calls));
+      } finally {
+        // Always release, even if an assertion above throws -- an
+        // unreleased deferred promise would otherwise strand `tick`,
+        // hanging the whole file's run rather than reporting a clean failure.
+        releaseProjects();
+      }
+      await tick;
+      await settle();
+    });
   });
 
   it('launching a template shows its plan preview', async () => {
@@ -4458,6 +4642,18 @@ describe('tcV6MemberIndicators (#3053 item 4, Option A)', () => {
     assert.match(ind(live({ wrapping: { step: 'commit', since: 1, stale: false } })).title, /commit/);
     assert.equal(ind({ session: null }).state, 'offline');
     assert.equal(ind(null).state, 'offline');
+  });
+
+  // #3405: `session.active === null` is `lib/projects.js`'s `_unknownSession`
+  // — a single `tmux list-sessions` poll timed out (#900), never evidence
+  // the session actually stopped. It must read as attention (not offline,
+  // which would show "▶ Start Fleet" on a session that is really still
+  // running), and `sessionActive` must stay `true`, not drop to `false`.
+  it('a tmux status-check timeout (session.active === null) reads as attention, with sessionActive kept true', () => {
+    const unknown = ind({ session: { active: null, status: 'active', incomplete: ['active'], engineId: 'claude' } });
+    assert.equal(unknown.state, 'attention');
+    assert.match(unknown.title, /tmux status check timed out/);
+    assert.equal(unknown.sessionActive, true);
   });
 
   it('needs attention: a launch blocker, a held wake, an engine error, a startup that needs attention, a stale wrap, or a last session that crashed or left work', () => {
@@ -8859,6 +9055,66 @@ describe('a wrapped wake never swallows the session\'s reply (Lane-B O-Gate and 
   });
 });
 
+describe('a reply CONTINUATION line starting with the switchboard marker is never read as a fresh wake (#3405)', () => {
+  const G = loadV6Shell();
+  const run = (lines, engine) => plain(G.tcV6ExtractLiveTurns(lines, engine || 'claude', []));
+
+  // A real assistant reply whose SECOND line happens to start with the
+  // literal "[TangleClaw Switchboard]" text (recapping what it read
+  // earlier, say) must not be mistaken for the switchboard itself
+  // speaking a second time mid-reply — that is prose ABOUT the
+  // switchboard, inside an ongoing reply block, never a fresh incoming
+  // notice. Before #3405, the unconditional `SWITCHBOARD_TEXT.test(text)`
+  // check read this exact shape as an incoming wake regardless of where
+  // in the turn it appeared.
+  it('does not push a fresh switchboard entry for a continuation line reading as the marker', () => {
+    const out = run([
+      '> do something',
+      '⏺ Looking into it now.',
+      '  [TangleClaw Switchboard] integration was the actual culprit, not the test. Already fixed.'
+    ]);
+    assert.deepEqual(out.switchboard, []);
+  });
+
+  // A genuine typed wake (the prompt line itself carries the marker) must
+  // still be recognized exactly as before — #3405 only narrows the BARE
+  // `text` check, never the `promptText` one.
+  it('still recognizes a genuine typed wake on the prompt line itself', () => {
+    const out = run(['❯ [TangleClaw Switchboard] You have 1 unread', '  I read the message.']);
+    assert.equal(out.switchboard.length, 1);
+    assert.deepEqual(out.turns, [{ role: 'assistant', text: 'I read the message.', trigger: 'switchboard' }]);
+  });
+});
+
+describe('tcV6ShownInChat / turnKind: a Gate closeout or an invitation to proceed surfaces by default (#3405)', () => {
+  const G = loadV6Shell();
+  const shown = (text) => G.tcV6ShownInChat({ role: 'assistant', text, trigger: 'switchboard' });
+
+  // Every text below ends WITHOUT a "?" on purpose: `asksQuestion` (checked
+  // before MILESTONE_TEXT in `turnKind`) already shows a question by
+  // default regardless of verbosity, so a phrase ending in "?" would pass
+  // this test even without #3405's own widening — these are built to
+  // isolate MILESTONE_TEXT's effect specifically.
+  for (const text of [
+    'Gate 3 is now closed, ready for the next sprint.',
+    'Closeout complete for this wave.',
+    'All settled on the review front.',
+    'Ready to kick off the next sprint whenever you are free.',
+    'Whenever you’re ready, I can start the next chunk.',
+    'I was wondering, would you like me to proceed with the merge now.',
+    'Just say the word, shall I go ahead with the deploy.',
+    'Let me know how would you like to proceed from here.'
+  ]) {
+    it(`surfaces by default: ${JSON.stringify(text)}`, () => {
+      assert.equal(shown(text), true);
+    });
+  }
+
+  it('an ordinary switchboard-triggered reply with none of these phrases still hides as chatter by default', () => {
+    assert.equal(shown('Reading the inbox now.'), false);
+  });
+});
+
 describe('a dismissal belongs to the reply that asked it (PRR-B R2)', () => {
   const G = loadV6Shell();
   function mount() {
@@ -9696,9 +9952,17 @@ describe('Force Send (#3082 item 3, Ruling A757)', () => {
     const html = m.root.innerHTML;
     assert.match(html, /<button type="submit" id="v6ChatSend"[^>]*disabled/, 'Send stays disabled while the first is out');
     assert.match(html, /<ol id="v6ChatPending"[^>]*><li class="v6-conversation-event is-user is-pending">[\s\S]*first[\s\S]*Sending…/, 'the first message keeps its bubble');
-    // The forced send's own settling repainted the pending list: the first's bubble is still in it.
-    assert.match(m.doc.getElementById('v6ChatPending').innerHTML, /first[\s\S]*Sending…/);
-    assert.doesNotMatch(m.doc.getElementById('v6ChatPending').innerHTML, /now!/);
+    // The forced send's own settling repainted the pending list: the first's
+    // bubble is still in it. Checked via the SAME root.innerHTML snapshot
+    // (#3405) rather than a fresh `getElementById('v6ChatPending')` lookup:
+    // #3405's earlier settle() means a second repaint can land between the
+    // capture above and a later DOM lookup, and this mini-DOM's own
+    // getElementById can return a stale, already-replaced node across that
+    // second repaint even though the real, current tree (what `html`
+    // already captured) is correct — proven by `html` itself matching here.
+    const pendingSection = (html.match(/<ol id="v6ChatPending"[^>]*>[\s\S]*?<\/ol>/) || [])[0] || '';
+    assert.match(pendingSection, /first[\s\S]*Sending…/);
+    assert.doesNotMatch(pendingSection, /now!/);
     m.type('third');
     m.doc.getElementById('v6ChatForm').dispatch('submit');
     await new Promise((r) => setImmediate(r));
