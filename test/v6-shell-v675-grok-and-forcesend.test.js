@@ -3,7 +3,8 @@
 /*
  * Sprint v6.7.5 (Car V675-W1-D, Milestone #134): Grok TUI parsing polish
  * (#3421) and the mid-turn Send Immediately control (#3417), both in
- * `public/v6-shell.js`.
+ * `public/v6-shell.js`. Car V675-W1.5-D (#3425) runs the Admin Fleet close
+ * button, the docked-header hide, and the sidebar drawer close below.
  *
  * Same harness as `test/v6-b1-ui-shell.test.js`: the shipped source runs in
  * a vm context, and a mounted shell uses `test/_mini-dom.js`.
@@ -16,6 +17,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
+const { liftDeclaration } = require('./helpers/lift');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
 
@@ -274,29 +276,285 @@ describe('Send Immediately button and Alt+M (#3417)', () => {
   });
 });
 
+/**
+ * Take a node out of its current parent. Mini-dom's `appendChild` does not,
+ * and `dockChatHeader` relies on the browser doing it when a redraw's header
+ * replaces the one already in the bar.
+ * @param {object} child
+ * @returns {void}
+ */
+function detachFromParent(child) {
+  const parent = child.parentNode;
+  if (!parent) return;
+  const at = parent.childNodes.indexOf(child);
+  if (at !== -1) parent.childNodes.splice(at, 1);
+  child.parentNode = null;
+}
+
+/**
+ * Resolve a selector of `.class` or tag steps. Mini-dom matches one step;
+ * `syncV6DockedChatHeader` asks for `.dash-bar .v6-chat-header`.
+ * @param {object} root
+ * @param {string} sel
+ * @returns {object|null}
+ */
+function querySimple(root, sel) {
+  let nodes = [root];
+  for (const step of String(sel).trim().split(/\s+/)) {
+    const next = [];
+    for (const node of nodes) {
+      if (typeof node.querySelectorAll === 'function') next.push(...node.querySelectorAll(step));
+    }
+    nodes = next;
+    if (!nodes.length) return null;
+  }
+  return nodes[0];
+}
+
+/**
+ * Give a mini-dom document the `insertBefore`, id-parsing `innerHTML`, and
+ * `querySelector` that `addMasterChatWorkspace` and the header sync use.
+ * @param {object} doc
+ * @param {object} ids
+ * @returns {void}
+ */
+function prepareAdminDocument(doc, ids) {
+  /**
+   * @param {object} el
+   * @returns {void}
+   */
+  function addInsertBefore(el) {
+    el.insertBefore = (newNode, referenceNode) => {
+      detachFromParent(newNode);
+      newNode.parentNode = el;
+      const idx = referenceNode ? el.childNodes.indexOf(referenceNode) : -1;
+      if (idx === -1) el.childNodes.push(newNode);
+      else el.childNodes.splice(idx, 0, newNode);
+      return newNode;
+    };
+  }
+  addInsertBefore(doc.body);
+  doc.querySelector = (sel) => querySimple(doc.body, sel);
+  for (const el of Object.values(ids || {})) {
+    el.style = el.style || {};
+    addInsertBefore(el);
+  }
+  const realCreateElement = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = realCreateElement(tag);
+    el.style = {};
+    addInsertBefore(el);
+    withIdParsingInnerHTML(el, doc);
+    return el;
+  };
+}
+
+const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
+
+/**
+ * Run the shipped Admin Fleet toggles, close button, and sidebar wrapper.
+ * @param {{masterOpen?: boolean, advisorOpen?: boolean, shellActive?: boolean}} [opts]
+ * @returns {{doc: object, ids: object, header: object, api: object}}
+ */
+function mountAdminFleet(opts) {
+  const masterOpen = Boolean(opts && opts.masterOpen);
+  const advisorOpen = Boolean(opts && opts.advisorOpen);
+  const shellActive = !opts || opts.shellActive !== false;
+  const { doc, ids } = makeDocument([
+    'masterPanel', 'masterAttachmentStrip', 'masterToggle', 'advisorPanel', 'advisorToggle'
+  ]);
+  prepareAdminDocument(doc, ids);
+  if (shellActive) doc.body.classList.add('v6-shell-active');
+  if (masterOpen) ids.masterPanel.classList.add('open');
+  if (advisorOpen) ids.advisorPanel.classList.add('open');
+  const bar = doc.createElement('div');
+  bar.className = 'dash-bar';
+  doc.body.appendChild(bar);
+  const header = doc.createElement('header');
+  header.className = 'v6-chat-header';
+  bar.appendChild(header);
+  const source = [
+    'const state = { masterOpen: ' + masterOpen + ', advisorOpen: ' + advisorOpen + ' };',
+    'let masterEnsures = 0;',
+    'let advisorEnsures = 0;',
+    'function ensureMasterAttached() { masterEnsures += 1; }',
+    'function ensureAdvisorAttached() { advisorEnsures += 1; }',
+    liftDeclaration(UI_SRC, 'function syncV6DockedChatHeader()'),
+    liftDeclaration(UI_SRC, 'function toggleMaster()'),
+    liftDeclaration(UI_SRC, 'function toggleAdvisor()'),
+    liftDeclaration(UI_SRC, 'function addMasterChatWorkspace()'),
+    'const opened = [];',
+    'const v6Live = {',
+    '  treeLinkClicked(hash) {',
+    '    opened.push({ hash: hash, masterOpen: state.masterOpen, advisorOpen: state.advisorOpen });',
+    '    return "routed";',
+    '  }',
+    '};',
+    'const v6TreeLinkClicked = v6Live.treeLinkClicked.bind(v6Live);',
+    liftDeclaration(UI_SRC, 'v6Live.treeLinkClicked = function (hash)'),
+    'return {',
+    '  state: state,',
+    '  addMasterChatWorkspace: addMasterChatWorkspace,',
+    '  toggleMaster: toggleMaster,',
+    '  toggleAdvisor: toggleAdvisor,',
+    '  clickTreeLink: function (hash) { return v6Live.treeLinkClicked(hash); },',
+    '  opened: opened,',
+    '  ensureCounts: function () { return { master: masterEnsures, advisor: advisorEnsures }; }',
+    '};'
+  ].join('\n');
+  return { doc, ids, header, api: new Function('document', source)(doc) };
+}
+
+/**
+ * A document whose chat header can be docked by `tcV6TuckAdminControls`.
+ * @returns {{G: object, doc: object, bar: object, main: object, master: object, advisor: object}}
+ */
+function mountDockDocument() {
+  const G = loadV6Shell();
+  const { doc, ids } = makeDocument(['v6ShellMain', 'masterPanel', 'advisorPanel']);
+  doc.querySelector = (sel) => querySimple(doc.body, sel);
+  const bar = doc.createElement('div');
+  bar.className = 'dash-bar';
+  const append = bar.appendChild.bind(bar);
+  bar.appendChild = (child) => {
+    detachFromParent(child);
+    return append(child);
+  };
+  doc.body.appendChild(bar);
+  return { G, doc, bar, main: ids.v6ShellMain, master: ids.masterPanel, advisor: ids.advisorPanel };
+}
+
+/**
+ * A fresh header, as a conversation redraw leaves one in `#v6ShellMain`.
+ * @param {object} doc
+ * @param {object} main
+ * @param {string} label
+ * @returns {object}
+ */
+function drawChatHeader(doc, main, label) {
+  const header = doc.createElement('header');
+  header.className = 'v6-chat-header';
+  header.textContent = label;
+  main.appendChild(header);
+  return header;
+}
+
 describe('Admin Fleet isolation (#3425)', () => {
-  const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
-  const shell = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
-
-  it('names the Admin Fleet workspace and closes it from that banner', () => {
-    assert.match(ui, /id="masterChatHeader"/);
-    assert.match(ui, /id="masterChatCloseBtn"/);
-    assert.match(ui, /Close Admin Fleet/);
-    assert.match(ui, /if \(state\.masterOpen\) toggleMaster\(\)/);
+  it('the close button shuts an open Admin Fleet drawer and a second click leaves it shut', () => {
+    const { doc, ids, header, api } = mountAdminFleet({ masterOpen: true });
+    header.hidden = true;
+    api.addMasterChatWorkspace();
+    const closeBtn = doc.getElementById('masterChatCloseBtn');
+    assert.equal(ids.masterPanel.classList.contains('open'), true);
+    assert.equal(closeBtn.dispatch('click'), true);
+    assert.equal(api.state.masterOpen, false);
+    assert.equal(ids.masterPanel.classList.contains('open'), false);
+    assert.equal(ids.masterToggle.classList.contains('active'), false);
+    assert.equal(ids.masterToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(header.hidden, false);
+    assert.equal(api.state.advisorOpen, false);
+    assert.deepEqual(api.ensureCounts(), { master: 0, advisor: 0 });
+    assert.equal(closeBtn.dispatch('click'), true);
+    assert.equal(api.state.masterOpen, false);
+    assert.equal(ids.masterPanel.classList.contains('open'), false);
+    assert.equal(header.hidden, false);
+    assert.deepEqual(api.ensureCounts(), { master: 0, advisor: 0 });
   });
 
-  it('hides the docked v6 header while Admin Fleet or Advisor is open', () => {
-    assert.match(ui, /function syncV6DockedChatHeader\(\)/);
-    assert.match(ui, /docked\.hidden = Boolean\(state\.masterOpen \|\| state\.advisorOpen\)/);
-    assert.match(shell, /masterPanel\.classList\.contains\('open'\)/);
-    assert.match(shell, /advisorPanel\.classList\.contains\('open'\)/);
-    assert.match(shell, /drawn\.hidden = drawerOpen/);
+  it('hides the docked header while Admin Fleet or Advisor is open and shows it when the last one closes', () => {
+    const { ids, header, api } = mountAdminFleet({ masterOpen: false, advisorOpen: false });
+    assert.equal(header.hidden, false);
+    api.toggleMaster();
+    assert.equal(api.state.masterOpen, true);
+    assert.equal(ids.masterPanel.classList.contains('open'), true);
+    assert.equal(header.hidden, true);
+    api.toggleAdvisor();
+    assert.equal(header.hidden, true);
+    api.toggleMaster();
+    assert.equal(api.state.masterOpen, false);
+    assert.equal(ids.masterPanel.classList.contains('open'), false);
+    assert.equal(api.state.advisorOpen, true);
+    assert.equal(header.hidden, true);
+    api.toggleAdvisor();
+    assert.equal(api.state.advisorOpen, false);
+    assert.equal(ids.advisorPanel.classList.contains('open'), false);
+    assert.equal(header.hidden, false);
+    assert.deepEqual(api.ensureCounts(), { master: 1, advisor: 1 });
   });
 
-  it('a sidebar project click closes Admin Fleet and Advisor before opening the project', () => {
-    assert.match(ui, /v6Live\.treeLinkClicked = function \(hash\)/);
-    assert.match(ui, /if \(state\.masterOpen\) toggleMaster\(\)/);
-    assert.match(ui, /if \(state\.advisorOpen\) toggleAdvisor\(\)/);
-    assert.match(ui, /onTreeLinkClick\(hash\) \{ v6Live\.treeLinkClicked\(hash\); \}/);
+  it('does not hide the dashboard header when the v6 shell is not showing', () => {
+    const { ids, header, api } = mountAdminFleet({ masterOpen: false, shellActive: false });
+    api.toggleMaster();
+    assert.equal(api.state.masterOpen, true);
+    assert.equal(ids.masterPanel.classList.contains('open'), true);
+    assert.equal(header.hidden, false);
+    assert.deepEqual(api.ensureCounts(), { master: 1, advisor: 0 });
+  });
+
+  it('a re-rendered header stays hidden while a drawer is open and is shown once both are closed', () => {
+    const { G, doc, bar, main, master, advisor } = mountDockDocument();
+    master.classList.add('open');
+    const first = drawChatHeader(doc, main, 'first');
+    G.tcV6TuckAdminControls(doc, true);
+    assert.equal(doc.body.classList.contains('v6-shell-active'), true);
+    assert.equal(first.parentNode, bar);
+    assert.equal(first.hidden, true);
+    assert.equal(bar.querySelector('.v6-chat-header'), first);
+
+    // render() drops the docked header, then draws a new one. dockChatHeader
+    // does the same when the header in #v6ShellMain is a different node.
+    const second = drawChatHeader(doc, main, 'second');
+    G.tcV6TuckAdminControls(doc, true);
+    assert.equal(first.parentNode, null);
+    assert.equal(second.parentNode, bar);
+    assert.equal(second.hidden, true);
+    assert.equal(bar.querySelector('.v6-chat-header'), second);
+
+    master.classList.remove('open');
+    advisor.classList.add('open');
+    const third = drawChatHeader(doc, main, 'third');
+    G.tcV6TuckAdminControls(doc, true);
+    assert.equal(second.parentNode, null);
+    assert.equal(third.hidden, true);
+
+    advisor.classList.remove('open');
+    const fourth = drawChatHeader(doc, main, 'fourth');
+    G.tcV6TuckAdminControls(doc, true);
+    assert.equal(third.parentNode, null);
+    assert.equal(fourth.parentNode, bar);
+    assert.equal(fourth.hidden, false);
+    assert.equal(master.classList.contains('open'), false);
+    assert.equal(advisor.classList.contains('open'), false);
+  });
+
+  it('a sidebar link closes Admin Fleet and Advisor, then opens the hash', () => {
+    const both = mountAdminFleet({ masterOpen: true, advisorOpen: true });
+    both.header.hidden = true;
+    assert.equal(both.api.clickTreeLink('#/projects/tc-lane'), 'routed');
+    assert.equal(both.api.state.masterOpen, false);
+    assert.equal(both.api.state.advisorOpen, false);
+    assert.equal(both.ids.masterPanel.classList.contains('open'), false);
+    assert.equal(both.ids.advisorPanel.classList.contains('open'), false);
+    assert.equal(both.header.hidden, false);
+    assert.deepEqual(both.api.opened, [{
+      hash: '#/projects/tc-lane', masterOpen: false, advisorOpen: false
+    }]);
+    assert.deepEqual(both.api.ensureCounts(), { master: 0, advisor: 0 });
+
+    const masterOnly = mountAdminFleet({ masterOpen: true, advisorOpen: false });
+    assert.equal(masterOnly.api.clickTreeLink('#/fleet/ops'), 'routed');
+    assert.equal(masterOnly.api.state.masterOpen, false);
+    assert.equal(masterOnly.api.state.advisorOpen, false);
+    assert.equal(masterOnly.ids.advisorPanel.classList.contains('open'), false);
+    assert.deepEqual(masterOnly.api.opened, [{
+      hash: '#/fleet/ops', masterOpen: false, advisorOpen: false
+    }]);
+    assert.deepEqual(masterOnly.api.ensureCounts(), { master: 0, advisor: 0 });
+
+    const neither = mountAdminFleet({ masterOpen: false, advisorOpen: false });
+    assert.equal(neither.api.clickTreeLink('#/projects/other'), 'routed');
+    assert.equal(neither.api.state.masterOpen, false);
+    assert.equal(neither.api.state.advisorOpen, false);
+    assert.deepEqual(neither.api.ensureCounts(), { master: 0, advisor: 0 });
   });
 });
