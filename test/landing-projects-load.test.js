@@ -527,6 +527,17 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
       await projects.listAllProjects();
       assert.ok(Date.now() - started < 50,
         'a stale unregistered-scan entry must answer immediately, not wait on the background refresh');
+
+      // The background refresh is STARTED by the stale-serving call, but
+      // (#3404) its own scanner call is now queued through the same serial
+      // _enqueueFactsRefresh queue projectFacts uses — so it can be issued a
+      // tick or two later than the call that triggers it, not necessarily
+      // before that call's own `await` settles. Poll rather than assert the
+      // count synchronously; the invariant under test is "exactly one more
+      // refresh starts," not "it starts before this function returns."
+      for (let tick = 0; tick < 200 && scanner.calls() < 2; tick += 1) {
+        await new Promise((r) => setImmediate(r));
+      }
       assert.equal(scanner.calls(), 2, 'the stale-serving call STARTS exactly one more background refresh');
 
       release();
@@ -564,6 +575,16 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
       const result2 = await projects.listAllProjects();
       assert.ok(Array.isArray(result2.projects),
         'the stale scan still answers even though its background refresh is about to fail');
+
+      // (#3404) The triggered background refresh's own scanner call is now
+      // queued through the same serial _enqueueFactsRefresh queue
+      // projectFacts uses, so it can land a tick or two after this await
+      // settles rather than within it. Poll for it to actually fire before
+      // waiting for its rejection to settle.
+      for (let tick = 0; tick < 200 && scanner.calls() < 2; tick += 1) {
+        await new Promise((r) => setImmediate(r));
+      }
+      assert.equal(scanner.calls(), 2, 'the stale-serving call must have started its background refresh by now');
       await new Promise((r) => setImmediate(r)); // let the rejection settle (no unhandledRejection)
 
       shouldFail = false;
