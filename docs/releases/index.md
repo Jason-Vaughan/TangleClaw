@@ -2,6 +2,7 @@
 
 ## Current release
 
+- [v6.7.4 — Fleet Shell responsiveness, connection saturation, and OpenClaw startup efficiency](v6.7.4.md)
 - [v6.7.3 — Scanner throughput, reliable V6 polling, and OpenClaw update checks](v6.7.3.md)
 - [v6.7.2 — Grok wake reliability and v6 Chat startup recovery](v6.7.2.md)
 - [v6.7.1 — Grok usage parsing and incident visibility, Fleet Shell waiting panel reliability](v6.7.1.md)
