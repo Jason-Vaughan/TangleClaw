@@ -41,6 +41,21 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-30 — OpenClaw version cache and closed-panel probes, Car V674-W1-D
+
+<!-- prawduct: type=fixed | scope=3414-openclaw-cache-boot -->
+
+- Part 1 of #3414. `fetchVersion` keeps a null SSH timeout for the same five
+  minutes as a real image tag, and concurrent callers share that one read.
+  `clearRemoteVersionCache()` drops the cache for tests. The dashboard's
+  OpenClaw panel still refreshes its connection count while closed, and
+  waits to request `/tunnel`, `/version` and `/update-available` until
+  `state.openclawOpen` is true (the toggle starts that load on open).
+  `loadStartupPrompt` reuses `state.projects` when that list already has
+  entries, instead of a second `GET /api/projects` on boot.
+- `test/openclaw-version.test.js` now expects the five-minute failure window.
+  The new contract is `test/openclaw-version-cache.test.js`.
+
 ## 2026-11-29 — Dir-scanner queue serialization and bounded cold facts, Car V673-W1-A
 
 <!-- prawduct: type=fixed | scope=v673-w1-a -->

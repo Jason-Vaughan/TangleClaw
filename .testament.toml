@@ -160,6 +160,7 @@ files = [
   "test/openclaw-detect.test.js",
   "test/openclaw-setup-readme.test.js",
   "test/openclaw-tunnel-state.test.js",
+  "test/openclaw-version-cache.test.js",
   "test/openclaw-version-row.test.js",
   "test/openclaw-version.test.js",
   "test/orchestration.test.js",

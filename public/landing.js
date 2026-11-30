@@ -1776,9 +1776,15 @@ async function saveGlobalRules() {
  * edit in progress.
  */
 async function loadStartupPrompt() {
+  // #3414: init() awaits loadProjects() before the boot call, so state.projects
+  // is already the list this editor would fetch. Reusing it drops the duplicate
+  // GET /api/projects on boot. An empty list still fetches — `[]` is also the
+  // value before the first load, and that read is how a fresh page learns the
+  // projects exist.
+  const projectsAlreadyLoaded = Array.isArray(state.projects) && state.projects.length > 0;
   const [prompt, projectsData] = await Promise.all([
     api('/api/startup-prompt'),
-    api('/api/projects')
+    projectsAlreadyLoaded ? { projects: state.projects } : api('/api/projects')
   ]);
   if (!prompt) return;
   state.startupPrompt = prompt;
@@ -1866,7 +1872,13 @@ async function loadGroups() {
 }
 
 /**
- * Load OpenClaw connections from the API and fetch tunnel status for each.
+ * Load OpenClaw connections from the API.
+ *
+ * The connection list and its count always refresh. Per-connection `/tunnel`,
+ * `/version` (fired by `renderOpenclawConnections` while the panel is open)
+ * and `/update-available` run only when `state.openclawOpen === true` (#3414).
+ * Those three are SSH-backed: with the panel closed they ran on boot and
+ * every 30s, and an offline host held a browser connection for about 8.5s.
  */
 async function loadOpenclawConnections() {
   const data = await api('/api/openclaw/connections');
@@ -1875,15 +1887,18 @@ async function loadOpenclawConnections() {
   const countEl = document.getElementById('openclawCount');
   if (countEl) countEl.textContent = state.openclawConnections.length;
 
-  // Fetch tunnel status for each connection in parallel
-  const statusPromises = state.openclawConnections.map(async (conn) => {
-    const status = await api(`/api/openclaw/connections/${conn.id}/tunnel`);
-    if (status) state.openclawTunnelStatus[conn.id] = status;
-  });
-  await Promise.all(statusPromises);
+  // The row markup stays current either way, so opening the panel does not
+  // wait on this poll. Probes wait until the operator has the panel open.
+  if (state.openclawOpen === true) {
+    const statusPromises = state.openclawConnections.map(async (conn) => {
+      const status = await api(`/api/openclaw/connections/${conn.id}/tunnel`);
+      if (status) state.openclawTunnelStatus[conn.id] = status;
+    });
+    await Promise.all(statusPromises);
+  }
 
   renderKeepingFoldFocus(document.getElementById('openclawPanel'), renderOpenclawConnections);
-  _checkOpenclawUpdatesAvailable();
+  if (state.openclawOpen === true) _checkOpenclawUpdatesAvailable();
 }
 
 /**
