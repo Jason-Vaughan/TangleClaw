@@ -41,6 +41,58 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-29 — Dir-scanner queue serialization and bounded cold facts, Car V673-W1-A
+
+<!-- prawduct: type=fixed | scope=v673-w1-a -->
+
+- Fixed #3404: two dir-scanner overload risks and one per-request latency bound.
+  1. **`lib/projects.js`'s `_requestUnregisteredWalk`:** its own
+     `dirScanner.request('listUnregistered', ...)` call ran outside
+     `_enqueueFactsRefresh`'s serial queue entirely — the same queue
+     `_startFactsRefresh` already uses for `projectFacts` (#2948) — so an
+     unregistered-directory walk and a backlog of queued `projectFacts`
+     refreshes could both be in flight against the single-threaded
+     dir-scanner child at once, each with its own 5000ms deadline started at
+     ISSUE time rather than when the child actually picks it up. Now wrapped
+     in `_enqueueFactsRefresh(() => requestFn(...))`, deferring the call
+     (and its deadline) until the queue actually dequeues it.
+  2. **`lib/dir-scanner-child.js`'s `listUnregistered` handler:** each
+     entry's `_gitInfo` call received the walk's ENTIRE remaining budget
+     uncapped, so one slow unregistered repo could consume it all and starve
+     every sibling listed after it. Now bounded to
+     `Math.min(250, Math.max(0, deadlineAt - Date.now()))` per entry.
+  3. **`lib/projects.js`'s `listProjects`:** `options.archived === true` can
+     legitimately face 100+ projects with no `_factsCache` entry at all (a
+     cold server, or the archive growing past the registered-fleet cache's
+     own eviction window) — awaiting every one of those in strict sequence
+     serialized `GET /api/projects?archived=true` behind 100+ scanner round
+     trips. Only the first 8 cold misses are now awaited; the rest get a
+     fast placeholder (`{ exists: true, governanceState: 'not-applicable',
+     git: null, config: null, version: null }`) immediately while their real
+     facts refresh in the background (stale-while-revalidate, same shape as
+     a TTL-expired entry).
+  - `_enqueueFactsRefresh` and `_requestUnregisteredWalk` are now exported
+    for tests only (alongside the existing `_resetFactsCache`/
+    `_resetUnregisteredCache`), so the serialization fix can be exercised
+    directly rather than needing a real stale cache entry fabricated through
+    the public API.
+  - `test/tiers.json`/`.testament.toml` updated (mechanical, outside this
+    car's declared scope): adding a new test file requires both, to keep
+    `scripts/test-stage.js 1`'s tiers-ledger check green. Tiered `large`,
+    not the proposed `medium` — the testament pool's `medium` tier forbids
+    `child_process.execFile`, and `listProjects`'s `enrichProject` path
+    shells out to detect each project's engine; the pre-existing
+    `test/projects-attach-unregistered.test.js` has the identical gap under
+    `medium` (left as-is, outside this car's scope).
+  - `node --test test/projects-facts-cache.test.js test/dir-scanner-child.test.js`:
+    39 pass, 0 fail locally (all 3 fixes verified to fail without their
+    respective change). `node scripts/test-stage.js 1`: green. Testament
+    offload per the dispatch's own mandate (and PM's follow-up extending it
+    to `test/projects.test.js`): `testament run --no-fallback --json=summary
+    -- test/projects-facts-cache.test.js test/dir-scanner-child.test.js
+    test/projects.test.js` — request `997ebfd3b16234ad2608ab7334b3d73e`,
+    309 pass, 0 fail.
+
 ## 2026-11-29 — Grok indented-composer border stripping and opening-screen idle deadlock, Car V672-W1-A
 
 <!-- prawduct: type=fixed | scope=v672-w1-a -->
