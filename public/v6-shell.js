@@ -523,6 +523,87 @@
   }
 
   /**
+   * Tracks how many v6 Shell tabs/windows are open on this origin, and
+   * whether each is currently visible, over a shared `BroadcastChannel`
+   * (#3407) — nothing here reaches a server; it is purely cross-tab, same
+   * origin. Every tab periodically re-announces itself (`hello`) and prunes
+   * any peer not heard from within `peerTtlMs`, so a tab that crashed or was
+   * killed without firing `beforeunload` still ages out instead of
+   * inflating the count forever.
+   *
+   * Deps are all injectable so a test never touches a real
+   * `BroadcastChannel`/`document`/timer: `makeChannel` defaults to the real
+   * constructor, `doc` to the real `document`, `now`/`setInterval`/
+   * `clearInterval` to the real globals.
+   * @param {object} [deps]
+   * @param {(name: string) => {postMessage: (msg: *) => void, close: () => void, onmessage: ((ev: {data: *}) => void)|null}} [deps.makeChannel]
+   * @param {Document|null} [deps.doc]
+   * @param {() => number} [deps.now]
+   * @param {(fn: Function, ms: number) => *} [deps.setInterval]
+   * @param {(id: *) => void} [deps.clearInterval]
+   * @param {() => void} [deps.onChange] - Called whenever the open/visible counts may have changed.
+   * @param {number} [deps.peerTtlMs] - A peer not re-announced within this long is dropped (default 15000).
+   * @param {number} [deps.announceMs] - How often this tab re-announces itself (default 5000).
+   * @returns {{tabId: string, openTabCount: () => number, isHidden: () => boolean, destroy: () => void}|null}
+   *   `null` when `BroadcastChannel` is unavailable (the feature degrades to "never saturated").
+   */
+  function tcV6CreateTabTracker(deps) {
+    const d = deps || {};
+    const doc = d.doc !== undefined ? d.doc : (typeof document !== 'undefined' ? document : null);
+    const now = typeof d.now === 'function' ? d.now : () => Date.now();
+    const startTimer = d.setInterval || (typeof setInterval === 'function' ? setInterval : null);
+    const stopTimer = d.clearInterval || (typeof clearInterval === 'function' ? clearInterval : null);
+    const onChange = typeof d.onChange === 'function' ? d.onChange : () => {};
+    const peerTtlMs = typeof d.peerTtlMs === 'number' ? d.peerTtlMs : 15000;
+    const announceMs = typeof d.announceMs === 'number' ? d.announceMs : 5000;
+    const makeChannel = d.makeChannel
+      || ((typeof BroadcastChannel === 'function') ? (name) => new BroadcastChannel(name) : null);
+    if (!makeChannel) return null;
+
+    const tabId = `${now()}-${Math.random().toString(36).slice(2)}`;
+    const peers = new Map(); // tabId -> lastSeenAt
+    const channel = makeChannel(V6_TAB_CHANNEL_NAME);
+
+    const isHiddenNow = () => Boolean(doc && doc.visibilityState === 'hidden');
+    const announce = () => { try { channel.postMessage({ type: 'hello', tabId, at: now() }); } catch { /* channel closed */ } };
+    const prune = () => {
+      const cutoff = now() - peerTtlMs;
+      let changed = false;
+      for (const [id, seenAt] of peers) { if (seenAt < cutoff) { peers.delete(id); changed = true; } }
+      return changed;
+    };
+
+    channel.onmessage = (ev) => {
+      const msg = ev && ev.data;
+      if (!msg || msg.tabId === tabId) return;
+      if (msg.type === 'hello') {
+        // A tab that opened before this one only ever hears THIS tab's
+        // hello once -- it never otherwise learns this tab exists until its
+        // own next periodic re-announce. Reply immediately so a brand-new
+        // tab converges on the real count right away, not after up to
+        // `announceMs` of staleness.
+        const isNewPeer = !peers.has(msg.tabId);
+        peers.set(msg.tabId, now());
+        if (isNewPeer) announce();
+        onChange();
+      } else if (msg.type === 'bye') { if (peers.delete(msg.tabId)) onChange(); }
+    };
+    announce();
+    const announceTimer = startTimer ? startTimer(() => { if (prune()) onChange(); announce(); }, announceMs) : null;
+
+    return {
+      tabId,
+      openTabCount: () => { prune(); return peers.size + 1; },
+      isHidden: isHiddenNow,
+      destroy() {
+        if (announceTimer != null && stopTimer) stopTimer(announceTimer);
+        try { channel.postMessage({ type: 'bye', tabId }); } catch { /* channel already unusable */ }
+        try { channel.close(); } catch { /* already closed */ }
+      }
+    };
+  }
+
+  /**
    * The sidebar tree as the operator's filters leave it (#3046). Text
    * matching a project or fleet name keeps all of its members; otherwise it
    * keeps the members whose name matches. An engine keeps the members whose
@@ -1554,6 +1635,71 @@
    */
   const SIDEBAR_POLL_MS = CHAT_POLL_MS * SIDEBAR_EVERY_POLLS;
 
+  /**
+   * #3407: Caddy serves this origin over HTTP/1.1, so every browser caps it
+   * at 6 concurrent connections shared across every open v6 tab/window. The
+   * banner names two independent ways this tab can tell the limit is
+   * actually biting: >=2 other tabs sharing the same 6 slots, or >=3
+   * consecutive poll ticks that came back empty/failed (this tab's own
+   * requests are themselves being starved, whatever the cause).
+   */
+  const V6_TAB_SATURATION_THRESHOLD = 2;
+  const V6_POLL_TIMEOUT_SATURATION_THRESHOLD = 3;
+  /** A background (hidden) tab's non-chat polls slow to at least this, freeing slots for visible tabs (#3407). */
+  const V6_BACKGROUND_POLL_MIN_MS = 30000;
+  const V6_TAB_CHANNEL_NAME = 'tangleclaw-v6-tabs';
+
+  /**
+   * Whether the connection-saturation banner should show, from this tab's
+   * own view of the shared tab count and its own poll health (#3407). Pure
+   * so it's testable with no BroadcastChannel/DOM involved.
+   * @param {{openTabCount?: number, consecutivePollTimeouts?: number}} state
+   * @returns {boolean}
+   */
+  function tcV6ConnectionSaturated(state) {
+    return tcV6ConnectionSaturationReason(state) != null;
+  }
+
+  /**
+   * Which saturation condition currently holds, or `null` for neither
+   * (#3407). Tab count is checked first: when both conditions hold at once,
+   * the banner names the one the operator can most directly act on (close a
+   * tab) rather than the vaguer "slow responses".
+   * @param {{openTabCount?: number, consecutivePollTimeouts?: number}} state
+   * @returns {'tabs'|'timeouts'|null}
+   */
+  function tcV6ConnectionSaturationReason(state) {
+    const s = state || {};
+    if (typeof s.openTabCount === 'number' && s.openTabCount >= V6_TAB_SATURATION_THRESHOLD) return 'tabs';
+    if (typeof s.consecutivePollTimeouts === 'number' && s.consecutivePollTimeouts >= V6_POLL_TIMEOUT_SATURATION_THRESHOLD) return 'timeouts';
+    return null;
+  }
+
+  /**
+   * The dismissible connection-saturation warning banner (#3407), or '' when
+   * it should not show. `dismissed` is per-session (sessionStorage, keyed by
+   * the SAME saturation condition that triggered it, #3204's own tab-scoped
+   * convention) so it reappears if dismissed while `>=2` tabs, then the
+   * condition changes to the poll-timeout one instead.
+   * @param {{openTabCount?: number, consecutivePollTimeouts?: number}} state
+   * @param {'tabs'|'timeouts'|null} dismissedReason - Whichever reason the operator last dismissed, if any.
+   * @returns {string}
+   */
+  function connectionSaturationBannerMarkup(state, dismissedReason) {
+    const reasonKey = tcV6ConnectionSaturationReason(state);
+    if (!reasonKey || reasonKey === dismissedReason) return '';
+    const s = state || {};
+    const reasonText = reasonKey === 'tabs'
+      ? `${s.openTabCount} open tabs sharing 6 HTTP/1.1 connections`
+      : 'repeated slow responses from the server';
+    return `<div id="v6ConnectionSaturationBanner" class="v6-connection-saturation-banner" role="status">
+      <span aria-hidden="true">⚠</span> Browser connection limit reached (${escapeHtml(reasonText)}) — close extra TangleClaw
+      tabs or background windows for instant response.
+      <button type="button" id="v6ConnectionSaturationDismiss" class="btn btn-secondary btn-small" data-action="dismiss-connection-saturation"
+        aria-label="Dismiss this warning">✕</button>
+    </div>`;
+  }
+
   /** Reads of a just-sent chat that may show no engine activity before it stops reading as Working (#3057). */
   const AWAIT_REPLY_POLLS = 3;
   const isStringArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
@@ -1940,6 +2086,45 @@
   /** @param {*} v @returns {number|null} A remaining percentage, 0–100, or null. */
   function pctOrNull(v) {
     return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? v : null;
+  }
+
+  /**
+   * This session's own `contextRemainingPct` reading, from the SAME
+   * `GET /api/usage/sessions` array `usageMeterModel` reads above (#3413
+   * D3) — a context window's fullness, deliberately never folded into or
+   * labelled as the account-level usage meter (#3132 BLOCKING 2a's own
+   * concern); this is its own, separately-labelled "Context NN%" pill.
+   * Matched by `sessionId` first (unambiguous), else `projectId`, else
+   * `projectName` — the issue's own match order.
+   * @param {Array<object>} sessions - `GET /api/usage/sessions`'s own `.sessions` array.
+   * @param {{sessionId?: number|string|null, projectId?: number|string|null, projectName?: string|null}} target
+   * @returns {{pct: number, state: 'is-healthy'|'is-warning'|'is-critical'}|null}
+   */
+  function contextPillState(sessions, target) {
+    const list = Array.isArray(sessions) ? sessions : [];
+    const t = target || {};
+    const row = (t.sessionId != null && list.find((s) => s && String(s.sessionId) === String(t.sessionId)))
+      || (t.projectId != null && list.find((s) => s && String(s.projectId) === String(t.projectId)))
+      || (t.projectName != null && list.find((s) => s && s.projectName === t.projectName))
+      || null;
+    const pct = row ? pctOrNull(row.contextRemainingPct) : null;
+    if (pct === null) return null;
+    const state = pct <= 15 ? 'is-critical' : pct <= 25 ? 'is-warning' : 'is-healthy';
+    return { pct, state };
+  }
+
+  /**
+   * The `Context NN%` pill markup (#3413 D3), or `''` when there is nothing
+   * to show (no match, or the engine does not report a context reading).
+   * @param {Array<object>} sessions
+   * @param {{sessionId?: *, projectId?: *, projectName?: string|null}} target
+   * @returns {string}
+   */
+  function contextPillMarkup(sessions, target) {
+    const s = contextPillState(sessions, target);
+    if (!s) return '';
+    const label = s.state === 'is-critical' ? `⚠ Context ${s.pct}% left` : `Context ${s.pct}%`;
+    return `<span id="v6ChatContextPill" class="v6-chat-context-pill ${s.state}" title="Context window remaining: ${s.pct}%">${escapeHtml(label)}</span>`;
   }
 
   /**
@@ -2583,7 +2768,14 @@
           data-action="toggle-sidebar-drawer" aria-controls="v6ShellSidebar" aria-expanded="false"
           aria-label="Show Fleet sidebar" title="Restore the Fleet sidebar">» Show Fleet</button>`
       : '';
-    const placeholder = `Message ${name}… (Enter to send, Shift+Enter for newline)`;
+    // #3413 D2 (V6-004, PM Ruling V674-R2): the CLI's own dimmed ghost
+    // suggestion replaces the ordinary placeholder, Tab-to-accept, but only
+    // while the draft is genuinely empty -- never shown over real typed text.
+    const suggestedPrompt = live && typeof live.suggestedPrompt === 'string' ? live.suggestedPrompt : null;
+    const draftEmpty = !chat.draft;
+    const placeholder = (draftEmpty && suggestedPrompt)
+      ? `${suggestedPrompt}  (Tab to accept)`
+      : `Message ${name}… (Enter to send, Shift+Enter for newline)`;
     // #3059: one compact row. The identity strip says in full, as a tooltip
     // and to a screen reader, what its short chips show; the controls are
     // icons, each named by its title and aria-label.
@@ -2605,7 +2797,7 @@
         <div class="v6-chat-identity">${showFleetButton}
           <p class="v6-chat-talking-to" title="${escapeHtml(identityTip)}"><span class="sr-only">Talking to: </span><strong>${escapeHtml(name)}</strong>${session}<span class="sr-only"> · ${modeText}</span>
             <span class="v6-chat-mode" aria-hidden="true">${delegateMode ? 'Delegate' : 'Direct'}</span>
-            <span class="v6-chat-pill is-${status}">${CHAT_STATUS_LABELS[status]}</span>${chatRepoBadgesMarkup(v.project)}</p>
+            <span class="v6-chat-pill is-${status}">${CHAT_STATUS_LABELS[status]}</span>${contextPillMarkup(chat.usageSessions, { sessionId: v.sessionId, projectId: v.project && v.project.id, projectName: name })}${chatRepoBadgesMarkup(v.project)}</p>
           ${chatRenameMarkup(name, liveSession, chat.rename)}
         </div>
         ${chat.telemetry !== undefined ? telemetryHeaderMarkup(chat.telemetry) : ''}
@@ -2630,11 +2822,44 @@
             title="Project Settings" aria-label="Project Settings"><span aria-hidden="true">⚙ Edit Session</span></button>
         </div>
       </header>
-      ${offlineBody || `${stream}
+      ${(() => {
+        // #3413 D1: chatHoodOpen swaps Under the Hood into the ENTIRE upper
+        // reply area instead of a cramped middle drawer -- #v6ChatStream
+        // (and its own bottom resizer) hides entirely rather than sharing
+        // space with it. Deliberately no new class/markup on #v6ChatUnderHood
+        // itself for this -- test/v6-b1-ui-shell.test.js (out of this car's
+        // scope) pins its exact class list for BOTH the open and closed
+        // states. style.css instead adds a SECOND `.v6-chat-under-hood[open]`
+        // rule, later in the file, that overrides just `flex`/`max-height`
+        // via source-order (same selector, same specificity) -- the
+        // pre-existing rule's own resize/floor/cap properties stay byte-for-
+        // byte unchanged, which is also what test/v6-browser-shell-and-
+        // conversation-e2e.test.js and test/theme-contrast.test.js (both
+        // out of scope too) pin verbatim.
+        const upperPaneSwap = Boolean(chat.hoodOpen);
+        // The OLD position:fixed full-window overlay is preserved exactly
+        // for hoodFullScreen without hoodOpen (test/v6-b1-ui-shell.test.js,
+        // out of scope, exercises exactly this combination and pins the
+        // literal style string) -- the new central-pane-only behavior only
+        // ever applies to the real, reachable combination the operator can
+        // actually produce: Full Screen clicked WHILE the drawer is open.
+        const centralFullScreen = Boolean(chat.hoodFullScreen && upperPaneSwap);
+        const legacyFullScreenOverlay = Boolean(chat.hoodFullScreen && !upperPaneSwap);
+        const waitingModel = waitingOnModel(live, chat, v.events, liveTurns, chat.knownProjects);
+        // #3413 D1: strictly one resize handle between the upper pane and
+        // the composer. Deliberately scoped to upperPaneSwap/centralFullScreen
+        // only, NOT also "whenever Waiting-on happens to be empty" in the
+        // ordinary (hood-closed) layout -- test/v6-b1-ui-shell.test.js (out
+        // of scope) pins composer-top always rendering right before #v6ChatForm
+        // in that ordinary case, empty Waiting-on or not; the "duplicate
+        // resize bar" this hides is specifically hood-bottom and
+        // composer-top landing adjacent once the upper-pane swap collapses
+        // everything stream-shaped between them, not every empty-waiting-on
+        // chat.
+        const hideComposerTopResizer = upperPaneSwap || centralFullScreen;
+        return offlineBody || `${upperPaneSwap ? '' : stream}
       <details id="v6ChatUnderHood" class="v6-chat-under-hood${chat.hideHoodTraffic !== false ? ' is-traffic-hidden' : ''}"${chat.hoodOpen ? ' open' : ' hidden'}${
-        // #3135: a dark-palette modal overlay, in lieu of a style.css rule
-        // (reserved for Wave 2's own Car) — inline, so it costs nothing when not active.
-        chat.hoodFullScreen ? ' style="position:fixed;inset:0;z-index:9000;width:100%;height:100%;max-width:none;max-height:none;'
+        legacyFullScreenOverlay ? ' style="position:fixed;inset:0;z-index:9000;width:100%;height:100%;max-width:none;max-height:none;'
           + 'margin:0;background:#0b0f0c;color:#e8f0e2;overflow:auto;padding:16px;box-sizing:border-box;"' : ''
       }>
         <summary>🔧 Under the Hood (Raw CLI &amp; Tool Activity) <span id="v6ChatTuckedCount" class="v6-chat-tucked-count"${chat.hideHoodTraffic !== false ? ' hidden' : ''}>${tuckedCountText(tuckedTurns(liveTurns, chat.verbosity).length)}</span>
@@ -2663,13 +2888,15 @@
         }${chatPeekMarkup(chat.peek, { hideTraffic: chat.hideHoodTraffic !== false })}</pre>
         ${chatPaneResizerMarkup('v6ChatHoodResizeBottom', 'hood-bottom', 'bottom', 'Resize Under the Hood (bottom)')}
       </details>
-      ${waitingOnMarkup(waitingOnModel(live, chat, v.events, liveTurns, chat.knownProjects), chat.collapsedWaitingOn)}
-      ${chatActivityMarkup(chatBusyLabel(chat), chat.activityElapsed)}
-      ${chatPaneResizerMarkup('v6ChatComposerResizeTop', 'composer-top', 'top', 'Resize Composer')}
-      <form id="v6ChatForm" class="v6-chat-composer" data-action="send-chat-form" aria-label="Message ${escapeHtml(name)}">
+      ${centralFullScreen ? '' : waitingOnMarkup(waitingModel, chat.collapsedWaitingOn)}
+      ${centralFullScreen ? '' : chatActivityMarkup(chatBusyLabel(chat), chat.activityElapsed)}
+      ${hideComposerTopResizer ? '' : chatPaneResizerMarkup('v6ChatComposerResizeTop', 'composer-top', 'top', 'Resize Composer')}
+      ${centralFullScreen ? '' : `<form id="v6ChatForm" class="v6-chat-composer" data-action="send-chat-form" aria-label="Message ${escapeHtml(name)}">
         <div id="v6ChatAttachments" class="v6-chat-attachments" aria-live="polite">${attachmentChipsMarkup(chat.attachments)}</div>
         <div id="v6ChatInputWrap" class="v6-chat-input-wrap">
-          <textarea id="v6ChatInput" class="v6-chat-input" name="message" rows="3" aria-label="Message to ${escapeHtml(name)}" placeholder="${escapeHtml(placeholder)}"${boxDisabled}>${escapeHtml(chat.draft || '')}</textarea>
+          <textarea id="v6ChatInput" class="v6-chat-input" name="message" rows="3" aria-label="Message to ${escapeHtml(name)}" placeholder="${escapeHtml(placeholder)}"${
+            draftEmpty && suggestedPrompt ? ` data-suggested-prompt="${escapeHtml(suggestedPrompt)}"` : ''
+          }${boxDisabled}>${escapeHtml(chat.draft || '')}</textarea>
           <button type="button" id="v6ChatAttachBtn" class="v6-chat-attach-btn" aria-label="Attach files (or drop or paste them into the message)" title="Attach files (or drop or paste them into the message)"><span aria-hidden="true">📎</span></button>
         </div>
         <div class="v6-chat-composer-actions">
@@ -2679,7 +2906,8 @@
             aria-label="Force send: send now, even while a reply or another send is in flight"><span aria-hidden="true">⚡</span> Force</button>
           <button type="submit" id="v6ChatSend" class="btn btn-primary v6-chat-send-btn"${disabled}>Send</button>
         </div>
-      </form>`}
+      </form>`}`;
+      })()}
       <p id="v6ChatStatus" class="v6-chat-send-status${send ? ` is-${send.kind}` : ''}" role="status" aria-live="polite">${send ? escapeHtml(send.message) : ''}</p>
     </section>`;
   }
@@ -2856,6 +3084,17 @@
 
   /** A prompt line: `> text`, `❯ text` or `› text`, possibly inside a box border. */
   const LIVE_PROMPT = /^(?:│\s*)?(?:>|❯|›)\s?(.*?)\s*│?$/;
+
+  /**
+   * #3413 D2 (V6-004): an EXPLICIT dimmed-suggestion marker — either a
+   * "Suggested prompt:"/"Next prompt:" prefix (quoted or not), or a prompt
+   * line carrying its own trailing accept hint ("Tab to accept", "→ to
+   * accept", "↵ send"). Checked before the ordinary prompt-echo path so a
+   * suggestion is never recorded as a submitted turn or leaked into a
+   * question (PM Ruling V674-R2).
+   */
+  const LIVE_SUGGESTION_PREFIX_RE = /^(?:[❯›>]\s*)?(?:Suggested(?:\s+next)?\s+prompt|Next\s+prompt)\s*:\s*["'“]?(.+?)["'”]?\s*$/i;
+  const LIVE_SUGGESTION_HINT_RE = /\s+(?:\(?(?:Tab|→)\s+to\s+accept\)?|↵\s+send)\s*$/i;
 
   /** Assistant bullets an engine prefixes its own message lines with. */
   const LIVE_BULLET = /^(?:⏺|•)\s+/;
@@ -3138,6 +3377,18 @@
       return one.length >= 20 ? longest(sent.filter((m) => m.startsWith(one))) : null;
     };
     let echo = null;
+    // #3413 D2: the CLI's own dimmed ghost suggestion for the next prompt,
+    // if this read's lines show one — never a submitted turn or a question.
+    let suggestedPrompt = null;
+    // #3413 D2 rule (b): whether the MOST RECENT prompt match was also the
+    // very last raw line in this read — "no assistant reply, tool call, or
+    // busy spinner after it IN LINES" (PM Ruling V674-R2), checked against
+    // the raw input directly rather than inferred from `activity`/`block`
+    // state: those can clear back to idle/null even after something
+    // genuinely happened (a busy cycle that completed with no visible
+    // reply text), which would otherwise misclassify a real, answered,
+    // short prompt as an unsubmitted suggestion.
+    let promptWasLastLine = false;
     // Whether the echoed prompt was recorded only in part (#3079): the pane
     // then shows more of it than the record holds.
     let echoCut = false;
@@ -3246,6 +3497,17 @@
     // INTO still ends mid-URL — no whitespace seen since its `http(s)://`/
     // `file://` — so an ordinary wrapped word is unaffected.
     const TRAILING_OPEN_URL = /(?:https?|file):\/\/[^\s<>"'`]*$/i;
+    // #3415: `prev` ending inside an OPEN Markdown link's target -- `[label](https://...`
+    // with no closing `)` yet -- is the identical wrapped-URL problem one
+    // syntax layer up; a bare `TRAILING_OPEN_URL` check alone never sees it
+    // because the match would have to start at the `[`, long since scrolled
+    // out of `prev`'s own trailing-only check.
+    const TRAILING_OPEN_MD_LINK = /\[[^\]\n]{1,300}\]\((?:https?|file):\/\/[^\s)<>"']*$/i;
+    // #3415: a terminal-wrapped blockquote (`│ `/`┃ `) or Markdown quote
+    // (`> `) marker on a CONTINUATION line, stripped only when gluing into
+    // an already-open URL/link -- an ordinary blockquote line elsewhere is
+    // never touched by this.
+    const BLOCKQUOTE_CONTINUATION_RE = /^(?:[│┃]|>)\s*/;
     let replyLineLen = 0;
     let inFence = false;
     // `hasBullet` (Ruling A864): the bullet-stripping call site below strips
@@ -3256,9 +3518,21 @@
     const appendReplyLine = (txt, hasBullet = false) => {
       const isFenceDelim = FENCE_DELIM.test(txt);
       const startsNewBlock = !inFence && (hasBullet || isFenceDelim || NEW_REPLY_BLOCK.test(txt) || QUESTION_PREFIX.test(txt));
-      const mergeIntoLast = !inFence && !startsNewBlock && reply.length > 0 && replyLineLen >= WRAP_WIDTH_THRESHOLD;
+      const prevSoFar = reply.length > 0 ? reply[reply.length - 1] : null;
+      // #3415: a wrapped URL or Markdown link can wrap across SHORT lines
+      // too — a 63-space-indented pane, or a line broken right after a
+      // hyphen/slash/query separator — so `prev` already ending mid-URL/
+      // mid-link is its OWN reason to merge, independent of the ordinary
+      // `WRAP_WIDTH_THRESHOLD` floor every other continuation still needs.
+      const prevOpenUrlOrLink = prevSoFar != null && (TRAILING_OPEN_URL.test(prevSoFar) || TRAILING_OPEN_MD_LINK.test(prevSoFar));
+      const mergeIntoLast = !inFence && !startsNewBlock && reply.length > 0 && (replyLineLen >= WRAP_WIDTH_THRESHOLD || prevOpenUrlOrLink);
       if (mergeIntoLast) {
         const prev = reply[reply.length - 1];
+        // #3415: a terminal-wrapped blockquote/box-drawing continuation bar
+        // on THIS line is never part of the URL/link itself — strip it
+        // before gluing, only in this already-continuing-a-link branch (an
+        // ordinary blockquote line elsewhere is untouched).
+        const glueTxt = prevOpenUrlOrLink ? txt.replace(BLOCKQUOTE_CONTINUATION_RE, '') : txt;
         // #3355: a wrapped URL's own boundary can land right where a real
         // sentence/path break belongs — `prev` ending mid-URL is not
         // enough on its own. Glue with no space only when `prev` does NOT
@@ -3268,16 +3542,17 @@
         // quote), and this is not a COMPLETE GitHub PR/Issue URL whose
         // continuation starts with ordinary prose rather than more path
         // (`/`), a fragment (`#`) or a query string (`?`).
-        const gluePrev = TRAILING_OPEN_URL.test(prev)
+        const gluePrev = (TRAILING_OPEN_URL.test(prev) || TRAILING_OPEN_MD_LINK.test(prev))
           && !/[.,;:!?)\]]$/.test(prev)
-          && !/^[({["']/.test(txt)
-          && !(/(?:github\.com\/[^/\s]+\/[^/\s]+\/(?:pull|issues)\/\d+)$/i.test(prev) && !/^[/#?]/.test(txt));
-        reply[reply.length - 1] = gluePrev ? `${prev}${txt}` : `${prev} ${txt}`;
+          && !/^[({["']/.test(glueTxt)
+          && !(/(?:github\.com\/[^/\s]+\/[^/\s]+\/(?:pull|issues)\/\d+)$/i.test(prev) && !/^[/#?]/.test(glueTxt));
+        reply[reply.length - 1] = gluePrev ? `${prev}${glueTxt}` : `${prev} ${glueTxt}`;
       } else reply.push(txt);
       replyLineLen = txt.length;
       if (isFenceDelim) inFence = !inFence;
     };
-    (Array.isArray(lines) ? lines : []).forEach((raw) => {
+    const linesArr = Array.isArray(lines) ? lines : [];
+    linesArr.forEach((raw, idx) => {
       if (typeof raw !== 'string') return;
       // eslint-disable-next-line no-control-regex
       const line = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\s+$/, '');
@@ -3295,6 +3570,16 @@
         // `echo`/`isOperatorEcho` machinery below, which neither reads nor
         // sets `block`.
         if (block === 'prompt') block = null;
+        return;
+      }
+      // #3413 D2 (PM Ruling V674-R2): an EXPLICIT "Suggested prompt:" /
+      // "Next prompt:" marker, checked against the raw line directly since
+      // it need not carry a prompt glyph at all (PM's own regex makes the
+      // glyph optional) -- a line this is true of is never a submitted
+      // turn, a reply, or a question, whatever text it carries.
+      const explicitSuggestion = LIVE_SUGGESTION_PREFIX_RE.exec(text);
+      if (explicitSuggestion) {
+        suggestedPrompt = explicitSuggestion[1].trim() || suggestedPrompt;
         return;
       }
       const indented = /^\s/.test(line);
@@ -3344,6 +3629,10 @@
       if (prompt && !promptBlockedByIndent) {
         flush();
         block = null;
+        // #3413 D2 rule (b): tracked per prompt match, not cumulatively --
+        // a LATER prompt match (a genuinely new turn) always supersedes an
+        // earlier one's own last-line status.
+        promptWasLastLine = idx === linesArr.length - 1;
         // #3374 (R-Gate R2, PRR-B): Grok's own echoed prompt row carries a
         // right-aligned trailing wall-clock time ("fix the button
         // 2:34 PM") no other engine's prompt echo does — stripped before
@@ -3361,6 +3650,17 @@
         // exact placeholder needs its own check here (#3355, Operator-
         // reported): without it, it reads as the operator having typed
         // that sentence and wrongly marks the turn answered.
+        // #3413 D2 (PM Ruling V674-R2): a prompt line carrying its own
+        // trailing accept hint ("Tab to accept", "↵ send") is never a
+        // submitted turn or a question, whatever text it carries. The
+        // EXPLICIT "Suggested prompt:"/"Next prompt:" prefix is checked
+        // much earlier, against the raw line directly (it need not carry a
+        // prompt glyph at all, per PM's own regex).
+        const hintedSuggestion = LIVE_SUGGESTION_HINT_RE.test(said) ? said.replace(LIVE_SUGGESTION_HINT_RE, '').trim() : null;
+        if (hintedSuggestion) {
+          suggestedPrompt = hintedSuggestion || suggestedPrompt;
+          return;
+        }
         if (said && !/^Ask Codex to do anything$/i.test(said)) {
           activity = null;
           menuActive = false;
@@ -3579,7 +3879,30 @@
       appendReplyLine(replyText, hadBullet);
     });
     flush();
-    const last = turns[turns.length - 1];
+    let last = turns[turns.length - 1];
+    // #3413 D2 rule (b) (PM Ruling V674-R2): a dangling, UNRECORDED user
+    // turn that was ALSO the very last raw line this read saw at all (never
+    // merely "activity is currently null" -- that clears back to idle even
+    // after a genuine busy cycle completed with no visible reply text,
+    // which would otherwise misclassify a real, answered, short prompt as
+    // an unsubmitted suggestion) is read as the CLI's own idle-composer
+    // suggestion, never a message the operator actually sent — a RECORDED
+    // prompt (`echo` was truthy when it was pushed, `last.recorded` true)
+    // is never reclassified here, only one this same read never matched
+    // against `sent`/`known` at all. Known false-positive risk, flagged to
+    // PM: Interactive Mode lets the operator type directly into the live
+    // pane, bypassing the recorded composer entirely, so a genuine
+    // Interactive-Mode send with nothing after it yet could also match
+    // this shape.
+    if (!suggestedPrompt && promptWasLastLine && last && last.role === 'user' && !last.recorded) {
+      const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(last.text);
+      const extracted = (tryMatch ? tryMatch[1] : last.text).trim();
+      if (extracted) {
+        suggestedPrompt = extracted;
+        turns.pop();
+        last = turns[turns.length - 1];
+      }
+    }
     // Everything the session has said since the operator last spoke: a wake
     // can split it into several turns, and a question asked before the wake
     // is still waiting (#3082).
@@ -3618,7 +3941,7 @@
       .map((l) => l.trim().replace(QUESTION_PREFIX, '').trim())
       .filter(asksQuestion);
     const question = !isOperatorEcho(tail, allKnownLines, allSent) && asksQuestion(tail) ? tail : null;
-    return { turns, question, questions, activity, switchboard };
+    return { turns, question, questions, activity, switchboard, suggestedPrompt };
   }
 
   /**
@@ -4000,11 +4323,20 @@
   function lineMarkup(raw, unfurls) {
     let out = '';
     let last = 0;
+    // #3415: an engine printing `[url](url)` as two IDENTICAL bare URLs
+    // side by side (terminal link formatting showing both the visible
+    // label and the underlying href as the same raw text) renders as one
+    // link, not two — tracked across iterations of this same scan.
+    let lastHref = null;
     MESSAGE_LINK.lastIndex = 0;
     for (let m = MESSAGE_LINK.exec(raw); m; m = MESSAGE_LINK.exec(raw)) {
       let match = m[0];
       let href = m[2] || match;
-      const label = m[1];
+      let label = m[1];
+      // #3415: an optional pair of surrounding backticks in a Markdown
+      // link's label (`` [`https://...`](https://...) ``, a code-formatted
+      // label) is never part of the displayed text itself.
+      if (label && label.length > 1 && label.startsWith('`') && label.endsWith('`')) label = label.slice(1, -1);
       if (!label) {
         // #3355: an unmatched `(` loose in `href` (e.g. `pull/3354(-`, a
         // trailing parenthetical that was glued directly against the URL
@@ -4027,8 +4359,19 @@
         MESSAGE_LINK.lastIndex = m.index + m[0].length;
         continue;
       }
+      // #3415: this bare URL (no label of its own) is identical to the one
+      // just rendered, with nothing but whitespace between them — drop
+      // this second occurrence (and the whitespace) entirely rather than
+      // rendering the same link twice in a row.
+      const gapIsWhitespaceOnly = /^\s*$/.test(raw.slice(last, m.index));
+      if (!label && lastHref !== null && href === lastHref && gapIsWhitespaceOnly) {
+        last = m.index + match.length;
+        MESSAGE_LINK.lastIndex = last;
+        continue;
+      }
       out += escapeHtml(raw.slice(last, m.index));
       out += linkMarkup(href, label, unfurls);
+      lastHref = href;
       last = m.index + match.length;
       MESSAGE_LINK.lastIndex = last;
     }
@@ -5993,6 +6336,9 @@
       const hideHoodTraffic = !(extras && extras.hideHoodTraffic === false);
       // #3139: "Show preview by default" — global, off unless the operator turned it on.
       const autoPreview = Boolean(extras && extras.autoPreview);
+      // #3413 D3: the SAME GET /api/usage/sessions array loadUsage() already
+      // shares with the footer meter.
+      const usageSessions = (extras && Array.isArray(extras.usageSessions)) ? extras.usageSessions : [];
       const v = detail.view || {};
       // #3063: in a chat the telemetry bar shares the chat's header row.
       const telemetry = extras && 'telemetry' in extras ? extras.telemetry : undefined;
@@ -6000,7 +6346,7 @@
         chat: Object.assign({}, v.chat, {
           draft, hoodOpen, hoodFullScreen, hoodInteractive, streamPinned, fleetArmed, sidebarCollapsed, activityElapsed, telemetry, rename,
           dismissedQuestions, dismissedTodoItems, dismissedFleetTargets, collapsedWaitingOn, knownProjects,
-          queuedPrompts, pending, verbosity, autoPreview, hideHoodTraffic
+          queuedPrompts, pending, verbosity, autoPreview, hideHoodTraffic, usageSessions
         })
       }));
     }
@@ -6315,6 +6661,31 @@
     let templatesLoaded = false;
     let lastRouteKey = null;
     let seq = 0;
+    // #3407: lives for this controller's whole lifetime, not per-route --
+    // tracked here (not the shell) since the shell has no idea what a poll
+    // timeout is. `createTabTracker` is injectable so a test never touches a
+    // real BroadcastChannel; production passes none and gets the real one
+    // (or null, where BroadcastChannel is unavailable, degrading cleanly to
+    // "never saturated by tab count").
+    const createTabTracker = deps.createTabTracker || tcV6CreateTabTracker;
+    let consecutivePollTimeouts = 0;
+    function pushConnectionSaturation() {
+      const shell = getShell();
+      if (shell && typeof shell.setConnectionSaturation === 'function') {
+        shell.setConnectionSaturation({
+          openTabCount: tabTracker ? tabTracker.openTabCount() : 1,
+          consecutivePollTimeouts
+        });
+      }
+    }
+    const tabTracker = createTabTracker({ onChange: pushConnectionSaturation });
+    /** A poll tick's primary read failed outright -- counts toward the saturation banner's timeout condition (#3407). */
+    function recordPollOutcome(ok) {
+      consecutivePollTimeouts = ok ? 0 : consecutivePollTimeouts + 1;
+      pushConnectionSaturation();
+    }
+    /** @returns {boolean} Whether THIS tab is currently backgrounded (#3407). */
+    function isTabHidden() { return Boolean(tabTracker && tabTracker.isHidden()); }
     // The chat on screen (#3047): its project, session, route context and
     // the view last handed to the shell — what a send or a poll acts on.
     let current = null;
@@ -6550,8 +6921,14 @@
      */
     function startSidebarPolling(mine) {
       if (pollId != null || sidebarPollId != null || !startTimer) return;
+      let lastSidebarPollAt = 0;
       sidebarPollId = startTimer(async () => {
         if (mine !== seq) { stopSidebarPolling(); return; }
+        // #3407: a hidden tab yields to a visible sibling -- this standalone
+        // poll slows to at most once every V6_BACKGROUND_POLL_MIN_MS while
+        // backgrounded, rather than its normal ~12s cadence.
+        if (isTabHidden() && (Date.now() - lastSidebarPollAt) < V6_BACKGROUND_POLL_MIN_MS) return;
+        lastSidebarPollAt = Date.now();
         const shell = getShell();
         if (!shell) return;
         await refreshSidebarStatus(shell, mine);
@@ -6971,6 +7348,12 @@
           let checking = false;
           pollId = startTimer(async () => {
             if (mine !== seq) { stopPolling(); return; }
+            // #3407: this chat's own live poll pauses entirely while this
+            // tab is backgrounded (not merely throttled), resuming on the
+            // next tick once visibility returns -- never checks the
+            // session's status at all while hidden, never piggybacking the
+            // sidebar refresh either.
+            if (isTabHidden()) return;
             if (checking) return;
             checking = true;
             try {
@@ -7027,6 +7410,10 @@
         let polling = false;
         pollId = startTimer(async () => {
           if (mine !== seq) { stopPolling(); return; }
+          // #3407: this chat's own live poll pauses entirely while this tab
+          // is backgrounded, resuming on the next tick once visibility
+          // returns -- no peek/medusa/status read at all while hidden.
+          if (isTabHidden()) return;
           if (polling) return;
           polling = true;
           try {
@@ -7060,6 +7447,11 @@
             const [res, nextMedusaStatus, nextSessionStatus] = await Promise.all([
               api(peekUrl()), api(medusaUrl), api(`/api/sessions/${name}/status`)
             ]);
+            // #3407: both the peek read and the status read coming back
+            // null is this tab's own signal that its requests are being
+            // starved (connection pool saturation, or a genuine outage) --
+            // either alone succeeding means the pool is still answering.
+            recordPollOutcome(Boolean(res) || Boolean(nextSessionStatus));
             if (mine !== seq || !current || !current.view) return;
             const next = peekView(res);
             const nextLive = liveView(res, current.project, current.view.events);
@@ -8783,7 +9175,16 @@
     const options = opts || {};
     const root = typeof options.root === 'string' ? doc.getElementById(options.root) : options.root;
     const win = options.window || (typeof window !== 'undefined' ? window : null);
-    let tree = buildHierarchyTree(options.tree || []);
+    // #3414 Part 2: declared here (ahead of its later re-declaration below,
+    // which this same instance reuses) so the fast-boot snapshot can be
+    // read before the first `tree`/`projectRows` state is built — real
+    // production code never passes `options.tree`/a seed for `projectRows`
+    // at all, so without this the Fleet Sidebar always starts empty and
+    // waits on the network `GET /api/projects` round trip.
+    const prefs = makePrefs(options.storage !== undefined ? options.storage : defaultStorage(win));
+    /** @returns {Array<object>} The last snapshot this origin saved, or []. */
+    const projectsSnapshot = () => prefs.get('tc_v6_projects_snapshot', [], (v) => Array.isArray(v));
+    let tree = buildHierarchyTree(options.tree !== undefined ? options.tree : synthesizeTreeFromProjects(projectsSnapshot()));
     let telemetry = options.telemetry || null;
     let templates = Array.isArray(options.templates) ? options.templates : [];
     // #3114: the Wizard's own state, entirely separate from `detail` — the
@@ -8806,7 +9207,13 @@
     const showWatermark = options.showWatermark !== false;
     let currentRoute = { view: null };
     let drawerOpen = false;
-    const prefs = makePrefs(options.storage !== undefined ? options.storage : defaultStorage(win));
+    // #3407: pushed in from the live controller (which owns the tab tracker
+    // and poll-timeout counting); session-scoped dismissal, per-tab via
+    // tabPrefs below, and keyed on the saturation REASON so dismissing a
+    // "too many tabs" warning does not also silently swallow a later,
+    // different "poll timeouts" one.
+    let connectionSaturation = { openTabCount: 1, consecutivePollTimeouts: 0 };
+    let connectionSaturationDismissedReason = null;
     // #3204: tab-scoped navigation filter state (the fleet picker) --
     // `sessionStorage`, not `localStorage`, so two browser tabs open on
     // different fleets never read back each other's last-written filter.
@@ -8818,7 +9225,12 @@
     // when both apply — see applySidebarWidthStyle).
     let sidebarWidth = clampSidebarWidth(prefs.get('tc_v6_sidebar_width', V6_SIDEBAR_DEFAULT_WIDTH, isFiniteNumber));
     let collapsedNodes = new Set(prefs.get('tc_v6_collapsed_nodes', [], isStringArray));
-    let projectRows = new Map();
+    // #3414 Part 2: the same cached snapshot seeds projectRows too, built
+    // the identical way `setProjects` below builds it from fresh data --
+    // the sidebar's own member-indicator lookups (`memberInfo`) read this
+    // map, not `tree`, so without this a fast-booted tree would render
+    // with every member row unresolved until the real fetch lands.
+    let projectRows = new Map(projectsSnapshot().filter((r) => r && r.id != null).map((r) => [String(r.id), r]));
     // Engine id -> {status}, from /api/models/status, for the sidebar badges (#3053).
     let engineHealth = {};
     // #3327: the raw payload each setter below most recently applied,
@@ -9297,6 +9709,15 @@
           if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
           const main = doc.getElementById('v6ShellMain');
           if (main && typeof main.focus === 'function') main.focus();
+        });
+      }
+      // #3407: dismisses only the CURRENT reason (tabs vs. timeouts) -- see
+      // connectionSaturationBannerMarkup's own matching comparison.
+      const satDismiss = doc.getElementById('v6ConnectionSaturationDismiss');
+      if (satDismiss) {
+        satDismiss.addEventListener('click', () => {
+          connectionSaturationDismissedReason = tcV6ConnectionSaturationReason(connectionSaturation);
+          renderUnlessSelectionActive();
         });
       }
       const toggle = doc.getElementById('v6ShellDrawerToggle');
@@ -10347,6 +10768,21 @@
           persistChatDrafts();
         });
         input.addEventListener('keydown', (evt) => {
+          // #3413 D2 (V6-004): Tab accepts the dimmed ghost suggestion into
+          // the composer, never auto-submitting -- only when the draft is
+          // genuinely empty (never overwrites anything the operator typed)
+          // and only while a suggestion is actually showing.
+          if (evt && evt.key === 'Tab' && String((evt.target && evt.target.value) || '') === '') {
+            const chat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
+            const suggestion = chat && chat.live && chat.live.suggestedPrompt;
+            if (suggestion) {
+              if (typeof evt.preventDefault === 'function') evt.preventDefault();
+              if (evt.target) evt.target.value = suggestion;
+              const key = chatTargetKey();
+              if (key != null) { chatDrafts.set(key, suggestion); persistChatDrafts(); }
+              return;
+            }
+          }
           const action = chatKeyAction(evt);
           if (!action) return;
           if (typeof evt.preventDefault === 'function') evt.preventDefault();
@@ -11783,6 +12219,7 @@
         </nav>
         ${inChat ? '' : telemetryHeaderMarkup(telemetry)}
         <main id="v6ShellMain" class="v6-shell-view" tabindex="-1" aria-label="${escapeHtml(title)}">
+          ${connectionSaturationBannerMarkup(connectionSaturation, connectionSaturationDismissedReason)}
           ${workspaceModeBarMarkup(workspaceMode)}
           <div class="v6-shell-header">
             ${sidebarCollapsed ? `<button type="button" id="v6SidebarExpand" class="btn btn-secondary v6-sidebar-expand"
@@ -11801,7 +12238,8 @@
             knownProjects: [...projectRows.values()],
             queuedPrompts: chatQueues.get(chatTargetKey()) || [],
             pending: pendingSends.filter((p) => p.key === chatTargetKey()),
-            verbosity, autoPreview, hideHoodTraffic
+            verbosity, autoPreview, hideHoodTraffic,
+            usageSessions: (usage && usage.sessions && Array.isArray(usage.sessions.sessions)) ? usage.sessions.sessions : []
           })}</div>
           <div id="v6ShellWizard" role="tabpanel" aria-labelledby="v6WorkspaceMode-wizard"${shown.wizard ? '' : ' hidden'}>${wizardMarkup(templates, standaloneProjectsNow(), {
             tab: wizardTab, form: wizardForm, templateId: wizardTemplateId, plan: wizardPlan, status: wizardStatus,
@@ -12102,6 +12540,20 @@
         renderUnlessSelectionActive();
       },
       /**
+       * #3407: pushed from the live controller's own tab tracker/poll-timeout
+       * counter. A dismissal only suppresses the SAME reason it was
+       * dismissed for — a fresh, different reason (tabs vs. timeouts)
+       * reopens the banner even if the operator already dismissed the
+       * other one this session.
+       * @param {{openTabCount: number, consecutivePollTimeouts: number}} state
+       */
+      setConnectionSaturation(state) {
+        const next = state && typeof state === 'object' ? state : { openTabCount: 1, consecutivePollTimeouts: 0 };
+        if (JSON.stringify(next) === JSON.stringify(connectionSaturation)) return;
+        connectionSaturation = next;
+        renderUnlessSelectionActive();
+      },
+      /**
        * #3327: a no-op when `rows` serializes identically to the last call
        * — see the `lastProjectsSignature` declaration above.
        * @param {Array<object>} rows
@@ -12110,8 +12562,13 @@
         const sig = JSON.stringify(Array.isArray(rows) ? rows : []);
         if (sig === lastProjectsSignature) return;
         lastProjectsSignature = sig;
-        projectRows = new Map((Array.isArray(rows) ? rows : [])
-          .filter((r) => r && r.id != null).map((r) => [String(r.id), r]));
+        const list = Array.isArray(rows) ? rows : [];
+        projectRows = new Map(list.filter((r) => r && r.id != null).map((r) => [String(r.id), r]));
+        // #3414 Part 2: every REAL fetch's rows become the next boot's
+        // fast-boot snapshot — never written for an empty/no-op call (a
+        // transient fetch failure must not overwrite yesterday's good
+        // snapshot with nothing).
+        if (list.length) prefs.set('tc_v6_projects_snapshot', list);
         renderUnlessSelectionActive();
       },
       /**
@@ -12667,4 +13124,10 @@
   global.tcV6WaitingOnMarkup = waitingOnMarkup;
   global.tcCreateV6Shell = tcCreateV6Shell;
   global.tcV6StaggerFleetStartMs = STAGGER_FLEET_START_MS;
+  global.tcV6ConnectionSaturated = tcV6ConnectionSaturated;
+  global.tcV6ConnectionSaturationReason = tcV6ConnectionSaturationReason;
+  global.tcV6CreateTabTracker = tcV6CreateTabTracker;
+  global.tcV6ConnectionSaturationBannerMarkup = connectionSaturationBannerMarkup;
+  global.tcV6ContextPillState = contextPillState;
+  global.tcV6ContextPillMarkup = contextPillMarkup;
 })(typeof window !== 'undefined' ? window : globalThis);
