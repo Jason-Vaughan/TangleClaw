@@ -1639,11 +1639,13 @@
    * #3407: Caddy serves this origin over HTTP/1.1, so every browser caps it
    * at 6 concurrent connections shared across every open v6 tab/window. The
    * banner names two independent ways this tab can tell the limit is
-   * actually biting: >=2 other tabs sharing the same 6 slots, or >=3
+   * actually biting: >=6 open tabs sharing the same 6 slots, or >=3
    * consecutive poll ticks that came back empty/failed (this tab's own
-   * requests are themselves being starved, whatever the cause).
+   * requests are themselves being starved, whatever the cause). Background
+   * tabs already pause their chat polling (#3407), so 2–5 tabs stay quiet
+   * (#3425).
    */
-  const V6_TAB_SATURATION_THRESHOLD = 2;
+  const V6_TAB_SATURATION_THRESHOLD = 6;
   const V6_POLL_TIMEOUT_SATURATION_THRESHOLD = 3;
   /** A background (hidden) tab's non-chat polls slow to at least this, freeing slots for visible tabs (#3407). */
   const V6_BACKGROUND_POLL_MIN_MS = 30000;
@@ -1679,7 +1681,7 @@
    * The dismissible connection-saturation warning banner (#3407), or '' when
    * it should not show. `dismissed` is per-session (sessionStorage, keyed by
    * the SAME saturation condition that triggered it, #3204's own tab-scoped
-   * convention) so it reappears if dismissed while `>=2` tabs, then the
+   * convention) so it reappears if dismissed while `>=6` tabs, then the
    * condition changes to the poll-timeout one instead.
    * @param {{openTabCount?: number, consecutivePollTimeouts?: number}} state
    * @param {'tabs'|'timeouts'|null} dismissedReason - Whichever reason the operator last dismissed, if any.
@@ -6471,6 +6473,16 @@
     const focus = doc.activeElement;
     if (actions && actions.parentNode === bar) bar.insertBefore(drawn, actions);
     else bar.appendChild(drawn);
+    // #3425: a re-render draws a fresh header. Keep it hidden while Admin
+    // Fleet or Advisor is open, or the docked project name sits above that
+    // drawer again. Closing the drawer clears `open`, so the next dock shows it.
+    const masterPanel = doc.getElementById('masterPanel');
+    const advisorPanel = doc.getElementById('advisorPanel');
+    const drawerOpen = Boolean(
+      (masterPanel && masterPanel.classList && masterPanel.classList.contains('open'))
+      || (advisorPanel && advisorPanel.classList && advisorPanel.classList.contains('open'))
+    );
+    drawn.hidden = drawerOpen;
     if (focus && focus.id && typeof drawn.contains === 'function' && drawn.contains(focus) && typeof focus.focus === 'function') focus.focus();
   }
 

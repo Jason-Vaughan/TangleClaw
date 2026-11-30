@@ -8278,6 +8278,19 @@ function setMasterStatus(status, text, showRetry) {
 }
 
 /**
+ * Hide the docked v6 project header while Admin Fleet or Advisor is open
+ * (#3425). A chat re-render docks a fresh header; {@link dockChatHeader}
+ * repeats this from the panels' `open` class. Outside the v6 shell the
+ * dashboard bar is left alone.
+ * @returns {void}
+ */
+function syncV6DockedChatHeader() {
+  if (!document.body || !document.body.classList || !document.body.classList.contains('v6-shell-active')) return;
+  const docked = document.querySelector('.dash-bar .v6-chat-header');
+  if (docked) docked.hidden = Boolean(state.masterOpen || state.advisorOpen);
+}
+
+/**
  * Toggle the Project Master panel open/closed. Opening triggers the
  * ensure-then-attach flow (launch on first open, then persist).
  */
@@ -8288,6 +8301,7 @@ function toggleMaster() {
   panel.classList.toggle('open', state.masterOpen);
   toggle.classList.toggle('active', state.masterOpen);
   toggle.setAttribute('aria-expanded', state.masterOpen);
+  syncV6DockedChatHeader();
   if (state.masterOpen) ensureMasterAttached();
 }
 
@@ -9582,6 +9596,7 @@ function addMasterChatWorkspace() {
   workspace.id = 'masterChatWorkspace';
   workspace.className = 'master-chat-workspace v6-chat-workspace';
   workspace.innerHTML = `
+    <div id="masterChatHeader" style="display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:rgba(139,195,74,0.12);border-bottom:1px solid rgba(139,195,74,0.35);font-weight:600;font-size:13px;"><span>🧠 Admin Fleet — Admin-PM (Global Assistant)</span><button type="button" id="masterChatCloseBtn" class="banner-btn" title="Close Admin Fleet drawer and return to active view">✕ Close Admin Fleet</button></div>
     <ul id="masterChatStream" class="v6-chat-stream master-chat-stream" role="log" aria-label="Admin-PM Conversation Stream">
       <li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Admin-PM. Messages sent here go straight to the live terminal below; open "Under the Hood" for the raw CLI.</span></li>
     </ul>
@@ -9597,6 +9612,13 @@ function addMasterChatWorkspace() {
   const frameWrap = document.querySelector('#masterPanel .master-frame-wrap');
   if (frameWrap && frameWrap.parentNode) frameWrap.parentNode.insertBefore(workspace, frameWrap);
   else panel.insertBefore(workspace, strip.nextSibling);
+
+  const closeBtn = document.getElementById('masterChatCloseBtn');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      if (state.masterOpen) toggleMaster();
+    });
+  }
 
   const toggle = document.getElementById('masterUnderHoodToggle');
   if (toggle) {
@@ -9653,6 +9675,7 @@ function toggleAdvisor() {
   panel.classList.toggle('open', state.advisorOpen);
   toggle.classList.toggle('active', state.advisorOpen);
   toggle.setAttribute('aria-expanded', state.advisorOpen);
+  syncV6DockedChatHeader();
   if (state.advisorOpen) ensureAdvisorAttached();
 }
 
@@ -10143,6 +10166,20 @@ if (typeof window.tcCreateV6Shell === 'function') {
   const v6Live = window.tcV6CreateLiveController({
     getShell: () => v6Shell, api, apiMutate, fleetStartDelayMs: window.tcV6StaggerFleetStartMs
   });
+  // #3425: a sidebar project click must leave Admin Fleet and Advisor.
+  // The callback below stays the one-line handoff the shell wiring test
+  // locks; this wrapper is what that handoff calls.
+  const v6TreeLinkClicked = v6Live.treeLinkClicked.bind(v6Live);
+  /**
+   * Close Admin Fleet and Advisor, then open the sidebar target (#3425).
+   * @param {string} hash - The v6 route hash the sidebar clicked.
+   * @returns {Promise<void>|void}
+   */
+  v6Live.treeLinkClicked = function (hash) {
+    if (state.masterOpen) toggleMaster();
+    if (state.advisorOpen) toggleAdvisor();
+    return v6TreeLinkClicked(hash);
+  };
   v6Shell = window.tcCreateV6Shell(document, {
     root: v6ShellRoot,
     onLaunchTemplate(templateId) { v6Live.launchTemplate(templateId); },
