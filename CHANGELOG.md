@@ -4,6 +4,25 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.7.5] - 2026-11-30
+
+### Fixed
+- Closing or saving Global Settings from v6 Fleet View now returns there with zero reload,
+  instead of dropping back to Classic View (#3420).
+- The Bridge & Notifications panel's Reach project list gets a live search/filter, a
+  Select visible / Clear selection helper bar, a bounded scrollable grid layout, and a reach
+  summary count (#3420).
+- Engines & Quotas gains an interactive model & reasoning-effort selector for the selected
+  engine, and an Advisor (Morpheus 🕶️ / Discord AI) quick-config card with a lightweight
+  model preset picker (#3419).
+- The Discord Advisor's curated knowledge now includes practical TangleClaw operator tips
+  (v6 Fleet View, fleet roles, Medusa switchboard, Testament offload) (#3419).
+- v6 chat keeps a Grok switchboard wake, thinking box, busy-line padding, and task tray out of
+  the reply, and offers Send Immediately (Alt+M) while the CLI is holding a queued prompt
+  (#3421, #3417).
+- v6 chat waits until 6 open tabs before the saturation banner, and the Admin Fleet drawer
+  names itself and hides the active project header while it or the Advisor is open (#3425).
+
 ## [6.7.4] - 2026-11-30
 
 ### Fixed
