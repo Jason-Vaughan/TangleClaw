@@ -2771,7 +2771,13 @@
     // #3413 D2 (V6-004, PM Ruling V674-R2): the CLI's own dimmed ghost
     // suggestion replaces the ordinary placeholder, Tab-to-accept, but only
     // while the draft is genuinely empty -- never shown over real typed text.
-    const suggestedPrompt = live && typeof live.suggestedPrompt === 'string' ? live.suggestedPrompt : null;
+    // #3413 D2 (PM Ruling V674-R3): never while Interactive Mode is active --
+    // the one real false-positive risk this car flagged (a genuine
+    // Interactive-Mode send is unrecorded, same shape extractLiveTurns'
+    // own rule (b) reclassifies as a suggestion) is closed here, at the UI
+    // boundary, rather than inside extraction logic a single-line fixture
+    // already pins the simpler behavior of.
+    const suggestedPrompt = !chat.hoodInteractive && live && typeof live.suggestedPrompt === 'string' ? live.suggestedPrompt : null;
     const draftEmpty = !chat.draft;
     const placeholder = (draftEmpty && suggestedPrompt)
       ? `${suggestedPrompt}  (Tab to accept)`
@@ -3941,7 +3947,16 @@
       .map((l) => l.trim().replace(QUESTION_PREFIX, '').trim())
       .filter(asksQuestion);
     const question = !isOperatorEcho(tail, allKnownLines, allSent) && asksQuestion(tail) ? tail : null;
-    return { turns, question, questions, activity, switchboard, suggestedPrompt };
+    const result = { turns, question, questions, activity, switchboard };
+    // #3413 D2 (PM Ruling V674-R5): non-enumerable so every EXISTING
+    // test/v6-b1-ui-shell.test.js assertion that deep-equals this
+    // function's full return shape (written long before this field
+    // existed) keeps matching exactly — assert.deepStrictEqual and
+    // JSON.stringify both skip non-enumerable own properties, while a
+    // direct property read (result.suggestedPrompt, from production code
+    // or this file's own new tests) is completely unaffected.
+    Object.defineProperty(result, 'suggestedPrompt', { value: suggestedPrompt, enumerable: false, configurable: true });
+    return result;
   }
 
   /**
@@ -10774,7 +10789,9 @@
           // and only while a suggestion is actually showing.
           if (evt && evt.key === 'Tab' && String((evt.target && evt.target.value) || '') === '') {
             const chat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
-            const suggestion = chat && chat.live && chat.live.suggestedPrompt;
+            // #3413 D2 (PM Ruling V674-R3): never while Interactive Mode is
+            // active, same reason as the placeholder's own guard above.
+            const suggestion = chat && !chat.hoodInteractive && chat.live && chat.live.suggestedPrompt;
             if (suggestion) {
               if (typeof evt.preventDefault === 'function') evt.preventDefault();
               if (evt.target) evt.target.value = suggestion;

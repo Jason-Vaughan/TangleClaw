@@ -706,6 +706,12 @@ describe('#3413 D2: ghost-text suggested-prompt autocomplete (V6-004, PM Ruling 
       assert.doesNotMatch(html, /data-suggested-prompt/);
       assert.match(html, /placeholder="Message P… \(Enter to send, Shift\+Enter for newline\)"/);
     });
+
+    it('PM Ruling V674-R3: never shows the ghost placeholder while Interactive Mode is active, even with a real suggestion', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ draft: '', hoodInteractive: true, live: { turns: [], suggestedPrompt: 'fix the bug' } }));
+      assert.doesNotMatch(html, /data-suggested-prompt/);
+      assert.match(html, /placeholder="Message P… \(Enter to send, Shift\+Enter for newline\)"/);
+    });
   });
 });
 
