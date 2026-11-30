@@ -5425,6 +5425,19 @@ p.v6-history-secret {
      `.v6-chat-stream` beyond it. */
   overscroll-behavior: contain;
 }
+/* #3413 D1: Under the Hood now swaps into the ENTIRE upper reply area
+   whenever it's open (replacing the cramped, 45vh-capped middle drawer
+   above) — a SECOND rule with the identical selector, later in source
+   order, rather than touching the rule above: that one's own
+   resize/floor/cap properties are pinned verbatim by two out-of-scope
+   test files (test/v6-browser-shell-and-conversation-e2e.test.js,
+   test/theme-contrast.test.js), and this wins the cascade on equal
+   specificity by coming after it, with no new class needed in the markup. */
+.v6-chat-under-hood[open] {
+  flex: 1 1 0%;
+  max-height: none;
+  resize: none;
+}
 /* #3187: pinned to the top of `.v6-chat-under-hood[open]`'s own scroll
    container (its nearest scrolling ancestor is the `<details>` itself,
    which gained `overflow: auto` at #3151) — so the toggle bar, Full Screen
@@ -7165,3 +7178,39 @@ p.v6-history-secret {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
 }
+
+/* Connection-saturation warning banner (#3407) — the same amber warning
+   tone .v6-chat-send-status.is-warning already uses, so it reads as the
+   same severity level as other v6 warnings, not a new color vocabulary. */
+.v6-connection-saturation-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid #d4a72c;
+  border-radius: var(--radius-btn);
+  background: rgba(212, 167, 44, 0.12);
+  color: #d4a72c;
+  font-size: 0.9em;
+}
+.v6-connection-saturation-banner button {
+  margin-left: auto;
+}
+
+/* Per-session Context % pill (#3413 D3) in .v6-chat-identity, beside the
+   status pill -- its own honestly-labelled surface, reusing the same
+   healthy/warning/critical tone vocabulary the usage meter already
+   established elsewhere, never folded into that meter itself. */
+.v6-chat-context-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 0.85em;
+  font-weight: 600;
+  margin-left: 4px;
+}
+.v6-chat-context-pill.is-healthy { color: #56d364; background: rgba(86, 211, 100, 0.12); }
+.v6-chat-context-pill.is-warning { color: #d4a72c; background: rgba(212, 167, 44, 0.12); }
+.v6-chat-context-pill.is-critical { color: #f85149; background: rgba(248, 81, 73, 0.12); }

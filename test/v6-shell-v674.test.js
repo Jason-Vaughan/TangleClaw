@@ -1,0 +1,851 @@
+'use strict';
+
+/*
+ * Sprint v6.7.4 (Car V674-W1-C, Milestone #133): connection-saturation
+ * banner + background-tab poll yielding (#3407), the Under the Hood
+ * upper-pane swap/full-screen/persistent-filter/single-resizer and
+ * ghost-text/context-pill UX (#3413 D1-D3), the Fleet Sidebar fast-boot
+ * snapshot (#3414 Part 2), and wrapped URL/Markdown-link stitching (#3415)
+ * — all in `public/v6-shell.js`.
+ *
+ * Same harness convention as `test/v6-b1-ui-shell.test.js`: pure logic and
+ * markup-string functions run directly against the real shipped source via
+ * `vm.runInContext` (no jsdom in this repo); interactive mounts go through
+ * `test/_mini-dom.js`'s minimal DOM stand-in.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
+
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
+
+/** @returns {object} A fresh sandbox carrying every `tcV6*`/`tcCreateV6Shell` global. */
+function loadV6Shell() {
+  const sandbox = { console };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(SRC, sandbox);
+  return sandbox;
+}
+
+/**
+ * Strip a sandboxed value down to a plain object/array from THIS realm, via
+ * a JSON round-trip -- `vm.createContext` gives the module its own `Object`/
+ * `Array` prototypes, so `assert.deepEqual` refuses a cross-realm object
+ * even when every field matches. Same convention test/v6-b1-ui-shell.test.js
+ * already uses for the identical reason.
+ * @param {*} value
+ * @returns {*}
+ */
+function plain(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * A fake `localStorage`, seedable, same convention test/v6-b1-ui-shell.test.js
+ * already uses for `makeStorage`.
+ * @param {object} [seed]
+ * @returns {{data: object, getItem: Function, setItem: Function, removeItem: Function}}
+ */
+function makeStorage(seed) {
+  const data = Object.assign(Object.create(null), seed || {});
+  return {
+    data,
+    getItem(key) { return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null; },
+    setItem(key, value) { data[key] = String(value); },
+    removeItem(key) { delete data[key]; }
+  };
+}
+
+/**
+ * A fake, in-memory `BroadcastChannel` implementation shared across every
+ * `tcV6CreateTabTracker` instance given the SAME `registry` — delivers a
+ * `postMessage` to every OTHER channel on the same name, synchronously (no
+ * real cross-tab messaging exists in this test process).
+ * @param {Map<string, Set<object>>} registry - name -> live channel set.
+ * @returns {(name: string) => object}
+ */
+function fakeChannelFactory(registry) {
+  return (name) => {
+    const peers = registry.get(name) || new Set();
+    registry.set(name, peers);
+    const chan = {
+      onmessage: null,
+      postMessage(data) {
+        for (const peer of peers) {
+          if (peer !== chan && typeof peer.onmessage === 'function') peer.onmessage({ data });
+        }
+      },
+      close() { peers.delete(chan); }
+    };
+    peers.add(chan);
+    return chan;
+  };
+}
+
+describe('#3407: tab saturation + poll yielding', () => {
+  describe('tcV6ConnectionSaturated / tcV6ConnectionSaturationReason (pure)', () => {
+    const G = loadV6Shell();
+
+    it('is not saturated below both thresholds', () => {
+      assert.equal(G.tcV6ConnectionSaturated({ openTabCount: 1, consecutivePollTimeouts: 0 }), false);
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 1, consecutivePollTimeouts: 2 }), null);
+    });
+
+    it('is saturated at >= 2 open tabs, reason "tabs"', () => {
+      assert.equal(G.tcV6ConnectionSaturated({ openTabCount: 2, consecutivePollTimeouts: 0 }), true);
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 2, consecutivePollTimeouts: 0 }), 'tabs');
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 5, consecutivePollTimeouts: 0 }), 'tabs');
+    });
+
+    it('is saturated at >= 3 consecutive poll timeouts, reason "timeouts"', () => {
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 1, consecutivePollTimeouts: 2 }), null);
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 1, consecutivePollTimeouts: 3 }), 'timeouts');
+    });
+
+    it('prefers "tabs" when both conditions hold at once -- the more actionable reason', () => {
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 2, consecutivePollTimeouts: 3 }), 'tabs');
+    });
+
+    it('tolerates a missing/malformed state object', () => {
+      assert.equal(G.tcV6ConnectionSaturated(null), false);
+      assert.equal(G.tcV6ConnectionSaturated({}), false);
+      assert.equal(G.tcV6ConnectionSaturated(undefined), false);
+    });
+  });
+
+  describe('connectionSaturationBannerMarkup via tcV6CreateLiveController + tcCreateV6Shell (mounted)', () => {
+    function mount() {
+      const G = loadV6Shell();
+      const { doc } = makeDocument([]);
+      const root = doc.createElement('div');
+      withIdParsingInnerHTML(root, doc);
+      doc.body.appendChild(root);
+      const win = { location: { hash: '' }, addEventListener: () => {}, dispatch: () => {} };
+      const api = async () => null;
+      const apiMutate = async () => null;
+      let shell = null;
+      const pending = [];
+      const live = G.tcV6CreateLiveController({
+        getShell: () => shell, api, apiMutate,
+        // No real BroadcastChannel in this sandbox -- inject a deterministic no-op tracker
+        // for tests that don't care about the tracker itself, driven instead through the
+        // shell's own setConnectionSaturation setter directly.
+        createTabTracker: () => null
+      });
+      shell = G.tcCreateV6Shell(doc, { root, window: win, onRender: (route) => pending.push(live.handleRoute(route)) });
+      return { G, shell, root, doc };
+    }
+
+    it('shows nothing when not saturated', () => {
+      const { root } = mount();
+      assert.doesNotMatch(root.innerHTML, /v6ConnectionSaturationBanner/);
+    });
+
+    it('shows the tab-count banner at >= 2 open tabs, naming the count', () => {
+      const { shell, root } = mount();
+      shell.setConnectionSaturation({ openTabCount: 3, consecutivePollTimeouts: 0 });
+      assert.match(root.innerHTML, /id="v6ConnectionSaturationBanner"/);
+      assert.match(root.innerHTML, /3 open tabs sharing 6 HTTP\/1\.1 connections/);
+    });
+
+    it('shows the timeout banner at >= 3 consecutive poll timeouts', () => {
+      const { shell, root } = mount();
+      shell.setConnectionSaturation({ openTabCount: 1, consecutivePollTimeouts: 3 });
+      assert.match(root.innerHTML, /id="v6ConnectionSaturationBanner"/);
+      assert.match(root.innerHTML, /repeated slow responses/);
+    });
+
+    it('dismissing the banner hides it, but only for the SAME reason', () => {
+      const { shell, root, doc } = mount();
+      shell.setConnectionSaturation({ openTabCount: 2, consecutivePollTimeouts: 0 });
+      assert.match(root.innerHTML, /id="v6ConnectionSaturationBanner"/);
+      doc.getElementById('v6ConnectionSaturationDismiss').dispatch('click');
+      assert.doesNotMatch(root.innerHTML, /v6ConnectionSaturationBanner/, 'dismissed for the "tabs" reason');
+      // A later, DIFFERENT reason (timeouts, tab count back below threshold)
+      // must still show -- a stale dismissal must not silently swallow it.
+      shell.setConnectionSaturation({ openTabCount: 1, consecutivePollTimeouts: 3 });
+      assert.match(root.innerHTML, /id="v6ConnectionSaturationBanner"/, 'a different reason reopens the banner');
+    });
+  });
+
+  describe('tcV6CreateTabTracker (fake BroadcastChannel)', () => {
+    it('counts itself alone as 1 with no peers', () => {
+      const G = loadV6Shell();
+      const registry = new Map();
+      const tracker = G.tcV6CreateTabTracker({ makeChannel: fakeChannelFactory(registry), doc: { visibilityState: 'visible' }, setInterval: null });
+      assert.equal(tracker.openTabCount(), 1);
+      tracker.destroy();
+    });
+
+    it('a second tab announcing itself is counted by the first, and vice versa', () => {
+      const G = loadV6Shell();
+      const registry = new Map();
+      const makeChannel = fakeChannelFactory(registry);
+      const a = G.tcV6CreateTabTracker({ makeChannel, doc: { visibilityState: 'visible' }, setInterval: null });
+      const b = G.tcV6CreateTabTracker({ makeChannel, doc: { visibilityState: 'visible' }, setInterval: null });
+      assert.equal(a.openTabCount(), 2);
+      assert.equal(b.openTabCount(), 2);
+      a.destroy();
+      b.destroy();
+    });
+
+    it('destroy() announces "bye", so a peer drops the count immediately', () => {
+      const G = loadV6Shell();
+      const registry = new Map();
+      const makeChannel = fakeChannelFactory(registry);
+      const a = G.tcV6CreateTabTracker({ makeChannel, doc: { visibilityState: 'visible' }, setInterval: null });
+      const b = G.tcV6CreateTabTracker({ makeChannel, doc: { visibilityState: 'visible' }, setInterval: null });
+      assert.equal(a.openTabCount(), 2);
+      b.destroy();
+      assert.equal(a.openTabCount(), 1);
+      a.destroy();
+    });
+
+    it('a peer not re-announced within peerTtlMs ages out', () => {
+      const G = loadV6Shell();
+      const registry = new Map();
+      const makeChannel = fakeChannelFactory(registry);
+      let now = 1000;
+      const a = G.tcV6CreateTabTracker({ makeChannel, doc: { visibilityState: 'visible' }, setInterval: null, now: () => now, peerTtlMs: 5000 });
+      const b = G.tcV6CreateTabTracker({ makeChannel, doc: { visibilityState: 'visible' }, setInterval: null, now: () => now, peerTtlMs: 5000 });
+      assert.equal(a.openTabCount(), 2);
+      now += 6000; // past b's TTL, and b never re-announced (no timer in this test)
+      assert.equal(a.openTabCount(), 1, 'a stale peer with no re-announcement ages out');
+      a.destroy();
+      b.destroy();
+    });
+
+    it('isHidden() reflects the injected document.visibilityState', () => {
+      const G = loadV6Shell();
+      const registry = new Map();
+      const doc = { visibilityState: 'visible' };
+      const tracker = G.tcV6CreateTabTracker({ makeChannel: fakeChannelFactory(registry), doc, setInterval: null });
+      assert.equal(tracker.isHidden(), false);
+      doc.visibilityState = 'hidden';
+      assert.equal(tracker.isHidden(), true);
+      tracker.destroy();
+    });
+
+    it('returns null when BroadcastChannel is unavailable and none is injected', () => {
+      const G = loadV6Shell();
+      assert.equal(G.tcV6CreateTabTracker({}), null);
+    });
+  });
+
+  describe('background-tab poll yielding, through the real chat/sidebar poll loops', () => {
+    /**
+     * Mounts a real chat (project 12, TC-Lane-PM) with an injectable tab
+     * tracker standing in for `tcV6CreateTabTracker` -- `hiddenRef.value`
+     * flips what `isTabHidden()` reports without any real BroadcastChannel
+     * or document involved.
+     */
+    function mountChatWithTracker(hiddenRef) {
+      const G = loadV6Shell();
+      const LANE_ROWS = [
+        { id: 10, name: 'TC-Lane-A', engine: { id: 'claude' }, session: { active: true } },
+        { id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }
+      ];
+      const { doc } = makeDocument([]);
+      const root = doc.createElement('div');
+      withIdParsingInnerHTML(root, doc);
+      doc.body.appendChild(root);
+      const win = { location: { hash: '#/projects/tc-lane' }, addEventListener: () => {}, dispatch: () => {} };
+      const calls = [];
+      const map = {
+        '/api/projects': { projects: LANE_ROWS },
+        '/api/sessions/TC-Lane-PM/status': { active: true, sessionId: 1592, idle: false },
+        '/api/v6/projects/12/sessions/1592/conversation/events': { events: [{ seq: 1, role: 'user', content: 'earlier' }] },
+        '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': { events: [{ seq: 1 }] },
+        '/api/v6/projects/12/sessions/1592/attestations': { attestations: [] },
+        '/api/sessions/TC-Lane-PM/peek?lines=2000': { lines: ['pm line 1'] }
+      };
+      const api = async (url) => { calls.push(url); const v = map[url]; return typeof v === 'function' ? v(url) : (v === undefined ? null : v); };
+      const apiMutate = async () => ({ ok: true });
+      const timers = [];
+      let shell = null;
+      const pending = [];
+      const live = G.tcV6CreateLiveController({
+        getShell: () => shell, api, apiMutate,
+        setInterval: (fn, ms) => { timers.push({ fn, ms }); return timers.length - 1; },
+        clearInterval: () => {},
+        createTabTracker: () => ({ openTabCount: () => 1, isHidden: () => hiddenRef.value, destroy: () => {} })
+      });
+      shell = G.tcCreateV6Shell(doc, { root, window: win, onRender: (route) => pending.push(live.handleRoute(route)) });
+      pending.push(live.handleRoute(shell.getRoute()));
+      const settle = async () => { while (pending.length) await pending.shift(); };
+      return { calls, timers, settle };
+    }
+
+    it('the active chat poll makes no request at all on a tick while the tab is hidden', async () => {
+      const hiddenRef = { value: false };
+      const { calls, timers, settle } = mountChatWithTracker(hiddenRef);
+      await settle();
+      const callsAfterLoad = calls.length;
+      hiddenRef.value = true;
+      await timers[0].fn();
+      assert.equal(calls.length, callsAfterLoad, 'hidden tick made zero additional requests');
+    });
+
+    it('the active chat poll resumes making requests once the tab is visible again', async () => {
+      const hiddenRef = { value: true };
+      const { calls, timers, settle } = mountChatWithTracker(hiddenRef);
+      await settle();
+      const callsWhileHidden = calls.length;
+      await timers[0].fn();
+      assert.equal(calls.length, callsWhileHidden, 'still hidden -- no request');
+      hiddenRef.value = false;
+      await timers[0].fn();
+      assert.ok(calls.length > callsWhileHidden, 'visible again -- the very next tick resumes');
+    });
+
+    it('the OFFLINE chat\'s own status-watcher poll also makes no request while hidden, and resumes when visible', async () => {
+      const G = loadV6Shell();
+      const LANE_ROWS = [
+        { id: 10, name: 'TC-Lane-A', engine: { id: 'claude' }, session: { active: true } },
+        { id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }
+      ];
+      const { doc } = makeDocument([]);
+      const root = doc.createElement('div');
+      withIdParsingInnerHTML(root, doc);
+      doc.body.appendChild(root);
+      const win = { location: { hash: '#/projects/tc-lane' }, addEventListener: () => {}, dispatch: () => {} };
+      const calls = [];
+      const map = { '/api/projects': { projects: LANE_ROWS }, '/api/sessions/TC-Lane-PM/status': { active: false } };
+      const api = async (url) => { calls.push(url); const v = map[url]; return typeof v === 'function' ? v(url) : (v === undefined ? null : v); };
+      const apiMutate = async () => ({ ok: true });
+      const timers = [];
+      let shell = null;
+      const hiddenRef = { value: false };
+      const pending = [];
+      const live = G.tcV6CreateLiveController({
+        getShell: () => shell, api, apiMutate,
+        setInterval: (fn, ms) => { timers.push({ fn, ms }); return timers.length - 1; },
+        clearInterval: () => {},
+        createTabTracker: () => ({ openTabCount: () => 1, isHidden: () => hiddenRef.value, destroy: () => {} })
+      });
+      shell = G.tcCreateV6Shell(doc, { root, window: win, onRender: (route) => pending.push(live.handleRoute(route)) });
+      pending.push(live.handleRoute(shell.getRoute()));
+      const settle = async () => { while (pending.length) await pending.shift(); };
+      await settle();
+      // #3053: a project with no live session starts the OFFLINE
+      // status-watcher poll (CHAT_POLL_MS), a different timer/branch than
+      // the active-chat poll above.
+      assert.equal(timers.length, 1);
+      assert.equal(timers[0].ms, 4000);
+      hiddenRef.value = true;
+      const callsWhileHidden = calls.length;
+      await timers[0].fn();
+      assert.equal(calls.length, callsWhileHidden, 'hidden -- zero additional requests');
+      hiddenRef.value = false;
+      await timers[0].fn();
+      assert.ok(calls.length > callsWhileHidden, 'visible again -- the status check resumes');
+    });
+  });
+
+  describe('background-tab throttle, through the standalone sidebar-only poll (startSidebarPolling)', () => {
+    it('a route with no chat of its own (Overview) throttles its standalone sidebar poll to >= V6_BACKGROUND_POLL_MIN_MS while hidden', async () => {
+      const G = loadV6Shell();
+      const { doc } = makeDocument([]);
+      const root = doc.createElement('div');
+      withIdParsingInnerHTML(root, doc);
+      doc.body.appendChild(root);
+      const win = { location: { hash: '#/overview' }, addEventListener: () => {}, dispatch: () => {} };
+      const calls = [];
+      const map = { '/api/projects': { projects: [{ id: 10, name: 'TC-Lane-A', engine: { id: 'claude' }, session: { active: true } }] } };
+      const api = async (url) => { calls.push(url); const v = map[url]; return typeof v === 'function' ? v(url) : (v === undefined ? null : v); };
+      const apiMutate = async () => ({ ok: true });
+      const timers = [];
+      let shell = null;
+      const hiddenRef = { value: true };
+      const pending = [];
+      const live = G.tcV6CreateLiveController({
+        getShell: () => shell, api, apiMutate,
+        setInterval: (fn, ms) => { timers.push({ fn, ms }); return timers.length - 1; },
+        clearInterval: () => {},
+        createTabTracker: () => ({ openTabCount: () => 1, isHidden: () => hiddenRef.value, destroy: () => {} })
+      });
+      shell = G.tcCreateV6Shell(doc, { root, window: win, onRender: (route) => pending.push(live.handleRoute(route)) });
+      pending.push(live.handleRoute(shell.getRoute()));
+      const settle = async () => { while (pending.length) await pending.shift(); };
+      await settle();
+      // Overview starts no chat poll, so the standalone ~12s sidebar-only
+      // timer covers it instead (#3201) -- a different mechanism than
+      // either chat poll above, hence its own describe block.
+      assert.equal(timers.length, 1);
+      assert.equal(timers[0].ms, 12000);
+      // The FIRST tick always runs (lastSidebarPollAt starts at 0, so "has
+      // it been >= V6_BACKGROUND_POLL_MIN_MS" is trivially true) -- this
+      // is what actually arms the throttle for every tick after it.
+      const callsAfterLoad = calls.length;
+      await timers[0].fn();
+      assert.ok(calls.length > callsAfterLoad, 'the first tick always runs, arming the throttle');
+      // A SECOND tick, immediately after, while still hidden: throttled.
+      const callsAfterFirstTick = calls.length;
+      await timers[0].fn();
+      assert.equal(calls.length, callsAfterFirstTick, 'throttled -- not enough time has passed while hidden');
+      // Visible again: the throttle (which only ever gates the HIDDEN
+      // case) no longer applies, regardless of elapsed time.
+      hiddenRef.value = false;
+      await timers[0].fn();
+      assert.ok(calls.length > callsAfterFirstTick, 'visible -- the throttle does not apply, polls immediately');
+    });
+  });
+
+  describe('consecutivePollTimeouts, through the real active chat poll', () => {
+    function mountChatWithFailingApi(failTicks) {
+      const G = loadV6Shell();
+      const LANE_ROWS = [
+        { id: 10, name: 'TC-Lane-A', engine: { id: 'claude' }, session: { active: true } },
+        { id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }
+      ];
+      const { doc } = makeDocument([]);
+      const root = doc.createElement('div');
+      withIdParsingInnerHTML(root, doc);
+      doc.body.appendChild(root);
+      const win = { location: { hash: '#/projects/tc-lane' }, addEventListener: () => {}, dispatch: () => {} };
+      // `afterLoad` keeps the INITIAL conversation load (which reads these
+      // same two URLs, before any poll timer exists to fail) always
+      // succeeding -- only the timer-driven ticks `tickOnce()` counts may
+      // fail, for exactly `failTicks` of them.
+      let afterLoad = false;
+      let tick = 0;
+      const map = {
+        '/api/projects': { projects: LANE_ROWS },
+        '/api/sessions/TC-Lane-PM/status': () => ((!afterLoad || tick >= failTicks) ? { active: true, sessionId: 1592, idle: false } : null),
+        '/api/v6/projects/12/sessions/1592/conversation/events': { events: [{ seq: 1, role: 'user', content: 'earlier' }] },
+        '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': { events: [{ seq: 1 }] },
+        '/api/v6/projects/12/sessions/1592/attestations': { attestations: [] },
+        '/api/sessions/TC-Lane-PM/peek?lines=2000': () => ((!afterLoad || tick >= failTicks) ? { lines: ['pm line 1'] } : null)
+      };
+      const api = async (url) => { const v = map[url]; return typeof v === 'function' ? v(url) : (v === undefined ? null : v); };
+      const apiMutate = async () => ({ ok: true });
+      const timers = [];
+      let shell = null;
+      const satHistory = [];
+      const pending = [];
+      const live = G.tcV6CreateLiveController({
+        getShell: () => shell, api, apiMutate,
+        setInterval: (fn, ms) => { timers.push({ fn, ms }); return timers.length - 1; },
+        clearInterval: () => {},
+        createTabTracker: () => null
+      });
+      shell = G.tcCreateV6Shell(doc, { root, window: win, onRender: (route) => pending.push(live.handleRoute(route)) });
+      const realSetConnectionSaturation = shell.setConnectionSaturation.bind(shell);
+      shell.setConnectionSaturation = (state) => { satHistory.push(state); realSetConnectionSaturation(state); };
+      pending.push(live.handleRoute(shell.getRoute()));
+      const settle = async () => { while (pending.length) await pending.shift(); afterLoad = true; };
+      const tickOnce = async () => { await timers[0].fn(); tick++; };
+      return { settle, tickOnce, satHistory, root };
+    }
+
+    it('3 consecutive failed ticks trip the timeout banner', async () => {
+      const { settle, tickOnce, satHistory, root } = mountChatWithFailingApi(10);
+      await settle();
+      await tickOnce();
+      await tickOnce();
+      assert.doesNotMatch(root.innerHTML, /v6ConnectionSaturationBanner/, 'only 2 failures yet (load + 2 ticks is 3, but load itself does not count)');
+      await tickOnce();
+      assert.match(root.innerHTML, /id="v6ConnectionSaturationBanner"/);
+      assert.ok(satHistory.some((s) => s.consecutivePollTimeouts >= 3));
+    });
+
+    it('a single success resets the counter to 0', async () => {
+      const { settle, tickOnce, satHistory } = mountChatWithFailingApi(2);
+      await settle();
+      await tickOnce(); // fail (tick 0 < 2)
+      await tickOnce(); // fail (tick 1 < 2)
+      await tickOnce(); // succeed (tick 2 >= 2)
+      const last = satHistory[satHistory.length - 1];
+      assert.equal(last.consecutivePollTimeouts, 0);
+    });
+  });
+});
+
+describe('#3413 D1: Under the Hood upper-pane swap, central full screen, single resizer', () => {
+  const G = loadV6Shell();
+  const view = (chat, extra) => Object.assign({
+    project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+    chat: Object.assign({ status: 'active', members: [] }, chat || {})
+  }, extra || {});
+
+  it('hoodOpen: false renders #v6ChatStream and its own bottom resizer, hood closed (baseline, unchanged)', () => {
+    const html = G.tcV6ConversationViewMarkup(view());
+    assert.match(html, /id="v6ChatStream"/);
+    assert.match(html, /id="v6ChatStreamResizeBottom"/);
+    assert.match(html, /id="v6ChatUnderHood"[^>]* hidden/);
+  });
+
+  it('hoodOpen: true hides #v6ChatStream (and its resizer) entirely -- Under the Hood swaps into the upper pane', () => {
+    const html = G.tcV6ConversationViewMarkup(view({ hoodOpen: true }));
+    assert.doesNotMatch(html, /id="v6ChatStream"/);
+    assert.doesNotMatch(html, /id="v6ChatStreamResizeBottom"/);
+    assert.match(html, /id="v6ChatUnderHood"[^>]* open/);
+  });
+
+  it('hoodOpen: true hides the composer-top resizer -- hood-bottom is the one true handle', () => {
+    const html = G.tcV6ConversationViewMarkup(view({ hoodOpen: true }));
+    assert.doesNotMatch(html, /id="v6ChatComposerResizeTop"/);
+    assert.match(html, /id="v6ChatHoodResizeBottom"/, 'the drawer keeps its own bottom resizer');
+  });
+
+  it('hoodOpen: false still renders composer-top right before #v6ChatForm, regardless of Waiting-on -- out-of-scope contract preserved', () => {
+    const html = G.tcV6ConversationViewMarkup(view());
+    assert.match(html, /<div id="v6ChatComposerResizeTop"[^>]*>[\s\S]*?<\/div>\s*<form id="v6ChatForm"/);
+  });
+
+  it('hoodOpen + hoodFullScreen: no position:fixed -- the drawer stays in flow, and Waiting-on/activity/composer-top/#v6ChatForm are all hidden', () => {
+    const html = G.tcV6ConversationViewMarkup(view({ hoodOpen: true, hoodFullScreen: true }));
+    assert.doesNotMatch(html, /style="position:fixed/);
+    assert.doesNotMatch(html, /id="v6ChatWaitingOn"/);
+    assert.doesNotMatch(html, /id="v6ChatActivity"/);
+    assert.doesNotMatch(html, /id="v6ChatComposerResizeTop"/);
+    assert.doesNotMatch(html, /id="v6ChatForm"/);
+    assert.match(html, /id="v6ChatUnderHood"/, 'the drawer itself is still there, just filling the pane');
+  });
+
+  it('hoodFullScreen WITHOUT hoodOpen preserves the legacy position:fixed overlay exactly -- out-of-scope contract (test/v6-b1-ui-shell.test.js)', () => {
+    const html = G.tcV6ConversationViewMarkup(view({ hoodOpen: false, hoodFullScreen: true }));
+    assert.match(html, /id="v6ChatUnderHood" class="v6-chat-under-hood is-traffic-hidden" hidden style="position:fixed/);
+  });
+
+  it('style.css: the upper-pane override rule comes after the pre-existing drawer rule, both using the identical selector', () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+    const firstRule = css.indexOf('.v6-chat-under-hood[open] {');
+    const secondRule = css.indexOf('.v6-chat-under-hood[open] {', firstRule + 1);
+    assert.ok(firstRule >= 0 && secondRule > firstRule, 'two separate rules exist, in this order');
+    const firstBlock = css.slice(firstRule, css.indexOf('}', firstRule));
+    const secondBlock = css.slice(secondRule, css.indexOf('}', secondRule));
+    assert.match(firstBlock, /max-height: 45vh;/, 'the original rule keeps its own cap, byte-for-byte');
+    assert.match(secondBlock, /max-height: none;/, 'the later rule overrides it via source order');
+    assert.match(secondBlock, /flex: 1 1 0%;/);
+  });
+});
+
+describe('#3413 D3: per-session Context % pill', () => {
+  describe('tcV6ContextPillState (pure)', () => {
+    const G = loadV6Shell();
+    const SESSIONS = [
+      { sessionId: 1, projectId: 10, projectName: 'TC-Lane-A', contextRemainingPct: 62 },
+      { sessionId: 2, projectId: 11, projectName: 'TC-Lane-B', contextRemainingPct: 18 },
+      { sessionId: 3, projectId: 12, projectName: 'TC-Lane-C', contextRemainingPct: 5 },
+      { sessionId: 4, projectId: 13, projectName: 'TC-Lane-D', contextRemainingPct: null }
+    ];
+
+    it('matches by sessionId first, and reads healthy/warning/critical correctly', () => {
+      assert.deepEqual(plain(G.tcV6ContextPillState(SESSIONS, { sessionId: 1 })), { pct: 62, state: 'is-healthy' });
+      assert.deepEqual(plain(G.tcV6ContextPillState(SESSIONS, { sessionId: 2 })), { pct: 18, state: 'is-warning' });
+      assert.deepEqual(plain(G.tcV6ContextPillState(SESSIONS, { sessionId: 3 })), { pct: 5, state: 'is-critical' });
+    });
+
+    it('falls back to projectId, then projectName, when sessionId does not match', () => {
+      assert.deepEqual(plain(G.tcV6ContextPillState(SESSIONS, { sessionId: 999, projectId: 10 })), { pct: 62, state: 'is-healthy' });
+      assert.deepEqual(plain(G.tcV6ContextPillState(SESSIONS, { sessionId: 999, projectId: 999, projectName: 'TC-Lane-B' })), { pct: 18, state: 'is-warning' });
+    });
+
+    it('boundaries match the spec exactly: >25 healthy, 15 < pct <= 25 warning, <= 15 critical', () => {
+      assert.equal(G.tcV6ContextPillState([{ sessionId: 1, contextRemainingPct: 26 }], { sessionId: 1 }).state, 'is-healthy');
+      assert.equal(G.tcV6ContextPillState([{ sessionId: 1, contextRemainingPct: 25 }], { sessionId: 1 }).state, 'is-warning', '25 itself is warning, not healthy');
+      assert.equal(G.tcV6ContextPillState([{ sessionId: 1, contextRemainingPct: 16 }], { sessionId: 1 }).state, 'is-warning');
+      assert.equal(G.tcV6ContextPillState([{ sessionId: 1, contextRemainingPct: 15 }], { sessionId: 1 }).state, 'is-critical', '15 itself is critical, not warning');
+    });
+
+    it('returns null when nothing matches, or the matched session has no context reading', () => {
+      assert.equal(G.tcV6ContextPillState(SESSIONS, { sessionId: 'nope' }), null);
+      assert.equal(G.tcV6ContextPillState(SESSIONS, { sessionId: 4 }), null, 'matched, but contextRemainingPct is null');
+      assert.equal(G.tcV6ContextPillState(null, { sessionId: 1 }), null);
+      assert.equal(G.tcV6ContextPillState(SESSIONS, null), null);
+    });
+  });
+
+  describe('tcV6ContextPillMarkup / via tcV6ConversationViewMarkup', () => {
+    const G = loadV6Shell();
+    const view = (chat, extra) => Object.assign({
+      project: { id: 10, name: 'TC-Lane-A' }, sessionId: 2, events: [],
+      chat: Object.assign({ status: 'active', members: [] }, chat || {})
+    }, extra || {});
+
+    it('renders nothing when no session matches', () => {
+      assert.equal(G.tcV6ContextPillMarkup([], { sessionId: 1 }), '');
+    });
+
+    it('renders "Context NN%" for healthy/warning, and "⚠ Context NN% left" for critical', () => {
+      assert.match(G.tcV6ContextPillMarkup([{ sessionId: 1, contextRemainingPct: 62 }], { sessionId: 1 }), /class="v6-chat-context-pill is-healthy"[^>]*>Context 62%</);
+      assert.match(G.tcV6ContextPillMarkup([{ sessionId: 1, contextRemainingPct: 18 }], { sessionId: 1 }), /class="v6-chat-context-pill is-warning"[^>]*>Context 18%</);
+      assert.match(G.tcV6ContextPillMarkup([{ sessionId: 1, contextRemainingPct: 5 }], { sessionId: 1 }), /class="v6-chat-context-pill is-critical"[^>]*>⚠ Context 5% left</);
+    });
+
+    it('conversationViewMarkup renders the pill in .v6-chat-identity, matched by this chat\'s own project/session', () => {
+      const html = G.tcV6ConversationViewMarkup(view({
+        usageSessions: [{ sessionId: 2, projectId: 10, projectName: 'TC-Lane-A', contextRemainingPct: 40 }]
+      }));
+      assert.match(html, /<div class="v6-chat-identity">[\s\S]*?id="v6ChatContextPill"[\s\S]*?Context 40%/);
+    });
+
+    it('conversationViewMarkup omits the pill cleanly when usageSessions has no match', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ usageSessions: [] }));
+      assert.doesNotMatch(html, /v6ChatContextPill/);
+    });
+
+    it('conversationViewMarkup omits the pill cleanly when usageSessions is absent entirely (older caller/fixture)', () => {
+      const html = G.tcV6ConversationViewMarkup(view());
+      assert.doesNotMatch(html, /v6ChatContextPill/);
+    });
+  });
+});
+
+describe('#3413 D2: ghost-text suggested-prompt autocomplete (V6-004, PM Ruling V674-R2)', () => {
+  const G = loadV6Shell();
+  const extract = (lines, engine, known) => G.tcV6ExtractLiveTurns(lines, engine || 'claude', known || []);
+
+  describe('rule (a): explicit suggestion markers', () => {
+    it('a "Suggested prompt:" prefix extracts the suggestion and pushes no turn at all', () => {
+      const out = extract(['Suggested prompt: "fix the failing test"']);
+      assert.equal(out.suggestedPrompt, 'fix the failing test');
+      assert.deepEqual(plain(out.turns), []);
+    });
+
+    it('a "Next prompt:" prefix, unquoted, also works', () => {
+      const out = extract(['Next prompt: write tests for @filename']);
+      assert.equal(out.suggestedPrompt, 'write tests for @filename');
+      assert.deepEqual(plain(out.turns), []);
+    });
+
+    it('a prompt line with a trailing "(Tab to accept)" hint extracts the suggestion, strips the hint', () => {
+      const out = extract(['❯ commit and push these changes  (Tab to accept)']);
+      assert.equal(out.suggestedPrompt, 'commit and push these changes');
+      assert.deepEqual(plain(out.turns), []);
+    });
+
+    it('a prompt line with a trailing "↵ send" hint also works, and the Codex "›" glyph too', () => {
+      const out = extract(['› Explain this codebase  ↵ send'], 'codex');
+      assert.equal(out.suggestedPrompt, 'Explain this codebase');
+      assert.deepEqual(plain(out.turns), []);
+    });
+
+    it('never leaks the suggestion into questions, even when it ends in "?"', () => {
+      const out = extract(['Suggested prompt: "what should I do next?"']);
+      assert.equal(out.suggestedPrompt, 'what should I do next?');
+      assert.equal(out.question, null);
+      assert.deepEqual(plain(out.questions), []);
+    });
+  });
+
+  describe('rule (b): a dangling, unrecorded, truly-last-line prompt', () => {
+    it('an unrecorded prompt as the VERY LAST LINE, nothing after it at all, is read as a suggestion', () => {
+      const out = extract(['❯ commit and push these changes']);
+      assert.equal(out.suggestedPrompt, 'commit and push these changes');
+      assert.deepEqual(plain(out.turns), []);
+    });
+
+    it('strips surrounding Try "..." quoting', () => {
+      const out = extract(['❯ Try "fix the failing test"']);
+      assert.equal(out.suggestedPrompt, 'fix the failing test');
+    });
+
+    it('does NOT reclassify a RECORDED prompt, even as the last line with nothing after it', () => {
+      const out = extract(['❯ go'], 'claude', ['go']);
+      assert.equal(out.suggestedPrompt, null);
+      assert.equal(out.turns.length, 1);
+      assert.equal(out.turns[0].text, 'go');
+    });
+
+    it('does NOT reclassify when something followed it in the raw lines, even if that something left no visible reply ' +
+      '(the exact #3181 regression shape: a busy cycle that completes silently)', () => {
+      const out = extract(['❯ go', '✻ Baking for 10s… (esc to interrupt)', '✻ Baked for 2m 23s · done 12:57 AM']);
+      assert.equal(out.suggestedPrompt, null);
+      assert.equal(out.turns.length, 1, 'the real "go" turn survives -- not misclassified as a suggestion');
+      assert.equal(out.turns[0].text, 'go');
+    });
+
+    it('does NOT reclassify when a genuine assistant reply followed', () => {
+      const out = extract(['❯ go', 'On it, starting now.']);
+      assert.equal(out.suggestedPrompt, null);
+      assert.equal(out.turns.length, 2);
+    });
+
+    it('an EARLIER prompt is correctly superseded by a LATER one\'s own last-line status', () => {
+      const out = extract(['❯ go', 'working...', '❯ actually stop']);
+      assert.equal(out.suggestedPrompt, 'actually stop');
+      assert.equal(out.turns.length, 2, '"go" and the genuine "working..." reply both survive as real turns');
+      assert.equal(out.turns[0].text, 'go');
+      assert.equal(out.turns[1].text, 'working...');
+    });
+  });
+
+  it('suggestedPrompt is null when nothing in the capture suggests anything', () => {
+    const out = extract(['❯ ', 'On it.']);
+    assert.equal(out.suggestedPrompt, null);
+  });
+
+  describe('UI wiring: placeholder + data-suggested-prompt, via tcV6ConversationViewMarkup', () => {
+    const view = (chat, extra) => Object.assign({
+      project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: Object.assign({ status: 'active', members: [] }, chat || {})
+    }, extra || {});
+
+    it('sets the placeholder to the suggestion + "(Tab to accept)" and data-suggested-prompt when the draft is empty', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ draft: '', live: { turns: [], suggestedPrompt: 'fix the bug' } }));
+      assert.match(html, /<textarea id="v6ChatInput"[^>]*placeholder="fix the bug  \(Tab to accept\)"[^>]*data-suggested-prompt="fix the bug"/);
+    });
+
+    it('never shows the ghost placeholder while the draft already has real text', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ draft: 'something I typed', live: { turns: [], suggestedPrompt: 'fix the bug' } }));
+      assert.doesNotMatch(html, /data-suggested-prompt/);
+      assert.match(html, /placeholder="Message P… \(Enter to send, Shift\+Enter for newline\)"/);
+    });
+
+    it('uses the ordinary placeholder, no data attribute, when there is no suggestion at all', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ draft: '', live: { turns: [] } }));
+      assert.doesNotMatch(html, /data-suggested-prompt/);
+      assert.match(html, /placeholder="Message P… \(Enter to send, Shift\+Enter for newline\)"/);
+    });
+
+    it('PM Ruling V674-R3: never shows the ghost placeholder while Interactive Mode is active, even with a real suggestion', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ draft: '', hoodInteractive: true, live: { turns: [], suggestedPrompt: 'fix the bug' } }));
+      assert.doesNotMatch(html, /data-suggested-prompt/);
+      assert.match(html, /placeholder="Message P… \(Enter to send, Shift\+Enter for newline\)"/);
+    });
+  });
+});
+
+describe('#3414 Part 2: Fleet Sidebar fast-boot snapshot', () => {
+  /** Mounts the shell with injectable storage, no network calls involved at all. */
+  function mountWithStorage(storage, extraOpts) {
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const win = { location: { hash: '' }, addEventListener: () => {}, dispatch: () => {} };
+    const shell = G.tcCreateV6Shell(doc, Object.assign({ root, window: win, storage }, extraOpts || {}));
+    return { shell, root, doc };
+  }
+
+  const SNAPSHOT_ROWS = [
+    { id: 10, name: 'TC-Lane-FastBoot', engine: { id: 'claude' }, session: { active: true } }
+  ];
+
+  it('with no snapshot, boots with an empty sidebar tree (baseline, unaffected)', () => {
+    const { root } = mountWithStorage(makeStorage());
+    assert.doesNotMatch(root.innerHTML, /TC-Lane-FastBoot/);
+  });
+
+  it('with a cached snapshot, the sidebar tree is hydrated SYNCHRONOUSLY at construction -- before any network call could possibly have resolved', () => {
+    const storage = makeStorage({ tc_v6_projects_snapshot: JSON.stringify(SNAPSHOT_ROWS) });
+    const { root } = mountWithStorage(storage);
+    assert.match(root.innerHTML, /TC-Lane-FastBoot/);
+  });
+
+  it('an explicit options.tree (a test fixture\'s own seed) takes precedence over the cached snapshot', () => {
+    const storage = makeStorage({ tc_v6_projects_snapshot: JSON.stringify(SNAPSHOT_ROWS) });
+    const { root } = mountWithStorage(storage, { tree: [] });
+    assert.doesNotMatch(root.innerHTML, /TC-Lane-FastBoot/, 'the explicit empty tree wins, not the cache');
+  });
+
+  it('setProjects(rows) with real data writes the snapshot for the NEXT boot', () => {
+    const storage = makeStorage();
+    const { shell } = mountWithStorage(storage);
+    shell.setProjects(SNAPSHOT_ROWS);
+    assert.deepEqual(JSON.parse(storage.data.tc_v6_projects_snapshot), SNAPSHOT_ROWS);
+  });
+
+  it('setProjects([]) does NOT overwrite an existing good snapshot -- a transient empty fetch must not erase yesterday\'s cache', () => {
+    const storage = makeStorage({ tc_v6_projects_snapshot: JSON.stringify(SNAPSHOT_ROWS) });
+    const { shell } = mountWithStorage(storage);
+    shell.setProjects([]);
+    assert.deepEqual(JSON.parse(storage.data.tc_v6_projects_snapshot), SNAPSHOT_ROWS);
+  });
+
+  it('a fast-booted project also resolves in the sidebar\'s own member-indicator lookup (projectRows), not just the tree shape', () => {
+    const storage = makeStorage({ tc_v6_projects_snapshot: JSON.stringify(SNAPSHOT_ROWS) });
+    const { root } = mountWithStorage(storage);
+    // memberInfo(seatId) resolving (not null) is what adds this state
+    // class at all -- an unresolved projectRows lookup renders the link
+    // with no is-* class and no glyph, even though the tree shape itself
+    // already has the right name.
+    assert.match(root.innerHTML, /class="v6-shell-member-link is-live"/);
+  });
+});
+
+describe('#3415: wrapped URL/Markdown-link stitching across blockquote bars, indented panes, and code labels', () => {
+  const G = loadV6Shell();
+  const extract = (lines, engine, known) => G.tcV6ExtractLiveTurns(lines, engine || 'claude', known || ['go']);
+
+  it('stitches a blockquote-wrapped URL (the exact Grok sign-in shape from #3415) with zero injected │ or spaces mid-URL', () => {
+    const out = extract([
+      '❯ sign in',
+      '│ https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3Djgepukt3K5jdbqWUiWh3LnQ_48NpI-vHZzkaeWN-0cc%26uuid%3D7bbeed64-c7ba-4b29-9a04-',
+      '│ 11d3da494922%26mode%3Dlogin%26redirectTarget%3Dcli%26surface%3Dgrok-build%26unified_login%3D1%26signInStarted%3D1&force_login=true'
+    ], 'claude', ['sign in']);
+    assert.equal(out.turns.length, 2);
+    assert.equal(
+      out.turns[1].text,
+      '│ https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3Djgepukt3K5jdbqWUiWh3LnQ_48NpI-vHZzkaeWN-0cc%26uuid%3D7bbeed64-c7ba-4b29-9a04-11d3da494922%26mode%3Dlogin%26redirectTarget%3Dcli%26surface%3Dgrok-build%26unified_login%3D1%26signInStarted%3D1&force_login=true'
+    );
+  });
+
+  it('stitches a 4-line URL wrapped in Grok\'s 63-space indented pane', () => {
+    const pad = ' '.repeat(63);
+    const out = extract([
+      '❯ sign in',
+      `${pad}https://accounts.x.ai/sign-in?redirect=%2Fgrok-build%2Fsetup`,
+      `${pad}%26token%3Dabc123def456ghi789`,
+      `${pad}%26state%3Dxyz987`
+    ], 'grok', ['sign in']);
+    assert.equal(out.turns[1].text, 'https://accounts.x.ai/sign-in?redirect=%2Fgrok-build%2Fsetup%26token%3Dabc123def456ghi789%26state%3Dxyz987');
+  });
+
+  it('stitches a wrapped Markdown link split mid-target across lines, with the closing paren and trailing prose intact', () => {
+    const out = extract(['❯ go', 'See [this link](https://example.com/a/very/long/', 'path/that/wraps) for details']);
+    assert.equal(out.turns[1].text, 'See [this link](https://example.com/a/very/long/path/that/wraps) for details');
+  });
+
+  it('strips an indented ">" blockquote marker on a continuation line, same as "│"', () => {
+    const out = extract(['❯ go', '  > https://example.com/a-very-long-path-segment-', '  > continuation-of-the-path']);
+    assert.equal(out.turns[1].text, '> https://example.com/a-very-long-path-segment-continuation-of-the-path');
+  });
+
+  it('merges regardless of WRAP_WIDTH_THRESHOLD when prev ends mid-URL -- a short continuation line still glues', () => {
+    const out = extract(['❯ go', 'https://example.com/path-ending-in-a-hyphen-', 'x']);
+    assert.equal(out.turns[1].text, 'https://example.com/path-ending-in-a-hyphen-x', 'a 1-char continuation still stitched, below the 55-char floor');
+  });
+
+  it('regression guard: an ORDINARY short continuation (prev does not end mid-URL) still joins with a newline, not glued', () => {
+    const out = extract(['❯ go', 'short line one.', 'short line two.']);
+    assert.equal(out.turns.length, 2);
+    assert.equal(out.turns[1].text, 'short line one.\nshort line two.', 'joined as two lines of the SAME reply, never glued into one run-on sentence');
+  });
+
+  describe('lineMarkup / messageMarkup: backticked labels and duplicate bare URLs', () => {
+    it('strips surrounding backticks from a Markdown link label, rendering clean text', () => {
+      const html = G.tcV6MessageMarkup('[`read the docs`](https://example.com/docs)', {}, {});
+      assert.doesNotMatch(html, /`/);
+      assert.match(html, />read the docs</);
+    });
+
+    it('deduplicates two identical consecutive bare URLs separated only by whitespace', () => {
+      const html = G.tcV6MessageMarkup('https://example.com/x https://example.com/x', {}, {});
+      const count = (html.match(/href="https:\/\/example\.com\/x"/g) || []).length;
+      assert.equal(count, 1);
+    });
+
+    it('does NOT deduplicate two DIFFERENT consecutive bare URLs', () => {
+      const html = G.tcV6MessageMarkup('https://example.com/x https://example.com/y', {}, {});
+      assert.match(html, /href="https:\/\/example\.com\/x"/);
+      assert.match(html, /href="https:\/\/example\.com\/y"/);
+    });
+
+    it('does NOT deduplicate the same URL when real text separates the two occurrences', () => {
+      const html = G.tcV6MessageMarkup('https://example.com/x and also https://example.com/x', {}, {});
+      const count = (html.match(/href="https:\/\/example\.com\/x"/g) || []).length;
+      assert.equal(count, 2, 'a real gap between them means they are two genuine mentions, not terminal-formatting duplication');
+    });
+  });
+});
