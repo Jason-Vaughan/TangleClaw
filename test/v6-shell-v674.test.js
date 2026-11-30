@@ -95,13 +95,16 @@ describe('#3407: tab saturation + poll yielding', () => {
 
     it('is not saturated below both thresholds', () => {
       assert.equal(G.tcV6ConnectionSaturated({ openTabCount: 1, consecutivePollTimeouts: 0 }), false);
+      assert.equal(G.tcV6ConnectionSaturated({ openTabCount: 2, consecutivePollTimeouts: 0 }), false);
+      assert.equal(G.tcV6ConnectionSaturated({ openTabCount: 5, consecutivePollTimeouts: 0 }), false);
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 5, consecutivePollTimeouts: 0 }), null);
       assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 1, consecutivePollTimeouts: 2 }), null);
     });
 
-    it('is saturated at >= 2 open tabs, reason "tabs"', () => {
-      assert.equal(G.tcV6ConnectionSaturated({ openTabCount: 2, consecutivePollTimeouts: 0 }), true);
-      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 2, consecutivePollTimeouts: 0 }), 'tabs');
-      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 5, consecutivePollTimeouts: 0 }), 'tabs');
+    it('is saturated at >= 6 open tabs, reason "tabs"', () => {
+      assert.equal(G.tcV6ConnectionSaturated({ openTabCount: 6, consecutivePollTimeouts: 0 }), true);
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 6, consecutivePollTimeouts: 0 }), 'tabs');
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 8, consecutivePollTimeouts: 0 }), 'tabs');
     });
 
     it('is saturated at >= 3 consecutive poll timeouts, reason "timeouts"', () => {
@@ -110,7 +113,7 @@ describe('#3407: tab saturation + poll yielding', () => {
     });
 
     it('prefers "tabs" when both conditions hold at once -- the more actionable reason', () => {
-      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 2, consecutivePollTimeouts: 3 }), 'tabs');
+      assert.equal(G.tcV6ConnectionSaturationReason({ openTabCount: 6, consecutivePollTimeouts: 3 }), 'tabs');
     });
 
     it('tolerates a missing/malformed state object', () => {
@@ -148,11 +151,11 @@ describe('#3407: tab saturation + poll yielding', () => {
       assert.doesNotMatch(root.innerHTML, /v6ConnectionSaturationBanner/);
     });
 
-    it('shows the tab-count banner at >= 2 open tabs, naming the count', () => {
+    it('shows the tab-count banner at >= 6 open tabs, naming the count', () => {
       const { shell, root } = mount();
-      shell.setConnectionSaturation({ openTabCount: 3, consecutivePollTimeouts: 0 });
+      shell.setConnectionSaturation({ openTabCount: 6, consecutivePollTimeouts: 0 });
       assert.match(root.innerHTML, /id="v6ConnectionSaturationBanner"/);
-      assert.match(root.innerHTML, /3 open tabs sharing 6 HTTP\/1\.1 connections/);
+      assert.match(root.innerHTML, /6 open tabs sharing 6 HTTP\/1\.1 connections/);
     });
 
     it('shows the timeout banner at >= 3 consecutive poll timeouts', () => {
@@ -164,7 +167,7 @@ describe('#3407: tab saturation + poll yielding', () => {
 
     it('dismissing the banner hides it, but only for the SAME reason', () => {
       const { shell, root, doc } = mount();
-      shell.setConnectionSaturation({ openTabCount: 2, consecutivePollTimeouts: 0 });
+      shell.setConnectionSaturation({ openTabCount: 6, consecutivePollTimeouts: 0 });
       assert.match(root.innerHTML, /id="v6ConnectionSaturationBanner"/);
       doc.getElementById('v6ConnectionSaturationDismiss').dispatch('click');
       assert.doesNotMatch(root.innerHTML, /v6ConnectionSaturationBanner/, 'dismissed for the "tabs" reason');

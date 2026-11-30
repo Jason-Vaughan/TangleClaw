@@ -273,3 +273,30 @@ describe('Send Immediately button and Alt+M (#3417)', () => {
     assert.deepEqual(urls, queuedSend.concat(queuedSend));
   });
 });
+
+describe('Admin Fleet isolation (#3425)', () => {
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
+  const shell = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
+
+  it('names the Admin Fleet workspace and closes it from that banner', () => {
+    assert.match(ui, /id="masterChatHeader"/);
+    assert.match(ui, /id="masterChatCloseBtn"/);
+    assert.match(ui, /Close Admin Fleet/);
+    assert.match(ui, /if \(state\.masterOpen\) toggleMaster\(\)/);
+  });
+
+  it('hides the docked v6 header while Admin Fleet or Advisor is open', () => {
+    assert.match(ui, /function syncV6DockedChatHeader\(\)/);
+    assert.match(ui, /docked\.hidden = Boolean\(state\.masterOpen \|\| state\.advisorOpen\)/);
+    assert.match(shell, /masterPanel\.classList\.contains\('open'\)/);
+    assert.match(shell, /advisorPanel\.classList\.contains\('open'\)/);
+    assert.match(shell, /drawn\.hidden = drawerOpen/);
+  });
+
+  it('a sidebar project click closes Admin Fleet and Advisor before opening the project', () => {
+    assert.match(ui, /v6Live\.treeLinkClicked = function \(hash\)/);
+    assert.match(ui, /if \(state\.masterOpen\) toggleMaster\(\)/);
+    assert.match(ui, /if \(state\.advisorOpen\) toggleAdvisor\(\)/);
+    assert.match(ui, /onTreeLinkClick\(hash\) \{ v6Live\.treeLinkClicked\(hash\); \}/);
+  });
+});
