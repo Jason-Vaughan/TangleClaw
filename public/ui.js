@@ -7417,6 +7417,10 @@ async function syncGroupDir() {
 
 /**
  * Toggle the OpenClaw connections panel open/closed.
+ *
+ * Opening starts `loadOpenclawConnections()` immediately. The 30s poll would
+ * otherwise leave a just-opened panel on the count-only state, and the
+ * per-connection probes stay gated on `state.openclawOpen` (#3414).
  */
 function toggleOpenclaw() {
   state.openclawOpen = !state.openclawOpen;
@@ -7425,6 +7429,7 @@ function toggleOpenclaw() {
   panel.classList.toggle('open', state.openclawOpen);
   toggle.classList.toggle('active', state.openclawOpen);
   toggle.setAttribute('aria-expanded', state.openclawOpen);
+  if (state.openclawOpen === true) loadOpenclawConnections();
 }
 
 /**
@@ -7503,6 +7508,11 @@ function renderOpenclawConnections() {
   // renders are cheap). Every connection renders a Version row (#306), but only
   // those with an instanceDir have a fetchable `ocVer-<id>` value to populate —
   // the rest already show a static "Set Instance Dir to enable" hint.
+  // #3414: this loop is the per-connection `/version` probe. A closed panel
+  // still re-renders on the 30s poll; firing SSH here would hold a browser
+  // connection for an offline host. `toggleOpenclaw` re-enters the loader,
+  // which renders again once `state.openclawOpen` is true.
+  if (state.openclawOpen !== true) return;
   for (const conn of state.openclawConnections) {
     if (!conn.instanceDir) continue;
     const el = document.getElementById(`ocVer-${conn.id}`);

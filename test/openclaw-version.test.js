@@ -175,7 +175,7 @@ describe('openclaw-version (#296)', () => {
       assert.equal(ocv._inflight.size, 0, 'in-flight entry cleared once settled');
     });
 
-    it('a failed read backs off for FAILURE_TTL_MS, then retries; force retries at once', async () => {
+    it('a failed read is cached for the full TTL, then retries; force retries at once', async () => {
       let calls = 0;
       ocv._internal.execAsync = async () => { calls++; throw Object.assign(new Error('timeout'), { stderr: 'no route' }); };
       const r1 = await ocv.fetchVersion(conn());
@@ -186,17 +186,22 @@ describe('openclaw-version (#296)', () => {
       assert.equal(r2.error, r1.error, 'the cached failure still carries its reason');
       await ocv.fetchVersion(conn(), { force: true });
       assert.equal(calls, 2, 'force bypasses the back-off');
-      ocv._cache.get('c1').fetchedAt -= ocv.FAILURE_TTL_MS + 1;
+      // #3414: the old 60s failure window must not expire an offline host.
+      // `force` above refreshed fetchedAt, so this ages that fresh failure.
+      ocv._cache.get('c1').fetchedAt -= 60 * 1000 + 1;
       await ocv.fetchVersion(conn());
-      assert.equal(calls, 3, 'retried once the back-off lapses');
-      assert.ok(ocv.FAILURE_TTL_MS < ocv.TTL_MS);
+      assert.equal(calls, 2, 'a failure is still cached past the old 60s back-off');
+      ocv._cache.get('c1').fetchedAt -= ocv.TTL_MS;
+      await ocv.fetchVersion(conn());
+      assert.equal(calls, 3, 'retried once the 5-minute TTL lapses');
+      assert.equal(ocv.FAILURE_TTL_MS, ocv.TTL_MS);
     });
 
-    it('a successful read is not cut short by the failure back-off', async () => {
+    it('a successful read is not cut short by the old 60s failure back-off', async () => {
       let calls = 0;
       ocv._internal.execAsync = async () => { calls++; return { stdout: 'OPENCLAW_IMAGE=openclaw:edge' }; };
       await ocv.fetchVersion(conn());
-      ocv._cache.get('c1').fetchedAt -= ocv.FAILURE_TTL_MS + 1;
+      ocv._cache.get('c1').fetchedAt -= 60 * 1000 + 1;
       const r = await ocv.fetchVersion(conn());
       assert.equal(calls, 1);
       assert.equal(r.cached, true);
