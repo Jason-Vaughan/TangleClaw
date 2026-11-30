@@ -7214,3 +7214,57 @@ p.v6-history-secret {
 .v6-chat-context-pill.is-healthy { color: #56d364; background: rgba(86, 211, 100, 0.12); }
 .v6-chat-context-pill.is-warning { color: #d4a72c; background: rgba(212, 167, 44, 0.12); }
 .v6-chat-context-pill.is-critical { color: #f85149; background: rgba(248, 81, 73, 0.12); }
+
+/* Bridge & Notifications redesign (public/bridge-settings-ui.js, #3420):
+   the Reach project list was an unbounded vertical bullet list that could
+   run thousands of pixels tall on a large fleet; now a bounded, scrollable
+   grid/card container. Policy and channel rows get the same clean
+   structured-card treatment, reusing this file's own --border/--radius-btn
+   tokens rather than the literal values LANE_QUEUE's own sketch used. */
+.bridge-settings-search {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--elevated-bg, #333);
+  border-radius: var(--radius-btn);
+  background: var(--bg, #1a1a1a);
+  color: var(--text, inherit);
+  font-size: 14px;
+}
+.bridge-settings-select-bar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.bridge-settings-project-list {
+  max-height: 240px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border, #333);
+  border-radius: var(--radius-btn);
+  list-style: none;
+  margin: 0 0 8px 0;
+}
+.bridge-settings-project-row {
+  margin: 0;
+}
+.bridge-settings-policy-list,
+.bridge-settings-channel-list {
+  list-style: none;
+  margin: 0 0 8px 0;
+  padding: 0;
+}
+.bridge-settings-policy-row,
+.bridge-settings-channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border: 1px solid var(--border, #333);
+  border-radius: var(--radius-btn);
+  margin-bottom: 6px;
+}

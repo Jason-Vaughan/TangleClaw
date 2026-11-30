@@ -40,6 +40,11 @@
           <span id="${p}NarrowingPromptText"></span>
           <button type="button" class="btn btn-small" id="${p}NarrowingPromptDismiss">Dismiss</button>
         </div>
+        <input type="text" class="bridge-settings-search" id="${p}ProjectSearch" placeholder="Search projects…">
+        <div class="bridge-settings-select-bar">
+          <button type="button" class="btn btn-small" id="${p}SelectVisibleBtn">Select visible</button>
+          <button type="button" class="btn btn-small" id="${p}ClearSelectionBtn">Clear selection</button>
+        </div>
         <ul class="bridge-settings-project-list" id="${p}ProjectList"></ul>
         <button type="button" class="btn btn-small" id="${p}ReachOptOutBtn">Take checked projects out of reach</button>
         <button type="button" class="btn btn-small" id="${p}ReachOptInBtn">Bring checked projects back into reach</button>
@@ -149,6 +154,11 @@
     const projects = Array.isArray(deps.projects) ? deps.projects : [];
     const eventKinds = Array.isArray(deps.eventKinds) ? deps.eventKinds : [];
     let channels = [];
+    // #3420: the reach project list's own live-filter state, so the search
+    // input and the Select visible/Clear selection buttons can re-derive
+    // the filtered set without re-fetching -- the same cached-then-rendered
+    // shape `channels` already uses for its own list.
+    let _reachOutOfReachIds = new Set();
     // #2884 I-Gate R2 finding 2: bumped on every loadNotificationPolicy()
     // call; a call whose reads resolve after a newer one has already
     // started discards its own answer instead of painting over it.
@@ -170,8 +180,46 @@
         // each time.
         const scopeEl = el('PolicyScope');
         if (scopeEl) scopeEl.addEventListener('change', () => loadNotificationPolicy());
+        const searchEl = el('ProjectSearch');
+        if (searchEl) searchEl.addEventListener('input', () => _renderProjectList(searchEl.value));
+        const selectVisibleBtn = el('SelectVisibleBtn');
+        if (selectVisibleBtn) selectVisibleBtn.addEventListener('click', () => _setVisibleChecked(true));
+        const clearSelectionBtn = el('ClearSelectionBtn');
+        if (clearSelectionBtn) clearSelectionBtn.addEventListener('click', () => _setVisibleChecked(false));
       }
       return true;
+    }
+
+    /**
+     * Re-render the reach project list, filtered to names matching `term`
+     * (case-insensitive substring; empty/whitespace-only shows every
+     * project) — live as the operator types (#3420). Re-derives from the
+     * cached `_reachOutOfReachIds` rather than re-fetching.
+     * @param {string} [term]
+     * @returns {void}
+     */
+    function _renderProjectList(term) {
+      const needle = (term || '').trim().toLowerCase();
+      const list = el('ProjectList');
+      if (!list) return;
+      const visible = needle ? projects.filter((proj) => String(proj.name).toLowerCase().includes(needle)) : projects;
+      list.innerHTML = visible.map((proj) => tcBridgeReachProjectMarkup(p, proj, _reachOutOfReachIds.has(proj.id), esc)).join('');
+    }
+
+    /**
+     * Check or uncheck every CURRENTLY VISIBLE (i.e. not filtered out)
+     * project's checkbox — "Select visible" / "Clear selection" (#3420).
+     * @param {boolean} checked
+     * @returns {void}
+     */
+    function _setVisibleChecked(checked) {
+      const searchEl = el('ProjectSearch');
+      const needle = (searchEl && searchEl.value || '').trim().toLowerCase();
+      for (const proj of projects) {
+        if (needle && !String(proj.name).toLowerCase().includes(needle)) continue;
+        const checkbox = el(`ProjectCheck_${proj.id}`);
+        if (checkbox) checkbox.checked = checked;
+      }
     }
 
     // ── Reach: batch opt-out + narrowing prompt ──
@@ -194,9 +242,16 @@
         promptText.textContent = prompt.suggested && prompt.suggested.type === 'group'
           ? `Narrow bridge activation to "${prompt.suggested.groupName}"?` : 'Narrow bridge activation to one project group?';
       }
-      const outOfReachIds = new Set((status && status.reach && status.reach.optouts || []).map((o) => o.projectId));
-      const list = el('ProjectList');
-      if (list) list.innerHTML = projects.map((proj) => tcBridgeReachProjectMarkup(p, proj, outOfReachIds.has(proj.id), esc)).join('');
+      _reachOutOfReachIds = new Set((status && status.reach && status.reach.optouts || []).map((o) => o.projectId));
+      const searchEl = el('ProjectSearch');
+      _renderProjectList(searchEl && searchEl.value);
+      // #3420: a reach summary count, since ${p}ReachStatus previously
+      // rendered nothing at all.
+      const statusEl = el('ReachStatus');
+      if (statusEl) {
+        const outCount = projects.filter((proj) => _reachOutOfReachIds.has(proj.id)).length;
+        statusEl.textContent = `${projects.length - outCount} project(s) in reach, ${outCount} opted out`;
+      }
     }
 
     /** @returns {Promise<void>} */
