@@ -3324,7 +3324,11 @@
       }
       const prompt = LIVE_PROMPT.exec(text);
       const promptText = prompt && !promptBlockedByIndent ? prompt[1].trim() : '';
-      if (SWITCHBOARD_TEXT.test(promptText) || SWITCHBOARD_TEXT.test(text)) {
+      // #3405: an assistant REPLY line that merely mentions "[TangleClaw
+      // Switchboard]" in its own prose (recapping what it read, say) is not
+      // a genuine wake — only a typed prompt line (promptText) or a bare
+      // notice line OUTSIDE an ongoing reply block is.
+      if (Boolean(promptText && SWITCHBOARD_TEXT.test(promptText)) || (block !== 'reply' && SWITCHBOARD_TEXT.test(text))) {
         // A wake is the switchboard speaking, not the operator: it does not
         // answer a question.
         switchboard.push({ dir: 'in', text: promptText || text });
@@ -4239,8 +4243,13 @@
   /** A reply reporting a hold, a failure, an error or a refusal (#3082). */
   const BLOCKER_TEXT = /\b(?:HOLD|held|blocked|blocker|blocking|fail(?:ed|s|ing|ure)?|error|refus(?:ed|al|es)|cannot|can't|broken|red\b|timed out|timeout)/i;
 
-  /** A reply reporting a PR opened or merged, a release cut, or a sprint exit (#3082). */
-  const MILESTONE_TEXT = /\b(?:PR\s*#?\d+\s*(?:open|opened|merged)|merged|true-merged|released|release (?:cut|published)|cut v?\d+\.\d+|tagged|sprint exit|v\d+\.\d+\.\d+ (?:is )?(?:out|live|published))/i;
+  /**
+   * A reply reporting a PR opened or merged, a release cut, a sprint exit,
+   * or (#3405) a Gate closeout or an invitation to kick off the next
+   * sprint — widened so a coordinator/PM turn after a wake that reports a
+   * closeout, or asks the operator how to proceed, surfaces by default.
+   */
+  const MILESTONE_TEXT = /\b(?:PR\s*#?\d+\s*(?:open|opened|merged)|merged|true-merged|released|release (?:cut|published)|cut v?\d+\.\d+|tagged|sprint exit|v\d+\.\d+\.\d+ (?:is )?(?:out|live|published)|Gate\s+[0-4]|closeout|settled|ready to kick off|whenever you(?:'|’)re ready|would you like me to|shall I|how would you like to proceed)\b/i;
 
   /**
    * What kind of turn this is, for the verbosity filter (#3082): a turn the
@@ -5467,7 +5476,13 @@
   function memberIndicators(row, health) {
     const r = row || {};
     const s = r.session || null;
-    const live = Boolean(s && s.active === true);
+    // #3405: `s.active === null` is `lib/projects.js`'s `_unknownSession` —
+    // a single `tmux list-sessions` poll timed out (#900), a transient read
+    // failure, not evidence the session actually stopped. Reading it as
+    // live (with its own flagged attention reason below) keeps a fleet row
+    // from flashing offline, or showing "▶ Start Fleet" on a session that
+    // is really still running, over one slow poll.
+    const live = Boolean(s && (s.active === true || s.active === null));
     const sh = r.sessionHealth || null;
     // The session's status column only ever says 'active' while it is live;
     // starting and wrapping are their own fields (lib/projects.js
@@ -5476,6 +5491,7 @@
     const readiness = live && s.startupReadiness ? s.startupReadiness : null;
     const wrap = live && s.wrapping && typeof s.wrapping === 'object' ? s.wrapping : null;
     const reason = (live && (reasonText(s.launchBlocker) || reasonText(s.heldWakeReason) || reasonText(s.lastEngineError)))
+      || (live && s.active === null ? 'tmux status check timed out' : '')
       || (readiness && readiness.state === 'needs-attention'
         ? `startup needs attention${readiness.blocker ? ` (${readiness.blocker})` : ''}` : '')
       || (wrap && wrap.stale ? `the wrap looks stuck${wrap.step ? ` at ${wrap.step}` : ''}` : '')
@@ -6361,6 +6377,11 @@
     let usagePolls = 0;
     // #3201: chat reads since the Fleet Sidebar last refreshed.
     let sidebarPolls = 0;
+    // #3405: single-flight for refreshSidebarStatus — the offline poll, the
+    // live-chat poll, and the standalone sidebar-only timer can all piggyback
+    // it on the same tick cadence, so a slow refresh still in flight must not
+    // be joined by a second, concurrently-running one.
+    let sidebarRefreshing = false;
     // #3201: the standalone ~12s sidebar-only timer, for a route with no
     // chat poll of its own to piggyback on (Overview, Settings, no project
     // resolved) — independent of `pollId`, since the two can never both be
@@ -6550,10 +6571,16 @@
      * @returns {Promise<void>}
      */
     async function refreshSidebarStatus(shell, mine) {
-      await loadProjects();
-      if (mine !== seq) return;
-      showProjects(shell);
-      await loadEngineHealth(shell);
+      if (sidebarRefreshing) return;
+      sidebarRefreshing = true;
+      try {
+        await loadProjects();
+        if (mine !== seq) return;
+        showProjects(shell);
+        await loadEngineHealth(shell);
+      } finally {
+        sidebarRefreshing = false;
+      }
     }
 
     /**
@@ -6834,7 +6861,24 @@
 
     async function loadProjects() {
       const data = await api('/api/projects');
-      if (data && Array.isArray(data.projects)) projects = data.projects;
+      if (data && Array.isArray(data.projects)) {
+        // #3405: `lib/projects.js` returns `_unknownSession` (`session.active
+        // === null`) when a single `tmux list-sessions` poll times out
+        // (#900) — a transient read failure, not evidence the session
+        // actually stopped. A fleet row that was live a moment ago must not
+        // flash offline over one slow poll: preserve the PREVIOUS known-live
+        // `session` for any project whose new row reads `active === null`
+        // and whose prior row read `active === true`.
+        const prevById = new Map((Array.isArray(projects) ? projects : []).map((p) => [String(p && p.id), p]));
+        projects = data.projects.map((p) => {
+          if (!p || !p.session || p.session.active !== null) return p;
+          const prev = prevById.get(String(p.id));
+          if (prev && prev.session && prev.session.active === true) {
+            return { ...p, session: prev.session };
+          }
+          return p;
+        });
+      }
       return projects;
     }
 
@@ -6976,68 +7020,84 @@
       shell.setAttestation(pickAttestation(attestations && attestations.attestations, project));
       showChat(shell);
       if (startTimer) {
+        // #3405: one tick at a time, same reason the offline poll above
+        // guards itself with `checking` — a slow tick must not overlap the
+        // next one, which would otherwise race two reads of the same
+        // session against each other.
+        let polling = false;
         pollId = startTimer(async () => {
           if (mine !== seq) { stopPolling(); return; }
-          // #3085/#3132: the usage meter and its automated probe snapshot
-          // both refresh every USAGE_EVERY_POLLS reads — the probe route
-          // itself never forces a fresh CLI run on this cadence, only
-          // reads back whatever its own (much longer) background
-          // scheduler or an explicit "↻ Refresh now" last recorded.
-          usagePolls = (usagePolls + 1) % USAGE_EVERY_POLLS;
-          if (usagePolls === 0) { loadUsage(); loadUsageProbe(); }
-          // #3201: piggyback the consolidated Fleet Sidebar refresh every
-          // 3rd tick — this chat's OWN status already rides the
-          // session-status read below, but a SIBLING session starting or
-          // stopping elsewhere would otherwise stay stale until the
-          // operator navigates away and back.
-          sidebarPolls = (sidebarPolls + 1) % SIDEBAR_EVERY_POLLS;
-          if (sidebarPolls === 0) {
-            const sidebarShell = getShell();
-            if (sidebarShell) await refreshSidebarStatus(sidebarShell, mine);
-            if (mine !== seq) return;
+          if (polling) return;
+          polling = true;
+          try {
+            // #3085/#3132: the usage meter and its automated probe snapshot
+            // both refresh every USAGE_EVERY_POLLS reads — the probe route
+            // itself never forces a fresh CLI run on this cadence, only
+            // reads back whatever its own (much longer) background
+            // scheduler or an explicit "↻ Refresh now" last recorded.
+            usagePolls = (usagePolls + 1) % USAGE_EVERY_POLLS;
+            if (usagePolls === 0) { loadUsage(); loadUsageProbe(); }
+            // #3201: piggyback the consolidated Fleet Sidebar refresh every
+            // 3rd tick — this chat's OWN status already rides the
+            // session-status read below, but a SIBLING session starting or
+            // stopping elsewhere would otherwise stay stale until the
+            // operator navigates away and back.
+            // #3405: fired WITHOUT awaiting it, before the chat's own
+            // peek/medusa/status reads below — refreshSidebarStatus is its
+            // own single-flight (`sidebarRefreshing`) and does its own
+            // generation check internally, so there is nothing here it
+            // needs blocked on, and the sidebar's own (often slower) reads
+            // must never hold up this chat's 3s peek update.
+            sidebarPolls = (sidebarPolls + 1) % SIDEBAR_EVERY_POLLS;
+            if (sidebarPolls === 0) {
+              const sidebarShell = getShell();
+              if (sidebarShell) refreshSidebarStatus(sidebarShell, mine);
+            }
+            // #3167: the session status poll runs alongside peek/medusa so the
+            // universal busy signal (chatBusyLabel's chat.statusBusy) stays
+            // live too, not just the pane-text one — set once at load, it
+            // would otherwise never clear or re-arm after the initial read.
+            const [res, nextMedusaStatus, nextSessionStatus] = await Promise.all([
+              api(peekUrl()), api(medusaUrl), api(`/api/sessions/${name}/status`)
+            ]);
+            if (mine !== seq || !current || !current.view) return;
+            const next = peekView(res);
+            const nextLive = liveView(res, current.project, current.view.events);
+            const nextMedusa = medusaView(nextMedusaStatus, nextLive, current.view.chat && current.view.chat.medusa);
+            const lastSent = lastSentFor(current.project);
+            const thumbs = thumbsFor(current.project, current.view.events, nextLive);
+            const statusBusy = isSessionStatusBusy(nextSessionStatus);
+            // #3390 R2: keep this chat's own project's `session.startupReadiness`
+            // fresh on every poll tick, not just at load — the field
+            // `memberIndicators` already reads for the sidebar's own
+            // "attention"/"starting" pill (`lib/projects.js#enrichProject` sets
+            // it via its internal `_liveSession()` helper; that helper's name
+            // is not a property path — the real field is `project.session
+            // .startupReadiness`, confirmed against both the server source and
+            // this file's own existing `r.session.startupReadiness` read).
+            // Otherwise the sidebar keeps showing however startup looked when
+            // this project's row was last fetched, never reflecting completion
+            // while this chat conversation stays open polling only its own feed.
+            if (nextSessionStatus && nextSessionStatus.startupReadiness && current.project && current.project.session) {
+              current.project.session.startupReadiness = nextSessionStatus.startupReadiness;
+            }
+            // #3360: a recordUserEvent-failure warning marks itself safe to
+            // clear on the next successful poll (this one: every read above
+            // resolved) — never any OTHER warning the composer can show,
+            // which this flag deliberately does not opt into. `setLive`
+            // itself never touches the composer on an ordinary poll (so
+            // mid-typing survives it); this is the one narrow, explicit
+            // exception, carried as its own flag rather than folded into
+            // the composer-rebuilding path `showChat`/`setDetail` use.
+            const clearSendWarning = Boolean(current.view.chat.send && current.view.chat.send.autoClearOnPoll);
+            const nextSend = clearSendWarning ? null : current.view.chat.send;
+            current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, send: nextSend }) });
+            const sh = getShell();
+            if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, clearSendWarning });
+            else if (sh && typeof sh.setPeek === 'function') sh.setPeek(next);
+          } finally {
+            polling = false;
           }
-          // #3167: the session status poll runs alongside peek/medusa so the
-          // universal busy signal (chatBusyLabel's chat.statusBusy) stays
-          // live too, not just the pane-text one — set once at load, it
-          // would otherwise never clear or re-arm after the initial read.
-          const [res, nextMedusaStatus, nextSessionStatus] = await Promise.all([
-            api(peekUrl()), api(medusaUrl), api(`/api/sessions/${name}/status`)
-          ]);
-          if (mine !== seq || !current || !current.view) return;
-          const next = peekView(res);
-          const nextLive = liveView(res, current.project, current.view.events);
-          const nextMedusa = medusaView(nextMedusaStatus, nextLive, current.view.chat && current.view.chat.medusa);
-          const lastSent = lastSentFor(current.project);
-          const thumbs = thumbsFor(current.project, current.view.events, nextLive);
-          const statusBusy = isSessionStatusBusy(nextSessionStatus);
-          // #3390 R2: keep this chat's own project's `session.startupReadiness`
-          // fresh on every poll tick, not just at load — the field
-          // `memberIndicators` already reads for the sidebar's own
-          // "attention"/"starting" pill (`lib/projects.js#enrichProject` sets
-          // it via its internal `_liveSession()` helper; that helper's name
-          // is not a property path — the real field is `project.session
-          // .startupReadiness`, confirmed against both the server source and
-          // this file's own existing `r.session.startupReadiness` read).
-          // Otherwise the sidebar keeps showing however startup looked when
-          // this project's row was last fetched, never reflecting completion
-          // while this chat conversation stays open polling only its own feed.
-          if (nextSessionStatus && nextSessionStatus.startupReadiness && current.project && current.project.session) {
-            current.project.session.startupReadiness = nextSessionStatus.startupReadiness;
-          }
-          // #3360: a recordUserEvent-failure warning marks itself safe to
-          // clear on the next successful poll (this one: every read above
-          // resolved) — never any OTHER warning the composer can show,
-          // which this flag deliberately does not opt into. `setLive`
-          // itself never touches the composer on an ordinary poll (so
-          // mid-typing survives it); this is the one narrow, explicit
-          // exception, carried as its own flag rather than folded into
-          // the composer-rebuilding path `showChat`/`setDetail` use.
-          const clearSendWarning = Boolean(current.view.chat.send && current.view.chat.send.autoClearOnPoll);
-          const nextSend = clearSendWarning ? null : current.view.chat.send;
-          current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, send: nextSend }) });
-          const sh = getShell();
-          if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, clearSendWarning });
-          else if (sh && typeof sh.setPeek === 'function') sh.setPeek(next);
         }, CHAT_POLL_MS);
       }
     }
@@ -7299,7 +7359,13 @@
         const whole = (sentWhole.get(String(pid)) || []).concat(message).slice(-SENT_WHOLE_KEPT);
         sentWhole.set(String(pid), whole);
       }
-      if (!onScreen(chat)) { settle(); return; }
+      // #3405: settle as soon as the event is recorded, not after the
+      // conversation reload below — the message is already safely in the
+      // session at this point, so the optimistic "Sending…" bubble has
+      // nothing left to wait on, and must not stay stuck through the
+      // reload's own 5 requests.
+      settle();
+      if (!onScreen(chat)) return;
       // #3360: the session already has the message — a failed history
       // write is a local bookkeeping gap, never a reason to resend it, so
       // the warning says so explicitly rather than reading as "try again".
@@ -7312,7 +7378,6 @@
         // so it does not sit at the bottom of the composer forever once
         // the message itself is already safely in the session.
         : { kind: 'warning', message: `Sent to ${name} (history log could not be saved: ${recorded} — no need to resend).`, autoClearOnPoll: true });
-      settle();
     }
 
     /**
@@ -12570,6 +12635,7 @@
   global.tcV6FilesFromEvent = filesFromEvent;
   global.tcV6MemberIndicators = memberIndicators;
   global.tcV6MemberIndicatorsMarkup = memberIndicatorsMarkup;
+  global.tcV6ShownInChat = shownInChat;
   global.tcV6WorkspaceVisibility = workspaceVisibility;
   global.tcV6WorkspaceModeBarMarkup = workspaceModeBarMarkup;
   global.tcV6WorkspacePanelContent = workspacePanelContent;
