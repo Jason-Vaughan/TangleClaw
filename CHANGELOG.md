@@ -4,6 +4,12 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.7.2] - 2026-11-29
+
+### Fixed
+- Fixed Grok Build wake detection for 2-space-indented composer rows: the trailing box border is treated as decoration without stripping a user-typed border, and fresh launches no longer deadlock waiting for a status marker absent from the opening home screen (#3389; PR #3392).
+- Fixed v6 Chat startup intervention handling: unforced `tc start ...` commands now pass the startup-intervention flag, ordinary messages remain subject to the startup gate, and chat polling refreshes the project's startup-readiness state (#3390; PR #3391).
+
 ## [6.7.1] - 2026-11-29
 
 ### Added

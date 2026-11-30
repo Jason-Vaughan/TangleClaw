@@ -2,6 +2,7 @@
 
 ## Current release
 
+- [v6.7.2 — Grok wake reliability and v6 Chat startup recovery](v6.7.2.md)
 - [v6.7.1 — Grok usage parsing and incident visibility, Fleet Shell waiting panel reliability](v6.7.1.md)
 - [v6.7.0 — Native xAI Grok Build engine support](v6.7.0.md)
 - [v6.6.11 — Asynchronous engine monitors and event-loop responsiveness](v6.6.11.md)

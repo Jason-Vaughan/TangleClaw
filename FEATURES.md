@@ -28,6 +28,11 @@ further down this file (#3290).
 - **Ephemeral launch-secret scrubbing** — see `v6.6.0`'s own entry below.
 - Each `v6.x.y` section below is this index's real, line-free record of what shipped in that version.
 
+## v6.7.2 — Grok wake reliability and v6 Chat startup recovery
+
+- **Grok Build wake/idle detection (#3389)** — `lib/medusa-wake.js#_isTrailingVBorder`, `data/engines/grok.json`, and `test/medusa-wake.test.js`: recognizes two-space-indented composer borders as decoration while preserving typed border characters, and avoids waiting for an opening-screen status marker that Grok does not show.
+- **v6 Chat startup intervention and readiness refresh (#3390)** — `public/v6-shell.js#deliverChat` and `public/sw.js`: lets explicit `tc start ...` commands intervene during startup, keeps ordinary messages behind the startup gate, and refreshes the sidebar's startup readiness from chat polling.
+
 ## v6.7.1 — Grok usage parsing and incident visibility, Fleet Shell waiting panel reliability
 
 - **Admin-Grok utility seat and usage probe (#3381)** — `lib/master.js#ADMIN_FLEET_UTILITY_SEATS`, `lib/usage-windows.js#_parseGrokUsagePane`/`#_runUsageProbe`, `public/api-helper.js`, and `public/sw.js`: adds a disposable lowest-usage Grok `/usage` probe, labels the usage card “Grok Build,” and parses the real SuperGrok weekly progress bar into remaining quota and its Pacific reset time.
