@@ -92,6 +92,50 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
     -- test/projects-facts-cache.test.js test/dir-scanner-child.test.js
     test/projects.test.js` — request `997ebfd3b16234ad2608ab7334b3d73e`,
     309 pass, 0 fail.
+  - Round 2 (CI run 46340831648): CI caught a real regression in
+    `test/landing-projects-load.test.js` (PM Ruling V673-R2 authorizes it in
+    this car's envelope) — two stale-while-revalidate tests assumed the
+    background `listUnregistered` refresh's scanner call fires synchronously
+    within the triggering `listAllProjects()` await. No longer guaranteed
+    now that `_requestUnregisteredWalk` correctly queues behind an in-flight
+    `projectFacts` refresh rather than racing it (this car's own fix,
+    working as intended) — both tests now poll for the expected
+    `scanner.calls()` count rather than asserting it immediately; the real
+    invariant (exactly one more refresh starts, eventually) is unchanged.
+    Testament sweep across every test file touching this machinery
+    (`api-integration`, `api-projects`, `landing-projects-load`, `projects`,
+    `projects-facts-cache`, `dir-scanner-child`): request
+    `0928ae4cd0cf3c0bd753ca7a30a8f12d`, 461 pass, 0 fail.
+
+## 2026-11-30 — Live-chat poll single-flight, fleet sidebar tmux-timeout stability, instant send settlement, Gate closeout surfacing, Car V673-W1-B
+
+<!-- prawduct: type=fixed | scope=v673-w1-b -->
+
+- Fixed #3405 (4 issues in `public/v6-shell.js`):
+  1. **`loadConversation`'s live-chat poll**: added a single-flight `polling` guard (matching
+     the offline poll's own `checking` guard), and single-flighted `refreshSidebarStatus`
+     itself (`sidebarRefreshing`). The piggybacked sidebar refresh now fires WITHOUT being
+     awaited, before the chat's own `Promise.all([peek, medusa, status])` -- a slow sidebar
+     read (its own `/api/projects`/engine-health calls) no longer delays the chat's 3-second
+     peek update.
+  2. **`loadProjects`/`memberIndicators`**: `lib/projects.js` returns `_unknownSession`
+     (`session.active === null`) when a single `tmux list-sessions` poll times out (#900) --
+     a transient read failure, never evidence the session stopped. `loadProjects` now
+     preserves a project's FULL previous `session` across such a poll if it was last known
+     live; `memberIndicators` separately treats `active === null` as live too, with its own
+     `attention` reason ("tmux status check timed out") rather than dropping `sessionActive`
+     to `false` -- a transient timeout no longer flashes the fleet offline or shows
+     "▶ Start Fleet" on a session that is really still running.
+  3. **`deliverChat`**: calls `settle()` (clearing the optimistic "Sending…" bubble)
+     immediately after `recordUserEvent`, before `await loadConversation(...)` -- the bubble
+     no longer sits stuck through the conversation reload's own 5 requests.
+  4. **`extractLiveTurns`/`turnKind`**: a Switchboard wake now triggers ONLY from a typed
+     prompt line, or a bare notice line OUTSIDE an ongoing reply block -- a reply line that
+     merely mentions `[TangleClaw Switchboard]` in its own prose is never misread as a fresh
+     incoming wake. `MILESTONE_TEXT` widened to also match a Gate closeout, "ready to kick
+     off", or an invitation to proceed ("would you like me to"/"shall I"/"how would you like
+     to proceed") so these surface in chat by default after a wake.
+  5. **`public/sw.js`**: `CACHE_NAME` bumped `tangleclaw-v3-84` -> `tangleclaw-v3-85`.
 
 ## 2026-11-29 — Grok indented-composer border stripping and opening-screen idle deadlock, Car V672-W1-A
 
