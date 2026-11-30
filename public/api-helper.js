@@ -5790,7 +5790,15 @@
           <select id="${p}EngineSelect"></select>
         </label>
         <label class="advisor-settings-field">Model
-          <input type="text" id="${p}ModelInput" placeholder="(engine default)" autocomplete="off">
+          <input type="text" id="${p}ModelInput" placeholder="(engine default)" autocomplete="off" list="${p}ModelPresetList">
+          <datalist id="${p}ModelPresetList">
+            <option value="claude-haiku-4-5">
+            <option value="haiku">
+            <option value="claude-sonnet-4-6">
+            <option value="sonnet">
+            <option value="grok-4.7">
+            <option value="gpt-5.4-mini">
+          </datalist>
         </label>
         <label class="advisor-settings-check">
           <input type="checkbox" id="${p}AutoStart"> Auto-start with the server

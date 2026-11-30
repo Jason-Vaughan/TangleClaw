@@ -5509,7 +5509,9 @@ async function _loadEngineInventorySection() {
       <label class="form-label" for="gsEngineInventorySelect">Engine</label>
       <select class="form-select" id="gsEngineInventorySelect">${tcEngineInventoryOptions(rows, selectedId, esc)}</select>
     </div>
-    <div id="gsEngineInventoryBody">${renderEngineInventorySummary(rows[0])}</div>`;
+    <div id="gsEngineInventoryBody">${renderEngineInventorySummary(rows[0])}</div>
+    <div class="form-group" id="gsEngineModelEffortPanel"></div>
+    <div class="form-group" id="gsAdvisorQuickConfigCard"></div>`;
 
   // `.onchange`, not `addEventListener`: this container's own innerHTML
   // reset above already gives every open a fresh node under the current
@@ -5520,7 +5522,97 @@ async function _loadEngineInventorySection() {
     if (e.target.id !== 'gsEngineInventorySelect') return;
     const row = rows.find((r) => r.id === e.target.value);
     document.getElementById('gsEngineInventoryBody').innerHTML = renderEngineInventorySummary(row);
+    _loadEngineModelEffortPanel(row.id);
   };
+  _loadEngineModelEffortPanel(selectedId);
+  _loadAdvisorQuickConfigCard();
+}
+
+/**
+ * Global AI Parameters (#3419): the selected engine's model & reasoning
+ * effort roster, so the operator can see and test every engine's available
+ * sub-models and effort levels directly in Engines & Quotas rather than
+ * only seeing a static summary.
+ * @param {string} engineId
+ * @returns {Promise<void>}
+ */
+async function _loadEngineModelEffortPanel(engineId) {
+  const panel = document.getElementById('gsEngineModelEffortPanel');
+  if (!panel) return;
+  const models = await api(`/api/engines/${encodeURIComponent(engineId)}/models`);
+  if (!models || !Array.isArray(models.models) || models.models.length === 0) {
+    panel.innerHTML = '<div class="form-hint">No model roster for this engine.</div>';
+    return;
+  }
+  const modelOptions = models.models.map((m) => `<option value="${esc(m.id)}"${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
+  panel.innerHTML = `
+    <label class="form-label" for="gsEngineModelSelect">Model</label>
+    <select class="form-select" id="gsEngineModelSelect">${modelOptions}</select>
+    <div id="gsEngineEffortBody"></div>`;
+  const modelSelect = document.getElementById('gsEngineModelSelect');
+  const loadEffort = () => _loadEngineEffortSelector(engineId, modelSelect.value);
+  modelSelect.addEventListener('change', loadEffort);
+  loadEffort();
+}
+
+/**
+ * The selected engine/model's reasoning-effort roster (#3419's effort axis),
+ * re-read every time the model changes since a `perModel` engine's levels
+ * depend on which model is selected.
+ * @param {string} engineId
+ * @param {string} modelId
+ * @returns {Promise<void>}
+ */
+async function _loadEngineEffortSelector(engineId, modelId) {
+  const body = document.getElementById('gsEngineEffortBody');
+  if (!body) return;
+  const effort = await api(`/api/engines/${encodeURIComponent(engineId)}/effort?model=${encodeURIComponent(modelId)}`);
+  if (!effort || !Array.isArray(effort.levels) || effort.levels.length === 0) {
+    body.innerHTML = '<div class="form-hint">No reasoning-effort levels for this engine/model.</div>';
+    return;
+  }
+  const effortOptions = effort.levels.map((lvl) => `<option value="${esc(lvl.id)}"${lvl.id === effort.defaultLevel ? ' selected' : ''}${lvl.available ? '' : ' disabled'}>${esc(lvl.label)}${lvl.available ? '' : ' (unavailable)'}</option>`).join('');
+  body.innerHTML = `
+    <label class="form-label" for="gsEngineEffortSelect">Reasoning effort</label>
+    <select class="form-select" id="gsEngineEffortSelect">${effortOptions}</select>`;
+}
+
+/** Lightweight model presets offered for the Advisor (#3419). */
+const ADVISOR_MODEL_PRESETS = ['claude-haiku-4-5', 'haiku', 'claude-sonnet-4-6', 'sonnet', 'grok-4.7', 'gpt-5.4-mini'];
+
+/**
+ * The Advisor (Morpheus 🕶️ / Discord AI) quick-config card, right inside
+ * Engines & Quotas (#3419): a lightweight sub-model preset picker plus the
+ * Discord Advisor's current running status, so the operator can pick a
+ * lightweight model for it with one click.
+ * @returns {Promise<void>}
+ */
+async function _loadAdvisorQuickConfigCard() {
+  const card = document.getElementById('gsAdvisorQuickConfigCard');
+  if (!card) return;
+  const [settings, status] = await Promise.all([api('/api/advisor/settings'), api('/api/advisor/status')]);
+  if (!settings) {
+    card.innerHTML = `<div class="form-hint">Could not load Advisor settings: ${esc(api.lastError || 'unknown error')}</div>`;
+    return;
+  }
+  const current = settings.model || '';
+  const presetOptions = ADVISOR_MODEL_PRESETS.map((id) => `<option value="${esc(id)}"${id === current ? ' selected' : ''}>${esc(id)}</option>`).join('');
+  const statusText = status && status.exists === true ? 'running' : status && status.exists === false ? 'not running' : 'unknown';
+  card.innerHTML = `
+    <div class="form-label">Advisor (Morpheus 🕶️ / Discord AI)</div>
+    <div class="form-hint">Status: ${esc(statusText)}.</div>
+    <label class="form-label" for="gsAdvisorModelPreset">Lightweight model</label>
+    <input type="text" class="form-input" id="gsAdvisorModelPreset" list="gsAdvisorModelPresetList" value="${esc(current)}">
+    <datalist id="gsAdvisorModelPresetList">${presetOptions}</datalist>
+    <button type="button" class="btn btn-small" id="gsAdvisorModelPresetSaveBtn">Save</button>
+    <div class="form-hint" id="gsAdvisorModelPresetHint" aria-live="polite"></div>`;
+  const saveBtn = document.getElementById('gsAdvisorModelPresetSaveBtn');
+  saveBtn.addEventListener('click', async () => {
+    const input = document.getElementById('gsAdvisorModelPreset');
+    const hint = document.getElementById('gsAdvisorModelPresetHint');
+    const result = await apiMutate('/api/advisor/settings', 'POST', { model: input.value.trim() || null });
+    hint.textContent = result ? 'Saved — takes effect on the Advisor\'s next launch.' : (api.lastError || 'Could not save.');
+  });
 }
 
 async function _loadAccountSection() {
@@ -5859,6 +5951,11 @@ async function _loadCredentialSection() {
  * Open the global settings modal, loading current config values.
  */
 function openGlobalSettings() {
+  // #3420: capture the route being opened over, unless it's itself a
+  // #settings/* deep link (that case already restores correctly today, by
+  // leaving the hash alone / stripping it to bare on close).
+  _gsReturnHash = window.location.hash.startsWith(GS_HASH_PREFIX) ? '' : window.location.hash;
+
   const c = state.config || {};
   const body = document.getElementById('globalSettingsBody');
 
@@ -6272,6 +6369,17 @@ function closeGlobalSettings() {
   if (typeof window.tcForgetOperatorBridge === 'function') {
     window.tcForgetOperatorBridge(document.getElementById('gsOperatorBridgeSection'));
   }
+  // #3420: closing (or saving, which calls this) from a route Settings was
+  // opened OVER restores that exact route instead of dropping to bare —
+  // v6 Fleet View (or wherever the operator was) stays put with zero
+  // reload, since replaceState alone fires no hashchange/navigation.
+  if (_gsReturnHash) {
+    if (window.location.hash !== _gsReturnHash && typeof window.history.replaceState === 'function') {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search + _gsReturnHash);
+    }
+    _gsReturnHash = '';
+    return;
+  }
   // #3319: drop the deep-link hash on close, same as it was never opened —
   // leaving it would make a page reload (or a bookmark/share of the URL)
   // silently reopen Global Settings to whatever category was last shown.
@@ -6288,6 +6396,13 @@ function closeGlobalSettings() {
 const GS_CATEGORIES = ['general', 'storage', 'engines', 'security', 'backups', 'bridge'];
 const GS_HASH_PREFIX = '#settings/';
 let gsActiveCategory = 'general';
+// #3420: the route Global Settings was opened OVER, when that route is not
+// itself a #settings/* deep link (e.g. #v6, #conversation/...) -- captured
+// so _gsShowCategory never clobbers it and closeGlobalSettings/
+// saveGlobalSettings (which calls close) can restore it, keeping the
+// operator in v6 Fleet View with zero reload rather than dropping back to
+// Classic View.
+let _gsReturnHash = '';
 
 /** Which Global Settings category a deep-link hash names, or null (#3319). */
 function _gsActiveCategoryFromHash() {
@@ -6320,6 +6435,11 @@ function _gsShowCategory(category) {
     item.classList.toggle('is-active', isActive);
     item.setAttribute('aria-pressed', isActive ? 'true' : 'false');
   });
+  // #3420: Settings opened OVER a non-settings route (v6 Fleet View, a
+  // conversation deep link, ...) must never have that route clobbered by a
+  // #settings/* write -- only a page genuinely opened via a #settings/*
+  // deep link gets its hash updated per category.
+  if (_gsReturnHash) return;
   const next = `${GS_HASH_PREFIX}${cat}`;
   if (window.location.hash !== next && typeof window.history.replaceState === 'function') {
     window.history.replaceState(null, '', next);

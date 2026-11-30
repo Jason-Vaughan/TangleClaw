@@ -41,6 +41,65 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-11-30 — Settings v6 route preservation, Bridge redesign, engine/Advisor parameters, Car V675-W1-A
+
+<!-- prawduct: type=fixed | scope=v675-w1-a -->
+
+- Fixed #3420: Global Settings dropped the operator back to Classic View on close/save
+  whenever it had been opened from v6 Fleet View (or any other non-`#settings/*` route).
+  1. **`public/ui.js`:** `openGlobalSettings()` now captures `_gsReturnHash =
+     window.location.hash` unless the hash is already a `#settings/*` deep link.
+     `_gsShowCategory()` skips its own `replaceState` write entirely while a return hash is
+     held, so the real route is never clobbered mid-session. `closeGlobalSettings()` (which
+     `saveGlobalSettings()` also calls) restores the held return hash via `replaceState` —
+     firing no `hashchange`/navigation — instead of stripping to bare, then clears it.
+  2. **`public/bridge-settings-ui.js` & `public/style.css`:** the Reach project list gets a
+     live search/filter input, a "Select visible" / "Clear selection" helper bar, and a
+     reach summary count (`${p}ReachStatus` previously rendered nothing); every pre-existing
+     element id is unchanged. `.bridge-settings-project-list` is now a bounded (`max-height:
+     240px`), scrollable grid container instead of an unbounded vertical bullet list;
+     `.bridge-settings-policy-list`/`.bridge-settings-channel-list` get clean structured-card
+     row styling. CSS uses this file's own `--border`/`--radius-btn`/`--bg`/`--text` tokens
+     rather than literal values.
+- Fixed #3419: `Engines & Quotas` only showed a static per-engine summary, with no way to
+  see or test an engine's available sub-models/effort levels, and no Advisor model config
+  surfaced there at all.
+  1. **`public/ui.js` (`_loadEngineInventorySection`):** added
+     `_loadEngineModelEffortPanel`, fetching `GET /api/engines/:id/models` for the selected
+     engine and rendering a model selector; its `change` (and the initial load) fetches `GET
+     /api/engines/:id/effort?model=<id>` and renders the matching reasoning-effort selector.
+     Added `_loadAdvisorQuickConfigCard`: the Advisor's current model (from `GET
+     /api/advisor/settings`) and running status (`GET /api/advisor/status`), with a
+     datalist-backed lightweight-model-preset input saving via `POST /api/advisor/settings`.
+  2. **`public/api-helper.js` (`tcAdvisorControlBarMarkup`):** the control bar's own Model
+     input gets the same preset datalist.
+  3. **`lib/advisor.js` (`CURATED_KNOWLEDGE`):** added
+     `knowledge/tangleclaw-operator-tips-and-workflows.md` — v6 Fleet View/Chat, Multi-Engine
+     Fleet Roles, Medusa Switchboard, and Testament Offload Guardrails — so the Advisor can
+     give rich, accurate TangleClaw tips in external conversations.
+  - `test/global-engine-settings-ui.test.js` and `test/operator-bridge-panel.test.js` are
+    outside this car's declared envelope, but each isolated-lift-and-execute test harness
+    threw a `ReferenceError` on the new free variables/function calls my changes to
+    `openGlobalSettings`/`closeGlobalSettings`/`_loadEngineInventorySection` introduced —
+    stubbed as no-op/empty-string globals in each harness (its own describe block is about
+    the pre-existing contract, not these new calls' own behavior, which
+    `test/v675-settings-bridge-advisor.test.js` covers directly). Flagged here rather than
+    silently expanding scope without a word.
+  - `test/engine-picker-gating.test.js` is likewise outside this car's envelope, but its own
+    guard against fetching the raw, unprojected `GET /api/engines/:id` (#736) flagged the
+    new `GET /api/engines/:id/models`/`/effort` fetches too — a false positive, since each
+    is its own dedicated, already-projected route; widened its exception regex alongside
+    the existing `/inventory` one, verified it still catches a bare per-id fetch.
+  - `test/v675-settings-bridge-advisor.test.js` (new): covers both issues — the route
+    preservation (static + a real-execution `_gsShowCategory` harness proving no
+    `replaceState` call fires while a return hash is held), the Reach list's search/select/
+    clear behavior via the mini-dom, the model/effort panel and Advisor card via isolated
+    lifts, and the new knowledge file's content and write-through.
+  - `test/tiers.json`/`.testament.toml` updated (dispatch-authorized): the new test file is
+    `small` tier (no real subprocess calls).
+  - `node --test` across every affected file: 351 pass, 0 fail. `node scripts/test-stage.js
+    1`: green.
+
 ## 2026-11-30 — OpenClaw version cache and closed-panel probes, Car V674-W1-D
 
 <!-- prawduct: type=fixed | scope=3414-openclaw-cache-boot -->

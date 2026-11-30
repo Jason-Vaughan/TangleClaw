@@ -1026,11 +1026,16 @@ describe('the Operator Bridge panel (#2031)', () => {
         document: { getElementById: (id) => (id === 'globalSettingsModal' ? { classList: { remove() {} } } : { id }) },
         tcForgetOperatorBridge: (el) => cleared.push(el.id),
         // #3319: closeGlobalSettings also drops its deep-link hash via
-        // these two free references — stubbed here, as a null/no-op hash,
+        // these free references — stubbed here, as a null/no-op hash,
         // so this isolated lift of closeGlobalSettings ALONE still runs;
         // the real behavior of _gsActiveCategoryFromHash/the hash-clearing
         // branch is covered directly in test/global-settings-workspace-ui.test.js.
-        _gsActiveCategoryFromHash: () => null
+        _gsActiveCategoryFromHash: () => null,
+        // #3420: the route-restore free variable, stubbed empty so this
+        // isolated lift takes the SAME #3319 branch it always did; its own
+        // real behavior is covered directly in
+        // test/global-settings-workspace-ui.test.js.
+        _gsReturnHash: ''
       };
       page.window = page;
       page.history = { replaceState: () => {} };
