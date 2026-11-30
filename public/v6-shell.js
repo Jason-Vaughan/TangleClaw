@@ -2778,6 +2778,9 @@
     // boundary, rather than inside extraction logic a single-line fixture
     // already pins the simpler behavior of.
     const suggestedPrompt = !chat.hoodInteractive && live && typeof live.suggestedPrompt === 'string' ? live.suggestedPrompt : null;
+    // #3417: the CLI is holding a prompt until Alt+M. The button is omitted
+    // when the flag is absent or false.
+    const showQueuedSend = Boolean(live && live.queuedInputPending);
     const draftEmpty = !chat.draft;
     const placeholder = (draftEmpty && suggestedPrompt)
       ? `${suggestedPrompt}  (Tab to accept)`
@@ -2797,7 +2800,7 @@
     const offlineBody = !liveSession
       ? (chat.viewingOfflineHistory ? offlineHistoryMarkup(chat) : offlineHeroMarkup(name, chat))
       : null;
-    return `<section class="v6-conversation v6-chat" aria-label="Conversation — ${escapeHtml(name)}">
+    return `<section id="v6ChatView" class="v6-conversation v6-chat" aria-label="Conversation — ${escapeHtml(name)}">
       <header class="v6-chat-header">
         <h2 class="v6-detail-title">${escapeHtml(title)}</h2>
         <div class="v6-chat-identity">${showFleetButton}
@@ -2907,6 +2910,9 @@
         </div>
         <div class="v6-chat-composer-actions">
           <input type="file" id="v6ChatFileInput" class="v6-chat-file-input" multiple hidden>
+          ${showQueuedSend ? `<button type="button" id="v6ChatSendImmediately" class="btn btn-secondary v6-chat-send-immediately" data-action="send-queued-immediately"${boxDisabled}
+            title="Send the CLI-queued prompt now (Alt+M)"
+            aria-label="Send Immediately (Alt+M)"><span aria-hidden="true">⚡</span> Send Immediately (Alt+M)</button>` : ''}
           <button type="button" id="v6ChatForceSend" class="btn btn-secondary v6-chat-force-send"${boxDisabled}
             title="Send now, even while a reply or another send is in flight (Ctrl/Cmd+Shift+Enter)"
             aria-label="Force send: send now, even while a reply or another send is in flight"><span aria-hidden="true">⚡</span> Force</button>
@@ -2990,7 +2996,17 @@
     /^Off by default\.\s*Opt-in to allow\b/i,
     /^Read Terms and Privacy Policy\.?\s*$/i,
     /^╰.*╯\s*$/,
-    /Shift\+Tab:mode\b|Ctrl\+x:shortcuts\b/i
+    /Shift\+Tab:mode\b|Ctrl\+x:shortcuts\b/i,
+    // #3421: Grok's Tasks/Queued tray, braille or glyph task rows, the
+    // compaction marker, and the composer's own shortcut footer.
+    /^▾\s+(?:Tasks|Queued)\s+\d+\b/i,
+    /^[\u2800-\u28FF:⋅⸬]\s+Run\b/,
+    /^▲\s*$/,
+    /^Context compacted:\s*[\d.]+k\s*→\s*[\d.]+k\s+tokens\b/i,
+    /Enter:send now\b|Ctrl\+;?:queue\b|Ctrl\+b:send to bg\b/i,
+    // #3421: a live `┃ ◆ Thinking…` header on any engine. Grok's whole
+    // `┃` box is also in LIVE_ENGINE_NOISE.grok, which runs first.
+    /^\u2503\s*(?:◆\s+Thinking|…|$)/
   ]);
 
   /**
@@ -3018,7 +3034,9 @@
     // Antigravity's "▸ Thought" above) — follow-up fix moved it to the
     // generic completed-turn-recap check further down, which runs before
     // this table is ever consulted, so an entry here would be unreachable.
-    grok: [/^◈\s+/]
+    // #3421: Grok's live reasoning box is a heavy vertical bar (`┃`, U+2503)
+    // on every line of the block, including the lines under the header.
+    grok: [/^◈\s+/, /^\u2503(?:\s|$)/]
   });
 
   /**
@@ -3168,7 +3186,9 @@
    * @returns {boolean}
    */
   function fitsNotice(text) {
-    const flat = String(text).replace(/\s+/g, '');
+    // #3421: Grok truncates a wrapped wake with a trailing `…`. That mark
+    // is not part of the notice, so it is dropped before the prefix match.
+    const flat = String(text).replace(/\s+/g, '').replace(/\u2026+$/g, '');
     return NOTICE_TEMPLATES.some(({ parts, slots }) => {
       // [part, offset in it, characters taken by the slot after it]
       let states = [[0, 0, 0]];
@@ -3386,6 +3406,8 @@
     // #3413 D2: the CLI's own dimmed ghost suggestion for the next prompt,
     // if this read's lines show one — never a submitted turn or a question.
     let suggestedPrompt = null;
+    // #3417: true once this read shows a CLI-queued prompt (alt+m or a busy `▸` row).
+    let queuedInputPending = false;
     // #3413 D2 rule (b): whether the MOST RECENT prompt match was also the
     // very last raw line in this read — "no assistant reply, tool call, or
     // busy spinner after it IN LINES" (PM Ruling V674-R2), checked against
@@ -3614,7 +3636,12 @@
         block = null;
       }
       const prompt = LIVE_PROMPT.exec(text);
-      const promptText = prompt && !promptBlockedByIndent ? prompt[1].trim() : '';
+      // #3421: strip Grok's right-aligned clock BEFORE the switchboard check.
+      // The old strip ran only on the user-echo path, after this branch had
+      // already stored "1:09 PM" inside the wake text.
+      let promptBody = prompt && !promptBlockedByIndent ? prompt[1] : '';
+      if (engine === 'grok' && promptBody) promptBody = promptBody.replace(/ {2,}\d{1,2}:\d{2}\s*[AP]M\s*$/i, '');
+      const promptText = promptBody.trim();
       // #3405: an assistant REPLY line that merely mentions "[TangleClaw
       // Switchboard]" in its own prose (recapping what it read, say) is not
       // a genuine wake — only a typed prompt line (promptText) or a bare
@@ -3639,16 +3666,9 @@
         // a LATER prompt match (a genuinely new turn) always supersedes an
         // earlier one's own last-line status.
         promptWasLastLine = idx === linesArr.length - 1;
-        // #3374 (R-Gate R2, PRR-B): Grok's own echoed prompt row carries a
-        // right-aligned trailing wall-clock time ("fix the button
-        // 2:34 PM") no other engine's prompt echo does — stripped before
-        // `said` becomes the recognized user text, never kept as part of
-        // it. Requires 2+ spaces of real right-column padding, same as
-        // the assistant/thought-line strip below, so a genuine user
-        // prompt that happens to end in a single-space time ("schedule
-        // this for 8:43 PM") is never mistaken for the chrome and loses
-        // its own real content.
-        const said = (engine === 'grok' ? prompt[1].replace(/ {2,}\d{1,2}:\d{2}\s*[AP]M\s*$/i, '') : prompt[1]).trim();
+        // #3374 / #3421: Grok's trailing clock was stripped into promptText
+        // above, before the switchboard check, so `said` is that same text.
+        const said = promptText;
         // An empty prompt is the input box the engine always draws, not the
         // operator speaking: it neither ends nor starts anything. Codex's
         // own input box is never empty -- it draws its placeholder text
@@ -3772,7 +3792,12 @@
       // already set (same fallback pattern `esc to (cancel|interrupt)`
       // below uses), or falls back to a generic one so a read landing on
       // just this line still shows busy.
-      if (LIVE_QUEUED_INPUT_RE.test(text)) { activity = activity || 'Working…'; return; }
+      if (LIVE_QUEUED_INPUT_RE.test(text) || /\(alt\+m to send immediately\)/i.test(text)) {
+        // #3417: the CLI is holding the operator's next prompt.
+        queuedInputPending = true;
+        activity = activity || 'Working…';
+        return;
+      }
       if (LIVE_BUSY.test(text) && !/Thought for/i.test(text)) {
         if (/^esc to (cancel|interrupt)\b/i.test(text)) {
           // #3181: a menu's own cancel hint never reads as busy; otherwise
@@ -3788,6 +3813,9 @@
         activity = text.replace(/^[✶✻✽✢⠀-⣿\s]+/, '')
           .replace(/\s*\(?esc to (cancel|interrupt)\)?/i, '')
           .replace(/^●\s*\[\d{1,2}:\d{2}:\d{2}\]\s*/, '').replace(/\s*running\s*$/i, '')
+          // #3421: Grok pads a token counter and a stop chip into the same line.
+          .replace(/ {2,}(?:\d+[hms0-9.]*\s+)?\u21e3[\d.]+k?(?:\s*\[[^\]]+\])*\s*$/i, '')
+          .replace(/\s*\[(?:↓\]\[)?stop\]\s*$/i, '')
           .trim() || 'Working…';
         return;
       }
@@ -3816,6 +3844,9 @@
       }
       // Chrome and boilerplate are dropped, but do not swallow what follows.
       if (LIVE_NOISE.some((re) => re.test(text))) {
+        // #3417: a `▸` preview is the queued prompt only while this turn is
+        // still busy. The alt+m hint is handled above and never reaches here.
+        if (activity && /^▸\s+(?!Thought\b)/.test(text)) queuedInputPending = true;
         if (MEDUSA_SEND.test(text)) switchboard.push({ dir: 'out', text, to: medusaSendTarget(text) });
         if (MEDUSA_READ_SYNC.test(text)) switchboard.push({ dir: 'in', text });
         block = null;
@@ -3956,6 +3987,9 @@
     // direct property read (result.suggestedPrompt, from production code
     // or this file's own new tests) is completely unaffected.
     Object.defineProperty(result, 'suggestedPrompt', { value: suggestedPrompt, enumerable: false, configurable: true });
+    // #3417: non-enumerable for the same reason as suggestedPrompt — existing
+    // deepStrictEqual fixtures must not see a new field.
+    Object.defineProperty(result, 'queuedInputPending', { value: Boolean(queuedInputPending), enumerable: false, configurable: true });
     return result;
   }
 
@@ -7213,7 +7247,15 @@
         return live;
       }
       wait.reads += 1;
-      return Object.assign({ turns: [], question: null }, live, { activity: 'Working' });
+      // #3417: Object.assign copies only enumerable fields, which would drop
+      // the non-enumerable queued-input flag this read already proved.
+      const carried = Object.assign({ turns: [], question: null }, live, { activity: 'Working' });
+      if (live && Object.prototype.hasOwnProperty.call(live, 'queuedInputPending')) {
+        Object.defineProperty(carried, 'queuedInputPending', {
+          value: Boolean(live.queuedInputPending), enumerable: false, configurable: true
+        });
+      }
+      return carried;
     }
 
     /**
@@ -10369,6 +10411,62 @@
     }
 
     /**
+     * The live conversation's project name, or '' when no session is active.
+     * @returns {string}
+     */
+    function activeChatProjectName() {
+      const view = detail && detail.kind === 'conversation' && detail.view ? detail.view : null;
+      if (!view || view.sessionId == null || !view.project) return '';
+      return String(view.project.name || '');
+    }
+
+    /**
+     * Whether a keydown is Option+M / Alt+M, including the `µ` macOS types
+     * when the browser does not report the chord as KeyM (#3417).
+     * @param {KeyboardEvent|null} evt
+     * @returns {boolean}
+     */
+    function isAltM(evt) {
+      if (!evt || !evt.altKey) return false;
+      return evt.code === 'KeyM' || evt.key === 'm' || evt.key === 'M' || evt.key === 'µ';
+    }
+
+    /**
+     * Force-deliver the CLI-queued prompt (#3417). Escape then `m` is the
+     * sequence Option+M is supposed to send and does not, on macOS.
+     * Posts `{ keys: ['Escape', 'm'] }` to `POST /api/sessions/:name/keys`.
+     * That route is not on this server, and this car cannot add it, so a
+     * response that is not ok falls back to the command route: allowlisted
+     * `rawKey: 'Escape'`, then the letter m with enter false.
+     * This does not read a new shell callback. Every `options.on*` name
+     * this file consumes has to be wired in `public/ui.js`, which is
+     * outside this car (#3258).
+     * @param {string} name - The session's project name.
+     * @returns {void}
+     */
+    function sendQueuedImmediately(name) {
+      const projectName = String(name || '');
+      if (!projectName) return;
+      const keys = ['Escape', 'm'];
+      const fetchImpl = typeof options.fetch === 'function' ? options.fetch
+        : (typeof fetch === 'function' ? fetch : null);
+      if (!fetchImpl) return;
+      const post = (url, body) => fetchImpl(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const enc = encodeURIComponent(projectName);
+      Promise.resolve(post(`/api/sessions/${enc}/keys`, { keys })).then((res) => {
+        if (res && res.ok) return null;
+        return post(`/api/sessions/${enc}/command`, { rawKey: 'Escape' })
+          .then(() => post(`/api/sessions/${enc}/command`, { command: 'm', enter: false }));
+      }).catch(() => {
+        // prawduct:allow prawduct/broad-except -- a failed force-send leaves the live pane exactly as it was; nothing downstream depends on this outcome
+      });
+    }
+
+    /**
      * Dispatch Under the Hood's Interactive CLI Mode (#3135): the page's
      * own `options.onHoodCommand`, when it wires one, is the one true
      * path. Until Wave 2 adds that 1-line callback to `public/ui.js` (PM
@@ -10808,6 +10906,23 @@
       }
       const force = doc.getElementById('v6ChatForceSend');
       if (force) force.addEventListener('click', () => submitChat(true));
+      const sendImmediately = doc.getElementById('v6ChatSendImmediately');
+      if (sendImmediately) {
+        sendImmediately.addEventListener('click', () => {
+          const name = activeChatProjectName();
+          if (name) sendQueuedImmediately(name);
+        });
+      }
+      const chatView = doc.getElementById('v6ChatView');
+      if (chatView) {
+        chatView.addEventListener('keydown', (evt) => {
+          if (!isAltM(evt)) return;
+          const name = activeChatProjectName();
+          if (!name) return;
+          if (typeof evt.preventDefault === 'function') evt.preventDefault();
+          sendQueuedImmediately(name);
+        });
+      }
       const autoPreviewBtn = doc.getElementById('v6ChatAutoPreview');
       if (autoPreviewBtn) {
         autoPreviewBtn.addEventListener('click', () => {
