@@ -300,8 +300,15 @@ describe('openclaw-version (#296)', () => {
 
   describe('checkUpdateAvailable (#297)', () => {
     const conn = (over = {}) => ({ id: 'cu1', host: 'h', sshUser: 'u', sshKeyPath: '~/.ssh/k', instanceDir: '~/openclaw', ...over });
-    beforeEach(() => { ocv._cache.clear(); ocv._inflight.clear(); });
-    afterEach(() => { ocv._internal.execAsync = execAsync; ocv._cache.clear(); ocv._inflight.clear(); });
+    // #3406: _latestTagCache is GLOBAL (one GHCR image, every connection), so
+    // it must be reset the same as _cache/_inflight — otherwise a test that
+    // exercises the real default GHCR fetcher can silently short-circuit on
+    // a value a PRIOR test already cached, never reaching its own fetchImpl.
+    beforeEach(() => { ocv._cache.clear(); ocv._inflight.clear(); ocv._latestTagCache.tag = null; ocv._latestTagCache.fetchedAt = 0; });
+    afterEach(() => {
+      ocv._internal.execAsync = execAsync; ocv._cache.clear(); ocv._inflight.clear();
+      ocv._latestTagCache.tag = null; ocv._latestTagCache.fetchedAt = 0;
+    });
 
     it('combines the current (SSH-read) version with an explicit latestTag', async () => {
       ocv._internal.execAsync = async () => ({ stdout: 'OPENCLAW_IMAGE=openclaw:2026.5.27' });
@@ -377,11 +384,53 @@ describe('openclaw-version (#296)', () => {
         ocv._internal.fetchImpl = origFetch;
       }
     });
+
+    it('#3406: short-circuits with no GHCR call at all when currentVersion could not be read', async () => {
+      let fetchCalls = 0;
+      const origFetch = ocv._internal.fetchImpl;
+      ocv._internal.execAsync = async () => { throw Object.assign(new Error('boom'), { stderr: 'unreachable' }); };
+      ocv._internal.fetchImpl = async (...args) => { fetchCalls++; return origFetch(...args); };
+      try {
+        const r = await ocv.checkUpdateAvailable(conn({ id: 'cu5' }));
+        assert.equal(r.currentVersion, null);
+        assert.equal(r.latestVersion, null);
+        assert.equal(r.updateAvailable, false);
+        assert.equal(r.comparable, false);
+        assert.equal(fetchCalls, 0, 'the GHCR fetcher is never reached for an offline host');
+      } finally {
+        ocv._internal.fetchImpl = origFetch;
+      }
+    });
+
+    it('#3406: the short-circuit still honors an explicit latestTag when currentVersion is null', async () => {
+      ocv._internal.execAsync = async () => { throw Object.assign(new Error('boom'), { stderr: 'unreachable' }); };
+      const r = await ocv.checkUpdateAvailable(conn({ id: 'cu6' }), { latestTag: '2026.5.28' });
+      assert.equal(r.currentVersion, null);
+      assert.equal(r.latestVersion, '2026.5.28', 'an explicitly given tag is never discarded by the short-circuit');
+      assert.equal(r.comparable, false, 'still not comparable -- there is no current version to compare against');
+    });
+
+    it('#3406: a test-injected fetchLatestTagImpl still runs even when currentVersion is null, bypassing the short-circuit', async () => {
+      let called = false;
+      ocv._internal.execAsync = async () => { throw Object.assign(new Error('boom'), { stderr: 'unreachable' }); };
+      const r = await ocv.checkUpdateAvailable(conn({ id: 'cu7' }), {
+        fetchLatestTagImpl: async () => { called = true; return '2026.5.28'; }
+      });
+      assert.equal(called, true, 'an injected implementation must still be reachable for its own tests');
+      assert.equal(r.currentVersion, null);
+      assert.equal(r.latestVersion, '2026.5.28');
+      assert.equal(r.comparable, false);
+    });
   });
 
   describe('_fetchLatestGhcrTag (#297)', () => {
     const origFetch = ocv._internal.fetchImpl;
-    afterEach(() => { ocv._internal.fetchImpl = origFetch; });
+    // #3406: every test here calls _fetchLatestGhcrTag() with no opts (so
+    // force is never set) and asserts on its OWN fetchImpl's result — the
+    // cache must be cold before each one, or it silently answers from a
+    // prior test's cached tag without calling fetchImpl at all.
+    beforeEach(() => { ocv._latestTagCache.tag = null; ocv._latestTagCache.fetchedAt = 0; });
+    afterEach(() => { ocv._internal.fetchImpl = origFetch; ocv._latestTagCache.tag = null; ocv._latestTagCache.fetchedAt = 0; });
 
     it('picks the highest comparable tag, ignoring non-version tags like latest/qmd', async () => {
       ocv._internal.fetchImpl = async (url) => {
@@ -452,6 +501,63 @@ describe('openclaw-version (#296)', () => {
     it('resolves null (never rejects) on a network error or timeout', async () => {
       ocv._internal.fetchImpl = async () => { throw new Error('fetch failed'); };
       assert.equal(await ocv._fetchLatestGhcrTag(), null);
+    });
+
+    it('#3406: caches the result -- a second call within TTL_MS never calls fetchImpl again', async () => {
+      let calls = 0;
+      ocv._internal.fetchImpl = async (url) => {
+        calls++;
+        if (url.includes('/token')) return { ok: true, json: async () => ({ token: 'tok' }) };
+        return { ok: true, json: async () => ({ tags: ['2026.5.27', '2026.5.28'] }) };
+      };
+      assert.equal(await ocv._fetchLatestGhcrTag(), '2026.5.28');
+      const callsAfterFirst = calls;
+      assert.equal(await ocv._fetchLatestGhcrTag(), '2026.5.28', 'the cached value, not a fresh fetch');
+      assert.equal(calls, callsAfterFirst, 'fetchImpl was not called again');
+    });
+
+    it('#3406: force: true bypasses the cache and re-fetches', async () => {
+      let calls = 0;
+      ocv._internal.fetchImpl = async (url) => {
+        calls++;
+        if (url.includes('/token')) return { ok: true, json: async () => ({ token: 'tok' }) };
+        return { ok: true, json: async () => ({ tags: ['2026.5.28'] }) };
+      };
+      await ocv._fetchLatestGhcrTag();
+      const callsAfterFirst = calls;
+      await ocv._fetchLatestGhcrTag({ force: true });
+      assert.ok(calls > callsAfterFirst, 'force bypassed the still-fresh cache and fetched again');
+    });
+
+    it('#3406: concurrent callers share one in-flight fetch -- fetchImpl runs only once', async () => {
+      let tokenCalls = 0;
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      ocv._internal.fetchImpl = async (url) => {
+        if (url.includes('/token')) { tokenCalls++; await gate; return { ok: true, json: async () => ({ token: 'tok' }) }; }
+        return { ok: true, json: async () => ({ tags: ['2026.5.28'] }) };
+      };
+      const first = ocv._fetchLatestGhcrTag();
+      const second = ocv._fetchLatestGhcrTag();
+      assert.equal(tokenCalls, 1, 'the second caller joined the first in-flight fetch rather than starting its own');
+      release();
+      const [a, b] = await Promise.all([first, second]);
+      assert.equal(a, '2026.5.28');
+      assert.equal(b, '2026.5.28');
+    });
+
+    it('#3406: invalidate() drops the cached GHCR tag, so the next call re-fetches', async () => {
+      let calls = 0;
+      ocv._internal.fetchImpl = async (url) => {
+        calls++;
+        if (url.includes('/token')) return { ok: true, json: async () => ({ token: 'tok' }) };
+        return { ok: true, json: async () => ({ tags: ['2026.5.28'] }) };
+      };
+      await ocv._fetchLatestGhcrTag();
+      const callsAfterFirst = calls;
+      ocv.invalidate('some-unrelated-connection-id');
+      await ocv._fetchLatestGhcrTag();
+      assert.ok(calls > callsAfterFirst, 'invalidate() reset the global GHCR cache, not just the invalidated connection');
     });
   });
 
