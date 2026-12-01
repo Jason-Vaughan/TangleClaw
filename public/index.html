@@ -12,6 +12,7 @@
        sheet on purpose: base look is shared, page overrides still win. -->
   <link rel="stylesheet" href="/shared-controls.css">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/tanglelens-stage.css">
   <link rel="stylesheet" href="/beacon.css">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" href="/logo-icon.png">
@@ -924,6 +925,8 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
     </div>
   </div>
 
+  <!-- Mounts only for ?tanglelens=presenter or ?tanglelens=audience (#3430). -->
+  <script src="/tanglelens-stage.js"></script>
   <script src="/api-helper.js"></script>
   <script src="/medusa-loops-ui.js"></script>
   <script src="/reconnect-policy.js"></script>
