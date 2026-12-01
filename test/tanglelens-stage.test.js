@@ -340,15 +340,18 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
   it('keeps a newer canonical snapshot when an older POST or stage event arrives later', async () => {
     const posts = [];
     let onStage = null;
+    let source = null;
+    let recovery = null;
     /**
      * @param {string} url
      */
     function RelaySource(url) {
+      source = this;
       this.url = url;
       this.addEventListener = (type, fn) => {
         if (type === 'stage') onStage = fn;
       };
-      this.close = () => {};
+      this.close = () => { this.closed = true; };
     }
     /**
      * @param {number} revision
@@ -374,8 +377,11 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
         })
       };
     }
-    const { stage } = mount(G, 'presenter', {
+    const { stage, timers } = mount(G, 'presenter', {
       relayFetch(url, init) {
+        if (recovery && init && init.method === 'GET') {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(recovery) });
+        }
         if (!init || init.method !== 'POST') return Promise.resolve({ ok: false });
         let resolve;
         const pending = new Promise((done) => { resolve = done; });
@@ -423,9 +429,147 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
         state: { revision: 1, lamport: 1, writerId: 'tanglelens-relay', sceneIndex: 2 }
       })
     });
+    assert.equal(stage.getState().epoch, 0);
+    assert.equal(stage.getState().revision, 4);
+    assert.equal(stage.getState().sceneIndex, 0);
+    recovery = {
+      authoritative: true,
+      epoch: 1,
+      revision: 1,
+      state: { revision: 1, lamport: 1, writerId: 'tanglelens-relay', sceneIndex: 2 }
+    };
+    const polls = timers.length;
+    source.onerror();
+    assert.equal(source.closed, true);
+    assert.equal(timers.length, polls + 1);
+    timers[timers.length - 1]();
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(stage.getState().epoch, 1);
     assert.equal(stage.getState().revision, 1);
     assert.equal(stage.getState().sceneIndex, 2);
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: 0,
+        revision: 9,
+        state: { revision: 9, lamport: 9, writerId: 'tanglelens-relay', sceneIndex: 0 }
+      })
+    });
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().sceneIndex, 2);
+    stage.destroy();
+  });
+
+  it('ignores a delayed epoch from an older callback until the stream recovers', async () => {
+    const posts = [];
+    let onStage = null;
+    let source = null;
+    let recovery = null;
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      source = this;
+      this.url = url;
+      this.addEventListener = (type, fn) => {
+        if (type === 'stage') onStage = fn;
+      };
+      this.close = () => {};
+    }
+    /**
+     * @param {number} epoch
+     * @param {number} revision
+     * @param {number} sceneIndex
+     * @returns {object}
+     */
+    function ack(epoch, revision, sceneIndex) {
+      return {
+        ok: true,
+        json: () => Promise.resolve({
+          authoritative: true,
+          epoch: epoch,
+          revision: revision,
+          state: {
+            epoch: epoch,
+            revision: revision,
+            lamport: revision,
+            writerId: 'tanglelens-relay',
+            sceneIndex: sceneIndex
+          }
+        })
+      };
+    }
+    const { stage, timers } = mount(G, 'presenter', {
+      relayFetch(url, init) {
+        if (recovery && init && init.method === 'GET') {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(recovery) });
+        }
+        if (!init || init.method !== 'POST') return Promise.resolve({ ok: false });
+        let resolve;
+        const pending = new Promise((done) => { resolve = done; });
+        posts.push(resolve);
+        return pending;
+      },
+      eventSource: RelaySource
+    });
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: 1,
+        revision: 2,
+        state: { revision: 2, lamport: 2, writerId: 'tanglelens-relay', sceneIndex: 2 }
+      })
+    });
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 2);
+    assert.equal(stage.getState().sceneIndex, 2);
+    stage.root.querySelector('.tanglelens-spotlight').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 1);
+    posts[0](ack(0, 9, 0));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 3);
+    assert.equal(stage.getState().sceneIndex, 2);
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: 0,
+        revision: 9,
+        state: { revision: 9, lamport: 9, writerId: 'tanglelens-relay', sceneIndex: 0 }
+      })
+    });
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 3);
+    stage.root.querySelector('.tanglelens-reset').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 2);
+    source.onerror();
+    recovery = {
+      authoritative: true,
+      epoch: 0,
+      revision: 1,
+      state: { revision: 1, lamport: 1, writerId: 'tanglelens-relay', sceneIndex: 0 }
+    };
+    timers[timers.length - 1]();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 0);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().sceneIndex, 0);
+    posts[1](ack(1, 50, 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 0);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().sceneIndex, 0);
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 3);
+    posts[2](ack(5, 1, 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 0);
+    assert.equal(stage.getState().revision, 2);
+    assert.equal(stage.getState().sceneIndex, 1);
     stage.destroy();
   });
 
@@ -838,24 +982,32 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     stage.destroy();
   });
 
-  it('reserves the last pre-terminal tuple and still accepts a later safe snapshot', () => {
+  it('reserves the last pre-terminal tuple and still accepts a later safe snapshot', async () => {
     const clockMax = Number.MAX_SAFE_INTEGER - 1;
     const epochMax = clockMax - 1;
     const sent = [];
     let onStage = null;
+    let source = null;
+    let recovery = null;
     /**
      * @param {string} url
      */
     function RelaySource(url) {
+      source = this;
       this.url = url;
       this.addEventListener = (type, fn) => {
         if (type === 'stage') onStage = fn;
       };
       this.close = () => {};
     }
-    const { stage } = mount(G, 'presenter', {
+    const { stage, timers } = mount(G, 'presenter', {
       writerId: 'aaa',
-      relayFetch() { return Promise.resolve({ ok: false }); },
+      relayFetch(url, init) {
+        if (recovery && init && init.method === 'GET') {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(recovery) });
+        }
+        return Promise.resolve({ ok: false });
+      },
       eventSource: RelaySource,
       channelFactory() {
         return {
@@ -913,6 +1065,20 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
       epoch: 1,
       state: { revision: 1, lamport: 1, writerId: 'server', sceneIndex: 2 }
     });
+    assert.equal(stage.getState().epoch, epochMax);
+    assert.equal(stage.getState().revision, clockMax - 2);
+    assert.equal(stage.getState().sceneIndex, 1);
+    assert.equal(sent.length, 0);
+    recovery = {
+      canonical: true,
+      epoch: 1,
+      revision: 1,
+      lamport: 1,
+      state: { revision: 1, lamport: 1, writerId: 'server', sceneIndex: 2 }
+    };
+    source.onerror();
+    timers[timers.length - 1]();
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(stage.getState().epoch, 1);
     assert.equal(stage.getState().revision, 1);
     assert.equal(stage.getState().lamport, 1);

@@ -13,8 +13,15 @@
  *   envelope (`authoritative` or `canonical`, an optional outer epoch, and
  *   `state`), not the nested state alone.
  * A successful POST body with `state` is applied. `authoritative: true` or
- * `canonical: true` adopts that tuple even when it does not win locally,
- * including an epoch rebase. A channel tuple may raise the epoch by one.
+ * `canonical: true` adopts that tuple even when it does not win locally.
+ * Inside one server epoch, a lower revision than the last adopted canonical
+ * snapshot is ignored. A different epoch is adopted only from the first
+ * trusted snapshot of the current client generation: the bootstrap GET, a
+ * stage event on the open stream, or the poll after that stream drops. A
+ * POST ack never changes the adopted epoch, and a callback from an older
+ * client generation is ignored. Dropping the stream starts a new generation
+ * whose first trusted snapshot may rebase. A channel tuple may raise the
+ * epoch by one.
  * A peer more than one epoch behind catches up only from an authoritative
  * relay envelope, not from BroadcastChannel. The terminal epoch is reserved
  * on every path, including an authoritative envelope, and so is the last
@@ -573,6 +580,8 @@
     let pollHandle = null;
     let stream = null;
     let canonicalSeen = null;
+    let relayGeneration = 1;
+    let generationAdopted = false;
     const channel = openChannel(options);
 
     const root = el(doc, 'div', 'tanglelens-stage tanglelens-stage-' + mode);
@@ -972,6 +981,7 @@
      */
     function postRelay(state) {
       if (!relayFetch) return Promise.resolve();
+      const generation = relayGeneration;
       const headers = { 'content-type': 'application/json', accept: 'application/json' };
       const token = csrfToken(doc);
       if (token) headers['X-CSRF-Token'] = token;
@@ -983,10 +993,34 @@
         if (!res || !res.ok || typeof res.json !== 'function') return null;
         return res.json();
       }).then((body) => {
-        const canonical = canonicalState(body);
-        if (!canonical) return;
-        if (applyRemote(canonical.state, canonical.authoritative)) announce();
+        if (readCanonical(body, generation, false)) announce();
       }).catch(() => undefined);
+    }
+
+    /**
+     * Apply one relay body when it still belongs to the current generation.
+     * `trustedFirst` is the bootstrap GET, the open stream, or the recovery
+     * poll. A POST ack passes false and cannot rebase the epoch.
+     * @param {object|null} body
+     * @param {number} generation
+     * @param {boolean} trustedFirst
+     * @returns {boolean} Whether the model changed.
+     */
+    function readCanonical(body, generation, trustedFirst) {
+      if (generation !== relayGeneration) return false;
+      const canonical = canonicalState(body);
+      if (!canonical) return false;
+      return applyRemote(canonical.state, canonical.authoritative, trustedFirst);
+    }
+
+    /**
+     * The stream dropped. Snapshots from the generation that owned it are
+     * stale, and the next trusted poll may rebase once.
+     * @returns {void}
+     */
+    function beginRecovery() {
+      relayGeneration += 1;
+      generationAdopted = false;
     }
 
     /**
@@ -1035,7 +1069,7 @@
 
     /**
      * An older revision of the epoch already adopted from the server.
-     * A different epoch is a restart or a rollover, so it is not stale.
+     * A different epoch is decided by the client generation, not here.
      * @param {{epoch: number, revision: number}} clock
      * @returns {boolean}
      */
@@ -1045,16 +1079,32 @@
     }
 
     /**
+     * True when this canonical snapshot must not change the adopted epoch.
+     * The first trusted snapshot of a generation may. A later one, and every
+     * POST ack, may not.
+     * @param {{epoch: number}} clock
+     * @param {boolean} trustedFirst
+     * @returns {boolean}
+     */
+    function canonicalEpochClosed(clock, trustedFirst) {
+      if (!canonicalSeen || clock.epoch === canonicalSeen.epoch) return false;
+      if (!generationAdopted && trustedFirst === true) return false;
+      return true;
+    }
+
+    /**
      * @param {object} state
      * @param {boolean} [force] - Adopt a server canonical snapshot even when its tuple does not win.
+     * @param {boolean} [trustedFirst] - This body is the generation's trusted relay read, not a POST ack.
      * @returns {boolean} Whether the model changed.
      */
-    function applyRemote(state, force) {
+    function applyRemote(state, force, trustedFirst) {
       if (!state || typeof state !== 'object') return false;
       const clock = clockOf(state);
       if (!clock) return false;
       if (force && clock.epochOmitted && model.applied.epoch > 0) clock.epoch = model.applied.epoch;
       if (clockWouldStick(clock)) return false;
+      if (force && canonicalEpochClosed(clock, trustedFirst)) return false;
       if (force && canonicalOlder(clock)) return false;
       if (!force && clock.epoch > model.applied.epoch + 1) return false;
       if (!force && !newer(clock, model.applied)) return false;
@@ -1068,7 +1118,10 @@
         lamport: clock.lamport,
         writerId: clock.writerId
       };
-      if (force) canonicalSeen = { epoch: clock.epoch, revision: clock.revision };
+      if (force) {
+        canonicalSeen = { epoch: clock.epoch, revision: clock.revision };
+        generationAdopted = true;
+      }
       if (Array.isArray(state.scenes) && state.scenes.length) {
         const previous = model.scenes;
         model.scenes = take(state.scenes, MAX_SCENES).map((scene) => {
@@ -1097,6 +1150,7 @@
      */
     function pull() {
       if (!relayFetch) return Promise.resolve();
+      const generation = relayGeneration;
       return Promise.resolve().then(() => relayFetch(RELAY_URL, {
         method: 'GET',
         headers: { accept: 'application/json' }
@@ -1104,8 +1158,7 @@
         if (!res || !res.ok || typeof res.json !== 'function') return null;
         return res.json();
       }).then((body) => {
-        const canonical = canonicalState(body);
-        if (canonical) applyRemote(canonical.state, canonical.authoritative);
+        readCanonical(body, generation, true);
       }).catch(() => undefined);
     }
 
@@ -1127,18 +1180,25 @@
         pollHandle = every(1000, () => { pull(); });
         return;
       }
+      const generation = relayGeneration;
       if (stream && typeof stream.addEventListener === 'function') {
         stream.addEventListener('stage', (event) => {
+          if (generation !== relayGeneration) return;
           try {
             const canonical = canonicalState(JSON.parse(event.data));
-            if (canonical) applyRemote(canonical.state, canonical.authoritative);
+            if (canonical) applyRemote(canonical.state, canonical.authoritative, true);
           } catch (err) { /* ignore a bad frame */ }
         });
       }
       if (stream) {
+        let streamFailed = false;
         stream.onerror = () => {
-          if (typeof stream.close === 'function') stream.close();
+          if (streamFailed) return;
+          streamFailed = true;
+          const failed = stream;
           stream = null;
+          if (failed && typeof failed.close === 'function') failed.close();
+          beginRecovery();
           if (pollHandle == null) pollHandle = every(1000, () => { pull(); });
         };
       }
