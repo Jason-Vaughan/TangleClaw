@@ -18,7 +18,8 @@
  * writers converge. A clock at Number.MAX_SAFE_INTEGER is rejected, and a
  * local publish at the ceiling rolls to 1 instead of emitting an unsafe
  * integer. Speaker notes, talk-track cues, and non-public citation URLs
- * are never put on the wire.
+ * are never put on the wire. A public citation keeps its origin and path
+ * only; the query string and fragment are removed before publish.
  */
 (function (root) {
   const CHANNEL = 'tanglelens_stage';
@@ -339,6 +340,21 @@
   }
 
   /**
+   * Public wire form of a citation URL: origin and path, with no query or fragment.
+   * @param {string} url
+   * @returns {string} Empty when the URL is not a public http(s) address.
+   */
+  function publicCitationUrl(url) {
+    if (!isPublicHttpUrl(url)) return '';
+    try {
+      const parsed = new URL(String(url));
+      return parsed.origin + parsed.pathname;
+    } catch (err) {
+      return '';
+    }
+  }
+
+  /**
    * @param {object} citation
    * @returns {{evidenceId: string, type: string, label: string, url: string}}
    */
@@ -348,7 +364,7 @@
       evidenceId: clip(citation && citation.evidenceId, MAX_ID),
       type: clip(citation && citation.type, MAX_LABEL),
       label: clip(citation && citation.label, MAX_LABEL),
-      url: isPublicHttpUrl(url) ? url : ''
+      url: publicCitationUrl(url)
     };
   }
 

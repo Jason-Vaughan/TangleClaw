@@ -507,6 +507,26 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     audience.stage.destroy();
   });
 
+  it('strips citation query strings and fragments before the wire', () => {
+    const scenes = G.tcTangleLensDemoScenes();
+    scenes[0].citations[0].url = 'https://example.test/evidence/path?token=signed-token-3430#speaker-note';
+    const hub = channelHub();
+    const presenter = mount(G, 'presenter', { scenes: scenes, channelFactory: hub.factory, writerId: 'aaa' });
+    const audience = mount(G, 'audience', { scenes: scenes, channelFactory: hub.factory, writerId: 'bbb' });
+    const state = presenter.stage.getState();
+    assert.equal(state.scenes[0].citations[0].url, 'https://example.test/evidence/path');
+    assert.equal(JSON.stringify(state).includes('signed-token-3430'), false);
+    assert.equal(JSON.stringify(state).includes('speaker-note'), false);
+    assert.equal(audience.stage.root.querySelector('.tanglelens-citation-link').href, 'https://example.test/evidence/path');
+    presenter.stage.root.querySelector('.tanglelens-next').dispatch('click');
+    const sent = JSON.stringify(hub.channels[0].sent[0]);
+    assert.equal(sent.includes('signed-token-3430'), false);
+    assert.equal(sent.includes('speaker-note'), false);
+    assert.equal(audience.stage.getState().scenes[0].citations[0].url, 'https://example.test/evidence/path');
+    presenter.stage.destroy();
+    audience.stage.destroy();
+  });
+
   it('index.html adds the stage sheet and script', () => {
     assert.equal(HTML.includes('<link rel="stylesheet" href="/tanglelens-stage.css">'), true);
     assert.equal(HTML.includes('<script src="/tanglelens-stage.js"></script>'), true);
