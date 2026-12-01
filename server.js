@@ -9997,6 +9997,19 @@ route('POST', '/api/v6/sprint-reports/validate', (req, res, _params, body) => {
   jsonResponse(res, 200, result);
 }, { maxBodySize: 2 * 1024 * 1024 });
 
+// TangleLens grounded query API (#3428). Route mount only — handlers, the
+// indexer, and the operator / live-demo guard live in lib/tanglelens-routes.js.
+// These paths are not staged into the static public export.
+require('./lib/tanglelens-routes').register({
+  route,
+  jsonResponse,
+  errorResponse,
+  resolveAccess: (req) => sharedDocsAccess.resolveAccess(req),
+  reportsRoot: path.join(__dirname, 'docs', 'reports'),
+  liveDemoToken: process.env.TANGLECLAW_LIVE_DEMO_TOKEN || '',
+  repo: 'Jason-Vaughan/TangleClaw'
+});
+
 // ── Authority Service (#1149) ──
 // getEffective/backfillProject/backfillAll/detectDrift take no `auth` —
 // only setPolicy/mintLease/revokeLease/mintApproval/revokeApproval do, and
