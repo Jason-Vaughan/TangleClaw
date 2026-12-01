@@ -304,6 +304,10 @@ const NETWORK_FIRST_PATHS = new Set([
   '/subagent-parallelization-ui.js',
   // v6-shell.js -- see the matching comment in STATIC_ASSETS above.
   '/v6-shell.js',
+  // v6.css is the Reports copilot sheet. v6-shell.js injects it with a
+  // link tag, so a cache-first copy would keep the drawer on the previous
+  // generation. Network-first, beside the shell, leaves CACHE_NAME alone.
+  '/v6.css',
   // v6-ssot-charter-view.js (#3275) is a not-yet-mounted, standalone SSOT
   // index/reader module still under active review -- cache-first would
   // let the operator's browser hold a stale copy indefinitely.

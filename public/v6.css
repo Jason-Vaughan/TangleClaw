@@ -1,0 +1,39 @@
+/* Internal v6 TangleLens controls. Loaded only when the live Kaizen panel mounts. */
+.v6-tanglelens { margin-top: 18px; border-top: 1px solid var(--border, #394150); padding-top: 14px; }
+.v6-tanglelens-toolbar, .v6-tanglelens-header, .v6-tanglelens-starters, .v6-tanglelens-citations { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.v6-tanglelens-toolbar { justify-content: flex-end; }
+.v6-tanglelens-drawer { position: fixed; z-index: 1100; inset: 112px 24px 24px auto; box-sizing: border-box; width: min(460px, calc(100vw - 48px)); max-height: calc(100vh - 136px); overflow: auto; padding: 16px; border: 1px solid var(--border, #394150); border-radius: 10px; background: var(--surface, #171b22); box-shadow: 0 12px 32px rgba(0, 0, 0, .35); }
+.v6-tanglelens-drawer[hidden] { display: none; }
+.v6-tanglelens-header { justify-content: space-between; align-items: flex-start; }
+.v6-tanglelens-header h3 { margin: 0 0 4px; }
+.v6-tanglelens-header p, .v6-tanglelens-status { margin: 4px 0 12px; color: var(--text-muted, #aeb8c5); }
+.v6-tanglelens-report-label, .v6-tanglelens-question-label { display: block; margin: 12px 0 6px; font-weight: 600; }
+.v6-tanglelens-report-label select, .v6-tanglelens-drawer textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 6px; padding: 9px 11px; color: var(--text, #edf1f5); background: var(--input-bg, #10141a); border: 1px solid var(--border, #394150); border-radius: 6px; }
+.v6-tanglelens-drawer textarea { resize: vertical; min-height: 72px; font: inherit; }
+.v6-tanglelens-starters { margin: 12px 0; }
+.v6-tanglelens-starter, .v6-tanglelens-citation, .v6-tanglelens-citation-link { min-height: 36px; border: 1px solid var(--border, #394150); border-radius: 999px; padding: 6px 11px; color: var(--text, #edf1f5); background: transparent; cursor: pointer; }
+.v6-tanglelens-starter:hover, .v6-tanglelens-citation:hover { border-color: var(--primary, #72a7ff); }
+.v6-tanglelens-status { min-height: 1.4em; }
+.v6-tanglelens-card { margin-top: 10px; padding: 14px; border: 1px solid var(--border, #394150); border-radius: 8px; background: var(--surface-raised, #202630); }
+.v6-tanglelens-epistemic { display: inline-block; margin-bottom: 8px; padding: 4px 8px; border-radius: 999px; font-weight: 650; font-size: 12px; }
+.v6-tanglelens-card.is-verified .v6-tanglelens-epistemic { color: var(--success, #72d69a); background: rgba(48, 150, 91, .15); }
+.v6-tanglelens-card.is-inferred .v6-tanglelens-epistemic { color: var(--amber, #f2c66d); background: rgba(200, 142, 29, .15); }
+.v6-tanglelens-card.is-unverified .v6-tanglelens-epistemic { color: var(--danger, #ff8f8f); background: rgba(190, 62, 62, .15); }
+.v6-tanglelens-answer-text { line-height: 1.55; overflow-wrap: anywhere; }
+.v6-tanglelens-citations { margin: 10px 0; }
+.v6-tanglelens-citation { font-size: 12px; }
+.v6-tanglelens-citation-link { display: inline-grid; place-items: center; width: 36px; padding: 0; text-decoration: none; }
+.v6-tanglelens-no-citations, .v6-tanglelens-followups { color: var(--text-muted, #aeb8c5); font-size: 13px; }
+.v6-tanglelens-followups { padding-left: 20px; }
+.v6-tanglelens-evidence { margin-top: 14px; border-top: 1px solid var(--border, #394150); padding-top: 10px; }
+.v6-tanglelens-evidence summary { cursor: pointer; font-weight: 650; }
+.v6-tanglelens-evidence-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; list-style: none; padding: 0; }
+.v6-tanglelens-evidence-row { padding: 10px; border: 1px solid var(--border, #394150); border-radius: 7px; overflow-wrap: anywhere; }
+.v6-tanglelens-evidence-row p { margin: 6px 0 0; color: var(--text-muted, #aeb8c5); font-size: 12px; line-height: 1.45; }
+.v6-tanglelens-evidence-type { display: block; margin-bottom: 4px; color: var(--text-muted, #aeb8c5); text-transform: uppercase; font-size: 10px; letter-spacing: .04em; }
+.is-tanglelens-dimmed { opacity: .28 !important; transition: opacity .18s ease; }
+.is-tanglelens-target { outline: 2px solid var(--primary, #72a7ff) !important; outline-offset: 3px; position: relative; z-index: 1; }
+.is-tanglelens-pulse { animation: v6-tanglelens-pulse 1.4s ease-out 2; }
+@keyframes v6-tanglelens-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(114, 167, 255, 0); } 45% { box-shadow: 0 0 0 7px rgba(114, 167, 255, .24); } }
+@media (max-width: 640px) { .v6-tanglelens-drawer { inset: auto 0 0; width: 100%; max-height: 76vh; padding: 12px; border-radius: 14px 14px 0 0; } .v6-tanglelens-toolbar { justify-content: flex-start; } }
+@media (prefers-reduced-motion: reduce) { .is-tanglelens-pulse { animation: none; } }
