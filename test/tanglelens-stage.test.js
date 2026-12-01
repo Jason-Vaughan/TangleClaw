@@ -573,6 +573,61 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     stage.destroy();
   });
 
+  it('a POST ack before the bootstrap read cannot change the epoch', async () => {
+    const gets = [];
+    const posts = [];
+    /**
+     * @param {number} epoch
+     * @param {number} revision
+     * @param {number} sceneIndex
+     * @returns {object}
+     */
+    function snapshot(epoch, revision, sceneIndex) {
+      return {
+        ok: true,
+        json: () => Promise.resolve({
+          authoritative: true,
+          epoch: epoch,
+          revision: revision,
+          state: {
+            epoch: epoch,
+            revision: revision,
+            lamport: revision,
+            writerId: 'tanglelens-relay',
+            sceneIndex: sceneIndex
+          }
+        })
+      };
+    }
+    const { stage } = mount(G, 'presenter', {
+      relayFetch(url, init) {
+        let resolve;
+        const pending = new Promise((done) => { resolve = done; });
+        if (init && init.method === 'POST') posts.push(resolve);
+        else gets.push(resolve);
+        return pending;
+      }
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(gets.length, 1);
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 1);
+    posts[0](snapshot(1, 9, 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 0);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().sceneIndex, 1);
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'A citation has to name evidence the index actually holds');
+    gets[0](snapshot(1, 1, 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().sceneIndex, 2);
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
+    stage.destroy();
+  });
+
   it('sends the CSRF cookie on a relay POST and leaves it out of stage state', async () => {
     const hub = channelHub();
     const calls = [];

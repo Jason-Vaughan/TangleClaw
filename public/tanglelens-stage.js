@@ -18,8 +18,10 @@
  * snapshot is ignored. A different epoch is adopted only from the first
  * trusted snapshot of the current client generation: the bootstrap GET, a
  * stage event on the open stream, or the poll after that stream drops. A
- * POST ack never changes the adopted epoch, and a callback from an older
- * client generation is ignored. Dropping the stream starts a new generation
+ * POST ack cannot establish a different epoch or change one already adopted.
+ * Before the first trusted snapshot it may adopt only the epoch the client
+ * has already applied. A callback from an older client generation is ignored.
+ * Dropping the stream starts a new generation
  * whose first trusted snapshot may rebase. A channel tuple may raise the
  * epoch by one.
  * A peer more than one epoch behind catches up only from an authoritative
@@ -1079,15 +1081,19 @@
     }
 
     /**
-     * True when this canonical snapshot must not change the adopted epoch.
-     * The first trusted snapshot of a generation may. A later one, and every
-     * POST ack, may not.
+     * True when this canonical snapshot must not change the epoch.
+     * Only a trusted read may establish an epoch, or replace one. A POST ack
+     * may adopt a snapshot only inside the epoch already applied.
      * @param {{epoch: number}} clock
      * @param {boolean} trustedFirst
      * @returns {boolean}
      */
     function canonicalEpochClosed(clock, trustedFirst) {
-      if (!canonicalSeen || clock.epoch === canonicalSeen.epoch) return false;
+      if (!canonicalSeen) {
+        if (trustedFirst === true) return false;
+        return clock.epoch !== model.applied.epoch;
+      }
+      if (clock.epoch === canonicalSeen.epoch) return false;
       if (!generationAdopted && trustedFirst === true) return false;
       return true;
     }
