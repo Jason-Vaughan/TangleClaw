@@ -23,8 +23,8 @@ const CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'tanglelens-sta
  * @type {Object<string, string>}
  */
 const QR_SHA256 = {
-  'https://example.test/qa/PALOAL': 'c46488208fa249ee89957c459f12d5a4358c3ef48aac745ea94b7f7fcf560dc5',
-  'https://cursatory.tail123678.ts.net/qa/AB12CD': '1e43d5e6b405da2ac42d9e4006effccbb408c7714254f92f5a08a5d98eb02482'
+  'https://example.test/qa/MEETUP': 'f50fb0c8168888e06c012503643eab3fd2d328ce38d02eeb802a4ed361087a58',
+  'https://cursatory.tail123678.ts.net/qa/AB32CD': 'ea63154cc15e13b61a59afcb52ae852c7d1e1509b5f46e1eff2dbfb20f0d85f2'
 };
 
 /**
@@ -253,10 +253,14 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
   });
 
   it('joins only a same-origin /qa code and ignores a supplied URL', () => {
-    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/dashboard?tanglelens=presenter#notes', 'PALOAL'), 'https://example.test/qa/PALOAL');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/dashboard?tanglelens=presenter#notes', 'MEETUP'), 'https://example.test/qa/MEETUP');
     assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'nope'), '');
     assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', '../admin'), '');
-    assert.equal(G.tcTangleLensQaJoinUrl('file:///tmp/app', 'PALOAL'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'PALOAL'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'AB12CD'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'meetup'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'CODE0X'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('file:///tmp/app', 'MEETUP'), '');
   });
 
   it('loads eight meetup scenes and keeps presenter notes off the audience', () => {
@@ -300,7 +304,7 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
       lamport: 1,
       writerId: 'zzz',
       qaSession: {
-        code: 'PALOAL',
+        code: 'MEETUP',
         qrMode: 'corner',
         url: 'https://evil.example/dashboard',
         ip: '203.0.113.8',
@@ -327,14 +331,14 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
     });
     const root = audience.stage.root;
     assert.equal(text(root, '.tanglelens-qr-caption'), 'Scan to Ask TangleClaw AI a Question');
-    assert.equal(text(root, '.tanglelens-qr-url'), 'https://example.test/qa/PALOAL');
+    assert.equal(text(root, '.tanglelens-qr-url'), 'https://example.test/qa/MEETUP');
     assert.ok(root.querySelector('.is-corner'));
     const svg = root.querySelector('.tanglelens-qr-svg');
     assert.equal(svg.getAttribute('role'), 'img');
     const ink = svg.querySelector('path');
     assert.equal(ink.getAttribute('fill'), '#000000');
     assert.equal(svg.querySelector('rect').getAttribute('fill'), '#ffffff');
-    const matrix = G.tcTangleLensQrMatrix('https://example.test/qa/PALOAL');
+    const matrix = G.tcTangleLensQrMatrix('https://example.test/qa/MEETUP');
     const dark = matrix.modules.reduce((sum, row) => sum + row.reduce((acc, bit) => acc + bit, 0), 0);
     assert.equal((ink.getAttribute('d').match(/M/g) || []).length, dark);
     const card = root.querySelector('.tanglelens-qa-card');
@@ -366,6 +370,24 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
     });
     assert.equal(root.querySelector('.tanglelens-qa-card'), null);
     assert.equal(root.text.includes('Still a draft'), false);
+    const rejected = [
+      { status: 'dismissed', question: 'Dismissed leak' },
+      { status: 'projected', question: 'Projected leak' },
+      { question: 'Missing status leak' },
+      { status: '', question: 'Blank status leak' }
+    ];
+    rejected.forEach((spotlight, index) => {
+      const revision = 5 + index;
+      sender.postMessage({
+        epoch: 0,
+        revision: revision,
+        lamport: revision,
+        writerId: 'zzz',
+        qaSpotlight: Object.assign({ answer: 'Not approved' }, spotlight)
+      });
+      assert.equal(root.querySelector('.tanglelens-qa-card'), null, spotlight.question);
+      assert.equal(root.text.includes(spotlight.question), false, spotlight.question);
+    });
     presenter.stage.destroy();
     audience.stage.destroy();
   });
@@ -420,7 +442,7 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
     assert.equal(posts.length, 2);
     const wire = JSON.stringify(posts[0].body);
     assert.equal(wire.includes('Welcome the room'), false);
-    assert.equal(wire.includes('https://example.test/qa/PALOAL'), true);
+    assert.equal(wire.includes('https://example.test/qa/MEETUP'), true);
     assert.equal(wire.includes('/dashboard'), false);
     posts[1].resolve(ack(4, {
       status: 'approved',

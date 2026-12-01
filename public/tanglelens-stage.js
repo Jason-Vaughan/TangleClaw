@@ -43,8 +43,10 @@
  * citation URLs are never put on the wire. A public citation keeps its origin and path
  * only; the query string and fragment are removed before publish.
  * An approved audience question arrives as qaSpotlight, and the join code arrives
- * as qaSession. The QR image is only the same-origin /qa/:code URL. Operator notes,
- * unapproved drafts, and dashboard URLs are dropped before render or publish.
+ * as qaSession. The card renders only when status is exactly "approved". The QR
+ * image is only the same-origin /qa/:code URL, and the code is six characters from
+ * ABCDEFGHJKLMNPQRSTUVWXYZ23456789. Operator notes, unapproved drafts, and
+ * dashboard URLs are dropped before render or publish.
  */
 (function (root) {
   const CHANNEL = 'tanglelens_stage';
@@ -1010,13 +1012,19 @@
   }
 
   /**
+   * Lane B session codes. I, O, 0, and 1 are excluded.
+   * @type {RegExp}
+   */
+  const QA_CODE_ALPHABET = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
+
+  /**
    * Same-origin join URL. The path is exactly /qa/:code, with no query or dashboard route.
    * @param {string} pageUrl
    * @param {string} code
-   * @returns {string} Empty when the page has no http(s) origin or the code is not 6 alphanumerics.
+   * @returns {string} Empty when the page has no http(s) origin or the code is outside the session alphabet.
    */
   function qaJoinUrl(pageUrl, code) {
-    if (!/^[A-Za-z0-9]{6}$/.test(code)) return '';
+    if (!QA_CODE_ALPHABET.test(code)) return '';
     try {
       const page = new URL(pageUrl || '/', 'https://example.invalid');
       if (page.protocol !== 'http:' && page.protocol !== 'https:') return '';
@@ -1048,7 +1056,8 @@
   }
 
   /**
-   * Approved public card only. A draft, a private note, or a same-origin dashboard link is not copied.
+   * Approved public card only. A missing status, any other lifecycle value, a draft,
+   * a private note, or a same-origin dashboard link is not copied.
    * @param {unknown} value
    * @param {string} pageUrl
    * @returns {object|null}
@@ -1056,8 +1065,7 @@
   function publicQaSpotlight(value, pageUrl) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const record = /** @type {object} */ (value);
-    const status = record.status == null ? 'approved' : String(record.status);
-    if (status !== 'approved' && status !== 'projected') return null;
+    if (String(record.status) !== 'approved') return null;
     const question = clip(record.question, 280);
     const answer = clip(record.answer != null ? record.answer : record.curatedAnswer, MAX_TEXT);
     if (!question && !answer) return null;
@@ -1079,6 +1087,7 @@
       : null;
     return {
       id: clip(record.id, MAX_ID),
+      status: 'approved',
       participantName: clip(record.participantName || '', 40).replace(/^@+/, ''),
       question: question,
       answer: answer,
@@ -1569,7 +1578,7 @@
       model.pushedAnswer = null;
       model.picked = null;
       model.qaSpotlight = null;
-      model.qaSession = { code: 'PALOAL', qrMode: 'corner', open: true };
+      model.qaSession = { code: 'MEETUP', qrMode: 'corner', open: true };
       if (answerInput) answerInput.value = current().answer || '';
       publish();
     }
