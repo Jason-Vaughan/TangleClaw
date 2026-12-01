@@ -394,6 +394,7 @@
     let pendingClearId = '';
     let recoverOpen = false;
     let pendingStageClose = false;
+    let stageCloseStatus = '';
     let queueGeneration = 0;
     const draftText = {};
     const noteText = {};
@@ -779,6 +780,25 @@
     }
 
     /**
+     * Publish the closed session. A rejected echo stays retryable and does
+     * not claim the close. The sentence was chosen by the action that closed.
+     * @returns {Promise<void>}
+     */
+    async function settleStageClose() {
+      const ok = await publishClosedSession();
+      if (!ok) {
+        paintSession();
+        return;
+      }
+      pendingStageClose = false;
+      const stored = remember();
+      const sentence = stageCloseStatus;
+      stageCloseStatus = '';
+      paintSession();
+      if (stored && sentence) setStatus(sentence);
+    }
+
+    /**
      * Close the audience session this deck does not hold.
      * Only an explicit recovery action sends the close. The stage update
      * follows that close, and a rejected update stays retryable.
@@ -797,16 +817,9 @@
         session.code = '';
         remember();
         pendingStageClose = true;
+        stageCloseStatus = 'The existing audience session is closed. Open audience questions to use this report.';
       }
-      const ok = await publishClosedSession();
-      if (!ok) {
-        paintSession();
-        return;
-      }
-      pendingStageClose = false;
-      const stored = remember();
-      paintSession();
-      if (stored) setStatus('The existing audience session is closed. Open audience questions to use this report.');
+      await settleStageClose();
     }
 
     /**
@@ -826,10 +839,10 @@
         }
         session.status = 'closed';
         session.code = closed.body && closed.body.code ? closed.body.code : session.code;
-        const stored = remember();
-        const ok = await publish();
-        if (ok && stored) setStatus('Audience questions are closed.');
-        paintSession();
+        remember();
+        pendingStageClose = true;
+        stageCloseStatus = 'Audience questions are closed.';
+        await settleStageClose();
         return;
       }
       const reportId = String(report.value || session.reportId || '').trim();
@@ -891,6 +904,8 @@
         return;
       }
       const saved = Object.assign({}, edited.body.question, { epistemicStatus: 'unverified' });
+      // A poll started during this save holds a newer token. Drop it before applying.
+      bumpQueue();
       questions = questions.map((item) => (item.id === id ? saved : item));
       pinDraft = {
         id,
@@ -940,6 +955,8 @@
         setStatus('The approved card was not a public spotlight. Nothing was published.');
         return;
       }
+      // A poll started during this save holds a newer token. Drop it before applying.
+      bumpQueue();
       questions = questions.map((row) => (row.id === id ? question : row));
       const previous = spotlight;
       spotlight = next;
@@ -1009,6 +1026,8 @@
         setStatus('The card was not dismissed.');
         return;
       }
+      // A poll started during this save holds a newer token. Drop it before applying.
+      bumpQueue();
       questions = questions.map((row) => (row.id === id ? dismissed.body.question : row));
       const outcome = await clearIfCanonical(id);
       if (outcome === 'cleared' || outcome === 'absent') forgetLocalId = id;
