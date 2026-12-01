@@ -231,6 +231,119 @@ describe('TangleLens copilot UI helpers', () => {
     assert.equal(h.stageWait.length, 1);
     assert.equal(h.opened[2].closed, true);
   });
+
+  it('does not paint a same-report context after close, reopen, or a new question', async () => {
+    const closed = harness();
+    closed.evidence.innerHTML = '<p>before-close</p>';
+    const pendingClose = closed.copilot.loadEvidence('report-a');
+    closed.copilot.closeDrawer();
+    closed.drawer.hidden = false;
+    closed.reportSelect.value = 'report-a';
+    closed.evidenceWait[0].resolve(context('metric:report-a:old', 'stale-after-close'));
+    await pendingClose;
+    assert.equal(closed.evidence.innerHTML, '<p>before-close</p>');
+    const reopened = closed.copilot.loadEvidence('report-a');
+    closed.evidenceWait[1].resolve(context('metric:report-a:new', 'fresh-after-reopen'));
+    await reopened;
+    assert.match(closed.evidence.innerHTML, /fresh-after-reopen/);
+    assert.doesNotMatch(closed.evidence.innerHTML, /stale-after-close/);
+
+    const opened = harness();
+    opened.evidence.innerHTML = '<p>before-open</p>';
+    const pendingOpen = opened.copilot.loadEvidence('report-a');
+    const opening = opened.copilot.openDrawer('explore');
+    await settle();
+    assert.equal(opened.evidenceWait.length, 2);
+    opened.evidenceWait[0].resolve(context('metric:report-a:old', 'stale-during-open'));
+    await pendingOpen;
+    assert.equal(opened.evidence.innerHTML, '<p>before-open</p>');
+    opened.evidenceWait[1].resolve(context('metric:report-a:new', 'fresh-after-open'));
+    await opening;
+    assert.match(opened.evidence.innerHTML, /fresh-after-open/);
+    assert.doesNotMatch(opened.evidence.innerHTML, /stale-during-open/);
+
+    const asked = harness();
+    asked.evidence.innerHTML = '<p>before-question</p>';
+    const pendingAsk = asked.copilot.loadEvidence('report-a');
+    asked.question.value = 'Still the same report?';
+    const question = asked.copilot.runQuestion();
+    asked.evidenceWait[0].resolve(context('metric:report-a:old', 'stale-during-question'));
+    await pendingAsk;
+    assert.equal(asked.evidence.innerHTML, '<p>before-question</p>');
+    asked.queryWait[0].job.resolve(grounded('Kept'));
+    await question;
+    assert.match(asked.answer.innerHTML, /Kept/);
+    assert.doesNotMatch(asked.evidence.innerHTML, /stale-during-question/);
+  });
+
+  it('ignores drawer actions while a stage publish is in flight and restores them after', async () => {
+    const h = harness();
+    h.section.mode = 'present';
+    h.question.value = 'Present the original?';
+    h.reportSelect.value = 'report-a';
+    const ask = h.copilot.runQuestion();
+    h.queryWait[0].job.resolve(grounded('Original answer'));
+    await settle();
+    assert.equal(h.stageWait.length, 1);
+    assert.equal(h.stageWait[0].body.state.pushedAnswer.question, 'Present the original?');
+    assert.equal(h.stageWait[0].body.state.pushedAnswer.reportId, 'report-a');
+    assert.equal(h.publicationControls.every((control) => control.disabled === true), true);
+    assert.equal(h.drawer.hidden, false);
+    assert.equal(h.opened.length, 1);
+
+    h.copilot.closeDrawer();
+    h.reportSelect.value = 'report-b';
+    const evidence = h.copilot.loadEvidence('report-b');
+    h.question.value = 'A newer submit?';
+    const newer = h.copilot.runQuestion();
+    h.question.value = 'Summarize key architectural wins';
+    const starter = h.copilot.runQuestion();
+    await evidence;
+    await newer;
+    await starter;
+    await settle();
+    assert.equal(h.drawer.hidden, false);
+    assert.equal(h.queryWait.length, 1);
+    assert.equal(h.evidenceWait.length, 0);
+    assert.equal(h.stageWait.length, 1);
+    assert.equal(h.opened.length, 1);
+    assert.equal(h.stageWait[0].body.state.pushedAnswer.question, 'Present the original?');
+    assert.equal(h.stageWait[0].body.state.pushedAnswer.reportId, 'report-a');
+    assert.equal(h.publicationControls.every((control) => control.disabled === true), true);
+    // The disabled select cannot keep a change made while the publish is in flight.
+    h.reportSelect.value = 'report-a';
+
+    h.stageWait[0].job.resolve({ ok: true });
+    await ask;
+    assert.equal(h.publicationControls.every((control) => control.disabled === false), true);
+    assert.equal(h.status.textContent, 'Grounded answer published to the stage. Opening presenter controls…');
+    assert.equal(h.drawer.hidden, false);
+    assert.equal(h.opened[0].closed, false);
+
+    h.question.value = 'Publish fails?';
+    const failed = h.copilot.runQuestion();
+    h.queryWait[1].job.resolve(grounded('Failure answer'));
+    await settle();
+    assert.equal(h.stageWait.length, 2);
+    assert.equal(h.publicationControls.every((control) => control.disabled === true), true);
+    h.copilot.closeDrawer();
+    h.stageWait[1].job.resolve(null);
+    await failed;
+    assert.equal(h.drawer.hidden, false);
+    assert.equal(h.publicationControls.every((control) => control.disabled === false), true);
+    assert.match(h.status.textContent, /Could not publish the grounded answer to the stage/);
+
+    h.question.value = 'After the publish settles?';
+    const again = h.copilot.runQuestion();
+    assert.equal(h.queryWait.length, 3);
+    assert.equal(h.queryWait[2].body.question, 'After the publish settles?');
+    h.queryWait[2].job.resolve(grounded('After'));
+    await settle();
+    h.stageWait[2].job.resolve({ ok: true });
+    await again;
+    assert.equal(h.publicationControls.every((control) => control.disabled === false), true);
+    assert.equal(h.drawer.hidden, false);
+  });
 });
 
 /**
@@ -305,10 +418,12 @@ function harness() {
   const answer = { innerHTML: '' };
   const evidence = { innerHTML: '' };
   const drawer = { hidden: false };
+  const publicationControls = ['close', 'report', 'prompt', 'open', 'submit', 'question'].map((name) => ({ name, disabled: false }));
   const section = {
     mode: 'explore',
     getAttribute(name) { return name === 'data-tanglelens-mode' ? this.mode : null; },
-    setAttribute(name, value) { if (name === 'data-tanglelens-mode') this.mode = value; }
+    setAttribute(name, value) { if (name === 'data-tanglelens-mode') this.mode = value; },
+    querySelectorAll() { return publicationControls; }
   };
   const opened = [];
   const pageWindow = {
@@ -325,5 +440,8 @@ function harness() {
     reports: [{ id: 'report-a', title: 'Report A' }, { id: 'report-b', title: 'Report B' }],
     selected: 'report-a'
   });
-  return { copilot, evidenceWait, queryWait, stageWait, mutateCalls, reportSelect, question, status, answer, evidence, drawer, section, opened };
+  return {
+    copilot, evidenceWait, queryWait, stageWait, mutateCalls, reportSelect, question, status, answer, evidence,
+    drawer, section, opened, publicationControls
+  };
 }

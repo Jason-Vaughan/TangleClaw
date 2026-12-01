@@ -883,10 +883,13 @@
   }
 
   /**
-   * Reports copilot drawer. A newer report choice, question, or close
+   * Reports copilot drawer. A newer report choice, question, open, or close
    * advances a generation so a late response cannot paint evidence, an
-   * answer, a chart, a status line, or a stage publish. The question and
-   * report metadata are the pair captured when that question started.
+   * answer, a chart, a status line, or a stage publish. That includes a
+   * report context for the same report. Once a stage publish has started,
+   * drawer actions are ignored until it settles, so a newer local intent
+   * cannot sit beside that in-flight commit. The question and report
+   * metadata are the pair captured when that question started.
    * @param {object} deps
    * @param {function(string): Promise<object|null>} deps.api
    * @param {function(string, string, object): Promise<object|null>} deps.apiMutate
@@ -920,8 +923,21 @@
     let catalog = Array.isArray(deps.reports) ? deps.reports.slice() : [];
     let evidenceGeneration = 0;
     let answerGeneration = 0;
+    let publicationLocked = false;
     const reportById = (id) => catalog.find((item) => String(item && item.id) === String(id)) || { id };
     const setStatus = (text) => { if (status) status.textContent = text; };
+    /**
+     * The drawer actions that would start a newer question, report, or close.
+     * Disabled only for the duration of an in-flight stage publish.
+     * @param {boolean} disabled
+     * @returns {void}
+     */
+    const setControlsDisabled = (disabled) => {
+      if (!section || typeof section.querySelectorAll !== 'function') return;
+      const controls = section.querySelectorAll('[data-tanglelens-close], [data-tanglelens-report], [data-tanglelens-prompt], [data-tanglelens-open], [data-tanglelens-submit], [data-tanglelens-question]');
+      if (!controls || typeof controls.forEach !== 'function') return;
+      controls.forEach((el) => { if (el) el.disabled = disabled; });
+    };
     /**
      * A question response may paint only while its generation is still the
      * latest, the drawer is open, and the select still shows the captured report.
@@ -943,6 +959,7 @@
      * @returns {Promise<void>}
      */
     async function loadEvidence(reportId, options) {
+      if (publicationLocked) return;
       const evidenceToken = ++evidenceGeneration;
       if (!options || options.keepAnswerToken !== true) answerGeneration += 1;
       if (!evidence || !reportId) return;
@@ -957,7 +974,9 @@
      * @returns {Promise<void>}
      */
     async function openDrawer(mode) {
+      if (publicationLocked) return;
       if (!drawer) return;
+      evidenceGeneration += 1;
       const answerToken = ++answerGeneration;
       drawer.hidden = false;
       section.setAttribute('data-tanglelens-mode', mode);
@@ -980,8 +999,14 @@
       if (answerToken !== answerGeneration) return;
       setStatus(index.reports.length ? 'Choose a report and ask a question.' : 'No indexed reports are available.');
     }
-    /** Drop an in-flight answer or stage publish when the drawer closes. */
+    /**
+     * Drop an in-flight answer, report context, or stage publish when the
+     * drawer closes. Ignored while a stage publish is already in flight.
+     * @returns {void}
+     */
     function closeDrawer() {
+      if (publicationLocked) return;
+      evidenceGeneration += 1;
       answerGeneration += 1;
       if (drawer) drawer.hidden = true;
     }
@@ -991,8 +1016,10 @@
      * @returns {Promise<void>}
      */
     async function runQuestion() {
+      if (publicationLocked) return;
       const prompt = question && typeof question.value === 'string' ? question.value.trim() : '';
       if (!prompt) { setStatus('Enter a question first.'); return; }
+      evidenceGeneration += 1;
       const answerToken = ++answerGeneration;
       const capturedReportId = reportSelect && reportSelect.value ? String(reportSelect.value) : '';
       const report = reportById(capturedReportId || selected);
@@ -1027,20 +1054,27 @@
           if (popup && !popup.closed) popup.close();
           return;
         }
-        const published = await apiMutate('/api/v6/tanglelens/stage-state', 'POST', { state });
-        if (!answerStillCurrent(answerToken, capturedReportId)) {
-          if (popup && !popup.closed) popup.close();
-          return;
+        publicationLocked = true;
+        setControlsDisabled(true);
+        try {
+          const published = await apiMutate('/api/v6/tanglelens/stage-state', 'POST', { state });
+          if (!answerStillCurrent(answerToken, capturedReportId)) {
+            if (popup && !popup.closed) popup.close();
+            return;
+          }
+          if (!published || typeof published !== 'object') {
+            setStatus(`Could not publish the grounded answer to the stage: ${api.lastError || 'stage relay rejected the update'}.`);
+            if (popup && !popup.closed) popup.close();
+            return;
+          }
+          setStatus('Grounded answer published to the stage. Opening presenter controls…');
+          const presenterUrl = `${pageWindow.location.origin}${pageWindow.location.pathname}?tanglelens=presenter`;
+          if (popup && !popup.closed) popup.location.href = presenterUrl;
+          else if (pageWindow && typeof pageWindow.open === 'function') pageWindow.open(presenterUrl, '_blank');
+        } finally {
+          publicationLocked = false;
+          setControlsDisabled(false);
         }
-        if (!published || typeof published !== 'object') {
-          setStatus(`Could not publish the grounded answer to the stage: ${api.lastError || 'stage relay rejected the update'}.`);
-          if (popup && !popup.closed) popup.close();
-          return;
-        }
-        setStatus('Grounded answer published to the stage. Opening presenter controls…');
-        const presenterUrl = `${pageWindow.location.origin}${pageWindow.location.pathname}?tanglelens=presenter`;
-        if (popup && !popup.closed) popup.location.href = presenterUrl;
-        else if (pageWindow && typeof pageWindow.open === 'function') pageWindow.open(presenterUrl, '_blank');
         return;
       }
       if (!answerStillCurrent(answerToken, capturedReportId)) return;
