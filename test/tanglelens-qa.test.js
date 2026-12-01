@@ -2,7 +2,8 @@
 
 /**
  * Audience Q&A: ephemeral code, sandboxed mobile page, rate-limited submit,
- * grounded pre-draft, and operator moderation. The stage relay is not written.
+ * grounded pre-draft, and operator moderation. Moderation does not write the
+ * stage relay. A stage publish copies the server session and an approved card.
  */
 
 const { describe, it, before, after } = require('node:test');
@@ -554,6 +555,219 @@ describe('tanglelens audience Q&A (#3431)', () => {
     const weird = moderate(unverified.id, { action: 'publish' });
     assert.equal(weird.status, 400);
     assert.equal(weird.body.code, 'ACTION_INVALID');
+  });
+
+  it('counts each proxied phone apart and ignores a direct or malformed forwarded header', () => {
+    let clock = 2_000_000;
+    let serial = 0;
+    const proxied = harness({
+      reportsRoot: root,
+      now: () => clock,
+      randomInt: () => 0,
+      nextId: () => `proxy-${++serial}`
+    });
+    const created = proxied.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'v6.7.5'
+    });
+    const code = created.body.code;
+    /**
+     * @param {string} socketAddress
+     * @param {string|string[]|undefined} forwarded - Omit for no forwarded header.
+     * @returns {object}
+     */
+    const ask = (socketAddress, forwarded) => proxied.hit(
+      'POST',
+      '/api/v6/tanglelens/qa/:code/submit',
+      {
+        headers: forwarded === undefined ? {} : { 'x-forwarded-for': forwarded },
+        socket: { remoteAddress: socketAddress }
+      },
+      { code },
+      { question: 'gate pass rate' }
+    );
+
+    assert.equal(ask('127.0.0.1', '203.0.113.10').status, 202);
+    assert.equal(ask('127.0.0.1', '203.0.113.10').status, 429);
+    assert.equal(ask('::1', '203.0.113.11').status, 202);
+    assert.equal(ask('::ffff:127.0.0.1', '203.0.113.10').status, 429);
+    assert.equal(ask('127.0.0.2', '2001:db8::20').status, 202);
+    assert.equal(ask('127.0.0.1', '[2001:db8::21]').status, 202);
+    assert.equal(ask('::ffff:127.0.0.1', '::ffff:203.0.113.30').status, 202);
+    assert.equal(ask('127.0.0.1', '::FFFF:203.0.113.30').status, 429);
+    assert.equal(ask('::1', '203.0.113.12').status, 202);
+
+    assert.equal(ask('198.51.100.8', '203.0.113.10').status, 202);
+    assert.equal(ask('198.51.100.8', '198.51.100.99').status, 429);
+    assert.equal(ask('198.51.100.9', '203.0.113.10').status, 202);
+    assert.equal(ask('2001:db8::50', '203.0.113.12').status, 202);
+    assert.equal(ask('2001:db8::50', '198.51.100.70').status, 429);
+    assert.equal(ask('127.0.0.1', '203.0.113.11').status, 429);
+
+    assert.equal(ask('127.0.0.1', '203.0.113.10, 203.0.113.99').status, 202);
+    assert.equal(ask('127.0.0.1', 'not-an-ip').status, 429);
+    assert.equal(ask('127.0.0.1', ['203.0.113.50', '203.0.113.51']).status, 429);
+    assert.equal(ask('127.0.0.1', '203.0.113.50:443').status, 429);
+    assert.equal(ask('127.0.0.1', '   ').status, 429);
+    assert.equal(ask('127.0.0.1').status, 429);
+    assert.equal(ask('127.0.0.1', '203.0.113.40').status, 202);
+    clock += 15000;
+    assert.equal(ask('::ffff:127.0.0.1', '203.0.113.10').status, 202);
+
+    const blob = JSON.stringify(proxied.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body);
+    assert.doesNotMatch(blob, /203\.0\.113/);
+    assert.doesNotMatch(blob, /198\.51\.100/);
+    assert.doesNotMatch(blob, /2001:db8/i);
+    assert.doesNotMatch(blob, /x-forwarded-for|remoteAddress|rateLimit/i);
+  });
+
+  it('round-trips only the server session and an approved card on the stage route', () => {
+    let serial = 0;
+    const local = harness({
+      reportsRoot: root,
+      now: () => 80_000 + serial,
+      randomInt: () => 0,
+      nextId: () => `stage-${++serial}`
+    });
+    const postStage = (state) => local.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, { state });
+    const getStage = () => local.hit('GET', '/api/v6/tanglelens/stage-state', { headers: {} });
+    const forged = postStage({
+      qaSession: { code: 'ZZZZZZ', status: 'open', qrMode: 'bumper', reportId: 'secret-report' },
+      qaSpotlight: {
+        status: 'approved',
+        id: 'missing',
+        answer: 'forged answer',
+        draftAnswerMarkdown: 'draft leak',
+        citations: [{ evidenceId: 'x', type: 'url', label: 'x', url: 'http://10.1.1.1/secret?token=abc' }]
+      },
+      scenes: []
+    });
+    assert.equal(forged.status, 200);
+    assert.equal(forged.body.state.qaSession, null);
+    assert.equal(forged.body.state.qaSpotlight, null);
+    assert.equal(getStage().body.state.qaSpotlight, null);
+
+    const created = local.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'v6.7.5'
+    });
+    const code = created.body.code;
+    assert.equal(code, 'AAAAAA');
+    const ask = (address, body) => local.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone(address), { code }, body);
+    assert.equal(ask('203.0.113.15', { participantName: 'Ada', question: 'highlight the gate pass rate' }).status, 202);
+    assert.equal(ask('203.0.113.16', { question: 'gate pass rate for widget' }).status, 202);
+    assert.equal(ask('203.0.113.17', { question: 'zzzz quantum pineapple' }).status, 202);
+    const queue = local.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body.questions;
+    const verified = queue.find((row) => row.epistemicStatus === 'verified');
+    const inferred = queue.find((row) => row.epistemicStatus === 'inferred');
+    const unverified = queue.find((row) => row.epistemicStatus === 'unverified');
+    assert.ok(verified && inferred && unverified);
+    const moderate = (id, body) => local.hit('POST', '/api/v6/tanglelens/qa/:questionId/moderate', { headers: {} }, {
+      questionId: id
+    }, body);
+
+    const pending = postStage({
+      sceneIndex: 0,
+      notes: 'speaker secret',
+      scenes: [{ id: 'live', title: 'Live', headline: 'H', answer: 'A', epistemicStatus: 'verified', notes: 'do not share' }],
+      qaSession: { code: 'ZZZZZZ', status: 'closed', qrMode: 'bumper', url: 'https://evil.example/qa' },
+      qaSpotlight: {
+        status: 'approved',
+        id: verified.id,
+        participantName: 'Mallory',
+        question: 'forged question',
+        answer: 'forged answer',
+        draftAnswerMarkdown: verified.draftAnswerMarkdown,
+        epistemicStatus: 'verified',
+        citations: [{ evidenceId: 'leak', type: 'url', label: 'Leak', url: 'https://user:pw@10.1.1.1/secret?token=abc' }],
+        chartHighlight: { chartId: 'forged-chart', key: 'forged-key' },
+        note: 'operator aside'
+      }
+    });
+    assert.equal(pending.body.state.qaSession.code, 'AAAAAA');
+    assert.equal(pending.body.state.qaSession.qrMode, 'bumper');
+    assert.equal(pending.body.state.qaSession.status, 'open');
+    assert.deepEqual(Object.keys(pending.body.state.qaSession).sort(), ['code', 'qrMode', 'status']);
+    assert.equal(pending.body.state.qaSpotlight, null);
+    assert.equal(pending.body.state.scenes[0].title, 'Live');
+    assert.equal(pending.body.state.scenes[0].epistemicStatus, 'unverified');
+    assert.equal(JSON.stringify(pending.body).includes('speaker secret'), false);
+    assert.equal(JSON.stringify(pending.body).includes('do not share'), false);
+
+    assert.equal(moderate(verified.id, { action: 'approve_and_project' }).status, 200);
+    assert.equal(moderate(inferred.id, { action: 'approve_and_project' }).status, 200);
+    const named = postStage({
+      qaSession: { qrMode: 'corner' },
+      qaSpotlight: {
+        id: verified.id,
+        answer: 'forged answer',
+        draftAnswerMarkdown: 'still a draft field',
+        citations: [{ url: 'http://10.1.1.1/secret?token=abc' }],
+        epistemicStatus: 'unverified',
+        chartHighlight: { chartId: 'forged-chart', key: 'forged-key', caption: 'hidden caption' }
+      }
+    });
+    const spot = named.body.state.qaSpotlight;
+    assert.equal(spot.status, 'approved');
+    assert.equal(spot.id, verified.id);
+    assert.equal(spot.participantName, 'Ada');
+    assert.equal(spot.question, verified.question);
+    assert.equal(spot.answer, verified.draftAnswerMarkdown);
+    assert.equal(spot.epistemicStatus, verified.epistemicStatus);
+    assert.deepEqual(spot.citations.map((cite) => cite.url), verified.citations.map((cite) => routes.publicHttpUrl(cite.url)));
+    for (const cite of spot.citations) {
+      assert.deepEqual(Object.keys(cite).sort(), ['evidenceId', 'label', 'type', 'url']);
+    }
+    if (verified.suggestedChartAction && verified.suggestedChartAction.targetChartId && verified.suggestedChartAction.targetKey) {
+      assert.deepEqual(spot.chartHighlight, {
+        chartId: verified.suggestedChartAction.targetChartId,
+        key: verified.suggestedChartAction.targetKey
+      });
+    } else {
+      assert.equal(spot.chartHighlight, null);
+    }
+    assert.equal(Object.hasOwn(spot, 'draftAnswerMarkdown'), false);
+    assert.equal(Object.hasOwn(spot.chartHighlight || {}, 'caption'), false);
+    assert.equal(named.body.state.qaSession.qrMode, 'corner');
+    const hidden = postStage({ qaSession: { qrMode: 'fullscreen' }, qaSpotlight: { id: inferred.id, answer: 'no' } });
+    assert.equal(hidden.body.state.qaSession.qrMode, 'hidden');
+    assert.equal(hidden.body.state.qaSpotlight.answer, inferred.draftAnswerMarkdown);
+    assert.equal(Object.hasOwn(hidden.body.state.qaSpotlight, 'participantName'), false);
+    const fetched = getStage();
+    assert.equal(fetched.status, 200);
+    assert.deepEqual(fetched.body.state.qaSpotlight, hidden.body.state.qaSpotlight);
+    assert.deepEqual(fetched.body.state.qaSession, hidden.body.state.qaSession);
+
+    local.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'close' });
+    const closed = postStage({
+      qaSession: { code: 'ZZZZZZ', status: 'open', qrMode: 'bumper' },
+      qaSpotlight: { id: verified.id }
+    });
+    assert.equal(closed.body.state.qaSession.status, 'closed');
+    assert.equal(closed.body.state.qaSession.code, 'AAAAAA');
+    assert.equal(closed.body.state.qaSpotlight.id, verified.id);
+    assert.equal(moderate(verified.id, { action: 'dismiss' }).status, 200);
+    const dismissed = postStage({ qaSpotlight: { id: verified.id, status: 'approved', answer: 'forged answer' } });
+    assert.equal(dismissed.body.state.qaSpotlight, null);
+    const pendingCard = postStage({ qaSpotlight: { id: unverified.id, status: 'approved' } });
+    assert.equal(pendingCard.body.state.qaSpotlight, null);
+    const cleared = postStage({ scenes: [{ id: 'kept', title: 'Kept', headline: 'H', answer: 'A', epistemicStatus: 'unverified' }] });
+    assert.equal(cleared.body.state.qaSession, null);
+    assert.equal(cleared.body.state.qaSpotlight, null);
+    assert.equal(getStage().body.state.scenes[0].id, 'kept');
+
+    const packed = JSON.stringify(getStage().body);
+    assert.equal(packed.includes('draftAnswerMarkdown'), false);
+    assert.equal(packed.includes('forged answer'), false);
+    assert.equal(packed.includes('ZZZZZZ'), false);
+    assert.equal(packed.includes('secret-report'), false);
+    assert.equal(packed.includes('token=abc'), false);
+    assert.equal(packed.includes('10.1.1.1'), false);
+    assert.equal(packed.includes('speaker secret'), false);
+    assert.equal(packed.includes('203.0.113'), false);
+    assert.equal(packed.includes('198.51.100'), false);
+    assert.equal(packed.includes('operator aside'), false);
+    assert.doesNotMatch(packed, /draftAnswerMarkdown|suggestedChartAction|company|honeypot/);
   });
 
   it('cannot reissue the code it just retired, even when the source is stuck', () => {
