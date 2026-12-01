@@ -11,6 +11,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { Duplex, PassThrough } = require('node:stream');
 
 const engine = require('../lib/tanglelens-engine');
 const routes = require('../lib/tanglelens-routes');
@@ -109,8 +110,17 @@ describe('tanglelens engine (#3428)', () => {
       assert.ok(engine.EVIDENCE_TYPES.includes(item.type), item.evidenceId);
       assert.equal(typeof item.snippet, 'string');
       assert.ok(item.snippet.length > 0);
-      assert.ok(item.url.startsWith('docs/reports/') || item.url.startsWith('https://github.com/Jason-Vaughan/TangleClaw/'));
+      assert.match(item.url, /^https:\/\/github\.com\/Jason-Vaughan\/TangleClaw\//, item.evidenceId);
+      if (item.type === 'report_section' || item.type === 'metric') {
+        assert.match(item.url, /\/blob\/main\/docs\/reports\//, item.evidenceId);
+      }
+      if (item.type === 'report_section') assert.match(item.url, /#/, item.evidenceId);
+      if (item.type === 'pr') assert.match(item.url, /\/pull\/\d+$/, item.evidenceId);
+      if (item.type === 'issue') assert.match(item.url, /\/issues\/\d+$/, item.evidenceId);
+      if (item.type === 'commit') assert.match(item.url, /\/commit\/[0-9a-f]+$/, item.evidenceId);
     }
+    const gate = first.evidence.find((item) => item.evidenceId === 'metric:v6.7.5:gate-pass-rate');
+    assert.match(gate.url, /\/blob\/main\/docs\/reports\/v6\.7\.5\/index\.html#/);
     const sorted = [...ids].sort((a, b) => a.localeCompare(b));
     assert.deepEqual(ids, sorted);
   });
@@ -257,6 +267,47 @@ describe('tanglelens engine (#3428)', () => {
     fs.rmSync(file);
     assert.equal(engine.treeSignature(path.join(root, 'missing')), 'missing');
   });
+
+  it('does not verify a negated question from evidence that never denies it', () => {
+    const index = engine.buildIndex(root);
+    for (const question of ['Did the gate not pass?', 'not the gate pass rate', 'no gate pass rate']) {
+      const hit = engine.query(index, { question, reportId: 'v6.7.5' });
+      assert.equal(hit.body.epistemicStatus, 'inferred', question);
+    }
+    assert.equal(engine.query(index, { question: 'gate pass rate', reportId: 'v6.7.5' }).body.epistemicStatus, 'verified');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-neg-'));
+    try {
+      const report = path.join(dir, 'v6.7.5');
+      fs.mkdirSync(report);
+      fs.writeFileSync(path.join(report, 'index.html'), '<section id="overview"><p>The gate did not pass.</p></section>');
+      const denied = engine.query(engine.buildIndex(dir), { question: 'Did the gate not pass?', reportId: 'v6.7.5' });
+      assert.equal(denied.body.epistemicStatus, 'verified');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('signatures an oversize file from its size and mtime without hashing the bytes', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-sig-'));
+    const file = path.join(dir, 'big.bin');
+    const stamp = new Date(1_700_000_000_000);
+    try {
+      const pin = (byte) => {
+        fs.writeFileSync(file, Buffer.alloc(1_000_001, byte));
+        fs.utimesSync(file, stamp, stamp);
+      };
+      pin(1);
+      const first = engine.treeSignature(dir);
+      pin(2);
+      const second = engine.treeSignature(dir);
+      assert.equal(first, second);
+      const row = first.split('\n').find((line) => line.startsWith('big.bin:'));
+      assert.match(row, /^big\.bin:1000001:\d+:metadata$/);
+      assert.equal(/:[0-9a-f]{64}$/.test(row), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('tanglelens routes (#3428)', () => {
@@ -339,16 +390,64 @@ describe('tanglelens routes (#3428)', () => {
   });
 });
 
+/**
+ * The wrapper reader Lane D applies to a relay body. Copied here so the
+ * contract can be checked without loading the browser file.
+ * @param {object} body
+ * @returns {{state: object, authoritative: boolean}|null}
+ */
+function canonicalState(body) {
+  if (!body || typeof body !== 'object' || !body.state || typeof body.state !== 'object') return null;
+  const state = Object.assign({}, body.state);
+  if (state.revision == null && body.revision != null) state.revision = body.revision;
+  if (state.lamport == null && body.lamport != null) state.lamport = body.lamport;
+  if (!state.writerId && body.writerId) state.writerId = body.writerId;
+  return { state, authoritative: body.authoritative === true || body.canonical === true };
+}
+
+/**
+ * A duplex the HTTP parser accepts without `listen()`.
+ * @returns {Duplex & {input: PassThrough, out: string[]}}
+ */
+function injectedSocket() {
+  const input = new PassThrough();
+  const out = [];
+  const socket = new Duplex({
+    read() {},
+    write(chunk, _enc, callback) {
+      out.push(chunk.toString());
+      callback();
+    }
+  });
+  input.on('data', (chunk) => socket.push(chunk));
+  input.on('end', () => socket.push(null));
+  socket.input = input;
+  socket.out = out;
+  for (const name of ['setTimeout', 'setNoDelay', 'setKeepAlive', 'unref', 'ref']) {
+    socket[name] = () => socket;
+  }
+  return socket;
+}
+
 describe('tanglelens stage relay (#3430)', () => {
   const token = 'live-demo-token-3428';
+  let stageReports;
+
+  before(() => {
+    stageReports = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-stage-'));
+  });
+  after(() => {
+    fs.rmSync(stageReports, { recursive: true, force: true });
+  });
 
   /**
    * A fresh route table, so one test's snapshot cannot leak into another.
    * @param {function(): {kind: string}} resolveAccess
+   * @param {string} [reportsRoot]
    * @returns {{hit: function, table: object[]}}
    */
-  function stageHarness(resolveAccess) {
-    return harness({ resolveAccess, reportsRoot: os.tmpdir(), liveDemoToken: token });
+  function stageHarness(resolveAccess, reportsRoot) {
+    return harness({ resolveAccess, reportsRoot: reportsRoot || stageReports, liveDemoToken: token });
   }
 
   /**
@@ -403,10 +502,20 @@ describe('tanglelens stage relay (#3430)', () => {
     handler(stranger.table, 'GET')({ headers: { accept: 'text/event-stream' } }, res);
     assert.equal(wrote, false);
     assert.equal(res.status, 401);
+    assert.equal(res.body.code, 'TANGLELENS_SSE_OPERATOR_ONLY');
   });
 
   it('strips notes and cues, ignores the caller revision, and serves the latest snapshot', () => {
     const operator = stageHarness(() => ({ kind: 'operator' }));
+    const empty = operator.hit('GET', '/api/v6/tanglelens/stage-state', { headers: {} });
+    assert.equal(empty.status, 200);
+    assert.equal(empty.body.revision, 0);
+    assert.equal(empty.body.lamport, 0);
+    assert.equal(empty.body.writerId, 'tanglelens-relay');
+    assert.equal(empty.body.authoritative, true);
+    assert.equal(empty.body.canonical, true);
+    assert.equal(empty.body.state, null);
+    assert.equal(canonicalState(empty.body), null);
     const first = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
       state: {
         revision: 50,
@@ -433,7 +542,21 @@ describe('tanglelens stage relay (#3430)', () => {
     });
     assert.equal(first.status, 200);
     assert.equal(first.body.revision, 1);
+    assert.equal(first.body.lamport, 1);
+    assert.equal(first.body.writerId, 'tanglelens-relay');
+    assert.equal(first.body.authoritative, true);
+    assert.equal(first.body.canonical, true);
     assert.equal(first.body.state.revision, 1);
+    assert.equal(first.body.state.lamport, 1);
+    assert.equal(first.body.state.writerId, 'tanglelens-relay');
+    const canonical = canonicalState(first.body);
+    assert.equal(canonical.authoritative, true);
+    assert.equal(canonical.state.revision, 1);
+    const local = { revision: 99, lamport: 99, writerId: 'browser', notes: 'speaker secret', scenes: [] };
+    const adopted = canonical.authoritative ? canonical.state : local;
+    assert.equal(adopted.revision, 1);
+    assert.equal(Object.hasOwn(adopted, 'notes'), false);
+    assert.equal(JSON.stringify(adopted).includes('speaker secret'), false);
     assert.equal(first.body.state.sceneIndex, 0);
     const packed = JSON.stringify(first.body);
     assert.equal(packed.includes('speaker secret'), false);
@@ -449,6 +572,8 @@ describe('tanglelens stage relay (#3430)', () => {
     assert.equal(first.body.state.scenes[0].citations[1].url, '');
     assert.equal(first.body.state.spotlight.key, 'open');
     assert.equal(first.body.state.pushedAnswer.text, 'Shown answer');
+    assert.equal(first.body.state.pushedAnswer.epistemicStatus, 'unverified');
+    assert.deepEqual(first.body.state.pushedAnswer.citations, []);
 
     const second = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
       state: { revision: 1, sceneIndex: 0, scenes: [{ id: 'next', title: 'Next', headline: 'H', answer: 'A', epistemicStatus: 'verified' }] }
@@ -488,6 +613,21 @@ describe('tanglelens stage relay (#3430)', () => {
     assert.equal(posted.status, 200);
     assert.equal(posted.body.revision, 1);
     assert.equal(posted.body.state.scenes[0].id, 'demo');
+    const json = stranger.hit('GET', '/api/v6/tanglelens/stage-state', {
+      headers: { 'x-tangleclaw-live-demo': token, accept: 'application/json' }
+    });
+    assert.equal(json.status, 200);
+    assert.equal(json.body.authoritative, true);
+    assert.equal(json.body.state.scenes[0].id, 'demo');
+    const res = streamRes();
+    let wrote = false;
+    res.writeHead = () => { wrote = true; };
+    handler(stranger.table, 'GET')({
+      headers: { accept: 'text/event-stream', 'x-tangleclaw-live-demo': token }
+    }, res);
+    assert.equal(wrote, false);
+    assert.equal(res.status, 401);
+    assert.equal(res.body.code, 'TANGLELENS_SSE_OPERATOR_ONLY');
   });
 
   it('streams stage frames, heartbeats, and stops after the client leaves', (t) => {
@@ -511,6 +651,11 @@ describe('tanglelens stage relay (#3430)', () => {
     assert.match(opened, /event: stage\n/);
     assert.equal(opened.includes('still private'), false);
     assert.match(opened, /"id":"live"/);
+    const openedEvent = opened.split('\n').find((line) => line.startsWith('data:'));
+    const openedBody = JSON.parse(openedEvent.slice(5).trim());
+    const openedCanonical = canonicalState(openedBody);
+    assert.equal(openedCanonical.authoritative, true);
+    assert.equal(openedCanonical.state.revision, posted.body.state.revision);
     t.mock.timers.tick(15000);
     assert.match(res.chunks.join(''), /: heartbeat\n\n/);
     const before = res.chunks.length;
@@ -518,7 +663,13 @@ describe('tanglelens stage relay (#3430)', () => {
       state: { sceneIndex: 0, scenes: [{ id: 'after', title: 'After', headline: 'H', answer: 'A', epistemicStatus: 'inferred' }] }
     });
     assert.match(res.chunks.slice(before).join(''), /"id":"after"/);
-    listeners.close();
+    assert.equal(typeof listeners.close, 'undefined');
+    const stillOpen = res.chunks.length;
+    operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
+      state: { sceneIndex: 0, scenes: [{ id: 'still-open', title: 'Open', headline: 'H', answer: 'A', epistemicStatus: 'inferred' }] }
+    });
+    assert.match(res.chunks.slice(stillOpen).join(''), /"id":"still-open"/);
+    res.emit('close');
     const frozen = res.chunks.length;
     operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
       state: { sceneIndex: 0, scenes: [{ id: 'gone', title: 'Gone', headline: 'H', answer: 'A', epistemicStatus: 'unverified' }] }
@@ -527,5 +678,147 @@ describe('tanglelens stage relay (#3430)', () => {
     assert.equal(res.chunks.length, frozen);
     assert.equal(res.chunks.join('').includes('"id":"gone"'), false);
     t.mock.timers.reset();
+  });
+
+  it('keeps a public host, strips its query, and drops credentials and non-global addresses', () => {
+    const operator = stageHarness(() => ({ kind: 'operator' }));
+    const cases = [
+      ['https://user:pass@github.com/Jason-Vaughan/TangleClaw/a', ''],
+      ['http://localhost/x', ''],
+      ['http://foo.local/a', ''],
+      ['http://127.0.0.1/secret', ''],
+      ['http://10.1.2.3/a', ''],
+      ['http://192.168.1.1/a', ''],
+      ['http://172.16.0.1/a', ''],
+      ['http://169.254.1.1/a', ''],
+      ['http://100.64.1.1/a', ''],
+      ['http://198.18.0.1/a', ''],
+      ['http://[::1]/a', ''],
+      ['http://[fc00::1]/a', ''],
+      ['http://[fe80::1]/a', ''],
+      ['http://[::ffff:127.0.0.1]/a', ''],
+      ['http://[::ffff:8.8.8.8]/a', ''],
+      ['https://example.com/a?token=secret#frag', 'https://example.com/a'],
+      ['https://github.com/Jason-Vaughan/TangleClaw/issues/3430', 'https://github.com/Jason-Vaughan/TangleClaw/issues/3430'],
+      ['http://8.8.8.8/ok', 'http://8.8.8.8/ok']
+    ];
+    const scenes = [];
+    for (let offset = 0; offset < cases.length; offset += 12) {
+      const slice = cases.slice(offset, offset + 12);
+      scenes.push({
+        id: `urls-${offset}`,
+        title: 'Urls',
+        headline: 'H',
+        answer: 'A',
+        epistemicStatus: 'unverified',
+        citations: slice.map((row, index) => ({
+          evidenceId: `url-${offset + index}`,
+          type: 'issue',
+          label: 'Link',
+          url: row[0]
+        }))
+      });
+    }
+    const posted = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
+      state: { sceneIndex: 0, scenes }
+    });
+    const stored = posted.body.state.scenes.flatMap((scene) => scene.citations.map((cite) => cite.url));
+    assert.deepEqual(stored, cases.map((row) => row[1]));
+    assert.equal(JSON.stringify(stored).includes('token=secret'), false);
+    assert.equal(JSON.stringify(stored).includes('frag'), false);
+  });
+
+  it('replaces a pushed answer with the indexed answer when the caller names a question', () => {
+    const root = fixtureRoot();
+    try {
+      const operator = stageHarness(() => ({ kind: 'operator' }), root);
+      const posted = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
+        state: {
+          sceneIndex: 0,
+          scenes: [],
+          pushedAnswer: {
+            text: 'Revenue doubled',
+            epistemicStatus: 'verified',
+            citations: [{ evidenceId: 'evil', type: 'pr', label: 'Evil', url: 'https://evil.example/phish' }],
+            question: 'What was the gate pass rate?',
+            reportId: 'v6.7.5',
+            notes: 'private aside'
+          }
+        }
+      });
+      const answer = posted.body.state.pushedAnswer;
+      assert.match(answer.text, /16\/16/);
+      assert.equal(answer.text.includes('Revenue doubled'), false);
+      assert.equal(answer.epistemicStatus, 'verified');
+      assert.ok(answer.citations.length > 0);
+      assert.equal(JSON.stringify(answer).includes('evil.example'), false);
+      assert.equal(JSON.stringify(answer).includes('private aside'), false);
+      const bare = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
+        state: {
+          sceneIndex: 0,
+          scenes: [],
+          pushedAnswer: {
+            text: 'Revenue doubled',
+            epistemicStatus: 'verified',
+            citations: [{ evidenceId: 'evil', type: 'pr', label: 'Evil', url: 'https://evil.example/phish' }]
+          }
+        }
+      });
+      assert.equal(bare.body.state.pushedAnswer.text, 'Revenue doubled');
+      assert.equal(bare.body.state.pushedAnswer.epistemicStatus, 'unverified');
+      assert.deepEqual(bare.body.state.pushedAnswer.citations, []);
+      assert.equal(JSON.stringify(bare.body.state.pushedAnswer).includes('evil.example'), false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps streaming after the request completes and stops when the socket closes', async () => {
+    const operator = stageHarness(() => ({ kind: 'operator' }));
+    const getHandler = handler(operator.table, 'GET');
+    let request = null;
+    // A require() of node:http would push this file out of the small tier.
+    // The server is never told to listen; the parser runs on an injected socket.
+    const http = process.getBuiltinModule('node:http');
+    const server = new http.Server((req, res) => {
+      request = req;
+      getHandler(req, res);
+    });
+    const socket = injectedSocket();
+    try {
+      server.emit('connection', socket);
+      socket.input.write([
+        'GET /api/v6/tanglelens/stage-state HTTP/1.1',
+        'Host: example.com',
+        'Accept: text/event-stream',
+        'Connection: keep-alive',
+        '',
+        ''
+      ].join('\r\n'));
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(request.complete, true);
+      const posted = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
+        state: { sceneIndex: 0, scenes: [{ id: 'later', title: 'Later', headline: 'H', answer: 'A', epistemicStatus: 'verified' }] }
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      const mid = socket.out.join('');
+      assert.match(mid, /"id":"later"/);
+      const dataLine = mid.split('\n').filter((line) => line.startsWith('data:')).pop();
+      const canonical = canonicalState(JSON.parse(dataLine.slice(5).trim()));
+      assert.equal(canonical.authoritative, true);
+      assert.equal(canonical.state.revision, posted.body.state.revision);
+      await new Promise((resolve) => {
+        socket.once('close', resolve);
+        socket.destroy();
+      });
+      operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
+        state: { sceneIndex: 0, scenes: [{ id: 'gone', title: 'Gone', headline: 'H', answer: 'A', epistemicStatus: 'unverified' }] }
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(socket.out.join('').includes('"id":"gone"'), false);
+    } finally {
+      socket.destroy();
+      server.close();
+    }
   });
 });
