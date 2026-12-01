@@ -572,6 +572,7 @@
     let timerHandle = null;
     let pollHandle = null;
     let stream = null;
+    let canonicalSeen = null;
     const channel = openChannel(options);
 
     const root = el(doc, 'div', 'tanglelens-stage tanglelens-stage-' + mode);
@@ -1033,6 +1034,17 @@
     }
 
     /**
+     * An older revision of the epoch already adopted from the server.
+     * A different epoch is a restart or a rollover, so it is not stale.
+     * @param {{epoch: number, revision: number}} clock
+     * @returns {boolean}
+     */
+    function canonicalOlder(clock) {
+      if (!canonicalSeen || clock.epoch !== canonicalSeen.epoch) return false;
+      return clock.revision < canonicalSeen.revision;
+    }
+
+    /**
      * @param {object} state
      * @param {boolean} [force] - Adopt a server canonical snapshot even when its tuple does not win.
      * @returns {boolean} Whether the model changed.
@@ -1043,6 +1055,7 @@
       if (!clock) return false;
       if (force && clock.epochOmitted && model.applied.epoch > 0) clock.epoch = model.applied.epoch;
       if (clockWouldStick(clock)) return false;
+      if (force && canonicalOlder(clock)) return false;
       if (!force && clock.epoch > model.applied.epoch + 1) return false;
       if (!force && !newer(clock, model.applied)) return false;
       const sameEpoch = clock.epoch === model.epoch;
@@ -1055,6 +1068,7 @@
         lamport: clock.lamport,
         writerId: clock.writerId
       };
+      if (force) canonicalSeen = { epoch: clock.epoch, revision: clock.revision };
       if (Array.isArray(state.scenes) && state.scenes.length) {
         const previous = model.scenes;
         model.scenes = take(state.scenes, MAX_SCENES).map((scene) => {

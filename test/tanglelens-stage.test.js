@@ -337,6 +337,98 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     stage.destroy();
   });
 
+  it('keeps a newer canonical snapshot when an older POST or stage event arrives later', async () => {
+    const posts = [];
+    let onStage = null;
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      this.url = url;
+      this.addEventListener = (type, fn) => {
+        if (type === 'stage') onStage = fn;
+      };
+      this.close = () => {};
+    }
+    /**
+     * @param {number} revision
+     * @param {number} sceneIndex
+     * @param {number} [epoch]
+     * @returns {object}
+     */
+    function ack(revision, sceneIndex, epoch) {
+      const generation = epoch == null ? 0 : epoch;
+      return {
+        ok: true,
+        json: () => Promise.resolve({
+          authoritative: true,
+          epoch: generation,
+          revision: revision,
+          state: {
+            epoch: generation,
+            revision: revision,
+            lamport: revision,
+            writerId: 'tanglelens-relay',
+            sceneIndex: sceneIndex
+          }
+        })
+      };
+    }
+    const { stage } = mount(G, 'presenter', {
+      relayFetch(url, init) {
+        if (!init || init.method !== 'POST') return Promise.resolve({ ok: false });
+        let resolve;
+        const pending = new Promise((done) => { resolve = done; });
+        posts.push(resolve);
+        return pending;
+      },
+      eventSource: RelaySource
+    });
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 2);
+    posts[1](ack(2, 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().revision, 2);
+    assert.equal(stage.getState().sceneIndex, 2);
+    posts[0](ack(1, 1));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().revision, 2);
+    assert.equal(stage.getState().sceneIndex, 2);
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: 0,
+        revision: 3,
+        state: { revision: 3, lamport: 3, writerId: 'tanglelens-relay', sceneIndex: 0 }
+      })
+    });
+    assert.equal(stage.getState().revision, 3);
+    assert.equal(stage.getState().sceneIndex, 0);
+    stage.root.querySelector('.tanglelens-spotlight').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 3);
+    posts[2](ack(2, 1));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().revision, 4);
+    assert.equal(stage.getState().sceneIndex, 0);
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'Grounded evidence on the shared screen');
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: 1,
+        revision: 1,
+        state: { revision: 1, lamport: 1, writerId: 'tanglelens-relay', sceneIndex: 2 }
+      })
+    });
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().sceneIndex, 2);
+    stage.destroy();
+  });
+
   it('sends the CSRF cookie on a relay POST and leaves it out of stage state', async () => {
     const hub = channelHub();
     const calls = [];
