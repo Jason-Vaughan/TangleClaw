@@ -17,8 +17,9 @@
  * including an epoch rebase. A channel tuple may raise the epoch by one.
  * A peer more than one epoch behind catches up only from an authoritative
  * relay envelope, not from BroadcastChannel. The terminal epoch is reserved
- * on every path, including an authoritative envelope, so a snapshot cannot
- * leave the client with no next publish. An authoritative envelope that
+ * on every path, including an authoritative envelope, and so is the last
+ * inner tuple of the epoch before it: a revision or lamport of CLOCK_MAX-1
+ * there has no legal next publish. An authoritative envelope that
  * omits the epoch keeps the epoch already applied. A 404, a network error, or a missing
  * EventSource leaves the channel in charge. Incoming tuples are compared with the last applied
  * (epoch, revision, lamport, writerId), not the window's own writer id, so
@@ -47,7 +48,7 @@
   const MAX_ID = 64;
   /** Highest revision or lamport a publish can store. The next integer is outside the safe range. */
   const CLOCK_MAX = Number.MAX_SAFE_INTEGER - 1;
-  /** Highest epoch any path may store. CLOCK_MAX is reserved so one more rollover still fits. */
+  /** Highest epoch any path may store. CLOCK_MAX is reserved so one more rollover still fits. The last inner step of this epoch is reserved too. */
   const EPOCH_MAX = CLOCK_MAX - 1;
 
   /**
@@ -864,14 +865,14 @@
     }
 
     /**
-     * Next tuple a local publish would emit.
-     * @returns {{epoch: number, revision: number, lamport: number, writerId: string}|null}
-     *   Null when the next epoch would pass the safe-integer ceiling.
+     * One step past a stored tuple. Rolls the epoch when an inner clock is
+     * already at its ceiling. Null when that step has no legal slot.
+     * @param {number} epoch
+     * @param {number} revision
+     * @param {number} lamport
+     * @returns {{epoch: number, revision: number, lamport: number}|null}
      */
-    function followingClock() {
-      let epoch = model.epoch;
-      let revision = model.revision;
-      let lamport = model.lamport;
+    function steppedClock(epoch, revision, lamport) {
       if (revision >= CLOCK_MAX || lamport >= CLOCK_MAX) {
         if (epoch >= EPOCH_MAX) return null;
         epoch += 1;
@@ -882,7 +883,18 @@
       lamport += 1;
       if (epoch > EPOCH_MAX) return null;
       if (epoch >= EPOCH_MAX && (revision >= CLOCK_MAX || lamport >= CLOCK_MAX)) return null;
-      return { epoch: epoch, revision: revision, lamport: lamport, writerId: model.writerId };
+      return { epoch: epoch, revision: revision, lamport: lamport };
+    }
+
+    /**
+     * Next tuple a local publish would emit. Refuses a step that would itself
+     * have no successor, so the last pre-terminal tuple is never stored.
+     * @returns {{epoch: number, revision: number, lamport: number, writerId: string}|null}
+     */
+    function followingClock() {
+      const next = steppedClock(model.epoch, model.revision, model.lamport);
+      if (!next || clockWouldStick(next)) return null;
+      return { epoch: next.epoch, revision: next.revision, lamport: next.lamport, writerId: model.writerId };
     }
 
     /**
@@ -962,13 +974,13 @@
     }
 
     /**
-     * True when storing this tuple would reserve no further publish.
+     * True when storing this tuple would leave no further publish.
+     * The check is one step only: the tuple before the stuck one still fits.
      * @param {{epoch: number, revision: number, lamport: number}} clock
      * @returns {boolean}
      */
     function clockWouldStick(clock) {
-      if (clock.epoch > EPOCH_MAX) return true;
-      return clock.epoch >= EPOCH_MAX && (clock.revision >= CLOCK_MAX || clock.lamport >= CLOCK_MAX);
+      return steppedClock(clock.epoch, clock.revision, clock.lamport) == null;
     }
 
     /**

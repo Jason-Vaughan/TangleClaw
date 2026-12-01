@@ -647,6 +647,90 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     stage.destroy();
   });
 
+  it('reserves the last pre-terminal tuple and still accepts a later safe snapshot', () => {
+    const clockMax = Number.MAX_SAFE_INTEGER - 1;
+    const epochMax = clockMax - 1;
+    const sent = [];
+    let onStage = null;
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      this.url = url;
+      this.addEventListener = (type, fn) => {
+        if (type === 'stage') onStage = fn;
+      };
+      this.close = () => {};
+    }
+    const { stage } = mount(G, 'presenter', {
+      writerId: 'aaa',
+      relayFetch() { return Promise.resolve({ ok: false }); },
+      eventSource: RelaySource,
+      channelFactory() {
+        return {
+          postMessage(data) { sent.push(JSON.parse(JSON.stringify(data))); },
+          addEventListener() {},
+          close() {}
+        };
+      }
+    });
+    /**
+     * @param {object} body
+     * @returns {void}
+     */
+    function deliver(body) {
+      onStage({ data: JSON.stringify(body) });
+    }
+    deliver({
+      authoritative: true,
+      epoch: epochMax,
+      state: { revision: clockMax - 1, lamport: clockMax - 1, writerId: 'server', sceneIndex: 2 }
+    });
+    deliver({
+      authoritative: true,
+      epoch: epochMax,
+      state: { revision: clockMax - 1, lamport: 0, writerId: 'server', sceneIndex: 2 }
+    });
+    deliver({
+      authoritative: true,
+      epoch: epochMax,
+      state: { revision: 0, lamport: clockMax - 1, writerId: 'server', sceneIndex: 2 }
+    });
+    assert.equal(stage.getState().epoch, 0);
+    assert.equal(stage.getState().revision, 0);
+    assert.equal(stage.getState().sceneIndex, 0);
+    assert.equal(sent.length, 0);
+    deliver({
+      authoritative: true,
+      epoch: epochMax,
+      state: { revision: clockMax - 2, lamport: clockMax - 2, writerId: 'server', sceneIndex: 1 }
+    });
+    assert.equal(stage.getState().epoch, epochMax);
+    assert.equal(stage.getState().revision, clockMax - 2);
+    assert.equal(stage.getState().lamport, clockMax - 2);
+    assert.equal(stage.getState().sceneIndex, 1);
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    assert.equal(sent.length, 0);
+    assert.equal(stage.getState().epoch, epochMax);
+    assert.equal(stage.getState().revision, clockMax - 2);
+    assert.equal(stage.getState().lamport, clockMax - 2);
+    assert.equal(stage.getState().sceneIndex, 1);
+    assert.equal(stage.getState().writerId, 'server');
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'A citation has to name evidence the index actually holds');
+    deliver({
+      canonical: true,
+      epoch: 1,
+      state: { revision: 1, lamport: 1, writerId: 'server', sceneIndex: 2 }
+    });
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().lamport, 1);
+    assert.equal(stage.getState().sceneIndex, 2);
+    assert.equal(sent.length, 0);
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
+    stage.destroy();
+  });
+
   it('an authoritative envelope without an epoch keeps the applied epoch', () => {
     let onStage = null;
     /**
