@@ -1068,7 +1068,8 @@
             return;
           }
           setStatus('Grounded answer published to the stage. Opening presenter controls…');
-          const presenterUrl = `${pageWindow.location.origin}${pageWindow.location.pathname}?tanglelens=presenter`;
+          const reportQuery = capturedReportId ? `&reportId=${encodeURIComponent(capturedReportId)}` : '';
+          const presenterUrl = `${pageWindow.location.origin}${pageWindow.location.pathname}?tanglelens=presenter${reportQuery}`;
           if (popup && !popup.closed) popup.location.href = presenterUrl;
           else if (pageWindow && typeof pageWindow.open === 'function') pageWindow.open(presenterUrl, '_blank');
         } finally {
@@ -13722,4 +13723,158 @@
   global.tcV6ConnectionSaturationBannerMarkup = connectionSaturationBannerMarkup;
   global.tcV6ContextPillState = contextPillState;
   global.tcV6ContextPillMarkup = contextPillMarkup;
+
+  /**
+   * The operator token for a presenter write. A missing helper is an ungated install.
+   * @returns {string}
+   */
+  function presenterQaCsrf() {
+    if (typeof global.tcCsrfToken !== 'function') return '';
+    try {
+      const value = global.tcCsrfToken();
+      return typeof value === 'string' ? value : '';
+    } catch (err) { // prawduct:allow prawduct/broad-except -- no cookie reader means no operator token
+      return '';
+    }
+  }
+
+  /**
+   * One JSON call from the presenter deck. Credentials stay on the request,
+   * and the operator token rides the header of a write only.
+   * @param {string} method
+   * @param {string} url
+   * @param {object} [payload]
+   * @returns {Promise<{status: number, body: object|null}>}
+   */
+  async function presenterQaRequest(method, url, payload) {
+    if (typeof global.fetch !== 'function') return { status: 0, body: null };
+    const verb = String(method || 'GET').toUpperCase();
+    const headers = { Accept: 'application/json' };
+    if (verb !== 'GET') {
+      headers['Content-Type'] = 'application/json';
+      const token = presenterQaCsrf();
+      if (token) headers['X-CSRF-Token'] = token;
+    }
+    const init = { method: verb, credentials: 'same-origin', headers };
+    if (verb !== 'GET' && payload !== undefined) init.body = JSON.stringify(payload);
+    const response = await global.fetch(url, init);
+    let body = null;
+    try {
+      body = typeof response.json === 'function' ? await response.json() : null;
+    } catch (err) { // prawduct:allow prawduct/broad-except -- an empty refusal body is not JSON
+      body = null;
+    }
+    return { status: response && response.status, body };
+  }
+
+  /**
+   * The current stage show, unwrapped from the relay envelope.
+   * A failed read is null so a publish cannot replace the show.
+   * @returns {Promise<object|null>}
+   */
+  async function presenterQaReadStage() {
+    const response = await presenterQaRequest('GET', '/api/v6/tanglelens/stage-state');
+    if (!response || response.status !== 200 || !response.body || typeof response.body !== 'object') return null;
+    const state = response.body.state;
+    if (!state || typeof state !== 'object' || Array.isArray(state)) {
+      return { sceneIndex: 0, spotlight: null, pushedAnswer: null, scenes: [] };
+    }
+    return state;
+  }
+
+  /**
+   * The sprint report named on the presenter URL, or empty.
+   * @param {string} search
+   * @returns {string}
+   */
+  function presenterReportId(search) {
+    const query = String(search || '').replace(/^\?/, '');
+    const parts = query.split('&');
+    for (let i = 0; i < parts.length; i += 1) {
+      const eq = parts[i].indexOf('=');
+      const rawKey = eq < 0 ? parts[i] : parts[i].slice(0, eq);
+      let key = rawKey;
+      try {
+        key = decodeURIComponent(rawKey);
+      } catch (err) { // prawduct:allow prawduct/broad-except -- an undecodable key is not the report id
+        key = rawKey;
+      }
+      if (key !== 'reportId') continue;
+      const raw = eq < 0 ? '' : parts[i].slice(eq + 1);
+      try {
+        return decodeURIComponent(raw.replace(/\+/g, ' ')).trim();
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a raw query value is still the report id
+        return raw.trim();
+      }
+    }
+    return '';
+  }
+
+  /**
+   * The page's localStorage, or null when the browser refuses it.
+   * @returns {Storage|null}
+   */
+  function presenterQaStorage() {
+    try {
+      const storage = global.localStorage;
+      if (storage && typeof storage.getItem === 'function') return storage;
+    } catch (err) { // prawduct:allow prawduct/broad-except -- blocked storage is no persistence, not a crash
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * Load the live Q&A console on the presenter deck only (#3432).
+   * The audience window and the dashboard do not receive the queue.
+   * @returns {void}
+   */
+  function mountTangleLensPresenterQa() {
+    const loc = global.location;
+    const search = loc && typeof loc.search === 'string' ? loc.search : '';
+    if (!/(?:^|[?&])tanglelens=presenter(?:&|$)/.test(search)) return;
+    const doc = global.document;
+    if (!doc || typeof doc.createElement !== 'function') return;
+    /**
+     * Attach the console once its factory is on the page.
+     * The shell passes the live request, the unwrapped stage read, local
+     * storage, and the report id. The console does not invent those.
+     * @returns {void}
+     */
+    function attach() {
+      const factory = global.tcCreatePresenterQa;
+      if (typeof factory !== 'function') return;
+      const stage = typeof doc.getElementById === 'function' ? doc.getElementById('tanglelensStage') : null;
+      const deck = stage && typeof stage.querySelector === 'function' ? stage.querySelector('.tanglelens-deck') : null;
+      const mount = deck || stage || doc.body;
+      if (!mount || typeof mount.appendChild !== 'function') return;
+      factory({
+        document: doc,
+        mount,
+        request: presenterQaRequest,
+        readStage: presenterQaReadStage,
+        storage: presenterQaStorage(),
+        reportId: presenterReportId(search)
+      });
+    }
+    if (typeof global.tcCreatePresenterQa === 'function') {
+      attach();
+      return;
+    }
+    const query = typeof doc.querySelector === 'function' ? (selector) => doc.querySelector(selector) : () => null;
+    let script = query('script[data-tc-presenter-qa="1"]') || query('script[src="/tanglelens-presenter-qa.js"]');
+    if (!script) {
+      script = doc.createElement('script');
+      script.src = '/tanglelens-presenter-qa.js';
+      if (typeof script.setAttribute === 'function') {
+        script.setAttribute('src', '/tanglelens-presenter-qa.js');
+        script.setAttribute('data-tc-presenter-qa', '1');
+      }
+      const parent = doc.head || doc.body;
+      if (parent && typeof parent.appendChild === 'function') parent.appendChild(script);
+    }
+    if (script && typeof script.addEventListener === 'function') script.addEventListener('load', attach);
+  }
+  mountTangleLensPresenterQa();
+  global.tcV6MountTangleLensPresenterQa = mountTangleLensPresenterQa;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,716 @@
+'use strict';
+/**
+ * Presenter live Q&A console (#3432).
+ *
+ * Mounts on `?tanglelens=presenter` only. It reads the audience queue from
+ * the #3431 operator routes, and the only thing it writes to the stage relay
+ * is a bounded `qaSession` plus, when a card is approved and still grounded,
+ * one `qaSpotlight`. Operator notes, drafts that are not approved, and
+ * connection metadata stay on this deck.
+ */
+(function (global) {
+  const QR_MODES = Object.freeze(['hidden', 'corner', 'bumper']);
+  const GROUP_ORDER = Object.freeze(['drafting', 'review', 'projected', 'dismissed']);
+  const GROUP_LABELS = Object.freeze({
+    drafting: 'Incoming / Drafting AI Answer…',
+    review: 'Ready for Review',
+    projected: 'Projected Live on Stage',
+    dismissed: 'Dismissed'
+  });
+  const QR_LABELS = Object.freeze({
+    hidden: 'Hidden',
+    corner: 'Corner Badge',
+    bumper: 'Full-Screen Ask-a-Question Bumper'
+  });
+  const STORAGE_KEY = 'tanglelens-qa-session';
+
+  /**
+   * A QR mode the stage contract names, or hidden.
+   * @param {*} mode
+   * @returns {'hidden'|'corner'|'bumper'}
+   */
+  function normalizeQrMode(mode) {
+    return QR_MODES.indexOf(mode) === -1 ? 'hidden' : mode;
+  }
+
+  /**
+   * Whether a hostname is safe to put on the audience stage.
+   * IP literals that are not public, and local names, are refused.
+   * IPv6 literals are refused: citation hosts are names.
+   * @param {string} hostname
+   * @returns {boolean}
+   */
+  function hostAllowed(hostname) {
+    const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+    if (!host || host.indexOf(':') !== -1) return false;
+    const labels = host.split('.');
+    const last = labels[labels.length - 1];
+    if (last === 'local' || last === 'localhost' || host === 'localhost.localdomain') return false;
+    const parts = host.split('.');
+    if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) return true;
+    const nums = parts.map((part) => Number(part));
+    if (nums.some((num) => num > 255)) return false;
+    const a = nums[0];
+    const b = nums[1];
+    if (a === 10 || a === 127 || a === 0) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && (b === 0 || b === 168)) return false;
+    if (a === 192 && b === 88 && nums[2] === 99) return false;
+    if (a === 198 && (b === 18 || b === 19)) return false;
+    if (a === 198 && b === 51 && nums[2] === 100) return false;
+    if (a === 203 && b === 0 && nums[2] === 113) return false;
+    if (a >= 224) return false;
+    return true;
+  }
+
+  /**
+   * A citation URL with credentials, query, and fragment removed.
+   * Anything that is not a public http(s) URL becomes empty.
+   * @param {*} value
+   * @returns {string}
+   */
+  function publicCitationUrl(value) {
+    let parsed;
+    try {
+      parsed = new URL(String(value == null ? '' : value).slice(0, 500));
+    } catch (err) { // prawduct:allow prawduct/broad-except -- a citation that is not a URL is stored as no URL
+      return '';
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (parsed.username || parsed.password) return '';
+    if (!hostAllowed(parsed.hostname)) return '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.href;
+  }
+
+  /**
+   * One citation the audience stage may show.
+   * @param {*} citation
+   * @returns {{evidenceId: string, type: string, label: string, url: string}|null}
+   */
+  function publicCitation(citation) {
+    if (!citation || typeof citation !== 'object') return null;
+    const evidenceId = typeof citation.evidenceId === 'string' ? citation.evidenceId.trim().slice(0, 120) : '';
+    if (!evidenceId) return null;
+    return {
+      evidenceId,
+      type: typeof citation.type === 'string' ? citation.type.slice(0, 40) : '',
+      label: typeof citation.label === 'string' ? citation.label.slice(0, 200) : evidenceId,
+      url: publicCitationUrl(citation.url)
+    };
+  }
+
+  /**
+   * The chart target the engine named, or null when either half is missing.
+   * @param {*} action
+   * @returns {{chartId: string, key: string}|null}
+   */
+  function chartHighlightFrom(action) {
+    if (!action || typeof action !== 'object' || Array.isArray(action)) return null;
+    const chartId = typeof action.targetChartId === 'string' ? action.targetChartId.trim().slice(0, 80) : '';
+    const key = typeof action.targetKey === 'string' ? action.targetKey.trim().slice(0, 80) : '';
+    if (!chartId || !key) return null;
+    return { chartId, key };
+  }
+
+  /**
+   * Which presenter group a queue row belongs in.
+   * A pending row is ready only when the backend still calls it grounded.
+   * @param {*} item
+   * @returns {'drafting'|'review'|'projected'|'dismissed'}
+   */
+  function classifyItem(item) {
+    if (!item || typeof item !== 'object') return 'dismissed';
+    if (item.status === 'dismissed') return 'dismissed';
+    const grounded = (item.epistemicStatus === 'verified' || item.epistemicStatus === 'inferred')
+      && Array.isArray(item.citations) && item.citations.length > 0;
+    if (item.status === 'approved') return grounded ? 'projected' : 'drafting';
+    if (item.status !== 'pending_review') return 'dismissed';
+    return grounded ? 'review' : 'drafting';
+  }
+
+  /**
+   * The approved card the audience may see. Anything else is null.
+   * `answer` is the approved draft. The draft field name is not copied.
+   * @param {*} item
+   * @returns {object|null}
+   */
+  function spotlightFrom(item) {
+    if (classifyItem(item) !== 'projected') return null;
+    if (item.epistemicStatus !== 'verified' && item.epistemicStatus !== 'inferred') return null;
+    const citations = (Array.isArray(item.citations) ? item.citations : []).map(publicCitation).filter(Boolean);
+    if (!citations.length) return null;
+    const spotlight = {
+      status: 'approved',
+      id: String(item.id).slice(0, 80),
+      question: typeof item.question === 'string' ? item.question.slice(0, 280) : '',
+      answer: typeof item.draftAnswerMarkdown === 'string' ? item.draftAnswerMarkdown.slice(0, 2000) : '',
+      citations,
+      epistemicStatus: item.epistemicStatus,
+      chartHighlight: chartHighlightFrom(item.suggestedChartAction)
+    };
+    if (typeof item.participantName === 'string' && item.participantName.trim()) {
+      spotlight.participantName = item.participantName.trim().slice(0, 40);
+    }
+    return spotlight;
+  }
+
+  /**
+   * The session fields the stage is allowed to store.
+   * @param {{code?: string, status?: string, qrMode?: string}|null} session
+   * @returns {{code: string, qrMode: string, status: string}|null}
+   */
+  function sessionProjection(session) {
+    if (!session || typeof session.code !== 'string' || !session.code) return null;
+    return {
+      code: session.code.slice(0, 6),
+      qrMode: normalizeQrMode(session.qrMode),
+      status: session.status === 'open' ? 'open' : 'closed'
+    };
+  }
+
+  /**
+   * Scenes copied without private presenter notes or cues.
+   * @param {*} scenes
+   * @returns {object[]}
+   */
+  function publicScenes(scenes) {
+    return (Array.isArray(scenes) ? scenes : []).map((scene) => {
+      const source = scene && typeof scene === 'object' ? scene : {};
+      const copy = {};
+      Object.keys(source).forEach((key) => {
+        if (key === 'notes' || key === 'cues') return;
+        copy[key] = source[key];
+      });
+      return copy;
+    });
+  }
+
+  /**
+   * The stage POST body. Existing public stage fields are kept so a relay
+   * that only stores those fields does not wipe the show. The Q&A fields
+   * are the bounded projection and nothing else.
+   * @param {*} current
+   * @param {object|null} qaSession
+   * @param {object|null} qaSpotlight
+   * @returns {{state: object}}
+   */
+  function publishState(current, qaSession, qaSpotlight) {
+    const source = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
+    const index = Number(source.sceneIndex);
+    return {
+      state: {
+        sceneIndex: Number.isFinite(index) ? Math.floor(index) : 0,
+        spotlight: source.spotlight == null ? null : source.spotlight,
+        pushedAnswer: source.pushedAnswer == null ? null : source.pushedAnswer,
+        scenes: publicScenes(source.scenes),
+        qaSession: sessionProjection(qaSession),
+        qaSpotlight: qaSpotlight && qaSpotlight.status === 'approved' ? qaSpotlight : null
+      }
+    };
+  }
+
+  /**
+   * Headers for an operator write. The token rides the header only.
+   * @param {string} [token]
+   * @returns {Object<string, string>}
+   */
+  function writeHeaders(token) {
+    const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+    if (typeof token === 'string' && token) headers['X-CSRF-Token'] = token;
+    return headers;
+  }
+
+  /**
+   * The operator token, from the dashboard helper or the readable cookie.
+   * A missing token is an ungated install, not a failure.
+   * @returns {string}
+   */
+  function csrfValue() {
+    if (typeof global.tcCsrfToken === 'function') {
+      let value = '';
+      try {
+        value = global.tcCsrfToken();
+      } catch (err) { // prawduct:allow prawduct/broad-except -- no cookie reader means no operator token
+        value = '';
+      }
+      if (typeof value === 'string' && value) return value;
+    }
+    const doc = global.document;
+    const raw = doc && typeof doc.cookie === 'string' ? doc.cookie : '';
+    const pairs = raw.split(';');
+    for (let i = 0; i < pairs.length; i += 1) {
+      const eq = pairs[i].indexOf('=');
+      if (eq < 1) continue;
+      if (pairs[i].slice(0, eq).trim() !== 'tc_csrf') continue;
+      const encoded = pairs[i].slice(eq + 1).trim();
+      try {
+        return decodeURIComponent(encoded);
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a raw cookie value is still the token
+        return encoded;
+      }
+    }
+    return '';
+  }
+
+  /**
+   * One JSON call to the operator API. The token is a header on writes.
+   * @param {string} method
+   * @param {string} url
+   * @param {object} [payload]
+   * @returns {Promise<{status: number, body: object|null}>}
+   */
+  async function browserRequest(method, url, payload) {
+    if (typeof global.fetch !== 'function') return { status: 0, body: null };
+    const verb = String(method || 'GET').toUpperCase();
+    const headers = { Accept: 'application/json' };
+    if (verb !== 'GET') {
+      headers['Content-Type'] = 'application/json';
+      const token = csrfValue();
+      if (token) headers['X-CSRF-Token'] = token;
+    }
+    const init = { method: verb, credentials: 'same-origin', headers };
+    if (verb !== 'GET' && payload !== undefined) init.body = JSON.stringify(payload);
+    const response = await global.fetch(url, init);
+    let body = null;
+    try {
+      body = typeof response.json === 'function' ? await response.json() : null;
+    } catch (err) { // prawduct:allow prawduct/broad-except -- an empty refusal body is not JSON
+      body = null;
+    }
+    return { status: response && response.status, body };
+  }
+
+  /**
+   * The current public stage snapshot. A failed read is null so a publish
+   * cannot replace the show with an empty one. An empty relay is a blank
+   * show, which a first Q&A publish is allowed to start.
+   * @returns {Promise<object|null>}
+   */
+  async function readStageState() {
+    const response = await browserRequest('GET', '/api/v6/tanglelens/stage-state');
+    if (!response || response.status !== 200 || !response.body || typeof response.body !== 'object') return null;
+    const state = response.body.state;
+    if (!state || typeof state !== 'object' || Array.isArray(state)) {
+      return { sceneIndex: 0, spotlight: null, pushedAnswer: null, scenes: [] };
+    }
+    return state;
+  }
+
+  /**
+   * @param {Document} doc
+   * @param {string} tag
+   * @param {Object<string, string>} [attrs]
+   * @param {string} [text]
+   * @returns {HTMLElement}
+   */
+  function el(doc, tag, attrs, text) {
+    const node = doc.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach((key) => node.setAttribute(key, attrs[key]));
+    }
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  /**
+   * Build and own the moderation deck.
+   * `request(method, url, body)` resolves `{status, body}`.
+   * `readStage` resolves the current public stage state, or null.
+   * @param {object} options
+   * @returns {object}
+   */
+  function createPresenterQa(options) {
+    const opts = options || {};
+    const doc = opts.document;
+    if (!doc || typeof doc.createElement !== 'function') return null;
+    const request = typeof opts.request === 'function' ? opts.request : browserRequest;
+    const readStage = typeof opts.readStage === 'function' ? opts.readStage : readStageState;
+    const storage = opts.storage || (
+      global.localStorage && typeof global.localStorage.getItem === 'function' ? global.localStorage : null
+    );
+    const every = typeof opts.every === 'function' ? opts.every : (ms, fn) => setInterval(fn, ms);
+    const cancel = typeof opts.cancel === 'function' ? opts.cancel : (id) => clearInterval(id);
+    let session = { code: '', status: 'closed', reportId: typeof opts.reportId === 'string' ? opts.reportId : '', qrMode: 'hidden' };
+    let questions = [];
+    let spotlight = null;
+    let timer = null;
+    if (storage && typeof storage.getItem === 'function') {
+      try {
+        const saved = JSON.parse(storage.getItem(STORAGE_KEY) || 'null');
+        if (saved && typeof saved === 'object') {
+          session = {
+            code: typeof saved.code === 'string' ? saved.code : '',
+            status: saved.status === 'open' ? 'open' : 'closed',
+            reportId: typeof saved.reportId === 'string' ? saved.reportId : session.reportId,
+            qrMode: normalizeQrMode(saved.qrMode)
+          };
+        }
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a broken session note starts from a closed session
+        session = { code: '', status: 'closed', reportId: session.reportId, qrMode: 'hidden' };
+      }
+    }
+
+    const root = el(doc, 'section', { 'class': 'tanglelens-presenter-qa', 'aria-label': 'Live audience questions' });
+    root.appendChild(el(doc, 'h2', null, 'Live audience questions'));
+    const sessionLine = el(doc, 'p', { 'data-qa-session': '1' });
+    root.appendChild(sessionLine);
+    const report = el(doc, 'input', { 'data-qa-report': '1', 'aria-label': 'Sprint report id', maxlength: '80' });
+    report.value = session.reportId;
+    root.appendChild(report);
+    const toggle = el(doc, 'button', { type: 'button', 'data-qa-session-toggle': '1' }, 'Open audience questions');
+    root.appendChild(toggle);
+    const qr = el(doc, 'div', { 'data-qa-qr': '1', role: 'group', 'aria-label': 'Toggle Stage QR Code' });
+    QR_MODES.forEach((mode) => {
+      qr.appendChild(el(doc, 'button', { type: 'button', 'data-qa-qr-mode': mode, 'aria-pressed': 'false' }, QR_LABELS[mode]));
+    });
+    root.appendChild(qr);
+    const status = el(doc, 'p', { 'data-qa-status': '1', role: 'status' });
+    root.appendChild(status);
+    const groups = {};
+    GROUP_ORDER.forEach((name) => {
+      const section = el(doc, 'section', { 'data-qa-group': name });
+      section.appendChild(el(doc, 'h3', null, GROUP_LABELS[name]));
+      const list = el(doc, 'div', { 'data-qa-list': name });
+      section.appendChild(list);
+      groups[name] = list;
+      root.appendChild(section);
+    });
+    const mount = opts.mount && typeof opts.mount.appendChild === 'function' ? opts.mount : doc.body;
+    if (mount) mount.appendChild(root);
+
+    /**
+     * @param {string} text
+     * @returns {void}
+     */
+    function setStatus(text) {
+      status.textContent = text;
+    }
+
+    /**
+     * @returns {void}
+     */
+    function remember() {
+      if (!storage || typeof storage.setItem !== 'function') return;
+      storage.setItem(STORAGE_KEY, JSON.stringify({
+        code: session.code,
+        status: session.status,
+        reportId: session.reportId,
+        qrMode: session.qrMode
+      }));
+    }
+
+    /**
+     * @returns {Promise<boolean>} Whether the relay accepted the projection.
+     */
+    async function publish() {
+      const current = await readStage();
+      if (!current || typeof current !== 'object') {
+        setStatus('Stage relay did not answer. Nothing was published.');
+        return false;
+      }
+      const body = publishState(current, sessionProjection(session), spotlight);
+      const published = await request('POST', '/api/v6/tanglelens/stage-state', body);
+      if (!published || published.status !== 200) {
+        setStatus('Stage relay rejected the update. The audience snapshot was left unchanged.');
+        return false;
+      }
+      return true;
+    }
+
+    /**
+     * @returns {void}
+     */
+    function paintSession() {
+      const open = session.status === 'open' && session.code;
+      sessionLine.textContent = open
+        ? `Audience code ${session.code} is open at /qa/${session.code}.`
+        : (session.code ? `Audience code ${session.code} is closed.` : 'No audience session is open.');
+      toggle.textContent = open ? 'Close audience questions' : 'Open audience questions';
+      Array.prototype.forEach.call(qr.querySelectorAll('[data-qa-qr-mode]'), (button) => {
+        button.setAttribute('aria-pressed', button.getAttribute('data-qa-qr-mode') === session.qrMode ? 'true' : 'false');
+      });
+    }
+
+    /**
+     * An approved card is "on stage" only after this deck published it.
+     * A relay rejection leaves it in review, so the projected group is not a claim.
+     * @param {object} item
+     * @returns {'drafting'|'review'|'projected'|'dismissed'}
+     */
+    function shownGroup(item) {
+      const group = classifyItem(item);
+      if (group !== 'projected') return group;
+      if (spotlight && spotlight.id === item.id) return 'projected';
+      return 'review';
+    }
+
+    /**
+     * @param {object} item
+     * @returns {HTMLElement}
+     */
+    function card(item) {
+      const group = shownGroup(item);
+      const article = el(doc, 'article', { 'data-qa-id': String(item.id), 'data-qa-kind': group });
+      if (typeof item.participantName === 'string' && item.participantName) {
+        article.appendChild(el(doc, 'p', { 'data-qa-name': '1' }, item.participantName));
+      }
+      article.appendChild(el(doc, 'p', { 'data-qa-question': '1' }, item.question || ''));
+      article.appendChild(el(doc, 'p', { 'data-qa-draft': '1' }, item.draftAnswerMarkdown || ''));
+      article.appendChild(el(doc, 'p', { 'data-qa-epistemic': '1' }, item.epistemicStatus || 'unverified'));
+      const highlight = chartHighlightFrom(item.suggestedChartAction);
+      if (highlight) {
+        article.appendChild(el(doc, 'p', { 'data-qa-chart': '1' }, `${highlight.chartId} ${highlight.key}`));
+      }
+      (Array.isArray(item.citations) ? item.citations : []).forEach((citation) => {
+        const safe = publicCitation(citation);
+        if (!safe) return;
+        const chip = el(doc, 'span', { 'data-qa-citation': safe.evidenceId }, safe.label);
+        article.appendChild(chip);
+      });
+      if (group === 'review' || group === 'drafting') {
+        const editor = el(doc, 'textarea', { 'data-qa-editor': '1', 'aria-label': 'Edit drafted answer' });
+        editor.value = typeof item.draftAnswerMarkdown === 'string' ? item.draftAnswerMarkdown : '';
+        article.appendChild(editor);
+        const note = el(doc, 'textarea', { 'data-qa-note': '1', 'aria-label': 'Operator note — stays on this deck' });
+        article.appendChild(note);
+        const save = el(doc, 'button', { type: 'button', 'data-qa-save': '1' }, 'Save draft');
+        save.addEventListener('click', () => editDraft(String(item.id), editor.value));
+        article.appendChild(save);
+      }
+      if (group === 'review') {
+        const approve = el(doc, 'button', { type: 'button', 'data-qa-approve': '1' }, '✓ Approve & Project to Stage');
+        approve.addEventListener('click', () => approveAndProject(String(item.id)));
+        article.appendChild(approve);
+      }
+      if (group === 'review' || group === 'drafting' || group === 'projected') {
+        const dismissButton = el(doc, 'button', { type: 'button', 'data-qa-dismiss': '1' }, '✕ Dismiss');
+        dismissButton.addEventListener('click', () => dismiss(String(item.id)));
+        article.appendChild(dismissButton);
+      }
+      return article;
+    }
+
+    /**
+     * @returns {void}
+     */
+    function paintQueue() {
+      GROUP_ORDER.forEach((name) => {
+        const list = groups[name];
+        while (list.firstChild) list.removeChild(list.firstChild);
+      });
+      questions.forEach((item) => {
+        groups[shownGroup(item)].appendChild(card(item));
+      });
+      paintSession();
+    }
+
+    /**
+     * @returns {Promise<void>}
+     */
+    async function refresh() {
+      if (typeof request !== 'function') return;
+      const queued = await request('GET', '/api/v6/tanglelens/qa/queue');
+      if (!queued || queued.status === 404) {
+        questions = [];
+        session.code = '';
+        session.status = 'closed';
+        if (storage && typeof storage.removeItem === 'function') storage.removeItem(STORAGE_KEY);
+        else remember();
+        paintQueue();
+        return;
+      }
+      if (queued.status !== 200 || !queued.body || !Array.isArray(queued.body.questions)) {
+        setStatus('The question queue did not answer.');
+        return;
+      }
+      questions = queued.body.questions.filter((item) => item && typeof item === 'object' && typeof item.id === 'string');
+      paintQueue();
+    }
+
+    /**
+     * @returns {Promise<void>}
+     */
+    async function toggleSession() {
+      if (typeof request !== 'function') return;
+      if (session.status === 'open' && session.code) {
+        const closed = await request('POST', '/api/v6/tanglelens/qa/session', { action: 'close' });
+        if (!closed || closed.status !== 200) {
+          setStatus('The session did not close.');
+          return;
+        }
+        session.status = 'closed';
+        session.code = closed.body && closed.body.code ? closed.body.code : session.code;
+        remember();
+        const ok = await publish();
+        if (ok) setStatus('Audience questions are closed.');
+        paintSession();
+        return;
+      }
+      const reportId = String(report.value || session.reportId || '').trim();
+      if (!reportId) {
+        setStatus('Choose a sprint report before opening audience questions.');
+        return;
+      }
+      const opened = await request('POST', '/api/v6/tanglelens/qa/session', { action: 'create', reportId });
+      if (!opened || opened.status !== 201 || !opened.body || !opened.body.code) {
+        setStatus(opened && opened.body && opened.body.code === 'SESSION_OPEN'
+          ? 'An audience session is already open.'
+          : 'The audience session did not open.');
+        return;
+      }
+      session = { code: opened.body.code, status: 'open', reportId, qrMode: session.qrMode };
+      remember();
+      const ok = await publish();
+      if (ok) setStatus(`Audience code ${session.code} is on the stage as ${QR_LABELS[session.qrMode]}.`);
+      await refresh();
+    }
+
+    /**
+     * @param {string} mode
+     * @returns {Promise<void>}
+     */
+    async function setQrMode(mode) {
+      session.qrMode = normalizeQrMode(mode);
+      remember();
+      paintSession();
+      if (!session.code) {
+        setStatus('QR mode is saved. Open a session before the stage can show it.');
+        return;
+      }
+      const ok = await publish();
+      if (ok) setStatus(`Stage QR is ${QR_LABELS[session.qrMode]}.`);
+    }
+
+    /**
+     * @param {string} id
+     * @param {string} draft
+     * @returns {Promise<void>}
+     */
+    async function editDraft(id, draft) {
+      if (typeof request !== 'function') return;
+      const edited = await request('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, {
+        action: 'edit_draft',
+        draftAnswerMarkdown: draft
+      });
+      if (!edited || edited.status !== 200 || !edited.body || !edited.body.question) {
+        setStatus('The draft was not saved.');
+        return;
+      }
+      const saved = Object.assign({}, edited.body.question, { epistemicStatus: 'unverified' });
+      questions = questions.map((item) => (item.id === id ? saved : item));
+      let cleared = false;
+      if (spotlight && spotlight.id === id) {
+        spotlight = null;
+        cleared = true;
+      }
+      paintQueue();
+      if (cleared) {
+        const ok = await publish();
+        if (!ok) return;
+      }
+      setStatus('Draft saved. It is unverified and cannot be projected until the backend grounds it again.');
+    }
+
+    /**
+     * @param {string} id
+     * @returns {Promise<void>}
+     */
+    async function approveAndProject(id) {
+      if (typeof request !== 'function') return;
+      const item = questions.find((row) => row.id === id);
+      const kind = classifyItem(item);
+      if (kind !== 'review' && kind !== 'projected') {
+        setStatus('Only a grounded draft can be projected.');
+        return;
+      }
+      let question = item;
+      if (kind === 'review') {
+        const approved = await request('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, {
+          action: 'approve_and_project'
+        });
+        if (!approved || approved.status !== 200 || !approved.body || !approved.body.question) {
+          setStatus(approved && approved.body && approved.body.code === 'GROUNDING_REQUIRED'
+            ? 'The backend refused to project an ungrounded draft.'
+            : 'The card was not projected.');
+          return;
+        }
+        question = approved.body.question;
+      }
+      const next = spotlightFrom(question);
+      if (!next) {
+        setStatus('The approved card was not a public spotlight. Nothing was published.');
+        return;
+      }
+      questions = questions.map((row) => (row.id === id ? question : row));
+      const previous = spotlight;
+      spotlight = next;
+      const ok = await publish();
+      if (!ok) spotlight = previous;
+      paintQueue();
+      if (ok) setStatus('Approved card is on the stage.');
+    }
+
+    /**
+     * @param {string} id
+     * @returns {Promise<void>}
+     */
+    async function dismiss(id) {
+      if (typeof request !== 'function') return;
+      const dismissed = await request('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, { action: 'dismiss' });
+      if (!dismissed || dismissed.status !== 200 || !dismissed.body || !dismissed.body.question) {
+        setStatus('The card was not dismissed.');
+        return;
+      }
+      questions = questions.map((row) => (row.id === id ? dismissed.body.question : row));
+      let cleared = false;
+      if (spotlight && spotlight.id === id) {
+        spotlight = null;
+        cleared = true;
+      }
+      if (cleared) {
+        const ok = await publish();
+        paintQueue();
+        if (ok) setStatus('Card dismissed.');
+        return;
+      }
+      paintQueue();
+      setStatus('Card dismissed.');
+    }
+
+    toggle.addEventListener('click', () => { toggleSession(); });
+    qr.addEventListener('click', (event) => {
+      const button = event && event.target && event.target.closest ? event.target.closest('[data-qa-qr-mode]') : null;
+      if (!button) return;
+      setQrMode(button.getAttribute('data-qa-qr-mode'));
+    });
+    paintSession();
+    timer = every(3000, () => { refresh(); });
+
+    return {
+      root,
+      refresh,
+      toggleSession,
+      setQrMode,
+      editDraft,
+      approveAndProject,
+      dismiss,
+      stop() {
+        if (timer != null) cancel(timer);
+        timer = null;
+      }
+    };
+  }
+
+  global.tcCreatePresenterQa = createPresenterQa;
+  global.tcPresenterQaClassify = classifyItem;
+  global.tcPresenterQaSpotlight = spotlightFrom;
+  global.tcPresenterQaPublishState = publishState;
+  global.tcPresenterQaChartHighlight = chartHighlightFrom;
+  global.tcPresenterQaPublicCitation = publicCitation;
+  global.tcPresenterQaHeaders = writeHeaders;
+  global.tcPresenterQaSession = sessionProjection;
+})(typeof window !== 'undefined' ? window : globalThis);

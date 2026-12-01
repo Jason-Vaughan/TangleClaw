@@ -315,7 +315,10 @@ const NETWORK_FIRST_PATHS = new Set([
   // TangleLens stage assets (#3430). New files; network-first satisfies
   // cache-bump-guard without a shared generation bump.
   '/tanglelens-stage.js',
-  '/tanglelens-stage.css'
+  '/tanglelens-stage.css',
+  // Presenter Q&A console (#3432). v6-shell.js injects it, so a cache-first
+  // copy would keep the first generation. Network-first, no CACHE_NAME bump.
+  '/tanglelens-presenter-qa.js'
 ]);
 
 self.addEventListener('install', (event) => {
