@@ -224,25 +224,37 @@ describe('presenter Q&A console (#3432)', () => {
   /**
    * @param {function(string, string, object=): Promise<object>} request
    * @param {object} [stage]
+   * @param {object} [overrides]
    * @returns {Promise<object>}
    */
-  async function mount(request, stage) {
+  async function mount(request, stage, overrides) {
     const qa = loadQa();
     const { doc, body } = documentStub();
     const calls = [];
+    const extra = overrides || {};
+    let live = stage || { sceneIndex: 0, scenes: [{ id: 's', title: 'Show', notes: 'private' }] };
     const wrapped = async (method, url, payload) => {
       calls.push({ method, url, payload });
-      return request(method, url, payload);
+      const result = await request(method, url, payload);
+      if (result && result.status === 200 && String(url).endsWith('/stage-state')
+        && result.body && result.body.state && typeof result.body.state === 'object'
+        && !Array.isArray(result.body.state)) {
+        live = result.body.state;
+      }
+      return result;
     };
-    const deck = qa.tcCreatePresenterQa({
+    const deck = qa.tcCreatePresenterQa(Object.assign({
       document: doc,
       mount: body,
-      request: wrapped,
-      readStage: async () => stage || { sceneIndex: 0, scenes: [{ id: 's', title: 'Show', notes: 'private' }] },
-      every: () => 1,
+      every() { return 1; },
       cancel() {},
-      reportId: 'v6.7.5'
-    });
+      reportId: 'v6.7.5',
+      readStage: async () => live
+    }, extra, {
+      document: doc,
+      mount: body,
+      request: wrapped
+    }));
     return { qa, deck, calls, body };
   }
 
@@ -654,6 +666,407 @@ describe('presenter Q&A console (#3432)', () => {
     const read = seen.find((call) => call.init.method === 'GET');
     assert.ok(read);
     assert.equal(read.init.headers['X-CSRF-Token'], undefined);
+  });
+
+  it('clears a reloaded canonical card and keeps the chart spotlight', async () => {
+    const approved = verified({ status: 'approved' });
+    const first = await mount(async (method, url, payload) => {
+      if (method === 'GET') return { status: 200, body: { questions: [verified()] } };
+      if (payload && payload.action === 'approve_and_project') {
+        return { status: 200, body: { question: approved } };
+      }
+      if (url.endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
+      return { status: 500, body: {} };
+    });
+    await first.deck.refresh();
+    await first.deck.approveAndProject('q1');
+    const projected = first.calls.find((call) => String(call.url).endsWith('/stage-state'));
+    assert.equal(projected.payload.state.qaSpotlight.id, 'q1');
+
+    let reads = 0;
+    const shown = {
+      sceneIndex: 2,
+      spotlight: { chartId: 'chart-gate', key: 'gate' },
+      pushedAnswer: { text: 'kept', citations: [], epistemicStatus: 'unverified', sceneId: 's' },
+      scenes: [{ id: 's', title: 'Show', notes: 'private' }],
+      qaSpotlight: { id: 'q1', status: 'approved', answer: 'Gate pass rate: 16/16.' }
+    };
+    const replaced = {
+      sceneIndex: 9,
+      spotlight: { chartId: 'chart-other', key: 'nope' },
+      scenes: [{ id: 's', title: 'Other' }],
+      qaSpotlight: { id: 'other', status: 'approved', answer: 'someone else' }
+    };
+    const reloaded = await mount(async (method, url, payload) => {
+      if (method === 'GET') return { status: 200, body: { questions: [approved] } };
+      if (payload && payload.action === 'dismiss') {
+        return { status: 200, body: { question: verified({ status: 'dismissed' }) } };
+      }
+      if (url.endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
+      return { status: 500, body: {} };
+    }, null, {
+      readStage: async () => {
+        reads += 1;
+        return reads === 1 ? shown : replaced;
+      }
+    });
+    await reloaded.deck.refresh();
+    assert.equal(reloaded.body.querySelector('[data-qa-id="q1"]').getAttribute('data-qa-kind'), 'review');
+    await reloaded.deck.dismiss('q1');
+    assert.equal(reads, 1);
+    const cleared = reloaded.calls.filter((call) => String(call.url).endsWith('/stage-state')).pop();
+    assert.ok(cleared);
+    assert.equal(cleared.payload.state.qaSpotlight, null);
+    assert.equal(cleared.payload.state.sceneIndex, 2);
+    assert.equal(cleared.payload.state.spotlight.chartId, 'chart-gate');
+    assert.equal(cleared.payload.state.spotlight.key, 'gate');
+    assert.equal(cleared.payload.state.pushedAnswer.text, 'kept');
+    assert.equal(Object.prototype.hasOwnProperty.call(cleared.payload.state.scenes[0], 'notes'), false);
+    assert.equal(reloaded.body.querySelector('[data-qa-status]').textContent, 'Card dismissed.');
+  });
+
+  it('does not clear a stage that is showing a different card or none', async () => {
+    const approved = verified({ status: 'approved' });
+    const handler = async (method, url, payload) => {
+      if (method === 'GET') return { status: 200, body: { questions: [approved] } };
+      if (payload && payload.action === 'dismiss') {
+        return { status: 200, body: { question: verified({ status: 'dismissed' }) } };
+      }
+      if (url.endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
+      return { status: 500, body: {} };
+    };
+    const other = await mount(handler, {
+      sceneIndex: 1,
+      spotlight: { chartId: 'chart-other', key: 'keep' },
+      scenes: [{ id: 's', title: 'Show' }],
+      qaSpotlight: { id: 'q9', status: 'approved', answer: 'leave this up' }
+    });
+    await other.deck.refresh();
+    await other.deck.dismiss('q1');
+    assert.equal(other.calls.some((call) => String(call.url).endsWith('/stage-state')), false);
+    assert.equal(other.body.querySelector('[data-qa-status]').textContent, 'Card dismissed.');
+    assert.equal(other.body.querySelector('[data-qa-retry-clear]').getAttribute('data-qa-pending-clear'), '');
+
+    const absent = await mount(handler, {
+      sceneIndex: 1,
+      spotlight: { chartId: 'chart-other', key: 'keep' },
+      scenes: [{ id: 's', title: 'Show' }]
+    });
+    await absent.deck.refresh();
+    await absent.deck.dismiss('q1');
+    assert.equal(absent.calls.some((call) => String(call.url).endsWith('/stage-state')), false);
+    assert.equal(absent.body.querySelector('[data-qa-id="q1"]').getAttribute('data-qa-kind'), 'dismissed');
+  });
+
+  it('closes a foreign session only after the operator asks, then opens this report', async () => {
+    const qa = loadQa();
+    const key = 'tanglelens-qa-session';
+    const saved = {};
+    saved[key] = JSON.stringify({ code: 'OLDCOD', status: 'open', reportId: 'stale-report', qrMode: 'corner' });
+    const storage = {
+      getItem(name) { return Object.prototype.hasOwnProperty.call(saved, name) ? saved[name] : null; },
+      setItem(name, value) { saved[name] = value; },
+      removeItem(name) { delete saved[name]; }
+    };
+    const calls = [];
+    let creates = 0;
+    const { doc, body } = documentStub();
+    const deck = qa.tcCreatePresenterQa({
+      document: doc,
+      mount: body,
+      storage,
+      reportId: 'v6.7.5',
+      every() { return 1; },
+      cancel() {},
+      readStage: async () => ({
+        sceneIndex: 4,
+        spotlight: { chartId: 'chart-gate', key: 'gate' },
+        pushedAnswer: { text: 'kept', citations: [], epistemicStatus: 'unverified', sceneId: 's' },
+        scenes: [{ id: 's', title: 'Show', headline: 'Live', notes: 'private', cues: ['say this'] }],
+        qaSession: { code: 'ORPHAN', status: 'open', qrMode: 'bumper' },
+        qaSpotlight: { id: 'q9', status: 'approved', answer: 'leave this', question: 'other', citations: [], epistemicStatus: 'verified' }
+      }),
+      request: async (method, url, payload) => {
+        calls.push({ method, url, payload });
+        if (payload && payload.action === 'close') return { status: 200, body: { status: 'closed' } };
+        if (payload && payload.action === 'create') {
+          creates += 1;
+          if (creates === 1) return { status: 409, body: { code: 'SESSION_OPEN' } };
+          return { status: 201, body: { code: 'NEWCOD', status: 'open' } };
+        }
+        if (String(url).endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
+        if (method === 'GET') return { status: 200, body: { questions: [] } };
+        return { status: 500, body: {} };
+      }
+    });
+    assert.equal(body.querySelector('[data-qa-session]').textContent.includes('OLDCOD'), false);
+    assert.equal(body.querySelector('[data-qa-qr-mode="corner"]').getAttribute('aria-pressed'), 'true');
+    await deck.toggleSession();
+    assert.equal(creates, 1);
+    assert.equal(calls[0].payload.action, 'create');
+    assert.equal(calls[0].payload.reportId, 'v6.7.5');
+    assert.equal(calls.some((call) => call.payload && call.payload.action === 'close'), false);
+    assert.equal(calls.some((call) => String(call.url).endsWith('/stage-state')), false);
+    const recover = body.querySelector('[data-qa-recover]');
+    assert.equal(recover.textContent, 'Close existing audience session');
+    assert.equal(recover.getAttribute('data-qa-recovering'), '1');
+    assert.equal(recover.getAttribute('aria-hidden'), 'false');
+    assert.equal(body.querySelector('[data-qa-status]').textContent, 'An audience session is already open. Close it before opening this report.');
+    await deck.closeExistingSession();
+    const closed = calls.filter((call) => call.payload && call.payload.action === 'close');
+    assert.equal(closed.length, 1);
+    assert.equal(Object.keys(closed[0].payload).length, 1);
+    assert.equal(creates, 1);
+    const posted = calls.filter((call) => String(call.url).endsWith('/stage-state'));
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].payload.state.qaSession, null);
+    assert.equal(posted[0].payload.state.qaSpotlight.id, 'q9');
+    assert.equal(posted[0].payload.state.qaSpotlight.status, 'approved');
+    assert.equal(posted[0].payload.state.sceneIndex, 4);
+    assert.equal(posted[0].payload.state.spotlight.chartId, 'chart-gate');
+    assert.equal(posted[0].payload.state.spotlight.key, 'gate');
+    assert.equal(posted[0].payload.state.pushedAnswer.text, 'kept');
+    assert.equal(posted[0].payload.state.scenes[0].headline, 'Live');
+    assert.equal(Object.prototype.hasOwnProperty.call(posted[0].payload.state.scenes[0], 'notes'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(posted[0].payload.state.scenes[0], 'cues'), false);
+    assert.equal(JSON.stringify(posted[0].payload).includes('ORPHAN'), false);
+    assert.equal(recover.getAttribute('data-qa-recovering'), '');
+    assert.equal(body.querySelector('[data-qa-status]').textContent, 'The existing audience session is closed. Open audience questions to use this report.');
+    const stored = JSON.parse(saved[key]);
+    assert.equal(stored.code, '');
+    assert.equal(stored.status, 'closed');
+    assert.equal(stored.reportId, 'v6.7.5');
+    await deck.toggleSession();
+    assert.equal(creates, 2);
+    const second = calls.filter((call) => call.payload && call.payload.action === 'create').pop();
+    assert.equal(second.payload.reportId, 'v6.7.5');
+    assert.equal(body.querySelector('[data-qa-session]').textContent.includes('NEWCOD'), true);
+    assert.equal(calls.filter((call) => call.payload && call.payload.action === 'close').length, 1);
+  });
+
+  it('recovers an open session after storage could not be read', async () => {
+    const qa = loadQa();
+    const key = 'tanglelens-qa-session';
+    const saved = {};
+    const storage = {
+      getItem() { throw new Error('SecurityError'); },
+      setItem(name, value) { saved[name] = value; },
+      removeItem(name) { delete saved[name]; }
+    };
+    const calls = [];
+    let creates = 0;
+    const { doc, body } = documentStub();
+    const deck = qa.tcCreatePresenterQa({
+      document: doc,
+      mount: body,
+      storage,
+      reportId: 'v6.7.5',
+      every() { return 1; },
+      cancel() {},
+      readStage: async () => ({ sceneIndex: 0, scenes: [{ id: 's', title: 'Show' }] }),
+      request: async (method, url, payload) => {
+        calls.push({ method, url, payload });
+        if (payload && payload.action === 'close') return { status: 200, body: { status: 'closed' } };
+        if (payload && payload.action === 'create') {
+          creates += 1;
+          if (creates === 1) return { status: 409, body: { code: 'SESSION_OPEN' } };
+          return { status: 201, body: { code: 'NEWCOD', status: 'open' } };
+        }
+        if (String(url).endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
+        if (method === 'GET') return { status: 200, body: { questions: [] } };
+        return { status: 500, body: {} };
+      }
+    });
+    await deck.toggleSession();
+    assert.equal(calls.some((call) => call.payload && call.payload.action === 'close'), false);
+    assert.equal(body.querySelector('[data-qa-recover]').textContent, 'Close existing audience session');
+    await deck.closeExistingSession();
+    assert.equal(creates, 1);
+    assert.equal(calls.filter((call) => call.payload && call.payload.action === 'close').length, 1);
+    assert.equal(JSON.parse(saved[key]).status, 'closed');
+    await deck.toggleSession();
+    assert.equal(creates, 2);
+    assert.equal(calls.filter((call) => call.payload && call.payload.action === 'create').pop().payload.reportId, 'v6.7.5');
+    assert.equal(body.querySelector('[data-qa-session]').textContent.includes('NEWCOD'), true);
+  });
+
+  it('retries a recovery stage update without claiming the session closed', async () => {
+    const qa = loadQa();
+    const calls = [];
+    let mode = 'reject';
+    const stage = {
+      sceneIndex: 4,
+      spotlight: { chartId: 'chart-gate', key: 'gate' },
+      pushedAnswer: { text: 'kept', citations: [], epistemicStatus: 'unverified', sceneId: 's' },
+      scenes: [{ id: 's', title: 'Show', headline: 'Live', notes: 'private' }],
+      qaSession: { code: 'ORPHAN', status: 'open', qrMode: 'bumper' },
+      qaSpotlight: { id: 'q9', status: 'approved', answer: 'leave this', question: 'other', citations: [], epistemicStatus: 'verified' }
+    };
+    const { doc, body } = documentStub();
+    const deck = qa.tcCreatePresenterQa({
+      document: doc,
+      mount: body,
+      reportId: 'v6.7.5',
+      every() { return 1; },
+      cancel() {},
+      readStage: async () => stage,
+      request: async (method, url, payload) => {
+        calls.push({ method, url, payload });
+        if (payload && payload.action === 'create') return { status: 409, body: { code: 'SESSION_OPEN' } };
+        if (payload && payload.action === 'close') return { status: 200, body: { status: 'closed' } };
+        if (String(url).endsWith('/stage-state')) {
+          if (mode === 'reject') return { status: 503, body: {} };
+          if (mode === 'stale') {
+            return {
+              status: 200,
+              body: {
+                state: {
+                  sceneIndex: 4,
+                  spotlight: stage.spotlight,
+                  scenes: [{ id: 's', title: 'Show', headline: 'Live' }],
+                  qaSession: { code: 'ORPHAN', status: 'open', qrMode: 'bumper' },
+                  qaSpotlight: stage.qaSpotlight
+                }
+              }
+            };
+          }
+          return { status: 200, body: { state: payload.state } };
+        }
+        return { status: 500, body: {} };
+      }
+    });
+    await deck.toggleSession();
+    await deck.closeExistingSession();
+    const attempt = calls.filter((call) => String(call.url).endsWith('/stage-state')).pop();
+    assert.equal(attempt.payload.state.qaSession, null);
+    assert.equal(attempt.payload.state.qaSpotlight.id, 'q9');
+    assert.equal(attempt.payload.state.spotlight.key, 'gate');
+    const failed = body.querySelector('[data-qa-status]').textContent;
+    assert.match(failed, /rejected|unchanged|did not answer/);
+    assert.equal(failed.includes('is closed'), false);
+    assert.equal(body.querySelector('[data-qa-recover]').textContent, 'Retry closing the stage session');
+    mode = 'stale';
+    await deck.toggleSession();
+    assert.equal(calls.filter((call) => call.payload && call.payload.action === 'close').length, 1);
+    assert.equal(calls.filter((call) => call.payload && call.payload.action === 'create').length, 1);
+    assert.equal(body.querySelector('[data-qa-status]').textContent.includes('is closed'), false);
+    mode = 'echo';
+    await deck.closeExistingSession();
+    assert.equal(calls.filter((call) => call.payload && call.payload.action === 'close').length, 1);
+    const posted = calls.filter((call) => String(call.url).endsWith('/stage-state')).pop();
+    assert.equal(posted.payload.state.qaSession, null);
+    assert.equal(posted.payload.state.qaSpotlight.id, 'q9');
+    assert.equal(posted.payload.state.sceneIndex, 4);
+    assert.equal(posted.payload.state.pushedAnswer.text, 'kept');
+    assert.equal(Object.prototype.hasOwnProperty.call(posted.payload.state.scenes[0], 'notes'), false);
+    assert.equal(body.querySelector('[data-qa-status]').textContent, 'The existing audience session is closed. Open audience questions to use this report.');
+    assert.equal(body.querySelector('[data-qa-recover]').getAttribute('data-qa-recovering'), '');
+  });
+
+  it('does not offer recovery while this deck still has an audience code', async () => {
+    const qa = loadQa();
+    const key = 'tanglelens-qa-session';
+    const saved = {};
+    saved[key] = JSON.stringify({ code: 'ABCDEF', status: 'closed', reportId: 'v6.7.5', qrMode: 'hidden' });
+    const calls = [];
+    const { doc, body } = documentStub();
+    const deck = qa.tcCreatePresenterQa({
+      document: doc,
+      mount: body,
+      storage: {
+        getItem(name) { return Object.prototype.hasOwnProperty.call(saved, name) ? saved[name] : null; },
+        setItem() {},
+        removeItem() {}
+      },
+      reportId: 'v6.7.5',
+      every() { return 1; },
+      cancel() {},
+      request: async (method, url, payload) => {
+        calls.push({ method, url, payload });
+        if (payload && payload.action === 'create') return { status: 409, body: { code: 'SESSION_OPEN' } };
+        return { status: 500, body: {} };
+      }
+    });
+    await deck.toggleSession();
+    assert.equal(calls.filter((call) => call.payload && call.payload.action === 'close').length, 0);
+    assert.equal(body.querySelector('[data-qa-recover]').getAttribute('data-qa-recovering'), '');
+    assert.equal(body.querySelector('[data-qa-recover]').textContent, '');
+    assert.equal(body.querySelector('[data-qa-status]').textContent, 'An audience session is already open.');
+    await deck.closeExistingSession();
+    assert.equal(calls.filter((call) => call.payload && call.payload.action === 'close').length, 0);
+  });
+
+  it('keeps the newer queue when an older refresh finishes later', async () => {
+    let releaseFirst;
+    const gate = new Promise((resolve) => { releaseFirst = resolve; });
+    let gets = 0;
+    const { deck, body } = await mount(async (method) => {
+      if (method !== 'GET') return { status: 500, body: {} };
+      gets += 1;
+      if (gets === 1) {
+        await gate;
+        return { status: 200, body: { questions: [verified({ id: 'old', question: 'older question' })] } };
+      }
+      return { status: 200, body: { questions: [verified({ id: 'new', question: 'newer question' })] } };
+    });
+    const first = deck.refresh();
+    await deck.refresh();
+    assert.equal(body.querySelector('[data-qa-question]').textContent, 'newer question');
+    assert.equal(body.querySelector('[data-qa-id="old"]'), null);
+    releaseFirst();
+    await first;
+    assert.equal(body.querySelector('[data-qa-id="new"]') != null, true);
+    assert.equal(body.querySelector('[data-qa-id="old"]'), null);
+    assert.equal(body.querySelector('[data-qa-question]').textContent, 'newer question');
+  });
+
+  it('does not let a stale poll restore a card that was just dismissed', async () => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let gets = 0;
+    const { deck, body, calls } = await mount(async (method, url, payload) => {
+      if (method === 'GET') {
+        gets += 1;
+        if (gets === 1) return { status: 200, body: { questions: [verified()] } };
+        await gate;
+        return { status: 200, body: { questions: [verified({ question: 'stale pending' })] } };
+      }
+      if (payload && payload.action === 'dismiss') {
+        return { status: 200, body: { question: verified({ status: 'dismissed' }) } };
+      }
+      return { status: 500, body: {} };
+    });
+    await deck.refresh();
+    const hung = deck.refresh();
+    await deck.dismiss('q1');
+    assert.equal(body.querySelector('[data-qa-id="q1"]').getAttribute('data-qa-kind'), 'dismissed');
+    assert.equal(calls.some((call) => String(call.url).endsWith('/stage-state')), false);
+    release();
+    await hung;
+    assert.equal(body.querySelector('[data-qa-id="q1"]').getAttribute('data-qa-kind'), 'dismissed');
+    assert.equal(body.querySelector('[data-qa-question]').textContent, 'highlight the gate pass rate');
+  });
+
+  it('does not let an older empty queue erase a newer one', async () => {
+    let releaseFirst;
+    const gate = new Promise((resolve) => { releaseFirst = resolve; });
+    let gets = 0;
+    const { deck, body } = await mount(async (method) => {
+      if (method !== 'GET') return { status: 500, body: {} };
+      gets += 1;
+      if (gets === 1) {
+        await gate;
+        return { status: 404, body: { code: 'NO_SESSION' } };
+      }
+      return { status: 200, body: { questions: [verified({ id: 'new', question: 'newer question' })] } };
+    });
+    const first = deck.refresh();
+    await deck.refresh();
+    assert.equal(body.querySelector('[data-qa-id="new"]') != null, true);
+    releaseFirst();
+    await first;
+    assert.equal(body.querySelector('[data-qa-id="new"]') != null, true);
+    assert.equal(body.querySelector('[data-qa-question]').textContent, 'newer question');
   });
 });
 

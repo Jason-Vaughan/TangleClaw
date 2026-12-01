@@ -392,6 +392,9 @@
     let questions = [];
     let spotlight = null;
     let pendingClearId = '';
+    let recoverOpen = false;
+    let pendingStageClose = false;
+    let queueGeneration = 0;
     const draftText = {};
     const noteText = {};
     let pinDraft = null;
@@ -439,6 +442,14 @@
     }, '');
     retry.addEventListener('click', () => { retryClear(); });
     root.appendChild(retry);
+    const recover = el(doc, 'button', {
+      type: 'button',
+      'data-qa-recover': '1',
+      'data-qa-recovering': '',
+      'aria-hidden': 'true'
+    }, '');
+    recover.addEventListener('click', () => { closeExistingSession(); });
+    root.appendChild(recover);
     const groups = {};
     GROUP_ORDER.forEach((name) => {
       const section = el(doc, 'section', { 'data-qa-group': name });
@@ -509,14 +520,36 @@
     }
 
     /**
+     * The id of the audience card the canonical stage is showing.
+     * @param {object|null} stage
+     * @returns {string}
+     */
+    function canonicalQaId(stage) {
+      const spot = stage && stage.qaSpotlight;
+      if (!spot || typeof spot !== 'object' || Array.isArray(spot)) return '';
+      return typeof spot.id === 'string' ? spot.id : '';
+    }
+
+    /**
+     * @returns {number}
+     */
+    function bumpQueue() {
+      queueGeneration += 1;
+      return queueGeneration;
+    }
+
+    /**
+     * @param {object} [known] A stage snapshot already read for this publish.
      * @returns {Promise<boolean>} Whether the relay accepted the projection.
      */
-    async function publish() {
-      let current = null;
-      try {
-        current = await readStage();
-      } catch (err) { // prawduct:allow prawduct/broad-except -- a rejected stage read publishes nothing
-        current = null;
+    async function publish(known) {
+      let current = known && typeof known === 'object' && !Array.isArray(known) ? known : null;
+      if (!current) {
+        try {
+          current = await readStage();
+        } catch (err) { // prawduct:allow prawduct/broad-except -- a rejected stage read publishes nothing
+          current = null;
+        }
       }
       if (!current || typeof current !== 'object') {
         setStatus('Stage relay did not answer. Nothing was published.');
@@ -555,6 +588,19 @@
         retry.textContent = '';
         retry.setAttribute('data-qa-pending-clear', '');
         retry.setAttribute('aria-hidden', 'true');
+      }
+      if (recoverOpen) {
+        recover.textContent = 'Close existing audience session';
+        recover.setAttribute('data-qa-recovering', '1');
+        recover.setAttribute('aria-hidden', 'false');
+      } else if (pendingStageClose) {
+        recover.textContent = 'Retry closing the stage session';
+        recover.setAttribute('data-qa-recovering', '1');
+        recover.setAttribute('aria-hidden', 'false');
+      } else {
+        recover.textContent = '';
+        recover.setAttribute('data-qa-recovering', '');
+        recover.setAttribute('aria-hidden', 'true');
       }
     }
 
@@ -622,9 +668,6 @@
     }
 
     /**
-     * @returns {void}
-     */
-    /**
      * Keep unsaved draft text and the operator note across a repaint.
      * Both stay in this deck. Neither is sent.
      * @returns {void}
@@ -678,7 +721,9 @@
      */
     async function refresh() {
       if (typeof request !== 'function') return;
+      const generation = bumpQueue();
       const queued = await ask('GET', '/api/v6/tanglelens/qa/queue');
+      if (generation !== queueGeneration) return;
       if (!queued || queued.status === 404) {
         questions = [];
         session.code = '';
@@ -696,10 +741,83 @@
     }
 
     /**
+     * An approved card already on the canonical stage survives a session close.
+     * A reload has no local spotlight, so the local value cannot decide this.
+     * @param {object|null} stage
+     * @returns {object|null}
+     */
+    function approvedOnStage(stage) {
+      const spot = stage && stage.qaSpotlight;
+      if (!spot || typeof spot !== 'object' || Array.isArray(spot)) return null;
+      return spot.status === 'approved' ? spot : null;
+    }
+
+    /**
+     * Remove the audience session from the stage without clearing another card
+     * or the current show. The echo is the only success signal.
+     * @returns {Promise<boolean>}
+     */
+    async function publishClosedSession() {
+      let current = null;
+      try {
+        current = await readStage();
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a rejected stage read publishes nothing
+        current = null;
+      }
+      if (!current || typeof current !== 'object' || Array.isArray(current)) {
+        setStatus('Stage relay did not answer. Nothing was published.');
+        return false;
+      }
+      const body = publishState(current, null, approvedOnStage(current));
+      const published = await ask('POST', '/api/v6/tanglelens/stage-state', body);
+      if (!published || published.status !== 200 || !stageEchoes(body.state, published.body)) {
+        setStatus('Stage relay rejected the update. The audience snapshot was left unchanged.');
+        return false;
+      }
+      spotlight = approvedOnStage(current);
+      return true;
+    }
+
+    /**
+     * Close the audience session this deck does not hold.
+     * Only an explicit recovery action sends the close. The stage update
+     * follows that close, and a rejected update stays retryable.
+     * @returns {Promise<void>}
+     */
+    async function closeExistingSession() {
+      if (!recoverOpen && !pendingStageClose) return;
+      if (recoverOpen) {
+        const closed = await ask('POST', '/api/v6/tanglelens/qa/session', { action: 'close' });
+        if (!closed || closed.status !== 200) {
+          setStatus('The existing audience session did not close.');
+          return;
+        }
+        recoverOpen = false;
+        session.status = 'closed';
+        session.code = '';
+        remember();
+        pendingStageClose = true;
+      }
+      const ok = await publishClosedSession();
+      if (!ok) {
+        paintSession();
+        return;
+      }
+      pendingStageClose = false;
+      const stored = remember();
+      paintSession();
+      if (stored) setStatus('The existing audience session is closed. Open audience questions to use this report.');
+    }
+
+    /**
      * @returns {Promise<void>}
      */
     async function toggleSession() {
       if (typeof request !== 'function') return;
+      if (pendingStageClose) {
+        await closeExistingSession();
+        return;
+      }
       if (session.status === 'open' && session.code) {
         const closed = await ask('POST', '/api/v6/tanglelens/qa/session', { action: 'close' });
         if (!closed || closed.status !== 200) {
@@ -721,11 +839,18 @@
       }
       const opened = await ask('POST', '/api/v6/tanglelens/qa/session', { action: 'create', reportId });
       if (!opened || opened.status !== 201 || !opened.body || !opened.body.code) {
+        if (opened && opened.body && opened.body.code === 'SESSION_OPEN' && !session.code) {
+          recoverOpen = true;
+          paintSession();
+          setStatus('An audience session is already open. Close it before opening this report.');
+          return;
+        }
         setStatus(opened && opened.body && opened.body.code === 'SESSION_OPEN'
           ? 'An audience session is already open.'
           : 'The audience session did not open.');
         return;
       }
+      recoverOpen = false;
       session = { code: opened.body.code, status: 'open', reportId, qrMode: session.qrMode };
       const stored = remember();
       const ok = await publish();
@@ -756,6 +881,7 @@
      */
     async function editDraft(id, draft) {
       if (typeof request !== 'function') return;
+      bumpQueue();
       const edited = await ask('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, {
         action: 'edit_draft',
         draftAnswerMarkdown: draft
@@ -789,6 +915,7 @@
      */
     async function approveAndProject(id) {
       if (typeof request !== 'function') return;
+      bumpQueue();
       const item = questions.find((row) => row.id === id);
       const kind = classifyItem(item);
       if (kind !== 'review' && kind !== 'projected') {
@@ -824,17 +951,46 @@
     }
 
     /**
+     * Clear the stage only when it still shows this dismissed card.
+     * A different or absent spotlight is left untouched.
+     * @param {string} id
+     * @returns {Promise<'cleared'|'absent'|'unreadable'|'rejected'>}
+     */
+    async function clearIfCanonical(id) {
+      let current = null;
+      try {
+        current = await readStage();
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a rejected stage read cannot decide a clear
+        current = null;
+      }
+      if (!current || typeof current !== 'object' || Array.isArray(current)) {
+        pendingClearId = id;
+        setStatus('Stage relay did not answer. Nothing was published.');
+        return 'unreadable';
+      }
+      if (canonicalQaId(current) !== id) {
+        if (pendingClearId === id) pendingClearId = '';
+        if (spotlight && spotlight.id === id) spotlight = null;
+        return 'absent';
+      }
+      pendingClearId = id;
+      const ok = await publish(current);
+      return ok ? 'cleared' : 'rejected';
+    }
+
+    /**
      * Publish a clear for a dismissed card the audience still shows.
      * The card itself is not sent again.
      * @returns {Promise<void>}
      */
     async function retryClear() {
       if (!pendingClearId) return;
+      bumpQueue();
       const id = pendingClearId;
-      const ok = await publish();
-      if (ok) forgetLocalId = id;
+      const outcome = await clearIfCanonical(id);
+      if (outcome === 'cleared' || outcome === 'absent') forgetLocalId = id;
       paintQueue();
-      if (ok) setStatus('Card dismissed.');
+      if (outcome === 'cleared' || outcome === 'absent') setStatus('Card dismissed.');
     }
 
     /**
@@ -847,23 +1003,17 @@
         await retryClear();
         return;
       }
+      bumpQueue();
       const dismissed = await ask('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, { action: 'dismiss' });
       if (!dismissed || dismissed.status !== 200 || !dismissed.body || !dismissed.body.question) {
         setStatus('The card was not dismissed.');
         return;
       }
       questions = questions.map((row) => (row.id === id ? dismissed.body.question : row));
-      if (spotlight && spotlight.id === id) {
-        pendingClearId = id;
-        const ok = await publish();
-        if (ok) forgetLocalId = id;
-        paintQueue();
-        if (ok) setStatus('Card dismissed.');
-        return;
-      }
-      forgetLocalId = id;
+      const outcome = await clearIfCanonical(id);
+      if (outcome === 'cleared' || outcome === 'absent') forgetLocalId = id;
       paintQueue();
-      setStatus('Card dismissed.');
+      if (outcome === 'cleared' || outcome === 'absent') setStatus('Card dismissed.');
     }
 
     toggle.addEventListener('click', () => { toggleSession(); });
@@ -884,6 +1034,7 @@
       approveAndProject,
       dismiss,
       retryClear,
+      closeExistingSession,
       stop() {
         if (timer != null) cancel(timer);
         timer = null;
