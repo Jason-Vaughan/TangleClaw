@@ -4,6 +4,26 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.1] - 2026-12-01
+
+### Added
+- Live audience Q&A: an operator opens an ephemeral six-character code for one sprint report, a phone submits a rate-limited question without dashboard access, and a grounded pre-draft waits for moderation before it can be approved (#3431).
+- Presenter live Q&A: the control deck reviews audience questions, edits a draft, and projects only an approved card plus a QR mode through the stage relay (#3432).
+- The audience stage can show a same-origin question QR code, an approved Q&A card, and the eight-scene Palo Alto meetup preset (#3433).
+
+### Fixed
+- Presenter live Q&A: a blocked local store stays off, and a dismissed card whose stage clear was rejected can be cleared again without putting that card back on stage (#3432).
+- Presenter live Q&A: unsaved draft text and the operator note survive a queue poll, a rejected network call stays a visible failure, a stage 200 counts only when it echoes the Q&A fields that were sent, and a different URL report drops the saved audience code (#3432).
+- Presenter live Q&A: a queue poll that starts while a moderation save is in flight cannot replace the saved card with the older queue, and closing a known audience session retries the stage update without closing the backend again or dropping another card (#3432).
+- Presenter live Q&A: dismissing a card clears the stage only when that card is still the canonical spotlight, closing an already-open session updates the stage without dropping another card or the current show, and an older queue poll cannot replace a newer one (#3432).
+
+### Security
+- Audience Q&A keeps a bounded set of recent submitters, stops accepting questions when a session is full, and stores only a clipped draft, public citations, and chart strings (#3431).
+- Audience questions behind the local reverse proxy are counted per forwarded client, and the stage keeps only the server's audience code plus an approved card copied from the queue (#3431).
+
+### Internal
+- The audience-door test answers the overlay probe itself, so the Medium guard does not see a live tailscale status call (#3431).
+
 ## [6.8.0] - 2026-11-30
 
 ### Added
