@@ -150,6 +150,9 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(G.tcTangleLensIsPublicHttpUrl('http://100.127.255.1/secret'), false);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('http://198.18.0.1/secret'), false);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('http://198.19.1.1/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://192.88.99.1/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://192.88.99.255/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://192.88.98.1/public'), true);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('http://8.8.8.8/public'), true);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('http://100.128.0.1/public'), true);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('https://example.test/public'), true);
@@ -492,8 +495,30 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
   it('rolls the epoch at the clock ceiling so both peers leave the old tuple', () => {
     const hub = channelHub();
     const ceiling = Number.MAX_SAFE_INTEGER - 1;
-    const presenter = mount(G, 'presenter', { channelFactory: hub.factory, writerId: 'aaa' });
-    const audience = mount(G, 'audience', { channelFactory: hub.factory, writerId: 'bbb' });
+    const stageListeners = [];
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      this.url = url;
+      this.addEventListener = (type, fn) => {
+        if (type === 'stage') stageListeners.push(fn);
+      };
+      this.close = () => {};
+    }
+    const relayFetch = () => Promise.resolve({ ok: false });
+    const presenter = mount(G, 'presenter', {
+      channelFactory: hub.factory,
+      writerId: 'aaa',
+      relayFetch: relayFetch,
+      eventSource: RelaySource
+    });
+    const audience = mount(G, 'audience', {
+      channelFactory: hub.factory,
+      writerId: 'bbb',
+      relayFetch: relayFetch,
+      eventSource: RelaySource
+    });
     const sender = hub.factory();
     const atCeiling = {
       epoch: 4,
@@ -502,7 +527,12 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
       writerId: 'zzz',
       sceneIndex: 0
     };
-    sender.postMessage(atCeiling);
+    const placed = JSON.stringify({
+      authoritative: true,
+      epoch: 4,
+      state: { revision: ceiling, lamport: ceiling, writerId: 'zzz', sceneIndex: 0 }
+    });
+    stageListeners.forEach((fn) => fn({ data: placed }));
     [presenter, audience].forEach((entry) => {
       const state = entry.stage.getState();
       assert.equal(state.epoch, 4);
@@ -539,22 +569,36 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(presenter.stage.getState().sceneIndex, 1);
 
     const stuckSent = [];
-    const listeners = [];
+    let onStuckStage = null;
+    /**
+     * @param {string} url
+     */
+    function StuckSource(url) {
+      this.url = url;
+      this.addEventListener = (type, fn) => {
+        if (type === 'stage') onStuckStage = fn;
+      };
+      this.close = () => {};
+    }
     const stuck = mount(G, 'presenter', {
       writerId: 'aaa',
+      relayFetch: () => Promise.resolve({ ok: false }),
+      eventSource: StuckSource,
       channelFactory() {
         return {
           postMessage(data) { stuckSent.push(JSON.parse(JSON.stringify(data))); },
-          addEventListener(type, fn) {
-            if (type === 'message') listeners.push(fn);
-          },
+          addEventListener() {},
           close() {}
         };
       }
     });
-    listeners.forEach((fn) => fn({
-      data: { epoch: ceiling, revision: ceiling, lamport: ceiling, writerId: 'zzz', sceneIndex: 2 }
-    }));
+    onStuckStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: ceiling,
+        state: { revision: ceiling, lamport: ceiling, writerId: 'zzz', sceneIndex: 2 }
+      })
+    });
     assert.equal(stuck.stage.getState().epoch, ceiling);
     stuck.stage.root.querySelector('.tanglelens-prev').dispatch('click');
     assert.equal(stuckSent.length, 0);
@@ -565,6 +609,90 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     presenter.stage.destroy();
     audience.stage.destroy();
     stuck.stage.destroy();
+  });
+
+  it('rejects a peer terminal epoch and an epoch jump of more than one', () => {
+    const hub = channelHub();
+    const ceiling = Number.MAX_SAFE_INTEGER - 1;
+    const audience = mount(G, 'audience', { channelFactory: hub.factory, writerId: 'bbb' });
+    const sender = hub.factory();
+    sender.postMessage({ epoch: 1, revision: 1, lamport: 1, writerId: 'aaa', sceneIndex: 0 });
+    sender.postMessage({ epoch: 2, revision: 1, lamport: 1, writerId: 'aaa', sceneIndex: 1 });
+    assert.equal(audience.stage.getState().epoch, 2);
+    assert.equal(audience.stage.getState().sceneIndex, 1);
+    sender.postMessage({ epoch: ceiling, revision: 1, lamport: 1, writerId: 'zzz', sceneIndex: 2 });
+    sender.postMessage({ epoch: Number.MAX_SAFE_INTEGER, revision: 1, lamport: 1, writerId: 'zzz', sceneIndex: 2 });
+    sender.postMessage({ epoch: 1e21, revision: 1, lamport: 1, writerId: 'zzz', sceneIndex: 2 });
+    sender.postMessage({ epoch: 4, revision: 1, lamport: 1, writerId: 'zzz', sceneIndex: 2 });
+    assert.equal(audience.stage.getState().epoch, 2);
+    assert.equal(audience.stage.getState().sceneIndex, 1);
+    assert.equal(text(audience.stage.root, '.tanglelens-headline'), 'A citation has to name evidence the index actually holds');
+    sender.postMessage({ epoch: 3, revision: 1, lamport: 1, writerId: 'zzz', sceneIndex: 0 });
+    assert.equal(audience.stage.getState().epoch, 3);
+    assert.equal(audience.stage.getState().sceneIndex, 0);
+    audience.stage.destroy();
+  });
+
+  it('adopts an authoritative stage event after a higher local epoch', () => {
+    let onStage = null;
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      this.url = url;
+      this.addEventListener = (type, fn) => {
+        if (type === 'stage') onStage = fn;
+      };
+      this.close = () => {};
+    }
+    const hub = channelHub();
+    const audience = mount(G, 'audience', {
+      writerId: 'bbb',
+      channelFactory: hub.factory,
+      relayFetch() { return Promise.resolve({ ok: false }); },
+      eventSource: RelaySource
+    });
+    const sender = hub.factory();
+    sender.postMessage({ epoch: 1, revision: 1, lamport: 1, writerId: 'aaa', sceneIndex: 1 });
+    sender.postMessage({ epoch: 2, revision: 3, lamport: 1, writerId: 'aaa', sceneIndex: 1 });
+    assert.equal(audience.stage.getState().epoch, 2);
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: 1e21,
+        state: { revision: 1, lamport: 1, writerId: 'server', sceneIndex: 2 }
+      })
+    });
+    assert.equal(audience.stage.getState().epoch, 2);
+    onStage({
+      data: JSON.stringify({
+        epoch: 1,
+        state: { revision: 1, lamport: 1, writerId: 'server', sceneIndex: 2 }
+      })
+    });
+    assert.equal(audience.stage.getState().epoch, 2);
+    assert.equal(audience.stage.getState().sceneIndex, 1);
+    onStage({
+      data: JSON.stringify({
+        canonical: true,
+        epoch: 1,
+        state: {
+          revision: 9,
+          lamport: 1,
+          writerId: 'server',
+          sceneIndex: 2,
+          spotlight: null,
+          pushedAnswer: null
+        }
+      })
+    });
+    const state = audience.stage.getState();
+    assert.equal(state.epoch, 1);
+    assert.equal(state.revision, 9);
+    assert.equal(state.writerId, 'server');
+    assert.equal(state.sceneIndex, 2);
+    assert.equal(text(audience.stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
+    audience.stage.destroy();
   });
 
   it('applies an authoritative relay snapshot the local tuple would otherwise ignore', async () => {

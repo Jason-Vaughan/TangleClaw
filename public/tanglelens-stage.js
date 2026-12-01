@@ -9,11 +9,14 @@
  * Each publish also tries the server relay, which this wave does not own:
  *   POST /api/v6/tanglelens/stage-state   { state }
  *   GET  /api/v6/tanglelens/stage-state   { revision, state }
- *   EventSource on that same URL, event name "stage", same JSON payload.
+ *   EventSource on that same URL, event name "stage". The frame is the
+ *   envelope (`authoritative` or `canonical`, an optional outer epoch, and
+ *   `state`), not the nested state alone.
  * A successful POST body with `state` is applied. `authoritative: true` or
- * `canonical: true` adopts that revision even when it does not win the
- * local tuple. A 404, a network error, or a missing EventSource leaves the
- * channel in charge. Incoming tuples are compared with the last applied
+ * `canonical: true` adopts that tuple even when it does not win locally,
+ * including an epoch rebase. A channel tuple may raise the epoch by one and
+ * cannot set the terminal epoch. A 404, a network error, or a missing
+ * EventSource leaves the channel in charge. Incoming tuples are compared with the last applied
  * (epoch, revision, lamport, writerId), not the window's own writer id, so
  * three writers converge. A clock at Number.MAX_SAFE_INTEGER is rejected. A
  * local publish at the revision ceiling starts the next epoch at revision 1,
@@ -99,6 +102,7 @@
     if (lead === 172 && second >= 16 && second <= 31) return true;
     if (lead === 192 && second === 0 && (third === 0 || third === 2)) return true;
     if (lead === 192 && second === 168) return true;
+    if (lead === 192 && second === 88 && third === 99) return true;
     if (lead === 198 && (second === 18 || second === 19)) return true;
     if (lead === 198 && second === 51 && third === 100) return true;
     if (lead === 203 && second === 0 && third === 113) return true;
@@ -899,6 +903,7 @@
     function canonicalState(body) {
       if (!body || typeof body !== 'object' || !body.state || typeof body.state !== 'object') return null;
       const state = Object.assign({}, body.state);
+      if (state.epoch == null && body.epoch != null) state.epoch = body.epoch;
       if (state.revision == null && body.revision != null) state.revision = body.revision;
       if (state.lamport == null && body.lamport != null) state.lamport = body.lamport;
       if (!state.writerId && body.writerId) state.writerId = body.writerId;
@@ -961,6 +966,10 @@
       if (!state || typeof state !== 'object') return false;
       const clock = clockOf(state);
       if (!clock) return false;
+      if (!force) {
+        if (clock.epoch >= CLOCK_MAX) return false;
+        if (clock.epoch > model.applied.epoch + 1) return false;
+      }
       if (!force && !newer(clock, model.applied)) return false;
       const sameEpoch = clock.epoch === model.epoch;
       model.epoch = clock.epoch;
@@ -1032,7 +1041,10 @@
       }
       if (stream && typeof stream.addEventListener === 'function') {
         stream.addEventListener('stage', (event) => {
-          try { applyRemote(JSON.parse(event.data).state); } catch (err) { /* ignore a bad frame */ }
+          try {
+            const canonical = canonicalState(JSON.parse(event.data));
+            if (canonical) applyRemote(canonical.state, canonical.authoritative);
+          } catch (err) { /* ignore a bad frame */ }
         });
       }
       if (stream) {
