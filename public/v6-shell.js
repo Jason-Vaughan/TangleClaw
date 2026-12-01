@@ -792,6 +792,36 @@
       + '</article>';
   }
 
+  /** Build a bounded public stage state from the canonical grounded query result only. */
+  function tangleLensStageState(result, report) {
+    const response = result && typeof result === 'object' ? result : {};
+    const answer = typeof response.answerMarkdown === 'string' ? response.answerMarkdown.trim().slice(0, 2000) : '';
+    const status = ['verified', 'inferred', 'unverified'].includes(response.epistemicStatus) ? response.epistemicStatus : 'unverified';
+    const citations = (Array.isArray(response.citations) ? response.citations : []).filter((item) => item && typeof item.evidenceId === 'string' && item.evidenceId.trim())
+      .slice(0, 20).map((item) => ({ evidenceId: item.evidenceId.slice(0, 200), type: String(item.type || 'report_section').slice(0, 40), label: String(item.label || item.evidenceId).slice(0, 200), url: typeof item.url === 'string' && /^https:\/\//i.test(item.url) ? item.url.slice(0, 2000) : '' }));
+    if (!answer || !citations.length || status === 'unverified') return null;
+    const reportInfo = report && typeof report === 'object' ? report : {};
+    const title = String(reportInfo.title || reportInfo.version || reportInfo.id || 'Sprint report').slice(0, 200);
+    const action = response.chartAction && typeof response.chartAction === 'object' ? response.chartAction : {};
+    const chartId = String(action.targetChartId || 'report-evidence').slice(0, 64);
+    const chartKey = String(action.targetKey || '').slice(0, 64);
+    const scene = {
+      id: String(reportInfo.id || reportInfo.version || 'tanglelens-report').slice(0, 64),
+      title,
+      headline: title,
+      chart: { id: chartId, kind: 'bars', caption: chartKey ? `Highlighted metric: ${chartKey}` : 'Grounded report evidence', series: [], nodes: [] },
+      answer,
+      citations,
+      epistemicStatus: status
+    };
+    return {
+      revision: 1, lamport: 1, writerId: 'v6-tanglelens-copilot', sceneIndex: 0,
+      spotlight: chartKey ? { chartId, key: chartKey, caption: scene.chart.caption } : null,
+      pushedAnswer: { text: answer, citations, epistemicStatus: status, sceneId: scene.id },
+      scenes: [scene]
+    };
+  }
+
   /** Apply a chart action to matching report evidence; safely no-op if a report has no matching chart. */
   function applyTangleLensChartAction(action, root) {
     if (!root || typeof root.querySelectorAll !== 'function') return { applied: false, reason: 'no-report-root' };
@@ -8146,6 +8176,7 @@
       const evidence = section.querySelector('[data-tanglelens-evidence]');
       const reportSelect = section.querySelector('[data-tanglelens-report]');
       const question = section.querySelector('[data-tanglelens-question]');
+      const reportById = (id) => reports.find((item) => String(item && item.id) === String(id)) || { id };
       const setStatus = (text) => { if (status) status.textContent = text; };
       const loadEvidence = async (reportId) => {
         if (!evidence || !reportId) return;
@@ -8177,14 +8208,38 @@
         if (!prompt) { setStatus('Enter a question first.'); return; }
         const payload = { question: prompt };
         if (reportSelect && reportSelect.value) payload.reportId = reportSelect.value;
+        const isPresentation = section.getAttribute('data-tanglelens-mode') === 'present';
+        const popup = isPresentation && pageWindow && typeof pageWindow.open === 'function' ? pageWindow.open('about:blank', '_blank') : null;
         setStatus('Checking report evidence…');
         const result = await apiMutate('/api/v6/tanglelens/query', 'POST', payload);
         if (!result || typeof result !== 'object') {
           setStatus(`TangleLens could not answer: ${api.lastError || 'the server did not return an answer'}.`);
+          if (isPresentation) setStatus(`Unverified: no grounded answer was returned; nothing was sent to the stage. ${api.lastError || ''}`);
+          if (popup && !popup.closed) popup.close();
           return;
         }
         if (answer) answer.innerHTML = tangleLensAnswerMarkup(result);
         const chartResult = applyTangleLensChartAction(result.chartAction, panel);
+        if (isPresentation) {
+          const report = reportById(reportSelect && reportSelect.value || selected);
+          const state = tangleLensStageState(result, report);
+          if (!state) {
+            setStatus('Unverified: the query has no grounded citations or verified epistemic status; nothing was sent to the stage.');
+            if (popup && !popup.closed) popup.close();
+            return;
+          }
+          const published = await apiMutate('/api/v6/tanglelens/stage-state', 'POST', { state });
+          if (!published || typeof published !== 'object') {
+            setStatus(`Could not publish the grounded answer to the stage: ${api.lastError || 'stage relay rejected the update'}.`);
+            if (popup && !popup.closed) popup.close();
+            return;
+          }
+          setStatus('Grounded answer published to the stage. Opening presenter controls…');
+          const presenterUrl = `${pageWindow.location.origin}${pageWindow.location.pathname}?tanglelens=presenter`;
+          if (popup && !popup.closed) popup.location.href = presenterUrl;
+          else if (pageWindow && typeof pageWindow.open === 'function') pageWindow.open(presenterUrl, '_blank');
+          return;
+        }
         setStatus(chartResult.applied ? 'Answer grounded in the selected report.'
           : chartResult.reason === 'target-not-found' ? 'Answer returned; no matching chart element is present in this report view.'
             : 'Answer returned.');
@@ -13475,6 +13530,7 @@
   global.tcV6TangleLensPanelMarkup = tangleLensPanelMarkup;
   global.tcV6TangleLensEvidenceMarkup = tangleLensEvidenceMarkup;
   global.tcV6TangleLensAnswerMarkup = tangleLensAnswerMarkup;
+  global.tcV6TangleLensStageState = tangleLensStageState;
   global.tcV6ApplyTangleLensChartAction = applyTangleLensChartAction;
   global.tcV6SprintCarsSummaryMarkup = sprintCarsSummaryMarkup;
   global.tcV6SprintCarGateBadgesMarkup = sprintCarGateBadgesMarkup;
