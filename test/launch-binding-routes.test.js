@@ -37,7 +37,8 @@ const LISTED = Object.freeze([
   'POST /api/auth/set-password',
   'POST /api/tc/rule-receipt',
   'POST /api/tc/start/next',
-  'POST /api/tc/start/ready'
+  'POST /api/tc/start/ready',
+  'POST /api/v6/tanglelens/qa/:code/submit'
 ]);
 
 describe('launch-binding guard: every mutating route is guarded or listed (#2233)', () => {

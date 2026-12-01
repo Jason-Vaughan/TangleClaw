@@ -208,3 +208,128 @@ body.tanglelens-active > :not(#tanglelensStage) {
   background: #100e0c;
   border: 1px solid #6a5330;
 }
+
+.tanglelens-stage-slot {
+  position: relative;
+  width: min(100%, calc(100vh * 16 / 9));
+  max-width: 100%;
+}
+
+.tanglelens-stage-slot .tanglelens-canvas {
+  width: 100%;
+}
+
+.tanglelens-qa-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tanglelens-qr,
+.tanglelens-qa-card {
+  pointer-events: auto;
+}
+
+.tanglelens-qr {
+  background: #ffffff;
+  color: #111111;
+  border: 2px solid #000000;
+}
+
+.tanglelens-qr.is-corner {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  width: 168px;
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+}
+
+.tanglelens-qr.is-bumper {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 32px;
+}
+
+.tanglelens-qr-caption,
+.tanglelens-qr-url {
+  margin: 0;
+  color: #111111;
+  background: #ffffff;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.tanglelens-qr.is-corner .tanglelens-qr-caption,
+.tanglelens-qr.is-corner .tanglelens-qr-url {
+  font-size: 12px;
+}
+
+.tanglelens-qr.is-bumper .tanglelens-qr-caption {
+  font-size: 28px;
+  text-align: center;
+}
+
+.tanglelens-qr-url {
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+.tanglelens-qr-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+}
+
+.tanglelens-qr.is-bumper .tanglelens-qr-svg {
+  width: min(52vh, 420px);
+}
+
+.tanglelens-qa-card {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 24px;
+  display: grid;
+  gap: 8px;
+  padding: 16px 18px;
+  background: #ffffff;
+  color: #111111;
+  border: 2px solid #000000;
+  animation: tanglelens-qa-rise 480ms ease-out both;
+}
+
+.tanglelens-qa-card.is-reduced {
+  animation: none;
+}
+
+.tanglelens-qa-asked,
+.tanglelens-qa-question,
+.tanglelens-qa-answer {
+  margin: 0;
+  color: #111111;
+}
+
+.tanglelens-qa-question {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.tanglelens-qa-card .tanglelens-badge.is-verified { background: #143024; color: #b6f3cf; }
+.tanglelens-qa-card .tanglelens-badge.is-inferred { background: #3a2e10; color: #ffd98a; }
+.tanglelens-qa-card .tanglelens-badge.is-unverified { background: #3a1c1c; color: #ffc1c1; }
+
+@keyframes tanglelens-qa-rise {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tanglelens-qa-card { animation: none; }
+}

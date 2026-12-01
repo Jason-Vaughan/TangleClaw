@@ -399,11 +399,16 @@ describe('tanglelens routes (#3428)', () => {
       'GET /api/v6/tanglelens/reports/:id/context',
       'POST /api/v6/tanglelens/query',
       'GET /api/v6/tanglelens/stage-state',
-      'POST /api/v6/tanglelens/stage-state'
+      'POST /api/v6/tanglelens/stage-state',
+      'POST /api/v6/tanglelens/qa/session',
+      'GET /qa/:code',
+      'POST /api/v6/tanglelens/qa/:code/submit',
+      'GET /api/v6/tanglelens/qa/queue',
+      'POST /api/v6/tanglelens/qa/:questionId/moderate'
     ]);
     assert.deepEqual(routes.staticExportHits(STATIC_EXPORT_TARGETS), []);
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-    assert.match(server, /require\('\.\/lib\/tanglelens-routes'\)\.register\(/);
+    assert.match(server, /tanglelensRoutes\.register\(/);
   });
 
   it('serves the catalog and context to an operator and refuses everyone else', () => {

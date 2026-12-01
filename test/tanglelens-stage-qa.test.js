@@ -1,0 +1,482 @@
+'use strict';
+
+/*
+ * TangleLens stage Q&A overlay (#3433). The shipped script runs in a vm.
+ * A mounted stage uses test/_mini-dom.js. No browser is required.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const { makeDocument } = require('./_mini-dom');
+
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'tanglelens-stage.js'), 'utf8');
+const CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'tanglelens-stage.css'), 'utf8');
+
+/**
+ * Matrices that matched the byte-mode, error-correction-M output of the
+ * Python qrcode library for these exact strings.
+ * @type {Object<string, string>}
+ */
+const QR_SHA256 = {
+  'https://example.test/qa/MEETUP': 'f50fb0c8168888e06c012503643eab3fd2d328ce38d02eeb802a4ed361087a58',
+  'https://cursatory.tail123678.ts.net/qa/AB32CD': 'ea63154cc15e13b61a59afcb52ae852c7d1e1509b5f46e1eff2dbfb20f0d85f2'
+};
+
+/**
+ * @returns {object}
+ */
+function loadStage() {
+  const sandbox = { console, URL, URLSearchParams };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(SRC, sandbox);
+  return sandbox;
+}
+
+/**
+ * @returns {{factory: function(): object}}
+ */
+function channelHub() {
+  const channels = [];
+  return {
+    factory() {
+      const channel = {
+        listeners: [],
+        postMessage(data) {
+          const copy = JSON.parse(JSON.stringify(data));
+          channels.forEach((other) => {
+            if (other === channel) return;
+            other.listeners.forEach((fn) => fn({ data: copy }));
+          });
+        },
+        addEventListener(type, fn) {
+          if (type === 'message') this.listeners.push(fn);
+        },
+        close() {}
+      };
+      channels.push(channel);
+      return channel;
+    }
+  };
+}
+
+/**
+ * @param {object} G
+ * @param {'presenter'|'audience'} mode
+ * @param {object} [extra]
+ * @returns {{doc: object, stage: object}}
+ */
+function mount(G, mode, extra) {
+  const { doc } = makeDocument();
+  const options = Object.assign({
+    mode: mode,
+    pageUrl: 'https://example.test/app',
+    now: () => 0,
+    every() { return 0; },
+    cancel() {},
+    openWindow() {}
+  }, extra || {});
+  const stage = G.tcTangleLensCreateStage(doc, options);
+  return { doc, stage };
+}
+
+/**
+ * @param {object} root
+ * @param {string} sel
+ * @returns {string}
+ */
+function text(root, sel) {
+  const node = root.querySelector(sel);
+  assert.ok(node, sel);
+  return node.textContent;
+}
+
+/**
+ * @param {number} mask
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+function maskFlips(mask, x, y) {
+  if (mask === 0) return (x + y) % 2 === 0;
+  if (mask === 1) return y % 2 === 0;
+  if (mask === 2) return x % 3 === 0;
+  if (mask === 3) return (x + y) % 3 === 0;
+  if (mask === 4) return (Math.floor(y / 2) + Math.floor(x / 3)) % 2 === 0;
+  if (mask === 5) return ((x * y) % 2) + ((x * y) % 3) === 0;
+  if (mask === 6) return (((x * y) % 2) + ((x * y) % 3)) % 2 === 0;
+  return (((x + y) % 2) + ((x * y) % 3)) % 2 === 0;
+}
+
+/**
+ * @param {number[][]} modules
+ * @returns {number}
+ */
+function formatWord(modules) {
+  const size = modules.length;
+  const bits = [];
+  for (let i = 0; i <= 5; i += 1) bits.push(modules[i][8]);
+  bits.push(modules[7][8]);
+  bits.push(modules[8][8]);
+  bits.push(modules[8][7]);
+  for (let i = 9; i < 15; i += 1) bits.push(modules[8][14 - i]);
+  let word = 0;
+  bits.forEach((bit, index) => { if (bit) word |= 1 << index; });
+  const copy = [];
+  for (let i = 0; i < 8; i += 1) copy.push(modules[8][size - 1 - i]);
+  for (let i = 8; i < 15; i += 1) copy.push(modules[size - 15 + i][8]);
+  let other = 0;
+  copy.forEach((bit, index) => { if (bit) other |= 1 << index; });
+  assert.equal(word, other);
+  return word;
+}
+
+/**
+ * @param {number} size
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+function isFunctionModule(size, x, y) {
+  const finder = (x < 7 && y < 7) || (x >= size - 7 && y < 7) || (x < 7 && y >= size - 7);
+  const separator = (x < 8 && y < 8) || (x >= size - 8 && y < 8) || (x < 8 && y >= size - 8);
+  const timing = (x === 6 && y >= 8 && y < size - 8) || (y === 6 && x >= 8 && x < size - 8);
+  const version = ((size - 21) / 4) + 1;
+  const alignAt = [0, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34]][version] || [];
+  let alignment = false;
+  alignAt.forEach((cy) => {
+    alignAt.forEach((cx) => {
+      if ((cx < 9 && cy < 9) || (cx > size - 10 && cy < 9) || (cx < 9 && cy > size - 10)) return;
+      if (Math.abs(x - cx) <= 2 && Math.abs(y - cy) <= 2) alignment = true;
+    });
+  });
+  const dark = x === 8 && y === size - 8;
+  const format = (x === 8 && y <= 8 && y !== 6) || (y === 8 && x <= 8 && x !== 6)
+    || (y === 8 && x >= size - 8) || (x === 8 && y >= size - 8);
+  return finder || separator || timing || alignment || dark || format;
+}
+
+/**
+ * Read a byte-mode payload back out of a symbol.
+ * @param {{size: number, modules: number[][]}} matrix
+ * @returns {string}
+ */
+function decodeByteMode(matrix) {
+  const masked = formatWord(matrix.modules) ^ 0x5412;
+  const payload = masked >>> 10;
+  let rem = payload & 31;
+  for (let i = 0; i < 10; i += 1) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+  assert.equal(rem & 0x3ff, masked & 0x3ff);
+  assert.equal(payload >>> 3, 0);
+  const mask = payload & 7;
+  const size = matrix.size;
+  const version = ((size - 21) / 4) + 1;
+  const blocks = [null, [16], [28], [44], [32, 32], [43, 43], [27, 27, 27, 27]][version];
+  const bits = [];
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert += 1) {
+      const upward = ((right + 1) & 2) === 0;
+      const y = upward ? size - 1 - vert : vert;
+      for (let j = 0; j < 2; j += 1) {
+        const x = right - j;
+        if (isFunctionModule(size, x, y)) continue;
+        let bit = matrix.modules[y][x];
+        if (maskFlips(mask, x, y)) bit ^= 1;
+        bits.push(bit);
+      }
+    }
+  }
+  /**
+   * @param {number} index
+   * @param {number} width
+   * @returns {number}
+   */
+  function take(index, width) {
+    let value = 0;
+    for (let i = 0; i < width; i += 1) value = (value << 1) | bits[index + i];
+    return value;
+  }
+  const words = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) words.push(take(i, 8));
+  const data = [];
+  const width = blocks[0];
+  for (let block = 0; block < blocks.length; block += 1) {
+    for (let i = 0; i < width; i += 1) data.push(words[(i * blocks.length) + block]);
+  }
+  const dataBits = [];
+  data.forEach((word) => {
+    for (let i = 7; i >= 0; i -= 1) dataBits.push((word >>> i) & 1);
+  });
+  /**
+   * @param {number} index
+   * @param {number} widthBits
+   * @returns {number}
+   */
+  function readData(index, widthBits) {
+    let value = 0;
+    for (let i = 0; i < widthBits; i += 1) value = (value << 1) | dataBits[index + i];
+    return value;
+  }
+  assert.equal(readData(0, 4), 0x4);
+  const length = readData(4, 8);
+  let out = '';
+  for (let i = 0; i < length; i += 1) out += String.fromCharCode(readData(12 + (i * 8), 8));
+  return out;
+}
+
+describe('TangleLens stage Q&A overlay (#3433)', () => {
+  const G = loadStage();
+
+  it('builds a deterministic byte-mode symbol that decodes to the join URL', () => {
+    Object.keys(QR_SHA256).forEach((url) => {
+      const first = G.tcTangleLensQrMatrix(url);
+      const second = G.tcTangleLensQrMatrix(url);
+      assert.deepEqual(second, first);
+      assert.equal(first.size, 21 + (4 * (first.version - 1)));
+      assert.equal(first.modules[0].slice(0, 7).join(''), '1111111');
+      assert.equal(first.modules[0][7], 0);
+      const raw = first.modules.map((row) => row.join('')).join('');
+      const hash = crypto.createHash('sha256').update(raw).digest('hex');
+      assert.equal(hash, QR_SHA256[url]);
+      assert.equal(decodeByteMode(first), url);
+    });
+    assert.equal(G.tcTangleLensQrMatrix('x'.repeat(106)) !== null, true);
+    assert.equal(G.tcTangleLensQrMatrix('x'.repeat(107)), null);
+    assert.equal(G.tcTangleLensQrMatrix('caf\u0100'), null);
+  });
+
+  it('joins only a same-origin /qa code and ignores a supplied URL', () => {
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/dashboard?tanglelens=presenter#notes', 'MEETUP'), 'https://example.test/qa/MEETUP');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'nope'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', '../admin'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'PALOAL'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'AB12CD'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'meetup'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('https://example.test/app', 'CODE0X'), '');
+    assert.equal(G.tcTangleLensQaJoinUrl('file:///tmp/app', 'MEETUP'), '');
+  });
+
+  it('loads eight meetup scenes and keeps presenter notes off the audience', () => {
+    const preset = G.tcTangleLensMeetupPreset();
+    assert.equal(preset.length, 8);
+    const joined = JSON.stringify(preset);
+    ['Claude', 'Codex', 'Grok', 'Antigravity', 'Aider + Monad', 'R-Gate', 'A-Gate', 'Medusa', 'Scan the code'].forEach((phrase) => {
+      assert.equal(joined.includes(phrase), true, phrase);
+    });
+    const hub = channelHub();
+    const pageUrl = 'https://example.test/app';
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory, pageUrl: pageUrl });
+    const audience = mount(G, 'audience', { channelFactory: hub.factory, pageUrl: pageUrl });
+    assert.equal(presenter.stage.root.querySelectorAll('.tanglelens-thumb').length, 3);
+    presenter.stage.root.querySelector('.tanglelens-preset').dispatch('click');
+    assert.equal(presenter.stage.root.querySelectorAll('.tanglelens-thumb').length, 8);
+    assert.equal(audience.stage.root.querySelector('.tanglelens-qr'), null);
+    assert.equal(audience.stage.getState().qaSession, null);
+    assert.equal(JSON.stringify(audience.stage.getState()).includes('/qa/'), false);
+    const sender = hub.factory();
+    const revision = audience.stage.getState().revision + 1;
+    sender.postMessage({
+      epoch: audience.stage.getState().epoch,
+      revision: revision,
+      lamport: revision,
+      writerId: 'zzz',
+      qaSession: { code: 'MEETUP', qrMode: 'corner', open: true }
+    });
+    assert.equal(text(audience.stage.root, '.tanglelens-qr-url'), 'https://example.test/qa/MEETUP');
+    assert.ok(audience.stage.root.querySelector('.is-corner'));
+    assert.equal(text(presenter.stage.root, '.tanglelens-notes'), 'Welcome the room. Do not read this note to the audience.');
+    assert.equal(audience.stage.root.text.includes('Welcome the room'), false);
+    assert.equal(audience.stage.root.text.includes('Do not read this note'), false);
+    assert.equal(text(audience.stage.root, '.tanglelens-headline'), 'TangleClaw at the AI Research Lab meetup');
+    assert.equal(audience.stage.root.querySelector('.tanglelens-private'), null);
+    assert.equal(JSON.stringify(audience.stage.getState()).includes('Welcome the room'), false);
+    presenter.stage.root.querySelectorAll('.tanglelens-thumb')[7].dispatch('click');
+    const scratch = audience.stage.root.querySelector('.tanglelens-citation');
+    assert.equal(scratch.textContent, 'Operator scratch pad');
+    assert.equal(scratch.querySelector('.tanglelens-citation-link'), null);
+    assert.equal(audience.stage.root.text.includes('file://'), false);
+    presenter.stage.destroy();
+    audience.stage.destroy();
+  });
+
+  it('projects the three QR modes and an approved card without private fields', () => {
+    const hub = channelHub();
+    const pageUrl = 'https://example.test/app';
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory, pageUrl: pageUrl, reducedMotion: true });
+    const audience = mount(G, 'audience', { channelFactory: hub.factory, pageUrl: pageUrl, reducedMotion: true });
+    const sender = hub.factory();
+    sender.postMessage({
+      epoch: 0,
+      revision: 1,
+      lamport: 1,
+      writerId: 'zzz',
+      qaSession: {
+        code: 'MEETUP',
+        qrMode: 'corner',
+        url: 'https://evil.example/dashboard',
+        ip: '203.0.113.8',
+        honeypot: 'bot-field',
+        notes: 'OPERATOR NOTE LEAK'
+      },
+      qaSpotlight: {
+        status: 'approved',
+        id: 'q1',
+        participantName: '@ada',
+        question: 'How does the fleet share one screen?',
+        answer: 'The curated answer names the evidence.',
+        draftAnswerMarkdown: 'UNAPPROVED DRAFT LEAK',
+        operatorNote: 'OPERATOR NOTE LEAK',
+        security: 'honeypot-secret',
+        citations: [
+          { evidenceId: 'issue-3433', type: 'issue', label: 'Issue #3433', url: 'https://github.com/Jason-Vaughan/TangleClaw/issues/3433?secret=1#frag' },
+          { evidenceId: 'dash', type: 'link', label: 'Operator console', url: 'https://example.test/dashboard' },
+          { evidenceId: 'file', type: 'note', label: 'Local scratch', url: 'file:///Users/operator/meetup-notes.md' }
+        ],
+        epistemicStatus: 'inferred',
+        chartHighlight: { chartId: 'cars', key: 'open' }
+      }
+    });
+    const root = audience.stage.root;
+    assert.equal(text(root, '.tanglelens-qr-caption'), 'Scan to Ask TangleClaw AI a Question');
+    assert.equal(text(root, '.tanglelens-qr-url'), 'https://example.test/qa/MEETUP');
+    assert.ok(root.querySelector('.is-corner'));
+    const svg = root.querySelector('.tanglelens-qr-svg');
+    assert.equal(svg.getAttribute('role'), 'img');
+    const ink = svg.querySelector('path');
+    assert.equal(ink.getAttribute('fill'), '#000000');
+    assert.equal(svg.querySelector('rect').getAttribute('fill'), '#ffffff');
+    const matrix = G.tcTangleLensQrMatrix('https://example.test/qa/MEETUP');
+    const dark = matrix.modules.reduce((sum, row) => sum + row.reduce((acc, bit) => acc + bit, 0), 0);
+    assert.equal((ink.getAttribute('d').match(/M/g) || []).length, dark);
+    const card = root.querySelector('.tanglelens-qa-card');
+    assert.equal(card.classList.contains('is-reduced'), true);
+    assert.equal(text(card, '.tanglelens-qa-asked'), 'Asked by @ada');
+    assert.equal(text(card, '.tanglelens-qa-question'), 'How does the fleet share one screen?');
+    assert.equal(text(card, '.tanglelens-qa-answer'), 'The curated answer names the evidence.');
+    assert.equal(text(card, '.tanglelens-badge'), 'Inferred');
+    const link = card.querySelector('.tanglelens-citation-link');
+    assert.equal(link.href, 'https://github.com/Jason-Vaughan/TangleClaw/issues/3433');
+    assert.equal(root.querySelector('.is-spotlight').getAttribute('data-key'), 'open');
+    const rendered = root.text + JSON.stringify(audience.stage.getState());
+    ['UNAPPROVED DRAFT LEAK', 'OPERATOR NOTE LEAK', 'honeypot-secret', 'bot-field', '203.0.113.8', 'evil.example', '/dashboard', 'file://', 'secret=1'].forEach((leak) => {
+      assert.equal(rendered.includes(leak), false, leak);
+    });
+    assert.match(CSS, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+    presenter.stage.root.querySelector('.tanglelens-qr-bumper').dispatch('click');
+    assert.ok(root.querySelector('.is-bumper'));
+    assert.equal(root.querySelector('.is-corner'), null);
+    presenter.stage.root.querySelector('.tanglelens-qr-hidden').dispatch('click');
+    assert.equal(root.querySelector('.tanglelens-qr-url'), null);
+    assert.equal(root.querySelector('.tanglelens-qr'), null);
+    sender.postMessage({
+      epoch: 0,
+      revision: 4,
+      lamport: 4,
+      writerId: 'zzz',
+      qaSpotlight: { status: 'pending_review', question: 'Still a draft', answer: 'Not approved', draftAnswerMarkdown: 'UNAPPROVED DRAFT LEAK' }
+    });
+    assert.equal(root.querySelector('.tanglelens-qa-card'), null);
+    assert.equal(root.text.includes('Still a draft'), false);
+    const rejected = [
+      { status: 'dismissed', question: 'Dismissed leak' },
+      { status: 'projected', question: 'Projected leak' },
+      { question: 'Missing status leak' },
+      { status: '', question: 'Blank status leak' }
+    ];
+    rejected.forEach((spotlight, index) => {
+      const revision = 5 + index;
+      sender.postMessage({
+        epoch: 0,
+        revision: revision,
+        lamport: revision,
+        writerId: 'zzz',
+        qaSpotlight: Object.assign({ answer: 'Not approved' }, spotlight)
+      });
+      assert.equal(root.querySelector('.tanglelens-qa-card'), null, spotlight.question);
+      assert.equal(root.text.includes(spotlight.question), false, spotlight.question);
+    });
+    presenter.stage.destroy();
+    audience.stage.destroy();
+  });
+
+  it('keeps a newer approved card when an older relay acknowledgement arrives later', async () => {
+    const posts = [];
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      this.url = url;
+      this.addEventListener = () => {};
+      this.close = () => {};
+    }
+    /**
+     * @param {number} revision
+     * @param {object} spotlight
+     * @returns {object}
+     */
+    function ack(revision, spotlight) {
+      return {
+        ok: true,
+        json: () => Promise.resolve({
+          authoritative: true,
+          epoch: 0,
+          revision: revision,
+          state: {
+            epoch: 0,
+            revision: revision,
+            lamport: revision,
+            writerId: 'tanglelens-relay',
+            sceneIndex: 0,
+            qaSpotlight: spotlight
+          }
+        })
+      };
+    }
+    const { stage } = mount(G, 'presenter', {
+      pageUrl: 'https://example.test/app',
+      eventSource: RelaySource,
+      relayFetch(url, init) {
+        if (!init || init.method !== 'POST') return Promise.resolve({ ok: false });
+        let resolve;
+        const pending = new Promise((done) => { resolve = done; });
+        posts.push({ resolve: resolve, body: JSON.parse(init.body) });
+        return pending;
+      }
+    });
+    stage.root.querySelector('.tanglelens-preset').dispatch('click');
+    stage.root.querySelector('.tanglelens-qr-hidden').dispatch('click');
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 2);
+    const wire = JSON.stringify(posts[0].body);
+    assert.equal(wire.includes('Welcome the room'), false);
+    assert.equal(posts[0].body.state.qaSession, null);
+    assert.equal(wire.includes('/qa/'), false);
+    assert.equal(wire.includes('/dashboard'), false);
+    posts[1].resolve(ack(4, {
+      status: 'approved',
+      id: 'new',
+      question: 'Newer question',
+      answer: 'Newer answer'
+    }));
+    await new Promise((resolve) => setImmediate(resolve));
+    posts[0].resolve(ack(1, {
+      status: 'approved',
+      id: 'old',
+      question: 'Older question',
+      answer: 'Older answer'
+    }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().revision, 4);
+    assert.equal(text(stage.root, '.tanglelens-qa-question'), 'Newer question');
+    assert.equal(stage.root.text.includes('Older question'), false);
+    stage.destroy();
+  });
+});
