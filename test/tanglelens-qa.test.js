@@ -67,12 +67,18 @@ function harness(options = {}) {
     qaNow: options.now,
     qaRandomInt: options.randomInt,
     qaNextId: options.nextId,
+    qaMaxAddresses: options.maxAddresses,
+    qaMaxQuestions: options.maxQuestions,
+    qaMaxCitations: options.maxCitations,
+    qaDraftMax: options.draftMax,
+    qaOnBound: options.onBound,
     qaQuery(index, request) {
       calls.push({ question: request.question, reportId: request.reportId, hasDraft: Object.prototype.hasOwnProperty.call(request, 'draft') });
       if (options.failGrounding === 'throw') throw new Error('engine down');
       if (options.failGrounding === 'refuse') {
         return { ok: false, status: 503, code: 'ENGINE_DOWN', message: 'down' };
       }
+      if (typeof options.ground === 'function') return options.ground(index, request);
       return engine.query(index, request);
     }
   });
@@ -788,6 +794,245 @@ describe('tanglelens audience Q&A (#3431)', () => {
     assert.match(rotated.body.code, /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);
     const oldPage = stuck.hit('GET', '/qa/:code', { headers: {} }, { code: 'AAAAAA' });
     assert.equal(oldPage.status, 404);
+  });
+
+  it('prunes expired address buckets and evicts the oldest insertion at the cap', () => {
+    let clock = 3_000_000;
+    let serial = 0;
+    const seen = [];
+    const local = harness({
+      reportsRoot: root,
+      now: () => clock,
+      randomInt: () => 5,
+      nextId: () => `bound-${++serial}`,
+      maxAddresses: 3,
+      onBound: (bound) => seen.push({ addresses: bound.addresses, questions: bound.questions })
+    });
+    const created = local.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'v6.7.5'
+    });
+    const code = created.body.code;
+    const ask = (address, body) => local.hit(
+      'POST',
+      '/api/v6/tanglelens/qa/:code/submit',
+      phone(address),
+      { code },
+      body || { question: 'gate pass rate' }
+    );
+    const A = '203.0.113.31';
+    const B = '203.0.113.32';
+    const C = '203.0.113.33';
+    const D = '203.0.113.34';
+    assert.equal(ask(A).status, 202);
+    assert.equal(ask(B).status, 202);
+    assert.equal(ask(C).status, 202);
+    assert.equal(seen[seen.length - 1].addresses, 3);
+
+    assert.equal(ask(D).status, 202);
+    assert.equal(seen[seen.length - 1].addresses, 3);
+    const retried = ask(A);
+    assert.equal(retried.status, 202);
+    assert.deepEqual(retried.body, { accepted: true });
+    assert.equal(seen[seen.length - 1].addresses, 3);
+    const kept = ask(C);
+    assert.equal(kept.status, 429);
+    assert.equal(kept.body.code, 'RATE_LIMITED');
+    assert.equal(seen.length, 5);
+
+    const beforeFlood = local.calls.length;
+    const queuedBefore = local.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body.questions.length;
+    for (let i = 0; i < 24; i++) {
+      const trap = ask(`198.51.100.${40 + i}`, { question: 'gate pass rate', company: 'not-a-person' });
+      assert.equal(trap.status, 202);
+      assert.deepEqual(trap.body, { accepted: true });
+      assert.ok(seen[seen.length - 1].addresses <= 3);
+    }
+    assert.equal(local.calls.length, beforeFlood);
+    const queued = local.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
+    assert.equal(queued.body.questions.length, queuedBefore);
+    assert.doesNotMatch(JSON.stringify(queued.body), /not-a-person/);
+
+    clock += (10 * 60 * 1000) + 1;
+    const fresh = ask('203.0.113.80');
+    assert.equal(fresh.status, 202);
+    assert.equal(seen[seen.length - 1].addresses, 1);
+    assert.equal(local.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body.questions.length, queuedBefore + 1);
+  });
+
+  it('clears the submit budget on a fresh create after close and keeps it across rotate', () => {
+    const local = harness({
+      reportsRoot: root,
+      now: () => 4_000_000,
+      randomInt: () => 6,
+      nextId: () => 'fresh-1'
+    });
+    const open = () => local.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'v6.7.5'
+    });
+    const created = open();
+    assert.equal(created.status, 201);
+    const ask = (code) => local.hit(
+      'POST',
+      '/api/v6/tanglelens/qa/:code/submit',
+      phone('203.0.113.41'),
+      { code },
+      { question: 'gate pass rate' }
+    );
+    assert.equal(ask(created.body.code).status, 202);
+    const blocked = open();
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.code, 'SESSION_OPEN');
+    assert.equal(ask(created.body.code).status, 429);
+    const rotated = local.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'rotate' });
+    assert.equal(rotated.status, 200);
+    assert.equal(ask(rotated.body.code).status, 429);
+    assert.equal(ask(created.body.code).status, 404);
+    const closed = local.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'close' });
+    assert.equal(closed.status, 200);
+    const reopened = open();
+    assert.equal(reopened.status, 201);
+    assert.notEqual(reopened.body.code, rotated.body.code);
+    const accepted = ask(reopened.body.code);
+    assert.equal(accepted.status, 202);
+    assert.deepEqual(accepted.body, { accepted: true });
+  });
+
+  it('refuses a full session before grounding or recording that address', () => {
+    let serial = 0;
+    const seen = [];
+    const local = harness({
+      reportsRoot: root,
+      now: () => 9_000_000,
+      randomInt: () => 3,
+      nextId: () => `full-${++serial}`,
+      maxQuestions: 2,
+      onBound: (bound) => seen.push(bound.addresses)
+    });
+    const created = local.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'v6.7.5'
+    });
+    const code = created.body.code;
+    const ask = (address, body) => local.hit(
+      'POST',
+      '/api/v6/tanglelens/qa/:code/submit',
+      phone(address),
+      { code },
+      body || { question: 'gate pass rate' }
+    );
+    assert.equal(ask('203.0.113.21').status, 202);
+    assert.equal(ask('203.0.113.22').status, 202);
+    assert.equal(local.calls.length, 2);
+    assert.deepEqual(seen, [1, 2]);
+    const third = ask('203.0.113.23');
+    assert.equal(third.status, 429);
+    assert.equal(third.body.code, 'QUEUE_FULL');
+    assert.equal(third.body.error, 'This audience session already holds the maximum number of questions.');
+    assert.equal(third.headers['Retry-After'], undefined);
+    assert.deepEqual(Object.keys(third.body).sort(), ['code', 'error']);
+    assert.equal(local.calls.length, 2);
+    assert.deepEqual(seen, [1, 2]);
+    const cooled = ask('203.0.113.21');
+    assert.equal(cooled.status, 429);
+    assert.equal(cooled.body.code, 'RATE_LIMITED');
+    assert.equal(typeof cooled.headers['Retry-After'], 'string');
+    assert.equal(local.calls.length, 2);
+    const queue = local.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
+    assert.equal(queue.body.questions.length, 2);
+    const dismissed = local.hit('POST', '/api/v6/tanglelens/qa/:questionId/moderate', { headers: {} }, {
+      questionId: queue.body.questions[0].id
+    }, { action: 'dismiss' });
+    assert.equal(dismissed.status, 200);
+    const fourth = ask('203.0.113.24');
+    assert.equal(fourth.status, 429);
+    assert.equal(fourth.body.code, 'QUEUE_FULL');
+    assert.equal(local.calls.length, 2);
+    assert.deepEqual(seen, [1, 2]);
+    const trap = ask('203.0.113.25', { question: 'gate pass rate', company: 'not-a-person' });
+    assert.equal(trap.status, 202);
+    assert.deepEqual(trap.body, { accepted: true });
+    assert.equal(local.calls.length, 2);
+    assert.deepEqual(seen, [1, 2, 3]);
+    assert.equal(local.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body.questions.length, 2);
+  });
+
+  it('stores a clipped draft, eight public citations, and clipped chart strings', () => {
+    const citations = [{
+      evidenceId: 'e'.repeat(180),
+      type: 't'.repeat(60),
+      label: 'l'.repeat(250),
+      url: 'https://user:pw@10.1.1.1/secret?token=abc#frag',
+      note: 'private-note'
+    }];
+    for (let n = 1; n <= 11; n++) {
+      citations.push({
+        evidenceId: 'e'.repeat(180),
+        type: 'report',
+        label: 'l'.repeat(250),
+        url: n === 2
+          ? 'http://10.1.1.1/secret?token=abc#frag'
+          : `https://example.com/c${n}?token=abc#frag`,
+        note: 'private-note'
+      });
+    }
+    const local = harness({
+      reportsRoot: root,
+      now: () => 8_000_000,
+      randomInt: () => 7,
+      nextId: () => 'dto-1',
+      ground: () => ({
+        ok: true,
+        body: {
+          epistemicStatus: 'verified',
+          answerMarkdown: ` ${'A'.repeat(2500)} `,
+          citations,
+          chartAction: {
+            action: 'x'.repeat(100),
+            targetChartId: 'c'.repeat(120),
+            targetKey: 'k'.repeat(120),
+            caption: 'p'.repeat(400),
+            note: 'secret-note'
+          }
+        }
+      })
+    });
+    const created = local.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'v6.7.5'
+    });
+    const accepted = local.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.60'), {
+      code: created.body.code
+    }, { question: 'gate pass rate' });
+    assert.equal(accepted.status, 202);
+    assert.deepEqual(accepted.body, { accepted: true });
+    assert.equal(local.calls.length, 1);
+    const queued = local.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
+    const dto = queued.body.questions[0];
+    assertDto(dto, false);
+    assert.equal(dto.draftAnswerMarkdown.length, 2000);
+    assert.equal(dto.draftAnswerMarkdown, 'A'.repeat(2000));
+    assert.equal(dto.epistemicStatus, 'verified');
+    assert.equal(dto.citations.length, 8);
+    assert.equal(dto.citations[0].url, '');
+    assert.equal(dto.citations[1].url, 'https://example.com/c1');
+    assert.equal(dto.citations[2].url, '');
+    assert.equal(dto.citations[0].evidenceId, 'e'.repeat(120));
+    assert.equal(dto.citations[0].type, 't'.repeat(40));
+    assert.equal(dto.citations[0].label, 'l'.repeat(200));
+    assert.deepEqual(Object.keys(dto.citations[1]).sort(), ['evidenceId', 'label', 'type', 'url']);
+    assert.equal(dto.suggestedChartAction.action, 'x'.repeat(80));
+    assert.equal(dto.suggestedChartAction.targetChartId, 'c'.repeat(80));
+    assert.equal(dto.suggestedChartAction.targetKey, 'k'.repeat(80));
+    assert.equal(dto.suggestedChartAction.caption, 'p'.repeat(300));
+    assert.deepEqual(Object.keys(dto.suggestedChartAction).sort(), ['action', 'caption', 'targetChartId', 'targetKey']);
+    const blob = JSON.stringify(queued.body);
+    assert.equal(blob.includes('token=abc'), false);
+    assert.equal(blob.includes('user:pw'), false);
+    assert.equal(blob.includes('10.1.1.1'), false);
+    assert.equal(blob.includes('private-note'), false);
+    assert.equal(blob.includes('secret-note'), false);
   });
 
   it('keeps the public door off the launch-binding floor and off every other Q&A route', () => {
