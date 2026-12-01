@@ -1,0 +1,210 @@
+/* TangleLens dual-monitor stage (#3430).
+ * Audience is a 16:9 canvas for a virtual display. Presenter is the
+ * control deck. Both cover the dashboard while their query param is set.
+ */
+
+body.tanglelens-active > :not(#tanglelensStage) {
+  display: none !important;
+}
+
+#tanglelensStage {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  overflow: auto;
+  color: #f4f7fb;
+  background: #07080c;
+  font: 16px/1.45 "Segoe UI", sans-serif;
+}
+
+.tanglelens-audience-frame {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #07080c;
+}
+
+.tanglelens-canvas {
+  aspect-ratio: 16 / 9;
+  width: min(100vw, calc(100vh * 16 / 9));
+  max-height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 36px 48px;
+  background: #10141c;
+  color: #f4f7fb;
+  border: 1px solid #2a3344;
+}
+
+.tanglelens-scene-title {
+  margin: 0;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 13px;
+  color: #9eb0c8;
+}
+
+.tanglelens-headline {
+  margin: 0;
+  font-size: 40px;
+  line-height: 1.15;
+  font-weight: 700;
+}
+
+.tanglelens-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.tanglelens-chart-caption,
+.tanglelens-spotlight-caption {
+  margin: 0;
+  color: #c5d2e4;
+}
+
+.tanglelens-bar,
+.tanglelens-node {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 12px;
+  align-items: center;
+}
+
+.tanglelens-node {
+  grid-template-columns: 1fr;
+  padding: 12px 14px;
+  border: 1px solid #314158;
+  background: #182131;
+}
+
+.tanglelens-bar-track {
+  display: block;
+  height: 18px;
+  background: #1c2636;
+}
+
+.tanglelens-bar-fill {
+  display: block;
+  height: 100%;
+  background: #7fd0ff;
+}
+
+.tanglelens-bar.is-spotlight,
+.tanglelens-node.is-spotlight {
+  outline: 3px solid #ffc857;
+  background: #2a2416;
+}
+
+.tanglelens-answer-card {
+  display: grid;
+  gap: 8px;
+  padding: 16px 18px;
+  background: #0c121b;
+  border-left: 4px solid #7fd0ff;
+}
+
+.tanglelens-answer {
+  margin: 0;
+  font-size: 20px;
+}
+
+.tanglelens-citations {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.tanglelens-citation-link {
+  color: #d6ecff;
+}
+
+.tanglelens-badge {
+  margin: 0;
+  justify-self: start;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tanglelens-badge.is-verified { background: #143024; color: #b6f3cf; }
+.tanglelens-badge.is-inferred { background: #3a2e10; color: #ffd98a; }
+.tanglelens-badge.is-unverified { background: #3a1c1c; color: #ffc1c1; }
+
+.tanglelens-deck {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  min-height: 100%;
+  background: #12141a;
+}
+
+.tanglelens-deck-bar,
+.tanglelens-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 16px;
+  background: #1a1e28;
+}
+
+.tanglelens-deck-bar button,
+.tanglelens-thumb {
+  border: 1px solid #3d4b63;
+  background: #243044;
+  color: #f4f7fb;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.tanglelens-thumb.is-active {
+  border-color: #ffc857;
+  color: #ffc857;
+}
+
+.tanglelens-timer {
+  margin: 0 12px 0 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+}
+
+.tanglelens-deck-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
+  gap: 16px;
+  padding: 16px;
+}
+
+.tanglelens-preview-label,
+.tanglelens-private-label {
+  margin: 0 0 8px;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #ffc857;
+}
+
+.tanglelens-private {
+  padding: 16px;
+  background: #241c12;
+  border: 1px solid #6a5330;
+}
+
+.tanglelens-notes,
+.tanglelens-cues {
+  margin: 0 0 12px;
+}
+
+.tanglelens-answer-input {
+  width: 100%;
+  min-height: 120px;
+  box-sizing: border-box;
+  color: #f4f7fb;
+  background: #100e0c;
+  border: 1px solid #6a5330;
+}

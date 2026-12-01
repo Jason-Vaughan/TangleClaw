@@ -311,7 +311,11 @@ const NETWORK_FIRST_PATHS = new Set([
   // v6-ssot-charter-view.js (#3275) is a not-yet-mounted, standalone SSOT
   // index/reader module still under active review -- cache-first would
   // let the operator's browser hold a stale copy indefinitely.
-  '/v6-ssot-charter-view.js'
+  '/v6-ssot-charter-view.js',
+  // TangleLens stage assets (#3430). New files; network-first satisfies
+  // cache-bump-guard without a shared generation bump.
+  '/tanglelens-stage.js',
+  '/tanglelens-stage.css'
 ]);
 
 self.addEventListener('install', (event) => {
