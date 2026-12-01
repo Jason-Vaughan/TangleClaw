@@ -792,14 +792,25 @@
       + '</article>';
   }
 
-  /** Build a bounded public stage state from the canonical grounded query result only. */
-  function tangleLensStageState(result, report) {
+  /**
+   * Build a bounded public stage state from the canonical grounded query result.
+   * `asked` is the question and report id just posted to the query route.
+   * Both are copied onto `pushedAnswer` so the relay re-queries that pair.
+   * @param {object} result
+   * @param {object} report
+   * @param {{question?: string, reportId?: string}} [asked]
+   * @returns {object|null}
+   */
+  function tangleLensStageState(result, report, asked) {
     const response = result && typeof result === 'object' ? result : {};
     const answer = typeof response.answerMarkdown === 'string' ? response.answerMarkdown.trim().slice(0, 2000) : '';
     const status = ['verified', 'inferred', 'unverified'].includes(response.epistemicStatus) ? response.epistemicStatus : 'unverified';
     const citations = (Array.isArray(response.citations) ? response.citations : []).filter((item) => item && typeof item.evidenceId === 'string' && item.evidenceId.trim())
       .slice(0, 20).map((item) => ({ evidenceId: item.evidenceId.slice(0, 200), type: String(item.type || 'report_section').slice(0, 40), label: String(item.label || item.evidenceId).slice(0, 200), url: typeof item.url === 'string' && /^https:\/\//i.test(item.url) ? item.url.slice(0, 2000) : '' }));
     if (!answer || !citations.length || status === 'unverified') return null;
+    const askedInfo = asked && typeof asked === 'object' ? asked : {};
+    const questionText = typeof askedInfo.question === 'string' ? askedInfo.question : '';
+    const reportId = typeof askedInfo.reportId === 'string' ? askedInfo.reportId : '';
     const reportInfo = report && typeof report === 'object' ? report : {};
     const title = String(reportInfo.title || reportInfo.version || reportInfo.id || 'Sprint report').slice(0, 200);
     const action = response.chartAction && typeof response.chartAction === 'object' ? response.chartAction : {};
@@ -817,7 +828,11 @@
     return {
       revision: 1, lamport: 1, writerId: 'v6-tanglelens-copilot', sceneIndex: 0,
       spotlight: chartKey ? { chartId, key: chartKey, caption: scene.chart.caption } : null,
-      pushedAnswer: { text: answer, citations, epistemicStatus: status, sceneId: scene.id },
+      pushedAnswer: Object.assign(
+        { text: answer, citations, epistemicStatus: status, sceneId: scene.id },
+        questionText ? { question: questionText } : {},
+        reportId ? { reportId } : {}
+      ),
       scenes: [scene]
     };
   }
@@ -8222,7 +8237,9 @@
         const chartResult = applyTangleLensChartAction(result.chartAction, panel);
         if (isPresentation) {
           const report = reportById(reportSelect && reportSelect.value || selected);
-          const state = tangleLensStageState(result, report);
+          const asked = { question: prompt };
+          if (payload.reportId) asked.reportId = payload.reportId;
+          const state = tangleLensStageState(result, report, asked);
           if (!state) {
             setStatus('Unverified: the query has no grounded citations or verified epistemic status; nothing was sent to the stage.');
             if (popup && !popup.closed) popup.close();
