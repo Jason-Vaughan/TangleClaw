@@ -942,14 +942,41 @@
     }
 
     /**
+     * The readable CSRF cookie, using the same cookie name as the dashboard.
+     * A missing cookie leaves the header off, which is what an ungated install
+     * needs. The value is a request header only and never enters stage state.
+     * @param {Document} page
+     * @returns {string|null}
+     */
+    function csrfToken(page) {
+      const raw = page && typeof page.cookie === 'string' ? page.cookie : '';
+      const pairs = raw.split(';');
+      for (let i = 0; i < pairs.length; i += 1) {
+        const eq = pairs[i].indexOf('=');
+        if (eq < 1) continue;
+        if (pairs[i].slice(0, eq).trim() !== 'tc_csrf') continue;
+        const encoded = pairs[i].slice(eq + 1).trim();
+        try {
+          return decodeURIComponent(encoded) || null;
+        } catch (err) {
+          return encoded || null;
+        }
+      }
+      return null;
+    }
+
+    /**
      * @param {object} state
      * @returns {Promise<void>}
      */
     function postRelay(state) {
       if (!relayFetch) return Promise.resolve();
+      const headers = { 'content-type': 'application/json', accept: 'application/json' };
+      const token = csrfToken(doc);
+      if (token) headers['X-CSRF-Token'] = token;
       return Promise.resolve().then(() => relayFetch(RELAY_URL, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        headers: headers,
         body: JSON.stringify({ state: state })
       })).then((res) => {
         if (!res || !res.ok || typeof res.json !== 'function') return null;

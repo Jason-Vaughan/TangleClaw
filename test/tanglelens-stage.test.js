@@ -337,6 +337,41 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     stage.destroy();
   });
 
+  it('sends the CSRF cookie on a relay POST and leaves it out of stage state', async () => {
+    const hub = channelHub();
+    const calls = [];
+    const presenter = mount(G, 'presenter', {
+      channelFactory: hub.factory,
+      relayFetch(url, init) {
+        calls.push({ method: init.method, headers: init.headers, body: init.body });
+        return Promise.resolve({ ok: false });
+      }
+    });
+    presenter.doc.cookie = 'theme=light; tc_csrf=' + encodeURIComponent('stage-csrf-token');
+    presenter.stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await presenter.stage.ready;
+    const post = calls.find((call) => call.method === 'POST');
+    assert.ok(post);
+    assert.equal(post.headers['X-CSRF-Token'], 'stage-csrf-token');
+    assert.equal(post.body.includes('stage-csrf-token'), false);
+    const sent = hub.channels[0].sent[hub.channels[0].sent.length - 1];
+    assert.equal(JSON.stringify(sent).includes('stage-csrf-token'), false);
+    assert.equal(presenter.stage.root.text.includes('stage-csrf-token'), false);
+    presenter.stage.destroy();
+
+    const bare = [];
+    const missing = mount(G, 'presenter', {
+      relayFetch(url, init) {
+        bare.push(init.headers);
+        return Promise.resolve({ ok: false });
+      }
+    });
+    missing.stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await missing.stage.ready;
+    assert.equal(Object.prototype.hasOwnProperty.call(bare[0], 'X-CSRF-Token'), false);
+    missing.stage.destroy();
+  });
+
   it('posts to the relay and still syncs when the relay fails', async () => {
     const hub = channelHub();
     const calls = [];
