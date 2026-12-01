@@ -882,6 +882,175 @@
     return { applied: true, action: kind, count: matching.length };
   }
 
+  /**
+   * Reports copilot drawer. A newer report choice, question, or close
+   * advances a generation so a late response cannot paint evidence, an
+   * answer, a chart, a status line, or a stage publish. The question and
+   * report metadata are the pair captured when that question started.
+   * @param {object} deps
+   * @param {function(string): Promise<object|null>} deps.api
+   * @param {function(string, string, object): Promise<object|null>} deps.apiMutate
+   * @param {object} [deps.pageWindow]
+   * @param {object} deps.panel
+   * @param {object} deps.section
+   * @param {object} deps.drawer
+   * @param {object} deps.status
+   * @param {object} deps.answer
+   * @param {object} deps.evidence
+   * @param {{value: string, innerHTML: string}} deps.reportSelect
+   * @param {{value: string}} deps.question
+   * @param {Array<object>} deps.reports
+   * @param {string} [deps.selected]
+   * @returns {{openDrawer: function(string): Promise<void>, closeDrawer: function(): void,
+   *   loadEvidence: function(string, object=): Promise<void>, runQuestion: function(): Promise<void>}}
+   */
+  function createTangleLensCopilot(deps) {
+    const api = deps.api;
+    const apiMutate = deps.apiMutate;
+    const pageWindow = deps.pageWindow;
+    const panel = deps.panel;
+    const section = deps.section;
+    const drawer = deps.drawer;
+    const status = deps.status;
+    const answer = deps.answer;
+    const evidence = deps.evidence;
+    const reportSelect = deps.reportSelect;
+    const question = deps.question;
+    const selected = deps.selected;
+    let catalog = Array.isArray(deps.reports) ? deps.reports.slice() : [];
+    let evidenceGeneration = 0;
+    let answerGeneration = 0;
+    const reportById = (id) => catalog.find((item) => String(item && item.id) === String(id)) || { id };
+    const setStatus = (text) => { if (status) status.textContent = text; };
+    /**
+     * A question response may paint only while its generation is still the
+     * latest, the drawer is open, and the select still shows the captured report.
+     * @param {number} token
+     * @param {string} capturedReportId
+     * @returns {boolean}
+     */
+    const answerStillCurrent = (token, capturedReportId) => {
+      if (token !== answerGeneration) return false;
+      if (drawer && drawer.hidden) return false;
+      if (capturedReportId && reportSelect && String(reportSelect.value) !== capturedReportId) return false;
+      return true;
+    };
+    /**
+     * @param {string} reportId
+     * @param {{keepAnswerToken?: boolean}} [options] - Set when the open
+     *   already invalidated older questions, so the evidence read must not
+     *   do it a second time.
+     * @returns {Promise<void>}
+     */
+    async function loadEvidence(reportId, options) {
+      const evidenceToken = ++evidenceGeneration;
+      if (!options || options.keepAnswerToken !== true) answerGeneration += 1;
+      if (!evidence || !reportId) return;
+      const requestedId = String(reportId);
+      const context = await api(`/api/v6/tanglelens/reports/${encodeURIComponent(requestedId)}/context`);
+      if (evidenceToken !== evidenceGeneration) return;
+      if (reportSelect && String(reportSelect.value) !== requestedId) return;
+      evidence.innerHTML = tangleLensEvidenceMarkup(context);
+    }
+    /**
+     * @param {string} mode - `explore` or `present`.
+     * @returns {Promise<void>}
+     */
+    async function openDrawer(mode) {
+      if (!drawer) return;
+      const answerToken = ++answerGeneration;
+      drawer.hidden = false;
+      section.setAttribute('data-tanglelens-mode', mode);
+      if (mode === 'present' && question && !question.value) question.value = 'Prepare a concise presentation of the report’s key findings and evidence.';
+      setStatus('Loading indexed reports…');
+      const index = await api('/api/v6/tanglelens/reports');
+      if (answerToken !== answerGeneration) return;
+      if (!index || !Array.isArray(index.reports)) {
+        setStatus(`TangleLens is unavailable: ${api.lastError || 'the server did not return indexed reports'}.`);
+        return;
+      }
+      catalog = index.reports;
+      if (reportSelect) {
+        const keep = reportSelect.value || String(selected || '');
+        reportSelect.innerHTML = tangleLensPanelMarkup(index.reports, keep)
+          .match(/<select[^>]*>([\s\S]*?)<\/select>/)[1];
+        if (!index.reports.some((report) => String(report.id) === String(keep))) reportSelect.value = index.reports[0] ? String(index.reports[0].id) : '';
+        await loadEvidence(reportSelect.value, { keepAnswerToken: true });
+      }
+      if (answerToken !== answerGeneration) return;
+      setStatus(index.reports.length ? 'Choose a report and ask a question.' : 'No indexed reports are available.');
+    }
+    /** Drop an in-flight answer or stage publish when the drawer closes. */
+    function closeDrawer() {
+      answerGeneration += 1;
+      if (drawer) drawer.hidden = true;
+    }
+    /**
+     * Ask the captured question for the captured report. A superseded call
+     * does not paint and does not publish.
+     * @returns {Promise<void>}
+     */
+    async function runQuestion() {
+      const prompt = question && typeof question.value === 'string' ? question.value.trim() : '';
+      if (!prompt) { setStatus('Enter a question first.'); return; }
+      const answerToken = ++answerGeneration;
+      const capturedReportId = reportSelect && reportSelect.value ? String(reportSelect.value) : '';
+      const report = reportById(capturedReportId || selected);
+      const payload = { question: prompt };
+      if (capturedReportId) payload.reportId = capturedReportId;
+      const isPresentation = section.getAttribute('data-tanglelens-mode') === 'present';
+      const popup = isPresentation && pageWindow && typeof pageWindow.open === 'function' ? pageWindow.open('about:blank', '_blank') : null;
+      setStatus('Checking report evidence…');
+      const result = await apiMutate('/api/v6/tanglelens/query', 'POST', payload);
+      if (!answerStillCurrent(answerToken, capturedReportId)) {
+        if (popup && !popup.closed) popup.close();
+        return;
+      }
+      if (!result || typeof result !== 'object') {
+        setStatus(`TangleLens could not answer: ${api.lastError || 'the server did not return an answer'}.`);
+        if (isPresentation) setStatus(`Unverified: no grounded answer was returned; nothing was sent to the stage. ${api.lastError || ''}`);
+        if (popup && !popup.closed) popup.close();
+        return;
+      }
+      if (answer) answer.innerHTML = tangleLensAnswerMarkup(result);
+      const chartResult = applyTangleLensChartAction(result.chartAction, panel);
+      if (isPresentation) {
+        const asked = { question: prompt };
+        if (payload.reportId) asked.reportId = payload.reportId;
+        const state = tangleLensStageState(result, report, asked);
+        if (!state) {
+          setStatus('Unverified: the query has no grounded citations or verified epistemic status; nothing was sent to the stage.');
+          if (popup && !popup.closed) popup.close();
+          return;
+        }
+        if (!answerStillCurrent(answerToken, capturedReportId)) {
+          if (popup && !popup.closed) popup.close();
+          return;
+        }
+        const published = await apiMutate('/api/v6/tanglelens/stage-state', 'POST', { state });
+        if (!answerStillCurrent(answerToken, capturedReportId)) {
+          if (popup && !popup.closed) popup.close();
+          return;
+        }
+        if (!published || typeof published !== 'object') {
+          setStatus(`Could not publish the grounded answer to the stage: ${api.lastError || 'stage relay rejected the update'}.`);
+          if (popup && !popup.closed) popup.close();
+          return;
+        }
+        setStatus('Grounded answer published to the stage. Opening presenter controls…');
+        const presenterUrl = `${pageWindow.location.origin}${pageWindow.location.pathname}?tanglelens=presenter`;
+        if (popup && !popup.closed) popup.location.href = presenterUrl;
+        else if (pageWindow && typeof pageWindow.open === 'function') pageWindow.open(presenterUrl, '_blank');
+        return;
+      }
+      if (!answerStillCurrent(answerToken, capturedReportId)) return;
+      setStatus(chartResult.applied ? 'Answer grounded in the selected report.'
+        : chartResult.reason === 'target-not-found' ? 'Answer returned; no matching chart element is present in this report view.'
+          : 'Answer returned.');
+    }
+    return { openDrawer, closeDrawer, loadEvidence, runQuestion };
+  }
+
   /** What a train launch status line can be (each is a CSS modifier). */
   const TRAIN_STATUS_KINDS = Object.freeze(['pending', 'ok', 'error']);
 
@@ -8191,87 +8360,22 @@
       const evidence = section.querySelector('[data-tanglelens-evidence]');
       const reportSelect = section.querySelector('[data-tanglelens-report]');
       const question = section.querySelector('[data-tanglelens-question]');
-      const reportById = (id) => reports.find((item) => String(item && item.id) === String(id)) || { id };
       const setStatus = (text) => { if (status) status.textContent = text; };
-      const loadEvidence = async (reportId) => {
-        if (!evidence || !reportId) return;
-        const context = await api(`/api/v6/tanglelens/reports/${encodeURIComponent(reportId)}/context`);
-        evidence.innerHTML = tangleLensEvidenceMarkup(context);
-      };
-      const openDrawer = async (mode) => {
-        if (!drawer) return;
-        drawer.hidden = false;
-        section.setAttribute('data-tanglelens-mode', mode);
-        if (mode === 'present' && question && !question.value) question.value = 'Prepare a concise presentation of the report’s key findings and evidence.';
-        setStatus('Loading indexed reports…');
-        const index = await api('/api/v6/tanglelens/reports');
-        if (!index || !Array.isArray(index.reports)) {
-          setStatus(`TangleLens is unavailable: ${api.lastError || 'the server did not return indexed reports'}.`);
-          return;
-        }
-        if (reportSelect) {
-          const keep = reportSelect.value || String(selected || '');
-          reportSelect.innerHTML = tangleLensPanelMarkup(index.reports, keep)
-            .match(/<select[^>]*>([\s\S]*?)<\/select>/)[1];
-          if (!index.reports.some((report) => String(report.id) === String(keep))) reportSelect.value = index.reports[0] ? String(index.reports[0].id) : '';
-          await loadEvidence(reportSelect.value);
-        }
-        setStatus(index.reports.length ? 'Choose a report and ask a question.' : 'No indexed reports are available.');
-      };
-      const runQuestion = async () => {
-        const prompt = question && typeof question.value === 'string' ? question.value.trim() : '';
-        if (!prompt) { setStatus('Enter a question first.'); return; }
-        const payload = { question: prompt };
-        if (reportSelect && reportSelect.value) payload.reportId = reportSelect.value;
-        const isPresentation = section.getAttribute('data-tanglelens-mode') === 'present';
-        const popup = isPresentation && pageWindow && typeof pageWindow.open === 'function' ? pageWindow.open('about:blank', '_blank') : null;
-        setStatus('Checking report evidence…');
-        const result = await apiMutate('/api/v6/tanglelens/query', 'POST', payload);
-        if (!result || typeof result !== 'object') {
-          setStatus(`TangleLens could not answer: ${api.lastError || 'the server did not return an answer'}.`);
-          if (isPresentation) setStatus(`Unverified: no grounded answer was returned; nothing was sent to the stage. ${api.lastError || ''}`);
-          if (popup && !popup.closed) popup.close();
-          return;
-        }
-        if (answer) answer.innerHTML = tangleLensAnswerMarkup(result);
-        const chartResult = applyTangleLensChartAction(result.chartAction, panel);
-        if (isPresentation) {
-          const report = reportById(reportSelect && reportSelect.value || selected);
-          const asked = { question: prompt };
-          if (payload.reportId) asked.reportId = payload.reportId;
-          const state = tangleLensStageState(result, report, asked);
-          if (!state) {
-            setStatus('Unverified: the query has no grounded citations or verified epistemic status; nothing was sent to the stage.');
-            if (popup && !popup.closed) popup.close();
-            return;
-          }
-          const published = await apiMutate('/api/v6/tanglelens/stage-state', 'POST', { state });
-          if (!published || typeof published !== 'object') {
-            setStatus(`Could not publish the grounded answer to the stage: ${api.lastError || 'stage relay rejected the update'}.`);
-            if (popup && !popup.closed) popup.close();
-            return;
-          }
-          setStatus('Grounded answer published to the stage. Opening presenter controls…');
-          const presenterUrl = `${pageWindow.location.origin}${pageWindow.location.pathname}?tanglelens=presenter`;
-          if (popup && !popup.closed) popup.location.href = presenterUrl;
-          else if (pageWindow && typeof pageWindow.open === 'function') pageWindow.open(presenterUrl, '_blank');
-          return;
-        }
-        setStatus(chartResult.applied ? 'Answer grounded in the selected report.'
-          : chartResult.reason === 'target-not-found' ? 'Answer returned; no matching chart element is present in this report view.'
-            : 'Answer returned.');
-      };
+      const copilot = createTangleLensCopilot({
+        api, apiMutate, pageWindow, panel, section, drawer, status, answer, evidence,
+        reportSelect, question, reports, selected
+      });
       section.querySelectorAll('[data-tanglelens-open]').forEach((button) => button.addEventListener('click', () => {
-        openDrawer(button.getAttribute('data-tanglelens-open'));
+        copilot.openDrawer(button.getAttribute('data-tanglelens-open'));
       }));
       const close = section.querySelector('[data-tanglelens-close]');
-      if (close) close.addEventListener('click', () => { if (drawer) drawer.hidden = true; });
+      if (close) close.addEventListener('click', () => copilot.closeDrawer());
       const form = section.querySelector('[data-tanglelens-form]');
-      if (form) form.addEventListener('submit', (event) => { event.preventDefault(); runQuestion(); });
-      if (reportSelect) reportSelect.addEventListener('change', () => loadEvidence(reportSelect.value));
+      if (form) form.addEventListener('submit', (event) => { event.preventDefault(); copilot.runQuestion(); });
+      if (reportSelect) reportSelect.addEventListener('change', () => copilot.loadEvidence(reportSelect.value));
       section.querySelectorAll('[data-tanglelens-prompt]').forEach((button) => button.addEventListener('click', () => {
         if (question) question.value = button.getAttribute('data-tanglelens-prompt') || '';
-        runQuestion();
+        copilot.runQuestion();
       }));
       section.addEventListener('click', (event) => {
         const citation = event.target && event.target.closest ? event.target.closest('[data-tanglelens-citation]') : null;
@@ -13548,6 +13652,7 @@
   global.tcV6TangleLensEvidenceMarkup = tangleLensEvidenceMarkup;
   global.tcV6TangleLensAnswerMarkup = tangleLensAnswerMarkup;
   global.tcV6TangleLensStageState = tangleLensStageState;
+  global.tcV6CreateTangleLensCopilot = createTangleLensCopilot;
   global.tcV6ApplyTangleLensChartAction = applyTangleLensChartAction;
   global.tcV6SprintCarsSummaryMarkup = sprintCarsSummaryMarkup;
   global.tcV6SprintCarGateBadgesMarkup = sprintCarGateBadgesMarkup;

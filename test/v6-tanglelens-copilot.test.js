@@ -162,4 +162,168 @@ describe('TangleLens copilot UI helpers', () => {
     assert.match(SRC, /Unverified: the query has no grounded citations or verified epistemic status; nothing was sent to the stage/);
     assert.match(SRC, /Unverified: no grounded answer was returned; nothing was sent to the stage/);
   });
+
+  it('drops an older report-context response that arrives after a newer selection', async () => {
+    const h = harness();
+    const first = h.copilot.loadEvidence('report-a');
+    const middle = h.copilot.loadEvidence('report-b');
+    h.reportSelect.value = 'report-a';
+    const latest = h.copilot.loadEvidence('report-a');
+    h.evidenceWait[2].resolve(context('metric:report-a:new', 'new-a'));
+    await latest;
+    h.evidenceWait[1].resolve(context('metric:report-b:x', 'from-b'));
+    await middle;
+    h.evidenceWait[0].resolve(context('metric:report-a:old', 'old-a'));
+    await first;
+    assert.match(h.evidence.innerHTML, /new-a/);
+    assert.doesNotMatch(h.evidence.innerHTML, /old-a/);
+    assert.doesNotMatch(h.evidence.innerHTML, /from-b/);
+  });
+
+  it('does not paint or publish a query after the report changes underneath it', async () => {
+    const h = harness();
+    h.section.mode = 'present';
+    h.question.value = 'What changed in A?';
+    h.reportSelect.value = 'report-a';
+    const ask = h.copilot.runQuestion();
+    assert.equal(h.queryWait[0].body.question, 'What changed in A?');
+    assert.equal(h.queryWait[0].body.reportId, 'report-a');
+    h.reportSelect.value = 'report-b';
+    const evidence = h.copilot.loadEvidence('report-b');
+    h.queryWait[0].job.resolve(grounded('Answer about A'));
+    await ask;
+    assert.equal(h.stageWait.length, 0);
+    assert.equal(h.answer.innerHTML, '');
+    assert.equal(h.opened[0].closed, true);
+    h.evidenceWait[0].resolve(context('metric:report-b:x', 'from-b'));
+    await evidence;
+    assert.match(h.evidence.innerHTML, /from-b/);
+    assert.equal(h.mutateCalls.filter((call) => call.url === '/api/v6/tanglelens/stage-state').length, 0);
+  });
+
+  it('publishes only the latest overlapping submit and drops a publish after close', async () => {
+    const h = harness();
+    h.section.mode = 'present';
+    h.question.value = 'First question?';
+    const first = h.copilot.runQuestion();
+    h.question.value = 'Second question?';
+    const second = h.copilot.runQuestion();
+    h.queryWait[1].job.resolve(grounded('Second answer'));
+    await settle();
+    assert.equal(h.stageWait.length, 1);
+    assert.equal(h.stageWait[0].body.state.pushedAnswer.question, 'Second question?');
+    assert.equal(h.stageWait[0].body.state.pushedAnswer.reportId, 'report-a');
+    assert.equal(h.stageWait[0].body.state.scenes[0].title, 'Report A');
+    h.stageWait[0].job.resolve({ ok: true });
+    await second;
+    h.queryWait[0].job.resolve(grounded('First answer'));
+    await first;
+    assert.equal(h.stageWait.length, 1);
+    assert.match(h.answer.innerHTML, /Second answer/);
+    assert.doesNotMatch(h.answer.innerHTML, /First answer/);
+
+    h.question.value = 'Present after close?';
+    const closed = h.copilot.runQuestion();
+    h.copilot.closeDrawer();
+    h.queryWait[2].job.resolve(grounded('Should not publish'));
+    await closed;
+    assert.equal(h.drawer.hidden, true);
+    assert.equal(h.stageWait.length, 1);
+    assert.equal(h.opened[2].closed, true);
+  });
 });
+
+/**
+ * @returns {Promise<void>}
+ */
+function settle() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/**
+ * @returns {{promise: Promise<object>, resolve: function(object): void}}
+ */
+function deferred() {
+  let resolve;
+  const promise = new Promise((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+/**
+ * @param {string} evidenceId
+ * @param {string} snippet
+ * @returns {{evidence: Array<object>}}
+ */
+function context(evidenceId, snippet) {
+  return { evidence: [{ evidenceId, type: 'metric', label: snippet, snippet }] };
+}
+
+/**
+ * @param {string} text
+ * @returns {object}
+ */
+function grounded(text) {
+  return {
+    answerMarkdown: text,
+    epistemicStatus: 'verified',
+    citations: [{ evidenceId: 'metric:report-a:gate', type: 'metric', label: 'Gate', url: 'https://example.com/gate' }],
+    chartAction: { action: 'highlight_bar', targetChartId: 'chart-gate', targetKey: 'gate' }
+  };
+}
+
+/**
+ * A copilot whose report-context, query, and stage calls pause until the test releases them.
+ * @returns {object}
+ */
+function harness() {
+  const shell = loadShell();
+  const evidenceWait = [];
+  const queryWait = [];
+  const stageWait = [];
+  const mutateCalls = [];
+  const api = (url) => {
+    if (String(url).includes('/context')) {
+      const job = deferred();
+      evidenceWait.push(job);
+      return job.promise;
+    }
+    return Promise.resolve({ reports: [
+      { id: 'report-a', title: 'Report A' },
+      { id: 'report-b', title: 'Report B' }
+    ] });
+  };
+  const apiMutate = (url, method, body) => {
+    mutateCalls.push({ url, method, body });
+    const job = deferred();
+    if (url === '/api/v6/tanglelens/query') queryWait.push({ job, body });
+    if (url === '/api/v6/tanglelens/stage-state') stageWait.push({ job, body });
+    return job.promise;
+  };
+  const reportSelect = { value: 'report-a', innerHTML: '' };
+  const question = { value: '' };
+  const status = { textContent: '' };
+  const answer = { innerHTML: '' };
+  const evidence = { innerHTML: '' };
+  const drawer = { hidden: false };
+  const section = {
+    mode: 'explore',
+    getAttribute(name) { return name === 'data-tanglelens-mode' ? this.mode : null; },
+    setAttribute(name, value) { if (name === 'data-tanglelens-mode') this.mode = value; }
+  };
+  const opened = [];
+  const pageWindow = {
+    open() {
+      const popup = { closed: false, location: { href: '' }, close() { this.closed = true; } };
+      opened.push(popup);
+      return popup;
+    },
+    location: { origin: 'http://127.0.0.1:5099', pathname: '/rescue-reports.html' }
+  };
+  const copilot = shell.tcV6CreateTangleLensCopilot({
+    api, apiMutate, pageWindow, panel: { querySelectorAll() { return []; } }, section, drawer, status, answer, evidence,
+    reportSelect, question,
+    reports: [{ id: 'report-a', title: 'Report A' }, { id: 'report-b', title: 'Report B' }],
+    selected: 'report-a'
+  });
+  return { copilot, evidenceWait, queryWait, stageWait, mutateCalls, reportSelect, question, status, answer, evidence, drawer, section, opened };
+}
