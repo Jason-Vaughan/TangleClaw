@@ -281,7 +281,32 @@ describe('tanglelens engine (#3428)', () => {
       fs.mkdirSync(report);
       fs.writeFileSync(path.join(report, 'index.html'), '<section id="overview"><p>The gate did not pass.</p></section>');
       const denied = engine.query(engine.buildIndex(dir), { question: 'Did the gate not pass?', reportId: 'v6.7.5' });
-      assert.equal(denied.body.epistemicStatus, 'verified');
+      assert.equal(denied.body.epistemicStatus, 'inferred');
+      const contraction = engine.query(engine.buildIndex(dir), { question: "didn't the gate pass", reportId: 'v6.7.5' });
+      assert.notEqual(contraction.body.epistemicStatus, 'verified');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    assert.equal(engine.query(index, { question: 'not the quantum ballast', reportId: 'v6.7.5' }).body.epistemicStatus, 'unverified');
+  });
+
+  it('does not verify a negated question when the negation is only in another snippet', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-mix-'));
+    try {
+      const report = path.join(dir, 'v6.7.5');
+      fs.mkdirSync(report);
+      fs.writeFileSync(path.join(report, 'index.html'), [
+        '<section id="overview"><p>Gate pass rate: 16/16.</p></section>',
+        '<section id="notes"><p>The operator did not reset the chart.</p></section>'
+      ].join('\n'));
+      const index = engine.buildIndex(dir);
+      const mixed = engine.query(index, { question: 'not the gate pass rate', reportId: 'v6.7.5' });
+      assert.equal(mixed.body.epistemicStatus, 'inferred');
+      assert.match(mixed.body.answerMarkdown, /16\/16/);
+      assert.equal(engine.query(index, { question: 'gate pass rate', reportId: 'v6.7.5' }).body.epistemicStatus, 'verified');
+      fs.writeFileSync(path.join(report, 'index.html'), '<section id="overview"><p>The gate didn\'t pass. Gate pass rate: 16/16.</p></section>');
+      const contracted = engine.query(engine.buildIndex(dir), { question: "the gate didn't pass", reportId: 'v6.7.5' });
+      assert.equal(contracted.body.epistemicStatus, 'inferred');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -304,6 +329,47 @@ describe('tanglelens engine (#3428)', () => {
       const row = first.split('\n').find((line) => line.startsWith('big.bin:'));
       assert.match(row, /^big\.bin:1000001:\d+:metadata$/);
       assert.equal(/:[0-9a-f]{64}$/.test(row), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('stops the signature walk at 256 files and hashes at most 2000000 bytes', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-cap-'));
+    const stamp = new Date(1_700_000_000_000);
+    try {
+      for (let i = 0; i < 257; i += 1) {
+        const file = path.join(dir, `c-${String(i).padStart(3, '0')}.txt`);
+        fs.writeFileSync(file, `row-${i}`);
+        fs.utimesSync(file, stamp, stamp);
+      }
+      const capped = engine.treeSignature(dir);
+      assert.match(capped, /truncated:file-cap/);
+      assert.equal(capped.includes('c-256.txt'), false);
+      fs.writeFileSync(path.join(dir, 'c-256.txt'), 'changed-late');
+      fs.utimesSync(path.join(dir, 'c-256.txt'), stamp, stamp);
+      assert.equal(engine.treeSignature(dir), capped);
+      fs.writeFileSync(path.join(dir, 'c-000.txt'), 'changed-early');
+      fs.utimesSync(path.join(dir, 'c-000.txt'), stamp, stamp);
+      assert.notEqual(engine.treeSignature(dir), capped);
+
+      const hashDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-hashcap-'));
+      const pin = (name, byte, size) => {
+        const file = path.join(hashDir, name);
+        fs.writeFileSync(file, Buffer.alloc(size, byte));
+        fs.utimesSync(file, stamp, stamp);
+      };
+      pin('h-0.bin', 1, 1_000_000);
+      pin('h-1.bin', 1, 1_000_000);
+      pin('h-2.bin', 1, 32);
+      const first = engine.treeSignature(hashDir);
+      const late = first.split('\n').find((line) => line.startsWith('h-2.bin:'));
+      assert.match(late, /^h-2\.bin:32:\d+:metadata$/);
+      pin('h-2.bin', 2, 32);
+      assert.equal(engine.treeSignature(hashDir), first);
+      pin('h-0.bin', 2, 1_000_000);
+      assert.notEqual(engine.treeSignature(hashDir), first);
+      fs.rmSync(hashDir, { recursive: true, force: true });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -388,6 +454,31 @@ describe('tanglelens routes (#3428)', () => {
     assert.equal(packed.includes('chart-forged'), false);
     assert.equal(packed.includes('16/16'), false);
   });
+
+  it('reuses the report index until a second has passed', (t) => {
+    let now = 1_700_000_000_000;
+    t.mock.method(Date, 'now', () => now);
+    const privateRoot = fixtureRoot();
+    try {
+      const local = harness({
+        resolveAccess: () => ({ kind: 'operator' }),
+        reportsRoot: privateRoot,
+        liveDemoToken: token
+      });
+      const ask = () => local.hit('POST', '/api/v6/tanglelens/query', { headers: {} }, {}, {
+        question: 'What was the gate pass rate?',
+        reportId: 'v6.7.5'
+      });
+      assert.equal(ask().body.epistemicStatus, 'verified');
+      fs.writeFileSync(path.join(privateRoot, 'v6.7.5', 'index.html'), '<section id="overview"><p>No metric is recorded.</p></section>');
+      fs.writeFileSync(path.join(privateRoot, 'v6.7.5', 'metrics.json'), '{"note":"empty"}');
+      assert.equal(ask().body.epistemicStatus, 'verified');
+      now += 1000;
+      assert.equal(ask().body.epistemicStatus, 'unverified');
+    } finally {
+      fs.rmSync(privateRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 /**
@@ -402,6 +493,7 @@ function canonicalState(body) {
   if (state.revision == null && body.revision != null) state.revision = body.revision;
   if (state.lamport == null && body.lamport != null) state.lamport = body.lamport;
   if (!state.writerId && body.writerId) state.writerId = body.writerId;
+  if (state.epoch == null && body.epoch != null) state.epoch = body.epoch;
   return { state, authoritative: body.authoritative === true || body.canonical === true };
 }
 
@@ -512,6 +604,7 @@ describe('tanglelens stage relay (#3430)', () => {
     assert.equal(empty.body.revision, 0);
     assert.equal(empty.body.lamport, 0);
     assert.equal(empty.body.writerId, 'tanglelens-relay');
+    assert.equal(empty.body.epoch, 0);
     assert.equal(empty.body.authoritative, true);
     assert.equal(empty.body.canonical, true);
     assert.equal(empty.body.state, null);
@@ -519,6 +612,7 @@ describe('tanglelens stage relay (#3430)', () => {
     const first = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
       state: {
         revision: 50,
+        epoch: 99,
         sceneIndex: 9,
         notes: 'speaker secret',
         cues: ['say the quiet part'],
@@ -549,6 +643,8 @@ describe('tanglelens stage relay (#3430)', () => {
     assert.equal(first.body.state.revision, 1);
     assert.equal(first.body.state.lamport, 1);
     assert.equal(first.body.state.writerId, 'tanglelens-relay');
+    assert.equal(first.body.epoch, 0);
+    assert.equal(first.body.state.epoch, 0);
     const canonical = canonicalState(first.body);
     assert.equal(canonical.authoritative, true);
     assert.equal(canonical.state.revision, 1);
@@ -568,8 +664,10 @@ describe('tanglelens stage relay (#3430)', () => {
     assert.equal(packed.includes('file:///'), false);
     assert.equal(packed.includes('notes'), false);
     assert.equal(packed.includes('cues'), false);
-    assert.equal(first.body.state.scenes[0].citations[0].url, 'https://github.com/Jason-Vaughan/TangleClaw/issues/3430');
-    assert.equal(first.body.state.scenes[0].citations[1].url, '');
+    assert.equal(first.body.state.scenes[0].answer, 'Public answer');
+    assert.equal(first.body.state.scenes[0].epistemicStatus, 'unverified');
+    assert.deepEqual(first.body.state.scenes[0].citations, []);
+    assert.equal(packed.includes('github.com'), false);
     assert.equal(first.body.state.spotlight.key, 'open');
     assert.equal(first.body.state.pushedAnswer.text, 'Shown answer');
     assert.equal(first.body.state.pushedAnswer.epistemicStatus, 'unverified');
@@ -656,6 +754,8 @@ describe('tanglelens stage relay (#3430)', () => {
     const openedCanonical = canonicalState(openedBody);
     assert.equal(openedCanonical.authoritative, true);
     assert.equal(openedCanonical.state.revision, posted.body.state.revision);
+    assert.equal(openedBody.epoch, 0);
+    assert.equal(openedCanonical.state.epoch, 0);
     t.mock.timers.tick(15000);
     assert.match(res.chunks.join(''), /: heartbeat\n\n/);
     const before = res.chunks.length;
@@ -680,52 +780,47 @@ describe('tanglelens stage relay (#3430)', () => {
     t.mock.timers.reset();
   });
 
-  it('keeps a public host, strips its query, and drops credentials and non-global addresses', () => {
+  it('drops a forged verified scene badge and every caller citation', () => {
     const operator = stageHarness(() => ({ kind: 'operator' }));
-    const cases = [
-      ['https://user:pass@github.com/Jason-Vaughan/TangleClaw/a', ''],
-      ['http://localhost/x', ''],
-      ['http://foo.local/a', ''],
-      ['http://127.0.0.1/secret', ''],
-      ['http://10.1.2.3/a', ''],
-      ['http://192.168.1.1/a', ''],
-      ['http://172.16.0.1/a', ''],
-      ['http://169.254.1.1/a', ''],
-      ['http://100.64.1.1/a', ''],
-      ['http://198.18.0.1/a', ''],
-      ['http://[::1]/a', ''],
-      ['http://[fc00::1]/a', ''],
-      ['http://[fe80::1]/a', ''],
-      ['http://[::ffff:127.0.0.1]/a', ''],
-      ['http://[::ffff:8.8.8.8]/a', ''],
-      ['https://example.com/a?token=secret#frag', 'https://example.com/a'],
-      ['https://github.com/Jason-Vaughan/TangleClaw/issues/3430', 'https://github.com/Jason-Vaughan/TangleClaw/issues/3430'],
-      ['http://8.8.8.8/ok', 'http://8.8.8.8/ok']
+    const leaked = [
+      'https://user:pass@github.com/Jason-Vaughan/TangleClaw/a',
+      'http://192.88.99.1/relay',
+      'http://[2001:10::1]/a',
+      'http://[2001:20::1]/a',
+      'http://[3fff::1]/a',
+      'https://evil.example/phish',
+      'https://example.com/a?token=secret#frag'
     ];
-    const scenes = [];
-    for (let offset = 0; offset < cases.length; offset += 12) {
-      const slice = cases.slice(offset, offset + 12);
-      scenes.push({
-        id: `urls-${offset}`,
-        title: 'Urls',
-        headline: 'H',
-        answer: 'A',
-        epistemicStatus: 'unverified',
-        citations: slice.map((row, index) => ({
-          evidenceId: `url-${offset + index}`,
-          type: 'issue',
-          label: 'Link',
-          url: row[0]
-        }))
-      });
-    }
     const posted = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
-      state: { sceneIndex: 0, scenes }
+      state: {
+        epoch: 4,
+        sceneIndex: 0,
+        scenes: [{
+          id: 'forged',
+          title: 'Forged',
+          headline: 'H',
+          answer: 'Public slide copy',
+          epistemicStatus: 'verified',
+          citations: leaked.map((url, index) => ({ evidenceId: `c${index}`, type: 'issue', label: 'L', url }))
+        }]
+      }
     });
-    const stored = posted.body.state.scenes.flatMap((scene) => scene.citations.map((cite) => cite.url));
-    assert.deepEqual(stored, cases.map((row) => row[1]));
-    assert.equal(JSON.stringify(stored).includes('token=secret'), false);
-    assert.equal(JSON.stringify(stored).includes('frag'), false);
+    const scene = posted.body.state.scenes[0];
+    assert.equal(scene.answer, 'Public slide copy');
+    assert.equal(scene.epistemicStatus, 'unverified');
+    assert.deepEqual(scene.citations, []);
+    assert.equal(posted.body.epoch, 0);
+    assert.equal(posted.body.state.epoch, 0);
+    const packed = JSON.stringify(posted.body);
+    for (const url of leaked) assert.equal(packed.includes(url), false, url);
+    assert.equal(packed.includes('token=secret'), false);
+    assert.equal(routes.publicHttpUrl('http://192.88.99.1/relay'), '');
+    assert.equal(routes.publicHttpUrl('http://[2001:10::1]/a'), '');
+    assert.equal(routes.publicHttpUrl('http://[2001:20::1]/a'), '');
+    assert.equal(routes.publicHttpUrl('http://[3fff::1]/a'), '');
+    assert.equal(routes.publicHttpUrl('https://user:pass@github.com/Jason-Vaughan/TangleClaw/a'), '');
+    assert.equal(routes.publicHttpUrl('http://8.8.8.8/ok'), 'http://8.8.8.8/ok');
+    assert.equal(routes.publicHttpUrl('https://example.com/a?token=secret#frag'), 'https://example.com/a');
   });
 
   it('replaces a pushed answer with the indexed answer when the caller names a question', () => {
@@ -735,7 +830,14 @@ describe('tanglelens stage relay (#3430)', () => {
       const posted = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
         state: {
           sceneIndex: 0,
-          scenes: [],
+          scenes: [{
+            id: 'slide',
+            title: 'Slide',
+            headline: 'H',
+            answer: 'Caller slide',
+            epistemicStatus: 'verified',
+            citations: [{ evidenceId: 'evil', type: 'pr', label: 'Evil', url: 'https://evil.example/phish' }]
+          }],
           pushedAnswer: {
             text: 'Revenue doubled',
             epistemicStatus: 'verified',
@@ -751,8 +853,27 @@ describe('tanglelens stage relay (#3430)', () => {
       assert.equal(answer.text.includes('Revenue doubled'), false);
       assert.equal(answer.epistemicStatus, 'verified');
       assert.ok(answer.citations.length > 0);
+      assert.ok(answer.citations.every((cite) => cite.url.startsWith('https://github.com/Jason-Vaughan/TangleClaw/')));
+      assert.ok(answer.citations.every((cite) => !cite.url.includes('#') && !cite.url.includes('?')));
+      assert.equal(posted.body.state.scenes[0].epistemicStatus, 'unverified');
+      assert.deepEqual(posted.body.state.scenes[0].citations, []);
       assert.equal(JSON.stringify(answer).includes('evil.example'), false);
       assert.equal(JSON.stringify(answer).includes('private aside'), false);
+      const inferred = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
+        state: {
+          sceneIndex: 0,
+          scenes: [],
+          pushedAnswer: {
+            text: 'Revenue doubled',
+            epistemicStatus: 'verified',
+            question: 'not the gate pass rate',
+            reportId: 'v6.7.5'
+          }
+        }
+      });
+      assert.equal(inferred.body.state.pushedAnswer.epistemicStatus, 'inferred');
+      assert.match(inferred.body.state.pushedAnswer.text, /16\/16/);
+      assert.equal(inferred.body.state.pushedAnswer.text.includes('Revenue doubled'), false);
       const bare = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {
         state: {
           sceneIndex: 0,
