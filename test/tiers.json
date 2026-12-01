@@ -250,6 +250,7 @@
     "test/sw-register.test.js",
     "test/switchboard-swarm-stats.test.js",
     "test/tailscale-ingress.test.js",
+    "test/tanglelens-engine.test.js",
     "test/tanglelens-stage.test.js",
     "test/tc-check-verb.test.js",
     "test/tc-control.test.js",

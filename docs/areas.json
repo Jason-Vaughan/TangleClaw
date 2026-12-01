@@ -484,7 +484,9 @@
         "lib/v6/**",
         "lib/providers/**",
         "lib/fleet-membership.js",
-        "lib/routes/v6-fleets.js"
+        "lib/routes/v6-fleets.js",
+        "lib/tanglelens-engine.js",
+        "lib/tanglelens-routes.js"
       ]
     }
   },
