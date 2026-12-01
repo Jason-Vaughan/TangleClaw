@@ -567,48 +567,8 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(audience.stage.getState().epoch, 5);
     assert.equal(audience.stage.getState().sceneIndex, 1);
     assert.equal(presenter.stage.getState().sceneIndex, 1);
-
-    const stuckSent = [];
-    let onStuckStage = null;
-    /**
-     * @param {string} url
-     */
-    function StuckSource(url) {
-      this.url = url;
-      this.addEventListener = (type, fn) => {
-        if (type === 'stage') onStuckStage = fn;
-      };
-      this.close = () => {};
-    }
-    const stuck = mount(G, 'presenter', {
-      writerId: 'aaa',
-      relayFetch: () => Promise.resolve({ ok: false }),
-      eventSource: StuckSource,
-      channelFactory() {
-        return {
-          postMessage(data) { stuckSent.push(JSON.parse(JSON.stringify(data))); },
-          addEventListener() {},
-          close() {}
-        };
-      }
-    });
-    onStuckStage({
-      data: JSON.stringify({
-        authoritative: true,
-        epoch: ceiling,
-        state: { revision: ceiling, lamport: ceiling, writerId: 'zzz', sceneIndex: 2 }
-      })
-    });
-    assert.equal(stuck.stage.getState().epoch, ceiling);
-    stuck.stage.root.querySelector('.tanglelens-prev').dispatch('click');
-    assert.equal(stuckSent.length, 0);
-    assert.equal(stuck.stage.getState().epoch, ceiling);
-    assert.equal(stuck.stage.getState().revision, ceiling);
-    assert.equal(stuck.stage.getState().sceneIndex, 2);
-    assert.equal(text(stuck.stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
     presenter.stage.destroy();
     audience.stage.destroy();
-    stuck.stage.destroy();
   });
 
   it('rejects a peer terminal epoch and an epoch jump of more than one', () => {
@@ -630,6 +590,135 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     sender.postMessage({ epoch: 3, revision: 1, lamport: 1, writerId: 'zzz', sceneIndex: 0 });
     assert.equal(audience.stage.getState().epoch, 3);
     assert.equal(audience.stage.getState().sceneIndex, 0);
+    audience.stage.destroy();
+  });
+
+  it('rejects an authoritative terminal epoch and still accepts a later snapshot', () => {
+    const ceiling = Number.MAX_SAFE_INTEGER - 1;
+    const sent = [];
+    let onStage = null;
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      this.url = url;
+      this.addEventListener = (type, fn) => {
+        if (type === 'stage') onStage = fn;
+      };
+      this.close = () => {};
+    }
+    const { stage } = mount(G, 'presenter', {
+      writerId: 'aaa',
+      relayFetch() { return Promise.resolve({ ok: false }); },
+      eventSource: RelaySource,
+      channelFactory() {
+        return {
+          postMessage(data) { sent.push(JSON.parse(JSON.stringify(data))); },
+          addEventListener() {},
+          close() {}
+        };
+      }
+    });
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: ceiling,
+        state: { revision: ceiling, lamport: ceiling, writerId: 'server', sceneIndex: 2 }
+      })
+    });
+    assert.equal(stage.getState().epoch, 0);
+    assert.equal(stage.getState().sceneIndex, 0);
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].epoch, 0);
+    assert.equal(sent[0].revision, 1);
+    assert.equal(stage.getState().sceneIndex, 1);
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: 2,
+        state: { revision: 1, lamport: 1, writerId: 'server', sceneIndex: 2 }
+      })
+    });
+    assert.equal(stage.getState().epoch, 2);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().sceneIndex, 2);
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
+    stage.destroy();
+  });
+
+  it('an authoritative envelope without an epoch keeps the applied epoch', () => {
+    let onStage = null;
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      this.url = url;
+      this.addEventListener = (type, fn) => {
+        if (type === 'stage') onStage = fn;
+      };
+      this.close = () => {};
+    }
+    const hub = channelHub();
+    const audience = mount(G, 'audience', {
+      writerId: 'bbb',
+      channelFactory: hub.factory,
+      relayFetch() { return Promise.resolve({ ok: false }); },
+      eventSource: RelaySource
+    });
+    const sender = hub.factory();
+    sender.postMessage({ epoch: 1, revision: 1, lamport: 1, writerId: 'aaa', sceneIndex: 0 });
+    sender.postMessage({ epoch: 2, revision: 1, lamport: 1, writerId: 'aaa', sceneIndex: 1 });
+    assert.equal(audience.stage.getState().epoch, 2);
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        state: { revision: 8, lamport: 1, writerId: 'server', sceneIndex: 2 }
+      })
+    });
+    const state = audience.stage.getState();
+    assert.equal(state.epoch, 2);
+    assert.equal(state.revision, 8);
+    assert.equal(state.writerId, 'server');
+    assert.equal(state.sceneIndex, 2);
+    audience.stage.destroy();
+  });
+
+  it('a peer more than one epoch behind catches up only through an authoritative relay', () => {
+    let onStage = null;
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      this.url = url;
+      this.addEventListener = (type, fn) => {
+        if (type === 'stage') onStage = fn;
+      };
+      this.close = () => {};
+    }
+    const hub = channelHub();
+    const audience = mount(G, 'audience', {
+      writerId: 'bbb',
+      channelFactory: hub.factory,
+      relayFetch() { return Promise.resolve({ ok: false }); },
+      eventSource: RelaySource
+    });
+    const sender = hub.factory();
+    sender.postMessage({ epoch: 1, revision: 1, lamport: 1, writerId: 'aaa', sceneIndex: 0 });
+    assert.equal(audience.stage.getState().epoch, 1);
+    sender.postMessage({ epoch: 4, revision: 1, lamport: 1, writerId: 'zzz', sceneIndex: 2 });
+    assert.equal(audience.stage.getState().epoch, 1);
+    assert.equal(audience.stage.getState().sceneIndex, 0);
+    onStage({
+      data: JSON.stringify({
+        authoritative: true,
+        epoch: 4,
+        state: { revision: 1, lamport: 1, writerId: 'server', sceneIndex: 2 }
+      })
+    });
+    assert.equal(audience.stage.getState().epoch, 4);
+    assert.equal(audience.stage.getState().sceneIndex, 2);
+    assert.equal(text(audience.stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
     audience.stage.destroy();
   });
 

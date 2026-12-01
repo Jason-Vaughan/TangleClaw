@@ -14,8 +14,12 @@
  *   `state`), not the nested state alone.
  * A successful POST body with `state` is applied. `authoritative: true` or
  * `canonical: true` adopts that tuple even when it does not win locally,
- * including an epoch rebase. A channel tuple may raise the epoch by one and
- * cannot set the terminal epoch. A 404, a network error, or a missing
+ * including an epoch rebase. A channel tuple may raise the epoch by one.
+ * A peer more than one epoch behind catches up only from an authoritative
+ * relay envelope, not from BroadcastChannel. The terminal epoch is reserved
+ * on every path, including an authoritative envelope, so a snapshot cannot
+ * leave the client with no next publish. An authoritative envelope that
+ * omits the epoch keeps the epoch already applied. A 404, a network error, or a missing
  * EventSource leaves the channel in charge. Incoming tuples are compared with the last applied
  * (epoch, revision, lamport, writerId), not the window's own writer id, so
  * three writers converge. A clock at Number.MAX_SAFE_INTEGER is rejected. A
@@ -41,8 +45,10 @@
   const MAX_TEXT = 2000;
   const MAX_LABEL = 200;
   const MAX_ID = 64;
-  /** Highest clock a publish can store. The next integer is outside the safe range. */
+  /** Highest revision or lamport a publish can store. The next integer is outside the safe range. */
   const CLOCK_MAX = Number.MAX_SAFE_INTEGER - 1;
+  /** Highest epoch any path may store. CLOCK_MAX is reserved so one more rollover still fits. */
+  const EPOCH_MAX = CLOCK_MAX - 1;
 
   /**
    * @param {unknown} value
@@ -867,12 +873,16 @@
       let revision = model.revision;
       let lamport = model.lamport;
       if (revision >= CLOCK_MAX || lamport >= CLOCK_MAX) {
-        if (epoch >= CLOCK_MAX) return null;
+        if (epoch >= EPOCH_MAX) return null;
         epoch += 1;
         revision = 0;
         lamport = 0;
       }
-      return { epoch: epoch, revision: revision + 1, lamport: lamport + 1, writerId: model.writerId };
+      revision += 1;
+      lamport += 1;
+      if (epoch > EPOCH_MAX) return null;
+      if (epoch >= EPOCH_MAX && (revision >= CLOCK_MAX || lamport >= CLOCK_MAX)) return null;
+      return { epoch: epoch, revision: revision, lamport: lamport, writerId: model.writerId };
     }
 
     /**
@@ -935,13 +945,30 @@
      * @returns {{epoch: number, revision: number, lamport: number, writerId: string}|null}
      */
     function clockOf(state) {
-      const epoch = !state || state.epoch == null ? 0 : safeInt(state.epoch);
+      const epochOmitted = !state || state.epoch == null;
+      const epoch = epochOmitted ? 0 : safeInt(state.epoch);
       if (epoch == null) return null;
       const revision = safeInt(state && state.revision);
       if (revision == null) return null;
       const lamport = state.lamport == null ? 0 : safeInt(state.lamport);
       if (lamport == null) return null;
-      return { epoch: epoch, revision: revision, lamport: lamport, writerId: sanitizeWriterId(state.writerId) };
+      return {
+        epoch: epoch,
+        epochOmitted: epochOmitted,
+        revision: revision,
+        lamport: lamport,
+        writerId: sanitizeWriterId(state.writerId)
+      };
+    }
+
+    /**
+     * True when storing this tuple would reserve no further publish.
+     * @param {{epoch: number, revision: number, lamport: number}} clock
+     * @returns {boolean}
+     */
+    function clockWouldStick(clock) {
+      if (clock.epoch > EPOCH_MAX) return true;
+      return clock.epoch >= EPOCH_MAX && (clock.revision >= CLOCK_MAX || clock.lamport >= CLOCK_MAX);
     }
 
     /**
@@ -966,10 +993,9 @@
       if (!state || typeof state !== 'object') return false;
       const clock = clockOf(state);
       if (!clock) return false;
-      if (!force) {
-        if (clock.epoch >= CLOCK_MAX) return false;
-        if (clock.epoch > model.applied.epoch + 1) return false;
-      }
+      if (force && clock.epochOmitted && model.applied.epoch > 0) clock.epoch = model.applied.epoch;
+      if (clockWouldStick(clock)) return false;
+      if (!force && clock.epoch > model.applied.epoch + 1) return false;
       if (!force && !newer(clock, model.applied)) return false;
       const sameEpoch = clock.epoch === model.epoch;
       model.epoch = clock.epoch;
