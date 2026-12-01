@@ -18,9 +18,10 @@
  * three writers converge. A clock at Number.MAX_SAFE_INTEGER is rejected. A
  * local publish at the revision ceiling starts the next epoch at revision 1,
  * which peers holding the old ceiling still accept. An epoch that is not a
- * safe integer at or below that ceiling is ignored. Speaker notes, talk-track
- * cues, and non-public citation URLs
- * are never put on the wire. A public citation keeps its origin and path
+ * safe integer at or below that ceiling is ignored. Non-global IPv6
+ * citations are stripped too, including multicast, documentation, and
+ * benchmarking ranges. Speaker notes, talk-track cues, and non-public
+ * citation URLs are never put on the wire. A public citation keeps its origin and path
  * only; the query string and fragment are removed before publish.
  */
 (function (root) {
@@ -156,6 +157,42 @@
   }
 
   /**
+   * 2001::/23 is not globally reachable unless a more-specific IANA row says it is.
+   * @param {number[]} groups
+   * @returns {boolean}
+   */
+  function isClosedIetfAssignment(groups) {
+    if (groups[0] !== 0x2001 || (groups[1] & 0xfe00) !== 0) return false;
+    if (groups[1] === 1 && groups.slice(2, 7).every((group) => group === 0) && groups[7] >= 1 && groups[7] <= 3) return false;
+    if (groups[1] === 3) return false;
+    if (groups[1] === 4 && groups[2] === 0x0112) return false;
+    if ((groups[1] & 0xfff0) === 0x0020) return false;
+    if ((groups[1] & 0xfff0) === 0x0030) return false;
+    return true;
+  }
+
+  /**
+   * Transition forms, unique-local, link-local, and the other IPv6 ranges IANA
+   * does not mark globally reachable.
+   * @param {number[]} groups
+   * @returns {boolean}
+   */
+  function isNonGlobalV6(groups) {
+    if (isEmbeddedTransition(groups)) return true;
+    if ((groups[0] & 0xfe00) === 0xfc00) return true;
+    if ((groups[0] & 0xffc0) === 0xfe80) return true;
+    if ((groups[0] & 0xffc0) === 0xfec0) return true;
+    if ((groups[0] & 0xff00) === 0xff00) return true;
+    if (groups[0] === 0x0100 && groups[1] === 0 && groups[2] === 0 && (groups[3] === 0 || groups[3] === 1)) return true;
+    if (groups[0] === 0x2001 && groups[1] === 0x0db8) return true;
+    if (groups[0] === 0x2001 && groups[1] === 2 && groups[2] === 0) return true;
+    if (groups[0] === 0x3fff && (groups[1] & 0xf000) === 0) return true;
+    if (groups[0] === 0x5f00) return true;
+    if (isClosedIetfAssignment(groups)) return true;
+    return (groups[0] & 0xe000) !== 0x2000;
+  }
+
+  /**
    * @param {string} host
    * @returns {boolean}
    */
@@ -165,11 +202,7 @@
     if (!host.includes(':')) return false;
     const groups = expandV6(host);
     if (!groups) return true;
-    if (isEmbeddedTransition(groups)) return true;
-    if ((groups[0] & 0xfe00) === 0xfc00) return true;
-    if ((groups[0] & 0xffc0) === 0xfe80) return true;
-    if ((groups[0] & 0xffc0) === 0xfec0) return true;
-    return false;
+    return isNonGlobalV6(groups);
   }
 
   /**

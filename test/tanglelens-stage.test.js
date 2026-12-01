@@ -157,6 +157,42 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     audience.stage.destroy();
   });
 
+  it('strips non-global IPv6 citation hosts before the wire', () => {
+    [
+      'http://[ff00::1]/secret',
+      'http://[ff02::1]/secret',
+      'http://[2001:db8::1]/doc',
+      'http://[2001:db8:abcd::1]/doc',
+      'http://[2001:2::1]/bench',
+      'http://[2001:2:0:ffff::1]/bench',
+      'http://[2001:2:1::1]/unassigned',
+      'http://[2001:1::4]/unassigned',
+      'http://[2001:10::1]/retired',
+      'http://[100::1]/discard',
+      'http://[100:0:0:1::1]/dummy',
+      'http://[3fff::1]/doc',
+      'http://[3fff:fff::1]/doc',
+      'http://[5f00::1]/sid'
+    ].forEach((url) => {
+      assert.equal(G.tcTangleLensIsPublicHttpUrl(url), false, url);
+    });
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[2001:4860:4860::8888]/'), true);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[2606:4700:4700::1111]/'), true);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[2001:1::1]/'), true);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[2001:1::3]/'), true);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[2001:3::1]/'), true);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[2001:4:112::1]/'), true);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[2001:20::1]/'), true);
+    const scenes = G.tcTangleLensDemoScenes();
+    scenes[0].citations[0].url = 'http://[2001:db8::1]/evidence?token=doc-token-3430';
+    const presenter = mount(G, 'presenter', { scenes: scenes, writerId: 'aaa' });
+    const state = presenter.stage.getState();
+    assert.equal(state.scenes[0].citations[0].url, '');
+    assert.equal(JSON.stringify(state).includes('2001:db8'), false);
+    assert.equal(JSON.stringify(state).includes('doc-token-3430'), false);
+    presenter.stage.destroy();
+  });
+
   it('the presenter shows notes, cues, the timer, and the scene switcher', () => {
     let now = 0;
     const { stage, timers } = mount(G, 'presenter', { now: () => now });
