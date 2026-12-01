@@ -144,6 +144,47 @@ describe('global rules digest, carrier stamp, and legacy-file warning (#3453)', 
     assert.ok(rendered.governance.includes(digest), 'governance step\'s "Rule sources in force" must name the same digest');
   });
 
+  it('#3453 PRR-B B1 — tc start status reports governingText.stale for a mismatched digest, and ALSO for a legacy manifest with none at all (never fresh)', () => {
+    const launchSequence = require('../lib/launch-sequence');
+    const proj = store.projects.create({ name: `status-stale-${Date.now()}`, path: fs.mkdtempSync(path.join(base, 'proj-status-stale-')), engine: 'claude' });
+    const mismatchLaunchId = launchSequence.mintLaunchId();
+    store.sessions.start({
+      projectId: proj.id,
+      engineId: 'claude',
+      launchSequence: {
+        launchId: mismatchLaunchId,
+        pageBudget: 4000,
+        applicability: 'not-applicable',
+        notApplicableReason: 'test fixture',
+        preflight: { verdict: 'ok' },
+        sourceManifest: { globalRulesHash: 'not-the-real-digest', globalRulesDigestShort: 'not-the-rea' },
+        steps: []
+      }
+    });
+    const mismatchStatus = launchSequence.status({ launchId: mismatchLaunchId, projectId: proj.id });
+    assert.equal(mismatchStatus.body.governingText.stale, true);
+    assert.match(mismatchStatus.body.governingText.reason, /changed since this launch/);
+
+    const proj2 = store.projects.create({ name: `status-legacy-${Date.now()}`, path: fs.mkdtempSync(path.join(base, 'proj-status-legacy-')), engine: 'claude' });
+    const legacyLaunchId = launchSequence.mintLaunchId();
+    store.sessions.start({
+      projectId: proj2.id,
+      engineId: 'claude',
+      launchSequence: {
+        launchId: legacyLaunchId,
+        pageBudget: 4000,
+        applicability: 'not-applicable',
+        notApplicableReason: 'test fixture',
+        preflight: { verdict: 'ok' },
+        sourceManifest: { renderContext: null },
+        steps: []
+      }
+    });
+    const legacyStatus = launchSequence.status({ launchId: legacyLaunchId, projectId: proj2.id });
+    assert.equal(legacyStatus.body.governingText.stale, true, 'a legacy manifest with no recorded digest must read as stale, never as fresh');
+    assert.match(legacyStatus.body.governingText.reason, /predates digest tracking|no launch sequence/);
+  });
+
   it('legacy-file check: false and silent when no legacy file exists', () => {
     const log = captureLogs(() => {
       assert.equal(engines._maybeWarnLegacyGlobalRulesFile(), false);
@@ -269,6 +310,33 @@ describe('post-edit global-rules carrier auto-sync (#3453)', () => {
     const stale = result.staleSessions.find((s) => s.projectId === proj.id);
     assert.ok(stale, 'a session launched under a different digest must be reported stale');
     assert.equal(stale.globalRulesDigestAtLaunch, 'not-the-rea');
+    assert.equal(stale.reason, 'mismatch');
+  });
+
+  it('#3453 PRR-B B1 — reports a legacy session with NO recorded digest as stale too, never as fresh', () => {
+    const projPath = fs.mkdtempSync(path.join(base, 'proj-legacy-'));
+    const proj = store.projects.create({ name: `legacy-${Date.now()}`, path: projPath, engine: 'claude' });
+    // A sequence recorded before this field existed: sourceManifest present,
+    // but with no globalRulesHash at all — the real shape PRR-B's finding
+    // named, not a session with no sequence.
+    store.sessions.start({
+      projectId: proj.id,
+      engineId: 'claude',
+      launchSequence: {
+        launchId: `test-launch-legacy-${Date.now()}`,
+        pageBudget: 4000,
+        applicability: 'not-applicable',
+        notApplicableReason: 'test fixture',
+        preflight: { verdict: 'ok' },
+        sourceManifest: { renderContext: null },
+        steps: []
+      }
+    });
+    const result = rulesRefresh.refreshGlobalRulesCarriers();
+    const stale = result.staleSessions.find((s) => s.projectId === proj.id);
+    assert.ok(stale, 'a session with no recorded digest must be reported, never silently treated as fresh');
+    assert.equal(stale.globalRulesDigestAtLaunch, null);
+    assert.equal(stale.reason, 'legacy-no-digest');
   });
 
   it('never throws even when a project path has vanished since it was listed', () => {
