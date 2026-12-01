@@ -628,6 +628,101 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     stage.destroy();
   });
 
+  it('a same-epoch POST ack does not block a later trusted epoch', async () => {
+    const gets = [];
+    const posts = [];
+    let source = null;
+    let recovery = null;
+    /**
+     * @param {string} url
+     */
+    function RelaySource(url) {
+      source = this;
+      this.url = url;
+      this.addEventListener = () => {};
+      this.close = () => {};
+    }
+    /**
+     * @param {number} epoch
+     * @param {number} revision
+     * @param {number} sceneIndex
+     * @returns {object}
+     */
+    function snapshot(epoch, revision, sceneIndex) {
+      return {
+        ok: true,
+        json: () => Promise.resolve({
+          authoritative: true,
+          epoch: epoch,
+          revision: revision,
+          state: {
+            epoch: epoch,
+            revision: revision,
+            lamport: revision,
+            writerId: 'tanglelens-relay',
+            sceneIndex: sceneIndex
+          }
+        })
+      };
+    }
+    const { stage, timers } = mount(G, 'presenter', {
+      relayFetch(url, init) {
+        if (recovery && init && init.method === 'GET') {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(recovery) });
+        }
+        let resolve;
+        const pending = new Promise((done) => { resolve = done; });
+        if (init && init.method === 'POST') posts.push(resolve);
+        else gets.push(resolve);
+        return pending;
+      },
+      eventSource: RelaySource
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(gets.length, 1);
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 1);
+    posts[0](snapshot(0, 4, 0));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 0);
+    assert.equal(stage.getState().revision, 4);
+    assert.equal(stage.getState().sceneIndex, 0);
+    gets[0](snapshot(1, 1, 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().sceneIndex, 2);
+    stage.root.querySelector('.tanglelens-spotlight').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 2);
+    posts[1](snapshot(1, 6, 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 6);
+    source.onerror();
+    stage.root.querySelector('.tanglelens-reset').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posts.length, 3);
+    posts[2](snapshot(1, 8, 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 1);
+    assert.equal(stage.getState().revision, 8);
+    recovery = {
+      authoritative: true,
+      epoch: 3,
+      revision: 1,
+      state: { epoch: 3, revision: 1, lamport: 1, writerId: 'tanglelens-relay', sceneIndex: 0 }
+    };
+    timers[timers.length - 1]();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stage.getState().epoch, 3);
+    assert.equal(stage.getState().revision, 1);
+    assert.equal(stage.getState().sceneIndex, 0);
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'Grounded evidence on the shared screen');
+    stage.destroy();
+  });
+
   it('sends the CSRF cookie on a relay POST and leaves it out of stage state', async () => {
     const hub = channelHub();
     const calls = [];

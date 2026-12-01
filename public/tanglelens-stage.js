@@ -20,7 +20,9 @@
  * stage event on the open stream, or the poll after that stream drops. A
  * POST ack cannot establish a different epoch or change one already adopted.
  * Before the first trusted snapshot it may adopt only the epoch the client
- * has already applied. A callback from an older client generation is ignored.
+ * has already applied, and that adopt does not close the generation. The
+ * trusted read can still rebase. A callback from an older client generation
+ * is ignored.
  * Dropping the stream starts a new generation
  * whose first trusted snapshot may rebase. A channel tuple may raise the
  * epoch by one.
@@ -1126,7 +1128,7 @@
       };
       if (force) {
         canonicalSeen = { epoch: clock.epoch, revision: clock.revision };
-        generationAdopted = true;
+        if (trustedFirst === true) generationAdopted = true;
       }
       if (Array.isArray(state.scenes) && state.scenes.length) {
         const previous = model.scenes;
