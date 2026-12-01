@@ -523,6 +523,7 @@
     "test/stranded-open-pr.test.js",
     "test/stranded-wraps.test.js",
     "test/tailnet-cutover.test.js",
+    "test/tanglelens-qa.test.js",
     "test/tcc-folders.test.js",
     "test/update-applier.test.js",
     "test/v6-a1-iso-host-sandboxing.test.js",
