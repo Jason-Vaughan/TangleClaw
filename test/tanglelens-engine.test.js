@@ -71,7 +71,8 @@ function harness(options) {
     resolveAccess: options.resolveAccess,
     reportsRoot: options.reportsRoot,
     liveDemoToken: options.liveDemoToken || '',
-    repo: 'Jason-Vaughan/TangleClaw'
+    repo: 'Jason-Vaughan/TangleClaw',
+    stageClock: options.stageClock
   });
   return {
     table,
@@ -536,10 +537,16 @@ describe('tanglelens stage relay (#3430)', () => {
    * A fresh route table, so one test's snapshot cannot leak into another.
    * @param {function(): {kind: string}} resolveAccess
    * @param {string} [reportsRoot]
+   * @param {{epoch: number, revision: number}} [stageClock]
    * @returns {{hit: function, table: object[]}}
    */
-  function stageHarness(resolveAccess, reportsRoot) {
-    return harness({ resolveAccess, reportsRoot: reportsRoot || stageReports, liveDemoToken: token });
+  function stageHarness(resolveAccess, reportsRoot, stageClock) {
+    return harness({
+      resolveAccess,
+      reportsRoot: reportsRoot || stageReports,
+      liveDemoToken: token,
+      stageClock
+    });
   }
 
   /**
@@ -816,11 +823,66 @@ describe('tanglelens stage relay (#3430)', () => {
     assert.equal(packed.includes('token=secret'), false);
     assert.equal(routes.publicHttpUrl('http://192.88.99.1/relay'), '');
     assert.equal(routes.publicHttpUrl('http://[2001:10::1]/a'), '');
-    assert.equal(routes.publicHttpUrl('http://[2001:20::1]/a'), '');
+    assert.equal(routes.publicHttpUrl('http://[2001:1::4]/a'), '');
+    assert.equal(routes.publicHttpUrl('http://[2001:5::1]/a'), '');
+    assert.equal(routes.publicHttpUrl('http://[2001:4:113::1]/a'), '');
+    assert.equal(routes.publicHttpUrl('http://[2001:2:1::1]/a'), '');
+    assert.equal(routes.publicHttpUrl('http://[::8.8.8.8]/a'), '');
+    assert.equal(routes.publicHttpUrl('http://[::808:808]/a'), '');
     assert.equal(routes.publicHttpUrl('http://[3fff::1]/a'), '');
     assert.equal(routes.publicHttpUrl('https://user:pass@github.com/Jason-Vaughan/TangleClaw/a'), '');
     assert.equal(routes.publicHttpUrl('http://8.8.8.8/ok'), 'http://8.8.8.8/ok');
+    assert.equal(routes.publicHttpUrl('http://[2001:1::1]/a'), 'http://[2001:1::1]/a');
+    assert.equal(routes.publicHttpUrl('http://[2001:1::2]/a'), 'http://[2001:1::2]/a');
+    assert.equal(routes.publicHttpUrl('http://[2001:1::3]/a'), 'http://[2001:1::3]/a');
+    assert.equal(routes.publicHttpUrl('http://[2001:3::1]/a'), 'http://[2001:3::1]/a');
+    assert.equal(routes.publicHttpUrl('http://[2001:4:112::1]/a'), 'http://[2001:4:112::1]/a');
+    assert.equal(routes.publicHttpUrl('http://[2001:20::1]/a'), 'http://[2001:20::1]/a');
+    assert.equal(routes.publicHttpUrl('http://[2001:30::1]/a'), 'http://[2001:30::1]/a');
+    assert.equal(routes.publicHttpUrl('http://[2001:4860:4860::8888]/a'), 'http://[2001:4860:4860::8888]/a');
+    assert.equal(routes.publicHttpUrl('http://[2606:4700:4700::1111]/a'), 'http://[2606:4700:4700::1111]/a');
     assert.equal(routes.publicHttpUrl('https://example.com/a?token=secret#frag'), 'https://example.com/a');
+  });
+
+  it('rolls the stage revision before a value Lane D rejects', () => {
+    const rejected = Number.MAX_SAFE_INTEGER;
+    const ceiling = rejected - 1;
+    const payload = {
+      state: { epoch: 99, revision: rejected, lamport: rejected, sceneIndex: 0, scenes: [] }
+    };
+    const held = stageHarness(() => ({ kind: 'operator' }), undefined, { epoch: 4, revision: ceiling - 1 });
+    const atCeiling = held.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, payload);
+    assert.equal(atCeiling.status, 200);
+    assert.equal(atCeiling.body.revision, ceiling);
+    assert.equal(atCeiling.body.lamport, ceiling);
+    assert.equal(atCeiling.body.epoch, 4);
+    assert.equal(atCeiling.body.state.revision, ceiling);
+    assert.equal(atCeiling.body.state.lamport, ceiling);
+    assert.equal(atCeiling.body.state.epoch, 4);
+    assert.equal(atCeiling.body.authoritative, true);
+    assert.equal(atCeiling.body.canonical, true);
+    assert.equal(atCeiling.body.writerId, 'tanglelens-relay');
+    assert.equal(atCeiling.body.revision === rejected, false);
+    assert.equal(atCeiling.body.lamport === rejected, false);
+    assert.equal(atCeiling.body.state.revision === rejected, false);
+    assert.equal(atCeiling.body.state.lamport === rejected, false);
+
+    const rolled = stageHarness(() => ({ kind: 'operator' }), undefined, { epoch: 4, revision: ceiling });
+    const nextEpoch = rolled.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, payload);
+    assert.equal(nextEpoch.status, 200);
+    assert.equal(nextEpoch.body.revision, 1);
+    assert.equal(nextEpoch.body.lamport, 1);
+    assert.equal(nextEpoch.body.epoch, 5);
+    assert.equal(nextEpoch.body.state.revision, 1);
+    assert.equal(nextEpoch.body.state.lamport, 1);
+    assert.equal(nextEpoch.body.state.epoch, 5);
+    assert.equal(nextEpoch.body.authoritative, true);
+    assert.equal(nextEpoch.body.canonical, true);
+    assert.equal(nextEpoch.body.writerId, 'tanglelens-relay');
+    assert.equal(nextEpoch.body.revision === rejected, false);
+    assert.equal(nextEpoch.body.lamport === rejected, false);
+    assert.equal(nextEpoch.body.state.revision === rejected, false);
+    assert.equal(nextEpoch.body.state.lamport === rejected, false);
   });
 
   it('replaces a pushed answer with the indexed answer when the caller names a question', () => {
