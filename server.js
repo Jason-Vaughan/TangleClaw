@@ -8324,7 +8324,13 @@ async function handleRequest(req, res) {
     && caddy.caddyCanonicalPath(req.url) === '/api/v6/webhooks/github';
   const webhookGateExempt = isGithubWebhookRequest
     && (authGate.standsDown(gateState) || gateState === authGate.GATE_STATES.ARMED);
-  if (!authGate.standsDown(gateState) && !webhookGateExempt) {
+  // A phone scanning the slide has no TangleClaw session. The question page
+  // and its submit route are the whole public door: a well-formed code only,
+  // and submit still has to pass the rate limit inside the handler. Skipping
+  // the challenge here does not attach a session and does not admit any other
+  // path. The cross-site write above this block still refuses a foreign page.
+  const audienceQaExempt = tanglelensRoutes.isPublicAudienceRequest(dispatchMethod, pathname);
+  if (!authGate.standsDown(gateState) && !webhookGateExempt && !audienceQaExempt) {
     // Resolved by the helper `handleUpgrade`'s gate also calls, so the two
     // transports judge the same facts — see `_gateIdentity`.
     const identity = _gateIdentity(req, req.socket, pathname);
@@ -8616,6 +8622,24 @@ async function handleRequest(req, res) {
     const duration = Date.now() - startTime;
     log.info(`${method} ${pathname}`, { status: res.statusCode, duration: `${duration}ms` });
     return;
+  }
+
+  // Audience question page. Outside `/api/`, so the route table is not consulted
+  // on its own. A missing match falls through; a hit must not become the SPA
+  // shell, which is a dashboard document.
+  if (dispatchMethod === 'GET' && tanglelensRoutes.isAudiencePagePath(pathname)) {
+    const matched = matchRoute(dispatchMethod, pathname);
+    if (matched) {
+      try {
+        await matched.handler(req, res, matched.params, null);
+      } catch (err) {
+        log.error('Audience question page failed', { path: pathname, error: err.message, stack: err.stack });
+        if (!res.headersSent) errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
+      }
+      const duration = Date.now() - startTime;
+      log.info(`${method} ${pathname}`, { status: res.statusCode, duration: `${duration}ms` });
+      return;
+    }
   }
 
   // Static files
@@ -9997,10 +10021,13 @@ route('POST', '/api/v6/sprint-reports/validate', (req, res, _params, body) => {
   jsonResponse(res, 200, result);
 }, { maxBodySize: 2 * 1024 * 1024 });
 
-// TangleLens grounded query API (#3428). Route mount only — handlers, the
-// indexer, and the operator / live-demo guard live in lib/tanglelens-routes.js.
+// TangleLens grounded query API (#3428) and the audience question door.
+// Handlers live in lib/tanglelens-routes.js. The page path is outside `/api/`,
+// so handleRequest dispatches `GET /qa/:code` itself; the module exports the
+// path test that both that dispatch and the session-gate exemption share.
 // These paths are not staged into the static public export.
-require('./lib/tanglelens-routes').register({
+const tanglelensRoutes = require('./lib/tanglelens-routes');
+tanglelensRoutes.register({
   route,
   jsonResponse,
   errorResponse,

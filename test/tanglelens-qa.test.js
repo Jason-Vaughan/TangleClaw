@@ -1,0 +1,728 @@
+'use strict';
+
+/**
+ * Audience Q&A: ephemeral code, sandboxed mobile page, rate-limited submit,
+ * grounded pre-draft, and operator moderation. The stage relay is not written.
+ */
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const engine = require('../lib/tanglelens-engine');
+const routes = require('../lib/tanglelens-routes');
+const guard = require('../lib/launch-binding-guard');
+
+const HTML = `<!DOCTYPE html>
+<html><body>
+<section id="overview">
+  <p>Sprint v6.7.5 shipped the grounded indexer. Gate pass rate: 16/16. Highlight the gate pass rate.</p>
+</section>
+</body></html>`;
+
+const PUBLIC_KEYS = [
+  'id', 'participantName', 'question', 'status', 'draftAnswerMarkdown',
+  'citations', 'epistemicStatus', 'suggestedChartAction'
+];
+
+/**
+ * A reports tree with one section the engine can ground.
+ * @returns {string}
+ */
+function fixtureRoot() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-qa-'));
+  const dir = path.join(root, 'v6.7.5');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'index.html'), HTML);
+  return root;
+}
+
+/**
+ * Register one isolated Q&A door.
+ * @param {object} [options]
+ * @returns {{hit: function, calls: object[]}}
+ */
+function harness(options = {}) {
+  const table = [];
+  const calls = [];
+  routes.register({
+    route(method, pattern, handler, routeOptions) {
+      table.push({ method, pattern, handler, options: routeOptions || {} });
+    },
+    jsonResponse(res, status, data) {
+      res.status = status;
+      res.body = data;
+    },
+    errorResponse(res, status, message, code) {
+      res.status = status;
+      res.body = { error: message, code };
+    },
+    resolveAccess: options.resolveAccess || (() => ({ kind: 'operator' })),
+    reportsRoot: options.reportsRoot,
+    liveDemoToken: options.liveDemoToken || '',
+    repo: 'Jason-Vaughan/TangleClaw',
+    qaNow: options.now,
+    qaRandomInt: options.randomInt,
+    qaNextId: options.nextId,
+    qaQuery(index, request) {
+      calls.push({ question: request.question, reportId: request.reportId, hasDraft: Object.prototype.hasOwnProperty.call(request, 'draft') });
+      if (options.failGrounding === 'throw') throw new Error('engine down');
+      if (options.failGrounding === 'refuse') {
+        return { ok: false, status: 503, code: 'ENGINE_DOWN', message: 'down' };
+      }
+      return engine.query(index, request);
+    }
+  });
+  return {
+    calls,
+    hit(method, pattern, req, params, body) {
+      const found = table.find((row) => row.method === method && row.pattern === pattern);
+      assert.ok(found, `${method} ${pattern} is registered`);
+      const res = {
+        status: 0,
+        body: null,
+        headers: {},
+        setHeader(name, value) { this.headers[name] = value; }
+      };
+      found.handler(req || { headers: {} }, res, params || {}, body);
+      return res;
+    }
+  };
+}
+
+/**
+ * A phone connection. The forwarded header is a decoy the limiter must ignore.
+ * @param {string} address
+ * @param {object} [headers]
+ * @returns {object}
+ */
+function phone(address, headers) {
+  return {
+    headers: Object.assign({ 'x-forwarded-for': '198.51.100.20' }, headers),
+    socket: { remoteAddress: address }
+  };
+}
+
+/**
+ * The public question has only the agreed fields, and no connection metadata.
+ * @param {object} dto
+ * @param {boolean} named
+ * @returns {void}
+ */
+function assertDto(dto, named) {
+  const expected = named ? PUBLIC_KEYS : PUBLIC_KEYS.filter((key) => key !== 'participantName');
+  assert.deepEqual(Object.keys(dto), expected);
+  assert.equal(typeof dto.id, 'string');
+  assert.ok(dto.id.length > 0);
+  for (const cite of dto.citations) {
+    assert.deepEqual(Object.keys(cite).sort(), ['evidenceId', 'label', 'type', 'url']);
+  }
+  const blob = JSON.stringify(dto);
+  assert.doesNotMatch(blob, /198\.51\.100/);
+  assert.doesNotMatch(blob, /203\.0\.113/);
+  assert.doesNotMatch(blob, /honeypot|x-forwarded-for|remoteAddress|rateLimit|company/i);
+  assert.equal(Object.prototype.hasOwnProperty.call(dto, 'suggestedFollowups'), false);
+}
+
+/**
+ * A refusal page has no form and no way back into the dashboard.
+ * @param {string} html
+ * @returns {void}
+ */
+function assertClosedDoor(html) {
+  assert.equal(typeof html, 'string');
+  assert.doesNotMatch(html, /<form/i);
+  assert.doesNotMatch(html, /dashboard/i);
+  assert.doesNotMatch(html, /href=/i);
+  assert.doesNotMatch(html, /\/login/);
+  assert.doesNotMatch(html, /stage-state/);
+  assert.doesNotMatch(html, /tanglelens\/reports/);
+  assert.doesNotMatch(html, /tanglelens\/query/);
+  assert.doesNotMatch(html, /<script/i);
+}
+
+describe('tanglelens audience Q&A (#3431)', () => {
+  let root;
+  let clock;
+  let draw;
+  let ids;
+  let door;
+
+  before(() => {
+    root = fixtureRoot();
+    clock = 1_000_000;
+    draw = 0;
+    ids = 0;
+    door = harness({
+      reportsRoot: root,
+      liveDemoToken: 'live-demo-token-3431',
+      now: () => clock,
+      randomInt: (min, max) => {
+        assert.equal(min, 0);
+        assert.equal(max, 32);
+        return draw++;
+      },
+      nextId: () => `q${++ids}`
+    });
+  });
+
+  after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  /**
+   * Open the one session on the shared door.
+   * @returns {object}
+   */
+  function openSession() {
+    return door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'V6.7.5'
+    });
+  }
+
+  it('refuses operator routes without an operator, and the public door does not consult that guard', () => {
+    const thrown = harness({
+      reportsRoot: root,
+      resolveAccess: () => { throw new Error('public door must not ask'); },
+      now: () => 0,
+      randomInt: () => 0,
+      nextId: () => 'q-public'
+    });
+    const page = thrown.hit('GET', '/qa/:code', { headers: {} }, { code: 'ABCDEF' });
+    assert.equal(page.status, 404);
+    assertClosedDoor(page.body);
+    const submit = thrown.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.8'), { code: 'ABCDEF' }, {
+      question: 'gate pass rate'
+    });
+    assert.equal(submit.status, 404);
+    assert.equal(submit.body.code, 'QA_CODE_UNKNOWN');
+    assert.deepEqual(Object.keys(submit.body).sort(), ['code', 'error']);
+
+    const stranger = harness({
+      reportsRoot: root,
+      resolveAccess: () => ({ kind: 'unbound' }),
+      liveDemoToken: 'live-demo-token-3431',
+      now: () => 0,
+      randomInt: () => 1,
+      nextId: () => 'q-stranger'
+    });
+    for (const [method, pattern, body] of [
+      ['POST', '/api/v6/tanglelens/qa/session', { action: 'create', reportId: 'v6.7.5' }],
+      ['GET', '/api/v6/tanglelens/qa/queue', undefined],
+      ['POST', '/api/v6/tanglelens/qa/:questionId/moderate', { action: 'dismiss' }]
+    ]) {
+      const refused = stranger.hit(method, pattern, { headers: {} }, { questionId: 'nope' }, body);
+      assert.equal(refused.status, 401, pattern);
+      assert.equal(refused.body.code, 'TANGLELENS_AUTH_REQUIRED');
+    }
+    const demo = stranger.hit('GET', '/api/v6/tanglelens/qa/queue', {
+      headers: { 'x-tangleclaw-live-demo': 'live-demo-token-3431' }
+    });
+    assert.equal(demo.status, 404);
+    assert.equal(demo.body.code, 'NO_SESSION');
+  });
+
+  it('mints a six-character code for a real report and refuses a second open session', () => {
+    const missing = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create'
+    });
+    assert.equal(missing.status, 400);
+    assert.equal(missing.body.code, 'REPORT_REQUIRED');
+    const unknown = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'not-a-sprint'
+    });
+    assert.equal(unknown.status, 404);
+    assert.equal(unknown.body.code, 'REPORT_NOT_FOUND');
+    const bad = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'publish' });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.code, 'ACTION_INVALID');
+
+    const created = openSession();
+    assert.equal(created.status, 201);
+    assert.deepEqual(Object.keys(created.body).sort(), ['code', 'reportId', 'status', 'url']);
+    assert.equal(created.body.code, 'ABCDEF');
+    assert.equal(created.body.url, '/qa/ABCDEF');
+    assert.equal(created.body.reportId, 'v6.7.5');
+    assert.equal(created.body.status, 'open');
+    assert.match(created.body.code, /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);
+
+    const again = openSession();
+    assert.equal(again.status, 409);
+    assert.equal(again.body.code, 'SESSION_OPEN');
+    const idle = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'rotate' });
+    assert.equal(idle.status, 200);
+  });
+
+  it('serves a form only for the open code, and the form posts only to that code', () => {
+    const open = door.hit('GET', '/qa/:code', { headers: {} }, { code: 'GHJKLM' });
+    assert.equal(open.status, 200);
+    assert.match(open.headers['Content-Type'], /^text\/html/);
+    assert.equal(open.headers['Cache-Control'], 'no-store');
+    assert.match(open.body, /action="\/api\/v6\/tanglelens\/qa\/GHJKLM\/submit"/);
+    assert.match(open.body, /name="participantName"/);
+    assert.match(open.body, /name="question"/);
+    assert.match(open.body, /name="company"/);
+    assert.match(open.body, /maxlength="40"/);
+    assert.match(open.body, /maxlength="280"/);
+    assert.doesNotMatch(open.body, /dashboard/i);
+    assert.doesNotMatch(open.body, /href=/i);
+    assert.doesNotMatch(open.body, /tanglelens\/reports/);
+    assert.doesNotMatch(open.body, /stage-state/);
+    const unknown = door.hit('GET', '/qa/:code', { headers: {} }, { code: 'ABCDEF' });
+    assert.equal(unknown.status, 404);
+    assertClosedDoor(unknown.body);
+    assert.match(unknown.body, /not active/);
+  });
+
+  it('rotates the code, keeps the queue, and then closes submits without hiding the queue', () => {
+    const before = door.calls.length;
+    const accepted = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.5'), { code: 'GHJKLM' }, {
+      participantName: '  Ada  ',
+      question: '  highlight the gate pass rate  ',
+      company: ''
+    });
+    assert.equal(accepted.status, 202);
+    assert.deepEqual(accepted.body, { accepted: true });
+    assert.equal(door.calls.length, before + 1);
+    assert.equal(door.calls.at(-1).hasDraft, false);
+    assert.equal(door.calls.at(-1).reportId, 'v6.7.5');
+
+    const rotated = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'rotate' });
+    assert.equal(rotated.status, 200);
+    assert.equal(rotated.body.previousCode, 'GHJKLM');
+    assert.equal(rotated.body.code, 'NPQRST');
+    assert.equal(rotated.body.status, 'open');
+    assert.notEqual(rotated.body.code, rotated.body.previousCode);
+
+    const retired = door.hit('GET', '/qa/:code', { headers: {} }, { code: 'GHJKLM' });
+    assert.equal(retired.status, 404);
+    assertClosedDoor(retired.body);
+    const retiredSubmit = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.50'), { code: 'GHJKLM' }, {
+      question: 'gate pass rate'
+    });
+    assert.equal(retiredSubmit.status, 404);
+    assert.equal(retiredSubmit.body.code, 'QA_CODE_UNKNOWN');
+
+    const queued = door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
+    assert.equal(queued.status, 200);
+    assert.equal(queued.body.questions.length, 1);
+    const dto = queued.body.questions[0];
+    assertDto(dto, true);
+    assert.equal(dto.participantName, 'Ada');
+    assert.equal(dto.question, 'highlight the gate pass rate');
+    assert.equal(dto.status, 'pending_review');
+    assert.equal(dto.id, 'q1');
+    assert.equal(dto.epistemicStatus, 'verified');
+    assert.ok(dto.citations.length > 0);
+    assert.equal(dto.suggestedChartAction.action, 'highlight_bar');
+    assert.equal(Object.prototype.hasOwnProperty.call(dto.suggestedChartAction, 'note'), false);
+
+    const closed = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'close' });
+    assert.equal(closed.status, 200);
+    assert.equal(Object.prototype.hasOwnProperty.call(closed.body, 'previousCode'), false);
+    assert.equal(closed.body.status, 'closed');
+    assert.equal(closed.body.code, 'NPQRST');
+    const closedPage = door.hit('GET', '/qa/:code', { headers: {} }, { code: 'NPQRST' });
+    assert.equal(closedPage.status, 410);
+    assertClosedDoor(closedPage.body);
+    assert.match(closedPage.body, /closed/);
+    const late = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.51'), { code: 'NPQRST' }, {
+      question: 'gate pass rate'
+    });
+    assert.equal(late.status, 409);
+    assert.equal(late.body.code, 'SESSION_CLOSED');
+    const still = door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
+    assert.equal(still.body.questions.length, 1);
+    const rotateClosed = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'rotate' });
+    assert.equal(rotateClosed.status, 409);
+    assert.equal(rotateClosed.body.code, 'NO_SESSION');
+    const closeAgain = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'close' });
+    assert.equal(closeAgain.status, 409);
+    assert.equal(closeAgain.body.code, 'NO_SESSION');
+  });
+
+  it('rejects bad input without spending the budget, counts honeypot hits, and ignores forwarded addresses', () => {
+    const reopened = openSession();
+    assert.equal(reopened.status, 201);
+    const code = reopened.body.code;
+    const blank = door.hit('POST', `/api/v6/tanglelens/qa/:code/submit`, phone('203.0.113.7'), { code }, {
+      question: '   '
+    });
+    assert.equal(blank.status, 400);
+    assert.equal(blank.body.code, 'QUESTION_INVALID');
+    const huge = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.7'), { code }, {
+      question: 'a'.repeat(281)
+    });
+    assert.equal(huge.status, 400);
+    assert.equal(huge.body.code, 'QUESTION_INVALID');
+    const name = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.7'), { code }, {
+      participantName: 'n'.repeat(41),
+      question: 'gate pass rate'
+    });
+    assert.equal(name.status, 400);
+    assert.equal(name.body.code, 'NAME_INVALID');
+    assert.equal(door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body.questions.length, 0);
+
+    const started = door.calls.length;
+    const trap = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.7'), { code }, {
+      question: 'gate pass rate',
+      company: 'Acme'
+    });
+    assert.equal(trap.status, 202);
+    assert.deepEqual(trap.body, { accepted: true });
+    assert.equal(door.calls.length, started);
+    assert.equal(door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body.questions.length, 0);
+
+    const cooled = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.7'), { code }, {
+      question: 'gate pass rate'
+    });
+    assert.equal(cooled.status, 429);
+    assert.equal(cooled.body.code, 'RATE_LIMITED');
+    assert.equal(cooled.headers['Retry-After'], '15');
+    assert.equal(Object.prototype.hasOwnProperty.call(cooled.body, 'retryAfter'), false);
+
+    const other = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.8'), { code }, {
+      question: 'gate pass rate for widget'
+    });
+    assert.equal(other.status, 202);
+    clock += 15000;
+    const named = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.7'), { code }, {
+      participantName: '   ',
+      question: 'zzzz quantum pineapple'
+    });
+    assert.equal(named.status, 202);
+    const queue = door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
+    assert.equal(queue.body.questions.length, 2);
+    const inferred = queue.body.questions.find((row) => row.question.includes('widget'));
+    const unverified = queue.body.questions.find((row) => row.question.includes('pineapple'));
+    assertDto(inferred, false);
+    assert.equal(inferred.epistemicStatus, 'inferred');
+    assert.ok(inferred.citations.length > 0);
+    assertDto(unverified, false);
+    assert.equal(unverified.epistemicStatus, 'unverified');
+    assert.deepEqual(unverified.citations, []);
+    assert.equal(unverified.suggestedChartAction, null);
+    const blob = JSON.stringify(queue.body);
+    assert.doesNotMatch(blob, /203\.0\.113/);
+    assert.doesNotMatch(blob, /198\.51\.100/);
+  });
+
+  it('enforces fifteen seconds and five accepted submits in ten minutes', () => {
+    const limited = harness({
+      reportsRoot: root,
+      now: () => clock,
+      randomInt: () => 3,
+      nextId: () => `budget-${clock}`
+    });
+    const created = limited.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'v6.7.5'
+    });
+    const code = created.body.code;
+    const ask = () => limited.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.9'), { code }, {
+      question: 'gate pass rate'
+    });
+    assert.equal(ask().status, 202);
+    clock += 14999;
+    const early = ask();
+    assert.equal(early.status, 429);
+    assert.equal(early.headers['Retry-After'], '1');
+    clock += 1;
+    for (let i = 0; i < 4; i++) {
+      assert.equal(ask().status, 202, `accept ${i}`);
+      clock += 15000;
+    }
+    const sixth = ask();
+    assert.equal(sixth.status, 429);
+    assert.equal(sixth.headers['Retry-After'], '525');
+  });
+
+  it('still queues a question when grounding throws or refuses', () => {
+    for (const mode of ['throw', 'refuse']) {
+      const broken = harness({
+        reportsRoot: root,
+        failGrounding: mode,
+        now: () => 5,
+        randomInt: () => 4,
+        nextId: () => `fail-${mode}`
+      });
+      const created = broken.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+        action: 'create',
+        reportId: 'v6.7.5'
+      });
+      const accepted = broken.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.11'), {
+        code: created.body.code
+      }, { question: 'gate pass rate' });
+      assert.equal(accepted.status, 202, mode);
+      const queued = broken.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
+      const dto = queued.body.questions[0];
+      assert.equal(dto.epistemicStatus, 'unverified');
+      assert.deepEqual(dto.citations, []);
+      assert.equal(dto.suggestedChartAction, null);
+      assert.match(dto.draftAnswerMarkdown, /do not contain evidence/);
+    }
+  });
+
+  it('moderates pending, inferred, verified, and edited drafts without touching the stage', () => {
+    let serial = 0;
+    const local = harness({
+      reportsRoot: root,
+      now: () => 10,
+      randomInt: () => 2,
+      nextId: () => `m${++serial}`
+    });
+    const created = local.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'v6.7.5'
+    });
+    const code = created.body.code;
+    const ask = (address, body) => local.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone(address), { code }, body);
+    assert.equal(ask('203.0.113.15', {
+      participantName: 'Ada',
+      question: 'highlight the gate pass rate'
+    }).status, 202);
+    assert.equal(ask('203.0.113.16', { question: 'gate pass rate for widget' }).status, 202);
+    assert.equal(ask('203.0.113.17', { question: 'zzzz quantum pineapple' }).status, 202);
+    const stageBefore = local.hit('GET', '/api/v6/tanglelens/stage-state', { headers: {} });
+    const queue = local.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
+    const verified = queue.body.questions.find((row) => row.epistemicStatus === 'verified');
+    const inferred = queue.body.questions.find((row) => row.epistemicStatus === 'inferred');
+    const unverified = queue.body.questions.find((row) => row.epistemicStatus === 'unverified');
+    assert.ok(verified && inferred && unverified);
+    const moderate = (id, body) => local.hit('POST', '/api/v6/tanglelens/qa/:questionId/moderate', { headers: {} }, {
+      questionId: id
+    }, body);
+
+    const ungrounded = moderate(unverified.id, { action: 'approve_and_project' });
+    assert.equal(ungrounded.status, 409);
+    assert.equal(ungrounded.body.code, 'GROUNDING_REQUIRED');
+
+    const edited = moderate(inferred.id, {
+      action: 'edit_draft',
+      draftAnswerMarkdown: '  A speaker note, not a citation.  ',
+      citations: [{ evidenceId: 'caller', type: 'note', label: 'no', url: 'https://evil.example/secret' }],
+      suggestedChartAction: { action: 'reset' }
+    });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.body.question.draftAnswerMarkdown, 'A speaker note, not a citation.');
+    assert.equal(edited.body.question.epistemicStatus, 'unverified');
+    assert.deepEqual(edited.body.question.citations, inferred.citations);
+    assert.deepEqual(edited.body.question.suggestedChartAction, inferred.suggestedChartAction);
+    assert.doesNotMatch(JSON.stringify(edited.body), /evil\.example/);
+    const approveEdit = moderate(inferred.id, { action: 'approve_and_project' });
+    assert.equal(approveEdit.status, 409);
+    assert.equal(approveEdit.body.code, 'GROUNDING_REQUIRED');
+
+    const emptyDraft = moderate(verified.id, { action: 'edit_draft', draftAnswerMarkdown: '   ' });
+    assert.equal(emptyDraft.status, 400);
+    assert.equal(emptyDraft.body.code, 'DRAFT_INVALID');
+    const longDraft = moderate(verified.id, { action: 'edit_draft', draftAnswerMarkdown: 'a'.repeat(2001) });
+    assert.equal(longDraft.status, 400);
+    assert.equal(longDraft.body.code, 'DRAFT_INVALID');
+
+    const approved = moderate(verified.id, { action: 'approve_and_project' });
+    assert.equal(approved.status, 200);
+    assert.equal(approved.body.question.status, 'approved');
+    assertDto(approved.body.question, true);
+    const stageAfter = local.hit('GET', '/api/v6/tanglelens/stage-state', { headers: {} });
+    assert.deepEqual(stageAfter.body, stageBefore.body);
+
+    const editApproved = moderate(verified.id, { action: 'edit_draft', draftAnswerMarkdown: 'no' });
+    assert.equal(editApproved.status, 409);
+    assert.equal(editApproved.body.code, 'INVALID_TRANSITION');
+    const again = moderate(verified.id, { action: 'approve_and_project' });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.code, 'INVALID_TRANSITION');
+
+    const dismissed = moderate(verified.id, { action: 'dismiss' });
+    assert.equal(dismissed.status, 200);
+    assert.equal(dismissed.body.question.status, 'dismissed');
+    const dismissAgain = moderate(verified.id, { action: 'dismiss' });
+    assert.equal(dismissAgain.status, 409);
+    assert.equal(dismissAgain.body.code, 'INVALID_TRANSITION');
+    const dismissPending = moderate(unverified.id, { action: 'dismiss' });
+    assert.equal(dismissPending.status, 200);
+    assert.equal(dismissPending.body.question.status, 'dismissed');
+
+    const missing = moderate('missing', { action: 'dismiss' });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.code, 'QUESTION_NOT_FOUND');
+    const weird = moderate(unverified.id, { action: 'publish' });
+    assert.equal(weird.status, 400);
+    assert.equal(weird.body.code, 'ACTION_INVALID');
+  });
+
+  it('cannot reissue the code it just retired, even when the source is stuck', () => {
+    const stuck = harness({
+      reportsRoot: root,
+      now: () => 1,
+      randomInt: () => 0,
+      nextId: () => 'stuck-1'
+    });
+    const created = stuck.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, {
+      action: 'create',
+      reportId: 'v6.7.5'
+    });
+    assert.equal(created.body.code, 'AAAAAA');
+    const rotated = stuck.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'rotate' });
+    assert.equal(rotated.body.previousCode, 'AAAAAA');
+    assert.notEqual(rotated.body.code, 'AAAAAA');
+    assert.match(rotated.body.code, /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);
+    const oldPage = stuck.hit('GET', '/qa/:code', { headers: {} }, { code: 'AAAAAA' });
+    assert.equal(oldPage.status, 404);
+  });
+
+  it('keeps the public door off the launch-binding floor and off every other Q&A route', () => {
+    assert.equal(routes.isPublicAudienceRequest('GET', '/qa/ABCDEF'), true);
+    assert.equal(routes.isPublicAudienceRequest('GET', '/qa/abcdef'), false);
+    assert.equal(routes.isPublicAudienceRequest('GET', '/qa/ABCDE'), false);
+    assert.equal(routes.isPublicAudienceRequest('GET', '/qa/ABCDEF/extra'), false);
+    assert.equal(routes.isPublicAudienceRequest('POST', '/api/v6/tanglelens/qa/ABCDEF/submit'), true);
+    assert.equal(routes.isPublicAudienceRequest('POST', '/api/v6/tanglelens/qa/session'), false);
+    assert.equal(routes.isPublicAudienceRequest('POST', '/api/v6/tanglelens/qa/ABCDEF/moderate'), false);
+    assert.equal(routes.isAudiencePagePath('/qa/NPQRST'), true);
+    assert.equal(routes.isAudiencePagePath('/api/v6/tanglelens/qa/NPQRST/submit'), false);
+
+    const submit = guard.exceptionFor('POST', '/api/v6/tanglelens/qa/:code/submit');
+    assert.equal(submit.kind, guard.EXCEPTION_KINDS.PUBLIC);
+    assert.equal(guard.exceptionFor('POST', '/api/v6/tanglelens/qa/session'), null);
+    assert.equal(guard.exceptionFor('POST', '/api/v6/tanglelens/qa/:questionId/moderate'), null);
+    const unbound = { resolveAccess: () => ({ kind: 'unbound', reason: null }), currentSession: () => null };
+    assert.equal(guard.judge({ headers: {} }, {
+      method: 'POST',
+      pattern: '/api/v6/tanglelens/qa/:code/submit'
+    }, unbound).allowed, true);
+    assert.equal(guard.judge({ headers: {} }, {
+      method: 'POST',
+      pattern: '/api/v6/tanglelens/qa/session'
+    }, unbound).allowed, false);
+  });
+});
+
+describe('audience door through the real request handler (#3431)', () => {
+  const store = require('../lib/store');
+  const { handleRequest } = require('../server');
+  let tempDir;
+  let prevBase;
+
+  before(() => {
+    prevBase = store._getBasePath();
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-qa-door-'));
+    store.close();
+    store._setBasePath(tempDir);
+    store.init();
+    const cfg = store.config.load();
+    cfg.authEnabled = true;
+    store.config.save(cfg);
+  });
+
+  after(() => {
+    store.close();
+    store._setBasePath(prevBase);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  /**
+   * A response that records writeHead the way the page helper uses it.
+   * @returns {object}
+   */
+  function mockRes() {
+    return {
+      statusCode: 0,
+      body: '',
+      headers: {},
+      headersSent: false,
+      setHeader(name, value) { this.headers[name.toLowerCase()] = value; },
+      writeHead(status, headers) {
+        this.statusCode = status;
+        this.headersSent = true;
+        for (const [key, value] of Object.entries(headers || {})) this.headers[key.toLowerCase()] = value;
+      },
+      end(chunk) { if (chunk != null) this.body = String(chunk); }
+    };
+  }
+
+  /**
+   * Drive one request through handleRequest.
+   * @param {string} method
+   * @param {string} url
+   * @param {object} [extra]
+   * @returns {Promise<object>}
+   */
+  async function send(method, url, extra = {}) {
+    const raw = extra.body == null ? null : Buffer.from(JSON.stringify(extra.body));
+    const req = {
+      url,
+      method,
+      headers: Object.assign({ host: '127.0.0.1:3102' }, extra.headers),
+      socket: { remoteAddress: '203.0.113.40' },
+      on(event, cb) {
+        if (!raw) {
+          if (event === 'end') process.nextTick(cb);
+          return;
+        }
+        if (event === 'data') process.nextTick(() => cb(raw));
+        if (event === 'end') process.nextTick(cb);
+      }
+    };
+    if (raw) {
+      req.headers['content-type'] = req.headers['content-type'] || 'application/json';
+      req.headers['content-length'] = String(raw.length);
+    }
+    const res = mockRes();
+    await handleRequest(req, res);
+    return res;
+  }
+
+  it('serves an unknown code as a question page while the session gate is up', async () => {
+    const page = await send('GET', '/qa/ABCDEF');
+    assert.equal(page.statusCode, 404);
+    assert.match(page.headers['content-type'], /text\/html/);
+    assert.match(page.body, /not active/);
+    assert.doesNotMatch(page.body, /<form/i);
+    assert.doesNotMatch(page.body, /dashboard/i);
+    assert.doesNotMatch(page.body, /Sign in/);
+
+    const malformed = await send('GET', '/qa/abcdef');
+    assert.equal(malformed.statusCode, 401);
+    assert.doesNotMatch(malformed.body, /not active/);
+  });
+
+  it('accepts an anonymous JSON submit and still refuses a cross-site or non-JSON browser write', async () => {
+    const browser = {
+      origin: 'http://127.0.0.1:3102',
+      'sec-fetch-site': 'same-origin'
+    };
+    const unknown = await send('POST', '/api/v6/tanglelens/qa/ABCDEF/submit', {
+      headers: browser,
+      body: { question: 'gate pass rate', company: '' }
+    });
+    assert.equal(unknown.statusCode, 404);
+    const parsed = JSON.parse(unknown.body);
+    assert.equal(parsed.code, 'QA_CODE_UNKNOWN');
+
+    const session = await send('POST', '/api/v6/tanglelens/qa/session', {
+      headers: browser,
+      body: { action: 'create', reportId: 'v6.7.5' }
+    });
+    assert.equal(session.statusCode, 401);
+
+    const cross = await send('POST', '/api/v6/tanglelens/qa/ABCDEF/submit', {
+      headers: { ...browser, 'sec-fetch-site': 'cross-site' },
+      body: { question: 'gate pass rate' }
+    });
+    assert.equal(cross.statusCode, 403);
+    assert.equal(JSON.parse(cross.body).code, 'CROSS_SITE_FORBIDDEN');
+
+    const form = await send('POST', '/api/v6/tanglelens/qa/ABCDEF/submit', {
+      headers: { ...browser, 'content-type': 'application/x-www-form-urlencoded' },
+      body: { question: 'gate pass rate' }
+    });
+    assert.equal(form.statusCode, 415);
+    assert.equal(JSON.parse(form.body).code, 'JSON_BODY_REQUIRED');
+  });
+});
