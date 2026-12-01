@@ -316,7 +316,7 @@
     },
     "dashboard-ux": {
       "label": "area:dashboard-ux",
-      "why": "Everything the browser runs.",
+      "why": "Everything the browser runs, including the internal v6 TangleLens presentation stylesheet at public/v6.css (Car v680-W1-C, #3429).",
       "paths": [
         "public/**"
       ]
