@@ -13,9 +13,12 @@
  * A successful POST body with `state` is applied. `authoritative: true` or
  * `canonical: true` adopts that revision even when it does not win the
  * local tuple. A 404, a network error, or a missing EventSource leaves the
- * channel in charge. Equal revisions converge on (revision, lamport,
- * writerId), higher writerId last. Speaker notes, talk-track cues, and
- * non-public citation URLs are never put on the wire.
+ * channel in charge. Incoming tuples are compared with the last applied
+ * (revision, lamport, writerId), not the window's own writer id, so three
+ * writers converge. A clock at Number.MAX_SAFE_INTEGER is rejected, and a
+ * local publish at the ceiling rolls to 1 instead of emitting an unsafe
+ * integer. Speaker notes, talk-track cues, and non-public citation URLs
+ * are never put on the wire.
  */
 (function (root) {
   const CHANNEL = 'tanglelens_stage';
@@ -31,6 +34,8 @@
   const MAX_TEXT = 2000;
   const MAX_LABEL = 200;
   const MAX_ID = 64;
+  /** Highest clock a publish can store. The next integer is outside the safe range. */
+  const CLOCK_MAX = Number.MAX_SAFE_INTEGER - 1;
 
   /**
    * @param {unknown} value
@@ -53,10 +58,10 @@
 
   /**
    * @param {unknown} value
-   * @returns {number|null} A non-negative safe integer, or null when the value is poison.
+   * @returns {number|null} A non-negative safe integer at or below the clock ceiling.
    */
   function safeInt(value) {
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return null;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > CLOCK_MAX) return null;
     return value;
   }
 
@@ -83,10 +88,17 @@
     const n = value >>> 0;
     const lead = n >>> 24;
     const second = (n >>> 16) & 255;
-    if (lead === 0 || lead === 10 || lead === 127) return true;
-    if (lead === 192 && second === 168) return true;
+    const third = (n >>> 8) & 255;
+    if (lead === 0 || lead === 10 || lead === 127 || lead >= 224) return true;
+    if (lead === 100 && second >= 64 && second <= 127) return true;
     if (lead === 169 && second === 254) return true;
-    return lead === 172 && second >= 16 && second <= 31;
+    if (lead === 172 && second >= 16 && second <= 31) return true;
+    if (lead === 192 && second === 0 && (third === 0 || third === 2)) return true;
+    if (lead === 192 && second === 168) return true;
+    if (lead === 198 && (second === 18 || second === 19)) return true;
+    if (lead === 198 && second === 51 && third === 100) return true;
+    if (lead === 203 && second === 0 && third === 113) return true;
+    return false;
   }
 
   /**
@@ -127,6 +139,20 @@
   }
 
   /**
+   * IPv4-compatible, IPv4-mapped, 6to4, Teredo, and NAT64 embeddings.
+   * @param {number[]} groups
+   * @returns {boolean}
+   */
+  function isEmbeddedTransition(groups) {
+    if (groups.slice(0, 6).every((group) => group === 0)) return true;
+    if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) return true;
+    if (groups[0] === 0x2002) return true;
+    if (groups[0] === 0x2001 && groups[1] === 0) return true;
+    if (groups[0] === 0x64 && groups[1] === 0xff9b && groups[2] === 1) return true;
+    return groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((group) => group === 0);
+  }
+
+  /**
    * @param {string} host
    * @returns {boolean}
    */
@@ -136,10 +162,7 @@
     if (!host.includes(':')) return false;
     const groups = expandV6(host);
     if (!groups) return true;
-    const mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
-    if (mapped) return isPrivateV4(((groups[6] << 16) | groups[7]) >>> 0);
-    if (groups.every((group) => group === 0)) return true;
-    if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true;
+    if (isEmbeddedTransition(groups)) return true;
     if ((groups[0] & 0xfe00) === 0xfc00) return true;
     if ((groups[0] & 0xffc0) === 0xfe80) return true;
     if ((groups[0] & 0xffc0) === 0xfec0) return true;
@@ -453,10 +476,12 @@
     if (mode !== 'presenter' && mode !== 'audience') return null;
     if (!doc || !doc.body || typeof doc.createElement !== 'function') return null;
 
+    const writerId = sanitizeWriterId(options.writerId) || mintWriterId();
     const model = {
       revision: 0,
       lamport: 0,
-      writerId: sanitizeWriterId(options.writerId) || mintWriterId(),
+      writerId: writerId,
+      applied: { revision: 0, lamport: 0, writerId: writerId },
       sceneIndex: 0,
       spotlight: null,
       pushedAnswer: null,
@@ -752,9 +777,9 @@
      */
     function publicState() {
       return {
-        revision: model.revision,
-        lamport: model.lamport,
-        writerId: model.writerId,
+        revision: model.applied.revision,
+        lamport: model.applied.lamport,
+        writerId: model.applied.writerId,
         sceneIndex: clampIndex(model.sceneIndex),
         spotlight: publicSpotlight(model.spotlight),
         pushedAnswer: publicPushed(model.pushedAnswer),
@@ -775,8 +800,13 @@
      * @returns {void}
      */
     function publish() {
-      model.lamport += 1;
+      if (model.revision >= CLOCK_MAX || model.lamport >= CLOCK_MAX) {
+        model.revision = 0;
+        model.lamport = 0;
+      }
       model.revision += 1;
+      model.lamport += 1;
+      model.applied = { revision: model.revision, lamport: model.lamport, writerId: model.writerId };
       const state = announce();
       render();
       postRelay(state);
@@ -848,10 +878,10 @@
       if (!state || typeof state !== 'object') return false;
       const clock = clockOf(state);
       if (!clock) return false;
-      const local = { revision: model.revision, lamport: model.lamport, writerId: model.writerId };
-      if (!force && !newer(clock, local)) return false;
+      if (!force && !newer(clock, model.applied)) return false;
       model.revision = clock.revision;
       model.lamport = Math.max(model.lamport, clock.lamport);
+      model.applied = { revision: clock.revision, lamport: clock.lamport, writerId: clock.writerId };
       if (Array.isArray(state.scenes) && state.scenes.length) {
         const previous = model.scenes;
         model.scenes = take(state.scenes, MAX_SCENES).map((scene) => {

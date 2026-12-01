@@ -143,6 +143,15 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[fc00::1]/secret'), false);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[fe80::1]/secret'), false);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[::ffff:10.1.2.3]/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[::ffff:8.8.8.8]/public'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[2002:808:808::]/public'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[64:ff9b::808:808]/public'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://100.64.0.1/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://100.127.255.1/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://198.18.0.1/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://198.19.1.1/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://8.8.8.8/public'), true);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://100.128.0.1/public'), true);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('https://example.test/public'), true);
     presenter.stage.destroy();
     audience.stage.destroy();
@@ -361,6 +370,85 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
       low.stage.destroy();
       high.stage.destroy();
     });
+  });
+
+  it('three writers converge when a middle writer is delivered after the winner', () => {
+    /**
+     * @returns {{factory: function(): object, deliver: function(number, number): void}}
+     */
+    function heldHub() {
+      const channels = [];
+      return {
+        deliver(from, to) {
+          const message = channels[from].sent[channels[from].sent.length - 1];
+          channels[to].listeners.forEach((fn) => fn({ data: JSON.parse(JSON.stringify(message)) }));
+        },
+        factory() {
+          const channel = {
+            listeners: [],
+            sent: [],
+            postMessage(data) { this.sent.push(JSON.parse(JSON.stringify(data))); },
+            addEventListener(type, fn) {
+              if (type === 'message') this.listeners.push(fn);
+            },
+            close() {}
+          };
+          channels.push(channel);
+          return channel;
+        }
+      };
+    }
+    ['aaa,mmm,zzz', 'zzz,mmm,aaa', 'mmm,zzz,aaa'].forEach((order) => {
+      const hub = heldHub();
+      const ids = ['aaa', 'mmm', 'zzz'];
+      const stages = ids.map((id) => mount(G, 'presenter', { channelFactory: hub.factory, writerId: id }));
+      stages.forEach((entry, index) => {
+        entry.stage.root.querySelector('.tanglelens-answer-input').value = 'from-' + ids[index];
+        entry.stage.root.querySelector('.tanglelens-push').dispatch('click');
+      });
+      const sequence = order.split(',');
+      stages.forEach((entry, index) => {
+        sequence.forEach((id) => {
+          const from = ids.indexOf(id);
+          if (from !== index) hub.deliver(from, index);
+        });
+        assert.equal(text(entry.stage.root, '.tanglelens-answer'), 'from-zzz');
+        entry.stage.destroy();
+      });
+    });
+  });
+
+  it('rejects a clock at MAX_SAFE_INTEGER and rolls a ceiling publish to a safe tuple', () => {
+    const sent = [];
+    const listeners = [];
+    const { stage } = mount(G, 'presenter', {
+      writerId: 'aaa',
+      channelFactory() {
+        return {
+          postMessage(data) { sent.push(JSON.parse(JSON.stringify(data))); },
+          addEventListener(type, fn) {
+            if (type === 'message') listeners.push(fn);
+          },
+          close() {}
+        };
+      }
+    });
+    const before = text(stage.root, '.tanglelens-headline');
+    listeners.forEach((fn) => fn({
+      data: { revision: Number.MAX_SAFE_INTEGER, lamport: 1, writerId: 'zzz', sceneIndex: 2 }
+    }));
+    assert.equal(text(stage.root, '.tanglelens-headline'), before);
+    listeners.forEach((fn) => fn({
+      data: { revision: Number.MAX_SAFE_INTEGER - 1, lamport: 1, writerId: 'zzz', sceneIndex: 2 }
+    }));
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
+    stage.root.querySelector('.tanglelens-prev').dispatch('click');
+    const rolled = sent[sent.length - 1];
+    assert.equal(rolled.revision, 1);
+    assert.equal(rolled.lamport, 1);
+    assert.equal(rolled.writerId, 'aaa');
+    assert.equal(Number.isSafeInteger(rolled.revision), true);
+    stage.destroy();
   });
 
   it('applies an authoritative relay snapshot the local tuple would otherwise ignore', async () => {
