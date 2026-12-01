@@ -482,37 +482,37 @@ describe('#2188 engine-models', () => {
       assert.equal(codex.models.flag, '--model');
     });
 
-    it('Antigravity offers no model selection until its running model can be observed', () => {
-      // No source has been measured that names the model of a completed turn
-      // and ties it to one launch. Until one is, offering a model here would be
-      // offering something TangleClaw cannot confirm it launched.
-      //
-      // #3214 R-Gate R2: this is NOT just an observability nicety — `getAdapter`
-      // (lib/profile-reconciler.js) has no control adapter registered for
-      // antigravity, so a project that selected a model for it would have
-      // `_scheduleModelReconciliation` (lib/sessions.js) run after every
-      // launch, resolve `UNSUPPORTED_ENGINE`, and set that session's
-      // admission state to 'held' PERMANENTLY — `_modelAdmissionBlock` then
-      // refuses ordinary `injectCommand` sends to it forever, since nothing
-      // ever flips an unsupported engine to 'verified'. Giving this engine a
-      // real `models` block (briefly done, then reverted, in this car) would
-      // have been a live admission-lock regression, not just a UI gap.
-      // (#3367/#3369: aider and grok joined codex/claude with a real adapter
-      // registered — see the dedicated assertions for each below — so this
-      // is the one remaining engine for which that risk still applies.)
-      assert.deepEqual(models.selectionState(bundled('antigravity')), { state: 'none' });
-      assert.equal(models.checkSelection(bundled('antigravity'), 'gemini-3.1-pro-high', cache(LISTED)).code, 'ENGINE_HAS_NO_MODELS');
+    it('Antigravity offers its live agy-models-cli roster, confirmable only via the async entry points (#3440)', () => {
+      // #3440: a real `models` block here is safe NOW because
+      // `lib/profile-reconciler.js` registers a real, observation-only
+      // adapter for this engine (`ANTIGRAVITY_ADAPTER`) — closing the
+      // exact UNSUPPORTED_ENGINE/held-forever gap this test used to name
+      // ("Giving this engine a real `models` block... would have been a
+      // live admission-lock regression"). See
+      // `test/engine-models-antigravity-and-migrations.test.js` for the
+      // adapter's own dedicated regression-fix coverage.
+      const antigravity = bundled('antigravity');
+      assert.deepEqual(models.selectionState(antigravity), { state: 'ok' });
+      assert.ok(antigravity.models.offered.includes('gemini-4-neon-high'));
+      assert.equal(antigravity.models.flag, '--model');
+      assert.equal(antigravity.models.roster.source, 'agy-models-cli');
+      // The roster source is async-only (a subprocess) — the SYNC
+      // `checkSelection` cannot read it (see `roster()`'s own refusal) and
+      // reports ROSTER_UNAVAILABLE rather than crash; `checkSelectionAsync`
+      // is this engine's real confirmation path.
+      assert.equal(models.checkSelection(antigravity, 'gemini-4-neon-high').code, 'ROSTER_UNAVAILABLE');
+      assert.ok(require('../lib/profile-reconciler').getAdapter('antigravity'), 'a models block with no adapter is the exact regression this test once guarded against');
     });
 
     // #3214: Claude now offers a static-list roster (its `--model` flag
     // takes a fixed set of aliases/ids, not an account-queried one — see
     // the dedicated describe block below), so it joins Codex as the second
     // engine with an `ok` models block. #3367/#3368/#3369 add grok and
-    // aider, each with their own dedicated assertions below (and a
-    // registered `lib/profile-reconciler.js` adapter — see the Antigravity
-    // test above for why that pairing matters).
+    // aider, and #3440 adds antigravity, each with their own dedicated
+    // assertions (and a registered `lib/profile-reconciler.js` adapter —
+    // see the Antigravity test above for why that pairing matters).
     it('every other engine offers none either', () => {
-      for (const id of ids.filter((i) => !['codex', 'claude', 'aider', 'grok'].includes(i))) {
+      for (const id of ids.filter((i) => !['codex', 'claude', 'aider', 'grok', 'antigravity'].includes(i))) {
         assert.deepEqual(models.selectionState(bundled(id)), { state: 'none' }, id);
       }
     });

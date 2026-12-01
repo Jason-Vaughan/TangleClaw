@@ -56,6 +56,16 @@
       }
     }
   },
+  "defaults": {
+    "standard": "grok-4.7",
+    "lightweight": "grok-4.7",
+    "minimum": "grok-4.7",
+    "evidence": {
+      "verifiedOn": null,
+      "source": "#3440: grok-4.7 is this profile's only offered model, so every tier names it — not a capability judgment, just the only valid choice until a second model is offered."
+    }
+  },
+  "migrations": {},
   "capabilities": {
     "launchSequence": { "supported": true },
     "supportsSlashCommands": true,
