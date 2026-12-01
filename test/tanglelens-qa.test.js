@@ -1064,11 +1064,19 @@ describe('tanglelens audience Q&A (#3431)', () => {
 
 describe('audience door through the real request handler (#3431)', () => {
   const store = require('../lib/store');
+  const hostInventory = require('../lib/host-inventory');
   const { handleRequest } = require('../server');
   let tempDir;
   let prevBase;
+  let realExec;
 
   before(() => {
+    // The request path probes overlay DNS. The Medium guard refuses that
+    // child_process call even though the product catches it, so the suite
+    // answers the probe itself: no name, and no live tailscale status.
+    realExec = hostInventory._internal.execSync;
+    hostInventory._internal.execSync = () => JSON.stringify({ BackendState: 'NeedsLogin', Self: {} });
+    hostInventory._resetForTest();
     prevBase = store._getBasePath();
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-qa-door-'));
     store.close();
@@ -1080,6 +1088,8 @@ describe('audience door through the real request handler (#3431)', () => {
   });
 
   after(() => {
+    hostInventory._internal.execSync = realExec;
+    hostInventory._resetForTest();
     store.close();
     store._setBasePath(prevBase);
     fs.rmSync(tempDir, { recursive: true, force: true });
