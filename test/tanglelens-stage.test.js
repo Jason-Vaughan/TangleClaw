@@ -444,11 +444,91 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(text(stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
     stage.root.querySelector('.tanglelens-prev').dispatch('click');
     const rolled = sent[sent.length - 1];
+    assert.equal(rolled.epoch, 1);
     assert.equal(rolled.revision, 1);
     assert.equal(rolled.lamport, 1);
     assert.equal(rolled.writerId, 'aaa');
+    assert.equal(Number.isSafeInteger(rolled.epoch), true);
     assert.equal(Number.isSafeInteger(rolled.revision), true);
     stage.destroy();
+  });
+
+  it('rolls the epoch at the clock ceiling so both peers leave the old tuple', () => {
+    const hub = channelHub();
+    const ceiling = Number.MAX_SAFE_INTEGER - 1;
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory, writerId: 'aaa' });
+    const audience = mount(G, 'audience', { channelFactory: hub.factory, writerId: 'bbb' });
+    const sender = hub.factory();
+    const atCeiling = {
+      epoch: 4,
+      revision: ceiling,
+      lamport: ceiling,
+      writerId: 'zzz',
+      sceneIndex: 0
+    };
+    sender.postMessage(atCeiling);
+    [presenter, audience].forEach((entry) => {
+      const state = entry.stage.getState();
+      assert.equal(state.epoch, 4);
+      assert.equal(state.revision, ceiling);
+      assert.equal(state.lamport, ceiling);
+      assert.equal(state.sceneIndex, 0);
+    });
+    sender.postMessage({ epoch: 1e21, revision: 1, lamport: 1, writerId: 'zzz', sceneIndex: 2 });
+    sender.postMessage({
+      epoch: Number.MAX_SAFE_INTEGER,
+      revision: 1,
+      lamport: 1,
+      writerId: 'zzz',
+      sceneIndex: 2
+    });
+    assert.equal(presenter.stage.getState().epoch, 4);
+    assert.equal(text(audience.stage.root, '.tanglelens-headline'), 'Grounded evidence on the shared screen');
+    presenter.stage.root.querySelector('.tanglelens-next').dispatch('click');
+    const sent = hub.channels[0].sent[0];
+    assert.equal(sent.epoch, 5);
+    assert.equal(sent.revision, 1);
+    [presenter, audience].forEach((entry) => {
+      const state = entry.stage.getState();
+      assert.equal(state.epoch, 5);
+      assert.equal(state.revision, 1);
+      assert.equal(state.lamport, 1);
+      assert.equal(state.writerId, 'aaa');
+      assert.equal(state.sceneIndex, 1);
+      assert.equal(text(entry.stage.root, '.tanglelens-headline'), 'A citation has to name evidence the index actually holds');
+    });
+    sender.postMessage(atCeiling);
+    assert.equal(audience.stage.getState().epoch, 5);
+    assert.equal(audience.stage.getState().sceneIndex, 1);
+    assert.equal(presenter.stage.getState().sceneIndex, 1);
+
+    const stuckSent = [];
+    const listeners = [];
+    const stuck = mount(G, 'presenter', {
+      writerId: 'aaa',
+      channelFactory() {
+        return {
+          postMessage(data) { stuckSent.push(JSON.parse(JSON.stringify(data))); },
+          addEventListener(type, fn) {
+            if (type === 'message') listeners.push(fn);
+          },
+          close() {}
+        };
+      }
+    });
+    listeners.forEach((fn) => fn({
+      data: { epoch: ceiling, revision: ceiling, lamport: ceiling, writerId: 'zzz', sceneIndex: 2 }
+    }));
+    assert.equal(stuck.stage.getState().epoch, ceiling);
+    stuck.stage.root.querySelector('.tanglelens-prev').dispatch('click');
+    assert.equal(stuckSent.length, 0);
+    assert.equal(stuck.stage.getState().epoch, ceiling);
+    assert.equal(stuck.stage.getState().revision, ceiling);
+    assert.equal(stuck.stage.getState().sceneIndex, 2);
+    assert.equal(text(stuck.stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
+    presenter.stage.destroy();
+    audience.stage.destroy();
+    stuck.stage.destroy();
   });
 
   it('applies an authoritative relay snapshot the local tuple would otherwise ignore', async () => {
@@ -487,6 +567,8 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     const sender = hub.factory();
     const before = text(audience.stage.root, '.tanglelens-headline');
     sender.postMessage({ revision: 1e21, lamport: 1, writerId: 'z', sceneIndex: 2 });
+    sender.postMessage({ epoch: 1e21, revision: 2, lamport: 1, writerId: 'z', sceneIndex: 2 });
+    sender.postMessage({ epoch: Number.MAX_SAFE_INTEGER, revision: 2, lamport: 1, writerId: 'z', sceneIndex: 2 });
     assert.equal(text(audience.stage.root, '.tanglelens-headline'), before);
     const scenes = [];
     for (let i = 0; i < 40; i += 1) {

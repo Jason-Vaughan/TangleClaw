@@ -14,10 +14,12 @@
  * `canonical: true` adopts that revision even when it does not win the
  * local tuple. A 404, a network error, or a missing EventSource leaves the
  * channel in charge. Incoming tuples are compared with the last applied
- * (revision, lamport, writerId), not the window's own writer id, so three
- * writers converge. A clock at Number.MAX_SAFE_INTEGER is rejected, and a
- * local publish at the ceiling rolls to 1 instead of emitting an unsafe
- * integer. Speaker notes, talk-track cues, and non-public citation URLs
+ * (epoch, revision, lamport, writerId), not the window's own writer id, so
+ * three writers converge. A clock at Number.MAX_SAFE_INTEGER is rejected. A
+ * local publish at the revision ceiling starts the next epoch at revision 1,
+ * which peers holding the old ceiling still accept. An epoch that is not a
+ * safe integer at or below that ceiling is ignored. Speaker notes, talk-track
+ * cues, and non-public citation URLs
  * are never put on the wire. A public citation keeps its origin and path
  * only; the query string and fragment are removed before publish.
  */
@@ -494,10 +496,11 @@
 
     const writerId = sanitizeWriterId(options.writerId) || mintWriterId();
     const model = {
+      epoch: 0,
       revision: 0,
       lamport: 0,
       writerId: writerId,
-      applied: { revision: 0, lamport: 0, writerId: writerId },
+      applied: { epoch: 0, revision: 0, lamport: 0, writerId: writerId },
       sceneIndex: 0,
       spotlight: null,
       pushedAnswer: null,
@@ -687,6 +690,7 @@
     function go(index) {
       const next = clampIndex(index);
       if (next === model.sceneIndex && model.revision > 0) return;
+      if (!followingClock()) return;
       model.sceneIndex = next;
       model.pushedAnswer = null;
       if (answerInput) answerInput.value = current().answer || '';
@@ -708,6 +712,7 @@
     function pushAnswer() {
       const text = answerInput && answerInput.value ? String(answerInput.value).trim() : '';
       if (!text) return;
+      if (!followingClock()) return;
       model.pushedAnswer = {
         text: clip(text, MAX_TEXT),
         citations: [],
@@ -729,6 +734,7 @@
         : null;
       const target = picked || (items[0] ? { chartId: chart.id, key: String(items[0].key) } : null);
       if (!target) return;
+      if (!followingClock()) return;
       model.spotlight = {
         chartId: String(target.chartId || chart.id || ''),
         key: String(target.key),
@@ -741,6 +747,7 @@
      * @returns {void}
      */
     function resetCanvas() {
+      if (!followingClock()) return;
       model.spotlight = null;
       model.pushedAnswer = null;
       model.picked = null;
@@ -793,6 +800,7 @@
      */
     function publicState() {
       return {
+        epoch: model.applied.epoch,
         revision: model.applied.revision,
         lamport: model.applied.lamport,
         writerId: model.applied.writerId,
@@ -813,19 +821,42 @@
     }
 
     /**
-     * @returns {void}
+     * Next tuple a local publish would emit.
+     * @returns {{epoch: number, revision: number, lamport: number, writerId: string}|null}
+     *   Null when the next epoch would pass the safe-integer ceiling.
+     */
+    function followingClock() {
+      let epoch = model.epoch;
+      let revision = model.revision;
+      let lamport = model.lamport;
+      if (revision >= CLOCK_MAX || lamport >= CLOCK_MAX) {
+        if (epoch >= CLOCK_MAX) return null;
+        epoch += 1;
+        revision = 0;
+        lamport = 0;
+      }
+      return { epoch: epoch, revision: revision + 1, lamport: lamport + 1, writerId: model.writerId };
+    }
+
+    /**
+     * @returns {boolean} False when the next epoch would leave the safe integer range.
      */
     function publish() {
-      if (model.revision >= CLOCK_MAX || model.lamport >= CLOCK_MAX) {
-        model.revision = 0;
-        model.lamport = 0;
-      }
-      model.revision += 1;
-      model.lamport += 1;
-      model.applied = { revision: model.revision, lamport: model.lamport, writerId: model.writerId };
+      const clock = followingClock();
+      if (!clock) return false;
+      model.epoch = clock.epoch;
+      model.revision = clock.revision;
+      model.lamport = clock.lamport;
+      model.applied = {
+        epoch: clock.epoch,
+        revision: clock.revision,
+        lamport: clock.lamport,
+        writerId: clock.writerId
+      };
       const state = announce();
       render();
       postRelay(state);
+      return true;
     }
 
     /**
@@ -863,23 +894,26 @@
 
     /**
      * @param {object} state
-     * @returns {{revision: number, lamport: number, writerId: string}|null}
+     * @returns {{epoch: number, revision: number, lamport: number, writerId: string}|null}
      */
     function clockOf(state) {
+      const epoch = !state || state.epoch == null ? 0 : safeInt(state.epoch);
+      if (epoch == null) return null;
       const revision = safeInt(state && state.revision);
       if (revision == null) return null;
       const lamport = state.lamport == null ? 0 : safeInt(state.lamport);
       if (lamport == null) return null;
-      return { revision: revision, lamport: lamport, writerId: sanitizeWriterId(state.writerId) };
+      return { epoch: epoch, revision: revision, lamport: lamport, writerId: sanitizeWriterId(state.writerId) };
     }
 
     /**
-     * Higher revision wins. Equal revisions use lamport, then writerId.
-     * @param {{revision: number, lamport: number, writerId: string}} next
-     * @param {{revision: number, lamport: number, writerId: string}} prev
+     * Higher epoch wins. Equal epochs use revision, then lamport, then writerId.
+     * @param {{epoch: number, revision: number, lamport: number, writerId: string}} next
+     * @param {{epoch: number, revision: number, lamport: number, writerId: string}} prev
      * @returns {boolean}
      */
     function newer(next, prev) {
+      if (next.epoch !== prev.epoch) return next.epoch > prev.epoch;
       if (next.revision !== prev.revision) return next.revision > prev.revision;
       if (next.lamport !== prev.lamport) return next.lamport > prev.lamport;
       return next.writerId > prev.writerId;
@@ -895,9 +929,16 @@
       const clock = clockOf(state);
       if (!clock) return false;
       if (!force && !newer(clock, model.applied)) return false;
+      const sameEpoch = clock.epoch === model.epoch;
+      model.epoch = clock.epoch;
       model.revision = clock.revision;
-      model.lamport = Math.max(model.lamport, clock.lamport);
-      model.applied = { revision: clock.revision, lamport: clock.lamport, writerId: clock.writerId };
+      model.lamport = sameEpoch ? Math.max(model.lamport, clock.lamport) : clock.lamport;
+      model.applied = {
+        epoch: clock.epoch,
+        revision: clock.revision,
+        lamport: clock.lamport,
+        writerId: clock.writerId
+      };
       if (Array.isArray(state.scenes) && state.scenes.length) {
         const previous = model.scenes;
         model.scenes = take(state.scenes, MAX_SCENES).map((scene) => {
