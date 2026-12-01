@@ -1564,7 +1564,8 @@
     }
 
     /**
-     * Replace the deck with the meetup preset and open its public join code.
+     * Replace the deck with the meetup preset. The join code comes from the
+     * relay, so this does not open a session or draw a QR by itself.
      * @returns {void}
      */
     function loadMeetup() {
@@ -1578,7 +1579,7 @@
       model.pushedAnswer = null;
       model.picked = null;
       model.qaSpotlight = null;
-      model.qaSession = { code: 'MEETUP', qrMode: 'corner', open: true };
+      model.qaSession = null;
       if (answerInput) answerInput.value = current().answer || '';
       publish();
     }

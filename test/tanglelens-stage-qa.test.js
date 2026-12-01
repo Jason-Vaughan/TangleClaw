@@ -277,6 +277,20 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
     assert.equal(presenter.stage.root.querySelectorAll('.tanglelens-thumb').length, 3);
     presenter.stage.root.querySelector('.tanglelens-preset').dispatch('click');
     assert.equal(presenter.stage.root.querySelectorAll('.tanglelens-thumb').length, 8);
+    assert.equal(audience.stage.root.querySelector('.tanglelens-qr'), null);
+    assert.equal(audience.stage.getState().qaSession, null);
+    assert.equal(JSON.stringify(audience.stage.getState()).includes('/qa/'), false);
+    const sender = hub.factory();
+    const revision = audience.stage.getState().revision + 1;
+    sender.postMessage({
+      epoch: audience.stage.getState().epoch,
+      revision: revision,
+      lamport: revision,
+      writerId: 'zzz',
+      qaSession: { code: 'MEETUP', qrMode: 'corner', open: true }
+    });
+    assert.equal(text(audience.stage.root, '.tanglelens-qr-url'), 'https://example.test/qa/MEETUP');
+    assert.ok(audience.stage.root.querySelector('.is-corner'));
     assert.equal(text(presenter.stage.root, '.tanglelens-notes'), 'Welcome the room. Do not read this note to the audience.');
     assert.equal(audience.stage.root.text.includes('Welcome the room'), false);
     assert.equal(audience.stage.root.text.includes('Do not read this note'), false);
@@ -438,11 +452,13 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
     });
     stage.root.querySelector('.tanglelens-preset').dispatch('click');
     stage.root.querySelector('.tanglelens-qr-hidden').dispatch('click');
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(posts.length, 2);
     const wire = JSON.stringify(posts[0].body);
     assert.equal(wire.includes('Welcome the room'), false);
-    assert.equal(wire.includes('https://example.test/qa/MEETUP'), true);
+    assert.equal(posts[0].body.state.qaSession, null);
+    assert.equal(wire.includes('/qa/'), false);
     assert.equal(wire.includes('/dashboard'), false);
     posts[1].resolve(ack(4, {
       status: 'approved',
