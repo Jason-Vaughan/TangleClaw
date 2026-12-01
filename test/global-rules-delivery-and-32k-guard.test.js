@@ -345,6 +345,58 @@ describe('post-edit global-rules carrier auto-sync (#3453)', () => {
     fs.rmSync(projPath, { recursive: true, force: true });
     assert.doesNotThrow(() => rulesRefresh.refreshGlobalRulesCarriers());
   });
+
+  it('#3453 PRR-A W1 — a vanished-path project still gets its own row AND its active session is still checked for staleness', () => {
+    const projPath = fs.mkdtempSync(path.join(base, 'proj-vanish-session-'));
+    const proj = store.projects.create({ name: `vanish-session-${Date.now()}`, path: projPath, engine: 'claude' });
+    // A live active session recorded for this project BEFORE its path
+    // vanished — the exact shape a project whose checkout moved/was deleted
+    // but whose session row is still live would have.
+    store.sessions.start({
+      projectId: proj.id,
+      engineId: 'claude',
+      launchSequence: {
+        launchId: `test-launch-vanish-${Date.now()}`,
+        pageBudget: 4000,
+        applicability: 'not-applicable',
+        notApplicableReason: 'test fixture',
+        preflight: { verdict: 'ok' },
+        sourceManifest: { globalRulesHash: 'not-the-real-digest', globalRulesDigestShort: 'not-the-rea' },
+        steps: []
+      }
+    });
+    fs.rmSync(projPath, { recursive: true, force: true });
+    const result = rulesRefresh.refreshGlobalRulesCarriers();
+    const row = result.projects.find((p) => p.projectId === proj.id);
+    assert.ok(row, 'a project with a vanished path must still get its own row, not be silently dropped');
+    assert.equal(row.status, 'path-missing');
+    const stale = result.staleSessions.find((s) => s.projectId === proj.id);
+    assert.ok(stale, 'the vanished-path project\'s active session must still be reported stale, not skipped along with carrier regeneration');
+    assert.equal(stale.reason, 'mismatch');
+  });
+
+  it('#3453 PRR-A W2 — _refreshOneCarrier never reports "regenerated" when writeEngineConfig itself declines the write (written: false, skipped: true, error: null)', () => {
+    const projPath = fs.mkdtempSync(path.join(base, 'proj-skip-'));
+    // `configFormat` truthy (so _refreshOneCarrier's own `!engineProfile.configFormat`
+    // guard does not short-circuit before ever calling writeEngineConfig) but with
+    // no `filename` — writeEngineConfig's OWN guard then declines with
+    // `{written: false, skipped: true, skipReason, error: null}`. This is the exact
+    // falsy-error/falsy-written combination PRR-A flagged: the pre-fix code read the
+    // falsy `result.error` alone as evidence of success.
+    const proj = store.projects.create({ name: `skip-${Date.now()}`, path: projPath, engine: 'test-no-filename-engine' });
+    const originalGet = store.engines.get;
+    store.engines.get = (id) => (id === 'test-no-filename-engine' ? { id, configFormat: {} } : originalGet(id));
+    try {
+      const result = rulesRefresh.refreshGlobalRulesCarriers();
+      const row = result.projects.find((p) => p.projectId === proj.id);
+      assert.ok(row);
+      assert.notEqual(row.status, 'regenerated', 'a declined write must never be reported as regenerated');
+      assert.equal(row.status, 'skipped');
+      assert.match(row.error, /no config file/);
+    } finally {
+      store.engines.get = originalGet;
+    }
+  });
 });
 
 describe('Master Hard-rule vs. accessLevel contradiction detector (#3453)', () => {
