@@ -13757,7 +13757,12 @@
     }
     const init = { method: verb, credentials: 'same-origin', headers };
     if (verb !== 'GET' && payload !== undefined) init.body = JSON.stringify(payload);
-    const response = await global.fetch(url, init);
+    let response = null;
+    try {
+      response = await global.fetch(url, init);
+    } catch (err) { // prawduct:allow prawduct/broad-except -- a dropped network is a failed call, not a thrown action
+      return { status: 0, body: null };
+    }
     let body = null;
     try {
       body = typeof response.json === 'function' ? await response.json() : null;

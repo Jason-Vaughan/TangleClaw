@@ -315,7 +315,7 @@ describe('presenter Q&A console (#3432)', () => {
       if (payload && payload.action === 'dismiss') {
         return { status: 200, body: { question: verified({ status: 'dismissed' }) } };
       }
-      if (url.endsWith('/stage-state')) return { status: 200, body: { revision: 2 } };
+      if (url.endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
       return { status: 500, body: {} };
     });
     await deck.refresh();
@@ -328,6 +328,187 @@ describe('presenter Q&A console (#3432)', () => {
     await deck.dismiss('q1');
     const cleared = calls.filter((call) => call.url.endsWith('/stage-state')).pop();
     assert.equal(cleared.payload.state.qaSpotlight, null);
+  });
+
+  it('retries a rejected dismiss clear without publishing the dismissed card', async () => {
+    let dismissedOnServer = false;
+    let blockClear = false;
+    const { deck, calls, body } = await mount(async (method, url, payload) => {
+      if (method === 'GET') {
+        const status = dismissedOnServer ? 'dismissed' : 'pending_review';
+        return { status: 200, body: { questions: [verified({ status })] } };
+      }
+      if (payload && payload.action === 'approve_and_project') {
+        return { status: 200, body: { question: verified({ status: 'approved' }) } };
+      }
+      if (payload && payload.action === 'dismiss') {
+        dismissedOnServer = true;
+        return { status: 200, body: { question: verified({ status: 'dismissed' }) } };
+      }
+      if (url.endsWith('/stage-state')) {
+        return blockClear ? { status: 503, body: {} } : { status: 200, body: { state: payload.state } };
+      }
+      return { status: 500, body: {} };
+    });
+    await deck.refresh();
+    await deck.approveAndProject('q1');
+    blockClear = true;
+    const beforeDismiss = calls.length;
+    await deck.dismiss('q1');
+    const failed = calls.slice(beforeDismiss).filter((call) => call.url.endsWith('/stage-state'));
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].payload.state.qaSpotlight, null);
+    assert.equal(JSON.stringify(failed[0].payload).includes('Gate pass rate'), false);
+    assert.equal(failed[0].payload.state.scenes[0].title, 'Show');
+    assert.equal(Object.prototype.hasOwnProperty.call(failed[0].payload.state.scenes[0], 'notes'), false);
+    const rejected = body.querySelector('[data-qa-status]').textContent;
+    assert.match(rejected, /rejected/);
+    assert.equal(rejected.includes('Card dismissed'), false);
+    await deck.refresh();
+    assert.equal(body.querySelector('[data-qa-id="q1"]').getAttribute('data-qa-kind'), 'dismissed');
+    assert.equal(body.querySelector('[data-qa-retry-clear]').getAttribute('data-qa-pending-clear'), 'q1');
+    blockClear = false;
+    const moderates = () => calls.filter((call) => call.payload && call.payload.action === 'dismiss').length;
+    assert.equal(moderates(), 1);
+    await deck.retryClear();
+    assert.equal(moderates(), 1);
+    const retried = calls.filter((call) => call.url.endsWith('/stage-state')).pop();
+    assert.equal(retried.payload.state.qaSpotlight, null);
+    assert.equal(JSON.stringify(retried.payload).includes('Gate pass rate'), false);
+    assert.equal(body.querySelector('[data-qa-status]').textContent, 'Card dismissed.');
+    assert.equal(body.querySelector('[data-qa-retry-clear]').getAttribute('data-qa-pending-clear'), '');
+  });
+
+  it('keeps an unsaved draft and operator note across a poll', async () => {
+    const { deck, calls, body } = await mount(async (method) => {
+      if (method === 'GET') return { status: 200, body: { questions: [verified()] } };
+      return { status: 500, body: {} };
+    });
+    await deck.refresh();
+    body.querySelector('[data-qa-editor]').value = 'still typing';
+    body.querySelector('[data-qa-note]').value = 'speaker-only aside';
+    await deck.refresh();
+    assert.equal(body.querySelector('[data-qa-editor]').value, 'still typing');
+    assert.equal(body.querySelector('[data-qa-note]').value, 'speaker-only aside');
+    assert.equal(JSON.stringify(calls).includes('speaker-only aside'), false);
+    assert.equal(JSON.stringify(calls).includes('still typing'), false);
+  });
+
+  it('does not claim success when a 200 omits or mismatches the Q&A fields', async () => {
+    let mode = 'strip';
+    const { deck, calls, body } = await mount(async (method, url, payload) => {
+      if (method === 'GET') {
+        const status = mode === 'stale' ? 'dismissed' : 'pending_review';
+        return { status: 200, body: { questions: [verified({ status })] } };
+      }
+      if (payload && payload.action === 'approve_and_project') {
+        return { status: 200, body: { question: verified({ status: 'approved' }) } };
+      }
+      if (payload && payload.action === 'dismiss') {
+        mode = 'stale';
+        return { status: 200, body: { question: verified({ status: 'dismissed' }) } };
+      }
+      if (url.endsWith('/stage-state')) {
+        if (mode === 'echo') return { status: 200, body: { state: payload.state } };
+        if (mode === 'stale') {
+          return {
+            status: 200,
+            body: { state: Object.assign({}, payload.state, { qaSpotlight: { id: 'q1', status: 'approved', answer: 'still live' } }) }
+          };
+        }
+        return { status: 200, body: { state: { sceneIndex: 0, scenes: [] } } };
+      }
+      return { status: 500, body: {} };
+    });
+    await deck.refresh();
+    await deck.approveAndProject('q1');
+    assert.equal(body.querySelector('[data-qa-id="q1"]').getAttribute('data-qa-kind'), 'review');
+    assert.equal(body.querySelector('[data-qa-status]').textContent.includes('on the stage'), false);
+    mode = 'echo';
+    await deck.approveAndProject('q1');
+    assert.match(body.querySelector('[data-qa-status]').textContent, /on the stage/);
+    await deck.dismiss('q1');
+    assert.equal(body.querySelector('[data-qa-status]').textContent.includes('Card dismissed'), false);
+    assert.equal(body.querySelector('[data-qa-retry-clear]').getAttribute('data-qa-pending-clear'), 'q1');
+    const last = calls.filter((call) => call.url.endsWith('/stage-state')).pop();
+    assert.equal(last.payload.state.qaSpotlight, null);
+    assert.equal(JSON.stringify(last.payload).includes('still live'), false);
+  });
+
+  it('does not claim a projection when the stage write rejects', async () => {
+    const { deck, body } = await mount(async (method, url, payload) => {
+      if (method === 'GET') return { status: 200, body: { questions: [verified()] } };
+      if (payload && payload.action === 'approve_and_project') {
+        return { status: 200, body: { question: verified({ status: 'approved' }) } };
+      }
+      if (url.endsWith('/stage-state')) throw new Error('offline');
+      return { status: 500, body: {} };
+    });
+    await deck.refresh();
+    await deck.approveAndProject('q1');
+    assert.equal(body.querySelector('[data-qa-id="q1"]').getAttribute('data-qa-kind'), 'review');
+    const status = body.querySelector('[data-qa-status]').textContent;
+    assert.match(status, /rejected|did not answer/);
+    assert.equal(status.includes('on the stage'), false);
+  });
+
+  it('prefers the current report id and keeps a storage failure visible', async () => {
+    const qa = loadQa();
+    const key = 'tanglelens-qa-session';
+    const saved = {};
+    saved[key] = JSON.stringify({ code: 'OLDCOD', status: 'open', reportId: 'stale-report', qrMode: 'corner' });
+    const storage = {
+      getItem(name) { return Object.prototype.hasOwnProperty.call(saved, name) ? saved[name] : null; },
+      setItem() { throw new Error('QuotaExceededError'); },
+      removeItem() { throw new Error('QuotaExceededError'); }
+    };
+    const calls = [];
+    const { doc, body } = documentStub();
+    const deck = qa.tcCreatePresenterQa({
+      document: doc,
+      mount: body,
+      storage,
+      reportId: 'v6.7.5',
+      every() { return 1; },
+      cancel() {},
+      readStage: async () => ({ sceneIndex: 0, scenes: [] }),
+      request: async (method, url, payload) => {
+        calls.push({ method, url, payload });
+        if (method === 'POST' && String(url).endsWith('/qa/session')) {
+          return { status: 201, body: { code: 'ABCDEF', status: 'open' } };
+        }
+        if (String(url).endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
+        if (method === 'GET') return { status: 404, body: { code: 'NO_SESSION' } };
+        return { status: 500, body: {} };
+      }
+    });
+    assert.equal(body.querySelector('[data-qa-report]').value, 'v6.7.5');
+    assert.equal(body.querySelector('[data-qa-session]').textContent.includes('OLDCOD'), false);
+    assert.equal(body.querySelector('[data-qa-qr-mode="corner"]').getAttribute('aria-pressed'), 'true');
+    const kept = qa.tcCreatePresenterQa({
+      document: doc,
+      mount: body,
+      storage: {
+        getItem(name) { return Object.prototype.hasOwnProperty.call(saved, name) ? saved[name] : null; },
+        setItem() {},
+        removeItem() {}
+      },
+      reportId: '',
+      every() { return 1; },
+      cancel() {},
+      request: async () => ({ status: 404, body: {} })
+    });
+    assert.ok(kept);
+    const reports = body.querySelectorAll('[data-qa-report]');
+    assert.equal(reports[reports.length - 1].value, 'stale-report');
+    const sessions = body.querySelectorAll('[data-qa-session]');
+    assert.equal(sessions[sessions.length - 1].textContent.includes('OLDCOD'), true);
+    await deck.toggleSession();
+    assert.equal(calls[0].payload.action, 'create');
+    assert.equal(calls[0].payload.reportId, 'v6.7.5');
+    const status = body.querySelector('[data-qa-status]').textContent;
+    assert.match(status, /refused to store/);
+    assert.equal(status.includes('on the stage'), false);
   });
 
   it('keeps a relay rejection visible and does not claim the card is on stage', async () => {
@@ -367,7 +548,7 @@ describe('presenter Q&A console (#3432)', () => {
         if (approve) return { status: 409, body: { code: 'GROUNDING_REQUIRED' } };
         return { status: 200, body: { question: verified({ status: 'approved' }) } };
       }
-      if (url.endsWith('/stage-state')) return { status: 200, body: { revision: 3 } };
+      if (url.endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
       return { status: 500, body: {} };
     }, stage);
     await deck.refresh();
@@ -577,5 +758,51 @@ describe('presenter mount hook (#3432)', () => {
     assert.equal(post.init.headers['X-CSRF-Token'], 'csrf-secret');
     assert.equal(String(post.init.body).includes('csrf-secret'), false);
     assert.equal(JSON.parse(post.init.body).reportId, 'v6.7.5');
+  });
+
+  it('turns a rejected audience fetch into a visible open failure', async () => {
+    const qa = loadQa();
+    qa.fetch = () => Promise.reject(new Error('offline'));
+    const { doc, body } = documentStub();
+    const deck = qa.tcCreatePresenterQa({
+      document: doc,
+      mount: body,
+      reportId: 'v6.7.5',
+      every() { return 1; },
+      cancel() {}
+    });
+    await deck.toggleSession();
+    const status = body.querySelector('[data-qa-status]').textContent;
+    assert.match(status, /did not open/);
+    assert.equal(status.includes('on the stage'), false);
+  });
+
+  it('mounts the console when localStorage throws and the shell passes null', () => {
+    const sandbox = { console, URL };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    sandbox.setInterval = () => 1;
+    sandbox.clearInterval = () => {};
+    sandbox.location = { search: '?tanglelens=audience' };
+    let reads = 0;
+    Object.defineProperty(sandbox, 'localStorage', {
+      configurable: true,
+      get() {
+        reads += 1;
+        throw new Error('SecurityError');
+      }
+    });
+    vm.createContext(sandbox);
+    vm.runInContext(QA_SRC, sandbox);
+    const { doc } = documentStub();
+    sandbox.document = doc;
+    const stage = element('div');
+    stage.attrs.set('id', 'tanglelensStage');
+    doc.register('tanglelensStage', stage);
+    sandbox.location = { search: '?tanglelens=presenter' };
+    vm.runInContext(SHELL_SRC, sandbox);
+    const root = stage.children.find((child) => child.getAttribute('class') === 'tanglelens-presenter-qa');
+    assert.ok(root);
+    assert.equal(reads, 1);
   });
 });

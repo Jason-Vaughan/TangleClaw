@@ -274,7 +274,12 @@
     }
     const init = { method: verb, credentials: 'same-origin', headers };
     if (verb !== 'GET' && payload !== undefined) init.body = JSON.stringify(payload);
-    const response = await global.fetch(url, init);
+    let response = null;
+    try {
+      response = await global.fetch(url, init);
+    } catch (err) { // prawduct:allow prawduct/broad-except -- a dropped network is a failed call, not a thrown action
+      return { status: 0, body: null };
+    }
     let body = null;
     try {
       body = typeof response.json === 'function' ? await response.json() : null;
@@ -301,6 +306,36 @@
   }
 
   /**
+   * Whether two stage session projections are the same public triple.
+   * @param {object|null} sent
+   * @param {*} got
+   * @returns {boolean}
+   */
+  function sameQaSession(sent, got) {
+    if (sent == null) return got == null;
+    if (!got || typeof got !== 'object' || Array.isArray(got)) return false;
+    return got.code === sent.code && got.qrMode === sent.qrMode && got.status === sent.status;
+  }
+
+  /**
+   * The canonical stage body repeats the Q&A fields this deck just sent.
+   * A 200 that omits them, or returns a different card, is not a publish.
+   * @param {object} sent
+   * @param {object|null} body
+   * @returns {boolean}
+   */
+  function stageEchoes(sent, body) {
+    const state = body && body.state;
+    if (!sent || !state || typeof state !== 'object' || Array.isArray(state)) return false;
+    if (!Object.prototype.hasOwnProperty.call(state, 'qaSession')) return false;
+    if (!Object.prototype.hasOwnProperty.call(state, 'qaSpotlight')) return false;
+    if (!sameQaSession(sent.qaSession, state.qaSession)) return false;
+    if (sent.qaSpotlight == null) return state.qaSpotlight == null;
+    if (!state.qaSpotlight || typeof state.qaSpotlight !== 'object') return false;
+    return state.qaSpotlight.id === sent.qaSpotlight.id && state.qaSpotlight.status === 'approved';
+  }
+
+  /**
    * @param {Document} doc
    * @param {string} tag
    * @param {Object<string, string>} [attrs]
@@ -317,6 +352,26 @@
   }
 
   /**
+   * The store the caller named, including an explicit null.
+   * A missing option falls back to localStorage. A throwing getter is no store.
+   * @param {object} opts
+   * @returns {Storage|null}
+   */
+  function presenterStore(opts) {
+    if (opts && Object.prototype.hasOwnProperty.call(opts, 'storage')) {
+      const given = opts.storage;
+      return given && typeof given.getItem === 'function' ? given : null;
+    }
+    try {
+      const storage = global.localStorage;
+      if (storage && typeof storage.getItem === 'function') return storage;
+    } catch (err) { // prawduct:allow prawduct/broad-except -- blocked storage is no persistence, not a crash
+      return null;
+    }
+    return null;
+  }
+
+  /**
    * Build and own the moderation deck.
    * `request(method, url, body)` resolves `{status, body}`.
    * `readStage` resolves the current public stage state, or null.
@@ -329,23 +384,29 @@
     if (!doc || typeof doc.createElement !== 'function') return null;
     const request = typeof opts.request === 'function' ? opts.request : browserRequest;
     const readStage = typeof opts.readStage === 'function' ? opts.readStage : readStageState;
-    const storage = opts.storage || (
-      global.localStorage && typeof global.localStorage.getItem === 'function' ? global.localStorage : null
-    );
+    const storage = presenterStore(opts);
     const every = typeof opts.every === 'function' ? opts.every : (ms, fn) => setInterval(fn, ms);
     const cancel = typeof opts.cancel === 'function' ? opts.cancel : (id) => clearInterval(id);
-    let session = { code: '', status: 'closed', reportId: typeof opts.reportId === 'string' ? opts.reportId : '', qrMode: 'hidden' };
+    const urlReportId = typeof opts.reportId === 'string' ? opts.reportId.trim() : '';
+    let session = { code: '', status: 'closed', reportId: urlReportId, qrMode: 'hidden' };
     let questions = [];
     let spotlight = null;
+    let pendingClearId = '';
+    const draftText = {};
+    const noteText = {};
+    let pinDraft = null;
+    let forgetLocalId = '';
     let timer = null;
     if (storage && typeof storage.getItem === 'function') {
       try {
         const saved = JSON.parse(storage.getItem(STORAGE_KEY) || 'null');
         if (saved && typeof saved === 'object') {
+          const savedReport = typeof saved.reportId === 'string' ? saved.reportId : '';
+          const switched = Boolean(urlReportId) && savedReport !== urlReportId;
           session = {
-            code: typeof saved.code === 'string' ? saved.code : '',
-            status: saved.status === 'open' ? 'open' : 'closed',
-            reportId: typeof saved.reportId === 'string' ? saved.reportId : session.reportId,
+            code: switched ? '' : (typeof saved.code === 'string' ? saved.code : ''),
+            status: switched ? 'closed' : (saved.status === 'open' ? 'open' : 'closed'),
+            reportId: urlReportId || savedReport,
             qrMode: normalizeQrMode(saved.qrMode)
           };
         }
@@ -370,6 +431,14 @@
     root.appendChild(qr);
     const status = el(doc, 'p', { 'data-qa-status': '1', role: 'status' });
     root.appendChild(status);
+    const retry = el(doc, 'button', {
+      type: 'button',
+      'data-qa-retry-clear': '1',
+      'data-qa-pending-clear': '',
+      'aria-hidden': 'true'
+    }, '');
+    retry.addEventListener('click', () => { retryClear(); });
+    root.appendChild(retry);
     const groups = {};
     GROUP_ORDER.forEach((name) => {
       const section = el(doc, 'section', { 'data-qa-group': name });
@@ -394,30 +463,75 @@
      * @returns {void}
      */
     function remember() {
-      if (!storage || typeof storage.setItem !== 'function') return;
-      storage.setItem(STORAGE_KEY, JSON.stringify({
-        code: session.code,
-        status: session.status,
-        reportId: session.reportId,
-        qrMode: session.qrMode
-      }));
+      if (!storage || typeof storage.setItem !== 'function') return true;
+      try {
+        storage.setItem(STORAGE_KEY, JSON.stringify({
+          code: session.code,
+          status: session.status,
+          reportId: session.reportId,
+          qrMode: session.qrMode
+        }));
+        return true;
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a full or blocked store must not throw out of the action
+        setStatus('This browser refused to store the audience session.');
+        return false;
+      }
+    }
+
+    /**
+     * @returns {boolean} Whether the stored session note was removed or was already absent.
+     */
+    function forgetStored() {
+      if (!storage || typeof storage.removeItem !== 'function') return remember();
+      try {
+        storage.removeItem(STORAGE_KEY);
+        return true;
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a blocked store must not throw out of a refresh
+        setStatus('This browser refused to store the audience session.');
+        return false;
+      }
+    }
+
+    /**
+     * One operator call. A rejected promise is a failed call.
+     * @param {string} method
+     * @param {string} url
+     * @param {object} [payload]
+     * @returns {Promise<{status: number, body: object|null}>}
+     */
+    async function ask(method, url, payload) {
+      try {
+        const result = await request(method, url, payload);
+        return result || { status: 0, body: null };
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a rejected operator call is a failed action
+        return { status: 0, body: null };
+      }
     }
 
     /**
      * @returns {Promise<boolean>} Whether the relay accepted the projection.
      */
     async function publish() {
-      const current = await readStage();
+      let current = null;
+      try {
+        current = await readStage();
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a rejected stage read publishes nothing
+        current = null;
+      }
       if (!current || typeof current !== 'object') {
         setStatus('Stage relay did not answer. Nothing was published.');
         return false;
       }
-      const body = publishState(current, sessionProjection(session), spotlight);
-      const published = await request('POST', '/api/v6/tanglelens/stage-state', body);
-      if (!published || published.status !== 200) {
+      const clearing = pendingClearId && (!spotlight || spotlight.id === pendingClearId);
+      const projection = clearing ? null : spotlight;
+      const body = publishState(current, sessionProjection(session), projection);
+      const published = await ask('POST', '/api/v6/tanglelens/stage-state', body);
+      if (!published || published.status !== 200 || !stageEchoes(body.state, published.body)) {
         setStatus('Stage relay rejected the update. The audience snapshot was left unchanged.');
         return false;
       }
+      if (projection == null) spotlight = null;
+      pendingClearId = '';
       return true;
     }
 
@@ -433,6 +547,15 @@
       Array.prototype.forEach.call(qr.querySelectorAll('[data-qa-qr-mode]'), (button) => {
         button.setAttribute('aria-pressed', button.getAttribute('data-qa-qr-mode') === session.qrMode ? 'true' : 'false');
       });
+      if (pendingClearId) {
+        retry.textContent = 'Retry clearing the stage';
+        retry.setAttribute('data-qa-pending-clear', pendingClearId);
+        retry.setAttribute('aria-hidden', 'false');
+      } else {
+        retry.textContent = '';
+        retry.setAttribute('data-qa-pending-clear', '');
+        retry.setAttribute('aria-hidden', 'true');
+      }
     }
 
     /**
@@ -473,9 +596,13 @@
       });
       if (group === 'review' || group === 'drafting') {
         const editor = el(doc, 'textarea', { 'data-qa-editor': '1', 'aria-label': 'Edit drafted answer' });
-        editor.value = typeof item.draftAnswerMarkdown === 'string' ? item.draftAnswerMarkdown : '';
+        const typed = Object.prototype.hasOwnProperty.call(draftText, String(item.id))
+          ? draftText[String(item.id)]
+          : null;
+        editor.value = typed != null ? typed : (typeof item.draftAnswerMarkdown === 'string' ? item.draftAnswerMarkdown : '');
         article.appendChild(editor);
         const note = el(doc, 'textarea', { 'data-qa-note': '1', 'aria-label': 'Operator note — stays on this deck' });
+        note.value = Object.prototype.hasOwnProperty.call(noteText, String(item.id)) ? noteText[String(item.id)] : '';
         article.appendChild(note);
         const save = el(doc, 'button', { type: 'button', 'data-qa-save': '1' }, 'Save draft');
         save.addEventListener('click', () => editDraft(String(item.id), editor.value));
@@ -497,7 +624,45 @@
     /**
      * @returns {void}
      */
+    /**
+     * Keep unsaved draft text and the operator note across a repaint.
+     * Both stay in this deck. Neither is sent.
+     * @returns {void}
+     */
+    function captureLocalText() {
+      const articles = root.querySelectorAll('[data-qa-id]');
+      Array.prototype.forEach.call(articles, (article) => {
+        const id = article.getAttribute('data-qa-id');
+        if (!id) return;
+        const editor = article.querySelector('[data-qa-editor]');
+        const note = article.querySelector('[data-qa-note]');
+        if (editor) draftText[id] = editor.value;
+        if (note) noteText[id] = note.value;
+      });
+    }
+
+    /**
+     * @param {string} id
+     * @returns {void}
+     */
+    function dropLocalText(id) {
+      delete draftText[id];
+      delete noteText[id];
+    }
+
+    /**
+     * @returns {void}
+     */
     function paintQueue() {
+      captureLocalText();
+      if (pinDraft) {
+        draftText[pinDraft.id] = pinDraft.value;
+        pinDraft = null;
+      }
+      if (forgetLocalId) {
+        dropLocalText(forgetLocalId);
+        forgetLocalId = '';
+      }
       GROUP_ORDER.forEach((name) => {
         const list = groups[name];
         while (list.firstChild) list.removeChild(list.firstChild);
@@ -513,13 +678,12 @@
      */
     async function refresh() {
       if (typeof request !== 'function') return;
-      const queued = await request('GET', '/api/v6/tanglelens/qa/queue');
+      const queued = await ask('GET', '/api/v6/tanglelens/qa/queue');
       if (!queued || queued.status === 404) {
         questions = [];
         session.code = '';
         session.status = 'closed';
-        if (storage && typeof storage.removeItem === 'function') storage.removeItem(STORAGE_KEY);
-        else remember();
+        forgetStored();
         paintQueue();
         return;
       }
@@ -537,16 +701,16 @@
     async function toggleSession() {
       if (typeof request !== 'function') return;
       if (session.status === 'open' && session.code) {
-        const closed = await request('POST', '/api/v6/tanglelens/qa/session', { action: 'close' });
+        const closed = await ask('POST', '/api/v6/tanglelens/qa/session', { action: 'close' });
         if (!closed || closed.status !== 200) {
           setStatus('The session did not close.');
           return;
         }
         session.status = 'closed';
         session.code = closed.body && closed.body.code ? closed.body.code : session.code;
-        remember();
+        const stored = remember();
         const ok = await publish();
-        if (ok) setStatus('Audience questions are closed.');
+        if (ok && stored) setStatus('Audience questions are closed.');
         paintSession();
         return;
       }
@@ -555,7 +719,7 @@
         setStatus('Choose a sprint report before opening audience questions.');
         return;
       }
-      const opened = await request('POST', '/api/v6/tanglelens/qa/session', { action: 'create', reportId });
+      const opened = await ask('POST', '/api/v6/tanglelens/qa/session', { action: 'create', reportId });
       if (!opened || opened.status !== 201 || !opened.body || !opened.body.code) {
         setStatus(opened && opened.body && opened.body.code === 'SESSION_OPEN'
           ? 'An audience session is already open.'
@@ -563,9 +727,9 @@
         return;
       }
       session = { code: opened.body.code, status: 'open', reportId, qrMode: session.qrMode };
-      remember();
+      const stored = remember();
       const ok = await publish();
-      if (ok) setStatus(`Audience code ${session.code} is on the stage as ${QR_LABELS[session.qrMode]}.`);
+      if (ok && stored) setStatus(`Audience code ${session.code} is on the stage as ${QR_LABELS[session.qrMode]}.`);
       await refresh();
     }
 
@@ -575,14 +739,14 @@
      */
     async function setQrMode(mode) {
       session.qrMode = normalizeQrMode(mode);
-      remember();
+      const stored = remember();
       paintSession();
       if (!session.code) {
-        setStatus('QR mode is saved. Open a session before the stage can show it.');
+        if (stored) setStatus('QR mode is saved. Open a session before the stage can show it.');
         return;
       }
       const ok = await publish();
-      if (ok) setStatus(`Stage QR is ${QR_LABELS[session.qrMode]}.`);
+      if (ok && stored) setStatus(`Stage QR is ${QR_LABELS[session.qrMode]}.`);
     }
 
     /**
@@ -592,7 +756,7 @@
      */
     async function editDraft(id, draft) {
       if (typeof request !== 'function') return;
-      const edited = await request('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, {
+      const edited = await ask('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, {
         action: 'edit_draft',
         draftAnswerMarkdown: draft
       });
@@ -602,6 +766,10 @@
       }
       const saved = Object.assign({}, edited.body.question, { epistemicStatus: 'unverified' });
       questions = questions.map((item) => (item.id === id ? saved : item));
+      pinDraft = {
+        id,
+        value: typeof saved.draftAnswerMarkdown === 'string' ? saved.draftAnswerMarkdown : draft
+      };
       let cleared = false;
       if (spotlight && spotlight.id === id) {
         spotlight = null;
@@ -629,7 +797,7 @@
       }
       let question = item;
       if (kind === 'review') {
-        const approved = await request('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, {
+        const approved = await ask('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, {
           action: 'approve_and_project'
         });
         if (!approved || approved.status !== 200 || !approved.body || !approved.body.question) {
@@ -650,8 +818,23 @@
       spotlight = next;
       const ok = await publish();
       if (!ok) spotlight = previous;
+      if (ok) forgetLocalId = id;
       paintQueue();
       if (ok) setStatus('Approved card is on the stage.');
+    }
+
+    /**
+     * Publish a clear for a dismissed card the audience still shows.
+     * The card itself is not sent again.
+     * @returns {Promise<void>}
+     */
+    async function retryClear() {
+      if (!pendingClearId) return;
+      const id = pendingClearId;
+      const ok = await publish();
+      if (ok) forgetLocalId = id;
+      paintQueue();
+      if (ok) setStatus('Card dismissed.');
     }
 
     /**
@@ -660,23 +843,25 @@
      */
     async function dismiss(id) {
       if (typeof request !== 'function') return;
-      const dismissed = await request('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, { action: 'dismiss' });
+      if (pendingClearId && pendingClearId === id) {
+        await retryClear();
+        return;
+      }
+      const dismissed = await ask('POST', `/api/v6/tanglelens/qa/${encodeURIComponent(id)}/moderate`, { action: 'dismiss' });
       if (!dismissed || dismissed.status !== 200 || !dismissed.body || !dismissed.body.question) {
         setStatus('The card was not dismissed.');
         return;
       }
       questions = questions.map((row) => (row.id === id ? dismissed.body.question : row));
-      let cleared = false;
       if (spotlight && spotlight.id === id) {
-        spotlight = null;
-        cleared = true;
-      }
-      if (cleared) {
+        pendingClearId = id;
         const ok = await publish();
+        if (ok) forgetLocalId = id;
         paintQueue();
         if (ok) setStatus('Card dismissed.');
         return;
       }
+      forgetLocalId = id;
       paintQueue();
       setStatus('Card dismissed.');
     }
@@ -698,6 +883,7 @@
       editDraft,
       approveAndProject,
       dismiss,
+      retryClear,
       stop() {
         if (timer != null) cancel(timer);
         timer = null;
