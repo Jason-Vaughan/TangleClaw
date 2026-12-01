@@ -134,6 +134,16 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(citation.querySelector('.tanglelens-citation-link'), null);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('file:///Users/operator/notes.md'), false);
     assert.equal(G.tcTangleLensIsPublicHttpUrl('http://localhost/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://127.0.0.2/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://10.1.2.3/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://192.168.1.9/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://172.16.0.4/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://169.254.1.1/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[::1]/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[fc00::1]/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[fe80::1]/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('http://[::ffff:10.1.2.3]/secret'), false);
+    assert.equal(G.tcTangleLensIsPublicHttpUrl('https://example.test/public'), true);
     presenter.stage.destroy();
     audience.stage.destroy();
   });
@@ -171,7 +181,8 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     input.value = 'Pushed for the room.';
     deck.querySelector('.tanglelens-push').dispatch('click');
     assert.equal(text(canvas, '.tanglelens-answer'), 'Pushed for the room.');
-    assert.equal(text(canvas, '.tanglelens-badge'), 'Inferred');
+    assert.equal(text(canvas, '.tanglelens-badge'), 'Unverified');
+    assert.equal(canvas.text.includes('Local evidence note'), false);
 
     deck.querySelector('.tanglelens-node').dispatch('click');
     deck.querySelector('.tanglelens-spotlight').dispatch('click');
@@ -207,6 +218,10 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(opened[0].includes('tanglelens=audience'), true);
     assert.equal(opened[0].includes('tanglelens=presenter'), false);
     assert.equal(G.tcTangleLensAudienceUrl('https://example.test/app?tanglelens=presenter'), 'https://example.test/app?tanglelens=audience');
+    assert.equal(
+      G.tcTangleLensAudienceUrl('https://example.test/app?other=1&tanglelens=presenter#notes'),
+      'https://example.test/app?tanglelens=audience'
+    );
     stage.destroy();
   });
 
@@ -275,6 +290,133 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(source.closed, true);
     assert.equal(timers.length, 1);
     stage.destroy();
+  });
+
+  it('a manual answer does not inherit scene evidence and clears when the scene changes', () => {
+    const hub = channelHub();
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory, writerId: 'presenter' });
+    const audience = mount(G, 'audience', { channelFactory: hub.factory, writerId: 'audience' });
+    const deck = presenter.stage.root;
+    deck.querySelector('.tanglelens-next').dispatch('click');
+    deck.querySelector('.tanglelens-answer-input').value = 'Said out loud, not from the index.';
+    deck.querySelector('.tanglelens-push').dispatch('click');
+    const sent = hub.channels[0].sent[hub.channels[0].sent.length - 1];
+    assert.equal(sent.pushedAnswer.epistemicStatus, 'unverified');
+    assert.deepEqual(sent.pushedAnswer.citations, []);
+    assert.equal(sent.pushedAnswer.sceneId, 'path');
+    assert.equal(JSON.stringify(sent).includes('file:///'), false);
+    assert.equal(text(audience.stage.root, '.tanglelens-badge'), 'Unverified');
+    assert.equal(audience.stage.root.text.includes('Local evidence note'), false);
+    deck.querySelector('.tanglelens-next').dispatch('click');
+    assert.equal(audience.stage.root.text.includes('Said out loud'), false);
+    assert.equal(text(audience.stage.root, '.tanglelens-answer'), 'Reset Stage Canvas drops the spotlight and any answer pushed during the talk. The scene list stays.');
+    presenter.stage.destroy();
+    audience.stage.destroy();
+  });
+
+  it('equal revisions converge on writerId no matter which message arrives first', () => {
+    /**
+     * @returns {{factory: function(): object, channels: object[], deliver: function(number, number): void}}
+     */
+    function heldHub() {
+      const channels = [];
+      return {
+        channels,
+        deliver(from, to) {
+          const message = channels[from].sent[channels[from].sent.length - 1];
+          channels[to].listeners.forEach((fn) => fn({ data: JSON.parse(JSON.stringify(message)) }));
+        },
+        factory() {
+          const channel = {
+            listeners: [],
+            sent: [],
+            postMessage(data) { this.sent.push(JSON.parse(JSON.stringify(data))); },
+            addEventListener(type, fn) {
+              if (type === 'message') this.listeners.push(fn);
+            },
+            close() {}
+          };
+          channels.push(channel);
+          return channel;
+        }
+      };
+    }
+    [false, true].forEach((reverse) => {
+      const hub = heldHub();
+      const low = mount(G, 'presenter', { channelFactory: hub.factory, writerId: 'aaa' });
+      const high = mount(G, 'presenter', { channelFactory: hub.factory, writerId: 'zzz' });
+      low.stage.root.querySelector('.tanglelens-answer-input').value = 'from-aaa';
+      high.stage.root.querySelector('.tanglelens-answer-input').value = 'from-zzz';
+      low.stage.root.querySelector('.tanglelens-push').dispatch('click');
+      high.stage.root.querySelector('.tanglelens-push').dispatch('click');
+      if (reverse) {
+        hub.deliver(0, 1);
+        hub.deliver(1, 0);
+      } else {
+        hub.deliver(1, 0);
+        hub.deliver(0, 1);
+      }
+      assert.equal(text(low.stage.root, '.tanglelens-answer'), 'from-zzz');
+      assert.equal(text(high.stage.root, '.tanglelens-answer'), 'from-zzz');
+      low.stage.destroy();
+      high.stage.destroy();
+    });
+  });
+
+  it('applies an authoritative relay snapshot the local tuple would otherwise ignore', async () => {
+    const { stage } = mount(G, 'presenter', {
+      writerId: 'zzzz',
+      relayFetch(url, init) {
+        if (init.method !== 'POST') return Promise.resolve({ ok: false });
+        const posted = JSON.parse(init.body).state;
+        return Promise.resolve({
+          ok: true,
+          json() {
+            return Promise.resolve({
+              authoritative: true,
+              state: {
+                revision: posted.revision,
+                lamport: posted.lamport,
+                writerId: 'server',
+                sceneIndex: 2,
+                spotlight: null,
+                pushedAnswer: null
+              }
+            });
+          }
+        });
+      }
+    });
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
+    stage.destroy();
+  });
+
+  it('rejects a poison revision and bounds remote scenes and citation URLs', () => {
+    const hub = channelHub();
+    const audience = mount(G, 'audience', { channelFactory: hub.factory });
+    const sender = hub.factory();
+    const before = text(audience.stage.root, '.tanglelens-headline');
+    sender.postMessage({ revision: 1e21, lamport: 1, writerId: 'z', sceneIndex: 2 });
+    assert.equal(text(audience.stage.root, '.tanglelens-headline'), before);
+    const scenes = [];
+    for (let i = 0; i < 40; i += 1) {
+      scenes.push({
+        id: 's' + i,
+        title: 'T' + i,
+        headline: 'H'.repeat(5000),
+        chart: { series: [] },
+        citations: [{ label: 'Hidden', url: 'http://10.1.2.3/secret' }]
+      });
+    }
+    sender.postMessage({ revision: 3, lamport: 1, writerId: 'z', sceneIndex: 0, scenes: scenes });
+    const state = audience.stage.getState();
+    assert.equal(state.scenes.length, 32);
+    assert.equal(state.scenes[0].headline.length, 2000);
+    assert.equal(state.scenes[0].citations[0].url, '');
+    assert.equal(JSON.stringify(state).includes('10.1.2.3'), false);
+    audience.stage.destroy();
   });
 
   it('index.html adds the stage sheet and script', () => {

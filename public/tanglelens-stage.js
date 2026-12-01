@@ -10,8 +10,12 @@
  *   POST /api/v6/tanglelens/stage-state   { state }
  *   GET  /api/v6/tanglelens/stage-state   { revision, state }
  *   EventSource on that same URL, event name "stage", same JSON payload.
- * A 404, a network error, or a missing EventSource leaves the channel in
- * charge. Speaker notes and talk-track cues are never put on the wire.
+ * A successful POST body with `state` is applied. `authoritative: true` or
+ * `canonical: true` adopts that revision even when it does not win the
+ * local tuple. A 404, a network error, or a missing EventSource leaves the
+ * channel in charge. Equal revisions converge on (revision, lamport,
+ * writerId), higher writerId last. Speaker notes, talk-track cues, and
+ * non-public citation URLs are never put on the wire.
  */
 (function (root) {
   const CHANNEL = 'tanglelens_stage';
@@ -21,6 +25,126 @@
     inferred: 'Inferred',
     unverified: 'Unverified'
   });
+  const MAX_SCENES = 32;
+  const MAX_POINTS = 40;
+  const MAX_CITATIONS = 20;
+  const MAX_TEXT = 2000;
+  const MAX_LABEL = 200;
+  const MAX_ID = 64;
+
+  /**
+   * @param {unknown} value
+   * @param {number} max
+   * @returns {string}
+   */
+  function clip(value, max) {
+    const text = value == null ? '' : String(value);
+    return text.length > max ? text.slice(0, max) : text;
+  }
+
+  /**
+   * @param {unknown} list
+   * @param {number} max
+   * @returns {unknown[]}
+   */
+  function take(list, max) {
+    return Array.isArray(list) ? list.slice(0, max) : [];
+  }
+
+  /**
+   * @param {unknown} value
+   * @returns {number|null} A non-negative safe integer, or null when the value is poison.
+   */
+  function safeInt(value) {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return null;
+    return value;
+  }
+
+  /**
+   * @param {unknown} value
+   * @returns {string}
+   */
+  function sanitizeWriterId(value) {
+    return clip(value, MAX_ID).replace(/[^a-zA-Z0-9_-]/g, '');
+  }
+
+  /**
+   * @returns {string}
+   */
+  function mintWriterId() {
+    return Math.random().toString(36).slice(2, 12);
+  }
+
+  /**
+   * @param {number} value
+   * @returns {boolean}
+   */
+  function isPrivateV4(value) {
+    const n = value >>> 0;
+    const lead = n >>> 24;
+    const second = (n >>> 16) & 255;
+    if (lead === 0 || lead === 10 || lead === 127) return true;
+    if (lead === 192 && second === 168) return true;
+    if (lead === 169 && second === 254) return true;
+    return lead === 172 && second >= 16 && second <= 31;
+  }
+
+  /**
+   * @param {string} host
+   * @returns {number|null}
+   */
+  function ipv4ToInt(host) {
+    const parts = host.split('.');
+    if (parts.length !== 4) return null;
+    if (!parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) return null;
+    return parts.reduce((acc, part) => ((acc << 8) + Number(part)) >>> 0, 0);
+  }
+
+  /**
+   * @param {string} host - Hostname without brackets.
+   * @returns {number[]|null}
+   */
+  function expandV6(host) {
+    const halves = host.split('::');
+    if (halves.length > 2) return null;
+    /**
+     * @param {string} part
+     * @returns {string[]|null}
+     */
+    function groupsOf(part) {
+      if (!part) return [];
+      const groups = part.split(':');
+      if (groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return null;
+      return groups;
+    }
+    const left = groupsOf(halves[0]);
+    const right = halves.length === 2 ? groupsOf(halves[1]) : [];
+    if (!left || !right) return null;
+    if (halves.length === 1) return left.length === 8 ? left.map((group) => parseInt(group, 16)) : null;
+    const missing = 8 - left.length - right.length;
+    if (missing < 1) return null;
+    return left.concat(Array(missing).fill('0'), right).map((group) => parseInt(group, 16));
+  }
+
+  /**
+   * @param {string} host
+   * @returns {boolean}
+   */
+  function isPrivateHost(host) {
+    const v4 = ipv4ToInt(host);
+    if (v4 != null) return isPrivateV4(v4);
+    if (!host.includes(':')) return false;
+    const groups = expandV6(host);
+    if (!groups) return true;
+    const mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
+    if (mapped) return isPrivateV4(((groups[6] << 16) | groups[7]) >>> 0);
+    if (groups.every((group) => group === 0)) return true;
+    if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true;
+    if ((groups[0] & 0xfe00) === 0xfc00) return true;
+    if ((groups[0] & 0xffc0) === 0xfe80) return true;
+    if ((groups[0] & 0xffc0) === 0xfec0) return true;
+    return false;
+  }
 
   /**
    * @param {string} search - `location.search`, with or without the leading `?`.
@@ -44,25 +168,38 @@
   }
 
   /**
-   * Audience citations link only to public http(s) URLs. Local, file, and
-   * loopback targets stay plain text so the shared screen has no secret path.
+   * Audience citations link only to public http(s) URLs. File, localhost,
+   * link-local, and private addresses stay plain text so the shared screen
+   * has no secret path. The same predicate strips those URLs before they
+   * reach the channel or the relay.
    * @param {string} url
    * @returns {boolean}
    */
   function isPublicHttpUrl(url) {
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
-    if (/^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::|\/|$)/i.test(url)) return false;
+    let parsed;
+    try { parsed = new URL(String(url)); } catch (err) { return false; }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    let host = parsed.hostname.toLowerCase();
+    if (host.charAt(0) === '[' && host.charAt(host.length - 1) === ']') host = host.slice(1, -1);
+    while (host.endsWith('.')) host = host.slice(0, -1);
+    if (!host || host === 'localhost' || host === 'localhost.localdomain' || host.endsWith('.localhost')) return false;
+    if (host === 'local' || host.endsWith('.local')) return false;
+    if (isPrivateHost(host)) return false;
     return true;
   }
 
   /**
+   * Audience window URL: same origin and path, and only the audience query.
+   * Other query parameters and any fragment are dropped.
    * @param {string} pageUrl
    * @returns {string}
    */
   function audienceUrl(pageUrl) {
-    const url = new URL(pageUrl || '/', 'http://127.0.0.1');
-    url.searchParams.set('tanglelens', 'audience');
-    return url.toString();
+    const url = new URL(pageUrl || '/', 'https://example.invalid');
+    const path = url.pathname || '/';
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return path + '?tanglelens=audience';
+    return url.origin + path + '?tanglelens=audience';
   }
 
   /**
@@ -149,18 +286,18 @@
   function publicScene(scene) {
     const chart = scene && scene.chart && typeof scene.chart === 'object' ? scene.chart : {};
     return {
-      id: scene && scene.id ? String(scene.id) : '',
-      title: scene && scene.title ? String(scene.title) : '',
-      headline: scene && scene.headline ? String(scene.headline) : '',
+      id: clip(scene && scene.id, MAX_ID),
+      title: clip(scene && scene.title, MAX_LABEL),
+      headline: clip(scene && scene.headline, MAX_TEXT),
       chart: {
-        id: chart.id ? String(chart.id) : '',
+        id: clip(chart.id, MAX_ID),
         kind: chart.kind === 'architecture' ? 'architecture' : 'bars',
-        caption: chart.caption ? String(chart.caption) : '',
-        series: Array.isArray(chart.series) ? chart.series.map(publicPoint) : [],
-        nodes: Array.isArray(chart.nodes) ? chart.nodes.map(publicPoint) : []
+        caption: clip(chart.caption, MAX_TEXT),
+        series: take(chart.series, MAX_POINTS).map(publicPoint),
+        nodes: take(chart.nodes, MAX_POINTS).map(publicPoint)
       },
-      answer: scene && scene.answer ? String(scene.answer) : '',
-      citations: Array.isArray(scene && scene.citations) ? scene.citations.map(publicCitation) : [],
+      answer: clip(scene && scene.answer, MAX_TEXT),
+      citations: take(scene && scene.citations, MAX_CITATIONS).map(publicCitation),
       epistemicStatus: knownStatus(scene && scene.epistemicStatus)
     };
   }
@@ -170,10 +307,11 @@
    * @returns {{key: string, label: string, value: number}}
    */
   function publicPoint(point) {
+    const value = Number(point && point.value);
     return {
-      key: point && point.key != null ? String(point.key) : '',
-      label: point && point.label != null ? String(point.label) : '',
-      value: Number(point && point.value) || 0
+      key: clip(point && point.key, MAX_ID),
+      label: clip(point && point.label, MAX_LABEL),
+      value: Number.isFinite(value) ? Math.max(-1e12, Math.min(1e12, value)) : 0
     };
   }
 
@@ -182,11 +320,12 @@
    * @returns {{evidenceId: string, type: string, label: string, url: string}}
    */
   function publicCitation(citation) {
+    const url = citation && citation.url ? String(citation.url) : '';
     return {
-      evidenceId: citation && citation.evidenceId ? String(citation.evidenceId) : '',
-      type: citation && citation.type ? String(citation.type) : '',
-      label: citation && citation.label ? String(citation.label) : '',
-      url: citation && citation.url ? String(citation.url) : ''
+      evidenceId: clip(citation && citation.evidenceId, MAX_ID),
+      type: clip(citation && citation.type, MAX_LABEL),
+      label: clip(citation && citation.label, MAX_LABEL),
+      url: isPublicHttpUrl(url) ? url : ''
     };
   }
 
@@ -305,7 +444,7 @@
    *   channelFactory?: function(): object, eventSource?: function,
    *   now?: function(): number, every?: function(number, function): any,
    *   cancel?: function(any): void, openWindow?: function(string): void,
-   *   pageUrl?: string}} [opts]
+   *   pageUrl?: string, writerId?: string}} [opts]
    * @returns {object|null} Null when the page is not a stage window.
    */
   function createStage(doc, opts) {
@@ -316,6 +455,8 @@
 
     const model = {
       revision: 0,
+      lamport: 0,
+      writerId: sanitizeWriterId(options.writerId) || mintWriterId(),
       sceneIndex: 0,
       spotlight: null,
       pushedAnswer: null,
@@ -440,13 +581,14 @@
     function viewOf() {
       const scene = current();
       const pushed = model.pushedAnswer;
+      const live = pushed && pushed.text && pushed.sceneId === scene.id ? pushed : null;
       return {
         title: scene.title,
         headline: scene.headline,
         chart: scene.chart,
-        answerText: pushed && pushed.text ? pushed.text : scene.answer,
-        citations: pushed && Array.isArray(pushed.citations) ? pushed.citations : scene.citations,
-        epistemicStatus: pushed && pushed.epistemicStatus ? pushed.epistemicStatus : scene.epistemicStatus,
+        answerText: live ? live.text : scene.answer,
+        citations: live ? live.citations : scene.citations,
+        epistemicStatus: live ? live.epistemicStatus : scene.epistemicStatus,
         spotlight: model.spotlight
       };
     }
@@ -503,11 +645,9 @@
      */
     function go(index) {
       const next = clampIndex(index);
-      if (next === model.sceneIndex && model.revision > 0) {
-        model.sceneIndex = next;
-        return;
-      }
+      if (next === model.sceneIndex && model.revision > 0) return;
       model.sceneIndex = next;
+      model.pushedAnswer = null;
       if (answerInput) answerInput.value = current().answer || '';
       publish();
     }
@@ -527,11 +667,11 @@
     function pushAnswer() {
       const text = answerInput && answerInput.value ? String(answerInput.value).trim() : '';
       if (!text) return;
-      const scene = current();
       model.pushedAnswer = {
-        text: text,
-        citations: scene.citations.map(publicCitation),
-        epistemicStatus: knownStatus(scene.epistemicStatus)
+        text: clip(text, MAX_TEXT),
+        citations: [],
+        epistemicStatus: 'unverified',
+        sceneId: clip(current().id, MAX_ID)
       };
       publish();
     }
@@ -580,25 +720,79 @@
     /**
      * @returns {object}
      */
+    /**
+     * @param {object|null} spotlight
+     * @returns {object|null}
+     */
+    function publicSpotlight(spotlight) {
+      if (!spotlight || !spotlight.key) return null;
+      return {
+        chartId: clip(spotlight.chartId, MAX_ID),
+        key: clip(spotlight.key, MAX_ID),
+        caption: clip(spotlight.caption, MAX_TEXT)
+      };
+    }
+
+    /**
+     * @param {object|null} pushed
+     * @returns {object|null}
+     */
+    function publicPushed(pushed) {
+      if (!pushed || !pushed.text) return null;
+      return {
+        text: clip(pushed.text, MAX_TEXT),
+        citations: take(pushed.citations, MAX_CITATIONS).map(publicCitation),
+        epistemicStatus: knownStatus(pushed.epistemicStatus),
+        sceneId: clip(pushed.sceneId, MAX_ID)
+      };
+    }
+
+    /**
+     * @returns {object}
+     */
     function publicState() {
       return {
         revision: model.revision,
+        lamport: model.lamport,
+        writerId: model.writerId,
         sceneIndex: clampIndex(model.sceneIndex),
-        spotlight: model.spotlight,
-        pushedAnswer: model.pushedAnswer,
+        spotlight: publicSpotlight(model.spotlight),
+        pushedAnswer: publicPushed(model.pushedAnswer),
         scenes: model.scenes.map(publicScene)
       };
+    }
+
+    /**
+     * @returns {object}
+     */
+    function announce() {
+      const state = publicState();
+      if (channel && typeof channel.postMessage === 'function') channel.postMessage(state);
+      return state;
     }
 
     /**
      * @returns {void}
      */
     function publish() {
+      model.lamport += 1;
       model.revision += 1;
-      const state = publicState();
-      if (channel && typeof channel.postMessage === 'function') channel.postMessage(state);
+      const state = announce();
       render();
       postRelay(state);
+    }
+
+    /**
+     * @param {object|null} body
+     * @returns {{state: object, authoritative: boolean}|null}
+     */
+    function canonicalState(body) {
+      if (!body || typeof body !== 'object' || !body.state || typeof body.state !== 'object') return null;
+      const state = Object.assign({}, body.state);
+      if (state.revision == null && body.revision != null) state.revision = body.revision;
+      if (state.lamport == null && body.lamport != null) state.lamport = body.lamport;
+      if (!state.writerId && body.writerId) state.writerId = body.writerId;
+      return { state: state, authoritative: body.authoritative === true || body.canonical === true };
     }
 
     /**
@@ -611,39 +805,74 @@
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ state: state })
-      })).then(() => undefined).catch(() => undefined);
+      })).then((res) => {
+        if (!res || !res.ok || typeof res.json !== 'function') return null;
+        return res.json();
+      }).then((body) => {
+        const canonical = canonicalState(body);
+        if (!canonical) return;
+        if (applyRemote(canonical.state, canonical.authoritative)) announce();
+      }).catch(() => undefined);
     }
 
     /**
      * @param {object} state
-     * @returns {void}
+     * @returns {{revision: number, lamport: number, writerId: string}|null}
      */
-    function applyRemote(state) {
-      if (!state || typeof state !== 'object') return;
-      const revision = Number(state.revision) || 0;
-      if (!(revision > model.revision)) return;
-      model.revision = revision;
+    function clockOf(state) {
+      const revision = safeInt(state && state.revision);
+      if (revision == null) return null;
+      const lamport = state.lamport == null ? 0 : safeInt(state.lamport);
+      if (lamport == null) return null;
+      return { revision: revision, lamport: lamport, writerId: sanitizeWriterId(state.writerId) };
+    }
+
+    /**
+     * Higher revision wins. Equal revisions use lamport, then writerId.
+     * @param {{revision: number, lamport: number, writerId: string}} next
+     * @param {{revision: number, lamport: number, writerId: string}} prev
+     * @returns {boolean}
+     */
+    function newer(next, prev) {
+      if (next.revision !== prev.revision) return next.revision > prev.revision;
+      if (next.lamport !== prev.lamport) return next.lamport > prev.lamport;
+      return next.writerId > prev.writerId;
+    }
+
+    /**
+     * @param {object} state
+     * @param {boolean} [force] - Adopt a server canonical snapshot even when its tuple does not win.
+     * @returns {boolean} Whether the model changed.
+     */
+    function applyRemote(state, force) {
+      if (!state || typeof state !== 'object') return false;
+      const clock = clockOf(state);
+      if (!clock) return false;
+      const local = { revision: model.revision, lamport: model.lamport, writerId: model.writerId };
+      if (!force && !newer(clock, local)) return false;
+      model.revision = clock.revision;
+      model.lamport = Math.max(model.lamport, clock.lamport);
       if (Array.isArray(state.scenes) && state.scenes.length) {
-        model.scenes = state.scenes.map((scene) => {
+        const previous = model.scenes;
+        model.scenes = take(state.scenes, MAX_SCENES).map((scene) => {
           const clean = publicScene(scene);
-          const local = model.scenes.find((item) => item.id && item.id === clean.id);
-          clean.notes = local && local.notes ? local.notes : '';
-          clean.cues = local && local.cues ? local.cues.slice() : [];
+          const localScene = previous.find((item) => item.id && item.id === clean.id);
+          clean.notes = localScene && localScene.notes ? clip(localScene.notes, MAX_TEXT) : '';
+          clean.cues = localScene && localScene.cues ? localScene.cues.slice(0, MAX_CITATIONS).map((cue) => clip(cue, MAX_TEXT)) : [];
           return clean;
         });
       }
       model.sceneIndex = clampIndex(state.sceneIndex);
-      model.spotlight = state.spotlight && state.spotlight.key ? {
-        chartId: String(state.spotlight.chartId || ''),
-        key: String(state.spotlight.key),
-        caption: state.spotlight.caption ? String(state.spotlight.caption) : ''
-      } : null;
-      model.pushedAnswer = state.pushedAnswer && state.pushedAnswer.text ? {
-        text: String(state.pushedAnswer.text),
-        citations: Array.isArray(state.pushedAnswer.citations) ? state.pushedAnswer.citations.map(publicCitation) : [],
-        epistemicStatus: knownStatus(state.pushedAnswer.epistemicStatus)
-      } : null;
+      model.spotlight = publicSpotlight(state.spotlight);
+      const pushed = publicPushed(state.pushedAnswer);
+      if (pushed && !pushed.sceneId) {
+        const scene = model.scenes[clampIndex(model.sceneIndex)];
+        pushed.sceneId = scene ? scene.id : '';
+      }
+      model.pushedAnswer = pushed;
+      model.picked = null;
       render();
+      return true;
     }
 
     /**
@@ -658,7 +887,8 @@
         if (!res || !res.ok || typeof res.json !== 'function') return null;
         return res.json();
       }).then((body) => {
-        if (body && body.state) applyRemote(body.state);
+        const canonical = canonicalState(body);
+        if (canonical) applyRemote(canonical.state, canonical.authoritative);
       }).catch(() => undefined);
     }
 
