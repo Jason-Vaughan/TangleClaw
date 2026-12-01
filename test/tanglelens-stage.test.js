@@ -196,6 +196,70 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     presenter.stage.destroy();
   });
 
+  /**
+   * A child list whose length cannot be assigned, as a browser NodeList cannot.
+   * Removal goes through `indexOf` and `splice`, which is what mini-dom's
+   * `remove()` calls on the parent's list.
+   * @param {object[]} items
+   * @returns {object}
+   */
+  function readOnlyNodeList(items) {
+    const list = items.slice();
+    const api = {
+      /**
+       * @param {object} child
+       * @returns {number}
+       */
+      push(child) { list.push(child); return list.length; },
+      /**
+       * @param {object} child
+       * @returns {number}
+       */
+      indexOf(child) { return list.indexOf(child); },
+      /**
+       * @param {number} start
+       * @param {number} deleteCount
+       * @returns {object[]}
+       */
+      splice(start, deleteCount) { return list.splice(start, deleteCount); },
+      /**
+       * @returns {Iterator<object>}
+       */
+      [Symbol.iterator]() { return list[Symbol.iterator](); }
+    };
+    Object.defineProperty(api, 'length', {
+      get() { return list.length; },
+      set() {
+        throw new TypeError('Cannot set property length of #<NodeList> which has only a getter');
+      }
+    });
+    return new Proxy(api, {
+      /**
+       * @param {object} target
+       * @param {string|symbol} prop
+       * @param {object} receiver
+       * @returns {unknown}
+       */
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) return list[Number(prop)];
+        return Reflect.get(target, prop, receiver);
+      }
+    });
+  }
+
+  it('repaints when the canvas child list rejects a length assignment', () => {
+    const { stage } = mount(G, 'presenter');
+    const canvas = stage.root.querySelector('.tanglelens-canvas');
+    const frozen = readOnlyNodeList(canvas.childNodes.slice());
+    assert.throws(() => { frozen.length = 0; }, /NodeList/);
+    canvas.childNodes = frozen;
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    assert.equal(text(stage.root, '.tanglelens-headline'), 'A citation has to name evidence the index actually holds');
+    assert.equal(text(stage.root, '.tanglelens-notes'), 'Point at the badge when you say the answer is inferred, not verified.');
+    assert.ok(frozen.length > 0);
+    stage.destroy();
+  });
+
   it('the presenter shows notes, cues, the timer, and the scene switcher', () => {
     let now = 0;
     const { stage, timers } = mount(G, 'presenter', { now: () => now });

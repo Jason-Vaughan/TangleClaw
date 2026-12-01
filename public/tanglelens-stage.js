@@ -429,12 +429,21 @@
   }
 
   /**
+   * Drop every child. A browser NodeList length is read-only, so assigning
+   * `childNodes.length` throws in this strict file and leaves the canvas blank.
    * @param {HTMLElement} node
    * @returns {void}
    */
   function clear(node) {
-    node.textContent = '';
-    if (node.childNodes) node.childNodes.length = 0;
+    const children = node && node.childNodes;
+    if (children) {
+      const snapshot = [];
+      for (let i = 0; i < children.length; i += 1) snapshot.push(children[i]);
+      snapshot.forEach((child) => {
+        if (child && typeof child.remove === 'function') child.remove();
+      });
+    }
+    if (node) node.textContent = '';
   }
 
   /**
