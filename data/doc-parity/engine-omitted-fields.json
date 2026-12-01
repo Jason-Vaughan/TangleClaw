@@ -14,7 +14,6 @@
     "launch",
     "migrations",
     "models",
-    "modelsNote",
     "persistent",
     "pickerHidden",
     "remote",
