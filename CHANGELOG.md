@@ -4,6 +4,17 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.0] - 2026-11-30
+
+### Added
+- TangleLens grounded sprint-report indexer and epistemic query API for a signed-in operator or a configured live-demo client: `GET /api/v6/tanglelens/reports`, `GET /api/v6/tanglelens/reports/:id/context`, and `POST /api/v6/tanglelens/query` cite only indexed evidence and are not part of the static public export (#3428).
+- Reports-tab TangleLens copilot asks a grounded question about the selected sprint report and publishes that answer to the stage with the same question and report id (#3429).
+- TangleLens dual-monitor stage: `?tanglelens=audience` is a clean 16:9 canvas, and `?tanglelens=presenter` keeps speaker notes and cues on the presenter screen. The windows share public stage state over BroadcastChannel and fall back to `/api/v6/tanglelens/stage-state` when the channel is absent (#3430).
+
+### Fixed
+- Reports copilot drops a same-report context after close, reopen, or a new question, and ignores drawer actions while a stage publish is in flight (#3429).
+- Reports copilot ignores a late report context, answer, chart update, or stage publish once a newer question, report choice, or close has started (#3429).
+
 ## [6.7.5] - 2026-11-30
 
 ### Fixed

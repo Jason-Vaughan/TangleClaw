@@ -2,6 +2,7 @@
 
 ## Current release
 
+- [v6.8.0 — Grounded TangleLens reports, copilot, and dual-monitor stage](v6.8.0.md)
 - [v6.7.5 — Fleet settings, Grok chat reliability, and Admin Fleet isolation](v6.7.5.md)
 - [v6.7.4 — Fleet Shell responsiveness, connection saturation, and OpenClaw startup efficiency](v6.7.4.md)
 - [v6.7.3 — Scanner throughput, reliable V6 polling, and OpenClaw update checks](v6.7.3.md)
