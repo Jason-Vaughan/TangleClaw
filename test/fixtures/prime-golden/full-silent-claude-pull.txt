@@ -39,7 +39,7 @@ Operator-authored rules govern this session. They are binding, and they arrive o
 
 ## Rule sources in force
 2 binding rule sources reach this session. A directive can come from any of them; when two disagree, say so rather than pick one silently.
-1. TangleClaw global rules — `data/global-rules.md`, carried in the managed block of `CLAUDE.md`.
+1. TangleClaw global rules — `data/global-rules.md`, carried in the managed block of `CLAUDE.md`. Digest `3e1bb2c904a2` — the same value `CLAUDE.md` is stamped with; a mismatch means that file is stale.
 2. TangleClaw project rules — startup rules for this project, as the rules block lists them, delivered through the rules hook.
 
 _(Ecosystem primer omitted for budget. TC API <API_ORIGIN>; numeric project id is 1; run `tc capabilities` for the live capability roster before assuming anything is missing.)_
@@ -53,8 +53,7 @@ This project opted into Medusa session-to-session messaging. You are a Medusa pa
 - **If you are a coordinator (Architect, ProjectManager) bound to a rotation epoch (#2032):** the routes above are answered only when the call also carries `x-tangleclaw-engine-thread`; only `tc message ...` sends that header, so a raw call to them is refused once you have rotated.
 
 ## Active Learnings
-- tmux targets need an exact-match prefix.
-- The store opens SQLite at require time.
+_(2 active learnings omitted here to fit the prime size budget — they remain available through the project's learnings surface.)_
 
 # TangleClaw operating primer -- worker
 _(Omitted here to fit the prime size budget — your role is **worker**; behave accordingly per TangleClaw's standing fleet conventions.)_
@@ -89,3 +88,6 @@ When the user wants to wrap up, tell them to use the Wrap button in the session 
 
 ### Medusa consumer contract (from `<BASE>/golden-contract.md`)
 Omitted to fit the prime size budget — read the full doc at <BASE>/golden-contract.md. The TangleClaw API endpoints above cover inbox/send without it.
+
+
+_(This prime exceeds the 10000-character budget of the channel carrying it. Nothing was cut, but the consumer may truncate it — if this text ends mid-sentence, that is why. The complete text is on disk at <BASE>/projects/golden-full/.tangleclaw/session-prime.md.)_

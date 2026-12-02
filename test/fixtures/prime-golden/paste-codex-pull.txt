@@ -37,7 +37,7 @@ Operator-authored rules govern this session. They are binding, and they are NOT 
 
 ## Rule sources in force
 2 binding rule sources reach this session. A directive can come from any of them; when two disagree, say so rather than pick one silently.
-1. TangleClaw global rules — `data/global-rules.md`, carried in the managed block of `.codex.yaml`.
+1. TangleClaw global rules — `data/global-rules.md`, carried in the managed block of `.codex.yaml`. Digest `3e1bb2c904a2` — the same value `.codex.yaml` is stamped with; a mismatch means that file is stale.
 2. TangleClaw project rules — startup rules for this project, as the rules block lists them, delivered in the governance step of this session's launch sequence (`tc start next`).
 
 ## TangleClaw Ecosystem
