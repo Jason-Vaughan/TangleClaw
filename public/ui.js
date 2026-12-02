@@ -5624,15 +5624,21 @@ async function _loadAdvisorQuickConfigCard() {
  * `public/bridge-settings-ui.js#tcCreateAdvisoryPolicyUi`, mounted here the
  * same way `_loadAdvisorQuickConfigCard` mounts its own card, since both
  * live in the same Engines & Quotas settings page.
- * @returns {Promise<void>}
+ *
+ * Mount only — never calls the card's own load path, because it has none
+ * (PRR-B finding on this car's first PR head, 0eb9aa6e5): the only route
+ * that could read current state also silently disables the Advisor's
+ * Discord surface when the caller omits `advisoryEnabled`, so opening this
+ * settings page must never call it. See `tcCreateAdvisoryPolicyUi`'s own
+ * header comment in `bridge-settings-ui.js` for the full finding.
+ * @returns {void}
  */
-async function _loadAdvisorPolicyCard() {
+function _loadAdvisorPolicyCard() {
   if (typeof window.tcCreateAdvisoryPolicyUi !== 'function') return;
   const ui = window.tcCreateAdvisoryPolicyUi({
     doc: document, rootId: 'gsAdvisorPolicyCard', prefix: 'gsAdvisorPolicy', api, apiMutate
   });
   ui.mount();
-  await ui.load();
 }
 
 async function _loadAccountSection() {
@@ -10011,15 +10017,22 @@ async function refreshMasterDot() {
 
     function paint() {
       const activeKey = state.advisorOpen ? 'admin-advisor' : (state.masterOpen ? 'admin-pm' : null);
+      // PRR-A W1: active state must be exposed through `aria-pressed`, not
+      // visual-only (the `-active` class alone) -- every pill, wired or
+      // pending, is a real `<button>` so all six carry it consistently. A
+      // pending seat is additionally `disabled` (native, so it cannot be
+      // clicked or focused by assistive tech) rather than a plain `<span>`.
       const leadChip = `<button type="button" class="master-seat-chip master-seat-chip-live master-seat-chip-lead`
-        + `${activeKey === 'admin-pm' ? ' master-seat-chip-active' : ''}" data-seat="admin-pm">Admin-PM</button>`;
+        + `${activeKey === 'admin-pm' ? ' master-seat-chip-active' : ''}" data-seat="admin-pm" `
+        + `aria-pressed="${activeKey === 'admin-pm'}">Admin-PM</button>`;
       const seatChips = seats.map((seat) => {
         if (seat.wired && seat.panel === 'advisor') {
           return `<button type="button" class="master-seat-chip master-seat-chip-live`
-            + `${activeKey === 'admin-advisor' ? ' master-seat-chip-active' : ''}" data-seat="${esc(seat.key)}">${esc(seat.name)}</button>`;
+            + `${activeKey === 'admin-advisor' ? ' master-seat-chip-active' : ''}" data-seat="${esc(seat.key)}" `
+            + `aria-pressed="${activeKey === 'admin-advisor'}">${esc(seat.name)}</button>`;
         }
-        return `<span class="master-seat-chip master-seat-chip-pending" data-seat="${esc(seat.key)}" `
-          + `title="Utility seat — not yet wired to a live session">${esc(seat.name)}</span>`;
+        return `<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="${esc(seat.key)}" `
+          + `disabled aria-pressed="false" title="Utility seat — not yet wired to a live session">${esc(seat.name)}</button>`;
       }).join('');
       const markup = leadChip + seatChips;
       for (const rowId of ['masterUtilitySeatsRow', 'advisorUtilitySeatsRow']) {

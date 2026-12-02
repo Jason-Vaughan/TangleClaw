@@ -991,11 +991,11 @@ html[data-tc-keyboard] body {
   line-height: 1.4;
   font-family: inherit;
 }
-button.master-seat-chip {
+button.master-seat-chip:not(:disabled) {
   cursor: pointer;
 }
-button.master-seat-chip:hover,
-button.master-seat-chip:focus-visible {
+button.master-seat-chip:not(:disabled):hover,
+button.master-seat-chip:not(:disabled):focus-visible {
   border-color: var(--primary);
   color: var(--text);
 }
@@ -1009,8 +1009,12 @@ button.master-seat-chip:focus-visible {
   border-color: var(--primary);
   font-weight: 600;
 }
+/* A pending seat is a real, `disabled` <button> now (PRR-A W1: every pill
+   carries `aria-pressed`, so all six share one element type), not a plain
+   <span> -- this keeps it visually inert the same way the <span> was. */
 .master-seat-chip-pending {
   opacity: 0.6;
+  cursor: not-allowed;
 }
 .master-seat-chip-lead {
   font-weight: 600;

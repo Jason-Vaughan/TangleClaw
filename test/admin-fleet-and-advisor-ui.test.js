@@ -15,13 +15,17 @@
  * narrowest thing that can actually click a rendered chip.
  */
 
-const { describe, it, beforeEach } = require('node:test');
+const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { liftDeclaration } = require('./helpers/lift');
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
+const { setLevel } = require('../lib/logger');
+
+setLevel('error');
 
 const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
 const BRIDGE_SETTINGS_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'bridge-settings-ui.js'), 'utf8');
@@ -143,16 +147,54 @@ const SEATS = [
 ];
 
 describe('renderMasterUtilitySeats / switchSeat — run for real (#3445)', () => {
-  it('renders an Admin-PM lead pill plus every seat, pending seats as inert spans', () => {
+  it('renders an Admin-PM lead pill plus every seat, pending seats as inert disabled buttons', () => {
     const h = liftRenderMasterUtilitySeats();
     h.render(SEATS);
     const html = h.rows.master._raw;
-    assert.match(html, /data-seat="admin-pm">Admin-PM<\/button>/);
-    assert.match(html, /<span class="master-seat-chip master-seat-chip-pending" data-seat="admin-claude"/);
-    assert.match(html, /<span class="master-seat-chip master-seat-chip-pending" data-seat="admin-codex"/);
-    assert.match(html, /<span class="master-seat-chip master-seat-chip-pending" data-seat="admin-agy"/);
-    assert.match(html, /<span class="master-seat-chip master-seat-chip-pending" data-seat="admin-grok"/);
+    assert.match(html, /data-seat="admin-pm"[^>]*>Admin-PM<\/button>/);
+    assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-claude" disabled/);
+    assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-codex" disabled/);
+    assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-agy" disabled/);
+    assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-grok" disabled/);
     assert.match(html, /<button[^>]*class="[^"]*master-seat-chip-live[^"]*"[^>]*data-seat="admin-advisor"/);
+  });
+
+  it('PRR-A W1 regression: all six pills expose aria-pressed (not visual-only), correct on initial render', () => {
+    const closed = liftRenderMasterUtilitySeats({ masterOpen: false, advisorOpen: false });
+    closed.render(SEATS);
+    const html = closed.rows.master._raw;
+    const tag = (seatKey) => html.match(new RegExp(`<button[^>]*data-seat="${seatKey}"[^>]*>`))[0];
+    for (const key of ['admin-pm', 'admin-claude', 'admin-codex', 'admin-agy', 'admin-grok', 'admin-advisor']) {
+      assert.match(tag(key), /aria-pressed="(true|false)"/, `${key} must carry aria-pressed`);
+    }
+    // Neither panel open: nothing is pressed, including the lead.
+    assert.match(tag('admin-pm'), /aria-pressed="false"/);
+    assert.match(tag('admin-advisor'), /aria-pressed="false"/);
+    // Pending seats are never pressed, disabled or not.
+    for (const key of ['admin-claude', 'admin-codex', 'admin-agy', 'admin-grok']) {
+      assert.match(tag(key), /aria-pressed="false"/);
+    }
+
+    const masterOpen = liftRenderMasterUtilitySeats({ masterOpen: true, advisorOpen: false });
+    masterOpen.render(SEATS);
+    const mHtml = masterOpen.rows.master._raw;
+    assert.match(mHtml.match(/<button[^>]*data-seat="admin-pm"[^>]*>/)[0], /aria-pressed="true"/);
+    assert.match(mHtml.match(/<button[^>]*data-seat="admin-advisor"[^>]*>/)[0], /aria-pressed="false"/);
+  });
+
+  it('PRR-A W1 regression: aria-pressed flips correctly when switching seats, on both mirrored rows', () => {
+    const h = liftRenderMasterUtilitySeats({ masterOpen: true, advisorOpen: false });
+    h.render(SEATS);
+    assert.match(h.rows.master._raw.match(/<button[^>]*data-seat="admin-pm"[^>]*>/)[0], /aria-pressed="true"/);
+    assert.match(h.rows.master._raw.match(/<button[^>]*data-seat="admin-advisor"[^>]*>/)[0], /aria-pressed="false"/);
+
+    const advisorChip = h.rows.master.querySelectorAll('.master-seat-chip-live').find((c) => c.dataset.seat === 'admin-advisor');
+    advisorChip.click();
+
+    for (const rowHtml of [h.rows.master._raw, h.rows.advisor._raw]) {
+      assert.match(rowHtml.match(/<button[^>]*data-seat="admin-pm"[^>]*>/)[0], /aria-pressed="false"/);
+      assert.match(rowHtml.match(/<button[^>]*data-seat="admin-advisor"[^>]*>/)[0], /aria-pressed="true"/);
+    }
   });
 
   it('paints the SAME markup into both the master and advisor rows', () => {
@@ -168,7 +210,7 @@ describe('renderMasterUtilitySeats / switchSeat — run for real (#3445)', () =>
 
     const masterOpen = liftRenderMasterUtilitySeats({ masterOpen: true, advisorOpen: false });
     masterOpen.render(SEATS);
-    assert.match(masterOpen.rows.master._raw, /data-seat="admin-pm">Admin-PM<\/button>/);
+    assert.match(masterOpen.rows.master._raw, /data-seat="admin-pm"[^>]*>Admin-PM<\/button>/);
     assert.match(masterOpen.rows.master._raw.match(/<button[^>]*data-seat="admin-pm"[^>]*>/)[0], /master-seat-chip-active/);
 
     const advisorOpen = liftRenderMasterUtilitySeats({ masterOpen: false, advisorOpen: true });
@@ -209,7 +251,7 @@ describe('renderMasterUtilitySeats / switchSeat — run for real (#3445)', () =>
     assert.equal(h.calls.advisor, 0);
   });
 
-  it('a pending seat renders as an inert <span>, never a clickable live chip', () => {
+  it('a pending seat renders as an inert disabled button, never a clickable live chip', () => {
     const h = liftRenderMasterUtilitySeats();
     h.render(SEATS);
     const liveKeys = h.rows.master.querySelectorAll('.master-seat-chip-live').map((c) => c.dataset.seat);
@@ -499,33 +541,40 @@ describe('Advisor (Morpheus) Discord policy card — only real-route fields (#34
     assert.match(html, /no backing\s*\n?\s*route yet/);
   });
 
-  it('load() POSTs an empty body (the only way to read current state) and paints the form', async () => {
+  it('REGRESSION (PRR-B, PR #3472 head 0eb9aa6e5): mount() never calls apiMutate -- opening Global Settings must not be able to reach a route that can silently disable the Advisor', () => {
     const posts = [];
     const { doc, ui } = mountedAdvisoryPolicy({
       api: Object.assign(() => null, { lastError: null }),
-      apiMutate: async (url, method, body) => {
-        posts.push({ url, method, body });
-        return {
-          allowlist: {
-            advisoryChannelId: 'chan-1', advisoryAuthorIds: ['peer-1', 'peer-2'],
-            advisoryEnabled: true, advisoryRequireMention: false, advisoryMaxConsecutiveTurns: 3
-          }
-        };
-      }
+      apiMutate: async (url, method, body) => { posts.push({ url, method, body }); return { allowlist: {} }; }
     });
     ui.mount();
-    await ui.load();
-    // `body` was built inside the vm-sandboxed bridge-settings-ui.js realm,
-    // so it fails a strict deepEqual against this file's own `{}` literal
-    // even when structurally identical (different `Object` prototype per
-    // realm) -- JSON round-tripping normalizes that away.
-    assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ url: '/api/bridge/operator/advisory-allowlist', method: 'POST', body: {} }]);
-    assert.equal(doc.getElementById('apAdvisoryChannelId').value, 'chan-1');
-    assert.equal(doc.getElementById('apAdvisoryAuthorIds').value, 'peer-1\npeer-2');
-    assert.equal(doc.getElementById('apAdvisoryEnabled').checked, true);
-    assert.equal(doc.getElementById('apAdvisoryRequireMention').checked, false);
-    assert.equal(doc.getElementById('apAdvisoryMaxTurns').value, 3);
-    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /Advisory surface on \(channel chan-1\)/);
+    assert.deepEqual(posts, [], 'mount() must make zero network calls');
+    assert.ok(!('load' in ui), 'the unsafe load() method must not exist on the returned object at all');
+    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /no safe way to read it/);
+  });
+
+  it("the REAL save()'s body always carries advisoryEnabled explicitly (true AND false), never omitted", async () => {
+    // operatorAdvisoryAllowlist defaults a MISSING advisoryEnabled to
+    // false and persists/audits it (see the route-level characterization
+    // describe block below) -- the only guarantee that matters for a
+    // caller is that it is never missing, checked here against the real
+    // `save()` function itself (not a copy of its logic), both checkbox
+    // states, including the one the sibling test above doesn't cover.
+    const posts = [];
+    const { doc, ui } = mountedAdvisoryPolicy({
+      apiMutate: async (url, method, body) => { posts.push(body); return { allowlist: {} }; }
+    });
+    ui.mount();
+    doc.getElementById('apAdvisoryChannelId').value = '';
+    doc.getElementById('apAdvisoryAuthorIds').value = '';
+    for (const checked of [true, false]) {
+      doc.getElementById('apAdvisoryEnabled').checked = checked;
+      doc.getElementById('apAdvisorySaveBtn').dispatch('click');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    assert.equal(posts.length, 2);
+    for (const body of posts) assert.equal(Object.prototype.hasOwnProperty.call(body, 'advisoryEnabled'), true);
+    assert.deepEqual(posts.map((b) => b.advisoryEnabled), [true, false]);
   });
 
   it('save() assembles the body from the form, splitting author ids on newlines AND commas', async () => {
@@ -588,5 +637,82 @@ describe('Advisor (Morpheus) Discord policy card — only real-route fields (#34
     doc.getElementById('apAdvisorySaveBtn').dispatch('click');
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(doc.getElementById('apAdvisoryStatus').textContent, 'network down');
+  });
+});
+
+// ── Route-level characterization: the real hazard the card above avoids ──
+//
+// `lib/bridge-api.js`/`lib/bridge-gateway.js`/`lib/bridge-store.js` are C's
+// exclusive files (v683-W1-C, held) -- read-only here, never edited. This
+// drives the REAL `operatorAdvisoryAllowlist` route handler directly
+// (`bridgeApi.routeFor(...).handler`, bypassing the server's auth/rate-limit
+// layer, which this characterization has no need of) against a throwaway
+// sqlite store, the same minimal harness test/bridge-gateway.test.js already
+// uses for lighter route tests. PRR-B's finding on this car's first PR head
+// (0eb9aa6e5): this is the ONLY route anywhere that could answer "what is
+// the Advisor's current Discord policy", and it is NOT safe to call for
+// that purpose, which is why the card above never calls it except on an
+// explicit Save (full body, `advisoryEnabled` always present).
+describe('operatorAdvisoryAllowlist — real route-level characterization (#3445 PRR-B)', () => {
+  let store;
+  let bridgeStore;
+  let bridgeApi;
+  let entry;
+  let tmpDir;
+
+  beforeEach(() => {
+    delete require.cache[require.resolve('../lib/store')];
+    delete require.cache[require.resolve('../lib/bridge-store')];
+    delete require.cache[require.resolve('../lib/bridge-gateway')];
+    delete require.cache[require.resolve('../lib/bridge-api')];
+    store = require('../lib/store');
+    bridgeStore = require('../lib/bridge-store');
+    bridgeApi = require('../lib/bridge-api');
+    entry = bridgeApi.routeFor('POST', '/api/bridge/operator/advisory-allowlist');
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-adv-char-'));
+    store._setBasePath(tmpDir);
+    store.init();
+    bridgeStore.settings.set('enabled', 'true');
+    bridgeStore.settings.set('allow.author', 'author1');
+    bridgeStore.settings.set('allow.space', 'space1');
+    bridgeStore.settings.set('allow.channel', 'chan1');
+  });
+
+  afterEach(() => {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('REGRESSION: an omitted-body call defaults advisoryEnabled to false and PERSISTS it, even when currently enabled -- this is exactly why the card never "loads" this way', () => {
+    const on = entry.handler(
+      { body: { advisoryChannelId: 'advisory-chan-x', advisoryAuthorIds: ['peer-x'], advisoryEnabled: true, advisoryRequireMention: false } },
+      { user: 'test-op' }
+    );
+    assert.equal(on.status, 200, JSON.stringify(on.body));
+    assert.equal(on.body.allowlist.advisoryEnabled, true);
+
+    const omitted = entry.handler({ body: {} }, { user: 'test-op' });
+    assert.equal(omitted.status, 200, JSON.stringify(omitted.body));
+    assert.equal(omitted.body.allowlist.advisoryEnabled, false, 'the real hazard: an empty body silently turns it off');
+    // Every OTHER field really does fall back to its stored value -- only
+    // advisoryEnabled is special-cased. Confirms the card's save() must
+    // always send it explicitly; nothing less, specific to this one field,
+    // would be safe.
+    assert.equal(omitted.body.allowlist.advisoryChannelId, 'advisory-chan-x');
+    assert.deepEqual(omitted.body.allowlist.advisoryAuthorIds, ['peer-x']);
+    assert.equal(omitted.body.allowlist.advisoryRequireMention, false);
+  });
+
+  it('a full body with advisoryEnabled explicitly true preserves the enabled state across a repeated call -- what the card\'s real save() always sends', () => {
+    entry.handler(
+      { body: { advisoryChannelId: 'advisory-chan-y', advisoryAuthorIds: ['peer-y'], advisoryEnabled: true, advisoryRequireMention: true } },
+      { user: 'test-op' }
+    );
+    const again = entry.handler(
+      { body: { advisoryChannelId: 'advisory-chan-y', advisoryAuthorIds: ['peer-y'], advisoryEnabled: true, advisoryRequireMention: true, advisoryMaxConsecutiveTurns: 6 } },
+      { user: 'test-op' }
+    );
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.allowlist.advisoryEnabled, true, 'a save() that always names advisoryEnabled never hits the omitted-field default');
   });
 });

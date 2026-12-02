@@ -469,10 +469,23 @@
   // `POST /api/bridge/operator/advisory-allowlist` (channel id, allowed
   // bot/peer ids, require-mention, enabled, turn cap) and
   // `POST /api/bridge/operator/advisory-loop-reset` ("Reset Loop Pause").
-  // There is no GET route for the current allowlist -- every field in
-  // `operatorAdvisoryAllowlist` falls back to its own stored value when the
-  // caller omits it (the route's own doc states this), so `load()` POSTs an
-  // empty body as a safe, idempotent read.
+  //
+  // There is NO safe way to read the current allowlist, and this card does
+  // not try to (PRR-B finding on this car's first PR head, 0eb9aa6e5):
+  // `operatorAdvisoryAllowlist` does NOT fall back every omitted field to
+  // its stored value -- `advisoryEnabled` specifically defaults to `false`
+  // when the body omits it (`lib/bridge-api.js`'s own
+  // `body.advisoryEnabled === undefined ? false : body.advisoryEnabled`),
+  // unlike every other field in that same handler. A card that "loads" by
+  // POSTing an empty body therefore silently DISABLES the Advisor's Discord
+  // surface, and audits `advisory-allowlist-off`, the instant Global
+  // Settings is opened while it was on. There is no GET route for this
+  // allowlist anywhere, and adding one is backend scope (`lib/bridge-api.js`,
+  // C's exclusive file) this car cannot touch -- so the card never calls
+  // this route except on an explicit Save (which always sends every field,
+  // `advisoryEnabled` included, straight from the checkbox) or an explicit
+  // Reset Loop Pause click (which never touches `advisoryEnabled` at all).
+  // `mount()` paints its own honest static status instead of auto-loading.
   //
   // Several fields the dispatch also asked for have NO backing route
   // anywhere in this repo -- grepped lib/bridge-api.js, lib/bridge-gateway.js
@@ -522,8 +535,8 @@
    * @param {string} deps.rootId - Id of the element to render into.
    * @param {string} deps.prefix - Id prefix for this surface's controls.
    * @param {Function} deps.api - GET helper returning parsed JSON or null (read for `.lastError`).
-   * @param {Function} [deps.apiMutate] - Mutating helper; without it load/save/reset are inert.
-   * @returns {object} `{mount, load, save, resetLoopPause}`.
+   * @param {Function} [deps.apiMutate] - Mutating helper; without it save/reset are inert.
+   * @returns {object} `{mount, save, resetLoopPause}`.
    */
   function tcCreateAdvisoryPolicyUi(deps) {
     const doc = deps.doc || global.document;
@@ -551,35 +564,29 @@
       }
     }
 
-    /** @returns {boolean} True after the static shell is present. */
+    /**
+     * Mount the static shell. Deliberately does NOT fetch or paint current
+     * state — see this section's own header comment for why no call this
+     * card could make on open is safe, and `test/admin-fleet-and-advisor-ui.
+     * test.js`'s route-level characterization of the real hazard.
+     * @returns {boolean} True after the static shell is present.
+     */
     function mount() {
       const root = doc.getElementById(deps.rootId);
       if (!root) return false;
       if (!el('AdvisoryStatus')) {
         root.innerHTML = tcAdvisoryPolicyMarkup(p);
+        const status = el('AdvisoryStatus');
+        if (status) {
+          status.textContent = 'Current state not shown: there is no safe way to read it without risking '
+            + 'a write (see the hint below). Enter the values you want and Save, or use Reset Loop Pause on its own.';
+        }
         const saveBtn = el('AdvisorySaveBtn');
         if (saveBtn) saveBtn.addEventListener('click', () => save());
         const resetBtn = el('AdvisoryLoopResetBtn');
         if (resetBtn) resetBtn.addEventListener('click', () => resetLoopPause());
       }
       return true;
-    }
-
-    /**
-     * Read the current allowlist without changing it — an empty POST body,
-     * since every field falls back to its stored value (see this section's
-     * own header comment for why there is no GET route to use instead).
-     * @returns {Promise<void>}
-     */
-    async function load() {
-      if (!deps.apiMutate) return;
-      const result = await deps.apiMutate('/api/bridge/operator/advisory-allowlist', 'POST', {});
-      const status = el('AdvisoryStatus');
-      if (!result) {
-        if (status) status.textContent = (deps.api && deps.api.lastError) || 'Could not load the Advisor policy.';
-        return;
-      }
-      _paint(result.allowlist);
     }
 
     /**
@@ -625,7 +632,7 @@
       return true;
     }
 
-    return { mount, load, save, resetLoopPause };
+    return { mount, save, resetLoopPause };
   }
 
   global.tcBridgeSettingsUiMarkup = tcBridgeSettingsUiMarkup;
