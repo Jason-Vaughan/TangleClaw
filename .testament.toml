@@ -603,6 +603,7 @@ files = [
   "test/actions-dispatcher.test.js",
   "test/actions-invoke-critic.test.js",
   "test/activity-observer.test.js",
+  "test/advisor-discord-ip-and-ratelimit.test.js",
   "test/advisor.test.js",
   "test/advisory-ready-audit.test.js",
   "test/aider-engine.test.js",

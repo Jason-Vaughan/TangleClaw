@@ -30,9 +30,10 @@ const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
 /** A tracked file's text. */
 const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const ALLOWED = { authorId: 'author1', spaceId: 'space1', channelId: 'chan1' };
-/** The advisory surface's own defaults (#2817-A), unset: spread alongside DM defaults in `gateway.allowlist()`'s shape. */
+/** The advisory surface's own defaults (#2817-A, extended #3444), unset: spread alongside DM defaults in `gateway.allowlist()`'s shape. */
 const ADVISORY_DEFAULTS = {
-  advisoryChannelId: null, advisoryAuthorIds: [], advisoryEnabled: false, advisoryRequireMention: true, advisoryMaxConsecutiveTurns: 6
+  advisoryChannelId: null, advisoryAuthorIds: [], advisoryEnabled: false, advisoryRequireMention: true, advisoryMaxConsecutiveTurns: 6,
+  advisoryAuthorHourlyCap: 20, advisoryGlobalHourlyCap: 60, advisoryReplyCooldownSeconds: 5, advisoryMaxReplyLength: 2000, advisoryProtectedTopics: []
 };
 
 let tmpDir;
@@ -4091,7 +4092,27 @@ describe('bridge API: the round trip (#2031)', () => {
       });
     }
 
+    // #3444: acceptInbound now auto-advances an advisory-channel route all
+    // the way through the Advisor relay, synchronously inside the same
+    // request -- so without a stub, every test below would depend on a
+    // REAL claude process actually running (slow, and liable to leave the
+    // route `released` instead of `awaiting-master`). These tests are
+    // about Master's own authority over a held advisory route -- a
+    // defense-in-depth invariant this car does not change (the refusal
+    // functions and CHECK constraints are untouched) -- so a reliably
+    // FAILING stub keeps every route exactly where these tests need it:
+    // held, `awaiting-master`, with nothing it said ever delivered.
+    let realAdvisorDep;
+    beforeEach(() => {
+      realAdvisorDep = gateway._deps.advisor;
+      gateway._deps.advisor = () => ({
+        PROTECTED_TOPICS_PREAMBLE: '',
+        runAdvisorTurn: () => Promise.resolve({ code: 'ADVISOR_ENGINE_UNAVAILABLE', error: 'stubbed: no engine in this suite', ok: false })
+      });
+    });
+
     afterEach(async () => {
+      gateway._deps.advisor = realAdvisorDep;
       await asOperator('POST', '/api/bridge/operator/advisory-allowlist',
         { body: { advisoryChannelId: null, advisoryAuthorIds: [], advisoryEnabled: false } });
     });
@@ -4108,7 +4129,9 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.deepEqual(pinned.body.allowlist, {
         ...ALLOWED, dmChannelId: null, dmEnabled: false,
         advisoryChannelId: ADVISORY_ID, advisoryAuthorIds: [PEER_BOT_ID, PEER_HUMAN_ID].slice().sort(),
-        advisoryEnabled: false, advisoryRequireMention: false, advisoryMaxConsecutiveTurns: 6
+        advisoryEnabled: false, advisoryRequireMention: false, advisoryMaxConsecutiveTurns: 6,
+        advisoryAuthorHourlyCap: 20, advisoryGlobalHourlyCap: 60, advisoryReplyCooldownSeconds: 5,
+        advisoryMaxReplyLength: 2000, advisoryProtectedTopics: []
       });
       const enabled = await setAdvisoryAllowlist(true);
       assert.equal(enabled.body.allowlist.advisoryEnabled, true);
