@@ -105,6 +105,19 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
      remain honestly `wired: false` in this release — this car does not claim
      automatic Admin healing. Literal Admin-AGY activation (its own session, routes,
      lifecycle) is tracked separately at #3467 (milestone #139/v6.8.3).
+- #3440 PRR-A R4 CORRECTION (A682-3458-R4), resolved on top of the round above:
+  `switchSessionModel`'s relaunch branch (`lib/model-switch.js`) writes a continuity
+  handoff + the real continuity index BEFORE the governed wrap/kill/relaunch runs —
+  on `WRAP_FAILED`, either `SESSION_SUPERSEDED` check, or `KILL_FAILED`/`LAUNCH_FAILED`,
+  only `project.json`/`engine_id` were rolled back, leaving a stale handoff/index
+  naming the REPLACEMENT model as applied — exactly the record a later launch's own
+  continuity read would consume as if the switch had actually happened. Added
+  `_captureContinuityArtifactsSnapshot`/`_rollbackContinuityArtifacts` (same
+  raw-bytes-or-absent snapshot shape `_captureProjectConfigSnapshot`/
+  `_rollbackProjectConfig` already use for `project.json`), wired into all 5 failure
+  returns on the relaunch path. The structurally identical gap in the separate
+  `outage-takeover` mode's `TERMINATE_FAILED` path is tracked at #3468
+  (milestone #139/v6.8.3), not fixed here — frozen scope, per ruling.
 
 ## 2026-11-30 — Settings v6 route preservation, Bridge redesign, engine/Advisor parameters, Car V675-W1-A
 

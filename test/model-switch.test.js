@@ -1874,9 +1874,18 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
     const configAfter = fs.readFileSync(path.join(projectPath, '.tangleclaw', 'project.json'), 'utf8');
     assert.equal(configAfter, configBefore, 'project.json must be byte-identical to its pre-recovery state, not merely report the same model field');
     assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the retired model must be restored, not left on the replacement a failed relaunch never actually delivered');
+    // #3440 PRR-A R4 BLOCKING 1: _writeContinuity runs BEFORE triggerWrap,
+    // so by the time the wrap fails, the handoff + continuity index already
+    // named the REPLACEMENT model as applied. Neither existed before this
+    // recovery attempt — both must be cleaned up, not left for a later
+    // launch's continuity read to consume as if the switch had happened.
+    assert.equal(fs.existsSync(path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json')), false,
+      'a failed wrap must not leave a stale handoff naming the replacement model as applied');
+    assert.equal(continuity.readIndex(projectPath), null,
+      'a failed wrap must not leave a stale continuity index a later launch could read back as this switch having happened');
   });
 
-  it('rolls back the persisted replacement model when the successor launch itself fails after a successful wrap', async () => {
+  it('rolls back the persisted replacement model AND continuity artifacts when the successor launch itself fails after a successful wrap (#3440 PRR-A R4 BLOCKING 1)', async () => {
     const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
     store.projectConfig.save(projectPath, { model: 'argon' });
     const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
@@ -1891,6 +1900,33 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
     assert.equal(result.ok, false, JSON.stringify(result));
     assert.equal(result.code, 'LAUNCH_FAILED');
     assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'a failed successor launch must still roll the config back to the pre-recovery model');
+    assert.equal(fs.existsSync(path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json')), false,
+      'a failed successor launch must not leave a stale handoff naming the replacement model as applied');
+    assert.equal(continuity.readIndex(projectPath), null,
+      'a failed successor launch must not leave a stale continuity index a later launch could read back as this switch having happened');
+  });
+
+  it('restores a PRE-EXISTING continuity index to its exact prior bytes, rather than deleting it, when the recovery relaunch fails (#3440 PRR-A R4 BLOCKING 1)', async () => {
+    // A real prior wrap's index — this recovery attempt's own failed
+    // _writeContinuity must not leave this clobbered OR wiped.
+    continuity.writeIndex(projectPath, {
+      currentState: 'A real prior session state, unrelated to this recovery attempt.',
+      nextAction: 'Resume the prior plan.',
+      freshness: { sha: 'abc123', branch: 'feat/prior-work', writtenAt: new Date().toISOString(), tier: 'wrap' }
+    });
+    const indexBefore = fs.readFileSync(continuity.indexPath(projectPath), 'utf8');
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: false, error: 'wrap step "test" failed' })
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    const indexAfter = fs.readFileSync(continuity.indexPath(projectPath), 'utf8');
+    assert.equal(indexAfter, indexBefore, 'a pre-existing index must be restored byte-for-byte, not wiped to null nor left on the failed recovery\'s own overwrite');
   });
 
   it('refuses REPLACEMENT_UNCONFIRMED when the replacement was dropped from the live roster AFTER an earlier read primed the cache (#3440 PRR-B R2 BLOCKING 1) — never confirms from a stale cached hit', async () => {
