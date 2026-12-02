@@ -112,7 +112,8 @@ describe('activity observer freshness and failure (ADR 0020 §5)', () => {
   it('a never-observed session is unknown', () => {
     const { obs } = harness({ sessions: [] });
     assert.deepEqual(obs.get(42), {
-      activity: 'unknown', reason: 'not-observed', observedAt: null, ageSeconds: null, provenance: 'engine-observed'
+      activity: 'unknown', reason: 'not-observed', observedAt: null, ageSeconds: null, provenance: 'engine-observed',
+      modelRetirementSuspected: false, modelRetirementMatch: null
     });
   });
 
@@ -157,6 +158,99 @@ describe('activity observer freshness and failure (ADR 0020 §5)', () => {
     const failed = harness({ sessions: [S(1)], capture: async () => { throw new Error('gone'); } });
     await failed.obs.tick();
     assert.equal(failed.obs.get(1).reason, 'capture-failed');
+  });
+});
+
+describe('detectModelRetirementFailure (#3440)', () => {
+  const { detectModelRetirementFailure, MODEL_RETIREMENT_PATTERNS } = observerMod;
+
+  it('is not suspected for ordinary pane text', () => {
+    assert.deepEqual(detectModelRetirementFailure(['> ', 'Thinking…', 'Wrote 3 files.']), { suspected: false, match: null });
+  });
+
+  it('matches an "unknown model key" refusal', () => {
+    const result = detectModelRetirementFailure(['Error: unknown model key "argon"']);
+    assert.equal(result.suspected, true);
+    assert.equal(result.match, 'Error: unknown model key "argon"');
+  });
+
+  it('matches a "model not found" refusal', () => {
+    const result = detectModelRetirementFailure(['model not found: gemini-pro-orchestrator-argon']);
+    assert.equal(result.suspected, true);
+  });
+
+  it('matches a MODEL_PLACEHOLDER_* sentinel', () => {
+    const result = detectModelRetirementFailure(['code: MODEL_PLACEHOLDER_RETIRED']);
+    assert.equal(result.suspected, true);
+    assert.match(result.match, /MODEL_PLACEHOLDER_RETIRED/);
+  });
+
+  it('matches the words deprecated, retired and sunset, case-insensitively', () => {
+    assert.equal(detectModelRetirementFailure(['This model has been DEPRECATED.']).suspected, true);
+    assert.equal(detectModelRetirementFailure(['model retired on 2026-11-30']).suspected, true);
+    assert.equal(detectModelRetirementFailure(['sunset notice: argon']).suspected, true);
+  });
+
+  it('requires a whole word, so a longer word merely containing one as a substring does not match', () => {
+    // "unretired" has no word boundary before "retired" (a word character
+    // on both sides of that join), so the \b-bounded pattern must not fire.
+    assert.equal(detectModelRetirementFailure(['the flag is unretired now']).suspected, false);
+  });
+
+  it('returns the first matching line when several lines are captured', () => {
+    const result = detectModelRetirementFailure(['ordinary line', 'model not found: x', 'deprecated: y']);
+    assert.equal(result.match, 'model not found: x');
+  });
+
+  it('is not suspected for non-array input', () => {
+    assert.deepEqual(detectModelRetirementFailure(null), { suspected: false, match: null });
+    assert.deepEqual(detectModelRetirementFailure(undefined), { suspected: false, match: null });
+  });
+
+  it('exports one pattern per documented signature', () => {
+    assert.equal(MODEL_RETIREMENT_PATTERNS.length, 4);
+  });
+});
+
+describe('model-retirement detection wired into tick()/get() (#3440)', () => {
+  it('surfaces modelRetirementSuspected/Match on the session record after a capture that shows the signature', async () => {
+    const { obs } = harness({
+      sessions: [S(1)],
+      capture: async () => ({ lines: ['> ', 'Error: model not found: argon'], cursor: null })
+    });
+    await obs.tick();
+    const rec = obs.get(1);
+    assert.equal(rec.modelRetirementSuspected, true);
+    assert.equal(rec.modelRetirementMatch, 'Error: model not found: argon');
+  });
+
+  it('reads false/null for an ordinary capture', async () => {
+    const { obs } = harness({ sessions: [S(1)] });
+    await obs.tick();
+    const rec = obs.get(1);
+    assert.equal(rec.modelRetirementSuspected, false);
+    assert.equal(rec.modelRetirementMatch, null);
+  });
+
+  it('blanks the retirement signal once the observation goes stale, same as activity', async () => {
+    const { obs, clock } = harness({
+      sessions: [S(1)],
+      capture: async () => ({ lines: ['model not found: argon'], cursor: null })
+    });
+    await obs.tick();
+    assert.equal(obs.get(1).modelRetirementSuspected, true);
+    clock.t += FRESH_MS + 1;
+    const stale = obs.get(1);
+    assert.equal(stale.modelRetirementSuspected, false);
+    assert.equal(stale.modelRetirementMatch, null);
+  });
+
+  it('does not surface a retirement signal for a session that was never captured (no profile)', async () => {
+    const { obs } = harness({ sessions: [S(1)], profile: null });
+    await obs.tick();
+    const rec = obs.get(1);
+    assert.equal(rec.modelRetirementSuspected, false);
+    assert.equal(rec.modelRetirementMatch, null);
   });
 });
 

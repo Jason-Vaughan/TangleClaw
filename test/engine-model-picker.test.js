@@ -284,9 +284,20 @@ describe('#2188 engine-model-picker — lib/engines.js ENGINE_EFFORT attachment'
     assert.equal(codex.effort.perModel, true);
   });
 
-  it('attaches nothing to antigravity — its live catalog bakes effort into some model ids, a product question not resolved here', () => {
+  it('attaches nothing to antigravity via ENGINE_EFFORT — its effort block lives directly on the profile instead (#3440)', () => {
+    // #3440: lib/engines.js is a sibling lane's owned file for this engine
+    // (Architect/Arc ruling), so antigravity's `effort` block was added
+    // straight to data/engines/antigravity.json rather than to
+    // ENGINE_EFFORT here — `resolveProfile` therefore attaches nothing
+    // (antigravity is not a key in ENGINE_EFFORT), but the profile is NOT
+    // left with no effort selection: its own on-disk block already
+    // answers 'ok'. Both facts are asserted so a future ENGINE_EFFORT
+    // entry for this engine would collide visibly rather than silently.
     const agy = engines.resolveProfile('antigravity');
-    if (agy) assert.equal(models.effortSelectionState(agy).state, 'none');
+    if (!agy) return;
+    assert.equal(models.effortSelectionState(agy).state, 'ok');
+    assert.equal(agy.effort.flag, '--effort');
+    assert.deepEqual(agy.effort.offered, ['low', 'medium', 'high', 'xhigh', 'max']);
   });
 
   it('never mutates the underlying cached profile object', () => {

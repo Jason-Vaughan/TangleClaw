@@ -51,6 +51,16 @@
       }
     }
   },
+  "defaults": {
+    "standard": "deepseek-v3",
+    "lightweight": "qwen2.5-coder-32b-instruct",
+    "minimum": "qwen2.5-coder-32b-instruct",
+    "evidence": {
+      "verifiedOn": null,
+      "source": "#3440: a judgment call, not a measurement — deepseek-v3 is this profile's largest offered general model; qwen2.5-coder-32b-instruct is the smallest coding-focused one. No live relative-cost/capability comparison backs the ordering; a project's own router may justify a different choice."
+    }
+  },
+  "migrations": {},
   "capabilities": {
     "launchSequence": {
       "supported": false,

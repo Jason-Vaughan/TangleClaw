@@ -25,22 +25,37 @@ const store = require('../lib/store');
 const modelSwitch = require('../lib/model-switch');
 const profileReconciler = require('../lib/profile-reconciler');
 const continuity = require('../lib/continuity');
+const engineModels = require('../lib/engine-models');
+
+// #3440 PRR-A/PRR-B R-Gate BLOCKING 1/3 follow-up: `checkSelectionAsync`'s
+// `agy-models-cli` reader caches a read for AGY_MODELS_CACHE_TTL_MS keyed
+// only on the command/args, never on the injected `runAgyModels` stub or
+// test identity. File-level (not nested in one `describe`) because the
+// pollution is cross-describe, not just cross-test within one block: an
+// earlier `describe('...validateSwitchTarget')` test's injected roster
+// silently answered a LATER `describe('...attemptModelRetirementRecovery')`
+// test's different injected roster the first time this was scoped to only
+// the first block — exactly the cross-test masking risk PRR-A/PRR-B's own
+// review raised, just one level wider than the first fix caught.
+beforeEach(() => {
+  engineModels._internals._clearAgyModelsCache();
+});
 
 describe('lib/model-switch — validateSwitchTarget', () => {
-  it('refuses a malformed engine id', () => {
-    const result = modelSwitch.validateSwitchTarget({ engine: 'not/an/id', model: 'claude-sonnet-5' });
+  it('refuses a malformed engine id', async () => {
+    const result = await modelSwitch.validateSwitchTarget({ engine: 'not/an/id', model: 'claude-sonnet-5' });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'ENGINE_MALFORMED');
   });
 
-  it('refuses a malformed model id', () => {
-    const result = modelSwitch.validateSwitchTarget({ engine: 'claude', model: '--not-a-model' });
+  it('refuses a malformed model id', async () => {
+    const result = await modelSwitch.validateSwitchTarget({ engine: 'claude', model: '--not-a-model' });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'MODEL_MALFORMED');
   });
 
-  it('refuses an unknown engine', () => {
-    const result = modelSwitch.validateSwitchTarget(
+  it('refuses an unknown engine', async () => {
+    const result = await modelSwitch.validateSwitchTarget(
       { engine: 'nonexistent-engine', model: 'claude-sonnet-5' },
       { getEngineProfile: () => null }
     );
@@ -48,8 +63,8 @@ describe('lib/model-switch — validateSwitchTarget', () => {
     assert.equal(result.code, 'ENGINE_UNKNOWN');
   });
 
-  it('refuses when the engine profile declares no models block', () => {
-    const result = modelSwitch.validateSwitchTarget(
+  it('refuses when the engine profile declares no models block', async () => {
+    const result = await modelSwitch.validateSwitchTarget(
       { engine: 'bare-engine', model: 'claude-sonnet-5' },
       { getEngineProfile: () => ({ id: 'bare-engine', name: 'Bare' }) }
     );
@@ -57,12 +72,12 @@ describe('lib/model-switch — validateSwitchTarget', () => {
     assert.equal(result.code, 'ENGINE_HAS_NO_MODELS');
   });
 
-  it('refuses a model not on the engine\'s offered list', () => {
+  it('refuses a model not on the engine\'s offered list', async () => {
     const profile = {
       id: 'fake', name: 'Fake',
       models: { flag: '--model', offered: ['claude-sonnet-5'], roster: { source: 'codex-models-cache' } }
     };
-    const result = modelSwitch.validateSwitchTarget(
+    const result = await modelSwitch.validateSwitchTarget(
       { engine: 'fake', model: 'claude-opus-5-5' },
       { getEngineProfile: () => profile }
     );
@@ -70,12 +85,12 @@ describe('lib/model-switch — validateSwitchTarget', () => {
     assert.equal(result.code, 'MODEL_NOT_OFFERED');
   });
 
-  it('refuses when the installed CLI\'s roster cannot be read', () => {
+  it('refuses when the installed CLI\'s roster cannot be read', async () => {
     const profile = {
       id: 'fake', name: 'Fake',
       models: { flag: '--model', offered: ['claude-sonnet-5'], roster: { source: 'codex-models-cache' } }
     };
-    const result = modelSwitch.validateSwitchTarget(
+    const result = await modelSwitch.validateSwitchTarget(
       { engine: 'fake', model: 'claude-sonnet-5' },
       { getEngineProfile: () => profile, readFile: () => { throw Object.assign(new Error('nope'), { code: 'ENOENT' }); } }
     );
@@ -83,17 +98,42 @@ describe('lib/model-switch — validateSwitchTarget', () => {
     assert.equal(result.code, 'ROSTER_UNAVAILABLE');
   });
 
-  it('accepts an offered model the installed CLI\'s roster actually lists', () => {
+  it('accepts an offered model the installed CLI\'s roster actually lists', async () => {
     const profile = {
       id: 'fake', name: 'Fake',
       models: { flag: '--model', offered: ['claude-sonnet-5'], roster: { source: 'codex-models-cache' } }
     };
     const fakeCache = JSON.stringify({ fetched_at: new Date().toISOString(), models: [{ slug: 'claude-sonnet-5', display_name: 'Sonnet' }] });
-    const result = modelSwitch.validateSwitchTarget(
+    const result = await modelSwitch.validateSwitchTarget(
       { engine: 'fake', model: 'claude-sonnet-5' },
       { getEngineProfile: () => profile, readFile: () => fakeCache }
     );
     assert.equal(result.ok, true);
+  });
+
+  it('accepts an offered model on an ASYNC-only roster via checkSelectionAsync (#3440 PRR-A/PRR-B R-Gate BLOCKING 1)', async () => {
+    const profile = {
+      id: 'antigravity', name: 'Antigravity',
+      models: { flag: '--model', offered: ['gemini-4-neon-high'], roster: { source: 'agy-models-cli' } }
+    };
+    const result = await modelSwitch.validateSwitchTarget(
+      { engine: 'antigravity', model: 'gemini-4-neon-high' },
+      { getEngineProfile: () => profile, runAgyModels: async () => 'gemini-4-neon-high\tGemini 4 Neon (High)\n' }
+    );
+    assert.deepEqual(result, { ok: true });
+  });
+
+  it('refuses MODEL_UNAVAILABLE for an offered model the async roster does not actually list', async () => {
+    const profile = {
+      id: 'antigravity', name: 'Antigravity',
+      models: { flag: '--model', offered: ['gemini-4-neon-high'], roster: { source: 'agy-models-cli' } }
+    };
+    const result = await modelSwitch.validateSwitchTarget(
+      { engine: 'antigravity', model: 'gemini-4-neon-high' },
+      { getEngineProfile: () => profile, runAgyModels: async () => 'gemini-4-carbon-high\tGemini 4 Carbon (High)\n' }
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'MODEL_UNAVAILABLE');
   });
 });
 
@@ -1664,6 +1704,589 @@ describe('lib/model-switch — _defaultCheckBoundary self-request exception (#25
     } finally {
       restore();
     }
+  });
+});
+
+describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B R-Gate BLOCKING 3)', () => {
+  let tmpDir;
+  let projectPath;
+  let project;
+
+  const AGY_PROFILE = {
+    id: 'antigravity', name: 'Antigravity',
+    models: { flag: '--model', offered: ['gemini-4-neon-high', 'gemini-4-hydrogen-low'], roster: { source: 'agy-models-cli' } },
+    effort: { mode: 'flag', flag: '--effort', offered: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    defaults: { minimum: 'gemini-4-hydrogen-low' },
+    migrations: { argon: { replaceWith: 'gemini-4-neon-high', retiredOn: '2026-12-01' } }
+  };
+
+  const liveRoster = async () => 'gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n';
+
+  before(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-model-retire-recovery-'));
+    store._setBasePath(tmpDir);
+    store.init();
+  });
+
+  after(() => {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-model-retire-recovery-project-'));
+    project = store.projects.create({ name: `retire-recovery-${Date.now()}-${Math.random().toString(36).slice(2)}`, path: projectPath, engine: 'antigravity' });
+  });
+
+  /** A fake activity observer reporting the given retirement signal for every session id. */
+  function fakeObserver(signal) {
+    return { get: () => signal };
+  }
+
+  it('refuses SESSION_NOT_FOUND when the project has no live session', async () => {
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, { observer: fakeObserver({ modelRetirementSuspected: true }) });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SESSION_NOT_FOUND');
+  });
+
+  it('refuses NO_RETIREMENT_SIGNAL when nothing has actually been observed', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, { observer: fakeObserver({ modelRetirementSuspected: false }) });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'NO_RETIREMENT_SIGNAL');
+  });
+
+  it('refuses ENGINE_UNKNOWN when the engine profile cannot be resolved', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }), getEngineProfile: () => null
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'ENGINE_UNKNOWN');
+  });
+
+  it('resolves the current model\'s migration entry, confirms it live, and remap-relaunches through the REAL registered Antigravity adapter (#3440 PRR-A R3 BLOCKING 1) — never issueModel/issueEffortMode, a real successor launch instead', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let launchArgs = null;
+    let killed = false;
+    // Deliberately no `getAdapter`/`reconcile`/`setDesiredProfile` fakes:
+    // the REAL registered ANTIGRAVITY_ADAPTER (observation-only — see
+    // lib/profile-reconciler.js) is used by not overriding it. If
+    // switchSessionModel ever mistakenly took the same-provider live-switch
+    // path for this recovery, the real adapter's issueModel/issueEffortMode
+    // would throw ("observation only") and this test would fail — passing
+    // cleanly through the fakes below IS the proof neither was ever called.
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => { killed = true; return { error: null }; },
+      launchSession: (name, launchOpts) => { launchArgs = { name, launchOpts }; return { error: null }; }
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.from, 'argon');
+    assert.equal(result.to, 'gemini-4-neon-high');
+    assert.equal(result.retiredOn, '2026-12-01');
+    assert.equal(result.mode, 'boundary');
+    assert.equal(killed, true, 'the old session must be terminated as part of the governed relaunch');
+    assert.equal(launchArgs.name, project.name);
+    assert.equal(launchArgs.launchOpts.engineOverride, 'antigravity', 'the successor launches on the SAME engine — this is a same-provider recovery, not an engine change');
+    assert.equal(store.projectConfig.load(projectPath).model, 'gemini-4-neon-high');
+  });
+
+  it('falls back to the \'minimum\' seat-tier default when the current model has no explicit migration entry', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'some-model-not-in-migrations' });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => ({ error: null }),
+      launchSession: () => ({ error: null })
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.to, 'gemini-4-hydrogen-low', 'defaults.minimum, not the migrations map');
+  });
+
+  it('refuses NO_REPLACEMENT_AVAILABLE when the engine has neither a migration entry nor a minimum default', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'some-model-not-in-migrations' });
+    const bareProfile = { ...AGY_PROFILE, defaults: {}, migrations: {} };
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => bareProfile,
+      runAgyModels: liveRoster
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'NO_REPLACEMENT_AVAILABLE');
+  });
+
+  it('refuses REPLACEMENT_UNCONFIRMED when the live roster does not actually list the computed replacement', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: async () => 'gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n' // no longer lists gemini-4-neon-high
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'REPLACEMENT_UNCONFIRMED');
+  });
+
+  it('propagates switchSessionModel\'s own refusal when the boundary check finds blockers', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: false, blockers: ['git worktree is not clean'], details: {} })
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SESSION_NOT_AT_BOUNDARY');
+  });
+
+  it('rolls back the persisted replacement model when the governed wrap fails mid-relaunch (#3440 PRR-A R3 BLOCKING 1) — propagates the error, never terminates or launches a successor, and restores the EXACT pre-recovery project config', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const configBefore = fs.readFileSync(path.join(projectPath, '.tangleclaw', 'project.json'), 'utf8');
+    let killed = false;
+    let launched = false;
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: false, error: 'wrap step "test" failed' }),
+      killSession: () => { killed = true; return { error: null }; },
+      launchSession: () => { launched = true; return { error: null }; }
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'WRAP_FAILED');
+    assert.match(result.error, /wrap step "test" failed/, 'the wrap\'s own error must be propagated, not swallowed');
+    assert.equal(killed, false, 'a session must never be terminated once the governed wrap itself already failed');
+    assert.equal(launched, false, 'no successor may be launched when there is nothing safe to hand off to it');
+    const configAfter = fs.readFileSync(path.join(projectPath, '.tangleclaw', 'project.json'), 'utf8');
+    assert.equal(configAfter, configBefore, 'project.json must be byte-identical to its pre-recovery state, not merely report the same model field');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the retired model must be restored, not left on the replacement a failed relaunch never actually delivered');
+    // #3440 PRR-A R4 BLOCKING 1: _writeContinuity runs BEFORE triggerWrap,
+    // so by the time the wrap fails, the handoff + continuity index already
+    // named the REPLACEMENT model as applied. Neither existed before this
+    // recovery attempt — both must be cleaned up, not left for a later
+    // launch's continuity read to consume as if the switch had happened.
+    assert.equal(fs.existsSync(path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json')), false,
+      'a failed wrap must not leave a stale handoff naming the replacement model as applied');
+    assert.equal(continuity.readIndex(projectPath), null,
+      'a failed wrap must not leave a stale continuity index a later launch could read back as this switch having happened');
+  });
+
+  it('rolls back the persisted replacement model AND continuity artifacts when the successor launch itself fails after a successful wrap (#3440 PRR-A R4 BLOCKING 1)', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => ({ error: null }),
+      launchSession: () => ({ error: 'engine binary not found on PATH' })
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'LAUNCH_FAILED');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'a failed successor launch must still roll the config back to the pre-recovery model');
+    assert.equal(fs.existsSync(path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json')), false,
+      'a failed successor launch must not leave a stale handoff naming the replacement model as applied');
+    assert.equal(continuity.readIndex(projectPath), null,
+      'a failed successor launch must not leave a stale continuity index a later launch could read back as this switch having happened');
+  });
+
+  it('restores a PRE-EXISTING continuity index to its exact prior bytes, rather than deleting it, when the recovery relaunch fails (#3440 PRR-A R4 BLOCKING 1)', async () => {
+    // A real prior wrap's index — this recovery attempt's own failed
+    // _writeContinuity must not leave this clobbered OR wiped.
+    continuity.writeIndex(projectPath, {
+      currentState: 'A real prior session state, unrelated to this recovery attempt.',
+      nextAction: 'Resume the prior plan.',
+      freshness: { sha: 'abc123', branch: 'feat/prior-work', writtenAt: new Date().toISOString(), tier: 'wrap' }
+    });
+    const indexBefore = fs.readFileSync(continuity.indexPath(projectPath), 'utf8');
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: false, error: 'wrap step "test" failed' })
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    const indexAfter = fs.readFileSync(continuity.indexPath(projectPath), 'utf8');
+    assert.equal(indexAfter, indexBefore, 'a pre-existing index must be restored byte-for-byte, not wiped to null nor left on the failed recovery\'s own overwrite');
+  });
+
+  it('restores a PRE-EXISTING handoff JSON to its exact prior bytes, rather than deleting it, when the recovery relaunch fails (#3440 PRR-B R5 addendum)', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    fs.mkdirSync(path.dirname(handoffPath), { recursive: true });
+    // A real prior handoff — e.g. an earlier, unrelated switch's own record
+    // — this recovery attempt's own failed `_writeContinuity` must not
+    // leave this clobbered OR wiped.
+    const handoffBefore = JSON.stringify({ project: project.name, mode: 'boundary', appliedEngine: 'claude', appliedModel: 'claude-sonnet-5', writtenAt: new Date().toISOString() }, null, 2) + '\n';
+    fs.writeFileSync(handoffPath, handoffBefore);
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: false, error: 'wrap step "test" failed' })
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(fs.readFileSync(handoffPath, 'utf8'), handoffBefore,
+      'a pre-existing handoff must be restored byte-for-byte, not wiped to absent nor left on this failed recovery\'s own overwrite');
+  });
+
+  it('rolls back the persisted replacement model AND continuity artifacts when the wrap pipeline succeeds but the session it claimed was superseded (#3440 PRR-B R5 addendum)', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let killed = false;
+    let launched = false;
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      // The pipeline reports success, but bound to a DIFFERENT session id
+      // than the one this recovery attempt actually started with.
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id + 1 }),
+      killSession: () => { killed = true; return { error: null }; },
+      launchSession: () => { launched = true; return { error: null }; }
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'SESSION_SUPERSEDED');
+    assert.equal(killed, false, 'a superseded session must never be terminated by a switch that did not start it');
+    assert.equal(launched, false, 'no successor may be launched once this switch no longer owns the session it was protecting');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the retired model must be restored when the wrap\'s own claimed session does not match');
+    assert.equal(fs.existsSync(path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json')), false,
+      'a superseded session must not leave a stale handoff naming the replacement model as applied');
+    assert.equal(continuity.readIndex(projectPath), null,
+      'a superseded session must not leave a stale continuity index a later launch could read back as this switch having happened');
+  });
+
+  it('rolls back the persisted replacement model AND continuity artifacts when terminating the old session fails after a successful wrap (#3440 PRR-B R5 addendum)', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let launched = false;
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => ({ error: 'tmux kill-session refused: no such session' }),
+      launchSession: () => { launched = true; return { error: null }; }
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'KILL_FAILED');
+    assert.equal(launched, false, 'no successor may be launched once the old session could not be confirmed terminated');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the retired model must be restored when the old session cannot be terminated');
+    assert.equal(fs.existsSync(path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json')), false,
+      'a failed termination must not leave a stale handoff naming the replacement model as applied');
+    assert.equal(continuity.readIndex(projectPath), null,
+      'a failed termination must not leave a stale continuity index a later launch could read back as this switch having happened');
+  });
+
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the pre-existing handoff file exists but cannot be read for the rollback snapshot (#3440 PRR-A R5 BLOCKING 1) — never calls _writeContinuity/triggerWrap, and leaves the real pre-existing handoff bytes untouched', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    fs.mkdirSync(path.dirname(handoffPath), { recursive: true });
+    const handoffBefore = '{"real": "pre-existing handoff this attempt must never touch"}';
+    fs.writeFileSync(handoffPath, handoffBefore);
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    const fakeFs = {
+      lstatSync: (p) => (p === handoffPath ? { isFile: () => true } : fs.lstatSync(p)),
+      readFileSync: (p, enc) => {
+        if (p === handoffPath) throw new Error('EACCES: permission denied, open (simulated unreadable-but-present file)');
+        return fs.readFileSync(p, enc);
+      },
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => fs.rmSync(p, opts),
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'the governed wrap must never run once the continuity snapshot itself could not be taken safely');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated in the first place — the snapshot is taken BEFORE _applyToProjectConfig runs, so there is nothing to roll back');
+    assert.equal(fs.readFileSync(handoffPath, 'utf8'), handoffBefore,
+      'the real pre-existing handoff file must be completely untouched — never overwritten by _writeContinuity, never deleted by a rollback that misread it as absent');
+  });
+
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the handoff LOOKUP itself fails with a non-ENOENT error (#3440 PRR-A R6 BLOCKING 1) — existsSync-style boolean swallowing of EACCES/EIO/etc. must not read as confirmed-absent', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    fs.mkdirSync(path.dirname(handoffPath), { recursive: true });
+    const handoffBefore = '{"real": "pre-existing handoff this attempt must never touch"}';
+    fs.writeFileSync(handoffPath, handoffBefore);
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    const fakeFs = {
+      lstatSync: (p) => {
+        if (p === handoffPath) {
+          const err = new Error('EACCES: permission denied, lstat (simulated lookup failure, NOT ENOENT)');
+          err.code = 'EACCES';
+          throw err;
+        }
+        return fs.lstatSync(p);
+      },
+      readFileSync: (p, enc) => fs.readFileSync(p, enc),
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => fs.rmSync(p, opts),
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'a non-ENOENT lookup failure must never be treated as confirmed-absent, so the wrap must never run');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated at all');
+    assert.equal(fs.readFileSync(handoffPath, 'utf8'), handoffBefore,
+      'the real pre-existing handoff file must be completely untouched');
+  });
+
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the handoff path is a BROKEN SYMLINK (#3440 PRR-A R6 follow-up) — lstatSync, not statSync, since statSync following the link would read a real path entry as ENOENT/confirmed-absent', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    fs.mkdirSync(path.dirname(handoffPath), { recursive: true });
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    let rmCalled = false;
+    // lstatSync on a broken symlink succeeds (the link entry itself exists)
+    // and reports isFile() === false — unlike statSync, which would FOLLOW
+    // the link to its missing target and throw ENOENT, misreading a real
+    // path entry as confirmed-absent.
+    const fakeFs = {
+      lstatSync: (p) => (p === handoffPath ? { isFile: () => false, isSymbolicLink: () => true } : fs.lstatSync(p)),
+      readFileSync: (p, enc) => fs.readFileSync(p, enc),
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => { rmCalled = true; return fs.rmSync(p, opts); },
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'a non-regular path entry (a symlink) must never be treated as confirmed-absent, so the wrap must never run');
+    assert.equal(rmCalled, false, 'a broken symlink misread as absent is exactly what a later rollback would rmSync — this must never be reached');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated at all');
+  });
+
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED against a REAL broken symlink on disk, exercising the real fs.lstatSync/isFile behavior end to end, not a stub (#3440 PRR-A R7 — PRR-B B0/W1/N0: the synthetic test above cannot catch a regression back to statSync, since a canned {isFile:()=>false} stub would still pass unchanged)', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    fs.mkdirSync(path.dirname(handoffPath), { recursive: true });
+    // A genuine broken symlink: the target never exists. statSync would
+    // FOLLOW it and throw ENOENT (misreading this real path entry as
+    // confirmed-absent); lstatSync — the real one, not a fake — sees the
+    // link itself and reports isFile() === false / isSymbolicLink() === true.
+    fs.symlinkSync(path.join(projectPath, '.tangleclaw', 'this-target-never-exists.json'), handoffPath);
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    let killCalled = false;
+    let launchCalled = false;
+    // Deliberately NO `fs` override: this exercises the module's own
+    // default `fsImpl = deps.fs || fs` branch against the REAL filesystem
+    // and the REAL Node lstatSync, the only way to actually prove which
+    // function the production code calls.
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      killSession: () => { killCalled = true; return { error: null }; },
+      launchSession: () => { launchCalled = true; return { error: null }; }
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'a real broken symlink must never be treated as confirmed-absent, so the wrap must never run');
+    assert.equal(killCalled, false, 'no termination may follow once the continuity snapshot itself could not be taken safely');
+    assert.equal(launchCalled, false, 'no successor may be launched once the continuity snapshot itself could not be taken safely');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated at all');
+    const statsAfter = fs.lstatSync(handoffPath);
+    assert.equal(statsAfter.isSymbolicLink(), true, 'the real symlink entry must survive completely untouched — never rmSync\'d by a rollback that misread it as absent');
+  });
+
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the pre-existing continuity index exists but cannot be read for the rollback snapshot (#3440 PRR-A R5 BLOCKING 1) — leaves the real pre-existing index bytes untouched', async () => {
+    continuity.writeIndex(projectPath, {
+      currentState: 'A real prior session state this attempt must never touch.',
+      nextAction: 'Resume the prior plan.',
+      freshness: { sha: 'def456', branch: 'feat/prior-work-2', writtenAt: new Date().toISOString(), tier: 'wrap' }
+    });
+    const indexPath = continuity.indexPath(projectPath);
+    const indexBefore = fs.readFileSync(indexPath, 'utf8');
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    const fakeFs = {
+      lstatSync: (p) => (p === indexPath ? { isFile: () => true } : fs.lstatSync(p)),
+      readFileSync: (p, enc) => {
+        if (p === indexPath) throw new Error('EACCES: permission denied, open (simulated unreadable-but-present file)');
+        return fs.readFileSync(p, enc);
+      },
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => fs.rmSync(p, opts),
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'the governed wrap must never run once the continuity snapshot itself could not be taken safely');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated in the first place — the snapshot is taken BEFORE _applyToProjectConfig runs, so there is nothing to roll back');
+    assert.equal(fs.readFileSync(indexPath, 'utf8'), indexBefore,
+      'the real pre-existing continuity index must be completely untouched — never overwritten by _writeContinuity, never deleted by a rollback that misread it as absent');
+  });
+
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the continuity-index LOOKUP itself fails with a non-ENOENT error (#3440 PRR-A R6 BLOCKING 1) — existsSync-style boolean swallowing of EACCES/EIO/etc. must not read as confirmed-absent', async () => {
+    continuity.writeIndex(projectPath, {
+      currentState: 'A real prior session state this attempt must never touch.',
+      nextAction: 'Resume the prior plan.',
+      freshness: { sha: 'ghi789', branch: 'feat/prior-work-3', writtenAt: new Date().toISOString(), tier: 'wrap' }
+    });
+    const indexPath = continuity.indexPath(projectPath);
+    const indexBefore = fs.readFileSync(indexPath, 'utf8');
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    const fakeFs = {
+      lstatSync: (p) => {
+        if (p === indexPath) {
+          const err = new Error('EIO: i/o error, lstat (simulated lookup failure, NOT ENOENT)');
+          err.code = 'EIO';
+          throw err;
+        }
+        return fs.lstatSync(p);
+      },
+      readFileSync: (p, enc) => fs.readFileSync(p, enc),
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => fs.rmSync(p, opts),
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'a non-ENOENT lookup failure must never be treated as confirmed-absent, so the wrap must never run');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated at all');
+    assert.equal(fs.readFileSync(indexPath, 'utf8'), indexBefore,
+      'the real pre-existing continuity index must be completely untouched');
+  });
+
+  it('a genuine ENOENT lstat on BOTH artifacts is confirmed-absent, not a capture error — the relaunch proceeds normally (#3440 PRR-A R6 explicit ENOENT coverage)', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    const indexPath = continuity.indexPath(projectPath);
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let statCalls = 0;
+    // An injected lstatSync that throws a REAL Node-shaped ENOENT for both
+    // artifact paths (neither exists in this fresh project) — proving the
+    // ENOENT branch is reached and correctly treated as legitimate absence,
+    // not folded into the lookup-error refusal the tests above exercise.
+    const fakeFs = {
+      lstatSync: (p) => {
+        if (p === handoffPath || p === indexPath) {
+          statCalls += 1;
+          const err = new Error(`ENOENT: no such file or directory, lstat '${p}'`);
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return fs.lstatSync(p);
+      },
+      readFileSync: (p, enc) => fs.readFileSync(p, enc),
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => fs.rmSync(p, opts),
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    let killed = false;
+    let launched = false;
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => { killed = true; return { error: null }; },
+      launchSession: (name, launchOpts) => { launched = true; return { error: null, launchOpts }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(statCalls, 2, 'both artifacts must actually be looked up via the real ENOENT path, not skipped');
+    assert.equal(killed, true);
+    assert.equal(launched, true);
+  });
+
+  it('refuses REPLACEMENT_UNCONFIRMED when the replacement was dropped from the live roster AFTER an earlier read primed the cache (#3440 PRR-B R2 BLOCKING 1) — never confirms from a stale cached hit', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let calls = 0;
+    const driftingRoster = async () => {
+      calls += 1;
+      // First read (priming the cache): the replacement is live. Every read
+      // after that: the live roster has since dropped it.
+      return calls === 1
+        ? 'gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n'
+        : 'gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n';
+    };
+    // Prime the cache with a roster that lists the replacement, inside the TTL window.
+    await engineModels.checkSelectionAsync(AGY_PROFILE, 'gemini-4-neon-high', { runAgyModels: driftingRoster });
+    assert.equal(calls, 1);
+
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: driftingRoster
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'REPLACEMENT_UNCONFIRMED');
+    assert.ok(calls > 1, 'recovery must re-invoke the roster reader rather than answer from the cache primed above');
   });
 });
 

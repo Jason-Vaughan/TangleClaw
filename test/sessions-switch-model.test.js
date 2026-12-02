@@ -150,3 +150,100 @@ describe('POST /api/sessions/:project/switch-model — Fleet Coordinator admissi
     assert.equal(res.data.code, 'SESSION_NOT_AT_BOUNDARY');
   });
 });
+
+describe('POST /api/sessions/:project/recover-retired-model — admission (#3440 PRR-A/PRR-B R-Gate BLOCKING 3)', () => {
+  // Reuses the EXACT admission pattern /switch-model's own describe block
+  // above already proved (#2598) — this route's handler copies that access
+  // control verbatim rather than inventing a narrower one, so these tests
+  // mirror that file's own shape one for one, proving the same branches on
+  // the new route.
+  let tmpDir;
+  let server;
+  let projectsDir;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-recover-retired-model-route-'));
+    store._setBasePath(tmpDir);
+    store.init();
+    projectsDir = path.join(tmpDir, 'projects');
+    fs.mkdirSync(projectsDir, { recursive: true });
+    const config = store.config.load();
+    config.projectsDir = projectsDir;
+    store.config.save(config);
+    server = createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function makeProject(name) {
+    const dir = path.join(projectsDir, name);
+    fs.mkdirSync(dir, { recursive: true });
+    return store.projects.create({ name, path: dir });
+  }
+
+  it('a verified Fleet Coordinator passes admission for a sibling in its namespace (refused only for having no active session, never 403)', async () => {
+    const pm = makeProject('TC-Recover-PM');
+    makeCoordinator(pm);
+    const pmBind = bindProject(pm);
+    const target = makeProject('TC-Recover-X');
+
+    const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/recover-retired-model`, {}, pmBind.headers);
+
+    // Same reasoning as /switch-model's own admission tests: this proves
+    // the admission gate lets the coordinator through, not a full recovery
+    // (there is no active session for this target at all).
+    assert.equal(res.status, 404, JSON.stringify(res.data));
+    assert.equal(res.data.code, 'SESSION_NOT_FOUND', 'must reach attemptModelRetirementRecovery, not be turned back at the 403 admission gate');
+  });
+
+  it('refuses a verified Fleet Coordinator for a project OUTSIDE its own fleet namespace', async () => {
+    const pm = makeProject('TC-Recover2-PM');
+    makeCoordinator(pm);
+    const pmBind = bindProject(pm);
+    const outsider = makeProject('Other-Lane-Recover');
+
+    const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(outsider.name)}/recover-retired-model`, {}, pmBind.headers);
+
+    assert.equal(res.status, 403);
+    assert.equal(res.data.code, 'FORBIDDEN');
+  });
+
+  it('refuses a project that is not a verified Fleet Coordinator at all, trying to recover a sibling', async () => {
+    const plain = makeProject('TC-Plain-Recover');
+    const plainBind = bindProject(plain);
+    const target = makeProject('TC-Lane-Recover-Z');
+
+    const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/recover-retired-model`, {}, plainBind.headers);
+
+    assert.equal(res.status, 403);
+    assert.equal(res.data.code, 'FORBIDDEN');
+  });
+
+  it('self-service is admitted: a project recovering its own session still reaches attemptModelRetirementRecovery (no regression)', async () => {
+    const target = makeProject('TC-Lane-Recover-Self');
+    const selfBind = bindProject(target);
+
+    const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/recover-retired-model`, {}, selfBind.headers);
+
+    // Same reasoning as /switch-model's own self-service test: `bindProject`
+    // registers this project's OWN active session as part of establishing
+    // its self identity, so this reaches `attemptModelRetirementRecovery`'s
+    // NEXT check — no retirement has actually been observed for it — rather
+    // than SESSION_NOT_FOUND. The one thing under test is that self-service
+    // is admitted past the 403 gate at all.
+    assert.equal(res.status, 409, JSON.stringify(res.data));
+    assert.equal(res.data.code, 'NO_RETIREMENT_SIGNAL');
+  });
+
+  it('never fabricates recovery for an inert, unwired utility seat — admin-agy stays honestly wired:false (#3440 Arc ruling A682-3458-1 condition 1)', () => {
+    const master = require('../lib/master');
+    const agySeat = master.ADMIN_FLEET.utilitySeats.find((s) => s.key === 'admin-agy');
+    assert.ok(agySeat, 'admin-agy must still be listed in the fleet shape');
+    assert.equal(agySeat.wired, false, 'admin-agy must never be reported healed/wired by this car — it has no session, routes or lifecycle yet');
+  });
+});

@@ -100,6 +100,16 @@
       "source": "`claude --help` (2.1.283, this machine): \"--model <model> Model for the current session. Provide an alias for the latest model (e.g. 'fable', 'opus', or 'sonnet') or a model's full name (e.g. 'claude-fable-5').\" The 3 full ids offered here are this install's own already-established current model-tier ids (lib/usage-windows.js's MODEL_TIERS, lib/engines.js's ENGINE_EFFORT comment on the claude effort block) — a static-list roster, not an account-queried one, because Claude Code carries no per-account model-roster file or command the way Codex's `models_cache.json` does (#3214): which of these a given account's subscription can actually use is a launch-time account gate this module cannot see in advance, not a roster question."
     }
   },
+  "defaults": {
+    "standard": "claude-sonnet-5",
+    "lightweight": "claude-sonnet-5",
+    "minimum": "claude-sonnet-5",
+    "evidence": {
+      "verifiedOn": null,
+      "source": "#3440: all three tiers point at `claude-sonnet-5` on purpose, mirroring `lib/usage-windows.js`'s own `MODEL_TIERS.BOUNDED` (already the recommended bounded-cost default for this engine) rather than inventing a capability ordering across `claude-opus-5-5`/`claude-fable-5-1` with no evidence for one. A project may still select either of the other two directly; this is only the fallback a sunset migration or a seat-tier preflight would land on."
+    }
+  },
+  "migrations": {},
   "capabilities": {
     "toolOutput": {
       "maxChars": 20000,

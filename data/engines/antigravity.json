@@ -36,6 +36,59 @@
   },
   "defaultLaunchMode": "default",
   "persistent": null,
+  "models": {
+    "flag": "--model",
+    "offered": [
+      "gemini-4-neon-high",
+      "gemini-4-neon-xhigh",
+      "gemini-4-neon-medium",
+      "gemini-4-neon-low",
+      "gemini-4-carbon-high",
+      "gemini-4-carbon-medium",
+      "gemini-4-carbon-low",
+      "gemini-4-hydrogen-high",
+      "gemini-4-hydrogen-xhigh",
+      "gemini-4-hydrogen-medium",
+      "gemini-4-hydrogen-low",
+      "gemini-pro-orchestrator-neon",
+      "gemini-pro-orchestrator",
+      "claude-opus-5-5-low",
+      "claude-opus-5-5-medium",
+      "claude-opus-5-5-high",
+      "claude-sonnet-5-5-low",
+      "claude-sonnet-5-5-medium",
+      "claude-sonnet-5-5-high"
+    ],
+    "roster": {
+      "source": "agy-models-cli"
+    },
+    "evidence": {
+      "verifiedOn": "2026-12-01",
+      "source": "#3440: `agy models` (agy CLI, this machine, 2026-12-01) printed exactly these ids and labels (tab-separated `<id>\\t<label>`), live — see `lib/engine-models.js#_parseAgyModelsOutput`'s own evidence for the exact command and parsing. `gemini-pro-orchestrator-argon` ('Orchestrator (Argon)') is the one live roster entry EXCLUDED here as retired, per `migrations` below; every other live entry is offered verbatim. Reasoning effort is baked into each Gemini-4/Orchestrator id as a `-low/-medium/-high/-xhigh` suffix (confirmed live) rather than exposed as a clean axis — this is the exact situation `lib/engines.js`'s `ENGINE_EFFORT` comment already warned about for this engine before this car. Architect/Arc ruling (#3440): preserve these live suffixed ids verbatim (never strip or re-derive the suffix), and declare the `effort` block below anyway — the explicit `--effort` flag is confirmed live (`agy --help`) and is AUTHORITATIVE over whatever effort a selected id's own suffix implies, should the two ever disagree. `lib/engines.js` is out of this car's scope (owned by a sibling lane for this engine); the effort block therefore lives directly on this profile rather than in `lib/engines.js`'s `ENGINE_EFFORT` map the way claude/codex/grok's do."
+    }
+  },
+  "effort": {
+    "mode": "flag",
+    "flag": "--effort",
+    "offered": ["low", "medium", "high", "xhigh", "max"],
+    "evidence": {
+      "verifiedOn": "2026-12-01",
+      "source": "#3440: `agy --help` (this machine, 2026-12-01): \"--effort  Reasoning effort for the current CLI session (low|medium|high|xhigh|max)\" — a standalone, engine-wide flag, independent of the selected model id. See `models.evidence` above for why this engine's offered ids ALSO carry an effort suffix, and why the flag is treated as authoritative over it."
+    }
+  },
+  "defaults": {
+    "standard": "gemini-4-neon-high",
+    "lightweight": "gemini-4-carbon-medium",
+    "minimum": "gemini-4-hydrogen-low",
+    "evidence": {
+      "verifiedOn": null,
+      "source": "#3440: a judgment call, not a measurement — the Neon/Carbon/Hydrogen family names read, in that order, as decreasing capability (consistent with the dispatch's own 'Hydrogen' naming), with a mid/low effort pick for the lighter tiers. No live relative-cost/capability comparison backs the ordering."
+    }
+  },
+  "migrations": {
+    "argon": { "retiredOn": "2026-12-01", "replaceWith": "gemini-4-neon-high" },
+    "gemini-pro-orchestrator-argon": { "retiredOn": "2026-12-01", "replaceWith": "gemini-4-neon-high" }
+  },
   "capabilities": {
     "launchSequence": { "supported": true },
     "supportsSlashCommands": false,

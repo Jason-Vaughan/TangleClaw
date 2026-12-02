@@ -41,6 +41,132 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-01 — Model-sunset defaults/migrations, Antigravity live roster + reconciler, Codex SQLite threads, Car v682-W1-B
+
+<!-- prawduct: type=added | scope=v682-w1-b -->
+
+- #3440: engine profiles may now declare `defaults` (fallback model per seat tier:
+  standard/lightweight/minimum) and `migrations` (retired model id → replacement).
+  Antigravity gained a real, cached, async `agy models` roster reader
+  (`lib/engine-models.js`'s `ASYNC_ROSTER_READERS`/`asyncRoster`/`checkSelectionAsync`/
+  `offeredWithAvailabilityAsync`) and a full `lib/profile-reconciler.js` adapter reading
+  its own `conversation_summaries.db`/`gen_metadata` out-of-band session record, closing
+  its live-model-observation gap rather than bypassing it.
+- #3440 PRR-A/PRR-B R-Gate BLOCKING 1-4, resolved this round:
+  1. Every production call site that confirms a model selection against the roster now
+     goes through the async-capable path or an explicit `needsAsyncConfirmation` defer:
+     `lib/sessions.js` (`preflightSessionLaunch`, `launchSession`), `lib/projects.js`
+     (`enrichProject`, the shared model-update validator), `lib/model-switch.js`
+     (`validateSwitchTarget`), `lib/advisor.js` (`ensureAdvisorSession`), `server.js`
+     (`GET /api/engines/:id/models`, `POST /api/advisor/launch`) — an async-only roster
+     like Antigravity's can no longer reach `UNSUPPORTED_ENGINE`/a permanent `held` state
+     at any of these sites.
+  2. `resolveModelRetirementForLaunch` (`lib/engine-models.js`) gives `launchSession` a
+     real MODEL_RETIRED preflight: refuses with the replacement named for an ordinary
+     launch, or auto-remaps to it when the caller opts in
+     (`options.autoRemapRetiredModel`/`retiredModelTier`) — never a silent launch
+     against a dead model.
+  3. `attemptModelRetirementRecovery` (`lib/model-switch.js`) consumes
+     `lib/activity-observer.js`'s `modelRetirementSuspected` signal for any live
+     session: resolves a replacement via the engine's `migrations` entry or its
+     `'minimum'`-tier default, confirms it live, and drives a real remap-and-relaunch
+     through `switchSessionModel` — exposed at `POST
+     /api/sessions/:project/recover-retired-model` (`lib/routes/sessions.js`) reusing
+     `/switch-model`'s own access-control block verbatim. There is no project-level
+     Admin-utility-seat distinction to gate this on yet — `lib/master.js`'s own
+     `ADMIN_FLEET_UTILITY_SEATS` entry for Antigravity (`admin-agy`) stays `wired: false`,
+     unhealed by this car; literal Admin-AGY activation still needs its own
+     session/routes/lifecycle follow-up, which this function and route are built to
+     accept with no further change once that exists.
+  4. `lib/profile-reconciler.js`'s Antigravity model-selection label regex no longer
+     truncates a decimal label (`"Claude Sonnet 5.5 (High)"` was reading as
+     `"Claude Sonnet 5"`).
+- #3456: `lib/profile-reconciler.js` now reads Codex's `~/.codex/state_5.sqlite`
+  `threads` table (read-only `node:sqlite`) alongside the existing rollout-`*.jsonl`
+  fallback, resolving the v0.156.1 model-unverified blocker.
+- #3440 PRR-A/PRR-B R3 CORRECTION (A682-3458-R3), resolved on top of the round above:
+  1. `checkSelectionAsync` (`lib/engine-models.js`) now forces a fresh async roster read
+     (`forceRefresh: true`) instead of answering from `readAgyModelsCli`'s own
+     5-minute display cache — every consequential caller (launch, switch, recovery)
+     routes through it, so none could confirm a model the live roster had already
+     dropped. `offeredWithAvailabilityAsync` (listing/display) still uses the cache
+     on purpose.
+  2. `attemptModelRetirementRecovery` no longer requests an explicit effort nor relies
+     on any engine's live adapter controls — Codex, Grok, Aider and Antigravity's
+     registered `profileReconciler` adapters are ALL observation-only
+     (`supports()` is `false` for every control), so a same-provider live switch
+     against any of them could never actually apply `/clear` and would always fail
+     closed. `switchSessionModel` (`lib/model-switch.js`) gained an explicit
+     `opts.forceRelaunch` opt-in that routes a same-provider request through its
+     existing cross-provider relaunch machinery (persist, continuity, governed wrap,
+     terminate, launch the successor on the same engine) instead of the live-switch
+     path; recovery always sets it.
+  3. W1 disposition: Admin utility seats (`lib/master.js`'s `ADMIN_FLEET_UTILITY_SEATS`)
+     remain honestly `wired: false` in this release — this car does not claim
+     automatic Admin healing. Literal Admin-AGY activation (its own session, routes,
+     lifecycle) is tracked separately at #3467 (milestone #139/v6.8.3).
+- #3440 PRR-A R4 CORRECTION (A682-3458-R4), resolved on top of the round above:
+  `switchSessionModel`'s relaunch branch (`lib/model-switch.js`) writes a continuity
+  handoff + the real continuity index BEFORE the governed wrap/kill/relaunch runs —
+  on `WRAP_FAILED`, either `SESSION_SUPERSEDED` check, or `KILL_FAILED`/`LAUNCH_FAILED`,
+  only `project.json`/`engine_id` were rolled back, leaving a stale handoff/index
+  naming the REPLACEMENT model as applied — exactly the record a later launch's own
+  continuity read would consume as if the switch had actually happened. Added
+  `_captureContinuityArtifactsSnapshot`/`_rollbackContinuityArtifacts` (same
+  raw-bytes-or-absent snapshot shape `_captureProjectConfigSnapshot`/
+  `_rollbackProjectConfig` already use for `project.json`), wired into all 5 failure
+  returns on the relaunch path. The structurally identical gap in the separate
+  `outage-takeover` mode's `TERMINATE_FAILED` path is tracked at #3468
+  (milestone #139/v6.8.3), not fixed here — frozen scope, per ruling.
+- #3440 PRR-A R5 CORRECTION (A682-3458-R5), resolved on top of the round above:
+  `_captureContinuityArtifactsSnapshot`'s own capture helper caught ANY error from
+  `existsSync`/`readFileSync` into the SAME "absent" result — a file that genuinely
+  exists but fails to read (a permission error, an I/O error, a race) was
+  misrecorded as never having existed, so a later rollback's `_rollbackContinuityArtifacts`
+  would `rmSync` a real pre-existing file it never actually captured. Fixed by
+  distinguishing a confirmed-absent file (`existsSync` returns `false`, a legitimate
+  fact) from a capture error (anything thrown), returning `{ok:false, error}` for the
+  latter. Per Arc's ordering addendum, the snapshot is now taken BEFORE
+  `_applyToProjectConfig` runs (previously after) — on `{ok:false}`, `switchSessionModel`
+  refuses with a new `CONTINUITY_SNAPSHOT_FAILED` code with ZERO mutation at all (no
+  config applied, no continuity write, no wrap/kill/launch), rather than applying the
+  config first and rolling it back afterward. 5 regressions added (PRR-B addendum):
+  2 injected-fs-double tests (handoff and index each failing to read) each proving
+  `CONTINUITY_SNAPSHOT_FAILED`, zero downstream calls, and the real pre-existing file
+  left byte-for-byte untouched; a byte-exact pre-existing-handoff-restoration test
+  (mirroring the existing pre-existing-index one); and explicit `SESSION_SUPERSEDED`
+  and `KILL_FAILED` continuity-cleanup tests, alongside the existing `WRAP_FAILED`/
+  `LAUNCH_FAILED` coverage.
+- #3440 PRR-A R6 CORRECTION (A682-3458-R6), resolved on top of the round above:
+  the R5 fix's own `existsSync` check is itself a boolean API that SWALLOWS every
+  error — `EACCES`, a broken symlink, an I/O error, any other lookup failure, not
+  only a genuine absence — into a bare `false`, indistinguishable from "confirmed
+  not there." Replaced with `lstatSync` (never `statSync`, which FOLLOWS a symlink:
+  a broken symlink's missing TARGET would throw `ENOENT` too, misreading a real path
+  ENTRY as absent) and inspecting the thrown error's `.code` — only `ENOENT` maps to
+  confirmed-absent; every other error returns `{ok:false}` → `CONTINUITY_SNAPSHOT_FAILED`
+  before any mutation. A successful lookup that is not a regular file (any symlink,
+  a directory, …) also fails closed rather than attempting `readFileSync` on it. 4
+  regressions added: 2 non-ENOENT lookup-failure tests (`EACCES`/`EIO`) for handoff
+  and index each proving `CONTINUITY_SNAPSHOT_FAILED` with zero mutation; a
+  broken-symlink/non-regular-entry test proving the rollback's own `rmSync` is never
+  reached; and an explicit genuine-`ENOENT` test proving the relaunch still proceeds
+  normally when nothing is actually there.
+- #3440 PRR-A/PRR-B R7 TEST CORRECTION (A682-3458-R7), resolved on top of the round
+  above: PRR-B confirmed the R6 production `lstatSync`/`isFile()` logic itself is
+  correct (B0/W1/N0), but the broken-symlink regression only stubbed
+  `{isFile: () => false}` — a canned object that would still pass unchanged even if
+  the production code regressed back to `statSync`, since nothing about the stub
+  depends on which lookup function is actually called. Added a second regression
+  that creates a REAL broken symlink on disk (`fs.symlinkSync`) and calls
+  `attemptModelRetirementRecovery` with no `fs` dependency override at all —
+  exercising the real Node `lstatSync`/`isFile()`/`isSymbolicLink()` behavior end to
+  end, the only way to actually prove which function production code calls. Asserts
+  `CONTINUITY_SNAPSHOT_FAILED`, zero config mutation, zero wrap/kill/launch calls,
+  and the real symlink entry still present and still a symlink afterward. The
+  original synthetic stub test is retained alongside it (still useful coverage for
+  the `isFile()` branch itself, just not sufficient alone).
+
 ## 2026-11-30 — Settings v6 route preservation, Bridge redesign, engine/Advisor parameters, Car V675-W1-A
 
 <!-- prawduct: type=fixed | scope=v675-w1-a -->
