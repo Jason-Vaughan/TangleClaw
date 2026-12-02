@@ -36,13 +36,18 @@ const SIGNED_IN = { tcSession: { username: 'rosie' }, tcGateState: 'guarding', h
 /** A dashboard-shaped request on an open gate: the operator in appearance only. */
 const AMBIENT = { tcGateActive: false, tcGateState: 'open', headers: { 'sec-fetch-site': 'same-origin' } };
 const IDS = { authorId: '100000000000000001', spaceId: '200000000000000002', channelId: '300000000000000003' };
-/** The advisory-channel surface's defaults (#2817-A), unchanged by this file's DM-surface tests. */
+/** The advisory-channel surface's defaults (#2817-A, extended #3444), unchanged by this file's DM-surface tests. */
 const ADVISORY_DEFAULTS = {
   advisoryChannelId: null,
   advisoryAuthorIds: [],
   advisoryEnabled: false,
   advisoryRequireMention: true,
-  advisoryMaxConsecutiveTurns: 6
+  advisoryMaxConsecutiveTurns: 6,
+  advisoryAuthorHourlyCap: 20,
+  advisoryGlobalHourlyCap: 60,
+  advisoryReplyCooldownSeconds: 5,
+  advisoryMaxReplyLength: 2000,
+  advisoryProtectedTopics: []
 };
 
 /**

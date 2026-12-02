@@ -163,7 +163,10 @@ describe('store: operator bridge schema (v52 to v54, #2031)', () => {
     // opens per surface, not globally (#2433). v66 is too: `bridge_routes`
     // admits the `advisory-channel` surface, with its own CHECK and the
     // `bridge_questions`/`bridge_launches` trigger guards (#2817-A).
-    assert.equal(bridgeSchema.BRIDGE_SCHEMA_VERSION, 66);
+    // v67 is too: `bridge_outbound`'s reply CHECK admits a NULL
+    // `released_generation` specifically for an advisory-channel reply
+    // (#3444, Architect Ruling A683-3444-2).
+    assert.equal(bridgeSchema.BRIDGE_SCHEMA_VERSION, 67);
     assert.ok(store.CURRENT_SCHEMA_VERSION >= bridgeSchema.BRIDGE_SCHEMA_VERSION);
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(store.getDb()), []);
     const have = bridgeObjects();
@@ -1100,8 +1103,17 @@ describe('store: a second pinned ingress surface, surface_kind (v64, #2433)', ()
     // column itself -- strip it too, so a v63 rewind is free of every
     // surface_kind mention, not only the column definition v64 introduced.
     const stripAdvisoryCheck = (sql) => sql.replace(/,\n(\s*--[^\n]*\n)*\s*CHECK \(surface_kind <> 'advisory-channel'[^\n]*\)\n/, '\n');
+    // #3444 widened the reply branch of bridge_outbound's own CHECK to also
+    // mention surface_kind (admitting a NULL released_generation for an
+    // advisory-channel reply) -- a v63 table, predating the surface_kind
+    // column entirely, could not have that mention either; revert it to the
+    // plain pre-#3444 shape before stripping the column itself below.
+    const stripAdvisoryGenerationCheck = (sql) => sql.replace(
+      "(kind = 'reply' AND route_id IS NOT NULL AND notify_type IS NULL AND candidate_id IS NULL\n          AND (released_generation IS NOT NULL OR surface_kind = 'advisory-channel'))",
+      "(kind = 'reply' AND route_id IS NOT NULL AND released_generation IS NOT NULL\n          AND notify_type IS NULL AND candidate_id IS NULL)"
+    );
     const routesWas = stripAdvisoryCheck(strip(db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bridge_routes'").get().sql));
-    const outboundWas = strip(db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bridge_outbound'").get().sql);
+    const outboundWas = strip(stripAdvisoryGenerationCheck(db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bridge_outbound'").get().sql));
     assert.ok(!/surface_kind/.test(routesWas) && !/surface_kind/.test(outboundWas), 'the v63 tables know nothing of the surface column');
     db.exec('BEGIN');
     for (const object of bridgeSchema.BRIDGE_SCHEMA_OBJECTS.filter((o) => o.type === 'trigger')) db.exec(`DROP TRIGGER IF EXISTS ${object.name}`);
@@ -1373,6 +1385,135 @@ describe('store: a third pinned ingress surface, advisory-channel (v66, #2817-A)
     raw.close();
     store._setBasePath(tmpDir);
     assert.throws(() => store.init(), /not a sound v65 store.*idx_bridge_outbound_status/);
+  });
+});
+
+describe('store: advisory-channel replies may omit released_generation (v67, #3444, Architect Ruling A683-3444-2)', () => {
+  afterEach(() => {
+    store.close();
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+    tmpDir = null;
+  });
+
+  /**
+   * Turn the open store into one as schema v66 left it: `bridge_outbound`'s
+   * reply CHECK requires `released_generation` unconditionally, whatever the
+   * surface, every row, id and sequence as it was. The stamp is 85 (the
+   * prior GLOBAL migration, pinned explicitly for the same reason the v66
+   * advisory-channel describe block above pins 77 rather than computing it
+   * from `CURRENT_SCHEMA_VERSION`).
+   * @param {() => void} [populate] - Fill the store first, through its own writers.
+   * @returns {void}
+   */
+  function rewindToV66(populate) {
+    const db = store.getDb();
+    if (populate) populate();
+    const before = queueSnapshot(db);
+    const now = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bridge_outbound'").get().sql;
+    const was = now.replace(
+      "(kind = 'reply' AND route_id IS NOT NULL AND notify_type IS NULL AND candidate_id IS NULL\n          AND (released_generation IS NOT NULL OR surface_kind = 'advisory-channel'))",
+      "(kind = 'reply' AND route_id IS NOT NULL AND released_generation IS NOT NULL\n          AND notify_type IS NULL AND candidate_id IS NULL)"
+    );
+    assert.notEqual(was, now, 'the queue differs between v66 and v67');
+    assert.ok(!/released_generation IS NOT NULL OR surface_kind/.test(was), 'a v66 queue knows nothing of the advisory exception');
+    db.exec('BEGIN');
+    for (const object of bridgeSchema.BRIDGE_SCHEMA_OBJECTS.filter((o) => o.type === 'trigger')) db.exec(`DROP TRIGGER IF EXISTS ${object.name}`);
+    db.exec('ALTER TABLE bridge_outbound RENAME TO bridge_outbound_v67');
+    db.exec(was.replace('CREATE TABLE IF NOT EXISTS bridge_outbound', 'CREATE TABLE bridge_outbound'));
+    db.exec('INSERT INTO bridge_outbound SELECT * FROM bridge_outbound_v67');
+    if (before.sequence) db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'bridge_outbound'").run(before.sequence);
+    db.exec('DROP TABLE bridge_outbound_v67');
+    db.exec(bridgeSchema.bridgeIndexDdl());
+    const priorGlobalVersion = 85;
+    db.exec('DELETE FROM schema_version WHERE version >= 86');
+    db.exec(`INSERT INTO schema_version (version) VALUES (${priorGlobalVersion})`);
+    db.exec('COMMIT');
+    assert.deepEqual(queueSnapshot(db), before, 'reshaping the store as v66 changed no row');
+    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db, null, 66), [], 'a sound v66 store');
+    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db), ['table bridge_outbound in an unexpected shape'], 'and not yet a v67 one');
+    assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_version').get().v, priorGlobalVersion);
+    store.close();
+  }
+
+  /**
+   * An ordinary (non-advisory) route and reply, with a real generation --
+   * the shape a v66 store already fully supported.
+   * @returns {void}
+   */
+  function fillOrdinaryReply() {
+    const db = store.getDb();
+    db.prepare(
+      "INSERT INTO bridge_routes (route_id, external_id, author_id, space_id, channel_id, body_digest, state, created_at, updated_at) VALUES ('r1', 'ext-r1', 'a', 's', 'c', ?, 'accepted', ?, ?)"
+    ).run('a'.repeat(64), T0, T0);
+    bridgeStore.outbound.enqueue({
+      idemKey: 'route:r1:answer', kind: 'reply', routeId: 'r1', sourceLabel: 'Project Master', text: 'hi',
+      digest: bridgeStore.digest('hi'), releasedGeneration: 1, at: T0
+    });
+  }
+
+  it('a v66 queue requires released_generation for every reply, whatever the surface -- which is why the table has to be rebuilt', () => {
+    freshStore('v66-refuses');
+    rewindToV66();
+    const raw = new DatabaseSync(path.join(tmpDir, 'tangleclaw.db'));
+    raw.prepare(
+      "INSERT INTO bridge_routes (route_id, external_id, author_id, space_id, channel_id, body_digest, surface_kind, state, created_at, updated_at) "
+      + "VALUES ('r-adv', 'ext-r-adv', 'a', 's', 'c', ?, 'advisory-channel', 'awaiting-master', ?, ?)"
+    ).run('b'.repeat(64), T0, T0);
+    assert.throws(() => raw.prepare(
+      "INSERT INTO bridge_outbound (idem_key, kind, route_id, surface_kind, source_label, text, digest, state, released_generation, created_at, updated_at) "
+      + "VALUES ('route:r-adv:answer', 'reply', 'r-adv', 'advisory-channel', 'Morpheus Advisor', 'hi', ?, 'ready', NULL, ?, ?)"
+    ).run('c'.repeat(64), T0, T0), /CHECK/, 'even an advisory-channel reply needed a real generation before v67');
+    raw.close();
+  });
+
+  it('upgrades a v66 store: bridge_outbound gains the advisory-channel exception, every row and the sequence carried over', () => {
+    freshStore('v66-upgrade');
+    const fresh = bridgeObjects();
+    let before = null;
+    rewindToV66(() => {
+      fillOrdinaryReply();
+      before = queueSnapshot(store.getDb());
+    });
+    reopen();
+    const db = store.getDb();
+    assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_version').get().v, store.CURRENT_SCHEMA_VERSION);
+    assert.deepEqual([...bridgeObjects()], [...fresh], 'the upgraded store has exactly the shape of a fresh one');
+    assert.deepEqual(queueSnapshot(db), before, 'the old, ordinary reply and its real generation are unchanged');
+    assert.equal(
+      db.prepare("SELECT released_generation FROM bridge_outbound WHERE idem_key = 'route:r1:answer'").get().released_generation, 1,
+      'old normal replies retain their real generation'
+    );
+  });
+
+  it('once upgraded, an advisory-channel reply may omit released_generation; an ordinary one still may not', () => {
+    freshStore('v67-fresh');
+    const db = store.getDb();
+    db.prepare(
+      "INSERT INTO bridge_routes (route_id, external_id, author_id, space_id, channel_id, body_digest, surface_kind, state, created_at, updated_at) "
+      + "VALUES ('r-adv', 'ext-r-adv', 'a', 's', 'c', ?, 'advisory-channel', 'awaiting-master', ?, ?)"
+    ).run('a'.repeat(64), T0, T0);
+    db.prepare(
+      "INSERT INTO bridge_routes (route_id, external_id, author_id, space_id, channel_id, body_digest, state, created_at, updated_at) VALUES ('r-ord', 'ext-r-ord', 'a', 's', 'c', ?, 'accepted', ?, ?)"
+    ).run('b'.repeat(64), T0, T0);
+    bridgeStore.outbound.enqueue({
+      idemKey: 'route:r-adv:answer', kind: 'reply', routeId: 'r-adv', sourceLabel: 'Morpheus Advisor', text: 'hi',
+      digest: bridgeStore.digest('hi'), releasedGeneration: null, at: T0
+    });
+    assert.equal(
+      db.prepare("SELECT released_generation FROM bridge_outbound WHERE idem_key = 'route:r-adv:answer'").get().released_generation, null,
+      'the advisory reply carries no generation -- it never had one to name'
+    );
+    assert.throws(() => bridgeStore.outbound.enqueue({
+      idemKey: 'route:r-ord:answer', kind: 'reply', routeId: 'r-ord', sourceLabel: 'Project Master', text: 'hi',
+      digest: bridgeStore.digest('hi'), releasedGeneration: null, at: T0
+    }), /CHECK/, 'an ordinary reply still needs a real generation');
+  });
+
+  it('booting a v67 store again rebuilds nothing', () => {
+    freshStore('v67-again');
+    rewindToV66(fillOrdinaryReply);
+    reopen();
+    assert.deepEqual(bridgeSchema.upgradeBridgeTables(store.getDb(), 67), [], 'a store already in the v67 shape has nothing to rebuild');
   });
 });
 
