@@ -1,0 +1,234 @@
+'use strict';
+
+/*
+ * #3452 — mobile compacting for the v6 Fleet View's toolbar/footer, the
+ * Overview heading, and the Classic terminal container, observed clipping
+ * on iPhone in v6.8.1 screenshots.
+ *
+ * Source-level cascade assertions, the same technique
+ * test/mobile-toolbar-layout.test.js already established for this
+ * codebase's mobile CSS: a rule can exist in the file and still lose in
+ * the real browser if an equal-specificity base rule sits AFTER it in
+ * source order (CSS does not give a `@media` block automatic precedence).
+ * `expectOverride` below pins both the declaration AND its position
+ * relative to the base rule it overrides — this file caught exactly that
+ * mistake in its own first draft (the mobile block was written near the
+ * topically-related rules, before several of the base rules it needed to
+ * beat) before a single test ran.
+ *
+ * Requirement 4 (the Classic terminal) is scoped to what public/session.css
+ * actually owns: `.terminal-frame` is a cross-origin ttyd iframe, and this
+ * file cannot reach its own internal xterm rendering. The acceptance
+ * checked here is the container boundary only — neither the iframe nor its
+ * wrapper can compute wider than the viewport — never the iframe's own
+ * content.
+ *
+ * ACTUAL BROWSER VERIFICATION IS PENDING (no Chrome automation or local
+ * headless browser was available this session) — these assertions prove
+ * the rules exist, are correctly scoped, and win the cascade; they cannot
+ * prove how a real engine lays out the page. Tracked as the explicit
+ * pre-merge browser-check gate, separate from this file.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const pub = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+// Comments stripped: a declaration merely NAMED in prose must not read as present.
+const stripCss = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '');
+const STYLE = stripCss(pub('style.css'));
+const SESSION = stripCss(pub('session.css'));
+
+const PHONE_QUERY = '@media (max-width: 760px)';
+const CLASSIC_PHONE_QUERY = '@media (max-width: 600px)';
+
+/**
+ * Escape a selector for use inside a RegExp.
+ * @param {string} selector
+ * @returns {string}
+ */
+function esc(selector) {
+  return selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Every `@media <query>` block in `css`, as `{ start, body }` — `start` is
+ * the block's offset in the file (for cascade assertions), `body` the
+ * brace-balanced text inside it.
+ * @param {string} css - Comment-stripped stylesheet.
+ * @param {string} query - The exact `@media (...)` prelude to find.
+ * @returns {Array<{start: number, body: string}>} Blocks in source order.
+ */
+function mediaBlocks(css, query) {
+  const blocks = [];
+  let from = 0;
+  for (;;) {
+    const start = css.indexOf(query, from);
+    if (start === -1) return blocks;
+    const open = css.indexOf('{', start);
+    let depth = 0;
+    let closed = false;
+    for (let i = open; i < css.length; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}' && --depth === 0) {
+        blocks.push({ start, body: css.slice(open + 1, i) });
+        from = i;
+        closed = true;
+        break;
+      }
+    }
+    if (!closed) assert.fail(`${query} block at ${start} never closes`);
+  }
+}
+
+/**
+ * The rule for `selector` across EVERY `blocks` entry that carries it,
+ * merged in source order (the same query can have several separate
+ * `@media` blocks — e.g. `.v6-chat-actions` has one at #5847 for its own
+ * `flex`/`gap` and this file's own newer block for `flex-wrap`/
+ * `overflow-x` — and the real cascade merges them, later declarations for
+ * the SAME property winning, exactly like one block would). Returns the
+ * merged declarations plus the offset of the LAST block that contributed
+ * one, since that is the position a same-specificity base rule must still
+ * follow. Fails the test when no block carries the selector at all.
+ * @param {Array<{start: number, body: string}>} blocks
+ * @param {string} query - The query, for the failure message.
+ * @param {string} selector - Exact selector text.
+ * @returns {{decls: Record<string, string>, blockStart: number}}
+ */
+function ruleIn(blocks, query, selector) {
+  const re = new RegExp(`(?:^|[\\s}])${esc(selector)}\\s*\\{([^}]*)\\}`);
+  const decls = {};
+  let blockStart = null;
+  for (const b of blocks) {
+    const m = re.exec(b.body);
+    if (!m) continue;
+    for (const d of m[1].split(';')) {
+      const idx = d.indexOf(':');
+      if (idx === -1) continue;
+      decls[d.slice(0, idx).trim()] = d.slice(idx + 1).trim();
+    }
+    blockStart = b.start;
+  }
+  if (blockStart === null) assert.fail(`${selector} must have a rule inside ${query}`);
+  return { decls, blockStart };
+}
+
+/**
+ * Offset of the top-level (non-media) base rule for `selector` in `css`.
+ * @param {string} css - Comment-stripped stylesheet.
+ * @param {string} selector - Exact selector text.
+ * @returns {number|null} Offset of `selector {` at column 0, or null if none exists.
+ */
+function baseRuleOffset(css, selector) {
+  const m = new RegExp(`^${esc(selector)}\\s*\\{`, 'm').exec(css);
+  return m ? m.index : null;
+}
+
+/**
+ * Assert the phone rule for `selector` both carries `expected` and, when a
+ * same-specificity base rule exists, sits after it — every override here
+ * is at equal specificity, so a rule placed before its base rule is
+ * present in the file and absent in the browser.
+ * @param {string} css - Comment-stripped stylesheet the blocks came from.
+ * @param {Array<{start: number, body: string}>} blocks
+ * @param {string} query - The query, for messages.
+ * @param {string} selector - Exact selector text.
+ * @param {Record<string, string>} expected - Declarations that must be present.
+ * @returns {Record<string, string>} The rule's declarations, for further checks.
+ */
+function expectOverride(css, blocks, query, selector, expected) {
+  const { decls, blockStart } = ruleIn(blocks, query, selector);
+  for (const [prop, value] of Object.entries(expected)) {
+    assert.equal(decls[prop], value, `${selector} in ${query}: ${prop}`);
+  }
+  const base = baseRuleOffset(css, selector);
+  if (base !== null) {
+    assert.ok(base < blockStart,
+      `${selector}: the ${query} rule must follow the base rule it overrides (source order decides at equal specificity)`);
+  }
+  return decls;
+}
+
+describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
+  const phone = mediaBlocks(STYLE, PHONE_QUERY);
+  const classicPhone = mediaBlocks(SESSION, CLASSIC_PHONE_QUERY);
+  const P = (selector, expected) => expectOverride(STYLE, phone, PHONE_QUERY, selector, expected);
+  const C = (selector, expected) => expectOverride(SESSION, classicPhone, CLASSIC_PHONE_QUERY, selector, expected);
+
+  it('req 1: the Under the Hood toggle never wraps its text internally, and its row scrolls instead of growing taller', () => {
+    P('.v6-chat-toggle-under-hood', { 'white-space': 'nowrap' });
+    P('body.v6-shell-active .dash-bar .v6-chat-actions', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
+  });
+
+  it('PRR-A browser Round 1 item 1 REGRESSION: the 44px touch-target-floor rule (#823) must not win and clip the text label — the override needs equal specificity AND later source order', () => {
+    const FLOOR_SELECTOR = 'body.v6-shell-active .dash-bar .v6-chat-actions .btn';
+    const OVERRIDE_SELECTOR = 'body.v6-shell-active .dash-bar .v6-chat-actions .v6-chat-toggle-under-hood';
+    const floorIdx = STYLE.indexOf(`${FLOOR_SELECTOR} {`);
+    assert.ok(floorIdx > -1, 'the 44px floor rule must still exist (never silently deleted)');
+    const { decls, blockStart } = ruleIn(phone, PHONE_QUERY, OVERRIDE_SELECTOR);
+    assert.ok(blockStart > floorIdx,
+      'equal-specificity selectors (4 classes each): the override must sit AFTER the floor rule, or the floor wins and the label clips');
+    assert.notEqual(decls.width, '44px', 'the fixed 44px width is exactly what clipped the ~100px text label');
+    assert.equal(decls['min-width'], '44px', 'the 44px floor itself must be preserved, just not as a fixed width');
+    assert.notEqual(decls.padding, '0', 'zero horizontal padding on a text (not icon) button is what caused the overlap');
+  });
+
+  it('req 2: the footer status bar and usage meter are one scrollable row each, never multi-row wrap; the decorative watermark hides', () => {
+    P('.v6-shell-watermark.has-status', { 'flex-wrap': 'nowrap' });
+    P('.v6-shell-status-bar', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
+    P('.v6-usage-meter', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
+    assert.equal(ruleIn(phone, PHONE_QUERY, '.v6-shell-watermark-mark').decls.display, 'none');
+  });
+
+  it('PRR-A browser Round 1 item 2 REGRESSION: the usage meter\'s own wrapper must be allowed to shrink below its content, and its pills must not wrap/shrink in its place', () => {
+    // A flex item with no min-width of its own defaults to min-width: auto
+    // -- refusing to shrink below its CONTENT's natural width (451px
+    // measured) regardless of the footer's real allocation (260px
+    // measured). Without this, .v6-usage-meter's own max-width/overflow-x
+    // (asserted in req 2 above) never gets tested against anything
+    // smaller than the content itself.
+    P('.v6-usage-slot', { 'min-width': '0' });
+    P('.v6-usage-meter', { 'min-width': '0' });
+    // Each pill must neither wrap its own text nor shrink below it -- either
+    // would hide the overflow inside the pill instead of in the meter's
+    // own horizontal scroll.
+    P('.v6-usage-pill', { 'white-space': 'nowrap', 'flex-shrink': '0' });
+  });
+
+  it('PRR-A browser Round 2 REGRESSION: the nested CPU/MEM/DISK/UP cluster must not reintroduce vertical wrapping inside the now-scrollable status bar', () => {
+    // .v6-shell-status-bar itself went nowrap/scrollable in req 2 above,
+    // but its nested .dash-stats child (Ruling A765) carries its OWN base
+    // flex-wrap: wrap (#454/#6473) -- a selector `.v6-shell-status-bar`'s
+    // own nowrap does not reach into. Measured: 56x87px, wrapping the 4
+    // stats onto several lines and pushing the footer below the 900px
+    // viewport. This assertion fails while that base rule still wins.
+    P('.v6-shell-status-bar .dash-stats', { 'flex-wrap': 'nowrap' });
+    P('.v6-shell-status-bar .dash-stat', { 'white-space': 'nowrap' });
+  });
+
+  it('req 3: the Overview heading shrinks from the browser default so it does not crowd the pinned footer', () => {
+    const decls = ruleIn(phone, PHONE_QUERY, '.v6-shell-title').decls;
+    assert.ok(decls['font-size'], '.v6-shell-title must set an explicit font-size in the phone block');
+    assert.notEqual(decls['font-size'], '2em', 'must actually shrink from a default-sized h1, not restate it');
+  });
+
+  it('req 4: the Classic terminal\'s own container and iframe cannot compute wider than the narrow viewport (container boundary only -- the iframe is cross-origin ttyd, never styled past this edge)', () => {
+    C('.terminal-viewport', { 'min-width': '0', width: '100%', 'max-width': '100%' });
+    C('.terminal-frame', { 'min-width': '0', 'max-width': '100%', 'box-sizing': 'border-box' });
+  });
+
+  it('every phone-block rule asserted above actually sits in the 760px block\'s own text, not a different query reusing the same selector name', () => {
+    for (const selector of [
+      '.v6-chat-toggle-under-hood', 'body.v6-shell-active .dash-bar .v6-chat-actions',
+      'body.v6-shell-active .dash-bar .v6-chat-actions .v6-chat-toggle-under-hood',
+      '.v6-shell-watermark.has-status', '.v6-shell-status-bar', '.v6-usage-meter',
+      '.v6-usage-slot', '.v6-usage-pill', '.v6-shell-watermark-mark', '.v6-shell-title',
+      '.v6-shell-status-bar .dash-stats', '.v6-shell-status-bar .dash-stat'
+    ]) {
+      assert.doesNotThrow(() => ruleIn(phone, PHONE_QUERY, selector), `${selector} must be found inside ${PHONE_QUERY}`);
+    }
+  });
+});

@@ -119,7 +119,8 @@ describe('test/helpers/lift.js — the shared brace-matcher (#1903)', () => {
 const EXCEPTIONS = {
   'button-touch-targets.test.js :: (inline)': 'reads a CSS @media block, not a function',
   'mobile-toolbar-layout.test.js :: mediaBlocks': 'reads CSS @media blocks, not a function',
-  'update-beacon-pages.test.js :: beaconConstruction': 'lifts a call\'s object-literal argument, not a declaration'
+  'update-beacon-pages.test.js :: beaconConstruction': 'lifts a call\'s object-literal argument, not a declaration',
+  'v6-mobile-responsive-layout.test.js :: mediaBlocks': 'reads CSS @media blocks, not a function'
 };
 
 /**

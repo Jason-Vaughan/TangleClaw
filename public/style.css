@@ -6506,6 +6506,124 @@ p.v6-history-secret {
 .v6-usage-label {
   font-weight: 600;
 }
+/* #3452: mobile compacting for the v6 Fleet View's toolbar, overview
+   heading, and footer telemetry — observed on iPhone in v6.8.1 screenshots
+   as a 3-line "Under the Hood" wrap overlapping the Chat/Sprint & Cars tab
+   strip, an oversized Overview heading, and a tall multi-row footer eating
+   the chat stream's viewport share. Placed here, AFTER every base rule it
+   overrides (`.v6-chat-toggle-under-hood` #5009, `.v6-shell-watermark.
+   has-status` #6174, `.v6-shell-status-bar` #6183, `.v6-usage-meter` and
+   `.v6-usage-pill` directly above) rather than near them topically — at
+   equal specificity, source order decides the cascade, and a `@media`
+   block does not win merely by existing (test/mobile-toolbar-layout.
+   test.js's own docstring names this exact mistake: "a rule placed before
+   its base rule is present in the file and absent in the browser"). */
+@media (max-width: 760px) {
+  /* `.v6-chat-toggle-under-hood`'s "🔧 Under the Hood" is one text node with
+     no `white-space` of its own — a narrow flex-shrunk button wraps it
+     internally to 2–3 lines instead of staying one compact row. Letting the
+     `.v6-chat-actions` row scroll sideways (the same "scroll rather than
+     wrap" convention `.v6-workspace-mode-bar` already uses) means the row
+     never grows taller than one line in the first place. */
+  .v6-chat-toggle-under-hood {
+    white-space: nowrap;
+    font-size: 11px;
+  }
+  body.v6-shell-active .dash-bar .v6-chat-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+  /* PRR-A browser Round 1, item 1: the project's own 44px touch-target
+     floor (`body.v6-shell-active .dash-bar .v6-chat-icon-btn,
+     body.v6-shell-active .dash-bar .v6-chat-actions .btn`, #823) forces
+     EVERY `.btn` in this row to a fixed 44x44 box with zero padding —
+     including this one, whose label is text, not an icon, and needs
+     roughly 100px at this font-size. That selector is 4 classes deep,
+     the same specificity this one is, so it needs equal specificity AND
+     to come after it in source order (it already does, here) to win —
+     width/min-width/padding only; height/min-height stay at the 44px
+     floor, untouched. */
+  body.v6-shell-active .dash-bar .v6-chat-actions .v6-chat-toggle-under-hood {
+    width: auto;
+    min-width: 44px;
+    padding: 0 10px;
+    flex: 0 0 auto;
+  }
+  /* The default browser <h1> size (~2em) is disproportionate for a phone
+     screen on a long title like "Fleet & Workspace Overview" — it can wrap
+     to 2 lines and visually crowd the pinned footer below the scrolling
+     `.v6-shell-view` row, even though that row itself still scrolls
+     correctly underneath it. */
+  .v6-shell-title {
+    font-size: 1.15em;
+    line-height: 1.3;
+  }
+  /* The footer status bar and usage meter both `flex-wrap: wrap` by
+     default, which is exactly the multi-row growth #3452 flags — the same
+     fix as the workspace tab strip: one compact scrollable row instead of
+     several wrapped ones. The decorative watermark word is non-essential
+     branding, dropped here to give the two telemetry rows the space back. */
+  .v6-shell-watermark.has-status {
+    flex-wrap: nowrap;
+    overflow-x: hidden;
+  }
+  .v6-shell-status-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    min-width: 0;
+  }
+  /* PRR-A browser Round 2: `.v6-shell-status-bar` itself went nowrap/
+     scrollable above, but its own nested `.dash-stats` child (the CPU/
+     MEM/DISK/UP cluster, Ruling A765) still carried its OWN base
+     `flex-wrap: wrap` — wrapping those 4 stats onto several lines, making
+     the whole status bar/footer 87px tall and pushing it below the
+     viewport. `flex-shrink: 0` keeps it from being squeezed into wrapping
+     again inside the now-scrollable parent; `.dash-stat` and `.dash-stat-up`
+     get `white-space: nowrap` so their own text can't wrap either. */
+  .v6-shell-status-bar .dash-stats {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  .v6-shell-status-bar .dash-stat {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .v6-shell-status-bar .dash-stat-up {
+    white-space: nowrap;
+  }
+  /* PRR-A browser Round 1, item 2: `.v6-usage-slot` is a flex item of
+     `.v6-shell-watermark.has-status` with no `min-width` of its own, so it
+     defaults to `min-width: auto` — refusing to shrink below its content's
+     (the meter's) natural width (451px measured) regardless of the
+     footer's actual allocation (260px measured). `min-width: 0` here is
+     what lets the meter's own `max-width: 100%`/`overflow-x: auto` below
+     actually engage against the real available width, instead of never
+     being tested against anything smaller than the content itself. */
+  .v6-usage-slot {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .v6-usage-meter {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+    min-width: 0;
+  }
+  /* Each pill must neither wrap its own text nor shrink below it — either
+     would hide the overflow inside the pill instead of in the meter's own
+     horizontal scroll, which is where #3452 wants it. */
+  .v6-usage-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .v6-shell-watermark-mark {
+    display: none;
+  }
+}
 .v6-usage-bar {
   display: inline-block;
   width: 36px;
