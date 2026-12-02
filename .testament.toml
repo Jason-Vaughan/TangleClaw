@@ -152,6 +152,7 @@ files = [
   "test/merge-role-guard.test.js",
   "test/message-size-ui.test.js",
   "test/mobile-toolbar-layout.test.js",
+  "test/model-catalog-integrity.test.js",
   "test/model-status.test.js",
   "test/next-markdown.test.js",
   "test/open-install-token.test.js",
