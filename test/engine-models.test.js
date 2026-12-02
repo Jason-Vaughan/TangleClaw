@@ -605,16 +605,33 @@ describe('#2188 project settings — model selection (lib/projects.js wiring)', 
   });
 
   let realCheckSelection;
+  let realCheckSelectionAsync;
   beforeEach(() => {
     realCheckSelection = models.checkSelection;
+    realCheckSelectionAsync = models.checkSelectionAsync;
   });
   afterEach(() => {
     models.checkSelection = realCheckSelection;
+    models.checkSelectionAsync = realCheckSelectionAsync;
   });
 
-  /** Stub `checkSelection` to accept or refuse every call, deterministically. */
+  /**
+   * Stub both `checkSelection` and `checkSelectionAsync` to accept or refuse
+   * every call, deterministically. Both, not just the sync one, because
+   * `lib/projects.js#enrichProject` calls `checkSelectionAsync` (#3440
+   * PRR-A/PRR-B R-Gate BLOCKING 1 — an async-only roster like Antigravity's
+   * can never answer through the sync entry point), while
+   * `validateProjectUpdates`'s model validator still calls the sync one
+   * (its own caller chain includes a still-synchronous path — see that
+   * validator's own comment in lib/projects.js) — stubbing only one left
+   * the other running the REAL reader against this test's real engine
+   * profiles, which is what originally caught this when only the sync one
+   * was stubbed here.
+   */
   function stubCheckSelection(ok, reason = 'stubbed refusal') {
-    models.checkSelection = () => (ok ? { ok: true } : { ok: false, code: 'STUBBED', reason });
+    const result = ok ? { ok: true } : { ok: false, code: 'STUBBED', reason };
+    models.checkSelection = () => result;
+    models.checkSelectionAsync = async () => result;
   }
 
   it('createProject persists a model that checkSelection accepts', () => {

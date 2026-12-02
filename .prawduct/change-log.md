@@ -41,6 +41,50 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-01 — Model-sunset defaults/migrations, Antigravity live roster + reconciler, Codex SQLite threads, Car v682-W1-B
+
+<!-- prawduct: type=added | scope=v682-w1-b -->
+
+- #3440: engine profiles may now declare `defaults` (fallback model per seat tier:
+  standard/lightweight/minimum) and `migrations` (retired model id → replacement).
+  Antigravity gained a real, cached, async `agy models` roster reader
+  (`lib/engine-models.js`'s `ASYNC_ROSTER_READERS`/`asyncRoster`/`checkSelectionAsync`/
+  `offeredWithAvailabilityAsync`) and a full `lib/profile-reconciler.js` adapter reading
+  its own `conversation_summaries.db`/`gen_metadata` out-of-band session record, closing
+  its live-model-observation gap rather than bypassing it.
+- #3440 PRR-A/PRR-B R-Gate BLOCKING 1-4, resolved this round:
+  1. Every production call site that confirms a model selection against the roster now
+     goes through the async-capable path or an explicit `needsAsyncConfirmation` defer:
+     `lib/sessions.js` (`preflightSessionLaunch`, `launchSession`), `lib/projects.js`
+     (`enrichProject`, the shared model-update validator), `lib/model-switch.js`
+     (`validateSwitchTarget`), `lib/advisor.js` (`ensureAdvisorSession`), `server.js`
+     (`GET /api/engines/:id/models`, `POST /api/advisor/launch`) — an async-only roster
+     like Antigravity's can no longer reach `UNSUPPORTED_ENGINE`/a permanent `held` state
+     at any of these sites.
+  2. `resolveModelRetirementForLaunch` (`lib/engine-models.js`) gives `launchSession` a
+     real MODEL_RETIRED preflight: refuses with the replacement named for an ordinary
+     launch, or auto-remaps to it when the caller opts in
+     (`options.autoRemapRetiredModel`/`retiredModelTier`) — never a silent launch
+     against a dead model.
+  3. `attemptModelRetirementRecovery` (`lib/model-switch.js`) consumes
+     `lib/activity-observer.js`'s `modelRetirementSuspected` signal for any live
+     session: resolves a replacement via the engine's `migrations` entry or its
+     `'minimum'`-tier default, confirms it live, and drives a real remap-and-relaunch
+     through `switchSessionModel` — exposed at `POST
+     /api/sessions/:project/recover-retired-model` (`lib/routes/sessions.js`) reusing
+     `/switch-model`'s own access-control block verbatim. There is no project-level
+     Admin-utility-seat distinction to gate this on yet — `lib/master.js`'s own
+     `ADMIN_FLEET_UTILITY_SEATS` entry for Antigravity (`admin-agy`) stays `wired: false`,
+     unhealed by this car; literal Admin-AGY activation still needs its own
+     session/routes/lifecycle follow-up, which this function and route are built to
+     accept with no further change once that exists.
+  4. `lib/profile-reconciler.js`'s Antigravity model-selection label regex no longer
+     truncates a decimal label (`"Claude Sonnet 5.5 (High)"` was reading as
+     `"Claude Sonnet 5"`).
+- #3456: `lib/profile-reconciler.js` now reads Codex's `~/.codex/state_5.sqlite`
+  `threads` table (read-only `node:sqlite`) alongside the existing rollout-`*.jsonl`
+  fallback, resolving the v0.156.1 model-unverified blocker.
+
 ## 2026-11-30 — Settings v6 route preservation, Bridge redesign, engine/Advisor parameters, Car V675-W1-A
 
 <!-- prawduct: type=fixed | scope=v675-w1-a -->

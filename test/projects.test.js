@@ -4591,6 +4591,52 @@ describe('projects', () => {
       assert.equal(scheduled.length, 0, 'nothing is scheduled when the launch itself was refused');
     });
 
+    it('refuses MODEL_RETIRED, naming the suggested replacement, when nothing opts into auto-remap (#3440)', async () => {
+      const name = 'launch-model-retired';
+      const realResolveRetirement = engineModels.resolveModelRetirementForLaunch;
+      engineModels.checkSelection = () => ({ ok: true });
+      projects.createProject({ name, engine: 'codex' });
+      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      engineModels.resolveModelRetirementForLaunch = () => ({ retired: true, action: 'prompt', replaceWith: 'gpt-6-luna', retiredOn: '2026-12-01' });
+      try {
+        const result = sessions.launchSession(name, {});
+        assert.equal(result.session, null);
+        assert.equal(result.code, 'MODEL_RETIRED');
+        assert.match(result.error, /retired/);
+        assert.match(result.error, /gpt-6-luna/);
+        assert.equal(store.sessions.getActive(store.projects.getByName(name).id), null,
+          'a refused launch must not have created a session');
+        assert.equal(scheduled.length, 0, 'nothing is scheduled when the launch itself was refused');
+      } finally {
+        engineModels.resolveModelRetirementForLaunch = realResolveRetirement;
+      }
+    });
+
+    it('auto-remaps to the replacement model when options.autoRemapRetiredModel opts in (#3440)', async () => {
+      const name = 'launch-model-retired-automap';
+      const realResolveRetirement = engineModels.resolveModelRetirementForLaunch;
+      let checkedModel = null;
+      engineModels.checkSelection = (profile, modelId) => { checkedModel = modelId; return { ok: true }; };
+      projects.createProject({ name, engine: 'codex' });
+      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      let seenOpts = null;
+      engineModels.resolveModelRetirementForLaunch = (profile, modelId, opts) => {
+        seenOpts = opts;
+        return { retired: true, action: opts.autoRemap === true ? 'auto-remap' : 'prompt', replaceWith: 'gpt-6-luna', retiredOn: '2026-12-01' };
+      };
+      let result;
+      try {
+        result = sessions.launchSession(name, { autoRemapRetiredModel: true, retiredModelTier: 'lightweight' });
+        assert.equal(result.error, null, result.error);
+        assert.equal(seenOpts.autoRemap, true);
+        assert.equal(seenOpts.tier, 'lightweight');
+        assert.equal(checkedModel, 'gpt-6-luna', 'the launch must proceed with the REPLACEMENT model, not the retired one');
+      } finally {
+        engineModels.resolveModelRetirementForLaunch = realResolveRetirement;
+        if (result && result.session) store.sessions.kill(result.session.id, 'test cleanup');
+      }
+    });
+
     it('launches normally with no model selected — the new check is a no-op when nothing is configured', () => {
       const name = 'launch-model-none';
       projects.createProject({ name, engine: 'claude' });

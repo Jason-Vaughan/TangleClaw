@@ -489,6 +489,28 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       assert.equal(reconciler._extractAntigravityModelSelectionLabel(Buffer.from(blob, 'latin1')), 'Gemini 4 Neon (High)');
     });
 
+    it('does not truncate a decimal label at the decimal point (PRR-A/PRR-B R-Gate BLOCKING 4)', () => {
+      for (const label of ['Claude Opus 5.5 (Low)', 'Claude Opus 5.5 (Medium)', 'Claude Opus 5.5 (High)', 'Claude Sonnet 5.5 (Low)', 'Claude Sonnet 5.5 (Medium)', 'Claude Sonnet 5.5 (High)']) {
+        const extracted = reconciler._extractAntigravityModelSelectionLabel(Buffer.from(settingsChangeBlob(label), 'latin1'));
+        assert.equal(extracted, label, `must capture "${label}" whole, not truncate at the decimal point`);
+      }
+    });
+
+    it('a decimal label, once extracted, still resolves to its real model id against the live roster (end to end)', async () => {
+      const startedAtMs = startedAtMsAgo(1000);
+      writeSummaries(tmpHome, [{ conversation_id: 'c1', workspace_uris: ['file:///project'], last_modified_time: new Date(startedAtMs + 500).toISOString() }]);
+      writeConversation(tmpHome, 'c1', [settingsChangeBlob('Claude Sonnet 5.5 (High)')]);
+      const result = await reconciler._readAntigravityActiveModel({
+        antigravityHome: tmpHome, projectPath: '/project', startedAtMs,
+        runAgyModels: async () => agyModelsStdout([
+          ['claude-sonnet-5-5-high', 'Claude Sonnet 5.5 (High)'],
+          ['claude-opus-5-5-high', 'Claude Opus 5.5 (High)']
+        ]),
+        engineProfile: AGY_PROFILE_FIXTURE
+      });
+      assert.deepEqual(result, { engine: 'antigravity', model: 'claude-sonnet-5-5-high' });
+    });
+
     it('returns null for non-Buffer input rather than throwing', () => {
       assert.equal(reconciler._extractAntigravityModelSelectionLabel('not a buffer'), null);
       assert.equal(reconciler._extractAntigravityModelSelectionLabel(null), null);

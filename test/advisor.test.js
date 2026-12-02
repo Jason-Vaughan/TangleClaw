@@ -312,9 +312,9 @@ describe('Advisor (#2819)', () => {
     let home;
     beforeEach(() => { home = path.join(tmpDir, `home-${Date.now()}-${Math.random().toString(36).slice(2)}`); });
 
-    it('creates the sandbox and launches when the session is absent', () => {
+    it('creates the sandbox and launches when the session is absent', async () => {
       const t = fakeTmux({ alive: false });
-      const r = advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
+      const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
       assert.equal(r.created, true);
       assert.equal(r.tmuxSession, advisor.ADVISOR_TMUX_SESSION);
       assert.equal(r.error, undefined);
@@ -325,9 +325,9 @@ describe('Advisor (#2819)', () => {
       assert.match(t.calls[0].opts.command, /--disallowedTools/);
     });
 
-    it('the launch carries TANGLECLAW_ROLE=advisor and a fresh TANGLECLAW_LAUNCH_ID, never a project id', () => {
+    it('the launch carries TANGLECLAW_ROLE=advisor and a fresh TANGLECLAW_LAUNCH_ID, never a project id', async () => {
       const t = fakeTmux({ alive: false });
-      const r = advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
+      const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
       assert.equal(r.created, true);
       const env = t.calls[0].opts.env;
       assert.equal(env.TANGLECLAW_ROLE, 'advisor');
@@ -336,43 +336,43 @@ describe('Advisor (#2819)', () => {
       assert.equal(env.TANGLECLAW_PROJECT_ID, undefined);
     });
 
-    it('is a no-op (not created) when the session is already live', () => {
+    it('is a no-op (not created) when the session is already live', async () => {
       const t = fakeTmux({ alive: true });
-      const r = advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
+      const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
       assert.equal(r.created, false);
       assert.equal(t.calls.length, 0, 'never attempts a second tmux session over a live one');
     });
 
-    it('refuses to start a second session when tmux liveness could not be established', () => {
+    it('refuses to start a second session when tmux liveness could not be established', async () => {
       const t = fakeTmux({ answered: false });
-      const r = advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
+      const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
       assert.equal(r.created, false);
       assert.deepEqual(r.incomplete, ['exists']);
       assert.match(r.error, /tmux did not answer/);
       assert.equal(t.calls.length, 0);
     });
 
-    it('refuses when no engine with a verified read-only flag is installed', () => {
+    it('refuses when no engine with a verified read-only flag is installed', async () => {
       const t = fakeTmux({ alive: false });
-      const r = advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: noEngines });
+      const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: noEngines });
       assert.equal(r.created, false);
       assert.match(r.error, /No engine with a verified read-only launch flag/);
       assert.equal(t.calls.length, 0);
     });
 
-    it('refuses an unselectable configured model before anything is launched', () => {
+    it('refuses an unselectable configured model before anything is launched', async () => {
       advisor.saveAdvisorSettings({ engine: 'claude', model: 'not-a-real-model-id' });
       const t = fakeTmux({ alive: false });
-      const r = advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
+      const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
       assert.equal(r.created, false);
       assert.match(r.error, /could not be selected/);
       assert.equal(t.calls.length, 0);
       advisor.saveAdvisorSettings({ model: null });
     });
 
-    it('a failed tmux session creation is reported, never silently swallowed', () => {
+    it('a failed tmux session creation is reported, never silently swallowed', async () => {
       const t = fakeTmux({ alive: false, createSession: () => false });
-      const r = advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
+      const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
       assert.equal(r.created, false);
       assert.match(r.error, /Failed to create tmux session/);
     });
@@ -551,12 +551,12 @@ describe('Advisor (#2819)', () => {
       sessionsLib = require('../lib/sessions');
     });
 
-    it('refuses before launching anything when the engine executable is not admitted', () => {
+    it('refuses before launching anything when the engine executable is not admitted', async () => {
       const original = sessionsLib._admitEngineExecutable;
       sessionsLib._admitEngineExecutable = () => ({ allowed: false, reasonCode: 'TEST_REFUSAL', reason: 'test', recovery: null });
       try {
         const t = fakeTmux({ alive: false });
-        const r = advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
+        const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
         assert.equal(r.created, false);
         assert.equal(r.code, 'LAUNCH_ISOLATION_UNVERIFIED');
         assert.equal(t.calls.length, 0);
@@ -565,12 +565,12 @@ describe('Advisor (#2819)', () => {
       }
     });
 
-    it('refuses when no launch command can be built for the engine', () => {
+    it('refuses when no launch command can be built for the engine', async () => {
       const original = sessionsLib._buildLaunchCommand;
       sessionsLib._buildLaunchCommand = () => undefined;
       try {
         const t = fakeTmux({ alive: false });
-        const r = advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
+        const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
         assert.equal(r.created, false);
         assert.match(r.error, /has no launch command/);
       } finally {

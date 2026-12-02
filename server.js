@@ -1393,9 +1393,9 @@ route('POST', '/api/advisor/settings', (req, res, _params, body) => {
 // POST /api/advisor/launch — idempotent create-or-noop, same shape as
 // POST /api/master/ensure. The UI calls this before attaching the terminal
 // iframe (ttyd only attaches to EXISTING tmux sessions).
-route('POST', '/api/advisor/launch', (req, res) => {
+route('POST', '/api/advisor/launch', async (req, res) => {
   if (!operatorProjectCaller(req, res, 'start the Advisor')) return;
-  const result = advisor.ensureAdvisorSession();
+  const result = await advisor.ensureAdvisorSession();
   if (result.error) {
     if (result.code === 'LAUNCH_ISOLATION_UNVERIFIED') {
       return errorResponse(res, 409, result.error, result.code, result.isolation);
@@ -4175,7 +4175,12 @@ route('GET', '/api/engines/:id/inventory', (_req, res, params) => {
 // one the project poll already opts into, so a settings/launch modal
 // re-rendering this on every keystroke of an unrelated field does not re-read
 // the Codex cache file each time.
-route('GET', '/api/engines/:id/models', (_req, res, params) => {
+// #3440 PRR-A/PRR-B R-Gate BLOCKING 1: async, not sync — Antigravity's
+// `agy-models-cli` roster needs a subprocess read, which the sync
+// `offeredWithAvailability` can never make; `offeredWithAvailabilityAsync`
+// answers correctly for every engine, sync or async roster alike, and the
+// route framework already dispatches async handlers elsewhere in this file.
+route('GET', '/api/engines/:id/models', async (_req, res, params) => {
   if (!_isValidEngineId(params.id)) {
     return errorResponse(res, 400, 'Invalid engine id', 'BAD_REQUEST');
   }
@@ -4183,7 +4188,7 @@ route('GET', '/api/engines/:id/models', (_req, res, params) => {
   if (!profile) {
     return errorResponse(res, 404, `Engine "${params.id}" not found`, 'NOT_FOUND');
   }
-  jsonResponse(res, 200, engineModels.offeredWithAvailability(profile, { display: true }));
+  jsonResponse(res, 200, await engineModels.offeredWithAvailabilityAsync(profile, { display: true }));
 });
 
 // GET /api/engines/:id/effort?model=<id> — this engine's reasoning-effort

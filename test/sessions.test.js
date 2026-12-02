@@ -5985,6 +5985,22 @@ describe('stored launch blockers are kept true when nothing reads them (#2451)',
       assert.equal(result.category, 'engine_auth_or_config_invalid');
     });
 
+    it('engine_auth_or_config_invalid / ENGINE_CONFIG_INVALID: a retired model names its replacement, never auto-remapped (#3440 MODEL_RETIRED)', () => {
+      const dir = path.join(projectsDir, 'preflight-retired-model');
+      fs.mkdirSync(dir, { recursive: true });
+      store.projects.create({ name: 'preflight-retired-model', path: dir, engine: 'antigravity' });
+      store.projectConfig.save(dir, { model: 'argon' });
+      const result = sessions.preflightSessionLaunch('preflight-retired-model');
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'ENGINE_CONFIG_INVALID');
+      assert.equal(result.category, 'engine_auth_or_config_invalid');
+      const check = result.checks.find((c) => c.id === 'model_confirmed');
+      assert.equal(check.code, 'MODEL_RETIRED');
+      assert.match(check.detail, /gemini-4-neon-high/);
+      assert.match(result.message, /retired/);
+      assert.match(result.message, /gemini-4-neon-high/);
+    });
+
     it('launch_blocked_or_timeout / LAUNCH_BLOCKED: the lane is HELD', () => {
       const orig = controlGate.checkMutation;
       controlGate.checkMutation = () => ({ status: 423, code: 'CONTROL_HELD', message: 'this lane is on HOLD: test', details: {} });
