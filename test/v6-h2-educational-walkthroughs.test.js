@@ -106,16 +106,16 @@ describe('truth checks against the real product', () => {
     }
   });
 
-  it('the fleet walkthrough\'s template claims match the C2 catalog\'s actual plans', () => {
+  it('the fleet walkthrough\'s template claims match the C2 catalog\'s actual plans (#3497: large-configurable replaces the removed recommended-10-role)', () => {
     const fleet = getWalkthrough('fleet-setup');
     const text = JSON.stringify(fleet);
-    for (const templateId of ['small-4-seat', 'recommended-10-role']) {
+    for (const templateId of ['small-4-seat', 'large-configurable']) {
       assert.ok(text.includes(templateId), templateId);
       const plan = c2.planFleetApply(templateId, {});
       assert.equal(plan.immediateSeats.length, 1, `${templateId}: one seat starts immediately`);
     }
     assert.equal(c2.planFleetApply('small-4-seat', {}).deferredSeats.length, 3, 'small-4-seat defers the other three');
-    assert.equal(c2.getFleetTemplate('recommended-10-role').seats.length, 10);
+    assert.equal(c2.instantiateFleetTemplate('large-configurable', {}).seats.length, 10);
   });
 
   it('a reply is always taught before its acknowledgement', () => {
