@@ -4695,14 +4695,21 @@ describe('tcV6MemberIndicators (#3053 item 4, Option A)', () => {
     assert.equal(ind({}).engine, null);
   });
 
-  it('shows the engine a member is really on: its live session, else its last session, else the configured one (#3094, A767/A768)', () => {
+  it('shows the engine a member is really on: its live session, else the configured one; an offline seat\'s last session never wins over a real configured engine (#3094, A767/A768, narrowed by #3454)', () => {
     const health = { claude: { status: 'operational' }, codex: { status: 'degraded' }, antigravity: { status: 'outage' } };
     const configured = { engine: { id: 'claude', name: 'Claude Code' } };
     assert.deepEqual(ind(configured, health).engine, { code: 'CC', name: 'Claude Code', health: 'operational' });
-    // The last session's engine beats the configured one, in either field the server may send.
-    assert.deepEqual(ind({ ...configured, lastSessionEngineId: 'codex' }, health).engine, { code: 'CX', name: 'codex', health: 'degraded' });
-    assert.equal(ind({ ...configured, sessionHealth: { engineId: 'antigravity' } }, health).engine.code, 'AG');
-    assert.equal(ind({ ...configured, lastSessionEngineId: 'codex', sessionHealth: { engineId: 'antigravity' } }, health).engine.code, 'CX');
+    // #3454: an OFFLINE seat with a real `configured` engine always shows
+    // it — never the dead previous session's engine (`lastSessionEngineId`/
+    // `sessionHealth.engineId`), which is what produced the reported bug
+    // (an offline seat switched Grok -> Claude Sonnet 5 kept showing "GK:
+    // grok (claude-sonnet-5)" — the wrong engine with the right model).
+    // Pre-#3454 this asserted the OPPOSITE (the last session's engine beat
+    // `configured`) — Rulings A767/A768 still hold for a LIVE seat, just
+    // not for an offline one with a real `configured` engine on record.
+    assert.deepEqual(ind({ ...configured, lastSessionEngineId: 'codex' }, health).engine, { code: 'CC', name: 'Claude Code', health: 'operational' });
+    assert.equal(ind({ ...configured, sessionHealth: { engineId: 'antigravity' } }, health).engine.code, 'CC');
+    assert.equal(ind({ ...configured, lastSessionEngineId: 'codex', sessionHealth: { engineId: 'antigravity' } }, health).engine.code, 'CC');
     // A live session's engine beats both, in each shape it can take.
     const last = { ...configured, lastSessionEngineId: 'codex' };
     assert.equal(ind({ ...last, session: { active: true, engineId: 'antigravity' } }, health).engine.code, 'AG');
@@ -4710,7 +4717,10 @@ describe('tcV6MemberIndicators (#3053 item 4, Option A)', () => {
     assert.equal(ind({ ...last, session: { active: true, engine: 'antigravity' } }, health).engine.code, 'AG');
     // A configured engine given as a bare id still counts.
     assert.equal(ind({ engine: 'codex' }, health).engine.code, 'CX');
-    // An id that names a prototype property is not a known engine.
+    // An id that names a prototype property is not a known engine. No
+    // `configured` engine exists on this row at all (unlike every case
+    // above) — #3454's narrowing only ever overrides `lastSessionEngineId`
+    // with a REAL `configured` engine, so this still falls through to it.
     assert.deepEqual(ind({ lastSessionEngineId: 'constructor' }, { constructor: { status: 'operational' } }).engine,
       { code: 'CO', name: 'constructor', health: 'operational' });
     assert.deepEqual(ind({ lastSessionEngineId: 'toString' }, {}).engine, { code: 'TO', name: 'toString', health: 'unknown' });
