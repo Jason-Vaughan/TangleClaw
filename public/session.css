@@ -1054,6 +1054,28 @@ html[data-tc-keyboard] body {
   background: var(--bg);
   touch-action: auto;
 }
+/* #3452: narrow phone viewports (observed clipping the Classic terminal's
+   right edge). `.terminal-frame` is a cross-origin ttyd iframe — this file
+   cannot reach its own internal xterm rendering, so the fix is bounded to
+   what this file actually owns: neither element may compute wider than the
+   viewport in the first place. `min-width: 0` overrides the flex-item
+   default of `min-width: auto` (`.terminal-viewport` is a flex child of
+   `body`'s column), which can hold a child at its unconstrained content
+   width instead of letting it shrink to the track; `box-sizing: border-box`
+   on the iframe keeps any future border/padding inside its own 100% width
+   rather than adding to it. */
+@media (max-width: 600px) {
+  .terminal-viewport {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+  .terminal-frame {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+}
 
 /* #2930: subtle centered watermark over the terminal viewport. Sits above
    the opaque ttyd/xterm canvas (z-index 2 > the iframe's stacking context)

@@ -314,6 +314,7 @@
     "test/v6-interactive-choices.test.js",
     "test/v6-kaizen-reports-viewer.test.js",
     "test/v6-lifecycle-stage-progress.test.js",
+    "test/v6-mobile-responsive-layout.test.js",
     "test/v6-providers-contract.test.js",
     "test/v6-shell-composer-scroll-preservation.test.js",
     "test/v6-shell-start-fleet-header-sync.test.js",
