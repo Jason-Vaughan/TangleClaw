@@ -23,9 +23,14 @@ repeatable procedure #3442 exists to make unnecessary to reinvent each time a ve
   or update the CLI, or wait for its roster/cache file to exist on a machine that has it, before
   trusting a `NEW`/`RETIRED` finding for that engine — the audit never reports RETIRED from a
   probe that could not run, but it also can't tell you anything new from one.
-- A `RETIRED` finding for **Codex** whose `detail` says "account-specific" — Codex's cache is one
-  account's own roster, never a vendor-wide fact. Verify independently (a different account/tier,
-  or a fresher cache) before retiring anything on that finding alone.
+- Note on Codex specifically: the audit never reports `RETIRED` for Codex from an offered id
+  simply being absent from its cache, even a fresh one — that cache is one account's own roster,
+  never a vendor-wide fact, so absence there is deliberately silent rather than hedged. A Codex
+  id can still surface via `NEW` (the cache lists it live) or via step 3's deterministic gate (a
+  `migrations` entry you've already confirmed). If you suspect Codex has genuinely sunset a
+  model this repo still offers, confirm it independently (a different account/tier, or the
+  vendor's own announcement) and record it as a `migrations` entry yourself — this audit will not
+  tell you on its own.
 
 ## Prerequisites
 

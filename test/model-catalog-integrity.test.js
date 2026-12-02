@@ -121,24 +121,21 @@ describe('findRosterDrift', () => {
     assert.ok(findings.some((f) => f.engine === 'antigravity' && f.kind === 'PROBE_SKIPPED'));
   });
 
-  it('reports RETIRED only for an offered id truly absent from a successful live read', (t) => {
+  it('reports RETIRED only for an offered id truly absent from a successful live read (Grok -- Codex is excluded below, item 2)', (t) => {
     const repoDir = tmpDir(t);
-    writeProfile(repoDir, 'codex', { models: { offered: ['gpt-5.6-sol', 'gpt-6-sunset'] } });
-    writeProfile(repoDir, 'grok', { models: { offered: [] } });
+    writeProfile(repoDir, 'codex', { models: { offered: [] } });
+    writeProfile(repoDir, 'grok', { models: { offered: ['grok-4.7', 'grok-3-sunset'] } });
     writeProfile(repoDir, 'antigravity', { models: { offered: [] } });
-    const codexCache = path.join(tmpDir(t), 'codex-cache.json');
-    fs.writeFileSync(codexCache, JSON.stringify({
-      fetched_at: new Date().toISOString(),
-      models: [{ slug: 'gpt-5.6-sol', display_name: 'Sol' }]
-    }));
+    const grokCache = path.join(tmpDir(t), 'grok-cache.json');
+    fs.writeFileSync(grokCache, JSON.stringify({ models: { 'grok-4.7': { info: { id: 'grok-4.7', name: 'Grok 4.7' } } } }));
     const findings = audit.findRosterDrift({
       dataEnginesDir: repoDir,
-      codexCachePath: codexCache,
-      grokCachePath: path.join(repoDir, 'nope.json'),
+      codexCachePath: path.join(repoDir, 'nope.json'),
+      grokCachePath: grokCache,
       execFileSync: () => { throw new Error('not installed'); }
     });
     const retired = findings.filter((f) => f.kind === 'RETIRED');
-    assert.deepEqual(retired.map((f) => f.id), ['gpt-6-sunset']);
+    assert.deepEqual(retired.map((f) => f.id), ['grok-3-sunset']);
   });
 
   it('never reports RETIRED from a probe that could not run', (t) => {
@@ -247,21 +244,38 @@ describe('findRosterDrift', () => {
       assert.ok(findings.some((f) => f.engine === 'codex' && f.kind === 'PROBE_SKIPPED' && /past the 1h freshness window/.test(f.detail)));
     });
 
-    it('hedges a Codex RETIRED finding as account-specific, never an unqualified vendor fact', (t) => {
+    it('NEVER emits RETIRED for Codex from mere absence, even on a fresh cache (PRR-B: "insufficient" to only hedge it)', (t) => {
       const repoDir = tmpDir(t);
       writeProfile(repoDir, 'codex', { models: { offered: ['gpt-5.4-mini', 'gpt-6-luna'] } });
       writeProfile(repoDir, 'grok', { models: { offered: [] } });
       writeProfile(repoDir, 'antigravity', { models: { offered: [] } });
       const findings = audit.findRosterDrift({
         dataEnginesDir: repoDir,
+        // A fresh cache that visibly lists gpt-6-luna but omits gpt-5.4-mini entirely.
         codexCachePath: codexCacheAgedHours(tmpDir(t), 2),
         grokCachePath: path.join(repoDir, 'nope.json'),
         execFileSync: () => { throw new Error('ENOENT'); }
       });
-      const retired = findings.filter((f) => f.engine === 'codex' && f.kind === 'RETIRED');
-      assert.deepEqual(retired.map((f) => f.id), ['gpt-5.4-mini']);
-      assert.match(retired[0].detail, /account-specific/);
-      assert.match(retired[0].detail, /NOT by itself a confirmed vendor retirement/);
+      assert.deepEqual(findings.filter((f) => f.engine === 'codex'), []);
+    });
+
+    it('still lets a PRESENT Codex live entry contribute NEW -- only absence is excluded', (t) => {
+      const repoDir = tmpDir(t);
+      writeProfile(repoDir, 'codex', { models: { offered: [] } });
+      writeProfile(repoDir, 'grok', { models: { offered: [] } });
+      writeProfile(repoDir, 'antigravity', { models: { offered: [] } });
+      const file = path.join(tmpDir(t), 'codex-cache.json');
+      fs.writeFileSync(file, JSON.stringify({
+        fetched_at: new Date().toISOString(),
+        models: [{ slug: 'gpt-6-luna', display_name: 'Luna' }]
+      }));
+      const findings = audit.findRosterDrift({
+        dataEnginesDir: repoDir,
+        codexCachePath: file,
+        grokCachePath: path.join(repoDir, 'nope.json'),
+        execFileSync: () => { throw new Error('ENOENT'); }
+      });
+      assert.deepEqual(findings.filter((f) => f.engine === 'codex'), [{ engine: 'codex', kind: 'NEW', id: 'gpt-6-luna', label: 'Luna' }]);
     });
   });
 

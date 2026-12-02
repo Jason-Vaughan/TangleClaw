@@ -31,10 +31,14 @@
  *                            offered id a vendor's LIVE roster no longer
  *                            lists -- probe-dependent (never asserted from a
  *                            probe that could not run -- see
- *                            "Probe-dependent" below) and, for Codex
- *                            specifically, hedged in its own `detail`: that
- *                            roster is one account's own cache, never a
- *                            vendor-wide fact.
+ *                            "Probe-dependent" below). EXCEPT Codex: its
+ *                            cache is this one account's own roster, never a
+ *                            vendor-wide fact, so an offered id simply absent
+ *                            from it NEVER emits RETIRED at all -- not even
+ *                            hedged. Codex can still contribute NEW (a
+ *                            PRESENT live entry) or (a) above (a declared
+ *                            `migrations` entry), just never a RETIRED built
+ *                            from mere absence.
  *   MIGRATION_CONFLICT      - a profile's own `migrations` declares an id
  *                            retired, but a LIVE roster still lists it --
  *                            surfaced distinctly rather than as NEW, because
@@ -404,14 +408,15 @@ function findRosterDrift(deps = {}) {
       }
       findings.push({ engine, kind: 'NEW', id: m.id, label: m.label });
     }
+    // Codex's cache is this ONE account's own roster, never a vendor-wide fact (PRR-B R-Gate
+    // A682-3442-R2): an offered id simply absent from it is not evidence of anything -- not
+    // even a hedged RETIRED. Only a PRESENT live entry (handled above, NEW/MIGRATION_CONFLICT)
+    // or a declared `migrations` entry (handled by `findDeclaredRetiredIdsStillPresent`) may
+    // ever surface a Codex retirement; absence alone never does.
+    if (engine === 'codex') continue;
     for (const id of offered) {
       if (liveIds.has(id)) continue;
-      const detail = engine === 'codex'
-        ? `offered by data/engines/codex.json but not listed by this account's Codex model cache -- Codex's roster is `
-          + 'account-specific, so absence here is NOT by itself a confirmed vendor retirement; verify independently '
-          + '(a different account/tier, or a fresher cache) before treating it as retired'
-        : `offered by data/engines/${engine}.json but not listed by the live roster`;
-      findings.push({ engine, kind: 'RETIRED', id, detail });
+      findings.push({ engine, kind: 'RETIRED', id, detail: `offered by data/engines/${engine}.json but not listed by the live roster` });
     }
   }
   return findings;
