@@ -445,7 +445,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
       assert.match(masterSection, /function addMasterChatWorkspace\(\)/);
       assert.match(masterSection, /workspace\.id = 'masterChatWorkspace'/);
       assert.match(masterSection, /id="masterChatStream"[^>]*role="log"[^>]*aria-label="Admin-PM Conversation Stream"/);
-      assert.match(masterSection, /id="masterUnderHoodToggle"[^>]*aria-expanded="true"[^>]*aria-controls="masterFrame"/);
+      assert.match(masterSection, /id="masterUnderHoodToggle"[^>]*aria-expanded="false"[^>]*aria-controls="masterFrame"/);
       assert.match(masterSection, /id="masterChatComposer"/);
       assert.match(masterSection, /id="masterChatInput"/);
       assert.match(masterSection, /id="masterChatAttachBtn"/);

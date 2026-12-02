@@ -207,15 +207,15 @@ describe('_loadEngineInventorySection (#2747, PRR-B)', () => {
       liftDeclaration(ui, 'function renderEngineInventorySummary('),
       liftDeclaration(ui, 'async function _loadEngineInventorySection(')
     ].join('\n');
-    // #3419: _loadEngineInventorySection now also calls these two free
-    // functions (its own model/effort roster panel and the Advisor
-    // quick-config card) -- stubbed here as no-ops, since this describe
-    // block is about the engine-selector/onchange-handler contract, not
-    // their own behavior.
+    // #3419/#3445: _loadEngineInventorySection now also calls these three
+    // free functions (its own model/effort roster panel, the Advisor
+    // quick-config card, and the Advisor Discord policy card) -- stubbed
+    // here as no-ops, since this describe block is about the engine-
+    // selector/onchange-handler contract, not their own behavior.
     const fn = new Function(
-      'document', 'api', 'esc', 'tcEngineInventoryOptions', '_loadEngineModelEffortPanel', '_loadAdvisorQuickConfigCard',
+      'document', 'api', 'esc', 'tcEngineInventoryOptions', '_loadEngineModelEffortPanel', '_loadAdvisorQuickConfigCard', '_loadAdvisorPolicyCard',
       `${src}\nreturn _loadEngineInventorySection;`
-    )(docStub, apiImpl, esc, tcEngineInventoryOptions, () => {}, () => {});
+    )(docStub, apiImpl, esc, tcEngineInventoryOptions, () => {}, () => {}, () => {});
     return fn();
   }
 

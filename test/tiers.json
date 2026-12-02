@@ -363,6 +363,7 @@
   ],
   "medium": [
     "test/admin-credential.test.js",
+    "test/admin-fleet-and-advisor-ui.test.js",
     "test/api-chunk-boundary.test.js",
     "test/api-coordinator-rotation.test.js",
     "test/api-ingress-door.test.js",
