@@ -2803,7 +2803,14 @@ route('PUT', '/api/rules/global', (req, res, _params, body) => {
     return errorResponse(res, 400, 'content (string) is required', 'BAD_REQUEST');
   }
   store.globalRules.save(body.content);
-  jsonResponse(res, 200, { ok: true });
+  // #3453 — scope exception (Arc ruling, car v682-W1-A): the save above persists
+  // the new text and nothing else; every project's carrier otherwise keeps the
+  // digest it was last generated under until its next launch/PATCH/boot sync.
+  // `refreshGlobalRulesCarriers` never throws (per-project failures are
+  // recorded in its own return value, not raised), so this never turns a
+  // successful save into a failed response.
+  const carrierSync = rulesRefresh.refreshGlobalRulesCarriers();
+  jsonResponse(res, 200, { ok: true, carrierSync });
 }, { maxBodySize: 256 * 1024, signedInOperator: { action: 'change the global rules' } });
 
 // POST /api/rules/global/reset

@@ -723,6 +723,7 @@ files = [
   "test/git-budget.test.js",
   "test/git-template.test.js",
   "test/git.test.js",
+  "test/global-rules-delivery-and-32k-guard.test.js",
   "test/governed-wrap-ui.test.js",
   "test/governed-wrap.test.js",
   "test/handoff-orchestration.test.js",
