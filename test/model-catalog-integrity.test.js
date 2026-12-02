@@ -504,20 +504,47 @@ describe('findDeclaredRetiredIdsStillPresent (PRR-A R-Gate A, B1)', () => {
     assert.deepEqual(findings, [{ engine: 'codex', kind: 'RETIRED', id: 'gpt-5.4', source: 'public/api-helper.js' }]);
   });
 
-  it('flags a declared-retired id hardcoded in lib/usage-windows.js\'s MODEL_TIERS or its --model probe flag, read-only (B1 round 2)', (t) => {
-    const repoDir = tmpDir(t);
-    const repoRoot = tmpDir(t);
-    const libDir = path.join(repoRoot, 'lib');
-    fs.mkdirSync(libDir);
-    writeProfile(repoDir, 'grok', {
-      models: { offered: ['grok-4.6'] },
-      migrations: { 'grok-4.5': { retiredOn: '2026-12-01', replaceWith: 'grok-4.6' } }
-    });
+  // The same lib/usage-windows.js fixture text carries both extraction paths
+  // (MODEL_TIERS and the --model probe flag) in every case below, but each
+  // `it` declares migrations for only ONE of the two ids -- so each path is
+  // independently proven, and a regression in either extractor alone would
+  // fail its own case rather than hide behind the other one still passing
+  // (PRR-B R-Gate A682-3442-R5: the prior single test named only grok-4.5 in
+  // migrations, so a broken MODEL_TIERS regex could never have failed it).
+  function usageWindowsFixture(libDir) {
     fs.writeFileSync(
       path.join(libDir, 'usage-windows.js'),
       "const MODEL_TIERS = Object.freeze({ BOUNDED: 'claude-sonnet-5' });\n"
         + "tmux.createSession(name, { command: 'grok --model grok-4.5 --reasoning-effort low' });\n"
     );
+  }
+
+  it('flags a declared-retired id hardcoded in lib/usage-windows.js\'s MODEL_TIERS, independent of the --model probe path (B1 round 2, R5)', (t) => {
+    const repoDir = tmpDir(t);
+    const repoRoot = tmpDir(t);
+    const libDir = path.join(repoRoot, 'lib');
+    fs.mkdirSync(libDir);
+    writeProfile(repoDir, 'claude', {
+      models: { offered: ['claude-sonnet-5-5'] },
+      migrations: { 'claude-sonnet-5': { retiredOn: '2026-12-01', replaceWith: 'claude-sonnet-5-5' } }
+    });
+    writeProfile(repoDir, 'grok', { models: { offered: ['grok-4.5'] } }); // grok-4.5 NOT retired here -- isolates the MODEL_TIERS path
+    usageWindowsFixture(libDir);
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, repoRoot });
+    assert.deepEqual(findings, [{ engine: 'claude', kind: 'RETIRED', id: 'claude-sonnet-5', source: 'lib/usage-windows.js' }]);
+  });
+
+  it('flags a declared-retired id hardcoded in lib/usage-windows.js\'s live --model probe flag, independent of MODEL_TIERS (B1 round 2, R5)', (t) => {
+    const repoDir = tmpDir(t);
+    const repoRoot = tmpDir(t);
+    const libDir = path.join(repoRoot, 'lib');
+    fs.mkdirSync(libDir);
+    writeProfile(repoDir, 'claude', { models: { offered: ['claude-sonnet-5'] } }); // claude-sonnet-5 NOT retired here -- isolates the --model path
+    writeProfile(repoDir, 'grok', {
+      models: { offered: ['grok-4.6'] },
+      migrations: { 'grok-4.5': { retiredOn: '2026-12-01', replaceWith: 'grok-4.6' } }
+    });
+    usageWindowsFixture(libDir);
     const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, repoRoot });
     assert.deepEqual(findings, [{ engine: 'grok', kind: 'RETIRED', id: 'grok-4.5', source: 'lib/usage-windows.js' }]);
   });
