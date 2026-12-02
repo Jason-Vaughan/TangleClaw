@@ -645,6 +645,24 @@ function findLegacyClaudeVariantsInProjectConfig(configPath, label, deps = {}) {
 }
 
 /**
+ * Open `tangleclaw.db` genuinely read-only. `node:sqlite`'s `readOnly`
+ * option is case-sensitive (PRR-A R-Gate A682-3442-R3 item 1); the
+ * lowercase `readonly` this file originally used is silently IGNORED, not
+ * an error, so that open was never actually enforcing read-only -- verified
+ * empirically: a write through a `{ readonly: true }` connection succeeds,
+ * and the identical write through `{ readOnly: true }` is refused with
+ * "attempt to write a readonly database". A standalone, named function (not
+ * an inline closure) so a regression test can call the REAL default opener
+ * directly, not a stand-in for it.
+ * @param {string} dbPath - Path to `tangleclaw.db`.
+ * @returns {import('node:sqlite').DatabaseSync}
+ */
+function openTangleclawDbReadOnly(dbPath) {
+  const { DatabaseSync } = require('node:sqlite');
+  return new DatabaseSync(dbPath, { readOnly: true });
+}
+
+/**
  * Every live TangleClaw project's own stored model selection, read from the
  * real SQLite `projects` table (read-only) and each project's own
  * `.tangleclaw/project.json`. Skips cleanly when no TangleClaw install (or
@@ -657,10 +675,7 @@ function findLegacyClaudeVariantsAcrossProjects(deps = {}) {
   const dbPath = deps.dbPath || path.join((deps.tangleclawBaseDir || tangleclawBaseDir)(), 'tangleclaw.db');
   const existsSync = deps.existsSync || fs.existsSync;
   if (!existsSync(dbPath)) return { findings: [], skipped: 'no tangleclaw.db on this machine' };
-  const openDb = deps.openDb || ((p) => {
-    const { DatabaseSync } = require('node:sqlite');
-    return new DatabaseSync(p, { readonly: true });
-  });
+  const openDb = deps.openDb || openTangleclawDbReadOnly;
   let db;
   try {
     db = openDb(dbPath);
@@ -795,6 +810,7 @@ module.exports = {
   findLegacyClaudeVariantsInPublic,
   findLegacyClaudeVariantsInProjectConfig,
   findLegacyClaudeVariantsAcrossProjects,
+  openTangleclawDbReadOnly,
   probeInstalledClis,
   isInstalled,
   readCodexCache,

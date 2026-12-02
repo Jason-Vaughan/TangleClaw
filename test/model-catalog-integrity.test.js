@@ -615,6 +615,22 @@ describe('findLegacyClaudeVariants', () => {
     assert.deepEqual(result.findings, []);
     assert.match(result.skipped, /could not open tangleclaw\.db/);
   });
+
+  it('openTangleclawDbReadOnly -- the REAL default opener -- genuinely refuses a write (PRR-A R-Gate A682-3442-R3 item 1)', (t) => {
+    const dbFile = path.join(tmpDir(t), 'tangleclaw.db');
+    // Create a real db with a table through a normal (writable) connection first.
+    const { DatabaseSync } = require('node:sqlite');
+    const setup = new DatabaseSync(dbFile);
+    setup.exec('CREATE TABLE t (x INTEGER)');
+    setup.close();
+
+    const db = audit.openTangleclawDbReadOnly(dbFile);
+    try {
+      assert.throws(() => db.exec('CREATE TABLE should_fail (y INTEGER)'), /readonly/i);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('probeInstalledClis', () => {
