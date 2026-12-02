@@ -665,6 +665,7 @@
     "test/ci-complement.test.js",
     "test/ci-evidence.test.js",
     "test/claude-md-operational-block.test.js",
+    "test/clean-stale-test-tmux-sockets.test.js",
     "test/cleanroom-compose.test.js",
     "test/codex-launch-modes.test.js",
     "test/condition-log.test.js",
