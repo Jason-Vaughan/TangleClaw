@@ -158,8 +158,17 @@ function listEngineProfiles(dir, deps = {}) {
   const out = {};
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
-    const { value } = readJsonSafe(path.join(dir, name), deps);
-    if (value) out[name.slice(0, -5)] = value;
+    const filePath = path.join(dir, name);
+    const { value, error } = readJsonSafe(filePath, deps);
+    if (value) {
+      out[name.slice(0, -5)] = value;
+    } else if (error) {
+      // PRR R-Gate A682-3442-R4: a malformed or unreadable profile must not just vanish --
+      // every caller comparing against "every profile" (ENGINE_DRIFT, the retired-id gate,
+      // the known-profile-id exclusion sets) would otherwise silently reason from an
+      // incomplete set with nothing to say so.
+      recordSkippedSource(deps, `could not read ${filePath}: ${error.message}`);
+    }
   }
   return out;
 }

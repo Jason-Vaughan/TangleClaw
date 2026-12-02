@@ -103,6 +103,49 @@ describe('fail-soft enumeration (PRR-B R-Gate A682-3442-R2 round 2, W1)', () => 
     assert.ok(diagnostics.some((d) => d.includes('EACCES')));
   });
 
+  it('listEngineProfiles records a diagnostic for a malformed profile, rather than silently dropping it (PRR R-Gate A682-3442-R4)', (t) => {
+    const repoDir = tmpDir(t);
+    writeProfile(repoDir, 'claude', { models: { offered: ['claude-sonnet-5'] } });
+    fs.writeFileSync(path.join(repoDir, 'grok.json'), '{ not valid json');
+    const diagnostics = [];
+    const result = audit.listEngineProfiles(repoDir, { diagnostics });
+    assert.deepEqual(Object.keys(result), ['claude']);
+    assert.ok(diagnostics.some((d) => d.includes('grok.json')));
+  });
+
+  it('listEngineProfiles records a diagnostic for an unreadable profile, rather than silently dropping it', (t) => {
+    const repoDir = tmpDir(t);
+    writeProfile(repoDir, 'claude', { models: { offered: ['claude-sonnet-5'] } });
+    writeProfile(repoDir, 'grok', { models: { offered: ['grok-4.7'] } });
+    const diagnostics = [];
+    const result = audit.listEngineProfiles(repoDir, {
+      diagnostics,
+      readFileSync: (p, enc) => {
+        if (p.endsWith('grok.json')) throw new Error('EACCES: permission denied');
+        return fs.readFileSync(p, enc);
+      }
+    });
+    assert.deepEqual(Object.keys(result), ['claude']);
+    assert.ok(diagnostics.some((d) => d.includes('grok.json') && d.includes('EACCES')));
+  });
+
+  it('a malformed profile surfaces in computeFindings\'s probesSkipped, not just as a silently smaller profile set', (t) => {
+    const repoDir = tmpDir(t);
+    writeProfile(repoDir, 'claude', { models: { offered: ['claude-sonnet-5'] } });
+    fs.writeFileSync(path.join(repoDir, 'grok.json'), '{ not valid json');
+    const result = audit.computeFindings({
+      dataEnginesDir: repoDir,
+      localEnginesDir: tmpDir(t),
+      repoRoot: tmpDir(t),
+      projectConfigPath: path.join(repoDir, 'missing-project.json'),
+      dbPath: path.join(repoDir, 'missing.db'),
+      codexCachePath: path.join(repoDir, 'missing-codex.json'),
+      grokCachePath: path.join(repoDir, 'missing-grok.json'),
+      execFileSync: () => { throw new Error('ENOENT'); }
+    });
+    assert.ok(result.probesSkipped.some((p) => p.detail.includes('grok.json')));
+  });
+
   it('readPublicJsFiles reports a diagnostic rather than throwing when readdirSync fails', () => {
     const diagnostics = [];
     const result = audit.readPublicJsFiles({
