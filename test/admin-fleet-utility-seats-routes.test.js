@@ -150,3 +150,79 @@ describe('Admin Fleet utility-seat routes (#3443, #3467)', () => {
     });
   });
 });
+
+/*
+ * Boot-order and clean-shutdown proof for the server.js wiring itself
+ * (#3443, #3467, Architect Ruling A683-3443-3467-2) — a source-contract
+ * test, not a runtime one: `createServer()` does not itself call `.listen()`
+ * with the production `onListening` callback (that only happens inside the
+ * `require.main === module` block, which no test ever executes — confirmed
+ * by direct observation: patching the real `activityObserver.start` before
+ * a test's own `createServer()+listen()` is never invoked by it), the exact
+ * property Architect Ruling A683-3443-3467-2 asked for ("createServer()/
+ * module import in tests never arms a timer") already holds by construction.
+ * What a runtime test CANNOT observe, this reads directly from the source
+ * `lib/medusa-wake-triggers.test.js`'s own `indexOf`-based boot-order proof
+ * already uses for an analogous `server.js` ordering claim.
+ */
+describe('Admin Fleet utility-seat monitor — server.js boot-order and shutdown wiring, source contract (#3443, #3467)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+
+  it('arms the seat monitor strictly AFTER activityObserver.start(), inside the real boot block', () => {
+    const bootBlockStart = src.indexOf('if (require.main === module) {');
+    assert.notEqual(bootBlockStart, -1, 'the real process boot block must exist');
+    const observerStart = src.indexOf('activityObserver.start();', bootBlockStart);
+    const seatMonitorStart = src.indexOf('adminUtilitySeats.startUtilitySeatMonitor(', bootBlockStart);
+    assert.notEqual(observerStart, -1, 'activityObserver.start() must be called in the boot block');
+    assert.notEqual(seatMonitorStart, -1, 'adminUtilitySeats.startUtilitySeatMonitor(...) must be called in the boot block');
+    assert.ok(observerStart < seatMonitorStart, 'the seat monitor must arm strictly after activityObserver.start()');
+  });
+
+  it('arms with the SAME observer instance, never a second one', () => {
+    const callSite = src.slice(
+      src.indexOf('adminUtilitySeats.startUtilitySeatMonitor('),
+      src.indexOf(');', src.indexOf('adminUtilitySeats.startUtilitySeatMonitor('))
+    );
+    assert.match(callSite, /observer:\s*activityObserver/, 'must pass the module-level activityObserver, not a new instance');
+    assert.doesNotMatch(src, /createObserver\(\)[\s\S]*createObserver\(\)/, 'only one activity-observer instance may ever be constructed in server.js');
+  });
+
+  it('a startUtilitySeatMonitor failure is caught and logged, never left to crash boot', () => {
+    const callIdx = src.indexOf('adminUtilitySeats.startUtilitySeatMonitor(');
+    const before = src.slice(Math.max(0, callIdx - 200), callIdx);
+    const after = src.slice(callIdx, callIdx + 300);
+    assert.match(before, /try\s*{/, 'the call must be inside a try block');
+    assert.match(after, /catch\s*\(err\)/, 'the call must be followed by a catch, not left to propagate');
+    assert.match(after, /log\.warn\(/, 'a failure must be logged');
+  });
+
+  it('disarms the seat monitor strictly BEFORE activityObserver.stop(), in the real shutdown function', () => {
+    const shutdownStart = src.indexOf('const shutdown = () => {');
+    assert.notEqual(shutdownStart, -1, 'the real shutdown function must exist');
+    const seatMonitorStop = src.indexOf('adminUtilitySeats.stopUtilitySeatMonitor();', shutdownStart);
+    const observerStop = src.indexOf('activityObserver.stop();', shutdownStart);
+    assert.notEqual(seatMonitorStop, -1, 'adminUtilitySeats.stopUtilitySeatMonitor() must be called in shutdown()');
+    assert.notEqual(observerStop, -1, 'activityObserver.stop() must be called in shutdown()');
+    assert.ok(seatMonitorStop < observerStop, 'the seat monitor must disarm strictly before activityObserver.stop()');
+  });
+
+  it("createServer()'s own return path never calls into the monitor-starting boot block (confirms the 'tests never arm a timer' property empirically, not just by reading the source)", async () => {
+    let observed = false;
+    const savedStart = adminUtilitySeats.startUtilitySeatMonitor;
+    adminUtilitySeats.startUtilitySeatMonitor = () => { observed = true; };
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-admin-seats-no-boot-arm-'));
+    store._setBasePath(tmpDir);
+    store.init();
+    let probeServer;
+    try {
+      probeServer = createServer();
+      await new Promise((resolve) => probeServer.listen(0, '127.0.0.1', resolve));
+      assert.equal(observed, false, 'createServer()+listen() in a test must never reach the real boot block that arms the monitor');
+    } finally {
+      if (probeServer) await new Promise((resolve) => probeServer.close(resolve));
+      store.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      adminUtilitySeats.startUtilitySeatMonitor = savedStart;
+    }
+  });
+});

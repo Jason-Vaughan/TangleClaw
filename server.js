@@ -122,6 +122,10 @@ const bridgeNotify = require('./lib/bridge-notify');
 // The one live fleet activity observer (#1912, ADR 0020 §5): started with the
 // other monitors, read by the fleet surfaces, never captured from on a request.
 const activityObserver = require('./lib/activity-observer').createObserver();
+// Admin Fleet utility-seat automatic recovery (#3443, #3467, Architect Ruling
+// A683-3443-3467-2): armed after activityObserver.start() below, reusing this
+// SAME observer instance — never a second one.
+const adminUtilitySeats = require('./lib/admin-utility-seats');
 const startupPrompt = require('./lib/startup-prompt');
 const startupControl = require('./lib/startup-control');
 const projectView = require('./lib/project-view');
@@ -13473,6 +13477,17 @@ if (require.main === module) {
     // asynchronous capture per live session per 10 s tick, within a 3 s budget,
     // so the fleet read can report engine activity without capturing a pane.
     activityObserver.start();
+    // Start the Admin Fleet utility-seat automatic recovery monitor (#3443,
+    // #3467, Architect Ruling A683-3443-3467-2): reuses the SAME observer
+    // just started above, never a second instance. Idempotent and
+    // self-`unref()`'d (lib/admin-utility-seats.js#startUtilitySeatMonitor,
+    // same start/stop shape as lib/medusa-wake.js); a failure here is logged,
+    // never allowed to crash server startup.
+    try {
+      adminUtilitySeats.startUtilitySeatMonitor({ observer: activityObserver });
+    } catch (err) {
+      log.warn('Admin Fleet utility-seat monitor failed to start; automatic model-retirement recovery is unavailable for these seats', { error: err.message });
+    }
     // Start the Medusa delivery watchdog (#1839): a deterministic pass over
     // durable exchange state that re-arms a wake through the monitor's gates
     // on a durable trigger: a nudge provably not accepted, or the session
@@ -13602,6 +13617,9 @@ if (require.main === module) {
     tunnelMonitor.stop();
     engineErrorMonitor.stop();
     medusaWake.stop();
+    // Stop the utility-seat monitor BEFORE the observer it reads from, so no
+    // in-flight tick can call into a stopped observer (#3443, #3467, Ruling A683-3443-3467-2).
+    adminUtilitySeats.stopUtilitySeatMonitor();
     activityObserver.stop();
     medusaWatchdog.stop();
     launchUnready.stop();
