@@ -4,6 +4,19 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.2] - 2026-12-02
+
+### Added
+- Engine profiles can define per-tier model defaults and retired-model migrations. Antigravity now has a live, cached, asynchronous model roster reader and a profile-reconciler adapter; engine drift can be synchronized against observed models (#3440).
+- Launches requesting retired models are refused with the replacement identified for interactive projects, or remapped for opted-in utility seats. Live sessions found on retired models can be recovered through a governed relaunch after confirming a replacement against the live engine roster (#3440).
+- Consequential Antigravity model confirmations re-read the live roster instead of trusting its display cache. Admin-AGY activation remains outside this release and is tracked separately at #3467; the separate outage-takeover rollback gap is tracked at #3468 (#3440).
+- Added `node scripts/audit-engine-models.js` to report new, retired, and legacy Claude model drift, with a CI integrity gate and a repeatable model-rotation runbook (#3442).
+- Global-rules SHA-256 digests now appear in generated carrier headers and `tc start` identity/governance receipts. Global-rule edits regenerate project carriers, identify deferred plugin-governed projects and stale sessions, and warn when generated `AGENTS.md` exceeds Codex CLI's 32 KiB limit or an enabled Master Hard rule contradicts configured access level (#3453).
+
+### Fixed
+- Failed retired-model recovery now removes or restores the continuity handoff and index together with `project.json`; snapshot capture fails closed on unreadable, symlink, or non-regular continuity artifacts before any configuration is changed (#3440).
+- Codex v0.156.1+ now clears the `model-unverified` startup blocker when a `state_*.sqlite` database contains a `threads` row, as well as when a legacy `rollout-*.jsonl` file appears (#3456).
+
 ## [6.8.1] - 2026-12-01
 
 ### Added
