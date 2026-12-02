@@ -25,7 +25,7 @@
  *                            `migrations` block declares retired, still
  *                            present in that profile's `offered`, `defaults`,
  *                            or a tracked model-bearing UI array (see
- *                            `MODEL_BEARING_UI_SURFACES`) -- this is the
+ *                            `MODEL_BEARING_SURFACES`) -- this is the
  *                            CI-gated half, vacuous until a profile
  *                            populates a real `migrations` entry; (b) an
  *                            offered id a vendor's LIVE roster no longer
@@ -122,6 +122,20 @@ function readJsonSafe(filePath, deps = {}) {
 }
 
 /**
+ * Record one source this audit could not read, without breaking its
+ * report-only always-exit-0 contract (PRR-B R-Gate A682-3442-R2 round 2,
+ * W1). A no-op when the caller passed no `deps.diagnostics` array --
+ * `computeFindings` always passes one, threaded through every sub-call, so
+ * a repo/public enumeration or read failure anywhere ends up in the final
+ * report's `probesSkipped` instead of an uncaught throw or silent loss.
+ * @param {object} deps - The deps object a caller may carry `diagnostics` on.
+ * @param {string} detail - What could not be read, and why.
+ */
+function recordSkippedSource(deps, detail) {
+  if (deps && Array.isArray(deps.diagnostics)) deps.diagnostics.push(detail);
+}
+
+/**
  * Every `<id>.json` engine profile in a directory, keyed by id. A file that
  * fails to parse is skipped (not a crash): an audit tool that cannot start
  * because one profile is mid-edit would be worse than one that reports on
@@ -134,8 +148,15 @@ function listEngineProfiles(dir, deps = {}) {
   const readdir = deps.readdirSync || fs.readdirSync;
   const existsSync = deps.existsSync || fs.existsSync;
   if (!existsSync(dir)) return {};
+  let names;
+  try {
+    names = readdir(dir);
+  } catch (err) {
+    recordSkippedSource(deps, `could not list ${dir}: ${err.message}`);
+    return {};
+  }
   const out = {};
-  for (const name of readdir(dir)) {
+  for (const name of names) {
     if (!name.endsWith('.json')) continue;
     const { value } = readJsonSafe(path.join(dir, name), deps);
     if (value) out[name.slice(0, -5)] = value;
@@ -435,34 +456,33 @@ function readPublicJsFiles(deps = {}) {
   const readFile = deps.readFileSync || fs.readFileSync;
   const existsSync = deps.existsSync || fs.existsSync;
   if (!existsSync(dir)) return {};
+  let names;
+  try {
+    names = readdir(dir);
+  } catch (err) {
+    recordSkippedSource(deps, `could not list ${dir}: ${err.message}`);
+    return {};
+  }
   const out = {};
-  for (const name of readdir(dir)) {
-    if (name.endsWith('.js')) out[name] = readFile(path.join(dir, name), 'utf8');
+  for (const name of names) {
+    if (!name.endsWith('.js')) continue;
+    try {
+      out[name] = readFile(path.join(dir, name), 'utf8');
+    } catch (err) {
+      recordSkippedSource(deps, `could not read ${path.join(dir, name)}: ${err.message}`);
+    }
   }
   return out;
 }
 
 /**
- * A model id a repo-tracked profile's own `migrations` block declares
- * retired, found anywhere it should no longer be: that engine's own
- * `models.offered`, a `defaults` value, or hardcoded in `public/*.js`.
- *
- * Deterministic and repo-only -- unlike `findRosterDrift`'s RETIRED, this
- * needs no live CLI or cache, because the ground truth is the profile's OWN
- * declared retirement, not a live probe. Vacuous while every profile's
- * `migrations` is empty (true on `main` as of #3442: every profile declares
- * `"migrations": {}`), and starts asserting the moment any profile
- * populates one -- the CI gate this enables is real now, not only once a
- * fixture is hand-maintained and can go stale.
- * @param {object} [deps] - Seams: `dataEnginesDir`, `publicDir`, fs reads.
- * @returns {Array<{engine: string, kind: 'RETIRED', id: string, source: string}>}
- */
-/**
- * The explicit, justified inventory of model-bearing UI/probe arrays the
- * deterministic retired-id gate checks (PRR-B R-Gate A682-3442-R2, item 4:
- * "inventory/justify the tracked surfaces without broad docs/test text
- * scanning"). Each entry is one file this build independently found
- * hardcoding its OWN live copy of a model-id preset list, while building
+ * The explicit, justified inventory of model-bearing UI/probe/policy
+ * surfaces the deterministic retired-id gate checks (PRR-B R-Gate
+ * A682-3442-R2: item 4 round 1, "inventory/justify the tracked surfaces
+ * without broad docs/test text scanning"; B1 round 2, which added the third
+ * entry below after finding a production policy/probe surface the first
+ * two missed). Each entry is one file this build independently found
+ * hardcoding its OWN live copy of a model id, while building
  * `findLegacyClaudeVariantsInPublic` (a deliberately different, broader,
  * shape-based sweep of all of `public/` for a Claude-prefixed id, kept
  * exactly as it was already reviewed -- this inventory is additive, not a
@@ -472,13 +492,17 @@ function readPublicJsFiles(deps = {}) {
  *   - `public/api-helper.js`'s `ModelPresetList` `<datalist>` -- the SAME
  *     preset list, hand-duplicated as literal `<option value="...">` rows
  *     (confirmed identical content to `ui.js`'s array as of #3442).
- * These are the only two hardcoded model-id surfaces this repo has today;
- * a third one, if ever added, is a new entry here, not a wider text scan.
- * @type {Array<{file: string, extract: (text: string) => string[]}>}
+ *   - `lib/usage-windows.js`'s `MODEL_TIERS` object (feeds the Builder-model
+ *     recommendation policy) and its live Grok usage-probe command's
+ *     `--model <id>` flag -- a RESERVED production file this car's scope
+ *     does not edit; read-only, exactly like the two `public/` entries.
+ * These are the only hardcoded model-id surfaces this repo has today; a new
+ * one, if ever found, is a new entry here, not a wider text scan.
+ * @type {Array<{path: string, extract: (text: string) => string[]}>}
  */
-const MODEL_BEARING_UI_SURFACES = [
+const MODEL_BEARING_SURFACES = [
   {
-    file: 'ui.js',
+    path: 'public/ui.js',
     extract: (text) => {
       const m = text.match(/const\s+ADVISOR_MODEL_PRESETS\s*=\s*\[([^\]]*)\]/);
       if (!m) return [];
@@ -486,18 +510,50 @@ const MODEL_BEARING_UI_SURFACES = [
     }
   },
   {
-    file: 'api-helper.js',
+    path: 'public/api-helper.js',
     extract: (text) => {
       const m = text.match(/<datalist[^>]*ModelPresetList[^>]*>([\s\S]*?)<\/datalist>/);
       if (!m) return [];
       return [...m[1].matchAll(/<option\s+value="([^"]*)"/g)].map((mm) => mm[1]);
     }
+  },
+  {
+    // lib/usage-windows.js (PRR-B R-Gate A682-3442-R2 round 2, B1): a RESERVED production
+    // file this car's scope does not touch -- read-only, exactly like the two public/
+    // extractors above, never edited. Two hardcoded surfaces in it: `MODEL_TIERS` (feeds
+    // `recommendedPolicy()`'s Builder-model recommendation) and the live Grok usage-probe
+    // command's `--model <id>` flag.
+    path: 'lib/usage-windows.js',
+    extract: (text) => {
+      const ids = [];
+      const tiers = text.match(/const\s+MODEL_TIERS\s*=\s*Object\.freeze\(\{([\s\S]*?)\}\)/);
+      if (tiers) {
+        for (const mm of tiers[1].matchAll(/'([^']*)'|"([^"]*)"/g)) ids.push(mm[1] ?? mm[2]);
+      }
+      for (const mm of text.matchAll(/--model\s+([A-Za-z0-9][A-Za-z0-9._-]*)/g)) ids.push(mm[1]);
+      return ids;
+    }
   }
 ];
 
+/**
+ * A model id a repo-tracked profile's own `migrations` block declares
+ * retired, found anywhere it should no longer be: that engine's own
+ * `models.offered`, a `defaults` value, or a `MODEL_BEARING_SURFACES` entry.
+ *
+ * Deterministic and repo-only -- unlike `findRosterDrift`'s RETIRED, this
+ * needs no live CLI or cache, because the ground truth is the profile's OWN
+ * declared retirement, not a live probe. Vacuous while every profile's
+ * `migrations` is empty (true on `main` as of #3442: every profile declares
+ * `"migrations": {}`), and starts asserting the moment any profile
+ * populates one -- the CI gate this enables is real now, not only once a
+ * fixture is hand-maintained and can go stale.
+ * @param {object} [deps] - Seams: `dataEnginesDir`, `repoRoot`, `diagnostics`, fs reads.
+ * @returns {Array<{engine: string, kind: 'RETIRED', id: string, source: string}>}
+ */
 function findDeclaredRetiredIdsStillPresent(deps = {}) {
   const repo = listEngineProfiles(deps.dataEnginesDir || DEFAULT_REPO_ENGINES_DIR, deps);
-  const dir = deps.publicDir || DEFAULT_PUBLIC_DIR;
+  const root = deps.repoRoot || REPO_ROOT;
   const readFile = deps.readFileSync || fs.readFileSync;
   const existsSync = deps.existsSync || fs.existsSync;
   const findings = [];
@@ -514,11 +570,18 @@ function findDeclaredRetiredIdsStillPresent(deps = {}) {
       if (defaultsValues.includes(retiredId)) {
         findings.push({ engine, kind: 'RETIRED', id: retiredId, source: `data/engines/${engine}.json defaults` });
       }
-      for (const { file, extract } of MODEL_BEARING_UI_SURFACES) {
-        const filePath = path.join(dir, file);
+      for (const surface of MODEL_BEARING_SURFACES) {
+        const filePath = path.join(root, surface.path);
         if (!existsSync(filePath)) continue;
-        if (extract(readFile(filePath, 'utf8')).includes(retiredId)) {
-          findings.push({ engine, kind: 'RETIRED', id: retiredId, source: `public/${file}` });
+        let text;
+        try {
+          text = readFile(filePath, 'utf8');
+        } catch (err) {
+          recordSkippedSource(deps, `could not read ${filePath}: ${err.message}`);
+          continue;
+        }
+        if (surface.extract(text).includes(retiredId)) {
+          findings.push({ engine, kind: 'RETIRED', id: retiredId, source: surface.path });
         }
       }
     }
@@ -649,11 +712,17 @@ function findLegacyClaudeVariants(deps = {}) {
  * @returns {object}
  */
 function computeFindings(deps = {}) {
-  const cliProbes = probeInstalledClis(deps);
-  const rosterDrift = findRosterDrift(deps);
-  const declaredRetired = findDeclaredRetiredIdsStillPresent(deps);
-  const engineDrift = findEngineDrift(deps);
-  const legacy = findLegacyClaudeVariants(deps);
+  // Shared across every sub-call below, so a repo/public enumeration or read failure
+  // anywhere surfaces in `probesSkipped` instead of an uncaught throw or silent loss
+  // (PRR-B R-Gate A682-3442-R2 round 2, W1). `deps.diagnostics`, if the caller already
+  // passed one, is respected and appended to rather than replaced.
+  const diagnostics = Array.isArray(deps.diagnostics) ? deps.diagnostics : [];
+  const withDiagnostics = { ...deps, diagnostics };
+  const cliProbes = probeInstalledClis(withDiagnostics);
+  const rosterDrift = findRosterDrift(withDiagnostics);
+  const declaredRetired = findDeclaredRetiredIdsStillPresent(withDiagnostics);
+  const engineDrift = findEngineDrift(withDiagnostics);
+  const legacy = findLegacyClaudeVariants(withDiagnostics);
   return {
     generatedAt: new Date((deps.now || Date.now)()).toISOString(),
     cliProbes,
@@ -666,7 +735,8 @@ function computeFindings(deps = {}) {
     },
     probesSkipped: [
       ...rosterDrift.filter((f) => f.kind === 'PROBE_SKIPPED').map((f) => ({ engine: f.engine, detail: f.detail })),
-      ...(legacy.skipped ? [{ engine: null, detail: legacy.skipped }] : [])
+      ...(legacy.skipped ? [{ engine: null, detail: legacy.skipped }] : []),
+      ...diagnostics.map((detail) => ({ engine: null, detail }))
     ]
   };
 }
@@ -720,7 +790,7 @@ module.exports = {
   findRosterDrift,
   findDeclaredRetiredIdsStillPresent,
   readPublicJsFiles,
-  MODEL_BEARING_UI_SURFACES,
+  MODEL_BEARING_SURFACES,
   findLegacyClaudeVariants,
   findLegacyClaudeVariantsInPublic,
   findLegacyClaudeVariantsInProjectConfig,

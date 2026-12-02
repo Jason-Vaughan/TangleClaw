@@ -91,6 +91,65 @@ describe('findEngineDrift', () => {
   });
 });
 
+describe('fail-soft enumeration (PRR-B R-Gate A682-3442-R2 round 2, W1)', () => {
+  it('listEngineProfiles reports a diagnostic rather than throwing when readdirSync fails', () => {
+    const diagnostics = [];
+    const result = audit.listEngineProfiles('/some/dir', {
+      existsSync: () => true,
+      readdirSync: () => { throw new Error('EACCES: permission denied'); },
+      diagnostics
+    });
+    assert.deepEqual(result, {});
+    assert.ok(diagnostics.some((d) => d.includes('EACCES')));
+  });
+
+  it('readPublicJsFiles reports a diagnostic rather than throwing when readdirSync fails', () => {
+    const diagnostics = [];
+    const result = audit.readPublicJsFiles({
+      existsSync: () => true,
+      readdirSync: () => { throw new Error('EACCES: permission denied'); },
+      diagnostics
+    });
+    assert.deepEqual(result, {});
+    assert.ok(diagnostics.some((d) => d.includes('EACCES')));
+  });
+
+  it('readPublicJsFiles skips one unreadable file and keeps the rest, with a diagnostic', () => {
+    const diagnostics = [];
+    const result = audit.readPublicJsFiles({
+      existsSync: () => true,
+      readdirSync: () => ['a.js', 'b.js'],
+      readFileSync: (p) => { if (p.endsWith('a.js')) throw new Error('EACCES: permission denied'); return 'content of b';
+      },
+      diagnostics
+    });
+    assert.deepEqual(result, { 'b.js': 'content of b' });
+    assert.ok(diagnostics.some((d) => d.includes('EACCES') && d.includes('a.js')));
+  });
+
+  it('computeFindings never throws and surfaces an enumeration failure in probesSkipped', (t) => {
+    const repoDir = tmpDir(t);
+    writeProfile(repoDir, 'claude', { models: { offered: ['claude-sonnet-5'] } });
+    const result = audit.computeFindings({
+      dataEnginesDir: repoDir,
+      localEnginesDir: path.join(repoDir, 'nope'),
+      repoRoot: tmpDir(t),
+      projectConfigPath: path.join(repoDir, 'missing-project.json'),
+      dbPath: path.join(repoDir, 'missing.db'),
+      codexCachePath: path.join(repoDir, 'missing-codex.json'),
+      grokCachePath: path.join(repoDir, 'missing-grok.json'),
+      execFileSync: () => { throw new Error('ENOENT'); },
+      publicDir: '/this/path/does/not/exist/but/existsSync/says/it/does',
+      existsSync: (p) => p === '/this/path/does/not/exist/but/existsSync/says/it/does' || fs.existsSync(p),
+      readdirSync: (p) => {
+        if (p === '/this/path/does/not/exist/but/existsSync/says/it/does') throw new Error('ENOTDIR: not a directory');
+        return fs.readdirSync(p);
+      }
+    });
+    assert.ok(result.probesSkipped.some((p) => p.detail.includes('ENOTDIR')));
+  });
+});
+
 describe('findRosterDrift', () => {
   it('reports NEW for a live id not yet offered, and skips a probe that could not run', (t) => {
     const repoDir = tmpDir(t);
@@ -344,7 +403,7 @@ describe('findDeclaredRetiredIdsStillPresent (PRR-A R-Gate A, B1)', () => {
     const repoDir = tmpDir(t);
     writeProfile(repoDir, 'codex', { models: { offered: ['gpt-6-luna'] }, migrations: {} });
     writeProfile(repoDir, 'grok', { models: { offered: ['grok-4.7'] } });
-    assert.deepEqual(audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir: tmpDir(t) }), []);
+    assert.deepEqual(audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, repoRoot: tmpDir(t) }), []);
   });
 
   it('flags a declared-retired id still in models.offered', (t) => {
@@ -353,7 +412,7 @@ describe('findDeclaredRetiredIdsStillPresent (PRR-A R-Gate A, B1)', () => {
       models: { offered: ['gpt-5.4', 'gpt-6-luna'] },
       migrations: { 'gpt-5.4': { retiredOn: '2026-11-01', replaceWith: 'gpt-6-luna' } }
     });
-    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir: tmpDir(t) });
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, repoRoot: tmpDir(t) });
     assert.deepEqual(findings, [{ engine: 'codex', kind: 'RETIRED', id: 'gpt-5.4', source: 'data/engines/codex.json models.offered' }]);
   });
 
@@ -364,28 +423,32 @@ describe('findDeclaredRetiredIdsStillPresent (PRR-A R-Gate A, B1)', () => {
       defaults: { standard: 'gpt-6-luna', lightweight: 'gpt-5.4' },
       migrations: { 'gpt-5.4': { retiredOn: '2026-11-01', replaceWith: 'gpt-6-luna' } }
     });
-    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir: tmpDir(t) });
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, repoRoot: tmpDir(t) });
     assert.deepEqual(findings, [{ engine: 'codex', kind: 'RETIRED', id: 'gpt-5.4', source: 'data/engines/codex.json defaults' }]);
   });
 
   it('flags a declared-retired id hardcoded in the tracked ui.js preset array, and never false-positives an untracked file', (t) => {
     const repoDir = tmpDir(t);
-    const publicDir = tmpDir(t);
+    const repoRoot = tmpDir(t);
+    const publicDir = path.join(repoRoot, 'public');
+    fs.mkdirSync(publicDir);
     writeProfile(repoDir, 'antigravity', {
       models: { offered: ['gemini-4-neon-high'] },
       migrations: { argon: { retiredOn: '2026-12-01', replaceWith: 'gemini-4-neon-high' } }
     });
     fs.writeFileSync(path.join(publicDir, 'ui.js'), "const ADVISOR_MODEL_PRESETS = ['argon', 'gemini-4-neon-high'];");
-    // A file NOT in the explicit inventory (MODEL_BEARING_UI_SURFACES) is never scanned here --
+    // A file NOT in the explicit inventory (MODEL_BEARING_SURFACES) is never scanned here --
     // that is item 4's whole point: a justified inventory, not a blanket public/*.js text scan.
     fs.writeFileSync(path.join(publicDir, 'widget.js'), "const PRESETS = ['argon'];");
-    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir });
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, repoRoot });
     assert.deepEqual(findings, [{ engine: 'antigravity', kind: 'RETIRED', id: 'argon', source: 'public/ui.js' }]);
   });
 
   it('flags a declared-retired id hardcoded in the tracked api-helper.js datalist', (t) => {
     const repoDir = tmpDir(t);
-    const publicDir = tmpDir(t);
+    const repoRoot = tmpDir(t);
+    const publicDir = path.join(repoRoot, 'public');
+    fs.mkdirSync(publicDir);
     writeProfile(repoDir, 'codex', {
       models: { offered: ['gpt-6-luna'] },
       migrations: { 'gpt-5.4': { retiredOn: '2026-11-01', replaceWith: 'gpt-6-luna' } }
@@ -394,15 +457,59 @@ describe('findDeclaredRetiredIdsStillPresent (PRR-A R-Gate A, B1)', () => {
       path.join(publicDir, 'api-helper.js'),
       '<datalist id="${p}ModelPresetList">\n  <option value="gpt-5.4">\n  <option value="gpt-6-luna">\n</datalist>'
     );
-    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir });
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, repoRoot });
     assert.deepEqual(findings, [{ engine: 'codex', kind: 'RETIRED', id: 'gpt-5.4', source: 'public/api-helper.js' }]);
+  });
+
+  it('flags a declared-retired id hardcoded in lib/usage-windows.js\'s MODEL_TIERS or its --model probe flag, read-only (B1 round 2)', (t) => {
+    const repoDir = tmpDir(t);
+    const repoRoot = tmpDir(t);
+    const libDir = path.join(repoRoot, 'lib');
+    fs.mkdirSync(libDir);
+    writeProfile(repoDir, 'grok', {
+      models: { offered: ['grok-4.6'] },
+      migrations: { 'grok-4.5': { retiredOn: '2026-12-01', replaceWith: 'grok-4.6' } }
+    });
+    fs.writeFileSync(
+      path.join(libDir, 'usage-windows.js'),
+      "const MODEL_TIERS = Object.freeze({ BOUNDED: 'claude-sonnet-5' });\n"
+        + "tmux.createSession(name, { command: 'grok --model grok-4.5 --reasoning-effort low' });\n"
+    );
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, repoRoot });
+    assert.deepEqual(findings, [{ engine: 'grok', kind: 'RETIRED', id: 'grok-4.5', source: 'lib/usage-windows.js' }]);
+  });
+
+  it('reports, rather than throws, when a tracked surface file cannot be read', (t) => {
+    const repoDir = tmpDir(t);
+    const repoRoot = tmpDir(t);
+    const publicDir = path.join(repoRoot, 'public');
+    fs.mkdirSync(publicDir);
+    fs.writeFileSync(path.join(publicDir, 'ui.js'), 'placeholder');
+    writeProfile(repoDir, 'antigravity', {
+      models: { offered: [] },
+      migrations: { argon: {} }
+    });
+    const diagnostics = [];
+    const findings = audit.findDeclaredRetiredIdsStillPresent({
+      dataEnginesDir: repoDir,
+      repoRoot,
+      diagnostics,
+      // Only the tracked surface read fails -- engine-profile JSON reads go through untouched,
+      // so this isolates the ONE failure path the test is proving fails soft.
+      readFileSync: (p, enc) => {
+        if (p.endsWith('.js')) throw new Error('EACCES: permission denied');
+        return fs.readFileSync(p, enc);
+      }
+    });
+    assert.deepEqual(findings, []);
+    assert.ok(diagnostics.some((d) => d.includes('EACCES')));
   });
 
   it('keeps each engine\'s migrations independent of every other engine\'s catalog', (t) => {
     const repoDir = tmpDir(t);
     writeProfile(repoDir, 'codex', { models: { offered: ['gpt-6-luna'] }, migrations: { 'gpt-5.4': {} } });
     writeProfile(repoDir, 'grok', { models: { offered: ['gpt-5.4'] } }); // a different engine offering the same literal string is not codex's retirement
-    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir: tmpDir(t) });
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, repoRoot: tmpDir(t) });
     assert.deepEqual(findings, []);
   });
 });
