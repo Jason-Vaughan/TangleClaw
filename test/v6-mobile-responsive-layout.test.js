@@ -198,6 +198,17 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     P('.v6-usage-pill', { 'white-space': 'nowrap', 'flex-shrink': '0' });
   });
 
+  it('PRR-A browser Round 2 REGRESSION: the nested CPU/MEM/DISK/UP cluster must not reintroduce vertical wrapping inside the now-scrollable status bar', () => {
+    // .v6-shell-status-bar itself went nowrap/scrollable in req 2 above,
+    // but its nested .dash-stats child (Ruling A765) carries its OWN base
+    // flex-wrap: wrap (#454/#6473) -- a selector `.v6-shell-status-bar`'s
+    // own nowrap does not reach into. Measured: 56x87px, wrapping the 4
+    // stats onto several lines and pushing the footer below the 900px
+    // viewport. This assertion fails while that base rule still wins.
+    P('.v6-shell-status-bar .dash-stats', { 'flex-wrap': 'nowrap' });
+    P('.v6-shell-status-bar .dash-stat', { 'white-space': 'nowrap' });
+  });
+
   it('req 3: the Overview heading shrinks from the browser default so it does not crowd the pinned footer', () => {
     const decls = ruleIn(phone, PHONE_QUERY, '.v6-shell-title').decls;
     assert.ok(decls['font-size'], '.v6-shell-title must set an explicit font-size in the phone block');
@@ -214,7 +225,8 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
       '.v6-chat-toggle-under-hood', 'body.v6-shell-active .dash-bar .v6-chat-actions',
       'body.v6-shell-active .dash-bar .v6-chat-actions .v6-chat-toggle-under-hood',
       '.v6-shell-watermark.has-status', '.v6-shell-status-bar', '.v6-usage-meter',
-      '.v6-usage-slot', '.v6-usage-pill', '.v6-shell-watermark-mark', '.v6-shell-title'
+      '.v6-usage-slot', '.v6-usage-pill', '.v6-shell-watermark-mark', '.v6-shell-title',
+      '.v6-shell-status-bar .dash-stats', '.v6-shell-status-bar .dash-stat'
     ]) {
       assert.doesNotThrow(() => ruleIn(phone, PHONE_QUERY, selector), `${selector} must be found inside ${PHONE_QUERY}`);
     }

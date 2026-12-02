@@ -6575,6 +6575,25 @@ p.v6-history-secret {
     -webkit-overflow-scrolling: touch;
     min-width: 0;
   }
+  /* PRR-A browser Round 2: `.v6-shell-status-bar` itself went nowrap/
+     scrollable above, but its own nested `.dash-stats` child (the CPU/
+     MEM/DISK/UP cluster, Ruling A765) still carried its OWN base
+     `flex-wrap: wrap` — wrapping those 4 stats onto several lines, making
+     the whole status bar/footer 87px tall and pushing it below the
+     viewport. `flex-shrink: 0` keeps it from being squeezed into wrapping
+     again inside the now-scrollable parent; `.dash-stat` and `.dash-stat-up`
+     get `white-space: nowrap` so their own text can't wrap either. */
+  .v6-shell-status-bar .dash-stats {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  .v6-shell-status-bar .dash-stat {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .v6-shell-status-bar .dash-stat-up {
+    white-space: nowrap;
+  }
   /* PRR-A browser Round 1, item 2: `.v6-usage-slot` is a flex item of
      `.v6-shell-watermark.has-status` with no `min-width` of its own, so it
      defaults to `min-width: auto` — refusing to shrink below its content's
