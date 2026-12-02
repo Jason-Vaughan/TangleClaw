@@ -260,7 +260,7 @@ const { route, matchRoute, _routePatterns, jsonResponse, errorResponse, parseBod
 // defined when this line runs.
 const callers = require('./lib/routes/_callers');
 callers._bind({ _gateIdentity, _isSameOriginClear, _refuseDuringFallback });
-const { _callerProjectId, _operatorProofOf, _requireOperatorWrite, _requireOperatorWriteExcludingLaunchBinding, coordinatorGateRefused } = callers;
+const { _callerProjectId, _operatorProofOf, _requireOperatorWrite, _requireOperatorWriteExcludingLaunchBinding, coordinatorGateRefused, _hasDelegatedLifecycleAuthority } = callers;
 
 // The OpenClaw connection, tunnel and approval routes live in their own module
 // with the proxy helpers the request and upgrade dispatchers below still call;
@@ -5258,6 +5258,17 @@ route('POST', '/api/projects/:name/migrate-to-plugin', async (req, res, params) 
 });
 
 // PATCH /api/projects/:name
+// Governed Sibling Reconfigure (#3455): the exact runtime-config fields a
+// verified Fleet Coordinator (or a session with #2824 delegated lifecycle
+// authority) may PATCH on a sibling it does not own itself. `rename` and
+// `launchSequence.recoveryMode` stay Operator-only unconditionally (gated
+// before this allowlist is ever consulted, below); global rules and a
+// cross-fleet target are refused because a coordinator can never prove
+// authority over them in the first place (`verifyCoordinatorAuthority`/
+// `isInFleetNamespace`/`_hasDelegatedLifecycleAuthority` all scope to the
+// caller's own fleet or its own delegated lane).
+const COORDINATOR_RECONFIGURE_ALLOWLIST = Object.freeze(['engine', 'model', 'effort', 'defaultLaunchMode']);
+
 route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   // A project's own session may change its settings; only the operator may
   // change another project's, rename one (#1752), or choose its launch recovery
@@ -5275,9 +5286,49 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   const choosingRecoveryMode = Boolean(launchBlock) && typeof launchBlock === 'object'
     && Object.prototype.hasOwnProperty.call(launchBlock, 'recoveryMode');
   let admitted;
-  if (renaming) admitted = operatorProjectCaller(req, res, 'rename a project');
-  else if (choosingRecoveryMode) admitted = operatorProjectCaller(req, res, 'choose a project\'s launch recovery mode');
-  else admitted = ownProjectCaller(req, res, params.name, projects.getProjectRow);
+  let coordinatorReconfigure = false;
+  let auditCoordinatorProjectId = null;
+  if (renaming) {
+    admitted = operatorProjectCaller(req, res, 'rename a project');
+  } else if (choosingRecoveryMode) {
+    admitted = operatorProjectCaller(req, res, 'choose a project\'s launch recovery mode');
+  } else {
+    // #3455's NEW grant, additive to the EXISTING one: `ownProjectCaller` ->
+    // `sharedDocsAccess.canChangeProject` already admits a verified Fleet
+    // Coordinator (#3335) for ANY field on a sibling in its own `<Prefix>-*`
+    // namespace -- deliberately unrestricted by field, per that feature's
+    // own doc comment ("the exact, and only, grant #3335... asks for" is
+    // namespace-scoping, not field-scoping). This block does not touch that
+    // grant. It adds the one admission #3335 does NOT cover: a session with
+    // #2824 DELEGATED lifecycle authority over the target (not a PM-named
+    // coordinator itself) — but only for the safe runtime-config allowlist,
+    // since delegation is a narrower authority than full coordinatorship.
+    // Computed BEFORE calling `ownProjectCaller` (which writes its own
+    // refusal) so a delegate-eligible request is never double-answered;
+    // `ownProjectCaller` still runs unchanged whenever this does not admit.
+    const targetProject = projects.getProjectRow(params.name);
+    const bodyKeys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : null;
+    const withinCoordinatorAllowlist = Array.isArray(bodyKeys) && bodyKeys.length > 0
+      && bodyKeys.every((k) => COORDINATOR_RECONFIGURE_ALLOWLIST.includes(k));
+    const access = sharedDocsAccess.resolveAccess(req);
+    let delegatedLifecycle = false;
+    if (targetProject && withinCoordinatorAllowlist
+      && access.kind === sharedDocsAccess.KINDS.PROJECT && access.projectId !== targetProject.id) {
+      try {
+        delegatedLifecycle = _hasDelegatedLifecycleAuthority(access.projectId, targetProject.id);
+      } catch (err) {
+        if (!(err instanceof controlState.ControlError)) throw err;
+        return errorResponse(res, err.status, err.message, err.code, err.details || {});
+      }
+    }
+    if (delegatedLifecycle) {
+      admitted = targetProject;
+      coordinatorReconfigure = true;
+      auditCoordinatorProjectId = access.projectId;
+    } else {
+      admitted = ownProjectCaller(req, res, params.name, projects.getProjectRow);
+    }
+  }
   if (!admitted) return;
   // Choosing the mode is granting a session that loosening, so the operator
   // must be signed in (#2378). Asked on presence whichever branch admitted the
@@ -5287,6 +5338,19 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
     && !_requireSignedInOperator(req, res, { action: 'choose a project\'s launch recovery mode' })) return;
   if (!body || typeof body !== 'object') {
     return errorResponse(res, 400, 'Request body must be a JSON object', 'BAD_REQUEST');
+  }
+
+  // Audit trail (#3455): the pre-update engine/model/defaultLaunchMode, read
+  // before the write below changes them — `admitted` is the target project's
+  // row as `getProjectRow` returned it at admission time, already the exact
+  // row this update is about to act on.
+  let auditOldConfig = null;
+  if (coordinatorReconfigure) {
+    try {
+      auditOldConfig = store.projectConfig.load(admitted.path);
+    } catch {
+      auditOldConfig = null;
+    }
   }
 
   // The proof behind the decision goes with it into the store, in the words a
@@ -5409,6 +5473,23 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   // written behind it, so a caller never has to parse the warning to learn
   // which half landed.
   if (result.recoveryMode) response.recoveryMode = result.recoveryMode;
+
+  // Audit trail (#3455): recorded only for a coordinator-admitted sibling
+  // reconfigure, never for the operator's or the project's own ordinary
+  // self-service PATCH (those are not a new authority this issue grants).
+  if (coordinatorReconfigure) {
+    log.info('Governed sibling reconfigure by a Fleet Coordinator', {
+      coordinatorProjectId: auditCoordinatorProjectId,
+      targetProjectId: result.project.id,
+      targetProjectName: result.project.name,
+      engine: { from: admitted.engineId, to: result.project.engine.id },
+      model: { from: auditOldConfig ? auditOldConfig.model : null, to: result.project.model },
+      defaultLaunchMode: {
+        from: auditOldConfig ? auditOldConfig.defaultLaunchMode : null,
+        to: result.project.defaultLaunchMode
+      }
+    });
+  }
 
   jsonResponse(res, 200, response);
 });
