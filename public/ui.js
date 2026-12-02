@@ -10015,6 +10015,54 @@ async function refreshMasterDot() {
       paint();
     }
 
+    /**
+     * Click handler for one of the four real utility seats
+     * (admin-claude/codex/agy/grok, never admin-pm/admin-advisor — those go
+     * through {@link switchSeat}). An operator-gated, idempotent ensure for
+     * ONLY this seat (never the other three, never
+     * `ensureAllUtilitySeats`'s bulk route) via `POST
+     * /api/master/utility-seats/<key>/ensure`. Failure is shown in place —
+     * the chip's own `title` — with no navigation; success opens the real
+     * session the exact same way an ordinary project's "Open" link already
+     * does (`/session/<project>`), so no second session-opening mechanism
+     * is invented here (#3443 follow-up, Architect Ruling A683-3477-R1 B2).
+     * @param {string} key
+     * @param {HTMLButtonElement} chip
+     * @returns {Promise<void>}
+     */
+    async function openUtilitySeat(key, chip) {
+      if (chip.disabled) return;
+      const originalTitle = chip.title;
+      chip.disabled = true;
+      chip.title = 'Starting…';
+      let succeeded = false;
+      try {
+        const result = await apiMutate(`/api/master/utility-seats/${encodeURIComponent(key)}/ensure`, 'POST', {});
+        if (!result || !result.ok) {
+          chip.title = api.lastError || 'Could not start this seat';
+          return;
+        }
+        succeeded = true;
+        window.location.href = `/session/${encodeURIComponent(result.project)}`;
+      } finally {
+        // Always re-enabled, win or lose, so a failed attempt can be retried.
+        // The title is restored only on success: setting location.href does
+        // not unload the current document synchronously, so this still runs
+        // right after it -- harmless there, since the navigation it is
+        // racing against discards the whole page moments later. On failure
+        // the title is the error message chip.title was just set to above,
+        // and must survive this block, not be wiped back to the original
+        // "Open ...'s live session" text. The `document.body.contains` guard
+        // is for the genuinely stale case: a repaint (another
+        // /api/master/status poll) already replaced this row's innerHTML
+        // while the request was in flight, leaving `chip` detached.
+        if (document.body.contains(chip)) {
+          chip.disabled = false;
+          if (succeeded) chip.title = originalTitle;
+        }
+      }
+    }
+
     function paint() {
       const activeKey = state.advisorOpen ? 'admin-advisor' : (state.masterOpen ? 'admin-pm' : null);
       // PRR-A W1: active state must be exposed through `aria-pressed`, not
@@ -10031,6 +10079,17 @@ async function refreshMasterDot() {
             + `${activeKey === 'admin-advisor' ? ' master-seat-chip-active' : ''}" data-seat="${esc(seat.key)}" `
             + `aria-pressed="${activeKey === 'admin-advisor'}">${esc(seat.name)}</button>`;
         }
+        // A real utility seat (#3443/#3467): `wired: true`, no panel of its
+        // own — opening it navigates to its real session (see
+        // `openUtilitySeat`), never toggles an in-drawer panel the way
+        // Admin-PM/Admin-Advisor do, so it carries its own class
+        // (`master-seat-chip-utility`, wired to `openUtilitySeat` below,
+        // never to `switchSeat`) and no `aria-pressed` (it is an action, not
+        // a toggle).
+        if (seat.wired) {
+          return `<button type="button" class="master-seat-chip master-seat-chip-utility" data-seat="${esc(seat.key)}" `
+            + `title="Open ${esc(seat.name)}'s live session">${esc(seat.name)}</button>`;
+        }
         return `<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="${esc(seat.key)}" `
           + `disabled aria-pressed="false" title="Utility seat — not yet wired to a live session">${esc(seat.name)}</button>`;
       }).join('');
@@ -10041,6 +10100,9 @@ async function refreshMasterDot() {
         row.innerHTML = markup;
         row.querySelectorAll('.master-seat-chip-live').forEach((chip) => {
           chip.addEventListener('click', () => switchSeat(chip.dataset.seat));
+        });
+        row.querySelectorAll('.master-seat-chip-utility').forEach((chip) => {
+          chip.addEventListener('click', () => openUtilitySeat(chip.dataset.seat, chip));
         });
       }
     }

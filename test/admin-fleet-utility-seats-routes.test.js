@@ -120,6 +120,87 @@ describe('Admin Fleet utility-seat routes (#3443, #3467)', () => {
     });
   });
 
+  describe('POST /api/master/utility-seats/:key/ensure (#3443 follow-up, Architect Ruling A683-3477-R1 B2)', () => {
+    it('is refused without operator proof, never reaching the module', async () => {
+      let called = false;
+      const saved = adminUtilitySeats.ensureUtilitySeat;
+      adminUtilitySeats.ensureUtilitySeat = (seatDef, deps) => { called = true; return saved(seatDef, deps); };
+      try {
+        const res = await request(server, 'POST', '/api/master/utility-seats/admin-codex/ensure', {});
+        assert.equal(res.status, 403);
+        assert.equal(called, false);
+      } finally {
+        adminUtilitySeats.ensureUtilitySeat = saved;
+      }
+    });
+
+    it('404s an unknown seat key without calling the module at all', async () => {
+      let called = false;
+      const saved = adminUtilitySeats.ensureUtilitySeat;
+      adminUtilitySeats.ensureUtilitySeat = () => { called = true; };
+      try {
+        const res = await operatorRequest(server, 'POST', '/api/master/utility-seats/admin-pm/ensure', {});
+        assert.equal(res.status, 404);
+        assert.equal(res.body.code, 'SEAT_NOT_FOUND');
+        assert.equal(called, false, 'admin-pm/admin-advisor are not ADMIN_UTILITY_SEAT_DEFS entries and must never reach ensureUtilitySeat');
+      } finally {
+        adminUtilitySeats.ensureUtilitySeat = saved;
+      }
+    });
+
+    it('ensures ONLY the named seat — selected-key isolation', async () => {
+      const calledWith = [];
+      const saved = adminUtilitySeats.ensureUtilitySeat;
+      adminUtilitySeats.ensureUtilitySeat = (seatDef) => { calledWith.push(seatDef.key); return { session: { id: 1 }, error: null }; };
+      try {
+        const res = await operatorRequest(server, 'POST', '/api/master/utility-seats/admin-grok/ensure', {});
+        assert.equal(res.status, 200);
+        assert.equal(res.body.ok, true);
+        assert.equal(res.body.project, 'Admin-Grok');
+        assert.deepEqual(calledWith, ['admin-grok'], 'must call ensureUtilitySeat for admin-grok alone, never the other three');
+      } finally {
+        adminUtilitySeats.ensureUtilitySeat = saved;
+      }
+    });
+
+    it('returns ok:true without navigation-blocking error when the seat was already active (skipped)', async () => {
+      const saved = adminUtilitySeats.ensureUtilitySeat;
+      adminUtilitySeats.ensureUtilitySeat = () => ({ skipped: true, reason: 'already-active', project: { name: 'Admin-AGY' } });
+      try {
+        const res = await operatorRequest(server, 'POST', '/api/master/utility-seats/admin-agy/ensure', {});
+        assert.equal(res.status, 200);
+        assert.equal(res.body.ok, true);
+        assert.equal(res.body.skipped, true);
+      } finally {
+        adminUtilitySeats.ensureUtilitySeat = saved;
+      }
+    });
+
+    it('surfaces a launch failure as a non-200 error, carrying the code', async () => {
+      const saved = adminUtilitySeats.ensureUtilitySeat;
+      adminUtilitySeats.ensureUtilitySeat = () => ({ session: null, error: 'Engine "claude" not available (binary not found)', code: 'ENGINE_UNAVAILABLE' });
+      try {
+        const res = await operatorRequest(server, 'POST', '/api/master/utility-seats/admin-claude/ensure', {});
+        assert.equal(res.status, 500);
+        assert.equal(res.body.code, 'ENGINE_UNAVAILABLE');
+      } finally {
+        adminUtilitySeats.ensureUtilitySeat = saved;
+      }
+    });
+
+    it('surfaces a provisioning collision as a non-200 error, carrying the code', async () => {
+      const saved = adminUtilitySeats.ensureUtilitySeat;
+      adminUtilitySeats.ensureUtilitySeat = () => ({ ok: false, code: 'SEAT_IDENTITY_COLLISION', error: 'collision' });
+      try {
+        const res = await operatorRequest(server, 'POST', '/api/master/utility-seats/admin-codex/ensure', {});
+        assert.equal(res.status, 500);
+        assert.equal(res.body.code, 'SEAT_IDENTITY_COLLISION');
+      } finally {
+        adminUtilitySeats.ensureUtilitySeat = saved;
+      }
+    });
+  });
+
   describe('POST /api/master/utility-seats/monitor/start and /stop', () => {
     afterEach(() => {
       adminUtilitySeats.stopUtilitySeatMonitor();
