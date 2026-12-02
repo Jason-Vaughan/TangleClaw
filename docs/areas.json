@@ -151,6 +151,7 @@
         "lib/session-ownership.js",
         "lib/master.js",
         "lib/master-authority.js",
+        "lib/admin-utility-seats.js",
         "lib/advisor.js",
         "lib/tmux.js",
         "lib/tmux-guard.js",

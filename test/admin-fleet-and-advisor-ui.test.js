@@ -73,33 +73,43 @@ describe('Admin Fleet pill switcher — source wiring (#3445)', () => {
  */
 function makeSeatRow() {
   let html = '';
-  // Cached per `innerHTML` value (invalidated whenever it is reassigned) so
-  // `paint()`'s own `querySelectorAll(...).forEach(chip => chip.
-  // addEventListener(...))` and a TEST's later `querySelectorAll(...).find(...)
-  // .click()` resolve to the SAME chip objects — two independent calls would
-  // otherwise each build a fresh, listener-less set, and a test's `.click()`
-  // would silently fire nothing.
-  let chipCache = null;
+  // Cached PER SELECTOR, per `innerHTML` value (invalidated whenever it is
+  // reassigned) so `paint()`'s own `querySelectorAll(...).forEach(chip =>
+  // chip.addEventListener(...))` and a TEST's later
+  // `querySelectorAll(...).find(...).click()` resolve to the SAME chip
+  // objects — two independent calls would otherwise each build a fresh,
+  // listener-less set, and a test's `.click()` would silently fire nothing.
+  // Two caches (one per selector `paint()` actually queries:
+  // `.master-seat-chip-live` and `.master-seat-chip-utility`) rather than
+  // one, so a test driving BOTH kinds of chip in the same render sees both.
+  const chipCache = new Map();
   return {
     get innerHTML() { return html; },
-    set innerHTML(v) { html = v; chipCache = null; },
+    set innerHTML(v) { html = v; chipCache.clear(); },
     get _raw() { return html; },
     querySelectorAll(sel) {
-      assert.equal(sel, '.master-seat-chip-live');
-      if (chipCache) return chipCache;
-      const re = /<button[^>]*class="([^"]*master-seat-chip-live[^"]*)"[^>]*data-seat="([^"]*)"[^>]*>/g;
-      chipCache = [];
+      assert.match(sel, /^\.master-seat-chip-(live|utility)$/, 'this stub only knows the two classes paint() actually queries');
+      if (chipCache.has(sel)) return chipCache.get(sel);
+      const cls = sel.slice(1);
+      const re = new RegExp(`<button[^>]*class="([^"]*${cls}[^"]*)"[^>]*data-seat="([^"]*)"[^>]*>`, 'g');
+      const chips = [];
       let m;
       while ((m = re.exec(html)) !== null) {
         const listeners = [];
-        chipCache.push({
+        chips.push({
           className: m[1],
           dataset: { seat: m[2] },
+          disabled: false,
+          title: '',
           addEventListener(type, fn) { listeners.push(fn); },
-          click() { listeners.forEach((fn) => fn()); }
+          // Returns the (single) listener's own return value so an async
+          // handler's promise can be awaited — `openUtilitySeat` is async,
+          // and a test that does not await it would race its own assertions.
+          click() { return this.disabled ? undefined : Promise.all(listeners.map((fn) => fn())); }
         });
       }
-      return chipCache;
+      chipCache.set(sel, chips);
+      return chips;
     }
   };
 }
@@ -113,9 +123,13 @@ function makeSeatRow() {
  * test/master-pane-frontend.test.js's own header comment gives for why
  * `renderMasterUtilitySeats`/`setMasterLowContextBanner` are nested at all).
  * @param {{masterOpen?: boolean, advisorOpen?: boolean}} [initialState]
- * @returns {{render: Function, rows: {master: object, advisor: object}, state: object, toggleMasterCalls: number, toggleAdvisorCalls: number}}
+ * @param {{apiMutate?: Function, api?: object}} [fetchStubs] - Overrides for
+ *   the `apiMutate`/`api` globals `openUtilitySeat` reads (#3443 follow-up,
+ *   Architect Ruling A683-3477-R1 B2) — real free variables in the page,
+ *   injected here the same way `toggleMaster`/`toggleAdvisor` already are.
+ * @returns {{render: Function, rows: {master: object, advisor: object}, state: object, toggleMasterCalls: number, toggleAdvisorCalls: number, window: object}}
  */
-function liftRenderMasterUtilitySeats(initialState) {
+function liftRenderMasterUtilitySeats(initialState, fetchStubs) {
   const masterRow = makeSeatRow();
   const advisorRow = makeSeatRow();
   const state = Object.assign({ masterOpen: false, advisorOpen: false }, initialState);
@@ -125,17 +139,22 @@ function liftRenderMasterUtilitySeats(initialState) {
       if (id === 'masterUtilitySeatsRow') return masterRow;
       if (id === 'advisorUtilitySeatsRow') return advisorRow;
       return null;
-    }
+    },
+    body: { contains() { return true; } }
   };
-  const fn = new Function('document', 'esc', 'state', 'toggleMaster', 'toggleAdvisor', `
+  const fakeWindow = { location: { href: '' } };
+  const apiStub = Object.assign({ lastError: null }, fetchStubs && fetchStubs.api);
+  const apiMutateStub = (fetchStubs && fetchStubs.apiMutate) || (async () => null);
+  const fn = new Function('document', 'esc', 'state', 'toggleMaster', 'toggleAdvisor', 'apiMutate', 'api', 'window', `
     ${liftDeclaration(UI_SRC, 'function renderMasterUtilitySeats(seats)')}
     return renderMasterUtilitySeats;
   `)(
     doc, ESC, state,
     () => { state.masterOpen = !state.masterOpen; calls.master += 1; },
-    () => { state.advisorOpen = !state.advisorOpen; calls.advisor += 1; }
+    () => { state.advisorOpen = !state.advisorOpen; calls.advisor += 1; },
+    apiMutateStub, apiStub, fakeWindow
   );
-  return { render: fn, rows: { master: masterRow, advisor: advisorRow }, state, calls };
+  return { render: fn, rows: { master: masterRow, advisor: advisorRow }, state, calls, window: fakeWindow, api: apiStub };
 }
 
 const SEATS = [
@@ -256,6 +275,97 @@ describe('renderMasterUtilitySeats / switchSeat — run for real (#3445)', () =>
     h.render(SEATS);
     const liveKeys = h.rows.master.querySelectorAll('.master-seat-chip-live').map((c) => c.dataset.seat);
     assert.deepEqual(liveKeys.sort(), ['admin-advisor', 'admin-pm']);
+  });
+});
+
+// The real current production shape (#3443/#3467): the four utility seats
+// are `wired: true` with no panel of their own, now that
+// `lib/admin-utility-seats.js` gives each a real backing mechanism.
+const WIRED_SEATS = [
+  { key: 'admin-claude', name: 'Admin-Claude', wired: true, panel: null },
+  { key: 'admin-codex', name: 'Admin-Codex', wired: true, panel: null },
+  { key: 'admin-agy', name: 'Admin-AGY', wired: true, panel: null },
+  { key: 'admin-grok', name: 'Admin-Grok', wired: true, panel: null },
+  { key: 'admin-advisor', name: 'Admin-Advisor', wired: true, panel: 'advisor' }
+];
+
+describe('renderMasterUtilitySeats — real utility seats, click-to-open (#3443 follow-up, Architect Ruling A683-3477-R1 B2)', () => {
+  it('all four utility seats render as real, interactive buttons — never disabled, never the old pending class', () => {
+    const h = liftRenderMasterUtilitySeats();
+    h.render(WIRED_SEATS);
+    const html = h.rows.master._raw;
+    for (const key of ['admin-claude', 'admin-codex', 'admin-agy', 'admin-grok']) {
+      const tag = html.match(new RegExp(`<button[^>]*data-seat="${key}"[^>]*>`))[0];
+      assert.doesNotMatch(tag, /disabled/, `${key} must not be disabled`);
+      assert.doesNotMatch(tag, /master-seat-chip-pending/, `${key} must not render as the old pending class`);
+      assert.match(tag, /master-seat-chip-utility/, `${key} must carry the utility-seat class`);
+    }
+    const utilityChips = h.rows.master.querySelectorAll('.master-seat-chip-utility');
+    assert.deepEqual(utilityChips.map((c) => c.dataset.seat).sort(), ['admin-agy', 'admin-claude', 'admin-codex', 'admin-grok'],
+      'all four, and only those four, must be queryable/clickable as utility chips');
+  });
+
+  it('clicking a seat ensures ONLY that seat — selected-key isolation', async () => {
+    const calls = [];
+    const h = liftRenderMasterUtilitySeats({}, {
+      apiMutate: async (url) => { calls.push(url); return { ok: true, project: 'Admin-Codex' }; }
+    });
+    h.render(WIRED_SEATS);
+    const codexChip = h.rows.master.querySelectorAll('.master-seat-chip-utility').find((c) => c.dataset.seat === 'admin-codex');
+    await codexChip.click();
+    assert.deepEqual(calls, ['/api/master/utility-seats/admin-codex/ensure'], 'must call the one selected seat\'s own route, never the others, never the bulk /ensure route');
+  });
+
+  it('on success, navigates to the real session the server names — no second session-opening mechanism invented', async () => {
+    const h = liftRenderMasterUtilitySeats({}, {
+      apiMutate: async () => ({ ok: true, project: 'Admin-Grok' })
+    });
+    h.render(WIRED_SEATS);
+    const chip = h.rows.master.querySelectorAll('.master-seat-chip-utility').find((c) => c.dataset.seat === 'admin-grok');
+    await chip.click();
+    assert.equal(h.window.location.href, '/session/Admin-Grok');
+  });
+
+  it('on failure, shows the error on the chip and does NOT navigate — failure retention', async () => {
+    const h = liftRenderMasterUtilitySeats({}, {
+      apiMutate: async () => null,
+      api: { lastError: 'Engine "claude" not available (binary not found)' }
+    });
+    h.render(WIRED_SEATS);
+    const chip = h.rows.master.querySelectorAll('.master-seat-chip-utility').find((c) => c.dataset.seat === 'admin-claude');
+    await chip.click();
+    assert.equal(h.window.location.href, '', 'a failure must never navigate');
+    assert.equal(chip.title, 'Engine "claude" not available (binary not found)');
+    assert.equal(chip.disabled, false, 'the chip must be re-enabled after a failure, so the operator can retry');
+  });
+
+  it('is disabled (and shows a pending title) for the duration of an in-flight request, so a double-click cannot fire two ensures', async () => {
+    let resolveFetch;
+    const h = liftRenderMasterUtilitySeats({}, {
+      apiMutate: async () => new Promise((resolve) => { resolveFetch = resolve; })
+    });
+    h.render(WIRED_SEATS);
+    const chip = h.rows.master.querySelectorAll('.master-seat-chip-utility').find((c) => c.dataset.seat === 'admin-agy');
+    const clickPromise = chip.click();
+    assert.equal(chip.disabled, true);
+    assert.equal(chip.title, 'Starting…');
+    const second = chip.click(); // the stub's own click() no-ops while disabled
+    resolveFetch({ ok: true, project: 'Admin-AGY' });
+    await Promise.all([clickPromise, second]);
+    assert.equal(h.window.location.href, '/session/Admin-AGY', 'exactly one ensure must have gone through, and it succeeded');
+  });
+
+  it('never routes a utility seat into switchSeat/Advisor — admin-advisor stays on its own switchSeat path, unaffected', async () => {
+    const calls = [];
+    const h = liftRenderMasterUtilitySeats({ masterOpen: true, advisorOpen: false }, {
+      apiMutate: async (url) => { calls.push(url); return { ok: true, project: 'should-never-be-called' }; }
+    });
+    h.render(WIRED_SEATS);
+    const advisorChip = h.rows.master.querySelectorAll('.master-seat-chip-live').find((c) => c.dataset.seat === 'admin-advisor');
+    advisorChip.click();
+    assert.equal(h.state.advisorOpen, true, 'Advisor\'s existing switchSeat behavior must be unchanged');
+    assert.equal(calls.length, 0, 'opening Advisor must never call a utility-seat ensure route');
+    assert.equal(h.window.location.href, '', 'switchSeat never navigates');
   });
 });
 

@@ -240,10 +240,16 @@ describe('POST /api/sessions/:project/recover-retired-model — admission (#3440
     assert.equal(res.data.code, 'NO_RETIREMENT_SIGNAL');
   });
 
-  it('never fabricates recovery for an inert, unwired utility seat — admin-agy stays honestly wired:false (#3440 Arc ruling A682-3458-1 condition 1)', () => {
+  // #3443/#3467, Architect Ruling A683-3443-3467-1: admin-agy (and its three
+  // siblings) now have a real backing mechanism (lib/admin-utility-seats.js)
+  // -- the #3440/#3458-era condition this test asserted ("stays honestly
+  // wired:false... it has no session, routes or lifecycle yet") was
+  // explicitly scoped to THAT car and superseded by the follow-up this
+  // ruling authorized, not a standing invariant.
+  it('reports admin-agy as wired now that #3467 gives it a real provisioning/launch/recovery mechanism', () => {
     const master = require('../lib/master');
     const agySeat = master.ADMIN_FLEET.utilitySeats.find((s) => s.key === 'admin-agy');
     assert.ok(agySeat, 'admin-agy must still be listed in the fleet shape');
-    assert.equal(agySeat.wired, false, 'admin-agy must never be reported healed/wired by this car — it has no session, routes or lifecycle yet');
+    assert.equal(agySeat.wired, true, 'admin-agy has a real mechanism now (lib/admin-utility-seats.js), not a fabricated one -- it is still never reported live without an actual session');
   });
 });
