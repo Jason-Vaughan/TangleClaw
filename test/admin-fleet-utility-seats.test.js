@@ -304,6 +304,76 @@ describe('lib/admin-utility-seats', () => {
       // The other three seats have no backing project in this fake store, so no recovery is attempted for them.
       assert.equal(Object.values(results).filter((r) => r !== null).length, 1);
     });
+
+    // PRR-B R-Gate B1 / Architect R-Gate R2 HOLD: a governed recovery can
+    // outlast one monitor tick, and the retirement signal stays true until
+    // the session actually comes back on the replacement model -- so a
+    // second, concurrent call (the next tick, firing on its own schedule)
+    // must never start a second recovery for the SAME seat while the first
+    // is still in flight, but a DIFFERENT seat must still recover normally.
+    it('does not duplicate a recovery for the same seat while one is already in flight, and still recovers a different seat concurrently', async () => {
+      const seatA = adminSeats.ADMIN_UTILITY_SEAT_DEFS[0]; // admin-claude
+      const seatB = adminSeats.ADMIN_UTILITY_SEAT_DEFS[1]; // admin-codex
+      let seatACalls = 0;
+      let seatBCalls = 0;
+      let resolveSeatA;
+      const st = {
+        projects: { getByName: (name) => ((name === seatA.name || name === seatB.name) ? { id: 1, name } : null) },
+        engines: { get: () => null }
+      };
+      const sessionsLibOverride = {
+        getSessionStatus: (name) => {
+          if (name === seatA.name) return { active: true, sessionId: 1 };
+          if (name === seatB.name) return { active: true, sessionId: 2 };
+          return null;
+        }
+      };
+      const modelSwitchOverride = {
+        attemptModelRetirementRecovery: (name) => {
+          if (name === seatA.name) {
+            seatACalls += 1;
+            // Only the FIRST call hangs (what this test is driving); every
+            // later one (the lock-released re-check at the end) resolves
+            // immediately, so nothing is left pending for a resolver no one
+            // calls again.
+            if (seatACalls === 1) return new Promise((resolve) => { resolveSeatA = resolve; });
+            return Promise.resolve({ ok: true, to: 'replacement-model' });
+          }
+          if (name === seatB.name) {
+            seatBCalls += 1;
+            return Promise.resolve({ ok: true, to: 'replacement-model' });
+          }
+          return Promise.resolve({ ok: true });
+        }
+      };
+      const observer = { get: (sessionId) => ((sessionId === 1 || sessionId === 2) ? { modelRetirementSuspected: true } : null) };
+      const deps = { store: st, sessionsLib: sessionsLibOverride, modelSwitch: modelSwitchOverride, observer };
+
+      // Tick 1 starts and gets stuck on seat A (its recovery never resolves yet).
+      const tick1 = adminSeats.checkAndRecoverUtilitySeats(deps);
+      assert.equal(seatACalls, 1, 'tick 1 must have started seat A\'s recovery synchronously up to its own await');
+
+      // Tick 2 fires while tick 1 is still in flight on seat A -- exactly the
+      // overlapping-interval scenario PRR-B reproduced with a fast timer.
+      const tick2Results = await adminSeats.checkAndRecoverUtilitySeats(deps);
+      assert.equal(seatACalls, 1, 'tick 2 must NOT start a second recovery for seat A while tick 1\'s is still in flight');
+      assert.equal(tick2Results[seatA.key].ok, false);
+      assert.equal(tick2Results[seatA.key].code, 'RECOVERY_ALREADY_IN_FLIGHT');
+      assert.equal(seatBCalls, 1, 'a DIFFERENT seat must still recover normally even while seat A is locked');
+      assert.equal(tick2Results[seatB.key].ok, true);
+
+      // Settling tick 1 must release the lock.
+      resolveSeatA({ ok: true, to: 'replacement-model' });
+      const tick1Results = await tick1;
+      assert.equal(tick1Results[seatA.key].ok, true);
+
+      const tick3Results = await adminSeats.checkAndRecoverUtilitySeats(deps);
+      assert.notEqual(
+        tick3Results[seatA.key] && tick3Results[seatA.key].code,
+        'RECOVERY_ALREADY_IN_FLIGHT',
+        'the lock must be released once the in-flight recovery settles, so a later tick can recover seat A again'
+      );
+    });
   });
 
   describe('startUtilitySeatMonitor / stopUtilitySeatMonitor', () => {
