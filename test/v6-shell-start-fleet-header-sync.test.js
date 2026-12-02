@@ -1,0 +1,231 @@
+'use strict';
+
+/*
+ * #3454 (Car v683-W1-A): the v6 Chat header's own "▶ Start <Fleet> (N
+ * offline)" count and `startFleet()`'s own offline list are built once
+ * from `current.ctx.members`/`current.view.chat.members`, a snapshot
+ * `chatContext()` takes only on navigation. A periodic `loadProjects()`
+ * + `showProjects()` sidebar refresh updates the sidebar's own `projects`/
+ * `tree`, but never re-synced that snapshot — so the header count, and
+ * `startFleet()`'s choice of who to POST a launch to, could go stale for
+ * the rest of a visit (`public/v6-shell.js`).
+ *
+ * Covers, from the issue body and its own follow-up comment:
+ *   1. `resyncCurrentMembersLiveness()`, wired into `showProjects()`.
+ *   2. `tcV6ConversationViewMarkup`'s offline count resolved from the
+ *      shell's own fresh `chat.knownProjects`, not the stale snapshot.
+ *   3. `startFleet()`'s own fresh-`projects` double-check before POSTing.
+ *
+ * The addendum (`memberIndicators()`'s offline engine/model mismatch) is
+ * covered directly against the exported global in
+ * `test/v6-b1-ui-shell.test.js`'s own pre-existing `tcV6MemberIndicators`
+ * describe block, per this car's PR body — kept out of this file so that
+ * one describe block stays the single source of truth for that function,
+ * rather than forking a second one here.
+ *
+ * Same harness pattern as `test/v6-b1-ui-shell.test.js`'s own `mountChat`
+ * (full module via `vm.runInContext`, DOM via `test/_mini-dom.js`, a real
+ * `timers` array standing in for `setInterval`) — kept self-contained
+ * here per this car's own exclusive file ownership.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
+
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
+
+function loadV6Shell() {
+  const sandbox = { console };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(SRC, sandbox);
+  return sandbox;
+}
+
+function makeFakeWindow(initialHash) {
+  let hash = initialHash || '';
+  const listeners = {};
+  return {
+    location: {
+      get hash() { return hash; },
+      set hash(v) {
+        hash = v.startsWith('#') ? v : `#${v}`;
+        (listeners.hashchange || []).slice().forEach((fn) => fn());
+      }
+    },
+    addEventListener(type, fn) { (listeners[type] || (listeners[type] = [])).push(fn); },
+    removeEventListener(type, fn) {
+      if (!listeners[type]) return;
+      listeners[type] = listeners[type].filter((f) => f !== fn);
+    }
+  };
+}
+
+function makeStorage(seed) {
+  const data = Object.assign(Object.create(null), seed || {});
+  return {
+    data,
+    getItem(key) { return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null; },
+    setItem(key, value) { data[key] = String(value); },
+    removeItem(key) { delete data[key]; }
+  };
+}
+
+// A 3-member "TC-Lane" fleet: a -PM delegate (the default delegate, per
+// `tcV6ResolveDelegateProject`'s own existing contract) plus two ordinary
+// members. All share the dash-prefixed naming convention
+// `synthesizeTreeFromProjects` groups into one logical fleet.
+function fleetRows(aLive, bLive) {
+  return [
+    { id: 10, name: 'TC-Lane-A', engine: { id: 'claude' }, session: aLive ? { active: true } : null },
+    { id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' }, session: { active: true } },
+    { id: 14, name: 'TC-Lane-B', engine: { id: 'claude' }, session: bLive ? { active: true } : null }
+  ];
+}
+
+/**
+ * A shell wired to a live controller the way `public/ui.js` wires them,
+ * with a real, mutable `map` (so a test can change a poll's own next
+ * response) and a real `timers` array standing in for `setInterval`
+ * (mirrors `test/v6-b1-ui-shell.test.js`'s own `mountChat`).
+ */
+function mountChat(opts) {
+  const o = opts || {};
+  const G = loadV6Shell();
+  const { doc } = makeDocument([]);
+  const root = doc.createElement('div');
+  withIdParsingInnerHTML(root, doc);
+  doc.body.appendChild(root);
+  const win = makeFakeWindow(o.initialHash || '#/projects/tc-lane');
+  const calls = [];
+  const map = Object.assign({
+    '/api/projects': { projects: fleetRows(false, false) },
+    '/api/sessions/TC-Lane-PM/status': { active: true, sessionId: 900, idle: false },
+    '/api/v6/projects/12/sessions/900/conversation/events': { events: [] },
+    '/api/v6/projects/12/sessions/900/conversation/events?includeDeleted=1': { events: [] },
+    '/api/v6/projects/12/sessions/900/attestations': { attestations: [] },
+    '/api/sessions/TC-Lane-PM/peek?lines=2000': { lines: [] },
+    '/api/sessions/TC-Lane-PM/medusa/status': { enabled: false }
+  }, o.map || {});
+  const api = async (url) => {
+    calls.push(url);
+    const v = map[url];
+    return typeof v === 'function' ? v(url) : (v === undefined ? null : v);
+  };
+  api.lastError = null;
+  const mutateCalls = [];
+  const apiMutate = async (url, method, body) => {
+    mutateCalls.push({ url, method, body });
+    return { ok: true };
+  };
+  const timers = [];
+  const storage = o.storage || makeStorage();
+  let shell = null;
+  const pending = [];
+  const live = G.tcV6CreateLiveController({
+    getShell: () => shell, api, apiMutate, storage,
+    setInterval: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length - 1; },
+    clearInterval: (id) => { if (timers[id]) timers[id].cleared = true; }
+  });
+  shell = G.tcCreateV6Shell(doc, {
+    root, window: win, storage,
+    onRender: (route) => pending.push(live.handleRoute(route))
+  });
+  pending.push(live.handleRoute(shell.getRoute()));
+  const settle = async () => { while (pending.length) await pending.shift(); };
+  // `SIDEBAR_EVERY_POLLS` (3): the sidebar refresh only piggybacks onto
+  // every 3rd tick of the chat's own live poll, not every tick — fire
+  // each running timer 3 times to guarantee at least one of them lands.
+  const SIDEBAR_EVERY_POLLS = 3;
+  /** Fire every still-running timer through one full sidebar-piggyback cycle. */
+  const firePolls = async () => {
+    for (let i = 0; i < SIDEBAR_EVERY_POLLS; i++) {
+      for (const t of timers.filter((x) => !x.cleared)) await t.fn();
+    }
+    await settle();
+  };
+  return { G, shell, root, doc, win, live, calls, mutateCalls, map, timers, firePolls, settle };
+}
+
+describe('the chat header\'s own offline count stays in sync with the sidebar\'s own polled liveness (#3454)', () => {
+  it('"(2 offline)" drops to hidden once a background poll reports both members live, with no navigation or full refresh', async () => {
+    const m = mountChat();
+    await m.settle();
+    assert.match(m.root.innerHTML, /▶ Start TC-Lane \(2 offline\)/, 'both A and B start offline');
+    assert.ok(m.timers.length > 0, 'at least one background poll is running');
+
+    m.map['/api/projects'] = { projects: fleetRows(true, true) };
+    await m.firePolls();
+
+    assert.doesNotMatch(m.root.innerHTML, /v6ChatStartFleet/, 'the offline button disappears once nobody is left to start');
+    assert.doesNotMatch(m.root.innerHTML, /offline\)/, 'no stale "(N offline)" text survives the poll');
+  });
+
+  it('the count narrows one member at a time, matching a real staggered recovery', async () => {
+    const m = mountChat();
+    await m.settle();
+    assert.match(m.root.innerHTML, /\(2 offline\)/);
+
+    m.map['/api/projects'] = { projects: fleetRows(true, false) }; // only A comes back
+    await m.firePolls();
+    assert.match(m.root.innerHTML, /▶ Start TC-Lane \(1 offline\)/);
+
+    m.map['/api/projects'] = { projects: fleetRows(true, true) }; // now B too
+    await m.firePolls();
+    assert.doesNotMatch(m.root.innerHTML, /offline\)/);
+  });
+
+  it('a poll reporting someone newly OFFLINE also updates the count upward, not just downward', async () => {
+    const m = mountChat({ map: { '/api/projects': { projects: fleetRows(true, true) } } });
+    await m.settle();
+    assert.doesNotMatch(m.root.innerHTML, /offline\)/, 'both start live, so no offline button at all');
+
+    m.map['/api/projects'] = { projects: fleetRows(false, true) }; // A drops offline
+    await m.firePolls();
+    assert.match(m.root.innerHTML, /▶ Start TC-Lane \(1 offline\)/);
+  });
+});
+
+describe('startFleet() never POSTs to a member a fresh poll already reports live (#3454)', () => {
+  it('after a background poll reports both offline members live, clicking Start Fleet issues zero launch POSTs', async () => {
+    const m = mountChat();
+    await m.settle();
+    assert.match(m.root.innerHTML, /\(2 offline\)/);
+
+    m.map['/api/projects'] = { projects: fleetRows(true, true) };
+    await m.firePolls();
+
+    await m.live.startFleet();
+    await m.settle();
+    const launches = m.mutateCalls.filter((c) => c.method === 'POST' && /^\/api\/sessions\//.test(c.url));
+    assert.deepEqual(launches, [], 'nothing was launched — both members are already running');
+  });
+
+  it('still starts a member a poll has not yet caught up on reporting live', async () => {
+    const m = mountChat();
+    await m.settle();
+    await m.live.startFleet();
+    await m.settle();
+    const launches = m.mutateCalls.filter((c) => c.method === 'POST' && /^\/api\/sessions\//.test(c.url));
+    assert.deepEqual(launches.map((c) => c.url).sort(), ['/api/sessions/TC-Lane-A', '/api/sessions/TC-Lane-B'].sort());
+  });
+
+  it('starts only the member still genuinely offline once the other has already come back', async () => {
+    const m = mountChat();
+    await m.settle();
+    m.map['/api/projects'] = { projects: fleetRows(true, false) }; // A recovers on its own
+    await m.firePolls();
+    assert.match(m.root.innerHTML, /\(1 offline\)/);
+
+    await m.live.startFleet();
+    await m.settle();
+    const launches = m.mutateCalls.filter((c) => c.method === 'POST' && /^\/api\/sessions\//.test(c.url));
+    assert.deepEqual(launches.map((c) => c.url), ['/api/sessions/TC-Lane-B']);
+  });
+});

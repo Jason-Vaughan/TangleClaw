@@ -3101,6 +3101,17 @@
     const title = delegateMode && chat.nodeName ? chat.nodeName : name;
     const session = v.sessionId != null ? ` (#${escapeHtml(v.sessionId)})` : '';
     const members = Array.isArray(chat.members) ? chat.members : [];
+    // #3454: `chat.members` is a snapshot taken once when the chat first
+    // loaded; `chat.knownProjects` (the shell's own freshly-polled rows,
+    // #3327) is live. Resolve each member's liveness from there when the
+    // member is still known, falling back to the snapshot's own `m.live`
+    // only for a member `knownProjects` has no row for.
+    const knownProjectsById = new Map((Array.isArray(chat.knownProjects) ? chat.knownProjects : [])
+      .filter((p) => p && p.id != null).map((p) => [String(p.id), p]));
+    const memberIsLive = (m) => {
+      const known = m && knownProjectsById.get(String(m.id));
+      return known ? Boolean(known.session && known.session.active === true) : Boolean(m && m.live);
+    };
     // #3079: the Fleet sidebar already switches members, so the picker is
     // hidden; it stays in the page for whatever reads it.
     const delegatePicker = delegateMode && members.length
@@ -3126,7 +3137,7 @@
     // #3053: start an offline target, or every offline member of a group,
     // from the chat itself. Starting several agents asks a second time.
     const startButton = liveSession ? '' : `<button type="button" id="v6ChatStart" class="btn btn-primary btn-small v6-chat-start" data-action="start-chat-session">▶ Start ${escapeHtml(name)}</button>`;
-    const offlineMembers = chat.mode === 'delegate' ? members.filter((m) => m && m.live === false).length : 0;
+    const offlineMembers = chat.mode === 'delegate' ? members.filter((m) => m && !memberIsLive(m)).length : 0;
     const fleetLabel = chat.fleetArmed
       ? `Click again to start ${offlineMembers} session${offlineMembers === 1 ? '' : 's'}`
       : `▶ Start ${escapeHtml(chat.nodeName || name)} (${offlineMembers} offline)`;
@@ -6283,8 +6294,22 @@
     // session's, else its last session's, else the one configured for it.
     const idOf = (v) => (typeof v === 'string' && v ? v : null);
     const configured = idOf(r.engine && r.engine.id) || idOf(r.engine);
-    const engineId = (s && (idOf(s.engineId) || idOf(s.engine && s.engine.id) || idOf(s.engine)))
-      || idOf(r.lastSessionEngineId) || idOf(sh && sh.engineId) || configured;
+    // #3454: an OFFLINE seat with a real configured engine has no "its
+    // last session" to be really on — `r.lastSessionEngineId` is a dead
+    // previous session's engine, and clicking ▶ Start launches
+    // `configured`, not that. Only a LIVE seat (including #3405's
+    // `active === null` transient-unknown, which `live` already treats
+    // as live) ever reads the last-session/health fallbacks ahead of
+    // `configured`; an offline seat with a real `configured` always
+    // shows exactly what Start will launch. `configured` falls back to
+    // the last-session/health id only when the project record carries
+    // NO configured engine at all — an edge case real projects never hit
+    // (every project has one), kept so a malformed record still shows
+    // its last known engine rather than none.
+    const engineId = live
+      ? ((idOf(s.engineId) || idOf(s.engine && s.engine.id) || idOf(s.engine))
+        || idOf(r.lastSessionEngineId) || idOf(sh && sh.engineId) || configured)
+      : (configured || idOf(r.lastSessionEngineId) || idOf(sh && sh.engineId));
     let engine = null;
     if (engineId) {
       const id = engineId;
@@ -6295,6 +6320,13 @@
       engine = { code, name, health: status };
       const model = (s && (idOf(s.launchedModel) || idOf(s.model))) || idOf(r.model);
       if (model) engine.model = model;
+      // #3454: a pending engine switch (configured differs from the live
+      // session's own engine) is otherwise invisible until the member is
+      // restarted — note it on the tooltip rather than silently showing
+      // only the still-running engine.
+      if (live && configured && configured !== id) {
+        engine.nextEngine = (r.engine && typeof r.engine === 'object' && r.engine.name) ? String(r.engine.name) : configured;
+      }
     }
     let title = MEMBER_STATES[state].title;
     if (state === 'attention') title = `Needs attention: ${reason}`;
@@ -6319,7 +6351,7 @@
   function memberIndicatorsMarkup(info) {
     const link = `<span class="v6-member-link-status is-${info.medusa}" title="${escapeHtml(MEDUSA_TITLES[info.medusa])}">🔗</span>`;
     const ai = info.engine
-      ? `<span class="v6-member-ai-status is-${info.engine.health}" title="${escapeHtml(info.engine.name)}${info.engine.model ? ` (${escapeHtml(info.engine.model)})` : ''}: ${info.engine.health === 'unknown' ? 'status unknown' : info.engine.health}">${escapeHtml(info.engine.code)}</span>`
+      ? `<span class="v6-member-ai-status is-${info.engine.health}" title="${escapeHtml(info.engine.name)}${info.engine.model ? ` (${escapeHtml(info.engine.model)})` : ''}: ${info.engine.health === 'unknown' ? 'status unknown' : info.engine.health}${info.engine.nextEngine ? ` · next: ${escapeHtml(info.engine.nextEngine)}` : ''}">${escapeHtml(info.engine.code)}</span>`
       : '';
     return `<span class="v6-member-indicators">${link}${ai}</span>`;
   }
@@ -8865,6 +8897,45 @@
     }
 
     /**
+     * #3454: `chatContext()` snapshots each member's liveness into
+     * `current.ctx.members`/`current.view.chat.members` once, at
+     * navigation time; a periodic `loadProjects()` + `showProjects()`
+     * refresh updates `projects` and the sidebar from it, but never
+     * re-synced that snapshot, so the chat header's own "(N offline)"
+     * count and `startFleet()`'s own offline list could go stale for the
+     * rest of the visit. Re-derives each cached member's `live` flag from
+     * the freshly polled `projects` (which already carries #3405's
+     * `_unknownSession` preservation, so that protection flows through
+     * here for free) and leaves everything else about the member alone.
+     * A no-op when nothing actually changed, so it never forces a redraw
+     * `setProjects`/`setTree` wouldn't already cause.
+     * @returns {boolean} Whether anything actually changed.
+     */
+    function resyncCurrentMembersLiveness() {
+      if (!current || !current.ctx || !Array.isArray(current.ctx.members) || !current.ctx.members.length) return false;
+      const rows = Array.isArray(projects) ? projects : [];
+      const byId = new Map(rows.filter((p) => p && p.id != null).map((p) => [String(p.id), p]));
+      const liveNow = (id) => {
+        const row = byId.get(String(id));
+        return Boolean(row && row.session && row.session.active === true);
+      };
+      let changed = false;
+      const members = current.ctx.members.map((m) => {
+        if (!m) return m;
+        const live = liveNow(m.id);
+        if (live === m.live) return m;
+        changed = true;
+        return Object.assign({}, m, { live });
+      });
+      if (!changed) return false;
+      current = Object.assign({}, current, { ctx: Object.assign({}, current.ctx, { members }) });
+      if (current.view && current.view.chat) {
+        current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { members }) });
+      }
+      return true;
+    }
+
+    /**
      * Hand the loaded project rows to the shell: its sidebar tree, and the
      * rows its filters read (setProjects arrived with those filters, #3046;
      * an older shell handle without it just gets no engine filter data).
@@ -8879,6 +8950,18 @@
      */
     function showProjects(shell) {
       if (!projects) return;
+      // #3454: the resync above only updates this controller's OWN
+      // `current`/`current.view` — the shell renders from whatever it was
+      // last handed via `setDetail()`, a separate reference, so the
+      // header/startFleet fix is invisible on screen until that is
+      // pushed again. `current.mine === seq` guards against pushing a
+      // superseded chat's view back over whatever route the operator has
+      // since navigated to (the same generation check every other
+      // `mine !== seq` guard in this controller uses).
+      const membersChanged = resyncCurrentMembersLiveness();
+      if (membersChanged && current && current.mine === seq && current.view) {
+        shell.setDetail({ kind: 'conversation', view: current.view });
+      }
       const withLaunchStatus = projects.map((p) => {
         const launchStatus = p && p.name != null ? launchState.get(String(p.name)) : null;
         return launchStatus ? Object.assign({}, p, { launchStatus }) : p;
@@ -9322,7 +9405,18 @@
       }
       const chat = current;
       if (!chat || !shell) return;
-      const offline = (chat.ctx && Array.isArray(chat.ctx.members) ? chat.ctx.members : []).filter((m) => m.live === false);
+      // #3454: `chat.ctx.members` is resynced on every poll
+      // (`resyncCurrentMembersLiveness`), but a click can land between
+      // polls — re-check each candidate against the freshest known
+      // `projects` right before POSTing, so this never starts a session
+      // that is, right now, already running.
+      const freshRows = Array.isArray(projects) ? projects : [];
+      const isLiveNow = (id) => {
+        const row = freshRows.find((p) => p && String(p.id) === String(id));
+        return Boolean(row && row.session && row.session.active === true);
+      };
+      const offline = (chat.ctx && Array.isArray(chat.ctx.members) ? chat.ctx.members : [])
+        .filter((m) => m.live === false && !isLiveNow(m.id));
       if (!offline.length) return;
       showSend({ kind: 'pending', message: `Starting ${offline.length} session${offline.length === 1 ? '' : 's'}…` });
       const failures = [];
@@ -12626,7 +12720,7 @@
      * What a full re-render would otherwise lose: the sidebar's scroll
      * position, and which shell control had focus (with its caret), since
      * replacing `innerHTML` replaces every element.
-     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null}}
+     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, inputScrollTop: number|null}}
      */
     function captureViewState() {
       const sidebar = doc.getElementById('v6ShellSidebar');
@@ -12636,6 +12730,7 @@
         ? [active.selectionStart, active.selectionEnd] : null;
       const streamEl = doc.getElementById('v6ChatStream');
       const peekEl = doc.getElementById('v6ChatPeek');
+      const inputEl = doc.getElementById('v6ChatInput');
       return {
         scrollTop: (sidebar && sidebar.scrollTop) || 0, focusId, selection,
         // #3191: the exact position, not just an at-bottom boolean — a
@@ -12644,7 +12739,11 @@
         // snapping to the bottom or staying wherever the fresh DOM happens
         // to start.
         streamScrollTop: !streamPinned && streamEl ? streamEl.scrollTop : null,
-        peekScrollTop: !peekPinned && peekEl ? peekEl.scrollTop : null
+        peekScrollTop: !peekPinned && peekEl ? peekEl.scrollTop : null,
+        // #3451: captured unconditionally (not just while focused) — a
+        // long draft's scroll position must survive a background repoll
+        // whether or not the composer currently has focus.
+        inputScrollTop: inputEl ? inputEl.scrollTop : null
       };
     }
 
@@ -12689,10 +12788,25 @@
         lastPeekScrollTop = peekEl.scrollTop;
       }
       paintStreamPinIndicator();
+      // #3451: the composer's own scroll position across a repoll
+      // re-render, focused or not — a fresh `<textarea>` always starts at
+      // scrollTop 0, so this restores it both synchronously (right here)
+      // and again on the next animation frame, since browser caret/layout
+      // work on a freshly-focused textarea can reset scrollTop a tick
+      // after this runs.
+      const inputEl = doc.getElementById('v6ChatInput');
+      const applyInputScrollTop = () => {
+        if (inputEl && saved.inputScrollTop != null) inputEl.scrollTop = saved.inputScrollTop;
+      };
+      applyInputScrollTop();
+      if (raf) raf(applyInputScrollTop);
       if (!saved.focusId) return;
       const el = doc.getElementById(saved.focusId);
       if (!el || doc.activeElement === el || typeof el.focus !== 'function') return;
-      el.focus();
+      // #3451: `preventScroll` stops the browser's own native "scroll the
+      // newly-focused element into view" from fighting the scrollTop this
+      // function just restored above.
+      el.focus({ preventScroll: true });
       if (saved.selection && typeof el.setSelectionRange === 'function') {
         el.setSelectionRange(saved.selection[0], saved.selection[1]);
       }
