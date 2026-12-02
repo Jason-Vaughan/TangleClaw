@@ -276,6 +276,23 @@ describe('Advisor (#2819)', () => {
       assert.deepEqual(second.settings, { engine: 'claude', model: 'opus', effort: null, autoStart: true });
       assert.deepEqual(advisor.advisorSettings(store.config.load()), second.settings);
     });
+
+    it('saves a model/effort pin while the Advisor\'s own engine is left at the default (#3441 PRR-B R-Gate FINAL B1)', async () => {
+      // Regression for: a model/effort selected from the catalog the
+      // settings card shows for an unpinned Advisor (resolved via
+      // `_resolveAdvisorEngineId`'s installed-engine fallback, 'claude'
+      // here) must validate against that SAME engine, not a null profile.
+      const fakeDeps = {
+        enginesLib: {
+          detect: () => [{ id: 'claude', available: true, path: '/usr/bin/claude' }],
+          resolveProfile: (id) => (id === 'claude' ? { id: 'claude' } : null)
+        },
+        engineModelsLib: { checkSelectionAsync: async () => ({ ok: true }), checkEffortSelection: () => ({ ok: true }) }
+      };
+      const result = await advisor.saveAdvisorSettings({ model: 'claude-opus-5-5', effort: 'high' }, fakeDeps);
+      assert.equal(result.ok, true, result.error);
+      assert.deepEqual(result.settings, { engine: null, model: 'claude-opus-5-5', effort: 'high', autoStart: false });
+    });
   });
 
   describe('_resolveAdvisorEngineId', () => {
@@ -656,7 +673,12 @@ describe('Advisor (#2819)', () => {
     it('GET /api/advisor/settings is readable with no auth', async () => {
       const r = await send(server, 'GET', '/api/advisor/settings', null);
       assert.equal(r.status, 200);
-      assert.deepEqual(r.data, { engine: null, model: null, effort: null, autoStart: false });
+      // #3441 PRR-B R-Gate FINAL B1: `resolvedEngine` is the same installed-
+      // engine fallback `_resolveAdvisorEngineId` resolves (environment-
+      // dependent, so checked as a shape rather than a hardcoded value).
+      assert.equal(typeof r.data.resolvedEngine === 'string' || r.data.resolvedEngine === null, true);
+      const { resolvedEngine, ...rest } = r.data;
+      assert.deepEqual(rest, { engine: null, model: null, effort: null, autoStart: false });
     });
 
     it('POST /api/advisor/settings is operator-only', async () => {

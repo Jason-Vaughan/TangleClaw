@@ -270,6 +270,75 @@ describe('saveGlobalSettings() sends the storage threshold under its canonical n
   });
 });
 
+/*
+ * #3441 PRR-B R-Gate FINAL B2: the Engines & Quotas model/effort picker
+ * renders asynchronously (its own engine-catalog fetch), so Save is
+ * reachable before `#gsDefaultModel`/`#gsDefaultEffort` exist. Lifted and
+ * RUN (not just source-pinned) against a minimal fake document, because the
+ * bug is a runtime behavior (what the PATCH body actually contains when a
+ * select is absent), not a shape a regex over the source could prove.
+ */
+describe('saveGlobalSettings() does not erase defaultModel/defaultEffort before the async picker has loaded (#3441 PRR-B R-Gate FINAL B2)', () => {
+  function makeEl(overrides = {}) {
+    return { value: '', checked: false, disabled: false, dataset: {}, trim() { return this.value; }, ...overrides };
+  }
+
+  /**
+   * Run the real `saveGlobalSettings` against a fake document, optionally
+   * including the model/effort selects (simulating the picker having
+   * finished loading), and capture the PATCH body `apiMutate` received.
+   * @param {boolean} pickerLoaded
+   * @returns {Promise<object>} The patch body.
+   */
+  async function runSave(pickerLoaded) {
+    const src = fs.readFileSync(UI_PATH, 'utf8');
+    const fn = liftDeclaration(src, 'async function saveGlobalSettings(');
+    const nodes = {
+      gsPortScannerInterval: makeEl({ value: '60' }),
+      gsStorageWarningThresholdPct: makeEl({ value: '85' }),
+      gsTheme: makeEl({ value: 'dark' }),
+      gsPeekMode: makeEl({ value: 'hover' }),
+      gsChimeMuted: makeEl({ checked: false }),
+      gsDefaultEngine: makeEl({ value: 'claude' }),
+      gsProjectsDir: makeEl({ value: '/projects' }),
+      gsPortScannerEnabled: makeEl({ checked: true }),
+      gsStripAiCoauthors: makeEl({ checked: false }),
+      gsServiceTokenEnabled: makeEl({ checked: false }),
+      gsTailscaleMode: makeEl({ checked: false }),
+      gsBindAllInterfaces: null
+    };
+    if (pickerLoaded) {
+      nodes.gsDefaultModel = makeEl({ value: 'claude-opus-5-5' });
+      nodes.gsDefaultEffort = makeEl({ value: 'high' });
+    }
+    let sentPatch = null;
+    const sandbox = {
+      document: { getElementById: (id) => (Object.prototype.hasOwnProperty.call(nodes, id) ? nodes[id] : null) },
+      apiMutate: async (url, method, patch) => { sentPatch = patch; return { config: {}, warnings: [] }; },
+      state: { config: {} },
+      applyTheme: () => {},
+      showToast: () => {},
+      closeGlobalSettings: () => {}
+    };
+    const fullFn = new Function(...Object.keys(sandbox), `${fn}\nreturn saveGlobalSettings;`)(...Object.values(sandbox));
+    await fullFn();
+    return sentPatch;
+  }
+
+  it('omits defaultModel/defaultEffort entirely while the picker has not rendered its selects yet', async () => {
+    const patch = await runSave(false);
+    assert.equal(Object.prototype.hasOwnProperty.call(patch, 'defaultModel'), false,
+      'an absent select must not be sent as null, which would erase a saved default');
+    assert.equal(Object.prototype.hasOwnProperty.call(patch, 'defaultEffort'), false);
+  });
+
+  it('sends the operator\'s real choice once the picker has rendered', async () => {
+    const patch = await runSave(true);
+    assert.equal(patch.defaultModel, 'claude-opus-5-5');
+    assert.equal(patch.defaultEffort, 'high');
+  });
+});
+
 describe('closeGlobalSettings() drops the deep-link hash on close (#3319)', () => {
   it('clears the hash when one was set, leaving the rest of the URL untouched', () => {
     const src = fs.readFileSync(UI_PATH, 'utf8');

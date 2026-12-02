@@ -1369,9 +1369,14 @@ route('GET', '/api/advisor/status', (req, res) => {
 });
 
 // GET /api/advisor/settings — the stored engine/model/autoStart, for the
-// drawer's picker to render against.
+// drawer's picker to render against. `resolvedEngine` (#3441 PRR-B R-Gate
+// FINAL B1) is the SAME engine `saveAdvisorSettings`/`ensureAdvisorSession`
+// resolve a null `engine` to (`_resolveAdvisorEngineId`'s installed-engine
+// fallback) -- added so the settings card can fetch its catalog for the
+// engine a save will actually validate against, instead of guessing.
 route('GET', '/api/advisor/settings', (req, res) => {
-  jsonResponse(res, 200, advisor.advisorSettings(store.config.load()));
+  const settings = advisor.advisorSettings(store.config.load());
+  jsonResponse(res, 200, { ...settings, resolvedEngine: advisor._resolveAdvisorEngineId(settings) });
 });
 
 // POST /api/advisor/settings — operator-only (#2819): the Advisor cannot

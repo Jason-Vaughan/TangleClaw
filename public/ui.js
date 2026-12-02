@@ -5777,11 +5777,13 @@ async function _loadAdvisorQuickConfigCard() {
     card.innerHTML = `<div class="form-hint">Could not load Advisor settings: ${esc(api.lastError || 'unknown error')}</div>`;
     return;
   }
-  // The Advisor's own fallback (lib/advisor.js#_resolveAdvisorEngineId) picks
-  // the first verified read-only engine when none is pinned -- 'claude' is
-  // the only one in that map today, so defaulting the catalog read to it
-  // when `settings.engine` is null matches what will actually launch.
-  const engineId = settings.engine || 'claude';
+  // #3441 PRR-B R-Gate FINAL B1: `resolvedEngine` is the exact engine
+  // `saveAdvisorSettings` validates a model/effort against when none is
+  // pinned (`lib/advisor.js#_resolveAdvisorEngineId`'s own installed-engine
+  // fallback) -- fetching the catalog for that SAME engine is what makes a
+  // model picked from it always validate on save. 'claude' is a last-resort
+  // fallback only for an older server payload missing the field.
+  const engineId = settings.resolvedEngine || settings.engine || 'claude';
   const statusText = status && status.exists === true ? 'running' : status && status.exists === false ? 'not running' : 'unknown';
   card.innerHTML = `
     <div class="form-label">Advisor (Morpheus 🕶️ / Discord AI)</div>
@@ -6769,12 +6771,6 @@ async function saveGlobalSettings() {
     peekMode: document.getElementById('gsPeekMode').value,
     chimeMuted: document.getElementById('gsChimeMuted').checked,
     defaultEngine: document.getElementById('gsDefaultEngine').value,
-    // #3441: the picker's own container is re-rendered per selected engine
-    // (`_renderModelEffortPicker`), so an absent select means no roster was
-    // ever fetched (no engine chosen) rather than "cleared on purpose" --
-    // either way `null` is the correct thing to send.
-    defaultModel: (document.getElementById('gsDefaultModel') || {}).value || null,
-    defaultEffort: (document.getElementById('gsDefaultEffort') || {}).value || null,
     projectsDir: document.getElementById('gsProjectsDir').value.trim(),
     portScannerEnabled: document.getElementById('gsPortScannerEnabled').checked,
     portScannerIntervalMs: intervalMs,
@@ -6789,6 +6785,19 @@ async function saveGlobalSettings() {
     // avoids that refusal outright rather than relying on the alias path.
     diskWarningThresholdPercent: storageThresholdPct
   };
+
+  // #3441 PRR-B R-Gate FINAL B2: the model/effort picker renders
+  // asynchronously, after its own engine-catalog fetch (`_renderModelEffortPicker`
+  // is not awaited by the modal-open sequence), so Save is reachable before
+  // either select exists. Sending `null` for a select that has not rendered
+  // yet would erase an existing defaultModel/defaultEffort instead of
+  // leaving it alone -- only send either field once its own select exists,
+  // the same "send only a real choice" reasoning the launch-mode picker
+  // elsewhere in this file already applies.
+  const defaultModelSelect = document.getElementById('gsDefaultModel');
+  const defaultEffortSelect = document.getElementById('gsDefaultEffort');
+  if (defaultModelSelect) patch.defaultModel = defaultModelSelect.value || null;
+  if (defaultEffortSelect) patch.defaultEffort = defaultEffortSelect.value || null;
 
   // Send this ONLY when the operator actually moved the switch.
   //

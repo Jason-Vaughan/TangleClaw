@@ -5154,6 +5154,23 @@ describe('sessions', () => {
         if (r.session) store.sessions.kill(r.session.id, 'test cleanup');
       } finally { /* best-effort */ }
     });
+
+    it('falls through to the global default when the project\'s own model is not eligible for an engine-overridden launch (R-Gate R1 W1, PR #3498)', async () => {
+      // The bug: `candidateModel` picked any truthy project model before
+      // checking `ownEngineForModel`, so an eligible global default never
+      // got a chance -- the launch silently skipped model validation
+      // entirely instead of falling through to the configured default.
+      const config = store.config.load();
+      config.defaultEngine = 'codex';
+      config.defaultModel = 'not-a-real-codex-default-model';
+      config.defaultEffort = null;
+      store.config.save(config);
+      const proj = makeProject('v3441-fallthrough-proj');
+      store.projectConfig.save(proj.path, { model: 'claude-opus-5-5' });
+      const r = sessions.launchSession('v3441-fallthrough-proj', { engineOverride: 'codex' });
+      assert.equal(r.code, 'MODEL_UNCONFIRMED', 'the ineligible project model must fall through to the global default, not be silently skipped');
+      assert.match(r.error, /not-a-real-codex-default-model/);
+    });
   });
 });
 
