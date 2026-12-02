@@ -2106,6 +2106,42 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
     assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated at all');
   });
 
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED against a REAL broken symlink on disk, exercising the real fs.lstatSync/isFile behavior end to end, not a stub (#3440 PRR-A R7 — PRR-B B0/W1/N0: the synthetic test above cannot catch a regression back to statSync, since a canned {isFile:()=>false} stub would still pass unchanged)', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    fs.mkdirSync(path.dirname(handoffPath), { recursive: true });
+    // A genuine broken symlink: the target never exists. statSync would
+    // FOLLOW it and throw ENOENT (misreading this real path entry as
+    // confirmed-absent); lstatSync — the real one, not a fake — sees the
+    // link itself and reports isFile() === false / isSymbolicLink() === true.
+    fs.symlinkSync(path.join(projectPath, '.tangleclaw', 'this-target-never-exists.json'), handoffPath);
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    let killCalled = false;
+    let launchCalled = false;
+    // Deliberately NO `fs` override: this exercises the module's own
+    // default `fsImpl = deps.fs || fs` branch against the REAL filesystem
+    // and the REAL Node lstatSync, the only way to actually prove which
+    // function the production code calls.
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      killSession: () => { killCalled = true; return { error: null }; },
+      launchSession: () => { launchCalled = true; return { error: null }; }
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'a real broken symlink must never be treated as confirmed-absent, so the wrap must never run');
+    assert.equal(killCalled, false, 'no termination may follow once the continuity snapshot itself could not be taken safely');
+    assert.equal(launchCalled, false, 'no successor may be launched once the continuity snapshot itself could not be taken safely');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated at all');
+    const statsAfter = fs.lstatSync(handoffPath);
+    assert.equal(statsAfter.isSymbolicLink(), true, 'the real symlink entry must survive completely untouched — never rmSync\'d by a rollback that misread it as absent');
+  });
+
   it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the pre-existing continuity index exists but cannot be read for the rollback snapshot (#3440 PRR-A R5 BLOCKING 1) — leaves the real pre-existing index bytes untouched', async () => {
     continuity.writeIndex(projectPath, {
       currentState: 'A real prior session state this attempt must never touch.',

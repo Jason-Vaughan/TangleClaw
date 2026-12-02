@@ -152,6 +152,20 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   broken-symlink/non-regular-entry test proving the rollback's own `rmSync` is never
   reached; and an explicit genuine-`ENOENT` test proving the relaunch still proceeds
   normally when nothing is actually there.
+- #3440 PRR-A/PRR-B R7 TEST CORRECTION (A682-3458-R7), resolved on top of the round
+  above: PRR-B confirmed the R6 production `lstatSync`/`isFile()` logic itself is
+  correct (B0/W1/N0), but the broken-symlink regression only stubbed
+  `{isFile: () => false}` — a canned object that would still pass unchanged even if
+  the production code regressed back to `statSync`, since nothing about the stub
+  depends on which lookup function is actually called. Added a second regression
+  that creates a REAL broken symlink on disk (`fs.symlinkSync`) and calls
+  `attemptModelRetirementRecovery` with no `fs` dependency override at all —
+  exercising the real Node `lstatSync`/`isFile()`/`isSymbolicLink()` behavior end to
+  end, the only way to actually prove which function production code calls. Asserts
+  `CONTINUITY_SNAPSHOT_FAILED`, zero config mutation, zero wrap/kill/launch calls,
+  and the real symlink entry still present and still a symlink afterward. The
+  original synthetic stub test is retained alongside it (still useful coverage for
+  the `isFile()` branch itself, just not sufficient alone).
 
 ## 2026-11-30 — Settings v6 route preservation, Bridge redesign, engine/Advisor parameters, Car V675-W1-A
 
