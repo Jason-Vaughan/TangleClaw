@@ -5511,7 +5511,8 @@ async function _loadEngineInventorySection() {
     </div>
     <div id="gsEngineInventoryBody">${renderEngineInventorySummary(rows[0])}</div>
     <div class="form-group" id="gsEngineModelEffortPanel"></div>
-    <div class="form-group" id="gsAdvisorQuickConfigCard"></div>`;
+    <div class="form-group" id="gsAdvisorQuickConfigCard"></div>
+    <div class="form-group" id="gsAdvisorPolicyCard"></div>`;
 
   // `.onchange`, not `addEventListener`: this container's own innerHTML
   // reset above already gives every open a fresh node under the current
@@ -5526,6 +5527,7 @@ async function _loadEngineInventorySection() {
   };
   _loadEngineModelEffortPanel(selectedId);
   _loadAdvisorQuickConfigCard();
+  _loadAdvisorPolicyCard();
 }
 
 /**
@@ -5613,6 +5615,24 @@ async function _loadAdvisorQuickConfigCard() {
     const result = await apiMutate('/api/advisor/settings', 'POST', { model: input.value.trim() || null });
     hint.textContent = result ? 'Saved — takes effect on the Advisor\'s next launch.' : (api.lastError || 'Could not save.');
   });
+}
+
+/**
+ * The Advisor (Morpheus) Discord policy card (#3445), right below the
+ * quick-config card above — a different concern (which Discord messages
+ * the Advisor may see and answer, not which model runs it). Built in
+ * `public/bridge-settings-ui.js#tcCreateAdvisoryPolicyUi`, mounted here the
+ * same way `_loadAdvisorQuickConfigCard` mounts its own card, since both
+ * live in the same Engines & Quotas settings page.
+ * @returns {Promise<void>}
+ */
+async function _loadAdvisorPolicyCard() {
+  if (typeof window.tcCreateAdvisoryPolicyUi !== 'function') return;
+  const ui = window.tcCreateAdvisoryPolicyUi({
+    doc: document, rootId: 'gsAdvisorPolicyCard', prefix: 'gsAdvisorPolicy', api, apiMutate
+  });
+  ui.mount();
+  await ui.load();
 }
 
 async function _loadAccountSection() {
@@ -8328,7 +8348,7 @@ async function ensureMasterAttached() {
       api.lastError || 'Failed to start the master session', true);
     return;
   }
-  setMasterStatus('live', result.created ? 'Master session started' : 'Master session live');
+  setMasterStatus('live', result.created ? 'Admin-PM session started' : 'Admin-PM session live');
   // Repaint the access controls from a full status read rather than from
   // `result`: the ensure response carries the level and the enforcement tier but
   // not the guard readback, and the guard readback is the half that says whether
@@ -8368,7 +8388,7 @@ function relaunchMaster() {
           api.lastError || 'Failed to relaunch the master session', true);
         return;
       }
-      setMasterStatus('live', 'Master session relaunched');
+      setMasterStatus('live', 'Admin-PM session relaunched');
       if (masterBar) masterBar.loadAccess();
     });
 }
@@ -8395,7 +8415,7 @@ function addMasterRelaunchButton(prefix) {
   btn.type = 'button';
   btn.id = `${prefix}RelaunchBtn`;
   btn.className = 'banner-btn';
-  btn.title = 'Stop and immediately restart the Master session — for one that is wedged or has run out of context.';
+  btn.title = 'Stop and immediately restart the Admin-PM session — for one that is wedged or has run out of context.';
   btn.textContent = 'Relaunch';
   btn.addEventListener('click', relaunchMaster);
   killBtn.parentNode.insertBefore(btn, killBtn);
@@ -9585,6 +9605,12 @@ async function sendMasterChatMessage() {
  * use — no new file, no `public/style.css` dependency beyond the real V6
  * classes `.v6-chat-stream`/`.v6-conversation-event`/`.v6-chat-composer`/
  * `.v6-chat-input`/`.v6-chat-attach-btn` already provide.
+ *
+ * Collapsed by default (`aria-expanded="false"`), per #3445 and PM Ruling
+ * `PM-V683-3445-SLICE1`'s correction (Arc, 2026-12-02): the unified seat
+ * experience's "CLI collapsed by default" criterion covers every seat's
+ * own terminal, Admin-PM included, overriding this function's own
+ * previously-shipped expanded default (#3218).
  * @returns {void}
  */
 function addMasterChatWorkspace() {
@@ -9601,7 +9627,7 @@ function addMasterChatWorkspace() {
       <li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Admin-PM. Messages sent here go straight to the live terminal below; open "Under the Hood" for the raw CLI.</span></li>
     </ul>
     <div id="masterUnderHoodBar" style="display:flex; align-items:center; gap:8px; padding:4px 8px;">
-      <button type="button" id="masterUnderHoodToggle" class="banner-btn" aria-expanded="true" aria-controls="masterFrame">Under the Hood &middot; CLI Terminal</button>
+      <button type="button" id="masterUnderHoodToggle" class="banner-btn" aria-expanded="false" aria-controls="masterFrame">Under the Hood &middot; CLI Terminal</button>
     </div>
     <div id="masterChatComposer" class="v6-chat-composer master-chat-composer" style="display:flex; gap:6px; padding:4px 8px; align-items:flex-end;">
       <button type="button" id="masterChatAttachBtn" class="v6-chat-attach-btn" title="Attach file or image"><span aria-hidden="true">📎</span></button>
@@ -9612,6 +9638,11 @@ function addMasterChatWorkspace() {
   const frameWrap = document.querySelector('#masterPanel .master-frame-wrap');
   if (frameWrap && frameWrap.parentNode) frameWrap.parentNode.insertBefore(workspace, frameWrap);
   else panel.insertBefore(workspace, strip.nextSibling);
+
+  // Collapsed by default: the real terminal starts hidden until the
+  // toggle's own click handler (below) shows it (#3445).
+  const initialFrame = document.getElementById('masterFrame');
+  if (initialFrame) initialFrame.classList.add('hidden');
 
   const closeBtn = document.getElementById('masterChatCloseBtn');
   if (closeBtn) {
@@ -9677,6 +9708,25 @@ function toggleAdvisor() {
   toggle.setAttribute('aria-expanded', state.advisorOpen);
   syncV6DockedChatHeader();
   if (state.advisorOpen) ensureAdvisorAttached();
+}
+
+/**
+ * Insert the Advisor's own Admin Fleet pill row (#3445), mirroring
+ * {@link addMasterFleetRow} — the Advisor panel has no low-context banner
+ * of its own, so this is just the row. `renderMasterUtilitySeats` paints
+ * both rows from the one `/api/master/status` fetch `refreshMasterDot`
+ * already makes; this only needs to exist in the DOM before that first
+ * paint runs.
+ * @param {string} prefix - Mounted bar's id prefix (`advisorPanel`).
+ * @returns {void}
+ */
+function addAdvisorFleetRow(prefix) {
+  const bar = document.getElementById(`${prefix}Bar`);
+  if (!bar || !bar.parentNode) return;
+  const seatsRow = document.createElement('div');
+  seatsRow.id = 'advisorUtilitySeatsRow';
+  seatsRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;padding:4px 8px;font-size:12px;opacity:0.85;';
+  bar.parentNode.insertBefore(seatsRow, bar.nextSibling);
 }
 
 /**
@@ -9751,6 +9801,151 @@ async function refreshAdvisorDot() {
 }
 
 /**
+ * Append one conversation bubble to the Advisor chat stream (#3445) — same
+ * `.v6-conversation-event`/`.v6-conversation-content` classes
+ * {@link appendMasterChatTurn} uses, so this panel's bubbles pick up that
+ * styling without a new `public/style.css` class.
+ * @param {'user'|'assistant'} role
+ * @param {string} text
+ * @returns {void}
+ */
+function appendAdvisorChatTurn(role, text) {
+  const stream = document.getElementById('advisorChatStream');
+  if (!stream) return;
+  const li = document.createElement('li');
+  li.className = `v6-conversation-event is-${role}`;
+  const content = document.createElement('span');
+  content.className = 'v6-conversation-content';
+  content.textContent = text;
+  li.appendChild(content);
+  stream.appendChild(li);
+  stream.scrollTop = stream.scrollHeight;
+}
+
+/**
+ * Send the composer's text into the live Advisor terminal (#3445), the same
+ * `.paste()`/`.input()` mechanism {@link sendMasterChatMessage} uses against
+ * `#masterFrame` — the only mechanism available here for the same reason
+ * documented there (no `/api/advisor/*` route for injecting an arbitrary
+ * chat command).
+ *
+ * Deliberately scoped down from Master's own composer, per PM Ruling
+ * `PM-V683-3445-SLICE1` (Arc-dispatched): this echoes the user's own message
+ * as a bubble and delivers it, but does NOT port Master's ~900-line
+ * reply-streaming machinery (`_masterSendQueue`, `readMasterTerminalSnapshot`,
+ * the turn-settle/no-reply timers) that mirrors the ASSISTANT's reply back
+ * into bubbles — that full parity is Slice 2, tracked in #3470 (shared
+ * stream-parser extraction + a real `/api/advisor/*` chat route, neither of
+ * which exists yet). The one `is-assistant` bubble this file ever appends on
+ * its own (below, on delivery failure) is an honest client-side notice, never
+ * a simulated Advisor reply — the Advisor's own real replies stay visible
+ * only by expanding "Under the Hood", exactly as Slice 1 was ruled to ship.
+ * @returns {void}
+ */
+function sendAdvisorChatMessage() {
+  const input = document.getElementById('advisorChatInput');
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+  appendAdvisorChatTurn('user', text);
+  input.value = '';
+
+  const frame = document.getElementById('advisorFrame');
+  const win = frame && frame.contentWindow;
+  const term = win && (win.term || win.terminal);
+  let delivered = false;
+  if (term) {
+    try {
+      if (typeof term.paste === 'function') { term.paste(`${text}\r`); delivered = true; }
+      else if (typeof term.input === 'function') { term.input(`${text}\r`); delivered = true; }
+    } catch (err) {
+      delivered = false;
+    }
+  }
+  if (!delivered) {
+    appendAdvisorChatTurn('assistant', 'Could not deliver that to the Advisor terminal — open Under the Hood and type it there directly.');
+  }
+}
+
+/**
+ * Mount the Advisor's own V6 Chat workspace (#3445): a conversation stream,
+ * a collapsible "Under the Hood" bar hiding/showing the already-attached
+ * `#advisorFrame` ttyd terminal (never re-pointing its `src` —
+ * {@link attachAdvisorFrame} owns that, untouched, idempotent via
+ * `dataset.attached`), and a composer. Plain DOM injection into
+ * `#advisorPanel`, the same technique {@link addMasterChatWorkspace} uses —
+ * reuses its `.master-chat-workspace`/`.master-chat-stream`/
+ * `.master-chat-composer` classes directly (already theme-safe, not
+ * Master-specific despite the name), so no new `public/style.css` rule is
+ * needed for the workspace shell itself. Collapsed by default
+ * (`aria-expanded="false"`), unlike Master's own toggle
+ * (test/master-pane-frontend.test.js locks Master's default at `"true"`,
+ * untouched here) — this is a new surface, not an established one.
+ *
+ * Per PM Ruling `PM-V683-3445-SLICE1`: this is Slice 1 of #3445, deliberately
+ * NOT the native assistant-reply bubble parity Master's own composer has —
+ * see {@link sendAdvisorChatMessage}'s own doc, and #3470 (Slice 2) for the
+ * shared-parser/route work that parity needs.
+ * @returns {void}
+ */
+function addAdvisorChatWorkspace() {
+  const panel = document.getElementById('advisorPanel');
+  if (!panel) return;
+
+  const workspace = document.createElement('div');
+  workspace.id = 'advisorChatWorkspace';
+  workspace.className = 'master-chat-workspace v6-chat-workspace';
+  workspace.innerHTML = `
+    <div id="advisorChatHeader" style="display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:rgba(139,195,74,0.12);border-bottom:1px solid rgba(139,195,74,0.35);font-weight:600;font-size:13px;"><span>🕶️ Admin Fleet — Advisor (Morpheus)</span><button type="button" id="advisorChatCloseBtn" class="banner-btn" title="Close Admin Fleet drawer and return to active view">✕ Close Admin Fleet</button></div>
+    <ul id="advisorChatStream" class="v6-chat-stream master-chat-stream" role="log" aria-label="Advisor Conversation Stream">
+      <li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Advisor (Morpheus). Messages sent here go straight to the live terminal below; open "Under the Hood" for the raw CLI.</span></li>
+    </ul>
+    <div id="advisorUnderHoodBar" style="display:flex; align-items:center; gap:8px; padding:4px 8px;">
+      <button type="button" id="advisorUnderHoodToggle" class="banner-btn" aria-expanded="false" aria-controls="advisorFrame">Under the Hood &middot; CLI Terminal</button>
+    </div>
+    <div id="advisorChatComposer" class="v6-chat-composer master-chat-composer" style="display:flex; gap:6px; padding:4px 8px; align-items:flex-end;">
+      <textarea id="advisorChatInput" class="v6-chat-input" rows="2" style="flex:1 1 auto;" placeholder="Message Advisor (Enter to send, Shift+Enter for newline)…"></textarea>
+      <button type="button" id="advisorChatSendBtn" class="btn btn-primary v6-chat-send-btn">Send</button>
+    </div>`;
+
+  const frameWrap = document.querySelector('#advisorPanel .master-frame-wrap');
+  if (frameWrap && frameWrap.parentNode) frameWrap.parentNode.insertBefore(workspace, frameWrap);
+  else panel.appendChild(workspace);
+
+  // Collapsed by default: the real terminal starts hidden until the
+  // toggle's own click handler (below) shows it.
+  const frame = document.getElementById('advisorFrame');
+  if (frame) frame.classList.add('hidden');
+
+  const closeBtn = document.getElementById('advisorChatCloseBtn');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      if (state.advisorOpen) toggleAdvisor();
+    });
+  }
+
+  const toggle = document.getElementById('advisorUnderHoodToggle');
+  if (toggle) {
+    toggle.addEventListener('click', () => {
+      const expanded = toggle.getAttribute('aria-expanded') !== 'false';
+      const next = !expanded;
+      toggle.setAttribute('aria-expanded', String(next));
+      const hoodFrame = document.getElementById('advisorFrame');
+      if (hoodFrame) hoodFrame.classList.toggle('hidden', !next);
+    });
+  }
+
+  const sendBtn = document.getElementById('advisorChatSendBtn');
+  if (sendBtn) sendBtn.addEventListener('click', () => sendAdvisorChatMessage());
+  const input = document.getElementById('advisorChatInput');
+  if (input) {
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendAdvisorChatMessage(); }
+    });
+  }
+}
+
+/**
  * One-shot status probe at page load so the header dot reflects whether the
  * master session is already live before the panel is ever opened.
  *
@@ -9776,25 +9971,68 @@ async function refreshMasterDot() {
   // `typeof x !== 'undefined'` guard) is the clean fix.
 
   /**
-   * The Admin Fleet's utility seats row: the lead (Admin-PM, this panel) plus
-   * its seats from `status.adminFleet.utilitySeats` (`lib/master.js#ADMIN_FLEET`)
-   * — `Admin-Advisor` links to the real Advisor panel; the rest are honest,
-   * inert placeholders (see that constant's own docstring for why).
+   * The Admin Fleet's unified pill switcher (#3445): the lead (Admin-PM,
+   * always live) plus its utility seats from `status.adminFleet.utilitySeats`
+   * (`lib/master.js#ADMIN_FLEET`) — `Admin-Advisor` links to the real
+   * Advisor workspace; the rest are honest, inert placeholders (see that
+   * constant's own docstring for why). Painted into BOTH `#masterPanel`'s
+   * and `#advisorPanel`'s own row (`addMasterFleetRow`/`addAdvisorFleetRow`
+   * each create one), so the switcher reads as one drawer's controls no
+   * matter which panel is physically open underneath — `toggleMaster()`/
+   * `toggleAdvisor()` themselves stay independent toggles
+   * (test/v6-shell-v675-grok-and-forcesend.test.js locks that both CAN be
+   * open at once when called directly); `switchSeat` below is the new,
+   * additive entry point the pills use instead, closing the other panel
+   * first so only one is ever visible from this row's own clicks.
    * @param {{name: string, wired: boolean, panel: (string|null)}[]} seats
    * @returns {void}
    */
   function renderMasterUtilitySeats(seats) {
-    const row = document.getElementById('masterUtilitySeatsRow');
-    if (!row || !Array.isArray(seats)) return;
-    row.innerHTML = seats.map((seat) => {
-      if (seat.wired && seat.panel === 'advisor') {
-        return `<button type="button" class="master-seat-chip master-seat-chip-live" data-seat="${esc(seat.key)}">${esc(seat.name)}</button>`;
+    if (!Array.isArray(seats)) return;
+
+    /**
+     * Switch to one seat, mutually exclusive by construction. A pending
+     * (unwired) seat is an honest no-op; its `title` already says why.
+     * @param {string} key
+     * @returns {void}
+     */
+    function switchSeat(key) {
+      if (key === 'admin-pm') {
+        if (state.advisorOpen) toggleAdvisor();
+        if (!state.masterOpen) toggleMaster();
+      } else if (key === 'admin-advisor') {
+        if (state.masterOpen) toggleMaster();
+        if (!state.advisorOpen) toggleAdvisor();
+      } else {
+        return;
       }
-      return `<span class="master-seat-chip master-seat-chip-pending" data-seat="${esc(seat.key)}" `
-        + `title="Utility seat — not yet wired to a live session">${esc(seat.name)}</span>`;
-    }).join('');
-    const liveChip = row.querySelector('.master-seat-chip-live');
-    if (liveChip) liveChip.addEventListener('click', () => { if (!state.advisorOpen) toggleAdvisor(); });
+      paint();
+    }
+
+    function paint() {
+      const activeKey = state.advisorOpen ? 'admin-advisor' : (state.masterOpen ? 'admin-pm' : null);
+      const leadChip = `<button type="button" class="master-seat-chip master-seat-chip-live master-seat-chip-lead`
+        + `${activeKey === 'admin-pm' ? ' master-seat-chip-active' : ''}" data-seat="admin-pm">Admin-PM</button>`;
+      const seatChips = seats.map((seat) => {
+        if (seat.wired && seat.panel === 'advisor') {
+          return `<button type="button" class="master-seat-chip master-seat-chip-live`
+            + `${activeKey === 'admin-advisor' ? ' master-seat-chip-active' : ''}" data-seat="${esc(seat.key)}">${esc(seat.name)}</button>`;
+        }
+        return `<span class="master-seat-chip master-seat-chip-pending" data-seat="${esc(seat.key)}" `
+          + `title="Utility seat — not yet wired to a live session">${esc(seat.name)}</span>`;
+      }).join('');
+      const markup = leadChip + seatChips;
+      for (const rowId of ['masterUtilitySeatsRow', 'advisorUtilitySeatsRow']) {
+        const row = document.getElementById(rowId);
+        if (!row) continue;
+        row.innerHTML = markup;
+        row.querySelectorAll('.master-seat-chip-live').forEach((chip) => {
+          chip.addEventListener('click', () => switchSeat(chip.dataset.seat));
+        });
+      }
+    }
+
+    paint();
   }
 
   /**
@@ -9968,12 +10206,20 @@ advisorBar = window.tcCreateAdvisorControlBar({
   onLaunch: ensureAdvisorAttached
 });
 advisorBar.mount();
+addAdvisorFleetRow('advisorPanel');
+addAdvisorChatWorkspace();
 
 // ── Event Bindings ──
 
 const $ = (id) => document.getElementById(id);
 $('masterToggle').addEventListener('click', toggleMaster);
 $('advisorToggle').addEventListener('click', toggleAdvisor);
+// #3445: the standalone top-bar Advisor trigger is redundant now that
+// Advisor is one of the Admin Fleet's own switcher pills (opened via either
+// panel's utility seats row) — hidden, not removed, so `toggleAdvisor()`'s
+// own class bookkeeping on this button and every existing test that mounts
+// it stay unaffected.
+$('advisorToggle').classList.add('hidden');
 // The component owns the modal end to end: this injects the markup (index.html
 // no longer carries it) and binds Close, Save and the Hard-rules delegation.
 // Only the gear above stays the dashboard's, because the affordance is.

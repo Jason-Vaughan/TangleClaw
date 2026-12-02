@@ -972,6 +972,49 @@ html[data-tc-keyboard] body {
   flex-direction: column;
   overflow-y: auto;
 }
+/* ── Admin Fleet pill switcher (#3445): `.master-seat-chip` et al. existed
+   in public/ui.js since #3137 with no rules here at all (default button/
+   span styling only) — this is the first styling they get, now that the
+   row carries the full lead+seats switcher rather than one inert Advisor
+   chip. var(--radius-pill)/var(--primary)/var(--text-muted) already redefine
+   per theme (top of this file), so contrast holds in dark/light without a
+   per-component override here. */
+.master-seat-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--text-muted);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-family: inherit;
+}
+button.master-seat-chip {
+  cursor: pointer;
+}
+button.master-seat-chip:hover,
+button.master-seat-chip:focus-visible {
+  border-color: var(--primary);
+  color: var(--text);
+}
+.master-seat-chip-live {
+  border-color: var(--primary);
+  color: var(--text);
+}
+.master-seat-chip-active {
+  background: var(--primary);
+  color: var(--card-bg);
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.master-seat-chip-pending {
+  opacity: 0.6;
+}
+.master-seat-chip-lead {
+  font-weight: 600;
+}
 /* `?master=popout` (#2035): a window the Master bar's own Pop out button
    opened onto this same page, showing nothing but the Master panel. Hiding
    by CSS class rather than a second page keeps one render path for the panel

@@ -458,9 +458,181 @@
     };
   }
 
+  // ── Advisor (Morpheus) Discord policy card (#3445) ──
+  // A separate, independently-mountable piece from the four reach/
+  // notification/channel sections above -- Architect Scope Ruling
+  // A500-W1C-R1 defers mounting THOSE into any page to #2884; this is a
+  // different, new surface this car adds (Global Settings' own Advisor
+  // policy card), not a reactivation of what that ruling deferred.
+  //
+  // Backed only by the real, live routes `lib/bridge-api.js` already ships:
+  // `POST /api/bridge/operator/advisory-allowlist` (channel id, allowed
+  // bot/peer ids, require-mention, enabled, turn cap) and
+  // `POST /api/bridge/operator/advisory-loop-reset` ("Reset Loop Pause").
+  // There is no GET route for the current allowlist -- every field in
+  // `operatorAdvisoryAllowlist` falls back to its own stored value when the
+  // caller omits it (the route's own doc states this), so `load()` POSTs an
+  // empty body as a safe, idempotent read.
+  //
+  // Several fields the dispatch also asked for have NO backing route
+  // anywhere in this repo -- grepped lib/bridge-api.js, lib/bridge-gateway.js
+  // and lib/bridge-store.js end to end and found zero hits: per-author/
+  // global hourly rate limits, a response cooldown or max length, and an
+  // editable "protected topics"/"Fleet Pack IP" list ("Fleet Pack" exists
+  // elsewhere only as the unrelated fleet-template-export spec). Those are
+  // deliberately NOT built here -- an inert control that saves nothing
+  // would be worse than the gap it hides. Flagged to the Architect before
+  // building and enumerated in the PR body as a scoped followup.
+
+  /**
+   * Markup for the Advisor policy card's static shell.
+   * @param {string} p - Id prefix.
+   * @returns {string}
+   */
+  function tcAdvisoryPolicyMarkup(p) {
+    return `
+      <div class="form-label">Advisor (Morpheus 🕶️) — Discord policy</div>
+      <div class="bridge-settings-status" id="${p}AdvisoryStatus" role="status"></div>
+      <label class="form-label" for="${p}AdvisoryChannelId">Advisory channel id</label>
+      <input type="text" class="form-input" id="${p}AdvisoryChannelId" placeholder="Discord channel id">
+      <label class="form-label" for="${p}AdvisoryAuthorIds">Allowed bot/peer ids (one per line or comma-separated — e.g. Elliot's AI assistant)</label>
+      <textarea class="form-input" id="${p}AdvisoryAuthorIds" rows="3"></textarea>
+      <label class="form-label">
+        <input type="checkbox" id="${p}AdvisoryRequireMention">
+        Require a mention or reply before responding (off = free chat)
+      </label>
+      <label class="form-label" for="${p}AdvisoryMaxTurns">Consecutive AI-to-AI turn cap</label>
+      <input type="number" class="form-input" id="${p}AdvisoryMaxTurns" min="0" step="1" style="max-width:120px;">
+      <label class="form-label">
+        <input type="checkbox" id="${p}AdvisoryEnabled">
+        Advisory surface enabled
+      </label>
+      <div class="form-hint">Only the fields above have a live route behind them. Per-author/global rate
+        limits, a response cooldown or max length, and an editable protected-topics list have no backing
+        route yet in this codebase (#3445 followup) — not shown here rather than shipped as controls that
+        would save nothing.</div>
+      <button type="button" class="btn btn-small" id="${p}AdvisorySaveBtn">Save</button>
+      <button type="button" class="btn btn-small" id="${p}AdvisoryLoopResetBtn">Reset Loop Pause</button>`;
+  }
+
+  /**
+   * Create the Advisor policy card, bound to one surface.
+   * @param {object} deps
+   * @param {Document} [deps.doc]
+   * @param {string} deps.rootId - Id of the element to render into.
+   * @param {string} deps.prefix - Id prefix for this surface's controls.
+   * @param {Function} deps.api - GET helper returning parsed JSON or null (read for `.lastError`).
+   * @param {Function} [deps.apiMutate] - Mutating helper; without it load/save/reset are inert.
+   * @returns {object} `{mount, load, save, resetLoopPause}`.
+   */
+  function tcCreateAdvisoryPolicyUi(deps) {
+    const doc = deps.doc || global.document;
+    const p = deps.prefix;
+    const el = (suffix) => doc.getElementById(p + suffix);
+
+    /**
+     * Paint the form from one `gateway.allowlist()` shape.
+     * @param {object|null} allowlist
+     * @returns {void}
+     */
+    function _paint(allowlist) {
+      const a = allowlist || {};
+      if (el('AdvisoryChannelId')) el('AdvisoryChannelId').value = a.advisoryChannelId || '';
+      if (el('AdvisoryAuthorIds')) el('AdvisoryAuthorIds').value = (a.advisoryAuthorIds || []).join('\n');
+      if (el('AdvisoryRequireMention')) el('AdvisoryRequireMention').checked = a.advisoryRequireMention !== false;
+      if (el('AdvisoryMaxTurns')) {
+        el('AdvisoryMaxTurns').value = Number.isInteger(a.advisoryMaxConsecutiveTurns) ? a.advisoryMaxConsecutiveTurns : 6;
+      }
+      if (el('AdvisoryEnabled')) el('AdvisoryEnabled').checked = Boolean(a.advisoryEnabled);
+      const status = el('AdvisoryStatus');
+      if (status) {
+        status.textContent = a.advisoryEnabled
+          ? `Advisory surface on (channel ${a.advisoryChannelId || '—'})` : 'Advisory surface off';
+      }
+    }
+
+    /** @returns {boolean} True after the static shell is present. */
+    function mount() {
+      const root = doc.getElementById(deps.rootId);
+      if (!root) return false;
+      if (!el('AdvisoryStatus')) {
+        root.innerHTML = tcAdvisoryPolicyMarkup(p);
+        const saveBtn = el('AdvisorySaveBtn');
+        if (saveBtn) saveBtn.addEventListener('click', () => save());
+        const resetBtn = el('AdvisoryLoopResetBtn');
+        if (resetBtn) resetBtn.addEventListener('click', () => resetLoopPause());
+      }
+      return true;
+    }
+
+    /**
+     * Read the current allowlist without changing it — an empty POST body,
+     * since every field falls back to its stored value (see this section's
+     * own header comment for why there is no GET route to use instead).
+     * @returns {Promise<void>}
+     */
+    async function load() {
+      if (!deps.apiMutate) return;
+      const result = await deps.apiMutate('/api/bridge/operator/advisory-allowlist', 'POST', {});
+      const status = el('AdvisoryStatus');
+      if (!result) {
+        if (status) status.textContent = (deps.api && deps.api.lastError) || 'Could not load the Advisor policy.';
+        return;
+      }
+      _paint(result.allowlist);
+    }
+
+    /**
+     * Save every field on the form.
+     * @returns {Promise<boolean>} True on success.
+     */
+    async function save() {
+      if (!deps.apiMutate) return false;
+      const authorIds = ((el('AdvisoryAuthorIds') && el('AdvisoryAuthorIds').value) || '')
+        .split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+      const body = {
+        advisoryChannelId: (el('AdvisoryChannelId') && el('AdvisoryChannelId').value.trim()) || null,
+        advisoryAuthorIds: authorIds,
+        advisoryEnabled: Boolean(el('AdvisoryEnabled') && el('AdvisoryEnabled').checked),
+        advisoryRequireMention: Boolean(el('AdvisoryRequireMention') && el('AdvisoryRequireMention').checked),
+        advisoryMaxConsecutiveTurns: Number((el('AdvisoryMaxTurns') && el('AdvisoryMaxTurns').value) || 6)
+      };
+      const result = await deps.apiMutate('/api/bridge/operator/advisory-allowlist', 'POST', body);
+      const status = el('AdvisoryStatus');
+      if (!result) {
+        if (status) status.textContent = (deps.api && deps.api.lastError) || 'Could not save.';
+        return false;
+      }
+      _paint(result.allowlist);
+      if (status) status.textContent += ' — saved.';
+      return true;
+    }
+
+    /**
+     * "Reset Loop Pause" (#2874): clear the advisory loop's own paused state.
+     * @returns {Promise<boolean>} True on success.
+     */
+    async function resetLoopPause() {
+      if (!deps.apiMutate) return false;
+      const result = await deps.apiMutate('/api/bridge/operator/advisory-loop-reset', 'POST', {});
+      const status = el('AdvisoryStatus');
+      if (!result) {
+        if (status) status.textContent = (deps.api && deps.api.lastError) || 'Could not reset.';
+        return false;
+      }
+      _paint(result.allowlist);
+      if (status) status.textContent += ' — loop pause reset.';
+      return true;
+    }
+
+    return { mount, load, save, resetLoopPause };
+  }
+
   global.tcBridgeSettingsUiMarkup = tcBridgeSettingsUiMarkup;
   global.tcBridgeReachProjectMarkup = tcBridgeReachProjectMarkup;
   global.tcBridgeNotificationPolicyItemMarkup = tcBridgeNotificationPolicyItemMarkup;
   global.tcBridgeChannelItemMarkup = tcBridgeChannelItemMarkup;
   global.tcCreateBridgeSettingsUi = tcCreateBridgeSettingsUi;
+  global.tcAdvisoryPolicyMarkup = tcAdvisoryPolicyMarkup;
+  global.tcCreateAdvisoryPolicyUi = tcCreateAdvisoryPolicyUi;
 })(typeof window !== 'undefined' ? window : globalThis);
