@@ -333,6 +333,68 @@ function findRosterDrift(deps = {}) {
 }
 
 /**
+ * `public/*.js`, as `{filename: text}` -- a small shared reader so a
+ * retired-id sweep and the Claude-variant sweep agree on what "public/"
+ * means without duplicating the directory walk.
+ * @param {object} [deps] - Seams: `publicDir`, fs reads.
+ * @returns {Object<string, string>}
+ */
+function readPublicJsFiles(deps = {}) {
+  const dir = deps.publicDir || DEFAULT_PUBLIC_DIR;
+  const readdir = deps.readdirSync || fs.readdirSync;
+  const readFile = deps.readFileSync || fs.readFileSync;
+  const existsSync = deps.existsSync || fs.existsSync;
+  if (!existsSync(dir)) return {};
+  const out = {};
+  for (const name of readdir(dir)) {
+    if (name.endsWith('.js')) out[name] = readFile(path.join(dir, name), 'utf8');
+  }
+  return out;
+}
+
+/**
+ * A model id a repo-tracked profile's own `migrations` block declares
+ * retired, found anywhere it should no longer be: that engine's own
+ * `models.offered`, a `defaults` value, or hardcoded in `public/*.js`.
+ *
+ * Deterministic and repo-only -- unlike `findRosterDrift`'s RETIRED, this
+ * needs no live CLI or cache, because the ground truth is the profile's OWN
+ * declared retirement, not a live probe. Vacuous while every profile's
+ * `migrations` is empty (true on `main` as of #3442: every profile declares
+ * `"migrations": {}`), and starts asserting the moment any profile
+ * populates one -- the CI gate this enables is real now, not only once a
+ * fixture is hand-maintained and can go stale.
+ * @param {object} [deps] - Seams: `dataEnginesDir`, `publicDir`, fs reads.
+ * @returns {Array<{engine: string, kind: 'RETIRED', id: string, source: string}>}
+ */
+function findDeclaredRetiredIdsStillPresent(deps = {}) {
+  const repo = listEngineProfiles(deps.dataEnginesDir || DEFAULT_REPO_ENGINES_DIR, deps);
+  const publicFiles = readPublicJsFiles(deps);
+  const findings = [];
+  for (const [engine, profile] of Object.entries(repo)) {
+    const migrations = profile.migrations && typeof profile.migrations === 'object' && !Array.isArray(profile.migrations)
+      ? profile.migrations
+      : {};
+    for (const retiredId of Object.keys(migrations)) {
+      const offered = (profile.models && Array.isArray(profile.models.offered)) ? profile.models.offered : [];
+      if (offered.includes(retiredId)) {
+        findings.push({ engine, kind: 'RETIRED', id: retiredId, source: `data/engines/${engine}.json models.offered` });
+      }
+      const defaultsValues = profile.defaults && typeof profile.defaults === 'object' ? Object.values(profile.defaults) : [];
+      if (defaultsValues.includes(retiredId)) {
+        findings.push({ engine, kind: 'RETIRED', id: retiredId, source: `data/engines/${engine}.json defaults` });
+      }
+      for (const [name, text] of Object.entries(publicFiles)) {
+        if (text.includes(retiredId)) {
+          findings.push({ engine, kind: 'RETIRED', id: retiredId, source: `public/${name}` });
+        }
+      }
+    }
+  }
+  return findings;
+}
+
+/**
  * Every `claude-*`-shaped token in a text that is not currently offered and
  * not a known engine-profile id (a named variant such as
  * `claude-sonnet-reviewer` legitimately starts with `claude-` too).
@@ -356,16 +418,9 @@ function scanTextForLegacyClaudeIds(text, source, excludeIds) {
  * @returns {Array<object>}
  */
 function findLegacyClaudeVariantsInPublic(deps = {}) {
-  const dir = deps.publicDir || DEFAULT_PUBLIC_DIR;
-  const readdir = deps.readdirSync || fs.readdirSync;
-  const readFile = deps.readFileSync || fs.readFileSync;
-  const existsSync = deps.existsSync || fs.existsSync;
-  if (!existsSync(dir)) return [];
   const excludeIds = new Set([...currentClaudeOffered(deps), ...knownEngineProfileIds(deps), ...knownGeneratorIds(deps)]);
   const findings = [];
-  for (const name of readdir(dir)) {
-    if (!name.endsWith('.js')) continue;
-    const text = readFile(path.join(dir, name), 'utf8');
+  for (const [name, text] of Object.entries(readPublicJsFiles(deps))) {
     findings.push(...scanTextForLegacyClaudeIds(text, `public/${name}`, excludeIds));
   }
   return findings;
@@ -411,8 +466,13 @@ function findLegacyClaudeVariantsAcrossProjects(deps = {}) {
     const { DatabaseSync } = require('node:sqlite');
     return new DatabaseSync(p, { readonly: true });
   });
+  let db;
+  try {
+    db = openDb(dbPath);
+  } catch (err) {
+    return { findings: [], skipped: `could not open tangleclaw.db: ${err.message}` };
+  }
   let rows;
-  const db = openDb(dbPath);
   try {
     rows = db.prepare('SELECT name, path FROM projects WHERE archived = 0').all();
   } catch (err) {
@@ -459,6 +519,7 @@ function findLegacyClaudeVariants(deps = {}) {
 function computeFindings(deps = {}) {
   const cliProbes = probeInstalledClis(deps);
   const rosterDrift = findRosterDrift(deps);
+  const declaredRetired = findDeclaredRetiredIdsStillPresent(deps);
   const engineDrift = findEngineDrift(deps);
   const legacy = findLegacyClaudeVariants(deps);
   return {
@@ -466,7 +527,7 @@ function computeFindings(deps = {}) {
     cliProbes,
     findings: {
       NEW: rosterDrift.filter((f) => f.kind === 'NEW'),
-      RETIRED: rosterDrift.filter((f) => f.kind === 'RETIRED'),
+      RETIRED: [...rosterDrift.filter((f) => f.kind === 'RETIRED'), ...declaredRetired],
       LEGACY_CLAUDE_VARIANTS: legacy.findings,
       ENGINE_DRIFT: engineDrift
     },
@@ -524,6 +585,8 @@ module.exports = {
   formatReport,
   findEngineDrift,
   findRosterDrift,
+  findDeclaredRetiredIdsStillPresent,
+  readPublicJsFiles,
   findLegacyClaudeVariants,
   findLegacyClaudeVariantsInPublic,
   findLegacyClaudeVariantsInProjectConfig,

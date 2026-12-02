@@ -176,6 +176,56 @@ describe('findRosterDrift', () => {
   });
 });
 
+describe('findDeclaredRetiredIdsStillPresent (PRR-A R-Gate A, B1)', () => {
+  it('is vacuous when a profile declares no migrations, or an empty one', (t) => {
+    const repoDir = tmpDir(t);
+    writeProfile(repoDir, 'codex', { models: { offered: ['gpt-6-luna'] }, migrations: {} });
+    writeProfile(repoDir, 'grok', { models: { offered: ['grok-4.7'] } });
+    assert.deepEqual(audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir: tmpDir(t) }), []);
+  });
+
+  it('flags a declared-retired id still in models.offered', (t) => {
+    const repoDir = tmpDir(t);
+    writeProfile(repoDir, 'codex', {
+      models: { offered: ['gpt-5.4', 'gpt-6-luna'] },
+      migrations: { 'gpt-5.4': { retiredOn: '2026-11-01', replaceWith: 'gpt-6-luna' } }
+    });
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir: tmpDir(t) });
+    assert.deepEqual(findings, [{ engine: 'codex', kind: 'RETIRED', id: 'gpt-5.4', source: 'data/engines/codex.json models.offered' }]);
+  });
+
+  it('flags a declared-retired id still named in defaults', (t) => {
+    const repoDir = tmpDir(t);
+    writeProfile(repoDir, 'codex', {
+      models: { offered: ['gpt-6-luna'] },
+      defaults: { standard: 'gpt-6-luna', lightweight: 'gpt-5.4' },
+      migrations: { 'gpt-5.4': { retiredOn: '2026-11-01', replaceWith: 'gpt-6-luna' } }
+    });
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir: tmpDir(t) });
+    assert.deepEqual(findings, [{ engine: 'codex', kind: 'RETIRED', id: 'gpt-5.4', source: 'data/engines/codex.json defaults' }]);
+  });
+
+  it('flags a declared-retired id hardcoded in public/*.js, and never false-positives a clean profile', (t) => {
+    const repoDir = tmpDir(t);
+    const publicDir = tmpDir(t);
+    writeProfile(repoDir, 'antigravity', {
+      models: { offered: ['gemini-4-neon-high'] },
+      migrations: { argon: { retiredOn: '2026-12-01', replaceWith: 'gemini-4-neon-high' } }
+    });
+    fs.writeFileSync(path.join(publicDir, 'widget.js'), "const PRESETS = ['argon', 'gemini-4-neon-high'];");
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir });
+    assert.deepEqual(findings, [{ engine: 'antigravity', kind: 'RETIRED', id: 'argon', source: 'public/widget.js' }]);
+  });
+
+  it('keeps each engine\'s migrations independent of every other engine\'s catalog', (t) => {
+    const repoDir = tmpDir(t);
+    writeProfile(repoDir, 'codex', { models: { offered: ['gpt-6-luna'] }, migrations: { 'gpt-5.4': {} } });
+    writeProfile(repoDir, 'grok', { models: { offered: ['gpt-5.4'] } }); // a different engine offering the same literal string is not codex's retirement
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir: tmpDir(t) });
+    assert.deepEqual(findings, []);
+  });
+});
+
 describe('findLegacyClaudeVariants', () => {
   it('flags a hardcoded claude-* id in public/ that the current offered list has moved past', (t) => {
     const repoDir = tmpDir(t);
@@ -266,6 +316,17 @@ describe('findLegacyClaudeVariants', () => {
     assert.deepEqual(result.findings, []);
     assert.match(result.skipped, /malformed database/);
   });
+
+  it('reports, rather than throws, when the db path exists but cannot even be opened (PRR-A R-Gate A, W1)', (t) => {
+    const dbFile = path.join(tmpDir(t), 'tangleclaw.db');
+    fs.writeFileSync(dbFile, '');
+    const result = audit.findLegacyClaudeVariantsAcrossProjects({
+      dbPath: dbFile,
+      openDb: () => { throw new Error('unable to open database file'); }
+    });
+    assert.deepEqual(result.findings, []);
+    assert.match(result.skipped, /could not open tangleclaw\.db/);
+  });
 });
 
 describe('probeInstalledClis', () => {
@@ -328,5 +389,19 @@ describe('gate: this repo\'s own public/ carries no undeclared Claude id drift',
     const normalized = findings.map((f) => ({ id: f.id, source: f.source })).sort((a, b) => `${a.source}${a.id}`.localeCompare(`${b.source}${b.id}`));
     const expected = [...KNOWN_BASELINE].sort((a, b) => `${a.source}${a.id}`.localeCompare(`${b.source}${b.id}`));
     assert.deepEqual(normalized, expected);
+  });
+
+  /**
+   * The deterministic retired-ID gate (PRR-A R-Gate A, B1): no id any
+   * `data/engines/*.json` profile's own `migrations` block declares retired
+   * may still appear in that profile's `offered`/`defaults`, or in
+   * `public/*.js`. Vacuous today -- every profile on `main` declares an
+   * empty `migrations` (confirmed in the PR body) -- but it is a REAL
+   * assertion against this repo's real files, not only a unit test against
+   * a fixture, so it starts failing CI the moment any profile's migrations
+   * stops being empty and the retirement isn't actually carried through.
+   */
+  it('finds no declared-retired id still present in offered, defaults, or public/', () => {
+    assert.deepEqual(audit.findDeclaredRetiredIdsStillPresent(), []);
   });
 });
