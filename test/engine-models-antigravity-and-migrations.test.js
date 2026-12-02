@@ -440,6 +440,29 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
     return `${extra}<USER_SETTINGS_CHANGE>\nThe user changed setting \`Model Selection\` from  to ${label}. No need to comment on this change if the user doesn't ask about it.\n</USER_SETTINGS_CHANGE>`;
   }
 
+  /**
+   * A minimal, explicit Antigravity engine-profile fixture for
+   * `deps.engineProfile` (#3440 PRR finding): `_readAntigravityActiveModel`
+   * resolves a Model Selection label against the LIVE roster via
+   * `engineModels.asyncRoster(engineProfile, deps)`, and without
+   * `deps.engineProfile` it falls back to `require('./store').engines.get
+   * ('antigravity')` — a real production need (the actual launch call
+   * chain in `lib/sessions.js` never supplies `engineProfile` either, and
+   * that file is outside this car's scope), but one that makes a TEST
+   * depend on whatever `~/.tangleclaw/engines/antigravity.json` happens to
+   * hold on the machine running it. A fresh CI checkout has no such file
+   * (nothing has ever synced it there), so the implicit fallback silently
+   * returned an unusable profile and every assertion here read `null`
+   * instead of the real id — passing only on a dev machine that had
+   * already synced one. Every test below that needs the roster now
+   * injects this fixture explicitly instead of relying on ambient host
+   * state.
+   */
+  const AGY_PROFILE_FIXTURE = Object.freeze({
+    id: 'antigravity',
+    models: { flag: '--model', offered: ['gemini-4-neon-high', 'gemini-4-neon-low'], roster: { source: 'agy-models-cli' } }
+  });
+
   describe('_extractAntigravityModelSelectionLabel', () => {
     it('extracts the label from a real-shaped <USER_SETTINGS_CHANGE> block', () => {
       const label = reconciler._extractAntigravityModelSelectionLabel(Buffer.from(settingsChangeBlob('Gemini 4 Neon (High)'), 'latin1'));
@@ -510,7 +533,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       writeSummaries(tmpHome, [{ conversation_id: 'c1', workspace_uris: ['file:///project'], last_modified_time: touchedAt }]);
       writeConversation(tmpHome, 'c1', [settingsChangeBlob('Gemini 4 Neon (High)')]);
       const result = await reconciler._readAntigravityActiveModel({
-        antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster
+        antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster, engineProfile: AGY_PROFILE_FIXTURE
       });
       assert.deepEqual(result, { engine: 'antigravity', model: 'gemini-4-neon-high' });
     });
@@ -519,7 +542,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       const startedAtMs = startedAtMsAgo(1000);
       writeSummaries(tmpHome, [{ conversation_id: 'c1', workspace_uris: ['file:///other-project'], last_modified_time: new Date(startedAtMs + 500).toISOString() }]);
       writeConversation(tmpHome, 'c1', [settingsChangeBlob('Gemini 4 Neon (High)')]);
-      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster });
+      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster, engineProfile: AGY_PROFILE_FIXTURE });
       assert.equal(result, null);
     });
 
@@ -528,7 +551,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       const before = new Date(startedAtMs - 60000).toISOString();
       writeSummaries(tmpHome, [{ conversation_id: 'c1', workspace_uris: ['file:///project'], last_modified_time: before }]);
       writeConversation(tmpHome, 'c1', [settingsChangeBlob('Gemini 4 Neon (High)')]);
-      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster });
+      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster, engineProfile: AGY_PROFILE_FIXTURE });
       assert.equal(result, null);
     });
 
@@ -537,7 +560,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       writeSummaries(tmpHome, [{ conversation_id: 'pre-existing', workspace_uris: ['file:///project'], last_modified_time: new Date(startedAtMs + 500).toISOString() }]);
       writeConversation(tmpHome, 'pre-existing', [settingsChangeBlob('Gemini 4 Neon (High)')]);
       const result = await reconciler._readAntigravityActiveModel({
-        antigravityHome: tmpHome, projectPath: '/project', startedAtMs, excludeSessionIds: new Set(['pre-existing']), runAgyModels: roster
+        antigravityHome: tmpHome, projectPath: '/project', startedAtMs, excludeSessionIds: new Set(['pre-existing']), runAgyModels: roster, engineProfile: AGY_PROFILE_FIXTURE
       });
       assert.equal(result, null);
     });
@@ -546,7 +569,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       const startedAtMs = startedAtMsAgo(1000);
       writeSummaries(tmpHome, [{ conversation_id: 'c1', workspace_uris: ['file:///project'], last_modified_time: new Date(startedAtMs + 500).toISOString() }]);
       writeConversation(tmpHome, 'c1', ['ordinary turn content, no settings change']);
-      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster });
+      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster, engineProfile: AGY_PROFILE_FIXTURE });
       assert.equal(result, null);
     });
 
@@ -554,7 +577,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       const startedAtMs = startedAtMsAgo(1000);
       writeSummaries(tmpHome, [{ conversation_id: 'c1', workspace_uris: ['file:///project'], last_modified_time: new Date(startedAtMs + 500).toISOString() }]);
       writeConversation(tmpHome, 'c1', [settingsChangeBlob('Some Future Model Nobody Has Heard Of')]);
-      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster });
+      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster, engineProfile: AGY_PROFILE_FIXTURE });
       assert.equal(result, null);
     });
 
@@ -567,7 +590,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       ]);
       writeConversation(tmpHome, 'c1', [settingsChangeBlob('Gemini 4 Neon (High)')]);
       writeConversation(tmpHome, 'c2', [settingsChangeBlob('Gemini 4 Neon (Low)')]);
-      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster });
+      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster, engineProfile: AGY_PROFILE_FIXTURE });
       assert.equal(result, null);
     });
 
@@ -581,14 +604,14 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       writeConversation(tmpHome, 'c1', [settingsChangeBlob('Gemini 4 Neon (High)')]);
       writeConversation(tmpHome, 'c2', [settingsChangeBlob('Gemini 4 Neon (Low)')]);
       const result = await reconciler._readAntigravityActiveModel({
-        antigravityHome: tmpHome, projectPath: '/project', startedAtMs, engineSessionId: 'c1', runAgyModels: roster
+        antigravityHome: tmpHome, projectPath: '/project', startedAtMs, engineSessionId: 'c1', runAgyModels: roster, engineProfile: AGY_PROFILE_FIXTURE
       });
       assert.deepEqual(result, { engine: 'antigravity', model: 'gemini-4-neon-high' });
     });
 
     it('returns null when conversation_summaries.db does not exist at all (fresh install)', async () => {
       const startedAtMs = startedAtMsAgo(1000);
-      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster });
+      const result = await reconciler._readAntigravityActiveModel({ antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: roster, engineProfile: AGY_PROFILE_FIXTURE });
       assert.equal(result, null);
     });
 
@@ -597,7 +620,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       writeSummaries(tmpHome, [{ conversation_id: 'c1', workspace_uris: ['file:///project'], last_modified_time: new Date(startedAtMs + 500).toISOString() }]);
       writeConversation(tmpHome, 'c1', [settingsChangeBlob('Gemini 4 Neon (High)')]);
       const result = await reconciler._readAntigravityActiveModel({
-        antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: async () => { throw new Error('no agy'); }
+        antigravityHome: tmpHome, projectPath: '/project', startedAtMs, runAgyModels: async () => { throw new Error('no agy'); }, engineProfile: AGY_PROFILE_FIXTURE
       });
       assert.equal(result, null);
     });
@@ -628,7 +651,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       assert.equal(excludeSessionIds.has('pre-existing'), true);
       const result = await reconciler._readAntigravityActiveModel({
         antigravityHome: tmpHome, projectPath: '/project', startedAtMs, excludeSessionIds,
-        runAgyModels: async () => agyModelsStdout([['gemini-4-neon-high', 'Gemini 4 Neon (High)']])
+        runAgyModels: async () => agyModelsStdout([['gemini-4-neon-high', 'Gemini 4 Neon (High)']]), engineProfile: AGY_PROFILE_FIXTURE
       });
       assert.equal(result, null, 'the only row is the pre-existing conversation, now excluded');
     });
@@ -656,7 +679,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       writeConversation(tmpHome, 'c1', [settingsChangeBlob('Gemini 4 Neon (High)')]);
       const result = await reconciler.ANTIGRAVITY_ADAPTER.observeActiveProfile('session', {
         antigravityHome: tmpHome, projectPath: '/project', startedAtMs,
-        runAgyModels: async () => agyModelsStdout([['gemini-4-neon-high', 'Gemini 4 Neon (High)']])
+        runAgyModels: async () => agyModelsStdout([['gemini-4-neon-high', 'Gemini 4 Neon (High)']]), engineProfile: AGY_PROFILE_FIXTURE
       });
       assert.deepEqual(result, { engine: 'antigravity', model: 'gemini-4-neon-high' });
     });
@@ -675,7 +698,7 @@ describe('Antigravity profile-reconciler adapter (#3440)', () => {
       const result = await reconciler.reconcile('session:antigravity-1', 'tmux-session', {
         projectPath: '/project', startedAtMs,
         antigravityHome: tmpHome,
-        runAgyModels: async () => agyModelsStdout([['gemini-4-neon-high', 'Gemini 4 Neon (High)']])
+        runAgyModels: async () => agyModelsStdout([['gemini-4-neon-high', 'Gemini 4 Neon (High)']]), engineProfile: AGY_PROFILE_FIXTURE
       });
       assert.equal(result.ok, true);
       assert.notEqual(result.reason, 'UNSUPPORTED_ENGINE');
