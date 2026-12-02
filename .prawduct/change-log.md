@@ -118,6 +118,25 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   returns on the relaunch path. The structurally identical gap in the separate
   `outage-takeover` mode's `TERMINATE_FAILED` path is tracked at #3468
   (milestone #139/v6.8.3), not fixed here — frozen scope, per ruling.
+- #3440 PRR-A R5 CORRECTION (A682-3458-R5), resolved on top of the round above:
+  `_captureContinuityArtifactsSnapshot`'s own capture helper caught ANY error from
+  `existsSync`/`readFileSync` into the SAME "absent" result — a file that genuinely
+  exists but fails to read (a permission error, an I/O error, a race) was
+  misrecorded as never having existed, so a later rollback's `_rollbackContinuityArtifacts`
+  would `rmSync` a real pre-existing file it never actually captured. Fixed by
+  distinguishing a confirmed-absent file (`existsSync` returns `false`, a legitimate
+  fact) from a capture error (anything thrown), returning `{ok:false, error}` for the
+  latter. Per Arc's ordering addendum, the snapshot is now taken BEFORE
+  `_applyToProjectConfig` runs (previously after) — on `{ok:false}`, `switchSessionModel`
+  refuses with a new `CONTINUITY_SNAPSHOT_FAILED` code with ZERO mutation at all (no
+  config applied, no continuity write, no wrap/kill/launch), rather than applying the
+  config first and rolling it back afterward. 5 regressions added (PRR-B addendum):
+  2 injected-fs-double tests (handoff and index each failing to read) each proving
+  `CONTINUITY_SNAPSHOT_FAILED`, zero downstream calls, and the real pre-existing file
+  left byte-for-byte untouched; a byte-exact pre-existing-handoff-restoration test
+  (mirroring the existing pre-existing-index one); and explicit `SESSION_SUPERSEDED`
+  and `KILL_FAILED` continuity-cleanup tests, alongside the existing `WRAP_FAILED`/
+  `LAUNCH_FAILED` coverage.
 
 ## 2026-11-30 — Settings v6 route preservation, Bridge redesign, engine/Advisor parameters, Car V675-W1-A
 
