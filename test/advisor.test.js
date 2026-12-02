@@ -265,7 +265,10 @@ describe('Advisor (#2819)', () => {
       // live engine-models roster (already exercised separately by the
       // "refuses an unselectable model" test below).
       const fakeDeps = {
-        enginesLib: { resolveProfile: () => ({ id: 'claude' }) },
+        enginesLib: {
+          detect: () => [{ id: 'claude', available: true, path: '/usr/bin/claude' }],
+          resolveProfile: () => ({ id: 'claude' })
+        },
         engineModelsLib: { checkSelectionAsync: async () => ({ ok: true }), checkEffortSelection: () => ({ ok: true }) }
       };
       const first = await advisor.saveAdvisorSettings({ engine: 'claude', model: 'opus' }, fakeDeps);
@@ -292,6 +295,31 @@ describe('Advisor (#2819)', () => {
       const result = await advisor.saveAdvisorSettings({ model: 'claude-opus-5-5', effort: 'high' }, fakeDeps);
       assert.equal(result.ok, true, result.error);
       assert.deepEqual(result.settings, { engine: null, model: 'claude-opus-5-5', effort: 'high', autoStart: false });
+    });
+
+    it('saves a model/effort pin when the STORED engine is truthy but unsupported, falling back the same way a null engine does (#3441 PRR-A R-Gate re-review W1)', async () => {
+      // 'codex' is truthy and genuinely installed, but not in the
+      // Advisor's READ_ONLY_TOOL_FLAGS allowlist -- a configured-but-
+      // unusable engine, same as the launch path already treats it, must
+      // resolve to the SAME installed fallback ('claude') that GET
+      // /api/advisor/settings's `resolvedEngine` and the settings card's
+      // catalog fetch already use, not be validated against directly.
+      const config = store.config.load();
+      config.advisor = { engine: 'codex', model: null, effort: null, autoStart: false };
+      store.config.save(config);
+      const fakeDeps = {
+        enginesLib: {
+          detect: () => [{ id: 'claude', available: true, path: '/usr/bin/claude' }, { id: 'codex', available: true, path: '/usr/bin/codex' }],
+          resolveProfile: (id) => (id === 'claude' ? { id: 'claude' } : { id })
+        },
+        engineModelsLib: {
+          checkSelectionAsync: async (profile, modelId) => (profile && profile.id === 'claude' && modelId === 'claude-opus-5-5' ? { ok: true } : { ok: false, code: 'MODEL_NOT_OFFERED', reason: 'not offered for this profile' }),
+          checkEffortSelection: () => ({ ok: true })
+        }
+      };
+      const result = await advisor.saveAdvisorSettings({ model: 'claude-opus-5-5', effort: 'high' }, fakeDeps);
+      assert.equal(result.ok, true, result.error);
+      assert.deepEqual(result.settings, { engine: 'codex', model: 'claude-opus-5-5', effort: 'high', autoStart: false });
     });
   });
 

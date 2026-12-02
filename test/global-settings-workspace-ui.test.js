@@ -339,6 +339,40 @@ describe('saveGlobalSettings() does not erase defaultModel/defaultEffort before 
   });
 });
 
+/*
+ * #3441 PRR-A R-Gate re-review W2: on an engine change, `_renderModelEffortPicker`
+ * must clear the PREVIOUS engine's Model/Effort selects SYNCHRONOUSLY, before
+ * its own async catalog fetch resolves -- otherwise a quick save mid-fetch
+ * can pair the newly-selected engine with the old engine's stale model/effort
+ * values (still present in the DOM) and fail validation, or worse, silently
+ * persist a mismatched pair. Lifted and RUN against a fake document/api,
+ * inspecting `body.innerHTML` in the synchronous window before the fake
+ * `api()` call's promise is allowed to resolve.
+ */
+describe('_renderModelEffortPicker clears stale selects before its async catalog fetch resolves (#3441 PRR-A R-Gate re-review W2)', () => {
+  it('replaces the previous engine\'s Model/Effort selects with a loading placeholder before awaiting the new catalog', async () => {
+    const src = fs.readFileSync(UI_PATH, 'utf8');
+    const fn = liftDeclaration(src, 'async function _renderModelEffortPicker(');
+    const effortSrc = liftDeclaration(src, 'async function _renderEffortSelect(');
+    const body = { innerHTML: '<select id="gsDefaultModel"><option value="codex-old-model" selected>Old</option></select>' };
+    const makeNode = (id) => ({ id, innerHTML: '', value: '', _listeners: {}, addEventListener(type, fn) { this._listeners[type] = fn; } });
+    const nodes = { gsDefaultModelEffortBody: body, gsDefaultModel: makeNode('gsDefaultModel'), gsDefaultEffortBody: makeNode('gsDefaultEffortBody') };
+    let resolveFetch;
+    const fetchGate = new Promise((resolve) => { resolveFetch = resolve; });
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    const apiImpl = async (url) => { await fetchGate; return { models: [] }; };
+    const fn2 = new Function('document', 'api', 'esc', `${effortSrc}\n${fn}\nreturn _renderModelEffortPicker;`)(docStub, apiImpl, (s) => s);
+    const pending = fn2('gsDefaultModelEffortBody', 'gsDefault', 'claude', null, null);
+    // The synchronous portion of the async function (everything up to its
+    // first `await`) has already run by the time `fn2(...)` returns a
+    // promise -- this is the exact window a quick save could land in.
+    assert.doesNotMatch(body.innerHTML, /codex-old-model/, 'the previous engine\'s stale select must not survive into the fetch window');
+    assert.match(body.innerHTML, /Loading/);
+    resolveFetch();
+    await pending;
+  });
+});
+
 describe('closeGlobalSettings() drops the deep-link hash on close (#3319)', () => {
   it('clears the hash when one was set, leaving the rest of the URL untouched', () => {
     const src = fs.readFileSync(UI_PATH, 'utf8');

@@ -5628,6 +5628,14 @@ async function _renderModelEffortPicker(bodyId, idPrefix, engineId, currentModel
     body.innerHTML = '<div class="form-hint">Choose an engine to see its model/effort roster.</div>';
     return;
   }
+  // #3441 PRR-A R-Gate re-review W2: cleared SYNCHRONOUSLY, before the
+  // catalog fetch below, so a previous engine's now-stale Model/Effort
+  // selects (and their ids) are gone for the whole async window, not just
+  // once the new roster resolves -- a quick Save mid-fetch then correctly
+  // omits these fields (same "absent means not loaded yet" contract the
+  // PRR-B B2 fix already gives `saveGlobalSettings`) instead of pairing
+  // the new engine with the OLD engine's model/effort.
+  body.innerHTML = '<div class="form-hint">Loading…</div>';
   const models = await api(`/api/engines/${encodeURIComponent(engineId)}/models`);
   const rows = models && Array.isArray(models.models) ? models.models : [];
   const modelOptions = '<option value="">(engine default)</option>'
