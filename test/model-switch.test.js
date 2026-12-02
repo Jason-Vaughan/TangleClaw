@@ -1357,6 +1357,65 @@ describe('lib/model-switch — switchSessionModel', () => {
     assert.equal(store.projects.get(project.id).engineId, 'claude', 'engine must NOT be switched when termination failed');
   });
 
+  // #3468: the gap the boundary-mode relaunch already closed (#3440 PRR-A
+  // R4 BLOCKING 1 / PRR-B R5 addendum, mirrored two tests above this one
+  // for the recovery path) existed for outage-takeover too: TERMINATE_FAILED
+  // left the handoff/index this SAME attempt had just written on disk,
+  // naming an outage takeover that never actually happened.
+  it('outage-takeover: TERMINATE_FAILED leaves no stale handoff or continuity index behind, when neither existed before', async () => {
+    initRepo(projectPath, ['-q']);
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectPath });
+    fs.writeFileSync(path.join(projectPath, 'committed.txt'), 'a\n');
+    execFileSync('git', ['add', '-A'], { cwd: projectPath });
+    execFileSync('git', ['commit', '-q', '-m', 'initial'], { cwd: projectPath });
+
+    store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover'
+    }, { ...target(), branchTimestamp: () => 8888, killSession: () => ({ error: 'tmux has-session: no server running' }) });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'TERMINATE_FAILED');
+    assert.equal(fs.existsSync(path.join(projectPath, '.tangleclaw', 'outage-handoff.json')), false,
+      'a failed termination must not leave a stale handoff naming a takeover that never happened');
+    assert.equal(continuity.readIndex(projectPath), null,
+      'a failed termination must not leave a stale continuity index a later launch could read back as this takeover having happened');
+  });
+
+  it('outage-takeover: TERMINATE_FAILED restores a PRE-EXISTING handoff and continuity index to their exact prior bytes, not wiped or clobbered', async () => {
+    initRepo(projectPath, ['-q']);
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectPath });
+    fs.writeFileSync(path.join(projectPath, 'committed.txt'), 'a\n');
+    execFileSync('git', ['add', '-A'], { cwd: projectPath });
+    execFileSync('git', ['commit', '-q', '-m', 'initial'], { cwd: projectPath });
+
+    // A real prior record -- e.g. an earlier, unrelated wrap or switch --
+    // this attempt's own write (then rollback) must not clobber or wipe.
+    continuity.writeIndex(projectPath, {
+      currentState: 'A real prior session state, unrelated to this outage takeover attempt.',
+      nextAction: 'Resume the prior plan.',
+      freshness: { sha: 'def456', branch: 'feat/prior-work', writtenAt: new Date().toISOString(), tier: 'wrap' }
+    });
+    const indexBefore = fs.readFileSync(continuity.indexPath(projectPath), 'utf8');
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'outage-handoff.json');
+    const handoffBefore = JSON.stringify({ project: project.name, mode: 'outage-takeover', appliedEngine: 'claude', appliedModel: 'claude-sonnet-5', writtenAt: new Date().toISOString() }, null, 2) + '\n';
+    fs.writeFileSync(handoffPath, handoffBefore);
+
+    store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover'
+    }, { ...target(), branchTimestamp: () => 7777, killSession: () => ({ error: 'tmux has-session: no server running' }) });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'TERMINATE_FAILED');
+    assert.equal(fs.readFileSync(handoffPath, 'utf8'), handoffBefore,
+      'a pre-existing handoff must be restored byte-for-byte, not left on this failed attempt\'s own overwrite');
+    assert.equal(fs.readFileSync(continuity.indexPath(projectPath), 'utf8'), indexBefore,
+      'a pre-existing index must be restored byte-for-byte, not wiped nor left on this failed attempt\'s own overwrite');
+  });
+
   // PRR-A R-Gate R5 finding 2 (PR #3237): outage-takeover's own
   // _applyToProjectConfig call (after the kill already succeeded) gets
   // the SAME raw-byte rollback as boundary mode — a partial write that
