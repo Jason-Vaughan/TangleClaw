@@ -205,14 +205,25 @@ describe('lib/advisor.js: runAdvisorTurn, the server-mediated single-turn respon
     assert.equal(result.text, 'hello from Morpheus');
   });
 
-  it('kills the child and fails closed with a typed code on timeout', async () => {
+  it('kills the child and fails closed with a typed code on timeout, waiting for the real process exit before resolving (#3444 R-Gate N1)', async () => {
     let killed = false;
-    const spawnFn = () => ({
-      stdout: { on: () => {} }, stderr: { on: () => {} },
-      stdin: { write: () => {}, end: () => {} },
-      on: () => {},
-      kill: () => { killed = true; return true; }
-    });
+    const spawnFn = () => {
+      const handlers = {};
+      return {
+        stdout: { on: () => {} }, stderr: { on: () => {} },
+        stdin: { write: () => {}, end: () => {} },
+        on: (ev, cb) => { handlers[ev] = cb; },
+        // The real OS does not reap a SIGKILLed process instantly -- this
+        // fake models that gap explicitly, so the test only passes if
+        // runAdvisorTurn genuinely waits for `close`, not merely for
+        // `kill()` having been called.
+        kill: () => {
+          killed = true;
+          setTimeout(() => { if (handlers.close) handlers.close(null); }, 10);
+          return true;
+        }
+      };
+    };
     const result = await advisor.runAdvisorTurn('hi', { home: tmpDir, enginesLib: AVAILABLE_ENGINES, spawnFn, timeoutMs: 20 });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'ADVISOR_TURN_TIMEOUT');
