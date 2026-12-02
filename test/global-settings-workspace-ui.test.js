@@ -150,8 +150,15 @@ describe('openGlobalSettings() re-bucketing and the new storage field (#3319)', 
     // template, so its id literal lives in THAT function's own source, not
     // openGlobalSettings's — saveGlobalSettings's own test below already
     // covers that the Save handler still reads it.
+    //
+    // gsDefaultEngine moved out of this template and into the "Global
+    // Project Defaults" card (#3441), loaded by _loadGlobalDefaultsCard()
+    // the same deferred-container way gsEngineSettingsContainer already
+    // works — gsGlobalDefaultsCard is that container's own id, present
+    // here same as gsEngineSettingsContainer is; saveGlobalSettings still
+    // reads #gsDefaultEngine by id regardless of which function rendered it.
     const existingIds = [
-      'gsTheme', 'gsPeekMode', 'gsChimeMuted', 'gsDefaultEngine', 'gsProjectsDir',
+      'gsTheme', 'gsPeekMode', 'gsChimeMuted', 'gsGlobalDefaultsCard', 'gsProjectsDir',
       'gsPortScannerEnabled', 'gsPortScannerInterval', 'gsStripAiCoauthors',
       'gsServiceTokenEnabled', 'gsBindAllInterfaces',
       'gsOperatorBridgeSection', 'gsBridgeStepUpSection', 'gsBridgeSettingsSection',
@@ -260,6 +267,109 @@ describe('saveGlobalSettings() sends the storage threshold under its canonical n
     ]) {
       assert.match(fn, new RegExp(key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     }
+  });
+});
+
+/*
+ * #3441 PRR-B R-Gate FINAL B2: the Engines & Quotas model/effort picker
+ * renders asynchronously (its own engine-catalog fetch), so Save is
+ * reachable before `#gsDefaultModel`/`#gsDefaultEffort` exist. Lifted and
+ * RUN (not just source-pinned) against a minimal fake document, because the
+ * bug is a runtime behavior (what the PATCH body actually contains when a
+ * select is absent), not a shape a regex over the source could prove.
+ */
+describe('saveGlobalSettings() does not erase defaultModel/defaultEffort before the async picker has loaded (#3441 PRR-B R-Gate FINAL B2)', () => {
+  function makeEl(overrides = {}) {
+    return { value: '', checked: false, disabled: false, dataset: {}, trim() { return this.value; }, ...overrides };
+  }
+
+  /**
+   * Run the real `saveGlobalSettings` against a fake document, optionally
+   * including the model/effort selects (simulating the picker having
+   * finished loading), and capture the PATCH body `apiMutate` received.
+   * @param {boolean} pickerLoaded
+   * @returns {Promise<object>} The patch body.
+   */
+  async function runSave(pickerLoaded) {
+    const src = fs.readFileSync(UI_PATH, 'utf8');
+    const fn = liftDeclaration(src, 'async function saveGlobalSettings(');
+    const nodes = {
+      gsPortScannerInterval: makeEl({ value: '60' }),
+      gsStorageWarningThresholdPct: makeEl({ value: '85' }),
+      gsTheme: makeEl({ value: 'dark' }),
+      gsPeekMode: makeEl({ value: 'hover' }),
+      gsChimeMuted: makeEl({ checked: false }),
+      gsDefaultEngine: makeEl({ value: 'claude' }),
+      gsProjectsDir: makeEl({ value: '/projects' }),
+      gsPortScannerEnabled: makeEl({ checked: true }),
+      gsStripAiCoauthors: makeEl({ checked: false }),
+      gsServiceTokenEnabled: makeEl({ checked: false }),
+      gsTailscaleMode: makeEl({ checked: false }),
+      gsBindAllInterfaces: null
+    };
+    if (pickerLoaded) {
+      nodes.gsDefaultModel = makeEl({ value: 'claude-opus-5-5' });
+      nodes.gsDefaultEffort = makeEl({ value: 'high' });
+    }
+    let sentPatch = null;
+    const sandbox = {
+      document: { getElementById: (id) => (Object.prototype.hasOwnProperty.call(nodes, id) ? nodes[id] : null) },
+      apiMutate: async (url, method, patch) => { sentPatch = patch; return { config: {}, warnings: [] }; },
+      state: { config: {} },
+      applyTheme: () => {},
+      showToast: () => {},
+      closeGlobalSettings: () => {}
+    };
+    const fullFn = new Function(...Object.keys(sandbox), `${fn}\nreturn saveGlobalSettings;`)(...Object.values(sandbox));
+    await fullFn();
+    return sentPatch;
+  }
+
+  it('omits defaultModel/defaultEffort entirely while the picker has not rendered its selects yet', async () => {
+    const patch = await runSave(false);
+    assert.equal(Object.prototype.hasOwnProperty.call(patch, 'defaultModel'), false,
+      'an absent select must not be sent as null, which would erase a saved default');
+    assert.equal(Object.prototype.hasOwnProperty.call(patch, 'defaultEffort'), false);
+  });
+
+  it('sends the operator\'s real choice once the picker has rendered', async () => {
+    const patch = await runSave(true);
+    assert.equal(patch.defaultModel, 'claude-opus-5-5');
+    assert.equal(patch.defaultEffort, 'high');
+  });
+});
+
+/*
+ * #3441 PRR-A R-Gate re-review W2: on an engine change, `_renderModelEffortPicker`
+ * must clear the PREVIOUS engine's Model/Effort selects SYNCHRONOUSLY, before
+ * its own async catalog fetch resolves -- otherwise a quick save mid-fetch
+ * can pair the newly-selected engine with the old engine's stale model/effort
+ * values (still present in the DOM) and fail validation, or worse, silently
+ * persist a mismatched pair. Lifted and RUN against a fake document/api,
+ * inspecting `body.innerHTML` in the synchronous window before the fake
+ * `api()` call's promise is allowed to resolve.
+ */
+describe('_renderModelEffortPicker clears stale selects before its async catalog fetch resolves (#3441 PRR-A R-Gate re-review W2)', () => {
+  it('replaces the previous engine\'s Model/Effort selects with a loading placeholder before awaiting the new catalog', async () => {
+    const src = fs.readFileSync(UI_PATH, 'utf8');
+    const fn = liftDeclaration(src, 'async function _renderModelEffortPicker(');
+    const effortSrc = liftDeclaration(src, 'async function _renderEffortSelect(');
+    const body = { innerHTML: '<select id="gsDefaultModel"><option value="codex-old-model" selected>Old</option></select>' };
+    const makeNode = (id) => ({ id, innerHTML: '', value: '', _listeners: {}, addEventListener(type, fn) { this._listeners[type] = fn; } });
+    const nodes = { gsDefaultModelEffortBody: body, gsDefaultModel: makeNode('gsDefaultModel'), gsDefaultEffortBody: makeNode('gsDefaultEffortBody') };
+    let resolveFetch;
+    const fetchGate = new Promise((resolve) => { resolveFetch = resolve; });
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    const apiImpl = async (url) => { await fetchGate; return { models: [] }; };
+    const fn2 = new Function('document', 'api', 'esc', `${effortSrc}\n${fn}\nreturn _renderModelEffortPicker;`)(docStub, apiImpl, (s) => s);
+    const pending = fn2('gsDefaultModelEffortBody', 'gsDefault', 'claude', null, null);
+    // The synchronous portion of the async function (everything up to its
+    // first `await`) has already run by the time `fn2(...)` returns a
+    // promise -- this is the exact window a quick save could land in.
+    assert.doesNotMatch(body.innerHTML, /codex-old-model/, 'the previous engine\'s stale select must not survive into the fetch window');
+    assert.match(body.innerHTML, /Loading/);
+    resolveFetch();
+    await pending;
   });
 });
 

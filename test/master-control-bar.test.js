@@ -956,7 +956,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
     const settingsComponent = G.tcCreateMasterSettings({
       api: async () => null, apiMutate: async () => null,
       esc: (v) => String(v), buildEngineOptions: () => '', state: { engines: [] },
-      document: { getElementById: () => body, querySelector: () => null }
+      document: { getElementById: (id) => (id === 'masterSettingsBody' ? body : null), querySelector: () => null }
     });
     const body = { innerHTML: '' };
     settingsComponent.renderBody({
@@ -1544,7 +1544,7 @@ describe('#755 both surfaces drive the live toggle, and neither grows a timer', 
     const component = G.tcCreateMasterSettings({
       api: async () => null, apiMutate: async () => null,
       esc: (v) => String(v), buildEngineOptions: () => '', state: { engines: [] },
-      document: { getElementById: () => body, querySelector: () => null }
+      document: { getElementById: (id) => (id === 'masterSettingsBody' ? body : null), querySelector: () => null }
     });
     component.renderBody({
       accessLevel: 'read-only', accessLevels: ['read-only', 'suggest', 'write'],

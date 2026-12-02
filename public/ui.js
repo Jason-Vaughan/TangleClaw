@@ -5579,14 +5579,202 @@ async function _loadEngineEffortSelector(engineId, modelId) {
     <select class="form-select" id="gsEngineEffortSelect">${effortOptions}</select>`;
 }
 
-/** Lightweight model presets offered for the Advisor (#3419). */
-const ADVISOR_MODEL_PRESETS = ['claude-haiku-4-5', 'haiku', 'claude-sonnet-4-6', 'sonnet', 'grok-4.7', 'gpt-5.4-mini'];
+/**
+ * The "Global Project Defaults" card inside Engines & Quotas (#3441) — the
+ * default engine every NEW project launch inherits, moved here from General
+ * & Server so all three default cards (Global / Admin Fleet / Advisor) live
+ * together, plus (#3441, Architect Ruling A683-3441-2) the global
+ * `defaultModel`/`defaultEffort` fallback every new launch uses when
+ * neither a one-shot override nor the project's own selection supplies
+ * one (`lib/sessions.js#launchSession`'s third precedence tier). The
+ * model/effort picker is re-fetched whenever the engine select changes,
+ * since the roster is per-engine.
+ * @returns {void}
+ */
+function _loadGlobalDefaultsCard() {
+  const card = document.getElementById('gsGlobalDefaultsCard');
+  if (!card) return;
+  const c = state.config || {};
+  const engineOpts = buildEngineOptions(state.engines, c.defaultEngine || '');
+  card.innerHTML = `
+    <label class="form-label" for="gsDefaultEngine">Default engine</label>
+    <select class="form-select" id="gsDefaultEngine">${engineOpts}</select>
+    <div class="form-hint">The model/effort below apply only when a project has no engine of its own that disagrees — picking a different engine here resets them.</div>
+    <div id="gsDefaultModelEffortBody"></div>`;
+  const engineSelect = document.getElementById('gsDefaultEngine');
+  const loadPicker = () => _renderModelEffortPicker('gsDefaultModelEffortBody', 'gsDefault', engineSelect.value, c.defaultModel || null, c.defaultEffort || null);
+  engineSelect.addEventListener('change', loadPicker);
+  loadPicker();
+}
+
+/**
+ * A cascading Model + reasoning-Effort picker pair (#3441), shared by the
+ * Global/Admin/Advisor default cards: fed from the given engine's live
+ * model and effort catalog routes, the same ones
+ * `_loadEngineModelEffortPanel` already uses for the per-engine inventory
+ * section. A falsy `engineId` renders nothing selectable -- there is no
+ * roster to fetch without one.
+ * @param {string} bodyId - id of the container element to render into
+ * @param {string} idPrefix - unique DOM id prefix for this picker's own controls
+ * @param {string} engineId
+ * @param {string|null} currentModel
+ * @param {string|null} currentEffort
+ * @returns {Promise<void>}
+ */
+async function _renderModelEffortPicker(bodyId, idPrefix, engineId, currentModel, currentEffort) {
+  const body = document.getElementById(bodyId);
+  if (!body) return;
+  if (!engineId) {
+    body.innerHTML = '<div class="form-hint">Choose an engine to see its model/effort roster.</div>';
+    return;
+  }
+  // #3441 PRR-A R-Gate re-review W2: cleared SYNCHRONOUSLY, before the
+  // catalog fetch below, so a previous engine's now-stale Model/Effort
+  // selects (and their ids) are gone for the whole async window, not just
+  // once the new roster resolves -- a quick Save mid-fetch then correctly
+  // omits these fields (same "absent means not loaded yet" contract the
+  // PRR-B B2 fix already gives `saveGlobalSettings`) instead of pairing
+  // the new engine with the OLD engine's model/effort.
+  body.innerHTML = '<div class="form-hint">Loading…</div>';
+  const models = await api(`/api/engines/${encodeURIComponent(engineId)}/models`);
+  const rows = models && Array.isArray(models.models) ? models.models : [];
+  const modelOptions = '<option value="">(engine default)</option>'
+    + rows.map((m) => `<option value="${esc(m.id)}"${m.id === currentModel ? ' selected' : ''}${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
+  body.innerHTML = `
+    <label class="form-label" for="${idPrefix}Model">Model</label>
+    <select class="form-select" id="${idPrefix}Model">${modelOptions}</select>
+    <div id="${idPrefix}EffortBody"></div>`;
+  const modelSelect = document.getElementById(`${idPrefix}Model`);
+  const loadEffort = (keepCurrent) => _renderEffortSelect(idPrefix, engineId, modelSelect.value, keepCurrent ? currentEffort : null);
+  modelSelect.addEventListener('change', () => loadEffort(false));
+  await loadEffort(true);
+}
+
+/**
+ * The reasoning-effort half of `_renderModelEffortPicker`, re-read every
+ * time the model changes since a `perModel` engine's levels depend on
+ * which model is selected (same reasoning as `_loadEngineEffortSelector`).
+ * @param {string} idPrefix
+ * @param {string} engineId
+ * @param {string} modelId
+ * @param {string|null} currentEffort
+ * @returns {Promise<void>}
+ */
+async function _renderEffortSelect(idPrefix, engineId, modelId, currentEffort) {
+  const body = document.getElementById(`${idPrefix}EffortBody`);
+  if (!body) return;
+  const effort = await api(`/api/engines/${encodeURIComponent(engineId)}/effort?model=${encodeURIComponent(modelId || '')}`);
+  const levels = effort && Array.isArray(effort.levels) ? effort.levels : [];
+  if (!levels.length) {
+    body.innerHTML = '';
+    return;
+  }
+  const effortOptions = '<option value="">(model default)</option>'
+    + levels.map((lvl) => `<option value="${esc(lvl.id)}"${lvl.id === currentEffort ? ' selected' : ''}${lvl.available ? '' : ' disabled'}>${esc(lvl.label)}${lvl.available ? '' : ' (unavailable)'}</option>`).join('');
+  body.innerHTML = `
+    <label class="form-label" for="${idPrefix}Effort">Reasoning effort</label>
+    <select class="form-select" id="${idPrefix}Effort">${effortOptions}</select>`;
+}
+
+/**
+ * The "Admin Fleet Defaults" card (#3441): the utility seats' policy is
+ * fixed in `lib/admin-utility-seats.js` (the minimum model tier, low
+ * reasoning effort, automatic self-healing) and not operator-configurable
+ * at all, so it stays plain description. Admin-PM's own model/effort pin
+ * (`lib/master.js#masterSettings()`'s `model`/`effort` fields, Architect
+ * Ruling A683-3441-2) is configured from the EXISTING Master Settings
+ * modal instead of a second picker here -- that modal already owns
+ * Admin-PM's engine/launch-mode/scope, and duplicating the same field in
+ * two places risks the two going stale against each other.
+ * @returns {void}
+ */
+function _loadAdminFleetDefaultsCard() {
+  const card = document.getElementById('gsAdminFleetDefaultsCard');
+  if (!card) return;
+  card.innerHTML = `
+    <div class="form-hint"><strong>Admin-PM</strong> model/effort is pinned from Master Settings, alongside its
+      engine, launch mode and scope. <button type="button" class="btn btn-small" id="gsOpenMasterSettingsBtn">Open Master Settings &rarr;</button></div>
+    <div class="form-hint"><strong>Admin utility seats</strong> (Admin-Claude/Codex/AGY/Grok) are pinned to the
+      minimum model tier at low reasoning effort, with automatic self-healing enabled. This policy is fixed
+      and not operator-configurable.</div>`;
+  const openBtn = document.getElementById('gsOpenMasterSettingsBtn');
+  if (openBtn) openBtn.addEventListener('click', () => { closeGlobalSettings(); masterSettings.open(); });
+}
+
+/**
+ * The sunset-recovery banner (#3441): every live session `GET
+ * /api/engines/catalog/sunset-alerts` currently flags as suspected of
+ * running a retired model. "Remap & Relaunch" is genuinely one click --
+ * `attemptModelRetirementRecovery` resolves and confirms a replacement
+ * model itself. "Live-Switch Model" is not: `switchSessionModel` always
+ * needs an explicit target, so this expands a compact, same-engine Model
+ * picker inline rather than guessing one.
+ * @returns {Promise<void>}
+ */
+async function _loadSunsetAlertsBanner() {
+  const banner = document.getElementById('gsSunsetAlertsBanner');
+  if (!banner) return;
+  const data = await api('/api/engines/catalog/sunset-alerts');
+  const alerts = data && Array.isArray(data.alerts) ? data.alerts : [];
+  if (!alerts.length) {
+    banner.innerHTML = '';
+    return;
+  }
+  banner.innerHTML = alerts.map((a, i) => `
+    <div class="form-hint gs-sunset-alert">
+      <strong>${esc(a.projectName)}</strong> may be running a retired model${a.modelRetirementMatch ? ` (<code>${esc(a.modelRetirementMatch)}</code>)` : ''}.
+      <button type="button" class="btn btn-small gs-sunset-live-switch-toggle" data-idx="${i}">⚡ Live-Switch Model</button>
+      <button type="button" class="btn btn-small gs-sunset-remap" data-project="${esc(a.projectName)}">🔄 Remap &amp; Relaunch</button>
+      <div class="form-group" id="gsSunsetLiveSwitch${i}" hidden></div>
+    </div>`).join('');
+
+  alerts.forEach((a, i) => {
+    const toggle = banner.querySelector(`.gs-sunset-live-switch-toggle[data-idx="${i}"]`);
+    const slot = document.getElementById(`gsSunsetLiveSwitch${i}`);
+    toggle.addEventListener('click', async () => {
+      const opening = slot.hidden;
+      slot.hidden = !opening;
+      if (!opening || slot.dataset.loaded) return;
+      slot.dataset.loaded = '1';
+      const models = await api(`/api/engines/${encodeURIComponent(a.engineId)}/models`);
+      const rows = models && Array.isArray(models.models) ? models.models : [];
+      const modelOpts = rows.map((m) => `<option value="${esc(m.id)}"${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
+      slot.innerHTML = `
+        <select class="form-select" id="gsSunsetLiveSwitchModel${i}">${modelOpts}</select>
+        <button type="button" class="btn btn-small" id="gsSunsetLiveSwitchApply${i}">Apply</button>
+        <div class="form-hint" id="gsSunsetLiveSwitchHint${i}" aria-live="polite"></div>`;
+      document.getElementById(`gsSunsetLiveSwitchApply${i}`).addEventListener('click', async () => {
+        const hint = document.getElementById(`gsSunsetLiveSwitchHint${i}`);
+        const model = document.getElementById(`gsSunsetLiveSwitchModel${i}`).value;
+        const result = await apiMutate(`/api/sessions/${encodeURIComponent(a.projectName)}/switch-model`, 'POST', { engine: a.engineId, model });
+        if (result) _loadSunsetAlertsBanner();
+        else hint.textContent = api.lastError || 'Could not switch.';
+      });
+    });
+  });
+  banner.querySelectorAll('.gs-sunset-remap').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const result = await apiMutate(`/api/sessions/${encodeURIComponent(btn.dataset.project)}/recover-retired-model`, 'POST', {});
+      if (result) {
+        _loadSunsetAlertsBanner();
+      } else {
+        btn.disabled = false;
+        btn.textContent = `Could not recover: ${api.lastError || 'unknown error'}`;
+      }
+    });
+  });
+}
 
 /**
  * The Advisor (Morpheus 🕶️ / Discord AI) quick-config card, right inside
- * Engines & Quotas (#3419): a lightweight sub-model preset picker plus the
- * Discord Advisor's current running status, so the operator can pick a
- * lightweight model for it with one click.
+ * Engines & Quotas (#3441, replacing #3419's hardcoded `ADVISOR_MODEL_
+ * PRESETS` array): a live Model+Effort picker fed from the Advisor's own
+ * configured engine's real catalog (`_renderModelEffortPicker`, the same
+ * helper the Global Defaults card uses), plus the Discord Advisor's
+ * current running status. Reasoning effort is now backed end-to-end
+ * (`lib/advisor.js#advisorSettings()`'s `effort` field, Architect Ruling
+ * A683-3441-2), so this is no longer model-only.
  * @returns {Promise<void>}
  */
 async function _loadAdvisorQuickConfigCard() {
@@ -5597,23 +5785,33 @@ async function _loadAdvisorQuickConfigCard() {
     card.innerHTML = `<div class="form-hint">Could not load Advisor settings: ${esc(api.lastError || 'unknown error')}</div>`;
     return;
   }
-  const current = settings.model || '';
-  const presetOptions = ADVISOR_MODEL_PRESETS.map((id) => `<option value="${esc(id)}"${id === current ? ' selected' : ''}>${esc(id)}</option>`).join('');
+  // #3441 PRR-B R-Gate FINAL B1: `resolvedEngine` is the exact engine
+  // `saveAdvisorSettings` validates a model/effort against when none is
+  // pinned (`lib/advisor.js#_resolveAdvisorEngineId`'s own installed-engine
+  // fallback) -- fetching the catalog for that SAME engine is what makes a
+  // model picked from it always validate on save. 'claude' is a last-resort
+  // fallback only for an older server payload missing the field.
+  const engineId = settings.resolvedEngine || settings.engine || 'claude';
   const statusText = status && status.exists === true ? 'running' : status && status.exists === false ? 'not running' : 'unknown';
   card.innerHTML = `
     <div class="form-label">Advisor (Morpheus 🕶️ / Discord AI)</div>
     <div class="form-hint">Status: ${esc(statusText)}.</div>
-    <label class="form-label" for="gsAdvisorModelPreset">Lightweight model</label>
-    <input type="text" class="form-input" id="gsAdvisorModelPreset" list="gsAdvisorModelPresetList" value="${esc(current)}">
-    <datalist id="gsAdvisorModelPresetList">${presetOptions}</datalist>
+    <div id="gsAdvisorModelEffortBody"></div>
     <button type="button" class="btn btn-small" id="gsAdvisorModelPresetSaveBtn">Save</button>
     <div class="form-hint" id="gsAdvisorModelPresetHint" aria-live="polite"></div>`;
+  await _renderModelEffortPicker('gsAdvisorModelEffortBody', 'gsAdvisor', engineId, settings.model || null, settings.effort || null);
   const saveBtn = document.getElementById('gsAdvisorModelPresetSaveBtn');
   saveBtn.addEventListener('click', async () => {
-    const input = document.getElementById('gsAdvisorModelPreset');
     const hint = document.getElementById('gsAdvisorModelPresetHint');
-    const result = await apiMutate('/api/advisor/settings', 'POST', { model: input.value.trim() || null });
-    hint.textContent = result ? 'Saved — takes effect on the Advisor\'s next launch.' : (api.lastError || 'Could not save.');
+    const modelSel = document.getElementById('gsAdvisorModel');
+    const effortSel = document.getElementById('gsAdvisorEffort');
+    const result = await apiMutate('/api/advisor/settings', 'POST', {
+      model: (modelSel && modelSel.value) || null,
+      effort: (effortSel && effortSel.value) || null
+    });
+    hint.textContent = result
+      ? `Saved — takes effect on the Advisor's next launch.${result.warning ? ` ${result.warning}` : ''}`
+      : (api.lastError || 'Could not save.');
   });
 }
 
@@ -6078,10 +6276,6 @@ function openGlobalSettings() {
 
     <div class="gs-section-label">Project Defaults</div>
     <div class="form-group">
-      <label class="form-label" for="gsDefaultEngine">Default engine</label>
-      <select class="form-select" id="gsDefaultEngine">${engineOpts}</select>
-    </div>
-    <div class="form-group">
       <label class="form-label" for="gsProjectsDir">Projects directory</label>
       <input type="text" class="form-input" id="gsProjectsDir" value="${esc(c.projectsDir || '~/Projects')}"
              autocomplete="off" autocorrect="off" spellcheck="false">
@@ -6235,7 +6429,32 @@ function openGlobalSettings() {
     </section>
 
     <section class="gs-category-section" data-gs-category="engines" aria-label="Engines &amp; Quotas" hidden>
-    <div class="gs-section-label">Engine Settings</div>
+    <div class="form-hint">
+      These are <strong>global defaults</strong>, applied when a new project or utility seat
+      launches. A project's own setting, or a live session's own model switch, always overrides
+      the default shown here — changing a default below never alters an already-running session.
+    </div>
+    <div class="form-group" id="gsSunsetAlertsBanner"></div>
+
+    <div class="gs-section-label">Global Project Defaults</div>
+    <div class="form-group" id="gsGlobalDefaultsCard">
+      <div class="form-hint">Loading…</div>
+    </div>
+
+    <div class="gs-section-label">Admin Fleet Defaults</div>
+    <div class="form-group" id="gsAdminFleetDefaultsCard">
+      <div class="form-hint">Loading…</div>
+    </div>
+
+    <div class="gs-section-label">Advisor (Morpheus 🕶️) Defaults</div>
+    <div class="form-group" id="gsAdvisorQuickConfigCard"></div>
+    <div class="form-group" id="gsAdvisorPolicyCard"></div>
+
+    <div class="gs-section-label">Engine Inventory</div>
+    <div class="form-group">
+      <button type="button" class="btn btn-small" id="gsRefreshModelsBtn">Refresh Models</button>
+      <div class="form-hint" id="gsRefreshModelsHint" aria-live="polite"></div>
+    </div>
     <div class="form-group" id="gsEngineSettingsContainer">
       <div class="form-hint">Loading engine inventory…</div>
     </div>
@@ -6312,6 +6531,27 @@ function openGlobalSettings() {
   _loadAccountSection();
   _loadRecoveryCodesSection();
   _loadEngineInventorySection();
+  _loadGlobalDefaultsCard();
+  _loadAdminFleetDefaultsCard();
+  _loadSunsetAlertsBanner();
+  const refreshModelsBtn = document.getElementById('gsRefreshModelsBtn');
+  if (refreshModelsBtn) {
+    refreshModelsBtn.addEventListener('click', async () => {
+      const hint = document.getElementById('gsRefreshModelsHint');
+      refreshModelsBtn.disabled = true;
+      hint.textContent = 'Refreshing…';
+      const data = await api('/api/engines?refresh=1');
+      if (data && Array.isArray(data.engines)) {
+        state.engines = data.engines;
+        hint.textContent = 'Refreshed.';
+        _loadEngineInventorySection();
+        _loadGlobalDefaultsCard();
+      } else {
+        hint.textContent = api.lastError || 'Could not refresh.';
+      }
+      refreshModelsBtn.disabled = false;
+    });
+  }
   // #2031: the operator bridge's controls. The panel is its own script
   // (operator-bridge-panel.js); a page that has not loaded it shows no section.
   if (typeof window.tcMountOperatorBridge === 'function') {
@@ -6554,6 +6794,19 @@ async function saveGlobalSettings() {
     diskWarningThresholdPercent: storageThresholdPct
   };
 
+  // #3441 PRR-B R-Gate FINAL B2: the model/effort picker renders
+  // asynchronously, after its own engine-catalog fetch (`_renderModelEffortPicker`
+  // is not awaited by the modal-open sequence), so Save is reachable before
+  // either select exists. Sending `null` for a select that has not rendered
+  // yet would erase an existing defaultModel/defaultEffort instead of
+  // leaving it alone -- only send either field once its own select exists,
+  // the same "send only a real choice" reasoning the launch-mode picker
+  // elsewhere in this file already applies.
+  const defaultModelSelect = document.getElementById('gsDefaultModel');
+  const defaultEffortSelect = document.getElementById('gsDefaultEffort');
+  if (defaultModelSelect) patch.defaultModel = defaultModelSelect.value || null;
+  if (defaultEffortSelect) patch.defaultEffort = defaultEffortSelect.value || null;
+
   // Send this ONLY when the operator actually moved the switch.
   //
   // Two reasons, and the second is a security bug rather than tidiness. The
@@ -6577,6 +6830,12 @@ async function saveGlobalSettings() {
   if (data && data.config) {
     state.config = data.config;
     applyTheme();
+  }
+  // #3441: an engine change can reset an incompatible defaultModel/
+  // defaultEffort -- surfaced here, not silently, same reasoning as the
+  // Master Settings modal's own `warnings` handling.
+  if (data && Array.isArray(data.warnings) && data.warnings.length) {
+    showToast(data.warnings.join(' '), 'warn', 6000);
   }
   closeGlobalSettings();
 }

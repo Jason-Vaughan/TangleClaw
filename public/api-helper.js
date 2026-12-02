@@ -2769,6 +2769,13 @@
     function showMasterSettings(s, groups) {
       shown = s;
       renderMasterSettingsBody(s, groups);
+      // #3441: a SEPARATE call, not appended inside `renderMasterSettingsBody`
+      // itself -- that function is lifted and run in isolation by several
+      // existing test files (master-launch-mode.test.js and siblings), and
+      // this picker needs an async catalog fetch `renderMasterSettingsBody`'s
+      // own synchronous template literal cannot make room for without
+      // breaking every one of those pre-existing lifts.
+      renderMasterModelEffort();
     }
 
     /**
@@ -2863,6 +2870,64 @@
     }
 
     /**
+     * Draw Admin-PM's model/effort picker (#3441, Architect Ruling
+     * A683-3441-2) for the engine the dropdown names now. Simpler than
+     * `masterLaunchModeMarkup`'s cross-engine foreign/stranded tracking:
+     * the server's own `masterModelEffortAfterPatch` already resets an
+     * incompatible pin on an engine change and reports it in `warnings`
+     * (shown under Launch mode, the save's one notices surface), so this
+     * only needs to show the stored pin when the engine is unchanged, and
+     * a blank picker to choose fresh when it is not.
+     */
+    function renderMasterModelEffort() {
+      const group = document.getElementById('masterModelEffortGroup');
+      const engineSel = document.getElementById('masterEngineSelect');
+      if (!group || !engineSel || !shown) return;
+      const engineId = engineSel.value;
+      const engineUnchanged = engineId === (shown.engine || '');
+      if (!engineId) {
+        group.innerHTML = '<div class="form-hint">Choose an engine to see its model/effort roster.</div>';
+        return;
+      }
+      group.innerHTML = `
+      <label class="form-label" for="masterModelSelect">Model</label>
+      <select id="masterModelSelect" class="form-select" data-action="master-model"><option value="">(loading…)</option></select>
+      <div id="masterEffortBody"></div>
+      <div class="form-hint">Admin-PM's own model/effort pin. Applies the next time the master session starts.</div>`;
+      loadMasterModelOptions(engineId, engineUnchanged ? shown.model : null, engineUnchanged ? shown.effort : null);
+    }
+
+    /** Fetch and render the model half of `renderMasterModelEffort`. */
+    async function loadMasterModelOptions(engineId, currentModel, currentEffort) {
+      const sel = document.getElementById('masterModelSelect');
+      if (!sel) return;
+      const models = await api(`/api/engines/${encodeURIComponent(engineId)}/models`);
+      const rows = models && Array.isArray(models.models) ? models.models : [];
+      sel.innerHTML = '<option value="">(engine default)</option>'
+        + rows.map((m) => `<option value="${esc(m.id)}"${m.id === currentModel ? ' selected' : ''}${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
+      const loadEffort = () => loadMasterEffortOptions(engineId, sel.value, sel.value === currentModel ? currentEffort : null);
+      sel.addEventListener('change', () => { sel.dataset.send = '1'; loadEffort(); });
+      loadEffort();
+    }
+
+    /** Fetch and render the effort half of `renderMasterModelEffort`. */
+    async function loadMasterEffortOptions(engineId, modelId, currentEffort) {
+      const body = document.getElementById('masterEffortBody');
+      if (!body) return;
+      const effort = await api(`/api/engines/${encodeURIComponent(engineId)}/effort?model=${encodeURIComponent(modelId || '')}`);
+      const levels = effort && Array.isArray(effort.levels) ? effort.levels : [];
+      if (!levels.length) {
+        body.innerHTML = '';
+        return;
+      }
+      const options = '<option value="">(model default)</option>'
+        + levels.map((lvl) => `<option value="${esc(lvl.id)}"${lvl.id === currentEffort ? ' selected' : ''}${lvl.available ? '' : ' disabled'}>${esc(lvl.label)}${lvl.available ? '' : ' (unavailable)'}</option>`).join('');
+      body.innerHTML = `<label class="form-label" for="masterEffortSelect">Reasoning effort</label><select id="masterEffortSelect" class="form-select" data-action="master-effort">${options}</select>`;
+      const effortSel = document.getElementById('masterEffortSelect');
+      if (effortSel) effortSel.addEventListener('change', (e) => { e.target.dataset.send = '1'; });
+    }
+
+    /**
      * After a save: read back what is stored and draw the launch-mode control
      * from it, with what the save answered. Without the read the form would go
      * on comparing the engine dropdown with the settings it opened with, and
@@ -2875,6 +2940,7 @@
       if (status && status.settings) {
         shown = status.settings;
         renderMasterLaunchMode(warnings);
+        renderMasterModelEffort();
         return;
       }
       // Unread, what is stored is unknown, and a control drawn from the
@@ -2883,6 +2949,8 @@
       // no launch mode and the server keeps or resets it by its own rule.
       shown = null;
       const group = document.getElementById('masterLaunchModeGroup');
+      const modelGroup = document.getElementById('masterModelEffortGroup');
+      if (modelGroup) modelGroup.innerHTML = '';
       if (!group) return;
       const notices = warnings.concat(
         'The saved settings could not be read back, so the launch mode cannot be shown or changed here. Close Master settings and open it again.'
@@ -2984,6 +3052,7 @@
       <div class="form-hint">Applies the next time the master session starts (restart via tmux: <code>tmux kill-session -t tangleclaw-master</code>, then reopen).</div>
     </div>
     <div class="form-group" id="masterLaunchModeGroup" aria-live="polite">${masterLaunchModeMarkup(s, s.engine || '', [])}</div>
+    <div class="form-group" id="masterModelEffortGroup" aria-live="polite"></div>
     <div class="form-group">
       <label class="form-label" for="masterScopeSelect">Scope</label>
       <select id="masterScopeSelect" class="form-select">${groupOpts}</select>
@@ -3215,7 +3284,7 @@
       else if (action === 'master-rule-history' && e.type === 'click') toggleMasterRuleHistory(id);
       else if (action === 'master-restore-defaults' && e.type === 'click') restoreMasterDefaults();
       else if (action === 'master-restore-version' && e.type === 'click') restoreMasterRuleVersion(id, Number(target.getAttribute('data-version-no')));
-      else if (action === 'master-engine' && e.type === 'change') renderMasterLaunchMode();
+      else if (action === 'master-engine' && e.type === 'change') { renderMasterLaunchMode(); renderMasterModelEffort(); }
       // A mode the operator picked is a choice, and the save sends it. One they
       // never touched is not sent: the server would read a mode that belongs to
       // another engine, sent back, as a choice that will not run, and say so on
@@ -3233,6 +3302,8 @@
       const scopeSel = document.getElementById('masterScopeSelect');
       const autoStartEl = document.getElementById('masterAutoStart');
       const modeSel = document.getElementById('masterLaunchModeSelect');
+      const modelSel = document.getElementById('masterModelSelect');
+      const effortSel = document.getElementById('masterEffortSelect');
       const masterPatch = {
         accessLevel: checked ? checked.value : 'read-only',
         engine: engineSel && engineSel.value ? engineSel.value : null,
@@ -3243,6 +3314,13 @@
         // select → there were no modes to list, so nothing is sent rather than
         // a guess.
         ...(modeSel && modeSel.value && modeSel.dataset.send === '1' ? { launchMode: modeSel.value } : {}),
+        // #3441: same "sent only when it is a choice" reasoning as launch
+        // mode above -- `model`/`effort` are each sent only once the
+        // operator touches that specific select (`dataset.send`), so an
+        // untouched picker after an engine change leaves the server's own
+        // `masterModelEffortAfterPatch` reset-or-keep logic to decide.
+        ...(modelSel && modelSel.dataset.send === '1' ? { model: modelSel.value || null } : {}),
+        ...(effortSel && effortSel.dataset.send === '1' ? { effort: effortSel.value || null } : {}),
         scope: scopeSel && scopeSel.value ? { type: 'group', groupId: scopeSel.value } : 'all',
         autoStart: !!(autoStartEl && autoStartEl.checked)
       };

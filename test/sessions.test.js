@@ -5033,6 +5033,145 @@ describe('sessions', () => {
         'stale prime file should be removed when silentPrime is off');
     });
   });
+
+  // #3441, Architect Ruling A683-3441-2: launch precedence is one-shot
+  // override > the project's own selection > the global default
+  // (config.defaultModel/defaultEffort). Each case below sets up the
+  // minimum one tier needed and lets model confirmation itself prove
+  // which value `launchSession` actually resolved -- a launch refused
+  // for a model named in the error is proof that value was the one
+  // reaching the check, not merely stored somewhere. installTmuxGuard()
+  // (file-level `before`) makes tmux unreachable, so a refusal here
+  // never reaches process spawning either way.
+  describe('launch precedence: one-shot override > project selection > global default (#3441)', () => {
+    let savedConfig;
+    // Required fresh here, same convention every other describe in this
+    // file follows (e.g. `generatePrimePrompt` above) -- `sessions` is not
+    // a shared variable at the outer scope.
+    const sessions = require('../lib/sessions');
+    const engineModels = require('../lib/engine-models');
+    const engines = require('../lib/engines');
+    const tmux = require('../lib/tmux');
+    let realCheckSelection;
+    let realResolveRetirement;
+    let realDetectEngine;
+    let realHasSession;
+    let realCreateSession;
+    beforeEach(() => {
+      savedConfig = store.config.load();
+      // #3441 Testament-pool finding: on a machine with no real `claude`
+      // binary installed, `launchSession`'s OWN engine-availability check
+      // (`engines.detectEngine(...).available`) refuses the launch before
+      // ever reaching model resolution, with no `.code` set -- the exact
+      // `actual: undefined` symptom a pool run surfaced that this file
+      // alone, on a dev machine with Claude Code actually installed, never
+      // exercises. Stubbed the same way `test/projects.test.js`'s own
+      // model-launch tests already do (`engines.detectEngine =
+      // detectWithCodex(...)`, `tmux.hasSession`/`createSession`), so these
+      // tests reach the precedence logic under test regardless of what is
+      // actually installed on the machine running them.
+      realDetectEngine = engines.detectEngine;
+      realHasSession = tmux.hasSession;
+      realCreateSession = tmux.createSession;
+      engines.detectEngine = () => ({ available: true, path: '/usr/bin/claude' });
+      tmux.hasSession = () => false;
+      tmux.createSession = () => true;
+      // Deterministic model/effort validation, independent of whichever
+      // real (or any other file's leaked) `engineModels.checkSelection`
+      // implementation is live: these tests are about precedence, not
+      // about `checkSelection`'s own correctness (covered elsewhere).
+      realCheckSelection = engineModels.checkSelection;
+      realResolveRetirement = engineModels.resolveModelRetirementForLaunch;
+      engineModels.checkSelection = (profile, modelId) => (typeof modelId === 'string' && modelId.includes('not-a-real')
+        ? { ok: false, code: 'MODEL_NOT_OFFERED', reason: `"${modelId}" is not a model offered` }
+        : { ok: true });
+      engineModels.resolveModelRetirementForLaunch = () => ({ retired: false });
+    });
+    afterEach(() => {
+      engines.detectEngine = realDetectEngine;
+      tmux.hasSession = realHasSession;
+      tmux.createSession = realCreateSession;
+      store.config.save(savedConfig);
+      engineModels.checkSelection = realCheckSelection;
+      engineModels.resolveModelRetirementForLaunch = realResolveRetirement;
+    });
+
+    function makeProject(name) {
+      const dir = path.join(projectsDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      return store.projects.create({ name, path: dir, engine: 'claude' });
+    }
+
+    it('falls back to the global default model/effort when the project has none of its own', async () => {
+      const config = store.config.load();
+      config.defaultEngine = 'claude';
+      config.defaultModel = 'not-a-real-global-default-model';
+      config.defaultEffort = null;
+      store.config.save(config);
+      makeProject('v3441-global-default-proj');
+      const r = sessions.launchSession('v3441-global-default-proj', {});
+      assert.equal(r.code, 'MODEL_UNCONFIRMED', 'the global default reached model confirmation');
+      assert.match(r.error, /not-a-real-global-default-model/);
+    });
+
+    it('the project\'s own selected model wins over the global default', async () => {
+      const config = store.config.load();
+      config.defaultEngine = 'claude';
+      config.defaultModel = 'claude-opus-5-5';
+      store.config.save(config);
+      const proj = makeProject('v3441-project-wins-proj');
+      store.projectConfig.save(proj.path, { model: 'not-a-real-project-model' });
+      const r = sessions.launchSession('v3441-project-wins-proj', {});
+      assert.equal(r.code, 'MODEL_UNCONFIRMED');
+      assert.match(r.error, /not-a-real-project-model/, 'the project\'s own selection reached confirmation, not the valid global default');
+    });
+
+    it('a one-shot override wins over both the project selection and the global default', async () => {
+      const config = store.config.load();
+      config.defaultEngine = 'claude';
+      config.defaultModel = 'claude-opus-5-5';
+      store.config.save(config);
+      const proj = makeProject('v3441-oneshot-wins-proj');
+      store.projectConfig.save(proj.path, { model: 'claude-opus-5-5' });
+      const r = sessions.launchSession('v3441-oneshot-wins-proj', { model: 'not-a-real-oneshot-model' });
+      assert.equal(r.code, 'MODEL_UNCONFIRMED');
+      assert.match(r.error, /not-a-real-oneshot-model/);
+    });
+
+    it('the global default never applies to a launch whose effective engine differs from config.defaultEngine', async () => {
+      // `claude` is the only installed engine this test environment resolves
+      // (`availableEngines`-style guards elsewhere in this file); a default
+      // set for a DIFFERENT engine than the one this launch actually uses
+      // must not leak in, per `defaultModelApplies`'s own engine check.
+      const config = store.config.load();
+      config.defaultEngine = 'codex';
+      config.defaultModel = 'not-a-real-codex-only-model';
+      store.config.save(config);
+      makeProject('v3441-no-leak-proj');
+      const r = sessions.launchSession('v3441-no-leak-proj', {});
+      assert.notEqual(r.code, 'MODEL_UNCONFIRMED', 'a default scoped to codex must not be judged against claude');
+      try {
+        if (r.session) store.sessions.kill(r.session.id, 'test cleanup');
+      } finally { /* best-effort */ }
+    });
+
+    it('falls through to the global default when the project\'s own model is not eligible for an engine-overridden launch (R-Gate R1 W1, PR #3498)', async () => {
+      // The bug: `candidateModel` picked any truthy project model before
+      // checking `ownEngineForModel`, so an eligible global default never
+      // got a chance -- the launch silently skipped model validation
+      // entirely instead of falling through to the configured default.
+      const config = store.config.load();
+      config.defaultEngine = 'codex';
+      config.defaultModel = 'not-a-real-codex-default-model';
+      config.defaultEffort = null;
+      store.config.save(config);
+      const proj = makeProject('v3441-fallthrough-proj');
+      store.projectConfig.save(proj.path, { model: 'claude-opus-5-5' });
+      const r = sessions.launchSession('v3441-fallthrough-proj', { engineOverride: 'codex' });
+      assert.equal(r.code, 'MODEL_UNCONFIRMED', 'the ineligible project model must fall through to the global default, not be silently skipped');
+      assert.match(r.error, /not-a-real-codex-default-model/);
+    });
+  });
 });
 
 describe('private temp root in the pane environment (#1904)', () => {

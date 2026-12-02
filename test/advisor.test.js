@@ -250,9 +250,9 @@ describe('Advisor (#2819)', () => {
   });
 
   describe('advisorSettings / saveAdvisorSettings', () => {
-    it('defaults to no engine, no model, autoStart false, from an empty or missing config', () => {
-      assert.deepEqual(advisor.advisorSettings({}), { engine: null, model: null, autoStart: false });
-      assert.deepEqual(advisor.advisorSettings({ advisor: {} }), { engine: null, model: null, autoStart: false });
+    it('defaults to no engine, no model, no effort, autoStart false, from an empty or missing config', () => {
+      assert.deepEqual(advisor.advisorSettings({}), { engine: null, model: null, effort: null, autoStart: false });
+      assert.deepEqual(advisor.advisorSettings({ advisor: {} }), { engine: null, model: null, effort: null, autoStart: false });
     });
 
     it('a config with no "advisor" key does not share lib/store.js\'s DEFAULT_CONFIG object (no such key exists there)', () => {
@@ -260,12 +260,66 @@ describe('Advisor (#2819)', () => {
       assert.equal(Object.prototype.hasOwnProperty.call(config, 'advisor'), false);
     });
 
-    it('saveAdvisorSettings merges a partial patch over what is stored, and persists it', () => {
-      const first = advisor.saveAdvisorSettings({ engine: 'claude', model: 'opus' });
-      assert.deepEqual(first, { engine: 'claude', model: 'opus', autoStart: false });
-      const second = advisor.saveAdvisorSettings({ autoStart: true });
-      assert.deepEqual(second, { engine: 'claude', model: 'opus', autoStart: true });
-      assert.deepEqual(advisor.advisorSettings(store.config.load()), second);
+    it('saveAdvisorSettings merges a partial patch over what is stored, and persists it (#3441: now async, {ok, settings, warning})', async () => {
+      // Fake deps: this test is about the merge/persist shape, not the
+      // live engine-models roster (already exercised separately by the
+      // "refuses an unselectable model" test below).
+      const fakeDeps = {
+        enginesLib: {
+          detect: () => [{ id: 'claude', available: true, path: '/usr/bin/claude' }],
+          resolveProfile: () => ({ id: 'claude' })
+        },
+        engineModelsLib: { checkSelectionAsync: async () => ({ ok: true }), checkEffortSelection: () => ({ ok: true }) }
+      };
+      const first = await advisor.saveAdvisorSettings({ engine: 'claude', model: 'opus' }, fakeDeps);
+      assert.equal(first.ok, true);
+      assert.deepEqual(first.settings, { engine: 'claude', model: 'opus', effort: null, autoStart: false });
+      const second = await advisor.saveAdvisorSettings({ autoStart: true }, fakeDeps);
+      assert.equal(second.ok, true);
+      assert.deepEqual(second.settings, { engine: 'claude', model: 'opus', effort: null, autoStart: true });
+      assert.deepEqual(advisor.advisorSettings(store.config.load()), second.settings);
+    });
+
+    it('saves a model/effort pin while the Advisor\'s own engine is left at the default (#3441 PRR-B R-Gate FINAL B1)', async () => {
+      // Regression for: a model/effort selected from the catalog the
+      // settings card shows for an unpinned Advisor (resolved via
+      // `_resolveAdvisorEngineId`'s installed-engine fallback, 'claude'
+      // here) must validate against that SAME engine, not a null profile.
+      const fakeDeps = {
+        enginesLib: {
+          detect: () => [{ id: 'claude', available: true, path: '/usr/bin/claude' }],
+          resolveProfile: (id) => (id === 'claude' ? { id: 'claude' } : null)
+        },
+        engineModelsLib: { checkSelectionAsync: async () => ({ ok: true }), checkEffortSelection: () => ({ ok: true }) }
+      };
+      const result = await advisor.saveAdvisorSettings({ model: 'claude-opus-5-5', effort: 'high' }, fakeDeps);
+      assert.equal(result.ok, true, result.error);
+      assert.deepEqual(result.settings, { engine: null, model: 'claude-opus-5-5', effort: 'high', autoStart: false });
+    });
+
+    it('saves a model/effort pin when the STORED engine is truthy but unsupported, falling back the same way a null engine does (#3441 PRR-A R-Gate re-review W1)', async () => {
+      // 'codex' is truthy and genuinely installed, but not in the
+      // Advisor's READ_ONLY_TOOL_FLAGS allowlist -- a configured-but-
+      // unusable engine, same as the launch path already treats it, must
+      // resolve to the SAME installed fallback ('claude') that GET
+      // /api/advisor/settings's `resolvedEngine` and the settings card's
+      // catalog fetch already use, not be validated against directly.
+      const config = store.config.load();
+      config.advisor = { engine: 'codex', model: null, effort: null, autoStart: false };
+      store.config.save(config);
+      const fakeDeps = {
+        enginesLib: {
+          detect: () => [{ id: 'claude', available: true, path: '/usr/bin/claude' }, { id: 'codex', available: true, path: '/usr/bin/codex' }],
+          resolveProfile: (id) => (id === 'claude' ? { id: 'claude' } : { id })
+        },
+        engineModelsLib: {
+          checkSelectionAsync: async (profile, modelId) => (profile && profile.id === 'claude' && modelId === 'claude-opus-5-5' ? { ok: true } : { ok: false, code: 'MODEL_NOT_OFFERED', reason: 'not offered for this profile' }),
+          checkEffortSelection: () => ({ ok: true })
+        }
+      };
+      const result = await advisor.saveAdvisorSettings({ model: 'claude-opus-5-5', effort: 'high' }, fakeDeps);
+      assert.equal(result.ok, true, result.error);
+      assert.deepEqual(result.settings, { engine: 'codex', model: 'claude-opus-5-5', effort: 'high', autoStart: false });
     });
   });
 
@@ -360,14 +414,13 @@ describe('Advisor (#2819)', () => {
       assert.equal(t.calls.length, 0);
     });
 
-    it('refuses an unselectable configured model before anything is launched', async () => {
-      advisor.saveAdvisorSettings({ engine: 'claude', model: 'not-a-real-model-id' });
-      const t = fakeTmux({ alive: false });
-      const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
-      assert.equal(r.created, false);
-      assert.match(r.error, /could not be selected/);
-      assert.equal(t.calls.length, 0);
-      advisor.saveAdvisorSettings({ model: null });
+    it('refuses an unselectable model at save time (#3441: saveAdvisorSettings validates its own writes, so a bad model never reaches storage)', async () => {
+      const result = await advisor.saveAdvisorSettings(
+        { engine: 'claude', model: 'not-a-real-model-id' },
+        { enginesLib: availableEngines }
+      );
+      assert.equal(result.ok, false);
+      assert.match(result.error, /model:/);
     });
 
     it('a failed tmux session creation is reported, never silently swallowed', async () => {
@@ -648,7 +701,12 @@ describe('Advisor (#2819)', () => {
     it('GET /api/advisor/settings is readable with no auth', async () => {
       const r = await send(server, 'GET', '/api/advisor/settings', null);
       assert.equal(r.status, 200);
-      assert.deepEqual(r.data, { engine: null, model: null, autoStart: false });
+      // #3441 PRR-B R-Gate FINAL B1: `resolvedEngine` is the same installed-
+      // engine fallback `_resolveAdvisorEngineId` resolves (environment-
+      // dependent, so checked as a shape rather than a hardcoded value).
+      assert.equal(typeof r.data.resolvedEngine === 'string' || r.data.resolvedEngine === null, true);
+      const { resolvedEngine, ...rest } = r.data;
+      assert.deepEqual(rest, { engine: null, model: null, effort: null, autoStart: false });
     });
 
     it('POST /api/advisor/settings is operator-only', async () => {
@@ -656,7 +714,7 @@ describe('Advisor (#2819)', () => {
       assert.equal(refused.status, 403);
       const ok = await send(server, 'POST', '/api/advisor/settings', { engine: 'claude', model: null, autoStart: true }, op);
       assert.equal(ok.status, 200);
-      assert.deepEqual(ok.data, { engine: 'claude', model: null, autoStart: true });
+      assert.deepEqual(ok.data, { engine: 'claude', model: null, effort: null, autoStart: true });
     });
 
     it('POST /api/advisor/settings rejects a malformed body before anything is saved', async () => {
