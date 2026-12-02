@@ -14,12 +14,33 @@
  * and its siblings: nothing here exits non-zero or writes anything. The CI
  * gate built on top of this audit is test/model-catalog-integrity.test.js.
  *
- * Four buckets, #3442's own taxonomy:
+ * Five buckets, #3442's own taxonomy:
  *   NEW                    - a vendor's live roster lists a model this
- *                            repo's data/engines/<id>.json does not yet offer.
- *   RETIRED                - an offered model id a vendor's live roster no
- *                            longer lists (never asserted from a probe that
- *                            could not run -- see "Probe-dependent" below).
+ *                            repo's data/engines/<id>.json does not yet
+ *                            offer, AND that id is not one the same
+ *                            profile's own `migrations` declares retired
+ *                            (that case is MIGRATION_CONFLICT instead).
+ *   RETIRED                - two deterministic, repo-only sources, never a
+ *                            live probe: (a) a model id a profile's own
+ *                            `migrations` block declares retired, still
+ *                            present in that profile's `offered`, `defaults`,
+ *                            or a tracked model-bearing UI array (see
+ *                            `MODEL_BEARING_UI_SURFACES`) -- this is the
+ *                            CI-gated half, vacuous until a profile
+ *                            populates a real `migrations` entry; (b) an
+ *                            offered id a vendor's LIVE roster no longer
+ *                            lists -- probe-dependent (never asserted from a
+ *                            probe that could not run -- see
+ *                            "Probe-dependent" below) and, for Codex
+ *                            specifically, hedged in its own `detail`: that
+ *                            roster is one account's own cache, never a
+ *                            vendor-wide fact.
+ *   MIGRATION_CONFLICT      - a profile's own `migrations` declares an id
+ *                            retired, but a LIVE roster still lists it --
+ *                            surfaced distinctly rather than as NEW, because
+ *                            re-adding it to `offered` on a live roster's
+ *                            say-so would silently undo a retirement nobody
+ *                            has actually confirmed is wrong.
  *   LEGACY_CLAUDE_VARIANTS  - a claude-* id hardcoded in public/, this
  *                            project's own .tangleclaw/project.json, or a
  *                            TangleClaw-managed project's stored config,
@@ -27,16 +48,21 @@
  *                            current `offered` list. Tracked separately
  *                            from RETIRED because it is never
  *                            vendor-confirmed -- only "this repo moved on
- *                            and something didn't follow".
+ *                            and something didn't follow". Swept by shape
+ *                            (any claude-*-looking id) across all of
+ *                            `public/`, unlike RETIRED's narrow, named,
+ *                            justified inventory -- a deliberately
+ *                            different, wider net for a different question.
  *   ENGINE_DRIFT            - a repo-tracked data/engines/<id>.json and this
  *                            machine's synced ~/.tangleclaw/engines/<id>.json
  *                            disagree (expected while an engine-profile car
  *                            is in flight; reported as fact, not alarm).
  *
- * Probe-dependent: NEW/RETIRED need a live CLI or its cache file. Every
- * probe here is best-effort and fails OPEN to "skipped", never to a false
- * RETIRED/NEW -- a CLI not installed on this machine, or never yet run,
- * says nothing about whether a model is actually retired.
+ * Probe-dependent: NEW and live-roster RETIRED need a live CLI or its cache
+ * file. Every probe here is best-effort and fails OPEN to "skipped", never
+ * to a false RETIRED/NEW -- a CLI not installed on this machine, never yet
+ * run, or (Codex) stale/future-dated/malformed past its own freshness
+ * window, says nothing about whether a model is actually retired.
  */
 
 const fs = require('node:fs');
@@ -215,11 +241,30 @@ function probeInstalledClis(deps = {}) {
 }
 
 /**
+ * How far ahead of this machine's clock Codex's cache's `fetched_at` may be
+ * and still be believed -- mirrors `lib/engine-models.js`'s `FUTURE_SKEW_MS`
+ * (clocks drift by seconds; a timestamp further in the future than this was
+ * not fetched when it claims, so its age is unknown).
+ */
+const CODEX_CACHE_FUTURE_SKEW_MS = 5 * 60 * 1000;
+
+/** `data/engines/codex.json`'s own `models.roster.maxAgeHours`, used when `deps.maxAgeHours` is not supplied. */
+const DEFAULT_CODEX_CACHE_MAX_AGE_HOURS = 168;
+
+/**
  * Codex's own model cache (`~/.codex/models_cache.json`, or `$CODEX_HOME`).
- * Read directly here rather than through `lib/engine-models.js`'s reader so
- * this audit never inherits that reader's staleness policy: an audit wants
- * to see the cache exactly as the CLI last wrote it, however old.
- * @param {object} [deps] - Seams: `env`, `homedir`, `codexCachePath`, fs reads.
+ *
+ * Enforces the SAME freshness contract `lib/engine-models.js`'s production
+ * reader does (PRR-B R-Gate A), not a looser one: a stale, future-dated or
+ * malformed cache is `unavailable`, never trusted as "this account's
+ * current roster". An audit tool has MORE reason to enforce this than the
+ * production path, not less -- a stale cache's absence of an id is exactly
+ * what would otherwise read as a false RETIRED finding. Separately, even a
+ * FRESH read is this ONE account's own roster, never a vendor-wide fact
+ * (`findRosterDrift` hedges any RETIRED it builds from this reader
+ * accordingly, rather than reporting it with the same confidence as a
+ * roster command that is not account-scoped).
+ * @param {object} [deps] - Seams: `env`, `homedir`, `codexCachePath`, `now`, `maxAgeHours`, fs reads.
  * @returns {{unavailable: true, reason: string}|{unavailable: false, models: Array<{id: string, label: string, hidden: boolean}>}}
  */
 function readCodexCache(deps = {}) {
@@ -233,6 +278,22 @@ function readCodexCache(deps = {}) {
       reason: error && error.code === 'ENOENT'
         ? 'no models_cache.json on this machine yet (start Codex once to create it)'
         : `could not read models_cache.json: ${error ? error.message : 'unrecognised shape'}`
+    };
+  }
+  const fetchedAt = Date.parse(value.fetched_at);
+  if (!Number.isFinite(fetchedAt)) {
+    return { unavailable: true, reason: 'models_cache.json does not say when it was fetched (missing or malformed fetched_at)' };
+  }
+  const now = (deps.now || Date.now)();
+  if (fetchedAt - now > CODEX_CACHE_FUTURE_SKEW_MS) {
+    return { unavailable: true, reason: 'models_cache.json is dated in the future, so its age cannot be trusted (check this machine\'s clock, then run Codex once)' };
+  }
+  const maxAgeHours = Number.isFinite(deps.maxAgeHours) ? deps.maxAgeHours : DEFAULT_CODEX_CACHE_MAX_AGE_HOURS;
+  const ageHours = (now - fetchedAt) / 3600000;
+  if (ageHours > maxAgeHours) {
+    return {
+      unavailable: true,
+      reason: `models_cache.json was last fetched ${Math.floor(ageHours / 24)} day(s) ago, past the ${maxAgeHours}h freshness window (run Codex once to refresh it)`
     };
   }
   return {
@@ -313,7 +374,13 @@ function findRosterDrift(deps = {}) {
   for (const [engine, reader] of Object.entries(LIVE_ROSTER_READERS)) {
     const profile = repo[engine] || {};
     const offered = new Set((profile.models && profile.models.offered) || []);
-    const read = reader(deps);
+    const migrations = profile.migrations && typeof profile.migrations === 'object' && !Array.isArray(profile.migrations)
+      ? profile.migrations
+      : {};
+    const readerConfig = profile.models && profile.models.roster && Number.isFinite(profile.models.roster.maxAgeHours)
+      ? { ...deps, maxAgeHours: profile.models.roster.maxAgeHours }
+      : deps;
+    const read = reader(readerConfig);
     if (read.unavailable) {
       findings.push({ engine, kind: 'PROBE_SKIPPED', detail: read.reason });
       continue;
@@ -321,12 +388,30 @@ function findRosterDrift(deps = {}) {
     const liveVisible = read.models.filter((m) => !m.hidden);
     const liveIds = new Set(liveVisible.map((m) => m.id));
     for (const m of liveVisible) {
-      if (!offered.has(m.id)) findings.push({ engine, kind: 'NEW', id: m.id, label: m.label });
+      if (offered.has(m.id)) continue;
+      if (Object.prototype.hasOwnProperty.call(migrations, m.id)) {
+        const replaceWith = migrations[m.id] && typeof migrations[m.id].replaceWith === 'string' ? migrations[m.id].replaceWith : null;
+        findings.push({
+          engine,
+          kind: 'MIGRATION_CONFLICT',
+          id: m.id,
+          label: m.label,
+          detail: `data/engines/${engine}.json's own migrations declares "${m.id}" retired`
+            + `${replaceWith ? ` (replace with "${replaceWith}")` : ''}, but the live roster still lists it -- `
+            + 'reconcile (confirm the retirement actually happened, or correct the migration entry); do not simply re-add it to offered'
+        });
+        continue;
+      }
+      findings.push({ engine, kind: 'NEW', id: m.id, label: m.label });
     }
     for (const id of offered) {
-      if (!liveIds.has(id)) {
-        findings.push({ engine, kind: 'RETIRED', id, detail: `offered by data/engines/${engine}.json but not listed by the live roster` });
-      }
+      if (liveIds.has(id)) continue;
+      const detail = engine === 'codex'
+        ? `offered by data/engines/codex.json but not listed by this account's Codex model cache -- Codex's roster is `
+          + 'account-specific, so absence here is NOT by itself a confirmed vendor retirement; verify independently '
+          + '(a different account/tier, or a fresher cache) before treating it as retired'
+        : `offered by data/engines/${engine}.json but not listed by the live roster`;
+      findings.push({ engine, kind: 'RETIRED', id, detail });
     }
   }
   return findings;
@@ -367,9 +452,49 @@ function readPublicJsFiles(deps = {}) {
  * @param {object} [deps] - Seams: `dataEnginesDir`, `publicDir`, fs reads.
  * @returns {Array<{engine: string, kind: 'RETIRED', id: string, source: string}>}
  */
+/**
+ * The explicit, justified inventory of model-bearing UI/probe arrays the
+ * deterministic retired-id gate checks (PRR-B R-Gate A682-3442-R2, item 4:
+ * "inventory/justify the tracked surfaces without broad docs/test text
+ * scanning"). Each entry is one file this build independently found
+ * hardcoding its OWN live copy of a model-id preset list, while building
+ * `findLegacyClaudeVariantsInPublic` (a deliberately different, broader,
+ * shape-based sweep of all of `public/` for a Claude-prefixed id, kept
+ * exactly as it was already reviewed -- this inventory is additive, not a
+ * replacement for it):
+ *   - `public/ui.js`'s `ADVISOR_MODEL_PRESETS` array -- the Advisor
+ *     settings panel's model-id autocomplete presets.
+ *   - `public/api-helper.js`'s `ModelPresetList` `<datalist>` -- the SAME
+ *     preset list, hand-duplicated as literal `<option value="...">` rows
+ *     (confirmed identical content to `ui.js`'s array as of #3442).
+ * These are the only two hardcoded model-id surfaces this repo has today;
+ * a third one, if ever added, is a new entry here, not a wider text scan.
+ * @type {Array<{file: string, extract: (text: string) => string[]}>}
+ */
+const MODEL_BEARING_UI_SURFACES = [
+  {
+    file: 'ui.js',
+    extract: (text) => {
+      const m = text.match(/const\s+ADVISOR_MODEL_PRESETS\s*=\s*\[([^\]]*)\]/);
+      if (!m) return [];
+      return [...m[1].matchAll(/'([^']*)'|"([^"]*)"/g)].map((mm) => mm[1] ?? mm[2]);
+    }
+  },
+  {
+    file: 'api-helper.js',
+    extract: (text) => {
+      const m = text.match(/<datalist[^>]*ModelPresetList[^>]*>([\s\S]*?)<\/datalist>/);
+      if (!m) return [];
+      return [...m[1].matchAll(/<option\s+value="([^"]*)"/g)].map((mm) => mm[1]);
+    }
+  }
+];
+
 function findDeclaredRetiredIdsStillPresent(deps = {}) {
   const repo = listEngineProfiles(deps.dataEnginesDir || DEFAULT_REPO_ENGINES_DIR, deps);
-  const publicFiles = readPublicJsFiles(deps);
+  const dir = deps.publicDir || DEFAULT_PUBLIC_DIR;
+  const readFile = deps.readFileSync || fs.readFileSync;
+  const existsSync = deps.existsSync || fs.existsSync;
   const findings = [];
   for (const [engine, profile] of Object.entries(repo)) {
     const migrations = profile.migrations && typeof profile.migrations === 'object' && !Array.isArray(profile.migrations)
@@ -384,9 +509,11 @@ function findDeclaredRetiredIdsStillPresent(deps = {}) {
       if (defaultsValues.includes(retiredId)) {
         findings.push({ engine, kind: 'RETIRED', id: retiredId, source: `data/engines/${engine}.json defaults` });
       }
-      for (const [name, text] of Object.entries(publicFiles)) {
-        if (text.includes(retiredId)) {
-          findings.push({ engine, kind: 'RETIRED', id: retiredId, source: `public/${name}` });
+      for (const { file, extract } of MODEL_BEARING_UI_SURFACES) {
+        const filePath = path.join(dir, file);
+        if (!existsSync(filePath)) continue;
+        if (extract(readFile(filePath, 'utf8')).includes(retiredId)) {
+          findings.push({ engine, kind: 'RETIRED', id: retiredId, source: `public/${file}` });
         }
       }
     }
@@ -528,6 +655,7 @@ function computeFindings(deps = {}) {
     findings: {
       NEW: rosterDrift.filter((f) => f.kind === 'NEW'),
       RETIRED: [...rosterDrift.filter((f) => f.kind === 'RETIRED'), ...declaredRetired],
+      MIGRATION_CONFLICT: rosterDrift.filter((f) => f.kind === 'MIGRATION_CONFLICT'),
       LEGACY_CLAUDE_VARIANTS: legacy.findings,
       ENGINE_DRIFT: engineDrift
     },
@@ -587,6 +715,7 @@ module.exports = {
   findRosterDrift,
   findDeclaredRetiredIdsStillPresent,
   readPublicJsFiles,
+  MODEL_BEARING_UI_SURFACES,
   findLegacyClaudeVariants,
   findLegacyClaudeVariantsInPublic,
   findLegacyClaudeVariantsInProjectConfig,

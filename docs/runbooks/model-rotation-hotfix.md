@@ -17,10 +17,15 @@ repeatable procedure #3442 exists to make unnecessary to reinvent each time a ve
 - A `LEGACY_CLAUDE_VARIANTS` or `ENGINE_DRIFT` finding, with no `NEW`/`RETIRED` alongside it.
   Those are a different problem (a hardcoded id in `public/`, or this machine's
   `~/.tangleclaw/engines/` copy diverging from the repo) — see "Related findings" below.
+- A `MIGRATION_CONFLICT` finding. **Do not run this procedure's "roll in a NEW model" step on
+  one** — see "Related findings" below; it needs reconciliation, not a fresh `offered` entry.
 - The audit's `cliProbes`/`probesSkipped` say the relevant CLI couldn't be reached at all. Install
   or update the CLI, or wait for its roster/cache file to exist on a machine that has it, before
   trusting a `NEW`/`RETIRED` finding for that engine — the audit never reports RETIRED from a
   probe that could not run, but it also can't tell you anything new from one.
+- A `RETIRED` finding for **Codex** whose `detail` says "account-specific" — Codex's cache is one
+  account's own roster, never a vendor-wide fact. Verify independently (a different account/tier,
+  or a fresher cache) before retiring anything on that finding alone.
 
 ## Prerequisites
 
@@ -60,6 +65,13 @@ repeatable procedure #3442 exists to make unnecessary to reinvent each time a ve
    exists in `data/engines/<engine>.json` on `main`; as of #3442 none of the five profiles carry a
    populated one yet, so check first rather than assuming the field is there.
 
+   Once a profile's `migrations` DOES carry the entry you just confirmed, the deterministic
+   `RETIRED` gate in `test/model-catalog-integrity.test.js` starts asserting against it for real:
+   it fails CI if that same id is still in `offered`, a `defaults` value, or either of the two
+   tracked model-bearing UI arrays (`public/ui.js`'s `ADVISOR_MODEL_PRESETS`,
+   `public/api-helper.js`'s `ModelPresetList` `<datalist>`) — so step 3 isn't done until those are
+   clean too, not just `offered`.
+
 4. **Re-run the audit** to confirm the finding is gone:
 
    ```sh
@@ -78,12 +90,14 @@ repeatable procedure #3442 exists to make unnecessary to reinvent each time a ve
    node --test test/engine-models.test.js
    ```
 
-   The gate's own unit tests run against synthetic fixtures (never your edit), so they should
-   already be green; its one real-repo check (the `gate:` suite at the bottom of the file) only
-   covers `public/` and this project's own `.tangleclaw/project.json`, not `data/engines/*.json` —
-   a profile edit alone won't move it. `test/engine-models.test.js` is what actually exercises
-   `data/engines/<engine>.json` end to end (schema validation, `offered`/roster agreement); it
-   failing on your edit means the profile itself is malformed, not that this hotfix is wrong.
+   Most of the gate's unit tests run against synthetic fixtures (never your edit), so they should
+   already be green. The `gate:` suite at the bottom of the file DOES run against your real edit
+   for one thing: `audit.findDeclaredRetiredIdsStillPresent()` with no args, against this repo's
+   real `data/engines/*.json` and the two tracked UI arrays — if step 3 left a retired id in
+   `offered`/`defaults`/either array, this is what catches it, and it is the one assertion in this
+   file that `data/engines/*.json` can actually move. `test/engine-models.test.js` is what
+   exercises the profile end to end beyond that (schema validation, `offered`/roster agreement);
+   it failing on your edit means the profile itself is malformed, not that this hotfix is wrong.
 
 6. **Changelog and PR.** Record the rotation the way every other change here does (a
    `changelog.d/<issue>.md` fragment per `docs/changelog-fragments.md`, PR body What/Why/Test
@@ -101,3 +115,11 @@ repeatable procedure #3442 exists to make unnecessary to reinvent each time a ve
   vendor-confirmed (unlike `RETIRED`) and the fix lives in whatever file hardcoded the id, which
   this runbook's scope does not cover — file an issue naming the file and the stale id, or fix it
   directly if it's in your own car's file ownership.
+- **`MIGRATION_CONFLICT`** — a profile's own `migrations` block declares an id retired, but the
+  vendor's LIVE roster still lists it. **This is a disagreement to resolve, not a `NEW` model to
+  roll in** — re-adding it to `offered` on the live roster's say-so would silently undo a
+  retirement nobody has actually confirmed is wrong. Resolve by checking which side is stale:
+  re-verify the live roster yourself (the id may genuinely still be there, meaning the
+  `migrations` entry was premature or wrong — correct or remove it), or re-confirm the retirement
+  independently (the live roster entry may be lagging a rollout — leave `offered` alone and wait).
+  Never "fix" this by deleting the `migrations` entry without checking which case it is.

@@ -174,6 +174,155 @@ describe('findRosterDrift', () => {
       fs.rmSync(repoDir, { recursive: true, force: true });
     }
   });
+
+  describe('Codex cache freshness (PRR-B R-Gate A682-3442-R2, item 2)', () => {
+    /** A codex cache fixture whose `fetched_at` is `ageHours` old. */
+    function codexCacheAgedHours(dir, ageHours) {
+      const file = path.join(dir, 'codex-cache.json');
+      fs.writeFileSync(file, JSON.stringify({
+        fetched_at: new Date(Date.now() - ageHours * 3600000).toISOString(),
+        models: [{ slug: 'gpt-6-luna', display_name: 'Luna' }]
+      }));
+      return file;
+    }
+
+    it('skips a stale cache (older than maxAgeHours) rather than letting its absence drive a RETIRED finding', (t) => {
+      const repoDir = tmpDir(t);
+      writeProfile(repoDir, 'codex', { models: { offered: ['gpt-5.4-mini', 'gpt-6-luna'], roster: { maxAgeHours: 168 } } });
+      writeProfile(repoDir, 'grok', { models: { offered: [] } });
+      writeProfile(repoDir, 'antigravity', { models: { offered: [] } });
+      const findings = audit.findRosterDrift({
+        dataEnginesDir: repoDir,
+        codexCachePath: codexCacheAgedHours(tmpDir(t), 200), // older than 168h
+        grokCachePath: path.join(repoDir, 'nope.json'),
+        execFileSync: () => { throw new Error('ENOENT'); }
+      });
+      assert.deepEqual(findings.filter((f) => f.engine === 'codex' && (f.kind === 'RETIRED' || f.kind === 'NEW')), []);
+      assert.ok(findings.some((f) => f.engine === 'codex' && f.kind === 'PROBE_SKIPPED' && /past the 168h freshness window/.test(f.detail)));
+    });
+
+    it('skips a future-dated cache rather than trusting it', (t) => {
+      const repoDir = tmpDir(t);
+      writeProfile(repoDir, 'codex', { models: { offered: ['gpt-5.4-mini'] } });
+      writeProfile(repoDir, 'grok', { models: { offered: [] } });
+      writeProfile(repoDir, 'antigravity', { models: { offered: [] } });
+      const file = path.join(tmpDir(t), 'codex-cache.json');
+      fs.writeFileSync(file, JSON.stringify({ fetched_at: new Date(Date.now() + 3600000).toISOString(), models: [] }));
+      const findings = audit.findRosterDrift({
+        dataEnginesDir: repoDir,
+        codexCachePath: file,
+        grokCachePath: path.join(repoDir, 'nope.json'),
+        execFileSync: () => { throw new Error('ENOENT'); }
+      });
+      assert.ok(findings.some((f) => f.engine === 'codex' && f.kind === 'PROBE_SKIPPED' && /dated in the future/.test(f.detail)));
+    });
+
+    it('skips a cache with no parseable fetched_at', (t) => {
+      const repoDir = tmpDir(t);
+      writeProfile(repoDir, 'codex', { models: { offered: [] } });
+      writeProfile(repoDir, 'grok', { models: { offered: [] } });
+      writeProfile(repoDir, 'antigravity', { models: { offered: [] } });
+      const file = path.join(tmpDir(t), 'codex-cache.json');
+      fs.writeFileSync(file, JSON.stringify({ models: [] }));
+      const findings = audit.findRosterDrift({
+        dataEnginesDir: repoDir,
+        codexCachePath: file,
+        grokCachePath: path.join(repoDir, 'nope.json'),
+        execFileSync: () => { throw new Error('ENOENT'); }
+      });
+      assert.ok(findings.some((f) => f.engine === 'codex' && f.kind === 'PROBE_SKIPPED' && /missing or malformed fetched_at/.test(f.detail)));
+    });
+
+    it('respects the profile\'s OWN declared maxAgeHours, not just the reader\'s default', (t) => {
+      const repoDir = tmpDir(t);
+      writeProfile(repoDir, 'codex', { models: { offered: ['gpt-6-luna'], roster: { maxAgeHours: 1 } } });
+      writeProfile(repoDir, 'grok', { models: { offered: [] } });
+      writeProfile(repoDir, 'antigravity', { models: { offered: [] } });
+      const findings = audit.findRosterDrift({
+        dataEnginesDir: repoDir,
+        codexCachePath: codexCacheAgedHours(tmpDir(t), 2), // fresh under the 168h default, stale under this profile's 1h
+        grokCachePath: path.join(repoDir, 'nope.json'),
+        execFileSync: () => { throw new Error('ENOENT'); }
+      });
+      assert.ok(findings.some((f) => f.engine === 'codex' && f.kind === 'PROBE_SKIPPED' && /past the 1h freshness window/.test(f.detail)));
+    });
+
+    it('hedges a Codex RETIRED finding as account-specific, never an unqualified vendor fact', (t) => {
+      const repoDir = tmpDir(t);
+      writeProfile(repoDir, 'codex', { models: { offered: ['gpt-5.4-mini', 'gpt-6-luna'] } });
+      writeProfile(repoDir, 'grok', { models: { offered: [] } });
+      writeProfile(repoDir, 'antigravity', { models: { offered: [] } });
+      const findings = audit.findRosterDrift({
+        dataEnginesDir: repoDir,
+        codexCachePath: codexCacheAgedHours(tmpDir(t), 2),
+        grokCachePath: path.join(repoDir, 'nope.json'),
+        execFileSync: () => { throw new Error('ENOENT'); }
+      });
+      const retired = findings.filter((f) => f.engine === 'codex' && f.kind === 'RETIRED');
+      assert.deepEqual(retired.map((f) => f.id), ['gpt-5.4-mini']);
+      assert.match(retired[0].detail, /account-specific/);
+      assert.match(retired[0].detail, /NOT by itself a confirmed vendor retirement/);
+    });
+  });
+
+  describe('MIGRATION_CONFLICT (PRR-B R-Gate A682-3442-R2, item 3 -- real #3458 Argon shape)', () => {
+    it('surfaces a live id a profile\'s own migrations declares retired as a conflict, never as plain NEW', () => {
+      const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-catalog-audit-conflict-'));
+      try {
+        writeProfile(repoDir, 'codex', { models: { offered: [] } });
+        writeProfile(repoDir, 'grok', { models: { offered: [] } });
+        // The real shape of car v682-W1-B / #3458 (origin/car/v682-w1-b-model-sunset-sqlite
+        // @ ff70b522ff40961de4c6948bd20bcd25ebdd9b51) as of this build: `agy models` still
+        // lists `gemini-pro-orchestrator-argon` live even though this profile's own
+        // migrations already declares it retired.
+        writeProfile(repoDir, 'antigravity', {
+          models: { offered: ['gemini-4-neon-high'] },
+          migrations: {
+            argon: { retiredOn: '2026-12-01', replaceWith: 'gemini-4-neon-high' },
+            'gemini-pro-orchestrator-argon': { retiredOn: '2026-12-01', replaceWith: 'gemini-4-neon-high' }
+          }
+        });
+        const findings = audit.findRosterDrift({
+          dataEnginesDir: repoDir,
+          codexCachePath: path.join(repoDir, 'nope.json'),
+          grokCachePath: path.join(repoDir, 'nope.json'),
+          execFileSync: () => 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+            + 'gemini-pro-orchestrator-argon\tOrchestrator (Argon)\n'
+        });
+        const agy = findings.filter((f) => f.engine === 'antigravity');
+        assert.deepEqual(agy.map((f) => f.kind), ['MIGRATION_CONFLICT']);
+        assert.equal(agy[0].id, 'gemini-pro-orchestrator-argon');
+        assert.match(agy[0].detail, /migrations declares "gemini-pro-orchestrator-argon" retired/);
+        assert.match(agy[0].detail, /replace with "gemini-4-neon-high"/);
+        assert.match(agy[0].detail, /reconcile/);
+        assert.match(agy[0].detail, /do not simply re-add it to offered/);
+      } finally {
+        fs.rmSync(repoDir, { recursive: true, force: true });
+      }
+    });
+
+    it('still reports an unrelated live id as NEW when it is not named in migrations', () => {
+      const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-catalog-audit-conflict2-'));
+      try {
+        writeProfile(repoDir, 'codex', { models: { offered: [] } });
+        writeProfile(repoDir, 'grok', { models: { offered: [] } });
+        writeProfile(repoDir, 'antigravity', {
+          models: { offered: [] },
+          migrations: { argon: { retiredOn: '2026-12-01', replaceWith: 'gemini-4-neon-high' } }
+        });
+        const findings = audit.findRosterDrift({
+          dataEnginesDir: repoDir,
+          codexCachePath: path.join(repoDir, 'nope.json'),
+          grokCachePath: path.join(repoDir, 'nope.json'),
+          execFileSync: () => 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+        });
+        const agy = findings.filter((f) => f.engine === 'antigravity');
+        assert.deepEqual(agy, [{ engine: 'antigravity', kind: 'NEW', id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }]);
+      } finally {
+        fs.rmSync(repoDir, { recursive: true, force: true });
+      }
+    });
+  });
 });
 
 describe('findDeclaredRetiredIdsStillPresent (PRR-A R-Gate A, B1)', () => {
@@ -205,16 +354,34 @@ describe('findDeclaredRetiredIdsStillPresent (PRR-A R-Gate A, B1)', () => {
     assert.deepEqual(findings, [{ engine: 'codex', kind: 'RETIRED', id: 'gpt-5.4', source: 'data/engines/codex.json defaults' }]);
   });
 
-  it('flags a declared-retired id hardcoded in public/*.js, and never false-positives a clean profile', (t) => {
+  it('flags a declared-retired id hardcoded in the tracked ui.js preset array, and never false-positives an untracked file', (t) => {
     const repoDir = tmpDir(t);
     const publicDir = tmpDir(t);
     writeProfile(repoDir, 'antigravity', {
       models: { offered: ['gemini-4-neon-high'] },
       migrations: { argon: { retiredOn: '2026-12-01', replaceWith: 'gemini-4-neon-high' } }
     });
-    fs.writeFileSync(path.join(publicDir, 'widget.js'), "const PRESETS = ['argon', 'gemini-4-neon-high'];");
+    fs.writeFileSync(path.join(publicDir, 'ui.js'), "const ADVISOR_MODEL_PRESETS = ['argon', 'gemini-4-neon-high'];");
+    // A file NOT in the explicit inventory (MODEL_BEARING_UI_SURFACES) is never scanned here --
+    // that is item 4's whole point: a justified inventory, not a blanket public/*.js text scan.
+    fs.writeFileSync(path.join(publicDir, 'widget.js'), "const PRESETS = ['argon'];");
     const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir });
-    assert.deepEqual(findings, [{ engine: 'antigravity', kind: 'RETIRED', id: 'argon', source: 'public/widget.js' }]);
+    assert.deepEqual(findings, [{ engine: 'antigravity', kind: 'RETIRED', id: 'argon', source: 'public/ui.js' }]);
+  });
+
+  it('flags a declared-retired id hardcoded in the tracked api-helper.js datalist', (t) => {
+    const repoDir = tmpDir(t);
+    const publicDir = tmpDir(t);
+    writeProfile(repoDir, 'codex', {
+      models: { offered: ['gpt-6-luna'] },
+      migrations: { 'gpt-5.4': { retiredOn: '2026-11-01', replaceWith: 'gpt-6-luna' } }
+    });
+    fs.writeFileSync(
+      path.join(publicDir, 'api-helper.js'),
+      '<datalist id="${p}ModelPresetList">\n  <option value="gpt-5.4">\n  <option value="gpt-6-luna">\n</datalist>'
+    );
+    const findings = audit.findDeclaredRetiredIdsStillPresent({ dataEnginesDir: repoDir, publicDir });
+    assert.deepEqual(findings, [{ engine: 'codex', kind: 'RETIRED', id: 'gpt-5.4', source: 'public/api-helper.js' }]);
   });
 
   it('keeps each engine\'s migrations independent of every other engine\'s catalog', (t) => {
@@ -359,7 +526,10 @@ describe('computeFindings + formatReport', () => {
       now: () => 0
     });
     assert.equal(result.generatedAt, new Date(0).toISOString());
-    assert.deepEqual(Object.keys(result.findings).sort(), ['ENGINE_DRIFT', 'LEGACY_CLAUDE_VARIANTS', 'NEW', 'RETIRED']);
+    assert.deepEqual(
+      Object.keys(result.findings).sort(),
+      ['ENGINE_DRIFT', 'LEGACY_CLAUDE_VARIANTS', 'MIGRATION_CONFLICT', 'NEW', 'RETIRED']
+    );
     assert.ok(audit.formatReport(result).includes('Model catalog audit'));
   });
 });
