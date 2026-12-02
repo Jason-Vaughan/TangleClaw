@@ -1,6 +1,6 @@
 'use strict';
 
-const { describe, it, before, after } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -146,6 +146,40 @@ describe('API — system, engines, tmux', () => {
       const { status, data } = await request('GET', '/api/engines/__nonexistent__');
       assert.equal(status, 404);
       assert.equal(data.code, 'NOT_FOUND');
+    });
+  });
+
+  // #3441: the sunset-recovery banner's own feed -- every LIVE session whose
+  // activity observer suspects a retired model, projected to the fields the
+  // banner renders (project name, session, engine, the matched string).
+  // Excluded from the engine-picker-gating regex alongside `inventory` and
+  // `${id}/models`/`effort` (it returns this fixed projected shape, never a
+  // raw engine profile's unprojected `name`).
+  describe('GET /api/engines/catalog/sunset-alerts (#3441)', () => {
+    let realListLiveAll;
+    beforeEach(() => { realListLiveAll = store.sessions.listLiveAll; });
+    afterEach(() => { store.sessions.listLiveAll = realListLiveAll; });
+
+    it('reports no alerts when no session is live', async () => {
+      store.sessions.listLiveAll = () => [];
+      const { status, data } = await request('GET', '/api/engines/catalog/sunset-alerts');
+      assert.equal(status, 200);
+      assert.deepEqual(data.alerts, []);
+    });
+
+    it('reports no alert for a live session the activity observer has never observed (default: not suspected)', async () => {
+      const project = store.projects.create({ name: 'sunset-alert-quiet-proj', path: tempDir, engine: 'claude' });
+      store.sessions.listLiveAll = () => [{ id: 9001, projectId: project.id, engineId: 'claude' }];
+      const { status, data } = await request('GET', '/api/engines/catalog/sunset-alerts');
+      assert.equal(status, 200);
+      assert.deepEqual(data.alerts, []);
+    });
+
+    it('skips a live session whose project no longer exists, rather than throwing', async () => {
+      store.sessions.listLiveAll = () => [{ id: 9002, projectId: 999999, engineId: 'claude' }];
+      const { status, data } = await request('GET', '/api/engines/catalog/sunset-alerts');
+      assert.equal(status, 200);
+      assert.deepEqual(data.alerts, []);
     });
   });
 

@@ -150,8 +150,15 @@ describe('openGlobalSettings() re-bucketing and the new storage field (#3319)', 
     // template, so its id literal lives in THAT function's own source, not
     // openGlobalSettings's — saveGlobalSettings's own test below already
     // covers that the Save handler still reads it.
+    //
+    // gsDefaultEngine moved out of this template and into the "Global
+    // Project Defaults" card (#3441), loaded by _loadGlobalDefaultsCard()
+    // the same deferred-container way gsEngineSettingsContainer already
+    // works — gsGlobalDefaultsCard is that container's own id, present
+    // here same as gsEngineSettingsContainer is; saveGlobalSettings still
+    // reads #gsDefaultEngine by id regardless of which function rendered it.
     const existingIds = [
-      'gsTheme', 'gsPeekMode', 'gsChimeMuted', 'gsDefaultEngine', 'gsProjectsDir',
+      'gsTheme', 'gsPeekMode', 'gsChimeMuted', 'gsGlobalDefaultsCard', 'gsProjectsDir',
       'gsPortScannerEnabled', 'gsPortScannerInterval', 'gsStripAiCoauthors',
       'gsServiceTokenEnabled', 'gsBindAllInterfaces',
       'gsOperatorBridgeSection', 'gsBridgeStepUpSection', 'gsBridgeSettingsSection',

@@ -250,9 +250,9 @@ describe('Advisor (#2819)', () => {
   });
 
   describe('advisorSettings / saveAdvisorSettings', () => {
-    it('defaults to no engine, no model, autoStart false, from an empty or missing config', () => {
-      assert.deepEqual(advisor.advisorSettings({}), { engine: null, model: null, autoStart: false });
-      assert.deepEqual(advisor.advisorSettings({ advisor: {} }), { engine: null, model: null, autoStart: false });
+    it('defaults to no engine, no model, no effort, autoStart false, from an empty or missing config', () => {
+      assert.deepEqual(advisor.advisorSettings({}), { engine: null, model: null, effort: null, autoStart: false });
+      assert.deepEqual(advisor.advisorSettings({ advisor: {} }), { engine: null, model: null, effort: null, autoStart: false });
     });
 
     it('a config with no "advisor" key does not share lib/store.js\'s DEFAULT_CONFIG object (no such key exists there)', () => {
@@ -260,12 +260,21 @@ describe('Advisor (#2819)', () => {
       assert.equal(Object.prototype.hasOwnProperty.call(config, 'advisor'), false);
     });
 
-    it('saveAdvisorSettings merges a partial patch over what is stored, and persists it', () => {
-      const first = advisor.saveAdvisorSettings({ engine: 'claude', model: 'opus' });
-      assert.deepEqual(first, { engine: 'claude', model: 'opus', autoStart: false });
-      const second = advisor.saveAdvisorSettings({ autoStart: true });
-      assert.deepEqual(second, { engine: 'claude', model: 'opus', autoStart: true });
-      assert.deepEqual(advisor.advisorSettings(store.config.load()), second);
+    it('saveAdvisorSettings merges a partial patch over what is stored, and persists it (#3441: now async, {ok, settings, warning})', async () => {
+      // Fake deps: this test is about the merge/persist shape, not the
+      // live engine-models roster (already exercised separately by the
+      // "refuses an unselectable model" test below).
+      const fakeDeps = {
+        enginesLib: { resolveProfile: () => ({ id: 'claude' }) },
+        engineModelsLib: { checkSelectionAsync: async () => ({ ok: true }), checkEffortSelection: () => ({ ok: true }) }
+      };
+      const first = await advisor.saveAdvisorSettings({ engine: 'claude', model: 'opus' }, fakeDeps);
+      assert.equal(first.ok, true);
+      assert.deepEqual(first.settings, { engine: 'claude', model: 'opus', effort: null, autoStart: false });
+      const second = await advisor.saveAdvisorSettings({ autoStart: true }, fakeDeps);
+      assert.equal(second.ok, true);
+      assert.deepEqual(second.settings, { engine: 'claude', model: 'opus', effort: null, autoStart: true });
+      assert.deepEqual(advisor.advisorSettings(store.config.load()), second.settings);
     });
   });
 
@@ -360,14 +369,13 @@ describe('Advisor (#2819)', () => {
       assert.equal(t.calls.length, 0);
     });
 
-    it('refuses an unselectable configured model before anything is launched', async () => {
-      advisor.saveAdvisorSettings({ engine: 'claude', model: 'not-a-real-model-id' });
-      const t = fakeTmux({ alive: false });
-      const r = await advisor.ensureAdvisorSession({ home, tmuxLib: t, enginesLib: availableEngines });
-      assert.equal(r.created, false);
-      assert.match(r.error, /could not be selected/);
-      assert.equal(t.calls.length, 0);
-      advisor.saveAdvisorSettings({ model: null });
+    it('refuses an unselectable model at save time (#3441: saveAdvisorSettings validates its own writes, so a bad model never reaches storage)', async () => {
+      const result = await advisor.saveAdvisorSettings(
+        { engine: 'claude', model: 'not-a-real-model-id' },
+        { enginesLib: availableEngines }
+      );
+      assert.equal(result.ok, false);
+      assert.match(result.error, /model:/);
     });
 
     it('a failed tmux session creation is reported, never silently swallowed', async () => {
@@ -648,7 +656,7 @@ describe('Advisor (#2819)', () => {
     it('GET /api/advisor/settings is readable with no auth', async () => {
       const r = await send(server, 'GET', '/api/advisor/settings', null);
       assert.equal(r.status, 200);
-      assert.deepEqual(r.data, { engine: null, model: null, autoStart: false });
+      assert.deepEqual(r.data, { engine: null, model: null, effort: null, autoStart: false });
     });
 
     it('POST /api/advisor/settings is operator-only', async () => {
@@ -656,7 +664,7 @@ describe('Advisor (#2819)', () => {
       assert.equal(refused.status, 403);
       const ok = await send(server, 'POST', '/api/advisor/settings', { engine: 'claude', model: null, autoStart: true }, op);
       assert.equal(ok.status, 200);
-      assert.deepEqual(ok.data, { engine: 'claude', model: null, autoStart: true });
+      assert.deepEqual(ok.data, { engine: 'claude', model: null, effort: null, autoStart: true });
     });
 
     it('POST /api/advisor/settings rejects a malformed body before anything is saved', async () => {

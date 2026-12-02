@@ -292,44 +292,87 @@ describe('_loadEngineInventorySection: model & reasoning-effort roster panel (#3
   });
 });
 
-describe('Advisor quick-config card (#3419)', () => {
-  it('offers the exact lightweight model presets named in the dispatch', () => {
-    assert.match(UI_SRC, /ADVISOR_MODEL_PRESETS\s*=\s*\[\s*'claude-haiku-4-5',\s*'haiku',\s*'claude-sonnet-4-6',\s*'sonnet',\s*'grok-4\.7',\s*'gpt-5\.4-mini'\s*\]/);
-  });
+describe('Advisor quick-config card (#3419, picker rebuilt live by #3441)', () => {
+  // #3441 removed the hardcoded ADVISOR_MODEL_PRESETS array (the issue's own
+  // explicit ask) in favor of a live fetch against the Advisor's configured
+  // engine's real catalog -- this describe block's own two tests below
+  // exercise the new behavior; test/advisor-discord-ip-and-ratelimit.test.js
+  // is unrelated (#3444, a different car, same "Advisor" name).
+  // #3441 (Architect Ruling A683-3441-2) rebuilt this card again on top of
+  // the shared `_renderModelEffortPicker`/`_renderEffortSelect` cascade
+  // (the same helper the Global Defaults card uses) to add a real
+  // reasoning-effort picker -- all three declarations are lifted together,
+  // the same "grep every isolated lift" discipline this repo's own
+  // learnings require for a free FUNCTION reference, not just a free
+  // variable.
+  const liftAdvisorCard = () => [
+    liftDeclaration(UI_SRC, 'async function _loadAdvisorQuickConfigCard('),
+    liftDeclaration(UI_SRC, 'async function _renderModelEffortPicker('),
+    liftDeclaration(UI_SRC, 'async function _renderEffortSelect(')
+  ].join('\n');
 
-  it('renders the preset datalist, current model, and Discord Advisor running status', async () => {
-    // liftDeclaration brace-matches from the first `{` after `decl` -- not
-    // usable for a plain array literal (`[...]` has no `{`), so this one
-    // line is sliced directly instead.
-    const presetsStart = UI_SRC.indexOf('const ADVISOR_MODEL_PRESETS');
-    const presetsLine = UI_SRC.slice(presetsStart, UI_SRC.indexOf(';', presetsStart) + 1);
-    const src = [
-      presetsLine,
-      liftDeclaration(UI_SRC, 'async function _loadAdvisorQuickConfigCard(')
-    ].join('\n');
-    const card = { innerHTML: '', _listeners: {} };
-    const makeNode = (id) => ({ id, _listeners: {}, addEventListener(type, fn) { this._listeners[type] = fn; }, value: '', textContent: '' });
-    const nodes = {
-      gsAdvisorQuickConfigCard: card,
-      // Elements the code reads back via document.getElementById AFTER
-      // setting card.innerHTML -- this stand-in doesn't parse HTML, so each
-      // is pre-registered the same way the other describe blocks in this
-      // file already do it.
-      gsAdvisorModelPreset: makeNode('gsAdvisorModelPreset'),
-      gsAdvisorModelPresetHint: makeNode('gsAdvisorModelPresetHint'),
-      gsAdvisorModelPresetSaveBtn: makeNode('gsAdvisorModelPresetSaveBtn')
-    };
+  it('renders a live Model+Effort picker fed from the configured engine\'s catalog, current model/effort, and Discord Advisor running status', async () => {
+    const src = liftAdvisorCard();
+    const nodes = {};
+    const makeNode = (id) => (nodes[id] = { id, innerHTML: '', _listeners: {}, addEventListener(type, fn) { this._listeners[type] = fn; }, value: '', textContent: '' });
+    makeNode('gsAdvisorQuickConfigCard');
+    makeNode('gsAdvisorModelEffortBody');
+    makeNode('gsAdvisorEffortBody');
+    makeNode('gsAdvisorModelPresetHint');
+    makeNode('gsAdvisorModelPresetSaveBtn');
+    // Same reasoning as the engine-inventory panel's own test above: the
+    // real DOM auto-selects a freshly-rendered <select>'s first <option>,
+    // this non-parsing stand-in does not, so it is pre-set to match what
+    // the render below actually produces.
+    makeNode('gsAdvisorModel').value = 'sonnet';
     const docStub = { getElementById: (id) => nodes[id] || null };
+    const apiCalls = [];
     const apiImpl = async (url) => {
-      if (url === '/api/advisor/settings') return { engine: 'claude', model: 'sonnet', autoStart: false };
+      apiCalls.push(url);
+      if (url === '/api/advisor/settings') return { engine: 'claude', model: 'sonnet', effort: 'high', autoStart: false };
       if (url === '/api/advisor/status') return { exists: true };
+      if (url === '/api/engines/claude/models') {
+        return { models: [{ id: 'haiku', label: 'Haiku', available: true }, { id: 'sonnet', label: 'Sonnet', available: true }] };
+      }
+      if (url === '/api/engines/claude/effort?model=sonnet') {
+        return { levels: [{ id: 'low', label: 'Low', available: true }, { id: 'high', label: 'High', available: true }] };
+      }
       return null;
     };
     const fn = new Function('document', 'api', 'esc', `${src}\nreturn _loadAdvisorQuickConfigCard;`)(docStub, apiImpl, esc);
     await fn();
-    assert.match(card.innerHTML, /id="gsAdvisorModelPresetList"/);
-    assert.match(card.innerHTML, /value="sonnet"/);
-    assert.match(card.innerHTML, /Status: running/);
+    assert.ok(apiCalls.includes('/api/engines/claude/models'), 'reads the configured engine\'s own live catalog');
+    assert.ok(apiCalls.includes('/api/engines/claude/effort?model=sonnet'), 'reads the effort roster for the pre-selected model');
+    assert.match(nodes.gsAdvisorQuickConfigCard.innerHTML, /Status: running/);
+    assert.match(nodes.gsAdvisorModelEffortBody.innerHTML, /<select class="form-select" id="gsAdvisorModel">/);
+    assert.match(nodes.gsAdvisorModelEffortBody.innerHTML, /value="sonnet" selected/);
+    assert.match(nodes.gsAdvisorEffortBody.innerHTML, /id="gsAdvisorEffort"/);
+    assert.match(nodes.gsAdvisorEffortBody.innerHTML, /value="high" selected/);
+  });
+
+  it('defaults the catalog read to claude when the Advisor has no engine pinned yet', async () => {
+    const src = liftAdvisorCard();
+    const nodes = {};
+    const makeNode = (id) => (nodes[id] = { id, innerHTML: '', _listeners: {}, addEventListener() {}, value: '', textContent: '' });
+    makeNode('gsAdvisorQuickConfigCard');
+    makeNode('gsAdvisorModelEffortBody');
+    makeNode('gsAdvisorEffortBody');
+    makeNode('gsAdvisorModel');
+    makeNode('gsAdvisorModelPresetHint');
+    makeNode('gsAdvisorModelPresetSaveBtn');
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    const apiCalls = [];
+    const apiImpl = async (url) => {
+      apiCalls.push(url);
+      if (url === '/api/advisor/settings') return { engine: null, model: null, effort: null, autoStart: false };
+      if (url === '/api/advisor/status') return { exists: false };
+      if (url === '/api/engines/claude/models') return { models: [] };
+      if (url.startsWith('/api/engines/claude/effort')) return { levels: [] };
+      return null;
+    };
+    const fn = new Function('document', 'api', 'esc', `${src}\nreturn _loadAdvisorQuickConfigCard;`)(docStub, apiImpl, esc);
+    await fn();
+    assert.ok(apiCalls.includes('/api/engines/claude/models'));
   });
 
   it('offers the same presets as a datalist on the control bar\'s own Model input (public/api-helper.js)', () => {

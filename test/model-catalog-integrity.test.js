@@ -754,11 +754,15 @@ describe('gate: this repo\'s own public/ carries no undeclared Claude id drift',
    * SAME change; CI fails either way the baseline and reality disagree, so
    * this can never go stale silently.
    */
+  // #3441 removed public/ui.js's own ADVISOR_MODEL_PRESETS array (the
+  // issue's own explicit ask) in favor of a live catalog fetch -- the two
+  // ui.js-sourced entries this baseline used to carry are gone with it.
+  // public/api-helper.js's control-bar widget (a different, smaller
+  // free-text-input-with-suggestions surface, out of #3441's own scope)
+  // still carries its own static datalist, so those two entries remain.
   const KNOWN_BASELINE = [
     { id: 'claude-haiku-4-5', source: 'public/api-helper.js' },
-    { id: 'claude-sonnet-4-6', source: 'public/api-helper.js' },
-    { id: 'claude-haiku-4-5', source: 'public/ui.js' },
-    { id: 'claude-sonnet-4-6', source: 'public/ui.js' }
+    { id: 'claude-sonnet-4-6', source: 'public/api-helper.js' }
   ];
 
   it('finds exactly the known baseline in public/ -- no more, no less', () => {

@@ -1377,9 +1377,12 @@ route('GET', '/api/advisor/settings', (req, res) => {
 // POST /api/advisor/settings — operator-only (#2819): the Advisor cannot
 // change its own engine or model, same reasoning as the Master's authority
 // route never letting the Master grant itself anything. Body:
-// {engine?, model?, autoStart?}. Takes effect on the NEXT launch — an
-// already-running Advisor is not restarted out from under itself.
-route('POST', '/api/advisor/settings', (req, res, _params, body) => {
+// {engine?, model?, effort?, autoStart?}. Takes effect on the NEXT launch —
+// an already-running Advisor is not restarted out from under itself.
+// Async since #3441: a changed model/effort is validated against the
+// effective engine's live catalog (`engine-models.js`'s own existing
+// checkSelectionAsync/checkEffortSelection, via `saveAdvisorSettings`).
+route('POST', '/api/advisor/settings', async (req, res, _params, body) => {
   if (!operatorProjectCaller(req, res, 'change the Advisor\'s settings')) return;
   const b = (body && typeof body === 'object') ? body : {};
   if (b.engine !== undefined && b.engine !== null && typeof b.engine !== 'string') {
@@ -1388,10 +1391,15 @@ route('POST', '/api/advisor/settings', (req, res, _params, body) => {
   if (b.model !== undefined && b.model !== null && typeof b.model !== 'string') {
     return errorResponse(res, 400, 'model must be a string or null', 'BAD_REQUEST');
   }
+  if (b.effort !== undefined && b.effort !== null && typeof b.effort !== 'string') {
+    return errorResponse(res, 400, 'effort must be a string or null', 'BAD_REQUEST');
+  }
   if (b.autoStart !== undefined && typeof b.autoStart !== 'boolean') {
     return errorResponse(res, 400, 'autoStart must be a boolean', 'BAD_REQUEST');
   }
-  jsonResponse(res, 200, advisor.saveAdvisorSettings(b));
+  const result = await advisor.saveAdvisorSettings(b);
+  if (!result.ok) return errorResponse(res, 400, result.error, 'BAD_REQUEST');
+  jsonResponse(res, 200, { ...result.settings, warning: result.warning || undefined });
 });
 
 // POST /api/advisor/launch — idempotent create-or-noop, same shape as
@@ -4162,6 +4170,30 @@ function _isValidEngineId(id) {
 // order (`matchRoute` in `lib/routes/_kernel.js`).
 route('GET', '/api/engines/inventory', (_req, res) => {
   jsonResponse(res, 200, { engines: engineTabs.inventory() });
+});
+
+// GET /api/engines/catalog/sunset-alerts (#3441): every LIVE session, across
+// every project, the activity observer currently suspects is running a
+// retired/sunset model -- so the Engines & Quotas settings page can show a
+// recovery banner without the operator having to notice on their own.
+// Read-only; takes no action itself. `catalog` and `sunset-alerts` are both
+// literal segments, so this can never collide with the `:id`-keyed routes
+// above/below regardless of registration order (their own comments already
+// note that distinct-segment-count rule) -- no engine id is ever literally
+// "catalog" followed by a path segment named "sunset-alerts".
+route('GET', '/api/engines/catalog/sunset-alerts', (_req, res) => {
+  const alerts = [];
+  for (const session of store.sessions.listLiveAll()) {
+    const observed = activityObserver.get(session.id);
+    if (!observed.modelRetirementSuspected) continue;
+    const project = store.projects.get(session.projectId);
+    if (!project) continue;
+    alerts.push({
+      projectName: project.name, sessionId: session.id, engineId: session.engineId,
+      modelRetirementMatch: observed.modelRetirementMatch
+    });
+  }
+  jsonResponse(res, 200, { alerts });
 });
 
 // GET /api/engines/:id/inventory — one engine's row from the same inventory.

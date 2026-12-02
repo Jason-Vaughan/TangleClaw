@@ -1074,7 +1074,9 @@ describe('API endpoints', () => {
         scope: 'all', autoStart: true,
         // #996 added the two switchboard opt-ins, stored on every write for the
         // same reason — a Master block must never carry a missing field.
-        medusaEnabled: false, medusaWake: false
+        medusaEnabled: false, medusaWake: false,
+        // #3441 added Admin-PM's own model/effort pin, same reasoning.
+        model: null, effort: null
       });
     });
 
@@ -1359,8 +1361,14 @@ describe('API endpoints', () => {
           assert.equal(stored.apiTokenEnabled, true);
           assert.match(stored.apiToken, /^tc_master_/);
           assert.deepEqual(stored, {
+            // #3441: explicit here, not just via `...before` -- `before` is
+            // the raw pre-patch config.master, written before this field
+            // existed, so it carries no `model`/`effort` keys at all; the
+            // save's own normalization (`masterSettings` via
+            // `validateMasterPatch`) always writes them back explicitly.
             ...before, accessLevel: 'write', apiTokenEnabled: true, apiToken: stored.apiToken,
-            lifecycleGeneration: 1, lifecycleUpdatedAt: stored.lifecycleUpdatedAt, lifecycleUpdatedBy: 'operator'
+            lifecycleGeneration: 1, lifecycleUpdatedAt: stored.lifecycleUpdatedAt, lifecycleUpdatedBy: 'operator',
+            model: null, effort: null
           });
           assert.match(stored.lifecycleUpdatedAt, /^\d{4}-\d{2}-\d{2}T/);
           assert.deepEqual(data.warnings, []);
@@ -2035,6 +2043,150 @@ describe('API endpoints', () => {
       assert.deepEqual(store.config.load().master.scope, { type: 'group', groupId: group.id });
     });
   });
+  // #3441, Architect Ruling A683-3441-2: Admin-PM's own model/effort pin
+  // (master.model/master.effort) and the global defaultModel/defaultEffort
+  // fallback every new launch uses -- mirrors the launch-mode-reset describe
+  // block above (same engine-change-reset shape, `masterModelEffortAfterPatch`
+  // instead of `masterLaunchModeAfterPatch`), against a REAL engine profile
+  // ('claude'/'codex' are both resolvable without stubbing, verified directly
+  // against `lib/engines.js#resolveProfile` before writing these).
+  describe('master.model/master.effort and the global default (#3441)', () => {
+    let savedConfig;
+    const engineModelsForTest = require('../lib/engine-models');
+    let realCheckSelectionAsync;
+    let realCheckEffortSelection;
+    beforeEach(() => {
+      savedConfig = store.config.load();
+      // #3441 Testament-pool finding: `checkSelectionAsync` reads a LIVE
+      // roster (`_rosterEither`, a real subprocess call for an engine like
+      // Codex) before confirming a model, so whether 'gpt-5.6-sol' is
+      // confirmed for Codex depends on whether that engine's CLI is
+      // actually installed on the machine running this test -- true on
+      // this dev machine, not guaranteed on a Testament pool worker. These
+      // tests are about the ROUTE's own validate-then-persist-then-warn
+      // wiring (`masterModelEffortAfterPatch`), not about
+      // `checkSelectionAsync`'s own roster-reading correctness (covered in
+      // `test/engine-models.test.js`), so the two bundled, offered model
+      // ids these tests use are confirmed deterministically here.
+      realCheckSelectionAsync = engineModelsForTest.checkSelectionAsync;
+      realCheckEffortSelection = engineModelsForTest.checkEffortSelection;
+      // Keyed per engine, not just per model id: the engine-change reset
+      // tests below depend on 'claude-opus-5-5' being judged INVALID once
+      // the effective engine becomes codex, same as the real roster would.
+      const offeredByEngine = { claude: new Set(['claude-opus-5-5']), codex: new Set(['gpt-5.6-sol']) };
+      engineModelsForTest.checkSelectionAsync = async (profile, modelId) => ((offeredByEngine[profile && profile.id] || new Set()).has(modelId)
+        ? { ok: true }
+        : { ok: false, code: 'MODEL_NOT_OFFERED', reason: `"${modelId}" is not a model offered` });
+      engineModelsForTest.checkEffortSelection = (profile, modelId, effortId) => (effortId === 'not-a-real-effort'
+        ? { ok: false, code: 'EFFORT_NOT_OFFERED', reason: `"${effortId}" is not an effort level offered` }
+        : { ok: true });
+    });
+    afterEach(() => {
+      store.config.save(savedConfig);
+      engineModelsForTest.checkSelectionAsync = realCheckSelectionAsync;
+      engineModelsForTest.checkEffortSelection = realCheckEffortSelection;
+    });
+
+    function givenMaster(masterBlock, defaultEngine = 'claude') {
+      const config = store.config.load();
+      config.defaultEngine = defaultEngine;
+      config.master = {
+        accessLevel: 'read-only', engine: null, launchMode: 'default', scope: 'all', autoStart: false,
+        medusaEnabled: false, medusaWake: false, model: null, effort: null, ...masterBlock
+      };
+      store.config.save(config);
+    }
+
+    it('persists a valid model/effort pair and reports it back', async () => {
+      givenMaster({ engine: 'claude' });
+      const { status, data } = await request(server, 'PATCH', '/api/config', {
+        master: { model: 'claude-opus-5-5', effort: 'high' }
+      });
+      assert.equal(status, 200);
+      const stored = store.config.load().master;
+      assert.equal(stored.model, 'claude-opus-5-5');
+      assert.equal(stored.effort, 'high');
+      assert.deepEqual(data.warnings, []);
+    });
+
+    it('refuses an effort level the engine does not offer, and stores nothing', async () => {
+      givenMaster({ engine: 'claude' });
+      const before = store.config.load().master;
+      const { status, data } = await request(server, 'PATCH', '/api/config', {
+        master: { model: 'claude-opus-5-5', effort: 'not-a-real-effort' }
+      });
+      assert.equal(status, 400);
+      assert.match(data.error, /master\.effort:/);
+      assert.deepEqual(store.config.load().master, before);
+    });
+
+    it('resets an incompatible model/effort on an engine change, in the same save, and says so', async () => {
+      givenMaster({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' });
+      const { status, data } = await request(server, 'PATCH', '/api/config', { master: { engine: 'codex' } });
+      assert.equal(status, 200);
+      const stored = store.config.load().master;
+      assert.equal(stored.engine, 'codex');
+      assert.equal(stored.model, null);
+      assert.equal(stored.effort, null);
+      assert.equal(data.warnings.length, 1);
+      assert.match(data.warnings[0], /reset/);
+    });
+
+    it('keeps a model/effort the same save chooses for the new engine, and reports nothing', async () => {
+      givenMaster({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' });
+      const { status, data } = await request(server, 'PATCH', '/api/config', {
+        master: { engine: 'codex', model: 'gpt-5.6-sol' }
+      });
+      assert.equal(status, 200);
+      const stored = store.config.load().master;
+      assert.equal(stored.model, 'gpt-5.6-sol');
+      assert.deepEqual(data.warnings, []);
+    });
+
+    it('clears model/effort with explicit null, same non-erasure-exempt shape as other nullable fields', async () => {
+      givenMaster({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' });
+      const { status } = await request(server, 'PATCH', '/api/config', { master: { model: null, effort: null } });
+      assert.equal(status, 200);
+      const stored = store.config.load().master;
+      assert.equal(stored.model, null);
+      assert.equal(stored.effort, null);
+    });
+
+    it('persists a valid global defaultModel/defaultEffort pair', async () => {
+      const { status, data } = await request(server, 'PATCH', '/api/config', {
+        defaultEngine: 'claude', defaultModel: 'claude-opus-5-5', defaultEffort: 'high'
+      });
+      assert.equal(status, 200);
+      const stored = store.config.load();
+      assert.equal(stored.defaultModel, 'claude-opus-5-5');
+      assert.equal(stored.defaultEffort, 'high');
+      assert.deepEqual(data.warnings, []);
+    });
+
+    it('resets an incompatible global default model/effort on a defaultEngine change, and says so', async () => {
+      const config = store.config.load();
+      config.defaultEngine = 'claude';
+      config.defaultModel = 'claude-opus-5-5';
+      config.defaultEffort = 'high';
+      store.config.save(config);
+      const { status, data } = await request(server, 'PATCH', '/api/config', { defaultEngine: 'codex' });
+      assert.equal(status, 200);
+      const stored = store.config.load();
+      assert.equal(stored.defaultModel, null);
+      assert.equal(stored.defaultEffort, null);
+      assert.equal(data.warnings.length, 1);
+      assert.match(data.warnings[0], /reset/);
+    });
+
+    it('refuses a non-string defaultModel/defaultEffort with 400 and no mutation', async () => {
+      const before = store.config.load();
+      const { status, data } = await request(server, 'PATCH', '/api/config', { defaultModel: 42 });
+      assert.equal(status, 400);
+      assert.match(data.error, /defaultModel/);
+      assert.deepEqual(store.config.load().defaultModel, before.defaultModel);
+    });
+  });
+
   // A TEST, not an `after` hook: a failing assertion inside `after` prints
   // `not ok` and still exits 0, so node --test would report it while CI passed.
   // Verified before relying on it. Runs last within this describe, which is what

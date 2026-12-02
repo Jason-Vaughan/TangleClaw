@@ -1945,7 +1945,9 @@ describe('masterSettings normalization', () => {
     assert.deepEqual(master.masterSettings({}), {
       accessLevel: 'read-only', engine: null, launchMode: 'default', launchModeEngine: null,
       scope: 'all', autoStart: false,
-      medusaEnabled: false, medusaWake: false
+      medusaEnabled: false, medusaWake: false,
+      // #3441 added Admin-PM's own model/effort pin, same defaulting reasoning.
+      model: null, effort: null
     });
     const partial = master.masterSettings({ master: { autoStart: true } });
     assert.equal(partial.autoStart, true);

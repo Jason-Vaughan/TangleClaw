@@ -225,6 +225,13 @@ describe('engine picker gating (#707)', () => {
         // because neither literally ends `/api/engines/inventory` right
         // after the opening quote.
         //
+        // `/api/engines/catalog/sunset-alerts` is ALSO excluded (#3441): a
+        // literal, non-`:id` route (`catalog`/`sunset-alerts` are fixed path
+        // segments, never an engine id -- server.js's own route comment
+        // explains why registration order can't make this ambiguous either)
+        // returning `{alerts: [{projectName, sessionId, engineId, ...}]}`,
+        // never a raw engine profile's unprojected `name`.
+        //
         // `/api/engines/${id}/models` and `/api/engines/${id}/effort` are
         // ALSO excluded (#3419): each is its own dedicated, already-
         // projected route (`engineModels.offeredWithAvailability`/
@@ -241,7 +248,7 @@ describe('engine picker gating (#707)', () => {
         // character after it — the realistic caller writes
         // `'/api/engines/' + id`, where the next character is the closing
         // quote, and a pattern demanding a literal id matched none of them.
-        assert.doesNotMatch(src, /['"`]\/api\/engines\/(?!inventory['"`]|\$\{[^}]*\}\/(?:models|effort)\b)/,
+        assert.doesNotMatch(src, /['"`]\/api\/engines\/(?!inventory['"`]|catalog\/sunset-alerts['"`]|\$\{[^}]*\}\/(?:models|effort)\b)/,
           `${rel} fetches the unprojected single-engine endpoint — route it through the roster, `
           + 'or project that response first (#736)');
       }
