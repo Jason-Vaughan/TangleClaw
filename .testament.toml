@@ -25,6 +25,7 @@ cwd = "."
 files = [
   "test/account-self-service-ui.test.js",
   "test/account-setup-page.test.js",
+  "test/admin-fleet-utility-seats.test.js",
   "test/adr-0026-contract.test.js",
   "test/adversarial.test.js",
   "test/advisor-control-bar.test.js",
@@ -381,6 +382,7 @@ cwd = "."
 files = [
   "test/admin-credential.test.js",
   "test/admin-fleet-and-advisor-ui.test.js",
+  "test/admin-fleet-utility-seats-routes.test.js",
   "test/api-chunk-boundary.test.js",
   "test/api-coordinator-rotation.test.js",
   "test/api-ingress-door.test.js",

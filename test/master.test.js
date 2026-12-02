@@ -825,10 +825,14 @@ describe('getMasterStatus', () => {
     assert.equal(status.adminFleet.lead, 'Admin-PM');
     const advisor = status.adminFleet.utilitySeats.find((s) => s.key === 'admin-advisor');
     assert.ok(advisor && advisor.wired === true, 'Admin-Advisor maps onto the real Advisor panel');
+    // #3443/#3467, Architect Ruling A683-3443-3467-1: these four now have a
+    // real backing mechanism (lib/admin-utility-seats.js), superseding the
+    // #3440/#3458-era "honest unwired placeholder" contract this test
+    // previously asserted.
     const claude = status.adminFleet.utilitySeats.find((s) => s.key === 'admin-claude');
-    assert.ok(claude && claude.wired === false, 'a seat with no backing session is an honest placeholder, not a fake live one');
+    assert.ok(claude && claude.wired === true, 'admin-claude has a real provisioning/launch/recovery mechanism now (lib/admin-utility-seats.js)');
     const grok = status.adminFleet.utilitySeats.find((s) => s.key === 'admin-grok');
-    assert.ok(grok && grok.wired === false, 'Admin-Grok (#3381) is present and an honest unwired placeholder, like admin-claude/codex/agy');
+    assert.ok(grok && grok.wired === true, 'Admin-Grok (#3381) has the same real mechanism as admin-claude/codex/agy');
   });
 });
 
