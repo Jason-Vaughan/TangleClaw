@@ -84,6 +84,27 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 - #3456: `lib/profile-reconciler.js` now reads Codex's `~/.codex/state_5.sqlite`
   `threads` table (read-only `node:sqlite`) alongside the existing rollout-`*.jsonl`
   fallback, resolving the v0.156.1 model-unverified blocker.
+- #3440 PRR-A/PRR-B R3 CORRECTION (A682-3458-R3), resolved on top of the round above:
+  1. `checkSelectionAsync` (`lib/engine-models.js`) now forces a fresh async roster read
+     (`forceRefresh: true`) instead of answering from `readAgyModelsCli`'s own
+     5-minute display cache — every consequential caller (launch, switch, recovery)
+     routes through it, so none could confirm a model the live roster had already
+     dropped. `offeredWithAvailabilityAsync` (listing/display) still uses the cache
+     on purpose.
+  2. `attemptModelRetirementRecovery` no longer requests an explicit effort nor relies
+     on any engine's live adapter controls — Codex, Grok, Aider and Antigravity's
+     registered `profileReconciler` adapters are ALL observation-only
+     (`supports()` is `false` for every control), so a same-provider live switch
+     against any of them could never actually apply `/clear` and would always fail
+     closed. `switchSessionModel` (`lib/model-switch.js`) gained an explicit
+     `opts.forceRelaunch` opt-in that routes a same-provider request through its
+     existing cross-provider relaunch machinery (persist, continuity, governed wrap,
+     terminate, launch the successor on the same engine) instead of the live-switch
+     path; recovery always sets it.
+  3. W1 disposition: Admin utility seats (`lib/master.js`'s `ADMIN_FLEET_UTILITY_SEATS`)
+     remain honestly `wired: false` in this release — this car does not claim
+     automatic Admin healing. Literal Admin-AGY activation (its own session, routes,
+     lifecycle) is tracked separately at #3467 (milestone #139/v6.8.3).
 
 ## 2026-11-30 — Settings v6 route preservation, Bridge redesign, engine/Advisor parameters, Car V675-W1-A
 

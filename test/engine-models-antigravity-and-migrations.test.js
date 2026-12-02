@@ -207,6 +207,42 @@ describe('offeredWithAvailabilityAsync / checkSelectionAsync (#3440)', () => {
     const check = await models.checkSelectionAsync(codex, 'gpt-6-luna');
     assert.deepEqual(check, { ok: true });
   });
+
+  it('checkSelectionAsync forces a fresh roster read past a still-live cache (#3440 PRR-B R2 BLOCKING 1) — a model dropped from the live roster is refused, not confirmed from a stale cached hit', async () => {
+    let calls = 0;
+    const run = async () => {
+      calls += 1;
+      return calls === 1
+        ? agyModelsStdout([['gemini-4-neon-high', 'Gemini 4 Neon (High)'], ['gemini-4-carbon-high', 'Gemini 4 Carbon (High)']])
+        : agyModelsStdout([['gemini-4-carbon-high', 'Gemini 4 Carbon (High)']]);
+    };
+    // Prime the cache with a roster that lists the model, well inside the TTL window.
+    const primed = await models.checkSelectionAsync(PROFILE, 'gemini-4-neon-high', { runAgyModels: run });
+    assert.deepEqual(primed, { ok: true });
+    assert.equal(calls, 1);
+
+    // The live roster has since dropped the model (second `run` call no
+    // longer lists it, though the roster itself is still available) — a
+    // consequential re-check must see that, not the cached hit.
+    const after = await models.checkSelectionAsync(PROFILE, 'gemini-4-neon-high', { runAgyModels: run });
+    assert.equal(after.code, 'MODEL_UNAVAILABLE', JSON.stringify(after));
+    assert.equal(calls, 2, 'checkSelectionAsync must re-invoke the reader rather than answer from cache');
+  });
+
+  it('offeredWithAvailabilityAsync (display/listing) still uses the cache — unlike checkSelectionAsync, it is not required to force a fresh read', async () => {
+    let calls = 0;
+    const run = async () => {
+      calls += 1;
+      return calls === 1
+        ? agyModelsStdout([['gemini-4-neon-high', 'Gemini 4 Neon (High)'], ['gemini-4-carbon-high', 'Gemini 4 Carbon (High)']])
+        : agyModelsStdout([['gemini-4-carbon-high', 'Gemini 4 Carbon (High)']]);
+    };
+    const first = await models.offeredWithAvailabilityAsync(PROFILE, { runAgyModels: run });
+    assert.equal(first.models.find((m) => m.id === 'gemini-4-neon-high').available, true);
+    const second = await models.offeredWithAvailabilityAsync(PROFILE, { runAgyModels: run });
+    assert.equal(second.models.find((m) => m.id === 'gemini-4-neon-high').available, true, 'display stays on the cached roster inside the TTL window');
+    assert.equal(calls, 1, 'listing must not re-shell out to the CLI on every render');
+  });
 });
 
 describe('validateDefaultsBlock / defaultModelFor (#3440)', () => {

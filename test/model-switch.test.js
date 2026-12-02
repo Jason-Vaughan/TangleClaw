@@ -1765,39 +1765,49 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
     assert.equal(result.code, 'ENGINE_UNKNOWN');
   });
 
-  it('resolves the current model\'s migration entry, confirms it live, and remap-relaunches at effort low (same-provider)', async () => {
+  it('resolves the current model\'s migration entry, confirms it live, and remap-relaunches through the REAL registered Antigravity adapter (#3440 PRR-A R3 BLOCKING 1) — never issueModel/issueEffortMode, a real successor launch instead', async () => {
     const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
     store.projectConfig.save(projectPath, { model: 'argon' });
-    let reconcileArgs = null;
+    let launchArgs = null;
+    let killed = false;
+    // Deliberately no `getAdapter`/`reconcile`/`setDesiredProfile` fakes:
+    // the REAL registered ANTIGRAVITY_ADAPTER (observation-only — see
+    // lib/profile-reconciler.js) is used by not overriding it. If
+    // switchSessionModel ever mistakenly took the same-provider live-switch
+    // path for this recovery, the real adapter's issueModel/issueEffortMode
+    // would throw ("observation only") and this test would fail — passing
+    // cleanly through the fakes below IS the proof neither was ever called.
     const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
       observer: fakeObserver({ modelRetirementSuspected: true }),
       getEngineProfile: () => AGY_PROFILE,
       runAgyModels: liveRoster,
       checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
-      getAdapter: () => ({ supports: (c) => c === 'effortMode' }),
-      setDesiredProfile: () => {},
-      recordCheckpoint: () => {},
-      reconcile: (id, tmuxSession, rdeps) => { reconcileArgs = { id, tmuxSession, rdeps }; return { ok: true, state: 'verified' }; }
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => { killed = true; return { error: null }; },
+      launchSession: (name, launchOpts) => { launchArgs = { name, launchOpts }; return { error: null }; }
     });
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.from, 'argon');
     assert.equal(result.to, 'gemini-4-neon-high');
     assert.equal(result.retiredOn, '2026-12-01');
-    assert.equal(reconcileArgs.id, `session:${session.id}`);
+    assert.equal(result.mode, 'boundary');
+    assert.equal(killed, true, 'the old session must be terminated as part of the governed relaunch');
+    assert.equal(launchArgs.name, project.name);
+    assert.equal(launchArgs.launchOpts.engineOverride, 'antigravity', 'the successor launches on the SAME engine — this is a same-provider recovery, not an engine change');
+    assert.equal(store.projectConfig.load(projectPath).model, 'gemini-4-neon-high');
   });
 
   it('falls back to the \'minimum\' seat-tier default when the current model has no explicit migration entry', async () => {
-    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
     store.projectConfig.save(projectPath, { model: 'some-model-not-in-migrations' });
     const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
       observer: fakeObserver({ modelRetirementSuspected: true }),
       getEngineProfile: () => AGY_PROFILE,
       runAgyModels: liveRoster,
       checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
-      getAdapter: () => ({ supports: (c) => c === 'effortMode' }),
-      setDesiredProfile: () => {},
-      recordCheckpoint: () => {},
-      reconcile: () => ({ ok: true, state: 'verified' })
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => ({ error: null }),
+      launchSession: () => ({ error: null })
     });
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.to, 'gemini-4-hydrogen-low', 'defaults.minimum, not the migrations map');
@@ -1839,6 +1849,74 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
     });
     assert.equal(result.ok, false);
     assert.equal(result.code, 'SESSION_NOT_AT_BOUNDARY');
+  });
+
+  it('rolls back the persisted replacement model when the governed wrap fails mid-relaunch (#3440 PRR-A R3 BLOCKING 1) — propagates the error, never terminates or launches a successor, and restores the EXACT pre-recovery project config', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const configBefore = fs.readFileSync(path.join(projectPath, '.tangleclaw', 'project.json'), 'utf8');
+    let killed = false;
+    let launched = false;
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: false, error: 'wrap step "test" failed' }),
+      killSession: () => { killed = true; return { error: null }; },
+      launchSession: () => { launched = true; return { error: null }; }
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'WRAP_FAILED');
+    assert.match(result.error, /wrap step "test" failed/, 'the wrap\'s own error must be propagated, not swallowed');
+    assert.equal(killed, false, 'a session must never be terminated once the governed wrap itself already failed');
+    assert.equal(launched, false, 'no successor may be launched when there is nothing safe to hand off to it');
+    const configAfter = fs.readFileSync(path.join(projectPath, '.tangleclaw', 'project.json'), 'utf8');
+    assert.equal(configAfter, configBefore, 'project.json must be byte-identical to its pre-recovery state, not merely report the same model field');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the retired model must be restored, not left on the replacement a failed relaunch never actually delivered');
+  });
+
+  it('rolls back the persisted replacement model when the successor launch itself fails after a successful wrap', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => ({ error: null }),
+      launchSession: () => ({ error: 'engine binary not found on PATH' })
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'LAUNCH_FAILED');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'a failed successor launch must still roll the config back to the pre-recovery model');
+  });
+
+  it('refuses REPLACEMENT_UNCONFIRMED when the replacement was dropped from the live roster AFTER an earlier read primed the cache (#3440 PRR-B R2 BLOCKING 1) — never confirms from a stale cached hit', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let calls = 0;
+    const driftingRoster = async () => {
+      calls += 1;
+      // First read (priming the cache): the replacement is live. Every read
+      // after that: the live roster has since dropped it.
+      return calls === 1
+        ? 'gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n'
+        : 'gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n';
+    };
+    // Prime the cache with a roster that lists the replacement, inside the TTL window.
+    await engineModels.checkSelectionAsync(AGY_PROFILE, 'gemini-4-neon-high', { runAgyModels: driftingRoster });
+    assert.equal(calls, 1);
+
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: driftingRoster
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'REPLACEMENT_UNCONFIRMED');
+    assert.ok(calls > 1, 'recovery must re-invoke the roster reader rather than answer from the cache primed above');
   });
 });
 
