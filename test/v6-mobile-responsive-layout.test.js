@@ -163,11 +163,39 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     P('body.v6-shell-active .dash-bar .v6-chat-actions', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
   });
 
+  it('PRR-A browser Round 1 item 1 REGRESSION: the 44px touch-target-floor rule (#823) must not win and clip the text label — the override needs equal specificity AND later source order', () => {
+    const FLOOR_SELECTOR = 'body.v6-shell-active .dash-bar .v6-chat-actions .btn';
+    const OVERRIDE_SELECTOR = 'body.v6-shell-active .dash-bar .v6-chat-actions .v6-chat-toggle-under-hood';
+    const floorIdx = STYLE.indexOf(`${FLOOR_SELECTOR} {`);
+    assert.ok(floorIdx > -1, 'the 44px floor rule must still exist (never silently deleted)');
+    const { decls, blockStart } = ruleIn(phone, PHONE_QUERY, OVERRIDE_SELECTOR);
+    assert.ok(blockStart > floorIdx,
+      'equal-specificity selectors (4 classes each): the override must sit AFTER the floor rule, or the floor wins and the label clips');
+    assert.notEqual(decls.width, '44px', 'the fixed 44px width is exactly what clipped the ~100px text label');
+    assert.equal(decls['min-width'], '44px', 'the 44px floor itself must be preserved, just not as a fixed width');
+    assert.notEqual(decls.padding, '0', 'zero horizontal padding on a text (not icon) button is what caused the overlap');
+  });
+
   it('req 2: the footer status bar and usage meter are one scrollable row each, never multi-row wrap; the decorative watermark hides', () => {
     P('.v6-shell-watermark.has-status', { 'flex-wrap': 'nowrap' });
     P('.v6-shell-status-bar', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
     P('.v6-usage-meter', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
     assert.equal(ruleIn(phone, PHONE_QUERY, '.v6-shell-watermark-mark').decls.display, 'none');
+  });
+
+  it('PRR-A browser Round 1 item 2 REGRESSION: the usage meter\'s own wrapper must be allowed to shrink below its content, and its pills must not wrap/shrink in its place', () => {
+    // A flex item with no min-width of its own defaults to min-width: auto
+    // -- refusing to shrink below its CONTENT's natural width (451px
+    // measured) regardless of the footer's real allocation (260px
+    // measured). Without this, .v6-usage-meter's own max-width/overflow-x
+    // (asserted in req 2 above) never gets tested against anything
+    // smaller than the content itself.
+    P('.v6-usage-slot', { 'min-width': '0' });
+    P('.v6-usage-meter', { 'min-width': '0' });
+    // Each pill must neither wrap its own text nor shrink below it -- either
+    // would hide the overflow inside the pill instead of in the meter's
+    // own horizontal scroll.
+    P('.v6-usage-pill', { 'white-space': 'nowrap', 'flex-shrink': '0' });
   });
 
   it('req 3: the Overview heading shrinks from the browser default so it does not crowd the pinned footer', () => {
@@ -184,8 +212,9 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
   it('every phone-block rule asserted above actually sits in the 760px block\'s own text, not a different query reusing the same selector name', () => {
     for (const selector of [
       '.v6-chat-toggle-under-hood', 'body.v6-shell-active .dash-bar .v6-chat-actions',
+      'body.v6-shell-active .dash-bar .v6-chat-actions .v6-chat-toggle-under-hood',
       '.v6-shell-watermark.has-status', '.v6-shell-status-bar', '.v6-usage-meter',
-      '.v6-shell-watermark-mark', '.v6-shell-title'
+      '.v6-usage-slot', '.v6-usage-pill', '.v6-shell-watermark-mark', '.v6-shell-title'
     ]) {
       assert.doesNotThrow(() => ruleIn(phone, PHONE_QUERY, selector), `${selector} must be found inside ${PHONE_QUERY}`);
     }
