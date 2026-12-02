@@ -3108,9 +3108,14 @@
     // only for a member `knownProjects` has no row for.
     const knownProjectsById = new Map((Array.isArray(chat.knownProjects) ? chat.knownProjects : [])
       .filter((p) => p && p.id != null).map((p) => [String(p.id), p]));
+    // #3405/PRR-B B1 (#3454): `active === null` is a transient tmux
+    // status-check timeout, not evidence the session actually stopped
+    // (the same conservative-live reading `memberIndicators`'s own `live`
+    // already gives it) — never counted as offline here, whether or not
+    // `knownProjects` has ever seen this member active before.
     const memberIsLive = (m) => {
       const known = m && knownProjectsById.get(String(m.id));
-      return known ? Boolean(known.session && known.session.active === true) : Boolean(m && m.live);
+      return known ? Boolean(known.session && (known.session.active === true || known.session.active === null)) : Boolean(m && m.live);
     };
     // #3079: the Fleet sidebar already switches members, so the picker is
     // hidden; it stays in the page for whatever reads it.
@@ -8915,9 +8920,14 @@
       if (!current || !current.ctx || !Array.isArray(current.ctx.members) || !current.ctx.members.length) return false;
       const rows = Array.isArray(projects) ? projects : [];
       const byId = new Map(rows.filter((p) => p && p.id != null).map((p) => [String(p.id), p]));
+      // #3405/PRR-B B1: a transient tmux status-check timeout
+      // (`active === null`) is never read as offline here — the same
+      // conservative reading `memberIndicators`'s own `live` already
+      // gives it — whether or not this member was ever seen active
+      // before (no prior-active precondition).
       const liveNow = (id) => {
         const row = byId.get(String(id));
-        return Boolean(row && row.session && row.session.active === true);
+        return Boolean(row && row.session && (row.session.active === true || row.session.active === null));
       };
       let changed = false;
       const members = current.ctx.members.map((m) => {
@@ -9411,9 +9421,16 @@
       // `projects` right before POSTing, so this never starts a session
       // that is, right now, already running.
       const freshRows = Array.isArray(projects) ? projects : [];
+      // #3405/PRR-B B1: a transient tmux status-check timeout
+      // (`active === null`) is never read as live-enough-to-skip here —
+      // same conservative reading as `memberIndicators`'s own `live` —
+      // but it IS read as "do not POST a launch at it": only a row
+      // confirmed `active === true` or genuinely unknown/absent (`!row`
+      // or no `session`) is a target; `active === null` holds off,
+      // since it might already be running.
       const isLiveNow = (id) => {
         const row = freshRows.find((p) => p && String(p.id) === String(id));
-        return Boolean(row && row.session && row.session.active === true);
+        return Boolean(row && row.session && (row.session.active === true || row.session.active === null));
       };
       const offline = (chat.ctx && Array.isArray(chat.ctx.members) ? chat.ctx.members : [])
         .filter((m) => m.live === false && !isLiveNow(m.id));

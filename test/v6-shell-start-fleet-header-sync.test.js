@@ -15,6 +15,11 @@
  *   2. `tcV6ConversationViewMarkup`'s offline count resolved from the
  *      shell's own fresh `chat.knownProjects`, not the stale snapshot.
  *   3. `startFleet()`'s own fresh-`projects` double-check before POSTing.
+ *   4. (first review round, PRR-B B1) all three of the above must give
+ *      `session.active === null` (#3405's transient tmux status-check
+ *      timeout) the same conservative-live reading `memberIndicators()`
+ *      already does — never offline — whether or not the member was
+ *      ever confirmed active before.
  *
  * The addendum (`memberIndicators()`'s offline engine/model mismatch) is
  * covered directly against the exported global in
@@ -77,15 +82,25 @@ function makeStorage(seed) {
   };
 }
 
+// `true` -> confirmed live; `false`/omitted -> confirmed offline (no
+// session at all); `'unknown'` -> #3405's transient tmux status-check
+// timeout (`session.active === null`), never evidence the session
+// actually stopped, whether or not it was ever confirmed live before.
+function sessionFor(state) {
+  if (state === true) return { active: true };
+  if (state === 'unknown') return { active: null };
+  return null;
+}
+
 // A 3-member "TC-Lane" fleet: a -PM delegate (the default delegate, per
 // `tcV6ResolveDelegateProject`'s own existing contract) plus two ordinary
 // members. All share the dash-prefixed naming convention
 // `synthesizeTreeFromProjects` groups into one logical fleet.
-function fleetRows(aLive, bLive) {
+function fleetRows(aState, bState) {
   return [
-    { id: 10, name: 'TC-Lane-A', engine: { id: 'claude' }, session: aLive ? { active: true } : null },
+    { id: 10, name: 'TC-Lane-A', engine: { id: 'claude' }, session: sessionFor(aState) },
     { id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' }, session: { active: true } },
-    { id: 14, name: 'TC-Lane-B', engine: { id: 'claude' }, session: bLive ? { active: true } : null }
+    { id: 14, name: 'TC-Lane-B', engine: { id: 'claude' }, session: sessionFor(bState) }
   ];
 }
 
@@ -227,5 +242,39 @@ describe('startFleet() never POSTs to a member a fresh poll already reports live
     await m.settle();
     const launches = m.mutateCalls.filter((c) => c.method === 'POST' && /^\/api\/sessions\//.test(c.url));
     assert.deepEqual(launches.map((c) => c.url), ['/api/sessions/TC-Lane-B']);
+  });
+});
+
+// #3405/PRR-B B1 (revision on #3454's first review round): a transient
+// tmux status-check timeout (`session.active === null`) is not evidence
+// a member actually stopped — `memberIndicators()` already gives it this
+// same conservative reading. The first draft of `resyncCurrentMembers-
+// Liveness`/`conversationViewMarkup`'s fresh-liveness lookup/`startFleet`'s
+// fresh guard all used a strict `active === true` check instead, which
+// would have counted a mid-poll timeout as offline and let `startFleet()`
+// POST a launch at a session that might still be running. No prior
+// confirmed-active state is needed to trigger this — the very FIRST poll
+// a member's row ever appears in can read `active: null`.
+describe('a transient tmux status-check timeout (active: null) is never read as offline (#3405, PRR-B B1 on #3454)', () => {
+  it('the header shows no offline count for a member whose very first poll reads active: null', async () => {
+    const m = mountChat({ map: { '/api/projects': { projects: fleetRows('unknown', true) } } });
+    await m.settle();
+    assert.doesNotMatch(m.root.innerHTML, /offline\)/, 'a transient unknown read is not an offline count');
+  });
+
+  it('startFleet() never POSTs to a member whose freshest known row reads active: null', async () => {
+    // Start genuinely offline, confirm it would normally be targeted...
+    const m = mountChat();
+    await m.settle();
+    assert.match(m.root.innerHTML, /\(2 offline\)/);
+    // ...then a poll reports it transiently unknown, never confirmed offline again.
+    m.map['/api/projects'] = { projects: fleetRows('unknown', true) };
+    await m.firePolls();
+    assert.doesNotMatch(m.root.innerHTML, /offline\)/, 'unknown is not offline, so the count/button disappear');
+
+    await m.live.startFleet();
+    await m.settle();
+    const launches = m.mutateCalls.filter((c) => c.method === 'POST' && /^\/api\/sessions\//.test(c.url));
+    assert.deepEqual(launches, [], 'nothing was launched at a member read as transiently unknown');
   });
 });
