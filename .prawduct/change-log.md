@@ -137,6 +137,21 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   (mirroring the existing pre-existing-index one); and explicit `SESSION_SUPERSEDED`
   and `KILL_FAILED` continuity-cleanup tests, alongside the existing `WRAP_FAILED`/
   `LAUNCH_FAILED` coverage.
+- #3440 PRR-A R6 CORRECTION (A682-3458-R6), resolved on top of the round above:
+  the R5 fix's own `existsSync` check is itself a boolean API that SWALLOWS every
+  error — `EACCES`, a broken symlink, an I/O error, any other lookup failure, not
+  only a genuine absence — into a bare `false`, indistinguishable from "confirmed
+  not there." Replaced with `lstatSync` (never `statSync`, which FOLLOWS a symlink:
+  a broken symlink's missing TARGET would throw `ENOENT` too, misreading a real path
+  ENTRY as absent) and inspecting the thrown error's `.code` — only `ENOENT` maps to
+  confirmed-absent; every other error returns `{ok:false}` → `CONTINUITY_SNAPSHOT_FAILED`
+  before any mutation. A successful lookup that is not a regular file (any symlink,
+  a directory, …) also fails closed rather than attempting `readFileSync` on it. 4
+  regressions added: 2 non-ENOENT lookup-failure tests (`EACCES`/`EIO`) for handoff
+  and index each proving `CONTINUITY_SNAPSHOT_FAILED` with zero mutation; a
+  broken-symlink/non-regular-entry test proving the rollback's own `rmSync` is never
+  reached; and an explicit genuine-`ENOENT` test proving the relaunch still proceeds
+  normally when nothing is actually there.
 
 ## 2026-11-30 — Settings v6 route preservation, Bridge redesign, engine/Advisor parameters, Car V675-W1-A
 

@@ -2010,7 +2010,7 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
     store.projectConfig.save(projectPath, { model: 'argon' });
     let wrapCalled = false;
     const fakeFs = {
-      existsSync: (p) => (p === handoffPath ? true : fs.existsSync(p)),
+      lstatSync: (p) => (p === handoffPath ? { isFile: () => true } : fs.lstatSync(p)),
       readFileSync: (p, enc) => {
         if (p === handoffPath) throw new Error('EACCES: permission denied, open (simulated unreadable-but-present file)');
         return fs.readFileSync(p, enc);
@@ -2035,6 +2035,77 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
       'the real pre-existing handoff file must be completely untouched — never overwritten by _writeContinuity, never deleted by a rollback that misread it as absent');
   });
 
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the handoff LOOKUP itself fails with a non-ENOENT error (#3440 PRR-A R6 BLOCKING 1) — existsSync-style boolean swallowing of EACCES/EIO/etc. must not read as confirmed-absent', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    fs.mkdirSync(path.dirname(handoffPath), { recursive: true });
+    const handoffBefore = '{"real": "pre-existing handoff this attempt must never touch"}';
+    fs.writeFileSync(handoffPath, handoffBefore);
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    const fakeFs = {
+      lstatSync: (p) => {
+        if (p === handoffPath) {
+          const err = new Error('EACCES: permission denied, lstat (simulated lookup failure, NOT ENOENT)');
+          err.code = 'EACCES';
+          throw err;
+        }
+        return fs.lstatSync(p);
+      },
+      readFileSync: (p, enc) => fs.readFileSync(p, enc),
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => fs.rmSync(p, opts),
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'a non-ENOENT lookup failure must never be treated as confirmed-absent, so the wrap must never run');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated at all');
+    assert.equal(fs.readFileSync(handoffPath, 'utf8'), handoffBefore,
+      'the real pre-existing handoff file must be completely untouched');
+  });
+
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the handoff path is a BROKEN SYMLINK (#3440 PRR-A R6 follow-up) — lstatSync, not statSync, since statSync following the link would read a real path entry as ENOENT/confirmed-absent', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    fs.mkdirSync(path.dirname(handoffPath), { recursive: true });
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    let rmCalled = false;
+    // lstatSync on a broken symlink succeeds (the link entry itself exists)
+    // and reports isFile() === false — unlike statSync, which would FOLLOW
+    // the link to its missing target and throw ENOENT, misreading a real
+    // path entry as confirmed-absent.
+    const fakeFs = {
+      lstatSync: (p) => (p === handoffPath ? { isFile: () => false, isSymbolicLink: () => true } : fs.lstatSync(p)),
+      readFileSync: (p, enc) => fs.readFileSync(p, enc),
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => { rmCalled = true; return fs.rmSync(p, opts); },
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'a non-regular path entry (a symlink) must never be treated as confirmed-absent, so the wrap must never run');
+    assert.equal(rmCalled, false, 'a broken symlink misread as absent is exactly what a later rollback would rmSync — this must never be reached');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated at all');
+  });
+
   it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the pre-existing continuity index exists but cannot be read for the rollback snapshot (#3440 PRR-A R5 BLOCKING 1) — leaves the real pre-existing index bytes untouched', async () => {
     continuity.writeIndex(projectPath, {
       currentState: 'A real prior session state this attempt must never touch.',
@@ -2047,7 +2118,7 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
     store.projectConfig.save(projectPath, { model: 'argon' });
     let wrapCalled = false;
     const fakeFs = {
-      existsSync: (p) => (p === indexPath ? true : fs.existsSync(p)),
+      lstatSync: (p) => (p === indexPath ? { isFile: () => true } : fs.lstatSync(p)),
       readFileSync: (p, enc) => {
         if (p === indexPath) throw new Error('EACCES: permission denied, open (simulated unreadable-but-present file)');
         return fs.readFileSync(p, enc);
@@ -2070,6 +2141,90 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
     assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated in the first place — the snapshot is taken BEFORE _applyToProjectConfig runs, so there is nothing to roll back');
     assert.equal(fs.readFileSync(indexPath, 'utf8'), indexBefore,
       'the real pre-existing continuity index must be completely untouched — never overwritten by _writeContinuity, never deleted by a rollback that misread it as absent');
+  });
+
+  it('fails closed with CONTINUITY_SNAPSHOT_FAILED when the continuity-index LOOKUP itself fails with a non-ENOENT error (#3440 PRR-A R6 BLOCKING 1) — existsSync-style boolean swallowing of EACCES/EIO/etc. must not read as confirmed-absent', async () => {
+    continuity.writeIndex(projectPath, {
+      currentState: 'A real prior session state this attempt must never touch.',
+      nextAction: 'Resume the prior plan.',
+      freshness: { sha: 'ghi789', branch: 'feat/prior-work-3', writtenAt: new Date().toISOString(), tier: 'wrap' }
+    });
+    const indexPath = continuity.indexPath(projectPath);
+    const indexBefore = fs.readFileSync(indexPath, 'utf8');
+    store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let wrapCalled = false;
+    const fakeFs = {
+      lstatSync: (p) => {
+        if (p === indexPath) {
+          const err = new Error('EIO: i/o error, lstat (simulated lookup failure, NOT ENOENT)');
+          err.code = 'EIO';
+          throw err;
+        }
+        return fs.lstatSync(p);
+      },
+      readFileSync: (p, enc) => fs.readFileSync(p, enc),
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => fs.rmSync(p, opts),
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => { wrapCalled = true; return { ok: true, lifecycleCompleted: true, sessionId: 1 }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, 'CONTINUITY_SNAPSHOT_FAILED');
+    assert.equal(wrapCalled, false, 'a non-ENOENT lookup failure must never be treated as confirmed-absent, so the wrap must never run');
+    assert.equal(store.projectConfig.load(projectPath).model, 'argon', 'the project config must never be mutated at all');
+    assert.equal(fs.readFileSync(indexPath, 'utf8'), indexBefore,
+      'the real pre-existing continuity index must be completely untouched');
+  });
+
+  it('a genuine ENOENT lstat on BOTH artifacts is confirmed-absent, not a capture error — the relaunch proceeds normally (#3440 PRR-A R6 explicit ENOENT coverage)', async () => {
+    const handoffPath = path.join(projectPath, '.tangleclaw', 'model-switch-handoff.json');
+    const indexPath = continuity.indexPath(projectPath);
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    let statCalls = 0;
+    // An injected lstatSync that throws a REAL Node-shaped ENOENT for both
+    // artifact paths (neither exists in this fresh project) — proving the
+    // ENOENT branch is reached and correctly treated as legitimate absence,
+    // not folded into the lookup-error refusal the tests above exercise.
+    const fakeFs = {
+      lstatSync: (p) => {
+        if (p === handoffPath || p === indexPath) {
+          statCalls += 1;
+          const err = new Error(`ENOENT: no such file or directory, lstat '${p}'`);
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return fs.lstatSync(p);
+      },
+      readFileSync: (p, enc) => fs.readFileSync(p, enc),
+      writeFileSync: (p, data) => fs.writeFileSync(p, data),
+      rmSync: (p, opts) => fs.rmSync(p, opts),
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts)
+    };
+    let killed = false;
+    let launched = false;
+    const result = await modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => AGY_PROFILE,
+      runAgyModels: liveRoster,
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => { killed = true; return { error: null }; },
+      launchSession: (name, launchOpts) => { launched = true; return { error: null, launchOpts }; },
+      fs: fakeFs
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(statCalls, 2, 'both artifacts must actually be looked up via the real ENOENT path, not skipped');
+    assert.equal(killed, true);
+    assert.equal(launched, true);
   });
 
   it('refuses REPLACEMENT_UNCONFIRMED when the replacement was dropped from the live roster AFTER an earlier read primed the cache (#3440 PRR-B R2 BLOCKING 1) — never confirms from a stale cached hit', async () => {
