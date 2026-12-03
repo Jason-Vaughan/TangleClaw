@@ -1947,7 +1947,9 @@ describe('masterSettings normalization', () => {
       scope: 'all', autoStart: false,
       medusaEnabled: false, medusaWake: false,
       // #3441 added Admin-PM's own model/effort pin, same defaulting reasoning.
-      model: null, effort: null
+      model: null, effort: null,
+      // #3496: same opt-in-default-off shape as medusaEnabled/medusaWake.
+      suppressNonActionableWakes: false
     });
     const partial = master.masterSettings({ master: { autoStart: true } });
     assert.equal(partial.autoStart, true);

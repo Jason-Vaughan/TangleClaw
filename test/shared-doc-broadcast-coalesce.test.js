@@ -86,6 +86,7 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
   let realSend;
   let realGetStatus;
   let realGetMessages;
+  let realMarkHandled;
   let nextEnvelopeId;
   const docPaths = new Map();
   let edits = 0;
@@ -151,6 +152,7 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
     medusa.sendSystemMessage = realSend;
     medusa.getStatus = realGetStatus;
     medusa.getMessages = realGetMessages;
+    medusa.markHandled = realMarkHandled;
     if (server) await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -168,6 +170,7 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
     realSend = realSend || medusa.sendSystemMessage;
     realGetStatus = realGetStatus || medusa.getStatus;
     realGetMessages = realGetMessages || medusa.getMessages;
+    realMarkHandled = realMarkHandled || medusa.markHandled;
 
     // The Master defaults to `off` here: this file is about PER-READER
     // coalescing among project sessions, written before the Master could be
@@ -186,6 +189,17 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
       return { status: 'received', id: `env-${nextEnvelopeId}`, to };
     };
     medusa.getMessages = (sessionId) => (inboxes.get(`ws-${sessionId}`) || []).slice();
+    // #3496: withdraws matching entries from the SAME `inboxes` map
+    // `getMessages`/`sendSystemMessage` already share, by `id` — the real
+    // listener matches by envelope id or body id either; this fake inbox has
+    // only one id per entry, so matching on it alone is the faithful
+    // equivalent for this harness.
+    medusa.markHandled = (sessionId, ids) => {
+      const ws = `ws-${sessionId}`;
+      const wanted = new Set((ids || []).map(String));
+      const kept = (inboxes.get(ws) || []).filter((e) => !wanted.has(String(e.id)));
+      inboxes.set(ws, kept);
+    };
   });
 
   /**
@@ -277,7 +291,8 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
       assert.equal(second.body.notifiedCount, 2,
         'with no staleness window, the still-un-handled first notice no longer coalesces the second');
       assert.equal(second.body.coalescedCount, 0);
-      assert.equal(depth(readerA), 2, 'the reader actually received a second, distinct notice, not a suppressed one');
+      assert.equal(depth(readerA), 1,
+        '#3496: the reader actually received a second, distinct notice (not a suppressed one), but the stale first was withdrawn rather than left stacked alongside it');
       assert.equal(sent.length, 4,
         'two real sends per reader: a reader that never drains its inbox must not go silent forever');
     } finally {
@@ -471,25 +486,24 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
     }]);
 
     // Second edit: the stale notice no longer coalesces, so this reaches
-    // readerA again — leaving BOTH the stale notice and this fresh one
-    // pending in its inbox at once.
+    // readerA again — #3496: the stale notice is withdrawn before the fresh
+    // one lands, so exactly one notice is pending, never two.
     await change(docId);
     assert.ok(sent.some((m) => m.to === wsFor(readerA)), 'the stale notice must not suppress this send');
-    assert.equal(depth(readerA), 2, 'both the stale notice and the fresh resend are now pending');
+    assert.equal(depth(readerA), 1, '#3496: the stale notice was withdrawn before the fresh resend, never left stacked alongside it');
 
     sent.length = 0;
 
     // Third edit, immediately after: must coalesce against the FRESH notice
-    // (age ~0 ms), not the stale one still sitting alongside it. Taking the
-    // OLDEST pending notice's age (the pre-fix `Math.max` behavior) would
-    // still read as stale here and fire a THIRD notice — the exact
-    // unbounded-duplicate-notice defect #2655 reports (54 duplicates on the
-    // Project Master, because the stale notice never stops dominating the
-    // staleness check once it exists).
+    // (age ~0 ms), not a stale one. Taking the OLDEST pending notice's age
+    // (the pre-fix `Math.max` behavior) would still read as stale here and
+    // fire a THIRD notice — the exact unbounded-duplicate-notice defect
+    // #2655 reports (54 duplicates on the Project Master, because the stale
+    // notice never stops dominating the staleness check once it exists).
     await change(docId);
     assert.ok(!sent.some((m) => m.to === wsFor(readerA)),
       'a third notice must not fire: the second, fresh notice already told this reader');
-    assert.equal(depth(readerA), 2, 'no third notice was added — still just the stale one plus the one fresh resend');
+    assert.equal(depth(readerA), 1, '#3496: still exactly one pending notice — the fresh resend, never a second stale one');
   });
 
   it('the Master coalesces an un-handled notice the same way a project session does (#1084)', async () => {

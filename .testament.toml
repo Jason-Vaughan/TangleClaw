@@ -869,6 +869,7 @@ files = [
   "test/shared-doc-broadcast-scope.test.js",
   "test/shared-docs-attest-route.test.js",
   "test/shared-docs-notice-routing.test.js",
+  "test/shared-docs.test.js",
   "test/signed-in-operator-routes.test.js",
   "test/silent-prime-drop-warning.test.js",
   "test/soak-cli.test.js",
