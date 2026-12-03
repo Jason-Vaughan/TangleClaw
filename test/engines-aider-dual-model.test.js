@@ -207,10 +207,16 @@ describe('aider dual-model config and launch (#3435)', () => {
         assert.deepEqual(r.env, { AIDER_NUM_CTX: '65536' });
       });
 
-      it('counts an Ollama editor model alone', () => {
-        const r = resolvePresent(withAider({ model: 'deepseek-v3', editorModel: 'ollama_chat/e', numCtx: 16384 }), aider, 'yesAlways');
+      it('counts an Ollama editor model alone, when architect sends it', () => {
+        const r = resolvePresent(withAider({ architect: true, model: 'deepseek-v3', editorModel: 'ollama_chat/e', numCtx: 16384 }), aider, 'yesAlways');
         assert.ok(r.interpreter);
         assert.deepEqual(r.env, { AIDER_NUM_CTX: '16384' });
+      });
+
+      it('ignores a saved Ollama editor model that architect off does not send', () => {
+        const r = resolvePresent(withAider({ model: 'deepseek-v3', editorModel: 'ollama_chat/e', numCtx: 16384 }), aider, 'yesAlways');
+        assert.ok(r.interpreter);
+        assert.deepEqual(r.env, {});
       });
 
       it('applies the interpreter\'s 2048 floor here too', () => {
@@ -375,7 +381,7 @@ describe('aider dual-model config and launch (#3435)', () => {
   });
 
   describe('resolveAiderLaunch: interpreter', () => {
-    const dual = { model: 'ollama_chat/deepseek-r1:32b', editorModel: 'ollama_chat/qwen', editorEditFormat: 'editor-diff' };
+    const dual = { architect: true, model: 'ollama_chat/deepseek-r1:32b', editorModel: 'ollama_chat/qwen', editorEditFormat: 'editor-diff' };
 
     it('selects the interpreter for yesAlways with the #3434 argv contract', () => {
       const r = resolvePresent(withAider(dual), aider, 'yesAlways');
@@ -406,6 +412,27 @@ describe('aider dual-model config and launch (#3435)', () => {
       assert.ok(settingLines(engines._generateAiderConf(cfg)).includes('architect: true'));
     });
 
+    // #3519 PRR-A W1 (Arc cross-car contract): architect off must keep the
+    // interpreter single-model even when editor fields are still saved.
+    it('architect false or unset omits saved editorModel and editorEditFormat', () => {
+      for (const architect of [false, undefined, 'true', 1]) {
+        const r = resolvePresent(withAider({ architect, model: 'ollama_chat/a', editorModel: 'ollama_chat/e', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
+        assert.ok(r.interpreter, `architect ${JSON.stringify(architect)} keeps the interpreter`);
+        assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'ollama_chat/a'"], `architect ${JSON.stringify(architect)} sends no editor field`);
+      }
+    });
+
+    it('architect off does not send, so does not refuse, an invalid saved editor field', () => {
+      const r = resolvePresent(withAider({ architect: false, model: 'ollama_chat/a', editorModel: '--help', editorEditFormat: '-x' }), aider, 'yesAlways');
+      assert.ok(r.interpreter);
+      assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'ollama_chat/a'"]);
+    });
+
+    it('architect true keeps the validated dual-model path', () => {
+      const r = resolvePresent(withAider({ architect: true, model: 'ollama_chat/a', editorModel: 'ollama_chat/e', editorEditFormat: 'editor-whole' }), aider, 'yesAlways');
+      assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'ollama_chat/a'", '--editor-model', "'ollama_chat/e'", '--editor-edit-format', "'editor-whole'"]);
+    });
+
     it('architect other than true never refuses the interpreter', () => {
       for (const architect of [false, 'true', 1]) {
         assert.ok(resolvePresent(withAider({ model: 'm', architect }), aider, 'yesAlways').interpreter, JSON.stringify(architect));
@@ -416,9 +443,9 @@ describe('aider dual-model config and launch (#3435)', () => {
       const bad = resolvePresent(withAider({ ...dual, editorEditFormat: 'architect' }), aider, 'yesAlways');
       assert.equal(bad.interpreter, null);
       assert.match(bad.reason, /--editor-edit-format must be one of whole, diff, diff-fenced, udiff, editor-diff, editor-whole/);
-      const lonely = resolvePresent(withAider({ model: 'm', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
+      const lonely = resolvePresent(withAider({ architect: true, model: 'm', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
       assert.equal(lonely.interpreter, null);
-      assert.match(lonely.reason, /--editor-edit-format needs an editorModel/);
+      assert.match(lonely.reason, /architect mode needs an editorModel/);
       for (const fmt of ['whole', 'diff', 'diff-fenced', 'udiff', 'editor-diff', 'editor-whole']) {
         assert.ok(resolvePresent(withAider({ ...dual, editorEditFormat: fmt }), aider, 'yesAlways').interpreter, fmt);
       }
@@ -493,7 +520,7 @@ describe('aider dual-model config and launch (#3435)', () => {
 
     it('quotes the install path as one shell word, whatever it contains', () => {
       const root = "/Apps/Tangle Claw/it's $HOME `id`";
-      const r = resolvePresent(withAider({ model: 'ollama_chat/a', editorModel: 'ollama_chat/e' }), aider, 'yesAlways', root);
+      const r = resolvePresent(withAider({ architect: true, model: 'ollama_chat/a', editorModel: 'ollama_chat/e' }), aider, 'yesAlways', root);
       assert.equal(firstWord(r.interpreter.args[0]), path.join(root, 'scripts', 'tc-aider-agent.py'));
       for (const arg of r.interpreter.args.filter((a) => !a.startsWith('--'))) {
         assert.match(arg, /^'.*'$/s, `${arg} is single-quoted`);
@@ -504,8 +531,8 @@ describe('aider dual-model config and launch (#3435)', () => {
       for (const settings of [
         { model: "ollama_chat/m'; rm -rf / #" },
         { model: 'm\nrm -rf /' },
-        { model: 'm', editorModel: '$(id)' },
-        { model: 'm', editorModel: 'e\u0000' }
+        { architect: true, model: 'm', editorModel: '$(id)' },
+        { architect: true, model: 'm', editorModel: 'e\u0000' }
       ]) {
         const r = resolvePresent(withAider(settings), aider, 'yesAlways');
         assert.equal(r.interpreter, null, JSON.stringify(settings));
@@ -519,8 +546,8 @@ describe('aider dual-model config and launch (#3435)', () => {
     // looked up, so nothing is spawned and the launch stays plain Aider.
     for (const [label, settings, why] of [
       ["model='--help'", { model: '--help' }, "--model is not a model id .*leading '-'"],
-      ["editorModel='--help'", { model: 'ollama_chat/a', editorModel: '--help' }, "--editor-model is not a model id .*leading '-'"],
-      ["editorEditFormat='-x'", { model: 'ollama_chat/a', editorModel: 'ollama_chat/e', editorEditFormat: '-x' }, '--editor-edit-format must be one of']
+      ["editorModel='--help'", { architect: true, model: 'ollama_chat/a', editorModel: '--help' }, "--editor-model is not a model id .*leading '-'"],
+      ["editorEditFormat='-x'", { architect: true, model: 'ollama_chat/a', editorModel: 'ollama_chat/e', editorEditFormat: '-x' }, '--editor-edit-format must be one of']
     ]) {
       it(`refuses the interpreter for a leading-dash value: ${label}`, () => {
         let looked = false;
@@ -536,7 +563,7 @@ describe('aider dual-model config and launch (#3435)', () => {
     }
 
     it('still accepts a hyphen that is not leading', () => {
-      const r = resolvePresent(withAider({ model: 'ollama_chat/qwen2.5-coder', editorModel: 'ollama_chat/e-1', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
+      const r = resolvePresent(withAider({ architect: true, model: 'ollama_chat/qwen2.5-coder', editorModel: 'ollama_chat/e-1', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
       assert.ok(r.interpreter);
     });
 
