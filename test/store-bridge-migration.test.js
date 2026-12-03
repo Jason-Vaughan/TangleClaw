@@ -166,7 +166,10 @@ describe('store: operator bridge schema (v52 to v54, #2031)', () => {
     // v67 is too: `bridge_outbound`'s reply CHECK admits a NULL
     // `released_generation` specifically for an advisory-channel reply
     // (#3444, Architect Ruling A683-3444-2).
-    assert.equal(bridgeSchema.BRIDGE_SCHEMA_VERSION, 67);
+    // v68 is too: advisory metering adds `bridge_advisory_ledger`,
+    // `bridge_advisory_credits` and `bridge_advisory_overrides` (#3512),
+    // purely additive, so no earlier table is rebuilt for it.
+    assert.equal(bridgeSchema.BRIDGE_SCHEMA_VERSION, 68);
     assert.ok(store.CURRENT_SCHEMA_VERSION >= bridgeSchema.BRIDGE_SCHEMA_VERSION);
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(store.getDb()), []);
     const have = bridgeObjects();
@@ -1514,6 +1517,90 @@ describe('store: advisory-channel replies may omit released_generation (v67, #34
     rewindToV66(fillOrdinaryReply);
     reopen();
     assert.deepEqual(bridgeSchema.upgradeBridgeTables(store.getDb(), 67), [], 'a store already in the v67 shape has nothing to rebuild');
+  });
+});
+
+describe('store: advisory metering storage (bridge v68, #3512)', () => {
+  afterEach(() => {
+    store.close();
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+    tmpDir = null;
+  });
+
+  const V68 = ['bridge_advisory_ledger', 'bridge_advisory_credits', 'bridge_advisory_overrides',
+    'idx_bridge_advisory_ledger_author_day', 'bridge_advisory_ledger_append_only'];
+
+  /**
+   * Turn the open store into one as bridge v67 left it: everything v68 added
+   * taken away, every other object and row as it was. v68 rebuilds nothing,
+   * so there is no global stamp to rewind -- the next boot simply creates
+   * what is missing, the way every boot does.
+   * @returns {void}
+   */
+  function rewindToV67() {
+    const db = store.getDb();
+    db.exec('DROP TRIGGER IF EXISTS bridge_advisory_ledger_append_only');
+    db.exec('DROP INDEX IF EXISTS idx_bridge_advisory_ledger_author_day');
+    for (const table of ['bridge_advisory_ledger', 'bridge_advisory_credits', 'bridge_advisory_overrides']) db.exec(`DROP TABLE ${table}`);
+    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db, null, 67), [], 'a sound v67 store');
+    assert.ok(bridgeSchema.bridgeSchemaProblems(db).length > 0, 'and not yet a v68 one');
+  }
+
+  it('a v67 store gains the advisory tables on its next boot, every existing row untouched', () => {
+    freshStore('v67-advisory');
+    const at = '2026-12-02T00:00:00.000Z';
+    store.getDb().prepare(
+      "INSERT INTO bridge_routes (route_id, external_id, author_id, space_id, channel_id, body_digest, state, created_at, updated_at) VALUES ('r1', 'ext-r1', 'a', 's', 'c', ?, 'accepted', ?, ?)"
+    ).run('a'.repeat(64), at, at);
+    const fresh = bridgeObjects();
+    rewindToV67();
+    const before = store.getDb().prepare('SELECT * FROM bridge_routes ORDER BY route_id').all();
+    store.close();
+
+    reopen();
+    assert.deepEqual([...bridgeObjects()], [...fresh], 'exactly the shape a fresh install has');
+    assert.deepEqual(store.getDb().prepare('SELECT * FROM bridge_routes ORDER BY route_id').all(), before);
+    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(store.getDb()), []);
+  });
+
+  it('a build from before v68 still accepts a v68 store: the new tables are invisible to its shape check', () => {
+    freshStore('v68-older-build');
+    for (const name of V68) assert.ok(bridgeObjects().has(name), name);
+    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(store.getDb(), null, 67), []);
+  });
+
+  it('keeps the ledger append-only, a prepaid debit only on a prepaid turn and never over its cost, and a balance never below zero', () => {
+    freshStore('v68-checks');
+    const db = store.getDb();
+    const at = '2026-12-02T00:00:00.000Z';
+    const insert = db.prepare(
+      'INSERT INTO bridge_advisory_ledger (author_id, usage_day, prompts_used, input_tokens, output_tokens, tokens_estimated, credits_burned, '
+      + 'bonus_debited, funding, metering_mode, created_at) VALUES (?, ?, 1, 1, 1, 1, ?, ?, ?, ?, ?)'
+    );
+    insert.run('p', '2026-12-02', 2, 2, 'bonus', 'prompt', at);
+    assert.throws(() => db.exec("UPDATE bridge_advisory_ledger SET credits_burned = 0"), /append-only/);
+    assert.throws(() => insert.run('p', '2026-12-02', 2, 1, 'free', 'prompt', at), /CHECK/, 'a debit on a free turn');
+    assert.throws(() => insert.run('p', '2026-12-02', 1, 2, 'bonus', 'prompt', at), /CHECK/, 'a debit over the turn\'s cost');
+    assert.throws(() => insert.run('p', '2026-12-02', 1, 0, 'gift', 'prompt', at), /CHECK/, 'an unknown funding');
+    assert.throws(() => insert.run('p', '2026-12-02', 1, 0, 'free', 'per-word', at), /CHECK/, 'an unknown mode');
+    assert.throws(() => db.prepare("INSERT INTO bridge_advisory_credits (author_id, bonus_credits, granted_total, updated_at) VALUES ('p', -1, 0, ?)").run(at), /CHECK/);
+    assert.throws(() => db.prepare("INSERT INTO bridge_advisory_overrides (author_id, duration, set_at, expires_at) VALUES ('p', '1h', ?, ?)").run(at, at), /CHECK/,
+      'an override that ends when it starts');
+    assert.throws(() => db.prepare("INSERT INTO bridge_advisory_overrides (author_id, duration, set_at, expires_at) VALUES ('p', '3h', ?, ?)").run(at, '2026-12-03T00:00:00.000Z'), /CHECK/);
+  });
+
+  it('records a prepaid turn and its debit together, and refuses a debit the balance cannot cover without writing the row', () => {
+    freshStore('v68-record');
+    const entry = {
+      authorId: 'p', routeId: null, day: '2026-12-02', inputTokens: 1, outputTokens: 1, estimated: true,
+      credits: 2, bonusDebited: 2, funding: 'bonus', mode: 'prompt', model: null, costUsd: null, at: '2026-12-02T00:00:00.000Z'
+    };
+    bridgeStore.advisoryMetering.grant('p', 1, { at: entry.at });
+    assert.throws(() => bridgeStore.advisoryMetering.record(entry), /cannot cover/);
+    assert.equal(store.getDb().prepare('SELECT COUNT(*) AS n FROM bridge_advisory_ledger').get().n, 0, 'no row without its debit');
+    assert.equal(bridgeStore.advisoryMetering.balance('p'), 1, 'and no debit without its row');
+    bridgeStore.advisoryMetering.record({ ...entry, bonusDebited: 1 });
+    assert.equal(bridgeStore.advisoryMetering.balance('p'), 0);
   });
 });
 

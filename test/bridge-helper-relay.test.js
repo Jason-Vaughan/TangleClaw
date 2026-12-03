@@ -1421,6 +1421,23 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       await failingDm([200, { id: DM_ID, guild_id: null, type: 1, recipients: [{ id: '100000000000000099' }] }], 'FAIL discord-dm-channel: dm-channel-wrong-recipient');
       delete discord.reads.channelsById[DM_ID];
     });
+
+    it('checks the advisory channel against the pinned advisory server, independently of the operator\'s own (#3512)', async () => {
+      const ADVISORY_CH = '400000000000000044';
+      const ADVISORY_GUILD = '210000000000000021';
+      const advisory = { advisoryChannelId: ADVISORY_CH, advisoryAuthorIds: ['600000000000000006'], advisoryEnabled: true };
+      const flat = (lines) => lines.map((l) => l.replace(/\s+/g, ' '));
+      discord.reads.channelsById[ADVISORY_CH] = [200, { id: ADVISORY_CH, guild_id: ADVISORY_GUILD, type: 0 }];
+      bridgeApi._resetRateLimits();
+      const pinned = await preflight({ ids: { ...advisory, advisoryGuildId: ADVISORY_GUILD } });
+      assert.equal(pinned.code, EXIT.ok, pinned.lines.join('\n'));
+      assert.ok(flat(pinned.lines).includes('ok discord-advisory-channel'), pinned.lines.join(' | '));
+      bridgeApi._resetRateLimits();
+      const unpinned = await preflight({ ids: advisory });
+      assert.equal(unpinned.code, EXIT.failed, 'with no advisory server pinned it must be in the operator\'s guild, and is not');
+      assert.ok(flat(unpinned.lines).includes('FAIL discord-advisory-channel: advisory-channel-wrong-guild'), unpinned.lines.join(' | '));
+      delete discord.reads.channelsById[ADVISORY_CH];
+    });
   });
 
   describe('the helper process, end to end', () => {
@@ -1554,6 +1571,50 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.ok(disabled, 'the disable reason was logged under its own code, not lost as unknown-code');
       assert.equal(disabled.reason, 'status-403');
       delete discord.reads.channelsById[DM_ID];
+    });
+
+    it('verifies the advisory channel at startup against the pinned advisory server, and disables only the advisory surface when it is elsewhere (#3512)', async () => {
+      const ADVISORY_CH = '400000000000000044';
+      const ADVISORY_GUILD = '210000000000000021';
+      discord.reads.channelsById[ADVISORY_CH] = [200, { id: ADVISORY_CH, guild_id: ADVISORY_GUILD, type: 0 }];
+      /**
+       * Start the helper once on a config, stop it after its first pass, and return what it logged.
+       * @param {object} ids - Advisory config fields.
+       * @returns {Promise<object[]>}
+       */
+      const startOnce = async (ids) => {
+        const home = path.join(tmpDir, `home-${++seq}`);
+        writeConfig(paths(home).config, { baseUrl: origin, ...IDS, advisoryChannelId: ADVISORY_CH, advisoryAuthorIds: ['600000000000000006'],
+          advisoryEnabled: true, pollSeconds: 5, ...ids });
+        const ws = fakeWebSocket();
+        const lines = [];
+        const sleeps = [];
+        let stop;
+        const exit = main(['run'], {
+          home, repoDir: path.join(__dirname, '..'), nodePath: process.execPath, uid: 501, pid: process.pid,
+          out: () => {}, errLine: (line) => lines.push(line), stdin: null, launchctl: async () => 0,
+          onStop: (fn) => { stop = fn; },
+          secrets: { readSecret: async (name) => ({ bot: BOT_TOKEN, helper: helperToken }[name]) },
+          WebSocket: ws.WebSocket, discordApi: discord.api,
+          isAlive: () => false,
+          timers: { setTimeout: (resolve, ms) => sleeps.push({ ms, resolve }), clearTimeout: () => {} }
+        });
+        await until(() => ws.sockets.length >= 1, 'the Gateway connection');
+        await until(() => sleeps.length >= 1, 'the helper to wait for its next pass');
+        stop();
+        assert.equal(await exit, EXIT.ok);
+        return lines.map((line) => JSON.parse(line));
+      };
+      const pinned = await startOnce({ advisoryGuildId: ADVISORY_GUILD });
+      assert.equal(pinned.find((r) => r.code === 'advisory-surface-disabled-at-startup'), undefined, 'in the pinned advisory server: kept on');
+      const unpinned = await startOnce({});
+      for (const record of [...pinned, ...unpinned]) {
+        assert.ok(Object.prototype.hasOwnProperty.call(CODES, record.code) && record.code !== 'unknown-code', record.code);
+      }
+      const disabled = unpinned.find((r) => r.code === 'advisory-surface-disabled-at-startup');
+      assert.ok(disabled, 'not in the operator\'s guild, and no advisory server pinned: turned off');
+      assert.equal(disabled.reason, 'advisory-channel-wrong-guild');
+      delete discord.reads.channelsById[ADVISORY_CH];
     });
   });
 });

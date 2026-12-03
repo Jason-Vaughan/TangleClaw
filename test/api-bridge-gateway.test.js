@@ -33,6 +33,8 @@ const ALLOWED = { authorId: 'author1', spaceId: 'space1', channelId: 'chan1' };
 /** The advisory surface's own defaults (#2817-A, extended #3444), unset: spread alongside DM defaults in `gateway.allowlist()`'s shape. */
 const ADVISORY_DEFAULTS = {
   advisoryChannelId: null, advisoryAuthorIds: [], advisoryEnabled: false, advisoryRequireMention: true, advisoryMaxConsecutiveTurns: 6,
+  // #3512: no separate advisory server pinned reads as the operator's own; no permitted bots.
+  advisorySpaceId: ALLOWED.spaceId, advisoryBotAuthorIds: [],
   advisoryAuthorHourlyCap: 20, advisoryGlobalHourlyCap: 60, advisoryReplyCooldownSeconds: 5, advisoryMaxReplyLength: 2000, advisoryProtectedTopics: []
 };
 
@@ -4129,6 +4131,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.deepEqual(pinned.body.allowlist, {
         ...ALLOWED, dmChannelId: null, dmEnabled: false,
         advisoryChannelId: ADVISORY_ID, advisoryAuthorIds: [PEER_BOT_ID, PEER_HUMAN_ID].slice().sort(),
+        advisorySpaceId: ALLOWED.spaceId, advisoryBotAuthorIds: [],
         advisoryEnabled: false, advisoryRequireMention: false, advisoryMaxConsecutiveTurns: 6,
         advisoryAuthorHourlyCap: 20, advisoryGlobalHourlyCap: 60, advisoryReplyCooldownSeconds: 5,
         advisoryMaxReplyLength: 2000, advisoryProtectedTopics: []

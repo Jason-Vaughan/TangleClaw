@@ -40,6 +40,9 @@ const IDS = { authorId: '100000000000000001', spaceId: '200000000000000002', cha
 const ADVISORY_DEFAULTS = {
   advisoryChannelId: null,
   advisoryAuthorIds: [],
+  // #3512: no separate advisory server pinned reads as the operator's own; no permitted bots.
+  advisorySpaceId: IDS.spaceId,
+  advisoryBotAuthorIds: [],
   advisoryEnabled: false,
   advisoryRequireMention: true,
   advisoryMaxConsecutiveTurns: 6,

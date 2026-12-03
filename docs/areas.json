@@ -69,6 +69,7 @@
       "paths": [
         "lib/bridge-*.js",
         "lib/bridge-helper/**",
+        "lib/advisory-metering.js",
         "lib/escalation.js",
         "lib/draft-store.js"
       ]
