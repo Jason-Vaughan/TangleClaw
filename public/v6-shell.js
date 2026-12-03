@@ -3348,11 +3348,6 @@
     /\(disable recaps in \/config\)\s*$/i,
     /^[⏵⏸]+\s*bypass permissions/i,
     /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i,
-    // #3355 (Operator-reported): Codex's own middle-dot status bar footer
-    // ("GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly
-    // 99% left ... Goal stalled (/goal resume)") — a different shape
-    // from the "| Model | NN% left" status bar right above.
-    /\bContext\s+\d+%\s+left\s*\u00B7\s*weekly\s+\d+%\s+left\b/i,
     // #3167: a collapsed background-task footer, naming how many more lines
     // are hidden — chrome about the TUI's own display, not the reply.
     /^↓\s*\d+\s+more\b/i,
@@ -3399,15 +3394,27 @@
   /**
    * Claude Code's footer under its composer (#3470), seen live on the
    * Advisor: the mode line in every mode ("⏵⏵ auto mode on (shift+tab to
-   * cycle) · ← 4 agents", accept edits, plan mode) and the status bar of a
-   * fresh session ("<directory> | <Model> <version>"). Positional: these
-   * apply only below the pane's final prompt line, where the footer is drawn,
-   * so a reply that happens to read like one is never dropped.
+   * cycle) · ← 4 agents", accept edits, plan mode), the status bar of a
+   * fresh session ("<directory> | <Model> <version>"), and Codex's status
+   * bar. Positional: these apply only below a verified idle composer at the
+   * bottom of the read, where the footer is drawn, so a reply that happens
+   * to read like one is never dropped — and with no idle composer, nothing
+   * here is dropped at all.
    */
   const LIVE_FOOTER_NOISE = Object.freeze([
     /^[⏵⏸]+\s*(?:auto mode|accept edits|plan mode)\b/i,
     /^[\w.@-]+\s\|\s(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\s[\d.]+\s*$/i
   ]);
+
+  /**
+   * #3355 (Operator-reported): Codex's own middle-dot status bar ("GPT-5.6-Sol
+   * medium · Ready · never · Context 56% left · weekly 99% left … Goal
+   * stalled (/goal resume)"), as a whole line: a model, then its " · "
+   * segments. Positional since #3470: dropped only in the trailing footer,
+   * meaning below an idle composer or as the read's final line, where Codex
+   * draws it. The same words inside a reply are the reply's.
+   */
+  const CODEX_STATUS_BAR = /^[\w.-]+(?:\s+[\w.-]+)?\s\u00B7\s.*\bContext\s+\d+%\s+left\s*\u00B7\s*weekly\s+\d+%\s+left\b/i;
 
   /** The first line of Claude Code's launch banner: its logo, then "Claude Code v…". */
   const CLAUDE_BANNER_HEAD = /^\s*[\u2580-\u259F]+\s{2,}Claude Code v\d/;
@@ -4033,12 +4040,27 @@
       if (isFenceDelim) inFence = !inFence;
     };
     const linesArr = dropClaudeLaunchBanner(Array.isArray(lines) ? lines : []);
-    // The final prompt line (the composer) bounds where footer chrome can be:
-    // LIVE_FOOTER_NOISE applies only below it, and nowhere when there is none.
+    // Footer chrome can only be under an idle composer drawn at the bottom
+    // of the read. Scanning up past blank lines, the box's rules and chrome,
+    // the first other line must be a prompt with nothing sent in it: empty,
+    // Codex's placeholder, or Claude Code's placeholder inside its box.
+    // Anything else (a reply, a submitted prompt) means there is no composer
+    // there, and LIVE_FOOTER_NOISE applies nowhere.
+    const plainAt = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
+    const COMPOSER_RULE = /^[╭╮╰╯│─━┌┐└┘├┤═║╔╗╚╝\s]+$|^[─━═]{3,}/;
+    let lastContentIdx = linesArr.length - 1;
+    while (lastContentIdx >= 0 && !plainAt(lastContentIdx)) lastContentIdx--;
     let lastPromptIdx = -1;
     for (let i = linesArr.length - 1; i >= 0; i--) {
-      const t = String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
-      if (t && LIVE_PROMPT.test(t)) { lastPromptIdx = i; break; }
+      const t = plainAt(i);
+      if (!t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t)
+        || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t))) continue;
+      const m = LIVE_PROMPT.exec(t);
+      const body = m ? m[1].trim() : null;
+      const idle = body !== null && (body === '' || /^Ask Codex to do anything$/i.test(body)
+        || (/^Try\s+["'“].+["'”]$/i.test(body) && i > 0 && COMPOSER_RULE.test(plainAt(i - 1))));
+      if (idle) lastPromptIdx = i;
+      break;
     }
     linesArr.forEach((raw, idx) => {
       if (typeof raw !== 'string') return;
@@ -4305,8 +4327,10 @@
         return;
       }
       // Chrome and boilerplate are dropped, but do not swallow what follows.
+      const inFooter = lastPromptIdx >= 0 && idx > lastPromptIdx;
       if (LIVE_NOISE.some((re) => re.test(text))
-        || (lastPromptIdx >= 0 && idx > lastPromptIdx && LIVE_FOOTER_NOISE.some((re) => re.test(text)))) {
+        || (inFooter && LIVE_FOOTER_NOISE.some((re) => re.test(text)))
+        || ((inFooter || idx === lastContentIdx) && CODEX_STATUS_BAR.test(text))) {
         // #3417: a `▸` preview is the queued prompt only while this turn is
         // still busy. The alt+m hint is handled above and never reaches here.
         if (activity && /^▸\s+(?!Thought\b)/.test(text)) queuedInputPending = true;

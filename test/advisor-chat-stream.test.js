@@ -482,7 +482,8 @@ describe('a sent prompt shaped like the placeholder stays the operator\'s (#3470
     await stream.poll();
     await stream.send('Try "the other branch"');
     // Its echo arrives before any reply, with only the footer under it.
-    pane.lines = ['> hello', '⏺ Hi.', '❯ Try "the other branch"', '  advisor-sandbox | Opus 5.5', '  ⏵⏵ auto mode on (shift+tab to cycle)'];
+    pane.lines = ['> hello', '⏺ Hi.', '❯ Try "the other branch"', '────────', '❯ ', '────────',
+      '  advisor-sandbox | Opus 5.5', '  ⏵⏵ auto mode on (shift+tab to cycle)'];
     await stream.poll();
     const v = plain(stream.view());
     assert.deepEqual(v.pending, [], 'the echo clears it');
@@ -597,11 +598,11 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
     ]);
   });
 
-  it('drops the mode footer in every Claude Code mode, and the cycle hint', () => {
+  it('drops the mode footer in every Claude Code mode when it sits under the idle composer', () => {
     const G = loadV6Shell();
     for (const footer of ['⏵⏵ auto mode on (shift+tab to cycle)', '⏵⏵ accept edits on (shift+tab to cycle)',
       '⏸ plan mode on (shift+tab to cycle)', '⏵⏵ bypass permissions on (shift+tab to cycle)']) {
-      const turns = plain(G.tcV6ExtractLiveTurns(['> hi', '⏺ hello', footer], 'claude', [])).turns;
+      const turns = plain(G.tcV6ExtractLiveTurns(['> hi', '⏺ hello', '────────', '❯ ', '────────', footer], 'claude', [])).turns;
       assert.deepEqual(turns, [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'hello' }], footer);
     }
   });
@@ -666,6 +667,46 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
     assert.match(partial[0].text, /Claude Code v2\.1\.283/, 'without the full three-line header it is not the banner');
   });
 
+  it('REGRESSION (R-Gate 6): with no idle composer at the bottom, footer-shaped reply lines are kept', () => {
+    const G = loadV6Shell();
+    // A reply still streaming: no composer drawn under it yet.
+    const lines = ['❯ which model and mode?', '⏺ Right now:', 'advisor-sandbox | Opus 5.5', '⏵⏵ auto mode on'];
+    assert.deepEqual(plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns, [
+      { role: 'user', text: 'which model and mode?' },
+      { role: 'assistant', text: 'Right now:\nadvisor-sandbox | Opus 5.5\n⏵⏵ auto mode on' }
+    ], 'the boundary is an idle composer, not the last prompt-shaped line');
+  });
+
+  it('REGRESSION (R-Gate 6): a submitted prompt at the bottom is not a composer, so lines under it stay', () => {
+    const G = loadV6Shell();
+    const lines = ['⏺ Ok.', '❯ status?', '⏵⏵ auto mode on'];
+    const turns = plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns;
+    assert.ok(turns.some((t) => /auto mode on/.test(t.text)), 'a sent prompt is not an idle composer');
+  });
+
+  it('REGRESSION (R-Gate 6): Codex\'s status bar is dropped under its idle composer and kept in a reply', () => {
+    const G = loadV6Shell();
+    const BAR = 'GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly 99% left';
+    const withComposer = plain(G.tcV6ExtractLiveTurns(['› run the tests', 'All tests pass.', '› ', BAR], 'codex', [])).turns;
+    assert.deepEqual(withComposer, [{ role: 'user', text: 'run the tests' }, { role: 'assistant', text: 'All tests pass.' }]);
+    const quoted = plain(G.tcV6ExtractLiveTurns(['› what does the status bar say?', `It says: ${BAR}`], 'codex', [])).turns;
+    assert.match(quoted.at(-1).text, /Context 56% left · weekly 99% left/, 'the same words in a reply stay');
+    const midReply = plain(G.tcV6ExtractLiveTurns(['› paste the bar', 'Here it is:', BAR, 'That is the whole bar.'], 'codex', [])).turns;
+    assert.equal(midReply.at(-1).role, 'assistant');
+    assert.ok(midReply.at(-1).text.includes(BAR) && /That is the whole bar\.$/.test(midReply.at(-1).text),
+      'as a whole line inside a reply, not at the bottom and not under a composer, it stays (Codex joins wrapped lines)');
+    const lastLine = plain(G.tcV6ExtractLiveTurns(['› go', 'Done.', BAR], 'codex', [])).turns;
+    assert.deepEqual(lastLine, [{ role: 'user', text: 'go' }, { role: 'assistant', text: 'Done.' }],
+      'as the read\'s final line it is the footer Codex draws (#3355)');
+  });
+
+  it('the real captured panes still lose their footer: it sits under a real idle composer', () => {
+    const G = loadV6Shell();
+    assert.deepEqual(plain(G.tcV6ExtractLiveTurns(REAL_PANE, 'claude', [])).turns.map((t) => t.text),
+      ['Reply with exactly the single word: pong', 'pong']);
+    assert.deepEqual(plain(G.tcV6ExtractLiveTurns(FRESH_PANE, 'claude', [])).turns, []);
+  });
+
   it('REGRESSION (R-Gate 4): a reply that quotes the launch banner mid-conversation keeps it', () => {
     const G = loadV6Shell();
     const lines = ['❯ what does the banner say?', '⏺ It reads:', ' ▐▛███▛█   Claude Code v2.1.283', '▝▜██████▀  Opus 5.5 · Claude Max',
@@ -693,6 +734,7 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
       '⏺ Progress so far:',
       '▐███  75%',
       'In Claude Code you press (shift+tab to cycle) between modes.',
+      '────────', '❯ ', '────────',
       '⏵⏵ auto mode on (shift+tab to cycle) · ← 4 agents'
     ];
     const turns = plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns;
