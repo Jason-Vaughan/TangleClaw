@@ -489,7 +489,9 @@
   // allowlist is pinned, even when advisory values are stored -- painting
   // defaults there and letting Save send them would overwrite those values
   // unseen. The card treats that answer (from a read, a write or a reset)
-  // as a failed read.
+  // as a failed read -- and likewise any allowlist that is partial or
+  // malformed (`tcAdvisoryAllowlistProblem`): nothing is painted from it and
+  // no missing field is defaulted.
   // Client-side checks mirror the route's own (integers, the reply length's
   // floor of 1, comma-free topics within 200 joined characters); the
   // route's validation stays authoritative and its 400 message is shown.
@@ -499,25 +501,68 @@
 
   /**
    * The card's numeric controls: id suffix, allowlist/body key, the route's
-   * own minimum, and the value painted when the read carries none (the same
-   * defaults `gateway.allowlist()` applies).
-   * @type {Array<{suffix: string, key: string, min: number, fallback: number, label: string}>}
+   * own minimum, and the label. No painted default: a response missing one
+   * of these is not painted at all (`tcAdvisoryAllowlistProblem`).
+   * @type {Array<{suffix: string, key: string, min: number, label: string}>}
    */
   const ADVISORY_NUMBER_FIELDS = [
-    { suffix: 'AdvisoryMaxTurns', key: 'advisoryMaxConsecutiveTurns', min: 0, fallback: 6,
+    { suffix: 'AdvisoryMaxTurns', key: 'advisoryMaxConsecutiveTurns', min: 0,
       label: 'Consecutive AI-to-AI turn cap' },
-    { suffix: 'AdvisoryAuthorHourlyCap', key: 'advisoryAuthorHourlyCap', min: 0, fallback: 20,
+    { suffix: 'AdvisoryAuthorHourlyCap', key: 'advisoryAuthorHourlyCap', min: 0,
       label: 'Per-author hourly reply cap' },
-    { suffix: 'AdvisoryGlobalHourlyCap', key: 'advisoryGlobalHourlyCap', min: 0, fallback: 60,
+    { suffix: 'AdvisoryGlobalHourlyCap', key: 'advisoryGlobalHourlyCap', min: 0,
       label: 'Global hourly reply cap' },
-    { suffix: 'AdvisoryReplyCooldown', key: 'advisoryReplyCooldownSeconds', min: 0, fallback: 5,
+    { suffix: 'AdvisoryReplyCooldown', key: 'advisoryReplyCooldownSeconds', min: 0,
       label: 'Reply cooldown (seconds)' },
-    { suffix: 'AdvisoryMaxReplyLength', key: 'advisoryMaxReplyLength', min: 1, fallback: 2000,
+    { suffix: 'AdvisoryMaxReplyLength', key: 'advisoryMaxReplyLength', min: 1,
       label: 'Max reply length (characters)' }
   ];
 
   /** The route's ceiling on the comma-joined protected-topics value. */
   const ADVISORY_TOPICS_MAX_JOINED = 200;
+
+  /** `gateway.CHAT_ID`: the shape of every channel and author id the route accepts. */
+  const ADVISORY_CHAT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+  /**
+   * Check that one authoritative answer carries a COMPLETE, valid advisory
+   * policy before the card paints it or enables Save (PRR-A B1 on #3523).
+   * Every field `gateway.allowlist()` returns for the advisory surface must
+   * be present with the type and range the route itself enforces -- a
+   * missing or malformed field is never filled with a default, because a
+   * Save from a form holding a default would replace the stored value the
+   * operator never saw.
+   * @param {*} allowlist - `allowlist` from a read, a write's or a reset's response.
+   * @returns {string|null} What is wrong, or null when the shape is complete and valid.
+   */
+  function tcAdvisoryAllowlistProblem(allowlist) {
+    if (allowlist === null || allowlist === undefined) return 'no allowlist';
+    if (typeof allowlist !== 'object' || Array.isArray(allowlist)) return 'allowlist is not an object';
+    const a = allowlist;
+    const has = (key) => Object.prototype.hasOwnProperty.call(a, key);
+    const isId = (v) => typeof v === 'string' && ADVISORY_CHAT_ID.test(v);
+    if (!has('advisoryChannelId') || (a.advisoryChannelId !== null && !isId(a.advisoryChannelId))) {
+      return 'advisoryChannelId is missing or malformed';
+    }
+    if (!Array.isArray(a.advisoryAuthorIds) || !a.advisoryAuthorIds.every(isId)) {
+      return 'advisoryAuthorIds is missing or malformed';
+    }
+    for (const key of ['advisoryEnabled', 'advisoryRequireMention']) {
+      if (typeof a[key] !== 'boolean') return `${key} is missing or not true/false`;
+    }
+    for (const field of ADVISORY_NUMBER_FIELDS) {
+      if (!Number.isInteger(a[field.key]) || a[field.key] < field.min) {
+        return `${field.key} is missing or not a whole number of at least ${field.min}`;
+      }
+    }
+    const topics = a.advisoryProtectedTopics;
+    if (!Array.isArray(topics)
+        || topics.some((t) => typeof t !== 'string' || !t.trim() || t.includes(','))
+        || topics.join(',').length > ADVISORY_TOPICS_MAX_JOINED) {
+      return 'advisoryProtectedTopics is missing or malformed';
+    }
+    return null;
+  }
 
   /** Every form control the card disables until a read has succeeded. */
   const ADVISORY_FORM_SUFFIXES = ['AdvisoryChannelId', 'AdvisoryAuthorIds', 'AdvisoryRequireMention',
@@ -658,21 +703,21 @@
     }
 
     /**
-     * Paint the form from one `gateway.allowlist()` shape.
-     * @param {object|null} allowlist
+     * Paint the form from one allowlist that `tcAdvisoryAllowlistProblem`
+     * has already accepted -- never called otherwise, so it fills no defaults.
+     * @param {object} a - A complete, valid advisory allowlist.
      * @param {boolean} [loopPaused] - `GET operator/status`'s `advisoryLoopPaused`, when known.
      * @returns {void}
      */
-    function _paint(allowlist, loopPaused) {
-      const a = allowlist || {};
-      if (el('AdvisoryChannelId')) el('AdvisoryChannelId').value = a.advisoryChannelId || '';
-      if (el('AdvisoryAuthorIds')) el('AdvisoryAuthorIds').value = (a.advisoryAuthorIds || []).join('\n');
-      if (el('AdvisoryRequireMention')) el('AdvisoryRequireMention').checked = a.advisoryRequireMention !== false;
+    function _paint(a, loopPaused) {
+      if (el('AdvisoryChannelId')) el('AdvisoryChannelId').value = a.advisoryChannelId === null ? '' : a.advisoryChannelId;
+      if (el('AdvisoryAuthorIds')) el('AdvisoryAuthorIds').value = a.advisoryAuthorIds.join('\n');
+      if (el('AdvisoryRequireMention')) el('AdvisoryRequireMention').checked = a.advisoryRequireMention;
       for (const f of ADVISORY_NUMBER_FIELDS) {
-        if (el(f.suffix)) el(f.suffix).value = String(Number.isInteger(a[f.key]) ? a[f.key] : f.fallback);
+        if (el(f.suffix)) el(f.suffix).value = String(a[f.key]);
       }
-      if (el('AdvisoryProtectedTopics')) el('AdvisoryProtectedTopics').value = (a.advisoryProtectedTopics || []).join('\n');
-      if (el('AdvisoryEnabled')) el('AdvisoryEnabled').checked = Boolean(a.advisoryEnabled);
+      if (el('AdvisoryProtectedTopics')) el('AdvisoryProtectedTopics').value = a.advisoryProtectedTopics.join('\n');
+      if (el('AdvisoryEnabled')) el('AdvisoryEnabled').checked = a.advisoryEnabled;
       dirty = false;
       _status((a.advisoryEnabled ? `Advisory surface on (channel ${a.advisoryChannelId || '—'})` : 'Advisory surface off')
         + (loopPaused ? ' — loop paused' : ''));
@@ -681,17 +726,26 @@
     /**
      * Take one authoritative answer (a read, a write's or a reset's
      * response): paint it and allow Save, or -- when it carries no
-     * allowlist -- fail closed. See this section's header comment.
+     * allowlist, or one that is partial or malformed -- fail closed without
+     * painting anything from it. See this section's header comment.
      * @param {object|null} allowlist
      * @param {boolean} [loopPaused]
      * @returns {boolean} True when the form now holds a readable policy.
      */
     function _apply(allowlist, loopPaused) {
-      if (!allowlist) {
+      if (allowlist === null || allowlist === undefined) {
         loadState = 'failed';
         _syncControls();
         _status('The advisory policy cannot be read back until the bridge\'s own allowlist (operator, server and '
           + 'channel) is set, so Save stays off — saving now could overwrite stored values unseen.');
+        return false;
+      }
+      const problem = tcAdvisoryAllowlistProblem(allowlist);
+      if (problem) {
+        loadState = 'failed';
+        _syncControls();
+        _status(`The server's answer did not carry a complete advisory policy (${problem}), so nothing was `
+          + 'shown from it and Save stays off. Use Reload to read it again.');
         return false;
       }
       loadState = 'ok';
@@ -840,5 +894,6 @@
   global.tcCreateBridgeSettingsUi = tcCreateBridgeSettingsUi;
   global.tcAdvisoryPolicyMarkup = tcAdvisoryPolicyMarkup;
   global.tcAdvisoryPolicyBody = tcAdvisoryPolicyBody;
+  global.tcAdvisoryAllowlistProblem = tcAdvisoryAllowlistProblem;
   global.tcCreateAdvisoryPolicyUi = tcCreateAdvisoryPolicyUi;
 })(typeof window !== 'undefined' ? window : globalThis);

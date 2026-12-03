@@ -839,6 +839,110 @@ describe('Advisor (Morpheus) Discord policy card — read-before-write (#3473, R
     assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '11', 'the form is not repainted with defaults');
   });
 
+  // ── PRR-A B1 on #3523: a truthy but partial/malformed allowlist is not a read ──
+
+  /** Malformed `allowlist` values, each with what makes it invalid. */
+  const MALFORMED_ALLOWLISTS = [
+    ['empty object', {}],
+    ['an array', []],
+    ['a string', 'allowlist'],
+    ['partial: no advisoryMaxReplyLength', (() => { const a = statusBody().allowlist; delete a.advisoryMaxReplyLength; return a; })()],
+    ['partial: no advisoryChannelId key', (() => { const a = statusBody().allowlist; delete a.advisoryChannelId; return a; })()],
+    ['partial: no advisoryProtectedTopics', (() => { const a = statusBody().allowlist; delete a.advisoryProtectedTopics; return a; })()],
+    ['wrong type: advisoryEnabled as a string', statusBody({ advisoryEnabled: 'true' }).allowlist],
+    ['wrong type: advisoryRequireMention as a number', statusBody({ advisoryRequireMention: 1 }).allowlist],
+    ['wrong type: a cap as a string', statusBody({ advisoryAuthorHourlyCap: '20' }).allowlist],
+    ['wrong type: a non-integer cooldown', statusBody({ advisoryReplyCooldownSeconds: 2.5 }).allowlist],
+    ['out of range: max reply length 0', statusBody({ advisoryMaxReplyLength: 0 }).allowlist],
+    ['out of range: negative global cap', statusBody({ advisoryGlobalHourlyCap: -1 }).allowlist],
+    ['malformed id: channel with a space', statusBody({ advisoryChannelId: 'chan 1' }).allowlist],
+    ['malformed array: authors not an array', statusBody({ advisoryAuthorIds: 'peer-a' }).allowlist],
+    ['malformed array: an author id that is not a string', statusBody({ advisoryAuthorIds: ['peer-a', 7] }).allowlist],
+    ['malformed array: a topic with a comma', statusBody({ advisoryProtectedTopics: ['a, b'] }).allowlist],
+    ['malformed array: an empty topic', statusBody({ advisoryProtectedTopics: ['  '] }).allowlist],
+    ['malformed array: topics over 200 joined characters', statusBody({ advisoryProtectedTopics: ['x'.repeat(100), 'y'.repeat(100)] }).allowlist]
+  ];
+
+  it('tcAdvisoryAllowlistProblem accepts a complete valid allowlist (channel null included) and names every malformed case', () => {
+    assert.equal(G.tcAdvisoryAllowlistProblem(statusBody().allowlist), null);
+    assert.equal(G.tcAdvisoryAllowlistProblem(statusBody({ advisoryChannelId: null, advisoryAuthorIds: [], advisoryProtectedTopics: [] }).allowlist), null);
+    assert.equal(G.tcAdvisoryAllowlistProblem(statusBody({ advisoryProtectedTopics: ['x'.repeat(100), 'y'.repeat(99)] }).allowlist), null,
+      '200 joined characters is the inclusive ceiling');
+    for (const [name, allowlist] of MALFORMED_ALLOWLISTS) {
+      assert.equal(typeof G.tcAdvisoryAllowlistProblem(allowlist), 'string', name);
+    }
+    // An array is refused for being an array, even one carrying every valid
+    // field -- not merely because a bare [] lacks the keys.
+    assert.equal(G.tcAdvisoryAllowlistProblem(Object.assign([], statusBody().allowlist)), 'allowlist is not an object');
+  });
+
+  it('a GET whose allowlist is partial or malformed paints nothing, keeps Save and the form locked, and leaves Reload available', async () => {
+    for (const [name, allowlist] of MALFORMED_ALLOWLISTS) {
+      const posts = [];
+      const { api } = recordingApi(() => ({ allowlist, advisoryLoopPaused: false }));
+      const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async (u, m, body) => { posts.push(body); return { allowlist: body }; } });
+      ui.mount();
+      await tick();
+      const byId = (id) => doc.getElementById('ap' + id);
+      assert.equal(ui.loadState(), 'failed', name);
+      assert.equal(byId('AdvisorySaveBtn').disabled, true, name);
+      assert.equal(byId('AdvisoryAuthorHourlyCap').disabled, true, name);
+      assert.equal(byId('AdvisoryReloadBtn').disabled, false, `${name}: Reload stays available`);
+      // Nothing was painted from it -- no default, and no partially-valid field either.
+      for (const id of ['AdvisoryAuthorHourlyCap', 'AdvisoryGlobalHourlyCap', 'AdvisoryReplyCooldown', 'AdvisoryMaxReplyLength',
+        'AdvisoryMaxTurns', 'AdvisoryChannelId', 'AdvisoryAuthorIds', 'AdvisoryProtectedTopics']) {
+        assert.equal(byId(id).value, undefined, `${name}: ${id} must not be painted`);
+      }
+      assert.match(byId('AdvisoryStatus').textContent, /did not carry a complete advisory policy/, name);
+      fillValidForm(doc);
+      assert.equal(await ui.save(), false, name);
+      assert.deepEqual(posts, [], `${name}: no write`);
+    }
+  });
+
+  it('a SUCCESSFUL save whose response allowlist is partial or malformed paints nothing, keeps the draft, and locks Save until Reload', async () => {
+    for (const [name, allowlist] of MALFORMED_ALLOWLISTS) {
+      const posts = [];
+      let reads = 0;
+      const { api } = recordingApi(() => { reads++; return statusBody(); });
+      const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async (u, m, body) => { posts.push(body); return { allowlist }; } });
+      ui.mount();
+      await tick();
+      const byId = (id) => doc.getElementById('ap' + id);
+      byId('AdvisoryAuthorHourlyCap').value = '13';
+      byId('AdvisoryAuthorHourlyCap').dispatch('input');
+      assert.equal(await ui.save(), true, `${name}: the write itself succeeded`);
+      assert.equal(posts.length, 1, name);
+      assert.equal(ui.loadState(), 'failed', name);
+      assert.equal(byId('AdvisoryAuthorHourlyCap').value, '13', `${name}: the draft is not repainted or defaulted`);
+      assert.equal(byId('AdvisoryGlobalHourlyCap').value, '33', `${name}: untouched fields keep the last valid read`);
+      assert.equal(byId('AdvisorySaveBtn').disabled, true, name);
+      assert.equal(byId('AdvisoryReloadBtn').disabled, false, name);
+      assert.match(byId('AdvisoryStatus').textContent, /did not carry a complete advisory policy/, name);
+      assert.equal(await ui.save(), false, `${name}: no second write from an unconfirmed form`);
+      assert.equal(posts.length, 1, name);
+      // Reload recovers from a fresh valid read.
+      byId('AdvisoryReloadBtn').dispatch('click');
+      await tick();
+      assert.equal(reads, 2, name);
+      assert.equal(ui.loadState(), 'ok', name);
+      assert.equal(byId('AdvisoryAuthorHourlyCap').value, '11', name);
+      assert.equal(byId('AdvisorySaveBtn').disabled, false, name);
+    }
+  });
+
+  it('a Reset Loop Pause response with a malformed allowlist paints nothing and locks Save', async () => {
+    const { api } = recordingApi(() => statusBody());
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: {} }) });
+    ui.mount();
+    await tick();
+    assert.equal(await ui.resetLoopPause(), true);
+    assert.equal(ui.loadState(), 'failed');
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '11', 'the last valid read is not replaced by defaults');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryReloadBtn').disabled, false);
+  });
+
   it('Save is refused while the first read is still pending', async () => {
     const posts = [];
     let release;
