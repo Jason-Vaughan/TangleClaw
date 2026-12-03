@@ -1750,6 +1750,43 @@ describe('lib/model-switch — _defaultCheckBoundary self-request exception (#25
     }
   });
 
+  it('a non-self (coordinator/delegate-shaped) caller succeeds once the engine reaches at-rest, with all other safe-boundary gates passing (#3455 req 3, Architect Ruling A683-3455-2) — accepts it only when every normal gate passes, mirroring the busy-refusal case above', async () => {
+    // #3455's own "How" assumed idleMarker:null (Grok's real profile) blocks
+    // boundary-switch detection outright. Disproven directly against the
+    // real engine profile and the real assessSessionIdle function:
+    // test/medusa-wake.test.js's "Grok's opening home screen no longer
+    // deadlocks on a missing idleMarker (#3389)" describe block already
+    // proves `assessSessionIdle` reaches `{idle: true, reason: 'at-rest'}`
+    // for Grok's exact shipped profile (idleMarker: null) on its opening
+    // home screen -- #3389 already fixed the real gap req 3 describes, so
+    // no production code changes here, only the still-missing regression:
+    // this is the one case that pairing didn't yet cover -- a NON-self
+    // caller (the shape a verified #3335 Fleet Coordinator or a #2824
+    // delegate's own boundary-switch request takes once admitted by the
+    // route) reaching the boundary once the activity observer reports
+    // exactly that same `{activity: 'at-rest', reason: 'at-rest'}` verdict.
+    // `_defaultCheckBoundary` itself has no notion of "coordinator" or
+    // "delegate" -- it only ever sees `selfRequest` true/false plus the
+    // composed lane -- so this proves the real boundary-check gate accepts
+    // a non-self requester exactly when activity/receipt/git/control all
+    // agree, the same way the test directly above it proves it refuses one
+    // when activity is busy despite an otherwise-safe receipt.
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const { deps, restore } = realBoundaryDeps({
+      // A different project/session entirely — the same non-self shape the
+      // busy-refusal test above uses.
+      requester: { kind: 'project', projectId: project.id + 999, sessionId: session.id + 999 },
+      activity: { activity: 'at-rest', reason: 'at-rest' },
+      receiptRow: safeReceiptRow({ sessionId: session.id, launchId: 'L-self' })
+    });
+    try {
+      const result = await modelSwitch.switchSessionModel(project.name, { engine: 'claude', model: 'claude-sonnet-5' }, deps);
+      assert.equal(result.ok, true, JSON.stringify(result));
+    } finally {
+      restore();
+    }
+  });
+
   it('self still succeeds the ordinary way while idle with an already-safe receipt (no regression)', async () => {
     const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
     const { deps, restore } = realBoundaryDeps({
