@@ -3411,31 +3411,35 @@
 
   /** The first line of Claude Code's launch banner: its logo, then "Claude Code v…". */
   const CLAUDE_BANNER_HEAD = /^\s*[\u2580-\u259F]+\s{2,}Claude Code v\d/;
-  /** A banner caption line under it: more logo glyphs, then the model, plan or working directory. */
-  const CLAUDE_BANNER_CAPTION = /^\s*[\u2580-\u259F][\u2580-\u259F\s]*\s{2,}\S/;
+  /** Its second line: more logo glyphs, then the model and plan ("Opus 5.5 · Claude Max"). */
+  const CLAUDE_BANNER_MODEL = /^\s*[\u2580-\u259F][\u2580-\u259F\s]*\s{2,}\S.*\s·\s\S/;
+  /** Its third line: logo glyphs, then the working directory. */
+  const CLAUDE_BANNER_CWD = /^\s*[\u2580-\u259F][\u2580-\u259F\s]*\s{2,}(?:~|\/)\S*\s*$/;
 
   /**
-   * The pane's lines without Claude Code's launch banner (#3470): the
-   * logo-and-"Claude Code v…" line, when it is the read's first non-blank
-   * line, and the logo-led caption lines right under it (model and plan,
-   * working directory). Only that block, in that place, goes: a line that
-   * merely opens with block characters ("▐████ 50%"), or the same banner
-   * quoted later in the conversation, is kept.
+   * The pane's lines without Claude Code's launch banner (#3470): its whole
+   * three-line header, only when it is the read's first content. A line
+   * that merely opens with block characters ("▐████ 50%"), a partial
+   * banner, or the banner quoted in the conversation (in prose or a fenced
+   * block) is kept.
    * @param {string[]} lines
    * @returns {string[]}
    */
   function dropClaudeLaunchBanner(lines) {
     const plainLine = (l) => String(l == null ? '' : l).replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
-    // Positional: the banner is what a session draws first, so it counts only
-    // as the read's first non-blank line. The same shape later in the read
-    // is the conversation's (a reply quoting it, say), and stays.
+    // Verified, positional: the full three-line launch header (logo and
+    // "Claude Code v…", logo and model with plan, logo and working
+    // directory), consecutive, as the read's first content. A banner quoted
+    // anywhere else, or only in part, is the conversation's and stays.
     let first = 0;
     while (first < lines.length && !plainLine(lines[first]).trim()) first++;
-    if (first >= lines.length || !CLAUDE_BANNER_HEAD.test(plainLine(lines[first]))) return lines;
-    let end = first + 1;
-    while (end < lines.length && end <= first + 2 && CLAUDE_BANNER_CAPTION.test(plainLine(lines[end]))) end++;
-    return lines.slice(0, first).concat(lines.slice(end));
+    if (first + 2 >= lines.length) return lines;
+    if (!CLAUDE_BANNER_HEAD.test(plainLine(lines[first]))
+      || !CLAUDE_BANNER_MODEL.test(plainLine(lines[first + 1]))
+      || !CLAUDE_BANNER_CWD.test(plainLine(lines[first + 2]))) return lines;
+    return lines.slice(0, first).concat(lines.slice(first + 3));
   }
+
 
 
   /**
@@ -3850,6 +3854,22 @@
     // but chrome under it. The composer box is followed by its bottom rule,
     // status bar and mode footer, so it is never the last raw line.
     let placeholderTrailing = false;
+    /**
+     * Whether the line at `idx` sits inside a drawn composer box: the
+     * nearest non-blank lines above and below it are the box's own rules.
+     * A sent prompt's echo sits in the scrollback, not between them.
+     * @param {number} idx
+     * @returns {boolean}
+     */
+    const insideComposerBox = (idx) => {
+      const rule = /^[─━═╭╮╰╯┌┐└┘]{3,}|^[─━═]{3,}/;
+      const at = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
+      let up = idx - 1;
+      while (up >= 0 && !at(up)) up--;
+      let down = idx + 1;
+      while (down < linesArr.length && !at(down)) down++;
+      return up >= 0 && down < linesArr.length && rule.test(at(up)) && rule.test(at(down));
+    };
     // Whether the echoed prompt was recorded only in part (#3079): the pane
     // then shows more of it than the record holds.
     let echoCut = false;
@@ -4106,7 +4126,7 @@
         // a LATER prompt match (a genuinely new turn) always supersedes an
         // earlier one's own last-line status.
         promptWasLastLine = idx === linesArr.length - 1;
-        placeholderTrailing = /^Try\s+["'“].+["'”]$/i.test(promptText);
+        placeholderTrailing = /^Try\s+["'“].+["'”]$/i.test(promptText) && insideComposerBox(idx);
         // #3374 / #3421: Grok's trailing clock was stripped into promptText
         // above, before the switchboard check, so `said` is that same text.
         const said = promptText;
@@ -5161,6 +5181,12 @@
      * @param {Array<{role: string, text: string}>} turns - This read's turns
      */
     function reconcilePending(turns) {
+      // The first successful read is the baseline only: nothing it shows is
+      // an echo of anything, since there is no earlier read to compare with.
+      if (prevTurns === null) {
+        prevTurns = turns.slice();
+        return;
+      }
       for (const t of appendedTurns(prevTurns, turns)) {
         if (!t || t.role !== 'user') continue;
         const i = pending.findIndex((p) => sameMessage(p.text, t.text));
@@ -5253,8 +5279,15 @@
     async function send(text) {
       const message = String(text == null ? '' : text).trim();
       if (!message) return { ok: false, error: 'Nothing to send' };
-      // The echo must be measured against a read taken before the send.
+      // The echo must be measured against a read taken before the send. With
+      // no successful read to measure against, the message is not sent: an
+      // unmeasured send could be cleared by an identical line in history.
       if (prevTurns === null) await poll();
+      if (prevTurns === null) {
+        const error = 'The Advisor could not be read, so the message was not sent. Try again.';
+        publish(Object.assign({}, current, { error }));
+        return { ok: false, error };
+      }
       // This send's own pending entry and settle window: a failure undoes
       // only these, never another send's.
       const entry = { text: message };

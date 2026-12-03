@@ -430,6 +430,75 @@ describe('tcV6CreateChatStream — an older read answering late never moves the 
   });
 });
 
+describe('tcV6CreateChatStream — never reconciles a send without a measured boundary (#3470, R-Gate 5)', () => {
+  const box = ['╭──────────────────────────────────╮', '│ >                                │', '╰──────────────────────────────────╯'];
+
+  it('REGRESSION: the pre-send read fails — the send is refused before posting, and the text is not lost', async () => {
+    const G = loadV6Shell();
+    let posted = 0;
+    const stream = G.tcV6CreateChatStream({
+      peek: async () => null,
+      send: async () => { posted += 1; return { ok: true }; },
+      onUpdate: () => {},
+      timers: manualTimers()
+    });
+    const result = plain(await stream.send('status?'));
+    assert.equal(result.ok, false);
+    assert.match(result.error, /could not be read/);
+    assert.equal(posted, 0, 'nothing is posted without a boundary to measure the echo against');
+    assert.deepEqual(plain(stream.view()).pending, []);
+  });
+
+  it('REGRESSION: failed baseline, then old identical history — the first good read is only the baseline, and the next send waits for its own echo', async () => {
+    const G = loadV6Shell();
+    const pane = { lines: null };
+    const stream = G.tcV6CreateChatStream({
+      peek: async () => (pane.lines ? { lines: pane.lines.slice(), engine: 'claude' } : null),
+      send: async () => ({ ok: true }),
+      onUpdate: () => {},
+      timers: manualTimers()
+    });
+    await stream.poll();                       // fails: no baseline
+    pane.lines = ['> status?', '⏺ All green.', ...box];
+    await stream.poll();                       // first good read: baseline only
+    await stream.send('status?');
+    assert.deepEqual(plain(stream.view()).pending, ['status?'], 'the old identical "status?" is history, not this echo');
+    pane.lines = ['> status?', '⏺ All green.', '> status?', ...box];
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, [], 'its own echo clears it');
+  });
+});
+
+describe('a sent prompt shaped like the placeholder stays the operator\'s (#3470, R-Gate 5)', () => {
+  it('REGRESSION: a sent \'Try "…"\' prompt with only chrome after it is a user turn, and clears its pending send', async () => {
+    const G = loadV6Shell();
+    const pane = { lines: ['> hello', '⏺ Hi.', '────────', '❯ ', '────────', '  advisor-sandbox | Opus 5.5'] };
+    const stream = G.tcV6CreateChatStream({
+      peek: async () => ({ lines: pane.lines.slice(), engine: 'claude' }),
+      send: async () => ({ ok: true }),
+      onUpdate: () => {},
+      timers: manualTimers()
+    });
+    await stream.poll();
+    await stream.send('Try "the other branch"');
+    // Its echo arrives before any reply, with only the footer under it.
+    pane.lines = ['> hello', '⏺ Hi.', '❯ Try "the other branch"', '  advisor-sandbox | Opus 5.5', '  ⏵⏵ auto mode on (shift+tab to cycle)'];
+    await stream.poll();
+    const v = plain(stream.view());
+    assert.deepEqual(v.pending, [], 'the echo clears it');
+    assert.deepEqual(v.turns.at(-1), { role: 'user', text: 'Try "the other branch"' }, 'and it shows as the operator\'s turn');
+  });
+
+  it('only a placeholder inside the drawn composer box is the suggestion', () => {
+    const G = loadV6Shell();
+    const echoed = plain(G.tcV6ExtractLiveTurns(['⏺ Hi.', '❯ Try "x"', '────────', '❯ ', '────────', '  advisor-sandbox | Opus 5.5'], 'claude', []));
+    assert.deepEqual(echoed.turns.at(-1), { role: 'user', text: 'Try "x"' }, 'an echo in the scrollback is a turn');
+    const boxed = G.tcV6ExtractLiveTurns(['────────', '❯ Try "x"', '────────', '  advisor-sandbox | Opus 5.5'], 'claude', []);
+    assert.equal(boxed.suggestedPrompt, 'x', 'the boxed composer placeholder is the suggestion');
+    assert.deepEqual(plain(boxed.turns), []);
+  });
+});
+
 describe('tcV6CreateChatStream — a failed send undoes only its own attempt (#3470, R-Gate 3)', () => {
   /**
    * A stream whose sends each wait for the test to settle them.
@@ -580,6 +649,21 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
     const G = loadV6Shell();
     const turns = plain(G.tcV6ExtractLiveTurns(['❯ Try "the other branch"', '⏺ Switched.', '────────', '❯ ', '────────'], 'claude', [])).turns;
     assert.deepEqual(turns, [{ role: 'user', text: 'Try "the other branch"' }, { role: 'assistant', text: 'Switched.' }]);
+  });
+
+  it('REGRESSION (R-Gate 5): the exact banner quoted in a fenced block is kept, even at the very top of the read', () => {
+    const G = loadV6Shell();
+    const lines = ['```', ...REAL_PANE.slice(0, 3), '```', '❯ is that the banner?', '⏺ Yes.'];
+    const turns = plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns;
+    assert.match(turns[0].text, /Claude Code v2\.1\.283/, 'a fence opens the read, so it is not the launch header');
+  });
+
+  it('REGRESSION (R-Gate 5): a prompt quoting the banner, and a partial banner at the top, are kept', () => {
+    const G = loadV6Shell();
+    const asked = plain(G.tcV6ExtractLiveTurns(['❯ what is ▐▛███▛█   Claude Code v2.1.283 about?', '⏺ The CLI.'], 'claude', [])).turns;
+    assert.equal(asked[0].text, 'what is ▐▛███▛█   Claude Code v2.1.283 about?');
+    const partial = plain(G.tcV6ExtractLiveTurns([REAL_PANE[0], '⏺ That was only the first banner line.'], 'claude', [])).turns;
+    assert.match(partial[0].text, /Claude Code v2\.1\.283/, 'without the full three-line header it is not the banner');
   });
 
   it('REGRESSION (R-Gate 4): a reply that quotes the launch banner mid-conversation keeps it', () => {
