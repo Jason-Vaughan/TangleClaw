@@ -233,6 +233,17 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
   };
 
   /**
+   * Set the Master's opt-out of routine shared_doc_updated broadcasts.
+   * @param {boolean} suppress - The flag's new value
+   * @returns {void}
+   */
+  const setMasterSuppress = (suppress) => {
+    const config = store.config.load();
+    config.master = { ...(config.master || {}), suppressNonActionableWakes: suppress };
+    store.config.save(config);
+  };
+
+  /**
    * How many notices a project's inbox is holding un-handled.
    * @param {object} project - Project record.
    * @returns {number} Inbox depth.
@@ -506,6 +517,91 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
     assert.equal(depth(readerA), 1, '#3496: still exactly one pending notice — the fresh resend, never a second stale one');
   });
 
+  it('#3496 PRR-B R1 BLOCKING 2: a failed withdrawal withholds the fresh send too, never stacking alongside the un-withdrawn stale notice', async () => {
+    inboxes.set(wsFor(readerA), [{
+      id: 'stale-withdraw-fails',
+      from: 'system',
+      message: JSON.stringify({
+        type: 'system', event: 'shared_doc_updated', doc: 'BOARD', docId,
+        sentAt: new Date(Date.now() - sharedDocRecord.limits.coalesceStaleMs - 1000).toISOString()
+      })
+    }]);
+    const realMarkHandled = medusa.markHandled;
+    medusa.markHandled = () => { throw new Error('Hub ack failed'); };
+    try {
+      await change(docId);
+    } finally {
+      medusa.markHandled = realMarkHandled;
+    }
+    assert.ok(!sent.some((m) => m.to === wsFor(readerA)),
+      'withdrawal failed, so the fresh notice must be withheld rather than stacked alongside the un-withdrawn stale one');
+    assert.equal(depth(readerA), 1, 'still exactly the original stale notice -- never 0 (silently dropped) and never 2 (stacked)');
+  });
+
+  describe('#3496 PRR-B R1 BLOCKING 2: _withDeliveryLock serializes per (recipient, doc)', () => {
+    // A real concurrent /notify race against this file's stubbed,
+    // immediately-resolving medusa seams does not reliably interleave at
+    // the point the lock guards (observe()'s own per-doc serializer plus a
+    // same-microtask stub resolution leaves too narrow a window to EVER
+    // observe a difference with the lock bypassed -- confirmed empirically
+    // before writing these: an HTTP-level version of this test passed
+    // identically with _withDeliveryLock's body replaced with a bare
+    // `return fn();`, which would be a false-confidence test). Exercising
+    // the lock directly, with a controllable artificial delay inside the
+    // guarded function, is what actually proves serialization.
+
+    /** @returns {{order: string[], release: (tag: string) => void}} A tracker plus a manual release. */
+    function tracker() {
+      const order = [];
+      const pending = new Map();
+      return {
+        order,
+        /** Resolve the named call's own promise, letting it proceed past its artificial wait. */
+        release: (tag) => { const r = pending.get(tag); if (r) r(); },
+        /** A guarded function that logs entry/exit and waits for an explicit release. */
+        guarded: (tag) => async () => {
+          order.push(`${tag}:enter`);
+          await new Promise((resolve) => pending.set(tag, resolve));
+          order.push(`${tag}:exit`);
+          return tag;
+        }
+      };
+    }
+
+    it('a second call for the SAME key waits for the first to fully settle before it ever enters', async () => {
+      const t = tracker();
+      const first = sharedDocRecord._withDeliveryLock('reader-1:doc-A', t.guarded('A'));
+      const second = sharedDocRecord._withDeliveryLock('reader-1:doc-A', t.guarded('B'));
+      await new Promise((resolve) => setImmediate(resolve));
+      // B must not have entered yet: A is still pending its own release.
+      assert.deepEqual(t.order, ['A:enter']);
+      t.release('A');
+      await first;
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(t.order, ['A:enter', 'A:exit', 'B:enter']);
+      t.release('B');
+      assert.equal(await second, 'B');
+    });
+
+    it('two calls for DIFFERENT keys are never serialized against each other', async () => {
+      const t = tracker();
+      sharedDocRecord._withDeliveryLock('reader-1:doc-A', t.guarded('A'));
+      sharedDocRecord._withDeliveryLock('reader-2:doc-A', t.guarded('B'));
+      await new Promise((resolve) => setImmediate(resolve));
+      // Both entered without waiting on each other -- different keys.
+      assert.deepEqual(t.order.sort(), ['A:enter', 'B:enter']);
+      t.release('A');
+      t.release('B');
+    });
+
+    it('a rejected guarded call does not wedge the lock for the next caller on the same key', async () => {
+      const first = sharedDocRecord._withDeliveryLock('reader-1:doc-B', async () => { throw new Error('boom'); });
+      await assert.rejects(first, /boom/);
+      const second = sharedDocRecord._withDeliveryLock('reader-1:doc-B', async () => 'after-failure');
+      assert.equal(await second, 'after-failure');
+    });
+  });
+
   it('the Master coalesces an un-handled notice the same way a project session does (#1084)', async () => {
     masterListens();
     setMasterScope('all');
@@ -533,5 +629,25 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
     } finally {
       sharedDocRecord.limits.coalesceStaleMs = original;
     }
+  });
+
+  it('#3496 PRR-B R1 BLOCKING 3: suppressNonActionableWakes stops the Master delivery itself, not merely a downstream wake nudge', async () => {
+    masterListens();
+    setMasterScope('all');
+    setMasterSuppress(true);
+    try {
+      await change(docId);
+      assert.ok(!sent.some((m) => m.to === 'ws-master'),
+        'opted in: the broadcast itself must not reach the Master\'s inbox, not just skip a later pane nudge about it');
+    } finally {
+      setMasterSuppress(false);
+    }
+  });
+
+  it('control: with the opt-out off (the default), the Master still receives the broadcast as before', async () => {
+    masterListens();
+    setMasterScope('all');
+    await change(docId);
+    assert.ok(sent.some((m) => m.to === 'ws-master'), 'default-off must not change existing behavior');
   });
 });
