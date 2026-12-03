@@ -614,3 +614,114 @@ describe('lib/fleet-provisioner.js — baton holder check', () => {
     assert.equal(store.projects.getByName('Acme-Builder'), null);
   });
 });
+
+describe('a governed fleet whose baton holder was deleted (SET NULL) stays governed', () => {
+  /**
+   * Make `projectId` a verified Fleet Coordinator, as test/fleet-provisioner.test.js does.
+   * @param {number} projectId
+   */
+  function makeCoordinator(projectId) {
+    const p = store.projects.get(projectId);
+    store.projectConfig.save(p.path, { ...store.projectConfig.load(p.path), fleetCoordinator: true });
+    store.coordinatorRoles.grant({ roleId: `role_${projectId}`, projectId, role: 'project-manager', note: null, now: new Date().toISOString() });
+  }
+
+  /**
+   * A fleet whose primary (and so baton) project was deleted after governance
+   * was written, leaving both columns NULL while the two backups remain.
+   * @param {string} policy
+   * @returns {{groupId: string, b1: number, b2: number}}
+   */
+  function deletedHolderFleet(policy) {
+    const group = store.projectGroups.create({ name: 'acme' });
+    const primary = project('Acme-Lead');
+    const b1 = project('Acme-PM');
+    const b2 = project('Beta-PM');
+    for (const id of [primary, b1, b2]) store.projectGroups.addMember(group.id, id);
+    succession.updateSettings(group.id, { primaryDeciderId: primary, backupDeciderIds: [b1, b2], failoverPolicy: policy },
+      { expectedRevision: 0, actor: 'op' });
+    store.getDb().prepare('DELETE FROM projects WHERE id = ?').run(primary);
+    const g = store.fleetGovernance.get(group.id);
+    assert.deepEqual([g.primaryDeciderId, g.batonHolderId, g.backupDeciderIds, g.revision], [null, null, [b1, b2], 1]);
+    return { groupId: group.id, b1, b2 };
+  }
+
+  const liveOnly = (...ids) => ({ liveness: (id) => (ids.includes(id) ? { live: true, reason: null } : { live: false, reason: 'offline' }) });
+
+  it('the pure resolver: manual leaves a missing holder missing; auto hands it to the first live member', () => {
+    const base = { ...succession.defaultSettings('g'), primaryDeciderId: null, backupDeciderIds: [2, 3], batonHolderId: null };
+    assert.deepEqual(succession.resolveSuccession({ ...base, failoverPolicy: 'manual' }, [2, 3], () => ({ live: true, reason: null })),
+      { holderId: null, move: false, from: null, reason: null });
+    assert.deepEqual(succession.resolveSuccession({ ...base, failoverPolicy: 'auto-when-offline-or-rotating' }, [2, 3],
+      (id) => ({ live: id === 3, reason: id === 3 ? null : 'offline' })),
+    { holderId: 3, move: true, from: null, reason: 'no-holder' });
+  });
+
+  it('manual: every coordinator is refused with BATON_UNRESOLVED and nothing changes', (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, b1, b2 } = deletedHolderFleet('manual');
+    for (const caller of [b1, b2]) {
+      assert.throws(() => provisioner.verifyBatonHolder(caller, liveOnly(b1, b2)), (err) => err.code === 'BATON_UNRESOLVED');
+    }
+    const g = store.fleetGovernance.get(groupId);
+    assert.deepEqual([g.batonHolderId, g.revision], [null, 1]);
+    assert.deepEqual(audit('fleet.baton_refused').map((r) => detailOf(r).code), ['BATON_UNRESOLVED', 'BATON_UNRESOLVED']);
+    assert.equal(audit('fleet.baton_moved').length, 0);
+    assert.equal(audit('fleet.baton_recognized').length, 0);
+  });
+
+  it('auto: the baton passes to the live backup in one audited compare-and-swap, which is then the only one admitted', (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, b1, b2 } = deletedHolderFleet('auto-when-offline-or-rotating');
+    assert.throws(() => provisioner.verifyBatonHolder(b2, liveOnly(b1, b2)), (err) => err.code === 'NOT_BATON_HOLDER');
+    const g = store.fleetGovernance.get(groupId);
+    assert.deepEqual([g.batonHolderId, g.revision], [b1, 2]);
+    const moved = audit('fleet.baton_moved');
+    assert.equal(moved.length, 1);
+    assert.deepEqual([detailOf(moved[0]).from, detailOf(moved[0]).to, detailOf(moved[0]).reason, detailOf(moved[0]).revision], [null, b1, 'no-holder', 2]);
+    assert.deepEqual(provisioner.verifyBatonHolder(b1, liveOnly(b1, b2)).recognized, [{ groupId, revision: 2 }]);
+    assert.equal(audit('fleet.baton_moved').length, 1, 'a live holder is not moved again');
+  });
+
+  it('auto with no live member: BATON_UNRESOLVED, no move, no audit of a move', (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, b1 } = deletedHolderFleet('auto-when-offline-or-rotating');
+    assert.throws(() => provisioner.verifyBatonHolder(b1, liveOnly()), (err) => err.code === 'BATON_UNRESOLVED');
+    assert.deepEqual([store.fleetGovernance.get(groupId).batonHolderId, store.fleetGovernance.get(groupId).revision], [null, 1]);
+    assert.equal(audit('fleet.baton_moved').length, 0);
+  });
+
+  it('auto: a failing move audit rolls the move back, leaving the baton unheld', (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, b1 } = deletedHolderFleet('auto-when-offline-or-rotating');
+    const broken = Object.create(store);
+    broken.activity = { ...store.activity, logOrThrow: () => { throw new Error('audit unavailable'); }, log: store.activity.log.bind(store.activity) };
+    assert.throws(() => provisioner.verifyBatonHolder(b1, { store: broken, ...liveOnly(b1) }), /audit unavailable/);
+    assert.deepEqual([store.fleetGovernance.get(groupId).batonHolderId, store.fleetGovernance.get(groupId).revision], [null, 1]);
+    assert.equal(audit('fleet.baton_moved').length, 0);
+  });
+
+  it('provisionFleet resolves the baton before cloning: refused under manual, and a non-holder refused once auto picks the live backup', async (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { b1, b2 } = deletedHolderFleet('manual');
+    makeCoordinator(b1);
+    await assert.rejects(provisioner.provisionFleet(b1, [{ name: 'Acme-Builder' }]), (err) => err.code === 'BATON_UNRESOLVED');
+    assert.equal(store.projects.getByName('Acme-Builder'), null);
+    cleanup();
+
+    freshStore();
+    const auto = deletedHolderFleet('auto-when-offline-or-rotating');
+    makeCoordinator(auto.b2);
+    store.sessions.start({ projectId: auto.b1, engineId: 'claude', tmuxSession: 'fleet-decider-live-b1' });
+    await assert.rejects(provisioner.provisionFleet(auto.b2, [{ name: 'Beta-Builder' }]), (err) => err.code === 'NOT_BATON_HOLDER');
+    assert.equal(store.fleetGovernance.get(auto.groupId).batonHolderId, auto.b1, 'the live backup took the baton');
+    assert.equal(store.projects.getByName('Beta-Builder'), null);
+    assert.ok(b2);
+  });
+});
+
