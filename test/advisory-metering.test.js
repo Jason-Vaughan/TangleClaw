@@ -282,6 +282,28 @@ describe('lib/advisory-metering.js: the rules (#3512)', () => {
     assert.ok(metering.estimateCostUsd({ inputPer1k: floor, outputPer1k: 0 }, 1, 0) > 0, 'the smallest rate prices one token above zero, unrounded');
   });
 
+  it('reads a stored rate\'s zero from its own digits: text that underflows to zero is no rate, never a free one (#3537 R3)', () => {
+    for (const stored of ['1e-999,1', '1,1e-999', '0.1e-998,1', '9e-1000,1', '1.5e-400,0', '00001e-999,1']) {
+      assert.equal(metering.parseRate(stored), null, `${stored} names a nonzero rate the number cannot hold: unpriced`);
+    }
+    for (const stored of ['0,0', '0.0,0', '0e5,0', '0.000e-999,0', '00.000e+12,0']) {
+      assert.deepEqual(metering.parseRate(stored), { inputPer1k: 0, outputPer1k: 0 }, `${stored} is a deliberate zero`);
+    }
+    assert.deepEqual(metering.parseRate('0e-999,1e-12'), { inputPer1k: 0, outputPer1k: 1e-12 }, 'a zero beside the smallest rate');
+    assert.equal(metering.parseRate('1e400,1'), null, 'overflow is no rate either');
+    assert.equal(metering.parseRate('9.99e-13,1'), null, 'and the 1e-12 floor still holds on read');
+  });
+
+  it('keeps a stored underflowing rate unpriced end to end, never priced as free (#3537 R3)', async () => {
+    fakeAdvisor({ model: 'model-a' });
+    meter({});
+    bridgeStore.advisoryMetering.setRate('model-a', '1e-999,1');
+    await says(PEER);
+    assert.equal(ledger()[0].estimated_cost_usd, null, 'unpriced, not $0');
+    assert.deepEqual(api.routeFor('GET', '/api/bridge/operator/advisory-usage').handler({ query: {} }, OPERATOR).body.rates, [],
+      'and not listed as a rate at all');
+  });
+
   it('keeps a per-model rate in a form it reads back exactly, and refuses a model name or amount it cannot hold', () => {
     const checked = metering.normalizeRate({ model: 'model-a', inputPer1kUsd: 0.003, outputPer1kUsd: 0.015 });
     assert.deepEqual(metering.parseRate(metering.formatRate(checked.rate)), { inputPer1k: 0.003, outputPer1k: 0.015 });
