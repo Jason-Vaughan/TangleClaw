@@ -107,7 +107,12 @@ describe('Aider settings card markup (#3436)', () => {
     assert.match(html, /id="settingsAiderAgenticShim" checked>/);
     assert.match(html, /id="settingsAiderEditorFields" hidden>/);
     assert.match(html, /Primary model/);
-    assert.match(html, /OLLAMA_API_BASE/);
+    // The endpoint is a general API base, used for Ollama only on an Ollama
+    // model or port — not described as OLLAMA_API_BASE everywhere.
+    assert.match(html, /API base \(local \/ LAN model host\)/);
+    assert.doesNotMatch(html, /OLLAMA_API_BASE/);
+    assert.match(html, /<code>ollama\/<\/code> or <code>ollama_chat\/<\/code>, or the endpoint uses port 11434/);
+    assert.match(html, /explicit <code>ollamaApiBase<\/code>[^<]*is the authoritative separate Ollama route/);
     for (const p of ctx.AIDER_PRESETS) {
       assert.ok(html.includes(`data-aider-preset="${p.id}"`), p.id);
     }

@@ -3102,10 +3102,10 @@ function renderAiderSettingsHtml(saved) {
       <div class="form-hint">Saved with the project's settings. The model and host reach the generated <code>.aider.conf.yml</code> today; the dual-model, context-window and agent settings are saved for the Aider engine integration and take effect once it reads them.</div>
     </div>
     <div class="form-group">
-      <label class="form-label" for="settingsAiderApiBase">Local / LAN host endpoint (<code>OLLAMA_API_BASE</code>)</label>
+      <label class="form-label" for="settingsAiderApiBase">API base (local / LAN model host)</label>
       <input type="url" class="form-input" id="settingsAiderApiBase" placeholder="http://localhost:11434"
              value="${text(s.apiBase)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-      <div class="form-hint">For example <code>http://monad:11434</code>. No username or password: the project's settings file can be committed.</div>
+      <div class="form-hint">Used for Ollama when the model or editor model uses <code>ollama/</code> or <code>ollama_chat/</code>, or the endpoint uses port 11434 — for example <code>http://monad:11434</code>. An explicit <code>ollamaApiBase</code> in the project's settings file, when present, is the authoritative separate Ollama route. No username or password: that file can be committed.</div>
     </div>
     <div class="form-group">
       <label class="form-label">One-click hardware presets</label>
