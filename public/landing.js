@@ -67,6 +67,10 @@ const apiMutate = window.tcCreateApiMutate(api);
 // paint asks for is always this tab's own fresh fetch.
 const pollCoalescer = typeof window.tcCreatePollCoalescer === 'function' ? window.tcCreatePollCoalescer() : null;
 if (pollCoalescer) pollCoalescer.attach(window);
+// The page's ONE coalescer, shared with any other poller on this page (the
+// v6 shell's usage-windows poll) so they share one leader election: a second
+// coalescer could elect a different tab, one that never polls that key.
+window.tcPagePollCoalescer = pollCoalescer;
 
 /**
  * How often the background poll also refreshes the archived list while the

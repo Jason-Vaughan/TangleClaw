@@ -909,3 +909,27 @@ describe('loadPorts -- the background poll (#3515)', () => {
     assert.equal(state.ports.length, 1);
   });
 });
+
+describe('landing.js exports its one page-wide poll coalescer (#3515)', () => {
+  /** Run landing.js's own coalescer setup lines, as written, against a stub window. */
+  function runSetup(win) {
+    const m = /\nconst pollCoalescer = [^\n]*\nif \(pollCoalescer\) pollCoalescer\.attach\(window\);\n(?:\/\/[^\n]*\n)*window\.tcPagePollCoalescer = pollCoalescer;\n/.exec(LANDING_SRC);
+    assert.ok(m, 'the coalescer setup and its export are contiguous top-level statements in landing.js');
+    vm.runInContext(m[0], vm.createContext({ window: win }));
+  }
+
+  it('publishes the SAME instance it polls with, as window.tcPagePollCoalescer', () => {
+    const instance = { attach() {} };
+    let created = 0;
+    const win = { tcCreatePollCoalescer: () => { created++; return instance; } };
+    runSetup(win);
+    assert.equal(created, 1, 'one coalescer per page');
+    assert.equal(win.tcPagePollCoalescer, instance);
+  });
+
+  it('with no coalescer available it publishes null rather than leaving a stale or missing value', () => {
+    const win = {};
+    runSetup(win);
+    assert.equal(win.tcPagePollCoalescer, null);
+  });
+});
