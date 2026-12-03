@@ -5271,7 +5271,19 @@
    *   when omitted.
    * @param {string} [deps.prefix] - Id prefix for the overlay element; defaults to `"masterPanel"`.
    * @param {(file: File, sanitizedName: string) => void} deps.onUpload - Called once per file, with its sanitized name.
+   * @param {() => boolean} [deps.isOpen] - Whether the panel is open; defaults to its `.open` class.
+   * @param {Window} [deps.win] - The window the drag-ending listeners (`blur`, `drop`) go on;
+   *   defaults to `doc.defaultView`. None found means only the document-level ones are installed.
    * @returns {{destroy: () => void}} Removes every listener this installed.
+   *
+   * #3538: the overlay shows only for a drag that is over the panel while
+   * the panel is connected, open (`.open`) and rendered with a nonempty
+   * rect. The document-level `dragenter` stays, because the ttyd iframe can
+   * swallow the panel's own drag events, but a drag anywhere else in the
+   * tab, or with no usable coordinates, never shows it (fail closed). Once
+   * shown, every way a drag can end hides it and restores the frame: a drop
+   * anywhere, `dragend`, the window losing focus, Escape, the drag leaving
+   * the window, and a click on the overlay.
    */
   function tcBindMasterDropzone(deps) {
     const { doc, panelEl } = deps;
@@ -5307,6 +5319,24 @@
       // cover #masterFrame immediately, not depend on an external
       // stylesheet that may not have landed yet.
       if (overlay.style) overlay.style.cssText = 'position:absolute;inset:0;z-index:20;pointer-events:auto;';
+      // #3538: visible while active (a dashed accent border, a tint and a
+      // label), so a drop target can never be an invisible blocker. The
+      // overlay stays aria-hidden: the label is a visual cue for a mouse
+      // drag, which has no keyboard or screen-reader equivalent.
+      if (overlay.style) {
+        overlay.style.border = '2px dashed rgba(139,195,74,0.9)';
+        overlay.style.background = 'rgba(139,195,74,0.12)';
+        overlay.style.borderRadius = '8px';
+        overlay.style.boxSizing = 'border-box';
+        overlay.style.display = 'flex';
+        overlay.style.alignItems = 'center';
+        overlay.style.justifyContent = 'center';
+      }
+      const overlayLabel = doc.createElement('span');
+      overlayLabel.className = 'master-dropzone-label';
+      overlayLabel.textContent = 'Drop files to attach to Project Master';
+      if (overlayLabel.style) overlayLabel.style.cssText = 'padding:6px 12px;border-radius:6px;background:rgba(0,0,0,0.7);color:#fff;font-weight:600;font-size:13px;pointer-events:none;';
+      overlay.appendChild(overlayLabel);
       panelEl.appendChild(overlay);
     }
 
@@ -5351,9 +5381,39 @@
       if (resolvedFrame && resolvedFrame.style) resolvedFrame.style.pointerEvents = prevFramePointerEvents;
     };
 
-    const onDragEnter = (evt) => { if (carriesFiles(evt)) show(); };
+    const isOpen = typeof deps.isOpen === 'function'
+      ? deps.isOpen
+      : () => Boolean(panelEl.classList && panelEl.classList.contains('open'));
+    /**
+     * #3538: whether a file drag at this event may show the overlay: the
+     * panel is connected, open and rendered with a nonempty rect, and the
+     * event's point is inside that rect. Every condition must be positively
+     * true; anything unknown (no coordinates, no rect) means no.
+     * @param {DragEvent} evt
+     * @returns {boolean}
+     */
+    const dragIsOverOpenPanel = (evt) => {
+      if (panelEl.isConnected !== true) return false;
+      if (!isOpen()) return false;
+      if (typeof panelEl.getBoundingClientRect !== 'function') return false;
+      const rect = panelEl.getBoundingClientRect();
+      if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
+      const x = evt && evt.clientX;
+      const y = evt && evt.clientY;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    };
+
+    const onDragEnter = (evt) => {
+      if (!carriesFiles(evt)) return;
+      if (dragIsOverOpenPanel(evt)) show();
+      // Over some other part of the tab: a drag that has moved off the
+      // panel no longer targets it.
+      else hide();
+    };
     const onDragOver = (evt) => {
       if (!carriesFiles(evt)) return;
+      if (!dragIsOverOpenPanel(evt)) return;
       if (evt.preventDefault) evt.preventDefault();
       show();
     };
@@ -5382,6 +5442,26 @@
       const files = evt && evt.dataTransfer && evt.dataTransfer.files;
       if (files && files.length) _tcDeliverMasterAttachmentFiles(files, onUpload);
     };
+    // #3538: every way a drag can end hides the overlay and restores the
+    // frame. `hide()` is idempotent (guarded by `active`), so these can
+    // overlap freely with the panel's own drop and dragleave handling.
+    // Capture phase on the document, so a handler elsewhere that stops a
+    // drop or key event from propagating cannot leave the overlay stuck. A
+    // drop on the panel or overlay still reaches `onDrop` afterwards, which
+    // uploads once; hiding first changes nothing there.
+    const onDocDrop = () => { hide(); };
+    const onDragEnd = () => { hide(); };
+    const onBlur = () => { hide(); };
+    const onKeyDown = (evt) => {
+      if (!active || !evt || evt.key !== 'Escape') return;
+      hide();
+    };
+    const onDocDragLeave = (evt) => {
+      // The drag left the window entirely: there is no element it moved to.
+      if (evt && !evt.relatedTarget) hide();
+    };
+    const onOverlayClick = () => { hide(); };
+
     const onPaste = (evt) => {
       const cd = evt && evt.clipboardData;
       if (!cd) return;
@@ -5396,7 +5476,20 @@
     // a test's minimal DOM stand-in need not carry one for code paths it
     // never drives through `doc` itself.
     const docListens = doc && typeof doc.addEventListener === 'function';
-    if (docListens) doc.addEventListener('dragenter', onDragEnter);
+    const win = deps.win || doc.defaultView || null;
+    const winListens = Boolean(win) && typeof win.addEventListener === 'function';
+    if (docListens) {
+      doc.addEventListener('dragenter', onDragEnter);
+      doc.addEventListener('drop', onDocDrop, true);
+      doc.addEventListener('dragend', onDragEnd);
+      doc.addEventListener('dragleave', onDocDragLeave);
+      doc.addEventListener('keydown', onKeyDown, true);
+    }
+    if (winListens) {
+      win.addEventListener('blur', onBlur);
+      win.addEventListener('drop', onDocDrop);
+    }
+    overlay.addEventListener('click', onOverlayClick);
     panelEl.addEventListener('dragover', onDragOver);
     panelEl.addEventListener('dragleave', onDragLeave);
     overlay.addEventListener('dragleave', onDragLeave);
@@ -5410,7 +5503,17 @@
         // unmounting while a file is still hovering) must not leave the
         // terminal iframe stuck at `pointer-events: none` forever.
         hide();
-        if (docListens && typeof doc.removeEventListener === 'function') doc.removeEventListener('dragenter', onDragEnter);
+        if (docListens && typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('dragenter', onDragEnter);
+          doc.removeEventListener('drop', onDocDrop, true);
+          doc.removeEventListener('dragend', onDragEnd);
+          doc.removeEventListener('dragleave', onDocDragLeave);
+          doc.removeEventListener('keydown', onKeyDown, true);
+        }
+        if (winListens && typeof win.removeEventListener === 'function') {
+          win.removeEventListener('blur', onBlur);
+          win.removeEventListener('drop', onDocDrop);
+        }
         if (typeof panelEl.removeEventListener === 'function') {
           panelEl.removeEventListener('dragover', onDragOver);
           panelEl.removeEventListener('dragleave', onDragLeave);
@@ -5420,6 +5523,7 @@
         if (typeof overlay.removeEventListener === 'function') {
           overlay.removeEventListener('dragleave', onDragLeave);
           overlay.removeEventListener('drop', onDrop);
+          overlay.removeEventListener('click', onOverlayClick);
         }
       }
     };

@@ -1512,7 +1512,13 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       assert.ok(overlay, 'the overlay must have been created');
       assert.equal(overlay.parentNode, panelEl, 'the overlay must mount as a direct child of #masterPanel, matching where tcBindMasterDropzone appends it');
 
-      docHandlers.dragenter[0]({ dataTransfer: { types: ['Files'] } });
+      // #3538: the overlay shows only for a drag over the panel while it is
+      // open, connected and rendered — what toggleMaster and the browser
+      // give the real panel, which this parsed tree cannot lay out itself.
+      panelEl.classList.add('open');
+      panelEl.isConnected = true;
+      panelEl.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 });
+      docHandlers.dragenter[0]({ clientX: 40, clientY: 40, dataTransfer: { types: ['Files'] } });
       assert.equal(overlay.classList.contains('hidden'), false, 'revealed on a file drag over the real page');
       assert.equal(frameEl.style.pointerEvents, 'none', 'the real #masterFrame iframe must stop intercepting pointer input while the drag is live');
 
