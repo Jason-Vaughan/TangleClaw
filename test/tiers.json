@@ -589,6 +589,7 @@
     "test/advisor-discord-ip-and-ratelimit.test.js",
     "test/advisor.test.js",
     "test/advisory-ready-audit.test.js",
+    "test/aider-agent-shim.test.js",
     "test/aider-engine.test.js",
     "test/aider-task-contract.test.js",
     "test/antigravity-engine.test.js",
