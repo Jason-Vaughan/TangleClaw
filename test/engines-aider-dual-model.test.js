@@ -149,9 +149,9 @@ describe('aider dual-model config and launch (#3435)', () => {
       assert.deepEqual(r.env, {});
     });
 
-    it('exports OLLAMA_API_BASE and the default AIDER_NUM_CTX for an Ollama port', () => {
-      const r = engines.resolveAiderLaunch(withAider({ apiBase: 'http://monad.local:11434' }), aider, 'default');
-      assert.deepEqual(r.env, { OLLAMA_API_BASE: 'http://monad.local:11434', AIDER_NUM_CTX: String(engines.AIDER_DEFAULT_NUM_CTX) });
+    it('exports OLLAMA_API_BASE alone to plain Aider for an Ollama port (no AIDER_NUM_CTX: Aider has no such option)', () => {
+      const r = engines.resolveAiderLaunch(withAider({ apiBase: 'http://monad.local:11434', numCtx: 32768 }), aider, 'default');
+      assert.deepEqual(r.env, { OLLAMA_API_BASE: 'http://monad.local:11434' });
       assert.equal(engines.AIDER_DEFAULT_NUM_CTX, 65536);
     });
 
@@ -169,7 +169,7 @@ describe('aider dual-model config and launch (#3435)', () => {
 
     it('exports ollamaApiBase, the issue-named key, on any port and with any model', () => {
       const r = engines.resolveAiderLaunch(withAider({ ollamaApiBase: 'http://gpu:8080', model: 'deepseek-v3' }), aider, 'default');
-      assert.deepEqual(r.env, { OLLAMA_API_BASE: 'http://gpu:8080', AIDER_NUM_CTX: '65536' });
+      assert.deepEqual(r.env, { OLLAMA_API_BASE: 'http://gpu:8080' });
     });
 
     it('prefers ollamaApiBase over an Ollama apiBase', () => {
@@ -184,13 +184,25 @@ describe('aider dual-model config and launch (#3435)', () => {
       }
     });
 
-    it('uses numCtx only when it is a positive integer', () => {
-      const base = { apiBase: 'http://h:11434' };
-      assert.equal(engines.resolveAiderLaunch(withAider({ ...base, numCtx: 32768 }), aider).env.AIDER_NUM_CTX, '32768');
+    it('gives the interpreter AIDER_NUM_CTX, using numCtx only when it is a positive integer', () => {
+      const base = { apiBase: 'http://h:11434', model: 'ollama_chat/a' };
+      assert.equal(resolvePresent(withAider({ ...base, numCtx: 32768 }), aider, 'yesAlways').env.AIDER_NUM_CTX, '32768');
       for (const numCtx of [0, -1, 1.5, '32768', null]) {
-        assert.equal(engines.resolveAiderLaunch(withAider({ ...base, numCtx }), aider).env.AIDER_NUM_CTX, '65536',
+        assert.equal(resolvePresent(withAider({ ...base, numCtx }), aider, 'yesAlways').env.AIDER_NUM_CTX, '65536',
           `numCtx ${JSON.stringify(numCtx)} falls back to the default`);
       }
+    });
+
+    it('never exports AIDER_NUM_CTX without an Ollama base, even for the interpreter', () => {
+      const r = resolvePresent(withAider({ model: 'ollama_chat/a', numCtx: 32768 }), aider, 'yesAlways');
+      assert.ok(r.interpreter);
+      assert.deepEqual(r.env, {});
+    });
+
+    it('never exports AIDER_NUM_CTX when the interpreter falls back to plain Aider', () => {
+      const r = engines.resolveAiderLaunch(withAider({ apiBase: 'http://h:11434', model: 'ollama_chat/a' }), aider, 'yesAlways', { exists: () => false });
+      assert.equal(r.interpreter, null);
+      assert.deepEqual(r.env, { OLLAMA_API_BASE: 'http://h:11434' });
     });
 
     it('ignores an apiBase that is not an http(s) URL or carries a control character', () => {
@@ -223,12 +235,111 @@ describe('aider dual-model config and launch (#3435)', () => {
       assert.ok(!lines.some((l) => l.includes('ollamaApiBase') || l.startsWith('ollama')), 'ollamaApiBase is env-only, never a conf key');
     });
 
-    it('numCtx is a runtime env value only, never an Aider config key or CLI flag', () => {
+    it('numCtx is never an Aider config key or CLI flag', () => {
       const cfg = withAider({ model: 'ollama_chat/a', apiBase: 'http://h:11434', numCtx: 32768 });
       assert.ok(!/num.?ctx/i.test(engines._generateAiderConf(cfg)));
       const r = resolvePresent(cfg, aider, 'yesAlways');
-      assert.equal(r.env.AIDER_NUM_CTX, '32768');
       assert.ok(!r.interpreter.args.some((a) => /num.?ctx/i.test(a)));
+    });
+  });
+
+  // PRR-B B1 on #3521: Aider reads a fixed Ollama context only from a
+  // model-settings file's `extra_params.num_ctx`, so plain Aider gets one
+  // TangleClaw generates, referenced from `.aider.conf.yml`. Verified against
+  // installed aider 0.86.2: its own parser reads `model-settings-file` from the
+  // generated conf, and its `register_models` + `Model` load the generated file
+  // as `extra_params == {num_ctx: N}` for each model.
+  describe('model-settings carrier (plain Aider num_ctx)', () => {
+    const MS = engines.AIDER_MODEL_SETTINGS_RELPATH;
+
+    /** Parse the generated YAML list into [{name, numCtx}] (the shape is fixed). */
+    function parseEntries(text) {
+      const out = [];
+      const re = /^- name: (".*")\n {2}extra_params:\n {4}num_ctx: (\d+)$/gm;
+      let m;
+      while ((m = re.exec(text))) out.push({ name: JSON.parse(m[1]), numCtx: Number(m[2]) });
+      return out;
+    }
+
+    it('lives under .tangleclaw, never at Aider\'s own .aider.model.settings.yml', () => {
+      assert.equal(MS, '.tangleclaw/aider-model-settings.yml');
+    });
+
+    it('has one entry per Ollama primary and editor model, with the default num_ctx', () => {
+      const text = engines._generateAiderModelSettings(withAider({ model: 'ollama_chat/a', editorModel: 'ollama/e' }));
+      assert.deepEqual(parseEntries(text), [{ name: 'ollama_chat/a', numCtx: 65536 }, { name: 'ollama/e', numCtx: 65536 }]);
+      assert.match(text, /^# Generated by TangleClaw/);
+    });
+
+    it('uses a positive-integer numCtx and ignores anything else', () => {
+      assert.deepEqual(parseEntries(engines._generateAiderModelSettings(withAider({ model: 'ollama_chat/a', numCtx: 32768 }))),
+        [{ name: 'ollama_chat/a', numCtx: 32768 }]);
+      for (const numCtx of [0, -1, 1.5, '32768', null]) {
+        assert.equal(parseEntries(engines._generateAiderModelSettings(withAider({ model: 'ollama_chat/a', numCtx })))[0].numCtx, 65536);
+      }
+    });
+
+    it('deduplicates a model used as both primary and editor', () => {
+      const text = engines._generateAiderModelSettings(withAider({ model: 'ollama_chat/a', editorModel: 'ollama_chat/a' }));
+      assert.equal(parseEntries(text).length, 1);
+    });
+
+    it('excludes non-Ollama models, and writes nothing when none is Ollama', () => {
+      const mixed = engines._generateAiderModelSettings(withAider({ model: 'deepseek-v3', editorModel: 'ollama_chat/e', weakModel: 'ollama_chat/w' }));
+      assert.deepEqual(parseEntries(mixed).map((e) => e.name), ['ollama_chat/e'], 'weak model and non-Ollama primary get no entry');
+      const none = withAider({ model: 'deepseek-v3', editorModel: 'openai/x', apiBase: 'http://h:11434', numCtx: 4096 });
+      assert.equal(engines._generateAiderModelSettings(none), null);
+      assert.ok(!/model-settings-file/.test(engines._generateAiderConf(none)));
+    });
+
+    it('quotes model names so YAML cannot misread them', () => {
+      const text = engines._generateAiderModelSettings(withAider({ model: 'ollama_chat/a: b # c' }));
+      assert.ok(text.includes('- name: "ollama_chat/a: b # c"'));
+    });
+
+    it('the conf references the carrier only when it has entries', () => {
+      const lines = settingLines(engines._generateAiderConf(withAider({ model: 'ollama_chat/a' })));
+      assert.ok(lines.includes(`model-settings-file: "${MS}"`));
+    });
+
+    it('writeEngineConfig writes the carrier the conf points at, and regenerates it', () => {
+      const projectPath = fs.mkdtempSync(path.join(tempDir, 'ms-'));
+      const cfg = withAider({ model: 'ollama_chat/a', editorModel: 'ollama_chat/e', numCtx: 8192 });
+      const result = engines.writeEngineConfig('aider', projectPath, cfg, aider);
+      assert.equal(result.error, null);
+      const conf = fs.readFileSync(path.join(projectPath, '.aider.conf.yml'), 'utf8');
+      const ref = JSON.parse(conf.match(/^model-settings-file: (".*")$/m)[1]);
+      const carrier = path.join(projectPath, ref);
+      assert.deepEqual(parseEntries(fs.readFileSync(carrier, 'utf8')),
+        [{ name: 'ollama_chat/a', numCtx: 8192 }, { name: 'ollama_chat/e', numCtx: 8192 }]);
+      fs.writeFileSync(carrier, '- name: "hand-edited"\n');
+      engines.writeEngineConfig('aider', projectPath, withAider({ model: 'ollama_chat/a', numCtx: 4096 }), aider);
+      assert.deepEqual(parseEntries(fs.readFileSync(carrier, 'utf8')), [{ name: 'ollama_chat/a', numCtx: 4096 }]);
+    });
+
+    it('never touches the operator\'s own .aider.model.settings.yml', () => {
+      const projectPath = fs.mkdtempSync(path.join(tempDir, 'ms-own-'));
+      const own = path.join(projectPath, '.aider.model.settings.yml');
+      fs.writeFileSync(own, '- name: "ollama_chat/a"\n  edit_format: whole\n');
+      engines.writeEngineConfig('aider', projectPath, withAider({ model: 'ollama_chat/a' }), aider);
+      assert.equal(fs.readFileSync(own, 'utf8'), '- name: "ollama_chat/a"\n  edit_format: whole\n');
+    });
+
+    it('a failed carrier write stops before .aider.conf.yml is written', () => {
+      const projectPath = fs.mkdtempSync(path.join(tempDir, 'ms-fail-'));
+      // A directory where the carrier file must go: the atomic rename cannot land.
+      fs.mkdirSync(path.join(projectPath, ...MS.split('/')), { recursive: true });
+      const result = engines.writeEngineConfig('aider', projectPath, withAider({ model: 'ollama_chat/a' }), aider);
+      assert.equal(result.written, false);
+      assert.equal(result.skipped, false);
+      assert.match(result.error, /aider-model-settings\.yml/);
+      assert.ok(!fs.existsSync(path.join(projectPath, '.aider.conf.yml')), 'no conf may point at a carrier that failed to write');
+    });
+
+    it('a project with no Ollama model writes no carrier', () => {
+      const projectPath = fs.mkdtempSync(path.join(tempDir, 'ms-none-'));
+      engines.writeEngineConfig('aider', projectPath, withAider({ model: 'deepseek-v3' }), aider);
+      assert.ok(!fs.existsSync(path.join(projectPath, ...MS.split('/'))));
     });
   });
 
@@ -335,6 +446,33 @@ describe('aider dual-model config and launch (#3435)', () => {
       const badEditor = resolvePresent(withAider({ model: 'm', editorModel: 'e\u0000' }), aider, 'yesAlways');
       assert.equal(badEditor.interpreter, null);
       assert.match(badEditor.reason, /--editor-model carries an unsafe value/);
+    });
+
+    // PRR-A B1 on #3521: quoting keeps `--help` one shell word, but the
+    // interpreter's argparse reads a separate token that starts with `-` as an
+    // option and exits before any fallback. Refused before the script is even
+    // looked up, so nothing is spawned and the launch stays plain Aider.
+    for (const [label, settings, flag] of [
+      ["model='--help'", { model: '--help' }, '--model'],
+      ["editorModel='--help'", { model: 'ollama_chat/a', editorModel: '--help' }, '--editor-model'],
+      ["editorEditFormat='-x'", { model: 'ollama_chat/a', editorEditFormat: '-x' }, '--editor-edit-format']
+    ]) {
+      it(`refuses the interpreter for a leading-dash value: ${label}`, () => {
+        let looked = false;
+        const opts = { tangleclawRoot: '/opt/tc', exists: () => { looked = true; return true; } };
+        const r = engines.resolveAiderLaunch(withAider(settings), aider, 'yesAlways', opts);
+        assert.equal(r.interpreter, null);
+        assert.match(r.reason, new RegExp(`${flag} carries an unsafe value .*leading '-'.*plain Aider`));
+        assert.equal(looked, false, 'refused before the script check: no interpreter command is built');
+        const { profile } = engines.applyAiderLaunchOverlay(aider, withAider(settings), 'yesAlways', opts);
+        assert.equal(profile.launch.shellCommand, 'aider');
+        assert.deepEqual(profile.launchModes.yesAlways.args, ['--yes-always'], 'plain Aider keeps its own YOLO flag');
+      });
+    }
+
+    it('still accepts a hyphen that is not leading', () => {
+      const r = resolvePresent(withAider({ model: 'ollama_chat/qwen2.5-coder', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
+      assert.ok(r.interpreter);
     });
   });
 

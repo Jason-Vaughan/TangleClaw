@@ -4580,11 +4580,15 @@ describe('sessions', () => {
       assert.ok(!('AIDER_NUM_CTX' in created.env));
     });
 
-    it('exports OLLAMA_API_BASE and AIDER_NUM_CTX into the pane for an Ollama base', () => {
-      const created = launchCaptured({ rules: { extensions: { aider: { ollamaApiBase: 'http://monad:11434', numCtx: 32768 } } } });
+    it('gives plain Aider OLLAMA_API_BASE in the pane and num_ctx through the written model-settings carrier', () => {
+      const created = launchCaptured({ rules: { extensions: { aider: { ollamaApiBase: 'http://monad:11434', model: 'ollama_chat/a', numCtx: 32768 } } } });
       assert.equal(created.env.OLLAMA_API_BASE, 'http://monad:11434');
-      assert.equal(created.env.AIDER_NUM_CTX, '32768');
+      assert.ok(!('AIDER_NUM_CTX' in created.env), 'Aider has no AIDER_NUM_CTX option; the carrier carries it');
       assert.ok(!created.command.includes('tc-aider-agent.py'), 'Interactive launches never use the interpreter');
+      const conf = fs.readFileSync(path.join(projDir, '.aider.conf.yml'), 'utf8');
+      assert.match(conf, /^model-settings-file: "\.tangleclaw\/aider-model-settings\.yml"$/m);
+      const carrier = fs.readFileSync(path.join(projDir, '.tangleclaw', 'aider-model-settings.yml'), 'utf8');
+      assert.match(carrier, /^- name: "ollama_chat\/a"\n {2}extra_params:\n {4}num_ctx: 32768$/m);
     });
 
     it('runs the interpreter in yesAlways when the script is installed, with the same env', () => {
