@@ -3347,6 +3347,16 @@
     /^※\s*recap:/i,
     /\(disable recaps in \/config\)\s*$/i,
     /^[⏵⏸]+\s*bypass permissions/i,
+    // #3470: the same footer in every Claude Code mode ("⏵⏵ auto mode on
+    // (shift+tab to cycle) · ← 4 agents", accept edits, plan mode), and
+    // its cycle hint wherever it trails a line. Seen live on the Advisor.
+    /^[⏵⏸]+\s*(?:auto mode|accept edits|plan mode)\b/i,
+    /\(shift\+tab to cycle\)/i,
+    // #3470: Claude Code's launch banner, three lines each opening with
+    // the quadrant-glyph logo and then a caption (version, model and
+    // plan, working directory). Only that logo-then-caption shape: a reply
+    // that opens with full-block bars ("████ 50%") still shows.
+    /^\s*[▐▝▘▗▖▛▜▙▟][\u2580-\u259F]*\s{2,}\S/,
     /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i,
     // #3355 (Operator-reported): Codex's own middle-dot status bar footer
     // ("GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly

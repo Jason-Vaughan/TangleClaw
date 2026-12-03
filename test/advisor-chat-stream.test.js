@@ -348,6 +348,58 @@ describe('tcV6CreateChatStream — one pending send per echo, never an older ide
   });
 });
 
+describe('the shared parser drops Claude Code chrome seen on a real Advisor pane (#3470, real-Advisor check)', () => {
+  /** A real Claude Code 2.1.283 pane, captured from a live Advisor (working directory generalized). */
+  const REAL_PANE = [
+    ' ▐▛███▛█   Claude Code v2.1.283',
+    '▝▜██████▀  Opus 5.5 · Claude Max',
+    '  ▝▝   ▝▝   /private/tmp/tc-scratch-home/advisor-sandbox',
+    '',
+    '❯ Reply with exactly the single word: pong',
+    '',
+    '⏺ pong',
+    '',
+    '✻ Crunched for 0s · done 3:31 AM',
+    '────────────────────────────────────────────────────────────',
+    '❯ ',
+    '────────────────────────────────────────────────────────────',
+    '  advisor-sandbox | Opus 5.5 | 96% left',
+    '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 4 agents'
+  ];
+
+  it('reads only the exchange: no launch banner, no mode footer, no status bar', () => {
+    const G = loadV6Shell();
+    assert.deepEqual(plain(G.tcV6ExtractLiveTurns(REAL_PANE, 'claude', [])).turns, [
+      { role: 'user', text: 'Reply with exactly the single word: pong' },
+      { role: 'assistant', text: 'pong' }
+    ]);
+  });
+
+  it('drops the mode footer in every Claude Code mode, and the cycle hint', () => {
+    const G = loadV6Shell();
+    for (const footer of ['⏵⏵ auto mode on (shift+tab to cycle)', '⏵⏵ accept edits on (shift+tab to cycle)',
+      '⏸ plan mode on (shift+tab to cycle)', '⏵⏵ bypass permissions on (shift+tab to cycle)']) {
+      const turns = plain(G.tcV6ExtractLiveTurns(['> hi', '⏺ hello', footer], 'claude', [])).turns;
+      assert.deepEqual(turns, [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'hello' }], footer);
+    }
+  });
+
+  it('keeps a reply that draws with block characters: only the logo-then-caption shape is chrome', () => {
+    const G = loadV6Shell();
+    const turns = plain(G.tcV6ExtractLiveTurns(['> chart', '⏺ Progress:', '████ 50%', '██▌ 25%'], 'claude', [])).turns;
+    assert.deepEqual(turns.at(-1), { role: 'assistant', text: 'Progress:\n████ 50%\n██▌ 25%' });
+  });
+
+  it('the stream over that real pane shows just the exchange', async () => {
+    const G = loadV6Shell();
+    const stream = G.tcV6CreateChatStream({
+      peek: async () => ({ lines: REAL_PANE, engine: 'claude' }), send: async () => ({ ok: true }), onUpdate: () => {}, timers: manualTimers()
+    });
+    const view = plain(await stream.poll());
+    assert.deepEqual(view.turns.map((t) => t.text), ['Reply with exactly the single word: pong', 'pong']);
+  });
+});
+
 describe('tcV6ChatStreamMarkup — the session chat\'s own bubbles (#3470)', () => {
   it('draws turns with the live-turn markup, then pending messages, then the busy note', () => {
     const G = loadV6Shell();
