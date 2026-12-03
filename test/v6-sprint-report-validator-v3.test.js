@@ -689,3 +689,55 @@ describe('#3089 Rule 11 — Fast-Follow Sub-Version Remarks (contract v3.1)', ()
     assert.equal(v3.validateReport(html).ok, false);
   });
 });
+
+describe('#3509 report stage and the longitudinal comparator guard (KZ-v683-04)', () => {
+  const LIVE_TRACKER = '<!-- AUTO_GENERATED_LIVE_SPRINT_REPORT -->';
+
+  it('defaults to canonical-final: a clean settled report is comparable', () => {
+    const r = v3.validateReport(fixture());
+    assert.deepEqual([r.ok, r.reportStage, r.comparable], [true, 'canonical-final', true]);
+  });
+
+  it('canonical-final refuses a report still showing the live tracker (Rule 12, blocking)', () => {
+    const r = v3.validateReport(fixture({ extraBody: LIVE_TRACKER }));
+    const f = r.findings.find((x) => x.code === 'REPORT_NOT_SETTLED');
+    assert.deepEqual([r.ok, r.comparable, f && f.rule, f && f.severity], [false, false, 12, 'blocking']);
+  });
+
+  it('live-progress downgrades only the final-only findings and is never comparable', () => {
+    const r = v3.validateReport(fixture({ extraBody: LIVE_TRACKER, metrics: { economics: undefined, provenance: undefined } }),
+      { reportStage: 'live-progress' });
+    assert.equal(r.ok, true, JSON.stringify(r.findings));
+    assert.equal(r.comparable, false);
+    for (const code of ['REPORT_NOT_SETTLED', 'ECONOMICS_MISSING', 'PROVENANCE_MISSING']) {
+      assert.equal(r.findings.find((x) => x.code === code).severity, 'warning', code);
+    }
+    const structural = v3.validateReport(fixture({ metrics: { scope_taxonomy: undefined } }), { reportStage: 'live-progress' });
+    assert.equal(structural.ok, false, 'a structural rule still blocks a live-progress report');
+    assert.equal(structural.findings.find((x) => x.code === 'SCOPE_TAXONOMY_MISSING').severity, 'blocking');
+  });
+
+  it('refuses an unknown report stage outright', () => {
+    for (const stage of ['final', 'LIVE-PROGRESS', null, 3]) {
+      const r = v3.validateReport(fixture(), { reportStage: stage });
+      assert.deepEqual([r.ok, r.comparable, r.findings[0].code], [false, false, 'REPORT_STAGE_INVALID'], String(stage));
+    }
+  });
+
+  it('assertLongitudinalComparable admits only a canonical-final pass, whatever stage the caller asks for', () => {
+    assert.deepEqual(v3.assertLongitudinalComparable(fixture()).comparable, true);
+    const forced = v3.assertLongitudinalComparable(fixture({ extraBody: LIVE_TRACKER }), { reportStage: 'live-progress' });
+    assert.deepEqual([forced.comparable, forced.result.reportStage], [false, 'canonical-final']);
+    assert.ok(forced.reasons.includes('REPORT_NOT_SETTLED'));
+    for (const [over, code] of [
+      [{ metrics: { provenance: undefined } }, 'PROVENANCE_MISSING'],
+      [{ metrics: { economics: undefined } }, 'ECONOMICS_MISSING'],
+      [{ metrics: { durations: {} } }, 'DURATION_FIELD_MISSING']
+    ]) {
+      const r = v3.assertLongitudinalComparable(fixture(over));
+      assert.equal(r.comparable, false, code);
+      assert.ok(r.reasons.includes(code), `${code} in ${r.reasons}`);
+    }
+    assert.deepEqual(v3.assertLongitudinalComparable('<p>no metrics</p>').reasons, ['CANONICAL_METRICS_MISSING']);
+  });
+});
