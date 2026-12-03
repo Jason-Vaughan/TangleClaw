@@ -273,3 +273,24 @@ describe('project-config — Aider settings block (#3436)', () => {
     }
   });
 });
+
+describe('project-config — Aider block consistency (#3436, PRR-A B1)', () => {
+  it('refuses an edit format with no editor model, and accepts it with one', () => {
+    const p = projectConfig.aiderSettingsConsistencyProblem;
+    assert.match(p({ editorEditFormat: 'udiff' }), /editorEditFormat needs an editorModel/);
+    assert.match(p({ editorEditFormat: 'udiff', editorModel: null }), /needs an editorModel/);
+    assert.match(p({ editorEditFormat: 'udiff', editorModel: '   ' }), /needs an editorModel/);
+    assert.equal(p({ editorEditFormat: 'udiff', editorModel: 'ollama_chat/x:1' }), null);
+    assert.equal(p({ editorModel: 'ollama_chat/x:1' }), null, 'an editor model alone is fine');
+    assert.equal(p({ model: 'm' }), null);
+    assert.equal(p(null), null, 'no block is consistent');
+  });
+
+  it('judges the merged result, so clearing the editor model under a stored format is caught', () => {
+    const stored = { editorModel: 'ollama_chat/x:1', editorEditFormat: 'udiff' };
+    const merged = projectConfig.mergeAiderSettings(stored, { editorModel: null });
+    assert.match(projectConfig.aiderSettingsConsistencyProblem(merged), /needs an editorModel/);
+    const both = projectConfig.mergeAiderSettings(stored, { editorModel: null, editorEditFormat: null });
+    assert.equal(projectConfig.aiderSettingsConsistencyProblem(both), null);
+  });
+});

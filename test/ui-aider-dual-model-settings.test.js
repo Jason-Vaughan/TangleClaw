@@ -103,7 +103,10 @@ describe('Aider settings card markup (#3436)', () => {
   it('renders an unconfigured project with architect off, agent on, editor fields hidden and every preset', () => {
     const { ctx } = load();
     const html = ctx.renderAiderSettingsHtml(null);
-    assert.match(html, /id="settingsAiderArchitect"(?! checked)>/);
+    assert.match(html, /id="settingsAiderArchitect" aria-describedby="settingsAiderArchitectHint">/,
+      'architect mode starts unchecked');
+    assert.match(html, /id="settingsAiderEditorEditFormat" aria-describedby="settingsAiderEditorEditFormatHint" disabled>/,
+      'with no editor model the edit format is disabled');
     assert.match(html, /id="settingsAiderAgenticShim" checked>/);
     assert.match(html, /id="settingsAiderEditorFields" hidden>/);
     assert.match(html, /Primary model/);
@@ -128,7 +131,9 @@ describe('Aider settings card markup (#3436)', () => {
     assert.match(html, /id="settingsAiderEditorModel"[^>]*value="ollama_chat\/qwen2.5-coder:32b-instruct-q8_0"/);
     assert.match(html, /<option value="editor-diff" selected>/);
     assert.match(html, /<option value="65536" selected>/);
-    assert.match(html, /id="settingsAiderArchitect" checked>/);
+    assert.match(html, /id="settingsAiderArchitect" checked aria-describedby="settingsAiderArchitectHint">/);
+    assert.match(html, /id="settingsAiderEditorEditFormat" aria-describedby="settingsAiderEditorEditFormatHint">/,
+      'with an editor model the edit format is enabled');
     assert.match(html, /id="settingsAiderEditorFields">/, 'architect on shows the editor fields');
     assert.match(html, /Architect model/);
   });
@@ -306,5 +311,67 @@ describe('Aider settings card wiring in the settings modal (#3436)', () => {
     const save = liftDeclaration(UI_SRC, 'async function doSaveSettings');
     assert.match(save, /aiderSettingsPatch\(project2 \? project2\.aiderSettings \|\| null : null, readAiderSettingsForm\(\)\)/);
     assert.match(save, /body\.rules = \{ extensions: \{ aider: aiderPatch \} \}/);
+  });
+});
+
+describe('Aider editor model, edit format and architect mode stay consistent (#3436, PRR-A B1/W1)', () => {
+  it('names each rule in a hint the control points at, so assistive tech reads it with the control', () => {
+    const { ctx } = load();
+    const html = ctx.renderAiderSettingsHtml(null);
+    assert.match(html, /id="settingsAiderArchitectHint">When off, Aider runs one model, and the editor model and format are hidden and not saved\.</);
+    assert.match(html, /id="settingsAiderEditorEditFormatHint">[^<]*needs an editor model[^<]*disabled and not saved\.</);
+  });
+
+  it('never sends an edit format without an editor model, even when one is selected', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    fillForm(doc, { ...FULL, editorModel: null, editorEditFormat: 'udiff' });
+    const patch = JSON.parse(JSON.stringify(ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm())));
+    assert.equal(patch.editorModel, null);
+    assert.equal(patch.editorEditFormat, null, 'a stale format is cleared, not submitted');
+    assert.equal(projectConfig.aiderSettingsProblem(patch), null);
+    assert.equal(projectConfig.aiderSettingsConsistencyProblem(projectConfig.mergeAiderSettings(FULL, patch)), null,
+      'the server would accept what the card sends');
+  });
+
+  it('sends the editor model and format as cleared while architect mode is off, so a single-model save is never read as architect mode', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    fillForm(doc, { ...FULL, architect: false });
+    const patch = JSON.parse(JSON.stringify(ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm())));
+    assert.equal(patch.architect, false);
+    assert.equal(patch.editorModel, null);
+    assert.equal(patch.editorEditFormat, null);
+    const saved = projectConfig.mergeAiderSettings(FULL, patch);
+    assert.equal('editorModel' in saved || 'editorEditFormat' in saved, false,
+      'the saved block carries no editor settings without architect mode');
+  });
+
+  it('a typed-but-unchecked architect draft on an unconfigured project still writes nothing', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    fillForm(doc, { architect: false, editorModel: 'ollama_chat/x:1', editorEditFormat: 'udiff' });
+    assert.equal(ctx.aiderSettingsPatch(null, ctx.readAiderSettingsForm()), undefined);
+  });
+
+  it('enables the edit format only while an editor model is typed, live', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    ctx.renderAiderSettings('aider', null);
+    const container = doc.getElementById('settingsAiderContainer');
+    const editor = doc.getElementById('settingsAiderEditorModel');
+    const format = doc.getElementById('settingsAiderEditorEditFormat');
+    doc.getElementById('settingsAiderArchitect').checked = true;
+    editor.value = 'ollama_chat/qwen2.5-coder:32b-instruct-q8_0';
+    container.oninput({ target: editor });
+    assert.equal(format.disabled, false);
+    editor.value = '   ';
+    container.oninput({ target: editor });
+    assert.equal(format.disabled, true);
+  });
+
+  it('a preset with an editor model enables the format; one without disables it', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    fillForm(doc, {});
+    ctx.applyAiderPreset('dual-architect');
+    assert.equal(doc.getElementById('settingsAiderEditorEditFormat').disabled, false);
+    ctx.applyAiderPreset('single-fast');
+    assert.equal(doc.getElementById('settingsAiderEditorEditFormat').disabled, true);
   });
 });

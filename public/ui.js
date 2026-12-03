@@ -3081,6 +3081,7 @@ function renderAiderSettingsHtml(saved) {
   const architect = typeof s.architect === 'boolean' ? s.architect : AIDER_SETTING_DEFAULTS.architect;
   const agent = typeof s.agenticShim === 'boolean' ? s.agenticShim : AIDER_SETTING_DEFAULTS.agenticShim;
   const text = (v) => (typeof v === 'string' ? esc(v) : '');
+  const editorSet = typeof s.editorModel === 'string' && s.editorModel.trim() !== '';
   const formatOpts = ['<option value="">Aider default</option>']
     .concat(AIDER_EDITOR_EDIT_FORMAT_OPTIONS.map((f) =>
       `<option value="${esc(f)}"${s.editorEditFormat === f ? ' selected' : ''}>${esc(f)}</option>`))
@@ -3115,9 +3116,10 @@ function renderAiderSettingsHtml(saved) {
     <div class="form-group">
       <label class="gs-toggle-label">
         <span>Enable dual-model architect mode (<code>--architect</code>)</span>
-        <input type="checkbox" id="settingsAiderArchitect"${architect ? ' checked' : ''}>
+        <input type="checkbox" id="settingsAiderArchitect"${architect ? ' checked' : ''} aria-describedby="settingsAiderArchitectHint">
         <span class="toggle-switch"></span>
       </label>
+      <div class="form-hint" id="settingsAiderArchitectHint">When off, Aider runs one model, and the editor model and format are hidden and not saved.</div>
     </div>
     <div class="form-group">
       <label class="form-label" for="settingsAiderModel" id="settingsAiderModelLabel">${architect ? 'Architect model' : 'Primary model'} (<code>--model</code>)</label>
@@ -3132,7 +3134,8 @@ function renderAiderSettingsHtml(saved) {
       </div>
       <div class="form-group">
         <label class="form-label" for="settingsAiderEditorEditFormat">Editor edit format (<code>--editor-edit-format</code>)</label>
-        <select class="form-select" id="settingsAiderEditorEditFormat">${formatOpts}</select>
+        <select class="form-select" id="settingsAiderEditorEditFormat" aria-describedby="settingsAiderEditorEditFormatHint"${editorSet ? '' : ' disabled'}>${formatOpts}</select>
+        <div class="form-hint" id="settingsAiderEditorEditFormatHint">The editor model's diff format, so it needs an editor model: with none set it is disabled and not saved.</div>
       </div>
     </div>
     <div class="form-group">
@@ -3185,13 +3188,26 @@ function readAiderSettingsForm() {
  * from can lag a recent save, and a diff against a stale baseline would
  * silently skip a value the operator can see. The one save that sends
  * nothing is an untouched card on a project with no saved settings, so an
- * unrelated save (a tag edit) never creates an Aider block.
+ * unrelated save (a tag edit) never creates an Aider block. Hidden or
+ * disabled fields are what the operator sees as not set: the editor model
+ * and format are sent as cleared while architect mode is off, and the format
+ * is sent as cleared while there is no editor model.
  * @param {object|null} stored - The project's `aiderSettings`
  * @param {object|null} form - {@link readAiderSettingsForm}'s result
  * @returns {object|undefined} The settings to send, or undefined
  */
 function aiderSettingsPatch(stored, form) {
   if (!form) return undefined;
+  form = Object.assign({}, form);
+  // The editor model and its format belong to architect mode: with it off
+  // they are hidden and saved as cleared, so a single-model launch is never
+  // read as architect mode. A format with no editor model applies to
+  // nothing, and the server refuses that combination.
+  if (form.architect !== true) {
+    form.editorModel = null;
+    form.editorEditFormat = null;
+  }
+  if (form.editorModel === null) form.editorEditFormat = null;
   const hasStored = Boolean(stored) && Object.keys(stored).some((k) => stored[k] !== null);
   const untouched = Object.keys(form).every((key) => (
     Object.prototype.hasOwnProperty.call(AIDER_SETTING_DEFAULTS, key)
@@ -3226,8 +3242,9 @@ function applyAiderPreset(presetId) {
 }
 
 /**
- * Show the editor-model fields only while architect mode is on, and name the
- * primary model field for the mode it is in.
+ * Show the editor-model fields only while architect mode is on, name the
+ * primary model field for the mode it is in, and enable the edit format only
+ * while an editor model is set.
  * @returns {void}
  */
 function syncAiderEditorFields() {
@@ -3237,6 +3254,12 @@ function syncAiderEditorFields() {
   if (fields) fields.hidden = !on;
   const modelLabel = document.getElementById('settingsAiderModelLabel');
   if (modelLabel) modelLabel.innerHTML = `${on ? 'Architect model' : 'Primary model'} (<code>--model</code>)`;
+  // The format is the editor model's, so it is only live while one is set.
+  const editorEl = document.getElementById('settingsAiderEditorModel');
+  const formatEl = document.getElementById('settingsAiderEditorEditFormat');
+  if (formatEl) {
+    formatEl.disabled = !(editorEl && typeof editorEl.value === 'string' && editorEl.value.trim() !== '');
+  }
 }
 
 /**
@@ -3254,6 +3277,7 @@ function renderAiderSettings(engineId, values) {
     container.innerHTML = '';
     container.onclick = null;
     container.onchange = null;
+    container.oninput = null;
     return;
   }
   container.innerHTML = renderAiderSettingsHtml(values);
@@ -3263,6 +3287,9 @@ function renderAiderSettings(engineId, values) {
   };
   container.onchange = (e) => {
     if (e.target && e.target.id === 'settingsAiderArchitect') syncAiderEditorFields();
+  };
+  container.oninput = (e) => {
+    if (e.target && e.target.id === 'settingsAiderEditorModel') syncAiderEditorFields();
   };
 }
 

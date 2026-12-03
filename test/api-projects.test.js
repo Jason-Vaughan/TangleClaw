@@ -290,6 +290,47 @@ describe('api-projects', () => {
         assert.equal({}.polluted, undefined);
       });
 
+      it('refuses an edit format with no editor model before writing anything (PRR-A B1)', async () => {
+        const { data: proj } = await request('GET', '/api/projects/api-test-project', null, asOperator());
+        const file = path.join(proj.path, '.tangleclaw', 'project.json');
+        // Start from a block with no editor model.
+        assert.equal((await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: { aider: { editorModel: null, editorEditFormat: null } } }
+        }, asOperator())).status, 200);
+        const before = fs.readFileSync(file);
+        for (const aider of [
+          { editorEditFormat: 'udiff' },
+          { editorEditFormat: 'editor-diff', editorModel: null }
+        ]) {
+          const { status, data } = await request('PATCH', '/api/projects/api-test-project', {
+            tags: ['must-not-land'], rules: { extensions: { aider } }
+          }, asOperator());
+          assert.equal(status, 400, JSON.stringify(aider));
+          assert.match(data.error, /editorEditFormat needs an editorModel/);
+        }
+        assert.ok(fs.readFileSync(file).equals(before), 'project.json is byte-for-byte unchanged');
+        const { data: after } = await request('GET', '/api/projects/api-test-project', null, asOperator());
+        assert.equal(after.tags.includes('must-not-land'), false, 'no field of a refused PATCH is applied');
+      });
+
+      it('refuses clearing the editor model under a stored format, and accepts clearing both (PRR-A B1)', async () => {
+        assert.equal((await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: { aider: { editorModel: 'ollama_chat/x:1', editorEditFormat: 'udiff' } } }
+        }, asOperator())).status, 200);
+        const before = await savedConfig();
+        const refused = await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: { aider: { editorModel: null } } }
+        }, asOperator());
+        assert.equal(refused.status, 400);
+        assert.deepEqual(await savedConfig(), before, 'the stored block is semantically unchanged');
+        const cleared = await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: { aider: { editorModel: null, editorEditFormat: null } } }
+        }, asOperator());
+        assert.equal(cleared.status, 200);
+        const saved = (await savedConfig()).rules.extensions.aider;
+        assert.equal(saved && ('editorModel' in saved || 'editorEditFormat' in saved), false);
+      });
+
       it('refuses rules.extensions that is not an object', async () => {
         const { status, data } = await request('PATCH', '/api/projects/api-test-project', {
           rules: { extensions: 'aider' }
