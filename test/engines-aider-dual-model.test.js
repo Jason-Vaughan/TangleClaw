@@ -97,14 +97,14 @@ describe('aider dual-model config and launch (#3435)', () => {
     });
 
     it('JSON-quotes values, so YAML-significant characters cannot break the file', () => {
-      const conf = engines._generateAiderConf(withAider({ editorModel: 'a": b\n#x' }));
+      const conf = engines._generateAiderConf(withAider({ architect: true, editorModel: 'a": b\n#x' }));
       assert.ok(conf.includes('editor-model: "a\\": b\\n#x"'));
     });
 
     it('reads a top-level aider object as a fallback; extensions.aider wins key by key', () => {
       const conf = engines._generateAiderConf({
         aider: { model: 'top-model', editorModel: 'top-editor' },
-        rules: { extensions: { aider: { model: 'ext-model' } } }
+        rules: { extensions: { aider: { architect: true, model: 'ext-model' } } }
       });
       const lines = settingLines(conf);
       assert.ok(lines.includes('model: "ext-model"'));
@@ -135,6 +135,77 @@ describe('aider dual-model config and launch (#3435)', () => {
     });
   });
 
+  // #3521 PRR-B B1 (Arc correction): editor fields belong to architect mode
+  // only. With architect false, unset or any non-true value, a project's saved
+  // editor fields must leave NO trace on any surface. Settings are filtered
+  // once in _aiderSettings, which every consumer reads.
+  describe('stale editor fields outside architect mode', () => {
+    const stale = { model: 'deepseek-v3', editorModel: 'ollama_chat/e', editorEditFormat: 'editor-diff' };
+    const NON_TRUE = [false, undefined, null, 'true', 1, 'yes'];
+
+    for (const architect of NON_TRUE) {
+      const label = `architect ${JSON.stringify(architect)}`;
+      const cfg = withAider({ ...stale, architect });
+
+      it(`${label}: the generated conf has no editor keys`, () => {
+        const conf = engines._generateAiderConf(cfg);
+        assert.ok(!/^editor-/m.test(conf), conf);
+        assert.ok(!/^architect:/m.test(conf));
+      });
+
+      it(`${label}: the model-settings carrier has no editor entry (and none at all here)`, () => {
+        assert.equal(engines._generateAiderModelSettings(cfg), null);
+        assert.ok(!/model-settings-file/.test(engines._generateAiderConf(cfg)));
+      });
+
+      it(`${label}: an Ollama editor model does not route an apiBase to OLLAMA_API_BASE`, () => {
+        const r = engines.resolveAiderLaunch(withAider({ ...stale, architect, apiBase: 'http://gpu:8080' }), aider, 'default');
+        assert.deepEqual(r.env, {});
+      });
+
+      it(`${label}: the interpreter gets neither editor args nor an editor-derived AIDER_NUM_CTX`, () => {
+        const r = resolvePresent(withAider({ ...stale, architect, numCtx: 16384 }), aider, 'yesAlways');
+        assert.ok(r.interpreter);
+        assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'deepseek-v3'"]);
+        assert.deepEqual(r.env, {});
+      });
+    }
+
+    it('with an Ollama main model, routing and num_ctx come from the main model alone', () => {
+      const cfg = withAider({ architect: false, model: 'ollama_chat/a', editorModel: 'ollama_chat/e', numCtx: 8192, apiBase: 'http://gpu:8080' });
+      assert.deepEqual(engines.resolveAiderLaunch(cfg, aider, 'default').env, { OLLAMA_API_BASE: 'http://gpu:8080' });
+      const text = engines._generateAiderModelSettings(cfg);
+      assert.ok(text.includes('- name: "ollama_chat/a"'));
+      assert.ok(!text.includes('ollama_chat/e'), 'no carrier entry for the stale editor model');
+    });
+
+    it('a stale editor field in the top-level fallback is dropped the same way', () => {
+      const conf = engines._generateAiderConf({ aider: { editorModel: 'ollama_chat/e' }, rules: { extensions: { aider: { model: 'm' } } } });
+      assert.ok(!/^editor-model:/m.test(conf));
+    });
+
+    it('architect true keeps every surface: conf keys, carrier entry, routing, interpreter args and env', () => {
+      const cfg = withAider({ ...stale, architect: true, apiBase: 'http://gpu:8080', numCtx: 16384 });
+      const conf = settingLines(engines._generateAiderConf(cfg));
+      assert.ok(conf.includes('architect: true'));
+      assert.ok(conf.includes('editor-model: "ollama_chat/e"'));
+      assert.ok(conf.includes('editor-edit-format: "editor-diff"'));
+      assert.ok(engines._generateAiderModelSettings(cfg).includes('- name: "ollama_chat/e"'));
+      const r = resolvePresent(cfg, aider, 'yesAlways');
+      assert.deepEqual(r.env, { OLLAMA_API_BASE: 'http://gpu:8080', AIDER_NUM_CTX: '16384' });
+      assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'deepseek-v3'", '--editor-model', "'ollama_chat/e'", '--editor-edit-format', "'editor-diff'"]);
+    });
+
+    it('writeEngineConfig leaves no editor trace on disk when architect is off', () => {
+      const projectPath = fs.mkdtempSync(path.join(tempDir, 'stale-'));
+      engines.writeEngineConfig('aider', projectPath, withAider({ ...stale, model: 'ollama_chat/a', architect: false }), aider);
+      const conf = fs.readFileSync(path.join(projectPath, '.aider.conf.yml'), 'utf8');
+      assert.ok(!/editor/.test(conf));
+      const carrier = fs.readFileSync(path.join(projectPath, ...engines.AIDER_MODEL_SETTINGS_RELPATH.split('/')), 'utf8');
+      assert.ok(!carrier.includes('ollama_chat/e'));
+    });
+  });
+
   describe('resolveAiderLaunch: environment', () => {
     it('does not apply to another engine', () => {
       const r = engines.resolveAiderLaunch(withAider({ apiBase: 'http://h:11434' }), store.engines.get('claude'), 'yesAlways');
@@ -156,7 +227,7 @@ describe('aider dual-model config and launch (#3435)', () => {
     });
 
     it('reads an ollama/ or ollama_chat/ model as an Ollama base on any port', () => {
-      for (const settings of [{ model: 'ollama/llama3' }, { editorModel: 'ollama_chat/qwen' }]) {
+      for (const settings of [{ model: 'ollama/llama3' }, { architect: true, editorModel: 'ollama_chat/qwen' }]) {
         const r = engines.resolveAiderLaunch(withAider({ apiBase: 'http://gpu:8080', ...settings }), aider, 'default');
         assert.equal(r.env.OLLAMA_API_BASE, 'http://gpu:8080');
       }
@@ -303,7 +374,7 @@ describe('aider dual-model config and launch (#3435)', () => {
     });
 
     it('has one entry per Ollama primary and editor model, with the default num_ctx', () => {
-      const text = engines._generateAiderModelSettings(withAider({ model: 'ollama_chat/a', editorModel: 'ollama/e' }));
+      const text = engines._generateAiderModelSettings(withAider({ architect: true, model: 'ollama_chat/a', editorModel: 'ollama/e' }));
       assert.deepEqual(parseEntries(text), [{ name: 'ollama_chat/a', numCtx: 65536 }, { name: 'ollama/e', numCtx: 65536 }]);
       assert.match(text, /^# Generated by TangleClaw/);
     });
@@ -317,12 +388,12 @@ describe('aider dual-model config and launch (#3435)', () => {
     });
 
     it('deduplicates a model used as both primary and editor', () => {
-      const text = engines._generateAiderModelSettings(withAider({ model: 'ollama_chat/a', editorModel: 'ollama_chat/a' }));
+      const text = engines._generateAiderModelSettings(withAider({ architect: true, model: 'ollama_chat/a', editorModel: 'ollama_chat/a' }));
       assert.equal(parseEntries(text).length, 1);
     });
 
     it('excludes non-Ollama models, and writes nothing when none is Ollama', () => {
-      const mixed = engines._generateAiderModelSettings(withAider({ model: 'deepseek-v3', editorModel: 'ollama_chat/e', weakModel: 'ollama_chat/w' }));
+      const mixed = engines._generateAiderModelSettings(withAider({ architect: true, model: 'deepseek-v3', editorModel: 'ollama_chat/e', weakModel: 'ollama_chat/w' }));
       assert.deepEqual(parseEntries(mixed).map((e) => e.name), ['ollama_chat/e'], 'weak model and non-Ollama primary get no entry');
       const none = withAider({ model: 'deepseek-v3', editorModel: 'openai/x', apiBase: 'http://h:11434', numCtx: 4096 });
       assert.equal(engines._generateAiderModelSettings(none), null);
@@ -341,7 +412,7 @@ describe('aider dual-model config and launch (#3435)', () => {
 
     it('writeEngineConfig writes the carrier the conf points at, and regenerates it', () => {
       const projectPath = fs.mkdtempSync(path.join(tempDir, 'ms-'));
-      const cfg = withAider({ model: 'ollama_chat/a', editorModel: 'ollama_chat/e', numCtx: 8192 });
+      const cfg = withAider({ architect: true, model: 'ollama_chat/a', editorModel: 'ollama_chat/e', numCtx: 8192 });
       const result = engines.writeEngineConfig('aider', projectPath, cfg, aider);
       assert.equal(result.error, null);
       const conf = fs.readFileSync(path.join(projectPath, '.aider.conf.yml'), 'utf8');
