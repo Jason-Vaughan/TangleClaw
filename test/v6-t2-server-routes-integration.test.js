@@ -853,7 +853,19 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       // dependency `test/native-sprint-tracker.test.js`'s #3166/#3175 suites
       // already document) -- never something this sandboxed temp-dir test
       // controls or should assume either way.
-      const res = await get('/api/sprint-waves', { operator: false });
+      // #3465: with no wave runs the route falls back to LANE_QUEUE.md, whose
+      // default is THIS machine's real queue. Point it at a path inside this
+      // test's own temp dir that does not exist, so the answer cannot depend
+      // on which host runs it.
+      const prevQueuePath = process.env.TANGLECLAW_LANE_QUEUE_PATH;
+      process.env.TANGLECLAW_LANE_QUEUE_PATH = path.join(tempDir, 'no-such-LANE_QUEUE.md');
+      let res;
+      try {
+        res = await get('/api/sprint-waves', { operator: false });
+      } finally {
+        if (prevQueuePath === undefined) delete process.env.TANGLECLAW_LANE_QUEUE_PATH;
+        else process.env.TANGLECLAW_LANE_QUEUE_PATH = prevQueuePath;
+      }
       assert.equal(res.statusCode, 200, res.body);
       const body = json(res);
       assert.equal(body.ok, true);
