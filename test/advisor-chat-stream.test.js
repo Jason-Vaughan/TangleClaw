@@ -760,6 +760,10 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
     const finalLine = plain(G.tcV6ExtractLiveTurns(['› summarize', BAR], 'codex', [])).turns;
     assert.deepEqual(finalLine, [{ role: 'user', text: 'summarize' }, { role: 'assistant', text: BAR }],
       'a final bar-shaped line with no composer under it is not deleted for being last');
+    // PRR-B's exact variant: the whole answer is the bar-shaped line.
+    const explained = plain(G.tcV6ExtractLiveTurns(['› explain this status', BAR], 'codex', [])).turns;
+    assert.deepEqual(explained, [{ role: 'user', text: 'explain this status' }, { role: 'assistant', text: BAR }],
+      'the complete assistant answer survives');
   });
 
   it('the real captured panes still lose their footer: it sits under a real idle composer', () => {
