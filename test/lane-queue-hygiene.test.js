@@ -109,6 +109,38 @@ describe('checkWaveBoundary', () => {
     assert.deepEqual(live.violations.map((v) => [v.code, v.car]), [['WAVE_UNCLASSIFIABLE', 'v685-C'], ['TERMINAL_ROW_LIVE', 'v685-B']]);
   });
 
+  it('a wave outside the positive safe-integer domain is unclassifiable, never rounded or guessed', () => {
+    const unsafeBefore = queue([['v685-W1-A', 'MERGED'], ['v685-W9007199254740993-A', 'MERGED'], ['v685-W2-C', 'DISPATCHED']]);
+    const t = h.checkWaveBoundary({ before: unsafeBefore, after, archive, closingWave: 1, nextWave: 2 });
+    assert.equal(t.ok, false);
+    assert.deepEqual(t.violations.map((v) => [v.code, v.car]), [['WAVE_UNCLASSIFIABLE', 'v685-W9007199254740993-A']]);
+    const unsafeAfter = queue([['v685-W2-C', 'DISPATCHED'], ['v685-W9007199254740993-B', 'REPAIR']]);
+    const l = h.checkWaveBoundary({ before, after: unsafeAfter, archive, closingWave: 1, nextWave: 2 });
+    assert.deepEqual(l.violations.map((v) => [v.code, v.car]), [['WAVE_UNCLASSIFIABLE', 'v685-W9007199254740993-B']]);
+    for (const car of ['v685-W0-A', 'v685-W01-A', 'v685-W-1-A', 'v685-W1.5-A', 'v685-W9007199254740992-A', 'v685-W99999999999999999999-A']) {
+      assert.equal(h.parseCarRows(queue([[car, 'MERGED']]))[0].wave, null, car);
+    }
+  });
+
+  it('accepts the largest safe wave as a real wave, end to end', () => {
+    const MAX = Number.MAX_SAFE_INTEGER;
+    assert.equal(h.parseCarRows(queue([[`v685-W${MAX}-A`, 'MERGED']]))[0].wave, MAX);
+    const r = h.checkWaveBoundary({
+      before: queue([[`v685-W${MAX}-A`, 'MERGED']]), after: queue([]), archive: queue([[`v685-W${MAX}-A`, 'MERGED']]),
+      closingWave: MAX, nextWave: 1
+    });
+    assert.deepEqual(r, { ok: true, violations: [] });
+  });
+
+  it('refuses closing or next waves outside the positive safe-integer domain', () => {
+    for (const w of [0, -1, 1.5, 2 ** 53, Number.NaN, '1']) {
+      const r = h.checkWaveBoundary({ before, after, archive, closingWave: w, nextWave: 2 });
+      assert.deepEqual(r.violations.map((v) => v.code), ['INPUT_MISSING'], String(w));
+      const n = h.checkWaveBoundary({ before, after, archive, closingWave: 1, nextWave: w });
+      assert.deepEqual(n.violations.map((v) => v.code), ['INPUT_MISSING'], String(w));
+    }
+  });
+
   it('refuses missing inputs instead of passing on nothing', () => {
     const r = h.checkWaveBoundary({ before, archive, closingWave: 1 });
     assert.equal(r.ok, false);

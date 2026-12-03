@@ -94,13 +94,13 @@ describe('collectProvenance', () => {
       roleModelUsage: [{ role: 'Builder', engine: '', model: 'x' }, null]
     });
     assert.deepEqual(r.boundaries.t2, { unavailable: 'timestamp has no source' });
-    assert.match(r.boundaries.t4.unavailable, /no primary-source timestamp/);
+    assert.deepEqual(r.boundaries.t4, { unavailable: 'invalid timestamp 2026-12-03 03:00' });
     assert.deepEqual(r.boundaries.t5, { unavailable: 'no ledger row' });
     assert.deepEqual(r.anomalies.map((a) => [a.code, a.boundary]), [['BOUNDARY_OUT_OF_ORDER', 't7']]);
     assert.match(r.anomalies[0].message, /^t7 .* precedes t6/);
     assert.deepEqual(r.boundaries.t7, { unavailable: 'out of order: t7 (2026-12-02T00:00:00Z) precedes t6 (2026-12-03T05:00:00Z)' });
     assert.deepEqual(r.boundaries.t8, { at: '2026-12-03T07:00:00Z', source: 'receipt t8' }, 't8 still follows the last valid boundary, t6');
-    assert.deepEqual(r.cars[0].stages.ci, { unavailable: 'missing or invalid ciCompletedAt' });
+    assert.deepEqual(r.cars[0].stages.ci, { unavailable: 'missing ciCompletedAt' });
     assert.deepEqual(r.cars[0].stages.prrQueue, { ms: 1800000 }, 'the other stages of the same car still measure');
     assert.deepEqual(r.cars[1].stages.int, { unavailable: 'mergedAt precedes reviewCompletedAt' });
     assert.deepEqual(r.cars[2].prrFindings, { unavailable: 'no review record' });
@@ -144,6 +144,63 @@ describe('collectProvenance', () => {
     assert.deepEqual(r.boundaries.t6, { unavailable: 'no ledger row' });
     assert.match(r.boundaries.t7.unavailable, /^out of order: t7 .* precedes t5 /);
     assert.deepEqual(r.anomalies.map((a) => a.boundary), ['t7']);
+  });
+
+  describe('timestamps are real calendar instants, never normalized', () => {
+    const INVALID = [
+      '2026-02-30T00:00:00Z', '2025-02-29T00:00:00Z', '1900-02-29T00:00:00Z', '2026-04-31T00:00:00Z',
+      '2026-13-01T00:00:00Z', '2026-00-10T00:00:00Z', '2026-12-00T00:00:00Z', '0000-01-01T00:00:00Z',
+      '2026-12-03T24:00:00Z', '2026-12-03T23:60:00Z', '2026-12-03T23:59:60Z',
+      '2026-12-03T10:00:00+24:00', '2026-12-03T10:00:00+05:60', '2026-12-03T10:00:00-24:00',
+      '2026-12-03T10:00:00', '2026-12-03T10:00Z', '2026-12-03T10:00:00.Z', '2026-12-03t10:00:00z'
+    ];
+    const VALID = [
+      ['2024-02-29T00:00:00Z', '2024-02-29T00:00:00.000Z'],
+      ['2000-02-29T12:00:00Z', '2000-02-29T12:00:00.000Z'],
+      ['2026-12-03T23:59:59Z', '2026-12-03T23:59:59.000Z'],
+      ['2026-12-03T10:00:00.123Z', '2026-12-03T10:00:00.123Z'],
+      ['2026-12-03T15:30:00+05:30', '2026-12-03T10:00:00.000Z'],
+      ['2026-12-02T18:00:00-08:00', '2026-12-03T02:00:00.000Z'],
+      ['2026-12-03T10:00:00+23:59', '2026-12-02T10:01:00.000Z']
+    ];
+
+    it('the ledger: an impossible or out-of-range timestamp is unavailable with a reason and counted', () => {
+      for (const at of INVALID) {
+        const r = p.collectProvenance({ version: 'v', now: fixedNow, boundaries: [{ key: 't1', at, source: 'receipt' }] });
+        assert.deepEqual(r.boundaries.t1, { unavailable: `invalid timestamp ${at}` }, at);
+        assert.ok(r.completeness.items.some((i) => i.path === 'boundaries.t1'), at);
+      }
+      const parsed = p.parseBoundaryLedger('| `t1` start | `2026-02-30T00:00:00Z` | dispatch receipt |');
+      assert.deepEqual(parsed, [{ key: 't1', at: null, source: 'dispatch receipt', reason: '`2026-02-30T00:00:00Z`' }]);
+      const fromLedger = p.collectProvenance({ version: 'v', now: fixedNow, boundaries: parsed });
+      assert.match(fromLedger.boundaries.t1.unavailable, /2026-02-30T00:00:00Z/);
+      assert.equal(fromLedger.completeness.measured, 0);
+    });
+
+    it('the ledger: valid Z, fractional and offset timestamps are measured', () => {
+      for (const [at] of VALID) {
+        const r = p.collectProvenance({ version: 'v', now: fixedNow, boundaries: [{ key: 't1', at, source: 'receipt' }] });
+        assert.deepEqual(r.boundaries.t1, { at, source: 'receipt' }, at);
+      }
+    });
+
+    it('events: an impossible timestamp makes only the stages it bounds unavailable, with a reason', () => {
+      const r = p.collectProvenance({ version: 'v', now: fixedNow, cars: [car('c', { events: { ciCompletedAt: '2026-02-30T00:00:00Z' } })] });
+      assert.deepEqual(r.cars[0].stages.ci, { unavailable: 'invalid ciCompletedAt 2026-02-30T00:00:00Z' });
+      assert.deepEqual(r.cars[0].stages.build, { ms: 3600000 });
+      assert.ok(r.completeness.items.some((i) => i.path === 'cars.c.stages.ci' && /2026-02-30/.test(i.reason)));
+      for (const bad of INVALID) {
+        const e = p.collectProvenance({ version: 'v', now: fixedNow, cars: [car('c', { events: { mergedAt: bad } })] });
+        assert.deepEqual(e.cars[0].stages.int, { unavailable: `invalid mergedAt ${bad}` }, bad);
+      }
+    });
+
+    it('events: offsets are honored, so equal instants in different zones measure zero', () => {
+      for (const [at, utc] of VALID) {
+        const r = p.collectProvenance({ version: 'v', now: fixedNow, cars: [car('c', { events: { reviewCompletedAt: at, mergedAt: utc } })] });
+        assert.deepEqual(r.cars[0].stages.int, { ms: 0 }, at);
+      }
+    });
   });
 
   it('an empty input yields an all-unavailable receipt, and a missing version is refused', () => {
