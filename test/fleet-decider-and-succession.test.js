@@ -767,3 +767,73 @@ describe('a governed fleet whose baton holder was deleted (SET NULL) stays gover
   });
 });
 
+describe('a governed fleet with no decider left on its roster fails closed', () => {
+  /**
+   * Make `projectId` a verified Fleet Coordinator, as test/fleet-provisioner.test.js does.
+   * @param {number} projectId
+   */
+  function makeCoordinator(projectId) {
+    const p = store.projects.get(projectId);
+    store.projectConfig.save(p.path, { ...store.projectConfig.load(p.path), fleetCoordinator: true });
+    store.coordinatorRoles.grant({ roleId: `role_${projectId}`, projectId, role: 'project-manager', note: null, now: new Date().toISOString() });
+  }
+
+  /**
+   * A governed fleet: primary + two backups, plus a remaining coordinator
+   * member (`Acme-PM`) who is not in the chain.
+   * @param {string} policy
+   * @returns {{groupId: string, deciders: number[], member: number}}
+   */
+  function governedFleet(policy) {
+    const group = store.projectGroups.create({ name: 'acme' });
+    const deciders = [project('Acme-Lead'), project('Acme-Second'), project('Acme-Third')];
+    const member = project('Acme-PM');
+    for (const id of [...deciders, member]) store.projectGroups.addMember(group.id, id);
+    succession.updateSettings(group.id, { primaryDeciderId: deciders[0], backupDeciderIds: deciders.slice(1), failoverPolicy: policy },
+      { expectedRevision: 0, actor: 'op' });
+    return { groupId: group.id, deciders, member };
+  }
+
+  for (const policy of ['manual', 'auto-when-offline-or-rotating']) {
+    it(`${policy}: every decider removed from the roster leaves the remaining member refused BATON_UNRESOLVED`, (t) => {
+      freshStore();
+      t.after(cleanup);
+      const { groupId, deciders, member } = governedFleet(policy);
+      for (const id of deciders) store.projectGroups.removeMember(groupId, id);
+      const read = succession.readSettings(groupId);
+      assert.deepEqual([read.effectiveChain, read.stale], [[], deciders]);
+      assert.throws(() => provisioner.verifyBatonHolder(member, { liveness: () => ({ live: true, reason: null }) }),
+        (err) => err.code === 'BATON_UNRESOLVED' && /no decider still on its roster/.test(err.message));
+      const refused = audit('fleet.baton_refused');
+      assert.equal(refused.length, 1);
+      assert.deepEqual([detailOf(refused[0]).code, detailOf(refused[0]).reason, detailOf(refused[0]).stale],
+        ['BATON_UNRESOLVED', 'no-decider-on-roster', deciders]);
+      assert.equal(audit('fleet.baton_moved').length, 0);
+      assert.equal(audit('fleet.baton_recognized').length, 0);
+      assert.equal(store.fleetGovernance.get(groupId).revision, 1, 'nothing written');
+    });
+  }
+
+  it('every decider project deleted (SET NULL empties the configured chain) is still governed and refused', (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, deciders, member } = governedFleet('auto-when-offline-or-rotating');
+    for (const id of deciders) store.getDb().prepare('DELETE FROM projects WHERE id = ?').run(id);
+    const g = store.fleetGovernance.get(groupId);
+    assert.deepEqual([g.primaryDeciderId, g.backupDeciderIds, g.batonHolderId], [null, [], null]);
+    assert.throws(() => provisioner.verifyBatonHolder(member, { liveness: () => ({ live: true, reason: null }) }),
+      (err) => err.code === 'BATON_UNRESOLVED');
+  });
+
+  it('provisionFleet: the remaining coordinator member is refused before cloning anything', async (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, deciders, member } = governedFleet('manual');
+    for (const id of deciders) store.projectGroups.removeMember(groupId, id);
+    makeCoordinator(member);
+    store.sessions.start({ projectId: member, engineId: 'claude', tmuxSession: 'fleet-decider-live-member' });
+    await assert.rejects(provisioner.provisionFleet(member, [{ name: 'Acme-Builder' }]), (err) => err.code === 'BATON_UNRESOLVED');
+    assert.equal(store.projects.getByName('Acme-Builder'), null);
+  });
+});
+
