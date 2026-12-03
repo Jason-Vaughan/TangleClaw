@@ -314,13 +314,39 @@ describe('sprint-wave-routes: a named scope that resolves to nothing fails close
     });
   }
 
-  it('with NO resolveScope dep configured, nothing changes: the router passes {} as before #3325', async () => {
+  // PRR-B on PR #3530: with NO resolveScope configured, a NAMED scope cannot
+  // be resolved at all, and every data source would read the default {}
+  // ("everything") -- so it fails closed on every scoped route, before any
+  // data source runs. An unscoped request is unchanged.
+  for (const [route, url, expectStatus] of [
+    ['sprint-waves', '/api/sprint-waves?projectId=74', 200],
+    ['sprint-waves (groupId)', '/api/sprint-waves?groupId=1', 200],
+    ['sprint-reports', '/api/sprint-reports/current?projectId=74', 404],
+    ['github-activity', '/api/sprint-waves/github-activity?projectId=74', 404]
+  ]) {
+    it(`with NO resolveScope dep, a named scope fails closed on ${route} and reads no data source`, async () => {
+      const router = createSprintWaveRouter(throwingDeps({
+        getGithubActivity: () => { throw new Error('getGithubActivity must not be called for an unresolvable named scope'); }
+      }));
+      const { res, status, json } = fakeRes();
+      await router.handle(fakeReq('GET', url), res);
+      assert.equal(status(), expectStatus);
+      if (expectStatus === 200) {
+        assert.equal(json().scopeResolved, false);
+        assert.deepEqual(json().waves, []);
+      } else {
+        assert.equal(json().code, 'NOT_FOUND');
+      }
+    });
+  }
+
+  it('with NO resolveScope dep, an UNSCOPED request is unchanged: the router passes {} as before #3325', async () => {
     let asked = null;
     const router = createSprintWaveRouter({
-      getSprintData: async (s) => { asked = s; return { waves: [], cars: [], lanes: [], pullRequests: [] }; }
+      getSprintData: async (sc) => { asked = sc; return { waves: [], cars: [], lanes: [], pullRequests: [] }; }
     });
     const { res, status } = fakeRes();
-    await router.handle(fakeReq('GET', '/api/sprint-waves?projectId=74'), res);
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
     assert.equal(status(), 200);
     assert.deepEqual(asked, {});
   });
