@@ -477,7 +477,10 @@
       "label": "area:sprint-report-gate",
       "why": "Mandatory Sprint Reports & Post-Mortems policy and Gate 4 completion gate (#3266, V6-017, Car V665-W1-B): the first real consumer of `sprint-tracking`'s own `parseSprintReportSettlement` (exported, tested, but uncalled anywhere in production before this), turning 'is this settled' into an actual configurable pass/fail decision -- mandatory-or-not, an Operator-authorized exception, per version and per multi-version train. Distinct from `sprint-tracking` itself (which parses and displays report state) and from `verifySprintSetupAndRoadmapSync` (same module, a different question: is `roadmap-sync-status.json` honest). Owned by no other family.",
       "paths": [
-        "lib/sprint-report-gate.js"
+        "lib/sprint-report-gate.js",
+        "lib/sprint-dispatch-manifest.js",
+        "lib/lane-queue-hygiene.js",
+        "lib/kaizen-provenance.js"
       ]
     },
     "v6": {
