@@ -253,7 +253,19 @@ Like the DM surface, it is live only when the helper's config and the operator's
   or a message the helper cannot check. Every other bot, and every webhook, is ignored. The helper
   never posts a refusal to a bot, so nothing it says can start a bot replying.
 - **After upgrading:** a bot you listed in `--advisory-authors` is not heard until you move it to
-  `--advisory-bot-authors`.
+  `--advisory-bot-authors`. Name both lists in the same `configure` call, the bot taken out of
+  the first and put in the second. A config naming one id in both is refused
+  (`Not written: advisoryBotAuthorIds is missing or not usable.`), and nothing is written. With
+  people `P1`, `P2` and a bot `B1` that was listed among them:
+
+  ```sh
+  "${TC_CHECKOUT:?set TC_CHECKOUT to the checkout the service runs from}/bin/tc-bridge-helper" configure --base-url 'http://127.0.0.1:3102' \
+    --author <your user id> --guild <server id> --channel <channel id> \
+    --advisory-authors P1,P2 --advisory-bot-authors B1
+  ```
+
+  Make the same move on the server (`advisoryAuthorIds` and `advisoryBotAuthorIds` in one
+  `POST /api/bridge/operator/advisory-allowlist`), then restart the helper.
 
 Every advisory flag carries over from the file on disk when it is not given, like the DM pair.
 

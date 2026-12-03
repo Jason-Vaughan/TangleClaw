@@ -1181,6 +1181,20 @@ toward the consecutive-turn cap like any peer's. A bot on no list, and every web
 ignored. Upgrading changes one behaviour: a bot that was listed among `advisoryAuthorIds` is no
 longer heard until it is moved to `advisoryBotAuthorIds`.
 
+**Moving a bot to the bot list after upgrading.** Send both lists in one change: the bot taken out
+of `advisoryAuthorIds` and put in `advisoryBotAuthorIds`. A change that names the same id in both
+lists is refused whole (`400 BAD_ALLOWLIST`); there is no precedence between them. With people
+`P1`, `P2` and a bot `B1` that was listed among them:
+
+```json
+POST /api/bridge/operator/advisory-allowlist
+{ "advisoryAuthorIds": ["P1", "P2"], "advisoryBotAuthorIds": ["B1"] }
+```
+
+Then make the same move on the helper (see [step 7 of the helper guide](operator-bridge-helper.md))
+and restart it. Until both sides have moved, the bot is not heard. `B1` must then mention the
+bridge's bot explicitly to be answered.
+
 **Metering is the operator's, and off until they turn it on.** With it on, each peer has a
 free allowance per UTC day: a prompt cap and a token cap, either of which `0` leaves uncapped.
 A turn costs one credit (`prompt` mode) or `ceil(tokens / tokensPerCredit)` (`token_weighted`

@@ -403,6 +403,18 @@ describe('lib/bridge-gateway.js: metering applied before any engine call (#3512)
     assert.deepEqual([ledger()[1].model_used, ledger()[1].estimated_cost_usd], ['claude:default', null], 'no rate, no estimate');
   });
 
+  it('tolerates a turn result with no engine or model at all: it is still recorded and posted, unpriced', async () => {
+    // An Advisor from before #3512 (or any stub) returns only {ok, text}.
+    gateway._deps.advisor = () => ({
+      PROTECTED_TOPICS_PREAMBLE: advisor.PROTECTED_TOPICS_PREAMBLE,
+      runAdvisorTurn: () => Promise.resolve({ ok: true, text: 'an answer' })
+    });
+    meter({});
+    const answered = await says(PEER);
+    assert.equal(replyOf(answered.body.routeId).label, 'Morpheus Advisor');
+    assert.deepEqual([ledger()[0].model_used, ledger()[0].estimated_cost_usd], [null, null]);
+  });
+
   it('refuses a peer message over the operator\'s advisory length cap before it is ever accepted, and never the operator\'s', async () => {
     fakeAdvisor();
     meter({ maxInboundLength: 20 });

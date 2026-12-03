@@ -1561,6 +1561,27 @@ describe('store: advisory metering storage (bridge v68, #3512)', () => {
     assert.deepEqual([...bridgeObjects()], [...fresh], 'exactly the shape a fresh install has');
     assert.deepEqual(store.getDb().prepare('SELECT * FROM bridge_routes ORDER BY route_id').all(), before);
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(store.getDb()), []);
+    const version = store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v;
+    assert.equal(version, store.CURRENT_SCHEMA_VERSION, 'no global migration was needed or run');
+
+    // Boot again, and again: nothing moves, metering rows included.
+    bridgeStore.advisoryMetering.grant('p', 5, { at: '2026-12-02T00:00:00.000Z' });
+    bridgeStore.advisoryMetering.record({
+      authorId: 'p', routeId: 'r1', day: '2026-12-02', inputTokens: 3, outputTokens: 4, estimated: true, credits: 1,
+      bonusDebited: 1, funding: 'bonus', mode: 'prompt', model: null, costUsd: null, at: '2026-12-02T00:00:01.000Z'
+    });
+    const settled = (db) => JSON.stringify([
+      [...bridgeObjects()],
+      ['bridge_routes', 'bridge_advisory_ledger', 'bridge_advisory_credits', 'bridge_advisory_overrides']
+        .map((t) => db.prepare(`SELECT * FROM ${t}`).all()),
+      db.prepare('SELECT MAX(version) AS v FROM schema_version').get().v
+    ]);
+    const once = settled(store.getDb());
+    for (let i = 0; i < 2; i++) {
+      store.close();
+      reopen();
+      assert.equal(settled(store.getDb()), once, `boot ${i + 2} changed nothing`);
+    }
   });
 
   it('a build from before v68 still accepts a v68 store: the new tables are invisible to its shape check', () => {
