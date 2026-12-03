@@ -209,6 +209,80 @@ describe('shim and interpreter agree', () => {
   });
 });
 
+describe('num_ctx bounds: one inclusive 2048..1048576 contract across the shim, the flag and AIDER_NUM_CTX', () => {
+  /**
+   * Run the interpreter's --dry-run with a controlled environment (AIDER_NUM_CTX
+   * removed unless given) and report the resolved numCtx or the refusal.
+   * @param {string[]} extraArgs
+   * @param {Object<string, string>} [env]
+   * @returns {{ok: boolean, numCtx?: number, prewarm?: number[], error?: string}}
+   */
+  function dryRun(extraArgs, env = {}) {
+    const base = { ...process.env };
+    delete base.AIDER_NUM_CTX;
+    delete base.OLLAMA_API_BASE;
+    try {
+      const out = execFileSync('python3', [SCRIPT, '--model', 'ollama_chat/m:1', '--ollama-api-base', 'http://127.0.0.1:9', ...extraArgs, '--dry-run'],
+        { env: { ...base, ...env }, encoding: 'utf8', stdio: 'pipe' });
+      const plan = JSON.parse(out);
+      return { ok: true, numCtx: plan.numCtx, prewarm: plan.prewarm.map((p) => p.body.options.num_ctx) };
+    } catch (err) {
+      return { ok: false, error: String(err.stderr) };
+    }
+  }
+
+  const OUT_OF_CONTRACT = ['2047', '1048577', '99999999999999999999', '0', 'abc', '1_000', '+4096', ' 4096', '4096 ', '4096.0', '0x800', 'true', ''];
+
+  it('the shim and the interpreter declare the same bounds', () => {
+    const py = runPython('print(json.dumps([agent.NUM_CTX_MIN, agent.NUM_CTX_MAX, agent.DEFAULT_NUM_CTX]))');
+    assert.deepEqual(py, [shim.NUM_CTX_MIN, shim.NUM_CTX_MAX, shim.DEFAULT_NUM_CTX]);
+    assert.deepEqual([shim.NUM_CTX_MIN, shim.NUM_CTX_MAX], [2048, 1048576]);
+  });
+
+  it('validateAgentConfig accepts both inclusive edges and refuses everything outside or non-integer', () => {
+    for (const n of [2048, 1048576]) assert.equal(shim.validateAgentConfig({ ...DUAL, numCtx: n }).config.numCtx, n);
+    for (const bad of [2047, 1048577, Number.MAX_SAFE_INTEGER, 4096.5, NaN, true, '4096', -4096]) {
+      const res = shim.validateAgentConfig({ ...DUAL, numCtx: bad });
+      assert.equal(res.ok, false, `numCtx ${String(bad)} should be refused`);
+      assert.match(res.errors.join('; '), /numCtx must be an integer from 2048 to 1048576/);
+    }
+  });
+
+  it('the --num-ctx flag accepts both edges (dry-run and pre-warm carry them) and refuses every out-of-contract value', () => {
+    assert.deepEqual(dryRun(['--num-ctx', '2048']), { ok: true, numCtx: 2048, prewarm: [2048] });
+    assert.deepEqual(dryRun(['--num-ctx', '1048576']), { ok: true, numCtx: 1048576, prewarm: [1048576] });
+    for (const bad of OUT_OF_CONTRACT) {
+      const res = dryRun([`--num-ctx=${bad}`]);
+      assert.equal(res.ok, false, `--num-ctx ${JSON.stringify(bad)} should be refused`);
+      assert.match(res.error, /--num-ctx must be a whole number from 2048 to 1048576/);
+    }
+  });
+
+  it('AIDER_NUM_CTX accepts both edges and refuses every out-of-contract value, never falling back to the default', () => {
+    assert.deepEqual(dryRun([], { AIDER_NUM_CTX: '2048' }), { ok: true, numCtx: 2048, prewarm: [2048] });
+    assert.deepEqual(dryRun([], { AIDER_NUM_CTX: '1048576' }), { ok: true, numCtx: 1048576, prewarm: [1048576] });
+    for (const bad of OUT_OF_CONTRACT) {
+      const res = dryRun([], { AIDER_NUM_CTX: bad });
+      assert.equal(res.ok, false, `AIDER_NUM_CTX=${JSON.stringify(bad)} should be refused`);
+      assert.match(res.error, /AIDER_NUM_CTX must be a whole number from 2048 to 1048576/);
+    }
+  });
+
+  it('flag and environment must agree when both are set; a malformed one fails even beside a valid one', () => {
+    assert.match(dryRun(['--num-ctx', '4096'], { AIDER_NUM_CTX: '8192' }).error, /conflicts with AIDER_NUM_CTX=8192/);
+    assert.deepEqual(dryRun(['--num-ctx', '4096'], { AIDER_NUM_CTX: '4096' }), { ok: true, numCtx: 4096, prewarm: [4096] });
+    assert.match(dryRun(['--num-ctx', '4096'], { AIDER_NUM_CTX: '1048577' }).error, /AIDER_NUM_CTX must be a whole number/);
+    assert.match(dryRun(['--num-ctx', '1048577'], { AIDER_NUM_CTX: '4096' }).error, /--num-ctx must be a whole number/);
+    assert.deepEqual(dryRun([]), { ok: true, numCtx: 65536, prewarm: [65536] });
+  });
+
+  it('the shim launches the interpreter at the maximum: flag and environment it builds agree', () => {
+    const plan = shim.runAgentDryRun({ ...DUAL, numCtx: shim.NUM_CTX_MAX }, { tangleclawRoot: ROOT, projectRoot: ROOT });
+    assert.equal(plan.numCtx, 1048576);
+    assert.deepEqual(plan.prewarm.map((p) => p.body.options.num_ctx), [1048576, 1048576]);
+  });
+});
+
 describe('tc-aider-agent.py tool guards', () => {
   /**
    * A scratch project root with one file, a flag-shaped file, a directory and

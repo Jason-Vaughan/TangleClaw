@@ -46,6 +46,12 @@ import urllib.request
 WORKING_ROW = 'Working… (esc to interrupt)'
 PROMPT = '> '
 DEFAULT_NUM_CTX = 65536
+# Inclusive bounds on the context window, matching lib/aider-agent-shim.js's
+# validateAgentConfig. Both the --num-ctx flag and AIDER_NUM_CTX go through
+# parse_num_ctx, so neither path can carry a value the other would refuse.
+NUM_CTX_MIN = 2048
+NUM_CTX_MAX = 1048576
+_NUM_CTX_RE = re.compile(r'^[0-9]{1,7}$')
 KEEP_ALIVE = '24h'
 PROVIDER_PREFIXES = ('ollama_chat/', 'ollama/', 'openai/')
 EDIT_FORMATS = ('whole', 'diff', 'diff-fenced', 'udiff', 'editor-diff', 'editor-whole')
@@ -139,6 +145,38 @@ def redact(text, environ=None):
     for pattern, replacement in REDACTIONS:
         text = pattern.sub(replacement, text)
     return text
+
+
+def parse_num_ctx(raw, label):
+    """The one num_ctx validator: plain decimal digits, inclusive NUM_CTX_MIN..NUM_CTX_MAX.
+
+    Refuses signs, whitespace, underscores, decimals, words such as "true",
+    and anything too long to be in range, rather than letting int() accept
+    "+4096", " 4096" or "1_000".
+    """
+    if not isinstance(raw, str) or not _NUM_CTX_RE.match(raw):
+        raise ValueError('%s must be a whole number from %d to %d (got %r)' % (label, NUM_CTX_MIN, NUM_CTX_MAX, raw))
+    value = int(raw)
+    if not NUM_CTX_MIN <= value <= NUM_CTX_MAX:
+        raise ValueError('%s must be a whole number from %d to %d (got %r)' % (label, NUM_CTX_MIN, NUM_CTX_MAX, raw))
+    return value
+
+
+def resolve_num_ctx(flag_value, env_value):
+    """Resolve the context size from --num-ctx and AIDER_NUM_CTX, failing closed.
+
+    Each one that is present must be valid on its own, and when both are
+    present they must agree: a flag silently overriding a different
+    environment value (or the reverse) is refused, never resolved by
+    precedence. Neither present means DEFAULT_NUM_CTX.
+    """
+    flag = parse_num_ctx(flag_value, '--num-ctx') if flag_value is not None else None
+    env = parse_num_ctx(env_value, 'AIDER_NUM_CTX') if env_value is not None else None
+    if flag is not None and env is not None and flag != env:
+        raise ValueError('--num-ctx %d conflicts with AIDER_NUM_CTX=%d; set one, or both to the same value' % (flag, env))
+    if flag is not None:
+        return flag
+    return env if env is not None else DEFAULT_NUM_CTX
 
 
 def api_model_name(model):
@@ -665,7 +703,7 @@ def parse_args(argv):
     parser.add_argument('--editor-edit-format', default=None, choices=EDIT_FORMATS)
     parser.add_argument('--ollama-api-base', default=env.get('OLLAMA_API_BASE') or None)
     parser.add_argument('--api-base', default=None, help='OpenAI-compatible base URL; defaults to <ollama-api-base>/v1, then OPENAI_API_BASE')
-    parser.add_argument('--num-ctx', type=int, default=None)
+    parser.add_argument('--num-ctx', default=None, help='Context window, %d..%d (default %d, or AIDER_NUM_CTX)' % (NUM_CTX_MIN, NUM_CTX_MAX, DEFAULT_NUM_CTX))
     parser.add_argument('--project-root', default=os.getcwd())
     parser.add_argument('--max-steps', type=int, default=25)
     parser.add_argument('--max-output', type=int, default=20000)
@@ -678,11 +716,10 @@ def parse_args(argv):
         validate_model(args.editor_model, '--editor-model')
     elif args.editor_edit_format:
         parser.error('--editor-edit-format needs --editor-model')
-    if args.num_ctx is None:
-        raw = env.get('AIDER_NUM_CTX')
-        args.num_ctx = int(raw) if raw and raw.isdigit() else DEFAULT_NUM_CTX
-    if args.num_ctx < 2048:
-        parser.error('--num-ctx must be at least 2048')
+    try:
+        args.num_ctx = resolve_num_ctx(args.num_ctx, env.get('AIDER_NUM_CTX'))
+    except ValueError as err:
+        parser.error(str(err))
     if not 1 <= args.max_steps <= 100:
         parser.error('--max-steps must be between 1 and 100')
     if not 1000 <= args.max_output <= MAX_OUTPUT_CHARS:
