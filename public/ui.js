@@ -3066,7 +3066,7 @@ const AIDER_NUM_CTX_OPTIONS = Object.freeze([32768, 65536, 131072]);
  * must show: architect mode is off and the agent interpreter is on unless
  * the project says otherwise.
  */
-const AIDER_SETTING_DEFAULTS = Object.freeze({ architect: false, agentInterpreter: true });
+const AIDER_SETTING_DEFAULTS = Object.freeze({ architect: false, agenticShim: true });
 
 /**
  * Markup for the Aider settings card (#3436): local/LAN host, presets, and
@@ -3079,7 +3079,7 @@ const AIDER_SETTING_DEFAULTS = Object.freeze({ architect: false, agentInterprete
 function renderAiderSettingsHtml(saved) {
   const s = saved || {};
   const architect = typeof s.architect === 'boolean' ? s.architect : AIDER_SETTING_DEFAULTS.architect;
-  const agent = typeof s.agentInterpreter === 'boolean' ? s.agentInterpreter : AIDER_SETTING_DEFAULTS.agentInterpreter;
+  const agent = typeof s.agenticShim === 'boolean' ? s.agenticShim : AIDER_SETTING_DEFAULTS.agenticShim;
   const text = (v) => (typeof v === 'string' ? esc(v) : '');
   const formatOpts = ['<option value="">Aider default</option>']
     .concat(AIDER_EDITOR_EDIT_FORMAT_OPTIONS.map((f) =>
@@ -3143,7 +3143,7 @@ function renderAiderSettingsHtml(saved) {
     <div class="form-group">
       <label class="gs-toggle-label">
         <span>Enable TangleClaw Python agentic interpreter (<code>tc-aider-agent.py</code>)</span>
-        <input type="checkbox" id="settingsAiderAgentInterpreter"${agent ? ' checked' : ''}>
+        <input type="checkbox" id="settingsAiderAgenticShim"${agent ? ' checked' : ''}>
         <span class="toggle-switch"></span>
       </label>
     </div>`;
@@ -3165,7 +3165,7 @@ function readAiderSettingsForm() {
   };
   const ctx = text('settingsAiderNumCtx');
   const architectEl = el('settingsAiderArchitect');
-  const agentEl = el('settingsAiderAgentInterpreter');
+  const agentEl = el('settingsAiderAgenticShim');
   return {
     apiBase: text('settingsAiderApiBase'),
     model: text('settingsAiderModel'),
@@ -3173,7 +3173,7 @@ function readAiderSettingsForm() {
     editorEditFormat: text('settingsAiderEditorEditFormat'),
     architect: architectEl ? architectEl.checked === true : AIDER_SETTING_DEFAULTS.architect,
     numCtx: ctx === null ? null : Number(ctx),
-    agentInterpreter: agentEl ? agentEl.checked === true : AIDER_SETTING_DEFAULTS.agentInterpreter
+    agenticShim: agentEl ? agentEl.checked === true : AIDER_SETTING_DEFAULTS.agenticShim
   };
 }
 

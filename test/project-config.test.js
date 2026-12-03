@@ -184,7 +184,7 @@ describe('project-config — Aider settings block (#3436)', () => {
     editorEditFormat: 'editor-diff',
     architect: true,
     numCtx: 65536,
-    agentInterpreter: true
+    agenticShim: true
   };
 
   it('accepts every documented key with a valid value, and null for the whole block or any key', () => {
@@ -204,6 +204,9 @@ describe('project-config — Aider settings block (#3436)', () => {
 
   it('refuses unknown keys, including prototype-polluting ones as JSON.parse produces them', () => {
     assert.match(projectConfig.aiderSettingsProblem({ weakModel: 'x' }), /unknown setting "weakModel"/);
+    // The agent toggle's interoperable name is agenticShim (the Aider engine
+    // integration reads aiderSettings.agenticShim); no alias is accepted.
+    assert.match(projectConfig.aiderSettingsProblem({ agentInterpreter: true }), /unknown setting "agentInterpreter"/);
     const proto = JSON.parse('{"__proto__": {"polluted": true}}');
     assert.match(projectConfig.aiderSettingsProblem(proto), /unknown setting "__proto__"/);
     assert.match(projectConfig.aiderSettingsProblem({ constructor: 'x' }), /unknown setting "constructor"/);
@@ -217,7 +220,7 @@ describe('project-config — Aider settings block (#3436)', () => {
       ['model', 'has space'], ['model', ''], ['model', 'a'.repeat(257)], ['model', 42],
       ['editorModel', 'line\nbreak'],
       ['editorEditFormat', 'whole'], ['editorEditFormat', true],
-      ['architect', 'true'], ['agentInterpreter', 1],
+      ['architect', 'true'], ['agenticShim', 1],
       ['numCtx', 1024], ['numCtx', 2000000], ['numCtx', 65536.5], ['numCtx', '65536']
     ];
     for (const [key, value] of cases) {

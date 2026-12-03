@@ -220,7 +220,7 @@ describe('api-projects', () => {
         editorEditFormat: 'editor-diff',
         architect: true,
         numCtx: 65536,
-        agentInterpreter: true
+        agenticShim: true
       };
 
       /**

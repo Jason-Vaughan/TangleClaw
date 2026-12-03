@@ -27,7 +27,7 @@ const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'u
 const CARD_FIELDS = [
   'settingsAiderCard', 'settingsAiderApiBase', 'settingsAiderArchitect', 'settingsAiderModel',
   'settingsAiderModelLabel', 'settingsAiderEditorFields', 'settingsAiderEditorModel',
-  'settingsAiderEditorEditFormat', 'settingsAiderNumCtx', 'settingsAiderAgentInterpreter'
+  'settingsAiderEditorEditFormat', 'settingsAiderNumCtx', 'settingsAiderAgenticShim'
 ];
 
 const FULL = {
@@ -37,7 +37,7 @@ const FULL = {
   editorEditFormat: 'editor-diff',
   architect: true,
   numCtx: 65536,
-  agentInterpreter: true
+  agenticShim: true
 };
 
 /**
@@ -96,7 +96,7 @@ function fillForm(doc, values) {
   doc.getElementById('settingsAiderEditorEditFormat').value = v(values.editorEditFormat);
   doc.getElementById('settingsAiderNumCtx').value = v(values.numCtx);
   doc.getElementById('settingsAiderArchitect').checked = values.architect === true;
-  doc.getElementById('settingsAiderAgentInterpreter').checked = values.agentInterpreter !== false;
+  doc.getElementById('settingsAiderAgenticShim').checked = values.agenticShim !== false;
 }
 
 describe('Aider settings card markup (#3436)', () => {
@@ -104,7 +104,7 @@ describe('Aider settings card markup (#3436)', () => {
     const { ctx } = load();
     const html = ctx.renderAiderSettingsHtml(null);
     assert.match(html, /id="settingsAiderArchitect"(?! checked)>/);
-    assert.match(html, /id="settingsAiderAgentInterpreter" checked>/);
+    assert.match(html, /id="settingsAiderAgenticShim" checked>/);
     assert.match(html, /id="settingsAiderEditorFields" hidden>/);
     assert.match(html, /Primary model/);
     assert.match(html, /OLLAMA_API_BASE/);
@@ -196,7 +196,7 @@ describe('Aider settings card form and save patch (#3436)', () => {
 
   it('sends nothing for an untouched card on a project with no saved settings', () => {
     const { ctx, doc } = load(CARD_FIELDS);
-    fillForm(doc, { architect: false, agentInterpreter: true });
+    fillForm(doc, { architect: false, agenticShim: true });
     assert.equal(ctx.aiderSettingsPatch(null, ctx.readAiderSettingsForm()), undefined,
       'opening and saving an unconfigured Aider project writes no block');
     assert.equal(ctx.aiderSettingsPatch({}, ctx.readAiderSettingsForm()), undefined);
@@ -204,9 +204,9 @@ describe('Aider settings card form and save patch (#3436)', () => {
 
   it('sends every setting as shown, with null for a cleared one', () => {
     const { ctx, doc } = load(CARD_FIELDS);
-    fillForm(doc, { ...FULL, model: 'ollama_chat/qwen2.5:72b', numCtx: null, agentInterpreter: false });
+    fillForm(doc, { ...FULL, model: 'ollama_chat/qwen2.5:72b', numCtx: null, agenticShim: false });
     assert.deepEqual({ ...ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm()) },
-      { ...FULL, model: 'ollama_chat/qwen2.5:72b', numCtx: null, agentInterpreter: false });
+      { ...FULL, model: 'ollama_chat/qwen2.5:72b', numCtx: null, agenticShim: false });
   });
 
   it('still sends what the card shows when the baseline it opened with is stale', () => {
@@ -220,9 +220,9 @@ describe('Aider settings card form and save patch (#3436)', () => {
 
   it('clears saved settings when the operator resets the card to its defaults', () => {
     const { ctx, doc } = load(CARD_FIELDS);
-    fillForm(doc, { architect: false, agentInterpreter: true });
+    fillForm(doc, { architect: false, agenticShim: true });
     const patch = JSON.parse(JSON.stringify(ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm())));
-    assert.deepEqual(projectConfig.mergeAiderSettings(FULL, patch), { architect: false, agentInterpreter: true });
+    assert.deepEqual(projectConfig.mergeAiderSettings(FULL, patch), { architect: false, agenticShim: true });
   });
 
   it('builds a patch the server validator accepts, and that merges back to what the form shows', () => {
@@ -240,7 +240,7 @@ describe('Aider settings card form and save patch (#3436)', () => {
 describe('Aider hardware presets (#3436)', () => {
   it('fills the model fields and context window, and leaves the host and agent toggle alone', () => {
     const { ctx, doc } = load(CARD_FIELDS);
-    fillForm(doc, { apiBase: 'http://monad:11434', agentInterpreter: false });
+    fillForm(doc, { apiBase: 'http://monad:11434', agenticShim: false });
     assert.equal(ctx.applyAiderPreset('dual-architect'), true);
     const form = ctx.readAiderSettingsForm();
     assert.equal(form.architect, true);
@@ -249,7 +249,7 @@ describe('Aider hardware presets (#3436)', () => {
     assert.equal(form.editorEditFormat, 'editor-diff');
     assert.equal(form.numCtx, 65536);
     assert.equal(form.apiBase, 'http://monad:11434');
-    assert.equal(form.agentInterpreter, false);
+    assert.equal(form.agenticShim, false);
     assert.equal(doc.getElementById('settingsAiderEditorFields').hidden, false);
   });
 
