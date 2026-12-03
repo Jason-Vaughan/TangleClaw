@@ -481,9 +481,10 @@
   //     so no edit can be accepted and then overwritten by its response.
   //   - Every Save sends every field, `advisoryEnabled` included, straight
   //     from a form painted from that read.
-  //   - A read that resolves after a newer read or a write has started is
-  //     discarded (generation counter), and an automatic read never paints
-  //     over unsaved edits.
+  //   - Reads, saves and Reset Loop Pause are serialized: one at a time,
+  //     each holding a token taken before it dispatches, and every path
+  //     handling its response is a no-op once that token is superseded. An
+  //     automatic read never paints over unsaved edits.
   // A read that carries no allowlist is not a successful read: `gateway.
   // allowlist()` answers `null` until the bridge's own author/space/channel
   // allowlist is pinned, even when advisory values are stored -- painting
@@ -657,9 +658,58 @@
     // the latest read (or a write's own response) painted the form,
     // 'failed' when the latest read did not succeed.
     let loadState = 'idle';
-    let generation = 0;
     let dirty = false;
-    let saving = false;
+    // Operations are serialized (PRR-A B1/W1 on #3523): at most one of a
+    // read, a save or a reset is in flight (`inFlight`), and each takes its
+    // token from `generation` BEFORE it dispatches. Every path that handles
+    // its response -- paint, failure, status, unlock -- first checks that
+    // token is still current, so a response from a superseded operation is
+    // a complete no-op. The UI lock normally makes supersession impossible;
+    // the token check is the defense that holds even if it is not.
+    let inFlight = null;
+    let generation = 0;
+
+    /**
+     * Start one operation, if none is in flight.
+     * @param {string} kind - 'load', 'save' or 'reset'.
+     * @returns {number} Its token, or 0 when another operation is in flight.
+     */
+    function _begin(kind) {
+      if (inFlight) return 0;
+      inFlight = kind;
+      generation++;
+      _syncControls();
+      return generation;
+    }
+
+    /**
+     * Finish the operation holding `token`, if it is still current.
+     * @param {number} token
+     * @returns {boolean} False when it was superseded: the caller must then
+     *   do nothing at all with its response.
+     */
+    function _finish(token) {
+      if (token !== generation) return false;
+      inFlight = null;
+      return true;
+    }
+
+    /**
+     * Await one request helper call, turning a throw into a failed result so
+     * that the token-gated finish below it always runs -- a helper that
+     * threw would otherwise leave every control locked for good.
+     * @param {Function} call - Returns the helper's promise.
+     * @returns {Promise<{value: *, error: (string|null)}>}
+     */
+    async function _settle(call) {
+      try {
+        return { value: await call(), error: null };
+      } catch (err) {
+        // A request helper may reject with anything (a TypeError from fetch,
+        // an abort); every such case means "no usable answer".
+        return { value: null, error: (err && err.message) || String(err) };
+      }
+    }
 
     /**
      * Set one status line.
@@ -683,23 +733,24 @@
 
     /**
      * Enable the form and Save only while the form holds a successful read
-     * and no save is in flight. While a save is pending, every control --
-     * fields, Save, Reload and Reset Loop Pause -- is disabled: an edit
-     * accepted then would be overwritten by the save's response repaint
-     * (PRR-B B1 on #3523), so it must not be accepted at all. The root
-     * carries `aria-busy` for the same span.
+     * and no operation is in flight. While a read, a save or a reset is
+     * pending, every control -- fields, Save, Reload and Reset Loop Pause --
+     * is disabled: an edit accepted then could be overwritten by that
+     * operation's response (PRR-B B1 on #3523), and a second operation
+     * could race it (PRR-A W1). The root carries `aria-busy` for the span.
      * @returns {void}
      */
     function _syncControls() {
-      const editable = loadState === 'ok' && !saving;
+      const busy = inFlight !== null;
+      const editable = loadState === 'ok' && !busy;
       for (const suffix of ADVISORY_FORM_SUFFIXES) {
         if (el(suffix)) el(suffix).disabled = !editable;
       }
       if (el('AdvisorySaveBtn')) el('AdvisorySaveBtn').disabled = !editable;
-      if (el('AdvisoryReloadBtn')) el('AdvisoryReloadBtn').disabled = saving;
-      if (el('AdvisoryLoopResetBtn')) el('AdvisoryLoopResetBtn').disabled = saving;
+      if (el('AdvisoryReloadBtn')) el('AdvisoryReloadBtn').disabled = busy;
+      if (el('AdvisoryLoopResetBtn')) el('AdvisoryLoopResetBtn').disabled = busy;
       const root = doc.getElementById(deps.rootId);
-      if (root) root.setAttribute('aria-busy', saving ? 'true' : 'false');
+      if (root) root.setAttribute('aria-busy', busy ? 'true' : 'false');
     }
 
     /**
@@ -755,7 +806,8 @@
     }
 
     /**
-     * Read the current policy and paint it. Never mutates anything.
+     * Read the current policy and paint it. Never mutates anything. Refused
+     * (no request) while another operation is in flight.
      * @param {{discardEdits: boolean}} [opts] - `discardEdits` (the Reload
      *   button) repaints over unsaved edits; an automatic read does not.
      * @returns {Promise<boolean>} True when this read was applied.
@@ -763,13 +815,15 @@
     async function load(opts) {
       const discardEdits = Boolean(opts && opts.discardEdits);
       if (dirty && !discardEdits) return false;
-      const gen = ++generation;
       const previous = loadState;
+      const token = _begin('load');
+      if (!token) return false;
       loadState = 'pending';
       _syncControls();
       _status('Reading the current policy…');
-      const status = deps.api ? await deps.api('/api/bridge/operator/status') : null;
-      if (gen !== generation) return false;
+      const settled = deps.api ? await _settle(() => deps.api('/api/bridge/operator/status')) : { value: null, error: null };
+      if (!_finish(token)) return false;
+      const status = settled.value;
       if (dirty && !discardEdits) {
         // Edits began while this read was in flight: keep them, and keep
         // Save available only if the form already held a successful read.
@@ -781,7 +835,7 @@
       if (!status) {
         loadState = 'failed';
         _syncControls();
-        _status(`Could not read the current policy: ${(deps.api && deps.api.lastError) || 'unknown error'}. `
+        _status(`Could not read the current policy: ${settled.error || (deps.api && deps.api.lastError) || 'unknown error'}. `
           + 'Save stays off until a read succeeds — nothing here is safe to send. Use Reload to try again.');
         return false;
       }
@@ -822,7 +876,7 @@
      * @returns {Promise<boolean>} True on success.
      */
     async function save() {
-      if (!deps.apiMutate || saving) return false;
+      if (!deps.apiMutate || inFlight) return false;
       if (loadState !== 'ok') {
         _status('Save is off: the current policy has not been read successfully, so nothing here is safe to send.');
         return false;
@@ -842,49 +896,60 @@
         _status(built.error);
         return false;
       }
-      // A write supersedes any read still in flight...
-      generation++;
-      saving = true;
-      _syncControls();
-      const result = await deps.apiMutate('/api/bridge/operator/advisory-allowlist', 'POST', built.body);
-      saving = false;
+      const token = _begin('save');
+      if (!token) return false;
+      const settled = await _settle(() => deps.apiMutate('/api/bridge/operator/advisory-allowlist', 'POST', built.body));
+      if (!_finish(token)) return false;
+      const result = settled.value;
       if (!result) {
         _syncControls();
-        _status((deps.api && deps.api.lastError) || 'Could not save.');
+        _status((deps.api && deps.api.lastError) || settled.error || 'Could not save.');
         return false;
       }
-      // ...and so does any read started while it was in flight (Reload
-      // mid-save): it may have been answered before the write landed. Only
-      // on success -- a refused write changed nothing, so that read stands.
-      generation++;
       if (_apply(result.allowlist)) _appendStatus(' — saved.');
       return true;
     }
 
     /**
      * "Reset Loop Pause" (#2874): clear the advisory loop's own paused state.
-     * Repaints from the route's response only when there are no unsaved edits.
+     * Serialized with every read and save like any other operation, and
+     * needs no successful read first. Repaints from the route's response
+     * only when there are no unsaved edits.
      * @returns {Promise<boolean>} True on success.
      */
     async function resetLoopPause() {
       if (!deps.apiMutate) return false;
-      const result = await deps.apiMutate('/api/bridge/operator/advisory-loop-reset', 'POST', {});
+      const token = _begin('reset');
+      if (!token) return false;
+      const settled = await _settle(() => deps.apiMutate('/api/bridge/operator/advisory-loop-reset', 'POST', {}));
+      if (!_finish(token)) return false;
+      const result = settled.value;
       if (!result) {
-        _status((deps.api && deps.api.lastError) || 'Could not reset.');
+        _syncControls();
+        _status((deps.api && deps.api.lastError) || settled.error || 'Could not reset.');
         return false;
       }
       if (!dirty) {
-        // The response is a fresh, complete read; any older read still in
-        // flight must not land over it.
-        generation++;
         if (_apply(result.allowlist)) _appendStatus(' — loop pause reset.');
       } else {
+        _syncControls();
         _status('Loop pause reset. Your unsaved edits were kept.');
       }
       return true;
     }
 
-    return { mount, load, save, resetLoopPause, loadState: () => loadState };
+    return {
+      mount, load, save, resetLoopPause,
+      loadState: () => loadState,
+      busy: () => inFlight,
+      /**
+       * @private Test seam: take a newer token exactly as a newer operation
+       * would, without starting one, so the stale-response guards above can
+       * be exercised directly even though the UI lock normally prevents it.
+       * @returns {void}
+       */
+      _supersedeForTest() { generation++; }
+    };
   }
 
   global.tcBridgeSettingsUiMarkup = tcBridgeSettingsUiMarkup;
