@@ -68,7 +68,8 @@ describe('collectProvenance', () => {
       { role: 'Builder', engine: 'claude', model: 'opus-5.5', count: 2 },
       { role: 'PRR', engine: 'codex', model: 'gpt-x', count: 1 }
     ]);
-    assert.deepEqual(r.completeness, { measured: 8 + 2 * 6, unavailable: 0, items: [] });
+    assert.deepEqual(r.completeness, { measured: 8 + 2 * 6 + 2, unavailable: 0, items: [] });
+    assert.deepEqual(r.collections, { cars: { count: 2 }, roleModelUsage: { count: 3 } });
     assert.deepEqual(r.anomalies, []);
   });
 
@@ -109,7 +110,7 @@ describe('collectProvenance', () => {
     assert.deepEqual(r.stageTotals.ci, { ms: 3 * 1800000, measured: 3, unavailable: 1 });
     assert.equal(r.rejectedUsage.length, 2);
     const paths = r.completeness.items.map((i) => i.path);
-    for (const expected of ['boundaries.t2', 'boundaries.t4', 'boundaries.t5', 'boundaries.t7', 'cars.no-ci.stages.ci', 'cars.backwards.stages.int', 'cars.no-review.prrFindings', 'cars.bad-review.prrFindings', 'roleModelUsage']) {
+    for (const expected of ['boundaries.t2', 'boundaries.t4', 'boundaries.t5', 'boundaries.t7', 'cars.no-ci.stages.ci', 'cars.backwards.stages.int', 'cars.no-review.prrFindings', 'cars.bad-review.prrFindings', 'roleModelUsage.entries']) {
       assert.ok(paths.includes(expected), expected);
     }
     assert.equal(r.completeness.unavailable, r.completeness.items.length);
@@ -118,9 +119,9 @@ describe('collectProvenance', () => {
   it('an out-of-order boundary is unavailable, counted in completeness, and keeps its anomaly', () => {
     const b = boundaries();
     b.find((x) => x.key === 't4').at = '2026-12-03T01:30:00Z';
-    const r = p.collectProvenance({ version: 'v6.8.5', now: fixedNow, boundaries: b });
+    const r = p.collectProvenance({ version: 'v6.8.5', now: fixedNow, boundaries: b, cars: [], roleModelUsage: [] });
     assert.deepEqual(r.boundaries.t4, { unavailable: 'out of order: t4 (2026-12-03T01:30:00Z) precedes t3 (2026-12-03T02:00:00Z)' });
-    assert.deepEqual(r.completeness, { measured: 7, unavailable: 1, items: [{ path: 'boundaries.t4', reason: r.boundaries.t4.unavailable }] });
+    assert.deepEqual(r.completeness, { measured: 7 + 2, unavailable: 1, items: [{ path: 'boundaries.t4', reason: r.boundaries.t4.unavailable }] });
     assert.deepEqual(r.anomalies.map((a) => [a.code, a.boundary]), [['BOUNDARY_OUT_OF_ORDER', 't4']]);
     assert.deepEqual(r.boundaries.t5, { at: '2026-12-03T04:00:00Z', source: 'receipt t5' }, 'the next boundary is judged against t3, not the refused t4');
   });
@@ -128,13 +129,13 @@ describe('collectProvenance', () => {
   it('cascades: every later boundary that precedes the last valid one is refused, never measured against a bad value', () => {
     const b = boundaries();
     b.find((x) => x.key === 't3').at = '2026-12-03T09:00:00Z';
-    const r = p.collectProvenance({ version: 'v6.8.5', now: fixedNow, boundaries: b });
+    const r = p.collectProvenance({ version: 'v6.8.5', now: fixedNow, boundaries: b, cars: [], roleModelUsage: [] });
     assert.deepEqual(r.boundaries.t3, { at: '2026-12-03T09:00:00Z', source: 'receipt t3' });
     for (const key of ['t4', 't5', 't6', 't7', 't8']) {
       assert.match(r.boundaries[key].unavailable, new RegExp(`^out of order: ${key} .* precedes t3 `), key);
     }
     assert.deepEqual(r.anomalies.map((a) => a.boundary), ['t4', 't5', 't6', 't7', 't8']);
-    assert.deepEqual([r.completeness.measured, r.completeness.unavailable], [3, 5]);
+    assert.deepEqual([r.completeness.measured, r.completeness.unavailable], [3 + 2, 5]);
   });
 
   it('judges a boundary against the latest measured predecessor when the one right before it is missing', () => {
@@ -225,9 +226,42 @@ describe('collectProvenance', () => {
     });
   });
 
+  describe('collections: an explicit empty list is measured, an absent or malformed one is unavailable', () => {
+    it('version-only input: cars and usage are unavailable as not supplied, never read as none', () => {
+      const r = p.collectProvenance({ version: 'v', now: fixedNow });
+      assert.deepEqual(r.collections, { cars: { unavailable: 'cars not supplied' }, roleModelUsage: { unavailable: 'roleModelUsage not supplied' } });
+      const paths = r.completeness.items.map((i) => i.path);
+      assert.ok(paths.includes('collections.cars') && paths.includes('collections.roleModelUsage'));
+      assert.deepEqual([r.cars, r.roleModelUsage], [[], []]);
+    });
+
+    it('null, object, scalar and string collections are unavailable as not supplied or not a list', () => {
+      for (const [value, reason] of [[null, 'not supplied'], [{}, 'is not a list'], [5, 'is not a list'], ['car', 'is not a list'], [true, 'is not a list']]) {
+        const r = p.collectProvenance({ version: 'v', now: fixedNow, cars: value, roleModelUsage: value });
+        assert.deepEqual(r.collections.cars, { unavailable: `cars ${reason}` }, JSON.stringify(value));
+        assert.deepEqual(r.collections.roleModelUsage, { unavailable: `roleModelUsage ${reason}` }, JSON.stringify(value));
+        assert.equal(r.completeness.items.filter((i) => i.path.startsWith('collections.')).length, 2);
+        assert.deepEqual([r.cars, r.roleModelUsage, r.prrFindingTotals.carsMeasured], [[], [], 0]);
+      }
+    });
+
+    it('explicit empty lists are a measured zero, with no completeness finding', () => {
+      const r = p.collectProvenance({ version: 'v', now: fixedNow, cars: [], roleModelUsage: [] });
+      assert.deepEqual(r.collections, { cars: { count: 0 }, roleModelUsage: { count: 0 } });
+      assert.equal(r.completeness.items.some((i) => i.path.startsWith('collections.')), false);
+      assert.equal(r.completeness.measured, 2);
+    });
+
+    it('one supplied and one omitted collection are judged independently', () => {
+      const r = p.collectProvenance({ version: 'v', now: fixedNow, cars: [car('c')] });
+      assert.deepEqual(r.collections, { cars: { count: 1 }, roleModelUsage: { unavailable: 'roleModelUsage not supplied' } });
+      assert.equal(r.cars.length, 1);
+    });
+  });
+
   it('an empty input yields an all-unavailable receipt, and a missing version is refused', () => {
     const r = p.collectProvenance({ version: 'v6.8.5', now: fixedNow });
-    assert.equal(r.completeness.unavailable, 8);
+    assert.equal(r.completeness.unavailable, 8 + 2);
     assert.equal(r.completeness.measured, 0);
     assert.throws(() => p.collectProvenance({}), /needs a version/);
   });

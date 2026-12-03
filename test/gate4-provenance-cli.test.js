@@ -99,6 +99,23 @@ describe('gate4-provenance main()', () => {
     assert.equal((await run(['collect', '--input', '/in.json'], { '/in.json': '{}' })).code, 2, 'no version is a usage error');
   });
 
+  it('collect --input: absent and malformed collections are unavailable; explicit empty lists are measured', async () => {
+    const cases = [
+      [{ version: 'v6.8.5' }, { cars: { unavailable: 'cars not supplied' }, roleModelUsage: { unavailable: 'roleModelUsage not supplied' } }],
+      [{ version: 'v6.8.5', cars: {}, roleModelUsage: 'none' }, { cars: { unavailable: 'cars is not a list' }, roleModelUsage: { unavailable: 'roleModelUsage is not a list' } }],
+      [{ version: 'v6.8.5', cars: null, roleModelUsage: [] }, { cars: { unavailable: 'cars not supplied' }, roleModelUsage: { count: 0 } }],
+      [{ version: 'v6.8.5', cars: [], roleModelUsage: [] }, { cars: { count: 0 }, roleModelUsage: { count: 0 } }],
+      [{ version: 'v6.8.5', cars: [{ car: 'c' }], roleModelUsage: [{ role: 'Builder', engine: 'claude', model: 'm' }] }, { cars: { count: 1 }, roleModelUsage: { count: 1 } }]
+    ];
+    for (const [input, expected] of cases) {
+      const r = await run(['collect', '--input', '/in.json'], { '/in.json': JSON.stringify(input) });
+      assert.equal(r.code, 0, JSON.stringify(input));
+      assert.deepEqual(r.output.collections, expected, JSON.stringify(input));
+      const collectionItems = r.output.completeness.items.filter((i) => i.path.startsWith('collections.')).length;
+      assert.equal(collectionItems, Object.values(expected).filter((v) => v.unavailable).length, JSON.stringify(input));
+    }
+  });
+
   it('comparator-check admits a settled canonical report and refuses the live tracker', async () => {
     const files = { '/ok.html': report(), '/live.html': report('<!-- AUTO_GENERATED_LIVE_SPRINT_REPORT -->') };
     const ok = await run(['comparator-check', '--report', '/ok.html'], files);
