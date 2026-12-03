@@ -430,6 +430,66 @@ describe('tcV6CreateChatStream — an older read answering late never moves the 
   });
 });
 
+// A real fresh Advisor pane (Claude Code 2.1.283), captured on the scratch
+// stack with the account's usage notice showing: right-aligned, directly
+// above the composer box. Only the scratch home path is normalised.
+const FRESH_PANE_WITH_NOTICE = [
+  "",
+  " ▐▛███▛█   Claude Code v2.1.283",
+  "▝▜██████▀  Opus 5.5 · Claude Max",
+  " ▝▝   ▝▝   /tmp/tc-scratch-home/advisor-sandbox",
+  "",
+  "",
+  "                                                                                                                               You've used 89% of your weekly limit · resets 5am (America/Los_Angeles)",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "❯ Try \"create a util logging.py that...\"",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "  advisor-sandbox | Opus 5.5",
+  "  ⏵⏵ auto mode on (shift+tab to cycle) · ← 4 agents"
+];
+
+describe('Claude Code\'s usage notice and status bar are chrome only where it draws them (#3470, real-Advisor check)', () => {
+  it('REGRESSION: a fresh pane with the usage notice above the composer shows no turns', () => {
+    const G = loadV6Shell();
+    assert.deepEqual(plain(G.tcV6ExtractLiveTurns(FRESH_PANE_WITH_NOTICE, 'claude', [])).turns, []);
+  });
+
+  it('the notice with its reset time, and the status bar with "| 96% left", go after an exchange', () => {
+    const G = loadV6Shell();
+    const pane = ['❯ Reply with exactly the single word: ping', '⏺ ping', '✻ Sautéed for 1s · done 4:55 AM',
+      "                                    You've used 89% of your weekly limit · resets 5am (America/Los_Angeles)",
+      '────────────────', '❯ ', '────────────────',
+      '  advisor-sandbox | Opus 5.5 | 96% left', '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 4 agents'];
+    assert.deepEqual(plain(G.tcV6ExtractLiveTurns(pane, 'claude', [])).turns, [
+      { role: 'user', text: 'Reply with exactly the single word: ping' },
+      { role: 'assistant', text: 'ping' }
+    ]);
+  });
+
+  it('a composer holding a draft is still the composer: its footer goes', () => {
+    const G = loadV6Shell();
+    const pane = ['⏺ Done.', '────────', '❯ half-typed draft', '────────', '  advisor-sandbox | Opus 5.5 | 96% left', '  ⏵⏵ auto mode on'];
+    const turns = plain(G.tcV6ExtractLiveTurns(pane, 'claude', [])).turns;
+    assert.ok(!turns.some((t) => /96% left|auto mode on/.test(t.text)), JSON.stringify(turns));
+  });
+
+  it('REGRESSION: the same words in a reply stay — the notice text, and a "| Model | NN% left" line', () => {
+    const G = loadV6Shell();
+    const pane = ['❯ what does the notice say?', "⏺ It says: You've used 89% of your weekly limit", 'and the bar reads:',
+      'advisor-sandbox | Opus 5.5 | 96% left', 'That is all.', '────────', '❯ ', '────────'];
+    const text = plain(G.tcV6ExtractLiveTurns(pane, 'claude', [])).turns.at(-1).text;
+    assert.match(text, /You've used 89% of your weekly limit/);
+    assert.match(text, /advisor-sandbox \| Opus 5\.5 \| 96% left/);
+    const bare = ['❯ paste the notice', "⏺ You've used 89% of your weekly limit", '────────', '❯ ', '────────'];
+    assert.deepEqual(plain(G.tcV6ExtractLiveTurns(bare, 'claude', [])).turns.at(-1),
+      { role: 'assistant', text: "You've used 89% of your weekly limit" },
+      'a reply line is not the notice: the notice sits alone directly above the composer box');
+    const continued = ['❯ paste the notice', '⏺ Here it is:', "  You've used 89% of your weekly limit", '────────', '❯ ', '────────'];
+    assert.match(plain(G.tcV6ExtractLiveTurns(continued, 'claude', [])).turns.at(-1).text, /You've used 89% of your weekly limit$/,
+      'a reply\'s own continuation line right above the box is kept: the notice is right-aligned');
+  });
+});
+
 describe('tcV6CreateChatStream — never reconciles a send without a measured boundary (#3470, R-Gate 5)', () => {
   const box = ['╭──────────────────────────────────╮', '│ >                                │', '╰──────────────────────────────────╯'];
 

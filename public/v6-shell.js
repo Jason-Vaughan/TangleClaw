@@ -3342,12 +3342,11 @@
     /^[\d.,]+k?\s+tokens?\b/i,
     /^\d+%\s+(of\s+)?context\b/i,
     /^(⏎|⌃|ctrl\+)/i,
-    // #3105: the recap line, its disable hint, the bypass-permissions
-    // banner, and a status bar's trailing "| Model | NN% left".
+    // #3105: the recap line, its disable hint and the bypass-permissions
+    // banner. (Its status bar's "| Model | NN% left" is LIVE_FOOTER_NOISE.)
     /^※\s*recap:/i,
     /\(disable recaps in \/config\)\s*$/i,
     /^[⏵⏸]+\s*bypass permissions/i,
-    /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i,
     // #3167: a collapsed background-task footer, naming how many more lines
     // are hidden — chrome about the TUI's own display, not the reply.
     /^↓\s*\d+\s+more\b/i,
@@ -3403,7 +3402,10 @@
    */
   const LIVE_FOOTER_NOISE = Object.freeze([
     /^[⏵⏸]+\s*(?:auto mode|accept edits|plan mode)\b/i,
-    /^[\w.@-]+\s\|\s(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\s[\d.]+\s*$/i
+    /^[\w.@-]+\s\|\s(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\s[\d.]+\s*$/i,
+    // #3105: a status bar's trailing "| Model | NN% left". Footer-only since
+    // #3470, like the rest of this list.
+    /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i
   ]);
 
   /**
@@ -3415,6 +3417,15 @@
    * draws it. The same words inside a reply are the reply's.
    */
   const CODEX_STATUS_BAR = /^[\w.-]+(?:\s+[\w.-]+)?\s\u00B7\s.*\bContext\s+\d+%\s+left\s*\u00B7\s*weekly\s+\d+%\s+left\b/i;
+
+  /**
+   * Claude Code's usage notice ("You've used 89% of your weekly limit ·
+   * resets 5am (America/Los_Angeles)"), drawn right-aligned directly above
+   * the composer box. Positional: dropped only in that spot, right-aligned,
+   * above a drawn composer at the bottom of the read; the same words in a
+   * reply stay.
+   */
+  const CLAUDE_USAGE_NOTICE = /^You[’']ve used \d+% of your\b.*\blimit\b/i;
 
   /** The first line of Claude Code's launch banner: its logo, then "Claude Code v…". */
   const CLAUDE_BANNER_HEAD = /^\s*[\u2580-\u259F]+\s{2,}Claude Code v\d/;
@@ -4040,12 +4051,13 @@
       if (isFenceDelim) inFence = !inFence;
     };
     const linesArr = dropClaudeLaunchBanner(Array.isArray(lines) ? lines : []);
-    // Footer chrome can only be under an idle composer drawn at the bottom
-    // of the read. Scanning up past blank lines, the box's rules and chrome,
-    // the first other line must be a prompt with nothing sent in it: empty,
-    // Codex's placeholder, or Claude Code's placeholder inside its box.
-    // Anything else (a reply, a submitted prompt) means there is no composer
-    // there, and LIVE_FOOTER_NOISE applies nowhere.
+    // Footer chrome can only be under a composer drawn at the bottom of the
+    // read. Scanning up past blank lines, the box's rules and chrome, the
+    // first other line must be the composer: a prompt line inside Claude
+    // Code's drawn box (rules directly above and below it, whatever it
+    // holds), or Codex's unboxed idle prompt (empty, or its placeholder).
+    // Anything else (a reply, a submitted prompt's echo in the scrollback)
+    // means there is no composer there, and LIVE_FOOTER_NOISE applies nowhere.
     const plainAt = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
     const COMPOSER_RULE = /^[╭╮╰╯│─━┌┐└┘├┤═║╔╗╚╝\s]+$|^[─━═]{3,}/;
     let lastContentIdx = linesArr.length - 1;
@@ -4057,10 +4069,29 @@
         || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t))) continue;
       const m = LIVE_PROMPT.exec(t);
       const body = m ? m[1].trim() : null;
-      const idle = body !== null && (body === '' || /^Ask Codex to do anything$/i.test(body)
-        || (/^Try\s+["'“].+["'”]$/i.test(body) && i > 0 && COMPOSER_RULE.test(plainAt(i - 1))));
-      if (idle) lastPromptIdx = i;
+      let up = i - 1;
+      while (up >= 0 && !plainAt(up)) up--;
+      let down = i + 1;
+      while (down < linesArr.length && !plainAt(down)) down++;
+      const boxed = up >= 0 && down < linesArr.length && COMPOSER_RULE.test(plainAt(up)) && COMPOSER_RULE.test(plainAt(down));
+      const composer = body !== null && (boxed || body === '' || /^Ask Codex to do anything$/i.test(body));
+      if (composer) lastPromptIdx = i;
       break;
+    }
+    // The usage notice's one place: the nearest line above the composer's
+    // top rule.
+    let usageNoticeIdx = -1;
+    if (lastPromptIdx >= 0) {
+      let r = lastPromptIdx - 1;
+      while (r >= 0 && !plainAt(r)) r--;
+      if (r >= 0 && COMPOSER_RULE.test(plainAt(r))) {
+        r--;
+        while (r >= 0 && !plainAt(r)) r--;
+        // Right-aligned, as Claude Code draws it: a reply's own lines are
+        // indented by two at most.
+        const lead = String(linesArr[r]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').search(/\S/);
+        if (r >= 0 && lead >= 8 && CLAUDE_USAGE_NOTICE.test(plainAt(r))) usageNoticeIdx = r;
+      }
     }
     linesArr.forEach((raw, idx) => {
       if (typeof raw !== 'string') return;
@@ -4329,6 +4360,7 @@
       // Chrome and boilerplate are dropped, but do not swallow what follows.
       const inFooter = lastPromptIdx >= 0 && idx > lastPromptIdx;
       if (LIVE_NOISE.some((re) => re.test(text))
+        || idx === usageNoticeIdx
         || (inFooter && LIVE_FOOTER_NOISE.some((re) => re.test(text)))
         || ((inFooter || idx === lastContentIdx) && CODEX_STATUS_BAR.test(text))) {
         // #3417: a `▸` preview is the queued prompt only while this turn is
