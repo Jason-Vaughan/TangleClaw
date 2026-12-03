@@ -3353,6 +3353,9 @@
     // start: prose that mentions "(shift+tab to cycle)" is a reply.
     /^[⏵⏸]+\s*(?:auto mode|accept edits|plan mode)\b/i,
     /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i,
+    // #3470: the same status bar on a fresh session, before any usage is
+    // shown: just "<directory> | <Model> <version>". Seen live on the Advisor.
+    /^[\w.@-]+\s\|\s(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\s[\d.]+\s*$/i,
     // #3355 (Operator-reported): Codex's own middle-dot status bar footer
     // ("GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly
     // 99% left ... Goal stalled (/goal resume)") — a different shape
@@ -3839,6 +3842,10 @@
     // reply text), which would otherwise misclassify a real, answered,
     // short prompt as an unsubmitted suggestion.
     let promptWasLastLine = false;
+    // #3470: Claude Code's composer placeholder ('❯ Try "…"') with nothing
+    // but chrome under it. The composer box is followed by its bottom rule,
+    // status bar and mode footer, so it is never the last raw line.
+    let placeholderTrailing = false;
     // Whether the echoed prompt was recorded only in part (#3079): the pane
     // then shows more of it than the record holds.
     let echoCut = false;
@@ -4088,6 +4095,7 @@
         // a LATER prompt match (a genuinely new turn) always supersedes an
         // earlier one's own last-line status.
         promptWasLastLine = idx === linesArr.length - 1;
+        placeholderTrailing = /^Try\s+["'“].+["'”]$/i.test(promptText);
         // #3374 / #3421: Grok's trailing clock was stripped into promptText
         // above, before the switchboard check, so `said` is that same text.
         const said = promptText;
@@ -4253,6 +4261,7 @@
       const toolOutputMarker = engine === 'grok' ? /^[⎿└│╭╰]/ : /^[⎿└]/;
       if (indented && block === 'tool' && (toolOutputMarker.test(text) || (engine !== 'grok' && /^\s{4,}/.test(line)))) return;
       if (tools.some((re) => re.test(text))) {
+        placeholderTrailing = false;
         if (MEDUSA_SEND.test(text)) switchboard.push({ dir: 'out', text, to: medusaSendTarget(text) });
         if (MEDUSA_READ_SYNC.test(text)) switchboard.push({ dir: 'in', text });
         // #3361/#3374: Antigravity's and Grok's own pre-tool reasoning
@@ -4274,6 +4283,9 @@
         block = null;
         return;
       }
+      // Anything past the chrome is content, so a placeholder above it was
+      // not the composer's last word.
+      placeholderTrailing = false;
       if (indented && block === 'reply') {
         appendReplyLine(text);
         return;
@@ -4353,7 +4365,7 @@
     // pane, bypassing the recorded composer entirely, so a genuine
     // Interactive-Mode send with nothing after it yet could also match
     // this shape.
-    if (!suggestedPrompt && promptWasLastLine && last && last.role === 'user' && !last.recorded) {
+    if (!suggestedPrompt && (promptWasLastLine || placeholderTrailing) && last && last.role === 'user' && !last.recorded) {
       const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(last.text);
       const extracted = (tryMatch ? tryMatch[1] : last.text).trim();
       if (extracted) {

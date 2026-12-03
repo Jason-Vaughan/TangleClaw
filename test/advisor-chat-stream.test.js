@@ -508,6 +508,43 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
       'no "Claude Code v" head above them, so none is banner');
   });
 
+  /** A real fresh Claude Code 2.1.283 pane, before anything was sent (captured from the Advisor). */
+  const FRESH_PANE = [
+    ' ▐▛███▛█   Claude Code v2.1.283',
+    '▝▜██████▀  Opus 5.5 · Claude Max',
+    '  ▝▝   ▝▝   /private/tmp/tc-scratch-home/advisor-sandbox',
+    '',
+    '────────────────────────────────────────',
+    '❯ Try "write a test for <filepath>"',
+    '────────────────────────────────────────',
+    '  advisor-sandbox | Opus 5.5',
+    '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 4 agents'
+  ];
+
+  it('REGRESSION (real fresh pane): no turns at all — not the composer placeholder, not the fresh status bar', () => {
+    const G = loadV6Shell();
+    const out = plain(G.tcV6ExtractLiveTurns(FRESH_PANE, 'claude', []));
+    assert.deepEqual(out.turns, [], 'nothing has been said yet');
+  });
+
+  it('the placeholder is still the composer\'s suggestion, not a sent prompt', () => {
+    const G = loadV6Shell();
+    const out = G.tcV6ExtractLiveTurns(FRESH_PANE, 'claude', []);
+    assert.equal(out.suggestedPrompt, 'write a test for <filepath>');
+  });
+
+  it('a real sent prompt above an empty composer, with only chrome under it, is kept as the operator\'s', () => {
+    const G = loadV6Shell();
+    const turns = plain(G.tcV6ExtractLiveTurns(['❯ fix the bug', '────────', '❯ ', '────────', '  advisor-sandbox | Opus 5.5'], 'claude', [])).turns;
+    assert.deepEqual(turns, [{ role: 'user', text: 'fix the bug' }]);
+  });
+
+  it('a "Try" prompt that is followed by a reply is a real turn, not a placeholder', () => {
+    const G = loadV6Shell();
+    const turns = plain(G.tcV6ExtractLiveTurns(['❯ Try "the other branch"', '⏺ Switched.', '────────', '❯ ', '────────'], 'claude', [])).turns;
+    assert.deepEqual(turns, [{ role: 'user', text: 'Try "the other branch"' }, { role: 'assistant', text: 'Switched.' }]);
+  });
+
   it('REGRESSION (R-Gate 3): keeps the exact content line "▐███  75%" and prose that mentions (shift+tab to cycle)', () => {
     const G = loadV6Shell();
     const lines = [
