@@ -2879,6 +2879,167 @@ describe('projects', () => {
     });
   });
 
+  // ── #3515: GET /api/projects snapshot layer ──
+  describe('listAllProjects snapshot layer (#3515)', () => {
+    const { mock } = require('node:test');
+    const dirScanner = require('../lib/dir-scanner');
+
+    beforeEach(() => {
+      projects._resetFactsCache();
+    });
+
+    afterEach(() => {
+      mock.restoreAll();
+    });
+
+    /**
+     * Pin Date.now to a controllable clock for the duration of a test.
+     * @param {number} start
+     * @returns {{advance: function(number): void}}
+     */
+    function fakeClock(start) {
+      let now = start;
+      mock.method(Date, 'now', () => now);
+      return { advance(ms) { now += ms; } };
+    }
+
+    it('serves the same snapshot to a second caller inside the fresh window, with no rebuild at all', async () => {
+      // One tmux session-name snapshot is taken per list build: counting it counts builds.
+      const real = tmux.createSessionNameSnapshot;
+      let builds = 0;
+      mock.method(tmux, 'createSessionNameSnapshot', (...args) => { builds++; return real(...args); });
+      const a = await projects.listAllProjects();
+      const b = await projects.listAllProjects();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(a, b, 'the second call must be the first call\'s snapshot');
+      assert.equal(builds, 1, 'inside the fresh window there is no background refresh either');
+    });
+
+    it('N concurrent cold callers share ONE build', async () => {
+      const results = await Promise.all(Array.from({ length: 10 }, () => projects.listAllProjects()));
+      for (const r of results) assert.equal(r, results[0]);
+    });
+
+    it('keys by every option: the registered and archived lists never share an entry', async () => {
+      const name = `snap-archived-${Date.now()}`;
+      const dir = path.join(projectsDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      store.projects.create({ name, path: dir, engine: 'claude' });
+      store.projects.archive(store.projects.getByName(name).id);
+      projects._resetFactsCache();
+      const registered = await projects.listAllProjects();
+      const archived = await projects.listAllProjects({ archived: true });
+      assert.notEqual(registered, archived);
+      assert.equal(registered.projects.some((p) => p.name === name), false, 'an archived project is not in the registered list');
+      assert.equal(archived.projects.some((p) => p.name === name), true);
+      assert.equal(await projects.listAllProjects(), registered, 'each key keeps its own snapshot');
+      assert.equal(await projects.listAllProjects({ archived: true }), archived);
+      assert.notEqual(await projects.listAllProjects({ tag: 'x' }), registered, 'a tag filter is its own key');
+    });
+
+    it('a project-row change from ANY route (here: the store directly) forces a rebuild', async () => {
+      const before = await projects.listAllProjects();
+      const name = `snap-row-${Date.now()}`;
+      const dir = path.join(projectsDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      store.projects.create({ name, path: dir, engine: 'claude' });
+      const after = await projects.listAllProjects();
+      assert.notEqual(after, before);
+      assert.ok(after.projects.some((p) => p.name === name && p.registered === true), 'the new row is in the very next list');
+    });
+
+    it('an exported mutator invalidates on completion even when no project row changes', async () => {
+      const before = await projects.listAllProjects();
+      await projects.repairOrphanHooksAsync();
+      assert.notEqual(await projects.listAllProjects(), before);
+    });
+
+    it('a build started BEFORE an invalidation never caches its pre-change answer (generation guard)', async () => {
+      const inFlight = projects.listAllProjects();
+      projects.invalidateProjectListSnapshots();
+      const stale = await inFlight;
+      const next = await projects.listAllProjects();
+      assert.notEqual(next, stale, 'the pre-invalidation build answered its own caller but was not cached');
+    });
+
+    it('inside the stale window: serves the snapshot immediately and refreshes once in the background', async () => {
+      const clock = fakeClock(1e12);
+      const first = await projects.listAllProjects();
+      clock.advance(projects.LIST_SNAPSHOT_FRESH_MS + 1);
+      const served = await projects.listAllProjects();
+      assert.equal(served, first, 'a stale-but-bounded snapshot is served as-is');
+      // Let the background refresh land, then the next call sees it.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const refreshed = await projects.listAllProjects();
+      assert.notEqual(refreshed, first, 'the background refresh replaced the snapshot');
+    });
+
+    it('past the stale bound: the caller awaits a fresh build instead of old data', async () => {
+      const clock = fakeClock(2e12);
+      const first = await projects.listAllProjects();
+      clock.advance(projects.LIST_SNAPSHOT_MAX_STALE_MS + 1);
+      assert.notEqual(await projects.listAllProjects(), first);
+    });
+
+    it('a failing background refresh keeps the snapshot and raises no unhandled rejection', async () => {
+      const clock = fakeClock(3e12);
+      const first = await projects.listAllProjects();
+      const unhandled = [];
+      const onUnhandled = (reason) => unhandled.push(reason);
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        mock.method(tmux, 'createSessionNameSnapshot', () => { throw new Error('refresh boom'); });
+        clock.advance(projects.LIST_SNAPSHOT_FRESH_MS + 1);
+        assert.equal(await projects.listAllProjects(), first, 'served immediately despite the refresh about to fail');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.deepEqual(unhandled, [], 'the background refresh failure is handled');
+        assert.equal(await projects.listAllProjects(), first, 'the snapshot stays in place after a failed refresh');
+      } finally {
+        process.removeListener('unhandledRejection', onUnhandled);
+      }
+    });
+
+    it('a degraded scan is never cached: the next call asks again', async () => {
+      const real = dirScanner.request;
+      dirScanner.request = () => Promise.reject(Object.assign(new Error('timed out'), { tcTimedOut: true }));
+      try {
+        const a = await projects.listAllProjects();
+        assert.equal(a.scan.complete, false);
+        const b = await projects.listAllProjects();
+        assert.notEqual(b, a, 'a failure is not remembered as an answer');
+      } finally {
+        dirScanner.request = real;
+      }
+    });
+
+    it('a different scanner is a miss, matching the walk cache\'s own rule', async () => {
+      const a = await projects.listAllProjects();
+      const real = dirScanner.request;
+      dirScanner.request = (...args) => real(...args);
+      try {
+        assert.notEqual(await projects.listAllProjects(), a);
+      } finally {
+        dirScanner.request = real;
+      }
+    });
+
+    it('the build yields the main thread between enrichment chunks', async () => {
+      const base = `snap-yield-${Date.now()}`;
+      for (let i = 0; i < projects.LIST_ENRICH_CHUNK + 2; i++) {
+        const dir = path.join(projectsDir, `${base}-${i}`);
+        fs.mkdirSync(dir, { recursive: true });
+        store.projects.create({ name: `${base}-${i}`, path: dir, engine: 'claude' });
+      }
+      projects._resetFactsCache();
+      await projects.listAllProjects(); // warm the per-project facts so the build is pure enrichment
+      projects.invalidateProjectListSnapshots();
+      let ranBetweenChunks = false;
+      const build = projects.listAllProjects().then(() => ranBetweenChunks);
+      setImmediate(() => { ranBetweenChunks = true; });
+      assert.equal(await build, true, 'a setImmediate queued after the build started ran before it finished');
+    });
+  });
+
   describe('attachProject', () => {
     it('attaches an existing unregistered directory', async () => {
       const attachDir = path.join(projectsDir, 'attachable');

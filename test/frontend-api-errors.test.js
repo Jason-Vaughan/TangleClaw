@@ -185,3 +185,385 @@ describe('Frontend api() helper — lastError side-channel (#80)', () => {
     });
   });
 });
+
+// ── #3515: in-flight request tracking -- slow-request warning + pagehide teardown ──
+
+/** Load the helper into a bare sandbox and return its window globals. */
+function helperGlobals() {
+  const sandbox = { console: { error() {}, log() {} }, fetch: async () => fakeResponse(200, {}), Error, TypeError, window: {} };
+  vm.createContext(sandbox);
+  vm.runInContext(HELPER_SRC, sandbox);
+  return sandbox.window;
+}
+
+/** A controllable clock plus a fake interval that only runs when ticked. */
+function fakeTimers() {
+  let now = 1000;
+  const intervals = new Map();
+  let nextId = 0;
+  return {
+    now: () => now,
+    advance(ms) { now += ms; for (const fn of [...intervals.values()]) fn(); },
+    setInterval(fn) { nextId += 1; intervals.set(nextId, fn); return nextId; },
+    clearInterval(id) { intervals.delete(id); },
+    active: () => intervals.size
+  };
+}
+
+/** A fake AbortController whose signal records aborts. */
+function fakeController() {
+  const signal = { aborted: false };
+  return { signal, abort() { signal.aborted = true; } };
+}
+
+describe('tcCreateRequestTracker (#3515)', () => {
+  it('warns ONCE when a request passes 3s, and clears ONCE when none is slow', () => {
+    const w = helperGlobals();
+    const t = fakeTimers();
+    const events = [];
+    const tracker = w.tcCreateRequestTracker({
+      now: t.now, setInterval: t.setInterval, clearInterval: t.clearInterval, makeController: null,
+      onPressure: (info) => events.push(['pressure', info.slow, info.inFlight]), onRelief: () => events.push(['relief'])
+    });
+    const a = tracker.begin('/api/projects');
+    tracker.begin('/api/ports');
+    t.advance(2999);
+    assert.deepEqual(events, [], 'not yet');
+    t.advance(1);
+    t.advance(500);
+    assert.deepEqual(events, [['pressure', 2, 2]], 'fires once, not on every tick');
+    assert.equal(tracker.isUnderPressure(), true);
+    tracker.end(a);
+    assert.deepEqual(events, [['pressure', 2, 2]], 'one request is still slow');
+    tracker.end({ id: 2 });
+    assert.deepEqual(events, [['pressure', 2, 2], ['relief']]);
+    assert.equal(t.active(), 0, 'the timer stops once nothing is in flight');
+  });
+
+  it('runs the timer only while something is in flight', () => {
+    const w = helperGlobals();
+    const t = fakeTimers();
+    const tracker = w.tcCreateRequestTracker({ now: t.now, setInterval: t.setInterval, clearInterval: t.clearInterval, makeController: null });
+    assert.equal(t.active(), 0);
+    const h = tracker.begin('/x');
+    assert.equal(t.active(), 1);
+    tracker.end(h);
+    assert.equal(t.active(), 0);
+  });
+
+  it('a presentation hook that throws never breaks tracking, and relief still fires', () => {
+    const w = helperGlobals();
+    const t = fakeTimers();
+    let relieved = false;
+    const tracker = w.tcCreateRequestTracker({
+      now: t.now, setInterval: t.setInterval, clearInterval: t.clearInterval, makeController: null,
+      onPressure: () => { throw new Error('presenter broke'); }, onRelief: () => { relieved = true; }
+    });
+    const h = tracker.begin('/x');
+    assert.doesNotThrow(() => t.advance(3000));
+    assert.equal(tracker.isUnderPressure(), true);
+    tracker.end(h);
+    assert.equal(relieved, true);
+  });
+
+  it('teardown aborts every request it can, and attach wires it to pagehide', () => {
+    const w = helperGlobals();
+    const listeners = {};
+    const win = { addEventListener: (type, fn) => { listeners[type] = fn; } };
+    const tracker = w.tcCreateRequestTracker({ setInterval: null, makeController: fakeController });
+    tracker.attach(win);
+    const a = tracker.begin('/a');
+    const b = tracker.begin('/b');
+    assert.equal(typeof listeners.pagehide, 'function');
+    listeners.pagehide();
+    assert.equal(a.signal.aborted, true);
+    assert.equal(b.signal.aborted, true);
+    assert.equal(a.abortedByTeardown(), true);
+  });
+
+  it('a caller\'s own signal is kept: the tracker makes no controller for it', () => {
+    const w = helperGlobals();
+    let made = 0;
+    const tracker = w.tcCreateRequestTracker({ setInterval: null, makeController: () => { made++; return fakeController(); } });
+    const own = { aborted: false };
+    const h = tracker.begin('/x', own);
+    assert.equal(h.signal, undefined);
+    assert.equal(made, 0);
+    tracker.teardown();
+    assert.equal(h.abortedByTeardown(), false, 'teardown cannot abort what it does not own');
+  });
+
+  it('with no AbortController available, requests are still tracked and warned about', () => {
+    const w = helperGlobals();
+    const t = fakeTimers();
+    let pressured = false;
+    const tracker = w.tcCreateRequestTracker({ now: t.now, setInterval: t.setInterval, clearInterval: t.clearInterval, makeController: null, onPressure: () => { pressured = true; } });
+    const h = tracker.begin('/x');
+    assert.equal(h.signal, undefined);
+    assert.equal(tracker.inFlightCount(), 1);
+    t.advance(3000);
+    assert.equal(pressured, true);
+    tracker.teardown();
+    assert.equal(h.abortedByTeardown(), false);
+  });
+});
+
+describe('api() with a request tracker (#3515)', () => {
+  /** Build an api() over an injected tracker and fetch. */
+  function apiWith(fetchImpl, tracker) {
+    const calls = [];
+    const sandbox = { console: { error: (...a) => calls.push(a) }, fetch: fetchImpl, Error, TypeError, window: {} };
+    vm.createContext(sandbox);
+    vm.runInContext(HELPER_SRC, sandbox);
+    const connected = [];
+    const api = sandbox.window.tcCreateApi({ setConnected: (v) => connected.push(v), requestTracker: tracker });
+    return { api, connected, consoleErrors: calls, window: sandbox.window };
+  }
+
+  it('passes the tracker\'s signal to fetch and ends tracking when the request settles', async () => {
+    const w = helperGlobals();
+    const tracker = w.tcCreateRequestTracker({ setInterval: null, makeController: fakeController });
+    let seenSignal = null;
+    const { api } = apiWith(async (_url, opts) => { seenSignal = opts && opts.signal; return fakeResponse(200, { ok: 1 }); }, tracker);
+    assert.deepEqual(JSON.parse(JSON.stringify(await api('/api/projects'))), { ok: 1 });
+    assert.ok(seenSignal && seenSignal.aborted === false);
+    assert.equal(tracker.inFlightCount(), 0);
+  });
+
+  it('a request aborted by pagehide resolves null QUIETLY: no disconnect, no error, no console noise', async () => {
+    const w = helperGlobals();
+    const tracker = w.tcCreateRequestTracker({ setInterval: null, makeController: fakeController });
+    let rejectFetch;
+    const { api, connected, consoleErrors } = apiWith(() => new Promise((_resolve, reject) => { rejectFetch = reject; }), tracker);
+    const pending = api('/api/projects');
+    tracker.teardown();
+    rejectFetch(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' }));
+    assert.equal(await pending, null);
+    assert.deepEqual(connected, [], 'a page closing is not an outage');
+    assert.equal(api.lastError, null);
+    assert.deepEqual(consoleErrors, []);
+    assert.equal(tracker.inFlightCount(), 0);
+  });
+
+  it('a real failure (not a teardown) is still reported exactly as before', async () => {
+    const w = helperGlobals();
+    const tracker = w.tcCreateRequestTracker({ setInterval: null, makeController: fakeController });
+    const { api, connected } = apiWith(async () => { throw new TypeError('Failed to fetch'); }, tracker);
+    assert.equal(await api('/api/projects'), null);
+    assert.deepEqual(connected, [false]);
+    assert.equal(api.lastError, 'Connection lost.');
+    assert.equal(tracker.inFlightCount(), 0);
+  });
+
+  it('requestTracker: null turns tracking off and fetch receives the caller\'s options object untouched', async () => {
+    const sent = { method: 'GET' };
+    let seen = null;
+    const { api } = apiWith(async (_url, opts) => { seen = opts; return fakeResponse(200, {}); }, null);
+    await api('/api/x', sent);
+    assert.equal(seen.signal, undefined, 'no signal is added');
+    assert.equal(seen.method, 'GET');
+  });
+});
+
+describe('tcRequestPressureBanner (#3515)', () => {
+  /** A document with just enough DOM for the banner. */
+  function miniDoc() {
+    const byId = {};
+    const body = {
+      children: [],
+      appendChild(el) { this.children.push(el); el.parentNode = this; byId[el.id] = el; },
+      removeChild(el) { this.children = this.children.filter((c) => c !== el); delete byId[el.id]; el.parentNode = null; }
+    };
+    return {
+      body,
+      getElementById: (id) => byId[id] || null,
+      createElement: () => ({ id: '', attrs: {}, style: {}, textContent: '', setAttribute(k, v) { this.attrs[k] = v; } })
+    };
+  }
+
+  it('shows one polite status banner on pressure, updates it, and removes it on relief', () => {
+    const w = helperGlobals();
+    const doc = miniDoc();
+    const banner = w.tcRequestPressureBanner(doc);
+    banner.onPressure({ slow: 1, inFlight: 1, oldestMs: 3100 });
+    banner.onPressure({ slow: 2, inFlight: 3, oldestMs: 4000 });
+    assert.equal(doc.body.children.length, 1, 'one banner, never stacked');
+    const el = doc.getElementById('tcRequestPressureBanner');
+    assert.equal(el.attrs.role, 'status');
+    assert.equal(el.attrs['aria-live'], 'polite');
+    assert.match(el.textContent, /2 requests waiting over 3s/);
+    banner.onRelief();
+    assert.equal(doc.getElementById('tcRequestPressureBanner'), null);
+    assert.doesNotThrow(() => banner.onRelief(), 'relief with nothing shown is a no-op');
+  });
+
+  it('with no document body it does nothing and does not throw', () => {
+    const w = helperGlobals();
+    const banner = w.tcRequestPressureBanner(null);
+    assert.doesNotThrow(() => banner.onPressure({ slow: 1 }));
+    assert.doesNotThrow(() => banner.onRelief());
+  });
+});
+
+describe('tcCreatePollCoalescer (#3515)', () => {
+  /** An in-memory BroadcastChannel bus: every channel on it hears every other one. */
+  function bus() {
+    const members = [];
+    return {
+      makeChannel() {
+        const ch = {
+          onmessage: null,
+          closed: false,
+          postMessage(msg) {
+            if (ch.closed) throw new Error('closed');
+            for (const m of members) if (m !== ch && !m.closed && m.onmessage) m.onmessage({ data: JSON.parse(JSON.stringify(msg)) });
+          },
+          close() { ch.closed = true; }
+        };
+        members.push(ch);
+        return ch;
+      }
+    };
+  }
+
+  /** A tab on the bus with its own visibility and a clock shared by the test. */
+  function tab(w, b, id, clock, hidden = false) {
+    const doc = { hidden };
+    const c = w.tcCreatePollCoalescer({ makeChannel: b.makeChannel, doc, now: clock.now, makeId: () => id, setInterval: null });
+    return { c, doc };
+  }
+
+  const clock = () => { let t = 0; return { now: () => t, advance: (ms) => { t += ms; } }; };
+
+  it('one leader per origin: the lowest-id visible tab fetches, followers reuse its answer', async () => {
+    const w = helperGlobals();
+    const b = bus();
+    const k = clock();
+    const a = tab(w, b, 'a', k);
+    const z = tab(w, b, 'z', k);
+    // Each announced itself on creation; the later one heard the earlier, and
+    // the earlier hears the later on its first post. Re-announce both.
+    a.c.isLeader(); z.c.isLeader();
+    let fetches = 0;
+    const fetchFn = async () => { fetches++; return { projects: [fetches] }; };
+    assert.equal(a.c.isLeader(), true);
+    assert.equal(z.c.isLeader(), false);
+    const fromLeader = await a.c.run('/api/projects', fetchFn);
+    const fromFollower = await z.c.run('/api/projects', fetchFn);
+    assert.equal(fetches, 1, 'the follower issued no request');
+    assert.deepEqual(JSON.parse(JSON.stringify(fromFollower)), JSON.parse(JSON.stringify(fromLeader)));
+  });
+
+  it('a hidden tab does not lead while a visible one exists', () => {
+    const w = helperGlobals();
+    const b = bus();
+    const k = clock();
+    const a = tab(w, b, 'a', k, true);
+    const z = tab(w, b, 'z', k, false);
+    // a re-announces so z hears it is hidden.
+    a.c.run('/x', async () => null);
+    assert.equal(z.c.isLeader(), true, 'the visible tab leads');
+  });
+
+  it('a follower with no fresh shared answer fetches for itself (a silent leader is not "no data")', async () => {
+    const w = helperGlobals();
+    const b = bus();
+    const k = clock();
+    const a = tab(w, b, 'a', k);
+    const z = tab(w, b, 'z', k);
+    a.c.isLeader();
+    await a.c.run('/api/projects', async () => ({ v: 1 }));
+    k.advance(15001);
+    let fetched = false;
+    const got = await z.c.run('/api/projects', async () => { fetched = true; return { v: 2 }; });
+    assert.equal(fetched, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(got)), { v: 2 });
+  });
+
+  it('a peer not heard from within the TTL stops counting, so a crashed leader is replaced', async () => {
+    const w = helperGlobals();
+    const b = bus();
+    const k = clock();
+    tab(w, b, 'a', k);
+    const z = tab(w, b, 'z', k);
+    assert.equal(z.c.isLeader(), false);
+    k.advance(15001);
+    assert.equal(z.c.isLeader(), true);
+  });
+
+  it('a tab leaving (pagehide) says bye, and the next tab takes over at once', () => {
+    const w = helperGlobals();
+    const b = bus();
+    const k = clock();
+    const a = tab(w, b, 'a', k);
+    const z = tab(w, b, 'z', k);
+    a.c.isLeader();
+    assert.equal(z.c.isLeader(), false);
+    a.c.destroy();
+    assert.equal(z.c.isLeader(), true);
+    assert.doesNotThrow(() => a.c.destroy(), 'idempotent');
+  });
+
+  it('different keys never share, and a failed (null) fetch is never shared', async () => {
+    const w = helperGlobals();
+    const b = bus();
+    const k = clock();
+    const a = tab(w, b, 'a', k);
+    const z = tab(w, b, 'z', k);
+    a.c.isLeader();
+    await a.c.run('/api/projects', async () => null);
+    await a.c.run('/api/ports', async () => ({ leases: [1] }));
+    let fetched = 0;
+    await z.c.run('/api/projects', async () => { fetched++; return { p: 1 }; });
+    assert.equal(fetched, 1, 'the leader\'s null answer was not shared');
+    await z.c.run('/api/projects?archived=true', async () => { fetched++; return {}; });
+    assert.equal(fetched, 2, 'a different key is a different answer');
+    const ports = await z.c.run('/api/ports', async () => { fetched++; return {}; });
+    assert.equal(fetched, 2);
+    assert.deepEqual(JSON.parse(JSON.stringify(ports)), { leases: [1] });
+  });
+
+  it('with no BroadcastChannel every tab is its own leader: exactly the behavior before #3515', async () => {
+    const w = helperGlobals();
+    const c = w.tcCreatePollCoalescer({ makeChannel: null, doc: null, setInterval: null });
+    assert.equal(c.isLeader(), true);
+    let fetched = 0;
+    await c.run('/api/projects', async () => { fetched++; return {}; });
+    await c.run('/api/projects', async () => { fetched++; return {}; });
+    assert.equal(fetched, 2);
+  });
+
+  it('a channel that cannot be opened degrades to per-tab polling instead of throwing', async () => {
+    const w = helperGlobals();
+    const c = w.tcCreatePollCoalescer({ makeChannel: () => { throw new Error('SecurityError'); }, doc: null, setInterval: null });
+    assert.equal(c.isLeader(), true);
+    assert.deepEqual(JSON.parse(JSON.stringify(await c.run('/k', async () => ({ ok: 1 })))), { ok: 1 });
+  });
+});
+
+describe('tcCreatePollCoalescer per-poll max age (#3515)', () => {
+  it('a slower poll can accept an older shared answer than the default allows', async () => {
+    const w = helperGlobals();
+    const members = [];
+    const makeChannel = () => {
+      const ch = { onmessage: null, postMessage(msg) { for (const m of members) if (m !== ch && m.onmessage) m.onmessage({ data: JSON.parse(JSON.stringify(msg)) }); }, close() {} };
+      members.push(ch);
+      return ch;
+    };
+    let t = 0;
+    const now = () => t;
+    const a = w.tcCreatePollCoalescer({ makeChannel, doc: { hidden: false }, now, makeId: () => 'a', setInterval: null });
+    const z = w.tcCreatePollCoalescer({ makeChannel, doc: { hidden: false }, now, makeId: () => 'z', setInterval: null });
+    await a.run('/api/ports', async () => ({ leases: [1] }));
+    t += 30000; // one 30s ports tick later: past the 15s default
+    // The leader is still alive (its periodic traffic): refresh its liveness on
+    // another key without refreshing /api/ports itself.
+    await a.run('/api/projects', async () => ({ projects: [] }));
+    let fetched = 0;
+    const got = await z.run('/api/ports', async () => { fetched++; return {}; }, { maxAgeMs: 45000 });
+    assert.equal(fetched, 0, 'the follower reused the leader\'s answer');
+    assert.deepEqual(JSON.parse(JSON.stringify(got)), { leases: [1] });
+    await z.run('/api/ports', async () => { fetched++; return {}; });
+    assert.equal(fetched, 1, 'without the per-poll age, the 15s default applies');
+  });
+});

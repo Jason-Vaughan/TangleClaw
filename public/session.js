@@ -7333,6 +7333,27 @@ function stopWrapStream() {
 }
 
 /**
+ * Close every stream this page holds open (#3515). Registered on `pagehide`:
+ * an EventSource keeps one of the browser's six HTTP/1.1 connections to this
+ * origin until it is closed, and a closed or navigated-away tab used to keep
+ * holding its streams until the browser got round to tearing the page down,
+ * while every other TangleClaw tab waited for a free slot. Idempotent, like
+ * the stop functions it calls.
+ * @returns {void}
+ */
+function closeSessionStreams() {
+  stopHandbackStream();
+  stopWrapStream();
+  if (currentGovernedWrapStream) {
+    currentGovernedWrapStream.close();
+    currentGovernedWrapStream = null;
+  }
+}
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', closeSessionStreams);
+}
+
+/**
  * Ask `/wrap/status` about a run after `delayMs`, and keep asking while the
  * controller still follows it by poll. One pending poll at a time. A failed
  * probe is a connection blip, not an answer — the run outlives it, so the next

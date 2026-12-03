@@ -773,3 +773,42 @@ describe('Peek panel survives a poll re-render instead of auto-closing (#2121)',
     });
   });
 });
+
+describe('the Archived section remembers it is open and refreshes on open (#3515)', () => {
+  /** Lift the real toggle handler against stub state and loadProjects. */
+  function liftToggle() {
+    const state = {};
+    const loads = [];
+    const ctx = vm.createContext({ state, loadProjects: (...a) => { loads.push(a); return Promise.resolve(); } });
+    vm.runInContext(`${liftDeclaration(UI_SRC, 'function onArchivedSectionToggle(')}\nthis.toggle = onArchivedSectionToggle;`, ctx);
+    return { toggle: ctx.toggle, state, loads };
+  }
+
+  it('opening it remembers that and refreshes the archived list with a full load', () => {
+    const { toggle, state, loads } = liftToggle();
+    toggle({ open: true });
+    assert.equal(state.archivedViewOpen, true);
+    assert.equal(loads.length, 1);
+    assert.equal(loads[0].length, 0, 'a no-argument load: the full list, archived included');
+  });
+
+  it('the re-render re-opening it (state already open) does nothing, so it cannot loop', () => {
+    const { toggle, state, loads } = liftToggle();
+    state.archivedViewOpen = true;
+    toggle({ open: true });
+    assert.equal(loads.length, 0);
+  });
+
+  it('closing it remembers that and loads nothing', () => {
+    const { toggle, state, loads } = liftToggle();
+    state.archivedViewOpen = true;
+    toggle({ open: false });
+    assert.equal(state.archivedViewOpen, false);
+    assert.equal(loads.length, 0);
+  });
+
+  it('the section renders open when it was left open, and wires the handler', () => {
+    // The template line itself: renderProjects needs a whole dashboard to run.
+    assert.match(UI_SRC, /<details class="archived-section"\$\{state\.archivedViewOpen \? ' open' : ''\} ontoggle="onArchivedSectionToggle\(this\)">/);
+  });
+});
