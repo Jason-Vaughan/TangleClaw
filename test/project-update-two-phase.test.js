@@ -245,7 +245,10 @@ const VALID_SETTINGS_PATCH = {
   defaultLaunchMode: 'default',
   showLaunchModePicker: true,
   confirmBypassHidden: true,
-  acceptFolderTrust: true
+  acceptFolderTrust: true,
+  // #3436: the settings modal sends the Aider card's settings under
+  // rules.extensions.aider; the validator checks them before any write.
+  rules: { extensions: { aider: { apiBase: 'http://localhost:11434', model: 'ollama_chat/qwen2.5-coder:32b-instruct-q8_0', agenticShim: true } } }
 };
 
 describe('the fixture tracks the settings modal, not a remembered list', () => {
