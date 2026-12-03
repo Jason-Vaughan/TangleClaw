@@ -195,6 +195,28 @@ describe('collectProvenance', () => {
       }
     });
 
+    it('low years keep their literal value: 0099 precedes 0100 in the ledger, events and chronology', () => {
+      const ledger = p.parseBoundaryLedger([
+        '| `t1` start | `0099-12-31T23:59:59Z` | receipt one |',
+        '| `t2` next | `0100-01-01T00:00:00Z` | receipt two |'
+      ].join('\n'));
+      const inOrder = p.collectProvenance({ version: 'v', now: fixedNow, boundaries: ledger });
+      assert.deepEqual([inOrder.boundaries.t1.at, inOrder.boundaries.t2.at, inOrder.anomalies], ['0099-12-31T23:59:59Z', '0100-01-01T00:00:00Z', []]);
+      assert.equal(inOrder.completeness.measured, 2);
+      const reversed = p.collectProvenance({
+        version: 'v', now: fixedNow,
+        boundaries: [{ key: 't1', at: '0100-01-01T00:00:00Z', source: 's' }, { key: 't2', at: '0099-12-31T23:59:59Z', source: 's' }]
+      });
+      assert.match(reversed.boundaries.t2.unavailable, /^out of order: t2 \(0099-12-31T23:59:59Z\) precedes t1/);
+      assert.deepEqual(reversed.anomalies.map((a) => a.boundary), ['t2']);
+      const events = p.collectProvenance({ version: 'v', now: fixedNow, cars: [car('c', { events: { reviewCompletedAt: '0099-12-31T23:59:59Z', mergedAt: '0100-01-01T00:00:00Z' } })] });
+      assert.deepEqual(events.cars[0].stages.int, { ms: 1000 });
+      const span = p.collectProvenance({ version: 'v', now: fixedNow, cars: [car('c', { events: { reviewCompletedAt: '0001-01-01T00:00:00Z', mergedAt: '2026-01-01T00:00:00Z' } })] });
+      assert.deepEqual(span.cars[0].stages.int, { ms: Date.parse('2026-01-01T00:00:00Z') - Date.parse('0001-01-01T00:00:00Z') });
+      const offset = p.collectProvenance({ version: 'v', now: fixedNow, cars: [car('c', { events: { reviewCompletedAt: '0099-12-31T23:30:00-00:30', mergedAt: '0100-01-01T00:00:00Z' } })] });
+      assert.deepEqual(offset.cars[0].stages.int, { ms: 0 });
+    });
+
     it('events: offsets are honored, so equal instants in different zones measure zero', () => {
       for (const [at, utc] of VALID) {
         const r = p.collectProvenance({ version: 'v', now: fixedNow, cars: [car('c', { events: { reviewCompletedAt: at, mergedAt: utc } })] });
