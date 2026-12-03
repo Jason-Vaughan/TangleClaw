@@ -10494,10 +10494,12 @@ async function sendAdvisorChatMessage() {
  * (test/master-pane-frontend.test.js locks Master's default at `"true"`,
  * untouched here) — this is a new surface, not an established one.
  *
- * Per PM Ruling `PM-V683-3445-SLICE1`: this is Slice 1 of #3445, deliberately
- * NOT the native assistant-reply bubble parity Master's own composer has —
- * see {@link sendAdvisorChatMessage}'s own doc, and #3470 (Slice 2) for the
- * shared-parser/route work that parity needs.
+ * The stream shows the session chat's native reply bubbles (#3470): once the
+ * Advisor is attached, {@link startAdvisorChat} feeds it from the shared
+ * v6 chat stream (`tcV6CreateChatStream`, reading the pane with the session
+ * chat's own parser through `GET /api/advisor/peek`), and the composer sends
+ * only through {@link sendAdvisorChatMessage} (`POST /api/advisor/send`),
+ * never by typing into the terminal frame.
  * @returns {void}
  */
 function addAdvisorChatWorkspace() {
