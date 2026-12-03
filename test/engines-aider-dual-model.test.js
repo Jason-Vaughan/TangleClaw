@@ -193,10 +193,41 @@ describe('aider dual-model config and launch (#3435)', () => {
       }
     });
 
-    it('never exports AIDER_NUM_CTX without an Ollama base, even for the interpreter', () => {
-      const r = resolvePresent(withAider({ model: 'ollama_chat/a', numCtx: 32768 }), aider, 'yesAlways');
-      assert.ok(r.interpreter);
-      assert.deepEqual(r.env, {});
+    // PRR-B B1, round 2 (Arc correction): an Ollama model with no base runs on
+    // Ollama's default endpoint, and the interpreter still needs its context.
+    describe('default-endpoint Ollama (no ollamaApiBase / apiBase)', () => {
+      it('exports the numCtx override for an Ollama primary model, and no OLLAMA_API_BASE', () => {
+        const r = resolvePresent(withAider({ model: 'ollama_chat/a', numCtx: 32768 }), aider, 'yesAlways');
+        assert.ok(r.interpreter);
+        assert.deepEqual(r.env, { AIDER_NUM_CTX: '32768' });
+      });
+
+      it('exports the 65536 default when numCtx is unset', () => {
+        const r = resolvePresent(withAider({ model: 'ollama/a' }), aider, 'yesAlways');
+        assert.deepEqual(r.env, { AIDER_NUM_CTX: '65536' });
+      });
+
+      it('counts an Ollama editor model alone', () => {
+        const r = resolvePresent(withAider({ model: 'deepseek-v3', editorModel: 'ollama_chat/e', numCtx: 16384 }), aider, 'yesAlways');
+        assert.ok(r.interpreter);
+        assert.deepEqual(r.env, { AIDER_NUM_CTX: '16384' });
+      });
+
+      it('applies the interpreter\'s 2048 floor here too', () => {
+        const r = resolvePresent(withAider({ model: 'ollama_chat/a', numCtx: 1024 }), aider, 'yesAlways');
+        assert.equal(r.interpreter, null);
+        assert.match(r.reason, /below the interpreter's minimum of 2048/);
+      });
+
+      it('exports nothing for an all-non-Ollama launch', () => {
+        const r = resolvePresent(withAider({ model: 'deepseek-v3', editorModel: 'qwen2.5-coder-32b-instruct', numCtx: 32768 }), aider, 'yesAlways');
+        assert.ok(r.interpreter);
+        assert.deepEqual(r.env, {});
+      });
+
+      it('plain Aider never gets AIDER_NUM_CTX, even for an Ollama model', () => {
+        assert.deepEqual(engines.resolveAiderLaunch(withAider({ model: 'ollama_chat/a', numCtx: 32768 }), aider, 'default').env, {});
+      });
     });
 
     it('never exports AIDER_NUM_CTX when the interpreter falls back to plain Aider', () => {
