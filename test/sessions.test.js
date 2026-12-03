@@ -4515,6 +4515,104 @@ describe('sessions', () => {
     });
   });
 
+  // #3435: the Aider overlay is applied at the launch-profile seam, so the
+  // command tmux runs and the pane environment come from the same resolved
+  // profile. Captured at the real tmux call, not at the overlay function.
+  describe('launchSession applies the Aider launch overlay (#3435)', () => {
+    const tmux = require('../lib/tmux');
+    const enginesModule = require('../lib/engines');
+    const SCRIPT = path.join(__dirname, '..', 'scripts', 'tc-aider-agent.py');
+    let sessions;
+    let projDir;
+    let real;
+
+    /** Launch the fixture and return what tmux was asked to create. */
+    function launchCaptured(projectConfig, options = {}, { scriptPresent = false } = {}) {
+      store.projectConfig.save(projDir, { engine: 'aider', ...projectConfig });
+      let captured = null;
+      tmux.createSessionWithTccBootstrap = (name, opts) => { captured = opts; return true; };
+      const realExists = fs.existsSync;
+      const existsMock = mock.method(fs, 'existsSync', (p) => (p === SCRIPT ? scriptPresent : realExists(p)));
+      try {
+        const result = sessions.launchSession('aider-overlay', options);
+        assert.equal(result.error, null, `launch failed: ${result.error}`);
+      } finally {
+        existsMock.mock.restore();
+        const project = store.projects.getByName('aider-overlay');
+        const active = store.sessions.getActive(project.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
+      }
+      assert.ok(captured, 'launchSession reached the tmux create call');
+      return captured;
+    }
+
+    before(() => {
+      sessions = require('../lib/sessions');
+      projDir = path.join(projectsDir, 'aider-overlay');
+      fs.mkdirSync(projDir, { recursive: true });
+      store.projects.create({ name: 'aider-overlay', path: projDir, engine: 'aider' });
+    });
+
+    beforeEach(() => {
+      real = {
+        hasSession: tmux.hasSession,
+        createSession: tmux.createSession,
+        bootstrap: tmux.createSessionWithTccBootstrap,
+        detect: enginesModule.detectEngine
+      };
+      tmux.hasSession = () => false;
+      tmux.createSession = () => true;
+      enginesModule.detectEngine = () => ({ available: true, path: '/usr/local/bin/aider' });
+    });
+
+    afterEach(() => {
+      tmux.hasSession = real.hasSession;
+      tmux.createSession = real.createSession;
+      tmux.createSessionWithTccBootstrap = real.bootstrap;
+      enginesModule.detectEngine = real.detect;
+    });
+
+    it('launches plain aider with no Ollama env when no aider settings exist', () => {
+      const created = launchCaptured({});
+      assert.match(created.command, /(^|[\s;'])aider( |$|')/);
+      assert.ok(!created.command.includes('tc-aider-agent.py'));
+      assert.ok(!('OLLAMA_API_BASE' in created.env));
+      assert.ok(!('AIDER_NUM_CTX' in created.env));
+    });
+
+    it('exports OLLAMA_API_BASE and AIDER_NUM_CTX into the pane for an Ollama base', () => {
+      const created = launchCaptured({ rules: { extensions: { aider: { apiBase: 'http://monad:11434', numCtx: 32768 } } } });
+      assert.equal(created.env.OLLAMA_API_BASE, 'http://monad:11434');
+      assert.equal(created.env.AIDER_NUM_CTX, '32768');
+      assert.ok(!created.command.includes('tc-aider-agent.py'), 'Interactive launches never use the interpreter');
+    });
+
+    it('runs the interpreter in yesAlways when the script is installed, with the same env', () => {
+      const created = launchCaptured({
+        rules: { extensions: { aider: { apiBase: 'http://monad:11434', model: 'ollama_chat/a', editorModel: 'ollama_chat/e' } } }
+      }, { launchMode: 'yesAlways' }, { scriptPresent: true });
+      assert.ok(created.command.includes(`python3 '${SCRIPT}' --model 'ollama_chat/a' --editor-model 'ollama_chat/e'`), created.command);
+      assert.ok(!created.command.includes('--yes-always'), 'aider\'s own flag is not part of the interpreter contract');
+      assert.equal(created.env.OLLAMA_API_BASE, 'http://monad:11434');
+      assert.equal(created.env.AIDER_NUM_CTX, '65536');
+    });
+
+    it('falls back to aider --yes-always when the interpreter script is absent', () => {
+      const created = launchCaptured({ rules: { extensions: { aider: { model: 'ollama_chat/a' } } } }, { launchMode: 'yesAlways' });
+      assert.ok(!created.command.includes('tc-aider-agent.py'));
+      assert.match(created.command, /aider --yes-always/);
+    });
+
+    it('keeps aider --yes-always when agentInterpreter is false', () => {
+      const created = launchCaptured(
+        { rules: { extensions: { aider: { model: 'ollama_chat/a', agentInterpreter: false } } } },
+        { launchMode: 'yesAlways' }, { scriptPresent: true }
+      );
+      assert.ok(!created.command.includes('tc-aider-agent.py'));
+      assert.match(created.command, /aider --yes-always/);
+    });
+  });
+
   describe('launchSession adopts orphaned tmux session', () => {
     const tmux = require('../lib/tmux');
     const enginesModule = require('../lib/engines');
