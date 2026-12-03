@@ -211,7 +211,9 @@ function renderProjects() {
   const archived = state.projects.filter(p => p.archived);
   let archivedHtml = '';
   if (archived.length > 0) {
-    archivedHtml = `<details class="archived-section">
+    // #3515: kept open across the poll's re-render, and opening it refreshes
+    // the archived list (the poll otherwise refreshes it only occasionally).
+    archivedHtml = `<details class="archived-section"${state.archivedViewOpen ? ' open' : ''} ontoggle="onArchivedSectionToggle(this)">
       <summary class="archived-section-header">${archived.length} archived project${archived.length !== 1 ? 's' : ''}</summary>
       <div class="archived-section-list">${archived.map(renderCard).join('')}</div>
     </details>`;
@@ -222,6 +224,21 @@ function renderProjects() {
     const peekContentAfter = document.querySelector('.card-peek-content');
     if (peekContentAfter) peekContentAfter.scrollTop = peekScrollTop;
   }
+}
+
+/**
+ * The Archived section was opened or closed (#3515). Remembers it, so the
+ * poll's re-render keeps it as the operator left it, and refreshes the
+ * archived list on open. A toggle that matches what is remembered (the
+ * re-render itself re-opening it) does nothing, so this cannot loop.
+ * @param {HTMLDetailsElement} el
+ * @returns {void}
+ */
+function onArchivedSectionToggle(el) {
+  const open = Boolean(el && el.open);
+  if (open === Boolean(state.archivedViewOpen)) return;
+  state.archivedViewOpen = open;
+  if (open && typeof loadProjects === 'function') loadProjects();
 }
 
 /**

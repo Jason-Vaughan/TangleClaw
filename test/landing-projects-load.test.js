@@ -588,6 +588,10 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
       await new Promise((r) => setImmediate(r)); // let the rejection settle (no unhandledRejection)
 
       shouldFail = false;
+      // #3515: the list snapshot layer above the walk would serve the call
+      // just made for its 2s fresh window. This test pins the walk cache
+      // beneath it, so drop the snapshot and let the call reach the walk.
+      projects.invalidateProjectListSnapshots();
       await projects.listAllProjects();
       assert.ok(scanner.calls() >= 3, 'the next call retries the refresh rather than being stuck forever');
     } finally {
@@ -764,5 +768,168 @@ describe('loadProjects (#2771, client side)', () => {
     await run();
     await run();
     assert.equal(calls.showToast.length, 1, 'one toast for the whole failing streak, not one per poll');
+  });
+});
+
+// ── #3515: the background poll -- registered-only, archived folded in, shared across tabs ──
+
+/** The real constant, read from landing.js rather than restated. */
+const ARCHIVED_REFRESH_EVERY_POLLS = Number(/const ARCHIVED_REFRESH_EVERY_POLLS = (\d+);/.exec(LANDING_SRC)[1]);
+
+/**
+ * Lift `loadProjects` with the poll path's own dependencies: the constant and
+ * an injectable coalescer (null = no BroadcastChannel).
+ * @param {(url: string) => Promise<object|null>} apiImpl
+ * @param {object|null} coalescer
+ * @returns {{run: (opts?: object) => Promise<void>, state: object}}
+ */
+function liftLoadProjectsForPoll(apiImpl, coalescer) {
+  const state = { orphanHooksRepairInFlight: false };
+  const noop = () => {};
+  const ctx = vm.createContext({
+    state, api: apiImpl, pollCoalescer: coalescer, ARCHIVED_REFRESH_EVERY_POLLS,
+    collectTags: noop, collectEngines: noop, renderProjects: noop, renderSessionCount: noop,
+    updateUnregisteredToggle: noop, sendBootBeacon: noop, showToast: noop, hideToast: noop,
+    loadOrphanHooksInventory: () => Promise.resolve(), document: { getElementById: () => null }
+  });
+  vm.runInContext(`${liftDeclaration(LANDING_SRC, 'async function loadProjects(')}\nthis.__run = loadProjects;`, ctx);
+  ctx.__opts = undefined;
+  return { run: (opts) => { ctx.__opts = opts; return vm.runInContext('__run(__opts)', ctx); }, state };
+}
+
+/** A fake server: registered projects plus archived ones, answering by URL. */
+function fakeProjectsApi(log) {
+  return (url) => {
+    log.push(url);
+    if (url === '/api/awareness') return Promise.resolve({ projects: [] });
+    const registered = [{ name: 'alpha', archived: false }, { name: 'beta', archived: false }];
+    const archived = [{ name: 'old-one', archived: true }, { name: 'old-two', archived: true }];
+    return Promise.resolve({ projects: url === '/api/projects?archived=true' ? registered.concat(archived) : registered, scan: null });
+  };
+}
+
+describe('loadProjects -- the background poll (#3515)', () => {
+  it('only the first poll (no archived list yet) and every Nth fetch the archived list; the rest fetch registered only', async () => {
+    const log = [];
+    const { run } = liftLoadProjectsForPoll(fakeProjectsApi(log), null);
+    for (let i = 0; i < ARCHIVED_REFRESH_EVERY_POLLS + 1; i++) await run({ poll: true });
+    const projectUrls = log.filter((u) => u.startsWith('/api/projects'));
+    assert.equal(projectUrls[0], '/api/projects?archived=true', 'first poll: there is no archived list yet');
+    assert.equal(projectUrls.filter((u) => u === '/api/projects?archived=true').length, 2,
+      'then only once more in the next ARCHIVED_REFRESH_EVERY_POLLS polls');
+    assert.ok(projectUrls.filter((u) => u === '/api/projects').length >= ARCHIVED_REFRESH_EVERY_POLLS - 1);
+  });
+
+  it('a registered-only poll keeps the archived projects in the list (the Archived section keeps its count)', async () => {
+    const log = [];
+    const { run, state } = liftLoadProjectsForPoll(fakeProjectsApi(log), null);
+    await run({ poll: true }); // archived=true
+    await run({ poll: true }); // registered only
+    assert.equal(log.filter((u) => u.startsWith('/api/projects')).pop(), '/api/projects');
+    assert.deepEqual(state.projects.map((p) => p.name), ['alpha', 'beta', 'old-one', 'old-two']);
+  });
+
+  it('a project unarchived elsewhere is not listed twice: the live registered row wins', async () => {
+    let unarchived = false;
+    const { run, state } = liftLoadProjectsForPoll((url) => {
+      if (url === '/api/awareness') return Promise.resolve({ projects: [] });
+      if (url === '/api/projects?archived=true') return Promise.resolve({ projects: [{ name: 'alpha', archived: false }, { name: 'old-one', archived: true }], scan: null });
+      return Promise.resolve({ projects: [{ name: 'alpha', archived: false }].concat(unarchived ? [{ name: 'old-one', archived: false }] : []), scan: null });
+    }, null);
+    await run({ poll: true });
+    unarchived = true;
+    await run({ poll: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(state.projects)), [{ name: 'alpha', archived: false }, { name: 'old-one', archived: false }]);
+  });
+
+  it('while the Archived section is open, every poll fetches the archived list', async () => {
+    const log = [];
+    const { run, state } = liftLoadProjectsForPoll(fakeProjectsApi(log), null);
+    state.archivedViewOpen = true;
+    for (let i = 0; i < 3; i++) await run({ poll: true });
+    assert.deepEqual(log.filter((u) => u.startsWith('/api/projects')), Array(3).fill('/api/projects?archived=true'));
+  });
+
+  it('a call with NO argument is unchanged: its own full fetch, never through the coalescer', async () => {
+    const log = [];
+    let coalesced = 0;
+    const coalescer = { run: (key, fn) => { coalesced++; return fn(); } };
+    const { run } = liftLoadProjectsForPoll(fakeProjectsApi(log), coalescer);
+    await run();
+    assert.equal(coalesced, 0);
+    assert.deepEqual(log.filter((u) => u.startsWith('/api/projects')), ['/api/projects?archived=true']);
+  });
+
+  it('the poll goes through the coalescer, keyed by the exact URL it would fetch', async () => {
+    const keys = [];
+    const coalescer = { run: (key, fn) => { keys.push(key); return fn(); } };
+    const { run } = liftLoadProjectsForPoll(fakeProjectsApi([]), coalescer);
+    await run({ poll: true });
+    await run({ poll: true });
+    assert.deepEqual(keys, ['/api/projects?archived=true', '/api/projects']);
+  });
+
+  it('a follower tab renders the leader\'s shared answer without fetching at all', async () => {
+    const log = [];
+    const shared = { projects: [{ name: 'from-leader', archived: false }], scan: null };
+    const coalescer = { run: () => Promise.resolve(shared) };
+    const { run, state } = liftLoadProjectsForPoll(fakeProjectsApi(log), coalescer);
+    state.archivedProjects = [];
+    await run({ poll: true });
+    assert.deepEqual(log.filter((u) => u.startsWith('/api/projects')), [], 'no /api/projects request from this tab');
+    assert.deepEqual(state.projects.map((p) => p.name), ['from-leader']);
+  });
+});
+
+describe('loadPorts -- the background poll (#3515)', () => {
+  /** Lift loadPorts against a stub api, coalescer and DOM. */
+  function liftLoadPorts(apiImpl, coalescer) {
+    const state = {};
+    const el = { textContent: '' };
+    const ctx = vm.createContext({
+      state, api: apiImpl, pollCoalescer: coalescer,
+      document: { getElementById: () => el },
+      renderKeepingFoldFocus: () => {}, renderPorts: () => {}
+    });
+    vm.runInContext(`${liftDeclaration(LANDING_SRC, 'async function loadPorts(')}\nthis.__run = loadPorts;`, ctx);
+    return { run: (opts) => { ctx.__opts = opts; return vm.runInContext('__run(__opts)', ctx); }, state };
+  }
+
+  it('the poll goes through the coalescer; any other call fetches for itself', async () => {
+    const keys = [];
+    let fetched = 0;
+    let portsOpts = null;
+    const coalescer = { run: (key, fn, opts) => { keys.push(key); portsOpts = opts; return fn(); } };
+    const { run, state } = liftLoadPorts(() => { fetched++; return Promise.resolve({ leases: [{ port: 3200 }] }); }, coalescer);
+    await run({ poll: true });
+    await run();
+    assert.deepEqual(keys, ['/api/ports']);
+    assert.equal(fetched, 2);
+    assert.ok(portsOpts && portsOpts.maxAgeMs > 30000, 'a shared answer must outlive the 30s ports interval, or a follower always refetches');
+    assert.equal(state.ports.length, 1);
+  });
+});
+
+describe('landing.js exports its one page-wide poll coalescer (#3515)', () => {
+  /** Run landing.js's own coalescer setup lines, as written, against a stub window. */
+  function runSetup(win) {
+    const m = /\nconst pollCoalescer = [^\n]*\nif \(pollCoalescer\) pollCoalescer\.attach\(window\);\n(?:\/\/[^\n]*\n)*window\.tcPagePollCoalescer = pollCoalescer;\n/.exec(LANDING_SRC);
+    assert.ok(m, 'the coalescer setup and its export are contiguous top-level statements in landing.js');
+    vm.runInContext(m[0], vm.createContext({ window: win }));
+  }
+
+  it('publishes the SAME instance it polls with, as window.tcPagePollCoalescer', () => {
+    const instance = { attach() {} };
+    let created = 0;
+    const win = { tcCreatePollCoalescer: () => { created++; return instance; } };
+    runSetup(win);
+    assert.equal(created, 1, 'one coalescer per page');
+    assert.equal(win.tcPagePollCoalescer, instance);
+  });
+
+  it('with no coalescer available it publishes null rather than leaving a stale or missing value', () => {
+    const win = {};
+    runSetup(win);
+    assert.equal(win.tcPagePollCoalescer, null);
   });
 });

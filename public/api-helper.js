@@ -278,8 +278,423 @@
     return headers;
   }
 
+  // ── In-flight request tracking: slow-request warning + close teardown (#3515) ──
+  //
+  // Every page talks to the server over HTTP/1.1 (the ingress pins h1 for
+  // WebSockets), so a browser has six connections per origin to share across
+  // all its tabs. A request that stalls holds one of them, and before this
+  // the page said nothing: it just waited. The tracker below does two jobs.
+  //   1. Warns, once, when any request has been in flight for
+  //      TC_REQUEST_PRESSURE_MS, and clears the warning, once, when none is.
+  //      The presentation hooks are injectable and run fail-safe: a hook
+  //      that throws is logged and never breaks the request it reports on.
+  //   2. Aborts every in-flight request on `pagehide`, so a closed or
+  //      navigated-away tab hands its sockets back at once instead of when
+  //      each answer finally arrives. An aborted request resolves `null`
+  //      quietly: no "disconnected" flip, no console error.
+  // Where AbortController is unavailable, requests are still tracked and
+  // warned about; only the abort is skipped. A request whose caller passed
+  // its own `signal` keeps it: its lifecycle is the caller's.
+
+  /** A request in flight this long raises the slow-request warning. */
+  const TC_REQUEST_PRESSURE_MS = 3000;
+  /** How often the tracker re-checks while anything is in flight. */
+  const TC_REQUEST_PRESSURE_CHECK_MS = 500;
+
+  /**
+   * Call a presentation hook without letting it break anything.
+   * @param {Function} fn
+   * @param {*} [arg]
+   * @returns {void}
+   */
+  function _tcSafeHook(fn, arg) {
+    try {
+      fn(arg);
+    } catch (err) { // prawduct:allow prawduct/broad-except -- a page-supplied presentation hook may throw anything; it must never fail the request it reports on
+      console.error('request-pressure hook failed:', err && err.message ? err.message : err);
+    }
+  }
+
+  /**
+   * Create an in-flight request tracker (see the section comment above).
+   * Every dependency is injectable so a test needs no real timer, DOM or
+   * AbortController.
+   * @param {object} [deps]
+   * @param {() => number} [deps.now]
+   * @param {(fn: Function, ms: number) => *} [deps.setInterval]
+   * @param {(id: *) => void} [deps.clearInterval]
+   * @param {(() => {signal: object, abort: Function})|null} [deps.makeController] - `null` disables aborts.
+   * @param {number} [deps.thresholdMs] - Default TC_REQUEST_PRESSURE_MS.
+   * @param {number} [deps.checkMs] - Default TC_REQUEST_PRESSURE_CHECK_MS.
+   * @param {(info: {slow: number, inFlight: number, oldestMs: number}) => void} [deps.onPressure]
+   * @param {() => void} [deps.onRelief]
+   * @returns {{begin: Function, end: Function, teardown: Function, attach: Function, inFlightCount: () => number, isUnderPressure: () => boolean, check: Function}}
+   */
+  function tcCreateRequestTracker(deps) {
+    const d = deps || {};
+    const now = typeof d.now === 'function' ? d.now : () => Date.now();
+    const startTimer = d.setInterval !== undefined ? d.setInterval : (typeof setInterval === 'function' ? setInterval : null);
+    const stopTimer = d.clearInterval !== undefined ? d.clearInterval : (typeof clearInterval === 'function' ? clearInterval : null);
+    const thresholdMs = Number.isFinite(d.thresholdMs) && d.thresholdMs > 0 ? d.thresholdMs : TC_REQUEST_PRESSURE_MS;
+    const checkMs = Number.isFinite(d.checkMs) && d.checkMs > 0 ? d.checkMs : TC_REQUEST_PRESSURE_CHECK_MS;
+    const makeController = d.makeController !== undefined ? d.makeController
+      : (typeof AbortController === 'function' ? () => new AbortController() : null);
+    const onPressure = typeof d.onPressure === 'function' ? d.onPressure : () => {};
+    const onRelief = typeof d.onRelief === 'function' ? d.onRelief : () => {};
+    const inflight = new Map();
+    let nextId = 0;
+    let pressured = false;
+    let timer = null;
+
+    /**
+     * Re-evaluate the warning, and stop the timer once nothing is in flight.
+     * @returns {void}
+     */
+    function check() {
+      const t = now();
+      let slow = 0;
+      let oldestMs = 0;
+      for (const r of inflight.values()) {
+        const age = t - r.startedAt;
+        if (age >= thresholdMs) slow += 1;
+        if (age > oldestMs) oldestMs = age;
+      }
+      if (slow > 0 && !pressured) {
+        pressured = true;
+        _tcSafeHook(onPressure, { slow, inFlight: inflight.size, oldestMs });
+      } else if (slow === 0 && pressured) {
+        pressured = false;
+        _tcSafeHook(onRelief);
+      }
+      if (inflight.size === 0 && timer !== null) {
+        if (stopTimer) stopTimer(timer);
+        timer = null;
+      }
+    }
+
+    /**
+     * Track one request from its start.
+     * @param {string} url
+     * @param {*} [callerSignal] - The caller's own signal, if it passed one.
+     * @returns {{id: number, signal: (object|undefined), abortedByTeardown: () => boolean}}
+     */
+    function begin(url, callerSignal) {
+      nextId += 1;
+      const controller = (!callerSignal && makeController) ? makeController() : null;
+      const record = { url, startedAt: now(), controller, abortedByTeardown: false };
+      inflight.set(nextId, record);
+      if (timer === null && startTimer) {
+        timer = startTimer(check, checkMs);
+        // Never keep a non-browser host (a test) alive just to watch a request.
+        if (timer && typeof timer.unref === 'function') timer.unref();
+      }
+      return { id: nextId, signal: controller ? controller.signal : undefined, abortedByTeardown: () => record.abortedByTeardown };
+    }
+
+    /**
+     * Stop tracking one request, however it ended.
+     * @param {{id: number}} handle
+     * @returns {void}
+     */
+    function end(handle) {
+      inflight.delete(handle.id);
+      check();
+    }
+
+    /**
+     * Abort every in-flight request this tracker can abort (`pagehide`).
+     * @returns {void}
+     */
+    function teardown() {
+      for (const r of inflight.values()) {
+        if (!r.controller) continue;
+        r.abortedByTeardown = true;
+        try {
+          r.controller.abort();
+        } catch (err) { // prawduct:allow prawduct/broad-except -- abort() on a controller already settled may throw in older engines; teardown must reach every other request regardless
+          console.error('request abort on pagehide failed:', err && err.message ? err.message : err);
+        }
+      }
+    }
+
+    /**
+     * Abort in-flight requests when this window is hidden for good.
+     * @param {{addEventListener?: Function}} win
+     * @returns {void}
+     */
+    function attach(win) {
+      if (win && typeof win.addEventListener === 'function') win.addEventListener('pagehide', teardown);
+    }
+
+    return { begin, end, teardown, attach, check, inFlightCount: () => inflight.size, isUnderPressure: () => pressured };
+  }
+
+  /**
+   * The default slow-request presentation: one status banner, created on
+   * first need, styled inline (it must look right on both the dashboard and
+   * the session page, which load different stylesheets) and removed on relief.
+   * @param {Document} doc
+   * @returns {{onPressure: Function, onRelief: Function}}
+   */
+  function tcRequestPressureBanner(doc) {
+    const ID = 'tcRequestPressureBanner';
+    return {
+      onPressure(info) {
+        if (!doc || !doc.body) return;
+        let el = doc.getElementById(ID);
+        if (!el) {
+          el = doc.createElement('div');
+          el.id = ID;
+          el.setAttribute('role', 'status');
+          el.setAttribute('aria-live', 'polite');
+          el.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;'
+            + 'max-width:calc(100vw - 32px);padding:8px 14px;border-radius:8px;font-size:13px;'
+            + 'background:var(--amber, #e0a100);color:#1a1a1a;box-shadow:0 2px 8px rgba(0,0,0,.35);';
+          doc.body.appendChild(el);
+        }
+        const n = info && info.slow ? info.slow : 1;
+        el.textContent = `The server is slow to answer: ${n} request${n === 1 ? '' : 's'} waiting over `
+          + `${Math.round(TC_REQUEST_PRESSURE_MS / 1000)}s. This page will update when it answers.`;
+      },
+      onRelief() {
+        const el = doc && doc.getElementById(ID);
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+      }
+    };
+  }
+
+  /**
+   * Share one tab's poll results with every other tab on this origin
+   * (#3515), so N open dashboards cost about one set of poll requests, not N.
+   * HTTP/1.1 gives a browser six connections per origin across ALL its tabs,
+   * and every tab polling for itself is what used them up.
+   *
+   * Tabs announce themselves over a `BroadcastChannel` and expire peers not
+   * heard from within `peerTtlMs`: the same aging rule as v6-shell's tab
+   * tracker (#3407), so a crashed tab cannot hold leadership forever. The
+   * leader is the lowest tab id among VISIBLE tabs (a hidden tab's timers are
+   * throttled by the browser), falling back to every tab when none is
+   * visible. `run(key, fetchFn)` fetches and broadcasts on the leader. A
+   * follower returns the leader's last result for that key while it is
+   * younger than `maxShareAgeMs`, and otherwise fetches for itself: a silent
+   * leader degrades to today's per-tab polling, never to no data. A failed
+   * fetch (null) is never shared. With no BroadcastChannel every tab is its
+   * own leader, which is exactly the behavior before this.
+   * @param {object} [deps]
+   * @param {((name: string) => {postMessage: Function, close: Function, onmessage: *})|null} [deps.makeChannel]
+   * @param {Document|null} [deps.doc] - Read for `hidden`.
+   * @param {() => number} [deps.now]
+   * @param {() => string} [deps.makeId]
+   * @param {(fn: Function, ms: number) => *} [deps.setInterval]
+   * @param {(id: *) => void} [deps.clearInterval]
+   * @param {number} [deps.announceMs] - Default 5000.
+   * @param {number} [deps.peerTtlMs] - Default 15000.
+   * @param {number} [deps.maxShareAgeMs] - Default 15000.
+   * @returns {{tabId: string, run: Function, isLeader: () => boolean, peerCount: () => number, destroy: Function, attach: Function}}
+   */
+  function tcCreatePollCoalescer(deps) {
+    const d = deps || {};
+    const now = typeof d.now === 'function' ? d.now : () => Date.now();
+    const doc = d.doc !== undefined ? d.doc : (typeof document !== 'undefined' ? document : null);
+    const makeChannel = d.makeChannel !== undefined ? d.makeChannel
+      : (typeof BroadcastChannel === 'function' ? (name) => new BroadcastChannel(name) : null);
+    const startTimer = d.setInterval !== undefined ? d.setInterval : (typeof setInterval === 'function' ? setInterval : null);
+    const stopTimer = d.clearInterval !== undefined ? d.clearInterval : (typeof clearInterval === 'function' ? clearInterval : null);
+    const announceMs = Number.isFinite(d.announceMs) ? d.announceMs : 5000;
+    const peerTtlMs = Number.isFinite(d.peerTtlMs) ? d.peerTtlMs : 15000;
+    const maxShareAgeMs = Number.isFinite(d.maxShareAgeMs) ? d.maxShareAgeMs : 15000;
+    const tabId = typeof d.makeId === 'function' ? d.makeId()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const peers = new Map();
+    const shared = new Map();
+    let channel = null;
+    let timer = null;
+    let destroyed = false;
+    let requestSeq = 0;
+    const hidden = () => Boolean(doc && doc.hidden);
+
+    /**
+     * Post to the other tabs, tolerating a closed or failing channel.
+     * @param {object} msg
+     * @returns {void}
+     */
+    function post(msg) {
+      if (!channel || destroyed) return;
+      try {
+        channel.postMessage(msg);
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a closed or uncloneable BroadcastChannel post must degrade to per-tab polling, never break a poll
+        console.error('poll coalescer post failed:', err && err.message ? err.message : err);
+      }
+    }
+
+    if (makeChannel) {
+      try {
+        channel = makeChannel('tc-poll-coalescer');
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a BroadcastChannel that cannot be opened (sandboxed/partitioned storage) means per-tab polling, as before
+        console.error('poll coalescer channel unavailable:', err && err.message ? err.message : err);
+        channel = null;
+      }
+    }
+    if (channel) {
+      channel.onmessage = (ev) => {
+        const msg = ev && ev.data;
+        if (!msg || typeof msg !== 'object' || msg.from === tabId) return;
+        if (msg.type === 'hello') {
+          const known = peers.has(msg.from);
+          peers.set(msg.from, { lastSeen: now(), hidden: Boolean(msg.hidden) });
+          // A newcomer would otherwise not hear of this tab until its next
+          // periodic announcement, and lead alongside it until then. Answering
+          // only an UNKNOWN peer keeps this from echoing back and forth.
+          if (!known) post({ type: 'hello', from: tabId, hidden: hidden() });
+        }
+        else if (msg.type === 'bye') peers.delete(msg.from);
+        else if (msg.type === 'data' && typeof msg.key === 'string') {
+          peers.set(msg.from, Object.assign({ hidden: false }, peers.get(msg.from), { lastSeen: now() }));
+          // Ordered by when the request STARTED (PRR-B on PR #3530): an older
+          // request that answered late never replaces a newer answer, and
+          // never makes old data look fresh. A sender without a start time
+          // is treated as starting now.
+          remember(msg.key, msg.data, {
+            startedAt: Number.isFinite(msg.startedAt) ? msg.startedAt : now(),
+            from: String(msg.from),
+            seq: Number.isFinite(msg.seq) ? msg.seq : 0
+          });
+        }
+      };
+      post({ type: 'hello', from: tabId, hidden: hidden() });
+      if (startTimer) {
+        timer = startTimer(() => post({ type: 'hello', from: tabId, hidden: hidden() }), announceMs);
+        if (timer && typeof timer.unref === 'function') timer.unref();
+      }
+    }
+
+    /**
+     * Keep one key's answer if it is at least as new as the one already kept.
+     * Every answer is ordered by its request's START time, which also dates
+     * it: a late answer to an older request cannot replace a newer answer or
+     * reset the cache age.
+     * @param {string} key
+     * @param {*} data
+     * @param {number} startedAt
+     * @returns {boolean} Whether it was kept.
+     */
+    function remember(key, data, order) {
+      const current = shared.get(key);
+      if (current && compareOrder(order, current.order) < 0) return false;
+      shared.set(key, { at: order.startedAt, order, data });
+      return true;
+    }
+
+    /**
+     * A total, deterministic order over answers (PRR-B on PR #3530): start
+     * time first, then the tab that asked, then that tab's own request
+     * sequence. Two requests from one tab in the same millisecond are still
+     * ordered (the later-started wins), and every tab breaks a cross-tab tie
+     * the same way, so all of them keep the same answer.
+     * @param {{startedAt: number, from: string, seq: number}} a
+     * @param {{startedAt: number, from: string, seq: number}} b
+     * @returns {number} Negative when a is older than b.
+     */
+    function compareOrder(a, b) {
+      if (a.startedAt !== b.startedAt) return a.startedAt - b.startedAt;
+      if (a.from !== b.from) return a.from < b.from ? -1 : 1;
+      return a.seq - b.seq;
+    }
+
+    /**
+     * Whether this tab should poll for everyone right now.
+     * @returns {boolean}
+     */
+    function isLeader() {
+      if (!channel || destroyed) return true;
+      const t = now();
+      for (const [id, p] of peers) if (t - p.lastSeen > peerTtlMs) peers.delete(id);
+      const all = [[tabId, { hidden: hidden() }], ...peers];
+      const visible = all.filter(([, p]) => !p.hidden);
+      const pool = visible.length ? visible : all;
+      return pool.map(([id]) => id).sort()[0] === tabId;
+    }
+
+    /**
+     * Run one poll: fetch and share it as leader, or reuse the leader's.
+     * @param {string} key - Identifies the request; different variants never share.
+     * @param {() => Promise<*>} fetchFn
+     * @param {{maxAgeMs?: number}} [opts] - How old a shared answer may be
+     *   for THIS poll: it must exceed the poll's own interval, or a follower
+     *   always finds the leader's answer too old and fetches anyway. Defaults
+     *   to `maxShareAgeMs`, sized for the 10s projects poll.
+     * @returns {Promise<*>}
+     */
+    async function run(key, fetchFn, opts) {
+      if (!isLeader()) {
+        const maxAgeMs = opts && Number.isFinite(opts.maxAgeMs) ? opts.maxAgeMs : maxShareAgeMs;
+        const cached = shared.get(key);
+        if (cached && now() - cached.at < maxAgeMs) return cached.data;
+      }
+      requestSeq += 1;
+      const order = { startedAt: now(), from: tabId, seq: requestSeq };
+      const data = await fetchFn();
+      if (data === null || data === undefined) return data;
+      // A newer request for this key (here, or in another tab) already
+      // answered while this one was in flight: its answer stands, this one
+      // is neither kept nor shared, and the caller gets the newer data.
+      if (!remember(key, data, order)) return shared.get(key).data;
+      post({ type: 'data', from: tabId, key, data, startedAt: order.startedAt, seq: order.seq });
+      return data;
+    }
+
+    /**
+     * Leave: tell the other tabs (so they re-elect at once) and stop.
+     * @returns {void}
+     */
+    function destroy() {
+      if (destroyed) return;
+      post({ type: 'bye', from: tabId });
+      destroyed = true;
+      if (timer !== null && stopTimer) stopTimer(timer);
+      timer = null;
+      if (channel) {
+        try {
+          channel.close();
+        } catch (err) { // prawduct:allow prawduct/broad-except -- closing an already-closed channel during pagehide must not throw out of the handler
+          console.error('poll coalescer close failed:', err && err.message ? err.message : err);
+        }
+      }
+    }
+
+    /**
+     * Leave when this window is hidden for good.
+     * @param {{addEventListener?: Function}} win
+     * @returns {void}
+     */
+    function attach(win) {
+      if (win && typeof win.addEventListener === 'function') win.addEventListener('pagehide', destroy);
+    }
+
+    return { tabId, run, isLeader, destroy, attach, peerCount: () => peers.size };
+  }
+
+  let _tcPageRequestTracker;
+  /**
+   * The page's one shared tracker, so every `api()` on a page counts toward one
+   * warning and one teardown. Created on first use; in a host with no
+   * document (a test sandbox) it still tracks but presents nothing.
+   * @returns {object}
+   */
+  function _tcDefaultRequestTracker() {
+    if (_tcPageRequestTracker) return _tcPageRequestTracker;
+    const doc = typeof document !== 'undefined' ? document : null;
+    const banner = doc ? tcRequestPressureBanner(doc) : {};
+    _tcPageRequestTracker = tcCreateRequestTracker({ onPressure: banner.onPressure, onRelief: banner.onRelief });
+    if (typeof window !== 'undefined') _tcPageRequestTracker.attach(window);
+    return _tcPageRequestTracker;
+  }
+
   function tcCreateApi(opts) {
     const realSetConnected = (opts && opts.setConnected) || function () {};
+    // #3515: `opts.requestTracker` injects a tracker (a test), `null` turns
+    // tracking off, and omitting it uses the page's shared one.
+    const tracker = opts && opts.requestTracker !== undefined ? opts.requestTracker : _tcDefaultRequestTracker();
     // #3332: a single missed poll (a transient blip, a slow gateway hiccup)
     // can flip a page to "disconnected" and back on the very next
     // successful poll — visible flapping with no real outage. Both knobs
@@ -319,8 +734,10 @@
     };
 
     async function api(url, fetchOpts) {
+      const handle = tracker ? tracker.begin(url, fetchOpts && fetchOpts.signal) : null;
+      const sentOpts = handle && handle.signal ? Object.assign({}, fetchOpts, { signal: handle.signal }) : fetchOpts;
       try {
-        const res = await tcFetch(url, fetchOpts);
+        const res = await tcFetch(url, sentOpts);
         // On a service-worker-controlled page a dead server never rejects this
         // fetch (#709): sw.js resolves it as either a cache-served stand-in
         // (marked with this header) or a synthetic 503. Both mean THE SERVER
@@ -370,6 +787,9 @@
         setConnected(true);
         return data;
       } catch (err) {
+        // #3515: the page is going away and aborted this itself. Not an
+        // outage, not an error: nobody is left to tell.
+        if (handle && handle.abortedByTeardown()) return null;
         if (err.name === 'TypeError' || err.message === 'Failed to fetch') {
           setConnected(false);
           api.lastError = 'Connection lost.';
@@ -379,6 +799,8 @@
         api.lastErrorCode = null;
         console.error(`API ${url}:`, err.message);
         return null;
+      } finally {
+        if (handle) tracker.end(handle);
       }
     }
     api.lastError = null;
@@ -1920,6 +2342,9 @@
   global.tcApiFailureText = tcApiFailureText;
 
   global.tcCreateApi = tcCreateApi;
+  global.tcCreateRequestTracker = tcCreateRequestTracker;
+  global.tcCreatePollCoalescer = tcCreatePollCoalescer;
+  global.tcRequestPressureBanner = tcRequestPressureBanner;
   global.tcCreateApiMutate = tcCreateApiMutate;
   // Published so the suite can exercise the CSRF plumbing directly, and so a
   // page making a write outside `api()` has one implementation to reach for

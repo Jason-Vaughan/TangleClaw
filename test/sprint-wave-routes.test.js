@@ -187,3 +187,231 @@ describe('sprint-wave-routes: #3325 scope threading', () => {
     assert.equal(resolved, false);
   });
 });
+
+describe('sprint-wave-routes: a named scope that resolves to nothing fails closed (#3465)', () => {
+  /** A resolver answer naming nothing, as server.js gives for a group the caller cannot see. */
+  const NULL_SCOPE = { projectId: null, fleetId: null, groupId: null, projectPath: null, sharedDir: null, memberProjectIds: null, projectName: null, groupName: null };
+
+  /** Every data dep throws: the fail-closed path must not ask any of them. */
+  function throwingDeps(extra) {
+    const boom = (name) => () => { throw new Error(`${name} must not be called for an unresolved named scope`); };
+    return Object.assign({
+      getSprintData: boom('getSprintData'),
+      getSprintDataForVersion: boom('getSprintDataForVersion'),
+      getRoadmapData: boom('getRoadmapData'),
+      getShippedVersions: boom('getShippedVersions'),
+      getReports: boom('getReports'),
+      getSyncStatus: boom('getSyncStatus'),
+      getReportsHubHtml: boom('getReportsHubHtml'),
+      getSprintReportHtml: boom('getSprintReportHtml')
+    }, extra);
+  }
+
+  for (const query of ['?projectId=74', '?projectId=74&groupId=1', '?groupId=1', '?fleetId=TangleClaw-shared']) {
+    it(`GET /api/sprint-waves${query} with an all-null resolved scope answers an empty, unresolved sprint and reads nothing`, async () => {
+      const router = createSprintWaveRouter(throwingDeps({ resolveScope: () => NULL_SCOPE }));
+      const { res, status, json } = fakeRes();
+      await router.handle(fakeReq('GET', `/api/sprint-waves${query}`), res);
+      assert.equal(status(), 200);
+      const body = json();
+      assert.equal(body.scopeResolved, false);
+      assert.deepEqual(body.waves, []);
+      assert.ok(body.snapshot && typeof body.snapshot === 'object', 'the response keeps its shape');
+      assert.equal(body.projectName, null);
+      assert.equal(body.groupName, null);
+    });
+  }
+
+  it('GET /api/sprint-reports/current?projectId=74 with an all-null resolved scope is 404 and reads nothing', async () => {
+    const router = createSprintWaveRouter(throwingDeps({ resolveScope: () => NULL_SCOPE }));
+    const { res, status, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-reports/current?projectId=74'), res);
+    assert.equal(status(), 404);
+    assert.equal(json().code, 'NOT_FOUND');
+  });
+
+  it('an UNSCOPED read (no query) still gets the global data: the home view is unchanged (#3345)', async () => {
+    let asked = null;
+    const router = createSprintWaveRouter({
+      resolveScope: () => NULL_SCOPE,
+      getSprintData: async (s) => { asked = s; return { waves: [['a']], cars: [], lanes: [], pullRequests: [] }; }
+    });
+    const { res, status, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    assert.equal(status(), 200);
+    assert.deepEqual(asked, NULL_SCOPE);
+    assert.deepEqual(json().waves, [['a']]);
+    assert.equal('scopeResolved' in json(), false, 'the normal response shape is unchanged');
+  });
+
+  it('an empty query value names nothing (`?projectId=` is the unscoped read)', async () => {
+    let asked = false;
+    const router = createSprintWaveRouter({
+      resolveScope: () => NULL_SCOPE,
+      getSprintData: async () => { asked = true; return { waves: [], cars: [], lanes: [], pullRequests: [] }; }
+    });
+    const { res } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves?projectId='), res);
+    assert.equal(asked, true);
+  });
+
+  // PRR-A/PRR-B on PR #3530: a named part counts only when it resolved to a
+  // REAL, MATCHING entity (the resolver fills the name only for one that exists).
+  for (const [label, url, scope] of [
+    ['a project that exists, the same id the request named', '/api/sprint-waves?projectId=74',
+      { ...NULL_SCOPE, projectId: 74, projectName: 'TangleClaw' }],
+    ['a group that exists, the same id the request named (an empty member list is still a narrowing)', '/api/sprint-waves?groupId=1',
+      { ...NULL_SCOPE, groupId: '1', groupName: 'TangleClaw-shared', memberProjectIds: [] }],
+    ['both, each resolved', '/api/sprint-waves?projectId=74&groupId=1',
+      { ...NULL_SCOPE, projectId: 74, projectName: 'TangleClaw', groupId: '1', groupName: 'TangleClaw-shared', memberProjectIds: [74] }]
+  ]) {
+    it(`a named scope that resolves to ${label} proceeds normally`, async () => {
+      let asked = null;
+      const router = createSprintWaveRouter({
+        resolveScope: () => scope,
+        getSprintData: async (sc) => { asked = sc; return { waves: [], cars: [], lanes: [], pullRequests: [] }; }
+      });
+      const { res, status, json } = fakeRes();
+      await router.handle(fakeReq('GET', url), res);
+      assert.equal(status(), 200);
+      assert.deepEqual(asked, scope);
+      assert.equal('scopeResolved' in json(), false);
+    });
+  }
+
+  it('a bound caller naming ANOTHER project fails closed: the resolver\'s substitute (its own project) is not the project asked for (PRR on PR #3530)', async () => {
+    const substituted = { ...NULL_SCOPE, projectId: 12, projectName: 'OwnProject' };
+    const router = createSprintWaveRouter(throwingDeps({ resolveScope: () => substituted }));
+    const { res, status, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves?projectId=74'), res);
+    assert.equal(status(), 200);
+    assert.equal(json().scopeResolved, false);
+    assert.deepEqual(json().waves, []);
+  });
+
+  for (const [label, url, scope] of [
+    ['an UNKNOWN project (id kept, no name: the resolver found no such project)', '/api/sprint-waves?projectId=99999',
+      { ...NULL_SCOPE, projectId: 99999 }],
+    ['an UNKNOWN group (id kept, empty member list, no name) -- used to fall through to the GLOBAL queue', '/api/sprint-waves?groupId=no-such-group',
+      { ...NULL_SCOPE, groupId: 'no-such-group', memberProjectIds: [] }],
+    ['a group the caller may not see (dropped to null)', '/api/sprint-waves?groupId=1',
+      { ...NULL_SCOPE }],
+    ['a group SUBSTITUTED by the resolver (a bound caller naming an unknown or inaccessible group gets its own project group back)', '/api/sprint-waves?groupId=no-such-group',
+      { ...NULL_SCOPE, projectId: 12, projectName: 'OwnProject', groupId: '7', groupName: 'own-fleet', memberProjectIds: [12] }],
+    ['a resolved project but an UNKNOWN group named alongside it', '/api/sprint-waves?projectId=74&groupId=no-such-group',
+      { ...NULL_SCOPE, projectId: 74, projectName: 'TangleClaw', groupId: 'no-such-group', memberProjectIds: [] }],
+    ['any named fleetId (the resolver cannot validate a fleet; fail closed)', '/api/sprint-waves?fleetId=TangleClaw-shared',
+      { ...NULL_SCOPE, fleetId: 'TangleClaw-shared' }]
+  ]) {
+    it(`fails closed for ${label}, reading no data source`, async () => {
+      const router = createSprintWaveRouter(throwingDeps({ resolveScope: () => scope }));
+      const { res, status, json } = fakeRes();
+      await router.handle(fakeReq('GET', url), res);
+      assert.equal(status(), 200);
+      assert.equal(json().scopeResolved, false);
+      assert.deepEqual(json().waves, []);
+    });
+  }
+
+  // PRR-B on PR #3530: with NO resolveScope configured, a NAMED scope cannot
+  // be resolved at all, and every data source would read the default {}
+  // ("everything") -- so it fails closed on every scoped route, before any
+  // data source runs. An unscoped request is unchanged.
+  for (const [route, url, expectStatus] of [
+    ['sprint-waves', '/api/sprint-waves?projectId=74', 200],
+    ['sprint-waves (groupId)', '/api/sprint-waves?groupId=1', 200],
+    ['sprint-reports', '/api/sprint-reports/current?projectId=74', 404],
+    ['github-activity', '/api/sprint-waves/github-activity?projectId=74', 404]
+  ]) {
+    it(`with NO resolveScope dep, a named scope fails closed on ${route} and reads no data source`, async () => {
+      const router = createSprintWaveRouter(throwingDeps({
+        getGithubActivity: () => { throw new Error('getGithubActivity must not be called for an unresolvable named scope'); }
+      }));
+      const { res, status, json } = fakeRes();
+      await router.handle(fakeReq('GET', url), res);
+      assert.equal(status(), expectStatus);
+      if (expectStatus === 200) {
+        assert.equal(json().scopeResolved, false);
+        assert.deepEqual(json().waves, []);
+      } else {
+        assert.equal(json().code, 'NOT_FOUND');
+      }
+    });
+  }
+
+  it('with NO resolveScope dep, an UNSCOPED request is unchanged: the router passes {} as before #3325', async () => {
+    let asked = null;
+    const router = createSprintWaveRouter({
+      getSprintData: async (sc) => { asked = sc; return { waves: [], cars: [], lanes: [], pullRequests: [] }; }
+    });
+    const { res, status } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    assert.equal(status(), 200);
+    assert.deepEqual(asked, {});
+  });
+});
+
+describe('sprint-wave-routes: GitHub activity fails closed on a named scope that resolves to nothing (#3465, PRR on PR #3530)', () => {
+  const NULL_SCOPE = { projectId: null, fleetId: null, groupId: null, projectPath: null, sharedDir: null, memberProjectIds: null, projectName: null, groupName: null };
+
+  for (const query of ['?projectId=74', '?groupId=1', '?fleetId=TangleClaw-shared', '?projectId=74&groupId=1']) {
+    it(`GET /api/sprint-waves/github-activity${query} with an all-null resolved scope is 404 and NEVER calls the activity source`, async () => {
+      let called = false;
+      const router = createSprintWaveRouter({
+        resolveScope: () => NULL_SCOPE,
+        getGithubActivity: async () => { called = true; return { ok: true, repo: 'server/own-repo', pulls: [{ number: 1 }] }; }
+      });
+      const { res, status, json } = fakeRes();
+      await router.handle(fakeReq('GET', `/api/sprint-waves/github-activity${query}`), res);
+      assert.equal(status(), 404);
+      assert.equal(json().code, 'NOT_FOUND');
+      assert.equal(called, false, 'the server-credentialed activity source was never asked');
+      assert.equal(JSON.stringify(json()).includes('own-repo'), false, 'nothing about the fallback repo leaks');
+    });
+  }
+
+  it('an UNKNOWN project named to github-activity is 404 and never reaches the activity source', async () => {
+    let called = false;
+    const router = createSprintWaveRouter({
+      resolveScope: () => ({ ...NULL_SCOPE, projectId: 99999 }),
+      getGithubActivity: async () => { called = true; return { ok: true }; }
+    });
+    const { res, status } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves/github-activity?projectId=99999'), res);
+    assert.equal(status(), 404);
+    assert.equal(called, false);
+  });
+
+  it('an unscoped activity read still reaches the activity source (unchanged)', async () => {
+    let asked = null;
+    const router = createSprintWaveRouter({
+      resolveScope: () => NULL_SCOPE,
+      getGithubActivity: async (s) => { asked = s; return { ok: true }; }
+    });
+    const { res, status } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves/github-activity'), res);
+    assert.equal(status(), 200);
+    assert.deepEqual(asked, NULL_SCOPE);
+  });
+
+  it('a named scope that resolves proceeds to the activity source with that scope', async () => {
+    const scope = { ...NULL_SCOPE, projectId: 74, projectName: 'TangleClaw' };
+    let asked = null;
+    const router = createSprintWaveRouter({
+      resolveScope: () => scope,
+      getGithubActivity: async (s) => { asked = s; return { ok: true }; }
+    });
+    const { res, status } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves/github-activity?projectId=74'), res);
+    assert.equal(status(), 200);
+    assert.deepEqual(asked, scope);
+  });
+
+  it('with no activity source configured, the 503 NOT_CONFIGURED answer is unchanged', async () => {
+    const router = createSprintWaveRouter({ resolveScope: () => NULL_SCOPE });
+    const { res, status, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves/github-activity?projectId=74'), res);
+    assert.equal(status(), 503);
+    assert.equal(json().code, 'NOT_CONFIGURED');
+  });
+});

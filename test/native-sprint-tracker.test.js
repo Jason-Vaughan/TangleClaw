@@ -3344,3 +3344,95 @@ describe('server.js: LANE_QUEUE.md sprint-data wiring (#3356)', () => {
     });
   });
 });
+
+describe('native-sprint-tracker: parseSprintDataFromLaneQueue reads the current queue layout (#3465)', () => {
+  // Shaped exactly like the live TangleClaw LANE_QUEUE.md at #3465's fix:
+  // the sprint named only in the H1 title, the `Lane / workspace`, `Scope`,
+  // `Branch / immutable head` and `State` columns, markdown PR links, a
+  // branch cell that opens with a merge SHA, and a scope naming one issue twice.
+  const CURRENT = [
+    '# LANE_QUEUE — Active Sprint `v6.8.4` (`Milestone #137`)',
+    '',
+    '- **State:** `ACTIVE / FOUR-CAR DISPATCH`',
+    '',
+    '## Wave 1',
+    '',
+    '| Car | Lane / workspace | Scope | Branch / immutable head | State |',
+    '| --- | --- | --- | --- | --- |',
+    '| `v684-W1-A1/A2` | `TC-Lane-A` / `tc-lane-a-1` | [#3502](https://x/3502) + [#3434](https://x/3434) | A1 merged `0c7075b6` (#3497 closed). A2 `car/v684-w1-a2-aider-agent-3434` head `3c4d27861a42` | **A2 READY.** PR [#3520](https://x/pull/3520): fix |',
+    '| `v684-W1-D` | `TC-Lane-D` / `tc-lane-d-e5aa04d6` | [#3461](https://x/3461) + [#3459](https://x/3459); #3459 remains `Refs` | `car/v684-w1-d-control-wake-reliability`; PR [#3511](https://x/pull/3511) head `94166c28b1ae` | **I-GATE DISPATCHED.** |'
+  ].join('\n');
+
+  it('resolves the sprint from the H1 title when no Fleet state / Target Version line exists', () => {
+    assert.equal(tracker.parseSprintDataFromLaneQueue(CURRENT, 'current').version, 'v6.8.4');
+  });
+
+  it('reads every car, its lane (not the workspace id), de-duplicated issues, and a real branch', () => {
+    const data = tracker.parseSprintDataFromLaneQueue(CURRENT, 'current');
+    assert.deepEqual(data.cars.map((c) => [c.id, c.lane, c.branch, c.issues.map((i) => i.id)]), [
+      ['v684-W1-A1/A2', 'TC-Lane-A', 'car/v684-w1-a2-aider-agent-3434', [3502, 3434]],
+      ['v684-W1-D', 'TC-Lane-D', 'car/v684-w1-d-control-wake-reliability', [3461, 3459]]
+    ]);
+    assert.deepEqual(data.waves, [['v684-W1-A1/A2', 'v684-W1-D']]);
+  });
+
+  it('reads a markdown-link PR from the State cell and from the branch cell', () => {
+    const data = tracker.parseSprintDataFromLaneQueue(CURRENT, 'current');
+    assert.deepEqual(data.pullRequests.map((p) => [p.carId, p.number]), [['v684-W1-A1/A2', 3520], ['v684-W1-D', 3511]]);
+  });
+
+  it('reads an unbackticked `## vX.Y.Z` section heading as that section\'s version', () => {
+    const text = [
+      '# LANE_QUEUE',
+      '',
+      '## v6.8.2 — Active Wave 1a / Queued Wave 1b',
+      '',
+      '| Car | Lane / workspace | State |',
+      '| --- | --- | --- |',
+      '| `v682-W1-A` | `TC-Lane-A` | IN PROGRESS |'
+    ].join('\n');
+    const data = tracker.parseSprintDataFromLaneQueue(text, 'current');
+    assert.equal(data.version, 'v6.8.2');
+    assert.deepEqual(data.cars.map((c) => c.id), ['v682-W1-A']);
+  });
+
+  it('a heading that merely mentions a dotted number (no `v`) is NOT a version', () => {
+    const text = [
+      '# LANE_QUEUE',
+      '',
+      '## Notes from 1.2.3 review',
+      '',
+      '| Car | Lane | State |',
+      '| --- | --- | --- |',
+      '| `X-1` | `TC-Lane-A` | IN PROGRESS |'
+    ].join('\n');
+    assert.equal(tracker.parseSprintDataFromLaneQueue(text, 'current').version, null);
+  });
+
+  it('reads `**Governing Milestone:**` as the file-level version, below the title', () => {
+    const text = [
+      '# LANE_QUEUE',
+      '',
+      '**Governing Milestone:** [#130](https://x) `v6.8.2`',
+      '',
+      '| Car | Lane / workspace | Exclusive file ownership | State |',
+      '| --- | --- | --- | --- |',
+      '| `v682-W1-B` | `TC-Lane-B` | `lib/a.js`, `test/a.test.js` | IN PROGRESS |'
+    ].join('\n');
+    const data = tracker.parseSprintDataFromLaneQueue(text, 'current');
+    assert.equal(data.version, 'v6.8.2');
+    assert.deepEqual(data.cars[0].files, ['lib/a.js', 'test/a.test.js'], '`Exclusive file ownership` is the envelope column');
+  });
+
+  it('the older declarations keep their precedence over the title', () => {
+    const text = [
+      '# LANE_QUEUE — Active Sprint `v9.9.9`',
+      '**Target Version:** `v6.8.1`',
+      '',
+      '| Car | Lane | State |',
+      '| --- | --- | --- |',
+      '| `C-1` | `TC-Lane-A` | IN PROGRESS |'
+    ].join('\n');
+    assert.equal(tracker.parseSprintDataFromLaneQueue(text, 'current').version, 'v6.8.1');
+  });
+});

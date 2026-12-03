@@ -666,3 +666,52 @@ describe('renderLiveWrapDrawer, executed (#1219)', () => {
     assert.equal(noRun.ids.wrapDrawerAbortBtn.disabled, true, 'nothing to cancel without a run id');
   });
 });
+
+describe('session.js closes its streams on pagehide (#3515)', () => {
+  /** Lift the real close/stop functions against stub streams and timers. */
+  function harness() {
+    const closed = [];
+    const stream = (name) => ({ close() { closed.push(name); } });
+    const sandbox = {
+      currentHandbackStream: stream('handback'),
+      currentHandbackStreamId: 'h1',
+      handbackStatusPollTimer: null,
+      currentWrapStream: stream('wrap'),
+      currentWrapStreamRunId: 'r1',
+      currentGovernedWrapStream: stream('governed'),
+      clearTimeout: () => {}
+    };
+    vm.createContext(sandbox);
+    vm.runInContext([
+      liftDeclaration(SESSION_SRC, 'function stopHandbackStream('),
+      liftDeclaration(SESSION_SRC, 'function stopWrapStream('),
+      liftDeclaration(SESSION_SRC, 'function closeSessionStreams(')
+    ].join('\n'), sandbox);
+    return { sandbox, closed };
+  }
+
+  it('closes the handback, wrap and governed-wrap streams, and forgets them', () => {
+    const { sandbox, closed } = harness();
+    sandbox.closeSessionStreams();
+    assert.deepEqual(closed.sort(), ['governed', 'handback', 'wrap']);
+    assert.equal(sandbox.currentHandbackStream, null);
+    assert.equal(sandbox.currentWrapStream, null);
+    assert.equal(sandbox.currentGovernedWrapStream, null);
+  });
+
+  it('is idempotent: a second pagehide closes nothing twice', () => {
+    const { sandbox, closed } = harness();
+    sandbox.closeSessionStreams();
+    sandbox.closeSessionStreams();
+    assert.equal(closed.length, 3);
+  });
+
+  it('the page registers it on pagehide (the registration, run as written)', () => {
+    const m = /\nif \(typeof window !== 'undefined' && typeof window\.addEventListener === 'function'\) \{\n  window\.addEventListener\('pagehide', closeSessionStreams\);\n\}/.exec(SESSION_SRC);
+    assert.ok(m, 'the pagehide registration exists at the top level of session.js');
+    const listeners = {};
+    const ctx = vm.createContext({ closeSessionStreams: () => {}, window: { addEventListener: (type, fn) => { listeners[type] = fn; } } });
+    vm.runInContext(m[0], ctx);
+    assert.equal(listeners.pagehide, ctx.closeSessionStreams);
+  });
+});

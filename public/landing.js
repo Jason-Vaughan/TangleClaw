@@ -61,6 +61,26 @@ const state = {
 const api = window.tcCreateApi({ setConnected });
 const apiMutate = window.tcCreateApiMutate(api);
 
+// #3515: one tab polls /api/projects and /api/ports for every dashboard tab on
+// this origin and shares the answer (`tcCreatePollCoalescer`, api-helper.js).
+// Only the background POLL goes through it. A load an action or the first
+// paint asks for is always this tab's own fresh fetch.
+const pollCoalescer = typeof window.tcCreatePollCoalescer === 'function' ? window.tcCreatePollCoalescer() : null;
+if (pollCoalescer) pollCoalescer.attach(window);
+// The page's ONE coalescer, shared with any other poller on this page (the
+// v6 shell's usage-windows poll) so they share one leader election: a second
+// coalescer could elect a different tab, one that never polls that key.
+window.tcPagePollCoalescer = pollCoalescer;
+
+/**
+ * How often the background poll also refreshes the archived list while the
+ * Archived section is closed: every Nth projects poll (#3515). That list is
+ * rarely looked at and costs the server a full build of every archived
+ * project, so the 10s poll asks for registered projects only and folds in
+ * the last archived list it has.
+ */
+const ARCHIVED_REFRESH_EVERY_POLLS = 6;
+
 // The one restart implementation this page has. Both the #235 stale-server
 // restart and the beacon's apply-and-restart drive it, and both share
 // `state.restartInFlight` so neither can fire while the other is running.
@@ -1729,8 +1749,18 @@ function formatUptime(seconds) {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
-async function loadPorts() {
-  const data = await api('/api/ports');
+/**
+ * Load the port leases and render them.
+ * @param {{poll?: boolean}} [opts] - `poll` routes the fetch through the
+ *   cross-tab coalescer (#3515); any other caller fetches for itself.
+ * @returns {Promise<void>}
+ */
+async function loadPorts(opts) {
+  const data = (opts && opts.poll && pollCoalescer)
+    // 1.5x the 30s ports poll: a follower's own tick must still find the
+    // leader's last answer fresh, or it fetches anyway.
+    ? await pollCoalescer.run('/api/ports', () => api('/api/ports'), { maxAgeMs: 45000 })
+    : await api('/api/ports');
   if (!data) return;
   state.ports = data.leases || [];
   document.getElementById('portsCount').textContent = state.ports.length;
@@ -2052,7 +2082,32 @@ function renderHeldWakeBadge(project) {
   return `<span class="badge badge-wake-hold" title="Medusa wakeups held: ${titleText} (${esc(reason)})">&#9888; ${label}</span>`;
 }
 
+/**
+ * Load the project list and render it.
+ *
+ * Takes one optional argument, `{poll: true}`, which the background poll
+ * passes (#3515). With no argument (every other caller: first paint, actions,
+ * the reconnect probe) it is this tab's own fetch of the full list, archived
+ * included, exactly as before. The poll instead goes through the cross-tab
+ * coalescer and asks for registered projects only, folding in the last
+ * archived list it has. The archived list is refreshed every
+ * ARCHIVED_REFRESH_EVERY_POLLS polls, every poll while the Archived section is
+ * open, and whenever there is none yet. The argument is read from
+ * `arguments`, so the declaration stays `loadProjects()`, the exact text
+ * several tests lift it by.
+ * @returns {Promise<void>}
+ */
 async function loadProjects() {
+  const opts = arguments[0] || {};
+  const poll = Boolean(opts.poll);
+  let includeArchived = true;
+  if (poll) {
+    state._projectsPollCount = (state._projectsPollCount || 0) + 1;
+    includeArchived = Boolean(state.archivedViewOpen)
+      || !Array.isArray(state.archivedProjects)
+      || state._projectsPollCount % ARCHIVED_REFRESH_EVERY_POLLS === 0;
+  }
+  const projectsUrl = includeArchived ? '/api/projects?archived=true' : '/api/projects';
   // #2771 — fired together rather than one after the other: these answer
   // independently, so awaiting them in sequence added a full extra round
   // trip to every ten-second poll for nothing either call needed.
@@ -2076,7 +2131,9 @@ async function loadProjects() {
   // one anyone wants that can go stale out from under it.
   const myAwarenessGeneration = (state._awarenessGeneration || 0) + 1;
   state._awarenessGeneration = myAwarenessGeneration;
-  const projectsPromise = api('/api/projects?archived=true');
+  const projectsPromise = (poll && pollCoalescer)
+    ? pollCoalescer.run(projectsUrl, () => api(projectsUrl))
+    : api(projectsUrl);
   const awarenessPromise = api('/api/awareness');
   let renderedOnce = false;
   awarenessPromise.then((aw) => {
@@ -2105,7 +2162,17 @@ async function loadProjects() {
     state._projectsLoadFailing = false;
     hideToast();
   }
-  state.projects = (data.projects || []).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  // #3515: a registered-only answer is folded together with the last archived
+  // list this tab has, so the Archived section keeps its count between the
+  // polls that refresh it. A full answer replaces that list.
+  let fetched = data.projects || [];
+  if (includeArchived) {
+    state.archivedProjects = fetched.filter((p) => p.archived);
+  } else {
+    const live = new Set(fetched.map((p) => p.name));
+    fetched = fetched.concat((state.archivedProjects || []).filter((p) => !live.has(p.name)));
+  }
+  state.projects = fetched.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 
   // Kept as sent, including on the healthy path — a field that only appears on
   // failure makes every reader probe for its existence instead of reading its
@@ -3365,8 +3432,8 @@ function startPolling() {
     tick();
   }
   loop(loadStats, 30000);
-  loop(loadPorts, 30000);
-  loop(loadProjects, 10000);
+  loop(() => loadPorts({ poll: true }), 30000);
+  loop(() => loadProjects({ poll: true }), 10000);
   loop(loadModelStatus, 120000);
   loop(loadGroups, 30000);
   loop(loadOpenclawConnections, 30000);

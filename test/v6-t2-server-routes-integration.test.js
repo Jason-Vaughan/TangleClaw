@@ -845,6 +845,154 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
   // net for #3175's `lib/native-sprint-tracker.js` and
   // `lib/routes/sprint-wave-routes.js` changes.
   describe('Sprint Waves & Reports routes (#2644, #3175)', () => {
+    // #3465 (PRR-A/PRR-B on PR #3530): through the PRODUCTION resolver, a named
+    // project/group/fleet that does not resolve to a real, matching entity must
+    // read no source at all -- in particular not the GLOBAL LANE_QUEUE.md, which
+    // an unknown group or fleet used to fall through to.
+    // PRR-B on PR #3530: for a PROJECT-BOUND caller, _v6ResolveSprintScope drops
+    // an unknown or inaccessible named groupId and falls back to the caller's
+    // OWN project shared group. The router must not accept that substitute: the
+    // named group has to resolve to itself, or nothing is read.
+    describe('a bound caller naming an unknown or inaccessible group is not handed its own group instead (#3465, PRR-B)', () => {
+      let own;
+      let other;
+      let ownGroup;
+      let otherGroup;
+      let boundOwn;
+      let ownQueue;
+
+      before(() => {
+        own = store.projects.create({ name: `grp-own-${Date.now()}`, path: path.join(tempDir, 'grp-own') });
+        other = store.projects.create({ name: `grp-other-${Date.now()}`, path: path.join(tempDir, 'grp-other') });
+        ownGroup = store.projectGroups.create({ name: `grp-own-fleet-${Date.now()}`, sharedDir: path.join(tempDir, 'grp-own-shared') });
+        otherGroup = store.projectGroups.create({ name: `grp-other-fleet-${Date.now()}`, sharedDir: path.join(tempDir, 'grp-other-shared') });
+        store.projectGroups.addMember(ownGroup.id, own.id);
+        store.projectGroups.addMember(otherGroup.id, other.id);
+        fs.mkdirSync(ownGroup.sharedDir, { recursive: true });
+        ownQueue = path.join(ownGroup.sharedDir, 'LANE_QUEUE.md');
+        fs.writeFileSync(ownQueue, [
+          '# LANE_QUEUE — Active Sprint `v8.8.8`', '',
+          '| Car | Lane / workspace | Scope | Branch / immutable head | State |',
+          '| --- | --- | --- | --- | --- |',
+          '| `v888-OWN-CAR` | `TC-Lane-O` | [#1](https://x/1) | `car/own` | **IN PROGRESS** |'
+        ].join('\n'));
+        boundOwn = bindProject(own);
+      });
+
+      /** Count reads of the caller's OWN group queue while fn runs. */
+      async function countingOwnQueueReads(fn) {
+        const realRead = fs.readFileSync;
+        let reads = 0;
+        fs.readFileSync = function (p, ...rest) {
+          if (String(p) === ownQueue) reads += 1;
+          return realRead.call(this, p, ...rest);
+        };
+        try {
+          return { result: await fn(), reads };
+        } finally {
+          fs.readFileSync = realRead;
+        }
+      }
+
+      it('control: the bound caller naming its OWN group reads that group\'s queue and sees its car', async () => {
+        const { result: res, reads } = await countingOwnQueueReads(() =>
+          get(`/api/sprint-waves?groupId=${ownGroup.id}`, { operator: false, headers: boundOwn.headers }));
+        assert.equal(res.statusCode, 200, res.body);
+        assert.ok(reads > 0, 'the fixture queue was read');
+        assert.deepEqual(json(res).waves, [['v888-OWN-CAR']]);
+      });
+
+      for (const [label, groupIdOf] of [
+        ['an UNKNOWN group', () => 'no-such-group-3530'],
+        ['an INACCESSIBLE group (another project\'s)', () => otherGroup.id]
+      ]) {
+        it(`the bound caller naming ${label} fails closed and never reads its own group\'s queue`, async () => {
+          const { result: res, reads } = await countingOwnQueueReads(() =>
+            get(`/api/sprint-waves?groupId=${encodeURIComponent(groupIdOf())}`, { operator: false, headers: boundOwn.headers }));
+          assert.equal(res.statusCode, 200, res.body);
+          const body = json(res);
+          assert.equal(body.scopeResolved, false);
+          assert.deepEqual(body.waves, []);
+          assert.equal(reads, 0, 'the substituted own-group queue was never read');
+        });
+
+        it(`sprint-reports and github-activity also fail closed for ${label}`, async () => {
+          for (const route of ['/api/sprint-reports/current', '/api/sprint-waves/github-activity']) {
+            const { result: res, reads } = await countingOwnQueueReads(() =>
+              get(`${route}?groupId=${encodeURIComponent(groupIdOf())}`, { operator: false, headers: boundOwn.headers }));
+            // github-activity answers 503 NOT_CONFIGURED before any scope work when this
+            // server has no activity source; that reads nothing either. sprint-reports
+            // has no such path, so it must be exactly the fail-closed 404.
+            const allowed = route.endsWith('github-activity') ? [404, 503] : [404];
+            assert.ok(allowed.includes(res.statusCode), `${route}: ${res.statusCode} ${res.body}`);
+            if (res.statusCode === 404) assert.equal(json(res).code, 'NOT_FOUND');
+            assert.equal(reads, 0, route);
+          }
+        });
+      }
+    });
+
+    describe('a named scope that does not resolve reads no source (#3465)', () => {
+      const QUEUE = [
+        '# LANE_QUEUE — Active Sprint `v9.9.9`',
+        '',
+        '| Car | Lane / workspace | Scope | Branch / immutable head | State |',
+        '| --- | --- | --- | --- | --- |',
+        '| `v999-W1-X` | `TC-Lane-X` | [#1](https://x/1) | `car/v999-x` | **IN PROGRESS** |'
+      ].join('\n');
+
+      /** Run fn with the global queue pointed at a real fixture, counting reads of it. */
+      async function withQueueFixture(fn) {
+        const queuePath = path.join(tempDir, 'global-LANE_QUEUE.md');
+        fs.writeFileSync(queuePath, QUEUE);
+        const prev = process.env.TANGLECLAW_LANE_QUEUE_PATH;
+        process.env.TANGLECLAW_LANE_QUEUE_PATH = queuePath;
+        const realRead = fs.readFileSync;
+        let reads = 0;
+        fs.readFileSync = function (p, ...rest) {
+          if (String(p) === queuePath) reads += 1;
+          return realRead.call(this, p, ...rest);
+        };
+        try {
+          return await fn(() => reads);
+        } finally {
+          fs.readFileSync = realRead;
+          if (prev === undefined) delete process.env.TANGLECLAW_LANE_QUEUE_PATH;
+          else process.env.TANGLECLAW_LANE_QUEUE_PATH = prev;
+        }
+      }
+
+      it('control: the unscoped operator read DOES read the fixture queue (so the assertions below can fail)', async () => {
+        await withQueueFixture(async (reads) => {
+          const res = await get('/api/sprint-waves');
+          assert.equal(res.statusCode, 200, res.body);
+          assert.ok(reads() > 0, 'the fixture was read');
+          assert.deepEqual(json(res).waves, [['v999-W1-X']]);
+        });
+      });
+
+      for (const query of ['?projectId=99999', '?groupId=no-such-group', '?fleetId=no-such-fleet', '?projectId=99999&groupId=no-such-group']) {
+        it(`GET /api/sprint-waves${query} answers an unresolved empty sprint and never reads the queue`, async () => {
+          await withQueueFixture(async (reads) => {
+            const res = await get(`/api/sprint-waves${query}`);
+            assert.equal(res.statusCode, 200, res.body);
+            const body = json(res);
+            assert.equal(body.scopeResolved, false);
+            assert.deepEqual(body.waves, []);
+            assert.equal(reads(), 0, 'the global LANE_QUEUE.md was never read');
+          });
+        });
+      }
+
+      it('GET /api/sprint-reports/current?groupId=no-such-group is 404 and never reads the queue', async () => {
+        await withQueueFixture(async (reads) => {
+          const res = await get('/api/sprint-reports/current?groupId=no-such-group');
+          assert.equal(res.statusCode, 404, res.body);
+          assert.equal(reads(), 0);
+        });
+      });
+    });
+
     it('GET /api/sprint-waves answers 200 with no live wave runs yet, open to any caller', async () => {
       // roadmapSyncStatus itself is NOT asserted either way here: whether it
       // appears depends on whether THIS machine happens to have the real
@@ -853,7 +1001,19 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       // dependency `test/native-sprint-tracker.test.js`'s #3166/#3175 suites
       // already document) -- never something this sandboxed temp-dir test
       // controls or should assume either way.
-      const res = await get('/api/sprint-waves', { operator: false });
+      // #3465: with no wave runs the route falls back to LANE_QUEUE.md, whose
+      // default is THIS machine's real queue. Point it at a path inside this
+      // test's own temp dir that does not exist, so the answer cannot depend
+      // on which host runs it.
+      const prevQueuePath = process.env.TANGLECLAW_LANE_QUEUE_PATH;
+      process.env.TANGLECLAW_LANE_QUEUE_PATH = path.join(tempDir, 'no-such-LANE_QUEUE.md');
+      let res;
+      try {
+        res = await get('/api/sprint-waves', { operator: false });
+      } finally {
+        if (prevQueuePath === undefined) delete process.env.TANGLECLAW_LANE_QUEUE_PATH;
+        else process.env.TANGLECLAW_LANE_QUEUE_PATH = prevQueuePath;
+      }
       assert.equal(res.statusCode, 200, res.body);
       const body = json(res);
       assert.equal(body.ok, true);
@@ -910,12 +1070,46 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.deepEqual(reportIds(res), ['v1.1.1']);
     });
 
-    it('a project session naming ANOTHER project\'s id is refused the disclosure, falling back to its own reports instead', async () => {
-      const res = await get(`/api/sprint-waves?projectId=${projectB.id}`, { operator: false, headers: boundA.headers });
+    // PRR on PR #3530 retires #3325's fallback-to-own: the resolver substitutes
+    // the caller's OWN project for a named project it may not read, and the
+    // router now refuses that substitute instead of answering with it. Nothing
+    // project-scoped is read for the refused request -- neither the named
+    // project's releases nor the caller's own.
+    /** Count reads of either project's docs/releases while fn runs. */
+    async function countingReleaseReads(fn) {
+      const dirs = [projectA, projectB].map((p) => path.join(p.path, 'docs', 'releases'));
+      const realReaddir = fs.readdirSync;
+      let reads = 0;
+      fs.readdirSync = function (p, ...rest) {
+        if (dirs.includes(String(p))) reads += 1;
+        return realReaddir.call(this, p, ...rest);
+      };
+      try {
+        return { res: await fn(), reads };
+      } finally {
+        fs.readdirSync = realReaddir;
+      }
+    }
+
+    for (const [route, expectStatus] of [['/api/sprint-waves', 200], ['/api/sprint-reports/current', 404], ['/api/sprint-waves/github-activity', 404]]) {
+      it(`a project session naming ANOTHER project fails closed on ${route} and reads neither project\'s releases`, async () => {
+        const { res, reads } = await countingReleaseReads(() =>
+          get(`${route}?projectId=${projectB.id}`, { operator: false, headers: boundA.headers }));
+        const allowed = route.endsWith('github-activity') ? [expectStatus, 503] : [expectStatus];
+        assert.ok(allowed.includes(res.statusCode), `${route}: ${res.statusCode} ${res.body}`);
+        if (res.statusCode === 200) {
+          assert.equal(json(res).scopeResolved, false);
+          assert.equal(JSON.stringify(json(res)).includes('v2.2.2'), false, 'nothing of project B');
+        }
+        assert.equal(reads, 0, `${route}: no project-scoped read`);
+      });
+    }
+
+    it('the operator naming an UNKNOWN project id fails closed and reads no project releases', async () => {
+      const { res, reads } = await countingReleaseReads(() => get('/api/sprint-waves?projectId=987654'));
       assert.equal(res.statusCode, 200, res.body);
-      const ids = reportIds(res);
-      assert.ok(!ids.includes('v2.2.2'), `must not disclose project B's report; got ${JSON.stringify(ids)}`);
-      assert.deepEqual(ids, ['v1.1.1'], 'falls back to the caller\'s own bound project, not an empty/unconfigured read');
+      assert.equal(json(res).scopeResolved, false);
+      assert.equal(reads, 0);
     });
 
     it('an unbound caller naming a project id gets no disclosure either, falling back to this server\'s own default', async () => {
