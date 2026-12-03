@@ -187,3 +187,100 @@ describe('sprint-wave-routes: #3325 scope threading', () => {
     assert.equal(resolved, false);
   });
 });
+
+describe('sprint-wave-routes: a named scope that resolves to nothing fails closed (#3465)', () => {
+  /** A resolver answer naming nothing, as server.js gives for a group the caller cannot see. */
+  const NULL_SCOPE = { projectId: null, fleetId: null, groupId: null, projectPath: null, sharedDir: null, memberProjectIds: null, projectName: null, groupName: null };
+
+  /** Every data dep throws: the fail-closed path must not ask any of them. */
+  function throwingDeps(extra) {
+    const boom = (name) => () => { throw new Error(`${name} must not be called for an unresolved named scope`); };
+    return Object.assign({
+      getSprintData: boom('getSprintData'),
+      getSprintDataForVersion: boom('getSprintDataForVersion'),
+      getRoadmapData: boom('getRoadmapData'),
+      getShippedVersions: boom('getShippedVersions'),
+      getReports: boom('getReports'),
+      getSyncStatus: boom('getSyncStatus'),
+      getReportsHubHtml: boom('getReportsHubHtml'),
+      getSprintReportHtml: boom('getSprintReportHtml')
+    }, extra);
+  }
+
+  for (const query of ['?projectId=74', '?projectId=74&groupId=1', '?groupId=1', '?fleetId=TangleClaw-shared']) {
+    it(`GET /api/sprint-waves${query} with an all-null resolved scope answers an empty, unresolved sprint and reads nothing`, async () => {
+      const router = createSprintWaveRouter(throwingDeps({ resolveScope: () => NULL_SCOPE }));
+      const { res, status, json } = fakeRes();
+      await router.handle(fakeReq('GET', `/api/sprint-waves${query}`), res);
+      assert.equal(status(), 200);
+      const body = json();
+      assert.equal(body.scopeResolved, false);
+      assert.deepEqual(body.waves, []);
+      assert.ok(body.snapshot && typeof body.snapshot === 'object', 'the response keeps its shape');
+      assert.equal(body.projectName, null);
+      assert.equal(body.groupName, null);
+    });
+  }
+
+  it('GET /api/sprint-reports/current?projectId=74 with an all-null resolved scope is 404 and reads nothing', async () => {
+    const router = createSprintWaveRouter(throwingDeps({ resolveScope: () => NULL_SCOPE }));
+    const { res, status, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-reports/current?projectId=74'), res);
+    assert.equal(status(), 404);
+    assert.equal(json().code, 'NOT_FOUND');
+  });
+
+  it('an UNSCOPED read (no query) still gets the global data: the home view is unchanged (#3345)', async () => {
+    let asked = null;
+    const router = createSprintWaveRouter({
+      resolveScope: () => NULL_SCOPE,
+      getSprintData: async (s) => { asked = s; return { waves: [['a']], cars: [], lanes: [], pullRequests: [] }; }
+    });
+    const { res, status, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    assert.equal(status(), 200);
+    assert.deepEqual(asked, NULL_SCOPE);
+    assert.deepEqual(json().waves, [['a']]);
+    assert.equal('scopeResolved' in json(), false, 'the normal response shape is unchanged');
+  });
+
+  it('an empty query value names nothing (`?projectId=` is the unscoped read)', async () => {
+    let asked = false;
+    const router = createSprintWaveRouter({
+      resolveScope: () => NULL_SCOPE,
+      getSprintData: async () => { asked = true; return { waves: [], cars: [], lanes: [], pullRequests: [] }; }
+    });
+    const { res } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves?projectId='), res);
+    assert.equal(asked, true);
+  });
+
+  for (const [label, scope] of [
+    ['a resolved project', { ...NULL_SCOPE, projectId: 74 }],
+    ['a resolved fleet', { ...NULL_SCOPE, fleetId: 'TangleClaw-shared' }],
+    ['a group with an EMPTY member list (still a narrowing, not "everything")', { ...NULL_SCOPE, groupId: '1', memberProjectIds: [] }]
+  ]) {
+    it(`a named scope that resolves to ${label} proceeds normally`, async () => {
+      let asked = null;
+      const router = createSprintWaveRouter({
+        resolveScope: () => scope,
+        getSprintData: async (s) => { asked = s; return { waves: [], cars: [], lanes: [], pullRequests: [] }; }
+      });
+      const { res, status } = fakeRes();
+      await router.handle(fakeReq('GET', '/api/sprint-waves?projectId=74'), res);
+      assert.equal(status(), 200);
+      assert.deepEqual(asked, scope);
+    });
+  }
+
+  it('with NO resolveScope dep configured, nothing changes: the router passes {} as before #3325', async () => {
+    let asked = null;
+    const router = createSprintWaveRouter({
+      getSprintData: async (s) => { asked = s; return { waves: [], cars: [], lanes: [], pullRequests: [] }; }
+    });
+    const { res, status } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves?projectId=74'), res);
+    assert.equal(status(), 200);
+    assert.deepEqual(asked, {});
+  });
+});
