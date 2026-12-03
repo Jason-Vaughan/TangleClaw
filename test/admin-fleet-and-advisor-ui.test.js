@@ -966,7 +966,7 @@ describe('Advisor (Morpheus) Discord policy card — read-before-write (#3473, R
     'AdvisoryAuthorHourlyCap', 'AdvisoryGlobalHourlyCap', 'AdvisoryReplyCooldown', 'AdvisoryMaxReplyLength',
     'AdvisoryProtectedTopics', 'AdvisoryEnabled', 'AdvisorySaveBtn', 'AdvisoryReloadBtn', 'AdvisoryLoopResetBtn'];
 
-  it('a second read while one is in flight is refused with no request, and a superseded read is a complete no-op', async () => {
+  it('a second read while one is in flight is refused with no request; the first then settles and unlocks', async () => {
     const pending = [];
     const api = Object.assign(() => new Promise((resolve) => pending.push(resolve)), { lastError: null });
     const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: {} }) });
@@ -974,16 +974,12 @@ describe('Advisor (Morpheus) Discord policy card — read-before-write (#3473, R
     assert.equal(ui.busy(), 'load');
     assert.equal(await ui.load({ discardEdits: true }), false);
     assert.equal(pending.length, 1, 'no second read was issued');
-    // Token defense: even if a newer operation had taken over, the old
-    // read's answer must change nothing at all.
-    ui._supersedeForTest();
-    pending[0](statusBody({ advisoryAuthorHourlyCap: 99 }));
+    pending[0](statusBody({ advisoryAuthorHourlyCap: 9 }));
     await tick();
-    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, undefined, 'nothing painted');
-    assert.equal(ui.loadState(), 'pending', 'no state change');
-    assert.equal(ui.busy(), 'load', 'not unlocked by a superseded response');
-    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
-    assert.equal(doc.getElementById('apAdvisoryStatus').textContent, 'Reading the current policy…', 'no status change');
+    assert.equal(ui.busy(), null);
+    assert.equal(ui.loadState(), 'ok');
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '9');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, false);
   });
 
   it('no read and no reset can start while a save is in flight; the save response then applies', async () => {
@@ -1093,62 +1089,77 @@ describe('Advisor (Morpheus) Discord policy card — read-before-write (#3473, R
     assert.equal(byId('AdvisorySaveBtn').disabled, false);
   });
 
-  it('a superseded reset -- success, malformed or failure -- is a complete no-op: no paint, no state or status change, no unlock', async () => {
-    const outcomes = [
-      ['success', statusBody({ advisoryAuthorHourlyCap: 77 })],
-      ['malformed', { allowlist: {} }],
-      ['failure', null]
-    ];
-    for (const [name, outcome] of outcomes) {
-      const { api } = recordingApi(() => statusBody());
-      let releaseReset;
-      const { doc, ui } = mountedAdvisoryPolicy({
-        api, apiMutate: () => new Promise((resolve) => { releaseReset = resolve; })
-      });
-      ui.mount();
-      await tick();
-      const byId = (id) => doc.getElementById('ap' + id);
-      const resetting = ui.resetLoopPause();
-      ui._supersedeForTest();
-      const statusBefore = byId('AdvisoryStatus').textContent;
-      api.lastError = 'should not be shown';
-      releaseReset(outcome);
-      assert.equal(await resetting, false, name);
-      assert.equal(byId('AdvisoryAuthorHourlyCap').value, '11', `${name}: nothing painted`);
-      assert.equal(ui.loadState(), 'ok', `${name}: no state regression`);
-      assert.equal(byId('AdvisoryStatus').textContent, statusBefore, `${name}: no status change`);
-      assert.equal(ui.busy(), 'reset', `${name}: not unlocked by a superseded response`);
-      assert.equal(byId('AdvisorySaveBtn').disabled, true, `${name}: Save stays locked`);
-      assert.equal(doc.getElementById('root').getAttribute('aria-busy'), 'true', name);
-    }
+  // ── The operation gate itself (PRR-A B1 on #3523: no token-only mutator) ──
+
+  it('tcAdvisoryOperationGate: one slot, refused while held, released only by its own token and only once', () => {
+    const gate = G.tcAdvisoryOperationGate();
+    assert.deepEqual(Object.keys(gate).sort(), ['begin', 'busy', 'finish'], 'no other way to move the slot or the token');
+    assert.equal(gate.busy(), null);
+    const t1 = gate.begin('save');
+    assert.ok(t1 > 0);
+    assert.equal(gate.busy(), 'save');
+    assert.equal(gate.begin('reset'), 0, 'refused while held');
+    assert.equal(gate.busy(), 'save', 'a refused begin changes nothing');
+    assert.equal(gate.finish(t1 + 1), false, 'a token that does not own the slot cannot release it');
+    assert.equal(gate.finish(0), false);
+    assert.equal(gate.busy(), 'save');
+    assert.equal(gate.finish(t1), true);
+    assert.equal(gate.busy(), null);
+    assert.equal(gate.finish(t1), false, 'released exactly once');
+    const t2 = gate.begin('load');
+    assert.ok(t2 > t1, 'every operation gets a newer token');
+    assert.equal(gate.finish(t1), false, 'an older token cannot release a newer operation');
+    assert.equal(gate.busy(), 'load');
+    assert.equal(gate.finish(t2), true);
+    assert.equal(gate.busy(), null);
   });
 
-  it('a superseded save -- success, malformed or failure -- is a complete no-op: no paint, no draft or status change, no unlock', async () => {
-    const outcomes = [
-      ['success', { allowlist: statusBody({ advisoryAuthorHourlyCap: 77 }).allowlist }],
-      ['malformed', { allowlist: {} }],
-      ['failure', null]
-    ];
-    for (const [name, outcome] of outcomes) {
-      const { api } = recordingApi(() => statusBody());
-      let releaseSave;
-      const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: () => new Promise((resolve) => { releaseSave = resolve; }) });
-      ui.mount();
-      await tick();
-      const byId = (id) => doc.getElementById('ap' + id);
-      byId('AdvisoryAuthorHourlyCap').value = '13';
-      byId('AdvisoryAuthorHourlyCap').dispatch('input');
-      const saving = ui.save();
-      ui._supersedeForTest();
-      const statusBefore = byId('AdvisoryStatus').textContent;
-      api.lastError = 'should not be shown';
-      releaseSave(outcome);
-      assert.equal(await saving, false, name);
-      assert.equal(byId('AdvisoryAuthorHourlyCap').value, '13', `${name}: the draft is untouched`);
-      assert.equal(ui.loadState(), 'ok', `${name}: no state change`);
-      assert.equal(byId('AdvisoryStatus').textContent, statusBefore, `${name}: no status change`);
-      assert.equal(ui.busy(), 'save', `${name}: not unlocked by a superseded response`);
-      assert.equal(byId('AdvisorySaveBtn').disabled, true, name);
+  it('the controller exposes no token or slot mutator: its public surface is exactly mount/load/save/resetLoopPause/loadState/busy', () => {
+    const { ui } = mountedAdvisoryPolicy({ api: Object.assign(async () => statusBody(), { lastError: null }), apiMutate: async () => null });
+    assert.deepEqual(Object.keys(ui).sort(), ['busy', 'load', 'loadState', 'mount', 'resetLoopPause', 'save']);
+  });
+
+  it('no public controller method can strand the card busy: every read, save and reset settles and unlocks on success, malformed, failure and throw', async () => {
+    const outcomes = {
+      success: () => Promise.resolve(statusBody()),
+      malformed: () => Promise.resolve({ allowlist: {} }),
+      failure: () => Promise.resolve(null),
+      throw: () => Promise.reject(new Error('boom'))
+    };
+    for (const [name, outcome] of Object.entries(outcomes)) {
+      for (const op of ['reload', 'save', 'reset']) {
+        const label = `${op}/${name}`;
+        let release = null;
+        let requests = 0;
+        // The operation under test is held until released, so the
+        // mid-flight calls below really do happen mid-flight.
+        const held = () => { requests++; return new Promise((resolve, reject) => { release = () => outcome().then(resolve, reject); }); };
+        let reads = 0;
+        const api = Object.assign(() => (++reads === 1 ? Promise.resolve(statusBody()) : held()), { lastError: null });
+        const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: held });
+        ui.mount();
+        await tick();
+        let pending;
+        if (op === 'reload') pending = ui.load({ discardEdits: true });
+        if (op === 'save') pending = ui.save();
+        if (op === 'reset') pending = ui.resetLoopPause();
+        assert.notEqual(ui.busy(), null, `${label}: in flight`);
+        // Every public method, called while it is in flight: refused or inert.
+        const refused = [ui.load({ discardEdits: true }), ui.save(), ui.resetLoopPause()];
+        ui.loadState();
+        ui.busy();
+        ui.mount();
+        assert.deepEqual(await Promise.all(refused), [false, false, false], `${label}: no concurrent start`);
+        assert.equal(requests, 1, `${label}: exactly one request`);
+        release();
+        await pending;
+        await tick();
+        assert.equal(ui.busy(), null, `${label}: settled and unlocked`);
+        assert.equal(doc.getElementById('root').getAttribute('aria-busy'), 'false', label);
+        assert.equal(doc.getElementById('apAdvisoryReloadBtn').disabled, false, `${label}: Reload available`);
+        assert.equal(doc.getElementById('apAdvisoryLoopResetBtn').disabled, false, `${label}: Reset available`);
+        assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, ui.loadState() !== 'ok', `${label}: Save follows loadState`);
+      }
     }
   });
 

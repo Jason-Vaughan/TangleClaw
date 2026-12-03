@@ -482,8 +482,9 @@
   //   - Every Save sends every field, `advisoryEnabled` included, straight
   //     from a form painted from that read.
   //   - Reads, saves and Reset Loop Pause are serialized: one at a time,
-  //     each holding a token taken before it dispatches, and every path
-  //     handling its response is a no-op once that token is superseded. An
+  //     each holding a token taken before it dispatches (one gate,
+  //     `tcAdvisoryOperationGate`), and every path handling its response runs
+  //     only when that token still owns the in-flight slot. An
   //     automatic read never paints over unsaved edits.
   // A read that carries no allowlist is not a successful read: `gateway.
   // allowlist()` answers `null` until the bridge's own author/space/channel
@@ -641,6 +642,44 @@
   }
 
   /**
+   * The Advisor policy card's operation gate: one in-flight slot plus the
+   * token that owns it. `begin` refuses while the slot is held; `finish`
+   * releases it only for the token that holds it, exactly once. There is
+   * deliberately no other way to move either -- a token bump that left the
+   * slot held would strand the card busy forever (PRR-A B1 on #3523).
+   * @returns {{begin: function(string): number, finish: function(number): boolean, busy: function(): (string|null)}}
+   */
+  function tcAdvisoryOperationGate() {
+    let inFlight = null;
+    let generation = 0;
+    return {
+      /**
+       * Take the slot.
+       * @param {string} kind
+       * @returns {number} A new token, or 0 when the slot is held.
+       */
+      begin(kind) {
+        if (inFlight) return 0;
+        inFlight = kind;
+        generation++;
+        return generation;
+      },
+      /**
+       * Release the slot, if `token` holds it.
+       * @param {number} token
+       * @returns {boolean} True only for the holder's first finish.
+       */
+      finish(token) {
+        if (!inFlight || token !== generation) return false;
+        inFlight = null;
+        return true;
+      },
+      /** @returns {string|null} The in-flight operation's kind, or null. */
+      busy() { return inFlight; }
+    };
+  }
+
+  /**
    * Create the Advisor policy card, bound to one surface.
    * @param {object} deps
    * @param {Document} [deps.doc]
@@ -659,39 +698,33 @@
     // 'failed' when the latest read did not succeed.
     let loadState = 'idle';
     let dirty = false;
-    // Operations are serialized (PRR-A B1/W1 on #3523): at most one of a
-    // read, a save or a reset is in flight (`inFlight`), and each takes its
-    // token from `generation` BEFORE it dispatches. Every path that handles
-    // its response -- paint, failure, status, unlock -- first checks that
-    // token is still current, so a response from a superseded operation is
-    // a complete no-op. The UI lock normally makes supersession impossible;
-    // the token check is the defense that holds even if it is not.
-    let inFlight = null;
-    let generation = 0;
+    // Operations are serialized (PRR-A W1 on #3523) through one gate: at
+    // most one read, save or reset is in flight, each holds the token it
+    // took BEFORE it dispatched, and every path handling its response --
+    // paint, failure, status, unlock -- runs only when its own token finishes
+    // it. Nothing outside the gate can move a token or the in-flight slot
+    // (PRR-A B1: the controller exposes no such mutator).
+    const gate = tcAdvisoryOperationGate();
 
     /**
-     * Start one operation, if none is in flight.
+     * Start one operation, if none is in flight, and lock the controls.
      * @param {string} kind - 'load', 'save' or 'reset'.
      * @returns {number} Its token, or 0 when another operation is in flight.
      */
     function _begin(kind) {
-      if (inFlight) return 0;
-      inFlight = kind;
-      generation++;
-      _syncControls();
-      return generation;
+      const token = gate.begin(kind);
+      if (token) _syncControls();
+      return token;
     }
 
     /**
-     * Finish the operation holding `token`, if it is still current.
+     * Finish the operation holding `token`.
      * @param {number} token
-     * @returns {boolean} False when it was superseded: the caller must then
-     *   do nothing at all with its response.
+     * @returns {boolean} False when `token` does not own the in-flight slot:
+     *   the caller must then do nothing at all with its response.
      */
     function _finish(token) {
-      if (token !== generation) return false;
-      inFlight = null;
-      return true;
+      return gate.finish(token);
     }
 
     /**
@@ -741,7 +774,7 @@
      * @returns {void}
      */
     function _syncControls() {
-      const busy = inFlight !== null;
+      const busy = gate.busy() !== null;
       const editable = loadState === 'ok' && !busy;
       for (const suffix of ADVISORY_FORM_SUFFIXES) {
         if (el(suffix)) el(suffix).disabled = !editable;
@@ -876,7 +909,7 @@
      * @returns {Promise<boolean>} True on success.
      */
     async function save() {
-      if (!deps.apiMutate || inFlight) return false;
+      if (!deps.apiMutate || gate.busy()) return false;
       if (loadState !== 'ok') {
         _status('Save is off: the current policy has not been read successfully, so nothing here is safe to send.');
         return false;
@@ -941,14 +974,7 @@
     return {
       mount, load, save, resetLoopPause,
       loadState: () => loadState,
-      busy: () => inFlight,
-      /**
-       * @private Test seam: take a newer token exactly as a newer operation
-       * would, without starting one, so the stale-response guards above can
-       * be exercised directly even though the UI lock normally prevents it.
-       * @returns {void}
-       */
-      _supersedeForTest() { generation++; }
+      busy: () => gate.busy()
     };
   }
 
@@ -960,5 +986,6 @@
   global.tcAdvisoryPolicyMarkup = tcAdvisoryPolicyMarkup;
   global.tcAdvisoryPolicyBody = tcAdvisoryPolicyBody;
   global.tcAdvisoryAllowlistProblem = tcAdvisoryAllowlistProblem;
+  global.tcAdvisoryOperationGate = tcAdvisoryOperationGate;
   global.tcCreateAdvisoryPolicyUi = tcCreateAdvisoryPolicyUi;
 })(typeof window !== 'undefined' ? window : globalThis);
