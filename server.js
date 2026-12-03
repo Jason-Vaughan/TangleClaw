@@ -10538,8 +10538,8 @@ route('GET', '/api/v6/projects/:id/telemetry', (req, res) => {
 // ── #3115: Portable Fleet Template Spec (.fleet.json) ──
 //
 // lib/v6/fleet-template-spec.js (Car V650-W1-B) owns the schema, sanitize/
-// validate/export/preview/apply logic, and the 2 bundled reference specs
-// (software-factory-10-role, ai-design-agency) — entirely separate from
+// validate/export/preview/apply logic, and the single bundled reference
+// spec, the basic small-4-seat starter (#3497) — entirely separate from
 // C2's older in-app fleet-templates system above. These routes are thin
 // adapters: assembling a project's own live seat roster into the
 // `fleetState` shape exportFleetSpec expects, and — for apply — actually

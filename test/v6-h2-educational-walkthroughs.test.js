@@ -115,7 +115,9 @@ describe('truth checks against the real product', () => {
       assert.equal(plan.immediateSeats.length, 1, `${templateId}: one seat starts immediately`);
     }
     assert.equal(c2.planFleetApply('small-4-seat', {}).deferredSeats.length, 3, 'small-4-seat defers the other three');
-    assert.equal(c2.instantiateFleetTemplate('large-configurable', {}).seats.length, 10);
+    const groups = Object.values(c2.getFleetTemplate('large-configurable').seatGroups);
+    const expectedSeats = 1 + groups.reduce((n, g) => n + g.default, 0);
+    assert.equal(c2.instantiateFleetTemplate('large-configurable', {}).seats.length, expectedSeats);
   });
 
   it('a reply is always taught before its acknowledgement', () => {
