@@ -126,15 +126,21 @@ describe('planPrewarm', () => {
 });
 
 describe('formatShellCommand', () => {
-  it('quotes every word a shell would split or expand', () => {
+  it('quotes every word with the shared shellWord escaper', () => {
     const line = shim.formatShellCommand({
       command: 'python3',
-      args: ['/opt/t c/script.py', '--model', "it's", '--x', '$(id)'],
+      args: ['/opt/t c/script.py', '--model', "it's"],
       env: { OLLAMA_API_BASE: 'http://h:1', AIDER_NUM_CTX: '65536' }
     });
-    assert.equal(line, "AIDER_NUM_CTX=65536 OLLAMA_API_BASE=http://h:1 python3 '/opt/t c/script.py' --model 'it'\\''s' --x '$(id)'");
-    const echoed = execFileSync('sh', ['-c', `printf '%s\\n' ${line.split(' python3 ')[1]}`], { encoding: 'utf8' });
-    assert.deepEqual(echoed.trim().split('\n'), ['/opt/t c/script.py', '--model', "it's", '--x', '$(id)']);
+    assert.equal(line, "AIDER_NUM_CTX='65536' OLLAMA_API_BASE='http://h:1' 'python3' '/opt/t c/script.py' '--model' 'it'\\''s'");
+  });
+
+  it('survives a real shell: every word and env value arrives intact, nothing expands', () => {
+    const words = ['/opt/t c/script.py', "it's", '$(id)', '`id`', '$HOME', 'a"b\\c'];
+    const line = shim.formatShellCommand({ command: 'printf', args: ['%s\\n', ...words], env: { TC_PROBE: 'x y $(id)' } });
+    assert.deepEqual(execFileSync('sh', ['-c', line], { encoding: 'utf8' }).split('\n').slice(0, -1), words);
+    const env = shim.formatShellCommand({ command: 'printenv', args: ['TC_PROBE'], env: { TC_PROBE: "x y $(id) it's" } });
+    assert.equal(execFileSync('sh', ['-c', env], { encoding: 'utf8' }), "x y $(id) it's\n");
   });
 });
 
@@ -501,7 +507,10 @@ describe('tc-aider-agent.py turn loop against a stub endpoint', () => {
     assert.match(stdout, /Summary: the README says hello world\./);
 
     const lines = stdout.split('\n');
-    const aider = wake.ENGINE_WAKE_PROFILES.aider;
+    // Built from the committed engine profile, not the store-backed
+    // ENGINE_WAKE_PROFILES getter, so the check never depends on a local store.
+    const aider = wake._buildWakeProfiles([JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'engines', 'aider.json'), 'utf8'))]).aider;
+    assert.ok(aider && aider.promptRe, 'the committed Aider profile declares a wake block');
     const busyAt = lines.findIndex((l) => l.startsWith('Waiting for '));
     assert.equal(wake._assessPane(lines.slice(0, busyAt + 1), aider, null).idle, false, 'a model call in flight reads busy');
     const workingAt = lines.findIndex((l) => l.includes('Working…'));
