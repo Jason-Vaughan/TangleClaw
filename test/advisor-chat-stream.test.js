@@ -327,6 +327,51 @@ describe('tcV6CreateChatStream — one pending send per echo, never an older ide
     assert.deepEqual(plain(stream.view()).pending, [], 'the echo still clears it');
   });
 
+  it('REGRESSION (R-Gate 2): an old identical turn scrolling out in the SAME read the echo arrives still clears the send', async () => {
+    const { stream, pane } = makeStream({ lines: paneOf([['status?', 'All green.'], ['status?', 'Still green.']]) });
+    await stream.poll();
+    await stream.send('status?');
+    // One read: the oldest exchange scrolls out AND the new echo appears.
+    // The count of "status?" turns is unchanged (2), but the echo is new.
+    pane.lines = paneOf([['status?', 'Still green.'], ['status?', null]]);
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, [], 'cleared by the newly appended echo');
+  });
+
+  it('REGRESSION (R-Gate 2): two identical pending sends against a contraction-plus-echoes read clear one per echo', async () => {
+    const G = loadV6Shell();
+    const pane = { lines: paneOf([['retry', 'Retried.'], ['retry', 'Retried again.']]) };
+    const releases = [];
+    const stream = G.tcV6CreateChatStream({
+      peek: async () => ({ lines: pane.lines.slice(), engine: 'claude' }),
+      send: () => new Promise((r) => releases.push(() => r({ ok: true }))),
+      onUpdate: () => {},
+      timers: manualTimers()
+    });
+    await stream.poll();
+    const a = stream.send('retry');
+    const b = stream.send('retry');
+    // The oldest exchange scrolls out in the same read as ONE echo.
+    pane.lines = paneOf([['retry', 'Retried again.'], ['retry', null]]);
+    releases.forEach((go) => go());
+    await Promise.all([a, b]);
+    assert.deepEqual(plain(stream.view()).pending, ['retry'], 'one echo clears exactly one');
+    // Another scroll-out in the same read as the second echo.
+    pane.lines = paneOf([['retry', null], ['retry', null]]);
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, [], 'the second echo clears the second');
+  });
+
+  it('a reply still streaming across reads is the same turn, not a new one', async () => {
+    const { stream, pane } = makeStream({ lines: ['> go', '⏺ Work', ...COMPOSER] });
+    await stream.poll();
+    await stream.send('go');
+    assert.deepEqual(plain(stream.view()).pending, ['go'], 'the "go" already shown is not this echo');
+    pane.lines = ['> go', '⏺ Working on it', '> go', ...COMPOSER];
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, [], 'the grown reply lines up, so only the new "go" is appended');
+  });
+
   it('a failed send among identical pending sends removes one, and the rest still wait for their echoes', async () => {
     const G = loadV6Shell();
     const pane = { lines: paneOf([]) };
@@ -382,6 +427,25 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
       const turns = plain(G.tcV6ExtractLiveTurns(['> hi', '⏺ hello', footer], 'claude', [])).turns;
       assert.deepEqual(turns, [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'hello' }], footer);
     }
+  });
+
+  it('REGRESSION (R-Gate 2): a standalone line shaped like the banner logo is content, kept wherever it appears', () => {
+    const G = loadV6Shell();
+    const lines = ['> show progress', '⏺ Progress:', '▐████ 50%', '▝▜██   25%', '▐▛███▛█   build 7'];
+    const turns = plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns;
+    assert.deepEqual(turns.at(-1), { role: 'assistant', text: 'Progress:\n▐████ 50%\n▝▜██   25%\n▐▛███▛█   build 7' },
+      'no "Claude Code v" head above them, so none is banner');
+  });
+
+  it('removes only the recognisable banner block: its head and the logo captions right under it', () => {
+    const G = loadV6Shell();
+    const lines = [...REAL_PANE.slice(0, 3), '▐████ 50%', '❯ hi', '⏺ hello'];
+    const turns = plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns;
+    assert.deepEqual(turns, [
+      { role: 'assistant', text: '▐████ 50%' },
+      { role: 'user', text: 'hi' },
+      { role: 'assistant', text: 'hello' }
+    ], 'the block ends at the banner captions; a later block-glyph line is kept');
   });
 
   it('keeps a reply that draws with block characters: only the logo-then-caption shape is chrome', () => {

@@ -3352,11 +3352,6 @@
     // its cycle hint wherever it trails a line. Seen live on the Advisor.
     /^[⏵⏸]+\s*(?:auto mode|accept edits|plan mode)\b/i,
     /\(shift\+tab to cycle\)/i,
-    // #3470: Claude Code's launch banner, three lines each opening with
-    // the quadrant-glyph logo and then a caption (version, model and
-    // plan, working directory). Only that logo-then-caption shape: a reply
-    // that opens with full-block bars ("████ 50%") still shows.
-    /^\s*[▐▝▘▗▖▛▜▙▟][\u2580-\u259F]*\s{2,}\S/,
     /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i,
     // #3355 (Operator-reported): Codex's own middle-dot status bar footer
     // ("GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly
@@ -3405,6 +3400,36 @@
     // `┃` box is also in LIVE_ENGINE_NOISE.grok, which runs first.
     /^\u2503\s*(?:◆\s+Thinking|…|$)/
   ]);
+
+  /** The first line of Claude Code's launch banner: its logo, then "Claude Code v…". */
+  const CLAUDE_BANNER_HEAD = /^\s*[\u2580-\u259F]+\s{2,}Claude Code v\d/;
+  /** A banner caption line under it: more logo glyphs, then the model, plan or working directory. */
+  const CLAUDE_BANNER_CAPTION = /^\s*[\u2580-\u259F][\u2580-\u259F\s]*\s{2,}\S/;
+
+  /**
+   * The pane's lines without Claude Code's launch banner (#3470): the
+   * logo-and-"Claude Code v…" line and the logo-led caption lines right
+   * under it (model and plan, working directory). Only that recognisable
+   * block goes; a reply line that merely opens with block characters
+   * ("▐████ 50%") is kept wherever it appears, because it has no banner
+   * head above it.
+   * @param {string[]} lines
+   * @returns {string[]}
+   */
+  function dropClaudeLaunchBanner(lines) {
+    const plainLine = (l) => String(l == null ? '' : l).replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (CLAUDE_BANNER_HEAD.test(plainLine(lines[i]))) {
+        let j = i + 1;
+        while (j < lines.length && j <= i + 2 && CLAUDE_BANNER_CAPTION.test(plainLine(lines[j]))) j++;
+        i = j - 1;
+        continue;
+      }
+      out.push(lines[i]);
+    }
+    return out;
+  }
 
   /**
    * Lines that start a tool block: what is indented under them is the
@@ -3976,7 +4001,7 @@
       replyLineLen = txt.length;
       if (isFenceDelim) inFence = !inFence;
     };
-    const linesArr = Array.isArray(lines) ? lines : [];
+    const linesArr = dropClaudeLaunchBanner(Array.isArray(lines) ? lines : []);
     linesArr.forEach((raw, idx) => {
       if (typeof raw !== 'string') return;
       // eslint-disable-next-line no-control-regex
@@ -5056,45 +5081,62 @@
     let timer = null;
     let lastSig = null;
     let awaiting = null;
-    // Each pending send waits for its OWN echo: `need` is how many matching
-    // user turns the pane must show before this send counts as echoed (the
-    // matches already in the pane when it was sent, plus earlier identical
-    // sends still pending, plus one). Older identical prompts in the
-    // scrollback therefore never clear it, and one echo clears one send.
+    // A pending send is cleared by a NEWLY APPENDED user turn that echoes
+    // it, never by one already in the pane: each read is lined up against
+    // the previous read, and only the turns after that overlap are new. A
+    // new echo clears the oldest matching pending send, one to one, so an
+    // identical prompt in the scrollback, or one scrolling out in the same
+    // read the echo arrives, never clears or strands a send.
     let pending = [];
-    /** Matching user turns per pending text at the last read, to notice scrollback dropping off. */
-    let lastCounts = new Map();
+    /** The turns the previous read showed; null until the first read. */
+    let prevTurns = null;
 
     /**
-     * How many user turns in `turns` show `text`.
-     * @param {Array<{role: string, text: string}>} turns
-     * @param {string} text
-     * @returns {number}
+     * Whether two turns are the same turn as read from the pane.
+     * @param {{role: string, text: string}} a
+     * @param {{role: string, text: string}} b
+     * @returns {boolean}
      */
-    function echoCount(turns, text) {
-      return (Array.isArray(turns) ? turns : []).filter((t) => t && t.role === 'user' && sameMessage(text, t.text)).length;
+    function sameTurn(a, b) {
+      return Boolean(a && b) && a.role === b.role && a.text === b.text;
     }
 
     /**
-     * Pair pending sends with the echoes a new read shows, one to one,
-     * oldest send first. When the pane's count for a text falls (old lines
-     * scrolled out of the read), every send waiting on that text needs that
-     * many fewer, so a lost history line never strands a send.
-     * @param {Array<{role: string, text: string}>} turns
+     * The turns appended since the previous read. The previous turns are
+     * lined up with the start of the new ones, dropping as few of the
+     * oldest as it takes (older turns scroll out of the read), and the last
+     * overlapping turn may have grown (a reply still streaming). What follows
+     * the overlap is new. With no overlap at all (a cleared pane), every
+     * turn is new.
+     * @param {Array<{role: string, text: string}>|null} before
+     * @param {Array<{role: string, text: string}>} after
+     * @returns {Array<{role: string, text: string}>}
+     */
+    function appendedTurns(before, after) {
+      if (!before) return after.slice();
+      for (let drop = 0; drop < before.length; drop++) {
+        const kept = before.slice(drop);
+        if (kept.length > after.length) continue;
+        const lines = kept.every((t, i) => sameTurn(t, after[i])
+          || (i === kept.length - 1 && t && after[i] && t.role === after[i].role
+            && String(after[i].text).startsWith(String(t.text))));
+        if (lines) return after.slice(kept.length);
+      }
+      return after.slice();
+    }
+
+    /**
+     * Clear pending sends against the user turns a read newly appended:
+     * each new echo clears the oldest pending send it matches.
+     * @param {Array<{role: string, text: string}>} turns - This read's turns
      */
     function reconcilePending(turns) {
-      const counts = new Map();
-      for (const p of pending) {
-        if (!counts.has(p.text)) counts.set(p.text, echoCount(turns, p.text));
+      for (const t of appendedTurns(prevTurns, turns)) {
+        if (!t || t.role !== 'user') continue;
+        const i = pending.findIndex((p) => sameMessage(p.text, t.text));
+        if (i !== -1) pending.splice(i, 1);
       }
-      for (const [text, count] of counts) {
-        const before = lastCounts.has(text) ? lastCounts.get(text) : count;
-        if (count < before) {
-          pending.forEach((p) => { if (p.text === text) p.need = Math.max(1, p.need - (before - count)); });
-        }
-      }
-      pending = pending.filter((p) => counts.get(p.text) < p.need);
-      lastCounts = new Map([...counts].filter(([text]) => pending.some((p) => p.text === text)));
+      prevTurns = turns.slice();
     }
     let current = { turns: [], question: null, activity: null, busy: false, pending: [], error: null };
     let inFlight = null;
@@ -5173,10 +5215,9 @@
     async function send(text) {
       const message = String(text == null ? '' : text).trim();
       if (!message) return { ok: false, error: 'Nothing to send' };
-      const already = echoCount(current.turns, message);
-      const stillPending = pending.filter((p) => p.text === message).length;
-      pending.push({ text: message, need: already + stillPending + 1 });
-      if (!lastCounts.has(message)) lastCounts.set(message, already);
+      // The echo must be measured against a read taken before the send.
+      if (prevTurns === null) await poll();
+      pending.push({ text: message });
       awaiting = { reply: latestReply(current), reads: 0 };
       publish(Object.assign({}, current, { pending: pending.map((p) => p.text), busy: true, activity: current.activity || 'Working', error: null }));
       let result = null;
