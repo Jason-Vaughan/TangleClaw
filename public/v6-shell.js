@@ -5046,7 +5046,46 @@
     let timer = null;
     let lastSig = null;
     let awaiting = null;
+    // Each pending send waits for its OWN echo: `need` is how many matching
+    // user turns the pane must show before this send counts as echoed (the
+    // matches already in the pane when it was sent, plus earlier identical
+    // sends still pending, plus one). Older identical prompts in the
+    // scrollback therefore never clear it, and one echo clears one send.
     let pending = [];
+    /** Matching user turns per pending text at the last read, to notice scrollback dropping off. */
+    let lastCounts = new Map();
+
+    /**
+     * How many user turns in `turns` show `text`.
+     * @param {Array<{role: string, text: string}>} turns
+     * @param {string} text
+     * @returns {number}
+     */
+    function echoCount(turns, text) {
+      return (Array.isArray(turns) ? turns : []).filter((t) => t && t.role === 'user' && sameMessage(text, t.text)).length;
+    }
+
+    /**
+     * Pair pending sends with the echoes a new read shows, one to one,
+     * oldest send first. When the pane's count for a text falls (old lines
+     * scrolled out of the read), every send waiting on that text needs that
+     * many fewer, so a lost history line never strands a send.
+     * @param {Array<{role: string, text: string}>} turns
+     */
+    function reconcilePending(turns) {
+      const counts = new Map();
+      for (const p of pending) {
+        if (!counts.has(p.text)) counts.set(p.text, echoCount(turns, p.text));
+      }
+      for (const [text, count] of counts) {
+        const before = lastCounts.has(text) ? lastCounts.get(text) : count;
+        if (count < before) {
+          pending.forEach((p) => { if (p.text === text) p.need = Math.max(1, p.need - (before - count)); });
+        }
+      }
+      pending = pending.filter((p) => counts.get(p.text) < p.need);
+      lastCounts = new Map([...counts].filter(([text]) => pending.some((p) => p.text === text)));
+    }
     let current = { turns: [], question: null, activity: null, busy: false, pending: [], error: null };
     let inFlight = null;
 
@@ -5099,7 +5138,7 @@
       const live = extractLiveTurns(res.lines, engine, []);
       const turns = Array.isArray(live.turns) ? live.turns : [];
       // A pending message leaves the list once the pane shows it.
-      pending = pending.filter((text) => !turns.some((t) => t && t.role === 'user' && sameMessage(text, t.text)));
+      reconcilePending(turns);
       let activity = live.activity || null;
       if (awaiting) {
         if (activity || latestReply(live) !== awaiting.reply || awaiting.reads >= AWAIT_REPLY_POLLS) {
@@ -5111,7 +5150,7 @@
       }
       return publish({
         turns, question: live.question || null, activity, busy: Boolean(activity) || pending.length > 0,
-        pending: pending.slice(), error: null
+        pending: pending.map((p) => p.text), error: null
       });
     }
 
@@ -5124,9 +5163,12 @@
     async function send(text) {
       const message = String(text == null ? '' : text).trim();
       if (!message) return { ok: false, error: 'Nothing to send' };
-      pending.push(message);
+      const already = echoCount(current.turns, message);
+      const stillPending = pending.filter((p) => p.text === message).length;
+      pending.push({ text: message, need: already + stillPending + 1 });
+      if (!lastCounts.has(message)) lastCounts.set(message, already);
       awaiting = { reply: latestReply(current), reads: 0 };
-      publish(Object.assign({}, current, { pending: pending.slice(), busy: true, activity: current.activity || 'Working', error: null }));
+      publish(Object.assign({}, current, { pending: pending.map((p) => p.text), busy: true, activity: current.activity || 'Working', error: null }));
       let result = null;
       try {
         result = await opts.send(message);
@@ -5134,11 +5176,12 @@
         result = { ok: false, error: err && err.message ? err.message : 'The message was not sent' };
       }
       if (!result || result.ok !== true) {
-        const i = pending.lastIndexOf(message);
-        if (i !== -1) pending.splice(i, 1);
+        for (let i = pending.length - 1; i >= 0; i--) {
+          if (pending[i].text === message) { pending.splice(i, 1); break; }
+        }
         awaiting = null;
         const error = (result && result.error) || 'The message was not sent';
-        publish(Object.assign({}, current, { pending: pending.slice(), busy: pending.length > 0, activity: null, error }));
+        publish(Object.assign({}, current, { pending: pending.map((p) => p.text), busy: pending.length > 0, activity: null, error }));
         return { ok: false, error };
       }
       await poll();

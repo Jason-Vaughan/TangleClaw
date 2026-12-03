@@ -247,6 +247,107 @@ describe('tcV6CreateChatStream — send and settle', () => {
   });
 });
 
+describe('tcV6CreateChatStream — one pending send per echo, never an older identical line (#3470, R-Gate)', () => {
+  /** The composer box that closes every pane below. */
+  const COMPOSER = ['╭──────────────────────────────────╮', '│ >                                │', '╰──────────────────────────────────╯'];
+
+  /**
+   * A pane of exchanges: each `[prompt, reply|null]` in order.
+   * @param {Array<[string, (string|null)]>} exchanges
+   * @returns {string[]}
+   */
+  function paneOf(exchanges) {
+    const lines = [];
+    for (const [prompt, reply] of exchanges) {
+      lines.push(`> ${prompt}`);
+      if (reply) lines.push(`⏺ ${reply}`);
+    }
+    return lines.concat(COMPOSER);
+  }
+
+  it('REGRESSION: an identical prompt already in the scrollback does not clear a new send before its own echo', async () => {
+    const { stream, pane } = makeStream({ lines: paneOf([['status?', 'All green.']]) });
+    await stream.poll();
+    await stream.send('status?');
+    assert.deepEqual(plain(stream.view()).pending, ['status?'], 'still pending: the old "status?" is history, not this echo');
+    pane.lines = paneOf([['status?', 'All green.'], ['status?', null]]);
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, [], 'its own echo clears it');
+  });
+
+  it('REGRESSION: sequential identical sends each wait for their own echo', async () => {
+    const { stream, pane } = makeStream({ lines: paneOf([['ok', 'Noted.']]) });
+    await stream.poll();
+    await stream.send('ok');
+    pane.lines = paneOf([['ok', 'Noted.'], ['ok', 'Noted again.']]);
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, []);
+    await stream.send('ok');
+    assert.deepEqual(plain(stream.view()).pending, ['ok'], 'the second send is not cleared by the first one\'s echo');
+    pane.lines = paneOf([['ok', 'Noted.'], ['ok', 'Noted again.'], ['ok', null]]);
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, []);
+  });
+
+  it('REGRESSION: identical sends pending at the same time clear one per echo, against prior identical scrollback', async () => {
+    const G = loadV6Shell();
+    const pane = { lines: paneOf([['retry', 'Retried.']]) };
+    const releases = [];
+    const stream = G.tcV6CreateChatStream({
+      peek: async () => ({ lines: pane.lines.slice(), engine: 'claude' }),
+      // Both sends stay in flight until released, so both are pending at once.
+      send: () => new Promise((r) => releases.push(() => r({ ok: true }))),
+      onUpdate: () => {},
+      timers: manualTimers()
+    });
+    await stream.poll();
+    const a = stream.send('retry');
+    const b = stream.send('retry');
+    assert.deepEqual(plain(stream.view()).pending, ['retry', 'retry']);
+    pane.lines = paneOf([['retry', 'Retried.'], ['retry', null]]);
+    releases.forEach((go) => go());
+    await Promise.all([a, b]);
+    assert.deepEqual(plain(stream.view()).pending, ['retry'], 'one echo clears exactly one of the two');
+    pane.lines = paneOf([['retry', 'Retried.'], ['retry', null], ['retry', null]]);
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, [], 'the second echo clears the second');
+  });
+
+  it('an older identical line scrolling out of the read neither strands a send nor clears it early', async () => {
+    const { stream, pane } = makeStream({ lines: paneOf([['go', 'Went.'], ['go', 'Went again.']]) });
+    await stream.poll();
+    await stream.send('go');
+    // The oldest "go" scrolls out with no echo yet: still pending.
+    pane.lines = paneOf([['go', 'Went again.']]);
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, ['go'], 'losing history is not an echo');
+    // Now the echo arrives while the window still lacks the oldest line.
+    pane.lines = paneOf([['go', 'Went again.'], ['go', null]]);
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, [], 'the echo still clears it');
+  });
+
+  it('a failed send among identical pending sends removes one, and the rest still wait for their echoes', async () => {
+    const G = loadV6Shell();
+    const pane = { lines: paneOf([]) };
+    let call = 0;
+    const stream = G.tcV6CreateChatStream({
+      peek: async () => ({ lines: pane.lines.slice(), engine: 'claude' }),
+      send: async () => (++call === 1 ? { ok: false, error: 'busy' } : { ok: true }),
+      onUpdate: () => {},
+      timers: manualTimers()
+    });
+    await stream.poll();
+    await stream.send('again');
+    assert.deepEqual(plain(stream.view()).pending, [], 'the failed one is gone');
+    await stream.send('again');
+    assert.deepEqual(plain(stream.view()).pending, ['again']);
+    pane.lines = paneOf([['again', null]]);
+    await stream.poll();
+    assert.deepEqual(plain(stream.view()).pending, []);
+  });
+});
+
 describe('tcV6ChatStreamMarkup — the session chat\'s own bubbles (#3470)', () => {
   it('draws turns with the live-turn markup, then pending messages, then the busy note', () => {
     const G = loadV6Shell();
