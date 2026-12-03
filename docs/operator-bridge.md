@@ -1213,8 +1213,10 @@ are never metered. `maxInboundLength`, when above `0`, refuses a longer peer mes
 is accepted (`413 ADVISORY_INBOUND_TOO_LONG`), whether or not metering is on.
 
 Cost is estimated only from a rate the operator set for the model that answered. There are no
-built-in prices. A turn by a model with no rate has a `null` estimate. A turn answered by the
-engine's default model is keyed `<engine>:default`.
+built-in prices. A turn by a model with no rate has a `null` estimate. A turn whose model was not
+reported, including one answered by the engine's own default because no model is pinned for the
+Advisor, is recorded with `model_used` null and is never priced: a rate matches only a model the
+Advisor actually reported. Pin the Advisor's model to have its turns priced.
 
 | Route | Does |
 |---|---|
@@ -1223,10 +1225,12 @@ engine's default model is keyed `<engine>:default`.
 | `POST /api/bridge/operator/advisory-rates` | `{model, inputPer1kUsd, outputPer1kUsd}` sets a model's USD rate per 1,000 tokens; `{model, clear: true}` removes it. `400 BAD_ADVISORY_RATE`. |
 | `POST /api/bridge/operator/advisory-override` | `{authorId, duration}`: `1h`, `2h`, `rest-of-day` (to the next UTC midnight) or `clear`. While live, the peer's turns are recorded but cost nothing. `400 ADVISORY_PEER_UNKNOWN` for an id on neither advisory list. |
 | `POST /api/bridge/operator/advisory-credits` | `{authorId, credits}`: adds prepaid credit, a whole number from 1 to 100,000. Answers the new balance. |
-| `GET /api/bridge/operator/advisory-usage` | `?day=YYYY-MM-DD` (today, UTC, when absent): the policy, the rates, and per peer with usage that day, prepaid credit or a live override: prompts, input and output tokens, credits burned, prepaid credit spent, the free prompts and tokens left (`null` where uncapped), the balance, the live override, and `estimatedCostUsd` with `unpricedTurns` counting the turns it leaves out. `400 BAD_ADVISORY_DAY`. |
+| `GET /api/bridge/operator/advisory-usage` | `?day=YYYY-MM-DD` (today, UTC, when absent): the policy, the rates, and per peer with usage that day, prepaid credit or a live override: prompts, input and output tokens, credits burned, prepaid credit spent, the free prompts and tokens left (`null` where uncapped), the balance, the live override, and `estimatedCostUsd` with `unpricedTurns` counting the turns it leaves out. `400 BAD_ADVISORY_DAY`, refused unaudited like every other refusal. A read that answers is audited (`advisory-usage-read`), since it discloses each peer's usage. |
 
-Each write is audited by operation (`advisory-metering`, `advisory-rate-set`, `advisory-rate-clear`,
-`advisory-override-set`, `advisory-override-clear`, `advisory-credit-grant`), never with a peer's id.
+Each write, and each usage read, is audited by operation (`advisory-metering`, `advisory-rate-set`,
+`advisory-rate-clear`, `advisory-override-set`, `advisory-override-clear`, `advisory-credit-grant`,
+`advisory-usage-read`), never with a peer's id. Each advisory list refuses an id it names twice,
+and an id named in both lists.
 The dashboard controls for these routes follow in a later change.
 
 ## Storage

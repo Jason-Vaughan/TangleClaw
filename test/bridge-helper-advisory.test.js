@@ -379,7 +379,7 @@ describe('the advisory surface in a separate advisory server, and its permitted 
     assert.deepEqual(replies, [REFUSAL_TEXT.ADVISORY_INBOUND_TOO_LONG]);
   });
 
-  it('config: an optional advisory server and a separate bot list, each checked, and an id never both a person and a bot, nor the operator', () => {
+  it('config: an optional advisory server and a separate bot list, each checked, each id named once, never both a person and a bot, nor the operator', () => {
     const base = { baseUrl: 'http://127.0.0.1:3102', ...IDS, advisoryChannelId: ADVISORY_ID };
     const v = config.writeConfig(file(), base);
     assert.deepEqual([v.advisoryGuildId, v.advisoryBotAuthorIds], [null, []], 'absent fields default to the operator\'s guild and no bots');
@@ -391,6 +391,8 @@ describe('the advisory surface in a separate advisory server, and its permitted 
     refused({ advisoryGuildId: 'not a snowflake' }, 'advisoryGuildId');
     refused({ advisoryBotAuthorIds: ['not a snowflake'] }, 'advisoryBotAuthorIds');
     refused({ advisoryAuthorIds: [PEER_BOT_ID], advisoryBotAuthorIds: [PEER_BOT_ID] }, 'advisoryBotAuthorIds');
+    refused({ advisoryAuthorIds: [PEER_HUMAN_ID, PEER_HUMAN_ID] }, 'advisoryAuthorIds');
+    refused({ advisoryBotAuthorIds: [PEER_BOT_ID, PEER_BOT_ID] }, 'advisoryBotAuthorIds');
     refused({ advisoryBotAuthorIds: [IDS.authorId] }, 'advisoryBotAuthorIds');
   });
 });

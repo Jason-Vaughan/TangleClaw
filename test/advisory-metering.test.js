@@ -271,7 +271,7 @@ describe('lib/advisory-metering.js: the rules (#3512)', () => {
     assert.equal(metering.parseRate(null), null);
     assert.ok(metering.normalizeRate({ model: 'has space', inputPer1kUsd: 1, outputPer1kUsd: 1 }).error);
     assert.ok(metering.normalizeRate({ model: 'model-a', inputPer1kUsd: -1, outputPer1kUsd: 1 }).error);
-    assert.ok(metering.MODEL_KEY.test('claude:default'), 'an engine\'s default model has a rate key too');
+    assert.ok(metering.MODEL_KEY.test('provider/model-a:latest'), 'a model name with a provider and a tag fits a rate key');
   });
 });
 
@@ -390,7 +390,7 @@ describe('lib/bridge-gateway.js: metering applied before any engine call (#3512)
     assert.deepEqual(ledger().map((r) => r.usage_day), ['2026-12-02', '2026-12-03']);
   });
 
-  it('prices a turn only by a rate the operator set for the model that answered, with the engine default keyed as <engine>:default', async () => {
+  it('prices a turn only by a rate the operator set for the model the Advisor reported', async () => {
     fakeAdvisor({ model: 'model-a' });
     meter({});
     api.routeFor('POST', '/api/bridge/operator/advisory-rates').handler({ body: { model: 'model-a', inputPer1kUsd: 1, outputPer1kUsd: 2 } }, OPERATOR);
@@ -398,9 +398,20 @@ describe('lib/bridge-gateway.js: metering applied before any engine call (#3512)
     const priced = ledger()[0];
     assert.equal(priced.model_used, 'model-a');
     assert.equal(priced.estimated_cost_usd, metering.estimateCostUsd({ inputPer1k: 1, outputPer1k: 2 }, priced.input_tokens, priced.output_tokens));
-    fakeAdvisor({ model: null });
+  });
+
+  it('never invents a model for a turn the engine\'s default answered: unknown and unpriced, even with a rate set under the engine\'s name', async () => {
+    // The Advisor names its engine but no model: nothing was pinned, so the
+    // engine's own default answered and nothing reported which model that was.
+    fakeAdvisor({ engineId: 'claude', model: null });
+    meter({});
+    for (const model of ['claude:default', 'claude']) {
+      api.routeFor('POST', '/api/bridge/operator/advisory-rates').handler({ body: { model, inputPer1kUsd: 5, outputPer1kUsd: 5 } }, OPERATOR);
+    }
     await says(PEER);
-    assert.deepEqual([ledger()[1].model_used, ledger()[1].estimated_cost_usd], ['claude:default', null], 'no rate, no estimate');
+    assert.deepEqual([ledger()[0].model_used, ledger()[0].estimated_cost_usd], [null, null]);
+    assert.equal(api.routeFor('GET', '/api/bridge/operator/advisory-usage').handler({ query: {} }, OPERATOR).body.authors[0].unpricedTurns, 1,
+      'and the usage read counts it as unpriced');
   });
 
   it('tolerates a turn result with no engine or model at all: it is still recorded and posted, unpriced', async () => {
@@ -541,6 +552,18 @@ describe('lib/bridge-api.js: the operator\'s advisory metering routes (#3512)', 
     assert.equal(post('advisory-credits', { authorId: PEER, credits: 50 }).body.bonusCredits, 60, 'grants add up and never expire');
   });
 
+  it('audits a usage read that answers, by operation and day, never a peer\'s id, and leaves a refused one unaudited like every refusal', () => {
+    post('advisory-credits', { authorId: PEER, credits: 10 });
+    const before = auditRows().length;
+    assert.equal(usage({ day: 'yesterday' }).body.code, 'BAD_ADVISORY_DAY');
+    assert.equal(auditRows().length, before, 'a refused read writes nothing');
+    assert.equal(usage({ day: '2026-12-02' }).status, 200);
+    const read = auditRows().at(-1);
+    assert.equal(read.op, 'advisory-usage-read');
+    assert.deepEqual(JSON.parse(read.detail_json), { day: '2026-12-02', peers: 1, user: OPERATOR.user });
+    assert.ok(!read.detail_json.includes(PEER));
+  });
+
   it('audits every change by operation alone: never a peer\'s id', () => {
     post('advisory-metering', { enabled: true });
     post('advisory-credits', { authorId: PEER, credits: 10 });
@@ -577,7 +600,13 @@ describe('lib/bridge-api.js: the operator\'s advisory metering routes (#3512)', 
     assert.equal(set.status, 200, JSON.stringify(set.body));
     assert.deepEqual([set.body.allowlist.advisorySpaceId, set.body.allowlist.advisoryBotAuthorIds, set.body.allowlist.advisoryEnabled],
       [ADVISORY_SPACE, [BOT], true], 'a bot-only advisory surface is a valid one');
-    assert.equal(post('advisory-allowlist', { advisoryAuthorIds: [BOT], advisoryBotAuthorIds: [BOT] }).body.code, 'BAD_ALLOWLIST');
+    assert.equal(post('advisory-allowlist', { advisoryAuthorIds: [BOT], advisoryBotAuthorIds: [BOT] }).body.code, 'BAD_ALLOWLIST', 'in both lists');
+    const twice = post('advisory-allowlist', { advisoryAuthorIds: [PEER, PEER] });
+    assert.deepEqual([twice.status, twice.body.code], [400, 'BAD_ALLOWLIST'], 'a person named twice');
+    assert.match(twice.body.error, /advisoryAuthorIds may not name an id twice/);
+    const botTwice = post('advisory-allowlist', { advisoryBotAuthorIds: [BOT, BOT] });
+    assert.match(botTwice.body.error, /advisoryBotAuthorIds may not name an id twice/, 'a bot named twice');
+    assert.deepEqual(gateway.allowlist().advisoryBotAuthorIds, [BOT], 'nothing of a refused change was stored');
     assert.equal(post('advisory-allowlist', { advisoryBotAuthorIds: [ALLOWED.authorId] }).body.code, 'BAD_ALLOWLIST');
     assert.equal(post('advisory-allowlist', { advisorySpaceId: 'not a chat id!' }).body.code, 'BAD_ALLOWLIST');
     const cleared = post('advisory-allowlist', { advisorySpaceId: null });
