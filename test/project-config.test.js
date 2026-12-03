@@ -175,3 +175,122 @@ describe('project-config — load refusal boundary (#1289)', () => {
     assert.equal(called, false);
   });
 });
+
+describe('project-config — Aider settings block (#3436)', () => {
+  const FULL = {
+    apiBase: 'http://monad:11434',
+    model: 'ollama_chat/deepseek-r1:32b',
+    editorModel: 'ollama_chat/qwen2.5-coder:32b-instruct-q8_0',
+    editorEditFormat: 'editor-diff',
+    architect: true,
+    numCtx: 65536,
+    agenticShim: true
+  };
+
+  it('accepts every documented key with a valid value, and null for the whole block or any key', () => {
+    assert.equal(projectConfig.aiderSettingsProblem(FULL), null);
+    assert.equal(projectConfig.aiderSettingsProblem(null), null);
+    for (const key of projectConfig.AIDER_SETTINGS_KEYS) {
+      assert.equal(projectConfig.aiderSettingsProblem({ [key]: null }), null, key);
+    }
+    assert.deepEqual([...projectConfig.AIDER_SETTINGS_KEYS].sort(), Object.keys(FULL).sort());
+  });
+
+  it('refuses a block that is not a plain object', () => {
+    for (const bad of [[], 'x', 7, true]) {
+      assert.match(projectConfig.aiderSettingsProblem(bad), /must be an object/);
+    }
+  });
+
+  it('refuses unknown keys, including prototype-polluting ones as JSON.parse produces them', () => {
+    assert.match(projectConfig.aiderSettingsProblem({ weakModel: 'x' }), /unknown setting "weakModel"/);
+    // The agent toggle's interoperable name is agenticShim (the Aider engine
+    // integration reads aiderSettings.agenticShim); no alias is accepted.
+    assert.match(projectConfig.aiderSettingsProblem({ agentInterpreter: true }), /unknown setting "agentInterpreter"/);
+    const proto = JSON.parse('{"__proto__": {"polluted": true}}');
+    assert.match(projectConfig.aiderSettingsProblem(proto), /unknown setting "__proto__"/);
+    assert.match(projectConfig.aiderSettingsProblem({ constructor: 'x' }), /unknown setting "constructor"/);
+    assert.equal({}.polluted, undefined);
+  });
+
+  it('refuses a wrongly typed or out-of-range value for each key', () => {
+    const cases = [
+      ['apiBase', 'not a url'], ['apiBase', 'ftp://monad:11434'], ['apiBase', 'http://u:p@monad:11434'],
+      ['apiBase', 'http://monad:11434\nx'], ['apiBase', ''],
+      ['model', 'has space'], ['model', ''], ['model', 'a'.repeat(257)], ['model', 42],
+      ['editorModel', 'line\nbreak'],
+      ['editorEditFormat', 'whole'], ['editorEditFormat', true],
+      ['architect', 'true'], ['agenticShim', 1],
+      ['numCtx', 1024], ['numCtx', 2000000], ['numCtx', 65536.5], ['numCtx', '65536']
+    ];
+    for (const [key, value] of cases) {
+      assert.ok(projectConfig.aiderSettingsProblem({ [key]: value }),
+        `${key}=${JSON.stringify(value)} must be refused`);
+    }
+  });
+
+  it('merges an update onto the stored block: named keys change, null removes, unnamed keys survive', () => {
+    const stored = { model: 'old', weakModel: 'kept-by-hand', numCtx: 32768 };
+    const merged = projectConfig.mergeAiderSettings(stored, { model: 'new', numCtx: null, architect: true });
+    assert.deepEqual(merged, { model: 'new', weakModel: 'kept-by-hand', architect: true });
+    assert.deepEqual(stored, { model: 'old', weakModel: 'kept-by-hand', numCtx: 32768 }, 'stored is not mutated');
+  });
+
+  it('returns null when the merge leaves nothing, or the update clears the block', () => {
+    assert.equal(projectConfig.mergeAiderSettings({ model: 'x' }, { model: null }), null);
+    assert.equal(projectConfig.mergeAiderSettings({ model: 'x' }, null), null);
+    assert.deepEqual(projectConfig.mergeAiderSettings(undefined, { model: 'x' }), { model: 'x' });
+    assert.deepEqual(projectConfig.mergeAiderSettings('garbage', { model: 'x' }), { model: 'x' });
+  });
+
+  it('reads back only known keys whose values still validate', () => {
+    const config = { rules: { extensions: { aider: { ...FULL, weakModel: 'w', numCtx: 'bad' } } } };
+    const expected = { ...FULL };
+    delete expected.numCtx;
+    assert.deepEqual(projectConfig.resolveAiderSettings(config), expected);
+    assert.equal(projectConfig.resolveAiderSettings({ rules: { extensions: {} } }), null);
+    assert.equal(projectConfig.resolveAiderSettings({ rules: { extensions: { aider: [] } } }), null);
+    assert.equal(projectConfig.resolveAiderSettings(projectConfig.DEFAULT_PROJECT_CONFIG), null);
+  });
+
+  it('has no default entry, so a project that never configured Aider carries no block', () => {
+    assert.equal(Object.prototype.hasOwnProperty.call(
+      projectConfig.DEFAULT_PROJECT_CONFIG.rules.extensions, projectConfig.AIDER_EXTENSION_KEY), false);
+  });
+
+  it('keeps a saved block across load(), which merges it over the defaults', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-aider-cfg-'));
+    try {
+      fs.mkdirSync(path.join(dir, '.tangleclaw'));
+      fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'),
+        JSON.stringify({ rules: { extensions: { docsParity: true, aider: FULL } } }));
+      const loaded = projectConfig.load(dir);
+      assert.deepEqual(loaded.rules.extensions.aider, FULL);
+      assert.equal(loaded.rules.extensions.docsParity, true);
+      assert.deepEqual(projectConfig.resolveAiderSettings(loaded), FULL);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('project-config — Aider block consistency (#3436, PRR-A B1)', () => {
+  it('refuses an edit format with no editor model, and accepts it with one', () => {
+    const p = projectConfig.aiderSettingsConsistencyProblem;
+    assert.match(p({ editorEditFormat: 'udiff' }), /editorEditFormat needs an editorModel/);
+    assert.match(p({ editorEditFormat: 'udiff', editorModel: null }), /needs an editorModel/);
+    assert.match(p({ editorEditFormat: 'udiff', editorModel: '   ' }), /needs an editorModel/);
+    assert.equal(p({ editorEditFormat: 'udiff', editorModel: 'ollama_chat/x:1' }), null);
+    assert.equal(p({ editorModel: 'ollama_chat/x:1' }), null, 'an editor model alone is fine');
+    assert.equal(p({ model: 'm' }), null);
+    assert.equal(p(null), null, 'no block is consistent');
+  });
+
+  it('judges the merged result, so clearing the editor model under a stored format is caught', () => {
+    const stored = { editorModel: 'ollama_chat/x:1', editorEditFormat: 'udiff' };
+    const merged = projectConfig.mergeAiderSettings(stored, { editorModel: null });
+    assert.match(projectConfig.aiderSettingsConsistencyProblem(merged), /needs an editorModel/);
+    const both = projectConfig.mergeAiderSettings(stored, { editorModel: null, editorEditFormat: null });
+    assert.equal(projectConfig.aiderSettingsConsistencyProblem(both), null);
+  });
+});

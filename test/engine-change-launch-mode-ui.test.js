@@ -61,6 +61,18 @@ function functionSource(src, decl) {
   return src.slice(start, src.indexOf('\n}\n', start) + 2);
 }
 
+/**
+ * The Aider card's two save helpers, the real ones from public/ui.js (#3436).
+ * doSaveSettings calls both; with no card element in a sandbox they read
+ * nothing and send nothing, exactly as the browser does on any other engine.
+ * @param {string} src - public/ui.js source
+ * @returns {string} Both functions' source
+ */
+function aiderCardSaveSource(src) {
+  return ['function readAiderSettingsForm(', 'function aiderSettingsPatch(']
+    .map((decl) => functionSource(src, decl)).join('\n');
+}
+
 describe('#2189 — the settings modal and an engine change', () => {
   let helpers;
   let ui;
@@ -244,10 +256,12 @@ describe('#2189 — the settings modal and an engine change', () => {
         tcLaunchModePatch: helpers.tcLaunchModePatch,
         tcResolveEngineProfile: helpers.tcResolveEngineProfile,
         collectWrapSectionsSelection: () => undefined,
+        // #3436: the modal-open Aider baseline; none on these engines.
+        settingsAiderBaseline: null,
         openBypassHiddenModal() { assert.fail('no confirmation is expected for a reset to the default mode'); }
       };
       vm.createContext(ctx);
-      vm.runInContext(`${functionSource(ui, 'async function doSaveSettings(')}; this.run = doSaveSettings;`, ctx);
+      vm.runInContext(`${functionSource(ui, 'async function doSaveSettings(')}; ${aiderCardSaveSource(ui)}; this.run = doSaveSettings;`, ctx);
       await ctx.run();
       assert.equal(sent.length, 1, 'the save must have been submitted');
       return JSON.parse(JSON.stringify(sent[0]));
@@ -327,6 +341,8 @@ describe('#2189 — the settings modal and an engine change', () => {
         tcLaunchModePatch: helpers.tcLaunchModePatch,
         tcResolveEngineProfile: helpers.tcResolveEngineProfile,
         collectWrapSectionsSelection: () => undefined,
+        // #3436: the modal-open Aider baseline; none on these engines.
+        settingsAiderBaseline: null,
         openBypassHiddenModal(body, mode, modeConfig) {
           confirmed = true;
           assert.equal(mode, 'bypassPermissions');
@@ -334,7 +350,7 @@ describe('#2189 — the settings modal and an engine change', () => {
         }
       };
       vm.createContext(ctx);
-      vm.runInContext(`${functionSource(ui, 'async function doSaveSettings(')}; this.run = doSaveSettings;`, ctx);
+      vm.runInContext(`${functionSource(ui, 'async function doSaveSettings(')}; ${aiderCardSaveSource(ui)}; this.run = doSaveSettings;`, ctx);
       await ctx.run();
       assert.equal(confirmed, true, 'the eyes-open guard must fire for a connection-backed engine too');
     });

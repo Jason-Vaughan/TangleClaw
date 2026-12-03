@@ -951,10 +951,16 @@ describe('settings modal save: the keep toggle (#1708)', () => {
       // send, and a stand-in here would let the two drift apart unnoticed.
       tcLaunchModePatch: require('./_api-helper-globals')().tcLaunchModePatch,
       collectWrapSectionsSelection: () => undefined,
+      // #3436: the modal-open Aider baseline; none on these engines.
+      settingsAiderBaseline: null,
       openBypassHiddenModal() {}
     };
     vm.createContext(sandbox);
-    vm.runInContext(`${fn}; this.run = doSaveSettings;`, sandbox);
+    // The Aider card's real save helpers (#3436): with no card element they
+    // read nothing and send nothing, as the browser does on this engine.
+    const aider = ['function readAiderSettingsForm(', 'function aiderSettingsPatch(']
+      .map((decl) => liftDeclaration(UI_SRC, decl)).join('\n');
+    vm.runInContext(`${fn}\n${aider}; this.run = doSaveSettings;`, sandbox);
     await sandbox.run();
     return JSON.parse(JSON.stringify(sent[0]));
   }
