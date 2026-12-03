@@ -4602,6 +4602,24 @@ describe('sessions', () => {
       assert.equal(created.env.AIDER_NUM_CTX, '65536');
     });
 
+    it('hands a generic OpenAI-compatible apiBase to the interpreter as --api-base, with no Ollama env', () => {
+      const created = launchCaptured({
+        rules: { extensions: { aider: { apiBase: 'http://router:4000/v1', model: 'deepseek-v3', editorModel: 'ollama_chat/stale' } } }
+      }, { launchMode: 'yesAlways' }, { scriptPresent: true });
+      assert.ok(created.command.includes(`python3 '${SCRIPT}' --model 'deepseek-v3' --api-base 'http://router:4000/v1'`), created.command);
+      assert.ok(!created.command.includes('--editor-model'), 'architect is off, so the saved editor model is not sent');
+      assert.ok(!('OLLAMA_API_BASE' in created.env));
+      assert.ok(!('AIDER_NUM_CTX' in created.env));
+    });
+
+    it('runs the interpreter on Ollama\'s canonical default endpoint when no base is configured', () => {
+      const created = launchCaptured({ rules: { extensions: { aider: { model: 'ollama_chat/a', numCtx: 16384 } } } },
+        { launchMode: 'yesAlways' }, { scriptPresent: true });
+      assert.ok(created.command.includes(`python3 '${SCRIPT}' --model 'ollama_chat/a' --ollama-api-base 'http://localhost:11434'`), created.command);
+      assert.equal(created.env.AIDER_NUM_CTX, '16384');
+      assert.ok(!('OLLAMA_API_BASE' in created.env), 'the default goes as argv; OLLAMA_API_BASE stays explicit-only');
+    });
+
     it('falls back to aider --yes-always when the interpreter script is absent', () => {
       const created = launchCaptured({ rules: { extensions: { aider: { model: 'ollama_chat/a' } } } }, { launchMode: 'yesAlways' });
       assert.ok(!created.command.includes('tc-aider-agent.py'));

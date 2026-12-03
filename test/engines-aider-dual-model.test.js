@@ -164,9 +164,9 @@ describe('aider dual-model config and launch (#3435)', () => {
       });
 
       it(`${label}: the interpreter gets neither editor args nor an editor-derived AIDER_NUM_CTX`, () => {
-        const r = resolvePresent(withAider({ ...stale, architect, numCtx: 16384 }), aider, 'yesAlways');
+        const r = resolvePresent(withAider({ ...stale, architect, numCtx: 16384, apiBase: 'http://router:4000/v1' }), aider, 'yesAlways');
         assert.ok(r.interpreter);
-        assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'deepseek-v3'"]);
+        assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'deepseek-v3'", '--api-base', "'http://router:4000/v1'"]);
         assert.deepEqual(r.env, {});
       });
     }
@@ -264,46 +264,146 @@ describe('aider dual-model config and launch (#3435)', () => {
       }
     });
 
-    // PRR-B B1, round 2 (Arc correction): an Ollama model with no base runs on
-    // Ollama's default endpoint, and the interpreter still needs its context.
-    describe('default-endpoint Ollama (no ollamaApiBase / apiBase)', () => {
-      it('exports the numCtx override for an Ollama primary model, and no OLLAMA_API_BASE', () => {
-        const r = resolvePresent(withAider({ model: 'ollama_chat/a', numCtx: 32768 }), aider, 'yesAlways');
-        assert.ok(r.interpreter);
-        assert.deepEqual(r.env, { AIDER_NUM_CTX: '32768' });
+    // PRR-B round 2 + Arc decision on #3521: an active Ollama main model with no
+    // configured base keeps the interpreter on Ollama's default endpoint, handed
+    // over explicitly as --ollama-api-base (the interpreter has no default of its
+    // own; #3520 line 710 exits without one). Never synthesized otherwise.
+    describe('no configured endpoint', () => {
+      for (const [label, settings, numCtx] of [
+        ['ollama_chat main, numCtx override', { model: 'ollama_chat/a', numCtx: 32768 }, '32768'],
+        ['ollama/ main, default numCtx', { model: 'ollama/a' }, '65536'],
+        ['Ollama main with stale editor fields', { model: 'ollama_chat/a', editorModel: 'deepseek-v3', editorEditFormat: 'diff' }, '65536']
+      ]) {
+        it(`${label}: canonical local endpoint + interpreter + AIDER_NUM_CTX`, () => {
+          const r = resolvePresent(withAider(settings), aider, 'yesAlways');
+          assert.ok(r.interpreter, r.reason);
+          assert.deepEqual(r.interpreter.args.slice(-2), ['--ollama-api-base', "'http://localhost:11434'"]);
+          assert.ok(!r.interpreter.args.includes('--api-base'));
+          assert.ok(!r.interpreter.args.includes('--editor-model'));
+          assert.deepEqual(r.env, { AIDER_NUM_CTX: numCtx }, 'OLLAMA_API_BASE stays explicit-only; the default goes as argv');
+        });
+      }
+
+      it('is never synthesized for a non-Ollama main model: plain Aider with a reason', () => {
+        for (const settings of [{ model: 'deepseek-v3' }, { architect: true, model: 'deepseek-v3', editorModel: 'ollama_chat/e' }]) {
+          const r = resolvePresent(withAider(settings), aider, 'yesAlways');
+          assert.equal(r.interpreter, null, JSON.stringify(settings));
+          assert.match(r.reason, /needs a model endpoint: set ollamaApiBase .* or apiBase/);
+          assert.equal(r.env.AIDER_NUM_CTX, undefined);
+        }
       });
 
-      it('exports the 65536 default when numCtx is unset', () => {
-        const r = resolvePresent(withAider({ model: 'ollama/a' }), aider, 'yesAlways');
-        assert.deepEqual(r.env, { AIDER_NUM_CTX: '65536' });
+      it('never replaces a configured base that failed its check', () => {
+        for (const settings of [
+          { model: 'ollama_chat/a', ollamaApiBase: 'not a url' },
+          { model: 'ollama_chat/a', apiBase: 'router:4000' },
+          { model: 'ollama_chat/a', apiBase: 'http://u:p@gpu:11434' }
+        ]) {
+          const r = resolvePresent(withAider(settings), aider, 'yesAlways');
+          assert.equal(r.interpreter, null, JSON.stringify(settings));
+          assert.ok(!/localhost/.test(r.reason || ''));
+        }
       });
 
-      it('counts an Ollama editor model alone, when architect sends it', () => {
-        const r = resolvePresent(withAider({ architect: true, model: 'deepseek-v3', editorModel: 'ollama_chat/e', numCtx: 16384 }), aider, 'yesAlways');
-        assert.ok(r.interpreter);
-        assert.deepEqual(r.env, { AIDER_NUM_CTX: '16384' });
-      });
-
-      it('ignores a saved Ollama editor model that architect off does not send', () => {
-        const r = resolvePresent(withAider({ model: 'deepseek-v3', editorModel: 'ollama_chat/e', numCtx: 16384 }), aider, 'yesAlways');
-        assert.ok(r.interpreter);
-        assert.deepEqual(r.env, {});
-      });
-
-      it('applies the interpreter\'s 2048 floor here too', () => {
-        const r = resolvePresent(withAider({ model: 'ollama_chat/a', numCtx: 1024 }), aider, 'yesAlways');
-        assert.equal(r.interpreter, null);
-        assert.match(r.reason, /below the interpreter's minimum of 2048/);
-      });
-
-      it('exports nothing for an all-non-Ollama launch', () => {
-        const r = resolvePresent(withAider({ model: 'deepseek-v3', editorModel: 'qwen2.5-coder-32b-instruct', numCtx: 32768 }), aider, 'yesAlways');
-        assert.ok(r.interpreter);
-        assert.deepEqual(r.env, {});
+      it('a configured apiBase supplies the route: no default Ollama base', () => {
+        // With an Ollama main model, apiBase is the Ollama route (accepted interop mapping).
+        const r = resolvePresent(withAider({ model: 'ollama_chat/a', apiBase: 'http://router:4000' }), aider, 'yesAlways');
+        assert.equal(r.env.OLLAMA_API_BASE, 'http://router:4000');
+        assert.ok(!r.interpreter.args.includes('--ollama-api-base'));
+        assert.ok(!r.interpreter.args.includes('--api-base'));
       });
 
       it('plain Aider never gets AIDER_NUM_CTX, even for an Ollama model', () => {
         assert.deepEqual(engines.resolveAiderLaunch(withAider({ model: 'ollama_chat/a', numCtx: 32768 }), aider, 'default').env, {});
+      });
+    });
+
+    describe('interpreter AIDER_NUM_CTX with an Ollama base', () => {
+      const base = { ollamaApiBase: 'http://gpu:11434' };
+      it('exports the numCtx override, or the 65536 default', () => {
+        assert.equal(resolvePresent(withAider({ ...base, model: 'ollama_chat/a', numCtx: 32768 }), aider, 'yesAlways').env.AIDER_NUM_CTX, '32768');
+        assert.equal(resolvePresent(withAider({ ...base, model: 'ollama/a' }), aider, 'yesAlways').env.AIDER_NUM_CTX, '65536');
+      });
+
+      it('counts an Ollama editor model only when architect sends it', () => {
+        const on = resolvePresent(withAider({ apiBase: 'http://router:4000/v1', architect: true, model: 'deepseek-v3', editorModel: 'ollama_chat/e', numCtx: 16384 }), aider, 'yesAlways');
+        assert.equal(on.env.AIDER_NUM_CTX, '16384');
+        const off = resolvePresent(withAider({ apiBase: 'http://router:4000/v1', model: 'deepseek-v3', editorModel: 'ollama_chat/e', numCtx: 16384 }), aider, 'yesAlways');
+        assert.ok(off.interpreter);
+        assert.deepEqual(off.env, {});
+      });
+
+      it('applies the interpreter\'s 2048..1048576 range', () => {
+        for (const [numCtx, re] of [[1024, /below the interpreter's minimum of 2048/], [1048577, /above the interpreter's maximum of 1048576/]]) {
+          const r = resolvePresent(withAider({ ...base, model: 'ollama_chat/a', numCtx }), aider, 'yesAlways');
+          assert.equal(r.interpreter, null);
+          assert.match(r.reason, re);
+        }
+        for (const numCtx of [2048, 1048576]) {
+          assert.ok(resolvePresent(withAider({ ...base, model: 'ollama_chat/a', numCtx }), aider, 'yesAlways').interpreter, String(numCtx));
+        }
+      });
+
+      it('exports nothing for an all-non-Ollama launch', () => {
+        const r = resolvePresent(withAider({ apiBase: 'http://router:4000/v1', model: 'deepseek-v3', numCtx: 32768 }), aider, 'yesAlways');
+        assert.ok(r.interpreter);
+        assert.deepEqual(r.env, {});
+      });
+    });
+
+    // #3521 PRR-B cross-car (Arc): the interpreter's endpoint handoff.
+    describe('interpreter endpoint handoff (#3520 contract)', () => {
+      it('an Ollama base reaches it as OLLAMA_API_BASE, with no --api-base', () => {
+        const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', model: 'ollama_chat/a' }), aider, 'yesAlways');
+        assert.deepEqual(r.env, { OLLAMA_API_BASE: 'http://gpu:11434', AIDER_NUM_CTX: '65536' });
+        assert.ok(!r.interpreter.args.includes('--api-base'));
+      });
+
+      it('an Ollama-routed apiBase is the Ollama base, not also --api-base', () => {
+        const r = resolvePresent(withAider({ apiBase: 'http://gpu:11434', model: 'ollama_chat/a' }), aider, 'yesAlways');
+        assert.equal(r.env.OLLAMA_API_BASE, 'http://gpu:11434');
+        assert.ok(!r.interpreter.args.includes('--api-base'));
+      });
+
+      it('a generic OpenAI-compatible apiBase is passed as one quoted --api-base', () => {
+        const r = resolvePresent(withAider({ apiBase: 'http://router:4000/v1', model: 'deepseek-v3' }), aider, 'yesAlways');
+        assert.deepEqual(r.env, {});
+        assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'deepseek-v3'", '--api-base', "'http://router:4000/v1'"]);
+      });
+
+      it('ollamaApiBase plus a separate generic apiBase gives both routes', () => {
+        const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', apiBase: 'http://gpu:11434/v1', model: 'ollama_chat/a' }), aider, 'yesAlways');
+        assert.equal(r.env.OLLAMA_API_BASE, 'http://gpu:11434');
+        assert.deepEqual(r.interpreter.args.slice(-2), ['--api-base', "'http://gpu:11434/v1'"]);
+      });
+
+      it('architect true sends the editor before --api-base; stale editor fields never change the endpoint', () => {
+        const on = resolvePresent(withAider({ apiBase: 'http://router:4000/v1', architect: true, model: 'm', editorModel: 'e' }), aider, 'yesAlways');
+        assert.deepEqual(on.interpreter.args.slice(1), ['--model', "'m'", '--editor-model', "'e'", '--api-base', "'http://router:4000/v1'"]);
+        for (const architect of [false, undefined, 'true']) {
+          const r = resolvePresent(withAider({ apiBase: 'http://gpu:8080', architect, model: 'deepseek-v3', editorModel: 'ollama_chat/e' }), aider, 'yesAlways');
+          assert.deepEqual(r.env, {}, 'a stale Ollama editor model does not turn apiBase into OLLAMA_API_BASE');
+          assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'deepseek-v3'", '--api-base', "'http://gpu:8080'"]);
+        }
+      });
+
+      for (const [label, settings, re] of [
+        ['credentials in apiBase', { apiBase: 'http://u:p@router:4000/v1', model: 'm' }, /apiBase must not embed credentials/],
+        ['credentials in the Ollama base', { ollamaApiBase: 'http://u:p@gpu:11434', model: 'ollama_chat/a' }, /Ollama base must not embed credentials/],
+        ['a non-http apiBase', { apiBase: 'ftp://router/v1', model: 'm' }, /apiBase is not an absolute http\(s\) URL/],
+        ['a relative apiBase', { apiBase: 'router:4000', model: 'm' }, /apiBase is not an absolute http\(s\) URL/],
+        ['an unusable explicit ollamaApiBase', { ollamaApiBase: 'not a url', apiBase: 'http://router:4000/v1', model: 'm' }, /ollamaApiBase is set but is not a usable/]
+      ]) {
+        it(`fails closed to plain Aider for ${label}`, () => {
+          const r = resolvePresent(withAider(settings), aider, 'yesAlways');
+          assert.equal(r.interpreter, null);
+          assert.match(r.reason, re);
+        });
+      }
+
+      it('quotes a hostile-looking apiBase as one shell word', () => {
+        const r = resolvePresent(withAider({ apiBase: "http://router:4000/v1?x=$(id)&y='z'", model: 'm' }), aider, 'yesAlways');
+        assert.equal(firstWord(r.interpreter.args[r.interpreter.args.length - 1]), "http://router:4000/v1?x=$(id)&y='z'");
       });
     });
 
@@ -452,7 +552,7 @@ describe('aider dual-model config and launch (#3435)', () => {
   });
 
   describe('resolveAiderLaunch: interpreter', () => {
-    const dual = { architect: true, model: 'ollama_chat/deepseek-r1:32b', editorModel: 'ollama_chat/qwen', editorEditFormat: 'editor-diff' };
+    const dual = { ollamaApiBase: 'http://gpu:11434', architect: true, model: 'ollama_chat/deepseek-r1:32b', editorModel: 'ollama_chat/qwen', editorEditFormat: 'editor-diff' };
 
     it('selects the interpreter for yesAlways with the #3434 argv contract', () => {
       const r = resolvePresent(withAider(dual), aider, 'yesAlways');
@@ -470,13 +570,13 @@ describe('aider dual-model config and launch (#3435)', () => {
     // PRR-A B1, round 2: the #3434 interpreter (PR #3520) defines no
     // --architect; it runs architect mode exactly when it gets --editor-model.
     it('never passes --architect or --yes-always; architect: true with an editorModel is honored by --editor-model', () => {
-      const r = resolvePresent(withAider({ ...dual, architect: true, yesAlways: true }), aider, 'yesAlways');
+      const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', ...dual, architect: true, yesAlways: true }), aider, 'yesAlways');
       const flags = r.interpreter.args.filter((a) => a.startsWith('--'));
       assert.deepEqual(flags, ['--model', '--editor-model', '--editor-edit-format']);
     });
 
     it('architect: true with no editorModel keeps plain Aider, which honors it through the conf', () => {
-      const cfg = withAider({ model: 'ollama_chat/a', architect: true });
+      const cfg = withAider({ ollamaApiBase: 'http://gpu:11434', model: 'ollama_chat/a', architect: true });
       const r = resolvePresent(cfg, aider, 'yesAlways');
       assert.equal(r.interpreter, null);
       assert.match(r.reason, /architect mode needs an editorModel/);
@@ -487,52 +587,52 @@ describe('aider dual-model config and launch (#3435)', () => {
     // interpreter single-model even when editor fields are still saved.
     it('architect false or unset omits saved editorModel and editorEditFormat', () => {
       for (const architect of [false, undefined, 'true', 1]) {
-        const r = resolvePresent(withAider({ architect, model: 'ollama_chat/a', editorModel: 'ollama_chat/e', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
+        const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', architect, model: 'ollama_chat/a', editorModel: 'ollama_chat/e', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
         assert.ok(r.interpreter, `architect ${JSON.stringify(architect)} keeps the interpreter`);
         assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'ollama_chat/a'"], `architect ${JSON.stringify(architect)} sends no editor field`);
       }
     });
 
     it('architect off does not send, so does not refuse, an invalid saved editor field', () => {
-      const r = resolvePresent(withAider({ architect: false, model: 'ollama_chat/a', editorModel: '--help', editorEditFormat: '-x' }), aider, 'yesAlways');
+      const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', architect: false, model: 'ollama_chat/a', editorModel: '--help', editorEditFormat: '-x' }), aider, 'yesAlways');
       assert.ok(r.interpreter);
       assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'ollama_chat/a'"]);
     });
 
     it('architect true keeps the validated dual-model path', () => {
-      const r = resolvePresent(withAider({ architect: true, model: 'ollama_chat/a', editorModel: 'ollama_chat/e', editorEditFormat: 'editor-whole' }), aider, 'yesAlways');
+      const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', architect: true, model: 'ollama_chat/a', editorModel: 'ollama_chat/e', editorEditFormat: 'editor-whole' }), aider, 'yesAlways');
       assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'ollama_chat/a'", '--editor-model', "'ollama_chat/e'", '--editor-edit-format', "'editor-whole'"]);
     });
 
     it('architect other than true never refuses the interpreter', () => {
       for (const architect of [false, 'true', 1]) {
-        assert.ok(resolvePresent(withAider({ model: 'm', architect }), aider, 'yesAlways').interpreter, JSON.stringify(architect));
+        assert.ok(resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', model: 'm', architect }), aider, 'yesAlways').interpreter, JSON.stringify(architect));
       }
     });
 
     it('refuses an edit format outside the interpreter\'s choices, or one with no editorModel', () => {
-      const bad = resolvePresent(withAider({ ...dual, editorEditFormat: 'architect' }), aider, 'yesAlways');
+      const bad = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', ...dual, editorEditFormat: 'architect' }), aider, 'yesAlways');
       assert.equal(bad.interpreter, null);
       assert.match(bad.reason, /--editor-edit-format must be one of whole, diff, diff-fenced, udiff, editor-diff, editor-whole/);
-      const lonely = resolvePresent(withAider({ architect: true, model: 'm', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
+      const lonely = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', architect: true, model: 'm', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
       assert.equal(lonely.interpreter, null);
       assert.match(lonely.reason, /architect mode needs an editorModel/);
       for (const fmt of ['whole', 'diff', 'diff-fenced', 'udiff', 'editor-diff', 'editor-whole']) {
-        assert.ok(resolvePresent(withAider({ ...dual, editorEditFormat: fmt }), aider, 'yesAlways').interpreter, fmt);
+        assert.ok(resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', ...dual, editorEditFormat: fmt }), aider, 'yesAlways').interpreter, fmt);
       }
     });
 
     it('refuses the interpreter when the exported AIDER_NUM_CTX is below its 2048 floor', () => {
       const cfg = { apiBase: 'http://h:11434', model: 'ollama_chat/a' };
-      const low = resolvePresent(withAider({ ...cfg, numCtx: 1024 }), aider, 'yesAlways');
+      const low = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', ...cfg, numCtx: 1024 }), aider, 'yesAlways');
       assert.equal(low.interpreter, null);
       assert.match(low.reason, /numCtx is below the interpreter's minimum of 2048/);
       assert.equal(low.env.AIDER_NUM_CTX, undefined);
-      assert.ok(resolvePresent(withAider({ ...cfg, numCtx: 2048 }), aider, 'yesAlways').interpreter);
+      assert.ok(resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', ...cfg, numCtx: 2048 }), aider, 'yesAlways').interpreter);
     });
 
     it('omits editor flags that are unset', () => {
-      const r = resolvePresent(withAider({ model: 'm' }), aider, 'yesAlways');
+      const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', model: 'm' }), aider, 'yesAlways');
       assert.deepEqual(r.interpreter.args.slice(1), ['--model', "'m'"]);
     });
 
@@ -555,24 +655,24 @@ describe('aider dual-model config and launch (#3435)', () => {
     });
 
     it('agenticShim: false opts out', () => {
-      const r = resolvePresent(withAider({ ...dual, agenticShim: false }), aider, 'yesAlways');
+      const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', ...dual, agenticShim: false }), aider, 'yesAlways');
       assert.equal(r.interpreter, null);
       assert.match(r.reason, /turned off/);
     });
 
     it('only an explicit agenticShim: false opts out', () => {
       for (const agenticShim of [true, undefined, 'false', 0]) {
-        assert.ok(resolvePresent(withAider({ ...dual, agenticShim }), aider, 'yesAlways').interpreter,
+        assert.ok(resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', ...dual, agenticShim }), aider, 'yesAlways').interpreter,
           `agenticShim ${JSON.stringify(agenticShim)} keeps the interpreter`);
       }
     });
 
     it('agenticShim is the one key: a non-canonical agentInterpreter: false is not read', () => {
-      assert.ok(resolvePresent(withAider({ ...dual, agentInterpreter: false }), aider, 'yesAlways').interpreter);
+      assert.ok(resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', ...dual, agentInterpreter: false }), aider, 'yesAlways').interpreter);
     });
 
     it('falls back to plain Aider with a reason when no model is configured', () => {
-      const r = resolvePresent(withAider({ editorModel: 'e' }), aider, 'yesAlways');
+      const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', editorModel: 'e' }), aider, 'yesAlways');
       assert.equal(r.interpreter, null);
       assert.match(r.reason, /needs an Aider model/);
     });
@@ -591,7 +691,7 @@ describe('aider dual-model config and launch (#3435)', () => {
 
     it('quotes the install path as one shell word, whatever it contains', () => {
       const root = "/Apps/Tangle Claw/it's $HOME `id`";
-      const r = resolvePresent(withAider({ architect: true, model: 'ollama_chat/a', editorModel: 'ollama_chat/e' }), aider, 'yesAlways', root);
+      const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', architect: true, model: 'ollama_chat/a', editorModel: 'ollama_chat/e' }), aider, 'yesAlways', root);
       assert.equal(firstWord(r.interpreter.args[0]), path.join(root, 'scripts', 'tc-aider-agent.py'));
       for (const arg of r.interpreter.args.filter((a) => !a.startsWith('--'))) {
         assert.match(arg, /^'.*'$/s, `${arg} is single-quoted`);
@@ -634,7 +734,7 @@ describe('aider dual-model config and launch (#3435)', () => {
     }
 
     it('still accepts a hyphen that is not leading', () => {
-      const r = resolvePresent(withAider({ architect: true, model: 'ollama_chat/qwen2.5-coder', editorModel: 'ollama_chat/e-1', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
+      const r = resolvePresent(withAider({ ollamaApiBase: 'http://gpu:11434', architect: true, model: 'ollama_chat/qwen2.5-coder', editorModel: 'ollama_chat/e-1', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
       assert.ok(r.interpreter);
     });
 
@@ -662,11 +762,11 @@ describe('aider dual-model config and launch (#3435)', () => {
     });
 
     it('swaps the command for the interpreter and clears only yesAlways\'s --yes-always', () => {
-      const { profile: out } = engines.applyAiderLaunchOverlay(aider, withAider({ model: 'm' }), 'yesAlways', {
+      const { profile: out } = engines.applyAiderLaunchOverlay(aider, withAider({ model: 'm', apiBase: 'http://router:4000/v1' }), 'yesAlways', {
         tangleclawRoot: '/opt/tc', exists: () => true
       });
       assert.equal(out.launch.shellCommand, 'python3');
-      assert.deepEqual(out.launch.args, ["'/opt/tc/scripts/tc-aider-agent.py'", '--model', "'m'"]);
+      assert.deepEqual(out.launch.args, ["'/opt/tc/scripts/tc-aider-agent.py'", '--model', "'m'", '--api-base', "'http://router:4000/v1'"]);
       assert.deepEqual(out.launchModes.yesAlways.args, []);
       assert.equal(engines.honorsLaunchMode(out, 'yesAlways'), true, 'the mode is still honored');
       assert.deepEqual(aider.launchModes.yesAlways.args, ['--yes-always'], 'the bundled profile is untouched');
