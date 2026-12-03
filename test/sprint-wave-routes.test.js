@@ -299,6 +299,8 @@ describe('sprint-wave-routes: a named scope that resolves to nothing fails close
       { ...NULL_SCOPE, groupId: 'no-such-group', memberProjectIds: [] }],
     ['a group the caller may not see (dropped to null)', '/api/sprint-waves?groupId=1',
       { ...NULL_SCOPE }],
+    ['a group SUBSTITUTED by the resolver (a bound caller naming an unknown or inaccessible group gets its own project group back)', '/api/sprint-waves?groupId=no-such-group',
+      { ...NULL_SCOPE, projectId: 12, projectName: 'OwnProject', groupId: '7', groupName: 'own-fleet', memberProjectIds: [12] }],
     ['a resolved project but an UNKNOWN group named alongside it', '/api/sprint-waves?projectId=74&groupId=no-such-group',
       { ...NULL_SCOPE, projectId: 74, projectName: 'TangleClaw', groupId: 'no-such-group', memberProjectIds: [] }],
     ['any named fleetId (the resolver cannot validate a fleet; fail closed)', '/api/sprint-waves?fleetId=TangleClaw-shared',

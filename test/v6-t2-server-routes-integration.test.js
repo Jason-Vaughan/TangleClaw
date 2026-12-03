@@ -849,6 +849,89 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
     // project/group/fleet that does not resolve to a real, matching entity must
     // read no source at all -- in particular not the GLOBAL LANE_QUEUE.md, which
     // an unknown group or fleet used to fall through to.
+    // PRR-B on PR #3530: for a PROJECT-BOUND caller, _v6ResolveSprintScope drops
+    // an unknown or inaccessible named groupId and falls back to the caller's
+    // OWN project shared group. The router must not accept that substitute: the
+    // named group has to resolve to itself, or nothing is read.
+    describe('a bound caller naming an unknown or inaccessible group is not handed its own group instead (#3465, PRR-B)', () => {
+      let own;
+      let other;
+      let ownGroup;
+      let otherGroup;
+      let boundOwn;
+      let ownQueue;
+
+      before(() => {
+        own = store.projects.create({ name: `grp-own-${Date.now()}`, path: path.join(tempDir, 'grp-own') });
+        other = store.projects.create({ name: `grp-other-${Date.now()}`, path: path.join(tempDir, 'grp-other') });
+        ownGroup = store.projectGroups.create({ name: `grp-own-fleet-${Date.now()}`, sharedDir: path.join(tempDir, 'grp-own-shared') });
+        otherGroup = store.projectGroups.create({ name: `grp-other-fleet-${Date.now()}`, sharedDir: path.join(tempDir, 'grp-other-shared') });
+        store.projectGroups.addMember(ownGroup.id, own.id);
+        store.projectGroups.addMember(otherGroup.id, other.id);
+        fs.mkdirSync(ownGroup.sharedDir, { recursive: true });
+        ownQueue = path.join(ownGroup.sharedDir, 'LANE_QUEUE.md');
+        fs.writeFileSync(ownQueue, [
+          '# LANE_QUEUE — Active Sprint `v8.8.8`', '',
+          '| Car | Lane / workspace | Scope | Branch / immutable head | State |',
+          '| --- | --- | --- | --- | --- |',
+          '| `v888-OWN-CAR` | `TC-Lane-O` | [#1](https://x/1) | `car/own` | **IN PROGRESS** |'
+        ].join('\n'));
+        boundOwn = bindProject(own);
+      });
+
+      /** Count reads of the caller's OWN group queue while fn runs. */
+      async function countingOwnQueueReads(fn) {
+        const realRead = fs.readFileSync;
+        let reads = 0;
+        fs.readFileSync = function (p, ...rest) {
+          if (String(p) === ownQueue) reads += 1;
+          return realRead.call(this, p, ...rest);
+        };
+        try {
+          return { result: await fn(), reads };
+        } finally {
+          fs.readFileSync = realRead;
+        }
+      }
+
+      it('control: the bound caller naming its OWN group reads that group\'s queue and sees its car', async () => {
+        const { result: res, reads } = await countingOwnQueueReads(() =>
+          get(`/api/sprint-waves?groupId=${ownGroup.id}`, { operator: false, headers: boundOwn.headers }));
+        assert.equal(res.statusCode, 200, res.body);
+        assert.ok(reads > 0, 'the fixture queue was read');
+        assert.deepEqual(json(res).waves, [['v888-OWN-CAR']]);
+      });
+
+      for (const [label, groupIdOf] of [
+        ['an UNKNOWN group', () => 'no-such-group-3530'],
+        ['an INACCESSIBLE group (another project\'s)', () => otherGroup.id]
+      ]) {
+        it(`the bound caller naming ${label} fails closed and never reads its own group\'s queue`, async () => {
+          const { result: res, reads } = await countingOwnQueueReads(() =>
+            get(`/api/sprint-waves?groupId=${encodeURIComponent(groupIdOf())}`, { operator: false, headers: boundOwn.headers }));
+          assert.equal(res.statusCode, 200, res.body);
+          const body = json(res);
+          assert.equal(body.scopeResolved, false);
+          assert.deepEqual(body.waves, []);
+          assert.equal(reads, 0, 'the substituted own-group queue was never read');
+        });
+
+        it(`sprint-reports and github-activity also fail closed for ${label}`, async () => {
+          for (const route of ['/api/sprint-reports/current', '/api/sprint-waves/github-activity']) {
+            const { result: res, reads } = await countingOwnQueueReads(() =>
+              get(`${route}?groupId=${encodeURIComponent(groupIdOf())}`, { operator: false, headers: boundOwn.headers }));
+            // github-activity answers 503 NOT_CONFIGURED before any scope work when this
+            // server has no activity source; that reads nothing either. sprint-reports
+            // has no such path, so it must be exactly the fail-closed 404.
+            const allowed = route.endsWith('github-activity') ? [404, 503] : [404];
+            assert.ok(allowed.includes(res.statusCode), `${route}: ${res.statusCode} ${res.body}`);
+            if (res.statusCode === 404) assert.equal(json(res).code, 'NOT_FOUND');
+            assert.equal(reads, 0, route);
+          }
+        });
+      }
+    });
+
     describe('a named scope that does not resolve reads no source (#3465)', () => {
       const QUEUE = [
         '# LANE_QUEUE — Active Sprint `v9.9.9`',
