@@ -1666,8 +1666,8 @@ describe('usage_calibration v84 -> v85: Grok becomes a calibrated provider (#337
     store.init();
   }
 
-  it('the current schema version is 86, and a fresh store accepts a Grok calibration', () => {
-    assert.equal(store.CURRENT_SCHEMA_VERSION, 86);
+  it('the current schema version is 87, and a fresh store accepts a Grok calibration', () => {
+    assert.equal(store.CURRENT_SCHEMA_VERSION, 87);
     assert.equal(uw.calibrateUsage({ provider: 'grok', weeklyPct: 33, fiveHourPct: 66 }).ok, true);
     assert.deepEqual(
       { w: uw.getCalibration('grok').weeklyPct, f: uw.getCalibration('grok').fiveHourPct }, { w: 33, f: 66 });
@@ -1681,7 +1681,7 @@ describe('usage_calibration v84 -> v85: Grok becomes a calibrated provider (#337
       { provider: 'claude', weekly_pct: 40, five_hour_pct: 12.5, calibrated_at: 1111 },
       { provider: 'codex', weekly_pct: null, five_hour_pct: 77, calibrated_at: 2222 }
     ]);
-    assert.equal(store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 86);
+    assert.equal(store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 87);
     assert.equal(uw.calibrateUsage({ provider: 'grok', weeklyPct: 5 }).ok, true);
     assert.equal(uw.getCalibration('grok').weeklyPct, 5);
     assert.equal(uw.getCalibration('claude').weeklyPct, 40);
