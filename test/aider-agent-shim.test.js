@@ -66,6 +66,23 @@ describe('validateAgentConfig', () => {
     });
   }
 
+  it('refuses a model id with a trailing or embedded newline, in the shim and in the interpreter', () => {
+    const shapes = ['m\n', 'ollama_chat/x:1\n', 'm\r\n', '\nm', 'm\nx'];
+    for (const model of shapes) assert.equal(shim.validateAgentConfig({ model, apiBase: 'http://h/v1' }).ok, false, JSON.stringify(model));
+    const py = runPython([
+      'out = []',
+      'for m in data:',
+      '    try:',
+      '        agent.validate_model(m, "--model"); out.append("ok")',
+      '    except ValueError:',
+      '        out.append("refused")',
+      'print(json.dumps(out))'
+    ].join('\n'), shapes);
+    assert.deepEqual(py, shapes.map(() => 'refused'));
+    assert.throws(() => execFileSync('python3', [SCRIPT, '--model', 'm\n', '--api-base', 'http://h/v1', '--dry-run'], { stdio: 'pipe' }),
+      (err) => err.status !== 0 && /--model must match/.test(String(err.stderr)));
+  });
+
   it('refuses a non-object config', () => {
     assert.equal(shim.validateAgentConfig(null).ok, false);
     assert.equal(shim.validateAgentConfig([]).ok, false);
@@ -231,7 +248,25 @@ describe('num_ctx bounds: one inclusive 2048..1048576 contract across the shim, 
     }
   }
 
-  const OUT_OF_CONTRACT = ['2047', '1048577', '99999999999999999999', '0', 'abc', '1_000', '+4096', ' 4096', '4096 ', '4096.0', '0x800', 'true', ''];
+  // Python's "$" also matches before one trailing newline, so the newline
+  // shapes here guard the fullmatch the validator relies on.
+  const NEWLINE_SHAPES = ['4096\n', '4096\r\n', '4096\n\n', '\n4096', '40\n96', '4096\r', '\t4096'];
+  const OUT_OF_CONTRACT = ['2047', '1048577', '99999999999999999999', '0', 'abc', '1_000', '+4096', ' 4096', '4096 ', '4096.0', '0x800', 'true', '',
+    '４０９６', ...NEWLINE_SHAPES];
+
+  it('parse_num_ctx accepts only ASCII digits spanning the whole value: every newline shape is refused directly', () => {
+    const res = runPython([
+      'out = {}',
+      'for raw in data:',
+      '    try:',
+      '        out[raw] = agent.parse_num_ctx(raw, "x")',
+      '    except ValueError:',
+      '        out[raw] = "refused"',
+      'print(json.dumps(out))'
+    ].join('\n'), ['2048', '4096', '1048576', ...OUT_OF_CONTRACT]);
+    assert.deepEqual([res['2048'], res['4096'], res['1048576']], [2048, 4096, 1048576]);
+    for (const bad of OUT_OF_CONTRACT) assert.equal(res[bad], 'refused', `parse_num_ctx(${JSON.stringify(bad)}) should be refused`);
+  });
 
   it('the shim and the interpreter declare the same bounds', () => {
     const py = runPython('print(json.dumps([agent.NUM_CTX_MIN, agent.NUM_CTX_MAX, agent.DEFAULT_NUM_CTX]))');
@@ -273,6 +308,10 @@ describe('num_ctx bounds: one inclusive 2048..1048576 contract across the shim, 
     assert.deepEqual(dryRun(['--num-ctx', '4096'], { AIDER_NUM_CTX: '4096' }), { ok: true, numCtx: 4096, prewarm: [4096] });
     assert.match(dryRun(['--num-ctx', '4096'], { AIDER_NUM_CTX: '1048577' }).error, /AIDER_NUM_CTX must be a whole number/);
     assert.match(dryRun(['--num-ctx', '1048577'], { AIDER_NUM_CTX: '4096' }).error, /--num-ctx must be a whole number/);
+    for (const shape of NEWLINE_SHAPES) {
+      assert.match(dryRun(['--num-ctx', '4096'], { AIDER_NUM_CTX: shape }).error, /AIDER_NUM_CTX must be a whole number/, `valid flag beside env ${JSON.stringify(shape)}`);
+      assert.match(dryRun([`--num-ctx=${shape}`], { AIDER_NUM_CTX: '4096' }).error, /--num-ctx must be a whole number/, `flag ${JSON.stringify(shape)} beside valid env`);
+    }
     assert.deepEqual(dryRun([]), { ok: true, numCtx: 65536, prewarm: [65536] });
   });
 

@@ -51,10 +51,14 @@ DEFAULT_NUM_CTX = 65536
 # parse_num_ctx, so neither path can carry a value the other would refuse.
 NUM_CTX_MIN = 2048
 NUM_CTX_MAX = 1048576
-_NUM_CTX_RE = re.compile(r'^[0-9]{1,7}$')
+# Matched with fullmatch, never match: in a Python regex "$" also matches just
+# before a trailing newline, so an anchored .match accepts "4096\n".
+_NUM_CTX_RE = re.compile(r'[0-9]{1,7}')
 KEEP_ALIVE = '24h'
 PROVIDER_PREFIXES = ('ollama_chat/', 'ollama/', 'openai/')
 EDIT_FORMATS = ('whole', 'diff', 'diff-fenced', 'udiff', 'editor-diff', 'editor-whole')
+# Same pattern text as lib/aider-agent-shim.js's MODEL_ID_RE (a parity test
+# pins them); always applied with fullmatch, for the trailing-newline reason above.
 MODEL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$')
 
 # Program names run_shell may start, each with its own argument policy below.
@@ -154,7 +158,7 @@ def parse_num_ctx(raw, label):
     and anything too long to be in range, rather than letting int() accept
     "+4096", " 4096" or "1_000".
     """
-    if not isinstance(raw, str) or not _NUM_CTX_RE.match(raw):
+    if not isinstance(raw, str) or not _NUM_CTX_RE.fullmatch(raw):
         raise ValueError('%s must be a whole number from %d to %d (got %r)' % (label, NUM_CTX_MIN, NUM_CTX_MAX, raw))
     value = int(raw)
     if not NUM_CTX_MIN <= value <= NUM_CTX_MAX:
@@ -193,7 +197,7 @@ def api_model_name(model):
 
 def validate_model(model, label):
     """Refuse a model id that is empty, oversized, or could read as a flag."""
-    if not isinstance(model, str) or not MODEL_RE.match(model):
+    if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
         raise ValueError('%s must match %s, got %r' % (label, MODEL_RE.pattern, model))
     return model
 
