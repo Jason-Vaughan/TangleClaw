@@ -167,6 +167,23 @@ describe('aider dual-model config and launch (#3435)', () => {
       assert.deepEqual(r.env, {});
     });
 
+    it('exports ollamaApiBase, the issue-named key, on any port and with any model', () => {
+      const r = engines.resolveAiderLaunch(withAider({ ollamaApiBase: 'http://gpu:8080', model: 'deepseek-v3' }), aider, 'default');
+      assert.deepEqual(r.env, { OLLAMA_API_BASE: 'http://gpu:8080', AIDER_NUM_CTX: '65536' });
+    });
+
+    it('prefers ollamaApiBase over an Ollama apiBase', () => {
+      const r = engines.resolveAiderLaunch(withAider({ ollamaApiBase: 'http://a:9000', apiBase: 'http://b:11434' }), aider);
+      assert.equal(r.env.OLLAMA_API_BASE, 'http://a:9000');
+    });
+
+    it('an unusable ollamaApiBase exports nothing rather than falling back to apiBase', () => {
+      for (const ollamaApiBase of ['not a url', 'ftp://a:11434', 'http://a\n', 42]) {
+        const r = engines.resolveAiderLaunch(withAider({ ollamaApiBase, apiBase: 'http://b:11434' }), aider);
+        assert.deepEqual(r.env, {}, JSON.stringify(ollamaApiBase));
+      }
+    });
+
     it('uses numCtx only when it is a positive integer', () => {
       const base = { apiBase: 'http://h:11434' };
       assert.equal(engines.resolveAiderLaunch(withAider({ ...base, numCtx: 32768 }), aider).env.AIDER_NUM_CTX, '32768');
@@ -199,10 +216,15 @@ describe('aider dual-model config and launch (#3435)', () => {
       ]);
     });
 
-    it('passes no flag outside the contract (no --architect, no --yes-always)', () => {
+    it('adds --architect only when architect is exactly true, and never --yes-always', () => {
       const r = resolvePresent(withAider({ ...dual, architect: true, yesAlways: true }), aider, 'yesAlways');
+      assert.deepEqual(r.interpreter.args.slice(1, 4), ['--model', "'ollama_chat/deepseek-r1:32b'", '--architect']);
       const flags = r.interpreter.args.filter((a) => a.startsWith('--'));
-      assert.deepEqual(flags, ['--model', '--editor-model', '--editor-edit-format']);
+      assert.deepEqual(flags, ['--model', '--architect', '--editor-model', '--editor-edit-format']);
+      for (const architect of [false, 'true', 1]) {
+        const plain = resolvePresent(withAider({ ...dual, architect }), aider, 'yesAlways');
+        assert.ok(!plain.interpreter.args.includes('--architect'), `architect ${JSON.stringify(architect)}`);
+      }
     });
 
     it('omits editor flags that are unset', () => {
@@ -228,19 +250,21 @@ describe('aider dual-model config and launch (#3435)', () => {
       assert.equal(resolvePresent(withAider(dual), disabled, 'yesAlways').interpreter, null);
     });
 
-    it('agentInterpreter: false opts out, as does the issue\'s agenticShim: false', () => {
-      for (const optOut of [{ agentInterpreter: false }, { agenticShim: false }]) {
-        const r = resolvePresent(withAider({ ...dual, ...optOut }), aider, 'yesAlways');
-        assert.equal(r.interpreter, null);
-        assert.match(r.reason, /turned off/);
+    it('agenticShim: false opts out', () => {
+      const r = resolvePresent(withAider({ ...dual, agenticShim: false }), aider, 'yesAlways');
+      assert.equal(r.interpreter, null);
+      assert.match(r.reason, /turned off/);
+    });
+
+    it('only an explicit agenticShim: false opts out', () => {
+      for (const agenticShim of [true, undefined, 'false', 0]) {
+        assert.ok(resolvePresent(withAider({ ...dual, agenticShim }), aider, 'yesAlways').interpreter,
+          `agenticShim ${JSON.stringify(agenticShim)} keeps the interpreter`);
       }
     });
 
-    it('only an explicit false opts out', () => {
-      for (const agentInterpreter of [true, undefined, 'false', 0]) {
-        assert.ok(resolvePresent(withAider({ ...dual, agentInterpreter }), aider, 'yesAlways').interpreter,
-          `agentInterpreter ${JSON.stringify(agentInterpreter)} keeps the interpreter`);
-      }
+    it('agenticShim is the one key: a non-canonical agentInterpreter: false is not read', () => {
+      assert.ok(resolvePresent(withAider({ ...dual, agentInterpreter: false }), aider, 'yesAlways').interpreter);
     });
 
     it('falls back to plain Aider with a reason when no model is configured', () => {

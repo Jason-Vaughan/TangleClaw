@@ -4581,7 +4581,7 @@ describe('sessions', () => {
     });
 
     it('exports OLLAMA_API_BASE and AIDER_NUM_CTX into the pane for an Ollama base', () => {
-      const created = launchCaptured({ rules: { extensions: { aider: { apiBase: 'http://monad:11434', numCtx: 32768 } } } });
+      const created = launchCaptured({ rules: { extensions: { aider: { ollamaApiBase: 'http://monad:11434', numCtx: 32768 } } } });
       assert.equal(created.env.OLLAMA_API_BASE, 'http://monad:11434');
       assert.equal(created.env.AIDER_NUM_CTX, '32768');
       assert.ok(!created.command.includes('tc-aider-agent.py'), 'Interactive launches never use the interpreter');
@@ -4589,9 +4589,9 @@ describe('sessions', () => {
 
     it('runs the interpreter in yesAlways when the script is installed, with the same env', () => {
       const created = launchCaptured({
-        rules: { extensions: { aider: { apiBase: 'http://monad:11434', model: 'ollama_chat/a', editorModel: 'ollama_chat/e' } } }
+        rules: { extensions: { aider: { apiBase: 'http://monad:11434', model: 'ollama_chat/a', architect: true, editorModel: 'ollama_chat/e' } } }
       }, { launchMode: 'yesAlways' }, { scriptPresent: true });
-      assert.ok(created.command.includes(`python3 '${SCRIPT}' --model 'ollama_chat/a' --editor-model 'ollama_chat/e'`), created.command);
+      assert.ok(created.command.includes(`python3 '${SCRIPT}' --model 'ollama_chat/a' --architect --editor-model 'ollama_chat/e'`), created.command);
       assert.ok(!created.command.includes('--yes-always'), 'aider\'s own flag is not part of the interpreter contract');
       assert.equal(created.env.OLLAMA_API_BASE, 'http://monad:11434');
       assert.equal(created.env.AIDER_NUM_CTX, '65536');
@@ -4603,9 +4603,9 @@ describe('sessions', () => {
       assert.match(created.command, /aider --yes-always/);
     });
 
-    it('keeps aider --yes-always when agentInterpreter is false', () => {
+    it('keeps aider --yes-always when agenticShim is false', () => {
       const created = launchCaptured(
-        { rules: { extensions: { aider: { model: 'ollama_chat/a', agentInterpreter: false } } } },
+        { rules: { extensions: { aider: { model: 'ollama_chat/a', agenticShim: false } } } },
         { launchMode: 'yesAlways' }, { scriptPresent: true }
       );
       assert.ok(!created.command.includes('tc-aider-agent.py'));
