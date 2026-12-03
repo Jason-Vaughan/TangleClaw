@@ -12304,6 +12304,49 @@ async function _v6SprintGithubActivity(scope = {}) {
   }
 }
 
+// ── Fleet decider governance (#3460 router, mounted by #3463's prerequisite) ──
+//
+// lib/routes/v6-fleets.js's three governance endpoints -- GET and PATCH
+// /api/v6/fleets/:groupId/settings and POST /api/v6/fleets/:groupId/bulk-config
+// -- registered through this route table, like the sprint-wave router above,
+// so they get the launch-binding floor, body parsing and size limits every
+// route here gets. Each is operator-only through the router's mandatory
+// `authorizeOperator`, which is `_requireOperatorWrite` here: GET included,
+// because what it serves is the operator's governance and the router asks the
+// same proof of all three. `successionDeps` is left to lib/fleet-succession.js's
+// own defaults (the real store, the real liveness probe, and
+// lib/projects.js#updateProject for each seat).
+//
+// ONLY these three. The same router also defines member add/remove/list
+// routes, which carry no operator check of their own; mounting them would
+// open an unauthenticated write to a fleet's roster. Membership stays on
+// /api/groups/:id/members, which is operator-gated, until those handlers
+// have one.
+const FLEET_GOVERNANCE_PATTERNS = new Set([
+  '/api/v6/fleets/:groupId/settings',
+  '/api/v6/fleets/:groupId/bulk-config'
+]);
+{
+  const { createV6FleetsRouter } = require('./lib/routes/v6-fleets');
+  const fleetGovernance = createV6FleetsRouter({
+    authorizeOperator: (req, res, action) => _requireOperatorWrite(req, res, {
+      logEvent: 'Refused a fleet governance request',
+      logContext: { action },
+      fallbackAction: action,
+      sameOriginWhat: 'A fleet governance request',
+      unauthenticated: 'Sign in to manage fleet decider settings.',
+      machineClient: 'Fleet decider settings are the operator\'s, and a local process is not one.',
+      openToken: 'This install has no login, so a fleet governance request must carry the anti-forgery token its dashboard was issued. '
+        + 'Reload the dashboard and try again.',
+      gateUnsupported: (gateState) => `Fleet decider settings cannot be managed while the login gate is "${gateState}".`
+    })
+  });
+  for (const endpoint of fleetGovernance.endpoints) {
+    if (!FLEET_GOVERNANCE_PATTERNS.has(endpoint.pattern)) continue;
+    route(endpoint.method, endpoint.pattern, (req, res, params, body) => endpoint.handler(req, res, params, body));
+  }
+}
+
 // ── C3: Wave scheduler (#1886) ──
 
 route('POST', '/api/v6/wave-scheduler/topological-waves', (req, res, _params, body) => {
