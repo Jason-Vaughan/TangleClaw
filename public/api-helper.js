@@ -510,6 +510,7 @@
     let channel = null;
     let timer = null;
     let destroyed = false;
+    let requestSeq = 0;
     const hidden = () => Boolean(doc && doc.hidden);
 
     /**
@@ -553,7 +554,11 @@
           // request that answered late never replaces a newer answer, and
           // never makes old data look fresh. A sender without a start time
           // is treated as starting now.
-          remember(msg.key, msg.data, Number.isFinite(msg.startedAt) ? msg.startedAt : now());
+          remember(msg.key, msg.data, {
+            startedAt: Number.isFinite(msg.startedAt) ? msg.startedAt : now(),
+            from: String(msg.from),
+            seq: Number.isFinite(msg.seq) ? msg.seq : 0
+          });
         }
       };
       post({ type: 'hello', from: tabId, hidden: hidden() });
@@ -573,11 +578,27 @@
      * @param {number} startedAt
      * @returns {boolean} Whether it was kept.
      */
-    function remember(key, data, startedAt) {
+    function remember(key, data, order) {
       const current = shared.get(key);
-      if (current && current.startedAt > startedAt) return false;
-      shared.set(key, { at: startedAt, startedAt, data });
+      if (current && compareOrder(order, current.order) < 0) return false;
+      shared.set(key, { at: order.startedAt, order, data });
       return true;
+    }
+
+    /**
+     * A total, deterministic order over answers (PRR-B on PR #3530): start
+     * time first, then the tab that asked, then that tab's own request
+     * sequence. Two requests from one tab in the same millisecond are still
+     * ordered (the later-started wins), and every tab breaks a cross-tab tie
+     * the same way, so all of them keep the same answer.
+     * @param {{startedAt: number, from: string, seq: number}} a
+     * @param {{startedAt: number, from: string, seq: number}} b
+     * @returns {number} Negative when a is older than b.
+     */
+    function compareOrder(a, b) {
+      if (a.startedAt !== b.startedAt) return a.startedAt - b.startedAt;
+      if (a.from !== b.from) return a.from < b.from ? -1 : 1;
+      return a.seq - b.seq;
     }
 
     /**
@@ -610,14 +631,15 @@
         const cached = shared.get(key);
         if (cached && now() - cached.at < maxAgeMs) return cached.data;
       }
-      const startedAt = now();
+      requestSeq += 1;
+      const order = { startedAt: now(), from: tabId, seq: requestSeq };
       const data = await fetchFn();
       if (data === null || data === undefined) return data;
       // A newer request for this key (here, or in another tab) already
       // answered while this one was in flight: its answer stands, this one
       // is neither kept nor shared, and the caller gets the newer data.
-      if (!remember(key, data, startedAt)) return shared.get(key).data;
-      post({ type: 'data', from: tabId, key, data, startedAt });
+      if (!remember(key, data, order)) return shared.get(key).data;
+      post({ type: 'data', from: tabId, key, data, startedAt: order.startedAt, seq: order.seq });
       return data;
     }
 

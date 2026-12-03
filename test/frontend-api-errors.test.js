@@ -659,3 +659,69 @@ describe('tcCreatePollCoalescer orders answers by request start (PRR-B on PR #35
     assert.equal(b.posted.filter((m) => m.type === 'data' && m.data.v === 'fallback-older').length, 0, 'the older fallback answer was never broadcast');
   });
 });
+
+describe('tcCreatePollCoalescer: equal start times are still totally ordered (PRR-B on PR #3530)', () => {
+  function bus() {
+    const members = [];
+    const posted = [];
+    return {
+      posted,
+      makeChannel() {
+        const ch = { onmessage: null, postMessage(msg) { posted.push(JSON.parse(JSON.stringify(msg))); for (const m of members) if (m !== ch && m.onmessage) m.onmessage({ data: JSON.parse(JSON.stringify(msg)) }); }, close() {} };
+        members.push(ch);
+        return ch;
+      }
+    };
+  }
+  function deferred() { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; }
+
+  it('one tab, SAME millisecond: A starts first, B starts second and answers first, A answers late -- A is neither kept nor broadcast', async () => {
+    const w = helperGlobals();
+    const b = bus();
+    const t = 100;
+    const now = () => t; // the clock never moves: both requests start at t=100
+    const leader = w.tcCreatePollCoalescer({ makeChannel: b.makeChannel, doc: { hidden: false }, now, makeId: () => 'a', setInterval: null });
+    const follower = w.tcCreatePollCoalescer({ makeChannel: b.makeChannel, doc: { hidden: false }, now, makeId: () => 'z', setInterval: null });
+    const dA = deferred();
+    const dB = deferred();
+    const runA = leader.run('/api/projects', () => dA.p);
+    const runB = leader.run('/api/projects', () => dB.p);
+    dB.resolve({ v: 'B' });
+    assert.deepEqual(JSON.parse(JSON.stringify(await runB)), { v: 'B' });
+    dA.resolve({ v: 'A-stale' });
+    assert.deepEqual(JSON.parse(JSON.stringify(await runA)), { v: 'B' }, 'the earlier-started request returns the newer answer');
+    assert.deepEqual(b.posted.filter((m) => m.type === 'data').map((m) => m.data.v), ['B'], 'the stale answer was never broadcast');
+    let fetched = 0;
+    const got = await follower.run('/api/projects', async () => { fetched++; return {}; });
+    assert.equal(fetched, 0);
+    assert.deepEqual(JSON.parse(JSON.stringify(got)), { v: 'B' }, 'the follower holds B, not A');
+    const dataPost = b.posted.find((m) => m.type === 'data');
+    assert.ok(Number.isFinite(dataPost.seq) && Number.isFinite(dataPost.startedAt), 'a broadcast carries its full order (start time AND sequence)');
+  });
+
+  it('a receiver orders ONE tab\'s same-millisecond broadcasts by their sequence, even arriving out of order', async () => {
+    const w = helperGlobals();
+    let deliver = null;
+    const makeChannel = () => { const ch = { onmessage: null, postMessage() {}, close() {} }; deliver = (m) => ch.onmessage({ data: m }); return ch; };
+    const c = w.tcCreatePollCoalescer({ makeChannel, doc: { hidden: false }, now: () => 500, makeId: () => 'zz', setInterval: null });
+    deliver({ type: 'hello', from: 'x', hidden: false });
+    deliver({ type: 'data', from: 'x', key: '/api/ports', data: { v: 'newer' }, startedAt: 400, seq: 2 });
+    deliver({ type: 'data', from: 'x', key: '/api/ports', data: { v: 'older' }, startedAt: 400, seq: 1 });
+    assert.deepEqual(JSON.parse(JSON.stringify(await c.run('/api/ports', async () => ({ v: 'self' })))), { v: 'newer' });
+  });
+
+  it('across tabs, a same-millisecond tie is broken the same way in every tab, whatever order the broadcasts arrive in', async () => {
+    const w = helperGlobals();
+    const kept = [];
+    for (const order of [['x', 'y'], ['y', 'x']]) {
+      let deliver = null;
+      const makeChannel = () => { const ch = { onmessage: null, postMessage() {}, close() {} }; deliver = (m) => ch.onmessage({ data: m }); return ch; };
+      const c = w.tcCreatePollCoalescer({ makeChannel, doc: { hidden: false }, now: () => 500, makeId: () => 'zz', setInterval: null });
+      deliver({ type: 'hello', from: 'x', hidden: false });
+      for (const from of order) deliver({ type: 'data', from, key: '/api/ports', data: { from }, startedAt: 400, seq: 1 });
+      kept.push(JSON.parse(JSON.stringify(await c.run('/api/ports', async () => ({ from: 'self' })))));
+    }
+    assert.deepEqual(kept[0], kept[1], 'both arrival orders converge on the same answer');
+    assert.notEqual(kept[0].from, 'self', 'and it is a shared answer, not a refetch');
+  });
+});
