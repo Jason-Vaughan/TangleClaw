@@ -696,119 +696,724 @@ function mountedAdvisoryPolicy(extraDeps) {
   return { doc, ui };
 }
 
-describe('Advisor (Morpheus) Discord policy card — only real-route fields (#3445)', () => {
-  it('builds only controls the real routes support, and says so for the rest', () => {
+/** A complete `GET /api/bridge/operator/status` body, advisory surface ON. */
+function statusBody(overrides) {
+  return {
+    advisoryLoopPaused: false,
+    allowlist: Object.assign({
+      advisoryChannelId: 'chan-1',
+      advisoryAuthorIds: ['peer-a', 'peer-b'],
+      advisoryEnabled: true,
+      advisoryRequireMention: false,
+      advisoryMaxConsecutiveTurns: 4,
+      advisoryAuthorHourlyCap: 11,
+      advisoryGlobalHourlyCap: 33,
+      advisoryReplyCooldownSeconds: 0,
+      advisoryMaxReplyLength: 1500,
+      advisoryProtectedTopics: ['pack rules', 'charter templates']
+    }, overrides || {})
+  };
+}
+
+/** A `deps.api` stub that records calls and answers with `answer()`. */
+function recordingApi(answer, lastError) {
+  const calls = [];
+  const api = Object.assign(async (url) => { calls.push(url); return answer(url); }, { lastError: lastError || null });
+  return { api, calls };
+}
+
+/**
+ * Fill every card control with a value the client checks accept, so only
+ * the load gate itself can be what stops a save.
+ * @param {object} doc
+ * @returns {void}
+ */
+function fillValidForm(doc) {
+  const set = (id, value) => { doc.getElementById('ap' + id).value = value; };
+  set('AdvisoryChannelId', 'chan-1');
+  set('AdvisoryAuthorIds', 'peer-a');
+  for (const id of ['AdvisoryMaxTurns', 'AdvisoryAuthorHourlyCap', 'AdvisoryGlobalHourlyCap', 'AdvisoryReplyCooldown', 'AdvisoryMaxReplyLength']) set(id, '5');
+  set('AdvisoryProtectedTopics', '');
+}
+
+/** Let every already-settled promise continuation run. */
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** The body the card sends for `statusBody()` untouched. */
+const UNTOUCHED_BODY = {
+  advisoryChannelId: 'chan-1',
+  advisoryAuthorIds: ['peer-a', 'peer-b'],
+  advisoryEnabled: true,
+  advisoryRequireMention: false,
+  advisoryMaxConsecutiveTurns: 4,
+  advisoryAuthorHourlyCap: 11,
+  advisoryGlobalHourlyCap: 33,
+  advisoryReplyCooldownSeconds: 0,
+  advisoryMaxReplyLength: 1500,
+  advisoryProtectedTopics: ['pack rules', 'charter templates']
+};
+
+describe('Advisor (Morpheus) Discord policy card — read-before-write (#3473, Ruling A)', () => {
+  it('builds a control for every backed field, including the five Slice-2 ones, with Save disabled in the markup', () => {
     const html = G.tcAdvisoryPolicyMarkup('ap');
-    assert.match(html, /apAdvisoryChannelId/);
-    assert.match(html, /apAdvisoryAuthorIds/);
-    assert.match(html, /apAdvisoryRequireMention/);
-    assert.match(html, /apAdvisoryMaxTurns/);
-    assert.match(html, /apAdvisoryEnabled/);
-    assert.match(html, /apAdvisorySaveBtn/);
-    assert.match(html, /apAdvisoryLoopResetBtn/);
-    // The hint names what's missing in prose, but there must be no actual
-    // INPUT/control for any of it -- an id is what a save() could read from,
-    // prose is not.
-    assert.doesNotMatch(html, /id="[^"]*(rateLimit|Cooldown|ProtectedTopic|MaxLength|FleetPackIp)[^"]*"/i);
-    assert.match(html, /no backing\s*\n?\s*route yet/);
-  });
-
-  it('REGRESSION (PRR-B, PR #3472 head 0eb9aa6e5): mount() never calls apiMutate -- opening Global Settings must not be able to reach a route that can silently disable the Advisor', () => {
-    const posts = [];
-    const { doc, ui } = mountedAdvisoryPolicy({
-      api: Object.assign(() => null, { lastError: null }),
-      apiMutate: async (url, method, body) => { posts.push({ url, method, body }); return { allowlist: {} }; }
-    });
-    ui.mount();
-    assert.deepEqual(posts, [], 'mount() must make zero network calls');
-    assert.ok(!('load' in ui), 'the unsafe load() method must not exist on the returned object at all');
-    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /no safe way to read it/);
-  });
-
-  it("the REAL save()'s body always carries advisoryEnabled explicitly (true AND false), never omitted", async () => {
-    // operatorAdvisoryAllowlist defaults a MISSING advisoryEnabled to
-    // false and persists/audits it (see the route-level characterization
-    // describe block below) -- the only guarantee that matters for a
-    // caller is that it is never missing, checked here against the real
-    // `save()` function itself (not a copy of its logic), both checkbox
-    // states, including the one the sibling test above doesn't cover.
-    const posts = [];
-    const { doc, ui } = mountedAdvisoryPolicy({
-      apiMutate: async (url, method, body) => { posts.push(body); return { allowlist: {} }; }
-    });
-    ui.mount();
-    doc.getElementById('apAdvisoryChannelId').value = '';
-    doc.getElementById('apAdvisoryAuthorIds').value = '';
-    for (const checked of [true, false]) {
-      doc.getElementById('apAdvisoryEnabled').checked = checked;
-      doc.getElementById('apAdvisorySaveBtn').dispatch('click');
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    for (const id of ['AdvisoryChannelId', 'AdvisoryAuthorIds', 'AdvisoryRequireMention', 'AdvisoryMaxTurns',
+      'AdvisoryAuthorHourlyCap', 'AdvisoryGlobalHourlyCap', 'AdvisoryReplyCooldown', 'AdvisoryMaxReplyLength',
+      'AdvisoryProtectedTopics', 'AdvisoryEnabled', 'AdvisorySaveBtn', 'AdvisoryReloadBtn', 'AdvisoryLoopResetBtn']) {
+      assert.match(html, new RegExp(`id="ap${id}"`), id);
     }
-    assert.equal(posts.length, 2);
-    for (const body of posts) assert.equal(Object.prototype.hasOwnProperty.call(body, 'advisoryEnabled'), true);
-    assert.deepEqual(posts.map((b) => b.advisoryEnabled), [true, false]);
+    assert.match(html, /id="apAdvisorySaveBtn" disabled/);
+    assert.match(html, /id="apAdvisoryMaxReplyLength" min="1"/, 'the reply length floor is 1, unlike the caps');
+    assert.doesNotMatch(html, /no backing\s+route yet/, 'Slice 1\'s "not backed yet" hint is gone now that the route backs them');
   });
 
-  it('save() assembles the body from the form, splitting author ids on newlines AND commas', async () => {
+  it('mount() reads GET /api/bridge/operator/status exactly once, never mutates, and paints every field', async () => {
     const posts = [];
+    const { api, calls } = recordingApi(() => statusBody());
     const { doc, ui } = mountedAdvisoryPolicy({
-      api: Object.assign(() => null, { lastError: null }),
-      apiMutate: async (url, method, body) => {
-        posts.push({ url, method, body });
-        return { allowlist: Object.assign({ advisoryChannelId: body.advisoryChannelId }, body) };
-      }
+      api, apiMutate: async (url, method, body) => { posts.push({ url, method, body }); return { allowlist: {} }; }
     });
     ui.mount();
-    doc.getElementById('apAdvisoryChannelId').value = ' chan-9 ';
-    doc.getElementById('apAdvisoryAuthorIds').value = 'peer-a\npeer-b, peer-c\n';
-    doc.getElementById('apAdvisoryRequireMention').checked = true;
-    doc.getElementById('apAdvisoryEnabled').checked = true;
-    doc.getElementById('apAdvisoryMaxTurns').value = '9';
-    doc.getElementById('apAdvisorySaveBtn').dispatch('click');
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
+    assert.deepEqual(calls, ['/api/bridge/operator/status']);
+    assert.deepEqual(posts, [], 'mount/load must make zero mutating calls');
+    const v = (id) => doc.getElementById('ap' + id);
+    assert.equal(v('AdvisoryChannelId').value, 'chan-1');
+    assert.equal(v('AdvisoryAuthorIds').value, 'peer-a\npeer-b');
+    assert.equal(v('AdvisoryRequireMention').checked, false);
+    assert.equal(v('AdvisoryMaxTurns').value, '4');
+    assert.equal(v('AdvisoryAuthorHourlyCap').value, '11');
+    assert.equal(v('AdvisoryGlobalHourlyCap').value, '33');
+    assert.equal(v('AdvisoryReplyCooldown').value, '0', 'a stored 0 (no cooldown) paints as 0, not the default');
+    assert.equal(v('AdvisoryMaxReplyLength').value, '1500');
+    assert.equal(v('AdvisoryProtectedTopics').value, 'pack rules\ncharter templates');
+    assert.equal(v('AdvisoryEnabled').checked, true);
+    assert.equal(v('AdvisorySaveBtn').disabled, false);
+    assert.equal(ui.loadState(), 'ok');
+    assert.match(v('AdvisoryStatus').textContent, /Advisory surface on \(channel chan-1\)/);
+  });
+
+  it('a failed read leaves Save and every control disabled, names the error, and save() refuses to POST', async () => {
+    const posts = [];
+    const { api } = recordingApi(() => null, 'network down');
+    const { doc, ui } = mountedAdvisoryPolicy({
+      api, apiMutate: async (url, method, body) => { posts.push(body); return { allowlist: {} }; }
+    });
+    ui.mount();
+    await tick();
+    assert.equal(ui.loadState(), 'failed');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryEnabled').disabled, true);
+    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /Could not read the current policy: network down/);
+    fillValidForm(doc);
+    assert.equal(await ui.save(), false, 'refused in code, not only by the disabled button');
+    assert.deepEqual(posts, []);
+    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /Save is off/);
+  });
+
+  it('a read whose allowlist is null (bridge allowlist not pinned) is NOT a successful read: Save stays off', async () => {
+    // gateway.allowlist() answers null until allow.author/space/channel are
+    // set, even when advisory values are stored -- painting defaults and
+    // saving them would overwrite those values unseen.
+    const posts = [];
+    const { api } = recordingApi(() => ({ allowlist: null, advisoryLoopPaused: false }));
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async (u, m, body) => { posts.push(body); return { allowlist: body }; } });
+    ui.mount();
+    await tick();
+    assert.equal(ui.loadState(), 'failed');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /cannot be read back until the bridge's own allowlist/);
+    fillValidForm(doc);
+    assert.equal(await ui.save(), false);
+    assert.deepEqual(posts, []);
+  });
+
+  it('a write whose response carries a null allowlist leaves the card failed-closed, not painted with defaults', async () => {
+    const { api } = recordingApi(() => statusBody());
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: null }) });
+    ui.mount();
+    await tick();
+    assert.equal(await ui.save(), true, 'the write itself succeeded');
+    assert.equal(ui.loadState(), 'failed');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '11', 'the form is not repainted with defaults');
+  });
+
+  // ── PRR-A B1 on #3523: a truthy but partial/malformed allowlist is not a read ──
+
+  /** Malformed `allowlist` values, each with what makes it invalid. */
+  const MALFORMED_ALLOWLISTS = [
+    ['empty object', {}],
+    ['an array', []],
+    ['a string', 'allowlist'],
+    ['partial: no advisoryMaxReplyLength', (() => { const a = statusBody().allowlist; delete a.advisoryMaxReplyLength; return a; })()],
+    ['partial: no advisoryChannelId key', (() => { const a = statusBody().allowlist; delete a.advisoryChannelId; return a; })()],
+    ['partial: no advisoryProtectedTopics', (() => { const a = statusBody().allowlist; delete a.advisoryProtectedTopics; return a; })()],
+    ['wrong type: advisoryEnabled as a string', statusBody({ advisoryEnabled: 'true' }).allowlist],
+    ['wrong type: advisoryRequireMention as a number', statusBody({ advisoryRequireMention: 1 }).allowlist],
+    ['wrong type: a cap as a string', statusBody({ advisoryAuthorHourlyCap: '20' }).allowlist],
+    ['wrong type: a non-integer cooldown', statusBody({ advisoryReplyCooldownSeconds: 2.5 }).allowlist],
+    ['out of range: max reply length 0', statusBody({ advisoryMaxReplyLength: 0 }).allowlist],
+    ['out of range: negative global cap', statusBody({ advisoryGlobalHourlyCap: -1 }).allowlist],
+    ['malformed id: channel with a space', statusBody({ advisoryChannelId: 'chan 1' }).allowlist],
+    ['malformed array: authors not an array', statusBody({ advisoryAuthorIds: 'peer-a' }).allowlist],
+    ['malformed array: an author id that is not a string', statusBody({ advisoryAuthorIds: ['peer-a', 7] }).allowlist],
+    ['malformed array: a topic with a comma', statusBody({ advisoryProtectedTopics: ['a, b'] }).allowlist],
+    ['malformed array: an empty topic', statusBody({ advisoryProtectedTopics: ['  '] }).allowlist],
+    ['malformed array: topics over 200 joined characters', statusBody({ advisoryProtectedTopics: ['x'.repeat(100), 'y'.repeat(100)] }).allowlist]
+  ];
+
+  it('tcAdvisoryAllowlistProblem accepts a complete valid allowlist (channel null included) and names every malformed case', () => {
+    assert.equal(G.tcAdvisoryAllowlistProblem(statusBody().allowlist), null);
+    assert.equal(G.tcAdvisoryAllowlistProblem(statusBody({ advisoryChannelId: null, advisoryAuthorIds: [], advisoryProtectedTopics: [] }).allowlist), null);
+    assert.equal(G.tcAdvisoryAllowlistProblem(statusBody({ advisoryProtectedTopics: ['x'.repeat(100), 'y'.repeat(99)] }).allowlist), null,
+      '200 joined characters is the inclusive ceiling');
+    for (const [name, allowlist] of MALFORMED_ALLOWLISTS) {
+      assert.equal(typeof G.tcAdvisoryAllowlistProblem(allowlist), 'string', name);
+    }
+    // An array is refused for being an array, even one carrying every valid
+    // field -- not merely because a bare [] lacks the keys.
+    assert.equal(G.tcAdvisoryAllowlistProblem(Object.assign([], statusBody().allowlist)), 'allowlist is not an object');
+  });
+
+  it('a GET whose allowlist is partial or malformed paints nothing, keeps Save and the form locked, and leaves Reload available', async () => {
+    for (const [name, allowlist] of MALFORMED_ALLOWLISTS) {
+      const posts = [];
+      const { api } = recordingApi(() => ({ allowlist, advisoryLoopPaused: false }));
+      const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async (u, m, body) => { posts.push(body); return { allowlist: body }; } });
+      ui.mount();
+      await tick();
+      const byId = (id) => doc.getElementById('ap' + id);
+      assert.equal(ui.loadState(), 'failed', name);
+      assert.equal(byId('AdvisorySaveBtn').disabled, true, name);
+      assert.equal(byId('AdvisoryAuthorHourlyCap').disabled, true, name);
+      assert.equal(byId('AdvisoryReloadBtn').disabled, false, `${name}: Reload stays available`);
+      // Nothing was painted from it -- no default, and no partially-valid field either.
+      for (const id of ['AdvisoryAuthorHourlyCap', 'AdvisoryGlobalHourlyCap', 'AdvisoryReplyCooldown', 'AdvisoryMaxReplyLength',
+        'AdvisoryMaxTurns', 'AdvisoryChannelId', 'AdvisoryAuthorIds', 'AdvisoryProtectedTopics']) {
+        assert.equal(byId(id).value, undefined, `${name}: ${id} must not be painted`);
+      }
+      assert.match(byId('AdvisoryStatus').textContent, /did not carry a complete advisory policy/, name);
+      fillValidForm(doc);
+      assert.equal(await ui.save(), false, name);
+      assert.deepEqual(posts, [], `${name}: no write`);
+    }
+  });
+
+  it('a SUCCESSFUL save whose response allowlist is partial or malformed paints nothing, keeps the draft, and locks Save until Reload', async () => {
+    for (const [name, allowlist] of MALFORMED_ALLOWLISTS) {
+      const posts = [];
+      let reads = 0;
+      const { api } = recordingApi(() => { reads++; return statusBody(); });
+      const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async (u, m, body) => { posts.push(body); return { allowlist }; } });
+      ui.mount();
+      await tick();
+      const byId = (id) => doc.getElementById('ap' + id);
+      byId('AdvisoryAuthorHourlyCap').value = '13';
+      byId('AdvisoryAuthorHourlyCap').dispatch('input');
+      assert.equal(await ui.save(), true, `${name}: the write itself succeeded`);
+      assert.equal(posts.length, 1, name);
+      assert.equal(ui.loadState(), 'failed', name);
+      assert.equal(byId('AdvisoryAuthorHourlyCap').value, '13', `${name}: the draft is not repainted or defaulted`);
+      assert.equal(byId('AdvisoryGlobalHourlyCap').value, '33', `${name}: untouched fields keep the last valid read`);
+      assert.equal(byId('AdvisorySaveBtn').disabled, true, name);
+      assert.equal(byId('AdvisoryReloadBtn').disabled, false, name);
+      assert.match(byId('AdvisoryStatus').textContent, /did not carry a complete advisory policy/, name);
+      assert.equal(await ui.save(), false, `${name}: no second write from an unconfirmed form`);
+      assert.equal(posts.length, 1, name);
+      // Reload recovers from a fresh valid read.
+      byId('AdvisoryReloadBtn').dispatch('click');
+      await tick();
+      assert.equal(reads, 2, name);
+      assert.equal(ui.loadState(), 'ok', name);
+      assert.equal(byId('AdvisoryAuthorHourlyCap').value, '11', name);
+      assert.equal(byId('AdvisorySaveBtn').disabled, false, name);
+    }
+  });
+
+  it('a Reset Loop Pause response with a malformed allowlist paints nothing and locks Save', async () => {
+    const { api } = recordingApi(() => statusBody());
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: {} }) });
+    ui.mount();
+    await tick();
+    assert.equal(await ui.resetLoopPause(), true);
+    assert.equal(ui.loadState(), 'failed');
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '11', 'the last valid read is not replaced by defaults');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryReloadBtn').disabled, false);
+  });
+
+  it('Save is refused while the first read is still pending', async () => {
+    const posts = [];
+    let release;
+    const api = Object.assign(() => new Promise((resolve) => { release = resolve; }), { lastError: null });
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async (u, m, b) => { posts.push(b); return { allowlist: {} }; } });
+    ui.mount();
+    assert.equal(ui.loadState(), 'pending');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    fillValidForm(doc);
+    assert.equal(await ui.save(), false);
+    assert.deepEqual(posts, []);
+    release(statusBody());
+    await tick();
+    assert.equal(ui.loadState(), 'ok');
+  });
+
+  // ── Serialized operations (PRR-A B1/W1 on #3523): one read, save or reset at a time ──
+
+  /** Every control the card locks while an operation is in flight. */
+  const ALL_CONTROLS = ['AdvisoryChannelId', 'AdvisoryAuthorIds', 'AdvisoryRequireMention', 'AdvisoryMaxTurns',
+    'AdvisoryAuthorHourlyCap', 'AdvisoryGlobalHourlyCap', 'AdvisoryReplyCooldown', 'AdvisoryMaxReplyLength',
+    'AdvisoryProtectedTopics', 'AdvisoryEnabled', 'AdvisorySaveBtn', 'AdvisoryReloadBtn', 'AdvisoryLoopResetBtn'];
+
+  it('a second read while one is in flight is refused with no request; the first then settles and unlocks', async () => {
+    const pending = [];
+    const api = Object.assign(() => new Promise((resolve) => pending.push(resolve)), { lastError: null });
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: {} }) });
+    ui.mount();
+    assert.equal(ui.busy(), 'load');
+    assert.equal(await ui.load({ discardEdits: true }), false);
+    assert.equal(pending.length, 1, 'no second read was issued');
+    pending[0](statusBody({ advisoryAuthorHourlyCap: 9 }));
+    await tick();
+    assert.equal(ui.busy(), null);
+    assert.equal(ui.loadState(), 'ok');
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '9');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, false);
+  });
+
+  it('no read and no reset can start while a save is in flight; the save response then applies', async () => {
+    let reads = 0;
+    const { api } = recordingApi(() => { reads++; return statusBody(); });
+    const posts = [];
+    let releaseSave;
+    const { doc, ui } = mountedAdvisoryPolicy({
+      api, apiMutate: (url, method, body) => { posts.push(url); return new Promise((resolve) => { releaseSave = resolve; }); }
+    });
+    ui.mount();
+    await tick();
+    doc.getElementById('apAdvisoryGlobalHourlyCap').value = '45';
+    doc.getElementById('apAdvisoryGlobalHourlyCap').dispatch('input');
+    const saving = ui.save();
+    assert.equal(ui.busy(), 'save');
+    assert.equal(await ui.load({ discardEdits: true }), false);
+    assert.equal(await ui.resetLoopPause(), false);
+    assert.equal(reads, 1, 'no read was issued mid-save');
+    assert.deepEqual(posts, ['/api/bridge/operator/advisory-allowlist'], 'no reset was issued mid-save');
+    releaseSave({ allowlist: statusBody({ advisoryGlobalHourlyCap: 45 }).allowlist });
+    assert.equal(await saving, true);
+    assert.equal(doc.getElementById('apAdvisoryGlobalHourlyCap').value, '45');
+    assert.equal(ui.busy(), null);
+    assert.equal(ui.loadState(), 'ok');
+  });
+
+  it('a refused save releases the lock with the draft intact, and Reload can then read', async () => {
+    let cap = 11;
+    let reads = 0;
+    const { api } = recordingApi(() => { reads++; return statusBody({ advisoryAuthorHourlyCap: cap }); });
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => { api.lastError = 'refused'; return null; } });
+    ui.mount();
+    await tick();
+    doc.getElementById('apAdvisoryAuthorHourlyCap').value = '13';
+    doc.getElementById('apAdvisoryAuthorHourlyCap').dispatch('input');
+    assert.equal(await ui.save(), false);
+    assert.equal(ui.busy(), null);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '13');
+    cap = 12;
+    doc.getElementById('apAdvisoryReloadBtn').dispatch('click');
+    await tick();
+    assert.equal(reads, 2);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '12');
+  });
+
+  it('REGRESSION (PRR-A W1, PR #3523): a pending Reset locks every control and refuses save, a second reset and Reload; its response then applies', async () => {
+    let reads = 0;
+    const { api } = recordingApi(() => { reads++; return statusBody(); });
+    const posts = [];
+    let releaseReset;
+    const { doc, ui } = mountedAdvisoryPolicy({
+      api, apiMutate: (url) => { posts.push(url); return new Promise((resolve) => { releaseReset = resolve; }); }
+    });
+    ui.mount();
+    await tick();
+    const byId = (id) => doc.getElementById('ap' + id);
+    const resetting = ui.resetLoopPause();
+    assert.equal(ui.busy(), 'reset');
+    for (const id of ALL_CONTROLS) assert.equal(byId(id).disabled, true, `${id} must be disabled while a reset is pending`);
+    assert.equal(doc.getElementById('root').getAttribute('aria-busy'), 'true');
+    fillValidForm(doc);
+    assert.equal(await ui.save(), false, 'save refused mid-reset');
+    // Refused before it even reads the form: an invalid draft must not
+    // replace the status line while the reset is still pending.
+    const statusMidReset = byId('AdvisoryStatus').textContent;
+    byId('AdvisoryAuthorHourlyCap').value = 'x';
+    assert.equal(await ui.save(), false);
+    assert.equal(byId('AdvisoryStatus').textContent, statusMidReset, 'no validation message mid-reset');
+    fillValidForm(doc);
+    assert.equal(await ui.resetLoopPause(), false, 'duplicate reset refused');
+    assert.equal(await ui.load({ discardEdits: true }), false, 'reload refused mid-reset');
+    assert.deepEqual(posts, ['/api/bridge/operator/advisory-loop-reset'], 'exactly one request');
+    assert.equal(reads, 1);
+    releaseReset(statusBody({ advisoryAuthorHourlyCap: 5 }));
+    assert.equal(await resetting, true);
+    for (const id of ALL_CONTROLS) assert.equal(byId(id).disabled, false, `${id} usable after the reset`);
+    assert.equal(doc.getElementById('root').getAttribute('aria-busy'), 'false');
+    assert.equal(byId('AdvisoryAuthorHourlyCap').value, '5');
+    assert.match(byId('AdvisoryStatus').textContent, /loop pause reset\.$/);
+  });
+
+  it('REGRESSION (PRR-A W1): reset M1 in flight, then save M2 -- M2 cannot start until M1 is done, so a delayed M1 can never land over M2', async () => {
+    const { api } = recordingApi(() => statusBody());
+    const posts = [];
+    const releases = [];
+    const { doc, ui } = mountedAdvisoryPolicy({
+      api, apiMutate: (url, method, body) => { posts.push(url); return new Promise((resolve) => releases.push(resolve)); }
+    });
+    ui.mount();
+    await tick();
+    const byId = (id) => doc.getElementById('ap' + id);
+    const m1 = ui.resetLoopPause();
+    assert.equal(await ui.save(), false, 'M2 refused while M1 is in flight');
     assert.equal(posts.length, 1);
-    // See the `load()` test above for why this round-trips through JSON
-    // (the body was built inside the vm-sandboxed realm).
-    assert.deepEqual(JSON.parse(JSON.stringify(posts[0].body)), {
+    // M1 completes (its pre-save allowlist), then M2 is made and completes.
+    releases[0](statusBody({ advisoryGlobalHourlyCap: 1 }));
+    assert.equal(await m1, true);
+    byId('AdvisoryGlobalHourlyCap').value = '45';
+    byId('AdvisoryGlobalHourlyCap').dispatch('input');
+    const m2 = ui.save();
+    assert.equal(posts.length, 2);
+    releases[1]({ allowlist: statusBody({ advisoryGlobalHourlyCap: 45 }).allowlist });
+    assert.equal(await m2, true);
+    await tick();
+    assert.equal(byId('AdvisoryGlobalHourlyCap').value, '45', 'M2 is the final state');
+    assert.equal(byId('AdvisorySaveBtn').disabled, false);
+  });
+
+  // ── The operation gate itself (PRR-A B1 on #3523: no token-only mutator) ──
+
+  it('tcAdvisoryOperationGate: one slot, refused while held, released only by its own token and only once', () => {
+    const gate = G.tcAdvisoryOperationGate();
+    assert.deepEqual(Object.keys(gate).sort(), ['begin', 'busy', 'finish'], 'no other way to move the slot or the token');
+    assert.equal(gate.busy(), null);
+    const t1 = gate.begin('save');
+    assert.ok(t1 > 0);
+    assert.equal(gate.busy(), 'save');
+    assert.equal(gate.begin('reset'), 0, 'refused while held');
+    assert.equal(gate.busy(), 'save', 'a refused begin changes nothing');
+    assert.equal(gate.finish(t1 + 1), false, 'a token that does not own the slot cannot release it');
+    assert.equal(gate.finish(0), false);
+    assert.equal(gate.busy(), 'save');
+    assert.equal(gate.finish(t1), true);
+    assert.equal(gate.busy(), null);
+    assert.equal(gate.finish(t1), false, 'released exactly once');
+    const t2 = gate.begin('load');
+    assert.ok(t2 > t1, 'every operation gets a newer token');
+    assert.equal(gate.finish(t1), false, 'an older token cannot release a newer operation');
+    assert.equal(gate.busy(), 'load');
+    assert.equal(gate.finish(t2), true);
+    assert.equal(gate.busy(), null);
+  });
+
+  it('the controller exposes no token or slot mutator: its public surface is exactly mount/load/save/resetLoopPause/loadState/busy', () => {
+    const { ui } = mountedAdvisoryPolicy({ api: Object.assign(async () => statusBody(), { lastError: null }), apiMutate: async () => null });
+    assert.deepEqual(Object.keys(ui).sort(), ['busy', 'load', 'loadState', 'mount', 'resetLoopPause', 'save']);
+  });
+
+  it('no public controller method can strand the card busy: every read, save and reset settles and unlocks on success, malformed, failure and throw', async () => {
+    const outcomes = {
+      success: () => Promise.resolve(statusBody()),
+      malformed: () => Promise.resolve({ allowlist: {} }),
+      failure: () => Promise.resolve(null),
+      throw: () => Promise.reject(new Error('boom'))
+    };
+    for (const [name, outcome] of Object.entries(outcomes)) {
+      for (const op of ['reload', 'save', 'reset']) {
+        const label = `${op}/${name}`;
+        let release = null;
+        let requests = 0;
+        // The operation under test is held until released, so the
+        // mid-flight calls below really do happen mid-flight.
+        const held = () => { requests++; return new Promise((resolve, reject) => { release = () => outcome().then(resolve, reject); }); };
+        let reads = 0;
+        const api = Object.assign(() => (++reads === 1 ? Promise.resolve(statusBody()) : held()), { lastError: null });
+        const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: held });
+        ui.mount();
+        await tick();
+        let pending;
+        if (op === 'reload') pending = ui.load({ discardEdits: true });
+        if (op === 'save') pending = ui.save();
+        if (op === 'reset') pending = ui.resetLoopPause();
+        assert.notEqual(ui.busy(), null, `${label}: in flight`);
+        // Every public method, called while it is in flight: refused or inert.
+        const refused = [ui.load({ discardEdits: true }), ui.save(), ui.resetLoopPause()];
+        ui.loadState();
+        ui.busy();
+        ui.mount();
+        assert.deepEqual(await Promise.all(refused), [false, false, false], `${label}: no concurrent start`);
+        assert.equal(requests, 1, `${label}: exactly one request`);
+        release();
+        await pending;
+        await tick();
+        assert.equal(ui.busy(), null, `${label}: settled and unlocked`);
+        assert.equal(doc.getElementById('root').getAttribute('aria-busy'), 'false', label);
+        assert.equal(doc.getElementById('apAdvisoryReloadBtn').disabled, false, `${label}: Reload available`);
+        assert.equal(doc.getElementById('apAdvisoryLoopResetBtn').disabled, false, `${label}: Reset available`);
+        assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, ui.loadState() !== 'ok', `${label}: Save follows loadState`);
+      }
+    }
+  });
+
+  it('a failed reset releases the lock and keeps unsaved edits and Save', async () => {
+    const { api } = recordingApi(() => statusBody());
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => { api.lastError = 'reset refused'; return null; } });
+    ui.mount();
+    await tick();
+    doc.getElementById('apAdvisoryAuthorHourlyCap').value = '8';
+    doc.getElementById('apAdvisoryAuthorHourlyCap').dispatch('input');
+    assert.equal(await ui.resetLoopPause(), false);
+    assert.equal(ui.busy(), null);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '8');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, false);
+    assert.equal(doc.getElementById('apAdvisoryStatus').textContent, 'reset refused');
+  });
+
+  it('a request helper that throws still releases the lock (read, save and reset)', async () => {
+    const throwingApi = Object.assign(async () => { throw new Error('socket hang up'); }, { lastError: null });
+    let card = mountedAdvisoryPolicy({ api: throwingApi, apiMutate: async () => ({}) });
+    card.ui.mount();
+    await tick();
+    assert.equal(card.ui.busy(), null);
+    assert.equal(card.ui.loadState(), 'failed');
+    assert.match(card.doc.getElementById('apAdvisoryStatus').textContent, /socket hang up/);
+    assert.equal(card.doc.getElementById('apAdvisoryReloadBtn').disabled, false);
+
+    const { api } = recordingApi(() => statusBody());
+    card = mountedAdvisoryPolicy({ api, apiMutate: async () => { throw new Error('network gone'); } });
+    card.ui.mount();
+    await tick();
+    assert.equal(await card.ui.save(), false);
+    assert.equal(card.ui.busy(), null);
+    assert.match(card.doc.getElementById('apAdvisoryStatus').textContent, /network gone/);
+    assert.equal(card.doc.getElementById('apAdvisorySaveBtn').disabled, false);
+    assert.equal(await card.ui.resetLoopPause(), false);
+    assert.equal(card.ui.busy(), null);
+  });
+
+  it('REGRESSION (PRR-B B1, PR #3523): a pending save disables EVERY control, issues no second save, and restores editability with the attempted values on failure', async () => {
+    const ALL = ['AdvisoryChannelId', 'AdvisoryAuthorIds', 'AdvisoryRequireMention', 'AdvisoryMaxTurns',
+      'AdvisoryAuthorHourlyCap', 'AdvisoryGlobalHourlyCap', 'AdvisoryReplyCooldown', 'AdvisoryMaxReplyLength',
+      'AdvisoryProtectedTopics', 'AdvisoryEnabled', 'AdvisorySaveBtn', 'AdvisoryReloadBtn', 'AdvisoryLoopResetBtn'];
+    const { api } = recordingApi(() => statusBody());
+    const posts = [];
+    let releaseSave;
+    const { doc, ui } = mountedAdvisoryPolicy({
+      api, apiMutate: (url, method, body) => { posts.push(body); return new Promise((resolve) => { releaseSave = resolve; }); }
+    });
+    ui.mount();
+    await tick();
+    const byId = (id) => doc.getElementById('ap' + id);
+    const root = doc.getElementById('root');
+    byId('AdvisoryAuthorHourlyCap').value = '13';
+    byId('AdvisoryAuthorHourlyCap').dispatch('input');
+
+    // 1. Pending: every control disabled, the root busy, and no second save.
+    const first = ui.save();
+    for (const id of ALL) assert.equal(byId(id).disabled, true, `${id} must be disabled while a save is pending`);
+    assert.equal(root.getAttribute('aria-busy'), 'true');
+    assert.equal(await ui.save(), false, 'a second save while one is pending is refused');
+    byId('AdvisorySaveBtn').dispatch('click');
+    await tick();
+    assert.equal(posts.length, 1, 'exactly one POST was issued');
+
+    // 2. Failure: editable again, nothing repainted, the attempted value kept.
+    api.lastError = 'network down';
+    releaseSave(null);
+    assert.equal(await first, false);
+    for (const id of ALL) assert.equal(byId(id).disabled, false, `${id} must be usable again after a failed save`);
+    assert.equal(root.getAttribute('aria-busy'), 'false');
+    assert.equal(byId('AdvisoryAuthorHourlyCap').value, '13', 'the attempted value survives for a retry');
+    assert.equal(byId('AdvisoryStatus').textContent, 'network down');
+
+    // 3. Retry succeeds: controls stay locked until the response is applied,
+    // then the authoritative response is painted and the form unlocks.
+    const retry = ui.save();
+    assert.equal(posts.length, 2);
+    assert.equal(byId('AdvisoryAuthorHourlyCap').disabled, true);
+    releaseSave({ allowlist: Object.assign({}, statusBody().allowlist, { advisoryAuthorHourlyCap: 13 }) });
+    assert.equal(await retry, true);
+    for (const id of ALL) assert.equal(byId(id).disabled, false, `${id} must be usable after a successful save`);
+    assert.equal(byId('AdvisoryAuthorHourlyCap').value, '13');
+    assert.equal(root.getAttribute('aria-busy'), 'false');
+  });
+
+  it('a successful save whose response carries no allowlist stays locked rather than re-enabling the form', async () => {
+    const { api } = recordingApi(() => statusBody());
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: null }) });
+    ui.mount();
+    await tick();
+    assert.equal(await ui.save(), true);
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryReloadBtn').disabled, false, 'Reload stays available to recover');
+  });
+
+  it('an automatic read never paints over edits made while it was in flight', async () => {
+    let release;
+    let n = 0;
+    const api = Object.assign(() => {
+      n++;
+      return n === 1 ? Promise.resolve(statusBody()) : new Promise((resolve) => { release = resolve; });
+    }, { lastError: null });
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: {} }) });
+    ui.mount();
+    await tick();
+    // A second, automatic (non-discarding) read starts from a clean form...
+    const reading = ui.load();
+    // ...and the operator edits before it resolves.
+    doc.getElementById('apAdvisoryReplyCooldown').value = '30';
+    doc.getElementById('apAdvisoryReplyCooldown').dispatch('input');
+    release(statusBody({ advisoryReplyCooldownSeconds: 9 }));
+    assert.equal(await reading, false);
+    assert.equal(doc.getElementById('apAdvisoryReplyCooldown').value, '30');
+    assert.equal(ui.loadState(), 'ok', 'the form still holds the earlier successful read plus the edit');
+    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /Kept your unsaved edits/);
+    // And with unsaved edits, an automatic read does not even start.
+    const before = n;
+    assert.equal(await ui.load(), false);
+    assert.equal(n, before);
+  });
+
+  it('save() sends every field, preserving the loaded advisoryEnabled explicitly (on AND off)', async () => {
+    for (const enabled of [true, false]) {
+      const posts = [];
+      const { api } = recordingApi(() => statusBody({ advisoryEnabled: enabled }));
+      const { doc, ui } = mountedAdvisoryPolicy({
+        api, apiMutate: async (url, method, body) => { posts.push({ url, method, body }); return { allowlist: body }; }
+      });
+      ui.mount();
+      await tick();
+      doc.getElementById('apAdvisorySaveBtn').dispatch('click');
+      await tick();
+      assert.equal(posts.length, 1);
+      assert.equal(posts[0].url, '/api/bridge/operator/advisory-allowlist');
+      assert.equal(posts[0].method, 'POST');
+      assert.deepEqual(JSON.parse(JSON.stringify(posts[0].body)), Object.assign({}, UNTOUCHED_BODY, { advisoryEnabled: enabled }));
+      assert.match(doc.getElementById('apAdvisoryStatus').textContent, /saved\.$/);
+    }
+  });
+
+  it('save() reads edits from the form, splitting author ids on newlines AND commas and topics on newlines', async () => {
+    const posts = [];
+    const { api } = recordingApi(() => statusBody());
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async (u, m, body) => { posts.push(body); return { allowlist: body }; } });
+    ui.mount();
+    await tick();
+    const set = (id, value) => { doc.getElementById('ap' + id).value = value; };
+    set('AdvisoryChannelId', ' chan-9 ');
+    set('AdvisoryAuthorIds', 'peer-a\npeer-b, peer-c\n');
+    set('AdvisoryAuthorHourlyCap', '0');
+    set('AdvisoryGlobalHourlyCap', ' 120 ');
+    set('AdvisoryReplyCooldown', '15');
+    set('AdvisoryMaxReplyLength', '1');
+    set('AdvisoryProtectedTopics', '  enforcement mechanics \n\nprompt packs\n');
+    doc.getElementById('apAdvisoryEnabled').checked = false;
+    assert.equal(await ui.save(), true);
+    assert.deepEqual(JSON.parse(JSON.stringify(posts[0])), Object.assign({}, UNTOUCHED_BODY, {
       advisoryChannelId: 'chan-9',
       advisoryAuthorIds: ['peer-a', 'peer-b', 'peer-c'],
-      advisoryEnabled: true,
-      advisoryRequireMention: true,
-      advisoryMaxConsecutiveTurns: 9
-    });
-    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /saved\.$/);
+      advisoryEnabled: false,
+      advisoryAuthorHourlyCap: 0,
+      advisoryGlobalHourlyCap: 120,
+      advisoryReplyCooldownSeconds: 15,
+      advisoryMaxReplyLength: 1,
+      advisoryProtectedTopics: ['enforcement mechanics', 'prompt packs']
+    }));
   });
 
-  it('the Reset Loop Pause button POSTs to advisory-loop-reset and repaints from its response', async () => {
+  it('client-side checks mirror the route and stop the POST', async () => {
+    const cases = [
+      ['AdvisoryAuthorHourlyCap', '-1', /Per-author hourly reply cap must be a whole number of at least 0/],
+      ['AdvisoryGlobalHourlyCap', '2.5', /Global hourly reply cap must be a whole number/],
+      ['AdvisoryReplyCooldown', '', /Reply cooldown \(seconds\) must be a whole number/],
+      ['AdvisoryMaxReplyLength', '0', /Max reply length \(characters\) must be a whole number of at least 1/],
+      ['AdvisoryMaxTurns', 'abc', /Consecutive AI-to-AI turn cap must be a whole number/],
+      ['AdvisoryProtectedTopics', 'a, b', /may not contain a comma/],
+      ['AdvisoryProtectedTopics', ['x'.repeat(100), 'y'.repeat(100)].join('\n'), /at most 200 characters/]
+    ];
+    for (const [id, value, message] of cases) {
+      const posts = [];
+      const { api } = recordingApi(() => statusBody());
+      const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async (u, m, body) => { posts.push(body); return { allowlist: body }; } });
+      ui.mount();
+      await tick();
+      doc.getElementById('ap' + id).value = value;
+      assert.equal(await ui.save(), false, `${id}=${JSON.stringify(value)}`);
+      assert.deepEqual(posts, [], `${id}=${JSON.stringify(value)} must not POST`);
+      assert.match(doc.getElementById('apAdvisoryStatus').textContent, message);
+    }
+  });
+
+  it('tcAdvisoryPolicyBody: exactly 200 joined topic characters is accepted (the route\'s own ceiling is inclusive)', () => {
+    const numbers = { advisoryMaxConsecutiveTurns: '6', advisoryAuthorHourlyCap: '20', advisoryGlobalHourlyCap: '60',
+      advisoryReplyCooldownSeconds: '5', advisoryMaxReplyLength: '2000' };
+    const ok = G.tcAdvisoryPolicyBody({ numbers, protectedTopics: ['x'.repeat(100), 'y'.repeat(99)].join('\n') });
+    assert.ok(ok.body, JSON.stringify(ok));
+    assert.equal(ok.body.advisoryProtectedTopics.join(',').length, 200);
+    const over = G.tcAdvisoryPolicyBody({ numbers, protectedTopics: ['x'.repeat(100), 'y'.repeat(100)].join('\n') });
+    assert.match(over.error, /at most 200/);
+  });
+
+  it("a server refusal surfaces the route's own 400 message", async () => {
+    const { api } = recordingApi(() => statusBody());
+    const { doc, ui } = mountedAdvisoryPolicy({
+      api,
+      apiMutate: async () => { api.lastError = 'advisoryEnabled needs a pinned advisoryChannelId and at least one advisoryAuthorId.'; return null; }
+    });
+    ui.mount();
+    await tick();
+    assert.equal(await ui.save(), false);
+    assert.equal(doc.getElementById('apAdvisoryStatus').textContent,
+      'advisoryEnabled needs a pinned advisoryChannelId and at least one advisoryAuthorId.');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, false, 'a refused save leaves the form usable for a correction');
+  });
+
+  it('Reset Loop Pause POSTs an empty body, needs no successful read, and repaints only without unsaved edits', async () => {
     const posts = [];
+    const { api } = recordingApi(() => null, 'network down');
     const { doc, ui } = mountedAdvisoryPolicy({
-      api: Object.assign(() => null, { lastError: null }),
-      apiMutate: async (url, method, body) => {
-        posts.push({ url, method, body });
-        return { allowlist: { advisoryChannelId: 'chan-1', advisoryEnabled: true, advisoryAuthorIds: [] } };
-      }
+      api,
+      apiMutate: async (url, method, body) => { posts.push({ url, method, body }); return statusBody({ advisoryAuthorHourlyCap: 5 }); }
     });
     ui.mount();
+    await tick();
+    assert.equal(ui.loadState(), 'failed');
     doc.getElementById('apAdvisoryLoopResetBtn').dispatch('click');
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
     assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ url: '/api/bridge/operator/advisory-loop-reset', method: 'POST', body: {} }]);
+    assert.equal(ui.loadState(), 'ok', 'the reset response is a complete, fresh read');
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '5');
     assert.match(doc.getElementById('apAdvisoryStatus').textContent, /loop pause reset\.$/);
+
+    doc.getElementById('apAdvisoryAuthorHourlyCap').value = '8';
+    doc.getElementById('apAdvisoryAuthorHourlyCap').dispatch('input');
+    assert.equal(await ui.resetLoopPause(), true);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '8', 'unsaved edits survive a reset');
+    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /Your unsaved edits were kept/);
   });
 
-  it('a failed save reports api.lastError rather than silently doing nothing', async () => {
-    const { doc, ui } = mountedAdvisoryPolicy({
-      api: Object.assign(() => null, { lastError: 'network down' }),
-      apiMutate: async () => null
-    });
+  it('Reload discards unsaved edits and repaints from a fresh read', async () => {
+    let cap = 11;
+    const { api, calls } = recordingApi(() => statusBody({ advisoryAuthorHourlyCap: cap }));
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: {} }) });
     ui.mount();
-    // A real browser gives every <input>/<textarea> a '' default `.value`;
-    // this mini-dom does not (test/_mini-dom.js carries no `value` field at
-    // all), so set it explicitly rather than let `.trim()` throw on `undefined`.
-    doc.getElementById('apAdvisoryChannelId').value = '';
-    doc.getElementById('apAdvisoryAuthorIds').value = '';
-    doc.getElementById('apAdvisorySaveBtn').dispatch('click');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(doc.getElementById('apAdvisoryStatus').textContent, 'network down');
+    await tick();
+    doc.getElementById('apAdvisoryAuthorHourlyCap').value = '99';
+    doc.getElementById('apAdvisoryAuthorHourlyCap').dispatch('input');
+    cap = 12;
+    doc.getElementById('apAdvisoryReloadBtn').dispatch('click');
+    await tick();
+    assert.equal(calls.length, 2);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '12');
   });
 });
 
@@ -820,11 +1425,12 @@ describe('Advisor (Morpheus) Discord policy card — only real-route fields (#34
 // (`bridgeApi.routeFor(...).handler`, bypassing the server's auth/rate-limit
 // layer, which this characterization has no need of) against a throwaway
 // sqlite store, the same minimal harness test/bridge-gateway.test.js already
-// uses for lighter route tests. PRR-B's finding on this car's first PR head
-// (0eb9aa6e5): this is the ONLY route anywhere that could answer "what is
-// the Advisor's current Discord policy", and it is NOT safe to call for
-// that purpose, which is why the card above never calls it except on an
-// explicit Save (full body, `advisoryEnabled` always present).
+// uses for lighter route tests. PRR-B's finding on #3445's first PR head
+// (0eb9aa6e5): this WRITE route is not safe to call as a read -- an omitted
+// `advisoryEnabled` turns the surface off. The card reads from
+// `GET /api/bridge/operator/status` instead (#3473, Ruling A; that route
+// returns `gateway.allowlist()` verbatim) and calls this one only on an
+// explicit Save, with every field present.
 describe('operatorAdvisoryAllowlist — real route-level characterization (#3445 PRR-B)', () => {
   let store;
   let bridgeStore;
@@ -886,5 +1492,64 @@ describe('operatorAdvisoryAllowlist — real route-level characterization (#3445
     );
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(again.body.allowlist.advisoryEnabled, true, 'a save() that always names advisoryEnabled never hits the omitted-field default');
+  });
+  // ── #3473: the Slice-2 fields, through the same real handlers ──
+
+  it('the card\'s own body (tcAdvisoryPolicyBody) round-trips every Slice-2 field through the real write and read routes', () => {
+    const built = G.tcAdvisoryPolicyBody({
+      channelId: 'advisory-chan-z', authorIds: 'peer-z', enabled: true, requireMention: true,
+      protectedTopics: 'pack rules\nenforcement mechanics',
+      numbers: { advisoryMaxConsecutiveTurns: '3', advisoryAuthorHourlyCap: '0', advisoryGlobalHourlyCap: '90',
+        advisoryReplyCooldownSeconds: '12', advisoryMaxReplyLength: '700' }
+    });
+    assert.ok(built.body, JSON.stringify(built));
+    // Through JSON, as the real apiMutate sends it (the body was built in the vm realm).
+    const saved = entry.handler({ body: JSON.parse(JSON.stringify(built.body)) }, { user: 'test-op' });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    // `GET operator/status` returns `gateway.allowlist()` verbatim as its
+    // `allowlist`; read through that same function (the full status handler
+    // also reaches bridge-reach, whose store module this harness does not reset).
+    const a = require('../lib/bridge-gateway').allowlist();
+    assert.equal(a.advisoryEnabled, true);
+    assert.equal(a.advisoryMaxConsecutiveTurns, 3);
+    assert.equal(a.advisoryAuthorHourlyCap, 0);
+    assert.equal(a.advisoryGlobalHourlyCap, 90);
+    assert.equal(a.advisoryReplyCooldownSeconds, 12);
+    assert.equal(a.advisoryMaxReplyLength, 700);
+    assert.deepEqual(a.advisoryProtectedTopics, ['pack rules', 'enforcement mechanics']);
+  });
+
+  it('a body that omits the Slice-2 fields (the Advisor control bar\'s) keeps their stored values', () => {
+    entry.handler({ body: { advisoryChannelId: 'advisory-chan-w', advisoryAuthorIds: ['peer-w'], advisoryEnabled: true,
+      advisoryAuthorHourlyCap: 2, advisoryGlobalHourlyCap: 3, advisoryReplyCooldownSeconds: 4, advisoryMaxReplyLength: 5,
+      advisoryProtectedTopics: ['kept'] } }, { user: 'test-op' });
+    const again = entry.handler({ body: { advisoryChannelId: 'advisory-chan-w', advisoryAuthorIds: ['peer-w'], advisoryEnabled: true,
+      advisoryRequireMention: true, advisoryMaxConsecutiveTurns: 6 } }, { user: 'test-op' });
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    const a = again.body.allowlist;
+    assert.deepEqual([a.advisoryAuthorHourlyCap, a.advisoryGlobalHourlyCap, a.advisoryReplyCooldownSeconds, a.advisoryMaxReplyLength],
+      [2, 3, 4, 5]);
+    assert.deepEqual(a.advisoryProtectedTopics, ['kept']);
+  });
+
+  it('the route refuses exactly what the card\'s client checks refuse (comma topic, >200 joined, reply length 0)', () => {
+    const base = { advisoryChannelId: 'advisory-chan-v', advisoryAuthorIds: ['peer-v'], advisoryEnabled: false };
+    for (const extra of [
+      { advisoryProtectedTopics: ['a, b'] },
+      { advisoryProtectedTopics: ['x'.repeat(100), 'y'.repeat(100)] },
+      { advisoryMaxReplyLength: 0 },
+      { advisoryAuthorHourlyCap: -1 }
+    ]) {
+      const res = entry.handler({ body: Object.assign({}, base, extra) }, { user: 'test-op' });
+      assert.equal(res.status, 400, JSON.stringify(extra));
+      const client = G.tcAdvisoryPolicyBody({
+        protectedTopics: (extra.advisoryProtectedTopics || []).join('\n'),
+        numbers: { advisoryMaxConsecutiveTurns: '6', advisoryAuthorHourlyCap: String(extra.advisoryAuthorHourlyCap ?? 20),
+          advisoryGlobalHourlyCap: '60', advisoryReplyCooldownSeconds: '5', advisoryMaxReplyLength: String(extra.advisoryMaxReplyLength ?? 2000) }
+      });
+      assert.ok(client.error, `client must refuse ${JSON.stringify(extra)} too`);
+    }
+    const edge = entry.handler({ body: Object.assign({}, base, { advisoryProtectedTopics: ['x'.repeat(100), 'y'.repeat(99)] }) }, { user: 'test-op' });
+    assert.equal(edge.status, 200, '200 joined characters is the inclusive ceiling, matching the client');
   });
 });

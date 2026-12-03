@@ -7380,6 +7380,10 @@ p.v6-history-secret {
 .v6-chat-context-pill.is-warning { color: #d4a72c; background: rgba(212, 167, 44, 0.12); }
 .v6-chat-context-pill.is-critical { color: #f85149; background: rgba(248, 81, 73, 0.12); }
 
+/* Advisor policy card Save (public/bridge-settings-ui.js, #3473): disabled until the
+   current policy has been read, and it has to look disabled while it is. */
+.advisory-policy-save:disabled { opacity: 0.45; cursor: not-allowed; }
+
 /* Bridge & Notifications redesign (public/bridge-settings-ui.js, #3420):
    the Reach project list was an unbounded vertical bullet list that could
    run thousands of pixels tall on a large fleet; now a bounded, scrollable
