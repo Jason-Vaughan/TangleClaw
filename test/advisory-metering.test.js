@@ -264,6 +264,24 @@ describe('lib/advisory-metering.js: the rules (#3512)', () => {
     refused({ topUpUrl: `https://pay.example.test/${'x'.repeat(metering.LIMITS.topUpUrlLength)}` });
   });
 
+  it('stores every rate it accepts exactly, at the precision boundary, and refuses a nonzero rate too small to price (#3537 R2)', () => {
+    const { ratePer1kMinPositive: floor, ratePer1k: ceiling } = metering.LIMITS;
+    for (const n of [0, floor, 1e-11, 0.1 + 0.2, 0.003, 123.456789012345, ceiling - 1e-13, ceiling]) {
+      const checked = metering.normalizeRate({ model: 'model-a', inputPer1kUsd: n, outputPer1kUsd: n });
+      assert.ok(checked.rate, `accepted: ${n}`);
+      const back = metering.parseRate(metering.formatRate(checked.rate));
+      assert.ok(back && Object.is(back.inputPer1k, n) && Object.is(back.outputPer1k, n), `${n} read back as ${JSON.stringify(back)}`);
+    }
+    assert.equal(metering.formatRate({ inputPer1k: 1e-11, outputPer1k: 0.1 + 0.2 }), '1e-11,0.30000000000000004', 'never rounded on the way out');
+    for (const n of [floor * 0.999, 5e-324, ceiling * (1 + 1e-15), -1, NaN, Infinity]) {
+      assert.ok(metering.normalizeRate({ model: 'model-a', inputPer1kUsd: n, outputPer1kUsd: 1 }).error, `refused: ${n}`);
+    }
+    for (const stored of ['1e-13,1', '2000,1', '1e400,1', '-1,1', '0x10,1']) {
+      assert.equal(metering.parseRate(stored), null, `a stored ${stored} is no rate, never a different price`);
+    }
+    assert.ok(metering.estimateCostUsd({ inputPer1k: floor, outputPer1k: 0 }, 1, 0) > 0, 'the smallest rate prices one token above zero, unrounded');
+  });
+
   it('keeps a per-model rate in a form it reads back exactly, and refuses a model name or amount it cannot hold', () => {
     const checked = metering.normalizeRate({ model: 'model-a', inputPer1kUsd: 0.003, outputPer1kUsd: 0.015 });
     assert.deepEqual(metering.parseRate(metering.formatRate(checked.rate)), { inputPer1k: 0.003, outputPer1k: 0.015 });
@@ -398,6 +416,28 @@ describe('lib/bridge-gateway.js: metering applied before any engine call (#3512)
     const priced = ledger()[0];
     assert.equal(priced.model_used, 'model-a');
     assert.equal(priced.estimated_cost_usd, metering.estimateCostUsd({ inputPer1k: 1, outputPer1k: 2 }, priced.input_tokens, priced.output_tokens));
+  });
+
+  it('keeps a tiny rate exact through the operator route, storage and a fresh read, and prices a turn by it above zero (#3537 R2)', async () => {
+    fakeAdvisor({ model: 'model-a' });
+    meter({});
+    const tiny = metering.LIMITS.ratePer1kMinPositive;
+    const set = api.routeFor('POST', '/api/bridge/operator/advisory-rates').handler(
+      { body: { model: 'model-a', inputPer1kUsd: tiny, outputPer1kUsd: 1e-11 } }, OPERATOR);
+    assert.deepEqual(set.body.rates, [{ model: 'model-a', inputPer1kUsd: tiny, outputPer1kUsd: 1e-11 }]);
+    assert.equal(bridgeStore.advisoryMetering.rate('model-a'), '1e-12,1e-11', 'stored as written, not as zero');
+    // A fresh process reads only what is stored.
+    store.close();
+    store._setBasePath(tmpDir);
+    store.init();
+    setAllowlist();
+    await says(PEER, 'a question');
+    const turn = ledger()[0];
+    assert.ok(turn.estimated_cost_usd > 0, `priced at ${turn.estimated_cost_usd}`);
+    assert.equal(turn.estimated_cost_usd, metering.estimateCostUsd({ inputPer1k: tiny, outputPer1k: 1e-11 }, turn.input_tokens, turn.output_tokens));
+    const read = api.routeFor('GET', '/api/bridge/operator/advisory-usage').handler({ query: {} }, OPERATOR).body;
+    assert.equal(read.authors[0].estimatedCostUsd, turn.estimated_cost_usd, 'the usage read reports it unrounded');
+    assert.equal(read.authors[0].unpricedTurns, 0);
   });
 
   it('never invents a model for a turn the engine\'s default answered: unknown and unpriced, even with a rate set under the engine\'s name', async () => {
