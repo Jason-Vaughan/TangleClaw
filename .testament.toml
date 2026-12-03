@@ -421,6 +421,7 @@ files = [
   "test/clawbridge.test.js",
   "test/codex-preflight.test.js",
   "test/codex-readiness-timeout-paste.test.js",
+  "test/control-coordinator-self-hold-release.test.js",
   "test/control-hooks-wiring.test.js",
   "test/control-state.test.js",
   "test/coordinator-rotation-decider.test.js",
