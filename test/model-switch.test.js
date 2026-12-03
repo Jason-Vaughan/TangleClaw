@@ -1270,6 +1270,62 @@ describe('lib/model-switch — switchSessionModel', () => {
     );
   });
 
+  // #3514: the result reports the successor as it actually converged (session
+  // id, engine read back from its row, model as persisted), and a coordinator
+  // takeover's eligibility evidence is recorded in the handoff (audit).
+  it('outage-takeover: reports the converged successor and records the takeover evidence in the handoff (#3514)', async () => {
+    initRepo(projectPath, ['-q']);
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectPath });
+    fs.writeFileSync(path.join(projectPath, 'committed.txt'), 'a\n');
+    execFileSync('git', ['add', '-A'], { cwd: projectPath });
+    execFileSync('git', ['commit', '-q', '-m', 'initial'], { cwd: projectPath });
+
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    let successorId = null;
+    const takeoverEligibility = { eligible: true, healthy: false, path: 'startup-not-ready', reasons: ['launch not READY (starting) for 360s'], authority: 'fleet-coordinator', requesterProjectId: 99, evidence: { sessionId: session.id } };
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', takeoverEligibility
+    }, {
+      ...target(),
+      killSession: () => {
+        store.sessions.kill(session.id, 'test outage (#3514)', store.SESSION_STOP_SOURCES.MODEL_SWITCH);
+        return { error: null };
+      },
+      launchSuccessor: () => {
+        successorId = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'y', primePrompt: null }).id;
+        return { error: null };
+      }
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.successorSessionId, successorId);
+    assert.notEqual(result.successorSessionId, session.id);
+    assert.equal(result.successorEngine, 'fake', 'read back from the converged successor row');
+    assert.equal(result.successorModel, 'claude-sonnet-5', 'read back from the persisted project config');
+    assert.equal(result.handoff.successorSessionId, successorId);
+    assert.deepEqual(result.handoff.takeoverEligibility, takeoverEligibility);
+    const onDisk = JSON.parse(fs.readFileSync(result.handoff.continuityHandoffFile, 'utf8'));
+    assert.deepEqual(onDisk.takeoverEligibility, takeoverEligibility, 'the audit record on disk carries the admitting evidence');
+  });
+
+  it('outage-takeover: with no successor launched, the successor fields are null (#3514)', async () => {
+    initRepo(projectPath, ['-q']);
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectPath });
+    fs.writeFileSync(path.join(projectPath, 'committed.txt'), 'a\n');
+    execFileSync('git', ['add', '-A'], { cwd: projectPath });
+    execFileSync('git', ['commit', '-q', '-m', 'initial'], { cwd: projectPath });
+
+    store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover'
+    }, { ...target(), killSession: () => ({ error: null }), launchSuccessor: () => ({ error: 'ENGINE_PROFILE_INVALID' }) });
+    assert.equal(result.ok, true);
+    assert.equal(result.successorSessionId, null);
+    assert.equal(result.successorEngine, null);
+    assert.equal(result.handoff.takeoverEligibility, null, 'a non-coordinator takeover records no eligibility evidence');
+  });
+
   it('outage-takeover: a successor-launch FAILURE is not converged — nothing was created to converge', async () => {
     initRepo(projectPath, ['-q']);
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });
@@ -2411,5 +2467,167 @@ describe('lib/model-switch — checkDeciderOutageEscalation', () => {
     assert.match(result.payload.text, /TC-Lane-Arc/);
     assert.match(result.payload.text, /degraded/);
     assert.deepEqual(result.payload.receipts, []);
+  });
+});
+
+// #3514 (Arc Gate-0 ruling): when a governed coordinator may outage-takeover a
+// sibling lane. assessTakeoverEligibility is pure, so every threshold is pinned
+// at its exact edge here; the route's use of it is in sessions-switch-model.
+describe('assessTakeoverEligibility (#3514)', () => {
+  const NOW = Date.parse('2026-12-03T12:00:00Z');
+  const MIN = 60 * 1000;
+  const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
+  const S = modelSwitch.TAKEOVER_STARTUP_NOT_READY_MS;
+  const R = modelSwitch.TAKEOVER_RECEIPT_STALE_MS;
+  const F = modelSwitch.TAKEOVER_OBSERVATION_FRESH_MS;
+  const I = modelSwitch.TAKEOVER_IDLE_MS;
+
+  /** A READY launch with a current receipt and a fresh at-rest observation (healthy). */
+  function ev(over = {}) {
+    return {
+      nowMs: NOW,
+      readinessState: 'ready',
+      notReadySince: null,
+      launchStartedAt: iso(60 * MIN),
+      receipt: { current: true, staleSince: null },
+      observation: { activity: 'at-rest', observedAt: iso(10 * 1000), ageSeconds: 10, activitySince: iso(1 * MIN), modelRetirementSuspected: false },
+      ...over
+    };
+  }
+  const stale = (msAgo) => ({ current: false, staleSince: iso(msAgo) });
+  const obs = (activity, ageMs, sinceMs, extra = {}) => ({
+    activity, observedAt: iso(ageMs), ageSeconds: Math.round(ageMs / 1000), activitySince: sinceMs === null ? null : iso(sinceMs), modelRetirementSuspected: false, ...extra
+  });
+
+  it('pins the ruled thresholds as named constants', () => {
+    assert.equal(S, 5 * MIN);
+    assert.equal(R, 15 * MIN);
+    assert.equal(F, 2 * MIN);
+    assert.equal(I, 15 * MIN);
+  });
+
+  it('a READY lane with a current receipt and no terminal marker is healthy', () => {
+    const r = modelSwitch.assessTakeoverEligibility(ev());
+    assert.equal(r.eligible, false);
+    assert.equal(r.healthy, true);
+  });
+
+  describe('path 1: explicit terminal error-loop marker', () => {
+    it('is eligible even on a healthy-looking lane, and even while busy', () => {
+      for (const activity of ['busy', 'not-at-rest', 'at-rest']) {
+        const r = modelSwitch.assessTakeoverEligibility(ev({ observation: obs(activity, 10 * 1000, 0, { modelRetirementSuspected: true }) }));
+        assert.equal(r.eligible, true, activity);
+        assert.equal(r.path, 'terminal-error-loop');
+      }
+    });
+
+    it('needs a FRESH observation: a marker on an observation older than 2 minutes does not count', () => {
+      const r = modelSwitch.assessTakeoverEligibility(ev({ observation: obs('busy', F + 1000, 0, { modelRetirementSuspected: true }) }));
+      assert.notEqual(r.path, 'terminal-error-loop');
+      const edge = modelSwitch.assessTakeoverEligibility(ev({ observation: obs('busy', F, 0, { modelRetirementSuspected: true }) }));
+      assert.equal(edge.path, 'terminal-error-loop', 'exactly 2 minutes old is still fresh');
+    });
+  });
+
+  describe('path 2: startup-not-ready for at least 5 minutes', () => {
+    const notReady = (forMs, observation) => ev({
+      readinessState: 'starting', notReadySince: iso(forMs), receipt: { current: false, staleSince: iso(forMs) },
+      observation: observation || obs('at-rest', 10 * 1000, 1 * MIN)
+    });
+    it('is eligible at exactly 5 minutes, not one second before', () => {
+      assert.equal(modelSwitch.assessTakeoverEligibility(notReady(S)).path, 'startup-not-ready');
+      const under = modelSwitch.assessTakeoverEligibility(notReady(S - 1000));
+      assert.equal(under.eligible, false);
+      assert.match(under.reasons.join(' '), /under 300s/);
+    });
+    it('a fresh working observation vetoes it', () => {
+      for (const activity of ['busy', 'not-at-rest']) {
+        const r = modelSwitch.assessTakeoverEligibility(notReady(30 * MIN, obs(activity, 10 * 1000, 0)));
+        assert.equal(r.eligible, false, activity);
+        assert.match(r.reasons.join(' '), /fresh engine observation is working/);
+      }
+    });
+    it('a stale working observation does not veto it', () => {
+      const r = modelSwitch.assessTakeoverEligibility(notReady(30 * MIN, obs('unknown', F + 60 * 1000, null)));
+      assert.equal(r.path, 'startup-not-ready');
+    });
+  });
+
+  describe('path 3: receipt absent/expired >= 15 min AND engine idle/unknown >= 15 min', () => {
+    it('a stale receipt ALONE is refused (engine freshly at rest only 1 minute)', () => {
+      const r = modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('at-rest', 10 * 1000, 1 * MIN) }));
+      assert.equal(r.eligible, false);
+      assert.equal(r.healthy, false);
+      assert.match(r.reasons.join(' '), /no 900s idle or unknown evidence/);
+    });
+
+    it('receipt stale exactly 15 min plus fresh at-rest for exactly 15 min is eligible; one second less of either is not', () => {
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(R), observation: obs('at-rest', 10 * 1000, I) })).path, 'stale-receipt-idle');
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(R - 1000), observation: obs('at-rest', 10 * 1000, I) })).eligible, false);
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(R), observation: obs('at-rest', 10 * 1000, I - 1000) })).eligible, false);
+    });
+
+    it('an at-rest observation older than 2 minutes is not fresh evidence of rest', () => {
+      const r = modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('at-rest', F + 1000, 60 * MIN) }));
+      assert.notEqual(r.path, 'stale-receipt-idle');
+    });
+
+    it('unknown/unobserved qualifies only once it has persisted 15 minutes', () => {
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('unknown', I, null) })).path, 'stale-receipt-idle');
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('unknown', I - 1000, null) })).eligible, false);
+      const neverObserved = { activity: 'unknown', observedAt: null, ageSeconds: null, activitySince: null };
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), launchStartedAt: iso(I), observation: neverObserved })).path, 'stale-receipt-idle');
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), launchStartedAt: iso(I - 1000), observation: neverObserved })).eligible, false);
+    });
+
+    it('a fresh working observation vetoes it however stale the receipt', () => {
+      for (const activity of ['busy', 'not-at-rest']) {
+        const r = modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(120 * MIN), observation: obs(activity, 10 * 1000, 120 * MIN) }));
+        assert.equal(r.eligible, false, activity);
+      }
+    });
+
+    it('without activitySince (an observer that does not report it), fresh at-rest never qualifies', () => {
+      const r = modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('at-rest', 10 * 1000, null) }));
+      assert.equal(r.eligible, false);
+    });
+  });
+
+  describe('_notReadyOnset: the persisted onset that matches the current not-READY state (Arc path-2 safety ruling)', () => {
+    const session = { startedAt: '2026-12-03 11:00:00' };
+    const seq = (over = {}) => ({ createdAt: '2026-12-03 10:00:00', readyAt: null, unreadyAt: null, ...over });
+    it('READY has no onset', () => {
+      assert.deepEqual(modelSwitch._notReadyOnset({ state: 'ready', blocker: null }, seq(), session), { since: null, basis: 'ready' });
+    });
+    it('missing-launch-sequence is measured from the active session start', () => {
+      assert.deepEqual(modelSwitch._notReadyOnset({ state: 'needs-attention', blocker: 'missing-launch-sequence' }, null, session), { since: session.startedAt, basis: 'session-start' });
+    });
+    it('unready is measured from its persisted unreadyAt, never from launch creation', () => {
+      assert.deepEqual(modelSwitch._notReadyOnset({ state: 'needs-attention', blocker: 'unready' }, seq({ unreadyAt: '2026-12-03 11:58:00' }), session), { since: '2026-12-03 11:58:00', basis: 'unready-at' });
+    });
+    it('a never-READY starting launch (and launch-frozen) is measured from its creation', () => {
+      for (const r of [{ state: 'starting', blocker: null }, { state: 'starting', blocker: 'model-verification-pending' }, { state: 'needs-attention', blocker: 'launch-frozen' }]) {
+        assert.deepEqual(modelSwitch._notReadyOnset(r, seq(), session), { since: '2026-12-03 10:00:00', basis: 'launch-created' }, JSON.stringify(r));
+      }
+    });
+    it('a launch that was READY once and regressed for a dynamic reason has NO onset: path 2 is unavailable', () => {
+      for (const blocker of ['model-unverified', 'recovery-required', 'crash-recovery']) {
+        const onset = modelSwitch._notReadyOnset({ state: 'needs-attention', blocker }, seq({ readyAt: '2026-12-03 10:01:00' }), session);
+        assert.deepEqual(onset, { since: null, basis: 'regressed-without-onset' }, blocker);
+        const r = modelSwitch.assessTakeoverEligibility(ev({ readinessState: 'needs-attention', notReadySince: onset.since, notReadyBasis: onset.basis, receipt: { current: false, staleSince: iso(1 * MIN) } }));
+        assert.equal(r.eligible, false);
+        assert.match(r.reasons.join(' '), /no persisted onset \(regressed-without-onset\), so startup-not-ready cannot apply/);
+      }
+    });
+    it('a dynamic blocker on a never-READY launch also has no onset', () => {
+      assert.deepEqual(modelSwitch._notReadyOnset({ state: 'needs-attention', blocker: 'model-unverified' }, seq(), session), { since: null, basis: 'no-persisted-onset' });
+    });
+  });
+
+  it('reads SQLite datetime("now") timestamps as UTC, whatever the host timezone', () => {
+    const sqlite = new Date(NOW - S).toISOString().replace('T', ' ').slice(0, 19);
+    const r = modelSwitch.assessTakeoverEligibility(ev({ readinessState: 'starting', notReadySince: sqlite, receipt: { current: false, staleSince: sqlite } }));
+    assert.equal(r.path, 'startup-not-ready');
+    assert.match(r.reasons[0], /for 300s/);
   });
 });

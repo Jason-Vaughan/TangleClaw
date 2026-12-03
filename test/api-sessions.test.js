@@ -640,7 +640,7 @@ describe('api-sessions', () => {
         }
       });
 
-      it('still refuses a session without that authority, and a delegated one asking for outage-takeover', async () => {
+      it('still refuses a session without that authority, and refuses a delegated outage-takeover of a lane that is not verifiably stuck (#3514)', async () => {
         calls = [];
         const pm = newProject('pm-3083b');
         const stranger = newProject('stranger-3083b');
@@ -654,9 +654,33 @@ describe('api-sessions', () => {
             { model: 'claude-opus-5-5' }, strangerBound.headers);
           assert.equal(nope.status, 403);
           assert.equal(nope.body.code, 'FORBIDDEN');
-          const takeover = await request(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/switch-model`,
-            { model: 'claude-opus-5-5', mode: 'outage-takeover' }, pmBound.headers);
-          assert.equal(takeover.status, 403, 'delegated authority covers a safe boundary only');
+          // #3514: delegated authority now reaches the takeover evidence gate,
+          // but a healthy lane — READY, with a current workload receipt for its
+          // own launch, freshly at rest — is refused there, never taken. A
+          // bindProject launch can never read READY (its handoff is not
+          // applicable), so the healthy lane is a real applicable launch.
+          const healthy = newProject('target-3083b-ok');
+          const { session: hs, sequence: hseq } = bindLaunchSequence(healthy);
+          store.launchSequences.markReady(hseq.id, hseq.revision, { kind: 'tc.ready/1' }, 'deadbeef');
+          store.workloadReceipts.append({
+            project_id: healthy.id, session_id: hs.id, launch_id: hseq.launchId, assignment_id: null,
+            state: 'complete', clearance: 'safe-to-clear', summary: 'chunk shipped', wait_kind: null, wait_detail: null,
+            refs_json: '{"issues":[],"prs":[],"tasks":[]}', branch: null, head_sha: null, source: 'tc-cli', received_at: new Date().toISOString()
+          }, { minIntervalMs: 0, nowMs: Date.now() });
+          await grantLifecycleAuthority(healthy, pm);
+          const realGet = serverModule._activityObserver.get;
+          serverModule._activityObserver.get = () => ({ activity: 'at-rest', reason: 'test', observedAt: new Date().toISOString(), ageSeconds: 0 });
+          let takeover;
+          try {
+            takeover = await request(server, 'POST', `/api/sessions/${encodeURIComponent(healthy.name)}/switch-model`,
+              { model: 'claude-opus-5-5', mode: 'outage-takeover' }, pmBound.headers);
+          } finally {
+            serverModule._activityObserver.get = realGet;
+            store.sessions.kill(hs.id, 'test cleanup');
+          }
+          assert.equal(takeover.status, 409, JSON.stringify(takeover.body));
+          assert.equal(takeover.body.code, 'TAKEOVER_TARGET_HEALTHY', JSON.stringify(takeover.body));
+          assert.equal(takeover.body.takeoverEligibility.authority, 'delegated-lifecycle');
           assert.equal(calls.length, 0);
         } finally {
           for (const b of [pmBound, strangerBound, targetBound]) store.sessions.kill(b.sessionId, 'test cleanup');

@@ -379,6 +379,54 @@ describe('tc verb roster (lib/tc-verbs)', () => {
     });
   });
 
+  // #3514: `tc model switch` names what an outage-takeover actually produced —
+  // the successor session as it converged — and why a coordinator takeover was
+  // refused. It also reads a takeover's applied engine/model from `handoff`,
+  // where the server reports them, instead of printing "undefined".
+  describe('tc model switch output (#3514)', () => {
+    const model = VERB_ROSTER.find((v) => v.id === 'model');
+    const ctx = (postJson) => ({ env: {}, argv: ['switch', 'TC-Lane-X', '--engine', 'claude', '--model', 'claude-sonnet-5', '--mode', 'outage-takeover'], getJson: async () => { throw new Error('unexpected GET'); }, postJson });
+    const takeover = (over = {}) => ({
+      ok: true, mode: 'outage-takeover', wipBranch: null,
+      successorSessionId: 42, successorEngine: 'claude', successorModel: 'claude-sonnet-5',
+      handoff: { sessionTerminated: true, successorLaunched: true, successorError: null, appliedEngine: 'claude', appliedModel: 'claude-sonnet-5', appliedEffort: null, takeoverEligibility: null },
+      ...over
+    });
+
+    it('prints the applied engine/model from handoff, and the converged successor', async () => {
+      const res = await model.run(ctx(async () => takeover()));
+      assert.equal(res.code, 0);
+      assert.match(res.stdout, /^Switched "TC-Lane-X" \(outage-takeover\) to engine=claude model=claude-sonnet-5\./m);
+      assert.ok(!/undefined/.test(res.stdout), res.stdout);
+      assert.match(res.stdout, /Successor session 42: engine=claude model=claude-sonnet-5\./);
+    });
+
+    it('says plainly when no successor launched, with the reason', async () => {
+      const res = await model.run(ctx(async () => takeover({ successorSessionId: null, successorEngine: null, successorModel: null, handoff: { ...takeover().handoff, successorLaunched: false, successorError: 'ENGINE_PROFILE_INVALID' } })));
+      assert.match(res.stdout, /No successor session launched: ENGINE_PROFILE_INVALID — launch it by hand/);
+    });
+
+    it('names the evidence a coordinator takeover was admitted on', async () => {
+      const handoff = { ...takeover().handoff, takeoverEligibility: { path: 'startup-not-ready', authority: 'fleet-coordinator', reasons: ['launch not READY (starting) for 360s'] } };
+      const res = await model.run(ctx(async () => takeover({ handoff })));
+      assert.match(res.stdout, /Admitted as fleet-coordinator takeover \(startup-not-ready\): launch not READY \(starting\) for 360s\./);
+    });
+
+    it('a refused takeover prints its code and the evidence it was judged on', async () => {
+      const err = Object.assign(new Error('409'), { body: { code: 'TAKEOVER_TARGET_HEALTHY', error: '"TC-Lane-X" is healthy', takeoverEligibility: { reasons: ['launch is READY with a current workload receipt and no terminal marker'] } } });
+      const res = await model.run(ctx(async () => { throw err; }));
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /refused \[TAKEOVER_TARGET_HEALTHY\]/);
+      assert.match(res.stderr, /Takeover evidence: launch is READY with a current workload receipt/);
+    });
+
+    it('a boundary switch still prints from the top level', async () => {
+      const res = await model.run({ ...ctx(async () => ({ ok: true, mode: 'boundary', appliedEngine: 'claude', appliedModel: 'claude-sonnet-5', sameProvider: true })), argv: ['switch', 'TC-Lane-X', '--engine', 'claude', '--model', 'claude-sonnet-5'] });
+      assert.match(res.stdout, /to engine=claude model=claude-sonnet-5\./);
+      assert.match(res.stdout, /Same provider: true/);
+    });
+  });
+
   describe('the message verb family fails loudly at every gate', () => {
     const noopCtx = { env: {}, argv: [], getJson: async () => { throw new Error('unexpected fetch'); }, postJson: async () => { throw new Error('unexpected fetch'); } };
     const message = VERB_ROSTER.find((v) => v.id === 'message');
