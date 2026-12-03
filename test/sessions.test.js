@@ -4595,7 +4595,8 @@ describe('sessions', () => {
       const created = launchCaptured({
         rules: { extensions: { aider: { apiBase: 'http://monad:11434', model: 'ollama_chat/a', architect: true, editorModel: 'ollama_chat/e' } } }
       }, { launchMode: 'yesAlways' }, { scriptPresent: true });
-      assert.ok(created.command.includes(`python3 '${SCRIPT}' --model 'ollama_chat/a' --architect --editor-model 'ollama_chat/e'`), created.command);
+      assert.ok(created.command.includes(`python3 '${SCRIPT}' --model 'ollama_chat/a' --editor-model 'ollama_chat/e'`), created.command);
+      assert.ok(!created.command.includes('--architect'), 'the #3434 interpreter has no --architect; --editor-model selects architect mode');
       assert.ok(!created.command.includes('--yes-always'), 'aider\'s own flag is not part of the interpreter contract');
       assert.equal(created.env.OLLAMA_API_BASE, 'http://monad:11434');
       assert.equal(created.env.AIDER_NUM_CTX, '65536');

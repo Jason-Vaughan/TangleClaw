@@ -359,15 +359,47 @@ describe('aider dual-model config and launch (#3435)', () => {
       ]);
     });
 
-    it('adds --architect only when architect is exactly true, and never --yes-always', () => {
+    // PRR-A B1, round 2: the #3434 interpreter (PR #3520) defines no
+    // --architect; it runs architect mode exactly when it gets --editor-model.
+    it('never passes --architect or --yes-always; architect: true with an editorModel is honored by --editor-model', () => {
       const r = resolvePresent(withAider({ ...dual, architect: true, yesAlways: true }), aider, 'yesAlways');
-      assert.deepEqual(r.interpreter.args.slice(1, 4), ['--model', "'ollama_chat/deepseek-r1:32b'", '--architect']);
       const flags = r.interpreter.args.filter((a) => a.startsWith('--'));
-      assert.deepEqual(flags, ['--model', '--architect', '--editor-model', '--editor-edit-format']);
+      assert.deepEqual(flags, ['--model', '--editor-model', '--editor-edit-format']);
+    });
+
+    it('architect: true with no editorModel keeps plain Aider, which honors it through the conf', () => {
+      const cfg = withAider({ model: 'ollama_chat/a', architect: true });
+      const r = resolvePresent(cfg, aider, 'yesAlways');
+      assert.equal(r.interpreter, null);
+      assert.match(r.reason, /architect mode needs an editorModel/);
+      assert.ok(settingLines(engines._generateAiderConf(cfg)).includes('architect: true'));
+    });
+
+    it('architect other than true never refuses the interpreter', () => {
       for (const architect of [false, 'true', 1]) {
-        const plain = resolvePresent(withAider({ ...dual, architect }), aider, 'yesAlways');
-        assert.ok(!plain.interpreter.args.includes('--architect'), `architect ${JSON.stringify(architect)}`);
+        assert.ok(resolvePresent(withAider({ model: 'm', architect }), aider, 'yesAlways').interpreter, JSON.stringify(architect));
       }
+    });
+
+    it('refuses an edit format outside the interpreter\'s choices, or one with no editorModel', () => {
+      const bad = resolvePresent(withAider({ ...dual, editorEditFormat: 'architect' }), aider, 'yesAlways');
+      assert.equal(bad.interpreter, null);
+      assert.match(bad.reason, /--editor-edit-format must be one of whole, diff, diff-fenced, udiff, editor-diff, editor-whole/);
+      const lonely = resolvePresent(withAider({ model: 'm', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
+      assert.equal(lonely.interpreter, null);
+      assert.match(lonely.reason, /--editor-edit-format needs an editorModel/);
+      for (const fmt of ['whole', 'diff', 'diff-fenced', 'udiff', 'editor-diff', 'editor-whole']) {
+        assert.ok(resolvePresent(withAider({ ...dual, editorEditFormat: fmt }), aider, 'yesAlways').interpreter, fmt);
+      }
+    });
+
+    it('refuses the interpreter when the exported AIDER_NUM_CTX is below its 2048 floor', () => {
+      const cfg = { apiBase: 'http://h:11434', model: 'ollama_chat/a' };
+      const low = resolvePresent(withAider({ ...cfg, numCtx: 1024 }), aider, 'yesAlways');
+      assert.equal(low.interpreter, null);
+      assert.match(low.reason, /numCtx is below the interpreter's minimum of 2048/);
+      assert.equal(low.env.AIDER_NUM_CTX, undefined);
+      assert.ok(resolvePresent(withAider({ ...cfg, numCtx: 2048 }), aider, 'yesAlways').interpreter);
     });
 
     it('omits editor flags that are unset', () => {
@@ -428,41 +460,43 @@ describe('aider dual-model config and launch (#3435)', () => {
       assert.deepEqual(seen, [path.join(__dirname, '..', 'scripts', 'tc-aider-agent.py')]);
     });
 
-    it('quotes hostile characters as one shell word each', () => {
+    it('quotes the install path as one shell word, whatever it contains', () => {
       const root = "/Apps/Tangle Claw/it's $HOME `id`";
-      const model = "ollama_chat/m'; rm -rf / #";
-      const r = resolvePresent(withAider({ model, editorModel: '$(id)' }), aider, 'yesAlways', root);
+      const r = resolvePresent(withAider({ model: 'ollama_chat/a', editorModel: 'ollama_chat/e' }), aider, 'yesAlways', root);
       assert.equal(firstWord(r.interpreter.args[0]), path.join(root, 'scripts', 'tc-aider-agent.py'));
-      assert.equal(firstWord(r.interpreter.args[2]), model);
-      assert.equal(firstWord(r.interpreter.args[4]), '$(id)');
       for (const arg of r.interpreter.args.filter((a) => !a.startsWith('--'))) {
         assert.match(arg, /^'.*'$/s, `${arg} is single-quoted`);
       }
     });
 
-    it('refuses the interpreter when a model value carries a control character', () => {
-      const bad = resolvePresent(withAider({ model: 'm\nrm -rf /' }), aider, 'yesAlways');
-      assert.equal(bad.interpreter, null);
-      const badEditor = resolvePresent(withAider({ model: 'm', editorModel: 'e\u0000' }), aider, 'yesAlways');
-      assert.equal(badEditor.interpreter, null);
-      assert.match(badEditor.reason, /--editor-model carries an unsafe value/);
+    it('refuses model ids outside the interpreter\'s rule: shell metacharacters, control characters', () => {
+      for (const settings of [
+        { model: "ollama_chat/m'; rm -rf / #" },
+        { model: 'm\nrm -rf /' },
+        { model: 'm', editorModel: '$(id)' },
+        { model: 'm', editorModel: 'e\u0000' }
+      ]) {
+        const r = resolvePresent(withAider(settings), aider, 'yesAlways');
+        assert.equal(r.interpreter, null, JSON.stringify(settings));
+        assert.match(r.reason, /is not a model id the interpreter accepts/);
+      }
     });
 
     // PRR-A B1 on #3521: quoting keeps `--help` one shell word, but the
     // interpreter's argparse reads a separate token that starts with `-` as an
     // option and exits before any fallback. Refused before the script is even
     // looked up, so nothing is spawned and the launch stays plain Aider.
-    for (const [label, settings, flag] of [
-      ["model='--help'", { model: '--help' }, '--model'],
-      ["editorModel='--help'", { model: 'ollama_chat/a', editorModel: '--help' }, '--editor-model'],
-      ["editorEditFormat='-x'", { model: 'ollama_chat/a', editorEditFormat: '-x' }, '--editor-edit-format']
+    for (const [label, settings, why] of [
+      ["model='--help'", { model: '--help' }, "--model is not a model id .*leading '-'"],
+      ["editorModel='--help'", { model: 'ollama_chat/a', editorModel: '--help' }, "--editor-model is not a model id .*leading '-'"],
+      ["editorEditFormat='-x'", { model: 'ollama_chat/a', editorModel: 'ollama_chat/e', editorEditFormat: '-x' }, '--editor-edit-format must be one of']
     ]) {
       it(`refuses the interpreter for a leading-dash value: ${label}`, () => {
         let looked = false;
         const opts = { tangleclawRoot: '/opt/tc', exists: () => { looked = true; return true; } };
         const r = engines.resolveAiderLaunch(withAider(settings), aider, 'yesAlways', opts);
         assert.equal(r.interpreter, null);
-        assert.match(r.reason, new RegExp(`${flag} carries an unsafe value .*leading '-'.*plain Aider`));
+        assert.match(r.reason, new RegExp(`${why}.*plain Aider`));
         assert.equal(looked, false, 'refused before the script check: no interpreter command is built');
         const { profile } = engines.applyAiderLaunchOverlay(aider, withAider(settings), 'yesAlways', opts);
         assert.equal(profile.launch.shellCommand, 'aider');
@@ -471,8 +505,15 @@ describe('aider dual-model config and launch (#3435)', () => {
     }
 
     it('still accepts a hyphen that is not leading', () => {
-      const r = resolvePresent(withAider({ model: 'ollama_chat/qwen2.5-coder', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
+      const r = resolvePresent(withAider({ model: 'ollama_chat/qwen2.5-coder', editorModel: 'ollama_chat/e-1', editorEditFormat: 'editor-diff' }), aider, 'yesAlways');
       assert.ok(r.interpreter);
+    });
+
+    it('mirrors PR #3520\'s MODEL_RE, EDIT_FORMATS and --num-ctx floor exactly', () => {
+      const c = engines.AIDER_INTERPRETER_CONTRACT;
+      assert.equal(c.modelRe.source, '^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$');
+      assert.deepEqual([...c.editFormats], ['whole', 'diff', 'diff-fenced', 'udiff', 'editor-diff', 'editor-whole']);
+      assert.equal(c.minNumCtx, 2048);
     });
   });
 
