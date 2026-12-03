@@ -4,6 +4,22 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.4] - 2026-12-03
+
+### Added
+- Added `scripts/tc-aider-agent.py`, an agentic interpreter that lets Aider on a local open-weight host (such as Ollama on a LAN GPU machine) carry multi-step `tc`/`git`/`node`/`gh` workflows inside a TangleClaw pane without stopping at confirmation prompts. It runs a bounded tool loop against an OpenAI-compatible endpoint, delegates edits to a headless Aider run, and pre-warms Architect and Editor models together in Ollama (#3434).
+- Aider now supports persistent dual-model Architect/Editor settings, Ollama endpoints and per-model context windows. YOLO launches can use the Python interpreter, while Interactive launches do not inherit auto-confirm settings (#3435).
+- Project Settings adds an Aider card for local/LAN model hosts, four 96 GB VRAM presets, dual-model configuration, context window and interpreter toggle (#3436).
+- Fleet Coordinators with lifecycle authority can release a sibling's self-hold; `bin/tc` now distinguishes transient timeouts from refused connections and recommends re-probing (#3461).
+- The Project Master's wake path now checks for a stranded nudge and can recover it, matching project-session wake verification (#3462).
+
+### Changed
+- Removed the commercial 10-role Software Factory and AI Design Agency template presets from open-source core. The basic four-seat starter and configurable builder remain, with the latter defaulting to one seat per role (#3497).
+
+### Fixed
+- The Project Master's notification path refuses to type over an active turn or an unrelated operator draft. Migration of `master-watch.py`'s direct pane writes remains a tracked follow-up (#3459).
+- Shared-document update notices are capped at one unread notice per document, and the Project Master can opt out of routine broadcasts (#3496).
+
 ## [6.8.3] - 2026-12-02
 
 ### Added
