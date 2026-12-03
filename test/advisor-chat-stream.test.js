@@ -744,7 +744,7 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
     assert.ok(turns.some((t) => /auto mode on/.test(t.text)), 'a sent prompt is not an idle composer');
   });
 
-  it('REGRESSION (R-Gate 6): Codex\'s status bar is dropped under its idle composer and kept in a reply', () => {
+  it('REGRESSION (R-Gate 6/7): Codex\'s status bar is dropped under its composer and kept in a reply, even as the final line', () => {
     const G = loadV6Shell();
     const BAR = 'GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly 99% left';
     const withComposer = plain(G.tcV6ExtractLiveTurns(['› run the tests', 'All tests pass.', '› ', BAR], 'codex', [])).turns;
@@ -755,9 +755,11 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
     assert.equal(midReply.at(-1).role, 'assistant');
     assert.ok(midReply.at(-1).text.includes(BAR) && /That is the whole bar\.$/.test(midReply.at(-1).text),
       'as a whole line inside a reply, not at the bottom and not under a composer, it stays (Codex joins wrapped lines)');
-    const lastLine = plain(G.tcV6ExtractLiveTurns(['› go', 'Done.', BAR], 'codex', [])).turns;
-    assert.deepEqual(lastLine, [{ role: 'user', text: 'go' }, { role: 'assistant', text: 'Done.' }],
-      'as the read\'s final line it is the footer Codex draws (#3355)');
+    // R-Gate 7, exact repro: with no composer under it, a final bar-shaped
+    // line may be the reply, and stays.
+    const finalLine = plain(G.tcV6ExtractLiveTurns(['› summarize', BAR], 'codex', [])).turns;
+    assert.deepEqual(finalLine, [{ role: 'user', text: 'summarize' }, { role: 'assistant', text: BAR }],
+      'a final bar-shaped line with no composer under it is not deleted for being last');
   });
 
   it('the real captured panes still lose their footer: it sits under a real idle composer', () => {

@@ -3412,9 +3412,10 @@
    * #3355 (Operator-reported): Codex's own middle-dot status bar ("GPT-5.6-Sol
    * medium · Ready · never · Context 56% left · weekly 99% left … Goal
    * stalled (/goal resume)"), as a whole line: a model, then its " · "
-   * segments. Positional since #3470: dropped only in the trailing footer,
-   * meaning below an idle composer or as the read's final line, where Codex
-   * draws it. The same words inside a reply are the reply's.
+   * segments. Positional since #3470: dropped only below the composer, where
+   * Codex draws it (real panes show "› Ask Codex to do anything" above it).
+   * With no composer under it, even as the read's final line, it may be a
+   * reply, and it stays.
    */
   const CODEX_STATUS_BAR = /^[\w.-]+(?:\s+[\w.-]+)?\s\u00B7\s.*\bContext\s+\d+%\s+left\s*\u00B7\s*weekly\s+\d+%\s+left\b/i;
 
@@ -4060,8 +4061,6 @@
     // means there is no composer there, and LIVE_FOOTER_NOISE applies nowhere.
     const plainAt = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
     const COMPOSER_RULE = /^[╭╮╰╯│─━┌┐└┘├┤═║╔╗╚╝\s]+$|^[─━═]{3,}/;
-    let lastContentIdx = linesArr.length - 1;
-    while (lastContentIdx >= 0 && !plainAt(lastContentIdx)) lastContentIdx--;
     let lastPromptIdx = -1;
     for (let i = linesArr.length - 1; i >= 0; i--) {
       const t = plainAt(i);
@@ -4362,7 +4361,7 @@
       if (LIVE_NOISE.some((re) => re.test(text))
         || idx === usageNoticeIdx
         || (inFooter && LIVE_FOOTER_NOISE.some((re) => re.test(text)))
-        || ((inFooter || idx === lastContentIdx) && CODEX_STATUS_BAR.test(text))) {
+        || (inFooter && CODEX_STATUS_BAR.test(text))) {
         // #3417: a `▸` preview is the queued prompt only while this turn is
         // still busy. The alt+m hint is handled above and never reaches here.
         if (activity && /^▸\s+(?!Thought\b)/.test(text)) queuedInputPending = true;

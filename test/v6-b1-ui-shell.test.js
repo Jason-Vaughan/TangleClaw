@@ -7875,7 +7875,11 @@ describe('Codex TUI chrome never leaks into the chat stream as fake bubbles (#33
   });
 
   it('Codex\'s own middle-dot status bar footer is chrome, not a new reply', () => {
-    const out = run(['> go', '⏺ Done.',
+    // As Codex draws it: under its composer (the real captures in
+    // _codex-visible-pane-fixtures.js). Since #3470 the bar is footer-only, so
+    // a bar-shaped line with no composer under it is kept as a possible reply
+    // (advisor-chat-stream.test.js, R-Gate 7).
+    const out = run(['> go', '⏺ Done.', '› Ask Codex to do anything', '',
       'GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly 99% left      Goal stalled (/goal resume)']);
     assert.deepEqual(out.turns, [
       { role: 'user', text: 'go' },
