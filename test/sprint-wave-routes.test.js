@@ -284,3 +284,56 @@ describe('sprint-wave-routes: a named scope that resolves to nothing fails close
     assert.deepEqual(asked, {});
   });
 });
+
+describe('sprint-wave-routes: GitHub activity fails closed on a named scope that resolves to nothing (#3465, PRR on PR #3530)', () => {
+  const NULL_SCOPE = { projectId: null, fleetId: null, groupId: null, projectPath: null, sharedDir: null, memberProjectIds: null, projectName: null, groupName: null };
+
+  for (const query of ['?projectId=74', '?groupId=1', '?fleetId=TangleClaw-shared', '?projectId=74&groupId=1']) {
+    it(`GET /api/sprint-waves/github-activity${query} with an all-null resolved scope is 404 and NEVER calls the activity source`, async () => {
+      let called = false;
+      const router = createSprintWaveRouter({
+        resolveScope: () => NULL_SCOPE,
+        getGithubActivity: async () => { called = true; return { ok: true, repo: 'server/own-repo', pulls: [{ number: 1 }] }; }
+      });
+      const { res, status, json } = fakeRes();
+      await router.handle(fakeReq('GET', `/api/sprint-waves/github-activity${query}`), res);
+      assert.equal(status(), 404);
+      assert.equal(json().code, 'NOT_FOUND');
+      assert.equal(called, false, 'the server-credentialed activity source was never asked');
+      assert.equal(JSON.stringify(json()).includes('own-repo'), false, 'nothing about the fallback repo leaks');
+    });
+  }
+
+  it('an unscoped activity read still reaches the activity source (unchanged)', async () => {
+    let asked = null;
+    const router = createSprintWaveRouter({
+      resolveScope: () => NULL_SCOPE,
+      getGithubActivity: async (s) => { asked = s; return { ok: true }; }
+    });
+    const { res, status } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves/github-activity'), res);
+    assert.equal(status(), 200);
+    assert.deepEqual(asked, NULL_SCOPE);
+  });
+
+  it('a named scope that resolves proceeds to the activity source with that scope', async () => {
+    const scope = { ...NULL_SCOPE, projectId: 74 };
+    let asked = null;
+    const router = createSprintWaveRouter({
+      resolveScope: () => scope,
+      getGithubActivity: async (s) => { asked = s; return { ok: true }; }
+    });
+    const { res, status } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves/github-activity?projectId=74'), res);
+    assert.equal(status(), 200);
+    assert.deepEqual(asked, scope);
+  });
+
+  it('with no activity source configured, the 503 NOT_CONFIGURED answer is unchanged', async () => {
+    const router = createSprintWaveRouter({ resolveScope: () => NULL_SCOPE });
+    const { res, status, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves/github-activity?projectId=74'), res);
+    assert.equal(status(), 503);
+    assert.equal(json().code, 'NOT_CONFIGURED');
+  });
+});
