@@ -1,28 +1,24 @@
 'use strict';
 
 /*
- * Route-level coverage for #3455: PATCH /api/projects/:name's NEW admission
- * path for a session with #2824 delegated lifecycle authority over a
- * sibling it does not own itself -- scoped to the safe runtime-config
- * allowlist (engine, model, effort, defaultLaunchMode) only.
- *
- * Important: this is ADDITIVE to lib/shared-docs-access.js#canChangeProject,
- * which already admits a verified Fleet Coordinator (#3335, already
- * shipped) for ANY field on a sibling in its own `<Prefix>-*` namespace,
- * deliberately unrestricted by field -- #3455's own "Problem" section reads
- * as if no coordinator admission exists today, which is stale against
- * #3335 (confirmed empirically: an allowlist-gated branch that falls
- * through to `ownProjectCaller` on a non-match still lets a REAL #3335
- * coordinator through for an out-of-allowlist field, because
- * `ownProjectCaller` -> `canChangeProject` -> `_canCoordinateSibling`
- * admits it independently of any allowlist check). Architect ruling
- * pending on whether #3335's existing grant should also be narrowed; this
- * file tests only the new, non-ambiguous #2824-delegated path, plus a
- * regression proving #3335's existing unrestricted grant is untouched.
+ * Route-level coverage for #3455, Architect Ruling A683-3455-1: PATCH
+ * /api/projects/:name's route-LOCAL admission policy for a sibling the
+ * caller does not own itself. #3455's own "Problem" section reads as if no
+ * coordinator admission exists today -- stale against #3335 (already
+ * shipped: `sharedDocsAccess.canChangeProject` already admits a verified
+ * Fleet Coordinator for ANY field on a sibling in its own `<Prefix>-*`
+ * namespace, deliberately unrestricted by field). The ruling: narrow this
+ * ONE route, not `canChangeProject` itself (left untouched for every other
+ * route family) -- ANY non-operator, non-self caller here, whether a #3335
+ * coordinator or a #2824 delegate, is limited to the safe runtime-config
+ * allowlist (engine, model, effort, defaultLaunchMode), atomically: the
+ * whole request is refused the moment even one field outside it is
+ * present, never partially applied.
  *
  * `rename` and `launchSequence.recoveryMode` stay Operator-only
  * unconditionally regardless of caller kind (checked before any of this
- * admission logic runs at all).
+ * admission logic runs at all); a cross-fleet target is refused because
+ * neither authority check can ever prove authority over it.
  */
 
 const { describe, it, before, after } = require('node:test');
@@ -48,7 +44,7 @@ function makeCoordinator(project) {
   });
 }
 
-describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455)', () => {
+describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455, Architect Ruling A683-3455-1)', () => {
   let tmpDir;
   let server;
   let projectsDir;
@@ -93,10 +89,120 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455)', (
     return res.data.assignment.assignmentId;
   }
 
-  describe('NEW: #2824 delegated lifecycle authority, scoped to the safe allowlist', () => {
-    it('admits a delegate for an allowlisted field (engine) on its delegated target', async () => {
-      const delegate = makeProject('Delegate-Reconf1');
-      const target = makeProject('Target-Reconf1', 'claude');
+  describe('verified Fleet Coordinator (#3335), narrowed at this route', () => {
+    it('admits an allowlisted field (engine) on a sibling in its namespace', async () => {
+      const pm = makeProject('TC-Reconf1-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const target = makeProject('TC-Reconf1-Lane', 'claude');
+
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+        { engine: 'codex' }, pmBind.headers);
+
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.equal(res.data.engine, 'codex');
+    });
+
+    it('preserves an explicit defaultLaunchMode across a coordinator-driven engine change', async () => {
+      const pm = makeProject('TC-Reconf2-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const target = makeProject('TC-Reconf2-Lane', 'claude');
+
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+        { engine: 'codex', defaultLaunchMode: 'bypassPermissions' }, pmBind.headers);
+
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.equal(res.data.defaultLaunchMode, 'bypassPermissions');
+    });
+
+    it('control: an engine change with no explicit defaultLaunchMode still resets to default (unchanged existing behavior)', async () => {
+      const pm = makeProject('TC-Reconf3-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const target = makeProject('TC-Reconf3-Lane', 'claude');
+
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+        { engine: 'codex' }, pmBind.headers);
+
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.equal(res.data.defaultLaunchMode, 'default');
+    });
+
+    it('refuses a field OUTSIDE the safe allowlist, even though #3335 itself would otherwise admit it', async () => {
+      const pm = makeProject('TC-Reconf4-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const target = makeProject('TC-Reconf4-Lane', 'claude');
+
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+        { tags: ['coordinator-tag'] }, pmBind.headers);
+
+      assert.equal(res.status, 403);
+      assert.equal(res.data.code, 'FORBIDDEN');
+      // Nothing applied: a non-coordinator read of the same project confirms
+      // the atomic refusal, not a partial write.
+      assert.equal(store.projects.getByName(target.name).tags.length, 0);
+    });
+
+    it('refuses a mixed body atomically: one allowlisted field plus one forbidden field is refused in full, not applied partially', async () => {
+      const pm = makeProject('TC-Reconf5-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const target = makeProject('TC-Reconf5-Lane', 'claude');
+
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+        { engine: 'codex', tags: ['coordinator-tag'] }, pmBind.headers);
+
+      assert.equal(res.status, 403);
+      assert.equal(res.data.code, 'FORBIDDEN');
+      const row = store.projects.getByName(target.name);
+      assert.equal(row.engineId, 'claude', 'the allowlisted half must not be applied when the body as a whole is refused');
+      assert.equal(row.tags.length, 0);
+    });
+
+    it('rename stays Operator-only unconditionally, even for a verified Fleet Coordinator', async () => {
+      const pm = makeProject('TC-Reconf6-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const target = makeProject('TC-Reconf6-Lane', 'claude');
+
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+        { name: 'TC-Reconf6-Lane-Renamed' }, pmBind.headers);
+
+      assert.equal(res.status, 403);
+    });
+
+    it('launchSequence.recoveryMode stays Operator-only unconditionally, even for a verified Fleet Coordinator', async () => {
+      const pm = makeProject('TC-Reconf7-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const target = makeProject('TC-Reconf7-Lane', 'claude');
+
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+        { launchSequence: { recoveryMode: 'auto' } }, pmBind.headers);
+
+      assert.equal(res.status, 403);
+    });
+
+    it('cross-fleet: refuses a project OUTSIDE its own fleet namespace, even for an allowlisted field', async () => {
+      const pm = makeProject('TC-Reconf8-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const outsider = makeProject('Other-Lane-Reconf8', 'claude');
+
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(outsider.name)}`,
+        { engine: 'codex' }, pmBind.headers);
+
+      assert.equal(res.status, 403);
+      assert.equal(res.data.code, 'OTHER_PROJECT');
+    });
+  });
+
+  describe('#2824 delegated lifecycle authority, narrowed identically', () => {
+    it('admits an allowlisted field (engine) on the delegated target', async () => {
+      const delegate = makeProject('Delegate-Reconf9');
+      const target = makeProject('Target-Reconf9', 'claude');
       await grantLifecycleAuthority(target, delegate);
       const delegateBind = bindProject(delegate);
 
@@ -107,22 +213,9 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455)', (
       assert.equal(res.data.engine, 'codex');
     });
 
-    it('preserves an explicit defaultLaunchMode across a delegate-driven engine change', async () => {
-      const delegate = makeProject('Delegate-Reconf2');
-      const target = makeProject('Target-Reconf2', 'claude');
-      await grantLifecycleAuthority(target, delegate);
-      const delegateBind = bindProject(delegate);
-
-      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
-        { engine: 'codex', defaultLaunchMode: 'bypassPermissions' }, delegateBind.headers);
-
-      assert.equal(res.status, 200, JSON.stringify(res.data));
-      assert.equal(res.data.defaultLaunchMode, 'bypassPermissions');
-    });
-
-    it('refuses a delegate for a field OUTSIDE the safe allowlist -- the actual #3455 restriction', async () => {
-      const delegate = makeProject('Delegate-Reconf3');
-      const target = makeProject('Target-Reconf3', 'claude');
+    it('refuses a field OUTSIDE the safe allowlist', async () => {
+      const delegate = makeProject('Delegate-Reconf10');
+      const target = makeProject('Target-Reconf10', 'claude');
       await grantLifecycleAuthority(target, delegate);
       const delegateBind = bindProject(delegate);
 
@@ -130,12 +223,13 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455)', (
         { tags: ['new-tag'] }, delegateBind.headers);
 
       assert.equal(res.status, 403);
-      assert.equal(res.data.code, 'OTHER_PROJECT');
+      assert.equal(res.data.code, 'FORBIDDEN');
+      assert.equal(store.projects.getByName(target.name).tags.length, 0);
     });
 
-    it('refuses a delegate for a mixed body (one allowlisted field, one not)', async () => {
-      const delegate = makeProject('Delegate-Reconf4');
-      const target = makeProject('Target-Reconf4', 'claude');
+    it('refuses a mixed body atomically', async () => {
+      const delegate = makeProject('Delegate-Reconf11');
+      const target = makeProject('Target-Reconf11', 'claude');
       await grantLifecycleAuthority(target, delegate);
       const delegateBind = bindProject(delegate);
 
@@ -143,36 +237,25 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455)', (
         { engine: 'codex', tags: ['new-tag'] }, delegateBind.headers);
 
       assert.equal(res.status, 403);
-      assert.equal(res.data.code, 'OTHER_PROJECT');
+      assert.equal(res.data.code, 'FORBIDDEN');
+      assert.equal(store.projects.getByName(target.name).engineId, 'claude');
     });
 
     it('rename stays Operator-only unconditionally, even for a delegate with lifecycle authority', async () => {
-      const delegate = makeProject('Delegate-Reconf5');
-      const target = makeProject('Target-Reconf5', 'claude');
+      const delegate = makeProject('Delegate-Reconf12');
+      const target = makeProject('Target-Reconf12', 'claude');
       await grantLifecycleAuthority(target, delegate);
       const delegateBind = bindProject(delegate);
 
       const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
-        { name: 'Target-Reconf5-Renamed' }, delegateBind.headers);
-
-      assert.equal(res.status, 403);
-    });
-
-    it('launchSequence.recoveryMode stays Operator-only unconditionally, even for a delegate with lifecycle authority', async () => {
-      const delegate = makeProject('Delegate-Reconf6');
-      const target = makeProject('Target-Reconf6', 'claude');
-      await grantLifecycleAuthority(target, delegate);
-      const delegateBind = bindProject(delegate);
-
-      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
-        { launchSequence: { recoveryMode: 'auto' } }, delegateBind.headers);
+        { name: 'Target-Reconf12-Renamed' }, delegateBind.headers);
 
       assert.equal(res.status, 403);
     });
 
     it('refuses a session with no lifecycle authority grant at all, trying to reconfigure another project', async () => {
-      const plain = makeProject('Plain-Reconf7');
-      const target = makeProject('Target-Reconf7', 'claude');
+      const plain = makeProject('Plain-Reconf13');
+      const target = makeProject('Target-Reconf13', 'claude');
       const plainBind = bindProject(plain);
 
       const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
@@ -183,55 +266,26 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455)', (
     });
   });
 
-  describe('REGRESSION: #3335\'s existing unrestricted Fleet Coordinator grant is untouched', () => {
-    it('a verified Fleet Coordinator can still PATCH a field outside the #3455 allowlist on a sibling in its namespace', async () => {
-      const pm = makeProject('TC-Reconf8-PM');
-      makeCoordinator(pm);
-      const pmBind = bindProject(pm);
-      const target = makeProject('TC-Reconf8-Lane', 'claude');
+  describe('unaffected: own-project and operator behavior', () => {
+    it('self-service is unaffected: a project patching its own engine still succeeds, any field', async () => {
+      const target = makeProject('Self-Reconf14', 'claude');
+      const selfBind = bindProject(target);
 
       const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
-        { tags: ['coordinator-tag'] }, pmBind.headers);
+        { tags: ['self-tag'] }, selfBind.headers);
 
       assert.equal(res.status, 200, JSON.stringify(res.data));
-      assert.deepEqual(res.data.tags, ['coordinator-tag']);
+      assert.deepEqual(res.data.tags, ['self-tag']);
     });
 
-    it('still refuses a verified Fleet Coordinator for a project OUTSIDE its own fleet namespace', async () => {
-      const pm = makeProject('TC-Reconf9-PM');
-      makeCoordinator(pm);
-      const pmBind = bindProject(pm);
-      const outsider = makeProject('Other-Lane-Reconf9', 'claude');
+    it('operator behavior is unaffected: the operator may still PATCH any field on any project', async () => {
+      const target = makeProject('Operator-Reconf15', 'claude');
 
-      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(outsider.name)}`,
-        { engine: 'codex' }, pmBind.headers);
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+        { tags: ['operator-tag'] }, operatorHeaders(server));
 
-      assert.equal(res.status, 403);
-      assert.equal(res.data.code, 'OTHER_PROJECT');
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.deepEqual(res.data.tags, ['operator-tag']);
     });
-  });
-
-  it('self-service is unaffected: a project patching its own engine still succeeds, any field', async () => {
-    const target = makeProject('Self-Reconf10', 'claude');
-    const selfBind = bindProject(target);
-
-    const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
-      { tags: ['self-tag'] }, selfBind.headers);
-
-    assert.equal(res.status, 200, JSON.stringify(res.data));
-    assert.deepEqual(res.data.tags, ['self-tag']);
-  });
-
-  it('control: an engine change with no explicit defaultLaunchMode still resets to default (unchanged existing behavior)', async () => {
-    const delegate = makeProject('Delegate-Reconf11');
-    const target = makeProject('Target-Reconf11', 'claude');
-    await grantLifecycleAuthority(target, delegate);
-    const delegateBind = bindProject(delegate);
-
-    const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
-      { engine: 'codex' }, delegateBind.headers);
-
-    assert.equal(res.status, 200, JSON.stringify(res.data));
-    assert.equal(res.data.defaultLaunchMode, 'default');
   });
 });
