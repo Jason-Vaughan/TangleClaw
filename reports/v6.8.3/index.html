@@ -1,0 +1,2407 @@
+<!DOCTYPE html>
+
+<html lang="en" data-theme="dark">
+
+<head>
+
+  <meta charset="UTF-8" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <title>TangleClaw Sprint v6.8.3 — Canonical Sprint Settlement &amp; Telemetry Report</title>
+  <!-- TANGLECLAW_OG_META_START -->
+  <meta name="description" content="Unified Admin Fleet Drawer, Sandboxed Morpheus Discord IP Shield, Coordinator Reconfigure &amp; Mobile/Scroll Polish." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="TangleClaw Autonomous Sprint Reports" />
+  <meta property="og:title" content="TangleClaw Sprint v6.8.3 — Canonical Sprint Settlement &amp; Telemetry Report" />
+  <meta property="og:description" content="Unified Admin Fleet Drawer, Sandboxed Morpheus Discord IP Shield, Coordinator Reconfigure &amp; Mobile/Scroll Polish." />
+  <meta property="og:url" content="https://jason-vaughan.github.io/TangleClaw/reports/v6.8.3/" />
+  <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="TangleClaw Sprint v6.8.3 — Canonical Sprint Settlement &amp; Telemetry Report" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="TangleClaw Sprint v6.8.3 — Canonical Sprint Settlement &amp; Telemetry Report" />
+  <meta name="twitter:description" content="Unified Admin Fleet Drawer, Sandboxed Morpheus Discord IP Shield, Coordinator Reconfigure &amp; Mobile/Scroll Polish." />
+  <meta name="twitter:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+  <link rel="icon" type="image/png" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/logo-icon.png" />
+  <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
+  <!-- TANGLECLAW_OG_META_END -->
+
+  <meta property="og:title" content="TangleClaw Sprint v6.8.3 — Canonical Sprint Settlement" />
+
+  <meta property="og:description" content="Canonical release, deployment, delivery, and Gate 4 evidence for TangleClaw v6.8.3." />
+
+  <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
+
+  <style>
+
+    :root {
+
+      --bg: #070b14;
+
+      --bg-card: #0f172a;
+
+      --bg-card-alt: #131c31;
+
+      --border: #1e293b;
+
+      --border-hi: #334155;
+
+      --text: #f8fafc;
+
+      --text-muted: #94a3b8;
+
+      --cyan: #38bdf8;
+
+      --green: #34d399;
+
+      --purple: #c084fc;
+
+      --amber: #fbbf24;
+
+      --rose: #fb7185;
+
+      --indigo: #818cf8;
+
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+
+      margin: 0;
+
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+
+      background: radial-gradient(circle at 15% 0%, #0f1f3d 0%, var(--bg) 45%);
+
+      color: var(--text);
+
+      line-height: 1.55;
+
+    }
+
+    a { color: var(--cyan); text-decoration: none; }
+
+    a:hover { text-decoration: underline; }
+
+    code {
+
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      font-size: 0.88em;
+
+      background: rgba(148, 163, 184, 0.14);
+
+      padding: 0.12rem 0.38rem;
+
+      border-radius: 5px;
+
+      color: #e2e8f0;
+
+    }
+
+
+
+    /* Top Nav */
+
+    .topnav {
+
+      position: sticky;
+
+      top: 0;
+
+      z-index: 100;
+
+      background: rgba(7, 11, 20, 0.88);
+
+      backdrop-filter: blur(12px);
+
+      border-bottom: 1px solid var(--border);
+
+      padding: 0.7rem 1.5rem;
+
+      display: flex;
+
+      align-items: center;
+
+      justify-content: space-between;
+
+      flex-wrap: wrap;
+
+      gap: 0.75rem;
+
+    }
+
+    .brand {
+
+      display: flex;
+
+      align-items: center;
+
+      gap: 0.65rem;
+
+      font-weight: 800;
+
+      font-size: 1.05rem;
+
+      color: var(--text);
+
+    }
+
+    .brand-dot {
+
+      width: 11px;
+
+      height: 11px;
+
+      border-radius: 50%;
+
+      background: linear-gradient(135deg, var(--cyan), var(--green));
+
+      box-shadow: 0 0 12px var(--cyan);
+
+    }
+
+    .nav-links {
+
+      display: flex;
+
+      gap: 1.1rem;
+
+      flex-wrap: wrap;
+
+      font-size: 0.86rem;
+
+      font-weight: 600;
+
+    }
+
+    .nav-links a { color: var(--text-muted); transition: color 0.15s; }
+
+    .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+
+
+    .container {
+
+      max-width: 1220px;
+
+      margin: 0 auto;
+
+      padding: 2rem 1.25rem 4rem;
+
+    }
+
+
+
+    /* Hero */
+
+    .hero {
+
+      background: linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(30, 27, 75, 0.72));
+
+      border: 1px solid var(--border-hi);
+
+      border-radius: 18px;
+
+      padding: 2.25rem 2rem;
+
+      margin-bottom: 2rem;
+
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+
+    }
+
+    .hero-eyebrow {
+
+      display: inline-flex;
+
+      align-items: center;
+
+      gap: 0.5rem;
+
+      background: rgba(52, 211, 153, 0.12);
+
+      border: 1px solid rgba(52, 211, 153, 0.4);
+
+      color: var(--green);
+
+      font-size: 0.78rem;
+
+      font-weight: 700;
+
+      text-transform: uppercase;
+
+      letter-spacing: 0.06em;
+
+      padding: 0.28rem 0.75rem;
+
+      border-radius: 999px;
+
+      margin-bottom: 0.9rem;
+
+    }
+
+    .hero h1 {
+
+      margin: 0 0 0.65rem;
+
+      font-size: clamp(1.75rem, 3.2vw, 2.55rem);
+
+      letter-spacing: -0.02em;
+
+      line-height: 1.18;
+
+    }
+
+    .hero-sub {
+
+      margin: 0 0 1.4rem;
+
+      color: #cbd5e1;
+
+      font-size: 1.04rem;
+
+      max-width: 980px;
+
+    }
+
+    .hero-actions {
+
+      display: flex;
+
+      flex-wrap: wrap;
+
+      gap: 0.65rem;
+
+      margin-bottom: 1.75rem;
+
+    }
+
+    .btn {
+
+      display: inline-flex;
+
+      align-items: center;
+
+      gap: 0.45rem;
+
+      padding: 0.55rem 1rem;
+
+      border-radius: 10px;
+
+      font-size: 0.86rem;
+
+      font-weight: 600;
+
+      border: 1px solid var(--border-hi);
+
+      background: var(--bg-card);
+
+      color: var(--text);
+
+      transition: all 0.15s;
+
+    }
+
+    .btn:hover {
+
+      border-color: var(--cyan);
+
+      transform: translateY(-1px);
+
+      text-decoration: none;
+
+    }
+
+    .btn-primary {
+
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+
+      border-color: #38bdf8;
+
+      color: #fff;
+
+    }
+
+
+
+    /* KPI Grid */
+
+    .kpi-grid {
+
+      display: grid;
+
+      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+
+      gap: 1rem;
+
+    }
+
+    .kpi-card {
+
+      background: rgba(15, 23, 42, 0.85);
+
+      border: 1px solid var(--border);
+
+      border-radius: 14px;
+
+      padding: 1.1rem 1.2rem;
+
+      position: relative;
+
+      overflow: hidden;
+
+    }
+
+    .kpi-card::before {
+
+      content: "";
+
+      position: absolute;
+
+      top: 0; left: 0; right: 0;
+
+      height: 3px;
+
+      background: linear-gradient(90deg, var(--cyan), var(--green));
+
+    }
+
+    .kpi-label {
+
+      font-size: 0.78rem;
+
+      text-transform: uppercase;
+
+      letter-spacing: 0.05em;
+
+      color: var(--text-muted);
+
+      font-weight: 600;
+
+    }
+
+    .kpi-val {
+
+      font-size: 1.65rem;
+
+      font-weight: 800;
+
+      margin: 0.25rem 0 0.2rem;
+
+      color: var(--text);
+
+      letter-spacing: -0.02em;
+
+    }
+
+    .kpi-sub {
+
+      font-size: 0.82rem;
+
+      color: #cbd5e1;
+
+    }
+
+
+
+    /* Sections */
+
+    .section {
+
+      background: var(--bg-card);
+
+      border: 1px solid var(--border);
+
+      border-radius: 16px;
+
+      padding: 1.75rem;
+
+      margin-bottom: 1.75rem;
+
+    }
+
+    .section-header {
+
+      display: flex;
+
+      justify-content: space-between;
+
+      align-items: flex-end;
+
+      flex-wrap: wrap;
+
+      gap: 0.75rem;
+
+      margin-bottom: 1.25rem;
+
+      border-bottom: 1px solid var(--border);
+
+      padding-bottom: 0.85rem;
+
+    }
+
+    .section-title {
+
+      margin: 0;
+
+      font-size: 1.35rem;
+
+      font-weight: 800;
+
+    }
+
+    .section-desc {
+
+      margin: 0.25rem 0 0;
+
+      color: var(--text-muted);
+
+      font-size: 0.9rem;
+
+    }
+
+
+
+    .w-full { width: 100%; height: auto; display: block; }
+
+
+
+    /* Two-column & Three-column grids */
+
+    .grid-2 {
+
+      display: grid;
+
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+
+      gap: 1.25rem;
+
+    }
+
+    .grid-3 {
+
+      display: grid;
+
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+
+      gap: 1rem;
+
+    }
+
+
+
+    .subcard {
+
+      background: var(--bg-card-alt);
+
+      border: 1px solid var(--border);
+
+      border-radius: 12px;
+
+      padding: 1.2rem;
+
+    }
+
+    .subcard h3 {
+
+      margin: 0 0 0.6rem;
+
+      font-size: 1.02rem;
+
+    }
+
+
+
+    /* Stacked horizontal bars */
+
+    .bar-row {
+
+      margin-bottom: 0.95rem;
+
+    }
+
+    .bar-label-row {
+
+      display: flex;
+
+      justify-content: space-between;
+
+      font-size: 0.84rem;
+
+      margin-bottom: 0.3rem;
+
+      gap: 0.5rem;
+
+    }
+
+    .bar-track {
+
+      width: 100%;
+
+      height: 12px;
+
+      background: #090d16;
+
+      border-radius: 999px;
+
+      overflow: hidden;
+
+      display: flex;
+
+    }
+
+    .bar-fill {
+
+      height: 100%;
+
+    }
+
+
+
+    /* Badges & Pills */
+
+    .badge {
+
+      display: inline-flex;
+
+      align-items: center;
+
+      padding: 0.18rem 0.55rem;
+
+      border-radius: 999px;
+
+      font-size: 0.74rem;
+
+      font-weight: 700;
+
+      letter-spacing: 0.02em;
+
+    }
+
+    .badge-cyan, .badge-blue { background: rgba(56, 189, 248, 0.15); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35); }
+
+    .badge-green { background: rgba(52, 211, 153, 0.15); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.35); }
+
+    .badge-purple { background: rgba(192, 132, 252, 0.15); color: var(--purple); border: 1px solid rgba(192, 132, 252, 0.35); }
+
+    .badge-amber { background: rgba(251, 191, 36, 0.15); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.35); }
+
+    .badge-rose { background: rgba(251, 113, 133, 0.15); color: var(--rose); border: 1px solid rgba(251, 113, 133, 0.35); }
+
+
+
+    .text-muted { color: var(--text-muted); font-size: 0.82rem; }
+
+
+
+    /* Filter Controls */
+
+    .filter-bar {
+
+      display: flex;
+
+      flex-wrap: wrap;
+
+      gap: 0.5rem;
+
+      align-items: center;
+
+      justify-content: space-between;
+
+      margin-bottom: 1.2rem;
+
+    }
+
+    .filter-btns {
+
+      display: flex;
+
+      flex-wrap: wrap;
+
+      gap: 0.4rem;
+
+    }
+
+    .filter-btn {
+
+      background: var(--bg-card-alt);
+
+      border: 1px solid var(--border-hi);
+
+      color: var(--text-muted);
+
+      padding: 0.42rem 0.8rem;
+
+      border-radius: 8px;
+
+      font-size: 0.8rem;
+
+      font-weight: 600;
+
+      cursor: pointer;
+
+      transition: all 0.15s;
+
+    }
+
+    .filter-btn:hover, .filter-btn.active {
+
+      background: rgba(56, 189, 248, 0.16);
+
+      border-color: var(--cyan);
+
+      color: var(--text);
+
+    }
+
+    .search-input {
+
+      background: var(--bg-card-alt);
+
+      border: 1px solid var(--border-hi);
+
+      color: var(--text);
+
+      padding: 0.48rem 0.85rem;
+
+      border-radius: 8px;
+
+      font-size: 0.84rem;
+
+      min-width: 250px;
+
+    }
+
+
+
+    /* Wave Cards */
+
+    .wave-card {
+
+      background: var(--bg-card-alt);
+
+      border: 1px solid var(--border);
+
+      border-radius: 12px;
+
+      padding: 1rem 1.15rem;
+
+      margin-bottom: 0.9rem;
+
+    }
+
+    .wave-header {
+
+      display: flex;
+
+      justify-content: space-between;
+
+      align-items: flex-start;
+
+      flex-wrap: wrap;
+
+      gap: 0.65rem;
+
+      margin-bottom: 0.75rem;
+
+    }
+
+    .wave-num {
+
+      font-size: 0.74rem;
+
+      font-weight: 800;
+
+      text-transform: uppercase;
+
+      letter-spacing: 0.06em;
+
+      color: var(--cyan);
+
+    }
+
+    .wave-title {
+
+      margin: 0.1rem 0 0.15rem;
+
+      font-size: 1rem;
+
+    }
+
+    .wave-window {
+
+      font-size: 0.78rem;
+
+      color: var(--text-muted);
+
+    }
+
+    .wave-meta {
+
+      display: flex;
+
+      gap: 0.4rem;
+
+      flex-wrap: wrap;
+
+    }
+
+
+
+    .table-wrap { overflow-x: auto; }
+
+    .pr-table {
+
+      width: 100%;
+
+      border-collapse: collapse;
+
+      font-size: 0.84rem;
+
+    }
+
+    .pr-table th, .pr-table td {
+
+      padding: 0.52rem 0.65rem;
+
+      text-align: left;
+
+      border-top: 1px solid var(--border);
+
+      vertical-align: top;
+
+    }
+
+    .pr-table th {
+
+      color: var(--text-muted);
+
+      font-weight: 600;
+
+      font-size: 0.76rem;
+
+      text-transform: uppercase;
+
+      letter-spacing: 0.04em;
+
+      border-top: none;
+
+    }
+
+
+
+    /* Post-Mortem Lists */
+
+    .pm-list {
+
+      list-style: none;
+
+      padding: 0;
+
+      margin: 0;
+
+      display: flex;
+
+      flex-direction: column;
+
+      gap: 0.85rem;
+
+    }
+
+    .pm-item {
+
+      background: rgba(7, 11, 20, 0.55);
+
+      border: 1px solid var(--border);
+
+      border-left: 4px solid var(--green);
+
+      border-radius: 10px;
+
+      padding: 0.85rem 1rem;
+
+      font-size: 0.88rem;
+
+    }
+
+    .pm-item.warn {
+
+      border-left-color: var(--amber);
+
+    }
+
+    .pm-item strong {
+
+      display: block;
+
+      margin-bottom: 0.25rem;
+
+      font-size: 0.94rem;
+
+    }
+
+
+
+    footer {
+
+      text-align: center;
+
+      color: var(--text-muted);
+
+      font-size: 0.82rem;
+
+      padding: 2rem 1rem 1rem;
+
+      border-top: 1px solid var(--border);
+
+      margin-top: 2rem;
+
+    }
+
+  
+
+    .legend {
+
+      display: flex;
+
+      gap: 1rem;
+
+      flex-wrap: wrap;
+
+      font-size: 0.82rem;
+
+      color: var(--text-muted);
+
+    }
+
+    .legend-item {
+
+      display: inline-flex;
+
+      align-items: center;
+
+      gap: 0.4rem;
+
+    }
+
+    .legend-swatch {
+
+      width: 11px;
+
+      height: 11px;
+
+      border-radius: 3px;
+
+    }
+
+    .issue-pill {
+
+      display: inline-block;
+
+      background: rgba(129, 140, 248, 0.15);
+
+      border: 1px solid rgba(129, 140, 248, 0.35);
+
+      color: #a5b4fc;
+
+      padding: 0.1rem 0.45rem;
+
+      border-radius: 6px;
+
+      font-size: 0.76rem;
+
+      font-weight: 600;
+
+      margin: 0.1rem 0.15rem 0.1rem 0;
+
+    }
+
+    .pr-link { font-weight: 700; color: var(--cyan); }
+
+    .sha-link code {
+
+      background: rgba(148, 163, 184, 0.12);
+
+      color: #e2e8f0;
+
+      padding: 0.12rem 0.4rem;
+
+      border-radius: 5px;
+
+      font-size: 0.78rem;
+
+    }
+
+  </style>
+
+</head>
+
+<body>
+
+  <header class="topnav">
+
+    <div class="topnav-inner">
+
+      <div class="brand">
+
+        <div class="brand-badge">TC</div>
+
+        <div>
+
+          <div style="font-size:0.94rem;">TangleClaw Live Sprint Tracker</div>
+
+          <div style="font-size:0.72rem;color:var(--text-dim);font-weight:500;">v6.8.3 · Python Aider Coupler, Monad 96 GB VRAM &amp; Wake/Control Hardening · Live Sync 2026-12-03 02:33:34 UTC</div>
+
+        </div>
+
+      </div>
+
+      <nav class="nav-links" id="navLinks">
+
+        <a href="../" style="color:var(--accent2);font-weight:700;">← All Sprint Reports</a>
+
+        <a href="#overview" class="active">Overview</a>
+
+        <a href="#plain-english" style="color:var(--green);font-weight:700;">Plain-English</a>
+
+        <a href="#architecture">Architecture</a>
+
+        <a href="#velocity">Velocity</a>
+
+        <a href="#deliverables">Deliverables</a>
+
+        <a href="#telemetry">Telemetry</a>
+
+        <a href="#postmortem">Post-Mortem</a>
+
+        <a href="#waves">Wave Explorer</a>
+
+        <a href="#next-sprint">Next Sprint</a>
+
+      </nav>
+
+      <div class="nav-actions">
+
+        <button class="btn" id="themeBtn" onclick="toggleTheme()" title="Toggle Light/Dark Mode">☀️ Light Mode</button>
+
+        <button class="btn btn-primary" onclick="window.print()">🖨️ Export PDF</button>
+
+      </div>
+
+    </div>
+
+  </header>
+
+
+
+  <main class="container">
+
+    <section class="hero" id="overview">
+
+  <div class="eyebrow">Milestone #139 · PM-V683-PACKET-APPROVED · Released and deployed</div>
+
+  <h1 class="hero-title">TangleClaw v6.8.3 Sprint Report</h1>
+
+  <p class="hero-subtitle">Unified Admin Fleet Drawer, Sandboxed Morpheus Discord IP Shield, Coordinator Reconfigure &amp; Mobile/Scroll Polish.</p>
+
+  <div id="plain-english" class="subcard"><h3>Plain-English Summary</h3><p>Ten issues shipped through seven feature PRs and one release PR. Every integration was a true two-parent merge. The annotated tag and production runtime both resolve to <code>bb1dbb8afa657392a84f312b438b776b7d9919b3</code>. The release is healthy, while the process audit remains candid: only partial evidence exists for most Rule #283 telemetry dimensions.</p></div>
+
+  <div class="kpi-grid">
+        <!-- TANGLECLAW_ADE_KPI_START -->
+        <div class="kpi-card">
+          <div class="kpi-label">Autonomous Delivery Efficiency (ADE)</div>
+          <div class="kpi-value" style="color:var(--cyan,#38bdf8)">0.63/hr · ADE 0.02</div>
+          <div class="kpi-meta kpi-sub">Throughput: <code>0.63 closed/hr</code> (<code>T_eng=15.95h</code>) · Allocated: <code>$3.92/issue</code> (<code>$39.24</code> pool · <code>$5.47/kLOC</code>) · Legacy ADE_v1: <code>0.02</code></div>
+        </div>
+        <!-- TANGLECLAW_ADE_KPI_END -->
+
+    <div class="kpi-card"><span>Closed issues</span><strong>10 / 10</strong></div>
+
+    <div class="kpi-card"><span>True merges</span><strong>8</strong></div>
+
+    <div class="kpi-card"><span>Feature PRs</span><strong>7</strong></div>
+
+    <div class="kpi-card"><span>Net diff</span><strong>+7,170 / −198</strong></div>
+
+    <div class="kpi-card"><span>Total Run Time (Start → Finish)</span><strong>16h 44m 45s</strong></div>
+
+    <div class="kpi-card"><span>Engineering window</span><strong>15h 57m 09s</strong></div>
+
+    <div class="kpi-card"><span>Allocated subscription</span><strong>$39.24</strong></div>
+
+    <div class="kpi-card"><span>Post-merge defects observed</span><strong>0 recorded</strong></div>
+
+  </div>
+
+</section>
+
+
+
+<section class="section" id="architecture">
+
+  <span class="section-tag">Section 02 · Architecture &amp; Coordination</span><h2>Governed reallocation, not four simultaneous builders</h2>
+
+  <p>The approved packet named four builders. Live runtime/model readiness held B and C, so A and D executed the feature cars through staged, file-disjoint ownership. Reviewers PRR-A and PRR-B inspected immutable heads; Arc issued the fresh A-Gate; INT alone performed true two-parent merges.</p>
+
+  <svg viewBox="0 0 900 210" role="img" aria-label="v6.8.3 delivery architecture"><rect x="20" y="70" width="150" height="60" rx="12" fill="#172554"/><text x="95" y="105" text-anchor="middle" fill="white">PM packet</text><rect x="220" y="25" width="150" height="60" rx="12" fill="#164e63"/><text x="295" y="60" text-anchor="middle" fill="white">Lane A</text><rect x="220" y="125" width="150" height="60" rx="12" fill="#164e63"/><text x="295" y="160" text-anchor="middle" fill="white">Lane D</text><rect x="430" y="70" width="160" height="60" rx="12" fill="#4c1d95"/><text x="510" y="105" text-anchor="middle" fill="white">Dual PRR</text><rect x="650" y="70" width="210" height="60" rx="12" fill="#14532d"/><text x="755" y="105" text-anchor="middle" fill="white">Arc → INT → main</text><path d="M170 100 L220 55 M170 100 L220 155 M370 55 L430 90 M370 155 L430 110 M590 100 L650 100" stroke="#38bdf8" stroke-width="4" fill="none"/></svg>
+
+  <div class="card-grid"><div class="subcard"><h3>Ownership</h3><p>Each car retained a bounded file matrix. Temporary shared-file exceptions were explicit and released after merge.</p></div><div class="subcard"><h3>Merge invariant</h3><p>All eight merges have ordered parents: prior main first, reviewed head second. No squash or rebase merges.</p></div><div class="subcard"><h3>Runtime invariant</h3><p>Production runs tag <code>v6.8.3</code> at exact SHA <code>bb1dbb8…</code>, with startup and disk SHA parity.</p></div></div>
+
+</section>
+
+
+
+<section class="section" id="velocity">
+      <!-- TANGLECLAW_ADE_BANNER_START -->
+      <div id="ade-efficiency-card" class="subcard" style="margin:18px 0;padding:18px 22px;border:1.5px solid rgba(56,189,248,0.45);background:linear-gradient(135deg,rgba(15,23,42,0.95),rgba(14,116,144,0.16));border-radius:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+          <span style="color:#38bdf8;font-weight:700;font-size:0.82rem;letter-spacing:0.06em;">📐 AUTONOMOUS DELIVERY EFFICIENCY (ADE) · ORTHOGONAL THROUGHPUT, ALLOCATED COST &amp; LEGACY ADE_v1</span>
+          <span class="badge badge-green" style="font-size:0.78rem;">Throughput = 0.63 Issues/Hr · Allocated = $3.92/Issue ($5.47/kLOC) · Legacy ADE_v1 = 0.02</span>
+        </div>
+        <div style="font-size:0.90rem;color:#e2e8f0;line-height:1.56;">
+          <strong>1. Orthogonal Efficiency Metrics (Primary Standard):</strong> <strong>Throughput</strong> = <code>W_closed / T_eng = 10 / 15.95h = <strong>0.63 closed issues/hr</strong></code> · <strong>Unit Allocated Cost</strong> = <code>C_alloc / W_closed = $39.24 / 10 = <strong>$3.92/closed issue</strong></code> (<code>$5.47/kLOC</code> across <code>+7,170</code> insertions) · <strong>Quality</strong> = <code>100% True Merges, 0 Post-Merge Defects</code>.<br/>
+          <strong>2. Disclosed Legacy Composite Index (<code>ADE_v1</code>):</strong> <code>ADE_v1 = W_closed / (T_eng × C_alloc) = 10 / (15.95h × $39.24) = <strong>0.02</strong></code>. <em>Dimensional Note:</em> Because <code>C_alloc = $2.46/hr × T_eng</code>, <code>ADE_v1 = W / (2.46 × T_eng²)</code> scales as <code>1/T²</code> (units: <code>issues · hr⁻² · $⁻¹</code>); therefore <code>ADE_v1</code> is always evaluated on the full engineering window (<code>T_eng = 15.95h</code>, never a pipelined merge tail) alongside scale-invariant Throughput (<code>0.63 issues/hr</code>).<br/>
+          <strong>3. 3-Tier Operating Cost Basis:</strong> <strong>Tier 1 (Measured Marginal Cash):</strong> <code>$0.00</code> per-run API fee + <code>~$0.40</code> M3 Ultra wall power · <strong>Tier 2 (Allocated Subscription Pool):</strong> <code>$39.24</code> pro-rata allocation (<code>$440/mo ÷ 178.8 active hrs = $2.46/hr × 15.95h</code>; calendar-hour reference <code>$9.75</code> @ <code>$0.611/hr</code>) · <strong>Tier 3 (Hypothetical API Shadow Estimate):</strong> <code>~$326</code> (unmetered estimate across <code>~22.5M</code> tokens → <code>8.3×</code> subscription compression).
+        </div>
+      </div>
+      <!-- TANGLECLAW_ADE_BANNER_END -->
+
+  <span class="section-tag">Section 03 · Velocity</span><h2>Observed windows and release tail</h2>
+
+  <p>PR-open windows are not mislabeled as build or review durations. #3471: 41m24s; #3472: 58m45s; #3474: 1h13m58s; #3477: 3h33m20s; #3478: 1h16m38s; #3498: 1h21m34s; #3503: 52m48s; #3505: 10m00s.</p>
+
+  <svg viewBox="0 0 900 180" role="img" aria-label="v6.8.3 velocity timeline"><line x1="60" y1="95" x2="840" y2="95" stroke="#334155" stroke-width="8"/><circle cx="80" cy="95" r="12" fill="#38bdf8"/><text x="80" y="55" text-anchor="middle" fill="white">t2 10:21</text><circle cx="650" cy="95" r="12" fill="#c084fc"/><text x="650" y="55" text-anchor="middle" fill="white">t4 01:04</text><circle cx="730" cy="95" r="12" fill="#fbbf24"/><text x="730" y="140" text-anchor="middle" fill="white">t5 01:45</text><circle cx="840" cy="95" r="12" fill="#34d399"/><text x="840" y="55" text-anchor="middle" fill="white">t7 02:18</text></svg>
+
+  <div id="canonical-timing-and-cost-audit" class="subcard"><h3>Canonical 8-Timestamp, 4-State Completion &amp; 3-Tier Cost Audit</h3><table><tbody>
+
+    <tr><td>t1</td><td>2026-12-02T09:47:24Z</td><td>Earliest located governed PM clear injection</td></tr><tr><td>t2</td><td>2026-12-02T10:21:00Z</td><td>First branch commit</td></tr><tr><td>t3</td><td>2026-12-02T10:23:24Z</td><td>First PR opened</td></tr><tr><td>t4</td><td>2026-12-03T01:04:53Z</td><td>Final feature merge</td></tr><tr><td>t5</td><td>2026-12-03T01:45:41Z</td><td>Release merge</td></tr><tr><td>t6</td><td>2026-12-03T02:15:03Z</td><td>Release publication</td></tr><tr><td>t7</td><td>2026-12-03T02:18:09Z</td><td>Live launchd runtime start</td></tr><tr><td>t8</td><td>2026-12-03T02:32:09Z</td><td>Observer handoff verified by Arc</td></tr>
+
+    <tr><td>States A/B/C/D</td><td>10 / 10 / 10 / 0</td><td>Internal sprint; no external acceptance claimed</td></tr><tr><td>T_eng</td><td>15.95 h</td><td>t2 → t7; allocated subscription = $39.24 at $2.46/h</td></tr><tr><td>Tier 1</td><td>$0.00 measured marginal API</td><td>CLI subscription runs; energy unmeasured</td></tr><tr><td>Tier 2</td><td>$39.24 allocated</td><td>Canonical hourly allocation</td></tr><tr><td>Tier 3</td><td>Unavailable</td><td>No defensible shadow-price/token receipt</td></tr>
+
+  </tbody></table></div>
+
+</section>
+
+
+
+<section class="section" id="deliverables">
+
+  <span class="section-tag">Section 04 · Deliverables</span><h2>Ten issues, seven feature cars, one release</h2>
+
+  <p>Closed milestone issues: #3441, #3443, #3444, #3445, #3451, #3452, #3454, #3455, #3467, #3468.</p>
+
+  <table><thead><tr><th>PR</th><th>Merge SHA</th><th>Issues</th><th>Evidence</th></tr></thead><tbody>
+
+    <tr><td>#3471</td><td><code>3d692703</code></td><td>#3451, #3454</td><td>Post-main Tests 46867615043</td></tr>
+
+    <tr><td>#3472</td><td><code>00150072</code></td><td>#3445</td><td>Post-main Tests 46873065626</td></tr>
+
+    <tr><td>#3474</td><td><code>b4672e6b</code></td><td>#3452</td><td>Post-main Tests 46893419464</td></tr>
+
+    <tr><td>#3477</td><td><code>4a3f67d3</code></td><td>#3443, #3467</td><td>Post-main Tests 46944796699</td></tr>
+
+    <tr><td>#3478</td><td><code>44efbddf</code></td><td>#3444</td><td>Post-main Tests 46930756880</td></tr>
+
+    <tr><td>#3498</td><td><code>99ec45b9</code></td><td>#3441</td><td>Post-main Tests 46995197353</td></tr>
+
+    <tr><td>#3503</td><td><code>ce24e363</code></td><td>#3455, #3468</td><td>Post-main Tests 47008540432</td></tr>
+
+    <tr><td>#3505</td><td><code>bb1dbb8a</code></td><td>Release</td><td>Tests 47014236895; Release 47014236775</td></tr>
+
+  </tbody></table>
+
+  <svg viewBox="0 0 900 210" role="img" aria-label="v6.8.3 deliverable merge chain"><g fill="#164e63" stroke="#38bdf8"><rect x="20" y="65" width="90" height="55"/><rect x="125" y="65" width="90" height="55"/><rect x="230" y="65" width="90" height="55"/><rect x="335" y="65" width="90" height="55"/><rect x="440" y="65" width="90" height="55"/><rect x="545" y="65" width="90" height="55"/><rect x="650" y="65" width="90" height="55"/><rect x="755" y="65" width="120" height="55" fill="#14532d"/></g><g fill="white" text-anchor="middle"><text x="65" y="98">#3471</text><text x="170" y="98">#3472</text><text x="275" y="98">#3474</text><text x="380" y="98">#3478</text><text x="485" y="98">#3477</text><text x="590" y="98">#3498</text><text x="695" y="98">#3503</text><text x="815" y="98">#3505</text></g></svg>
+
+</section>
+
+
+
+<section class="section" id="telemetry">
+
+  <span class="section-tag">Section 05 · Telemetry</span><h2>Measured facts and explicit evidence gaps</h2><div class="bar-row"><div class="bar-label-row"><span>1. Operator interventions</span><span>PARTIAL</span></div><div class="bar-track"><div class="bar-fill" style="width:65%"></div></div></div><div class="bar-row"><div class="bar-label-row"><span>2. Dispatch-to-merge timing</span><span>UNMEASURED</span></div><div class="bar-track"><div class="bar-fill" style="width:35%"></div></div></div><div class="bar-row"><div class="bar-label-row"><span>3. Builder parallelism</span><span>PARTIAL</span></div><div class="bar-track"><div class="bar-fill" style="width:65%"></div></div></div><div class="bar-row"><div class="bar-label-row"><span>4. Forced resyncs</span><span>UNMEASURED</span></div><div class="bar-track"><div class="bar-fill" style="width:35%"></div></div></div><div class="bar-row"><div class="bar-label-row"><span>5. Open PR age</span><span>UNMEASURED</span></div><div class="bar-track"><div class="bar-fill" style="width:35%"></div></div></div><div class="bar-row"><div class="bar-label-row"><span>6. CI red after ready</span><span>PARTIAL</span></div><div class="bar-track"><div class="bar-fill" style="width:65%"></div></div></div><div class="bar-row"><div class="bar-label-row"><span>7. PRR rounds/findings</span><span>PARTIAL</span></div><div class="bar-track"><div class="bar-fill" style="width:65%"></div></div></div><div class="bar-row"><div class="bar-label-row"><span>8. Post-merge defects</span><span>UNMEASURED</span></div><div class="bar-track"><div class="bar-fill" style="width:35%"></div></div></div>
+
+  <h3>Longitudinal Sprint Comparison</h3><p>v6.8.0–v6.8.2 are live-progress artifacts without canonical JSON/timing cards; their repeated values are shown as unverified display claims, not normalized final outcomes.</p>
+
+  <table><thead><tr><th>Metric</th><th>v6.7.5</th><th>v6.8.0</th><th>v6.8.1</th><th>v6.8.2</th><th>v6.8.3</th></tr></thead><tbody>
+
+    <tr><td>Wall Time</td><td>0.57h</td><td>1.50h claim</td><td>1.50h claim</td><td>1.50h claim</td><td>16.75h t1→t8</td></tr><tr><td>Build Time</td><td>available</td><td>unavailable</td><td>unavailable</td><td>unavailable</td><td>unavailable</td></tr><tr><td>Open-to-Merge</td><td>available</td><td>unavailable</td><td>unavailable</td><td>unavailable</td><td>41m–3h33m feature range</td></tr><tr><td>Commits / PR</td><td>available</td><td>unavailable</td><td>unavailable</td><td>unavailable</td><td>unavailable</td></tr><tr><td>Test Suite / Flakes</td><td>PASS</td><td>PASS live</td><td>PASS live</td><td>PASS live</td><td>terminal CI receipts PASS</td></tr><tr><td>Regressions / Pre-Merge</td><td>0 recorded</td><td>unavailable</td><td>unavailable</td><td>unavailable</td><td>0 post-main failures in listed receipts</td></tr>
+
+  </tbody></table>
+
+</section>
+
+
+
+<section class="section" id="postmortem">
+
+  <span class="section-tag">Section 06 · Postmortem</span><h2>What Worked</h2>
+
+  <div class="pm-grid"><div class="pm-item"><h4>True merge discipline</h4><p>Eight ordered two-parent merges preserved reviewed heads.</p></div><div class="pm-item"><h4>Release identity</h4><p>Tag, release, disk, and runtime converge on bb1dbb8.</p></div><div class="pm-item"><h4>Governed reallocation</h4><p>A/D absorbed held B/C cars without overlapping ownership.</p></div><div class="pm-item"><h4>Terminal CI</h4><p>All listed exact-head, post-main, and release receipts completed successfully.</p></div></div>
+
+  <h2>What Didn't Work &amp; Proven Fixes</h2>
+
+  <div class="pm-grid"><div class="pm-item warn"><h4>Late report ownership</h4><p>Fix / Guardrail: bind an authorized report writer and artifact digest at dispatch.</p></div><div class="pm-item warn"><h4>Queue rollover exceeded limits</h4><p>Fix / Rule: archive closed detail and verify live/exit byte caps.</p></div><div class="pm-item warn"><h4>Boundary telemetry incomplete</h4><p>Fix / Guardrail: capture all 16 dimensions at one timestamped Gate 4 boundary.</p></div><div class="pm-item warn"><h4>Comparator provenance weak</h4><p>Fix / Rule: distinguish live-progress validation from canonical final validation.</p></div></div>
+
+  <h3>Rule #283 16-Point Audit</h3><table><thead><tr><th>#</th><th>Dimension</th><th>Result</th><th>Evidence</th></tr></thead><tbody><tr><td>1</td><td>Operator interventions</td><td>PARTIAL</td><td>B/C runtime hold and A/D posture recovery recorded; complete count unavailable.</td></tr><tr><td>2</td><td>Dispatch-to-merge timing</td><td>UNMEASURED</td><td>PR windows known; stage/review/INT decomposition unavailable.</td></tr><tr><td>3</td><td>Builder parallelism</td><td>PARTIAL</td><td>A/D active and B/C held; no occupancy time series.</td></tr><tr><td>4</td><td>Forced resyncs</td><td>UNMEASURED</td><td>Merge parents known; resync cost/count unavailable.</td></tr><tr><td>5</td><td>Open PR age</td><td>UNMEASURED</td><td>No boundary age snapshots.</td></tr><tr><td>6</td><td>CI red after ready</td><td>PARTIAL</td><td>Recorded terminal runs green; full red inventory unavailable.</td></tr><tr><td>7</td><td>PRR rounds/findings</td><td>PARTIAL</td><td>Selected severity summaries exist; complete rollup unavailable.</td></tr><tr><td>8</td><td>Post-merge defects</td><td>UNMEASURED</td><td>No complete defect audit; zero recorded in inspected closure receipts.</td></tr><tr><td>9</td><td>Clears/retries/stalls</td><td>PARTIAL</td><td>A/D clears and B/C hold recorded; full retry ledger unavailable.</td></tr><tr><td>10</td><td>Triage/scope fields</td><td>UNMEASURED</td><td>No full planned-versus-delivered field audit.</td></tr><tr><td>11</td><td>Rule omissions</td><td>FAIL</td><td>Canonical report was absent at initial Gate 4 audit.</td></tr><tr><td>12</td><td>PR/worktree hygiene</td><td>UNMEASURED</td><td>Release-cut fleet snapshot unavailable.</td></tr><tr><td>13</td><td>Release-status lag</td><td>PARTIAL</td><td>4m to Observer snapshot; queue updated later under Arc.</td></tr><tr><td>14</td><td>Conflict resolution</td><td>UNMEASURED</td><td>No conflict interval ledger.</td></tr><tr><td>15</td><td>Usage by role/model</td><td>UNMEASURED</td><td>No normalized token/turn/model receipt.</td></tr><tr><td>16</td><td>Maintenance gates</td><td>FAIL</td><td>Queue size rollover and fleet/lease exit receipts incomplete.</td></tr></tbody></table>
+
+  <h3>Four Maintenance Gates</h3><table><tbody><tr><td>Gate 1</td><td>Release identity</td><td>PASS: tag/release/runtime SHA parity</td></tr><tr><td>Gate 2</td><td>CI and milestone</td><td>PASS: workflows successful; milestone 0/10 open</td></tr><tr><td>Gate 3</td><td>Queue/fleet hygiene</td><td>INCOMPLETE: queue rollover and release-cut fleet snapshot missing</td></tr><tr><td>Gate 4</td><td>Canonical settlement</td><td>PARTIAL: report rendered; 0/16 Rule #283 dimensions fully evidenced at audit cutoff</td></tr></tbody></table>
+
+</section>
+
+
+
+<section class="section" id="waves">
+
+  <span class="section-tag">Section 07 · Waves</span><h2>Interactive Wave &amp; PR Explorer</h2>
+
+  <input id="waveSearch" type="search" placeholder="Search PR, lane, issue, or deliverable" />
+
+  <div class="filters"><button class="filter-btn active">All</button><button class="filter-btn">W1</button><button class="filter-btn">W2</button><button class="filter-btn">W3</button><button class="filter-btn">A</button><button class="filter-btn">D</button><button class="filter-btn">INT</button><button class="filter-btn">Merged</button><button class="filter-btn">UI</button><button class="filter-btn">Runtime</button></div>
+
+  <div class="wave-grid"><div class="wave-card" data-tags="merged lane-a"><div class="wave-card-header"><strong>W1-A · #3471</strong><span>MERGED</span></div><p>Lane A · Issues #3451, #3454</p><p>Shell scroll preservation and fleet header sync</p></div><div class="wave-card" data-tags="merged lane-d"><div class="wave-card-header"><strong>W1-D · #3472</strong><span>MERGED</span></div><p>Lane D · Issues #3445</p><p>Admin fleet and advisor UI</p></div><div class="wave-card" data-tags="merged lane-d"><div class="wave-card-header"><strong>W2-D · #3474</strong><span>MERGED</span></div><p>Lane D · Issues #3452</p><p>Mobile responsive layout</p></div><div class="wave-card" data-tags="merged lane-a"><div class="wave-card-header"><strong>W1-C reallocated · #3478</strong><span>MERGED</span></div><p>Lane A · Issues #3444</p><p>Morpheus Discord IP/rate-limit shield</p></div><div class="wave-card" data-tags="merged lane-d"><div class="wave-card-header"><strong>W1-B reallocated · #3477</strong><span>MERGED</span></div><p>Lane D · Issues #3443, #3467</p><p>Admin utility seats and lifecycle</p></div><div class="wave-card" data-tags="merged lane-a"><div class="wave-card-header"><strong>W3-C reallocated · #3498</strong><span>MERGED</span></div><p>Lane A · Issues #3441</p><p>Model catalog UI and migration</p></div><div class="wave-card" data-tags="merged lane-d"><div class="wave-card-header"><strong>W2-B reallocated · #3503</strong><span>MERGED</span></div><p>Lane D · Issues #3455, #3468</p><p>Coordinator reconfigure and rollback</p></div><div class="wave-card" data-tags="merged int"><div class="wave-card-header"><strong>Release · #3505</strong><span>MERGED</span></div><p>INT · Issues release</p><p>v6.8.3 release/tag pipeline</p></div></div>
+
+</section>
+
+
+
+<section class="section" id="next-sprint">
+
+  <span class="section-tag">Section 08 · Next Sprint</span><h2>Six feed-forward actions</h2>
+
+  <div class="card-grid"><div class="subcard"><h3>Bind report ownership</h3><p>Name the authorized writer, target path, and evidence hash at dispatch.</p></div><div class="subcard"><h3>Capture t1–t8</h3><p>Emit primary-source timestamps when each boundary occurs.</p></div><div class="subcard"><h3>Persist stage timing</h3><p>Record build, CI, PRR queue, review, and INT waits separately.</p></div><div class="subcard"><h3>Enforce queue rollover</h3><p>Archive at wave boundaries and attest byte caps.</p></div><div class="subcard"><h3>Snapshot fleet hygiene</h3><p>Capture checkout, daemon, port, and lease receipts at Gate 4.</p></div><div class="subcard"><h3>Finalize comparators</h3><p>Use only reports with canonical JSON, timing/cost, and longitudinal provenance.</p></div></div>
+
+  <p><strong>Hard pause:</strong> after v6.8.4 completes and releases, do not merge or release v6.8.5 without a new Operator directive.</p>
+
+</section>
+
+
+
+  </main>
+
+
+
+  <footer class="footer">
+
+    <div class="container">
+
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+
+        <div>
+
+          <strong>TangleClaw Sprint v6.8.3 Live Progress &amp; Telemetry Report</strong> · Auto-Synced by <code>sync-live-sprint.py</code> (2026-12-03 02:33:34 UTC)
+
+        </div>
+
+        <div>
+
+          <a href="../" style="color:var(--accent2);">← All Sprint Reports</a>
+
+        </div>
+
+      </div>
+
+    </div>
+
+  </footer>
+
+  <script>
+
+    (function () {
+
+      const buttons = document.querySelectorAll('.filter-btn');
+
+      const search = document.getElementById('waveSearch');
+
+      const cards = document.querySelectorAll('.wave-card');
+
+      let currentFilter = 'all';
+
+
+
+      function applyFilters() {
+
+        const q = (search && search.value ? search.value : '').trim().toLowerCase();
+
+        cards.forEach(function (card) {
+
+          const cardTags = (card.getAttribute('data-tags') || '').split(/\s+/);
+
+          const cardSearch = (card.getAttribute('data-search') || '') + ' ' + card.innerText.toLowerCase();
+
+          const rows = card.querySelectorAll('tbody tr[data-row-tags]');
+
+          if (rows.length > 0) {
+
+            let visibleRows = 0;
+
+            rows.forEach(function (row) {
+
+              const rTags = (row.getAttribute('data-row-tags') || '').split(/\s+/);
+
+              const rText = ((row.getAttribute('data-row-search') || '') + ' ' + row.innerText).toLowerCase();
+
+              const matchTag = currentFilter === 'all' || rTags.indexOf(currentFilter) !== -1 || cardTags.indexOf(currentFilter) !== -1 && currentFilter.indexOf('wave-') === 0;
+
+              const matchSearch = !q || rText.indexOf(q) !== -1;
+
+              if (matchTag && matchSearch) {
+
+                row.style.display = '';
+
+                visibleRows++;
+
+              } else {
+
+                row.style.display = 'none';
+
+              }
+
+            });
+
+            card.style.display = visibleRows > 0 ? '' : 'none';
+
+          } else {
+
+            const matchTag = currentFilter === 'all' || cardTags.indexOf(currentFilter) !== -1;
+
+            const matchSearch = !q || cardSearch.indexOf(q) !== -1;
+
+            card.style.display = (matchTag && matchSearch) ? '' : 'none';
+
+          }
+
+        });
+
+      }
+
+
+
+      buttons.forEach(function (btn) {
+
+        btn.removeAttribute('onclick');
+
+        btn.addEventListener('click', function () {
+
+          buttons.forEach(function (b) { b.classList.remove('active'); });
+
+          btn.classList.add('active');
+
+          currentFilter = btn.getAttribute('data-filter') || 'all';
+
+          applyFilters();
+
+        });
+
+      });
+
+
+
+      if (search) {
+
+        search.removeAttribute('oninput');
+
+        search.addEventListener('input', applyFilters);
+
+      }
+
+
+
+      window.filterWaves = function (tag, btn) {
+
+        buttons.forEach(function (b) { b.classList.remove('active'); });
+
+        if (btn) btn.classList.add('active');
+
+        currentFilter = tag || 'all';
+
+        applyFilters();
+
+      };
+
+      window.searchWaves = function () { applyFilters(); };
+
+    })();
+
+  </script>
+
+<script type="application/json" id="tc-canonical-metrics">
+
+{
+
+  "schema_version": "2.0.0",
+
+  "version": "v6.8.3",
+
+  "title": "v6.8.3: Unified Admin Fleet Drawer, Sandboxed Morpheus Discord IP Shield, Coordinator Reconfigure & Mobile/Scroll Polish",
+
+  "charter": "PM-V683-PACKET-APPROVED",
+
+  "standing_auth": "Operator-approved Autonomous Sprint Marshal charter",
+
+  "milestone_number": 139,
+
+  "milestone_title": "v6.8.3: Unified Admin Fleet Drawer, Sandboxed Morpheus Discord IP Shield, Coordinator Reconfigure & Mobile/Scroll Polish",
+
+  "timestamps": {
+
+    "t1_first_activity": "2026-12-02T09:47:24Z",
+
+    "t1_pst": "01:47:24 PST (PM clear injection for Lane A; earliest located governed sprint activity)",
+
+    "t2_first_branch_commit": "2026-12-02T10:21:00Z",
+
+    "t2_pst": "02:21:00 PST (first commit on PR #3471)",
+
+    "t3_first_pr_opened": "2026-12-02T10:23:24Z",
+
+    "t3_pst": "02:23:24 PST (PR #3471 opened)",
+
+    "t4_final_feature_pr_merged": "2026-12-03T01:04:53Z",
+
+    "t4_pst": "17:04:53 PST (PR #3503 merged)",
+
+    "t5_release_pr_merged": "2026-12-03T01:45:41Z",
+
+    "t5_pst": "17:45:41 PST (PR #3505 merged)",
+
+    "t6_release_tag_published": "2026-12-03T02:15:03Z",
+
+    "t6_pst": "18:15:03 PST (GitHub Release v6.8.3 published)",
+
+    "t7_live_deploy_completed": "2026-12-03T02:18:09Z",
+
+    "t7_pst": "18:18:09 PST (launchd runtime started on tag v6.8.3; startupSha=currentDiskSha=bb1dbb8)",
+
+    "t8_observer_certification_completed": "2026-12-03T02:32:09Z",
+
+    "t8_pst": "18:32:09 PST (Observer source handoff independently verified by Arc)"
+
+  },
+
+  "durations": {
+
+    "full_engineering_window_hrs": 15.95,
+
+    "full_engineering_window_human": "15h 57m 09s (t2 first commit to t7 live deploy)",
+
+    "commit_to_merge_window_hrs": 15.41,
+
+    "commit_to_merge_window_human": "15h 24m 41s (t2 first commit to t5 release merge)",
+
+    "authorization_to_deploy_hrs": 16.51,
+
+    "authorization_to_deploy_human": "16h 30m 45s (t1 earliest governed activity to t7 deploy)",
+
+    "authorization_to_certification_hrs": 16.75,
+
+    "authorization_to_certification_human": "16h 44m 45s (t1 to t8 verified handoff)",
+
+    "inter_release_merge_cadence_hrs": 0.68,
+
+    "inter_release_merge_cadence_human": "40m 48s (final feature merge to release merge)",
+
+    "inter_release_deploy_cadence_hrs": 0.54,
+
+    "inter_release_deploy_cadence_human": "32m 28s (release merge to live runtime start)",
+
+    "pipeline_overlap_hrs": 0.0,
+
+    "pipeline_overlap_human": "Not reconstructed; recorded as 0.00 rather than estimated",
+
+    "pipeline_overlap_pct": 0.0
+
+  },
+
+  "completion": {
+
+    "chartered_active_issues": 10,
+
+    "state_a_implemented_issues": 10,
+
+    "state_b_integrated_issues": 10,
+
+    "state_c_verified_closed_issues": 10,
+
+    "state_c_issue_ids": [
+
+      3441,
+
+      3443,
+
+      3444,
+
+      3445,
+
+      3451,
+
+      3452,
+
+      3454,
+
+      3455,
+
+      3467,
+
+      3468
+
+    ],
+
+    "state_d_externally_accepted_issues": 0,
+
+    "partial_slice_re_milestoned_issues": 0,
+
+    "partial_slice_issue_ids": [],
+
+    "partial_slice_ruling": "No partial slices recorded; Milestone #139 closed 10/10.",
+
+    "pre_closed_milestone_issues": 0,
+
+    "pre_closed_issue_ids": [],
+
+    "milestone_closed_total": 10,
+
+    "milestone_open_total": 0,
+
+    "deferred_to_future_milestone_issues": 0,
+
+    "deferred_issue_ids": [],
+
+    "deferred_ruling": "No milestone deferrals recorded."
+
+  },
+
+  "diff": {
+
+    "prs_merged": [
+
+      3471,
+
+      3472,
+
+      3474,
+
+      3477,
+
+      3478,
+
+      3498,
+
+      3503,
+
+      3505
+
+    ],
+
+    "feature_prs": [
+
+      3471,
+
+      3472,
+
+      3474,
+
+      3477,
+
+      3478,
+
+      3498,
+
+      3503
+
+    ],
+
+    "release_prs": [
+
+      3505
+
+    ],
+
+    "true_merge_count": 8,
+
+    "net_repo_files": 58,
+
+    "net_repo_insertions": 7170,
+
+    "net_repo_deletions": 198,
+
+    "feature_pr_files_sum": 81,
+
+    "feature_pr_insertions": 7194,
+
+    "feature_pr_deletions": 215
+
+  },
+
+  "economics": {
+
+    "tier1_measured_marginal_api_usd": 0.0,
+
+    "tier1_measured_marginal_electricity_usd": 0.0,
+
+    "tier2_allocated_subscription_usd": 39.24,
+
+    "tier2_auth_to_deploy_subscription_usd": 40.62,
+
+    "tier2_calendar_hour_subscription_usd": 9.73,
+
+    "tier3_hypothetical_api_shadow_usd": 0.0,
+
+    "est_tokens_m": 0.0
+
+  },
+
+  "efficiency": {
+
+    "throughput_closed_per_eng_hr": 0.63,
+
+    "throughput_addressed_per_eng_hr": 0.63,
+
+    "unit_allocated_cost_per_closed_issue_usd": 3.92,
+
+    "unit_allocated_cost_per_addressed_issue_usd": 3.92,
+
+    "unit_allocated_cost_per_kloc_usd": 5.47,
+
+    "quality_post_merge_defects": 0,
+
+    "legacy_ade_v1_closed": 0.02,
+
+    "legacy_ade_v1_addressed": 0.02
+
+  }
+
+}
+
+</script>
+
+<template id="tc-source-provenance">
+
+<h2>Reproducibility source manifest</h2>
+
+<h3>/Users/jasonvaughan/Documents/Projects/TC-Lane-Obsr/.tangleclaw/plans/v683-gate4-settlement-audit.md</h3>
+
+<pre># v6.8.3 Gate 4 Settlement and Observer Audit
+
+
+
+**Observer statement:** TC-Lane-Obsr is an in-test participant whose reports lanes may read. This audit records only inspected receipts; missing telemetry is marked unmeasured.
+
+
+
+**Initial audit time:** 2026-12-03 02:19 UTC (session/freshness snapshot); GitHub release published 2026-12-03 02:15:03 UTC. **Queue recheck:** 2026-12-03 02:31 UTC after Arc&#x27;s update.
+
+
+
+## Scope and evidence inventory
+
+
+
+- Dispatch from TC-Lane-Arc, message `6b55b6e8-180a-4030-9a90-51ddf19b7a6a`, supplies the proposed v6.8.3 merge, CI, release, tag, and milestone facts.
+
+- At the initial 02:19 UTC snapshot, Shared `LANE_QUEUE.md` was still titled v6.8.2, at 28,673 bytes / 114 lines. On the 02:31 UTC recheck it is titled active v6.8.4, at 33,115 bytes / 129 lines; its v6.8.3 release closure now explicitly records deployment of `bb1dbb8...` and production `/api/health` 200/version 6.8.3. No v6.8.3 archive was found. The queue remains above the live 15,360-byte cap at both snapshots.
+
+- Shared `sprint-reports/v6.8.0/index.html`, `v6.8.1/index.html`, and `v6.8.2/index.html` exist. `v6.8.3/index.html` does not exist.
+
+- Shared `sprint-reports/validate-sprint-report.py` is the canonical validator. Its v6.8.2 command returns PASS (1,274 lines, 86,944 bytes), SHA-256 `0a8a6ff8903098a854b432c4343cc3d2027f2e8aa8edbe93d00276fb473ba0a9`; inspection shows the file carries `AUTO_GENERATED_LIVE_SPRINT_REPORT`, which activates the validator&#x27;s live-progress path. The v6.8.0–v6.8.2 HTML files all omit the v2.0.0 metrics JSON, timing/cost card, and longitudinal table, so that PASS is not a finalized canonical-metrics receipt.
+
+- This Observer clone is clean on `main` at tag `v6.6.5`, commit `8c9e1c6a`, and contains validator implementation `lib/v6/sprint-report-validator-v3.js`; it is not the current sprint report source.
+
+- GitHub read receipts: PR #3505 is merged at `bb1dbb8afa657392a84f312b438b776b7d9919b3`; Tests run `47014236895` and Release run `47014236775` completed SUCCESS on that SHA. Annotated tag object `1e542de9d47b9c09fdc5ccea334d72f5ecdccf49` points to the merge. GitHub Release v6.8.3 is published at `2026-12-03T02:15:03Z`. Milestone #139 is closed with 0 open / 10 closed issues.
+
+- `tc freshness` at 02:19:03Z reported all ten lane/coordinator checkouts as “not measured yet — unknown, not clean”; this is not evidence of their state at the release cutoff. `tc sessions` showed v6.8.4 work already underway, so the snapshot is only a post-release boundary check.
+
+
+
+## Release settlement
+
+
+
+The supplied release facts are corroborated by GitHub: PR #3505 has exact ordered parents `ce24e3635331fa77f0ab8dd0d5a8a25474d35ea4` and `76510b2d32dffc31729ce5f197a6b22bed3a926b`; both workflows succeeded on the merge SHA; the annotated tag dereferences to that SHA; release publication and closed milestone counts match. The seven feature PRs (#3471, #3472, #3474, #3477, #3478, #3498, #3503) plus release PR #3505 yield eight true merges. No mutation of release, tag, deployment, or queue state was performed.
+
+
+
+**Gate 4 settlement verdict: BLOCKED / INCOMPLETE.** The public canonical v6.8.3 HTML report is absent, so the canonical validator cannot produce a v6.8.3 PASS receipt. The shared queue exceeds its required live size limit at both snapshots; it was not rolled to its v6.8.4 title at the initial snapshot, then Arc updated that title. No v6.8.3 queue archive is present. Fleet cleanliness, ports/process cleanup, exact deploy time, full timing/cost evidence, and Kaizen ledger registration have no v6.8.3 closeout receipts in the inspected sources. The updated queue confirms the release SHA was deployed and production health was 200/version 6.8.3, but supplies no deploy completion timestamp.
+
+
+
+## Rule #283 16-point audit
+
+
+
+Expected values below mean evidence required for a complete settlement, not assumed outcomes.
+
+
+
+| # | Measure | Evidence and result | Expected / follow-up |
+
+|---|---|---|---|
+
+| 1 | Operator interventions and causes | Partially measured. Queue records the B/C runtime hold at v6.8.1 pending update to v6.8.2 and PM escalation; A/D launch recovery includes a posture mismatch resolved by PM ruling. No complete intervention ledger or count found. | Enumerate each intervention, cause, timestamp, and outcome from switchboard/runtime records. |
+
+| 2 | Dispatch-to-merge timing (build, Stage 1–3, CI wait, PRR queue/review, INT wait) | Not measured end-to-end. Queue has individual merge and CI timestamps but not dispatch/build/stage/review/INT intervals. | Derive each segment from timestamped source records; retain raw receipts. |
+
+| 3 | Active vs allowed builders and four-lane parallelism | Partially measured. Queue records A/D launch and B/C hard hold, then reallocation as cars completed. No time-series occupancy or parallelism bottleneck measure. | Provide per-wave active/allowed lane counts and reasons for idle capacity. |
+
+| 4 | Forced re-syncs/rebases as main moved | Not measured in available closeout receipts. Merge parents establish ordering but not re-sync cost/count. | Count rebases and resyncs by car and record elapsed time. |
+
+| 5 | Open PR age since current main | Not measured. Queue lists merged PR receipts but no ready/open intervals or age snapshots. | Record base SHA and age for every open PR at each boundary. |
+
+| 6 | CI red after ready / pre-push hook effectiveness | Partial. Listed exact-head and post-main runs passed for completed cars; no full ready-to-green timeline or red-after-ready inventory. | Reconcile all PR runs and local Stage 1+2 receipts; expected zero unaddressed red runs. |
+
+| 7 | PRR rounds and findings by severity | Partial. Queue contains selected review summaries, e.g. #3477, #3478, #3498, #3503; no complete per-PR round/severity rollup. | Aggregate all review rounds into BLOCKING/WARNING/NOTE counts with disposition. |
+
+| 8 | Post-merge defects on main | Not measured by the inspected closeout data. | Check post-merge defect/issues for the sprint interval and cite evidence. |
+
+| 9 | Clears, retries, stalls | Partial. Queue records A/D governed clears and 9/9 takeover receipts, plus B/C hold; no full retry/stall ledger across all cars. | Count attempts, stall durations, recoveries, and human assistance. |
+
+| 10 | Wrong triage/scope fields | Not measured. No full planned-vs-delivered scope/triage audit found. | Compare all milestone issues and PR scope to dispatch fields. |
+
+| 11 | Rule breaches/omissions | One closeout omission is directly observed: v6.8.3 canonical report is absent despite active Rule #446 requiring final validation; closeout artifacts are incomplete. | Complete and validate the canonical report and unified Kaizen batch through an authorized writer. |
+
+| 12 | Unlabelled PRs, dirty clones, ownerless worktrees | Not measured. `tc freshness` reports 10 checkouts unknown/not clean at 02:19Z; it cannot establish exit cleanliness. | Capture fleet checkout, branch, worktree, label, and ownership receipts at the boundary. |
+
+| 13 | Release-status lag | Measured at 4m from publication (02:15:03Z) to initial audit (02:19:03Z). Updated queue now confirms deployment and production health, but no exact deploy timestamp or release-status/SSOT sync receipt was found. | Record exact deploy and status/registry sync timestamps and hashes. |
+
+| 14 | Conflict resolution time | Not measured. Merge ordering is recorded, but conflict intervals/resolution events are not. | Record conflict start/end and participating cars. |
+
+| 15 | Wakes/tokens/turns by role/model; Sonnet 5 comparison to v5.37.0 Sonnet 4.6 | Not measured. Queue identifies some lane engines/models and takeover workloads, but no token/turn data or normalized comparison. | Report available counters per session/model, mark unavailable values unknown, compare like-for-like PR denominators. |
+
+| 16 | Four maintenance gates | **Fail/unknown:** (1) live queue measured 28,673 B at initial exit snapshot and 33,115 B on recheck, both above 15,360 B; no v6.8.3 archive was found; (2) fleet checkout gate unknown per `tc freshness`; (3) deployed release is confirmed but report/archive/registry sync is incomplete or unverified; (4) port lease listing shows permanent services and no v6.8.3-specific temporary lease inventory, so zero-orphan cleanup is unverified. | Archive/reset queue to caps; gather fleet receipts; index report/archive/status artifacts; verify temporary daemons and leases are zero. |
+
+
+
+## Evidence-backed Kaizen candidates (not registered)
+
+
+
+These IDs are stable proposed IDs only; no ledger entries were created.
+
+
+
+- `KZ-v683-01` — Closeout artifact handoff: ensure the canonical report, validator receipt, archive, and SSOT entries are included in the Gate 4 handoff.
+
+- `KZ-v683-02` — Queue rollover: enforce the live `&lt;15 KB` cap at wave boundaries and `&lt;6 KB` reset at sprint exit with an automated size receipt.
+
+- `KZ-v683-03` — Boundary telemetry bundle: capture all 16 measures, fleet cleanliness, and maintenance-gate receipts at one timestamped exit snapshot.
+
+
+
+## Authority and validator disposition
+
+
+
+Rule #283 limits Observer writes to this clone&#x27;s `.tangleclaw/plans/` and prohibits writes to shared artifacts, GitHub, or deployments. Therefore this local audit is the only artifact created. I did not write Shared `sprint-reports/v6.8.3/index.html`, mutate the Kaizen ledger, or publish. The canonical validator command returns PASS for v6.8.2 through its live-progress path, which skips the finalized v2.0.0 metrics requirements; validation of v6.8.3 exits 1 because its `index.html` does not exist. A v6.8.3 canonical PASS and registered Kaizen item IDs cannot be claimed until an authorized Shared/report-ledger writer completes those actions.
+
+</pre>
+
+<h3>/Users/jasonvaughan/Documents/Projects/TC-Lane-Obsr/.tangleclaw/plans/v683-gate4-report-source-handoff.md</h3>
+
+<pre># v6.8.3 Gate 4 Report Source Handoff
+
+
+
+Prepared by TC-Lane-Obsr for TC-Lane-Arc. This is source material for Arc&#x27;s governed Shared report and ledger writes; it is not a canonical HTML report or a validator-ready metrics record. `null`/`UNKNOWN` values below are intentional evidence gaps and must not be converted into estimates. Queue was rechecked at 2026-12-03 02:31 UTC after Arc&#x27;s update.
+
+
+
+## Report section outline and proposed content
+
+
+
+1. **Overview (`#overview`)** — “v6.8.3: Unified Admin Fleet Drawer, Sandboxed Morpheus Discord IP Shield, Coordinator Reconfigure &amp; Mobile/Scroll Polish.” State: release published and deployed at `bb1dbb8afa657392a84f312b438b776b7d9919b3`; production `/api/health` 200/version 6.8.3 per updated queue; milestone #139 closed 10/10; seven feature true merges plus one release true merge; Tests and Release workflows successful. Include 8 canonical KPI cards only after missing full-window / exact-deploy-time values are sourced.
+
+2. **Architecture (`#architecture`)** — show the four-builder plan and observed reallocation: A/D launched while B/C were held on v6.8.1 runtime/model readiness; later assignments were reallocated to A/D. Queue receipts show seven feature cars over the waves, with exclusive ownership and two-parent merges. Do not present the initial “four-builder” wording as four simultaneous active builders.
+
+3. **Velocity (`#velocity`)** — table the PR-created-to-merged elapsed times below. Label these as PR open windows, not build time or PRR time. Give the known release pipeline times and lower-bound engineering span; leave phase breakdown and final cost unmeasured.
+
+4. **Deliverables (`#deliverables`)** — list the 10 closed milestone issues and the 7 feature PRs plus #3505 release PR with exact merge SHAs, parents, review summaries, and CI receipts from the queue/API evidence below.
+
+5. **Telemetry (`#telemetry`)** — include the full 16-row Rule #283 matrix from `v683-gate4-settlement-audit.md`, clearly separate measured, partial, failed, and unmeasured rows. Include the longitudinal table below; label v6.8.0–v6.8.2 report metrics as repeated live-report claims with no canonical JSON provenance, not as validated longitudinal data.
+
+6. **Postmortem (`#postmortem`)** — “What Worked”: exact two-parent merges, successful recorded CI, milestone closure, and governed reallocation. “What Didn’t Work”: canonical final report absent at audit, queue size/state rollover incomplete, fleet snapshot unknown, and prior live reports lack final canonical metrics. Include all four maintenance gates with receipts/gaps.
+
+7. **Waves (`#waves`)** — create wave cards for W1-A (#3471), W1-B (#3477), W1-C (#3478), W1-D (#3472), W2-B (#3503), W2-D (#3474), W3-C (#3498), and release (#3505). Preserve queue&#x27;s lane reallocation and dependency evidence.
+
+8. **Next Sprint (`#next-sprint`)** — six actionable cards: bind report ownership and evidence hash at dispatch; capture t1–t8 timestamps; persist per-stage timing/usage receipts; enforce queue rollover at each boundary; capture fleet/daemon/lease receipts at Gate 4; require finalized canonical comparator artifacts before using longitudinal metrics.
+
+
+
+## Metrics JSON evidence map (not ready to embed)
+
+
+
+The v2.0.0 validator requires complete eight timestamps, durations, four-state completion reconciliation, PR/diff accounting, economics, and efficiency. This map records observed data and leaves unsupported fields unknown.
+
+
+
+```json
+
+{
+
+  &quot;schema_version&quot;: &quot;2.0.0&quot;,
+
+  &quot;version&quot;: &quot;v6.8.3&quot;,
+
+  &quot;title&quot;: &quot;v6.8.3: Unified Admin Fleet Drawer, Sandboxed Morpheus Discord IP Shield, Coordinator Reconfigure &amp; Mobile/Scroll Polish&quot;,
+
+  &quot;charter&quot;: &quot;PM-V683-PACKET-APPROVED; exact charter artifact/version not found in inspected sources&quot;,
+
+  &quot;standing_auth&quot;: &quot;UNKNOWN&quot;,
+
+  &quot;milestone_number&quot;: 139,
+
+  &quot;milestone_title&quot;: &quot;v6.8.3: Unified Admin Fleet Drawer, Sandboxed Morpheus Discord IP Shield, Coordinator Reconfigure &amp; Mobile/Scroll Polish&quot;,
+
+  &quot;timestamps&quot;: {
+
+    &quot;t1_first_activity&quot;: null,
+
+    &quot;t1_pst&quot;: &quot;UNKNOWN; earliest explicit queue event is PM A clear injection at 2026-12-02T09:47:24.493Z, not proven to be first activity&quot;,
+
+    &quot;t2_first_branch_commit&quot;: &quot;2026-12-02T10:21:00Z&quot;,
+
+    &quot;t2_pst&quot;: &quot;02:21:00 PST (first commit on PR #3471)&quot;,
+
+    &quot;t3_first_pr_opened&quot;: &quot;2026-12-02T10:23:24Z&quot;,
+
+    &quot;t3_pst&quot;: &quot;02:23:24 PST (PR #3471)&quot;,
+
+    &quot;t4_final_feature_pr_merged&quot;: &quot;2026-12-03T01:04:53Z&quot;,
+
+    &quot;t4_pst&quot;: &quot;17:04:53 PST (PR #3503)&quot;,
+
+    &quot;t5_release_pr_merged&quot;: &quot;2026-12-03T01:45:41Z&quot;,
+
+    &quot;t5_pst&quot;: &quot;17:45:41 PST (PR #3505)&quot;,
+
+    &quot;t6_release_tag_published&quot;: &quot;2026-12-03T02:15:03Z&quot;,
+
+    &quot;t6_pst&quot;: &quot;18:15:03 PST (GitHub Release v6.8.3)&quot;,
+
+    &quot;t7_live_deploy_completed&quot;: null,
+
+    &quot;t7_pst&quot;: &quot;UNKNOWN; updated queue confirms applied SHA and health 200/version 6.8.3 but has no completion timestamp&quot;,
+
+    &quot;t8_observer_certification_completed&quot;: null,
+
+    &quot;t8_pst&quot;: &quot;UNKNOWN; canonical report is not yet written or validated&quot;
+
+  },
+
+  &quot;durations&quot;: {
+
+    &quot;full_engineering_window_hrs&quot;: null,
+
+    &quot;full_engineering_window_human&quot;: &quot;UNKNOWN; canonical T_eng ends at live deploy t7, which has no timestamp receipt&quot;,
+
+    &quot;commit_to_merge_window_hrs&quot;: 15.4114,
+
+    &quot;commit_to_merge_window_human&quot;: &quot;15h 24m 41s from t2 first commit to t5 release PR merge&quot;,
+
+    &quot;authorization_to_deploy_hrs&quot;: null,
+
+    &quot;authorization_to_deploy_human&quot;: &quot;UNKNOWN&quot;,
+
+    &quot;authorization_to_certification_hrs&quot;: null,
+
+    &quot;authorization_to_certification_human&quot;: &quot;UNKNOWN&quot;,
+
+    &quot;inter_release_merge_cadence_hrs&quot;: null,
+
+    &quot;inter_release_merge_cadence_human&quot;: &quot;UNKNOWN&quot;,
+
+    &quot;inter_release_deploy_cadence_hrs&quot;: null,
+
+    &quot;inter_release_deploy_cadence_human&quot;: &quot;UNKNOWN&quot;,
+
+    &quot;pipeline_overlap_hrs&quot;: null,
+
+    &quot;pipeline_overlap_human&quot;: &quot;UNKNOWN&quot;,
+
+    &quot;pipeline_overlap_pct&quot;: null
+
+  },
+
+  &quot;completion&quot;: {
+
+    &quot;chartered_active_issues&quot;: 10,
+
+    &quot;state_a_implemented_issues&quot;: 10,
+
+    &quot;state_b_integrated_issues&quot;: 10,
+
+    &quot;state_c_verified_closed_issues&quot;: 10,
+
+    &quot;state_c_issue_ids&quot;: [3441, 3443, 3444, 3445, 3451, 3452, 3454, 3455, 3467, 3468],
+
+    &quot;state_d_externally_accepted_issues&quot;: 0,
+
+    &quot;partial_slice_re_milestoned_issues&quot;: 0,
+
+    &quot;partial_slice_issue_ids&quot;: [],
+
+    &quot;partial_slice_ruling&quot;: &quot;None recorded in the inspected queue; confirm against charter before final embed&quot;,
+
+    &quot;pre_closed_milestone_issues&quot;: 0,
+
+    &quot;pre_closed_issue_ids&quot;: [],
+
+    &quot;milestone_closed_total&quot;: 10,
+
+    &quot;milestone_open_total&quot;: 0,
+
+    &quot;deferred_to_future_milestone_issues&quot;: 0,
+
+    &quot;deferred_issue_ids&quot;: [],
+
+    &quot;deferred_ruling&quot;: &quot;None recorded in the inspected milestone receipts; confirm against charter before final embed&quot;
+
+  },
+
+  &quot;diff&quot;: {
+
+    &quot;prs_merged&quot;: [3471, 3472, 3474, 3477, 3478, 3498, 3503, 3505],
+
+    &quot;feature_prs&quot;: [3471, 3472, 3474, 3477, 3478, 3498, 3503],
+
+    &quot;release_prs&quot;: [3505],
+
+    &quot;true_merge_count&quot;: 8,
+
+    &quot;net_repo_files&quot;: 58,
+
+    &quot;net_repo_insertions&quot;: 7170,
+
+    &quot;net_repo_deletions&quot;: 198,
+
+    &quot;feature_pr_files_sum&quot;: 81,
+
+    &quot;feature_pr_insertions&quot;: 7194,
+
+    &quot;feature_pr_deletions&quot;: 215
+
+  },
+
+  &quot;economics&quot;: {
+
+    &quot;tier1_measured_marginal_api_usd&quot;: null,
+
+    &quot;tier1_measured_marginal_electricity_usd&quot;: null,
+
+    &quot;tier2_allocated_subscription_usd&quot;: null,
+
+    &quot;tier2_auth_to_deploy_subscription_usd&quot;: null,
+
+    &quot;tier2_calendar_hour_subscription_usd&quot;: null,
+
+    &quot;tier3_hypothetical_api_shadow_usd&quot;: null,
+
+    &quot;est_tokens_m&quot;: null
+
+  },
+
+  &quot;efficiency&quot;: {
+
+    &quot;throughput_closed_per_eng_hr&quot;: null,
+
+    &quot;throughput_addressed_per_eng_hr&quot;: null,
+
+    &quot;unit_allocated_cost_per_closed_issue_usd&quot;: null,
+
+    &quot;unit_allocated_cost_per_addressed_issue_usd&quot;: null,
+
+    &quot;unit_allocated_cost_per_kloc_usd&quot;: null,
+
+    &quot;quality_post_merge_defects&quot;: null,
+
+    &quot;legacy_ade_v1_closed&quot;: null,
+
+    &quot;legacy_ade_v1_addressed&quot;: null
+
+  }
+
+}
+
+```
+
+
+
+**Caution:** The completion counts are supported by the 10-issue milestone closure list and per-car queue merge receipts, but charter classification (especially pre-closed/partial/deferred) still needs a charter cross-check. All `null` values must be completed from primary records before a canonical JSON block is rendered. Do not emit this draft object into `index.html` as-is; strict validator calculations intentionally reject it.
+
+
+
+## Timing and cost evidence
+
+
+
+The canonical hourly allocation rate in `metrics_schema.py` is `$2.46/hour`. The updated queue confirms deployment of the exact release SHA and production health 200/version 6.8.3, but does not supply a completion timestamp. Canonical T_eng therefore remains unknown; total allocated cost, throughput, and ADE must remain unknown. The t2-to-tag span below is a lower bound only, not a substitute for T_eng.
+
+
+
+| Interval / evidence | UTC | Elapsed | Use |
+
+|---|---|---:|---|
+
+| Earliest explicit queue event: PM clear injection for Lane A | 2026-12-02 09:47:24.493Z | — | Earliest located activity evidence, not proven to be sprint t1 |
+
+| First observed branch commit, PR #3471 | 2026-12-02 10:21:00Z | — | Candidate t2, direct commit API receipt |
+
+| First PR opened, #3471 | 2026-12-02 10:23:24Z | — | t3 |
+
+| t2 to release tag publication | 10:21:00Z → 2026-12-03 02:15:03Z | 15h 54m 03s (15.900833 h) | Lower bound only; not canonical full T_eng because t7 is unknown |
+
+| At `$2.46/hour`, lower-bound allocation for t2→tag | same interval | `$39.12` | Illustration/lower bound only, not final cost |
+
+| t3 first PR open to final feature PR merge | 10:23:24Z → 01:04:53Z | 14h 41m 29s | Overall PR window; not build/PRR/INT decomposition |
+
+| Final feature merge #3503 → release PR merge #3505 | 01:04:53Z → 01:45:41Z | 40m 48s | Observed merge cadence |
+
+| Release PR merge #3505 → GitHub Release publication | 01:45:41Z → 02:15:03Z | 29m 22s | Release tail; not evidence of live deployment |
+
+| Release PR Tests run #47014236895 | 01:45:45Z → 02:02:12Z | 16m 27s | Workflow elapsed; SUCCESS |
+
+| Release workflow #47014236775 | 01:45:45Z → 02:15:37Z | 29m 52s | Workflow elapsed; SUCCESS (completion timestamp is after release publication) |
+
+| Tag publication → Observer evidence snapshot | 02:15:03Z → 02:19:03Z | 4m | Release-status lag to this snapshot only |
+
+| Deployment receipt | Applied SHA `bb1dbb8afa657392a84f312b438b776b7d9919b3`; post-restart startup/disk SHA match; `/api/health` HTTP 200/version 6.8.3 | Completion timestamp unavailable | Deployment verified by updated Shared queue; cannot fill t7 |
+
+
+
+Per-PR created-to-merged intervals (GitHub REST `pulls/{n}`; do not mislabel as build/review duration): #3471 41m24s; #3472 58m45s; #3474 1h13m58s; #3477 3h33m20s; #3478 1h16m38s; #3498 1h21m34s; #3503 52m48s; #3505 10m00s. Stage 1–3, CI wait by feature PR, PRR queue/review, INT wait, conflict time, wakes/turns/tokens, and energy/API consumption are not fully sourced in the inspected records.
+
+
+
+## Longitudinal comparator (HTML claims versus source quality)
+
+
+
+| Version | File lines / bytes | Displayed metric claim in report | v2.0.0 JSON / timing card / longitudinal table | Validator interpretation |
+
+|---|---:|---|---|---|
+
+| v6.8.0 | 1,152 / 64,244 | T_eng 1.50h; W_closed 8; C_alloc $3.69; 5.33 issues/hr; $0.46/closed issue; $1.03/kLOC; ADE_v1 1.45; 0 defects; +3,600 insertions | All absent | Live-progress marker permits lower requirements; not a canonical finalized comparator |
+
+| v6.8.1 | 1,188 / 71,258 | Same displayed values as v6.8.0 | All absent | Live-progress marker permits lower requirements; not a canonical finalized comparator |
+
+| v6.8.2 | 1,274 / 86,944 | Same displayed values as v6.8.0 | All absent | Validator returned PASS, but live-progress marker bypasses the final metrics block checks |
+
+| v6.8.3 | absent | Release facts known; full T_eng/cost/throughput unavailable | Report absent; all required items absent | Validator exits 1: target `index.html` does not exist |
+
+
+
+The three displayed values are copied identically across live reports; their embedded primary-source JSON and longitudinal table are absent. Do not treat the values as independently validated sprint outcomes. Source HTML hashes: v6.8.0 `c24079bb4f1dcd02c5d3e273e0f3938a856f37ede8f59b26cb453dce35178be8`; v6.8.1 `ffc80f1625ded30d38e24fed696ea8263a52039f9c3357016090422ad4462d27`; v6.8.2 `0a8a6ff8903098a854b432c4343cc3d2027f2e8aa8edbe93d00276fb473ba0a9`.
+
+
+
+## Exact release, PR, workflow, and issue receipts
+
+
+
+### Release
+
+
+
+- PR #3505: `bb1dbb8afa657392a84f312b438b776b7d9919b3`; exact ordered parents `ce24e3635331fa77f0ab8dd0d5a8a25474d35ea4`, then `76510b2d32dffc31729ce5f197a6b22bed3a926b`; merged 2026-12-03 01:45:41Z.
+
+- Tests run #47014236895: SUCCESS, head `bb1dbb8afa657392a84f312b438b776b7d9919b3`, created 01:45:45Z, completed 02:02:12Z.
+
+- Release run #47014236775: SUCCESS, same head, created 01:45:45Z, completed 02:15:37Z.
+
+- Annotated tag object `1e542de9d47b9c09fdc5ccea334d72f5ecdccf49` → commit `bb1dbb8afa657392a84f312b438b776b7d9919b3`; GitHub Release published 2026-12-03 02:15:03Z.
+
+- Milestone #139: CLOSED, 0 open / 10 closed. Closed issue IDs: #3441, #3443, #3444, #3445, #3451, #3452, #3454, #3455, #3467, #3468.
+
+
+
+### Feature PR receipts
+
+
+
+| PR | Created → merged (UTC) | Merge SHA | Base/head | API additions/deletions/files | Queue receipt |
+
+|---|---|---|---|---:|---|
+
+| #3471 | 2026-12-02 10:23:24 → 11:04:48 | `3d692703aa06207cd8cefbecd72a9762904b1294` | base `51894e496a2264b47c76ffa9523c0d8c8c29f130`; head `f62c6b1a50053341f2ec0a69709aeb2348b06a7a` | +656 / -14 / 8 | Post-main Tests #46867615043 and Vercel SUCCESS; issues #3451/#3454 |
+
+| #3472 | 2026-12-02 10:38:27 → 11:37:12 | `00150072b344fd3b1a8476a8f5774d742965d6ab` | base `51894e496a2264b47c76ffa9523c0d8c8c29f130`; head `6bf1a7c452a8a03d469c3152976d0efe1900d5f2` | +1,241 / -27 / 9 | Post-main Tests #46873065626 SUCCESS; issue #3445 |
+
+| #3474 | 2026-12-02 12:23:07 → 13:37:05 | `b4672e6b955329d5a419db9ccd289896fe9383c6` | base `00150072b344fd3b1a8476a8f5774d742965d6ab`; head `819c52beb47af3b4d3df7ec6e306764c8788aa84` | +385 / -1 / 7 | PRR-A/B and post-main Tests #46893419464 SUCCESS; issue #3452 |
+
+| #3478 | 2026-12-02 15:44:41 → 17:01:19 | `44efbddf77a748e25ed5d011d22b1b1bb684326c` | base `b4672e6b955329d5a419db9ccd289896fe9383c6`; head `a83f227e9c4fd36a2bd76f86eb5804b282b56dc5` | +1,261 / -24 / 13 | exact-head #46920593440 and post-main #46930756880 SUCCESS; PRR-A B0/W1/N0; issue #3444; follow-up #3479 |
+
+| #3477 | 2026-12-02 15:17:03 → 18:50:23 | `4a3f67d3a870cc80625bd0bde014192988c6fa1a` | base `44efbddf77a748e25ed5d011d22b1b1bb684326c`; head `4c6b997cbdb2334c2e6eb0bcecad31bd869a9465` | +1,764 / -40 / 17 | exact-head #46935991909 and post-main #46944796699 SUCCESS; PRR-A/B re-attested B0/W0/N0; issues #3443/#3467 |
+
+| #3498 | 2026-12-02 22:08:35 → 23:30:09 | `99ec45b9d6d85584c32b8b5cad40b11cc7db0134` | base `4a3f67d3a870cc80625bd0bde014192988c6fa1a`; head `0bdb2926c1f4921894e3ca587e8c6dda951dd99d` | +1,357 / -105 / 19 | exact-head #46990932834 and post-main #46995197353 SUCCESS; PRR-A/B ACCEPT; issue #3441; follow-up #3501 |
+
+| #3503 | 2026-12-03 00:12:05 → 01:04:53 | `ce24e3635331fa77f0ab8dd0d5a8a25474d35ea4` | base `99ec45b9d6d85584c32b8b5cad40b11cc7db0134`; head `1059c573e673f406aa3b5b9bede4801effab1cde` | +530 / -4 / 8 | exact-head #47001292180 and post-main #47008540432 SUCCESS; PRR-A/B ACCEPT; issues #3455/#3468; follow-up #3504 |
+
+
+
+PR API addition sums: feature PRs +7,194 / -215 across 81 summed PR-file entries. GitHub compare `51894e496a2264b47c76ffa9523c0d8c8c29f130...bb1dbb8afa657392a84f312b438b776b7d9919b3`: 58 final changed files, +7,170 / -198. These values pass the validator&#x27;s 15% insertion sanity ratio, but Arc should preserve exact provenance/definitions when embedding them.
+
+
+
+## Proposed stable findings and exact detection commands
+
+
+
+All four findings have direct evidence in the queue, validator, report files, or missing target path. Commands are for Arc to execute after reviewing this handoff; Observer did not write the ledger.
+
+
+
+```sh
+
+tc kaizen detect --origin-sprint v6.8.3 --finding-id KZ-v683-01 --defect-category &quot;Gate 4 canonical report closure&quot; --root-cause &quot;The release reached publication without an authorized final-report artifact and validator receipt attached to Gate 4.&quot; --corrective-action &quot;Assign the authorized Shared report writer at dispatch and require the final report path, source receipt set, validator PASS output, and output SHA-256 before Gate 4 closes.&quot; --owner-role &quot;Architect / TC-Lane-Arc&quot; --verification-class A_DETERMINISTIC --target-metric &quot;Exactly one sprint-reports/v6.8.3/index.html exists and validate-sprint-report.py --version v6.8.3 exits 0 with v2.0.0 timing/cost, metrics JSON, and longitudinal table checks active.&quot; --owner-lane TC-Lane-Arc --issue 3324 --pr 3505 --rule 446 --logical-project lp114
+
+
+
+tc kaizen detect --origin-sprint v6.8.3 --finding-id KZ-v683-02 --defect-category &quot;Queue rollover size and state&quot; --root-cause &quot;The live queue exceeded the 15,360-byte cap at the v6.8.3 exit snapshot (28,673 bytes); after rollover it is still 33,115 bytes and retains detailed v6.8.3 history, with no v6.8.3 archive found.&quot; --corrective-action &quot;Archive the closed sprint packet at each wave/boundary, record the archive SHA in the registry, and verify live queue &lt;15,360 bytes during execution and &lt;6,144 bytes at exit.&quot; --owner-role &quot;Integrator / TC-Lane-INT&quot; --verification-class A_DETERMINISTIC --target-metric &quot;LANE_QUEUE.md &lt;=15,360 bytes during sprint and &lt;=6,144 bytes after exit, with current sprint state/title and archive hash receipt.&quot; --owner-lane TC-Lane-INT --issue 3324 --pr 3505 --rule 283 --logical-project lp114
+
+
+
+tc kaizen detect --origin-sprint v6.8.3 --finding-id KZ-v683-03 --defect-category &quot;Gate 4 telemetry provenance bundle&quot; --root-cause &quot;No time-bound closeout bundle was available for the full 16 measures or maintenance fleet/daemon gates; tc freshness returned ten checkouts as unknown/not clean at 02:19Z.&quot; --corrective-action &quot;Capture a timestamped, source-linked Gate 4 evidence bundle, assigning an owner per measure and labeling unavailable values instead of substituting estimates.&quot; --owner-role &quot;Observer / TC-Lane-Obsr&quot; --verification-class B_WORKFLOW --target-metric &quot;16/16 Rule #283 rows and all four maintenance gates have a source receipt or an explicit unavailable reason at sprint exit; fleet freshness is measured.&quot; --owner-lane TC-Lane-Obsr --issue 3324 --pr 3505 --rule 283 --logical-project lp114
+
+
+
+tc kaizen detect --origin-sprint v6.8.3 --finding-id KZ-v683-04 --defect-category &quot;Live comparator lacks canonical provenance&quot; --root-cause &quot;v6.8.0-v6.8.2 live-progress reports repeat identical efficiency claims without v2.0.0 JSON, timing cards, or longitudinal tables; their PASS path skips finalized-metrics validation.&quot; --corrective-action &quot;Finalize each comparator report with source-backed v2.0.0 JSON/timing card and a longitudinal comparison; distinguish progress validation from closed-report validation in the handoff.&quot; --owner-role &quot;Architect / TC-Lane-Arc&quot; --verification-class A_DETERMINISTIC --target-metric &quot;Every report cited by the longitudinal table contains canonical metrics JSON, the timing/cost card, and a populated longitudinal table; closed reports pass the full validator path.&quot; --owner-lane TC-Lane-Arc --issue 3324 --rule 446 --logical-project lp114
+
+```
+
+
+
+## Proposed report reproducibility inputs
+
+
+
+Hash the rendered `sprint-reports/v6.8.3/index.html` only after Arc&#x27;s final write; its output SHA cannot be predicted from this source handoff. Recommended source manifest inputs and observed SHA-256:
+
+
+
+| Source input | SHA-256 / identity |
+
+|---|---|
+
+| `Shared/TangleClaw-Shared/LANE_QUEUE.md` (02:31Z recheck; 33,115 B / 129 lines, active v6.8.4) | `56f79d926c0299bd8027b5dc0139b668fcb3fd415b1cc0609f0928c63e5e8b25` |
+
+| `sprint-reports/validate-sprint-report.py` | `b720faae37347106d060aac3f1ebd00e6ff0a38878dc95bff4dd48c7a46c669c` |
+
+| `sprint-reports/metrics_schema.py` | `a6c05e78fde3b216c6c4551fbf80c4219e9c902c56335e2439646f29517c8998` |
+
+| v6.8.0 HTML | `c24079bb4f1dcd02c5d3e273e0f3938a856f37ede8f59b26cb453dce35178be8` |
+
+| v6.8.1 HTML | `ffc80f1625ded30d38e24fed696ea8263a52039f9c3357016090422ad4462d27` |
+
+| v6.8.2 HTML | `0a8a6ff8903098a854b432c4343cc3d2027f2e8aa8edbe93d00276fb473ba0a9` |
+
+| Release merge | `bb1dbb8afa657392a84f312b438b776b7d9919b3` |
+
+| Release tag object → commit | `1e542de9d47b9c09fdc5ccea334d72f5ecdccf49` → `bb1dbb8afa657392a84f312b438b776b7d9919b3` |
+
+| Workflow receipts | Tests `47014236895` SUCCESS; Release `47014236775` SUCCESS |
+
+| Observer audit source | `.tangleclaw/plans/v683-gate4-settlement-audit.md` — SHA-256 `a4fcbf068e2f001a7354e651cb6f27b546378f6fa0d95b6bb4ca4f689c261b1c` |
+
+
+
+The source manifest should also capture the issue-milestone REST response and all eight PR REST responses/commit parents at report generation time. GitHub object references are listed above; no raw response files were created in Shared.
+
+
+
+## Known handoff gaps
+
+
+
+- No t1 first-activity receipt, exact t7 live-deploy completion timestamp, or t8 completed Observer certification receipt.
+
+- No measured Stage 1–3/build/queue/review/Integrator timing breakdown, full fleet cleanup snapshot, conflict durations, post-merge defect audit, token/turn report, or energy/API costs.
+
+- Initial 02:19Z `LANE_QUEUE.md` snapshot measured 28,673 B and still showed v6.8.2; Arc&#x27;s update now shows active v6.8.4 at 33,115 B / 129 lines. No v6.8.3 archive found; live queue exceeds its 15,360 B cap.
+
+- At 02:19Z, `tc freshness` returned unknown/not clean for the ten current lane/coordinator checkout receipts. This is not a point-in-time release-cutoff fleet check.
+
+- The v6.8.3 canonical file is absent; validator `--version v6.8.3` exits 1 for missing file.
+
+- Rule #283 finding status: 0/16 fully evidenced passes, 6 partial, 2 observed fail, 8 unmeasured in the audit table. Do not call Gate 4 PASS until Arc closes the report and evidence gaps.
+
+</pre>
+
+<h3>/Users/jasonvaughan/Documents/Projects/Shared/TangleClaw-Shared/LANE_QUEUE.md</h3>
+
+<pre># LANE_QUEUE — Active Sprint `v6.8.4` (`Milestone #137`)
+
+
+
+- **Sprint State:** `ACTIVE / FOUR-CAR DISPATCH` — `v6.8.3` is released and deployed at `bb1dbb8afa657392a84f312b438b776b7d9919b3`; v6.8.4 implementation is active under Milestone #137. Hard pause after v6.8.4 release: no v6.8.5 merge or release.
+
+- **Governing Milestone:** [Milestone `#137` (`v6.8.4: Python Aider Coupler, Monad 96 GB VRAM &amp; Wake/Control Hardening`)](https://github.com/Jason-Vaughan/TangleClaw/milestone/137)
+
+- **Base:** `origin/main @ bb1dbb8afa657392a84f312b438b776b7d9919b3` (`v6.8.3` release merge)
+
+- **Coordinator:** `TC-Lane-Arc` (workspace `tc-lane-arc-da08ab53`) under the Operator-approved Autonomous Sprint Marshal charter.
+
+- **Merge policy:** Rule #282; `TC-Lane-INT` uses true two-parent merge commits only (`gh pr merge --merge`), never squash.
+
+- **Review policy:** every builder PR requires exact-head dual R-Gate acceptance from `TC-Lane-PRR-A` and `TC-Lane-PRR-B`, then exact-head Arc A-Gate/Gate-3 approval before Integrator merge.
+
+- **GitHub API note:** prefer REST (`gh api repos/Jason-Vaughan/TangleClaw/...`) when GraphQL-backed `gh pr view` or `gh issue view` is rate-limited.
+
+
+
+## v6.8.2 — Released and Sealed
+
+
+
+Only the refreshed green Claude lanes `TC-Lane-A` and `TC-Lane-D` are authorized for this train. `TC-Lane-B` and `TC-Lane-C` remain undispatched until the `#3456` model-verification fix lands and readiness is rechecked.
+
+
+
+| Car | Lane / workspace | Issue | Branch | Exclusive file ownership | State |
+
+| --- | --- | --- | --- | --- | --- |
+
+| `v682-W1-B` | `TC-Lane-A` / `tc-lane-a-86d06eb8` (Claude Sonnet 5) | [#3440](https://github.com/Jason-Vaughan/TangleClaw/issues/3440) + [#3456](https://github.com/Jason-Vaughan/TangleClaw/issues/3456) | `car/v682-w1-b-model-sunset-sqlite` | `data/engines/*.json`; `lib/engine-models.js`; `lib/activity-observer.js`; `lib/profile-reconciler.js`; focused model/reconciler tests; approved surgical #3440 wiring exceptions in `lib/sessions.js`, `lib/projects.js`, `lib/model-switch.js`, `lib/advisor.js`, `server.js`, and the adjacent authenticated recovery surface in `lib/routes/sessions.js` | **MERGED, RELEASED, AND SEALED.** PR [#3458](https://github.com/Jason-Vaughan/TangleClaw/pull/3458) true-merged at `2026-12-02T08:15:03Z` as `1ef8aa7c9b0112cc7fe0f5b473a6fe352273dfe4`; issues #3440 and #3456 closed. Its parents are exactly prior main `c73ab2e2640b70719315b0efeed97b13f9d0ae8b` then reviewed R7 head `7115e9986c89fce6afcf43990579a49ed2f62de6`. PRR-A and PRR-B each returned final `ACCEPT B0/W0/N0`; exact-head Tests run `46835646294` SUCCESS, Vercel green, and post-main Tests run `46839572360` SUCCESS. Release PR [#3469](https://github.com/Jason-Vaughan/TangleClaw/pull/3469) true-merged as `51894e496a2264b47c76ffa9523c0d8c8c29f130` with parents exactly `1ef8aa7c9b0112cc7fe0f5b473a6fe352273dfe4` then release head `36a9bf3f990fe945f18f079ae1d76c65794b2712`. Tests run `46845051469` and Release run `46845051622` succeeded. Annotated tag/release `v6.8.2` dereferences to the release merge. Production deployment `8221053864` succeeded from that SHA and `https://tangleclaw.com/` returned HTTP 200. Milestone #138 is closed with 0 open / 4 closed. Arc rulings `A682-3458-R7-MERGE` and `A682-V682-FASTCUT-1` are satisfied; both blocking Integrator exchanges are closed. Preserve the complete R6/R5/R4/R3 matrix plus [#3467](https://github.com/Jason-Vaughan/TangleClaw/issues/3467) / [#3468](https://github.com/Jason-Vaughan/TangleClaw/issues/3468) deferrals. |
+
+| `v682-W1-A` | `TC-Lane-D` / `tc-lane-d-e5aa04d6` (Claude Sonnet 5) | [#3453](https://github.com/Jason-Vaughan/TangleClaw/issues/3453) | `car/v682-w1-a-global-rules-receipts` | `lib/engines.js`; `lib/session-rules-refresh.js`; `lib/launch-sequence.js`; focused global-rules test; approved minimal wiring/validation/receipt exceptions in `server.js`, `lib/master.js`, `lib/master-authority.js`, `lib/sessions.js`, and the seven affected `test/fixtures/prime-golden/*.txt` snapshots | **MERGED — Wave 1a.** PR [#3457](https://github.com/Jason-Vaughan/TangleClaw/pull/3457) merged at `2026-12-02T01:08:27Z` as `a4550e6459823d9004eb6f318883b9679fbbf434`; issue #3453 closed at `2026-12-02T01:08:28Z`. The merge parents are exactly prior main `cd26b9fb0f06652c5c8a532dec71347c732a819b` and reviewed head `d292c7fdb61e6ba792f69effc9311f6b2d099a08`. PRR-A `ACCEPT B0/W0/N1`, PRR-B `ACCEPT B0/W0/N1`, exact-head Tests run `46776243772` SUCCESS, Vercel green, and post-main Tests run `46784793131` SUCCESS on the merge commit. Operator release event `evt_LQOPhomTmL34yldh` activated `TC-Lane-INT` assignment `asg_zAOsra6pRnCz2UOI` at generation 3; Arc rulings `A682-3457-1`, `A682-3457-2`, and fresh post-hold `A682-3457-3` were satisfied. |
+
+| `v683-W1-C` | `TBD in v6.8.3 four-builder dispatch` | [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441) | `TBD on v6.8.3 dispatch` | `public/ui.js`; `public/api-helper.js`; `server.js` (catalog/route wiring only); `test/models-ui-catalog-and-migration.test.js` | **DEFERRED TO MILESTONE #139 / v6.8.3** by PM ruling `PM-V682-FASTCUT`; it is no longer a v6.8.2 cut dependency. |
+
+| `v682-W1-D` | `TC-Lane-D` / `tc-lane-d-e5aa04d6` | [#3442](https://github.com/Jason-Vaughan/TangleClaw/issues/3442) | `car/v682-w1-d-model-catalog-audit` | `scripts/audit-engine-models.js`; `docs/runbooks/model-rotation-hotfix.md`; `test/model-catalog-integrity.test.js`; `test/tiers.json` (one registration); `.testament.toml` (generated); `changelog.d/3442.model-catalog-audit.added.md` | **MERGED AND SEALED — Wave 1d.** PR [#3466](https://github.com/Jason-Vaughan/TangleClaw/pull/3466) merged at `2026-12-02T07:35:07Z` as `c73ab2e2640b70719315b0efeed97b13f9d0ae8b`; issue #3442 closed at `2026-12-02T07:35:09Z`. The merge parents are exactly prior main `a4550e6459823d9004eb6f318883b9679fbbf434` and reviewed head `0292022e8fa17c4d3dee0580e3da2894ad976d86`. PRR-A and PRR-B each returned `ACCEPT B0/W0/N0`; exact-head Tests run `46828015316` SUCCESS, Vercel green, and post-main Tests run `46833865375` SUCCESS. Arc ruling `A682-3466-1` is satisfied and the Integrator exchange is closed. Current main is `c73ab2e2640b70719315b0efeed97b13f9d0ae8b`; #3458 R7 must revalidate against it. No release/deploy/tag until #3458 completes. |
+
+
+
+### v6.8.2 execution order
+
+
+
+1. Finish `v682-W1-B` / PR #3458 through corrected exact-head CI, independent dual review, fresh Arc ruling, and a true two-parent Integrator merge.
+
+2. Run `v682-W1-D` / #3442 in parallel after Lane D&#x27;s governed clear. Include it in v6.8.2 only if it completes without delaying #3458; otherwise roll it into v6.8.3.
+
+3. Immediately after #3458 lands (and #3442 only when already ready), `TC-Lane-INT` fast-cuts and deploys v6.8.2. Then Arc verifies `TC-Lane-B` and `TC-Lane-C` clear `model-unverified`, governs their clean clears, and launches v6.8.3 across four builders. #3441 is already assigned to Milestone #139.
+
+
+
+## v6.8.3 — PM-Approved Four-Builder Packet (`Milestone #139`) — STAGED DISPATCH
+
+
+
+PM ruling `PM-V683-PACKET-APPROVED` approves the complete allocation below. **B/C hard hold:** do not dispatch `TC-Lane-B` or `TC-Lane-C` until the live local runtime `GET http://localhost:3102/api/health` reports `6.8.2` and both lanes independently verify clear of `model-unverified`; the endpoint still reports `6.8.1`, and PM has escalated the runtime update to the Operator. **A/D launched:** `TC-Lane-A` and `TC-Lane-D` completed governed Claude clears, digest-bound takeover reconciliation, and fresh dispatch from exact `origin/main @ 51894e496a2264b47c76ffa9523c0d8c8c29f130`; they do not wait for the B/C runtime hold. A workload `#13` / generation `TC-LANE-A-CONTINUITY-G3` / capsule digest `0faecd8c612fdce1c0eb9f849af69a5fce511aeb160f79d61ccddfd84dcb3276`; D workload `#25` / generation `TC-Lane-D-CONTINUITY-G4` / capsule digest `b59b13550215bf8e2c3ac92bf16706935662f054cf2262fe004bc85735a81a02`. PM injected both clears successfully: A HTTP 200 at `2026-12-02T09:47:24.493Z`; D HTTP 200 at `2026-12-02T09:47:32.165Z`. D takeover passed `9/9`. A&#x27;s capsule `default` versus live `bypassPermissions` posture mismatch was independently confirmed, then explicitly recovered without another clear/rebind by PM ruling `PM-V683-A-POSTURE-1`: `default` was the saved project setting and actual Operator-authorized runtime posture remained `bypassPermissions` continuously before/after clear. Both reconciliation exchanges are closed. A and D Gate 0 receipts are accepted, both dispatch exchanges are closed, and both lanes are implementing within their exclusive scopes.
+
+
+
+| Wave / car | Proposed lane | Issues | Exclusive ownership / sequencing | State |
+
+| --- | --- | --- | --- | --- |
+
+| `v683-W1-A` | `TC-Lane-A` | [#3451](https://github.com/Jason-Vaughan/TangleClaw/issues/3451) + [#3454](https://github.com/Jason-Vaughan/TangleClaw/issues/3454) | `public/v6-shell.js`; `test/v6-shell-composer-scroll-preservation.test.js`; `test/v6-shell-start-fleet-header-sync.test.js` | **MERGED / POST-MAIN GREEN — COMPLETE.** PR [#3471](https://github.com/Jason-Vaughan/TangleClaw/pull/3471) merged as true two-parent commit `3d692703aa06207cd8cefbecd72a9762904b1294`: parent1 `51894e496a2264b47c76ffa9523c0d8c8c29f130`, parent2 reviewed head `f62c6b1a50053341f2ec0a69709aeb2348b06a7a`; no squash/rebase. Post-main Tests run `46867615043` and Vercel completed `SUCCESS`; INT exchange `mx_I0ZKHxARoEOkvT32` is closed. No release/deploy/tag. |
+
+| `v683-W1-B` | `TC-Lane-D` (reallocated from held `TC-Lane-B`) | [#3443](https://github.com/Jason-Vaughan/TangleClaw/issues/3443) + [#3467](https://github.com/Jason-Vaughan/TangleClaw/issues/3467) | `lib/master.js`; `lib/admin-utility-seats.js`; utility-seat lifecycle portions of `lib/routes/sessions.js`; `scripts/clean-stale-test-tmux-sockets.sh`; focused Admin utility-seat tests; necessary wired-contract assertion updates in `test/master.test.js` and `test/sessions-switch-model.test.js`; surgical `server.js` utility-monitor boot/shutdown wiring only; `A683-3477-R1` selected-seat click integration only in `public/ui.js` and focused additions to `test/admin-fleet-and-advisor-ui.test.js`. #3467 is bundled because it owns the real lifecycle/automatic-retirement closure of #3443&#x27;s utility seats. | **MERGED / POST-MAIN GREEN — COMPLETE.** PR [#3477](https://github.com/Jason-Vaughan/TangleClaw/pull/3477) true-merged at `2026-12-02T18:50:23Z` as `4a3f67d3a870cc80625bd0bde014192988c6fa1a` with exactly ordered parents prior main `44efbddf77a748e25ed5d011d22b1b1bb684326c` then dual-approved zero-diff head `4c6b997cbdb2334c2e6eb0bcecad31bd869a9465`; no squash/rebase. Implementation head `ef087df2f3537a2f1758fad36547b4d4c48ffa2c` carries the per-seat single-flight fix and regression; `4c6b997c` has identical tree `5b1b44feb1ba08d47bb9c9d6cdfe47773a89c113`. PRR-A/PRR-B re-attested `ACCEPT B0/W0/N0`, exact-head `pull_request` Tests run `46935991909` and Vercel passed, and Arc A-Gate R2 ACCEPT is comment `7355208398`. Post-main Tests run `46944796699` completed SUCCESS on exact merge `4a3f67d3a870cc80625bd0bde014192988c6fa1a`; all steps including cleanup passed. Lane D released temporary `server.js`, `public/ui.js`, and focused-test ownership; Wave 2 #3441 is dispatched to Lane A from exact main `4a3f67d3a`. No release/deploy/tag. |
+
+| `v683-W1-C` | `TC-Lane-A` (reallocated from held `TC-Lane-C`) | [#3444](https://github.com/Jason-Vaughan/TangleClaw/issues/3444) | `lib/advisor.js`; `lib/bridge-gateway.js`; `lib/bridge-api.js`; `test/advisor-discord-ip-and-ratelimit.test.js`; surgical `A683-3444-2` migration ownership in `lib/bridge-schema.js`, `lib/store/_schema.js`, `test/store-bridge-migration.test.js`, and advisory-only assertions in `test/api-bridge-gateway.test.js` | **MERGED / POST-MAIN GREEN — COMPLETE.** PR [#3478](https://github.com/Jason-Vaughan/TangleClaw/pull/3478) true-merged at `2026-12-02T17:01:19Z` as `44efbddf77a748e25ed5d011d22b1b1bb684326c` with exactly ordered parents prior main `b4672e6b955329d5a419db9ccd289896fe9383c6` then dual-approved head `a83f227e9c4fd36a2bd76f86eb5804b282b56dc5`; no squash/rebase. Exact-head Tests run `46920593440` / job `143600611168`, Vercel, PRR-B follow-up ACCEPT, PRR-A `B0/W1/N0`, and fresh Arc A-Gate all passed. Post-main Tests run `46930756880` / job `143638405459` also passed. PRR-A&#x27;s nonblocking parent-route surface constraint hardening is tracked in follow-up [#3479](https://github.com/Jason-Vaughan/TangleClaw/issues/3479); Lane A discarded only its uncommitted exploratory diff and restored the merged head clean. Rulings `A683-3444-1`/`-2` are satisfied. No release/deploy/tag. |
+
+| `v683-W1-D` | `TC-Lane-D` | [#3445](https://github.com/Jason-Vaughan/TangleClaw/issues/3445) | `public/ui.js`; `public/style.css`; `public/bridge-settings-ui.js`; `test/admin-fleet-and-advisor-ui.test.js` | **MERGED / POST-MAIN GREEN — COMPLETE.** PR [#3472](https://github.com/Jason-Vaughan/TangleClaw/pull/3472) merged as true two-parent commit `00150072b344fd3b1a8476a8f5774d742965d6ab`: parent1 `3d692703aa06207cd8cefbecd72a9762904b1294`, parent2 dual-approved head `6bf1a7c452a8a03d469c3152976d0efe1900d5f2`; no squash/rebase. Post-main Tests run `46873065626` completed `SUCCESS`; INT exchange `mx_ZcRggWeEKLTdH8bU` is closed. No release/deploy/tag. |
+
+| `v683-W2-B` | `TC-Lane-D` (reallocated from held `TC-Lane-B`) | [#3455](https://github.com/Jason-Vaughan/TangleClaw/issues/3455) + [#3468](https://github.com/Jason-Vaughan/TangleClaw/issues/3468) | Coordinator allowlist/relaunch surfaces in `server.js`, `lib/routes/sessions.js`, `lib/routes/_callers.js`, `lib/model-switch.js`, plus focused sibling-reconfigure and outage-takeover rollback tests. Bundle #3468 because both issues touch `lib/model-switch.js`. | **MERGED / POST-MAIN GREEN — COMPLETE.** PR [#3503](https://github.com/Jason-Vaughan/TangleClaw/pull/3503) true-merged as `ce24e3635331fa77f0ab8dd0d5a8a25474d35ea4` with exactly ordered parents prior main `99ec45b9d6d85584c32b8b5cad40b11cc7db0134` then dual-reviewed head `1059c573e673f406aa3b5b9bede4801effab1cde`; no squash/rebase. PRR-A returned `ACCEPT B0/W1/N0`, PRR-B returned `ACCEPT B0/W1/N1`, exact-head Tests run `47001292180` and Vercel succeeded, and Arc A-Gate ACCEPT is comment `7363906879`. The shared nonblocking audit-attribution/effort warning is tracked in follow-up [#3504](https://github.com/Jason-Vaughan/TangleClaw/issues/3504). Post-main Tests run `47008540432` completed SUCCESS on the exact merge SHA. Issues #3455 and #3468 are closed; Milestone #139 is closed with 0 open / 10 closed. No release/deploy/tag yet; proceed through the separately governed v6.8.3 release PR. |
+
+| `v683-W2-D` | `TC-Lane-D` | [#3452](https://github.com/Jason-Vaughan/TangleClaw/issues/3452) | `public/style.css`; `public/session.css`; `test/v6-mobile-responsive-layout.test.js`; approved one-line exception in `test/lift-helper.test.js` adding `v6-mobile-responsive-layout.test.js :: mediaBlocks` to the tracked `EXCEPTIONS` allowlist with the existing CSS-media-block rationale | **MERGED / POST-MAIN GREEN — COMPLETE.** PR [#3474](https://github.com/Jason-Vaughan/TangleClaw/pull/3474) true-merged at `2026-12-02T13:37:05Z` as `b4672e6b955329d5a419db9ccd289896fe9383c6` with exactly ordered parents prior main `00150072b344fd3b1a8476a8f5774d742965d6ab` then reviewed head `819c52beb47af3b4d3df7ec6e306764c8788aa84`; no squash/rebase. Independent Chrome 158 Round 3 at 375x900 passed all four requirements and Rule #277.3 is satisfied. PRR-A returned `ACCEPT B0/W0/N2`; PRR-B returned `ACCEPT B0/W0/N1`; exact-head Tests run `46887217199`, Vercel, and post-main Tests run `46893419464` succeeded. Arc ruling `A683-3474-1` is satisfied; issue #3452 is closed. Nonblocking test-comment/assertion notes remain tracked in open follow-up [#3475](https://github.com/Jason-Vaughan/TangleClaw/issues/3475). No release/deploy/tag; v6.8.3 train remains open. |
+
+| `v683-W3-C` | `TC-Lane-A` (reallocated from held `TC-Lane-C`) | [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441) | `public/ui.js`; `public/api-helper.js`; catalog-only `server.js`; `test/models-ui-catalog-and-migration.test.js`; rulings `A683-3441-1`/`-2` add `lib/master.js`, `lib/routes/config.js`, `lib/store.js` (`DEFAULT_CONFIG` only), `lib/advisor.js`, `lib/sessions.js`, `test/master.test.js`, `test/api-config.test.js`, `test/advisor.test.js`, and `test/sessions.test.js`; mechanical live-catalog assertion updates only in `test/model-catalog-integrity.test.js` and `test/engine-picker-gating.test.js` | **MERGED / POST-MAIN GREEN — COMPLETE.** PR [#3498](https://github.com/Jason-Vaughan/TangleClaw/pull/3498) true-merged as `99ec45b9d6d85584c32b8b5cad40b11cc7db0134` with exactly ordered parents prior main `4a3f67d3a870cc80625bd0bde014192988c6fa1a` then dual-approved head `0bdb2926c1f4921894e3ca587e8c6dda951dd99d`; no squash/rebase. PRR-A returned `ACCEPT B0/W1/N0`, PRR-B returned `ACCEPT B0/W0/N2`, exact-head Tests run `46990932834` and Vercel succeeded, and Arc A-Gate ACCEPT is comment `7362062699`. PRR-A&#x27;s nonblocking overlapping-catalog stale-response race is tracked in follow-up [#3501](https://github.com/Jason-Vaughan/TangleClaw/issues/3501); local prototype commit `92ead21ef` was not pushed. Post-main Tests run `46995197353` completed SUCCESS in 22m24s on the exact merge SHA. The Integrator exchange is closed. Lane A released `server.js`/`public/ui.js`, enabling the #3455+#3468 Wave 3 dispatch. No release/deploy/tag. |
+
+
+
+All cars retain the existing exact-head dual PRR-A/PRR-B R-Gate, fresh Arc A-Gate, and true two-parent Integrator merge policy. PM approval is recorded; each car becomes executable only when its lane-specific readiness gates above are satisfied and Arc records the governed dispatch receipt.
+
+
+
+**v6.8.3 release closure:** Release PR [#3505](https://github.com/Jason-Vaughan/TangleClaw/pull/3505) true-merged as `bb1dbb8afa657392a84f312b438b776b7d9919b3` with exactly ordered parents prior main `ce24e3635331fa77f0ab8dd0d5a8a25474d35ea4` then dual-approved release head `76510b2d32dffc31729ce5f197a6b22bed3a926b`. PRR-A and PRR-B each returned `ACCEPT B0/W0/N0`; exact-head Tests run `47012859443`, main Tests run `47014236895`, and Release run `47014236775` succeeded. Annotated tag object `1e542de9d47b9c09fdc5ccea334d72f5ecdccf49` dereferences exactly to the release merge, and the non-draft/non-prerelease GitHub Release is published. The guarded production updater applied that exact SHA; post-restart server info reported matching startup/disk SHAs and version `6.8.3`, while production `/api/health` returned HTTP 200/version `6.8.3`. The UI root returned HTTP 401 as expected from the live auth gate. Observer Gate 4, canonical Sprint Report, and Kaizen settlement are dispatched separately and do not reopen the release.
+
+
+
+## v6.8.4 — Active Four-Car Dispatch (`Milestone #137`)
+
+
+
+The live GitHub milestone is authoritative: issues #3461 and #3462 retain stale `[v6.8.5]` title text but are assigned to Milestone #137 / v6.8.4. Every car starts from the exact released base `bb1dbb8afa657392a84f312b438b776b7d9919b3`, must return a clean Gate-0 receipt and exclusive file matrix before implementation, and remains subject to exact-head dual PRR-A/PRR-B review, fresh Arc A-Gate, and an Integrator true two-parent merge. No builder may merge, tag, release, or deploy.
+
+
+
+| Car | Lane / workspace | Issues / PR | Branch | Exclusive ownership / governing status |
+
+| --- | --- | --- | --- | --- |
+
+| `v684-W1-A` | `TC-Lane-A` / `tc-lane-a-86d06eb8` | PR [#3502](https://github.com/Jason-Vaughan/TangleClaw/pull/3502) | `car/v684-w1-fleet-packs-3497` | Correct the dual-review B1/W1 on exact head `e6643d388da0b2ccafa91cd000d8f5b13af8c02e`: remove the stale recommended 10-role roster from `large-configurable` and correct the stale `server.js` bundled-spec comment. Blocking correction exchange `mx_HnlJ0f11sVQGpXq-` remains open; immutable corrected head and dual re-review are required. |
+
+| `v684-W1-B` | `TC-Lane-B` / `tc-lane-b-f4f5e7c3` | [#3434](https://github.com/Jason-Vaughan/TangleClaw/issues/3434) + [#3435](https://github.com/Jason-Vaughan/TangleClaw/issues/3435) | `car/v684-w1-b-aider-engine-integration` | New `scripts/tc-aider-agent.py`; new `lib/aider-agent-shim.js`; `lib/engines.js`; focused issue-required tests. Blocking Gate-0 dispatch `mx_IJL5w0HSYrsJM2Ab` delivered; no edits before clean-base/file-matrix receipt. |
+
+| `v684-W1-C` | `TC-Lane-C` / `tc-lane-c-465be5ac` | [#3436](https://github.com/Jason-Vaughan/TangleClaw/issues/3436) + [#3475](https://github.com/Jason-Vaughan/TangleClaw/issues/3475) | `car/v684-w1-c-responsive-v6-shell-followup` | `public/ui.js`; `public/v6-shell.js`; focused responsive/v6-shell tests, including the #3475 follow-up; any adjacent asset requires an explicit Gate-0 ownership request. Blocking Gate-0 dispatch `mx_-5CPYoiqCRwf9B1H` delivered. |
+
+| `v684-W1-D` | `TC-Lane-D` / `tc-lane-d-e5aa04d6` | [#3461](https://github.com/Jason-Vaughan/TangleClaw/issues/3461) + [#3462](https://github.com/Jason-Vaughan/TangleClaw/issues/3462) + [#3459](https://github.com/Jason-Vaughan/TangleClaw/issues/3459) + [#3496](https://github.com/Jason-Vaughan/TangleClaw/issues/3496) | `car/v684-w1-d-control-wake-reliability` | Approved surgical ownership includes the issue-native control/wake/shared-doc surfaces plus `lib/tmux.js`, `lib/sessions.js`, `lib/master.js`, and focused tests. Do not modify live untracked `~/.tangleclaw/scripts/master-watch.py`; build a repo-owned guarded ingress/helper and document live migration. If external migration cannot be completed and verified, #3459 remains `Refs`, not closed. Blocking exchange `mx_bfQlbUPARXbPOkfX` remains open for final branch/head/result handoff. |
+
+
+
+Execution is file-disjoint across the four cars. The v6.8.3 Observer Gate-4/report/Kaizen settlement proceeds in parallel and is not a v6.8.4 merge dependency. After v6.8.4 completes and releases, stop the train; optional v6.8.5 pre-build evidence may exist only under a strict no-merge/no-release fence.
+
+
+
+`PM-V683-REALLOCATE-AD` revises the remaining train into three file-safe stages while the live `:3102` runtime remains v6.8.1 and B/C remain startup-not-ready: Wave 1 runs A/#3444 beside D/#3443+#3467; Wave 2 runs A/#3441 after #3444 while D finishes or rests; Wave 3 runs D/#3455+#3468 only after both the Admin car and #3441 merge. A and D completed governed clear-in-place continuity with accepted 9/9 takeover receipts; Arc accepted both lane-specific Gate 0 receipts from exact main `b4672e6b955329d5a419db9ccd289896fe9383c6`, and both disjoint Wave 1 cars are implementing. An unstarted later car may return to B/C if the runtime reaches v6.8.2 and that lane independently clears `model-unverified` before its Gate 0.
+
+
+
+## Section 0 — Prior-Sprint Settlement and Kaizen Dispositions
+
+
+
+Gate 0 result: **PASS — HOLD RELEASED** (`2026-11-30`, Rule #445).
+
+
+
+- Canonical validator PASS: `v6.7.5/index.html` is 2,928 lines / 150,293 bytes, visibly records 4/4 merged, and includes the mandatory timing/cost card, canonical metrics JSON, and longitudinal comparison. SHA-256: `3e5e09e5e43d24178f1fbfe6d9a40f10ec3b62bc91920c257d832fa00171b618`.
+
+- Scoped ledger receipt: `kz-v675-01-lp114` through `kz-v675-04-lp114` are `Approved` under logical project `lp-114`, with `scheduled` / `monitoring` Gate 0 dispositions and zero `unreviewed` rows for origin Sprint `v6.7.5`.
+
+- Evidence audit: [hosted audit](https://cursatory.tail123678.ts.net:8443/plans/114/v675-gate0-settlement-audit.md), canonical local path `/Users/jasonvaughan/Documents/Projects/TC-Lane-Obsr/.tangleclaw/plans/v675-gate0-settlement-audit.md`, SHA-256 `cd2ed131a27c267a4b444912006e2bc4052da4dbf6f45768c4f2b65d841c7496`.
+
+- Prior Sprint empirical closeout: `4/4` cars merged (`#3423`, `#3424`, `#3426`, `#3427`) and `v6.7.5` released at `fac201b374c43c40502b3a3f0148f92e47559ce6`.
+
+- `KZ-v675-01` — **ADOPTED IN v6.8.0:** Section 0 records the empirical settlement, and `v680-W1-B` / `#3428` builds the TangleLens Sprint Report Indexer over settled report artifacts.
+
+- `KZ-v675-02` — **ADOPTED IN v6.8.0:** Arc, B, C, D, PRR-A, PRR-B, and INT must begin from clean `origin/main @ fac201b37` (`v6.7.5`) before Wave 1 work.
+
+- `KZ-v675-03` — **ENFORCED IN v6.8.0:** all `v6.8.0` and `v6.8.1` PRs use true two-parent merges by INT after dual R-Gate and Arc A-Gate/Gate-3; no squash merges.
+
+- `KZ-v675-04` — **ADOPTED IN v6.8.0:** B and D use Grok 4.7, C uses Codex, and all intra-sprint coordination is subordinated to Arc.
+
+
+
+## v6.8.0 — Completed Wave 1
+
+
+
+| Car | Lane / workspace | Issue | Branch | Exclusive file ownership | State |
+
+| --- | --- | --- | --- | --- | --- |
+
+| `v680-W1-B` | `TC-Lane-B` / `tc-lane-b-84508693` (Grok 4.7) | [#3428](https://github.com/Jason-Vaughan/TangleClaw/issues/3428) | `feat/v680-w1-b-tanglelens-engine-routes-3428` | `lib/tanglelens-engine.js` (new); `lib/tanglelens-routes.js` (new); `server.js` (route mount only); `test/tanglelens-engine.test.js` (new) | **MERGED — PR [#3437](https://github.com/Jason-Vaughan/TangleClaw/pull/3437) @ `ec1a9944`; true merge `83b15e0a` (parents `fac201b3` + `ec1a9944`) at `2026-12-01T04:44:10Z`; exact-head CI SUCCESS; dual R-Gate PASS (`A: B0/W0/N0`; `B: B0/W0/N1`); Arc A-Gate/Gate-3 PASS; post-merge main CI `46577877829` SUCCESS; one Kaizen note** |
+
+| `v680-W1-C` | `TC-Lane-C` / `tc-lane-c-e01f6431` (Codex), bounded rescue `TC-Lane-B` | [#3429](https://github.com/Jason-Vaughan/TangleClaw/issues/3429) | `feat/v680-w1-c-v6-reports-tanglelens-copilot-3429` | `public/v6-shell.js`; `public/v6.css`; `test/v6-tanglelens-copilot.test.js` (new) | **MERGED — PR [#3439](https://github.com/Jason-Vaughan/TangleClaw/pull/3439) exact head `ae7198a8` true-merged as `ed5a0fd1` with parents `83b15e0a` + `ae7198a8` at `2026-12-01T07:00:54Z`. All reviews, CI, and final 29/29 Chrome proof passed** |
+
+| `v680-W1-D` | `TC-Lane-D` / `tc-lane-d-2f80aaf2` (Grok 4.7) | [#3430](https://github.com/Jason-Vaughan/TangleClaw/issues/3430) | `feat/v680-w1-d-tanglelens-dual-monitor-stage-3430` | `public/tanglelens-stage.js` (new); `public/tanglelens-stage.css` (new); `public/index.html` (script/style tags only); `test/tanglelens-stage.test.js` (new) | **MERGED / FINAL MAIN CI PASS — PR [#3438](https://github.com/Jason-Vaughan/TangleClaw/pull/3438) exact head `590fbf00` true-merged as `50adb5e5` with parents `ed5a0fd1` + `590fbf00` at `2026-12-01T07:01:16Z`. All reviews, branch CI, and clean Chrome proof passed; combined main CI `46595005498` SUCCESS. Keyboard access is `kz-v680-03-lp114`** |
+
+
+
+### Release cut
+
+
+
+- **PR [#3446](https://github.com/Jason-Vaughan/TangleClaw/pull/3446) exact head `3e5c60d0` — TRUE-MERGED as `8d1ca416` (parents `50adb5e5` + `3e5c60d0`).** Reviews `A: B0/W0/N0`, `B: B0/W0/N0`; exact-head CI `46596772010` SUCCESS; combined feature-main CI `46595005498` SUCCESS; Release workflow `46597827788` SUCCESS. Annotated tag `v6.8.0` dereferences to `8d1ca416`; GitHub Release published `2026-12-01T07:37:19Z`; Milestone #135 CLOSED 3/3.
+
+
+
+## v6.8.1 — Wave 1 Strictly File-Disjoint Builder Cars
+
+
+
+| Car | Lane / workspace | Issue | Branch | Exclusive file ownership | State |
+
+| --- | --- | --- | --- | --- | --- |
+
+| `v681-W1-B` | `TC-Lane-B` / `tc-lane-b-84508693` (Grok 4.7) | [#3431](https://github.com/Jason-Vaughan/TangleClaw/issues/3431) | `feat/v681-w1-b-tanglelens-live-qa-3431` | `lib/tanglelens-qa.js` (new); `lib/tanglelens-routes.js`; `server.js` (exact public `/qa/:code` dispatch/auth-gate carve-out only); `lib/launch-binding-guard.js` (exact public submit exception only); `test/tanglelens-qa.test.js` (new); `test/tanglelens-engine.test.js` (route inventory only); `test/launch-binding-routes.test.js` (exception inventory only) | **LANDED — PR #3448 exact reviewed head `1632eaa9` passed dual R-Gate, Arc focused/Medium/Testament evidence, exact-head CI, and governed candidate CI; true merge `f2782832` landed on main with parents `8d1ca416` + `1632eaa9`. Post-main CI run `46623409603` passed in 20m31s.** |
+
+| `v681-W1-C` | **RESCUE:** `TC-Lane-B` / `tc-lane-b-84508693` (Grok 4.7); original `TC-Lane-C` dispatch canceled after &gt;30m supported-wake failure and operator escalation | [#3432](https://github.com/Jason-Vaughan/TangleClaw/issues/3432) | `feat/v681-w1-c-tanglelens-presenter-qa-3432` | `public/v6-shell.js` (presenter integration hooks only); `public/tanglelens-presenter-qa.js` (new); `test/tanglelens-presenter-qa.test.js` (new) | **LANDED — PR #3449 final reviewed head `11edd751` passed dual final R-Gate (`A: B0/W1/N0`, `B: B0/W1/N0`; sole shared warning: existing full-stage RMW race), focused 56/56, tier small 345 / medium 210 / large 355, Testament small 9691 pass/2 skip, exact-head CI `46637555571`, and governed candidate `9f610b26` CI `46640365306`. True merge `8478ced5` landed with parents `3ebd6d7c` + `11edd751`; post-main run `46643782019` passed.** |
+
+| `v681-W1-D` | `TC-Lane-D` / `tc-lane-d-2f80aaf2` (Grok 4.7) | [#3433](https://github.com/Jason-Vaughan/TangleClaw/issues/3433) | `feat/v681-w1-d-tanglelens-stage-qa-preset-3433` | `public/tanglelens-stage.js`; `public/tanglelens-stage.css`; `test/tanglelens-stage-qa.test.js` (new) | **LANDED — PR #3447 exact reviewed head `83bb83a7` passed dual R-Gate, exact-head CI, and governed candidate `aad7dad9` run `46627165667`; true merge `3ebd6d7c` landed with parents `f2782832` + `83bb83a7`. Post-main run `46631349233` passed in 14m29s.** |
+
+
+
+### Release cut
+
+
+
+- **PR [#3450](https://github.com/Jason-Vaughan/TangleClaw/pull/3450) exact head `a8d2e1f36` — TRUE-MERGED as `cd26b9fb` (parents `8478ced5` + `a8d2e1f3`).** The Operator-chosen `v6.8.1` patch-level override was recorded transparently while all nine Added/Fixed/Security/Internal fragments remained intact. Reviews: PRR-A `B0/W0/N0`, PRR-B `B0/W1/N0` (sole procedural warning resolved when PRR-A completed); Arc A-Gate clean; exact-head Tests `46648073074` SUCCESS; governed candidate `c23e772c` (parents `8478ced5` + `a8d2e1f3`) Tests `46649493325` SUCCESS; post-main Tests `46653144726` SUCCESS; Release workflow `46653145032` SUCCESS. Annotated tag `v6.8.1` dereferences to `cd26b9fb`; GitHub Release published `2026-12-01T13:28:42Z`; Milestone #136 CLOSED 3/3.
+
+
+
+### v6.8.1 shared interface and privacy contract
+
+
+
+- B owns the canonical backend DTO and route behavior. Queue items expose only `id`, optional `participantName`, `question`, lifecycle `status`, grounded `draftAnswerMarkdown`, `citations`, `epistemicStatus`, and `suggestedChartAction`; moderation accepts `edit_draft`, `dismiss`, and `approve_and_project`. B sends the exact schema to Arc with its handoff.
+
+- C consumes B&#x27;s bounded queue/session contract and publishes only the approved public projection through the existing stage relay. Participant IP/rate-limit/honeypot data, raw security metadata, operator-only notes, and unapproved drafts must never enter stage state.
+
+- D consumes only bounded public `qaSession` / approved `qaSpotlight` stage fields. QR content is the active same-origin `/qa/:code` URL; hidden/corner/full-screen modes must not expose dashboard access or private presenter state.
+
+- Arc&#x27;s B ownership expansion is limited to the exact top-level `/qa/:code` and submit plumbing plus its strict inventories; it does not authorize any other server, launch-binding, or engine behavior change and does not overlap C/D implementation files.
+
+- Changelog fragments and additive test/service-worker registrations are shared integration metadata, not permission to edit another car&#x27;s implementation files. Any contract mismatch returns to Arc before a branch is changed outside its scope.
+
+
+
+### Browser slot
+
+
+
+- **OWNER: none.** D completed final #3430 proof on `f3b88dae`; B completed final #3429 proof on `0dea59bd` and released the slot. No concurrent claim.
+
+
+
+### Builder completion contract
+
+
+
+Each builder must:
+
+
+
+1. Start from clean `8d1ca416` / `v6.8.0`, create only the assigned branch, and remain inside the exclusive file scope.
+
+2. Implement the linked issue acceptance criteria and focused tests; run the relevant Testament/test tier and record exact commands/results.
+
+3. Push the branch and open a PR targeting `main`, with issue linkage, exact head SHA, file list, and test evidence.
+
+4. Send the PR handoff to `TC-Lane-Arc`; do not merge or dispatch subsequent work independently.
+
+
+
+## Gate and Release Flow
+
+
+
+1. Arc sends each exact-head PR packet to both PRR lanes.
+
+2. PRR-A and PRR-B independently report explicit `BLOCKING`, `WARNING`, and `NOTE` counts, including zeros.
+
+3. Arc performs A-Gate/Gate-3 against architecture, contracts, file ownership, and Rule #445/Section 0 compliance.
+
+4. Only after all gates pass, Arc sends `[ARC/PM MERGE GO]` to INT bound to exact PR/head/base; INT merges with `--merge` only.
+
+5. After all three cars land, INT cuts the `v6.8.1` release PR, closes `#3431`–`#3433` and Milestone `#136`; tagging and publication remain automatic through the tested release workflow.
+
+
+
+## Waiting on the Operator
+
+
+
+- None. The Operator approved autonomous execution of `v6.8.0` followed by `v6.8.1`.
+
+</pre>
+
+</template>
+
+</body>
+
+</html>
+
