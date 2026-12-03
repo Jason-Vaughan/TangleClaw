@@ -174,13 +174,27 @@ describe('activitySince / activityForSeconds (#3514)', () => {
   it('a restarted observer starts every duration fresh', async () => {
     const first = switchable();
     await first.obs.tick();
-    first.clock.t += 600000;
-    await first.obs.tick();
-    assert.equal(first.obs.get(1).activityForSeconds, 600);
+    for (let k = 0; k < 60; k++) { first.clock.t += 10000; await first.obs.tick(); }
+    assert.equal(first.obs.get(1).activityForSeconds, 600, 'captures 10 s apart are continuous');
     const second = switchable();
     second.clock.t = first.clock.t;
     await second.obs.tick();
     assert.equal(second.obs.get(1).activityForSeconds, 0);
+  });
+
+  // PR #3529 R-Gate: same class is not enough — a gap longer than FRESH_MS
+  // between captures breaks continuity, so the onset restarts.
+  it('a gap longer than FRESH_MS between at-rest captures restarts the onset', async () => {
+    const { obs, clock } = switchable();
+    await obs.tick();
+    clock.t += FRESH_MS;
+    await obs.tick();
+    assert.equal(obs.get(1).activityForSeconds, FRESH_MS / 1000, 'exactly FRESH_MS apart is still continuous');
+    clock.t += FRESH_MS + 1;
+    await obs.tick();
+    const gapAt = clock.t;
+    assert.equal(obs.get(1).activitySince, new Date(gapAt).toISOString(), 'one ms past FRESH_MS restarts it at the new capture');
+    assert.equal(obs.get(1).activityForSeconds, 0);
   });
 
   it('leaves every existing field unchanged', async () => {

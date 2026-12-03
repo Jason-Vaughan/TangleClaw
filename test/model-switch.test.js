@@ -1283,7 +1283,7 @@ describe('lib/model-switch — switchSessionModel', () => {
 
     const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
     let successorId = null;
-    const takeoverEligibility = { eligible: true, healthy: false, path: 'startup-not-ready', reasons: ['launch not READY (starting) for 360s'], authority: 'fleet-coordinator', requesterProjectId: 99, evidence: { sessionId: session.id } };
+    const takeoverEligibility = { eligible: true, healthy: false, path: 'startup-not-ready', reasons: ['launch not READY (starting) for 360s'], authority: 'fleet-coordinator', requesterProjectId: 99, evidence: { sessionId: session.id, launchId: null } };
     const result = await modelSwitch.switchSessionModel(project.name, {
       engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', takeoverEligibility
     }, {
@@ -1306,6 +1306,133 @@ describe('lib/model-switch — switchSessionModel', () => {
     assert.deepEqual(result.handoff.takeoverEligibility, takeoverEligibility);
     const onDisk = JSON.parse(fs.readFileSync(result.handoff.continuityHandoffFile, 'utf8'));
     assert.deepEqual(onDisk.takeoverEligibility, takeoverEligibility, 'the audit record on disk carries the admitting evidence');
+  });
+
+  // PR #3529 R-Gate blocker 1: the takeover was admitted on evidence about ONE
+  // session/launch; if a healthy successor replaced it before the takeover ran,
+  // it must refuse with zero side effects — no git, no kill, no handoff.
+  it('outage-takeover: refuses TAKEOVER_TARGET_CHANGED, untouched, when a successor replaced the admitted session (#3514)', async () => {
+    initRepo(projectPath, ['-q']);
+    const admittedSession = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const takeoverEligibility = { eligible: true, path: 'startup-not-ready', reasons: [], evidence: { sessionId: admittedSession.id, launchId: null } };
+    // The interleaving: after eligibility was judged, the stuck session ends
+    // and a healthy successor launches — before the takeover call runs.
+    store.sessions.kill(admittedSession.id, 'relaunched (test)', store.SESSION_STOP_SOURCES.MODEL_SWITCH);
+    const successor = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'y', primePrompt: null });
+    let gitCalls = 0;
+    let kills = 0;
+    try {
+      const result = await modelSwitch.switchSessionModel(project.name, {
+        engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', takeoverEligibility
+      }, {
+        ...target(),
+        // Throws, so a regression that reaches the snapshot fails fast rather than looping on branch names.
+        execGit: () => { gitCalls += 1; throw new Error('snapshot attempted'); },
+        killSession: () => { kills += 1; return { error: null }; },
+        launchSuccessor: () => { throw new Error('must not launch'); }
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.status, 409);
+      assert.equal(result.code, 'TAKEOVER_TARGET_CHANGED');
+      assert.match(result.error, new RegExp(`admitted session ${admittedSession.id}.*live session ${successor.id}`));
+      assert.equal(gitCalls, 0, 'no snapshot was attempted');
+      assert.equal(kills, 0, 'the healthy successor was not terminated');
+      assert.equal(fs.existsSync(path.join(projectPath, '.tangleclaw', 'outage-handoff.json')), false, 'no handoff was written');
+      assert.equal(store.sessions.get(successor.id).status, 'active');
+    } finally {
+      if (store.sessions.get(successor.id).status === 'active') store.sessions.kill(successor.id, 'test cleanup');
+    }
+  });
+
+  // PR #3529 R-Gate (PRR-B): takeovers serialize per target. Two requests both
+  // hold proof for launch A; the first replaces A with a healthy B; the second
+  // must not snapshot or kill B, nor reuse A's proof.
+  it('outage-takeover: serializes per target — a concurrent second request is refused untouched, and A\'s proof cannot be reused on B (#3514)', async () => {
+    initRepo(projectPath, ['-q']);
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectPath });
+    fs.writeFileSync(path.join(projectPath, 'committed.txt'), 'a\n');
+    execFileSync('git', ['add', '-A'], { cwd: projectPath });
+    execFileSync('git', ['commit', '-q', '-m', 'initial'], { cwd: projectPath });
+    const a = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'a', primePrompt: null });
+    const proofForA = { eligible: true, path: 'startup-not-ready', reasons: [], evidence: { sessionId: a.id, launchId: null } };
+    let b = null;
+    const kills = [];
+    const first = modelSwitch.switchSessionModel(project.name, { engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', takeoverEligibility: proofForA }, {
+      ...target(),
+      killSession: () => { kills.push('first'); store.sessions.kill(a.id, 'takeover (test)', store.SESSION_STOP_SOURCES.MODEL_SWITCH); return { error: null }; },
+      launchSuccessor: () => { b = store.sessions.start({ projectId: project.id, engineId: 'fake', tmuxSession: 'b', primePrompt: null }); return { error: null }; }
+    });
+    // Issued while the first is still awaiting its validation.
+    let secondGit = 0;
+    const second = await modelSwitch.switchSessionModel(project.name, { engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', takeoverEligibility: proofForA }, {
+      ...target(),
+      execGit: () => { secondGit += 1; throw new Error('snapshot attempted'); },
+      killSession: () => { kills.push('second'); return { error: null }; }
+    });
+    assert.equal(second.code, 'TAKEOVER_IN_PROGRESS');
+    assert.equal(secondGit, 0);
+    const firstResult = await first;
+    assert.equal(firstResult.ok, true, firstResult.error);
+    assert.ok(b, 'the first takeover launched B');
+    // A later request still carrying A's proof is refused on B's identity.
+    let thirdGit = 0;
+    const third = await modelSwitch.switchSessionModel(project.name, { engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', takeoverEligibility: proofForA }, {
+      ...target(),
+      execGit: () => { thirdGit += 1; throw new Error('snapshot attempted'); },
+      killSession: () => { kills.push('third'); return { error: null }; }
+    });
+    assert.equal(third.code, 'TAKEOVER_TARGET_CHANGED');
+    assert.equal(thirdGit, 0);
+    assert.deepEqual(kills, ['first'], 'only the admitted launch A was ever terminated');
+    assert.equal(store.sessions.get(b.id).status, 'active', 'healthy B survives');
+    store.sessions.kill(b.id, 'test cleanup');
+  });
+
+  it('outage-takeover: refuses TAKEOVER_TARGET_HEALTHY, untouched, when the admitted launch recovered during validation (#3514)', async () => {
+    initRepo(projectPath, ['-q']);
+    const a = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'a', primePrompt: null });
+    let gitCalls = 0;
+    try {
+      const result = await modelSwitch.switchSessionModel(project.name, {
+        engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover',
+        takeoverEligibility: { eligible: true, path: 'startup-not-ready', reasons: [], evidence: { sessionId: a.id, launchId: null } }
+      }, {
+        ...target(),
+        // The fresh verdict at the moment of acting: same launch, now healthy.
+        reassessTakeover: () => ({ eligible: false, healthy: true, path: null, reasons: ['launch is READY with a current workload receipt and no terminal marker'], evidence: { sessionId: a.id, launchId: null } }),
+        execGit: () => { gitCalls += 1; throw new Error('snapshot attempted'); },
+        killSession: () => { throw new Error('must not kill'); }
+      });
+      assert.equal(result.code, 'TAKEOVER_TARGET_HEALTHY');
+      assert.match(result.error, /no longer eligible for takeover at the moment of acting/);
+      assert.equal(gitCalls, 0);
+      assert.equal(store.sessions.get(a.id).status, 'active');
+    } finally {
+      store.sessions.kill(a.id, 'test cleanup');
+    }
+  });
+
+  it('outage-takeover: refuses TAKEOVER_TARGET_CHANGED when the same session is now on a different launch (#3514)', async () => {
+    initRepo(projectPath, ['-q']);
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    let gitCalls = 0;
+    try {
+      const result = await modelSwitch.switchSessionModel(project.name, {
+        engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover',
+        takeoverEligibility: { eligible: true, path: 'startup-not-ready', reasons: [], evidence: { sessionId: session.id, launchId: 'the-launch-that-was-judged' } }
+      }, {
+        ...target(),
+        getLaunchSequence: () => ({ launchId: 'a-newer-launch' }),
+        // Throws, so a regression that reaches the snapshot fails fast rather than looping on branch names.
+        execGit: () => { gitCalls += 1; throw new Error('snapshot attempted'); },
+        killSession: () => { throw new Error('must not kill'); }
+      });
+      assert.equal(result.code, 'TAKEOVER_TARGET_CHANGED');
+      assert.equal(gitCalls, 0);
+    } finally {
+      store.sessions.kill(session.id, 'test cleanup');
+    }
   });
 
   it('outage-takeover: with no successor launched, the successor fields are null (#3514)', async () => {
@@ -2573,8 +2700,17 @@ describe('assessTakeoverEligibility (#3514)', () => {
     });
 
     it('unknown/unobserved qualifies only once it has persisted 15 minutes', () => {
-      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('unknown', I, null) })).path, 'stale-receipt-idle');
-      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('unknown', I - 1000, null) })).eligible, false);
+      // A stale observation is unknown only from the moment the observer stopped
+      // reporting it (observedAt + its FRESH_MS) — never crediting the time
+      // before it as unknown (PR #3529 R-Gate).
+      const OF = require('../lib/activity-observer').FRESH_MS;
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('unknown', I + OF, null) })).path, 'stale-receipt-idle');
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('unknown', I + OF - 1000, null) })).eligible, false);
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('unknown', I, null) })).eligible, false,
+        'observed exactly 900s ago is 900s minus FRESH_MS of unknown');
+      // A record whose own class is unknown carries its persisted onset.
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('unknown', 5 * 1000, I) })).path, 'stale-receipt-idle');
+      assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), observation: obs('unknown', 5 * 1000, I - 1000) })).eligible, false);
       const neverObserved = { activity: 'unknown', observedAt: null, ageSeconds: null, activitySince: null };
       assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), launchStartedAt: iso(I), observation: neverObserved })).path, 'stale-receipt-idle');
       assert.equal(modelSwitch.assessTakeoverEligibility(ev({ receipt: stale(60 * MIN), launchStartedAt: iso(I - 1000), observation: neverObserved })).eligible, false);
@@ -2621,6 +2757,86 @@ describe('assessTakeoverEligibility (#3514)', () => {
     });
     it('a dynamic blocker on a never-READY launch also has no onset', () => {
       assert.deepEqual(modelSwitch._notReadyOnset({ state: 'needs-attention', blocker: 'model-unverified' }, seq(), session), { since: null, basis: 'no-persisted-onset' });
+    });
+  });
+
+  // PR #3529 R-Gate, with the REAL observer's own output: a busy engine that
+  // then goes unobserved is unknown only from when the observer stopped
+  // reporting it (observedAt + FRESH_MS), so 900s of unknown is reached exactly
+  // FRESH_MS + 900s after the last busy capture — never at 900s.
+  describe('real observer output: busy, then unobserved (#3514)', () => {
+    const { createObserver } = require('../lib/activity-observer');
+    function busyThenSilent() {
+      const clock = { t: Date.parse('2026-12-03T12:00:00Z') };
+      let sessions = [{ id: 7, engineId: 'claude', tmuxSession: 's7', sessionMode: 'tmux' }];
+      const observer = createObserver({
+        listSessions: () => sessions,
+        profileFor: () => ({ busyMarker: 'esc to interrupt' }),
+        now: () => clock.t,
+        capture: async () => ({ lines: ['working'], cursor: null }),
+        assess: () => ({ idle: false, reason: 'pane-writing', digest: 'x', idleTicks: 0 })
+      });
+      return { observer, clock, silence: () => { /* no more ticks */ } };
+    }
+    const judge = (observer, nowMs) => modelSwitch.assessTakeoverEligibility({
+      nowMs, readinessState: 'ready', notReadySince: null, launchStartedAt: new Date(nowMs - 3 * 3600 * 1000).toISOString(),
+      receipt: { current: false, staleSince: new Date(nowMs - 3600 * 1000).toISOString() },
+      observation: observer.get(7, nowMs)
+    });
+
+    it('one second before observedAt + FRESH_MS + 900s it is not eligible; exactly then it is', async () => {
+      const { observer, clock } = busyThenSilent();
+      await observer.tick();
+      const lastBusy = clock.t;
+      assert.equal(observer.get(7, lastBusy).activity, 'busy');
+      const threshold = lastBusy + require('../lib/activity-observer').FRESH_MS + modelSwitch.TAKEOVER_IDLE_MS;
+      const before = judge(observer, threshold - 1000);
+      assert.equal(before.eligible, false, before.reasons.join('; '));
+      const at = judge(observer, threshold);
+      assert.equal(at.eligible, true, at.reasons.join('; '));
+      assert.equal(at.path, 'stale-receipt-idle');
+    });
+
+    it('900s after the last busy capture is NOT enough: the busy interval is never credited as unknown', async () => {
+      const { observer, clock } = busyThenSilent();
+      await observer.tick();
+      const r = judge(observer, clock.t + modelSwitch.TAKEOVER_IDLE_MS);
+      assert.equal(r.eligible, false);
+    });
+  });
+
+  // PR #3529 R-Gate (PRR-B): an observation gap breaks rest continuity, so a
+  // stale-receipt takeover needs a FRESH continuous 900s at rest after it.
+  describe('real observer output: at rest, a gap, then at rest again (#3514)', () => {
+    const { createObserver, FRESH_MS } = require('../lib/activity-observer');
+    it('is refused until 900s of continuous rest after the gap, eligible exactly then', async () => {
+      const clock = { t: Date.parse('2026-12-03T12:00:00Z') };
+      const observer = createObserver({
+        listSessions: () => [{ id: 9, engineId: 'claude', tmuxSession: 's9', sessionMode: 'tmux' }],
+        profileFor: () => ({ busyMarker: 'esc to interrupt' }),
+        now: () => clock.t,
+        capture: async () => ({ lines: ['>'], cursor: null }),
+        assess: () => ({ idle: true, reason: 'at-prompt', digest: 'd', idleTicks: 2 })
+      });
+      const judge = () => modelSwitch.assessTakeoverEligibility({
+        nowMs: clock.t, readinessState: 'ready', notReadySince: null, launchStartedAt: new Date(clock.t - 3 * 3600 * 1000).toISOString(),
+        receipt: { current: false, staleSince: new Date(clock.t - 3600 * 1000).toISOString() },
+        observation: observer.get(9, clock.t)
+      });
+      // Long at rest before the gap…
+      for (let k = 0; k <= 120; k++) { await observer.tick(); clock.t += 10000; }
+      // …then no capture for longer than FRESH_MS.
+      clock.t += FRESH_MS + 1000;
+      await observer.tick();
+      const resumedAt = clock.t;
+      assert.equal(observer.get(9, clock.t).activityForSeconds, 0, 'the gap restarted the onset');
+      while (clock.t < resumedAt + modelSwitch.TAKEOVER_IDLE_MS - 10000) { clock.t += 10000; await observer.tick(); }
+      assert.equal(judge().eligible, false, '890s of continuous rest is not enough');
+      clock.t = resumedAt + modelSwitch.TAKEOVER_IDLE_MS;
+      await observer.tick();
+      const at = judge();
+      assert.equal(at.eligible, true, at.reasons.join('; '));
+      assert.equal(at.path, 'stale-receipt-idle');
     });
   });
 
