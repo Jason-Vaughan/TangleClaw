@@ -96,8 +96,10 @@ describe('collectProvenance', () => {
     assert.deepEqual(r.boundaries.t2, { unavailable: 'timestamp has no source' });
     assert.match(r.boundaries.t4.unavailable, /no primary-source timestamp/);
     assert.deepEqual(r.boundaries.t5, { unavailable: 'no ledger row' });
-    assert.deepEqual(r.anomalies.map((a) => a.code), ['BOUNDARY_OUT_OF_ORDER']);
+    assert.deepEqual(r.anomalies.map((a) => [a.code, a.boundary]), [['BOUNDARY_OUT_OF_ORDER', 't7']]);
     assert.match(r.anomalies[0].message, /^t7 .* precedes t6/);
+    assert.deepEqual(r.boundaries.t7, { unavailable: 'out of order: t7 (2026-12-02T00:00:00Z) precedes t6 (2026-12-03T05:00:00Z)' });
+    assert.deepEqual(r.boundaries.t8, { at: '2026-12-03T07:00:00Z', source: 'receipt t8' }, 't8 still follows the last valid boundary, t6');
     assert.deepEqual(r.cars[0].stages.ci, { unavailable: 'missing or invalid ciCompletedAt' });
     assert.deepEqual(r.cars[0].stages.prrQueue, { ms: 1800000 }, 'the other stages of the same car still measure');
     assert.deepEqual(r.cars[1].stages.int, { unavailable: 'mergedAt precedes reviewCompletedAt' });
@@ -107,10 +109,41 @@ describe('collectProvenance', () => {
     assert.deepEqual(r.stageTotals.ci, { ms: 3 * 1800000, measured: 3, unavailable: 1 });
     assert.equal(r.rejectedUsage.length, 2);
     const paths = r.completeness.items.map((i) => i.path);
-    for (const expected of ['boundaries.t2', 'boundaries.t4', 'boundaries.t5', 'cars.no-ci.stages.ci', 'cars.backwards.stages.int', 'cars.no-review.prrFindings', 'cars.bad-review.prrFindings', 'roleModelUsage']) {
+    for (const expected of ['boundaries.t2', 'boundaries.t4', 'boundaries.t5', 'boundaries.t7', 'cars.no-ci.stages.ci', 'cars.backwards.stages.int', 'cars.no-review.prrFindings', 'cars.bad-review.prrFindings', 'roleModelUsage']) {
       assert.ok(paths.includes(expected), expected);
     }
     assert.equal(r.completeness.unavailable, r.completeness.items.length);
+  });
+
+  it('an out-of-order boundary is unavailable, counted in completeness, and keeps its anomaly', () => {
+    const b = boundaries();
+    b.find((x) => x.key === 't4').at = '2026-12-03T01:30:00Z';
+    const r = p.collectProvenance({ version: 'v6.8.5', now: fixedNow, boundaries: b });
+    assert.deepEqual(r.boundaries.t4, { unavailable: 'out of order: t4 (2026-12-03T01:30:00Z) precedes t3 (2026-12-03T02:00:00Z)' });
+    assert.deepEqual(r.completeness, { measured: 7, unavailable: 1, items: [{ path: 'boundaries.t4', reason: r.boundaries.t4.unavailable }] });
+    assert.deepEqual(r.anomalies.map((a) => [a.code, a.boundary]), [['BOUNDARY_OUT_OF_ORDER', 't4']]);
+    assert.deepEqual(r.boundaries.t5, { at: '2026-12-03T04:00:00Z', source: 'receipt t5' }, 'the next boundary is judged against t3, not the refused t4');
+  });
+
+  it('cascades: every later boundary that precedes the last valid one is refused, never measured against a bad value', () => {
+    const b = boundaries();
+    b.find((x) => x.key === 't3').at = '2026-12-03T09:00:00Z';
+    const r = p.collectProvenance({ version: 'v6.8.5', now: fixedNow, boundaries: b });
+    assert.deepEqual(r.boundaries.t3, { at: '2026-12-03T09:00:00Z', source: 'receipt t3' });
+    for (const key of ['t4', 't5', 't6', 't7', 't8']) {
+      assert.match(r.boundaries[key].unavailable, new RegExp(`^out of order: ${key} .* precedes t3 `), key);
+    }
+    assert.deepEqual(r.anomalies.map((a) => a.boundary), ['t4', 't5', 't6', 't7', 't8']);
+    assert.deepEqual([r.completeness.measured, r.completeness.unavailable], [3, 5]);
+  });
+
+  it('judges a boundary against the latest measured predecessor when the one right before it is missing', () => {
+    const b = boundaries().filter((x) => x.key !== 't6');
+    b.find((x) => x.key === 't7').at = '2026-12-03T03:30:00Z';
+    const r = p.collectProvenance({ version: 'v6.8.5', now: fixedNow, boundaries: b });
+    assert.deepEqual(r.boundaries.t6, { unavailable: 'no ledger row' });
+    assert.match(r.boundaries.t7.unavailable, /^out of order: t7 .* precedes t5 /);
+    assert.deepEqual(r.anomalies.map((a) => a.boundary), ['t7']);
   });
 
   it('an empty input yields an all-unavailable receipt, and a missing version is refused', () => {
