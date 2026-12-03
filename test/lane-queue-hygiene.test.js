@@ -98,6 +98,17 @@ describe('checkWaveBoundary', () => {
     assert.deepEqual(r.violations.map((v) => v.code), ['ARCHIVE_DIGEST_MISMATCH', 'ARCHIVED_STATE_DIFFERS', 'STATE_UNREADABLE']);
   });
 
+  it('a terminal row whose wave cannot be read is never skipped, even beside valid rows', () => {
+    const mixedBefore = queue([['v685-W1-A', 'MERGED'], ['v685-A', 'MERGED'], ['v685-W2-C', 'DISPATCHED']]);
+    const r = h.checkWaveBoundary({ before: mixedBefore, after, archive, closingWave: 1, nextWave: 2 });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.violations.map((v) => [v.code, v.car]), [['WAVE_UNCLASSIFIABLE', 'v685-A']]);
+    const mixedAfter = queue([['v685-W2-C', 'DISPATCHED'], ['v685-C', 'REPAIR'], ['v685-B', 'MERGED']]);
+    const live = h.checkWaveBoundary({ before, after: mixedAfter, archive, closingWave: 1, nextWave: 2 });
+    assert.equal(live.ok, false);
+    assert.deepEqual(live.violations.map((v) => [v.code, v.car]), [['WAVE_UNCLASSIFIABLE', 'v685-C'], ['TERMINAL_ROW_LIVE', 'v685-B']]);
+  });
+
   it('refuses missing inputs instead of passing on nothing', () => {
     const r = h.checkWaveBoundary({ before, archive, closingWave: 1 });
     assert.equal(r.ok, false);
