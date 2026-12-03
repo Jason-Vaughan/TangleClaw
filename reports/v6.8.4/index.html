@@ -1,0 +1,1549 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TangleClaw Sprint v6.8.4 — Live Sprint Progress &amp; Telemetry Report</title>
+  <!-- TANGLECLAW_OG_META_START -->
+  <meta name="description" content="Sprint v6.8.4 ( &quot;Python Aider Coupler, Monad 96 GB VRAM &amp; Wake/Control Hardening&quot; ) is currently in progress (ACTIVE / FOUR-CAR DISPATCH). This live interactive sprint report is automatically generated and updated by..." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="TangleClaw Autonomous Sprint Reports" />
+  <meta property="og:title" content="TangleClaw Sprint v6.8.4 — Live Sprint Progress &amp; Telemetry Report" />
+  <meta property="og:description" content="Sprint v6.8.4 ( &quot;Python Aider Coupler, Monad 96 GB VRAM &amp; Wake/Control Hardening&quot; ) is currently in progress (ACTIVE / FOUR-CAR DISPATCH). This live interactive sprint report is automatically generated and updated by..." />
+  <meta property="og:url" content="https://jason-vaughan.github.io/TangleClaw/reports/v6.8.4/" />
+  <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="TangleClaw Sprint v6.8.4 — Live Sprint Progress &amp; Telemetry Report" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="TangleClaw Sprint v6.8.4 — Live Sprint Progress &amp; Telemetry Report" />
+  <meta name="twitter:description" content="Sprint v6.8.4 ( &quot;Python Aider Coupler, Monad 96 GB VRAM &amp; Wake/Control Hardening&quot; ) is currently in progress (ACTIVE / FOUR-CAR DISPATCH). This live interactive sprint report is automatically generated and updated by..." />
+  <meta name="twitter:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+  <link rel="icon" type="image/png" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/logo-icon.png" />
+  <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
+  <!-- TANGLECLAW_OG_META_END -->
+  <meta property="og:title" content="TangleClaw Sprint v6.8.4 — Live Sprint Progress" />
+  <meta property="og:description" content="Live wave and gate telemetry for TangleClaw v6.8.4." />
+  <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-card: #0f172a;
+      --bg-card-alt: #131c31;
+      --border: #1e293b;
+      --border-hi: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --cyan: #38bdf8;
+      --green: #34d399;
+      --purple: #c084fc;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --indigo: #818cf8;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      background: radial-gradient(circle at 15% 0%, #0f1f3d 0%, var(--bg) 45%);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: rgba(148, 163, 184, 0.14);
+      padding: 0.12rem 0.38rem;
+      border-radius: 5px;
+      color: #e2e8f0;
+    }
+
+    /* Top Nav */
+    .topnav {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(7, 11, 20, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 0.7rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      font-weight: 800;
+      font-size: 1.05rem;
+      color: var(--text);
+    }
+    .brand-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--cyan), var(--green));
+      box-shadow: 0 0 12px var(--cyan);
+    }
+    .nav-links {
+      display: flex;
+      gap: 1.1rem;
+      flex-wrap: wrap;
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+    .nav-links a { color: var(--text-muted); transition: color 0.15s; }
+    .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+    .container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 4rem;
+    }
+
+    /* Hero */
+    .hero {
+      background: linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(30, 27, 75, 0.72));
+      border: 1px solid var(--border-hi);
+      border-radius: 18px;
+      padding: 2.25rem 2rem;
+      margin-bottom: 2rem;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      color: var(--green);
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 0.28rem 0.75rem;
+      border-radius: 999px;
+      margin-bottom: 0.9rem;
+    }
+    .hero h1 {
+      margin: 0 0 0.65rem;
+      font-size: clamp(1.75rem, 3.2vw, 2.55rem);
+      letter-spacing: -0.02em;
+      line-height: 1.18;
+    }
+    .hero-sub {
+      margin: 0 0 1.4rem;
+      color: #cbd5e1;
+      font-size: 1.04rem;
+      max-width: 980px;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      margin-bottom: 1.75rem;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.55rem 1rem;
+      border-radius: 10px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      border: 1px solid var(--border-hi);
+      background: var(--bg-card);
+      color: var(--text);
+      transition: all 0.15s;
+    }
+    .btn:hover {
+      border-color: var(--cyan);
+      transform: translateY(-1px);
+      text-decoration: none;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      border-color: #38bdf8;
+      color: #fff;
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+      gap: 1rem;
+    }
+    .kpi-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.1rem 1.2rem;
+      position: relative;
+      overflow: hidden;
+    }
+    .kpi-card::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--cyan), var(--green));
+    }
+    .kpi-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .kpi-val {
+      font-size: 1.65rem;
+      font-weight: 800;
+      margin: 0.25rem 0 0.2rem;
+      color: var(--text);
+      letter-spacing: -0.02em;
+    }
+    .kpi-sub {
+      font-size: 0.82rem;
+      color: #cbd5e1;
+    }
+
+    /* Sections */
+    .section {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.75rem;
+      margin-bottom: 1.75rem;
+    }
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.85rem;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 800;
+    }
+    .section-desc {
+      margin: 0.25rem 0 0;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    .w-full { width: 100%; height: auto; display: block; }
+
+    /* Two-column & Three-column grids */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 1.25rem;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
+    }
+
+    .subcard {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.2rem;
+    }
+    .subcard h3 {
+      margin: 0 0 0.6rem;
+      font-size: 1.02rem;
+    }
+
+    /* Stacked horizontal bars */
+    .bar-row {
+      margin-bottom: 0.95rem;
+    }
+    .bar-label-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.84rem;
+      margin-bottom: 0.3rem;
+      gap: 0.5rem;
+    }
+    .bar-track {
+      width: 100%;
+      height: 12px;
+      background: #090d16;
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+    }
+    .bar-fill {
+      height: 100%;
+    }
+
+    /* Badges & Pills */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.18rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .badge-cyan, .badge-blue { background: rgba(56, 189, 248, 0.15); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35); }
+    .badge-green { background: rgba(52, 211, 153, 0.15); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.35); }
+    .badge-purple { background: rgba(192, 132, 252, 0.15); color: var(--purple); border: 1px solid rgba(192, 132, 252, 0.35); }
+    .badge-amber { background: rgba(251, 191, 36, 0.15); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.35); }
+    .badge-rose { background: rgba(251, 113, 133, 0.15); color: var(--rose); border: 1px solid rgba(251, 113, 133, 0.35); }
+
+    .text-muted { color: var(--text-muted); font-size: 0.82rem; }
+
+    /* Filter Controls */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1.2rem;
+    }
+    .filter-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+    .filter-btn {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border-hi);
+      color: var(--text-muted);
+      padding: 0.42rem 0.8rem;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .filter-btn:hover, .filter-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--cyan);
+      color: var(--text);
+    }
+    .search-input {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border-hi);
+      color: var(--text);
+      padding: 0.48rem 0.85rem;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      min-width: 250px;
+    }
+
+    /* Wave Cards */
+    .wave-card {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.15rem;
+      margin-bottom: 0.9rem;
+    }
+    .wave-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      margin-bottom: 0.75rem;
+    }
+    .wave-num {
+      font-size: 0.74rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--cyan);
+    }
+    .wave-title {
+      margin: 0.1rem 0 0.15rem;
+      font-size: 1rem;
+    }
+    .wave-window {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+    .wave-meta {
+      display: flex;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+
+    .table-wrap { overflow-x: auto; }
+    .pr-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+    .pr-table th, .pr-table td {
+      padding: 0.52rem 0.65rem;
+      text-align: left;
+      border-top: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .pr-table th {
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-top: none;
+    }
+
+    /* Post-Mortem Lists */
+    .pm-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+    .pm-item {
+      background: rgba(7, 11, 20, 0.55);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--green);
+      border-radius: 10px;
+      padding: 0.85rem 1rem;
+      font-size: 0.88rem;
+    }
+    .pm-item.warn {
+      border-left-color: var(--amber);
+    }
+    .pm-item strong {
+      display: block;
+      margin-bottom: 0.25rem;
+      font-size: 0.94rem;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.82rem;
+      padding: 2rem 1rem 1rem;
+      border-top: 1px solid var(--border);
+      margin-top: 2rem;
+    }
+  
+    .legend {
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .legend-swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+    }
+    .issue-pill {
+      display: inline-block;
+      background: rgba(129, 140, 248, 0.15);
+      border: 1px solid rgba(129, 140, 248, 0.35);
+      color: #a5b4fc;
+      padding: 0.1rem 0.45rem;
+      border-radius: 6px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      margin: 0.1rem 0.15rem 0.1rem 0;
+    }
+    .pr-link { font-weight: 700; color: var(--cyan); }
+    .sha-link code {
+      background: rgba(148, 163, 184, 0.12);
+      color: #e2e8f0;
+      padding: 0.12rem 0.4rem;
+      border-radius: 5px;
+      font-size: 0.78rem;
+    }
+  </style>
+</head>
+<body>
+  <!-- AUTO_GENERATED_LIVE_SPRINT_REPORT -->
+  <header class="topnav">
+    <div class="topnav-inner">
+      <div class="brand">
+        <div class="brand-badge">TC</div>
+        <div>
+          <div style="font-size:0.94rem;">TangleClaw Live Sprint Tracker</div>
+          <div style="font-size:0.72rem;color:var(--text-dim);font-weight:500;">v6.8.4 · Python Aider Coupler, Monad 96 GB VRAM &amp; Wake/Control Hardening · Live Sync 2026-12-03 02:33:34 UTC</div>
+        </div>
+      </div>
+      <nav class="nav-links" id="navLinks">
+        <a href="../" style="color:var(--accent2);font-weight:700;">← All Sprint Reports</a>
+        <a href="#overview" class="active">Overview</a>
+        <a href="#plain-english" style="color:var(--green);font-weight:700;">Plain-English</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#velocity">Velocity</a>
+        <a href="#deliverables">Deliverables</a>
+        <a href="#telemetry">Telemetry</a>
+        <a href="#postmortem">Post-Mortem</a>
+        <a href="#waves">Wave Explorer</a>
+        <a href="#next-sprint">Next Sprint</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="btn" id="themeBtn" onclick="toggleTheme()" title="Toggle Light/Dark Mode">☀️ Light Mode</button>
+        <button class="btn btn-primary" onclick="window.print()">🖨️ Export PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero" id="overview">
+      <div class="hero-top">
+        <div>
+          <div class="eyebrow">📡 LIVE SPRINT IN PROGRESS · AUTO-SYNCED FROM LANE_QUEUE.MD (2026-12-03 02:33:34 UTC)</div>
+          <h1>v6.8.4: Python Aider Coupler, Monad 96 GB VRAM &amp; Wake/Control Hardening — Live Multi-Agent Wave &amp; Gate Tracker</h1>
+          <p class="hero-subtitle">
+            Sprint <strong>v6.8.4</strong> (<em>"Python Aider Coupler, Monad 96 GB VRAM &amp; Wake/Control Hardening"</em>) is currently <strong>in progress</strong> (ACTIVE / FOUR-CAR DISPATCH).
+            This live interactive sprint report is automatically generated and updated by <code>sync-live-sprint.py</code> on every roadmap sync cycle as waves are dispatched, reviewed, and merged in <code>LANE_QUEUE.md</code>.
+            Currently tracking <strong>21 wave rows</strong>: <strong>6 merged</strong>, <strong>3 in review</strong>, and <strong>12 in progress / queued</strong>.
+            At <code>W4-REL</code> release preparation, <code>TC-Lane-Obsr</code> finalizes the complete post-sprint empirical report and 16-point <code>Rule #283</code> evaluation.
+          </p>
+        </div>
+        <div class="status-pill">
+          ● Live Sprint v6.8.4 (6/21 Merged · 3 In Review)
+        </div>
+      </div>
+
+      <div id="plain-english" class="subcard" style="margin:22px 0;padding:22px 24px;border:1.5px solid rgba(56,189,248,0.45);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));border-radius:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+          <span class="pillar-num" style="color:var(--accent2);font-size:0.8rem;letter-spacing:0.08em;">📖 PLAIN-ENGLISH SUMMARY · WHAT WE ARE BUILDING &amp; LIVE SPRINT PROGRESS (NO JARGON)</span>
+          <span class="badge badge-cyan">Live Sprint Tracker · Updated 2026-12-03 02:33:34 UTC</span>
+        </div>
+        <h3 style="margin:0 0 12px;font-size:1.22rem;color:var(--text);">What Sprint v6.8.4 Is Building — and Where Each Wave Stands Right Now</h3>
+        <div class="grid-2" style="gap:18px;">
+          <div style="background:rgba(15,23,42,0.65);border:1px solid var(--border);border-radius:10px;padding:15px 17px;">
+            <h4 style="margin:0 0 8px;color:var(--accent2);font-size:0.98rem;">🛠️ What Sprint v6.8.4 Delivers</h4>
+            <ul style="margin:0;padding-left:18px;font-size:0.9rem;line-height:1.55;color:var(--text-muted);">
+              <li>4-lane parallel sprint: Aider Python Agentic Interpreter (#3434) + Open-Core 4-Seat Pack Pull-Down (#3497), Dual-Model Engine Profile (#3435), Aider/Monad UI &amp; Responsive Tests (#3436, #3475), and Coordinator Self-Hold Release + Medusa/Master Wake Reliability &amp; Anti-Flood (#3461, #3462, #3459, #3496).</li>
+            </ul>
+          </div>
+          <div style="background:rgba(15,23,42,0.65);border:1px solid var(--border);border-radius:10px;padding:15px 17px;">
+            <h4 style="margin:0 0 8px;color:var(--green);font-size:0.98rem;">⚡ Live Wave Progress (6 of 21 Cars Merged)</h4>
+            <p style="margin:0;font-size:0.9rem;line-height:1.55;color:var(--text-muted);">
+              The fleet is actively executing <strong>LANE_QUEUE — Active Sprint `v6.8.4` (`Milestone #137`)</strong>. So far, <strong>6</strong> wave item(s) have merged to <code>main</code>, <strong>3</strong> are in active PR review with <code>TC-Lane-PRR-A/B</code> and <code>TC-Lane-Arc</code>, and <strong>12</strong> are in build or queued for the next wave. Between every wave, active Builder and Reviewer lanes run a clean session reset so context stays fresh and never over-compacts.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <!-- TANGLECLAW_ADE_KPI_START -->
+        <div class="kpi-card">
+          <div class="kpi-label">Autonomous Delivery Efficiency (ADE)</div>
+          <div class="kpi-value" style="color:var(--cyan,#38bdf8)">5.33/hr · ADE 1.45</div>
+          <div class="kpi-meta kpi-sub">Throughput: <code>5.33 closed/hr</code> (<code>T_eng=1.50h</code>) · Allocated: <code>$0.46/issue</code> (<code>$3.69</code> pool · <code>$1.03/kLOC</code>) · Legacy ADE_v1: <code>1.45</code></div>
+        </div>
+        <!-- TANGLECLAW_ADE_KPI_END -->
+        <div class="kpi-card">
+          <div class="kpi-label">Sprint Version</div>
+          <div class="kpi-value" style="color:var(--accent2)">v6.8.4</div>
+          <div class="kpi-meta">Python Aider Coupler, Monad 96 GB VRAM &amp; Wake/Control Hardening · Live Sprint in Progress</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Chartered Wave Rows</div>
+          <div class="kpi-value" style="color:var(--green)">6 / 21</div>
+          <div class="kpi-meta">6 Merged · 3 In Review · 12 In Progress/Queued</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Sprint State</div>
+          <div class="kpi-value" style="color:var(--accent)">ACTIVE / FOUR-CAR </div>
+          <div class="kpi-meta">Synced directly from <code>Shared/TangleClaw-Shared/LANE_QUEUE.md</code></div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Wave Reset Guardrail</div>
+          <div class="kpi-value" style="color:var(--green)">Active</div>
+          <div class="kpi-meta">Inter-wave <code>tc finalize</code> + fresh launch prevents compaction drift</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Builder Mode</div>
+          <div class="kpi-value" style="color:var(--accent2)">bypass</div>
+          <div class="kpi-meta"><code>TC-Lane-A..D</code> running in <code>bypassPermissions</code> mode</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Codex Effort Tier</div>
+          <div class="kpi-value" style="color:var(--green)">medium</div>
+          <div class="kpi-meta"><code>TC-Lane-INT</code>, <code>PRR-A</code>, <code>PRR-B</code> calibrated to <code>medium</code> effort</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Run Time (Start → Finish)</div>
+          <div class="kpi-value" style="color:var(--green)">Live (In Progress)</div>
+          <div class="kpi-meta">v6.8.4 Autonomous Sprint Train · Updated 2026-12-03 02:33:34 UTC</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">4-Gate Governance</div>
+          <div class="kpi-value" style="color:var(--green)">Enforced</div>
+          <div class="kpi-meta"><code>I-Gate</code> · <code>B-Gate</code> · <code>A-Gate</code> · <code>O-Gate</code> active on all waves</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 01 · Multi-Agent Fleet Topology &amp; Wave Architecture</span>
+          <h2 class="section-title">Sprint v6.8.4 Multi-Agent Execution Topology</h2>
+          <p class="section-desc">
+            Four parallel Builder lanes (<code>TC-Lane-A..D</code>), two dedicated PR Reviewer lanes (<code>TC-Lane-PRR-A..B</code>), Architect (<code>TC-Lane-Arc</code>), Release Integrator (<code>TC-Lane-INT</code>), Observer (<code>TC-Lane-Obsr</code>), and Project Manager (<code>TC-Lane-PM</code>) coordinate through <code>LANE_QUEUE.md</code> and Medusa switchboard exchanges.
+          </p>
+        </div>
+      </div>
+      <div class="grid-3" style="margin-bottom:20px;">
+        <div class="subcard">
+          <span class="pillar-num">PILLAR 01 · PARALLEL FILE-DISJOINT BUILDER WAVES</span>
+          <h4>Zero-Conflict Scoped Cars Across TC-Lane-A..D</h4>
+          <p>Each Builder car in <code>LANE_QUEUE.md</code> carries an explicit signed file scope and branch name verified at the Integrator Start Gate before edits begin.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">PILLAR 02 · EXACT-HEAD 4-GATE VERIFICATION</span>
+          <h4>PRR I/B-Gate, Architect A/R-Gate, Integrator CI-Gate &amp; Observer O-Gate</h4>
+          <p>Every PR requires exact-head GitHub Actions <code>Tests</code> CI green, PRR review acceptance, Architect invariant sign-off, and Integrator scope/freshness verification before merge.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">PILLAR 03 · INTER-WAVE SESSION CONTINUITY &amp; RESET</span>
+          <h4>Deterministic Wave Reset Prevents Mid-Sprint Compaction</h4>
+          <p>After each wave merges and branches are retired on clean <code>main</code>, lanes finalize and relaunch fresh sessions so no agent ever stalls or degrades from context compaction.</p>
+        </div>
+      </div>
+      <div class="svg-wrap">
+        <div class="svg-caption">
+          <span>Figure 1.1 — TangleClaw 10-Lane Autonomous Fleet Architecture (Sprint v6.8.4)</span>
+          <span>Live Sync: 2026-12-03 02:33:34 UTC</span>
+        </div>
+        <svg viewBox="0 0 980 330" width="100%" height="auto" role="img" aria-label="Multi-Agent Fleet Topology">
+          <rect x="0" y="0" width="980" height="330" rx="12" fill="#0b1120" />
+          <rect x="30" y="30" width="200" height="270" rx="10" fill="#111827" stroke="#38bdf8" stroke-width="1.5" />
+          <text x="48" y="60" fill="#38bdf8" font-size="12" font-weight="800">COORDINATORS &amp; GATES</text>
+          <text x="48" y="95" fill="#e2e8f0" font-size="11.5">• TC-Lane-PM (Charter)</text>
+          <text x="48" y="125" fill="#e2e8f0" font-size="11.5">• TC-Lane-Arc (A/R-Gate)</text>
+          <text x="48" y="155" fill="#e2e8f0" font-size="11.5">• TC-Lane-INT (Merge/CI)</text>
+          <text x="48" y="185" fill="#e2e8f0" font-size="11.5">• TC-Lane-Obsr (O-Gate)</text>
+          <rect x="270" y="30" width="380" height="270" rx="10" fill="#111827" stroke="#22c55e" stroke-width="1.5" />
+          <text x="290" y="60" fill="#22c55e" font-size="12" font-weight="800">BUILDER LANES (BYPASS MODE)</text>
+          <text x="290" y="95" fill="#e2e8f0" font-size="11.5">• TC-Lane-A · Workstream A</text>
+          <text x="290" y="125" fill="#e2e8f0" font-size="11.5">• TC-Lane-B · Workstream B</text>
+          <text x="290" y="155" fill="#e2e8f0" font-size="11.5">• TC-Lane-C · Workstream C</text>
+          <text x="290" y="185" fill="#e2e8f0" font-size="11.5">• TC-Lane-D · Workstream D</text>
+          <rect x="690" y="30" width="260" height="270" rx="10" fill="#111827" stroke="#a855f7" stroke-width="1.5" />
+          <text x="710" y="60" fill="#a855f7" font-size="12" font-weight="800">PR REVIEWERS (CODEX MEDIUM)</text>
+          <text x="710" y="95" fill="#e2e8f0" font-size="11.5">• TC-Lane-PRR-A (I/B-Gate)</text>
+          <text x="710" y="125" fill="#e2e8f0" font-size="11.5">• TC-Lane-PRR-B (I/B-Gate)</text>
+          <text x="710" y="165" fill="#94a3b8" font-size="11">Exact-SHA review &amp; Prawduct</text>
+        </svg>
+      </div>
+    </section>
+
+    <section class="section" id="velocity">
+      <!-- TANGLECLAW_ADE_BANNER_START -->
+      <div id="ade-efficiency-card" class="subcard" style="margin:18px 0;padding:18px 22px;border:1.5px solid rgba(56,189,248,0.45);background:linear-gradient(135deg,rgba(15,23,42,0.95),rgba(14,116,144,0.16));border-radius:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+          <span style="color:#38bdf8;font-weight:700;font-size:0.82rem;letter-spacing:0.06em;">📐 AUTONOMOUS DELIVERY EFFICIENCY (ADE) · ORTHOGONAL THROUGHPUT, ALLOCATED COST &amp; LEGACY ADE_v1</span>
+          <span class="badge badge-green" style="font-size:0.78rem;">Throughput = 5.33 Issues/Hr · Allocated = $0.46/Issue ($1.03/kLOC) · Legacy ADE_v1 = 1.45</span>
+        </div>
+        <div style="font-size:0.90rem;color:#e2e8f0;line-height:1.56;">
+          <strong>1. Orthogonal Efficiency Metrics (Primary Standard):</strong> <strong>Throughput</strong> = <code>W_closed / T_eng = 8 / 1.50h = <strong>5.33 closed issues/hr</strong></code> · <strong>Unit Allocated Cost</strong> = <code>C_alloc / W_closed = $3.69 / 8 = <strong>$0.46/closed issue</strong></code> (<code>$1.03/kLOC</code> across <code>+3,600</code> insertions) · <strong>Quality</strong> = <code>100% True Merges, 0 Post-Merge Defects</code>.<br/>
+          <strong>2. Disclosed Legacy Composite Index (<code>ADE_v1</code>):</strong> <code>ADE_v1 = W_closed / (T_eng × C_alloc) = 8 / (1.50h × $3.69) = <strong>1.45</strong></code>. <em>Dimensional Note:</em> Because <code>C_alloc = $2.46/hr × T_eng</code>, <code>ADE_v1 = W / (2.46 × T_eng²)</code> scales as <code>1/T²</code> (units: <code>issues · hr⁻² · $⁻¹</code>); therefore <code>ADE_v1</code> is always evaluated on the full engineering window (<code>T_eng = 1.50h</code>, never a pipelined merge tail) alongside scale-invariant Throughput (<code>5.33 issues/hr</code>).<br/>
+          <strong>3. 3-Tier Operating Cost Basis:</strong> <strong>Tier 1 (Measured Marginal Cash):</strong> <code>$0.00</code> per-run API fee + <code>~$0.04</code> M3 Ultra wall power · <strong>Tier 2 (Allocated Subscription Pool):</strong> <code>$3.69</code> pro-rata allocation (<code>$440/mo ÷ 178.8 active hrs = $2.46/hr × 1.50h</code>; calendar-hour reference <code>$0.92</code> @ <code>$0.611/hr</code>) · <strong>Tier 3 (Hypothetical API Shadow Estimate):</strong> <code>~$74</code> (unmetered estimate across <code>~5.1M</code> tokens → <code>20.1×</code> subscription compression).
+        </div>
+      </div>
+      <!-- TANGLECLAW_ADE_BANNER_END -->
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 02 · Live Wave Velocity &amp; Execution Timeline</span>
+          <h2 class="section-title">Sprint v6.8.4 Wave Execution Matrix</h2>
+          <p class="section-desc">Live wave status synced directly from <code>Shared/TangleClaw-Shared/LANE_QUEUE.md</code>.</p>
+        </div>
+      </div>
+      <div class="svg-wrap">
+        <div class="svg-caption">
+          <span>Figure 2.1 — Live Wave Progress Bar (v6.8.4)</span>
+          <span>6 of 21 Chartered Wave Rows Merged</span>
+        </div>
+        <svg viewBox="0 0 960 180" width="100%" height="auto" role="img" aria-label="Sprint Velocity Chart">
+          <rect x="0" y="0" width="960" height="180" rx="10" fill="#0b1120" />
+          <text x="30" y="45" fill="#38bdf8" font-size="13" font-weight="700">Sprint v6.8.4 Live Wave Progress (6/21 Merged · 3 In Review)</text>
+          <rect x="30" y="70" width="900" height="32" rx="8" fill="#1e293b" />
+          <rect x="30" y="70" width="321" height="32" rx="8" fill="#22c55e" />
+          <text x="30" y="135" fill="#94a3b8" font-size="11.5">Last synced from LANE_QUEUE.md at 2026-12-03 02:33:34 UTC</text>
+        </svg>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Car / Wave</th>
+              <th>Assigned Builder &amp; Reviewer</th>
+              <th>Scoped Issues &amp; Branch</th>
+              <th>Live Status &amp; Gate Receipts</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>v682-W1-B</strong></td><td><code>TC-Lane-A / tc-lane-a-86d06eb8 (Claude Sonnet 5) / [#3440](https://github.com/Jason-Vaughan/TangleClaw/issues/3440) + [#3456](https://github.com/Jason-Vaughan/TangleClaw/issues/3456)</code></td><td>car/v682-w1-b-model-sunset-sqlite (data/engines/.json; lib/engine-models.js; lib/activity-</td><td><span class="badge badge-green">MERGED, RELEASED, AND SEALED. PR [#3458](https://github.com/Jason-Vaughan/TangleClaw/pull/</span></td></tr>
+            <tr><td><strong>v682-W1-A</strong></td><td><code>TC-Lane-D / tc-lane-d-e5aa04d6 (Claude Sonnet 5) / [#3453](https://github.com/Jason-Vaughan/TangleClaw/issues/3453)</code></td><td>car/v682-w1-a-global-rules-receipts (lib/engines.js; lib/session-rules-refresh.js; lib/lau</td><td><span class="badge badge-green">MERGED — Wave 1a. PR [#3457](https://github.com/Jason-Vaughan/TangleClaw/pull/3457) merged</span></td></tr>
+            <tr><td><strong>v683-W1-C</strong></td><td><code>TBD in v6.8.3 four-builder dispatch / [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441)</code></td><td>TBD on v6.8.3 dispatch (public/ui.js; public/api-helper.js; server.js (catalog/route wirin</td><td><span class="badge badge-amber">DEFERRED TO MILESTONE #139 / v6.8.3 by PM ruling PM-V682-FASTCUT; it is no longer a v6.8.2</span></td></tr>
+            <tr><td><strong>v682-W1-D</strong></td><td><code>TC-Lane-D / tc-lane-d-e5aa04d6 / [#3442](https://github.com/Jason-Vaughan/TangleClaw/issues/3442)</code></td><td>car/v682-w1-d-model-catalog-audit (scripts/audit-engine-models.js; docs/runbooks/model-rot</td><td><span class="badge badge-green">MERGED AND SEALED — Wave 1d. PR [#3466](https://github.com/Jason-Vaughan/TangleClaw/pull/3</span></td></tr>
+            <tr><td><strong>v683-W1-A</strong></td><td><code>TC-Lane-A / [#3451](https://github.com/Jason-Vaughan/TangleClaw/issues/3451) + [#3454](https://github.com/Jason-Vaughan/TangleClaw/issues/3454)</code></td><td>public/v6-shell.js; test/v6-shell-composer-scroll-preservation.test.js; test/v6-shell-star</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v683-W1-B</strong></td><td><code>TC-Lane-D (reallocated from held TC-Lane-B) / [#3443](https://github.com/Jason-Vaughan/TangleClaw/issues/3443) + [#3467](https://github.com/Jason-Vaughan/TangleClaw/issues/3467)</code></td><td>lib/master.js; lib/admin-utility-seats.js; utility-seat lifecycle portions of lib/routes/s</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v683-W1-C</strong></td><td><code>TC-Lane-A (reallocated from held TC-Lane-C) / [#3444](https://github.com/Jason-Vaughan/TangleClaw/issues/3444)</code></td><td>lib/advisor.js; lib/bridge-gateway.js; lib/bridge-api.js; test/advisor-discord-ip-and-rate</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v683-W1-D</strong></td><td><code>TC-Lane-D / [#3445](https://github.com/Jason-Vaughan/TangleClaw/issues/3445)</code></td><td>public/ui.js; public/style.css; public/bridge-settings-ui.js; test/admin-fleet-and-advisor</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v683-W2-B</strong></td><td><code>TC-Lane-D (reallocated from held TC-Lane-B) / [#3455](https://github.com/Jason-Vaughan/TangleClaw/issues/3455) + [#3468](https://github.com/Jason-Vaughan/TangleClaw/issues/3468)</code></td><td>Coordinator allowlist/relaunch surfaces in server.js, lib/routes/sessions.js, lib/routes/_</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v683-W2-D</strong></td><td><code>TC-Lane-D / [#3452](https://github.com/Jason-Vaughan/TangleClaw/issues/3452)</code></td><td>public/style.css; public/session.css; test/v6-mobile-responsive-layout.test.js; approved o</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v683-W3-C</strong></td><td><code>TC-Lane-A (reallocated from held TC-Lane-C) / [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441)</code></td><td>public/ui.js; public/api-helper.js; catalog-only server.js; test/models-ui-catalog-and-mig</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v684-W1-A</strong></td><td><code>TC-Lane-A / tc-lane-a-86d06eb8 / PR [#3502](https://github.com/Jason-Vaughan/TangleClaw/pull/3502)</code></td><td>car/v684-w1-fleet-packs-3497 (Correct the dual-review B1/W1 on exact head e6643d388da0b2cc</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v684-W1-B</strong></td><td><code>TC-Lane-B / tc-lane-b-f4f5e7c3 / [#3434](https://github.com/Jason-Vaughan/TangleClaw/issues/3434) + [#3435](https://github.com/Jason-Vaughan/TangleClaw/issues/3435)</code></td><td>car/v684-w1-b-aider-engine-integration (New scripts/tc-aider-agent.py; new lib/aider-agent</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v684-W1-C</strong></td><td><code>TC-Lane-C / tc-lane-c-465be5ac / [#3436](https://github.com/Jason-Vaughan/TangleClaw/issues/3436) + [#3475](https://github.com/Jason-Vaughan/TangleClaw/issues/3475)</code></td><td>car/v684-w1-c-responsive-v6-shell-followup (public/ui.js; public/v6-shell.js; focused resp</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v684-W1-D</strong></td><td><code>TC-Lane-D / tc-lane-d-e5aa04d6 / [#3461](https://github.com/Jason-Vaughan/TangleClaw/issues/3461) + [#3462](https://github.com/Jason-Vaughan/TangleClaw/issues/3462) + [#3459](https://github.com/Jason-Vaughan/TangleClaw/issues/3459) + [#3496](https://github.com/Jason-Vaughan/TangleClaw/issues/3496)</code></td><td>car/v684-w1-d-control-wake-reliability (Approved surgical ownership includes the issue-nat</td><td><span class="badge badge-amber"></span></td></tr>
+            <tr><td><strong>v680-W1-B</strong></td><td><code>TC-Lane-B / tc-lane-b-84508693 (Grok 4.7) / [#3428](https://github.com/Jason-Vaughan/TangleClaw/issues/3428)</code></td><td>feat/v680-w1-b-tanglelens-engine-routes-3428 (lib/tanglelens-engine.js (new); lib/tanglele</td><td><span class="badge badge-green">MERGED — PR [#3437](https://github.com/Jason-Vaughan/TangleClaw/pull/3437) @ ec1a9944; tru</span></td></tr>
+            <tr><td><strong>v680-W1-C</strong></td><td><code>TC-Lane-C / tc-lane-c-e01f6431 (Codex), bounded rescue TC-Lane-B / [#3429](https://github.com/Jason-Vaughan/TangleClaw/issues/3429)</code></td><td>feat/v680-w1-c-v6-reports-tanglelens-copilot-3429 (public/v6-shell.js; public/v6.css; test</td><td><span class="badge badge-green">MERGED — PR [#3439](https://github.com/Jason-Vaughan/TangleClaw/pull/3439) exact head ae71</span></td></tr>
+            <tr><td><strong>v680-W1-D</strong></td><td><code>TC-Lane-D / tc-lane-d-2f80aaf2 (Grok 4.7) / [#3430](https://github.com/Jason-Vaughan/TangleClaw/issues/3430)</code></td><td>feat/v680-w1-d-tanglelens-dual-monitor-stage-3430 (public/tanglelens-stage.js (new); publi</td><td><span class="badge badge-green">MERGED / FINAL MAIN CI PASS — PR [#3438](https://github.com/Jason-Vaughan/TangleClaw/pull/</span></td></tr>
+            <tr><td><strong>v681-W1-B</strong></td><td><code>TC-Lane-B / tc-lane-b-84508693 (Grok 4.7) / [#3431](https://github.com/Jason-Vaughan/TangleClaw/issues/3431)</code></td><td>feat/v681-w1-b-tanglelens-live-qa-3431 (lib/tanglelens-qa.js (new); lib/tanglelens-routes.</td><td><span class="badge badge-cyan">LANDED — PR #3448 exact reviewed head 1632eaa9 passed dual R-Gate, Arc focused/Medium/Test</span></td></tr>
+            <tr><td><strong>v681-W1-C</strong></td><td><code>RESCUE: TC-Lane-B / tc-lane-b-84508693 (Grok 4.7); original TC-Lane-C dispatch canceled after &gt;30m supported-wake failure and operator escalation / [#3432](https://github.com/Jason-Vaughan/TangleClaw/issues/3432)</code></td><td>feat/v681-w1-c-tanglelens-presenter-qa-3432 (public/v6-shell.js (presenter integration hoo</td><td><span class="badge badge-cyan">LANDED — PR #3449 final reviewed head 11edd751 passed dual final R-Gate (A: B0/W1/N0, B: B</span></td></tr>
+            <tr><td><strong>v681-W1-D</strong></td><td><code>TC-Lane-D / tc-lane-d-2f80aaf2 (Grok 4.7) / [#3433](https://github.com/Jason-Vaughan/TangleClaw/issues/3433)</code></td><td>feat/v681-w1-d-tanglelens-stage-qa-preset-3433 (public/tanglelens-stage.js; public/tanglel</td><td><span class="badge badge-cyan">LANDED — PR #3447 exact reviewed head 83bb83a7 passed dual R-Gate, exact-head CI, and gove</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="deliverables">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 03 · Chartered Deliverables &amp; File Scope</span>
+          <h2 class="section-title">Sprint v6.8.4 Deliverables Matrix</h2>
+          <p class="section-desc">Each car’s exact issue assignment, branch, file scope, and current review/merge state.</p>
+        </div>
+      </div>
+      <div class="svg-wrap">
+        <div class="svg-caption">
+          <span>Figure 3.1 — Deliverables Breakdown by Wave State (v6.8.4)</span>
+          <span>Updated 2026-12-03 02:33:34 UTC</span>
+        </div>
+        <svg viewBox="0 0 960 180" width="100%" height="auto" role="img" aria-label="Deliverables Status Chart">
+          <rect x="0" y="0" width="960" height="180" rx="10" fill="#0b1120" />
+          <text x="30" y="50" fill="#22c55e" font-size="13" font-weight="700">Merged Cars: 6</text>
+          <text x="320" y="50" fill="#38bdf8" font-size="13" font-weight="700">In Review: 3</text>
+          <text x="610" y="50" fill="#f59e0b" font-size="13" font-weight="700">In Progress / Queued: 12</text>
+          <text x="30" y="110" fill="#94a3b8" font-size="11.5">All deliverables are verified against exact signed file scopes and CI gates before merge.</text>
+        </svg>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Car</th>
+              <th>Owner / Reviewer</th>
+              <th>Signed Scope &amp; Issues</th>
+              <th>Current State</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>v682-W1-B</strong></td><td><code>TC-Lane-A / tc-lane-a-86d06eb8 (Claude Sonnet 5) / [#3440](https://github.com/Jason-Vaughan/TangleClaw/issues/3440) + [#3456](https://github.com/Jason-Vaughan/TangleClaw/issues/3456)</code></td><td>car/v682-w1-b-model-sunset-sqlite (data/engines/.json; lib/engine-models.js; lib/activity-observer.js; lib/profile-reconciler.js; focused model/reconciler tests; approved surgical #3440 wiring exceptions in lib/sessions.js, lib/projects.js, lib/model-switch.js, lib/advisor.js, server.js, and the adjacent authenticated recovery surface in lib/routes/sessions.js)</td><td>MERGED, RELEASED, AND SEALED. PR [#3458](https://github.com/Jason-Vaughan/TangleClaw/pull/3458) true-merged at 2026-12-02T08:15:03Z as 1ef8aa7c9b0112cc7fe0f5b473a6fe352273dfe4; issues #3440 and #3456 closed. Its parents are exactly prior main c73ab2e2640b70719315b0efeed97b13f9d0ae8b then reviewed R7 head 7115e9986c89fce6afcf43990579a49ed2f62de6. PRR-A and PRR-B each returned final ACCEPT B0/W0/N0; exact-head Tests run 46835646294 SUCCESS, Vercel green, and post-main Tests run 46839572360 SUCCESS. Release PR [#3469](https://github.com/Jason-Vaughan/TangleClaw/pull/3469) true-merged as 51894e496a2264b47c76ffa9523c0d8c8c29f130 with parents exactly 1ef8aa7c9b0112cc7fe0f5b473a6fe352273dfe4 then release head 36a9bf3f990fe945f18f079ae1d76c65794b2712. Tests run 46845051469 and Release run 46845051622 succeeded. Annotated tag/release v6.8.2 dereferences to the release merge. Production deployment 8221053864 succeeded from that SHA and https://tangleclaw.com/ returned HTTP 200. Milestone #138 is closed with 0 open / 4 closed. Arc rulings A682-3458-R7-MERGE and A682-V682-FASTCUT-1 are satisfied; both blocking Integrator exchanges are closed. Preserve the complete R6/R5/R4/R3 matrix plus [#3467](https://github.com/Jason-Vaughan/TangleClaw/issues/3467) / [#3468](https://github.com/Jason-Vaughan/TangleClaw/issues/3468) deferrals.</td></tr>
+            <tr><td><strong>v682-W1-A</strong></td><td><code>TC-Lane-D / tc-lane-d-e5aa04d6 (Claude Sonnet 5) / [#3453](https://github.com/Jason-Vaughan/TangleClaw/issues/3453)</code></td><td>car/v682-w1-a-global-rules-receipts (lib/engines.js; lib/session-rules-refresh.js; lib/launch-sequence.js; focused global-rules test; approved minimal wiring/validation/receipt exceptions in server.js, lib/master.js, lib/master-authority.js, lib/sessions.js, and the seven affected test/fixtures/prime-golden/.txt snapshots)</td><td>MERGED — Wave 1a. PR [#3457](https://github.com/Jason-Vaughan/TangleClaw/pull/3457) merged at 2026-12-02T01:08:27Z as a4550e6459823d9004eb6f318883b9679fbbf434; issue #3453 closed at 2026-12-02T01:08:28Z. The merge parents are exactly prior main cd26b9fb0f06652c5c8a532dec71347c732a819b and reviewed head d292c7fdb61e6ba792f69effc9311f6b2d099a08. PRR-A ACCEPT B0/W0/N1, PRR-B ACCEPT B0/W0/N1, exact-head Tests run 46776243772 SUCCESS, Vercel green, and post-main Tests run 46784793131 SUCCESS on the merge commit. Operator release event evt_LQOPhomTmL34yldh activated TC-Lane-INT assignment asg_zAOsra6pRnCz2UOI at generation 3; Arc rulings A682-3457-1, A682-3457-2, and fresh post-hold A682-3457-3 were satisfied.</td></tr>
+            <tr><td><strong>v683-W1-C</strong></td><td><code>TBD in v6.8.3 four-builder dispatch / [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441)</code></td><td>TBD on v6.8.3 dispatch (public/ui.js; public/api-helper.js; server.js (catalog/route wiring only); test/models-ui-catalog-and-migration.test.js)</td><td>DEFERRED TO MILESTONE #139 / v6.8.3 by PM ruling PM-V682-FASTCUT; it is no longer a v6.8.2 cut dependency.</td></tr>
+            <tr><td><strong>v682-W1-D</strong></td><td><code>TC-Lane-D / tc-lane-d-e5aa04d6 / [#3442](https://github.com/Jason-Vaughan/TangleClaw/issues/3442)</code></td><td>car/v682-w1-d-model-catalog-audit (scripts/audit-engine-models.js; docs/runbooks/model-rotation-hotfix.md; test/model-catalog-integrity.test.js; test/tiers.json (one registration); .testament.toml (generated); changelog.d/3442.model-catalog-audit.added.md)</td><td>MERGED AND SEALED — Wave 1d. PR [#3466](https://github.com/Jason-Vaughan/TangleClaw/pull/3466) merged at 2026-12-02T07:35:07Z as c73ab2e2640b70719315b0efeed97b13f9d0ae8b; issue #3442 closed at 2026-12-02T07:35:09Z. The merge parents are exactly prior main a4550e6459823d9004eb6f318883b9679fbbf434 and reviewed head 0292022e8fa17c4d3dee0580e3da2894ad976d86. PRR-A and PRR-B each returned ACCEPT B0/W0/N0; exact-head Tests run 46828015316 SUCCESS, Vercel green, and post-main Tests run 46833865375 SUCCESS. Arc ruling A682-3466-1 is satisfied and the Integrator exchange is closed. Current main is c73ab2e2640b70719315b0efeed97b13f9d0ae8b; #3458 R7 must revalidate against it. No release/deploy/tag until #3458 completes.</td></tr>
+            <tr><td><strong>v683-W1-A</strong></td><td><code>TC-Lane-A / [#3451](https://github.com/Jason-Vaughan/TangleClaw/issues/3451) + [#3454](https://github.com/Jason-Vaughan/TangleClaw/issues/3454)</code></td><td>public/v6-shell.js; test/v6-shell-composer-scroll-preservation.test.js; test/v6-shell-start-fleet-header-sync.test.js (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3471](https://github.com/Jason-Vaughan/TangleClaw/pull/3471) merged as true two-parent commit 3d692703aa06207cd8cefbecd72a9762904b1294: parent1 51894e496a2264b47c76ffa9523c0d8c8c29f130, parent2 reviewed head f62c6b1a50053341f2ec0a69709aeb2348b06a7a; no squash/rebase. Post-main Tests run 46867615043 and Vercel completed SUCCESS; INT exchange mx_I0ZKHxARoEOkvT32 is closed. No release/deploy/tag.)</td><td></td></tr>
+            <tr><td><strong>v683-W1-B</strong></td><td><code>TC-Lane-D (reallocated from held TC-Lane-B) / [#3443](https://github.com/Jason-Vaughan/TangleClaw/issues/3443) + [#3467](https://github.com/Jason-Vaughan/TangleClaw/issues/3467)</code></td><td>lib/master.js; lib/admin-utility-seats.js; utility-seat lifecycle portions of lib/routes/sessions.js; scripts/clean-stale-test-tmux-sockets.sh; focused Admin utility-seat tests; necessary wired-contract assertion updates in test/master.test.js and test/sessions-switch-model.test.js; surgical server.js utility-monitor boot/shutdown wiring only; A683-3477-R1 selected-seat click integration only in public/ui.js and focused additions to test/admin-fleet-and-advisor-ui.test.js. #3467 is bundled because it owns the real lifecycle/automatic-retirement closure of #3443&#x27;s utility seats. (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3477](https://github.com/Jason-Vaughan/TangleClaw/pull/3477) true-merged at 2026-12-02T18:50:23Z as 4a3f67d3a870cc80625bd0bde014192988c6fa1a with exactly ordered parents prior main 44efbddf77a748e25ed5d011d22b1b1bb684326c then dual-approved zero-diff head 4c6b997cbdb2334c2e6eb0bcecad31bd869a9465; no squash/rebase. Implementation head ef087df2f3537a2f1758fad36547b4d4c48ffa2c carries the per-seat single-flight fix and regression; 4c6b997c has identical tree 5b1b44feb1ba08d47bb9c9d6cdfe47773a89c113. PRR-A/PRR-B re-attested ACCEPT B0/W0/N0, exact-head pull_request Tests run 46935991909 and Vercel passed, and Arc A-Gate R2 ACCEPT is comment 7355208398. Post-main Tests run 46944796699 completed SUCCESS on exact merge 4a3f67d3a870cc80625bd0bde014192988c6fa1a; all steps including cleanup passed. Lane D released temporary server.js, public/ui.js, and focused-test ownership; Wave 2 #3441 is dispatched to Lane A from exact main 4a3f67d3a. No release/deploy/tag.)</td><td></td></tr>
+            <tr><td><strong>v683-W1-C</strong></td><td><code>TC-Lane-A (reallocated from held TC-Lane-C) / [#3444](https://github.com/Jason-Vaughan/TangleClaw/issues/3444)</code></td><td>lib/advisor.js; lib/bridge-gateway.js; lib/bridge-api.js; test/advisor-discord-ip-and-ratelimit.test.js; surgical A683-3444-2 migration ownership in lib/bridge-schema.js, lib/store/_schema.js, test/store-bridge-migration.test.js, and advisory-only assertions in test/api-bridge-gateway.test.js (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3478](https://github.com/Jason-Vaughan/TangleClaw/pull/3478) true-merged at 2026-12-02T17:01:19Z as 44efbddf77a748e25ed5d011d22b1b1bb684326c with exactly ordered parents prior main b4672e6b955329d5a419db9ccd289896fe9383c6 then dual-approved head a83f227e9c4fd36a2bd76f86eb5804b282b56dc5; no squash/rebase. Exact-head Tests run 46920593440 / job 143600611168, Vercel, PRR-B follow-up ACCEPT, PRR-A B0/W1/N0, and fresh Arc A-Gate all passed. Post-main Tests run 46930756880 / job 143638405459 also passed. PRR-A&#x27;s nonblocking parent-route surface constraint hardening is tracked in follow-up [#3479](https://github.com/Jason-Vaughan/TangleClaw/issues/3479); Lane A discarded only its uncommitted exploratory diff and restored the merged head clean. Rulings A683-3444-1/-2 are satisfied. No release/deploy/tag.)</td><td></td></tr>
+            <tr><td><strong>v683-W1-D</strong></td><td><code>TC-Lane-D / [#3445](https://github.com/Jason-Vaughan/TangleClaw/issues/3445)</code></td><td>public/ui.js; public/style.css; public/bridge-settings-ui.js; test/admin-fleet-and-advisor-ui.test.js (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3472](https://github.com/Jason-Vaughan/TangleClaw/pull/3472) merged as true two-parent commit 00150072b344fd3b1a8476a8f5774d742965d6ab: parent1 3d692703aa06207cd8cefbecd72a9762904b1294, parent2 dual-approved head 6bf1a7c452a8a03d469c3152976d0efe1900d5f2; no squash/rebase. Post-main Tests run 46873065626 completed SUCCESS; INT exchange mx_ZcRggWeEKLTdH8bU is closed. No release/deploy/tag.)</td><td></td></tr>
+            <tr><td><strong>v683-W2-B</strong></td><td><code>TC-Lane-D (reallocated from held TC-Lane-B) / [#3455](https://github.com/Jason-Vaughan/TangleClaw/issues/3455) + [#3468](https://github.com/Jason-Vaughan/TangleClaw/issues/3468)</code></td><td>Coordinator allowlist/relaunch surfaces in server.js, lib/routes/sessions.js, lib/routes/_callers.js, lib/model-switch.js, plus focused sibling-reconfigure and outage-takeover rollback tests. Bundle #3468 because both issues touch lib/model-switch.js. (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3503](https://github.com/Jason-Vaughan/TangleClaw/pull/3503) true-merged as ce24e3635331fa77f0ab8dd0d5a8a25474d35ea4 with exactly ordered parents prior main 99ec45b9d6d85584c32b8b5cad40b11cc7db0134 then dual-reviewed head 1059c573e673f406aa3b5b9bede4801effab1cde; no squash/rebase. PRR-A returned ACCEPT B0/W1/N0, PRR-B returned ACCEPT B0/W1/N1, exact-head Tests run 47001292180 and Vercel succeeded, and Arc A-Gate ACCEPT is comment 7363906879. The shared nonblocking audit-attribution/effort warning is tracked in follow-up [#3504](https://github.com/Jason-Vaughan/TangleClaw/issues/3504). Post-main Tests run 47008540432 completed SUCCESS on the exact merge SHA. Issues #3455 and #3468 are closed; Milestone #139 is closed with 0 open / 10 closed. No release/deploy/tag yet; proceed through the separately governed v6.8.3 release PR.)</td><td></td></tr>
+            <tr><td><strong>v683-W2-D</strong></td><td><code>TC-Lane-D / [#3452](https://github.com/Jason-Vaughan/TangleClaw/issues/3452)</code></td><td>public/style.css; public/session.css; test/v6-mobile-responsive-layout.test.js; approved one-line exception in test/lift-helper.test.js adding v6-mobile-responsive-layout.test.js :: mediaBlocks to the tracked EXCEPTIONS allowlist with the existing CSS-media-block rationale (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3474](https://github.com/Jason-Vaughan/TangleClaw/pull/3474) true-merged at 2026-12-02T13:37:05Z as b4672e6b955329d5a419db9ccd289896fe9383c6 with exactly ordered parents prior main 00150072b344fd3b1a8476a8f5774d742965d6ab then reviewed head 819c52beb47af3b4d3df7ec6e306764c8788aa84; no squash/rebase. Independent Chrome 158 Round 3 at 375x900 passed all four requirements and Rule #277.3 is satisfied. PRR-A returned ACCEPT B0/W0/N2; PRR-B returned ACCEPT B0/W0/N1; exact-head Tests run 46887217199, Vercel, and post-main Tests run 46893419464 succeeded. Arc ruling A683-3474-1 is satisfied; issue #3452 is closed. Nonblocking test-comment/assertion notes remain tracked in open follow-up [#3475](https://github.com/Jason-Vaughan/TangleClaw/issues/3475). No release/deploy/tag; v6.8.3 train remains open.)</td><td></td></tr>
+            <tr><td><strong>v683-W3-C</strong></td><td><code>TC-Lane-A (reallocated from held TC-Lane-C) / [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441)</code></td><td>public/ui.js; public/api-helper.js; catalog-only server.js; test/models-ui-catalog-and-migration.test.js; rulings A683-3441-1/-2 add lib/master.js, lib/routes/config.js, lib/store.js (DEFAULT_CONFIG only), lib/advisor.js, lib/sessions.js, test/master.test.js, test/api-config.test.js, test/advisor.test.js, and test/sessions.test.js; mechanical live-catalog assertion updates only in test/model-catalog-integrity.test.js and test/engine-picker-gating.test.js (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3498](https://github.com/Jason-Vaughan/TangleClaw/pull/3498) true-merged as 99ec45b9d6d85584c32b8b5cad40b11cc7db0134 with exactly ordered parents prior main 4a3f67d3a870cc80625bd0bde014192988c6fa1a then dual-approved head 0bdb2926c1f4921894e3ca587e8c6dda951dd99d; no squash/rebase. PRR-A returned ACCEPT B0/W1/N0, PRR-B returned ACCEPT B0/W0/N2, exact-head Tests run 46990932834 and Vercel succeeded, and Arc A-Gate ACCEPT is comment 7362062699. PRR-A&#x27;s nonblocking overlapping-catalog stale-response race is tracked in follow-up [#3501](https://github.com/Jason-Vaughan/TangleClaw/issues/3501); local prototype commit 92ead21ef was not pushed. Post-main Tests run 46995197353 completed SUCCESS in 22m24s on the exact merge SHA. The Integrator exchange is closed. Lane A released server.js/public/ui.js, enabling the #3455+#3468 Wave 3 dispatch. No release/deploy/tag.)</td><td></td></tr>
+            <tr><td><strong>v684-W1-A</strong></td><td><code>TC-Lane-A / tc-lane-a-86d06eb8 / PR [#3502](https://github.com/Jason-Vaughan/TangleClaw/pull/3502)</code></td><td>car/v684-w1-fleet-packs-3497 (Correct the dual-review B1/W1 on exact head e6643d388da0b2ccafa91cd000d8f5b13af8c02e: remove the stale recommended 10-role roster from large-configurable and correct the stale server.js bundled-spec comment. Blocking correction exchange mx_HnlJ0f11sVQGpXq- remains open; immutable corrected head and dual re-review are required.)</td><td></td></tr>
+            <tr><td><strong>v684-W1-B</strong></td><td><code>TC-Lane-B / tc-lane-b-f4f5e7c3 / [#3434](https://github.com/Jason-Vaughan/TangleClaw/issues/3434) + [#3435](https://github.com/Jason-Vaughan/TangleClaw/issues/3435)</code></td><td>car/v684-w1-b-aider-engine-integration (New scripts/tc-aider-agent.py; new lib/aider-agent-shim.js; lib/engines.js; focused issue-required tests. Blocking Gate-0 dispatch mx_IJL5w0HSYrsJM2Ab delivered; no edits before clean-base/file-matrix receipt.)</td><td></td></tr>
+            <tr><td><strong>v684-W1-C</strong></td><td><code>TC-Lane-C / tc-lane-c-465be5ac / [#3436](https://github.com/Jason-Vaughan/TangleClaw/issues/3436) + [#3475](https://github.com/Jason-Vaughan/TangleClaw/issues/3475)</code></td><td>car/v684-w1-c-responsive-v6-shell-followup (public/ui.js; public/v6-shell.js; focused responsive/v6-shell tests, including the #3475 follow-up; any adjacent asset requires an explicit Gate-0 ownership request. Blocking Gate-0 dispatch mx_-5CPYoiqCRwf9B1H delivered.)</td><td></td></tr>
+            <tr><td><strong>v684-W1-D</strong></td><td><code>TC-Lane-D / tc-lane-d-e5aa04d6 / [#3461](https://github.com/Jason-Vaughan/TangleClaw/issues/3461) + [#3462](https://github.com/Jason-Vaughan/TangleClaw/issues/3462) + [#3459](https://github.com/Jason-Vaughan/TangleClaw/issues/3459) + [#3496](https://github.com/Jason-Vaughan/TangleClaw/issues/3496)</code></td><td>car/v684-w1-d-control-wake-reliability (Approved surgical ownership includes the issue-native control/wake/shared-doc surfaces plus lib/tmux.js, lib/sessions.js, lib/master.js, and focused tests. Do not modify live untracked ~/.tangleclaw/scripts/master-watch.py; build a repo-owned guarded ingress/helper and document live migration. If external migration cannot be completed and verified, #3459 remains Refs, not closed. Blocking exchange mx_bfQlbUPARXbPOkfX remains open for final branch/head/result handoff.)</td><td></td></tr>
+            <tr><td><strong>v680-W1-B</strong></td><td><code>TC-Lane-B / tc-lane-b-84508693 (Grok 4.7) / [#3428](https://github.com/Jason-Vaughan/TangleClaw/issues/3428)</code></td><td>feat/v680-w1-b-tanglelens-engine-routes-3428 (lib/tanglelens-engine.js (new); lib/tanglelens-routes.js (new); server.js (route mount only); test/tanglelens-engine.test.js (new))</td><td>MERGED — PR [#3437](https://github.com/Jason-Vaughan/TangleClaw/pull/3437) @ ec1a9944; true merge 83b15e0a (parents fac201b3 + ec1a9944) at 2026-12-01T04:44:10Z; exact-head CI SUCCESS; dual R-Gate PASS (A: B0/W0/N0; B: B0/W0/N1); Arc A-Gate/Gate-3 PASS; post-merge main CI 46577877829 SUCCESS; one Kaizen note</td></tr>
+            <tr><td><strong>v680-W1-C</strong></td><td><code>TC-Lane-C / tc-lane-c-e01f6431 (Codex), bounded rescue TC-Lane-B / [#3429](https://github.com/Jason-Vaughan/TangleClaw/issues/3429)</code></td><td>feat/v680-w1-c-v6-reports-tanglelens-copilot-3429 (public/v6-shell.js; public/v6.css; test/v6-tanglelens-copilot.test.js (new))</td><td>MERGED — PR [#3439](https://github.com/Jason-Vaughan/TangleClaw/pull/3439) exact head ae7198a8 true-merged as ed5a0fd1 with parents 83b15e0a + ae7198a8 at 2026-12-01T07:00:54Z. All reviews, CI, and final 29/29 Chrome proof passed</td></tr>
+            <tr><td><strong>v680-W1-D</strong></td><td><code>TC-Lane-D / tc-lane-d-2f80aaf2 (Grok 4.7) / [#3430](https://github.com/Jason-Vaughan/TangleClaw/issues/3430)</code></td><td>feat/v680-w1-d-tanglelens-dual-monitor-stage-3430 (public/tanglelens-stage.js (new); public/tanglelens-stage.css (new); public/index.html (script/style tags only); test/tanglelens-stage.test.js (new))</td><td>MERGED / FINAL MAIN CI PASS — PR [#3438](https://github.com/Jason-Vaughan/TangleClaw/pull/3438) exact head 590fbf00 true-merged as 50adb5e5 with parents ed5a0fd1 + 590fbf00 at 2026-12-01T07:01:16Z. All reviews, branch CI, and clean Chrome proof passed; combined main CI 46595005498 SUCCESS. Keyboard access is kz-v680-03-lp114</td></tr>
+            <tr><td><strong>v681-W1-B</strong></td><td><code>TC-Lane-B / tc-lane-b-84508693 (Grok 4.7) / [#3431](https://github.com/Jason-Vaughan/TangleClaw/issues/3431)</code></td><td>feat/v681-w1-b-tanglelens-live-qa-3431 (lib/tanglelens-qa.js (new); lib/tanglelens-routes.js; server.js (exact public /qa/:code dispatch/auth-gate carve-out only); lib/launch-binding-guard.js (exact public submit exception only); test/tanglelens-qa.test.js (new); test/tanglelens-engine.test.js (route inventory only); test/launch-binding-routes.test.js (exception inventory only))</td><td>LANDED — PR #3448 exact reviewed head 1632eaa9 passed dual R-Gate, Arc focused/Medium/Testament evidence, exact-head CI, and governed candidate CI; true merge f2782832 landed on main with parents 8d1ca416 + 1632eaa9. Post-main CI run 46623409603 passed in 20m31s.</td></tr>
+            <tr><td><strong>v681-W1-C</strong></td><td><code>RESCUE: TC-Lane-B / tc-lane-b-84508693 (Grok 4.7); original TC-Lane-C dispatch canceled after &gt;30m supported-wake failure and operator escalation / [#3432](https://github.com/Jason-Vaughan/TangleClaw/issues/3432)</code></td><td>feat/v681-w1-c-tanglelens-presenter-qa-3432 (public/v6-shell.js (presenter integration hooks only); public/tanglelens-presenter-qa.js (new); test/tanglelens-presenter-qa.test.js (new))</td><td>LANDED — PR #3449 final reviewed head 11edd751 passed dual final R-Gate (A: B0/W1/N0, B: B0/W1/N0; sole shared warning: existing full-stage RMW race), focused 56/56, tier small 345 / medium 210 / large 355, Testament small 9691 pass/2 skip, exact-head CI 46637555571, and governed candidate 9f610b26 CI 46640365306. True merge 8478ced5 landed with parents 3ebd6d7c + 11edd751; post-main run 46643782019 passed.</td></tr>
+            <tr><td><strong>v681-W1-D</strong></td><td><code>TC-Lane-D / tc-lane-d-2f80aaf2 (Grok 4.7) / [#3433](https://github.com/Jason-Vaughan/TangleClaw/issues/3433)</code></td><td>feat/v681-w1-d-tanglelens-stage-qa-preset-3433 (public/tanglelens-stage.js; public/tanglelens-stage.css; test/tanglelens-stage-qa.test.js (new))</td><td>LANDED — PR #3447 exact reviewed head 83bb83a7 passed dual R-Gate, exact-head CI, and governed candidate aad7dad9 run 46627165667; true merge 3ebd6d7c landed with parents f2782832 + 83bb83a7. Post-main run 46631349233 passed in 14m29s.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="telemetry">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 04 · Live Wave &amp; Gate Telemetry</span>
+          <h2 class="section-title">Real-Time Car Completion &amp; Guardrail Telemetry</h2>
+          <p class="section-desc">Live progress bars for each chartered car and active sprint guardrail.</p>
+        </div>
+      </div>
+      <div class="bar-chart" style="margin-bottom:24px;">
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v682-W1-B (TC-Lane-A / tc-lane-a-86d06eb8 (Claude Sonnet 5) / [#3440](https://github.com/Jason-Vaughan/TangleClaw/issues/3440) + [#3456](https://github.com/Jason-Vaughan/TangleClaw/issues/3456))</code></strong> — MERGED, RELEASED, AND SEALED. PR [#3458](https://github.com/Jason-Vaughan/T</span>
+            <span style="color:var(--green)"><strong>100%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:linear-gradient(90deg,#22c55e,#16a34a);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v682-W1-A (TC-Lane-D / tc-lane-d-e5aa04d6 (Claude Sonnet 5) / [#3453](https://github.com/Jason-Vaughan/TangleClaw/issues/3453))</code></strong> — MERGED — Wave 1a. PR [#3457](https://github.com/Jason-Vaughan/TangleClaw/pu</span>
+            <span style="color:var(--green)"><strong>100%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:linear-gradient(90deg,#22c55e,#16a34a);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v683-W1-C (TBD in v6.8.3 four-builder dispatch / [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441))</code></strong> — DEFERRED TO MILESTONE #139 / v6.8.3 by PM ruling PM-V682-FASTCUT; it is no </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v682-W1-D (TC-Lane-D / tc-lane-d-e5aa04d6 / [#3442](https://github.com/Jason-Vaughan/TangleClaw/issues/3442))</code></strong> — MERGED AND SEALED — Wave 1d. PR [#3466](https://github.com/Jason-Vaughan/Ta</span>
+            <span style="color:var(--green)"><strong>100%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:linear-gradient(90deg,#22c55e,#16a34a);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v683-W1-A (TC-Lane-A / [#3451](https://github.com/Jason-Vaughan/TangleClaw/issues/3451) + [#3454](https://github.com/Jason-Vaughan/TangleClaw/issues/3454))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v683-W1-B (TC-Lane-D (reallocated from held TC-Lane-B) / [#3443](https://github.com/Jason-Vaughan/TangleClaw/issues/3443) + [#3467](https://github.com/Jason-Vaughan/TangleClaw/issues/3467))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v683-W1-C (TC-Lane-A (reallocated from held TC-Lane-C) / [#3444](https://github.com/Jason-Vaughan/TangleClaw/issues/3444))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v683-W1-D (TC-Lane-D / [#3445](https://github.com/Jason-Vaughan/TangleClaw/issues/3445))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v683-W2-B (TC-Lane-D (reallocated from held TC-Lane-B) / [#3455](https://github.com/Jason-Vaughan/TangleClaw/issues/3455) + [#3468](https://github.com/Jason-Vaughan/TangleClaw/issues/3468))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v683-W2-D (TC-Lane-D / [#3452](https://github.com/Jason-Vaughan/TangleClaw/issues/3452))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v683-W3-C (TC-Lane-A (reallocated from held TC-Lane-C) / [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v684-W1-A (TC-Lane-A / tc-lane-a-86d06eb8 / PR [#3502](https://github.com/Jason-Vaughan/TangleClaw/pull/3502))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v684-W1-B (TC-Lane-B / tc-lane-b-f4f5e7c3 / [#3434](https://github.com/Jason-Vaughan/TangleClaw/issues/3434) + [#3435](https://github.com/Jason-Vaughan/TangleClaw/issues/3435))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v684-W1-C (TC-Lane-C / tc-lane-c-465be5ac / [#3436](https://github.com/Jason-Vaughan/TangleClaw/issues/3436) + [#3475](https://github.com/Jason-Vaughan/TangleClaw/issues/3475))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v684-W1-D (TC-Lane-D / tc-lane-d-e5aa04d6 / [#3461](https://github.com/Jason-Vaughan/TangleClaw/issues/3461) + [#3462](https://github.com/Jason-Vaughan/TangleClaw/issues/3462) + [#3459](https://github.com/Jason-Vaughan/TangleClaw/issues/3459) + [#3496](https://github.com/Jason-Vaughan/TangleClaw/issues/3496))</code></strong> — </span>
+            <span style="color:var(--green)"><strong>30%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v680-W1-B (TC-Lane-B / tc-lane-b-84508693 (Grok 4.7) / [#3428](https://github.com/Jason-Vaughan/TangleClaw/issues/3428))</code></strong> — MERGED — PR [#3437](https://github.com/Jason-Vaughan/TangleClaw/pull/3437) </span>
+            <span style="color:var(--green)"><strong>100%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:linear-gradient(90deg,#22c55e,#16a34a);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v680-W1-C (TC-Lane-C / tc-lane-c-e01f6431 (Codex), bounded rescue TC-Lane-B / [#3429](https://github.com/Jason-Vaughan/TangleClaw/issues/3429))</code></strong> — MERGED — PR [#3439](https://github.com/Jason-Vaughan/TangleClaw/pull/3439) </span>
+            <span style="color:var(--green)"><strong>100%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:linear-gradient(90deg,#22c55e,#16a34a);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v680-W1-D (TC-Lane-D / tc-lane-d-2f80aaf2 (Grok 4.7) / [#3430](https://github.com/Jason-Vaughan/TangleClaw/issues/3430))</code></strong> — MERGED / FINAL MAIN CI PASS — PR [#3438](https://github.com/Jason-Vaughan/T</span>
+            <span style="color:var(--green)"><strong>100%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:linear-gradient(90deg,#22c55e,#16a34a);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v681-W1-B (TC-Lane-B / tc-lane-b-84508693 (Grok 4.7) / [#3431](https://github.com/Jason-Vaughan/TangleClaw/issues/3431))</code></strong> — LANDED — PR #3448 exact reviewed head 1632eaa9 passed dual R-Gate, Arc focu</span>
+            <span style="color:var(--green)"><strong>65%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:65%;background:linear-gradient(90deg,#38bdf8,#0284c7);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v681-W1-C (RESCUE: TC-Lane-B / tc-lane-b-84508693 (Grok 4.7); original TC-Lane-C dispatch canceled after &gt;30m supported-wake failure and operator escalation / [#3432](https://github.com/Jason-Vaughan/TangleClaw/issues/3432))</code></strong> — LANDED — PR #3449 final reviewed head 11edd751 passed dual final R-Gate (A:</span>
+            <span style="color:var(--green)"><strong>65%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:65%;background:linear-gradient(90deg,#38bdf8,#0284c7);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong><code>v681-W1-D (TC-Lane-D / tc-lane-d-2f80aaf2 (Grok 4.7) / [#3433](https://github.com/Jason-Vaughan/TangleClaw/issues/3433))</code></strong> — LANDED — PR #3447 exact reviewed head 83bb83a7 passed dual R-Gate, exact-he</span>
+            <span style="color:var(--green)"><strong>65%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:65%;background:linear-gradient(90deg,#38bdf8,#0284c7);"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="postmortem">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 05 · Live Governance Audit &amp; 16-Point Rule #283 Tracker</span>
+          <h2 class="section-title">What Worked, Active Risk Watch &amp; 4-Gate Verification Matrix</h2>
+          <p class="section-desc">Tracked continuously during the sprint and finalized by <code>TC-Lane-Obsr</code> at <code>W4-REL O-Gate</code>.</p>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-bottom:22px;">
+        <div>
+          <h3 style="margin-bottom:12px;color:var(--green);">✅ What Worked Exceptionally Well (Active Guardrails)</h3>
+          <div class="pm-item">
+            <h4>1. Deterministic Pre-Sprint Fleet Reset &amp; Clean Clones</h4>
+            <p>All 10 fleet clones verified on clean <code>main</code> with 1 branch and 1 worktree prior to Wave 1 dispatch, with <code>LANE_QUEUE.md</code> archived and reset below 6 KB.</p>
+          </div>
+          <div class="pm-item">
+            <h4>2. Automatic Real-Time Sprint Report &amp; Roadmap Board Tracking</h4>
+            <p><code>reconcile-milestones.py</code> and <code>sync-live-sprint.py</code> automatically update both the Roadmap Board and this live Sprint Report as waves move from Dispatched to In Review to Merged.</p>
+          </div>
+          <div class="pm-item">
+            <h4>3. Builder Bypass Mode &amp; Calibrated Codex Medium Effort</h4>
+            <p><code>TC-Lane-A..D</code> run in <code>bypassPermissions</code> mode to prevent interactive prompt stalls, while Codex lanes run on <code>medium</code> effort to preserve quota longevity.</p>
+          </div>
+          <div class="pm-item">
+            <h4>4. Inter-Wave Session Reset Guardrail</h4>
+            <p>Active lanes run <code>tc finalize</code> + fresh session launch at wave boundaries so no session accumulates stale context or hits mid-wave auto-compaction.</p>
+          </div>
+        </div>
+        <div>
+          <h3 style="margin-bottom:12px;color:var(--amber);">⚠️ What Didn't Work Previously &amp; Feed-Forward Fixes in v6.8.4</h3>
+          <div class="pm-item warn">
+            <h4>1. Per-Version Chartering &amp; Non-Boilerplate Sprint Reports (v6.8.4)</h4>
+            <p>Each version in the 5-version autonomous train (<code>v5.57.0 → v5.61.0</code>) authors and co-signs a dedicated version charter (<code>A494–A498</code>). <strong>Fix / Guardrail:</strong> Gate 0/Gate 4 enforces a co-signed charter incorporating the prior version's empirical post-mortem and feed-forward plan.</p>
+          </div>
+          <div class="pm-item warn">
+            <h4>2. Deterministic Inter-Version Drain, Clone Reset &amp; Double-Enter /clear</h4>
+            <p>At every version boundary, all Medusa queues drain to zero and idle clones reset to <code>main</code>. <strong>Fix / Guardrail:</strong> Codex/Claude/AGY lanes run <code>/clear</code> (with double-<code>Enter</code> on Codex TUI panes) verified at <code>contextRemainingPct: 100</code>.</p>
+          </div>
+          <div class="pm-item warn">
+            <h4>3. True Merge Commits Only (Rule #282) &amp; Remote Testament 0.34.0 Pool (Guardrail 10)</h4>
+            <p>100% of PRs merge via <code>gh pr merge --merge</code> (verified 2-parent merge commit) by <code>TC-Lane-INT</code> after passing Remote Testament <code>0.34.0</code> pool execution.</p>
+          </div>
+          <div class="pm-item warn">
+            <h4>4. Cross-Version Builder Pipelining (Guardrail 06)</h4>
+            <p>Idle Builder lanes (<code>TC-Lane-A..D</code>) immediately pipeline file-disjoint Wave 1 cars from Version N+1 while Version N completes Gate 3/4 release and report verification.</p>
+          </div>
+        </div>
+      </div>
+
+      <h3 style="margin:20px 0 10px;">4-Gate Release Verification Matrix (Rule #283.5)</h3>
+      <div class="table-wrap" style="margin-bottom:22px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Gate</th>
+              <th>Owner</th>
+              <th>Verification Scope</th>
+              <th>Live Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Gate 1 · I-Gate (PRR Code &amp; Contract Review)</strong></td>
+              <td><code>TC-Lane-PRR-A</code> / <code>PRR-B</code></td>
+              <td>Exact-SHA diff review, unit/integration test coverage, and charter scope compliance</td>
+              <td><span class="badge badge-cyan">ACTIVE</span> Reviewing Wave PRs as opened (3 in review, 6 merged).</td>
+            </tr>
+            <tr>
+              <td><strong>Gate 2 · B-Gate (Integrator Verification &amp; CI Gate)</strong></td>
+              <td><code>TC-Lane-INT</code></td>
+              <td>Exact-head GitHub Actions <code>Tests</code> CI + scope/ancestry/Prawduct verification before merge</td>
+              <td><span class="badge badge-cyan">ACTIVE</span> Start-Gate &amp; Merge-Gate enforced on every wave.</td>
+            </tr>
+            <tr>
+              <td><strong>Gate 3 · A-Gate / R-Gate (Architect Invariant &amp; Records Gate)</strong></td>
+              <td><code>TC-Lane-Arc</code></td>
+              <td>Architectural invariant sign-off on sensitive cars, <code>FEATURES.md</code> reconciliation, and release R-Gate</td>
+              <td><span class="badge badge-cyan">ACTIVE</span> Co-signing charter and reviewing architectural cars.</td>
+            </tr>
+            <tr>
+              <td><strong>Gate 4 · O-Gate (Observer Canonical Report &amp; Release Audit)</strong></td>
+              <td><code>TC-Lane-Obsr</code></td>
+              <td>Live telemetry tracking during sprint + final 8-section empirical report at W4-REL</td>
+              <td><span class="badge badge-cyan">LIVE TRACKING</span> Live report active and passing <code>validate-sprint-report.py</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="margin:20px 0 10px;">Rule #283 16-Point Governance &amp; Process Audit (Live In-Sprint View)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Rule #283 Audit Dimension</th>
+              <th>Verdict</th>
+              <th>Live Sprint v6.8.4 Telemetry</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td>Operator Interventions &amp; Causes</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>2</td><td>Dispatch-to-Merge Timing Breakdown</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>3</td><td>Active vs Allowed Builders &amp; Parallelism</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>4</td><td>Forced Re-Syncs / Rebases When main Moves</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>5</td><td>Open PR Age Since Current main</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>6</td><td>CI Red After Ready (#2595 Pre-Push Hook)</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>7</td><td>PRR Review Rounds &amp; Findings by Severity</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>8</td><td>Post-Merge Defects on main</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>9</td><td>Clears, Retries &amp; Stalls</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>10</td><td>Wrong Triage / Scope Fields</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>11</td><td>Rule Breaches &amp; Governance Discipline</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>12</td><td>Unlabelled PRs, Dirty Clones &amp; Worktrees</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>13</td><td>Release-Status Lag &amp; Finish-Line Honesty</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>14</td><td>Conflict Resolution Time</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>15</td><td>Wakes, Tokens &amp; Turns by Role &amp; Model</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>16</td><td>4 End-of-Sprint Maintenance Gates</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.4</code> (6/21 cars merged as of 2026-12-03 02:33:34 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="waves">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 06 · Interactive Wave &amp; Deliverable Explorer</span>
+          <h2 class="section-title">Filter &amp; Inspect Every Chartered Wave Car in Sprint v6.8.4</h2>
+          <p class="section-desc">Search by car ID, issue number, lane, or status.</p>
+        </div>
+      </div>
+      <div class="explorer-controls">
+        <input type="text" id="waveSearch" class="search-input" placeholder="Search car (W1-A), issue, lane (TC-Lane-A), or status..." oninput="filterWaves()" />
+        <div class="filter-group">
+          <button class="filter-btn active" onclick="setWaveFilter('all', this)">All Wave Cars (21)</button>
+          <button class="filter-btn" onclick="setWaveFilter('w1', this)">Wave 1</button>
+          <button class="filter-btn" onclick="setWaveFilter('w2', this)">Wave 2</button>
+          <button class="filter-btn" onclick="setWaveFilter('w3', this)">Wave 3 / Release</button>
+          <button class="filter-btn" onclick="setWaveFilter('live', this)">Live Tracked</button>
+          <button class="filter-btn" onclick="setWaveFilter('all', this)">Builder A</button>
+          <button class="filter-btn" onclick="setWaveFilter('all', this)">Builder B</button>
+          <button class="filter-btn" onclick="setWaveFilter('all', this)">Builder C</button>
+          <button class="filter-btn" onclick="setWaveFilter('all', this)">Builder D</button>
+          <button class="filter-btn" onclick="setWaveFilter('all', this)">Integrator / PRR</button>
+        </div>
+      </div>
+      <div class="wave-grid" id="waveGrid">
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">v682-W1-B · Live Status</span>
+              <h3>v682-W1-B — car/v682-w1-b-model-sunset-sqlite (data/engines/.json; lib/engine-models.js; lib</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-A / tc-lane-a-86d06eb8 (Claude Sonnet 5) / [#3440](https://github.com/Jason-Vaughan/TangleClaw/issues/3440) + [#3456](https://github.com/Jason-Vaughan/TangleClaw/issues/3456)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> car/v682-w1-b-model-sunset-sqlite (data/engines/.json; lib/engine-models.js; lib/activity-observer.js; lib/profile-reconciler.js; focused model/reconciler tests; approved surgical #3440 wiring exceptions in lib/sessions.js, lib/projects.js, lib/model-switch.js, lib/advisor.js, server.js, and the adjacent authenticated recovery surface in lib/routes/sessions.js)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> MERGED, RELEASED, AND SEALED. PR [#3458](https://github.com/Jason-Vaughan/TangleClaw/pull/3458) true-merged at 2026-12-02T08:15:03Z as 1ef8aa7c9b0112cc7fe0f5b473a6fe352273dfe4; issues #3440 and #3456 closed. Its parents are exactly prior main c73ab2e2640b70719315b0efeed97b13f9d0ae8b then reviewed R7 head 7115e9986c89fce6afcf43990579a49ed2f62de6. PRR-A and PRR-B each returned final ACCEPT B0/W0/N0; exact-head Tests run 46835646294 SUCCESS, Vercel green, and post-main Tests run 46839572360 SUCCESS. Release PR [#3469](https://github.com/Jason-Vaughan/TangleClaw/pull/3469) true-merged as 51894e496a2264b47c76ffa9523c0d8c8c29f130 with parents exactly 1ef8aa7c9b0112cc7fe0f5b473a6fe352273dfe4 then release head 36a9bf3f990fe945f18f079ae1d76c65794b2712. Tests run 46845051469 and Release run 46845051622 succeeded. Annotated tag/release v6.8.2 dereferences to the release merge. Production deployment 8221053864 succeeded from that SHA and https://tangleclaw.com/ returned HTTP 200. Milestone #138 is closed with 0 open / 4 closed. Arc rulings A682-3458-R7-MERGE and A682-V682-FASTCUT-1 are satisfied; both blocking Integrator exchanges are closed. Preserve the complete R6/R5/R4/R3 matrix plus [#3467](https://github.com/Jason-Vaughan/TangleClaw/issues/3467) / [#3468](https://github.com/Jason-Vaughan/TangleClaw/issues/3468) deferrals.
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">v682-W1-A · Live Status</span>
+              <h3>v682-W1-A — car/v682-w1-a-global-rules-receipts (lib/engines.js; lib/session-rules-refresh.j</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-D / tc-lane-d-e5aa04d6 (Claude Sonnet 5) / [#3453](https://github.com/Jason-Vaughan/TangleClaw/issues/3453)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> car/v682-w1-a-global-rules-receipts (lib/engines.js; lib/session-rules-refresh.js; lib/launch-sequence.js; focused global-rules test; approved minimal wiring/validation/receipt exceptions in server.js, lib/master.js, lib/master-authority.js, lib/sessions.js, and the seven affected test/fixtures/prime-golden/.txt snapshots)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> MERGED — Wave 1a. PR [#3457](https://github.com/Jason-Vaughan/TangleClaw/pull/3457) merged at 2026-12-02T01:08:27Z as a4550e6459823d9004eb6f318883b9679fbbf434; issue #3453 closed at 2026-12-02T01:08:28Z. The merge parents are exactly prior main cd26b9fb0f06652c5c8a532dec71347c732a819b and reviewed head d292c7fdb61e6ba792f69effc9311f6b2d099a08. PRR-A ACCEPT B0/W0/N1, PRR-B ACCEPT B0/W0/N1, exact-head Tests run 46776243772 SUCCESS, Vercel green, and post-main Tests run 46784793131 SUCCESS on the merge commit. Operator release event evt_LQOPhomTmL34yldh activated TC-Lane-INT assignment asg_zAOsra6pRnCz2UOI at generation 3; Arc rulings A682-3457-1, A682-3457-2, and fresh post-hold A682-3457-3 were satisfied.
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v683-W1-C · Live Status</span>
+              <h3>v683-W1-C — TBD on v6.8.3 dispatch (public/ui.js; public/api-helper.js; server.js (catalog/r</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TBD in v6.8.3 four-builder dispatch / [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> TBD on v6.8.3 dispatch (public/ui.js; public/api-helper.js; server.js (catalog/route wiring only); test/models-ui-catalog-and-migration.test.js)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> DEFERRED TO MILESTONE #139 / v6.8.3 by PM ruling PM-V682-FASTCUT; it is no longer a v6.8.2 cut dependency.
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">v682-W1-D · Live Status</span>
+              <h3>v682-W1-D — car/v682-w1-d-model-catalog-audit (scripts/audit-engine-models.js; docs/runbooks</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-D / tc-lane-d-e5aa04d6 / [#3442](https://github.com/Jason-Vaughan/TangleClaw/issues/3442)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> car/v682-w1-d-model-catalog-audit (scripts/audit-engine-models.js; docs/runbooks/model-rotation-hotfix.md; test/model-catalog-integrity.test.js; test/tiers.json (one registration); .testament.toml (generated); changelog.d/3442.model-catalog-audit.added.md)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> MERGED AND SEALED — Wave 1d. PR [#3466](https://github.com/Jason-Vaughan/TangleClaw/pull/3466) merged at 2026-12-02T07:35:07Z as c73ab2e2640b70719315b0efeed97b13f9d0ae8b; issue #3442 closed at 2026-12-02T07:35:09Z. The merge parents are exactly prior main a4550e6459823d9004eb6f318883b9679fbbf434 and reviewed head 0292022e8fa17c4d3dee0580e3da2894ad976d86. PRR-A and PRR-B each returned ACCEPT B0/W0/N0; exact-head Tests run 46828015316 SUCCESS, Vercel green, and post-main Tests run 46833865375 SUCCESS. Arc ruling A682-3466-1 is satisfied and the Integrator exchange is closed. Current main is c73ab2e2640b70719315b0efeed97b13f9d0ae8b; #3458 R7 must revalidate against it. No release/deploy/tag until #3458 completes.
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v683-W1-A · Live Status</span>
+              <h3>v683-W1-A — public/v6-shell.js; test/v6-shell-composer-scroll-preservation.test.js; test/v6-</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-A / [#3451](https://github.com/Jason-Vaughan/TangleClaw/issues/3451) + [#3454](https://github.com/Jason-Vaughan/TangleClaw/issues/3454)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> public/v6-shell.js; test/v6-shell-composer-scroll-preservation.test.js; test/v6-shell-start-fleet-header-sync.test.js (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3471](https://github.com/Jason-Vaughan/TangleClaw/pull/3471) merged as true two-parent commit 3d692703aa06207cd8cefbecd72a9762904b1294: parent1 51894e496a2264b47c76ffa9523c0d8c8c29f130, parent2 reviewed head f62c6b1a50053341f2ec0a69709aeb2348b06a7a; no squash/rebase. Post-main Tests run 46867615043 and Vercel completed SUCCESS; INT exchange mx_I0ZKHxARoEOkvT32 is closed. No release/deploy/tag.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v683-W1-B · Live Status</span>
+              <h3>v683-W1-B — lib/master.js; lib/admin-utility-seats.js; utility-seat lifecycle portions of li</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-D (reallocated from held TC-Lane-B) / [#3443](https://github.com/Jason-Vaughan/TangleClaw/issues/3443) + [#3467](https://github.com/Jason-Vaughan/TangleClaw/issues/3467)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> lib/master.js; lib/admin-utility-seats.js; utility-seat lifecycle portions of lib/routes/sessions.js; scripts/clean-stale-test-tmux-sockets.sh; focused Admin utility-seat tests; necessary wired-contract assertion updates in test/master.test.js and test/sessions-switch-model.test.js; surgical server.js utility-monitor boot/shutdown wiring only; A683-3477-R1 selected-seat click integration only in public/ui.js and focused additions to test/admin-fleet-and-advisor-ui.test.js. #3467 is bundled because it owns the real lifecycle/automatic-retirement closure of #3443&#x27;s utility seats. (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3477](https://github.com/Jason-Vaughan/TangleClaw/pull/3477) true-merged at 2026-12-02T18:50:23Z as 4a3f67d3a870cc80625bd0bde014192988c6fa1a with exactly ordered parents prior main 44efbddf77a748e25ed5d011d22b1b1bb684326c then dual-approved zero-diff head 4c6b997cbdb2334c2e6eb0bcecad31bd869a9465; no squash/rebase. Implementation head ef087df2f3537a2f1758fad36547b4d4c48ffa2c carries the per-seat single-flight fix and regression; 4c6b997c has identical tree 5b1b44feb1ba08d47bb9c9d6cdfe47773a89c113. PRR-A/PRR-B re-attested ACCEPT B0/W0/N0, exact-head pull_request Tests run 46935991909 and Vercel passed, and Arc A-Gate R2 ACCEPT is comment 7355208398. Post-main Tests run 46944796699 completed SUCCESS on exact merge 4a3f67d3a870cc80625bd0bde014192988c6fa1a; all steps including cleanup passed. Lane D released temporary server.js, public/ui.js, and focused-test ownership; Wave 2 #3441 is dispatched to Lane A from exact main 4a3f67d3a. No release/deploy/tag.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v683-W1-C · Live Status</span>
+              <h3>v683-W1-C — lib/advisor.js; lib/bridge-gateway.js; lib/bridge-api.js; test/advisor-discord-i</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-A (reallocated from held TC-Lane-C) / [#3444](https://github.com/Jason-Vaughan/TangleClaw/issues/3444)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> lib/advisor.js; lib/bridge-gateway.js; lib/bridge-api.js; test/advisor-discord-ip-and-ratelimit.test.js; surgical A683-3444-2 migration ownership in lib/bridge-schema.js, lib/store/_schema.js, test/store-bridge-migration.test.js, and advisory-only assertions in test/api-bridge-gateway.test.js (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3478](https://github.com/Jason-Vaughan/TangleClaw/pull/3478) true-merged at 2026-12-02T17:01:19Z as 44efbddf77a748e25ed5d011d22b1b1bb684326c with exactly ordered parents prior main b4672e6b955329d5a419db9ccd289896fe9383c6 then dual-approved head a83f227e9c4fd36a2bd76f86eb5804b282b56dc5; no squash/rebase. Exact-head Tests run 46920593440 / job 143600611168, Vercel, PRR-B follow-up ACCEPT, PRR-A B0/W1/N0, and fresh Arc A-Gate all passed. Post-main Tests run 46930756880 / job 143638405459 also passed. PRR-A&#x27;s nonblocking parent-route surface constraint hardening is tracked in follow-up [#3479](https://github.com/Jason-Vaughan/TangleClaw/issues/3479); Lane A discarded only its uncommitted exploratory diff and restored the merged head clean. Rulings A683-3444-1/-2 are satisfied. No release/deploy/tag.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v683-W1-D · Live Status</span>
+              <h3>v683-W1-D — public/ui.js; public/style.css; public/bridge-settings-ui.js; test/admin-fleet-a</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-D / [#3445](https://github.com/Jason-Vaughan/TangleClaw/issues/3445)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> public/ui.js; public/style.css; public/bridge-settings-ui.js; test/admin-fleet-and-advisor-ui.test.js (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3472](https://github.com/Jason-Vaughan/TangleClaw/pull/3472) merged as true two-parent commit 00150072b344fd3b1a8476a8f5774d742965d6ab: parent1 3d692703aa06207cd8cefbecd72a9762904b1294, parent2 dual-approved head 6bf1a7c452a8a03d469c3152976d0efe1900d5f2; no squash/rebase. Post-main Tests run 46873065626 completed SUCCESS; INT exchange mx_ZcRggWeEKLTdH8bU is closed. No release/deploy/tag.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v683-W2-B · Live Status</span>
+              <h3>v683-W2-B — Coordinator allowlist/relaunch surfaces in server.js, lib/routes/sessions.js, li</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-D (reallocated from held TC-Lane-B) / [#3455](https://github.com/Jason-Vaughan/TangleClaw/issues/3455) + [#3468](https://github.com/Jason-Vaughan/TangleClaw/issues/3468)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> Coordinator allowlist/relaunch surfaces in server.js, lib/routes/sessions.js, lib/routes/_callers.js, lib/model-switch.js, plus focused sibling-reconfigure and outage-takeover rollback tests. Bundle #3468 because both issues touch lib/model-switch.js. (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3503](https://github.com/Jason-Vaughan/TangleClaw/pull/3503) true-merged as ce24e3635331fa77f0ab8dd0d5a8a25474d35ea4 with exactly ordered parents prior main 99ec45b9d6d85584c32b8b5cad40b11cc7db0134 then dual-reviewed head 1059c573e673f406aa3b5b9bede4801effab1cde; no squash/rebase. PRR-A returned ACCEPT B0/W1/N0, PRR-B returned ACCEPT B0/W1/N1, exact-head Tests run 47001292180 and Vercel succeeded, and Arc A-Gate ACCEPT is comment 7363906879. The shared nonblocking audit-attribution/effort warning is tracked in follow-up [#3504](https://github.com/Jason-Vaughan/TangleClaw/issues/3504). Post-main Tests run 47008540432 completed SUCCESS on the exact merge SHA. Issues #3455 and #3468 are closed; Milestone #139 is closed with 0 open / 10 closed. No release/deploy/tag yet; proceed through the separately governed v6.8.3 release PR.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v683-W2-D · Live Status</span>
+              <h3>v683-W2-D — public/style.css; public/session.css; test/v6-mobile-responsive-layout.test.js; </h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-D / [#3452](https://github.com/Jason-Vaughan/TangleClaw/issues/3452)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> public/style.css; public/session.css; test/v6-mobile-responsive-layout.test.js; approved one-line exception in test/lift-helper.test.js adding v6-mobile-responsive-layout.test.js :: mediaBlocks to the tracked EXCEPTIONS allowlist with the existing CSS-media-block rationale (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3474](https://github.com/Jason-Vaughan/TangleClaw/pull/3474) true-merged at 2026-12-02T13:37:05Z as b4672e6b955329d5a419db9ccd289896fe9383c6 with exactly ordered parents prior main 00150072b344fd3b1a8476a8f5774d742965d6ab then reviewed head 819c52beb47af3b4d3df7ec6e306764c8788aa84; no squash/rebase. Independent Chrome 158 Round 3 at 375x900 passed all four requirements and Rule #277.3 is satisfied. PRR-A returned ACCEPT B0/W0/N2; PRR-B returned ACCEPT B0/W0/N1; exact-head Tests run 46887217199, Vercel, and post-main Tests run 46893419464 succeeded. Arc ruling A683-3474-1 is satisfied; issue #3452 is closed. Nonblocking test-comment/assertion notes remain tracked in open follow-up [#3475](https://github.com/Jason-Vaughan/TangleClaw/issues/3475). No release/deploy/tag; v6.8.3 train remains open.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v683-W3-C · Live Status</span>
+              <h3>v683-W3-C — public/ui.js; public/api-helper.js; catalog-only server.js; test/models-ui-catal</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-A (reallocated from held TC-Lane-C) / [#3441](https://github.com/Jason-Vaughan/TangleClaw/issues/3441)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> public/ui.js; public/api-helper.js; catalog-only server.js; test/models-ui-catalog-and-migration.test.js; rulings A683-3441-1/-2 add lib/master.js, lib/routes/config.js, lib/store.js (DEFAULT_CONFIG only), lib/advisor.js, lib/sessions.js, test/master.test.js, test/api-config.test.js, test/advisor.test.js, and test/sessions.test.js; mechanical live-catalog assertion updates only in test/model-catalog-integrity.test.js and test/engine-picker-gating.test.js (MERGED / POST-MAIN GREEN — COMPLETE. PR [#3498](https://github.com/Jason-Vaughan/TangleClaw/pull/3498) true-merged as 99ec45b9d6d85584c32b8b5cad40b11cc7db0134 with exactly ordered parents prior main 4a3f67d3a870cc80625bd0bde014192988c6fa1a then dual-approved head 0bdb2926c1f4921894e3ca587e8c6dda951dd99d; no squash/rebase. PRR-A returned ACCEPT B0/W1/N0, PRR-B returned ACCEPT B0/W0/N2, exact-head Tests run 46990932834 and Vercel succeeded, and Arc A-Gate ACCEPT is comment 7362062699. PRR-A&#x27;s nonblocking overlapping-catalog stale-response race is tracked in follow-up [#3501](https://github.com/Jason-Vaughan/TangleClaw/issues/3501); local prototype commit 92ead21ef was not pushed. Post-main Tests run 46995197353 completed SUCCESS in 22m24s on the exact merge SHA. The Integrator exchange is closed. Lane A released server.js/public/ui.js, enabling the #3455+#3468 Wave 3 dispatch. No release/deploy/tag.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v684-W1-A · Live Status</span>
+              <h3>v684-W1-A — car/v684-w1-fleet-packs-3497 (Correct the dual-review B1/W1 on exact head e6643d</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-A / tc-lane-a-86d06eb8 / PR [#3502](https://github.com/Jason-Vaughan/TangleClaw/pull/3502)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> car/v684-w1-fleet-packs-3497 (Correct the dual-review B1/W1 on exact head e6643d388da0b2ccafa91cd000d8f5b13af8c02e: remove the stale recommended 10-role roster from large-configurable and correct the stale server.js bundled-spec comment. Blocking correction exchange mx_HnlJ0f11sVQGpXq- remains open; immutable corrected head and dual re-review are required.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v684-W1-B · Live Status</span>
+              <h3>v684-W1-B — car/v684-w1-b-aider-engine-integration (New scripts/tc-aider-agent.py; new lib/a</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-B / tc-lane-b-f4f5e7c3 / [#3434](https://github.com/Jason-Vaughan/TangleClaw/issues/3434) + [#3435](https://github.com/Jason-Vaughan/TangleClaw/issues/3435)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> car/v684-w1-b-aider-engine-integration (New scripts/tc-aider-agent.py; new lib/aider-agent-shim.js; lib/engines.js; focused issue-required tests. Blocking Gate-0 dispatch mx_IJL5w0HSYrsJM2Ab delivered; no edits before clean-base/file-matrix receipt.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v684-W1-C · Live Status</span>
+              <h3>v684-W1-C — car/v684-w1-c-responsive-v6-shell-followup (public/ui.js; public/v6-shell.js; fo</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-C / tc-lane-c-465be5ac / [#3436](https://github.com/Jason-Vaughan/TangleClaw/issues/3436) + [#3475](https://github.com/Jason-Vaughan/TangleClaw/issues/3475)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> car/v684-w1-c-responsive-v6-shell-followup (public/ui.js; public/v6-shell.js; focused responsive/v6-shell tests, including the #3475 follow-up; any adjacent asset requires an explicit Gate-0 ownership request. Blocking Gate-0 dispatch mx_-5CPYoiqCRwf9B1H delivered.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">v684-W1-D · Live Status</span>
+              <h3>v684-W1-D — car/v684-w1-d-control-wake-reliability (Approved surgical ownership includes the</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-D / tc-lane-d-e5aa04d6 / [#3461](https://github.com/Jason-Vaughan/TangleClaw/issues/3461) + [#3462](https://github.com/Jason-Vaughan/TangleClaw/issues/3462) + [#3459](https://github.com/Jason-Vaughan/TangleClaw/issues/3459) + [#3496](https://github.com/Jason-Vaughan/TangleClaw/issues/3496)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> car/v684-w1-d-control-wake-reliability (Approved surgical ownership includes the issue-native control/wake/shared-doc surfaces plus lib/tmux.js, lib/sessions.js, lib/master.js, and focused tests. Do not modify live untracked ~/.tangleclaw/scripts/master-watch.py; build a repo-owned guarded ingress/helper and document live migration. If external migration cannot be completed and verified, #3459 remains Refs, not closed. Blocking exchange mx_bfQlbUPARXbPOkfX remains open for final branch/head/result handoff.)<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> 
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">v680-W1-B · Live Status</span>
+              <h3>v680-W1-B — feat/v680-w1-b-tanglelens-engine-routes-3428 (lib/tanglelens-engine.js (new); li</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-B / tc-lane-b-84508693 (Grok 4.7) / [#3428](https://github.com/Jason-Vaughan/TangleClaw/issues/3428)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> feat/v680-w1-b-tanglelens-engine-routes-3428 (lib/tanglelens-engine.js (new); lib/tanglelens-routes.js (new); server.js (route mount only); test/tanglelens-engine.test.js (new))<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> MERGED — PR [#3437](https://github.com/Jason-Vaughan/TangleClaw/pull/3437) @ ec1a9944; true merge 83b15e0a (parents fac201b3 + ec1a9944) at 2026-12-01T04:44:10Z; exact-head CI SUCCESS; dual R-Gate PASS (A: B0/W0/N0; B: B0/W0/N1); Arc A-Gate/Gate-3 PASS; post-merge main CI 46577877829 SUCCESS; one Kaizen note
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">v680-W1-C · Live Status</span>
+              <h3>v680-W1-C — feat/v680-w1-c-v6-reports-tanglelens-copilot-3429 (public/v6-shell.js; public/v6</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-C / tc-lane-c-e01f6431 (Codex), bounded rescue TC-Lane-B / [#3429](https://github.com/Jason-Vaughan/TangleClaw/issues/3429)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> feat/v680-w1-c-v6-reports-tanglelens-copilot-3429 (public/v6-shell.js; public/v6.css; test/v6-tanglelens-copilot.test.js (new))<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> MERGED — PR [#3439](https://github.com/Jason-Vaughan/TangleClaw/pull/3439) exact head ae7198a8 true-merged as ed5a0fd1 with parents 83b15e0a + ae7198a8 at 2026-12-01T07:00:54Z. All reviews, CI, and final 29/29 Chrome proof passed
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">v680-W1-D · Live Status</span>
+              <h3>v680-W1-D — feat/v680-w1-d-tanglelens-dual-monitor-stage-3430 (public/tanglelens-stage.js (n</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-D / tc-lane-d-2f80aaf2 (Grok 4.7) / [#3430](https://github.com/Jason-Vaughan/TangleClaw/issues/3430)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> feat/v680-w1-d-tanglelens-dual-monitor-stage-3430 (public/tanglelens-stage.js (new); public/tanglelens-stage.css (new); public/index.html (script/style tags only); test/tanglelens-stage.test.js (new))<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> MERGED / FINAL MAIN CI PASS — PR [#3438](https://github.com/Jason-Vaughan/TangleClaw/pull/3438) exact head 590fbf00 true-merged as 50adb5e5 with parents ed5a0fd1 + 590fbf00 at 2026-12-01T07:01:16Z. All reviews, branch CI, and clean Chrome proof passed; combined main CI 46595005498 SUCCESS. Keyboard access is kz-v680-03-lp114
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">v681-W1-B · Live Status</span>
+              <h3>v681-W1-B — feat/v681-w1-b-tanglelens-live-qa-3431 (lib/tanglelens-qa.js (new); lib/tanglele</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-B / tc-lane-b-84508693 (Grok 4.7) / [#3431](https://github.com/Jason-Vaughan/TangleClaw/issues/3431)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> feat/v681-w1-b-tanglelens-live-qa-3431 (lib/tanglelens-qa.js (new); lib/tanglelens-routes.js; server.js (exact public /qa/:code dispatch/auth-gate carve-out only); lib/launch-binding-guard.js (exact public submit exception only); test/tanglelens-qa.test.js (new); test/tanglelens-engine.test.js (route inventory only); test/launch-binding-routes.test.js (exception inventory only))<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> LANDED — PR #3448 exact reviewed head 1632eaa9 passed dual R-Gate, Arc focused/Medium/Testament evidence, exact-head CI, and governed candidate CI; true merge f2782832 landed on main with parents 8d1ca416 + 1632eaa9. Post-main CI run 46623409603 passed in 20m31s.
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">v681-W1-C · Live Status</span>
+              <h3>v681-W1-C — feat/v681-w1-c-tanglelens-presenter-qa-3432 (public/v6-shell.js (presenter integ</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>RESCUE: TC-Lane-B / tc-lane-b-84508693 (Grok 4.7); original TC-Lane-C dispatch canceled after &gt;30m supported-wake failure and operator escalation / [#3432](https://github.com/Jason-Vaughan/TangleClaw/issues/3432)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> feat/v681-w1-c-tanglelens-presenter-qa-3432 (public/v6-shell.js (presenter integration hooks only); public/tanglelens-presenter-qa.js (new); test/tanglelens-presenter-qa.test.js (new))<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> LANDED — PR #3449 final reviewed head 11edd751 passed dual final R-Gate (A: B0/W1/N0, B: B0/W1/N0; sole shared warning: existing full-stage RMW race), focused 56/56, tier small 345 / medium 210 / large 355, Testament small 9691 pass/2 skip, exact-head CI 46637555571, and governed candidate 9f610b26 CI 46640365306. True merge 8478ced5 landed with parents 3ebd6d7c + 11edd751; post-main run 46643782019 passed.
+          </p>
+        </div>
+        <div class="wave-card" data-tags="w1 w2 w3 live">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">v681-W1-D · Live Status</span>
+              <h3>v681-W1-D — feat/v681-w1-d-tanglelens-stage-qa-preset-3433 (public/tanglelens-stage.js; publ</h3>
+            </div>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
+              <div>Lane: <code>TC-Lane-D / tc-lane-d-2f80aaf2 (Grok 4.7) / [#3433](https://github.com/Jason-Vaughan/TangleClaw/issues/3433)</code></div>
+              <div>Updated: <code>2026-12-03 02:33:34 UTC</code></div>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
+            <strong>Scope &amp; Files:</strong> feat/v681-w1-d-tanglelens-stage-qa-preset-3433 (public/tanglelens-stage.js; public/tanglelens-stage.css; test/tanglelens-stage-qa.test.js (new))<br/>
+            <strong>Current Gate &amp; Wave Status:</strong> LANDED — PR #3447 exact reviewed head 83bb83a7 passed dual R-Gate, exact-head CI, and governed candidate aad7dad9 run 46627165667; true merge 3ebd6d7c landed with parents f2782832 + 83bb83a7. Post-main run 46631349233 passed in 14m29s.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="next-sprint">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 07 · Active Sprint Guardrails &amp; Wave Reset Protocol</span>
+          <h2 class="section-title">6 Enforced Operational Guardrails During Sprint v6.8.4</h2>
+        </div>
+      </div>
+      <div class="grid-3">
+        <div class="subcard">
+          <span class="pillar-num">GUARDRAIL 01 · PER-VERSION CHARTER CO-SIGN (A494–A498)</span>
+          <h4>Dedicated Version Charter Co-Signed by PM &amp; Architect at Gate 0</h4>
+          <p>Every leg of the <code>v5.57.0 → v5.61.0</code> train starts from a co-signed charter on verified <code>main</code> HEAD.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">GUARDRAIL 02 · INTER-WAVE SESSION RESET (RULE #291 CL. 5)</span>
+          <h4>Finalize &amp; Relaunch Active Lanes Between Waves</h4>
+          <p>After a wave merges and branches are deleted on clean <code>main</code>, active Builder/PRR lanes run <code>tc finalize</code> + fresh launch so context never over-compacts.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">GUARDRAIL 03 · LIVE ROADMAP &amp; SPRINT REPORT AUTO-SYNC</span>
+          <h4>Update LANE_QUEUE.md at Every Dispatch, PR Open &amp; Merge</h4>
+          <p>Every wave transition in <code>LANE_QUEUE.md</code> immediately updates both the Roadmap Board and this live Sprint Report.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">GUARDRAIL 04 · SUBSYSTEM SIBLING TEST EXECUTION</span>
+          <h4>Run All Touched Subsystem Tests Locally Before Push</h4>
+          <p>Builders run all sibling tests for touched modules before pushing PR heads or review fixes.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">GUARDRAIL 05 · SINGLE HOST SUITE_SLOT COORDINATION</span>
+          <h4>One Full Local Suite at a Time via TC-Lane-INT</h4>
+          <p>Builders run targeted/staged tests while <code>TC-Lane-INT</code> serializes full pre-deploy local suite runs under <code>SUITE_SLOT</code>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">GUARDRAIL 06 · THREE HONEST FINISH LINES AT W4-REL</span>
+          <h4>Code Released, Production Updated &amp; Feature Activated</h4>
+          <p>Release status documents report each finish line honestly with exact commit SHAs, backup hashes, and live readback receipts.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+        <div>
+          <strong>TangleClaw Sprint v6.8.4 Live Progress &amp; Telemetry Report</strong> · Auto-Synced by <code>sync-live-sprint.py</code> (2026-12-03 02:33:34 UTC)
+        </div>
+        <div>
+          <a href="../" style="color:var(--accent2);">← All Sprint Reports</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+  <script>
+    (function () {
+      const buttons = document.querySelectorAll('.filter-btn');
+      const search = document.getElementById('waveSearch');
+      const cards = document.querySelectorAll('.wave-card');
+      let currentFilter = 'all';
+
+      function applyFilters() {
+        const q = (search && search.value ? search.value : '').trim().toLowerCase();
+        cards.forEach(function (card) {
+          const cardTags = (card.getAttribute('data-tags') || '').split(/\s+/);
+          const cardSearch = (card.getAttribute('data-search') || '') + ' ' + card.innerText.toLowerCase();
+          const rows = card.querySelectorAll('tbody tr[data-row-tags]');
+          if (rows.length > 0) {
+            let visibleRows = 0;
+            rows.forEach(function (row) {
+              const rTags = (row.getAttribute('data-row-tags') || '').split(/\s+/);
+              const rText = ((row.getAttribute('data-row-search') || '') + ' ' + row.innerText).toLowerCase();
+              const matchTag = currentFilter === 'all' || rTags.indexOf(currentFilter) !== -1 || cardTags.indexOf(currentFilter) !== -1 && currentFilter.indexOf('wave-') === 0;
+              const matchSearch = !q || rText.indexOf(q) !== -1;
+              if (matchTag && matchSearch) {
+                row.style.display = '';
+                visibleRows++;
+              } else {
+                row.style.display = 'none';
+              }
+            });
+            card.style.display = visibleRows > 0 ? '' : 'none';
+          } else {
+            const matchTag = currentFilter === 'all' || cardTags.indexOf(currentFilter) !== -1;
+            const matchSearch = !q || cardSearch.indexOf(q) !== -1;
+            card.style.display = (matchTag && matchSearch) ? '' : 'none';
+          }
+        });
+      }
+
+      buttons.forEach(function (btn) {
+        btn.removeAttribute('onclick');
+        btn.addEventListener('click', function () {
+          buttons.forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          currentFilter = btn.getAttribute('data-filter') || 'all';
+          applyFilters();
+        });
+      });
+
+      if (search) {
+        search.removeAttribute('oninput');
+        search.addEventListener('input', applyFilters);
+      }
+
+      window.filterWaves = function (tag, btn) {
+        buttons.forEach(function (b) { b.classList.remove('active'); });
+        if (btn) btn.classList.add('active');
+        currentFilter = tag || 'all';
+        applyFilters();
+      };
+      window.searchWaves = function () { applyFilters(); };
+    })();
+  </script>
+</body>
+</html>
