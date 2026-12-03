@@ -845,6 +845,71 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
   // net for #3175's `lib/native-sprint-tracker.js` and
   // `lib/routes/sprint-wave-routes.js` changes.
   describe('Sprint Waves & Reports routes (#2644, #3175)', () => {
+    // #3465 (PRR-A/PRR-B on PR #3530): through the PRODUCTION resolver, a named
+    // project/group/fleet that does not resolve to a real, matching entity must
+    // read no source at all -- in particular not the GLOBAL LANE_QUEUE.md, which
+    // an unknown group or fleet used to fall through to.
+    describe('a named scope that does not resolve reads no source (#3465)', () => {
+      const QUEUE = [
+        '# LANE_QUEUE — Active Sprint `v9.9.9`',
+        '',
+        '| Car | Lane / workspace | Scope | Branch / immutable head | State |',
+        '| --- | --- | --- | --- | --- |',
+        '| `v999-W1-X` | `TC-Lane-X` | [#1](https://x/1) | `car/v999-x` | **IN PROGRESS** |'
+      ].join('\n');
+
+      /** Run fn with the global queue pointed at a real fixture, counting reads of it. */
+      async function withQueueFixture(fn) {
+        const queuePath = path.join(tempDir, 'global-LANE_QUEUE.md');
+        fs.writeFileSync(queuePath, QUEUE);
+        const prev = process.env.TANGLECLAW_LANE_QUEUE_PATH;
+        process.env.TANGLECLAW_LANE_QUEUE_PATH = queuePath;
+        const realRead = fs.readFileSync;
+        let reads = 0;
+        fs.readFileSync = function (p, ...rest) {
+          if (String(p) === queuePath) reads += 1;
+          return realRead.call(this, p, ...rest);
+        };
+        try {
+          return await fn(() => reads);
+        } finally {
+          fs.readFileSync = realRead;
+          if (prev === undefined) delete process.env.TANGLECLAW_LANE_QUEUE_PATH;
+          else process.env.TANGLECLAW_LANE_QUEUE_PATH = prev;
+        }
+      }
+
+      it('control: the unscoped operator read DOES read the fixture queue (so the assertions below can fail)', async () => {
+        await withQueueFixture(async (reads) => {
+          const res = await get('/api/sprint-waves');
+          assert.equal(res.statusCode, 200, res.body);
+          assert.ok(reads() > 0, 'the fixture was read');
+          assert.deepEqual(json(res).waves, [['v999-W1-X']]);
+        });
+      });
+
+      for (const query of ['?projectId=99999', '?groupId=no-such-group', '?fleetId=no-such-fleet', '?projectId=99999&groupId=no-such-group']) {
+        it(`GET /api/sprint-waves${query} answers an unresolved empty sprint and never reads the queue`, async () => {
+          await withQueueFixture(async (reads) => {
+            const res = await get(`/api/sprint-waves${query}`);
+            assert.equal(res.statusCode, 200, res.body);
+            const body = json(res);
+            assert.equal(body.scopeResolved, false);
+            assert.deepEqual(body.waves, []);
+            assert.equal(reads(), 0, 'the global LANE_QUEUE.md was never read');
+          });
+        });
+      }
+
+      it('GET /api/sprint-reports/current?groupId=no-such-group is 404 and never reads the queue', async () => {
+        await withQueueFixture(async (reads) => {
+          const res = await get('/api/sprint-reports/current?groupId=no-such-group');
+          assert.equal(res.statusCode, 404, res.body);
+          assert.equal(reads(), 0);
+        });
+      });
+    });
+
     it('GET /api/sprint-waves answers 200 with no live wave runs yet, open to any caller', async () => {
       // roadmapSyncStatus itself is NOT asserted either way here: whether it
       // appears depends on whether THIS machine happens to have the real
