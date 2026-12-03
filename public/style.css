@@ -7437,3 +7437,110 @@ p.v6-history-secret {
   border-radius: var(--radius-btn);
   margin-bottom: 6px;
 }
+
+/* ── Settings modal tabs: Fleet & Authority, inherited rules (#3463) ── */
+.fleet-authority-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fleet-authority-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #333);
+  border-radius: var(--radius-btn);
+}
+.fleet-authority-name { font-weight: 600; }
+.fleet-authority-role { flex: 1 1 200px; margin: 0; }
+.fleet-authority-role.is-error,
+.fleet-settings-section .is-error { color: var(--danger); }
+.inherited-rules-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.inherited-rules-layer {
+  border: 1px solid var(--border, #333);
+  border-radius: var(--radius-btn);
+  padding: 6px 10px;
+}
+.inherited-rules-layer > summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.92em;
+}
+.inherited-rules-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow-y: auto;
+  font-size: 0.85em;
+  margin: 8px 0 0;
+}
+.inherited-rules-list { margin: 8px 0 0; padding-left: 20px; font-size: 0.9em; }
+.settings-ports-list { margin: 4px 0 0; padding-left: 20px; }
+
+/* ── Fleet Settings panel (#3463) ── */
+.modal-content.fleet-settings-modal {
+  max-width: 880px;
+  width: 94%;
+}
+.fleet-settings-error {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  border-radius: var(--radius-btn);
+  padding: 8px 12px;
+  margin-bottom: 12px;
+}
+.fleet-settings-section {
+  border-top: 1px solid var(--border, #333);
+  padding-top: 10px;
+  margin-top: 12px;
+}
+.fleet-settings-section h4 { margin: 0 0 6px; font-size: 0.95em; }
+.fleet-chain-grid,
+.fleet-bulk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+.fleet-roster-scroll { overflow-x: auto; margin-top: 6px; }
+.fleet-roster-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88em;
+}
+.fleet-roster-table th,
+.fleet-roster-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border, #333);
+  white-space: nowrap;
+}
+.fleet-rules-list { margin: 6px 0 8px; padding-left: 20px; }
+.fleet-rule-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.fleet-rule-text { white-space: pre-wrap; word-break: break-word; flex: 1 1 auto; }
+.fleet-settings-status { min-height: 1.2em; margin-top: 10px; font-size: 0.9em; }
+@media (max-width: 600px) {
+  .modal-content.fleet-settings-modal { width: 100%; max-height: 100vh; border-radius: 0; padding: 14px; }
+  .fleet-authority-row .btn { width: 100%; }
+}

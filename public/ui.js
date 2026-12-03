@@ -2263,13 +2263,68 @@ function openSettings(name, options) {
   // dynamic string, so dropping this heading would have silently dropped
   // that fix's own guarantee.
   const settingsCard = (title, category, bodyHtml) => `
-    <section class="ps-category-section" data-ps-category="${category}" hidden>
+    <section id="psPanel-${category}" role="tabpanel" aria-labelledby="${PS_RAIL_IDS[category]}" tabindex="0" class="ps-category-section" data-ps-category="${category}" hidden>
       <h4 style="margin:0 0 10px; font-size:0.95em; text-transform:uppercase; letter-spacing:0.03em; opacity:0.75;">${esc(title)}</h4>
       ${bodyHtml}
     </section>`;
 
   document.getElementById('settingsBody').innerHTML = `
-      ${settingsCard('Identity & Workspace Paths', 'identity', `
+      ${settingsCard('AI Engine, Model & Effort — Launch Mode', 'engine', `
+        <div class="form-group">
+          <label class="form-label" for="settingsEngine">Engine</label>
+          <select class="form-select" id="settingsEngine">${engineOpts}</select>
+          <div class="form-hint">Takes effect on next session launch</div>
+          <div id="settingsGeneratedConfigContainer"></div>
+        </div>
+        <div id="settingsModelEffortContainer"></div>
+        <div id="settingsAiderContainer"></div>
+        <div id="settingsLaunchModeContainer"></div>
+        <div class="settings-toggles-grid">
+          <div id="settingsSilentPrimeContainer"></div>
+          <div class="form-group">
+            <label class="gs-toggle-label">
+              <span>Enable Medusa session comms</span>
+              <input type="checkbox" id="settingsMedusa" ${initialMedusaChecked ? 'checked' : ''}>
+              <span class="toggle-switch"></span>
+            </label>
+            <div class="form-hint">Auto-start this project's sessions on the Medusa switchboard so inbound messages badge in the banner without a manual toggle. Off by default; the banner control is always available as a per-session override.</div>
+          </div>
+          <div id="settingsMedusaWakeContainer"></div>
+        </div>`)}
+      ${settingsCard('Fleet & Authority', 'fleet', `
+        <div class="form-group">
+          <label class="form-label">Role &amp; authority</label>
+          <div class="form-hint" id="settingsRoleBadge">
+            ${project.fleetCoordinator ? 'Fleet Coordinator' : 'Standard project'}
+            ${project.decisionAuthorityPolicy ? ` &middot; decision authority: <code>${esc(project.decisionAuthorityPolicy)}</code>` : ''}
+            ${project.medusaEnabled ? ' &middot; Medusa comms enabled' : ''}
+          </div>
+        </div>
+        <div id="settingsFleetAuthority">${renderFleetAuthoritySection(project)}</div>
+        <div class="form-group" id="settingsSiblingAuthority">
+          <div class="form-label">Coordinator sibling authority</div>
+          <div class="form-hint">A verified Fleet Coordinator may change its sibling seats' settings and relaunch them at a chunk boundary (#3455). That authority comes from the fleet's governed policy and the coordinator's verification, not from a setting on this page.</div>
+        </div>`)}
+      ${settingsCard('Rules & Wrap', 'rules', `
+        <div id="settingsInheritedRules">${renderInheritedRulesStack(project)}</div>
+        ${renderProjectRulesSection(project)}
+        <div class="settings-toggles-grid">
+          <div class="form-group">
+            <label class="form-label" for="settingsReleaseMode">Release mode</label>
+            <select class="form-select" id="settingsReleaseMode">${releaseModeOpts}</select>
+            <div class="form-hint">Whether a wrap cuts a release: promote CHANGELOG <code>[Unreleased]</code> and bump the project's semver — from the Version file path setting if set, otherwise <code>version.json</code> then <code>package.json</code>. <strong>Agent</strong> cuts when the release checks pass (entries in <code>[Unreleased]</code>, the active build plan finished), holds mid-plan, and asks when it can't tell. <strong>Operator</strong> stops any wrap that has a release to cut at the version bump, for you to choose Cut or Hold. <strong>Off</strong> never cuts, for projects that manage their own versioning. The wrap dialog's Release choice overrides Agent and Operator for one wrap.</div>
+            ${releaseOwnerHint}
+          </div>
+          <div class="form-group">
+            <label class="gs-toggle-label">
+              <span>Keep the session running after a wrap</span>
+              <input type="checkbox" id="settingsWrapKeepRunning" ${initialKeepRunningChecked ? 'checked' : ''}>
+              <span class="toggle-switch"></span>
+            </label>
+            <div class="form-hint">What a wrap does to this project's session when it completes, if whoever started it did not choose: another session, the Project Manager or a script. On, the session keeps running; off, the wrap ends it. The wrap dialog starts from this setting and can override it for one wrap. A wrap that stops, fails or is cancelled always leaves the session running.</div>
+          </div>
+        </div>`)}
+      ${settingsCard('Advanced', 'advanced', `
         <div class="form-group">
           <label class="form-label" for="settingsName">Name</label>
           <input type="text" class="form-input" id="settingsName" value="${esc(name)}"
@@ -2292,54 +2347,11 @@ function openSettings(name, options) {
           <input type="text" class="form-input" id="settingsVersionFilePath" placeholder="version.json" value="${esc(project.versionFilePath || '')}">
           <div class="form-hint">Leave blank to probe <code>version.json</code>, then <code>package.json</code>. Set this when the file has a different name or case (e.g. <code>VERSION.json</code>) — the probe only tests the lowercase name, so on a case-sensitive filesystem it would otherwise miss and bump <code>package.json</code> instead. Must be a relative path inside the project.</div>
         </div>
-        <div class="form-group">
-          <label class="form-label">Role &amp; authority</label>
-          <div class="form-hint" id="settingsRoleBadge">
-            ${project.fleetCoordinator ? 'Fleet Coordinator' : 'Standard project'}
-            ${project.decisionAuthorityPolicy ? ` &middot; decision authority: <code>${esc(project.decisionAuthorityPolicy)}</code>` : ''}
-            ${project.medusaEnabled ? ' &middot; Medusa comms enabled' : ''}
-          </div>
-        </div>`)}
-      ${settingsCard('AI Engine, Model & Effort — Launch Mode', 'engine', `
-        <div class="form-group">
-          <label class="form-label" for="settingsEngine">Engine</label>
-          <select class="form-select" id="settingsEngine">${engineOpts}</select>
-          <div class="form-hint">Takes effect on next session launch</div>
-          <div id="settingsGeneratedConfigContainer"></div>
-        </div>
-        <div id="settingsModelEffortContainer"></div>
-        <div id="settingsAiderContainer"></div>
-        <div id="settingsLaunchModeContainer"></div>`)}
-      ${settingsCard('Switchboard, Wake & Governance Controls', 'governance', `
         <div class="settings-toggles-grid">
-          <div id="settingsSilentPrimeContainer"></div>
           <div id="settingsFeatureIndexContainer"></div>
           <div id="settingsProjectMapContainer"></div>
           <div id="settingsEvalAuditContainer"></div>
-          <div class="form-group">
-            <label class="form-label" for="settingsReleaseMode">Release mode</label>
-            <select class="form-select" id="settingsReleaseMode">${releaseModeOpts}</select>
-            <div class="form-hint">Whether a wrap cuts a release: promote CHANGELOG <code>[Unreleased]</code> and bump the project's semver — from the Version file path setting if set, otherwise <code>version.json</code> then <code>package.json</code>. <strong>Agent</strong> cuts when the release checks pass (entries in <code>[Unreleased]</code>, the active build plan finished), holds mid-plan, and asks when it can't tell. <strong>Operator</strong> stops any wrap that has a release to cut at the version bump, for you to choose Cut or Hold. <strong>Off</strong> never cuts, for projects that manage their own versioning. The wrap dialog's Release choice overrides Agent and Operator for one wrap.</div>
-            ${releaseOwnerHint}
-          </div>
-          <div class="form-group">
-            <label class="gs-toggle-label">
-              <span>Enable Medusa session comms</span>
-              <input type="checkbox" id="settingsMedusa" ${initialMedusaChecked ? 'checked' : ''}>
-              <span class="toggle-switch"></span>
-            </label>
-            <div class="form-hint">Auto-start this project's sessions on the Medusa switchboard so inbound messages badge in the banner without a manual toggle. Off by default; the banner control is always available as a per-session override.</div>
-          </div>
-          <div id="settingsMedusaWakeContainer"></div>
           <div id="settingsSubagentParallelizationContainer"></div>
-          <div class="form-group">
-            <label class="gs-toggle-label">
-              <span>Keep the session running after a wrap</span>
-              <input type="checkbox" id="settingsWrapKeepRunning" ${initialKeepRunningChecked ? 'checked' : ''}>
-              <span class="toggle-switch"></span>
-            </label>
-            <div class="form-hint">What a wrap does to this project's session when it completes, if whoever started it did not choose: another session, the Project Manager or a script. On, the session keeps running; off, the wrap ends it. The wrap dialog starts from this setting and can override it for one wrap. A wrap that stops, fails or is cancelled always leaves the session running.</div>
-          </div>
           <div class="form-group">
             <label class="gs-toggle-label">
               <span>Accept the folder-trust dialog at launch</span>
@@ -2362,8 +2374,8 @@ function openSettings(name, options) {
             ${provenanceSetting.warning ? `<div class="form-hint" style="color:var(--danger)">${esc(provenanceSetting.warning)}</div>` : ''}
             <div class="form-hint">Adds one comment line naming this project to the files TangleClaw writes whole and keeps private: the session prime and re-entry notes (while silent prime is on), the UI wrap advisory, and a <code>.codex.yaml</code> or <code>.aider.conf.yml</code> that git ignores. It never touches <code>CLAUDE.md</code>, <code>AGENTS.md</code>, a config file git does not ignore, or any other file you own, so on an engine with no config file (OpenClaw) only the files in <code>.tangleclaw/</code> carry it. Off by default. Leave the line blank for the default; <code>{project}</code> and <code>{engine}</code> are the only placeholders. A change reaches each file the next time TangleClaw regenerates it — usually the next session launch — not when you save.</div>
           </div>
-        </div>`)}
-    ${renderProjectRulesSection(project)}`;
+        </div>
+        ${renderAdvancedReadOnlySection(project)}`)}`;
 
   _psShowCategory(PS_CATEGORIES[0]);
   _psWireCategoryRail();
@@ -2442,6 +2454,10 @@ function openSettings(name, options) {
   // CC-6 (#381): populate the per-project rule lists (async) once the
   // modal markup is in the DOM. project.id is the DB id the API scopes on.
   loadProjectRules(project.id, project.name);
+  // #3463: the Fleet & Authority tab's chain roles and the Rules & Wrap tab's
+  // inherited layers, read after the markup is in place, same as the rules.
+  loadFleetAuthority(project);
+  loadInheritedGlobalRules();
 
   // Re-render on engine dropdown change (chunk 3 polish — Critic Mn5). Without
   // this, switching the dropdown to an engine that lacks supportsSilentPrime
@@ -3379,12 +3395,20 @@ function closeSettings() {
 // public/style.css). No hash deep-link for this one: the modal opens by
 // project name, not by URL, and `#settings/...` is already Global Settings'
 // own hash prefix.
-const PS_CATEGORIES = ['identity', 'engine', 'governance'];
+// #3463: four tabs, in rail order: Engine & Launch, Fleet & Authority (the
+// seat's place in its fleets, up top rather than buried below the rules),
+// Rules & Wrap (the inherited-rules stack, then this project's or seat's own
+// rules and the wrap settings), and Advanced (identity, paths and the
+// rarely-changed toggles).
+const PS_CATEGORIES = ['engine', 'fleet', 'rules', 'advanced'];
+/** Each tab's rail button id in `public/index.html`, which labels its panel. */
+const PS_RAIL_IDS = { engine: 'psRailEngine', fleet: 'psRailFleet', rules: 'psRailRules', advanced: 'psRailAdvanced' };
 let psActiveCategory = PS_CATEGORIES[0];
 
 /**
  * Show the one `.ps-category-section[data-ps-category="category"]` and hide
- * the other two; mark the matching rail button active (#3346).
+ * the others; mark the matching rail tab selected (#3346; four tabs with tab
+ * semantics since #3463).
  * @param {string} category
  */
 function _psShowCategory(category) {
@@ -3393,11 +3417,31 @@ function _psShowCategory(category) {
   document.querySelectorAll('.ps-category-section').forEach((section) => {
     section.hidden = section.getAttribute('data-ps-category') !== cat;
   });
+  // #3463: the rail is a tablist, so the active tab is `aria-selected` and is
+  // the one tab in the Tab order (roving tabindex; arrows move between tabs).
   document.querySelectorAll('.ps-category-rail-item').forEach((item) => {
     const isActive = item.getAttribute('data-ps-category') === cat;
     item.classList.toggle('is-active', isActive);
-    item.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    item.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    item.setAttribute('tabindex', isActive ? '0' : '-1');
   });
+}
+
+/**
+ * The tab a rail key press moves to (#3463): Up/Left and Down/Right step
+ * through the tabs, wrapping; Home and End jump to the first and last.
+ * @param {string} current - The focused tab's category.
+ * @param {string} key - `KeyboardEvent.key`.
+ * @returns {string|null} The category to move to, or null for any other key.
+ */
+function _psCategoryForKey(current, key) {
+  const i = PS_CATEGORIES.indexOf(current);
+  const n = PS_CATEGORIES.length;
+  if (key === 'ArrowDown' || key === 'ArrowRight') return PS_CATEGORIES[(i + 1) % n];
+  if (key === 'ArrowUp' || key === 'ArrowLeft') return PS_CATEGORIES[(i - 1 + n) % n];
+  if (key === 'Home') return PS_CATEGORIES[0];
+  if (key === 'End') return PS_CATEGORIES[n - 1];
+  return null;
 }
 
 // Click wiring for #settingsCategoryRail (#3346). Its buttons are static
@@ -3411,6 +3455,15 @@ function _psWireCategoryRail() {
   _psRailWired = true;
   document.querySelectorAll('.ps-category-rail-item').forEach((item) => {
     item.addEventListener('click', () => _psShowCategory(item.getAttribute('data-ps-category')));
+    // A property handler, so wiring stays one listener per tab (#3463).
+    item.onkeydown = (e) => {
+      const next = _psCategoryForKey(item.getAttribute('data-ps-category'), e.key);
+      if (!next) return;
+      e.preventDefault();
+      _psShowCategory(next);
+      const tab = document.getElementById(PS_RAIL_IDS[next]);
+      if (tab) tab.focus();
+    };
   });
 }
 
@@ -3467,6 +3520,588 @@ function renderStartupRulesWarning(engineId, projectEngine) {
 }
 
 /**
+ * Whether a project is a seat in at least one fleet: a member of a project
+ * group, which is the roster `lib/routes/v6-fleets.js` governs (#3463). The
+ * Rules & Wrap tab calls its own rules "Seat Rules" for one, "Project Rules"
+ * otherwise.
+ * @param {object} project - An enriched project from `state.projects`.
+ * @returns {boolean}
+ */
+function isFleetSeat(project) {
+  return Boolean(project && Array.isArray(project.groups) && project.groups.length > 0);
+}
+
+/**
+ * The Fleet & Authority tab's fleet list (#3463): one row per fleet this seat
+ * belongs to, each with its "⚙ Fleet Settings" button and a slot that
+ * `loadFleetAuthority` fills with the seat's place in that fleet's decider
+ * chain once the fleet's settings are read.
+ * @param {object} project - An enriched project.
+ * @returns {string} HTML.
+ */
+function renderFleetAuthoritySection(project) {
+  if (!isFleetSeat(project)) {
+    return '<div class="form-group"><div class="form-label">Fleets</div>'
+      + '<div class="form-hint" id="settingsFleetNone">This project is not a seat in any fleet, so it has no fleet decider chain or inherited fleet rules.</div></div>';
+  }
+  const rows = project.groups.map((g) => `
+      <li class="fleet-authority-row" data-group-id="${esc(g.id)}">
+        <span class="fleet-authority-name">${esc(g.name || g.id)}</span>
+        <span class="form-hint fleet-authority-role" id="settingsFleetRole-${esc(g.id)}" aria-live="polite">Reading the decider chain…</span>
+        <button type="button" class="btn btn-small" data-action="open-fleet-settings" data-group-id="${esc(g.id)}">⚙ Fleet Settings</button>
+      </li>`).join('');
+  return `
+    <div class="form-group">
+      <div class="form-label">Fleets</div>
+      <div class="form-hint">This seat's place in each fleet's Decider &amp; Chat Delegate succession chain. Change the chain, the failover policy and the fleet rules in that fleet's settings.</div>
+      <ul class="fleet-authority-list">${rows}</ul>
+    </div>`;
+}
+
+/**
+ * Describe one seat's place in a fleet's succession chain, from the settings
+ * `GET /api/v6/fleets/:groupId/settings` returns (#3460, #3463).
+ * @param {number} projectId - The seat's project id.
+ * @param {{settings: object, effectiveChain: number[], stale: number[]}} read - The settings read.
+ * @returns {string} Plain text.
+ */
+function describeSeatSuccessionRole(projectId, read) {
+  const settings = (read && read.settings) || {};
+  const backups = Array.isArray(settings.backupDeciderIds) ? settings.backupDeciderIds : [];
+  const policy = settings.failoverPolicy === 'auto-when-offline-or-rotating'
+    ? 'failover: automatic when offline or rotating' : 'failover: manual';
+  let role;
+  if (settings.primaryDeciderId === projectId) role = 'Primary Decider';
+  else if (backups[0] === projectId) role = 'Backup #1';
+  else if (backups[1] === projectId) role = 'Backup #2';
+  else role = settings.primaryDeciderId == null ? 'No decider named for this fleet' : 'Not in the decider chain';
+  const parts = [role];
+  if (settings.batonHolderId === projectId) parts.push('holds the baton now');
+  if (Array.isArray(read && read.stale) && read.stale.includes(projectId)) parts.push('no longer on the roster');
+  parts.push(policy);
+  return parts.join(' · ');
+}
+
+/**
+ * Read one fleet's settings for the Settings modal and the Fleet Settings
+ * panel. `null` on any failure, with the server's own message in
+ * `api.lastError`: a failed read is never shown as an empty chain.
+ * @param {string} groupId
+ * @returns {Promise<object|null>}
+ */
+async function fetchFleetSettings(groupId) {
+  // The route asks the same operator proof of this read as of its writes
+  // (`lib/routes/v6-fleets.js`): the page token on an install with no login,
+  // and the CSRF token on a signed-in one, which `api()` adds only to writes.
+  const headers = await tcOperatorProofHeaders(api);
+  const csrf = tcCsrfToken();
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  return api(`/api/v6/fleets/${encodeURIComponent(groupId)}/settings`, { headers });
+}
+
+/**
+ * Send a fleet governance write with the operator proof the routes require
+ * (#3463): on an install with no login, `apiMutate` alone sends no page token.
+ * @param {string} url
+ * @param {string} method
+ * @param {object} body
+ * @returns {Promise<object|null>}
+ */
+async function fleetGovernanceWrite(url, method, body) {
+  return api(url, { method, headers: await tcOperatorProofHeaders(api), body: JSON.stringify(body) });
+}
+
+/**
+ * Fill each fleet row's role slot (#3463). A failed read says it failed and
+ * why, never "not in the chain".
+ * @param {object} project - An enriched project.
+ * @returns {Promise<void>}
+ */
+async function loadFleetAuthority(project) {
+  if (!isFleetSeat(project)) return;
+  await Promise.all(project.groups.map(async (g) => {
+    const read = await fetchFleetSettings(g.id);
+    const slot = document.getElementById(`settingsFleetRole-${g.id}`);
+    if (!slot) return;
+    if (!read) {
+      slot.textContent = `Decider chain unavailable: ${api.lastError || 'the read failed'}`;
+      slot.classList.add('is-error');
+      return;
+    }
+    slot.textContent = describeSeatSuccessionRole(project.id, read);
+    const fleetRules = document.getElementById(`settingsFleetRules-${g.id}`);
+    if (fleetRules) fleetRules.innerHTML = renderFleetRulesReadOnly(read.settings && read.settings.fleetRules);
+  }));
+}
+
+/**
+ * Read-only list of a fleet's inherited rules (#3463).
+ * @param {string[]|undefined} rules
+ * @returns {string} HTML.
+ */
+function renderFleetRulesReadOnly(rules) {
+  if (!Array.isArray(rules) || !rules.length) return '<div class="form-hint">This fleet has no fleet rules.</div>';
+  return `<ol class="inherited-rules-list">${rules.map((r) => `<li>${esc(r)}</li>`).join('')}</ol>`;
+}
+
+/**
+ * The Rules & Wrap tab's read-only inheritance stack (#3463): Global Rules,
+ * then, for a fleet seat, each fleet's rules, each with a jump link to where
+ * it is edited. The seat's or project's own rules follow it, editable.
+ * @param {object} project - An enriched project.
+ * @returns {string} HTML.
+ */
+function renderInheritedRulesStack(project) {
+  const fleets = isFleetSeat(project) ? project.groups.map((g) => `
+      <details class="inherited-rules-layer" data-layer="fleet">
+        <summary>Inherited Fleet Rules — ${esc(g.name || g.id)}
+          <button type="button" class="btn btn-small" data-action="open-fleet-settings" data-group-id="${esc(g.id)}">Edit in ⚙ Fleet Settings</button>
+        </summary>
+        <div id="settingsFleetRules-${esc(g.id)}" aria-live="polite"><div class="form-hint">Reading the fleet rules…</div></div>
+      </details>`).join('') : '';
+  return `
+    <div class="inherited-rules-stack" aria-label="Inherited rules">
+      <details class="inherited-rules-layer" data-layer="global">
+        <summary>Inherited Global Rules
+          <button type="button" class="btn btn-small" data-action="edit-global-rules">Edit Global Rules</button>
+        </summary>
+        <pre class="inherited-rules-text" id="settingsGlobalRulesText"></pre>
+      </details>${fleets}
+    </div>`;
+}
+
+/**
+ * Fill the Global Rules layer with the text the dashboard already loaded, or
+ * read it when it has not (#3463).
+ * @returns {Promise<void>}
+ */
+async function loadInheritedGlobalRules() {
+  const el = document.getElementById('settingsGlobalRulesText');
+  if (!el) return;
+  let content = typeof state.globalRulesContent === 'string' ? state.globalRulesContent : null;
+  if (content === null) {
+    const data = await api('/api/rules/global');
+    if (!data) {
+      el.textContent = `Global Rules unavailable: ${api.lastError || 'the read failed'}`;
+      return;
+    }
+    content = data.content || '';
+  }
+  el.textContent = content || '(No global rules.)';
+}
+
+/**
+ * The Advanced tab's read-only facts (#3463): the ports this project holds.
+ * @param {object} project - An enriched project.
+ * @returns {string} HTML.
+ */
+function renderAdvancedReadOnlySection(project) {
+  const ports = project.ports && typeof project.ports === 'object' ? Object.entries(project.ports) : [];
+  const portList = ports.length
+    ? `<ul class="settings-ports-list">${ports.map(([k, v]) => `<li><code>${esc(k)}</code>: ${esc(typeof v === 'object' && v !== null ? (v.port != null ? v.port : JSON.stringify(v)) : v)}</li>`).join('')}</ul>`
+    : '<div class="form-hint">No ports registered for this project.</div>';
+  return `
+    <div class="form-group" id="settingsPortsGroup">
+      <div class="form-label">Ports</div>
+      <div class="form-hint">Registered through PortHub; read-only here.</div>
+      ${portList}
+    </div>`;
+}
+
+// ── Fleet Settings panel (#3463) ──
+// The operator's view of one fleet's governance, against `lib/routes/v6-fleets.js`
+// (#3460): `GET`/`PATCH /api/v6/fleets/:groupId/settings` and
+// `POST /api/v6/fleets/:groupId/bulk-config`. All three are operator-only, and
+// the PATCH is compare-and-swap on `revision`. A failed read disables every
+// control and says why; nothing is ever shown or saved as an empty chain.
+
+/** Failover policies, in the order the panel offers them (`store.FLEET_FAILOVER_POLICIES`). */
+const FLEET_FAILOVER_OPTIONS = [
+  ['manual', 'Manual — only the operator moves the baton'],
+  ['auto-when-offline-or-rotating', 'Automatic — pass the baton down the chain when its holder is offline or rotating']
+];
+/** The bulk seat fields `bulk-config` accepts (`lib/fleet-succession.js#BULK_CONFIG_FIELDS`). */
+const FLEET_BULK_FIELDS = ['engine', 'model', 'effort', 'defaultLaunchMode'];
+
+/** The open panel's state: `{groupId, name, read, members, rules, saving, status}`, or null while closed. */
+let fleetSettingsState = null;
+
+/**
+ * Build the panel's model from a settings read and the roster (#3463).
+ * @param {string} groupId
+ * @param {string} name - The fleet's display name.
+ * @param {object|null} read - The settings read, or null when it failed.
+ * @param {Array<{id: number, name: (string|null)}>|null} members - The roster, or null when it failed.
+ * @param {string|null} error - Why a read failed.
+ * @returns {object}
+ */
+function buildFleetSettingsModel(groupId, name, read, members, error) {
+  const settings = read && read.settings ? read.settings : null;
+  return {
+    groupId,
+    name,
+    read: read || null,
+    members: Array.isArray(members) ? members : [],
+    rules: settings && Array.isArray(settings.fleetRules) ? settings.fleetRules.slice() : [],
+    error: (!read || !Array.isArray(members)) ? (error || 'the fleet settings could not be read') : null,
+    saving: false,
+    status: null
+  };
+}
+
+/**
+ * One succession-chain picker: every roster member, plus "none".
+ * @param {string} id - The select's id.
+ * @param {string} label
+ * @param {number|null} selected - The member id chosen now.
+ * @param {Array<{id: number, name: (string|null)}>} members
+ * @param {boolean} disabled
+ * @returns {string} HTML.
+ */
+function renderFleetChainPicker(id, label, selected, members, disabled) {
+  const opts = [`<option value=""${selected == null ? ' selected' : ''}>— none —</option>`]
+    .concat(members.map((m) => `<option value="${esc(m.id)}"${m.id === selected ? ' selected' : ''}>${esc(m.name || `Project ${m.id}`)}</option>`));
+  return `
+    <div class="form-group fleet-chain-slot">
+      <label class="form-label" for="${id}">${esc(label)}</label>
+      <select class="form-select" id="${id}"${disabled ? ' disabled' : ''}>${opts.join('')}</select>
+    </div>`;
+}
+
+/**
+ * Render the whole Fleet Settings panel body from its model (#3463).
+ * @param {object} model - From {@link buildFleetSettingsModel}.
+ * @returns {string} HTML.
+ */
+function renderFleetSettingsPanel(model) {
+  const settings = model.read && model.read.settings ? model.read.settings : {};
+  const locked = Boolean(model.error) || model.saving;
+  const backups = Array.isArray(settings.backupDeciderIds) ? settings.backupDeciderIds : [];
+  const byId = new Map(model.members.map((m) => [m.id, m]));
+  const nameOf = (id) => (byId.get(id) && byId.get(id).name) || `Project ${id}`;
+  const stale = model.read && Array.isArray(model.read.stale) ? model.read.stale : [];
+  const policyOpts = FLEET_FAILOVER_OPTIONS.map(([v, label]) =>
+    `<option value="${v}"${v === (settings.failoverPolicy || 'manual') ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  const rosterRows = model.members.map((m) => {
+    const p = state.projects.find((x) => x.id === m.id) || {};
+    const engine = p.engine && p.engine.id ? p.engine.id : '—';
+    return `
+        <tr>
+          <td><input type="checkbox" class="fleet-roster-check" data-member-id="${esc(m.id)}" aria-label="Select ${esc(m.name || `Project ${m.id}`)}"${locked ? ' disabled' : ''}></td>
+          <td>${esc(m.name || `Project ${m.id}`)}</td>
+          <td>${esc(engine)}</td>
+          <td>${esc(p.model || '—')}</td>
+          <td>${esc(p.effort || '—')}</td>
+          <td>${esc(p.defaultLaunchMode || 'default')}</td>
+        </tr>`;
+  }).join('');
+  const rules = model.rules.map((r, i) => `
+        <li class="fleet-rule-row">
+          <span class="fleet-rule-text">${esc(r)}</span>
+          <button type="button" class="btn btn-small" data-action="fleet-remove-rule" data-index="${i}"${locked ? ' disabled' : ''}>Remove</button>
+        </li>`).join('');
+  return `
+    ${model.error ? `<div class="fleet-settings-error" role="alert">Fleet governance is unavailable: ${esc(model.error)}. Nothing here can be changed until it can be read.</div>` : ''}
+    <section class="fleet-settings-section" aria-labelledby="fleetChainHeading">
+      <h4 id="fleetChainHeading">Decider &amp; Chat Delegate Succession Chain</h4>
+      <div class="form-hint">By default, the active Decider is also your Fleet Chat Delegate and failover follows this chain.</div>
+      <div class="fleet-chain-grid">
+        ${renderFleetChainPicker('fleetPrimaryDecider', 'Primary Decider', settings.primaryDeciderId == null ? null : settings.primaryDeciderId, model.members, locked)}
+        ${renderFleetChainPicker('fleetBackup1', 'Backup #1', backups[0] == null ? null : backups[0], model.members, locked)}
+        ${renderFleetChainPicker('fleetBackup2', 'Backup #2', backups[1] == null ? null : backups[1], model.members, locked)}
+      </div>
+      <div class="form-hint" id="fleetBatonHolder">${settings.batonHolderId != null ? `Baton held now by ${esc(nameOf(settings.batonHolderId))}.` : 'No one holds the baton.'}</div>
+      ${stale.length ? `<div class="form-hint is-error" id="fleetStaleChain">No longer on the roster, so skipped by succession: ${esc(stale.map(nameOf).join(', '))}.</div>` : ''}
+      <div class="form-group">
+        <label class="form-label" for="fleetFailoverPolicy">Failover policy</label>
+        <select class="form-select" id="fleetFailoverPolicy"${locked ? ' disabled' : ''}>${policyOpts}</select>
+      </div>
+    </section>
+    <section class="fleet-settings-section fleet-unavailable" aria-labelledby="fleetUnavailableHeading" id="fleetUnavailable">
+      <h4 id="fleetUnavailableHeading">Not available with the current fleet API</h4>
+      <ul class="form-hint">
+        <li><strong>Separate Chat Delegate chain.</strong> The fleet settings store one succession chain, so the Decider chain above is also the Chat Delegate chain.</li>
+        <li><strong>Role groups</strong> (configure Builders, Reviewers and other groups at once) and their inherited rules. Configure seats individually or with the bulk apply below.</li>
+      </ul>
+    </section>
+    <section class="fleet-settings-section" aria-labelledby="fleetRosterHeading">
+      <h4 id="fleetRosterHeading">Members</h4>
+      <div class="fleet-roster-scroll">
+        <table class="fleet-roster-table">
+          <thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Seat</th><th scope="col">Engine</th><th scope="col">Model</th><th scope="col">Effort</th><th scope="col">Launch mode</th></tr></thead>
+          <tbody>${rosterRows || '<tr><td colspan="6" class="form-hint">This fleet has no members.</td></tr>'}</tbody>
+        </table>
+      </div>
+      <div class="fleet-bulk-grid">
+        <div class="form-group"><label class="form-label" for="fleetBulkEngine">Engine</label>
+          <select class="form-select" id="fleetBulkEngine"${locked ? ' disabled' : ''}><option value="">— unchanged —</option>${buildEngineOptions(state.engines || [], '')}</select></div>
+        <div class="form-group"><label class="form-label" for="fleetBulkModel">Model</label>
+          <input type="text" class="form-input" id="fleetBulkModel" placeholder="unchanged" autocomplete="off"${locked ? ' disabled' : ''}></div>
+        <div class="form-group"><label class="form-label" for="fleetBulkEffort">Effort</label>
+          <input type="text" class="form-input" id="fleetBulkEffort" placeholder="unchanged" autocomplete="off"${locked ? ' disabled' : ''}></div>
+        <div class="form-group"><label class="form-label" for="fleetBulkLaunchMode">Launch mode</label>
+          <input type="text" class="form-input" id="fleetBulkLaunchMode" placeholder="unchanged" autocomplete="off"${locked ? ' disabled' : ''}></div>
+      </div>
+      <button type="button" class="btn btn-small" data-action="fleet-bulk-apply"${locked ? ' disabled' : ''}>Apply to selected seats</button>
+    </section>
+    <section class="fleet-settings-section" aria-labelledby="fleetRulesHeading">
+      <h4 id="fleetRulesHeading">Fleet Rules</h4>
+      <div class="form-hint">Every seat in this fleet inherits these, after the Global Rules and before its own Seat Rules.</div>
+      <ol class="fleet-rules-list" id="fleetRulesList">${rules || '<li class="form-hint">No fleet rules.</li>'}</ol>
+      <div class="session-rules-add">
+        <textarea class="rules-editor" id="fleetRuleInput" rows="2" placeholder="Add a fleet rule…" spellcheck="false"${locked ? ' disabled' : ''}></textarea>
+        <button type="button" class="btn btn-small btn-primary" data-action="fleet-add-rule"${locked ? ' disabled' : ''}>Add</button>
+      </div>
+    </section>
+    <div class="fleet-settings-status" id="fleetSettingsStatus" role="status" aria-live="polite">${model.status ? esc(model.status) : ''}</div>`;
+}
+
+/**
+ * Read the chain and policy the panel's controls show now, as a settings PATCH (#3463).
+ * Empty slots are dropped from the backups; the server refuses duplicates
+ * and non-members, so this does not second-guess it.
+ * @returns {{primaryDeciderId: (number|null), backupDeciderIds: number[], failoverPolicy: string}}
+ */
+function readFleetChainForm() {
+  const num = (id) => {
+    const el = document.getElementById(id);
+    return el && el.value !== '' ? Number(el.value) : null;
+  };
+  const policyEl = document.getElementById('fleetFailoverPolicy');
+  return {
+    primaryDeciderId: num('fleetPrimaryDecider'),
+    backupDeciderIds: [num('fleetBackup1'), num('fleetBackup2')].filter((v) => v !== null),
+    failoverPolicy: policyEl ? policyEl.value : 'manual'
+  };
+}
+
+/**
+ * The bulk seat configuration the panel's controls name now: only the fields
+ * that were filled in (#3463).
+ * @returns {object}
+ */
+function readFleetBulkForm() {
+  const ids = { engine: 'fleetBulkEngine', model: 'fleetBulkModel', effort: 'fleetBulkEffort', defaultLaunchMode: 'fleetBulkLaunchMode' };
+  const config = {};
+  for (const field of FLEET_BULK_FIELDS) {
+    const el = document.getElementById(ids[field]);
+    const v = el ? String(el.value || '').trim() : '';
+    if (v) config[field] = v;
+  }
+  return config;
+}
+
+/**
+ * Repaint the open panel from `fleetSettingsState` (#3463).
+ * @returns {void}
+ */
+function paintFleetSettings() {
+  const body = document.getElementById('fleetSettingsBody');
+  if (!body || !fleetSettingsState) return;
+  body.innerHTML = renderFleetSettingsPanel(fleetSettingsState);
+}
+
+/**
+ * Create the panel's modal the first time it opens: `public/index.html` does
+ * not carry it, so it is built here and kept (#3463).
+ * @returns {HTMLElement}
+ */
+function ensureFleetSettingsModal() {
+  let modal = document.getElementById('fleetSettingsModal');
+  if (modal) return modal;
+  modal = document.createElement('div');
+  modal.className = 'modal-backdrop';
+  modal.id = 'fleetSettingsModal';
+  modal.innerHTML = `
+    <div class="modal-content fleet-settings-modal" role="dialog" aria-modal="true" aria-labelledby="fleetSettingsTitle">
+      <h3 class="modal-title" id="fleetSettingsTitle">⚙ Fleet Settings</h3>
+      <div class="fleet-settings-body" id="fleetSettingsBody"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-action="fleet-close">Close</button>
+        <button type="button" class="btn btn-primary" data-action="fleet-save">Save Fleet Settings</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) { closeFleetSettings(); return; }
+    handleFleetSettingsEvent(e);
+  });
+  return modal;
+}
+
+/**
+ * Open the Fleet Settings panel for one fleet (#3463): read its settings and
+ * roster, then render. Over the Settings modal when opened from it.
+ * @param {string} groupId
+ * @param {string} [name] - The fleet's display name, when the caller has it.
+ * @returns {Promise<void>}
+ */
+async function openFleetSettings(groupId, name) {
+  const modal = ensureFleetSettingsModal();
+  const label = name || groupId;
+  document.getElementById('fleetSettingsTitle').textContent = `⚙ Fleet Settings — ${label}`;
+  fleetSettingsState = buildFleetSettingsModel(groupId, label, null, null, null);
+  fleetSettingsState.error = null;
+  fleetSettingsState.status = 'Reading the fleet settings…';
+  fleetSettingsState.saving = true;
+  paintFleetSettings();
+  modal.classList.add('open');
+  const [read, roster] = await Promise.all([
+    fetchFleetSettings(groupId).then((r) => ({ r, err: r ? null : api.lastError })),
+    api(`/api/groups/${encodeURIComponent(groupId)}/members`).then((r) => ({ r, err: r ? null : api.lastError }))
+  ]);
+  if (!fleetSettingsState || fleetSettingsState.groupId !== groupId) return;
+  const members = roster.r && Array.isArray(roster.r.members) ? roster.r.members : null;
+  fleetSettingsState = buildFleetSettingsModel(groupId, label, read.r, members, read.err || roster.err);
+  paintFleetSettings();
+}
+
+/**
+ * Close the Fleet Settings panel.
+ * @returns {void}
+ */
+function closeFleetSettings() {
+  const modal = document.getElementById('fleetSettingsModal');
+  if (modal) modal.classList.remove('open');
+  fleetSettingsState = null;
+}
+
+/**
+ * Save the chain, policy and fleet rules under compare-and-swap (#3463). A
+ * revision conflict re-reads the panel rather than overwriting someone else's
+ * change.
+ * @returns {Promise<void>}
+ */
+async function saveFleetSettings() {
+  const st = fleetSettingsState;
+  if (!st || st.error || st.saving) return;
+  const patch = Object.assign(readFleetChainForm(), {
+    fleetRules: st.rules.slice(),
+    expectedRevision: st.read && st.read.settings ? st.read.settings.revision : 0
+  });
+  st.saving = true;
+  st.status = 'Saving…';
+  paintFleetSettings();
+  const res = await fleetGovernanceWrite(`/api/v6/fleets/${encodeURIComponent(st.groupId)}/settings`, 'PATCH', patch);
+  if (fleetSettingsState !== st) return;
+  st.saving = false;
+  if (!res) {
+    const conflict = api.lastErrorCode === 'REVISION_CONFLICT';
+    st.status = conflict
+      ? 'Someone else changed this fleet since you opened it. Reopen Fleet Settings to see their change before saving yours.'
+      : `Not saved: ${api.lastError || 'the save failed'}`;
+    paintFleetSettings();
+    return;
+  }
+  st.read = Object.assign({}, st.read, res);
+  st.rules = res.settings && Array.isArray(res.settings.fleetRules) ? res.settings.fleetRules.slice() : st.rules;
+  st.status = 'Saved.';
+  paintFleetSettings();
+}
+
+/**
+ * Apply the bulk seat form to the checked members (#3463). The server
+ * validates every seat first and applies none if any is refused; a partial
+ * apply (207) names each seat that did not take it.
+ * @returns {Promise<void>}
+ */
+async function applyFleetBulkConfig() {
+  const st = fleetSettingsState;
+  if (!st || st.error || st.saving) return;
+  const memberIds = Array.from(document.querySelectorAll('#fleetSettingsBody .fleet-roster-check'))
+    .filter((el) => el.checked).map((el) => Number(el.getAttribute('data-member-id')));
+  const config = readFleetBulkForm();
+  if (!memberIds.length) { st.status = 'Select at least one seat to configure.'; paintFleetSettings(); return; }
+  if (!Object.keys(config).length) { st.status = 'Fill in at least one field to apply.'; paintFleetSettings(); return; }
+  st.saving = true;
+  st.status = 'Applying…';
+  paintFleetSettings();
+  const res = await fleetGovernanceWrite(`/api/v6/fleets/${encodeURIComponent(st.groupId)}/bulk-config`, 'POST', { config, memberIds });
+  if (fleetSettingsState !== st) return;
+  st.saving = false;
+  if (!res) {
+    st.status = `Not applied: ${api.lastError || 'the request failed'}`;
+  } else if (res.ok === false && Array.isArray(res.results)) {
+    const failed = res.results.filter((r) => !r.ok);
+    st.status = `Applied to ${res.results.length - failed.length} of ${res.results.length} seats. Not applied: ${failed.map((r) => `${r.name || r.projectId} (${(r.errors || []).join('; ')})`).join(', ')}.`;
+  } else {
+    st.status = `Applied to ${memberIds.length} seat${memberIds.length === 1 ? '' : 's'}.`;
+  }
+  paintFleetSettings();
+  if (typeof loadProjects === 'function') loadProjects();
+}
+
+/**
+ * Delegated clicks inside the Fleet Settings panel (#3463).
+ * @param {Event} e
+ * @returns {void}
+ */
+function handleFleetSettingsEvent(e) {
+  const target = e.target.closest('[data-action]');
+  if (!target || target.disabled) return;
+  const action = target.getAttribute('data-action');
+  const st = fleetSettingsState;
+  if (action === 'fleet-close') closeFleetSettings();
+  else if (action === 'fleet-save') saveFleetSettings();
+  else if (action === 'fleet-bulk-apply') applyFleetBulkConfig();
+  else if (action === 'fleet-add-rule' && st && !st.error) {
+    const input = document.getElementById('fleetRuleInput');
+    const text = input ? input.value.trim() : '';
+    if (!text) return;
+    const chain = readFleetChainForm();
+    st.rules.push(text);
+    st.status = 'Rule added; Save Fleet Settings to keep it.';
+    paintFleetSettings();
+    _restoreFleetChainForm(chain);
+  } else if (action === 'fleet-remove-rule' && st && !st.error) {
+    const chain = readFleetChainForm();
+    st.rules.splice(Number(target.getAttribute('data-index')), 1);
+    st.status = 'Rule removed; Save Fleet Settings to keep the change.';
+    paintFleetSettings();
+    _restoreFleetChainForm(chain);
+  }
+}
+
+/**
+ * Put unsaved chain picks back after a repaint (#3463): editing the rules
+ * list must not silently reset a chain the operator has changed but not yet saved.
+ * @param {{primaryDeciderId: (number|null), backupDeciderIds: number[], failoverPolicy: string}} chain
+ * @returns {void}
+ */
+function _restoreFleetChainForm(chain) {
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v == null ? '' : String(v); };
+  set('fleetPrimaryDecider', chain.primaryDeciderId);
+  set('fleetBackup1', chain.backupDeciderIds[0]);
+  set('fleetBackup2', chain.backupDeciderIds[1]);
+  set('fleetFailoverPolicy', chain.failoverPolicy);
+}
+
+/**
+ * Delegated clicks for the Settings modal's fleet controls (#3463): the
+ * "⚙ Fleet Settings" buttons and the Global Rules jump link.
+ * @param {Event} e
+ * @returns {void}
+ */
+function handleSettingsFleetEvent(e) {
+  const target = e.target.closest('[data-action]');
+  if (!target) return;
+  const action = target.getAttribute('data-action');
+  if (action === 'open-fleet-settings') {
+    e.preventDefault();
+    const groupId = target.getAttribute('data-group-id');
+    const project = state.projects.find((p) => p.name === settingsTarget);
+    const group = project && Array.isArray(project.groups) ? project.groups.find((g) => String(g.id) === groupId) : null;
+    openFleetSettings(groupId, group ? group.name : groupId);
+  } else if (action === 'edit-global-rules') {
+    e.preventDefault();
+    closeSettings();
+    if (!state.rulesOpen) toggleRules();
+    const editor = document.getElementById('rulesEditor');
+    if (editor) editor.focus();
+  }
+}
+
+/**
  * Build the Project Rules section markup for the Settings modal. The per-kind rule
  * lists are populated asynchronously by loadProjectRules() after the modal opens.
  * @param {object} project - Enriched project (carries id + wrapSections)
@@ -3509,7 +4144,7 @@ function renderProjectRulesSection(project) {
 
   return `
     <div class="project-rules-section">
-      <div class="gs-section-label">Project Rules</div>
+      <div class="gs-section-label" id="settingsRulesHeading">${Array.isArray(project.groups) && project.groups.length ? 'Seat Rules' : 'Project Rules'}</div>
       <div class="form-group">
         <div class="form-label">Wrap summary sections</div>
         <div class="form-hint">Which of the 8 wrap-summary sections this project records. <code>Next action</code> is always kept.</div>
@@ -10981,6 +11616,7 @@ $('settingsModal').addEventListener('click', (e) => { if (e.target === e.current
 // would be lost; a parent delegate survives).
 $('settingsBody').addEventListener('click', handleProjectRulesEvent);
 $('settingsBody').addEventListener('change', handleProjectRulesEvent);
+$('settingsBody').addEventListener('click', handleSettingsFleetEvent);
 $('attachConfirmCancelBtn').addEventListener('click', closeAttachConfirm);
 $('attachConfirmBtn').addEventListener('click', confirmAttach);
 $('attachConfirmModal').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeAttachConfirm(); });
@@ -11010,6 +11646,15 @@ document.addEventListener('keydown', (e) => {
     closeGlobalSettings();
   }
 });
+// #3463: Escape closes the Fleet Settings panel first, leaving the Settings
+// modal it was opened over still open.
+document.addEventListener('keydown', (e) => {
+  const fleetModal = document.getElementById('fleetSettingsModal');
+  if (e.key === 'Escape' && fleetModal && fleetModal.classList.contains('open')) {
+    e.stopImmediatePropagation();
+    closeFleetSettings();
+  }
+}, true);
 $('groupCancelBtn').addEventListener('click', closeGroupModal);
 $('groupSaveBtn').addEventListener('click', saveGroup);
 $('groupDeleteBtn').addEventListener('click', openGroupDeleteConfirm);

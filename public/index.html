@@ -759,10 +759,11 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
         <span id="settingsStatusBadge" class="form-hint" style="font-weight:normal;"></span>
       </h3>
       <div class="ps-workspace-row">
-        <nav class="ps-category-rail" id="settingsCategoryRail" aria-label="Project settings categories">
-          <button type="button" class="ps-category-rail-item" data-ps-category="identity" id="psRailIdentity">Identity &amp; Paths</button>
-          <button type="button" class="ps-category-rail-item" data-ps-category="engine" id="psRailEngine">Engine &amp; Launch Mode</button>
-          <button type="button" class="ps-category-rail-item" data-ps-category="governance" id="psRailGovernance">Switchboard &amp; Governance</button>
+        <nav class="ps-category-rail" id="settingsCategoryRail" role="tablist" aria-orientation="vertical" aria-label="Project settings categories">
+          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="engine" id="psRailEngine" aria-controls="psPanel-engine">Engine &amp; Launch</button>
+          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="fleet" id="psRailFleet" aria-controls="psPanel-fleet">Fleet &amp; Authority</button>
+          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="rules" id="psRailRules" aria-controls="psPanel-rules">Rules &amp; Wrap</button>
+          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="advanced" id="psRailAdvanced" aria-controls="psPanel-advanced">Advanced</button>
         </nav>
         <div class="ps-workspace-content" id="settingsBody"></div>
       </div>
