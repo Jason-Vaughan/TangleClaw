@@ -442,6 +442,7 @@
     "test/master-authority.test.js",
     "test/master-launch-mode-ui.test.js",
     "test/master-launch-mode.test.js",
+    "test/master-wake-negative-receipts.test.js",
     "test/medusa-aged-notice.test.js",
     "test/medusa-control-component.test.js",
     "test/medusa-delivery-disposition.test.js",
