@@ -2280,6 +2280,7 @@ function openSettings(name, options) {
           <div id="settingsGeneratedConfigContainer"></div>
         </div>
         <div id="settingsModelEffortContainer"></div>
+        <div id="settingsAiderContainer"></div>
         <div id="settingsLaunchModeContainer"></div>`)}
       ${settingsCard('Switchboard, Wake & Governance Controls', 'governance', `
         <div class="settings-toggles-grid">
@@ -2406,6 +2407,9 @@ function openSettings(name, options) {
   // `initialSelection` (computed once, above) already carries the normalized
   // engine/model/effort for exactly this.
   renderModelEffortPicker(initialSelection.engine, initialSelection.model, initialSelection.effort);
+  // #3436: the Aider host/model card, shown only while the dropdown is Aider.
+  let aiderFormNow = project.aiderSettings || null;
+  renderAiderSettings(initialSelection.engine, aiderFormNow);
   // CC-6 (#381): populate the per-project rule lists (async) once the
   // modal markup is in the DOM. project.id is the DB id the API scopes on.
   loadProjectRules(project.id, project.name);
@@ -2468,6 +2472,10 @@ function openSettings(name, options) {
     // above — stale otherwise the moment the operator switches engines
     // without reopening the modal (#1269, PRR-A/Integrator HOLD on PR #2748).
     renderStartupRulesWarning(e.target.value, project.engine || null);
+    // #3436: carry what the operator typed across a switch away and back, so
+    // a stray click on the dropdown does not cost them the card's values.
+    aiderFormNow = readAiderSettingsForm() || aiderFormNow;
+    renderAiderSettings(e.target.value, aiderFormNow);
     // (#2188) A model/effort selection means nothing to a different engine's
     // CLI, so it is NOT carried over on a dropdown change — mirrors
     // `modelAfterUpdate`/`effortAfterUpdate`'s own `changesEngine` check
@@ -3007,6 +3015,254 @@ function renderLaunchModeSettings(engineId, preserveMode, preserveShow, resetFro
       </label>
       <div class="form-hint">When off, Launch skips the mode picker and starts the session directly in the default mode.</div>
     </div>`;
+}
+
+/**
+ * One-click hardware presets for the Aider settings card (#3436). Each sets
+ * the model fields and context window for a 96 GB VRAM local host; none
+ * touches the host endpoint or the agent toggle, which belong to the machine
+ * and the operator rather than to a model choice. `null` clears a field, so
+ * picking a single-model preset after the dual-model one does not leave a
+ * stale editor model behind. Model ids use Aider's `ollama_chat/` prefix and
+ * Ollama library tags.
+ */
+const AIDER_PRESETS = Object.freeze([
+  {
+    id: 'dual-architect',
+    label: '🔥 96GB VRAM Dual-Model Architect + Editor (DeepSeek-R1-32B + Qwen2.5-Coder-32B Q8 · 64k ctx)',
+    settings: {
+      architect: true,
+      model: 'ollama_chat/deepseek-r1:32b',
+      editorModel: 'ollama_chat/qwen2.5-coder:32b-instruct-q8_0',
+      editorEditFormat: 'editor-diff',
+      numCtx: 65536
+    }
+  },
+  {
+    id: 'single-fast',
+    label: '⚡ 96GB VRAM Single Fast Coder (Qwen2.5-Coder-32B-Instruct Q8 · 64k ctx)',
+    settings: { architect: false, model: 'ollama_chat/qwen2.5-coder:32b-instruct-q8_0', editorModel: null, editorEditFormat: null, numCtx: 65536 }
+  },
+  {
+    id: 'agentic',
+    label: '🦾 96GB VRAM Agentic Coder (Devstral-Small-24B Q8 · 128k ctx)',
+    settings: { architect: false, model: 'ollama_chat/devstral:24b-small-2505-q8_0', editorModel: null, editorEditFormat: null, numCtx: 131072 }
+  },
+  {
+    id: 'heavy-dense',
+    label: '🏋️ 96GB VRAM Heavyweight Dense (Qwen2.5-72B-Instruct Q6_K · 64k ctx)',
+    settings: { architect: false, model: 'ollama_chat/qwen2.5:72b-instruct-q6_K', editorModel: null, editorEditFormat: null, numCtx: 65536 }
+  }
+]);
+
+/** The editor diff formats the card offers; the server accepts exactly these. */
+const AIDER_EDITOR_EDIT_FORMAT_OPTIONS = Object.freeze(['editor-diff', 'editor-whole', 'udiff']);
+
+/** The context windows the card offers, in tokens. */
+const AIDER_NUM_CTX_OPTIONS = Object.freeze([32768, 65536, 131072]);
+
+/**
+ * What an unset Aider setting means. Only the two toggles have one the card
+ * must show: architect mode is off and the agent interpreter is on unless
+ * the project says otherwise.
+ */
+const AIDER_SETTING_DEFAULTS = Object.freeze({ architect: false, agentInterpreter: true });
+
+/**
+ * Markup for the Aider settings card (#3436): local/LAN host, presets, and
+ * the dual-model fields. Pure — every value is escaped here, so a model name
+ * or host typed into project.json by hand renders as text.
+ * @param {object|null} saved - The project's `aiderSettings`, or form values
+ *   carried across an engine switch; missing keys render as unset.
+ * @returns {string} The card's HTML
+ */
+function renderAiderSettingsHtml(saved) {
+  const s = saved || {};
+  const architect = typeof s.architect === 'boolean' ? s.architect : AIDER_SETTING_DEFAULTS.architect;
+  const agent = typeof s.agentInterpreter === 'boolean' ? s.agentInterpreter : AIDER_SETTING_DEFAULTS.agentInterpreter;
+  const text = (v) => (typeof v === 'string' ? esc(v) : '');
+  const formatOpts = ['<option value="">Aider default</option>']
+    .concat(AIDER_EDITOR_EDIT_FORMAT_OPTIONS.map((f) =>
+      `<option value="${esc(f)}"${s.editorEditFormat === f ? ' selected' : ''}>${esc(f)}</option>`))
+    .join('');
+  // A saved window the list does not offer (set by hand) is kept as its own
+  // option, so opening and saving the modal never silently changes it.
+  const ctxValues = AIDER_NUM_CTX_OPTIONS.slice();
+  if (Number.isInteger(s.numCtx) && !ctxValues.includes(s.numCtx)) ctxValues.push(s.numCtx);
+  const ctxOpts = ['<option value="">Ollama default</option>']
+    .concat(ctxValues.map((n) =>
+      `<option value="${n}"${s.numCtx === n ? ' selected' : ''}>${n.toLocaleString('en-US')} tokens</option>`))
+    .join('');
+  const presets = AIDER_PRESETS.map((p) =>
+    `<button type="button" class="btn btn-secondary btn-small" data-aider-preset="${esc(p.id)}"
+       style="white-space:normal; text-align:left; width:100%; max-width:100%;">${esc(p.label)}</button>`).join('');
+  return `
+    <div class="form-group" id="settingsAiderCard">
+      <label class="form-label">Aider: local GPU host &amp; dual-model</label>
+      <div class="form-hint">Saved with the project's settings. The model and host reach the generated <code>.aider.conf.yml</code> today; the dual-model, context-window and agent settings are saved for the Aider engine integration and take effect once it reads them.</div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="settingsAiderApiBase">Local / LAN host endpoint (<code>OLLAMA_API_BASE</code>)</label>
+      <input type="url" class="form-input" id="settingsAiderApiBase" placeholder="http://localhost:11434"
+             value="${text(s.apiBase)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <div class="form-hint">For example <code>http://monad:11434</code>. No username or password: the project's settings file can be committed.</div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">One-click hardware presets</label>
+      <div id="settingsAiderPresets" style="display:flex; flex-direction:column; gap:6px; min-width:0;">${presets}</div>
+      <div class="form-hint">A preset fills the model fields and context window below; nothing is saved until you save.</div>
+    </div>
+    <div class="form-group">
+      <label class="gs-toggle-label">
+        <span>Enable dual-model architect mode (<code>--architect</code>)</span>
+        <input type="checkbox" id="settingsAiderArchitect"${architect ? ' checked' : ''}>
+        <span class="toggle-switch"></span>
+      </label>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="settingsAiderModel" id="settingsAiderModelLabel">${architect ? 'Architect model' : 'Primary model'} (<code>--model</code>)</label>
+      <input type="text" class="form-input" id="settingsAiderModel" placeholder="ollama_chat/qwen2.5-coder:32b-instruct-q8_0"
+             value="${text(s.model)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    </div>
+    <div id="settingsAiderEditorFields"${architect ? '' : ' hidden'}>
+      <div class="form-group">
+        <label class="form-label" for="settingsAiderEditorModel">Editor diff-writer model (<code>--editor-model</code>)</label>
+        <input type="text" class="form-input" id="settingsAiderEditorModel" placeholder="ollama_chat/qwen2.5-coder:32b-instruct-q8_0"
+               value="${text(s.editorModel)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="settingsAiderEditorEditFormat">Editor edit format (<code>--editor-edit-format</code>)</label>
+        <select class="form-select" id="settingsAiderEditorEditFormat">${formatOpts}</select>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="settingsAiderNumCtx">Context window (Ollama <code>num_ctx</code>)</label>
+      <select class="form-select" id="settingsAiderNumCtx">${ctxOpts}</select>
+      <div class="form-hint">Requested from the Ollama host, not passed to Aider as a flag.</div>
+    </div>
+    <div class="form-group">
+      <label class="gs-toggle-label">
+        <span>Enable TangleClaw Python agentic interpreter (<code>tc-aider-agent.py</code>)</span>
+        <input type="checkbox" id="settingsAiderAgentInterpreter"${agent ? ' checked' : ''}>
+        <span class="toggle-switch"></span>
+      </label>
+    </div>`;
+}
+
+/**
+ * Read the Aider card's current values, or null when the card is not
+ * rendered (any engine but Aider). Blank text and "default" selects read as
+ * null, meaning unset.
+ * @returns {object|null} One value per setting, keyed as the server names them
+ */
+function readAiderSettingsForm() {
+  const el = (id) => document.getElementById(id);
+  if (!el('settingsAiderCard')) return null;
+  const text = (id) => {
+    const node = el(id);
+    const v = node && typeof node.value === 'string' ? node.value.trim() : '';
+    return v || null;
+  };
+  const ctx = text('settingsAiderNumCtx');
+  const architectEl = el('settingsAiderArchitect');
+  const agentEl = el('settingsAiderAgentInterpreter');
+  return {
+    apiBase: text('settingsAiderApiBase'),
+    model: text('settingsAiderModel'),
+    editorModel: text('settingsAiderEditorModel'),
+    editorEditFormat: text('settingsAiderEditorEditFormat'),
+    architect: architectEl ? architectEl.checked === true : AIDER_SETTING_DEFAULTS.architect,
+    numCtx: ctx === null ? null : Number(ctx),
+    agentInterpreter: agentEl ? agentEl.checked === true : AIDER_SETTING_DEFAULTS.agentInterpreter
+  };
+}
+
+/**
+ * The `rules.extensions.aider` update a save should send: only the settings
+ * that differ from what is stored, with null clearing one. Undefined when
+ * nothing changed, so an unrelated save (a tag edit) never writes an Aider
+ * block the operator did not touch. An unset toggle compares as its default,
+ * so leaving the agent interpreter on does not count as a change.
+ * @param {object|null} stored - The project's `aiderSettings`
+ * @param {object|null} form - {@link readAiderSettingsForm}'s result
+ * @returns {object|undefined} The changed settings, or undefined
+ */
+function aiderSettingsPatch(stored, form) {
+  if (!form) return undefined;
+  const s = stored || {};
+  const patch = {};
+  for (const key of Object.keys(form)) {
+    const has = Object.prototype.hasOwnProperty.call(s, key) && s[key] !== null;
+    const before = has ? s[key]
+      : (Object.prototype.hasOwnProperty.call(AIDER_SETTING_DEFAULTS, key) ? AIDER_SETTING_DEFAULTS[key] : null);
+    if (form[key] !== before) patch[key] = form[key];
+  }
+  return Object.keys(patch).length ? patch : undefined;
+}
+
+/**
+ * Fill the card from one of {@link AIDER_PRESETS}. Leaves the host and the
+ * agent toggle alone; nothing is saved until the modal is.
+ * @param {string} presetId - A preset's `id`
+ * @returns {boolean} Whether a preset by that id was applied
+ */
+function applyAiderPreset(presetId) {
+  const preset = AIDER_PRESETS.find((p) => p.id === presetId);
+  if (!preset) return false;
+  const set = (id, value) => {
+    const node = document.getElementById(id);
+    if (node) node.value = value === null || value === undefined ? '' : String(value);
+  };
+  const p = preset.settings;
+  const architectEl = document.getElementById('settingsAiderArchitect');
+  if (architectEl) architectEl.checked = p.architect === true;
+  set('settingsAiderModel', p.model);
+  set('settingsAiderEditorModel', p.editorModel);
+  set('settingsAiderEditorEditFormat', p.editorEditFormat);
+  set('settingsAiderNumCtx', p.numCtx);
+  syncAiderEditorFields();
+  return true;
+}
+
+/**
+ * Show the editor-model fields only while architect mode is on, and name the
+ * primary model field for the mode it is in.
+ * @returns {void}
+ */
+function syncAiderEditorFields() {
+  const architectEl = document.getElementById('settingsAiderArchitect');
+  const on = Boolean(architectEl && architectEl.checked);
+  const fields = document.getElementById('settingsAiderEditorFields');
+  if (fields) fields.hidden = !on;
+  const modelLabel = document.getElementById('settingsAiderModelLabel');
+  if (modelLabel) modelLabel.innerHTML = `${on ? 'Architect model' : 'Primary model'} (<code>--model</code>)`;
+}
+
+/**
+ * Render the Aider card into its container when the dropdown names Aider,
+ * and empty it otherwise. Handlers are assigned, not added, so re-rendering
+ * on each engine switch never stacks them.
+ * @param {string} engineId - The engine dropdown's current value
+ * @param {object|null} values - Saved settings, or form values to carry over
+ * @returns {void}
+ */
+function renderAiderSettings(engineId, values) {
+  const container = document.getElementById('settingsAiderContainer');
+  if (!container) return;
+  if (engineId !== 'aider') {
+    container.innerHTML = '';
+    container.onclick = null;
+    container.onchange = null;
+    return;
+  }
+  container.innerHTML = renderAiderSettingsHtml(values);
+  container.onclick = (e) => {
+    const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-aider-preset]') : null;
+    if (btn) applyAiderPreset(btn.getAttribute('data-aider-preset'));
+  };
+  container.onchange = (e) => {
+    if (e.target && e.target.id === 'settingsAiderArchitect') syncAiderEditorFields();
+  };
 }
 
 function closeSettings() {
@@ -5265,6 +5521,10 @@ async function doSaveSettings(launchAfter = false) {
     const nextEffort = effortEl.value || null;
     if (nextEffort !== (project2 ? (project2.effort || null) : null)) body.effort = nextEffort;
   }
+  // #3436: the Aider card's changed settings, when the card is showing and
+  // something on it changed. The server merges them into the stored block.
+  const aiderPatch = aiderSettingsPatch(project2 ? project2.aiderSettings || null : null, readAiderSettingsForm());
+  if (aiderPatch) body.rules = { extensions: { aider: aiderPatch } };
   // Eyes-open guard (client half — the server enforces the same rule): hiding
   // the picker while the effective default mode carries a warning removes the
   // red warning from the launch flow, so route through an explicit confirm.

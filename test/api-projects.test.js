@@ -212,6 +212,103 @@ describe('api-projects', () => {
       assert.equal(status, 200);
     });
 
+    describe('Aider settings block (#3436)', () => {
+      const AIDER = {
+        apiBase: 'http://monad:11434',
+        model: 'ollama_chat/deepseek-r1:32b',
+        editorModel: 'ollama_chat/qwen2.5-coder:32b-instruct-q8_0',
+        editorEditFormat: 'editor-diff',
+        architect: true,
+        numCtx: 65536,
+        agentInterpreter: true
+      };
+
+      /**
+       * The project's own project.json, read from disk rather than through
+       * the API, so a save the route reported but never wrote is caught.
+       * @returns {Promise<object>} The parsed file
+       */
+      async function savedConfig() {
+        const { data } = await request('GET', '/api/projects/api-test-project', null, asOperator());
+        return JSON.parse(fs.readFileSync(path.join(data.path, '.tangleclaw', 'project.json'), 'utf8'));
+      }
+
+      it('saves the block through PATCH and reads it back through GET (a real reload)', async () => {
+        const patch = await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: { aider: AIDER } }
+        }, asOperator());
+        assert.equal(patch.status, 200);
+        assert.deepEqual((await savedConfig()).rules.extensions.aider, AIDER);
+        const { status, data } = await request('GET', '/api/projects/api-test-project', null, asOperator());
+        assert.equal(status, 200);
+        assert.deepEqual(data.aiderSettings, AIDER);
+      });
+
+      it('keeps the block through an unrelated partial update, and through another extension\'s update', async () => {
+        assert.equal((await request('PATCH', '/api/projects/api-test-project', {
+          tags: ['after-aider']
+        }, asOperator())).status, 200);
+        assert.equal((await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: { docsParity: true } }
+        }, asOperator())).status, 200);
+        const saved = await savedConfig();
+        assert.deepEqual(saved.rules.extensions.aider, AIDER);
+        assert.equal(saved.rules.extensions.docsParity, true);
+        const { data } = await request('GET', '/api/projects/api-test-project', null, asOperator());
+        assert.deepEqual(data.aiderSettings, AIDER);
+        assert.deepEqual(data.tags, ['after-aider']);
+      });
+
+      it('merges a partial block: named keys change, null clears one, unnamed keys stay', async () => {
+        assert.equal((await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: { aider: { model: 'ollama_chat/qwen2.5:72b', numCtx: null } } }
+        }, asOperator())).status, 200);
+        const expected = { ...AIDER, model: 'ollama_chat/qwen2.5:72b' };
+        delete expected.numCtx;
+        assert.deepEqual((await savedConfig()).rules.extensions.aider, expected);
+      });
+
+      it('refuses an unsafe or malformed block with 400 and writes nothing', async () => {
+        const before = (await savedConfig()).rules.extensions.aider;
+        const bad = [
+          { aider: { weakModel: 'x' } },
+          { aider: JSON.parse('{"__proto__": {"polluted": true}}') },
+          { aider: { apiBase: 'http://user:secret@monad:11434' } },
+          { aider: { numCtx: '65536' } },
+          { aider: { editorEditFormat: 'whole' } },
+          { aider: [] },
+          { aider: { model: 'ok', architect: 'yes' } }
+        ];
+        for (const extensions of bad) {
+          const { status, data } = await request('PATCH', '/api/projects/api-test-project', {
+            rules: { extensions }
+          }, asOperator());
+          assert.equal(status, 400, JSON.stringify(extensions));
+          assert.match(data.error, /rules\.extensions\.aider/);
+        }
+        assert.deepEqual((await savedConfig()).rules.extensions.aider, before);
+        assert.equal({}.polluted, undefined);
+      });
+
+      it('refuses rules.extensions that is not an object', async () => {
+        const { status, data } = await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: 'aider' }
+        }, asOperator());
+        assert.equal(status, 400);
+        assert.match(data.error, /rules\.extensions must be an object/);
+      });
+
+      it('removes the whole block when it is set to null', async () => {
+        assert.equal((await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: { aider: null } }
+        }, asOperator())).status, 200);
+        const saved = await savedConfig();
+        assert.equal(Object.prototype.hasOwnProperty.call(saved.rules.extensions, 'aider'), false);
+        const { data } = await request('GET', '/api/projects/api-test-project', null, asOperator());
+        assert.equal(data.aiderSettings, null);
+      });
+    });
+
     it('returns 404 for unknown project', async () => {
       const { status, data } = await request('PATCH', '/api/projects/nonexistent', {
         tags: []
