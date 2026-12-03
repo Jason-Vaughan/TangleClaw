@@ -549,7 +549,11 @@
         else if (msg.type === 'bye') peers.delete(msg.from);
         else if (msg.type === 'data' && typeof msg.key === 'string') {
           peers.set(msg.from, Object.assign({ hidden: false }, peers.get(msg.from), { lastSeen: now() }));
-          shared.set(msg.key, { at: now(), data: msg.data });
+          // Ordered by when the request STARTED (PRR-B on PR #3530): an older
+          // request that answered late never replaces a newer answer, and
+          // never makes old data look fresh. A sender without a start time
+          // is treated as starting now.
+          remember(msg.key, msg.data, Number.isFinite(msg.startedAt) ? msg.startedAt : now());
         }
       };
       post({ type: 'hello', from: tabId, hidden: hidden() });
@@ -557,6 +561,23 @@
         timer = startTimer(() => post({ type: 'hello', from: tabId, hidden: hidden() }), announceMs);
         if (timer && typeof timer.unref === 'function') timer.unref();
       }
+    }
+
+    /**
+     * Keep one key's answer if it is at least as new as the one already kept.
+     * Every answer is ordered by its request's START time, which also dates
+     * it: a late answer to an older request cannot replace a newer answer or
+     * reset the cache age.
+     * @param {string} key
+     * @param {*} data
+     * @param {number} startedAt
+     * @returns {boolean} Whether it was kept.
+     */
+    function remember(key, data, startedAt) {
+      const current = shared.get(key);
+      if (current && current.startedAt > startedAt) return false;
+      shared.set(key, { at: startedAt, startedAt, data });
+      return true;
     }
 
     /**
@@ -589,8 +610,14 @@
         const cached = shared.get(key);
         if (cached && now() - cached.at < maxAgeMs) return cached.data;
       }
+      const startedAt = now();
       const data = await fetchFn();
-      if (data !== null && data !== undefined) post({ type: 'data', from: tabId, key, data });
+      if (data === null || data === undefined) return data;
+      // A newer request for this key (here, or in another tab) already
+      // answered while this one was in flight: its answer stands, this one
+      // is neither kept nor shared, and the caller gets the newer data.
+      if (!remember(key, data, startedAt)) return shared.get(key).data;
+      post({ type: 'data', from: tabId, key, data, startedAt });
       return data;
     }
 

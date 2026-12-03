@@ -567,3 +567,95 @@ describe('tcCreatePollCoalescer per-poll max age (#3515)', () => {
     assert.equal(fetched, 1, 'without the per-poll age, the 15s default applies');
   });
 });
+
+describe('tcCreatePollCoalescer orders answers by request start (PRR-B on PR #3530)', () => {
+  /** An in-memory bus that records every post. */
+  function bus() {
+    const members = [];
+    const posted = [];
+    return {
+      posted,
+      makeChannel() {
+        const ch = { onmessage: null, postMessage(msg) { posted.push(JSON.parse(JSON.stringify(msg))); for (const m of members) if (m !== ch && m.onmessage) m.onmessage({ data: JSON.parse(JSON.stringify(msg)) }); }, close() {} };
+        members.push(ch);
+        return ch;
+      }
+    };
+  }
+  /** A deferred promise. */
+  function deferred() { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; }
+
+  it('in one tab: request A starts first, B starts later and answers first, A answers late -- A neither replaces B nor is shared', async () => {
+    const w = helperGlobals();
+    const b = bus();
+    let t = 100;
+    const now = () => t;
+    const leader = w.tcCreatePollCoalescer({ makeChannel: b.makeChannel, doc: { hidden: false }, now, makeId: () => 'a', setInterval: null });
+    const follower = w.tcCreatePollCoalescer({ makeChannel: b.makeChannel, doc: { hidden: false }, now, makeId: () => 'z', setInterval: null });
+    const dA = deferred();
+    const dB = deferred();
+    const runA = leader.run('/api/projects', () => dA.p);   // starts at t=100
+    t = 200;
+    const runB = leader.run('/api/projects', () => dB.p);   // starts at t=200
+    t = 1200;                                              // ...and answers a second later
+    dB.resolve({ v: 'B' });
+    assert.deepEqual(JSON.parse(JSON.stringify(await runB)), { v: 'B' });
+    dA.resolve({ v: 'A-stale' });
+    assert.deepEqual(JSON.parse(JSON.stringify(await runA)), { v: 'B' }, 'the late, older answer returns the newer data to its caller');
+    const dataPosts = b.posted.filter((m) => m.type === 'data');
+    assert.deepEqual(dataPosts.map((m) => m.data.v), ['B'], 'the stale answer was never broadcast');
+    // The follower holds B, dated by B's start, so A could not reset its age.
+    t = 200 + 14000;
+    let fetched = 0;
+    const got = await follower.run('/api/projects', async () => { fetched++; return { v: 'fresh' }; });
+    assert.equal(fetched, 0);
+    assert.deepEqual(JSON.parse(JSON.stringify(got)), { v: 'B' });
+    t = 200 + 15001;
+    await follower.run('/api/projects', async () => { fetched++; return { v: 'fresh' }; });
+    assert.equal(fetched, 1, 'B aged from ITS start: past the 15s default it is no longer reused');
+  });
+
+  it('across tabs: a broadcast of an older request arriving after a newer one is ignored and does not reset the age', async () => {
+    const w = helperGlobals();
+    let t = 0;
+    const now = () => t;
+    let deliver = null;
+    const makeChannel = () => {
+      const ch = { onmessage: null, postMessage() {}, close() {} };
+      deliver = (msg) => ch.onmessage({ data: msg });
+      return ch;
+    };
+    const follower = w.tcCreatePollCoalescer({ makeChannel, doc: { hidden: false }, now, makeId: () => 'z', setInterval: null });
+    deliver({ type: 'hello', from: 'a', hidden: false });
+    t = 300;
+    deliver({ type: 'data', from: 'a', key: '/api/ports', data: { v: 'newer' }, startedAt: 200 });
+    deliver({ type: 'data', from: 'a', key: '/api/ports', data: { v: 'older' }, startedAt: 100 });
+    let fetched = 0;
+    const got = await follower.run('/api/ports', async () => { fetched++; return {}; });
+    assert.equal(fetched, 0);
+    assert.deepEqual(JSON.parse(JSON.stringify(got)), { v: 'newer' });
+    t = 200 + 15001; // 15s after the NEWER answer's start: the late older one did not refresh the age
+    deliver({ type: 'hello', from: 'a', hidden: false });
+    await follower.run('/api/ports', async () => { fetched++; return {}; });
+    assert.equal(fetched, 1);
+  });
+
+  it('a follower\'s own fallback fetch obeys the same order: started before the leader\'s newer answer, it is not kept or shared', async () => {
+    const w = helperGlobals();
+    const b = bus();
+    let t = 0;
+    const now = () => t;
+    const leader = w.tcCreatePollCoalescer({ makeChannel: b.makeChannel, doc: { hidden: false }, now, makeId: () => 'a', setInterval: null });
+    const follower = w.tcCreatePollCoalescer({ makeChannel: b.makeChannel, doc: { hidden: false }, now, makeId: () => 'z', setInterval: null });
+    // No shared answer yet, so the follower falls back to its own fetch, starting at t=100.
+    t = 100;
+    const slow = deferred();
+    const fallback = follower.run('/api/projects', () => slow.p);
+    // Meanwhile the leader starts later and answers first.
+    t = 200;
+    await leader.run('/api/projects', async () => ({ v: 'leader-newer' }));
+    slow.resolve({ v: 'fallback-older' });
+    assert.deepEqual(JSON.parse(JSON.stringify(await fallback)), { v: 'leader-newer' });
+    assert.equal(b.posted.filter((m) => m.type === 'data' && m.data.v === 'fallback-older').length, 0, 'the older fallback answer was never broadcast');
+  });
+});
