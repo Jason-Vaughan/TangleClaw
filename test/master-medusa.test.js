@@ -132,7 +132,12 @@ function fakeTmux({ alive = true, answered = true } = {}) {
     hasSession: () => probeSession().live,
     createSession: () => true,
     killSession: () => true,
-    sendKeys: (session, text, options) => { typed.push({ session, text, options }); }
+    sendKeys: (session, text, options) => { typed.push({ session, text, options }); },
+    // #3459: an empty capture reads as idle with nothing to mistake for a
+    // draft, for every engine's profile alike -- the composer preflight
+    // these tests are not about.
+    capturePane: () => ({ lines: [] }),
+    cursorInfo: () => null
   };
 }
 
@@ -444,6 +449,62 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     const live = fakeTmux({ alive: true });
     assert.match(master.injectMasterCommand('x'.repeat(4097), { tmuxLib: live }).error, /4096/);
     assert.equal(live.typed.length, 0);
+  });
+
+  describe('composer preflight (#3459): refuses rather than typing over a turn in flight or unrelated text', () => {
+    const NBSP = ' ';
+    const DIVIDER = '──────────────────────────────────────────────────────────────────────────────';
+    const BUSY_FOOTER = '  Generating… (esc to interrupt)';
+    const IDLE_FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)';
+
+    /**
+     * A fake tmux reporting a live Master whose pane holds exactly these rows.
+     * @param {string[]} composerRows - The composer's own rendered rows
+     * @param {string} footer - The trailing status row
+     * @returns {object} A fakeTmux-shaped stub
+     */
+    function fakeTmuxWithPane(composerRows, footer) {
+      const t = fakeTmux({ alive: true });
+      const lines = ['⏺ Done — the branch is pushed.', '', DIVIDER, ...composerRows, DIVIDER, footer];
+      const last = composerRows[composerRows.length - 1];
+      t.capturePane = () => ({ lines });
+      // `locateComposer` matches the cursor's row by CONTENT (`cursor.line`),
+      // never by index — `y` is cosmetic here.
+      t.cursorInfo = () => ({ x: [...last].length, y: 3 + composerRows.length - 1, line: last });
+      return t;
+    }
+
+    it('refuses when a turn is in flight (busy marker present), typing nothing', () => {
+      const t = fakeTmuxWithPane([`❯${NBSP}`], BUSY_FOOTER);
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, false);
+      assert.equal(r.code, 'MASTER_PANE_BUSY');
+      assert.equal(t.typed.length, 0);
+    });
+
+    it('refuses when the composer already holds unrelated operator text, typing nothing', () => {
+      const t = fakeTmuxWithPane([`❯${NBSP}half-typed reply to someone`], IDLE_FOOTER);
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, false);
+      assert.equal(r.code, 'MASTER_COMPOSER_OCCUPIED');
+      assert.equal(t.typed.length, 0);
+    });
+
+    it('delivers normally when the composer is empty and the pane is idle', () => {
+      const t = fakeTmuxWithPane([`❯${NBSP}`], IDLE_FOOTER);
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(t.typed.length, 1);
+    });
+
+    it('a pane that cannot be read fails closed rather than typing blind', () => {
+      const t = fakeTmux({ alive: true });
+      t.capturePane = () => { throw new Error('tmux gone'); };
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, false);
+      assert.equal(r.code, 'MASTER_PANE_UNREADABLE');
+      assert.equal(t.typed.length, 0);
+    });
   });
 });
 
