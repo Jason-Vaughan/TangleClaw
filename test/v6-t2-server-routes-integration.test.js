@@ -357,7 +357,7 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
     it('lists, reads, plans, and admits a seat for a template', async () => {
       const list = await get('/api/v6/fleet-templates');
       assert.equal(list.statusCode, 200, list.body);
-      assert.equal(json(list).templates.length, 3);
+      assert.equal(json(list).templates.length, 2); // #3497 removed recommended-10-role
 
       const read = await get('/api/v6/fleet-templates/small-4-seat');
       assert.equal(read.statusCode, 200, read.body);
@@ -391,7 +391,7 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
 
     it('400s admit when plan.templateId does not match the template named in the URL', async () => {
       const plan = json(await post('/api/v6/fleet-templates/small-4-seat/plan', {}));
-      const res = await post('/api/v6/fleet-templates/recommended-10-role/admit', { plan, seatId: 'architect' });
+      const res = await post('/api/v6/fleet-templates/large-configurable/admit', { plan, seatId: 'architect' });
       assert.equal(res.statusCode, 400, res.body);
       assert.equal(json(res).code, 'INVALID_REQUEST');
     });
@@ -728,12 +728,12 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
   });
 
   describe('Portable Fleet Template Spec routes (#3115)', () => {
-    it('GET /api/v6/fleet-templates/bundled-specs lists both reference specs and the ecosystem directory link', async () => {
+    it('GET /api/v6/fleet-templates/bundled-specs lists the one basic reference spec and the ecosystem directory link (#3115, narrowed by #3497)', async () => {
       const res = await get('/api/v6/fleet-templates/bundled-specs');
       assert.equal(res.statusCode, 200, res.body);
       const body = json(res);
-      assert.deepEqual(Object.keys(body.specs).sort(), ['ai-design-agency', 'software-factory-10-role']);
-      assert.equal(body.specs['software-factory-10-role'].seats.length, 10);
+      assert.deepEqual(Object.keys(body.specs).sort(), ['small-4-seat']);
+      assert.equal(body.specs['small-4-seat'].seats.length, 4);
       assert.equal(body.ecosystemDirectory.marketplaceUrl, 'https://tangleclaw.com/marketplace');
     });
 
@@ -776,12 +776,12 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
 
     it('POST /api/v6/fleet-templates/validate-spec previews a bundled spec without creating anything', async () => {
       const bundled = await get('/api/v6/fleet-templates/bundled-specs');
-      const spec = json(bundled).specs['ai-design-agency'];
+      const spec = json(bundled).specs['small-4-seat'];
       const res = await post('/api/v6/fleet-templates/validate-spec', { spec });
       assert.equal(res.statusCode, 200, res.body);
       const { preview } = json(res);
-      assert.equal(preview.seatCount, 8);
-      assert.equal(preview.metadata.name, 'AI Design & Creative Agency');
+      assert.equal(preview.seatCount, 4);
+      assert.equal(preview.metadata.name, 'Small 4-Seat Starter');
     });
 
     it('POST /api/v6/fleet-templates/validate-spec refuses an invalid spec with the real validator\'s errors', async () => {
@@ -804,13 +804,13 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       store.config.save(cfg);
       try {
         const bundled = await get('/api/v6/fleet-templates/bundled-specs');
-        const spec = json(bundled).specs['ai-design-agency'];
+        const spec = json(bundled).specs['small-4-seat'];
         const res = await post('/api/v6/fleet-templates/apply-spec', { spec, fleetName: 'Zenith' });
         assert.equal(res.statusCode, 200, res.body);
         const { created, failed } = json(res);
         assert.deepEqual(failed, []);
         assert.deepEqual(created.map((c) => c.name).sort(), [
-          'Zenith-Art Director', 'Zenith-Critic', 'Zenith-Integrator', 'Zenith-Lane A', 'Zenith-Lane B', 'Zenith-Lane C', 'Zenith-Observer', 'Zenith-PM'
+          'Zenith-Architect', 'Zenith-Builder', 'Zenith-Integrator', 'Zenith-PM'
         ].sort());
         for (const c of created) {
           assert.ok(store.getDb().prepare('SELECT id FROM projects WHERE id = ?').get(c.id), `${c.name} is a real row`);

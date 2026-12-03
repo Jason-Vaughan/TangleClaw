@@ -9,9 +9,9 @@ const c2 = require('../lib/v6/c2-fleet-templates');
 // catalog and its guided apply-wizard planner.
 
 describe('listFleetTemplates / getFleetTemplate (#2984)', () => {
-  it('lists exactly the three versioned templates #2984 names', () => {
+  it('lists exactly the two versioned templates (#2984, narrowed by #3497)', () => {
     const templates = c2.listFleetTemplates();
-    assert.deepEqual(templates.map((t) => t.id).sort(), ['large-configurable', 'recommended-10-role', 'small-4-seat']);
+    assert.deepEqual(templates.map((t) => t.id).sort(), ['large-configurable', 'small-4-seat']);
   });
 
   it('getFleetTemplate returns null for an unknown id', () => {
@@ -61,20 +61,25 @@ describe('instantiateFleetTemplate (#2984)', () => {
     assert.deepEqual(seats.filter((s) => s.supervisory).map((s) => s.role), ['PM']);
   });
 
-  it('recommended-10-role has exactly the 10 roles #2984 names', () => {
-    const { seats } = c2.instantiateFleetTemplate('recommended-10-role');
-    assert.equal(seats.length, 10);
-    const byRole = {};
-    for (const s of seats) byRole[s.role] = (byRole[s.role] || 0) + 1;
-    assert.deepEqual(byRole, { PM: 1, Architect: 1, Builder: 4, PRR: 2, Integrator: 1, Observer: 1 });
-    assert.deepEqual(seats.filter((s) => s.supervisory).map((s) => s.role), ['PM']);
-  });
-
-  it('large-configurable defaults to 1 PM + 1 Architect + 4 Builders + 2 PRR + 1 Integrator + 1 Observer', () => {
+  // #3497: large-configurable's defaults must be neutral -- one seat per
+  // role, no role weighted -- and must never reproduce the removed
+  // commercial 10-role roster (1 PM + 1 Architect + 4 Builders + 2 PRR +
+  // 1 Integrator + 1 Observer).
+  it('large-configurable defaults to exactly one seat per role, with no role weighted', () => {
     const { seats } = c2.instantiateFleetTemplate('large-configurable');
     const byRole = {};
     for (const s of seats) byRole[s.role] = (byRole[s.role] || 0) + 1;
-    assert.deepEqual(byRole, { PM: 1, Architect: 1, Builder: 4, PRR: 2, Integrator: 1, Observer: 1 });
+    assert.deepEqual(byRole, { PM: 1, Architect: 1, Builder: 1, PRR: 1, Integrator: 1, Observer: 1 });
+    const defaults = Object.values(c2.getFleetTemplate('large-configurable').seatGroups).map((g) => g.default);
+    assert.equal(new Set(defaults).size, 1, 'every seat group shares one default count');
+  });
+
+  it('large-configurable defaults never reproduce the removed 10-role roster', () => {
+    const { seats } = c2.instantiateFleetTemplate('large-configurable');
+    const byRole = {};
+    for (const s of seats) byRole[s.role] = (byRole[s.role] || 0) + 1;
+    assert.notDeepEqual(byRole, { PM: 1, Architect: 1, Builder: 4, PRR: 2, Integrator: 1, Observer: 1 });
+    assert.notEqual(seats.length, 10);
   });
 
   it('large-configurable honors a caller-supplied count per role, clamped to its declared min/max', () => {
@@ -108,10 +113,12 @@ describe('instantiateFleetTemplate (#2984)', () => {
 
 describe('planFleetApply (#2984 deliverable 2 — guided apply wizard)', () => {
   it('starts ONLY the supervisory PM seat immediately, deferring every other seat', () => {
-    const plan = c2.planFleetApply('recommended-10-role');
+    // large-configurable's neutral defaults (#3497): 1 PM + one seat for
+    // each of the 5 other roles.
+    const plan = c2.planFleetApply('large-configurable');
     assert.equal(plan.immediateSeats.length, 1);
     assert.equal(plan.immediateSeats[0].role, 'PM');
-    assert.equal(plan.deferredSeats.length, 9);
+    assert.equal(plan.deferredSeats.length, 5);
     assert.ok(plan.deferredSeats.every((s) => s.trigger === 'on-demand'));
   });
 

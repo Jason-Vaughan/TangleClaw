@@ -132,9 +132,9 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       assert.match(root.innerHTML, /PM/);
     });
 
-    it('lists the three versioned templates and refuses an unknown one', async () => {
+    it('lists the two versioned templates and refuses an unknown one (#2984, narrowed by #3497)', async () => {
       const list = json(await get('/api/v6/fleet-templates'));
-      assert.deepEqual(list.templates.map((t) => t.id).sort(), ['large-configurable', 'recommended-10-role', 'small-4-seat']);
+      assert.deepEqual(list.templates.map((t) => t.id).sort(), ['large-configurable', 'small-4-seat']);
       assert.ok((await post('/api/v6/fleet-templates/no-such/plan', {})).statusCode >= 400);
     });
 

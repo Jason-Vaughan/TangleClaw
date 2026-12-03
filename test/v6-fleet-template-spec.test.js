@@ -328,9 +328,9 @@ describe('applyFleetSpecImport — provisioning plan (#3115)', () => {
   });
 });
 
-describe('BUNDLED_FLEET_SPECS — the two flagship reference templates (#3115)', () => {
-  it('ships exactly software-factory-10-role and ai-design-agency', () => {
-    assert.deepEqual(Object.keys(spec.BUNDLED_FLEET_SPECS).sort(), ['ai-design-agency', 'software-factory-10-role']);
+describe('BUNDLED_FLEET_SPECS — the one basic starter (#3115, narrowed by #3497)', () => {
+  it('ships exactly small-4-seat', () => {
+    assert.deepEqual(Object.keys(spec.BUNDLED_FLEET_SPECS).sort(), ['small-4-seat']);
   });
 
   it('every bundled spec passes validateFleetSpec on its own', () => {
@@ -340,19 +340,34 @@ describe('BUNDLED_FLEET_SPECS — the two flagship reference templates (#3115)',
     }
   });
 
-  it('software-factory-10-role seats exactly the 10 TC-Lane-* roles', () => {
-    const roster = spec.BUNDLED_FLEET_SPECS['software-factory-10-role'].seats.map((s) => s.role);
-    assert.equal(roster.length, 10);
-    assert.equal(roster.filter((r) => r === 'Builder').length, 4);
-    assert.equal(roster.filter((r) => r === 'PRR').length, 2);
-    assert.ok(roster.includes('PM') && roster.includes('Architect') && roster.includes('Integrator') && roster.includes('Observer'));
+  it('small-4-seat seats exactly PM, Architect, Builder, Integrator, with no bundled rules/charter/shared-documents (#3497: a blank-slate starter, not a methodology)', () => {
+    const bundled = spec.BUNDLED_FLEET_SPECS['small-4-seat'];
+    const roster = bundled.seats.map((s) => s.role);
+    assert.deepEqual(roster.sort(), ['Architect', 'Builder', 'Integrator', 'PM']);
+    assert.deepEqual(bundled.rules, []);
+    assert.equal(bundled.charterTemplate, null);
+    assert.deepEqual(bundled.sharedDocuments, []);
   });
 
-  it('ai-design-agency demonstrates a custom (non-builtin) role string', () => {
-    const roster = spec.BUNDLED_FLEET_SPECS['ai-design-agency'].seats.map((s) => s.role);
-    const customRoles = roster.filter((r) => !spec.BUILTIN_ROLES.includes(r));
-    assert.ok(customRoles.length > 0, 'expected at least one custom role to exercise that path');
-    assert.ok(customRoles.includes('ArtDir') || customRoles.includes('Critic'));
+  // #3497 removed the one bundled spec that demonstrated a custom
+  // (non-builtin) role string (ai-design-agency's ArtDir/Critic) --
+  // covered here with a synthetic fixture instead, per the issue's own
+  // "synthetic test fixtures ... rather than commercial bundled specs"
+  // acceptance criterion, so the real validation path (a role string
+  // outside BUILTIN_ROLES is still accepted) stays exercised.
+  it('validateFleetSpec accepts a custom (non-builtin) role string, via a synthetic fixture', () => {
+    const customRoleSpec = {
+      schemaVersion: '1.0',
+      metadata: { id: 'x', name: 'Custom Role Fixture', version: '1.0.0', author: 'test', description: 'd', category: 'c', tags: [], homepageUrl: 'https://tangleclaw.com/marketplace', license: 'MIT' },
+      seats: [
+        { seatId: 'pm', displayNameSuffix: 'PM', role: 'PM', supervisory: true, launchPolicy: 'immediate', recommendedEngine: 'claude', fallbackEngines: [] },
+        { seatId: 'critic', displayNameSuffix: 'Critic', role: 'Critic', supervisory: false, launchPolicy: 'on-demand', recommendedEngine: 'claude', fallbackEngines: [] }
+      ],
+      rules: [], charterTemplate: null, sharedDocuments: []
+    };
+    const result = spec.validateFleetSpec(customRoleSpec);
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    assert.ok(!spec.BUILTIN_ROLES.includes('Critic'), 'precondition: Critic must actually be outside BUILTIN_ROLES for this to prove anything');
   });
 
   it('every bundled spec has exactly one supervisory (PM) seat', () => {
@@ -896,21 +911,47 @@ describe('exportFleetPackBlueprint — PG-2 logical path tokens + Plane A dry-ru
   });
 });
 
-describe('Round-trip: TC-Lane-* (10-seat SDLC) and TV-* (8-seat Creative Studio) through Plane A export + import (#3194)', () => {
-  /** The 10-seat TC-Lane-* shape, as a pre-export fleetState (mirrors BUNDLED_FLEET_SPECS['software-factory-10-role'] but with authorityClass per seat, "1.1"-ready). */
-  function tcLaneFleetState() {
-    const base = structuredClone(spec.BUNDLED_FLEET_SPECS['software-factory-10-role']);
-    const authorityByRole = { PM: 'coordinator', Architect: 'architect', Builder: 'builder', PRR: 'reviewer', Integrator: 'integrator', Observer: 'observer' };
-    base.seats.forEach((s) => { s.authorityClass = authorityByRole[s.role]; });
-    return base;
+// #3497 removed the two bundled specs this describe block used to derive
+// its fixtures from (software-factory-10-role, ai-design-agency). Rebuilt
+// as fully synthetic fleetStates, matching the same 10-seat/8-seat shapes
+// and the same custom-role (ArtDir/Critic) exercise for the 8-seat one --
+// per the issue's own "synthetic test fixtures ... rather than commercial
+// bundled specs" acceptance criterion, with no dependency on
+// BUNDLED_FLEET_SPECS at all.
+describe('Round-trip: a synthetic 10-seat and a synthetic 8-seat fleet through Plane A export + import (#3194)', () => {
+  /** @param {string} role @param {string} seatId @param {object} [over] @returns {object} */
+  function _seat(role, seatId, over = {}) {
+    return { seatId, displayNameSuffix: seatId, role, supervisory: false, launchPolicy: 'on-demand', recommendedEngine: 'claude', ...over };
   }
 
-  /** The 8-seat TV-* (TangleVision) shape, as a pre-export fleetState (mirrors BUNDLED_FLEET_SPECS['ai-design-agency']); custom roles (ArtDir, Critic) map onto the closest standing authority class. */
+  /** A synthetic 10-seat fleetState: PM, Architect, 4 Builders, 2 PRRs, Integrator, Observer -- all BUILTIN_ROLES, "1.1"-ready (authorityClass per seat). */
+  function tcLaneFleetState() {
+    const authorityByRole = { PM: 'coordinator', Architect: 'architect', Builder: 'builder', PRR: 'reviewer', Integrator: 'integrator', Observer: 'observer' };
+    const seats = [
+      _seat('PM', 'pm', { supervisory: true, launchPolicy: 'immediate' }),
+      _seat('Architect', 'architect'),
+      _seat('Builder', 'builder-a'), _seat('Builder', 'builder-b'), _seat('Builder', 'builder-c'), _seat('Builder', 'builder-d'),
+      _seat('PRR', 'prr-a'), _seat('PRR', 'prr-b'),
+      _seat('Integrator', 'integrator'),
+      _seat('Observer', 'observer')
+    ];
+    seats.forEach((s) => { s.authorityClass = authorityByRole[s.role]; });
+    return { metadata: validSpec().metadata, seats, rules: [], charterTemplate: null, sharedDocuments: [] };
+  }
+
+  /** A synthetic 8-seat fleetState with two CUSTOM (non-BUILTIN_ROLES) roles, ArtDir and Critic, mapped onto the closest standing authority class -- the same custom-role path the now-removed ai-design-agency spec used to exercise. */
   function tvFleetState() {
-    const base = structuredClone(spec.BUNDLED_FLEET_SPECS['ai-design-agency']);
     const authorityByRole = { PM: 'coordinator', ArtDir: 'architect', Builder: 'builder', Critic: 'reviewer', Integrator: 'integrator', Observer: 'observer' };
-    base.seats.forEach((s) => { s.authorityClass = authorityByRole[s.role]; });
-    return base;
+    const seats = [
+      _seat('PM', 'pm', { supervisory: true, launchPolicy: 'immediate' }),
+      _seat('ArtDir', 'art-director'),
+      _seat('Builder', 'lane-a'), _seat('Builder', 'lane-b'), _seat('Builder', 'lane-c'),
+      _seat('Critic', 'critic'),
+      _seat('Integrator', 'integrator'),
+      _seat('Observer', 'observer')
+    ];
+    seats.forEach((s) => { s.authorityClass = authorityByRole[s.role]; });
+    return { metadata: validSpec().metadata, seats, rules: [], charterTemplate: null, sharedDocuments: [] };
   }
 
   for (const [label, buildFleetState, expectedSeatCount] of [['TC-Lane-* (10-seat SDLC)', tcLaneFleetState, 10], ['TV-* (8-seat Creative Studio)', tvFleetState, 8]]) {
@@ -942,11 +983,11 @@ describe('Round-trip: TC-Lane-* (10-seat SDLC) and TV-* (8-seat Creative Studio)
     });
   }
 
-  it('does not mutate production fixtures: BUNDLED_FLEET_SPECS stays "1.0" and frozen after building both "1.1" fleetStates', () => {
-    tcLaneFleetState();
-    tvFleetState();
-    assert.equal(spec.BUNDLED_FLEET_SPECS['software-factory-10-role'].schemaVersion, '1.0');
-    assert.ok(Object.isFrozen(spec.BUNDLED_FLEET_SPECS['software-factory-10-role']));
-    assert.equal(spec.BUNDLED_FLEET_SPECS['software-factory-10-role'].seats[0].authorityClass, undefined, 'the frozen fixture itself must never gain a field a structuredClone-based copy added');
-  });
+  // The "does not mutate production fixtures via structuredClone" test
+  // this described (software-factory-10-role/ai-design-agency, both
+  // removed by #3497) no longer applies: `tcLaneFleetState`/`tvFleetState`
+  // above are now fully synthetic and never touch `BUNDLED_FLEET_SPECS`
+  // at all. The underlying guarantee -- every bundled spec stays frozen
+  // -- is still covered by "bundled specs are DEEPLY frozen" above, which
+  // now runs against `small-4-seat` too.
 });
