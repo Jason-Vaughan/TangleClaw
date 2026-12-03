@@ -811,6 +811,34 @@ describe('Advisor (Morpheus) Discord policy card — read-before-write (#3473, R
     assert.match(doc.getElementById('apAdvisoryStatus').textContent, /Save is off/);
   });
 
+  it('a read whose allowlist is null (bridge allowlist not pinned) is NOT a successful read: Save stays off', async () => {
+    // gateway.allowlist() answers null until allow.author/space/channel are
+    // set, even when advisory values are stored -- painting defaults and
+    // saving them would overwrite those values unseen.
+    const posts = [];
+    const { api } = recordingApi(() => ({ allowlist: null, advisoryLoopPaused: false }));
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async (u, m, body) => { posts.push(body); return { allowlist: body }; } });
+    ui.mount();
+    await tick();
+    assert.equal(ui.loadState(), 'failed');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    assert.match(doc.getElementById('apAdvisoryStatus').textContent, /cannot be read back until the bridge's own allowlist/);
+    fillValidForm(doc);
+    assert.equal(await ui.save(), false);
+    assert.deepEqual(posts, []);
+  });
+
+  it('a write whose response carries a null allowlist leaves the card failed-closed, not painted with defaults', async () => {
+    const { api } = recordingApi(() => statusBody());
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: null }) });
+    ui.mount();
+    await tick();
+    assert.equal(await ui.save(), true, 'the write itself succeeded');
+    assert.equal(ui.loadState(), 'failed');
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').value, '11', 'the form is not repainted with defaults');
+  });
+
   it('Save is refused while the first read is still pending', async () => {
     const posts = [];
     let release;

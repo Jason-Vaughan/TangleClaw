@@ -483,6 +483,12 @@
   //   - A read that resolves after a newer read or a write has started is
   //     discarded (generation counter), and an automatic read never paints
   //     over unsaved edits.
+  // A read that carries no allowlist is not a successful read: `gateway.
+  // allowlist()` answers `null` until the bridge's own author/space/channel
+  // allowlist is pinned, even when advisory values are stored -- painting
+  // defaults there and letting Save send them would overwrite those values
+  // unseen. The card treats that answer (from a read, a write or a reset)
+  // as a failed read.
   // Client-side checks mirror the route's own (integers, the reply length's
   // floor of 1, comma-free topics within 200 joined characters); the
   // route's validation stays authoritative and its 400 message is shown.
@@ -544,7 +550,7 @@
         <input type="checkbox" id="${p}AdvisoryEnabled">
         Advisory surface enabled
       </label>
-      <button type="button" class="btn btn-small" id="${p}AdvisorySaveBtn" disabled>Save</button>
+      <button type="button" class="btn btn-small advisory-policy-save" id="${p}AdvisorySaveBtn" disabled>Save</button>
       <button type="button" class="btn btn-small" id="${p}AdvisoryReloadBtn">Reload (discards unsaved edits)</button>
       <button type="button" class="btn btn-small" id="${p}AdvisoryLoopResetBtn">Reset Loop Pause</button>`;
   }
@@ -663,6 +669,28 @@
     }
 
     /**
+     * Take one authoritative answer (a read, a write's or a reset's
+     * response): paint it and allow Save, or -- when it carries no
+     * allowlist -- fail closed. See this section's header comment.
+     * @param {object|null} allowlist
+     * @param {boolean} [loopPaused]
+     * @returns {boolean} True when the form now holds a readable policy.
+     */
+    function _apply(allowlist, loopPaused) {
+      if (!allowlist) {
+        loadState = 'failed';
+        _syncControls();
+        _status('The advisory policy cannot be read back until the bridge\'s own allowlist (operator, server and '
+          + 'channel) is set, so Save stays off — saving now could overwrite stored values unseen.');
+        return false;
+      }
+      loadState = 'ok';
+      _paint(allowlist, loopPaused);
+      _syncControls();
+      return true;
+    }
+
+    /**
      * Read the current policy and paint it. Never mutates anything.
      * @param {{discardEdits: boolean}} [opts] - `discardEdits` (the Reload
      *   button) repaints over unsaved edits; an automatic read does not.
@@ -693,10 +721,7 @@
           + 'Save stays off until a read succeeds — nothing here is safe to send. Use Reload to try again.');
         return false;
       }
-      loadState = 'ok';
-      _paint(status.allowlist, status.advisoryLoopPaused);
-      _syncControls();
-      return true;
+      return _apply(status.allowlist, status.advisoryLoopPaused);
     }
 
     /**
@@ -768,10 +793,7 @@
       // mid-save): it may have been answered before the write landed. Only
       // on success -- a refused write changed nothing, so that read stands.
       generation++;
-      loadState = 'ok';
-      _paint(result.allowlist);
-      _syncControls();
-      _appendStatus(' — saved.');
+      if (_apply(result.allowlist)) _appendStatus(' — saved.');
       return true;
     }
 
@@ -791,10 +813,7 @@
         // The response is a fresh, complete read; any older read still in
         // flight must not land over it.
         generation++;
-        loadState = 'ok';
-        _paint(result.allowlist);
-        _syncControls();
-        _appendStatus(' — loop pause reset.');
+        if (_apply(result.allowlist)) _appendStatus(' — loop pause reset.');
       } else {
         _status('Loop pause reset. Your unsaved edits were kept.');
       }
