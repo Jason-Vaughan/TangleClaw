@@ -279,17 +279,14 @@ describe('sprint-wave-routes: a named scope that resolves to nothing fails close
     });
   }
 
-  it('a bound caller naming ANOTHER project keeps #3325\'s fallback to its own (real) project', async () => {
-    const own = { ...NULL_SCOPE, projectId: 12, projectName: 'OwnProject' };
-    let asked = null;
-    const router = createSprintWaveRouter({
-      resolveScope: () => own,
-      getSprintData: async (sc) => { asked = sc; return { waves: [], cars: [], lanes: [], pullRequests: [] }; }
-    });
-    const { res, status } = fakeRes();
+  it('a bound caller naming ANOTHER project fails closed: the resolver\'s substitute (its own project) is not the project asked for (PRR on PR #3530)', async () => {
+    const substituted = { ...NULL_SCOPE, projectId: 12, projectName: 'OwnProject' };
+    const router = createSprintWaveRouter(throwingDeps({ resolveScope: () => substituted }));
+    const { res, status, json } = fakeRes();
     await router.handle(fakeReq('GET', '/api/sprint-waves?projectId=74'), res);
     assert.equal(status(), 200);
-    assert.deepEqual(asked, own, 'its own project, which discloses nothing');
+    assert.equal(json().scopeResolved, false);
+    assert.deepEqual(json().waves, []);
   });
 
   for (const [label, url, scope] of [

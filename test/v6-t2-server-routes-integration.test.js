@@ -1070,12 +1070,46 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.deepEqual(reportIds(res), ['v1.1.1']);
     });
 
-    it('a project session naming ANOTHER project\'s id is refused the disclosure, falling back to its own reports instead', async () => {
-      const res = await get(`/api/sprint-waves?projectId=${projectB.id}`, { operator: false, headers: boundA.headers });
+    // PRR on PR #3530 retires #3325's fallback-to-own: the resolver substitutes
+    // the caller's OWN project for a named project it may not read, and the
+    // router now refuses that substitute instead of answering with it. Nothing
+    // project-scoped is read for the refused request -- neither the named
+    // project's releases nor the caller's own.
+    /** Count reads of either project's docs/releases while fn runs. */
+    async function countingReleaseReads(fn) {
+      const dirs = [projectA, projectB].map((p) => path.join(p.path, 'docs', 'releases'));
+      const realReaddir = fs.readdirSync;
+      let reads = 0;
+      fs.readdirSync = function (p, ...rest) {
+        if (dirs.includes(String(p))) reads += 1;
+        return realReaddir.call(this, p, ...rest);
+      };
+      try {
+        return { res: await fn(), reads };
+      } finally {
+        fs.readdirSync = realReaddir;
+      }
+    }
+
+    for (const [route, expectStatus] of [['/api/sprint-waves', 200], ['/api/sprint-reports/current', 404], ['/api/sprint-waves/github-activity', 404]]) {
+      it(`a project session naming ANOTHER project fails closed on ${route} and reads neither project\'s releases`, async () => {
+        const { res, reads } = await countingReleaseReads(() =>
+          get(`${route}?projectId=${projectB.id}`, { operator: false, headers: boundA.headers }));
+        const allowed = route.endsWith('github-activity') ? [expectStatus, 503] : [expectStatus];
+        assert.ok(allowed.includes(res.statusCode), `${route}: ${res.statusCode} ${res.body}`);
+        if (res.statusCode === 200) {
+          assert.equal(json(res).scopeResolved, false);
+          assert.equal(JSON.stringify(json(res)).includes('v2.2.2'), false, 'nothing of project B');
+        }
+        assert.equal(reads, 0, `${route}: no project-scoped read`);
+      });
+    }
+
+    it('the operator naming an UNKNOWN project id fails closed and reads no project releases', async () => {
+      const { res, reads } = await countingReleaseReads(() => get('/api/sprint-waves?projectId=987654'));
       assert.equal(res.statusCode, 200, res.body);
-      const ids = reportIds(res);
-      assert.ok(!ids.includes('v2.2.2'), `must not disclose project B's report; got ${JSON.stringify(ids)}`);
-      assert.deepEqual(ids, ['v1.1.1'], 'falls back to the caller\'s own bound project, not an empty/unconfigured read');
+      assert.equal(json(res).scopeResolved, false);
+      assert.equal(reads, 0);
     });
 
     it('an unbound caller naming a project id gets no disclosure either, falling back to this server\'s own default', async () => {
