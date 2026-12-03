@@ -10367,6 +10367,7 @@ async function ensureAdvisorAttached() {
   setAdvisorStatus('live', result.created ? 'Advisor session started' : 'Advisor session live');
   if (advisorBar) advisorBar.loadModel(result.engine || null);
   attachAdvisorFrame();
+  startAdvisorChat();
 }
 
 /**
@@ -10406,71 +10407,76 @@ async function refreshAdvisorDot() {
   }
 }
 
+/** The Advisor's native chat stream (#3470), live while the panel is open. */
+let advisorChatStream = null;
+
+/** The panel's fixed first line, kept above the live conversation. */
+const ADVISOR_CHAT_INTRO = '<li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Advisor (Morpheus). Messages sent here go to the live Advisor; open "Under the Hood" for the raw CLI.</span></li>';
+
 /**
- * Append one conversation bubble to the Advisor chat stream (#3445) — same
- * `.v6-conversation-event`/`.v6-conversation-content` classes
- * {@link appendMasterChatTurn} uses, so this panel's bubbles pick up that
- * styling without a new `public/style.css` class.
- * @param {'user'|'assistant'} role
- * @param {string} text
- * @returns {void}
+ * Draw a chat stream view into the Advisor panel (#3470) in the session
+ * chat's own bubble markup, keeping the reader at the bottom only when they
+ * already were.
+ * @param {object} view - A `tcV6CreateChatStream` view
  */
-function appendAdvisorChatTurn(role, text) {
+function renderAdvisorChat(view) {
   const stream = document.getElementById('advisorChatStream');
   if (!stream) return;
-  const li = document.createElement('li');
-  li.className = `v6-conversation-event is-${role}`;
-  const content = document.createElement('span');
-  content.className = 'v6-conversation-content';
-  content.textContent = text;
-  li.appendChild(content);
-  stream.appendChild(li);
-  stream.scrollTop = stream.scrollHeight;
+  const atBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 40;
+  // v6-shell.js loads before this file on every page that mounts the panel;
+  // without it, say so in plain text rather than drawing nothing.
+  const body = typeof window.tcV6ChatStreamMarkup === 'function'
+    ? window.tcV6ChatStreamMarkup(view, 'Advisor')
+    : (view && view.error ? `<li class="v6-conversation-event is-error" role="alert"><span class="v6-conversation-content">${esc(view.error)}</span></li>` : '');
+  stream.innerHTML = ADVISOR_CHAT_INTRO + body;
+  if (atBottom) stream.scrollTop = stream.scrollHeight;
 }
 
 /**
- * Send the composer's text into the live Advisor terminal (#3445), the same
- * `.paste()`/`.input()` mechanism {@link sendMasterChatMessage} uses against
- * `#masterFrame` — the only mechanism available here for the same reason
- * documented there (no `/api/advisor/*` route for injecting an arbitrary
- * chat command).
- *
- * Deliberately scoped down from Master's own composer, per PM Ruling
- * `PM-V683-3445-SLICE1` (Arc-dispatched): this echoes the user's own message
- * as a bubble and delivers it, but does NOT port Master's ~900-line
- * reply-streaming machinery (`_masterSendQueue`, `readMasterTerminalSnapshot`,
- * the turn-settle/no-reply timers) that mirrors the ASSISTANT's reply back
- * into bubbles — that full parity is Slice 2, tracked in #3470 (shared
- * stream-parser extraction + a real `/api/advisor/*` chat route, neither of
- * which exists yet). The one `is-assistant` bubble this file ever appends on
- * its own (below, on delivery failure) is an honest client-side notice, never
- * a simulated Advisor reply — the Advisor's own real replies stay visible
- * only by expanding "Under the Hood", exactly as Slice 1 was ruled to ship.
- * @returns {void}
+ * Start the Advisor's native chat (#3470): read its pane through
+ * `GET /api/advisor/peek` and send through `POST /api/advisor/send`, the one
+ * sender. Idempotent, and a restart after the panel reopens; a missing stream
+ * helper leaves the panel as it is.
  */
-function sendAdvisorChatMessage() {
+function startAdvisorChat() {
+  if (advisorChatStream || typeof window.tcV6CreateChatStream !== 'function') {
+    if (advisorChatStream) advisorChatStream.start();
+    return;
+  }
+  advisorChatStream = window.tcV6CreateChatStream({
+    peek: async () => {
+      const res = await api('/api/advisor/peek?lines=2000');
+      return res || { error: api.lastError || 'The Advisor did not answer' };
+    },
+    send: async (text) => {
+      const res = await apiMutate('/api/advisor/send', 'POST', { text });
+      return res && res.ok ? { ok: true } : { ok: false, error: api.lastError || 'The message did not reach the Advisor' };
+    },
+    onUpdate: renderAdvisorChat,
+    // Polling stops itself once the panel closes; reopening restarts it.
+    active: () => Boolean(state.advisorOpen)
+  });
+  advisorChatStream.start();
+}
+
+/**
+ * Send the composer's message through the chat stream (#3470). There is no
+ * other path: the message is never typed into the terminal frame, so one
+ * send is one message.
+ */
+async function sendAdvisorChatMessage() {
   const input = document.getElementById('advisorChatInput');
   if (!input) return;
   const text = input.value.trim();
   if (!text) return;
-  appendAdvisorChatTurn('user', text);
+  if (!advisorChatStream) startAdvisorChat();
+  if (!advisorChatStream) {
+    renderAdvisorChat({ turns: [], pending: [], error: 'The Advisor chat is not available on this page.' });
+    return;
+  }
   input.value = '';
-
-  const frame = document.getElementById('advisorFrame');
-  const win = frame && frame.contentWindow;
-  const term = win && (win.term || win.terminal);
-  let delivered = false;
-  if (term) {
-    try {
-      if (typeof term.paste === 'function') { term.paste(`${text}\r`); delivered = true; }
-      else if (typeof term.input === 'function') { term.input(`${text}\r`); delivered = true; }
-    } catch (err) {
-      delivered = false;
-    }
-  }
-  if (!delivered) {
-    appendAdvisorChatTurn('assistant', 'Could not deliver that to the Advisor terminal — open Under the Hood and type it there directly.');
-  }
+  const result = await advisorChatStream.send(text);
+  if (!result.ok && !input.value) input.value = text;
 }
 
 /**
@@ -10488,10 +10494,12 @@ function sendAdvisorChatMessage() {
  * (test/master-pane-frontend.test.js locks Master's default at `"true"`,
  * untouched here) — this is a new surface, not an established one.
  *
- * Per PM Ruling `PM-V683-3445-SLICE1`: this is Slice 1 of #3445, deliberately
- * NOT the native assistant-reply bubble parity Master's own composer has —
- * see {@link sendAdvisorChatMessage}'s own doc, and #3470 (Slice 2) for the
- * shared-parser/route work that parity needs.
+ * The stream shows the session chat's native reply bubbles (#3470): once the
+ * Advisor is attached, {@link startAdvisorChat} feeds it from the shared
+ * v6 chat stream (`tcV6CreateChatStream`, reading the pane with the session
+ * chat's own parser through `GET /api/advisor/peek`), and the composer sends
+ * only through {@link sendAdvisorChatMessage} (`POST /api/advisor/send`),
+ * never by typing into the terminal frame.
  * @returns {void}
  */
 function addAdvisorChatWorkspace() {
@@ -10503,9 +10511,7 @@ function addAdvisorChatWorkspace() {
   workspace.className = 'master-chat-workspace v6-chat-workspace';
   workspace.innerHTML = `
     <div id="advisorChatHeader" style="display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:rgba(139,195,74,0.12);border-bottom:1px solid rgba(139,195,74,0.35);font-weight:600;font-size:13px;"><span>🕶️ Admin Fleet — Advisor (Morpheus)</span><button type="button" id="advisorChatCloseBtn" class="banner-btn" title="Close Admin Fleet drawer and return to active view">✕ Close Admin Fleet</button></div>
-    <ul id="advisorChatStream" class="v6-chat-stream master-chat-stream" role="log" aria-label="Advisor Conversation Stream">
-      <li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Advisor (Morpheus). Messages sent here go straight to the live terminal below; open "Under the Hood" for the raw CLI.</span></li>
-    </ul>
+    <ul id="advisorChatStream" class="v6-chat-stream master-chat-stream" role="log" aria-label="Advisor Conversation Stream">${ADVISOR_CHAT_INTRO}</ul>
     <div id="advisorUnderHoodBar" style="display:flex; align-items:center; gap:8px; padding:4px 8px;">
       <button type="button" id="advisorUnderHoodToggle" class="banner-btn" aria-expanded="false" aria-controls="advisorFrame">Under the Hood &middot; CLI Terminal</button>
     </div>

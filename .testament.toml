@@ -28,6 +28,7 @@ files = [
   "test/admin-fleet-utility-seats.test.js",
   "test/adr-0026-contract.test.js",
   "test/adversarial.test.js",
+  "test/advisor-chat-stream.test.js",
   "test/advisor-control-bar.test.js",
   "test/api-helper-csrf.test.js",
   "test/areas-map.test.js",

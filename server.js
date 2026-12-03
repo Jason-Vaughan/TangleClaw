@@ -1438,6 +1438,56 @@ route('POST', '/api/advisor/kill', (req, res) => {
 });
 
 /**
+ * Refuse the Advisor's own request to read or drive its chat (#3470). The
+ * dispatch floor lets an Advisor-role request through to any `/api/advisor/*`
+ * route, so these two say no for themselves: the chat is the operator's view
+ * of the Advisor, and an Advisor typing into its own pane would be acting on
+ * its own behalf. Checked before the operator gate so the refusal names why.
+ * @param {object} req
+ * @param {object} res
+ * @returns {boolean} True when the request was refused
+ */
+function _refuseAdvisorSelfChat(req, res) {
+  if (!advisor.isAdvisorRequest(req)) return false;
+  errorResponse(res, 403, 'The Advisor may not read or send to its own chat.', 'ADVISOR_SCOPE_VIOLATION');
+  return true;
+}
+
+// GET /api/advisor/peek — the Advisor pane's recent output, for the native
+// chat stream (#3470). Operator-only: it shows the Advisor's whole pane.
+route('GET', '/api/advisor/peek', (req, res) => {
+  if (_refuseAdvisorSelfChat(req, res)) return;
+  if (!operatorProjectCaller(req, res, 'read the Advisor chat')) return;
+  const query = parseQuery(reqUrl(req).search);
+  const lines = query.lines ? parseInt(query.lines, 10) : undefined;
+  const result = advisor.peekAdvisor({ lines });
+  if (!result.ok) {
+    const status = result.code === 'ADVISOR_NOT_RUNNING' ? 409 : 503;
+    return errorResponse(res, status, result.error, result.code);
+  }
+  jsonResponse(res, 200, {
+    lines: result.lines,
+    alternateScreen: result.alternateScreen,
+    engine: result.engine,
+    tmuxSession: result.tmuxSession
+  });
+});
+
+// POST /api/advisor/send — type one chat message into the running Advisor
+// (#3470). The one sender the native chat uses; operator-only.
+route('POST', '/api/advisor/send', (req, res, _params, body) => {
+  if (_refuseAdvisorSelfChat(req, res)) return;
+  if (!operatorProjectCaller(req, res, 'send to the Advisor')) return;
+  const text = body && typeof body === 'object' ? body.text : undefined;
+  const result = advisor.sendToAdvisor(text);
+  if (!result.ok) {
+    const status = result.code === 'BAD_REQUEST' ? 400 : result.code === 'ADVISOR_NOT_RUNNING' ? 409 : 503;
+    return errorResponse(res, status, result.error, result.code);
+  }
+  jsonResponse(res, 200, { ok: true, tmuxSession: result.tmuxSession });
+});
+
+/**
  * `_requireOperatorWrite` proof options for a Project Master authority
  * change (#2132/#966) — same shape as `_startupPromptProofOptions`, for the
  * same reason: this changes what the Master may do fleet-wide, so only a

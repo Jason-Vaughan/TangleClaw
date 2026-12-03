@@ -3342,17 +3342,11 @@
     /^[\d.,]+k?\s+tokens?\b/i,
     /^\d+%\s+(of\s+)?context\b/i,
     /^(⏎|⌃|ctrl\+)/i,
-    // #3105: the recap line, its disable hint, the bypass-permissions
-    // banner, and a status bar's trailing "| Model | NN% left".
+    // #3105: the recap line, its disable hint and the bypass-permissions
+    // banner. (Its status bar's "| Model | NN% left" is LIVE_FOOTER_NOISE.)
     /^※\s*recap:/i,
     /\(disable recaps in \/config\)\s*$/i,
     /^[⏵⏸]+\s*bypass permissions/i,
-    /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i,
-    // #3355 (Operator-reported): Codex's own middle-dot status bar footer
-    // ("GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly
-    // 99% left ... Goal stalled (/goal resume)") — a different shape
-    // from the "| Model | NN% left" status bar right above.
-    /\bContext\s+\d+%\s+left\s*\u00B7\s*weekly\s+\d+%\s+left\b/i,
     // #3167: a collapsed background-task footer, naming how many more lines
     // are hidden — chrome about the TUI's own display, not the reply.
     /^↓\s*\d+\s+more\b/i,
@@ -3395,6 +3389,77 @@
     // `┃` box is also in LIVE_ENGINE_NOISE.grok, which runs first.
     /^\u2503\s*(?:◆\s+Thinking|…|$)/
   ]);
+
+  /**
+   * Claude Code's footer under its composer (#3470), seen live on the
+   * Advisor: the mode line in every mode ("⏵⏵ auto mode on (shift+tab to
+   * cycle) · ← 4 agents", accept edits, plan mode), the status bar of a
+   * fresh session ("<directory> | <Model> <version>"), and Codex's status
+   * bar. Positional: these apply only below a verified idle composer at the
+   * bottom of the read, where the footer is drawn, so a reply that happens
+   * to read like one is never dropped — and with no idle composer, nothing
+   * here is dropped at all.
+   */
+  const LIVE_FOOTER_NOISE = Object.freeze([
+    /^[⏵⏸]+\s*(?:auto mode|accept edits|plan mode)\b/i,
+    /^[\w.@-]+\s\|\s(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\s[\d.]+\s*$/i,
+    // #3105: a status bar's trailing "| Model | NN% left". Footer-only since
+    // #3470, like the rest of this list.
+    /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i
+  ]);
+
+  /**
+   * #3355 (Operator-reported): Codex's own middle-dot status bar ("GPT-5.6-Sol
+   * medium · Ready · never · Context 56% left · weekly 99% left … Goal
+   * stalled (/goal resume)"), as a whole line: a model, then its " · "
+   * segments. Positional since #3470: dropped only below the composer, where
+   * Codex draws it (real panes show "› Ask Codex to do anything" above it).
+   * With no composer under it, even as the read's final line, it may be a
+   * reply, and it stays.
+   */
+  const CODEX_STATUS_BAR = /^[\w.-]+(?:\s+[\w.-]+)?\s\u00B7\s.*\bContext\s+\d+%\s+left\s*\u00B7\s*weekly\s+\d+%\s+left\b/i;
+
+  /**
+   * Claude Code's usage notice ("You've used 89% of your weekly limit ·
+   * resets 5am (America/Los_Angeles)"), drawn right-aligned directly above
+   * the composer box. Positional: dropped only in that spot, right-aligned,
+   * above a drawn composer at the bottom of the read; the same words in a
+   * reply stay.
+   */
+  const CLAUDE_USAGE_NOTICE = /^You[’']ve used \d+% of your\b.*\blimit\b/i;
+
+  /** The first line of Claude Code's launch banner: its logo, then "Claude Code v…". */
+  const CLAUDE_BANNER_HEAD = /^\s*[\u2580-\u259F]+\s{2,}Claude Code v\d/;
+  /** Its second line: more logo glyphs, then the model and plan ("Opus 5.5 · Claude Max"). */
+  const CLAUDE_BANNER_MODEL = /^\s*[\u2580-\u259F][\u2580-\u259F\s]*\s{2,}\S.*\s·\s\S/;
+  /** Its third line: logo glyphs, then the working directory. */
+  const CLAUDE_BANNER_CWD = /^\s*[\u2580-\u259F][\u2580-\u259F\s]*\s{2,}(?:~|\/)\S*\s*$/;
+
+  /**
+   * The pane's lines without Claude Code's launch banner (#3470): its whole
+   * three-line header, only when it is the read's first content. A line
+   * that merely opens with block characters ("▐████ 50%"), a partial
+   * banner, or the banner quoted in the conversation (in prose or a fenced
+   * block) is kept.
+   * @param {string[]} lines
+   * @returns {string[]}
+   */
+  function dropClaudeLaunchBanner(lines) {
+    const plainLine = (l) => String(l == null ? '' : l).replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
+    // Verified, positional: the full three-line launch header (logo and
+    // "Claude Code v…", logo and model with plan, logo and working
+    // directory), consecutive, as the read's first content. A banner quoted
+    // anywhere else, or only in part, is the conversation's and stays.
+    let first = 0;
+    while (first < lines.length && !plainLine(lines[first]).trim()) first++;
+    if (first + 2 >= lines.length) return lines;
+    if (!CLAUDE_BANNER_HEAD.test(plainLine(lines[first]))
+      || !CLAUDE_BANNER_MODEL.test(plainLine(lines[first + 1]))
+      || !CLAUDE_BANNER_CWD.test(plainLine(lines[first + 2]))) return lines;
+    return lines.slice(0, first).concat(lines.slice(first + 3));
+  }
+
+
 
   /**
    * Lines that start a tool block: what is indented under them is the
@@ -3804,6 +3869,26 @@
     // reply text), which would otherwise misclassify a real, answered,
     // short prompt as an unsubmitted suggestion.
     let promptWasLastLine = false;
+    // #3470: Claude Code's composer placeholder ('❯ Try "…"') with nothing
+    // but chrome under it. The composer box is followed by its bottom rule,
+    // status bar and mode footer, so it is never the last raw line.
+    let placeholderTrailing = false;
+    /**
+     * Whether the line at `idx` sits inside a drawn composer box: the
+     * nearest non-blank lines above and below it are the box's own rules.
+     * A sent prompt's echo sits in the scrollback, not between them.
+     * @param {number} idx
+     * @returns {boolean}
+     */
+    const insideComposerBox = (idx) => {
+      const rule = /^[─━═╭╮╰╯┌┐└┘]{3,}|^[─━═]{3,}/;
+      const at = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
+      let up = idx - 1;
+      while (up >= 0 && !at(up)) up--;
+      let down = idx + 1;
+      while (down < linesArr.length && !at(down)) down++;
+      return up >= 0 && down < linesArr.length && rule.test(at(up)) && rule.test(at(down));
+    };
     // Whether the echoed prompt was recorded only in part (#3079): the pane
     // then shows more of it than the record holds.
     let echoCut = false;
@@ -3966,7 +4051,47 @@
       replyLineLen = txt.length;
       if (isFenceDelim) inFence = !inFence;
     };
-    const linesArr = Array.isArray(lines) ? lines : [];
+    const linesArr = dropClaudeLaunchBanner(Array.isArray(lines) ? lines : []);
+    // Footer chrome can only be under a composer drawn at the bottom of the
+    // read. Scanning up past blank lines, the box's rules and chrome, the
+    // first other line must be the composer: a prompt line inside Claude
+    // Code's drawn box (rules directly above and below it, whatever it
+    // holds), or Codex's unboxed idle prompt (empty, or its placeholder).
+    // Anything else (a reply, a submitted prompt's echo in the scrollback)
+    // means there is no composer there, and LIVE_FOOTER_NOISE applies nowhere.
+    const plainAt = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
+    const COMPOSER_RULE = /^[╭╮╰╯│─━┌┐└┘├┤═║╔╗╚╝\s]+$|^[─━═]{3,}/;
+    let lastPromptIdx = -1;
+    for (let i = linesArr.length - 1; i >= 0; i--) {
+      const t = plainAt(i);
+      if (!t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t)
+        || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t))) continue;
+      const m = LIVE_PROMPT.exec(t);
+      const body = m ? m[1].trim() : null;
+      let up = i - 1;
+      while (up >= 0 && !plainAt(up)) up--;
+      let down = i + 1;
+      while (down < linesArr.length && !plainAt(down)) down++;
+      const boxed = up >= 0 && down < linesArr.length && COMPOSER_RULE.test(plainAt(up)) && COMPOSER_RULE.test(plainAt(down));
+      const composer = body !== null && (boxed || body === '' || /^Ask Codex to do anything$/i.test(body));
+      if (composer) lastPromptIdx = i;
+      break;
+    }
+    // The usage notice's one place: the nearest line above the composer's
+    // top rule.
+    let usageNoticeIdx = -1;
+    if (lastPromptIdx >= 0) {
+      let r = lastPromptIdx - 1;
+      while (r >= 0 && !plainAt(r)) r--;
+      if (r >= 0 && COMPOSER_RULE.test(plainAt(r))) {
+        r--;
+        while (r >= 0 && !plainAt(r)) r--;
+        // Right-aligned, as Claude Code draws it: a reply's own lines are
+        // indented by two at most.
+        const lead = String(linesArr[r]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').search(/\S/);
+        if (r >= 0 && lead >= 8 && CLAUDE_USAGE_NOTICE.test(plainAt(r))) usageNoticeIdx = r;
+      }
+    }
     linesArr.forEach((raw, idx) => {
       if (typeof raw !== 'string') return;
       // eslint-disable-next-line no-control-regex
@@ -4053,6 +4178,7 @@
         // a LATER prompt match (a genuinely new turn) always supersedes an
         // earlier one's own last-line status.
         promptWasLastLine = idx === linesArr.length - 1;
+        placeholderTrailing = /^Try\s+["'“].+["'”]$/i.test(promptText) && insideComposerBox(idx);
         // #3374 / #3421: Grok's trailing clock was stripped into promptText
         // above, before the switchboard check, so `said` is that same text.
         const said = promptText;
@@ -4218,6 +4344,7 @@
       const toolOutputMarker = engine === 'grok' ? /^[⎿└│╭╰]/ : /^[⎿└]/;
       if (indented && block === 'tool' && (toolOutputMarker.test(text) || (engine !== 'grok' && /^\s{4,}/.test(line)))) return;
       if (tools.some((re) => re.test(text))) {
+        placeholderTrailing = false;
         if (MEDUSA_SEND.test(text)) switchboard.push({ dir: 'out', text, to: medusaSendTarget(text) });
         if (MEDUSA_READ_SYNC.test(text)) switchboard.push({ dir: 'in', text });
         // #3361/#3374: Antigravity's and Grok's own pre-tool reasoning
@@ -4230,7 +4357,11 @@
         return;
       }
       // Chrome and boilerplate are dropped, but do not swallow what follows.
-      if (LIVE_NOISE.some((re) => re.test(text))) {
+      const inFooter = lastPromptIdx >= 0 && idx > lastPromptIdx;
+      if (LIVE_NOISE.some((re) => re.test(text))
+        || idx === usageNoticeIdx
+        || (inFooter && LIVE_FOOTER_NOISE.some((re) => re.test(text)))
+        || (inFooter && CODEX_STATUS_BAR.test(text))) {
         // #3417: a `▸` preview is the queued prompt only while this turn is
         // still busy. The alt+m hint is handled above and never reaches here.
         if (activity && /^▸\s+(?!Thought\b)/.test(text)) queuedInputPending = true;
@@ -4239,6 +4370,9 @@
         block = null;
         return;
       }
+      // Anything past the chrome is content, so a placeholder above it was
+      // not the composer's last word.
+      placeholderTrailing = false;
       if (indented && block === 'reply') {
         appendReplyLine(text);
         return;
@@ -4318,7 +4452,7 @@
     // pane, bypassing the recorded composer entirely, so a genuine
     // Interactive-Mode send with nothing after it yet could also match
     // this shape.
-    if (!suggestedPrompt && promptWasLastLine && last && last.role === 'user' && !last.recorded) {
+    if (!suggestedPrompt && (promptWasLastLine || placeholderTrailing) && last && last.role === 'user' && !last.recorded) {
       const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(last.text);
       const extracted = (tryMatch ? tryMatch[1] : last.text).trim();
       if (extracted) {
@@ -5017,6 +5151,277 @@
         : '<span class="v6-chat-turn-status v6-chat-turn-status--queued" aria-hidden="true">⏳ Queued — waiting for current turn to finish</span>');
       return `<li class="v6-conversation-event is-${escapeHtml(t && t.role)} is-live">${chatRoleMarkup(t && t.role, name)}<span class="v6-conversation-content">${messageMarkup(t && t.text, thumbs, unfurls)}</span>${status}</li>`;
     }).join('');
+  }
+
+  /**
+   * A reusable live chat over a pane (#3470): poll the pane, read it with
+   * {@link extractLiveTurns} (the same parser the session chat uses, so no
+   * second copy), report only when what it shows changed, and keep a
+   * just-sent message busy until the engine's activity or a new reply settles
+   * it, the {@link AWAIT_REPLY_POLLS} rule the session chat's `awaitReply`
+   * applies. A message is shown as pending from the moment it is sent until
+   * the pane echoes it. It has one sender, `send`, so the caller never types
+   * into the terminal a second way.
+   * @param {object} opts
+   * @param {function(): Promise<{lines?: string[], engine?: string}|null>} opts.peek - Read the pane; null or no `lines` is a failed read.
+   * @param {function(string): Promise<{ok?: boolean, error?: string}|null>} opts.send - Deliver one message.
+   * @param {function(object): void} opts.onUpdate - Called with each changed view.
+   * @param {string} [opts.engine] - The pane's engine when the peek does not say.
+   * @param {number} [opts.pollMs] - Poll interval (default {@link CHAT_POLL_MS}).
+   * @param {function(): boolean} [opts.active] - Whether the chat is on screen; once it
+   *   says no, the next tick reads nothing and stops polling until `start` again.
+   * @param {{setInterval: Function, clearInterval: Function}} [opts.timers] - Injected timers (tests).
+   * @returns {{start: function(): void, stop: function(): void, poll: function(): Promise<object>,
+   *   send: function(string): Promise<{ok: boolean, error?: string}>, view: function(): object}}
+   */
+  function createChatStream(opts) {
+    const timers = opts.timers || { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (id) => clearInterval(id) };
+    const pollMs = Number.isInteger(opts.pollMs) && opts.pollMs > 0 ? opts.pollMs : CHAT_POLL_MS;
+    let timer = null;
+    let lastSig = null;
+    // Each send's settle window, oldest first: the newest drives the
+    // Working state, a reply or activity settles them all, and a failed send
+    // removes only its own (never a later or earlier send's).
+    let attempts = [];
+    // A pending send is cleared by a NEWLY APPENDED user turn that echoes
+    // it, never by one already in the pane: each read is lined up against
+    // the previous read, and only the turns after that overlap are new. A
+    // new echo clears the oldest matching pending send, one to one, so an
+    // identical prompt in the scrollback, or one scrolling out in the same
+    // read the echo arrives, never clears or strands a send.
+    let pending = [];
+    /** The turns the previous read showed; null until the first read. */
+    let prevTurns = null;
+    /** Reads started, and the newest one whose answer was committed. */
+    let readsStarted = 0;
+    let readCommitted = 0;
+
+    /**
+     * Whether two turns are the same turn as read from the pane.
+     * @param {{role: string, text: string}} a
+     * @param {{role: string, text: string}} b
+     * @returns {boolean}
+     */
+    function sameTurn(a, b) {
+      return Boolean(a && b) && a.role === b.role && a.text === b.text;
+    }
+
+    /**
+     * The turns appended since the previous read. The previous turns are
+     * lined up with the start of the new ones, dropping as few of the
+     * oldest as it takes (older turns scroll out of the read), and the last
+     * overlapping turn may have grown (a reply still streaming). What follows
+     * the overlap is new. With no overlap at all (a cleared pane), every
+     * turn is new.
+     * @param {Array<{role: string, text: string}>|null} before
+     * @param {Array<{role: string, text: string}>} after
+     * @returns {Array<{role: string, text: string}>}
+     */
+    function appendedTurns(before, after) {
+      if (!before) return after.slice();
+      for (let drop = 0; drop < before.length; drop++) {
+        const kept = before.slice(drop);
+        if (kept.length > after.length) continue;
+        const lines = kept.every((t, i) => sameTurn(t, after[i])
+          || (i === kept.length - 1 && t && after[i] && t.role === after[i].role
+            && String(after[i].text).startsWith(String(t.text))));
+        if (lines) return after.slice(kept.length);
+      }
+      return after.slice();
+    }
+
+    /**
+     * Clear pending sends against the user turns a read newly appended:
+     * each new echo clears the oldest pending send it matches.
+     * @param {Array<{role: string, text: string}>} turns - This read's turns
+     */
+    function reconcilePending(turns) {
+      // The first successful read is the baseline only: nothing it shows is
+      // an echo of anything, since there is no earlier read to compare with.
+      if (prevTurns === null) {
+        prevTurns = turns.slice();
+        return;
+      }
+      for (const t of appendedTurns(prevTurns, turns)) {
+        if (!t || t.role !== 'user') continue;
+        const i = pending.findIndex((p) => sameMessage(p.text, t.text));
+        if (i !== -1) pending.splice(i, 1);
+      }
+      prevTurns = turns.slice();
+    }
+    let current = { turns: [], question: null, activity: null, busy: false, pending: [], error: null };
+    let inFlight = null;
+
+    /**
+     * The most recent assistant reply a view shows.
+     * @param {{turns?: Array<{role: string, text: string, thought?: boolean}>}|null} live
+     * @returns {string|null}
+     */
+    function latestReply(live) {
+      const turns = live && Array.isArray(live.turns) ? live.turns : [];
+      for (let i = turns.length - 1; i >= 0; i--) {
+        if (turns[i] && turns[i].role === 'assistant' && turns[i].thought !== true) return turns[i].text;
+      }
+      return null;
+    }
+
+    /**
+     * Publish a view when it differs from the last one published.
+     * @param {object} next
+     * @returns {object} The view
+     */
+    function publish(next) {
+      current = next;
+      const sig = JSON.stringify({
+        t: next.turns.map((t) => [t.role, t.text, t.thought === true]),
+        q: next.question, a: next.activity, b: next.busy, p: next.pending, e: next.error
+      });
+      if (sig !== lastSig) {
+        lastSig = sig;
+        opts.onUpdate(next);
+      }
+      return next;
+    }
+
+    /**
+     * Read the pane once and publish what it shows.
+     * @returns {Promise<object>} The view
+     */
+    async function poll() {
+      // Reads can overlap (a tick while a send's own read is in flight), and
+      // their answers can arrive out of order. Each read takes a number when
+      // it starts; an answer older than one already committed is discarded
+      // before anything is reconciled, so the baseline never moves backward.
+      const gen = ++readsStarted;
+      let res = null;
+      try {
+        res = await opts.peek();
+      } catch (err) {
+        res = null;
+      }
+      if (gen <= readCommitted) return current;
+      readCommitted = gen;
+      if (!res || !Array.isArray(res.lines)) {
+        return publish(Object.assign({}, current, { error: (res && res.error) || 'The pane did not answer' }));
+      }
+      const engine = String(res.engine || opts.engine || '');
+      const live = extractLiveTurns(res.lines, engine, []);
+      const turns = Array.isArray(live.turns) ? live.turns : [];
+      // A pending message leaves the list once the pane shows it.
+      reconcilePending(turns);
+      let activity = live.activity || null;
+      const awaiting = attempts.length ? attempts[attempts.length - 1] : null;
+      if (awaiting) {
+        if (activity || latestReply(live) !== awaiting.reply || awaiting.reads >= AWAIT_REPLY_POLLS) {
+          attempts = [];
+        } else {
+          awaiting.reads += 1;
+          activity = 'Working';
+        }
+      }
+      return publish({
+        turns, question: live.question || null, activity, busy: Boolean(activity) || pending.length > 0,
+        pending: pending.map((p) => p.text), error: null
+      });
+    }
+
+    /**
+     * Send one message: shown as pending at once, delivered through the
+     * single sender, then the pane is read again.
+     * @param {string} text
+     * @returns {Promise<{ok: boolean, error?: string}>}
+     */
+    async function send(text) {
+      const message = String(text == null ? '' : text).trim();
+      if (!message) return { ok: false, error: 'Nothing to send' };
+      // The echo must be measured against a read taken before the send. With
+      // no successful read to measure against, the message is not sent: an
+      // unmeasured send could be cleared by an identical line in history.
+      if (prevTurns === null) await poll();
+      if (prevTurns === null) {
+        const error = 'The Advisor could not be read, so the message was not sent. Try again.';
+        publish(Object.assign({}, current, { error }));
+        return { ok: false, error };
+      }
+      // This send's own pending entry and settle window: a failure undoes
+      // only these, never another send's.
+      const entry = { text: message };
+      pending.push(entry);
+      const attempt = { reply: latestReply(current), reads: 0 };
+      attempts.push(attempt);
+      publish(Object.assign({}, current, { pending: pending.map((p) => p.text), busy: true, activity: current.activity || 'Working', error: null }));
+      let result = null;
+      try {
+        result = await opts.send(message);
+      } catch (err) {
+        result = { ok: false, error: err && err.message ? err.message : 'The message was not sent' };
+      }
+      if (!result || result.ok !== true) {
+        // Remove this send's entry. If an identical echo already consumed it
+        // (that echo was another send's), remove the newest identical entry
+        // instead: a failed send never echoes, so one fewer is owed.
+        let i = pending.indexOf(entry);
+        if (i === -1) {
+          for (let j = pending.length - 1; j >= 0; j--) {
+            if (pending[j].text === message) { i = j; break; }
+          }
+        }
+        if (i !== -1) pending.splice(i, 1);
+        attempts = attempts.filter((a) => a !== attempt);
+        const error = (result && result.error) || 'The message was not sent';
+        const waiting = attempts.length > 0;
+        publish(Object.assign({}, current, {
+          pending: pending.map((p) => p.text), busy: pending.length > 0 || waiting,
+          activity: waiting ? (current.activity || 'Working') : null, error
+        }));
+        return { ok: false, error };
+      }
+      await poll();
+      return { ok: true };
+    }
+
+    return {
+      start() {
+        if (timer !== null) return;
+        inFlight = poll();
+        timer = timers.setInterval(() => {
+          if (typeof opts.active === 'function' && !opts.active()) {
+            timers.clearInterval(timer);
+            timer = null;
+            return;
+          }
+          inFlight = poll();
+        }, pollMs);
+      },
+      stop() {
+        if (timer !== null) timers.clearInterval(timer);
+        timer = null;
+      },
+      poll,
+      send,
+      view: () => current,
+      /** The read started by `start` or the last tick, for callers and tests that wait on it. */
+      settled: () => inFlight || Promise.resolve(current)
+    };
+  }
+
+  /**
+   * A chat stream view as conversation bubbles (#3470): the pane's turns in
+   * the session chat's own markup ({@link liveTurnsMarkup}), then each pending
+   * message, then a note when the engine is busy or the pane did not answer.
+   * @param {object} view - A {@link createChatStream} view
+   * @param {string} name - Who the assistant is, for its bubble label
+   * @returns {string} HTML list items
+   */
+  function chatStreamMarkup(view, name) {
+    const v = view || {};
+    const turns = liveTurnsMarkup(v.turns, name);
+    const pendingItems = (Array.isArray(v.pending) ? v.pending : []).map((text) => `<li class="v6-conversation-event is-user is-pending">${chatRoleMarkup('user', '')}<span class="v6-conversation-content">${messageMarkup(text)}</span><span class="v6-chat-pending-note"> Sending…</span></li>`).join('');
+    const busy = v.busy && v.activity
+      ? `<li class="v6-conversation-event is-activity" aria-live="polite"><span class="v6-conversation-content">${escapeHtml(v.activity)}…</span></li>` : '';
+    const error = v.error
+      ? `<li class="v6-conversation-event is-error" role="alert"><span class="v6-conversation-content">${escapeHtml(v.error)}</span></li>` : '';
+    return turns + pendingItems + busy + error;
   }
 
   /** A reply reporting a hold, a failure, an error or a refusal (#3082). */
@@ -13793,6 +14198,8 @@
   global.tcV6HoodKeyAction = hoodKeyAction;
   global.tcV6FormatElapsed = formatElapsed;
   global.tcV6ExtractLiveTurns = extractLiveTurns;
+  global.tcV6CreateChatStream = createChatStream;
+  global.tcV6ChatStreamMarkup = chatStreamMarkup;
   global.tcV6IsOperatorEcho = isOperatorEcho;
   global.tcV6CreateChatScrollCoordinator = createChatScrollCoordinator;
   global.tcV6IsSessionStatusBusy = isSessionStatusBusy;

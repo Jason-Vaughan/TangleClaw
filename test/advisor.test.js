@@ -674,6 +674,82 @@ describe('Advisor (#2819)', () => {
     });
   });
 
+  describe('READ_ONLY_TOOL_FLAGS (#3476)', () => {
+    it('no longer names the retired MultiEdit tool, and still denies Edit and every write tool', () => {
+      const denied = advisor.READ_ONLY_TOOL_FLAGS.claude[1].split(',');
+      assert.equal(denied.includes('MultiEdit'), false);
+      for (const tool of ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch']) {
+        assert.ok(denied.includes(tool), tool);
+      }
+    });
+  });
+
+  describe('peekAdvisor / sendToAdvisor (#3470)', () => {
+    /**
+     * A fake tmux that also records captures and sends.
+     * @param {object} o
+     * @returns {object}
+     */
+    function chatTmux(o = {}) {
+      const t = fakeTmux(o);
+      t.captures = [];
+      t.sends = [];
+      t.capturePane = (name, opts) => { t.captures.push({ name, opts }); return { lines: ['> hi', '⏺ hello'], alternateScreen: false }; };
+      t.sendKeys = (name, text, opts) => {
+        if (o.sendThrows) throw new Error('paste failed');
+        t.sends.push({ name, text, opts });
+      };
+      return t;
+    }
+
+    it('peek reads the Advisor\'s own pane, 2000 lines by default and never more than 5000', () => {
+      const t = chatTmux({ alive: true });
+      const r = advisor.peekAdvisor({ tmuxLib: t });
+      assert.equal(r.ok, true);
+      assert.deepEqual(r.lines, ['> hi', '⏺ hello']);
+      assert.equal(r.tmuxSession, advisor.ADVISOR_TMUX_SESSION);
+      assert.deepEqual(t.captures[0], { name: advisor.ADVISOR_TMUX_SESSION, opts: { lines: 2000 } });
+      advisor.peekAdvisor({ tmuxLib: t, lines: 99999 });
+      assert.equal(t.captures[1].opts.lines, 5000);
+      advisor.peekAdvisor({ tmuxLib: t, lines: 30 });
+      assert.equal(t.captures[2].opts.lines, 30);
+    });
+
+    it('peek reports a stopped Advisor and an unreadable tmux as different codes, and reads nothing', () => {
+      const down = chatTmux({ alive: false });
+      assert.equal(advisor.peekAdvisor({ tmuxLib: down }).code, 'ADVISOR_NOT_RUNNING');
+      const unknown = chatTmux({ answered: false });
+      assert.equal(advisor.peekAdvisor({ tmuxLib: unknown }).code, 'ADVISOR_LIVENESS_UNKNOWN');
+      assert.equal(down.captures.length + unknown.captures.length, 0);
+    });
+
+    it('send types the message into the Advisor pane with Enter, and nowhere else', () => {
+      const t = chatTmux({ alive: true });
+      const r = advisor.sendToAdvisor('what is pending?', { tmuxLib: t });
+      assert.deepEqual(r, { ok: true, tmuxSession: advisor.ADVISOR_TMUX_SESSION });
+      assert.equal(t.sends.length, 1);
+      assert.equal(t.sends[0].name, advisor.ADVISOR_TMUX_SESSION);
+      assert.equal(t.sends[0].text, 'what is pending?');
+      assert.equal(t.sends[0].opts.enter, true);
+    });
+
+    it('send refuses an empty, non-text or oversized message before touching the pane', () => {
+      const t = chatTmux({ alive: true });
+      for (const bad of ['', '   ', null, 42, 'x'.repeat(advisor.ADVISOR_CHAT_MESSAGE_MAX + 1)]) {
+        assert.equal(advisor.sendToAdvisor(bad, { tmuxLib: t }).code, 'BAD_REQUEST', JSON.stringify(bad).slice(0, 20));
+      }
+      assert.equal(t.sends.length, 0);
+    });
+
+    it('send reports a stopped Advisor, unreadable tmux, and a failed paste by their own codes', () => {
+      assert.equal(advisor.sendToAdvisor('x', { tmuxLib: chatTmux({ alive: false }) }).code, 'ADVISOR_NOT_RUNNING');
+      assert.equal(advisor.sendToAdvisor('x', { tmuxLib: chatTmux({ answered: false }) }).code, 'ADVISOR_LIVENESS_UNKNOWN');
+      const failed = advisor.sendToAdvisor('x', { tmuxLib: chatTmux({ alive: true, sendThrows: true }) });
+      assert.equal(failed.code, 'ADVISOR_SEND_FAILED');
+      assert.match(failed.error, /paste failed/);
+    });
+  });
+
   describe('HTTP: the /api/advisor/* routes and the dispatch-floor refusal (#2819)', () => {
     // Reuses the outer describe's own store (its before()/after() already
     // span this block) -- a second store._setBasePath/init here would
@@ -733,6 +809,82 @@ describe('Advisor (#2819)', () => {
       assert.equal(r.status, 200);
       assert.equal(r.data.killed, false);
       assert.equal(r.data.wasRunning, false);
+    });
+
+    describe('GET /api/advisor/peek and POST /api/advisor/send (#3470)', () => {
+      /**
+       * Run `fn` with the module's peek/send replaced, restoring them after.
+       * @param {object} stubs
+       * @param {function(): Promise<void>} fn
+       */
+      async function withChatStubs(stubs, fn) {
+        const original = { peekAdvisor: advisor.peekAdvisor, sendToAdvisor: advisor.sendToAdvisor };
+        Object.assign(advisor, stubs);
+        try { await fn(); } finally { Object.assign(advisor, original); }
+      }
+
+      it('both are operator-only', async () => {
+        await withChatStubs({ peekAdvisor: () => assert.fail('must not read'), sendToAdvisor: () => assert.fail('must not send') }, async () => {
+          assert.equal((await send(server, 'GET', '/api/advisor/peek', null)).status, 403);
+          assert.equal((await send(server, 'POST', '/api/advisor/send', { text: 'x' })).status, 403);
+        });
+      });
+
+      it('both refuse the Advisor\'s own request, so it never reads or types into its own chat', async () => {
+        const original = advisor.isAdvisorRequest;
+        advisor.isAdvisorRequest = (req) => req.headers['x-tangleclaw-role'] === 'advisor';
+        try {
+          await withChatStubs({ peekAdvisor: () => assert.fail('must not read'), sendToAdvisor: () => assert.fail('must not send') }, async () => {
+            const h = { ...op, 'x-tangleclaw-role': 'advisor', 'x-tangleclaw-launch-id': 'x' };
+            const peek = await send(server, 'GET', '/api/advisor/peek', null, h);
+            assert.equal(peek.status, 403);
+            assert.equal(peek.data.code, 'ADVISOR_SCOPE_VIOLATION');
+            const sent = await send(server, 'POST', '/api/advisor/send', { text: 'x' }, h);
+            assert.equal(sent.status, 403);
+            assert.equal(sent.data.code, 'ADVISOR_SCOPE_VIOLATION');
+          });
+        } finally {
+          advisor.isAdvisorRequest = original;
+        }
+      });
+
+      it('peek answers the pane as the operator, passing the requested line count', async () => {
+        let asked = null;
+        await withChatStubs({
+          peekAdvisor: (o) => { asked = o; return { ok: true, lines: ['> hi'], alternateScreen: false, engine: 'claude', tmuxSession: 'tangleclaw-advisor' }; }
+        }, async () => {
+          const r = await send(server, 'GET', '/api/advisor/peek?lines=300', null, op);
+          assert.equal(r.status, 200);
+          assert.deepEqual(r.data, { lines: ['> hi'], alternateScreen: false, engine: 'claude', tmuxSession: 'tangleclaw-advisor' });
+          assert.equal(asked.lines, 300);
+        });
+      });
+
+      it('send passes the message text through and answers ok', async () => {
+        let got = null;
+        await withChatStubs({ sendToAdvisor: (text) => { got = text; return { ok: true, tmuxSession: 'tangleclaw-advisor' }; } }, async () => {
+          const r = await send(server, 'POST', '/api/advisor/send', { text: 'status?' }, op);
+          assert.equal(r.status, 200);
+          assert.deepEqual(r.data, { ok: true, tmuxSession: 'tangleclaw-advisor' });
+          assert.equal(got, 'status?');
+        });
+      });
+
+      it('map a bad message to 400, a stopped Advisor to 409, and an unknown or failed pane to 503', async () => {
+        const cases = [
+          ['BAD_REQUEST', 400], ['ADVISOR_NOT_RUNNING', 409], ['ADVISOR_LIVENESS_UNKNOWN', 503], ['ADVISOR_SEND_FAILED', 503]
+        ];
+        for (const [code, status] of cases) {
+          await withChatStubs({ sendToAdvisor: () => ({ ok: false, code, error: code }) }, async () => {
+            const r = await send(server, 'POST', '/api/advisor/send', { text: 'x' }, op);
+            assert.equal(r.status, status, code);
+            assert.equal(r.data.code, code);
+          });
+        }
+        await withChatStubs({ peekAdvisor: () => ({ ok: false, code: 'ADVISOR_NOT_RUNNING', error: 'down' }) }, async () => {
+          assert.equal((await send(server, 'GET', '/api/advisor/peek', null, op)).status, 409);
+        });
+      });
     });
 
     it('the dispatch floor refuses a verified Advisor-role request against an ordinary route outside /api/advisor/*', async () => {
