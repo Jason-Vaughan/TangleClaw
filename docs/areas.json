@@ -15,7 +15,8 @@
       "why": "The database handle every store module shares, and the schema with its one ordered migration chain; owned by no one domain.",
       "paths": [
         "lib/store/_db.js",
-        "lib/store/_schema.js"
+        "lib/store/_schema.js",
+        "lib/store/fleet-governance.js"
       ]
     },
     "activity": {
@@ -486,6 +487,7 @@
         "lib/v6/**",
         "lib/providers/**",
         "lib/fleet-membership.js",
+        "lib/fleet-succession.js",
         "lib/routes/v6-fleets.js",
         "lib/tanglelens-engine.js",
         "lib/tanglelens-qa.js",

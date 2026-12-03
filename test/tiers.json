@@ -423,6 +423,7 @@
     "test/engines-aider-dual-model.test.js",
     "test/eval-audit.test.js",
     "test/fleet-coordinator-sibling-reconfigure.test.js",
+    "test/fleet-decider-and-succession.test.js",
     "test/fleet-provisioning.test.js",
     "test/fleet-settings-resource-routes.test.js",
     "test/frontend-csrf.test.js",
