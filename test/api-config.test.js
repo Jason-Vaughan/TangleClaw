@@ -1076,7 +1076,9 @@ describe('API endpoints', () => {
         // same reason — a Master block must never carry a missing field.
         medusaEnabled: false, medusaWake: false,
         // #3441 added Admin-PM's own model/effort pin, same reasoning.
-        model: null, effort: null
+        model: null, effort: null,
+        // #3496 added the Master's own broadcast opt-out, same reasoning.
+        suppressNonActionableWakes: false
       });
     });
 
@@ -1087,6 +1089,45 @@ describe('API endpoints', () => {
       const saved = store.config.load().master;
       assert.equal(saved.engine, 'claude');
       assert.equal(saved.autoStart, true, 'earlier field must survive the second patch');
+    });
+
+    describe('master.suppressNonActionableWakes (#3496 PRR-B R1 BLOCKING 3 / Ruling A684-D-C2)', () => {
+      it('enables it through the supported PATCH path', async () => {
+        const { status } = await request(server, 'PATCH', '/api/config', { master: { suppressNonActionableWakes: true } });
+        assert.equal(status, 200);
+        assert.equal(store.config.load().master.suppressNonActionableWakes, true);
+      });
+
+      it('disables it again through the same path', async () => {
+        await request(server, 'PATCH', '/api/config', { master: { suppressNonActionableWakes: true } });
+        const { status } = await request(server, 'PATCH', '/api/config', { master: { suppressNonActionableWakes: false } });
+        assert.equal(status, 200);
+        assert.equal(store.config.load().master.suppressNonActionableWakes, false);
+      });
+
+      it('rejects a non-boolean value, and nothing is written', async () => {
+        const before = store.config.load().master.suppressNonActionableWakes;
+        const { status, data } = await request(server, 'PATCH', '/api/config', { master: { suppressNonActionableWakes: 'yes' } });
+        assert.equal(status, 400);
+        assert.match(data.error, /master\.suppressNonActionableWakes must be a boolean/);
+        assert.equal(store.config.load().master.suppressNonActionableWakes, before, 'the rejected patch must not have been saved');
+      });
+
+      it('survives a partial patch to an unrelated field, same as every other master boolean', async () => {
+        await request(server, 'PATCH', '/api/config', { master: { suppressNonActionableWakes: true } });
+        const { status } = await request(server, 'PATCH', '/api/config', { master: { autoStart: true } });
+        assert.equal(status, 200);
+        const saved = store.config.load().master;
+        assert.equal(saved.suppressNonActionableWakes, true, 'earlier field must survive an unrelated patch');
+        assert.equal(saved.autoStart, true);
+      });
+
+      // The end-to-end proof -- the value THIS route writes is what
+      // lib/shared-docs.js#notifyMaster actually reads at send time, not a
+      // separate code path that merely shares a name -- lives in
+      // test/shared-doc-broadcast-coalesce.test.js's existing behavior
+      // test, whose own setMasterSuppress helper now goes through this
+      // exact PATCH route rather than writing store.config directly.
     });
 
     it('ships launchMode in the DEFAULT master block, before any PATCH (#756)', async () => {
@@ -1175,7 +1216,7 @@ describe('API endpoints', () => {
         config.defaultEngine = defaultEngine;
         config.master = {
           accessLevel: 'read-only', engine: null, launchMode: 'default', scope: 'all', autoStart: false,
-          medusaEnabled: false, medusaWake: false, ...masterBlock
+          medusaEnabled: false, medusaWake: false, suppressNonActionableWakes: false, ...masterBlock
         };
         store.config.save(config);
       }

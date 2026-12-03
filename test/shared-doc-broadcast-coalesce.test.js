@@ -72,6 +72,39 @@ function post(server, urlPath) {
   });
 }
 
+/**
+ * PATCH to the test server as the operator's dashboard, carrying a JSON
+ * body, and resolve its parsed response.
+ * @param {http.Server} server - Listening server.
+ * @param {string} urlPath - Path to request.
+ * @param {object} body - JSON body.
+ * @returns {Promise<{status: number, body: object}>} The response.
+ */
+function patch(server, urlPath, body) {
+  return new Promise((resolve, reject) => {
+    const { port } = server.address();
+    const payload = JSON.stringify(body);
+    const req = http.request(
+      {
+        hostname: '127.0.0.1', port, path: urlPath, method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...operatorHeaders(server) }
+      },
+      (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { raw += c; });
+        res.on('end', () => {
+          let parsed;
+          try { parsed = JSON.parse(raw); } catch { parsed = raw; }
+          resolve({ status: res.statusCode, body: parsed });
+        });
+      }
+    );
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
+
 describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
   let tmpDir;
   let server;
@@ -233,14 +266,18 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
   };
 
   /**
-   * Set the Master's opt-out of routine shared_doc_updated broadcasts.
+   * Set the Master's opt-out of routine shared_doc_updated broadcasts
+   * through the real, supported PATCH route (#3496 PRR-B R1 BLOCKING 3,
+   * Ruling A684-D-C2) -- not a direct store.config write -- so this file's
+   * behavior test proves the FULL chain: the value the operator's own PATCH
+   * actually saves is what notifyMaster reads at send time, not two
+   * separately-tested halves that merely share a field name.
    * @param {boolean} suppress - The flag's new value
-   * @returns {void}
+   * @returns {Promise<void>}
    */
-  const setMasterSuppress = (suppress) => {
-    const config = store.config.load();
-    config.master = { ...(config.master || {}), suppressNonActionableWakes: suppress };
-    store.config.save(config);
+  const setMasterSuppress = async (suppress) => {
+    const res = await patch(server, '/api/config', { master: { suppressNonActionableWakes: suppress } });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
   };
 
   /**
@@ -634,13 +671,13 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
   it('#3496 PRR-B R1 BLOCKING 3: suppressNonActionableWakes stops the Master delivery itself, not merely a downstream wake nudge', async () => {
     masterListens();
     setMasterScope('all');
-    setMasterSuppress(true);
+    await setMasterSuppress(true);
     try {
       await change(docId);
       assert.ok(!sent.some((m) => m.to === 'ws-master'),
         'opted in: the broadcast itself must not reach the Master\'s inbox, not just skip a later pane nudge about it');
     } finally {
-      setMasterSuppress(false);
+      await setMasterSuppress(false);
     }
   });
 
