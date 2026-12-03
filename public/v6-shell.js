@@ -5019,6 +5019,176 @@
     }).join('');
   }
 
+  /**
+   * A reusable live chat over a pane (#3470): poll the pane, read it with
+   * {@link extractLiveTurns} (the same parser the session chat uses, so no
+   * second copy), report only when what it shows changed, and keep a
+   * just-sent message busy until the engine's activity or a new reply settles
+   * it, the {@link AWAIT_REPLY_POLLS} rule the session chat's `awaitReply`
+   * applies. A message is shown as pending from the moment it is sent until
+   * the pane echoes it. It has one sender, `send`, so the caller never types
+   * into the terminal a second way.
+   * @param {object} opts
+   * @param {function(): Promise<{lines?: string[], engine?: string}|null>} opts.peek - Read the pane; null or no `lines` is a failed read.
+   * @param {function(string): Promise<{ok?: boolean, error?: string}|null>} opts.send - Deliver one message.
+   * @param {function(object): void} opts.onUpdate - Called with each changed view.
+   * @param {string} [opts.engine] - The pane's engine when the peek does not say.
+   * @param {number} [opts.pollMs] - Poll interval (default {@link CHAT_POLL_MS}).
+   * @param {function(): boolean} [opts.active] - Whether the chat is on screen; once it
+   *   says no, the next tick reads nothing and stops polling until `start` again.
+   * @param {{setInterval: Function, clearInterval: Function}} [opts.timers] - Injected timers (tests).
+   * @returns {{start: function(): void, stop: function(): void, poll: function(): Promise<object>,
+   *   send: function(string): Promise<{ok: boolean, error?: string}>, view: function(): object}}
+   */
+  function createChatStream(opts) {
+    const timers = opts.timers || { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (id) => clearInterval(id) };
+    const pollMs = Number.isInteger(opts.pollMs) && opts.pollMs > 0 ? opts.pollMs : CHAT_POLL_MS;
+    let timer = null;
+    let lastSig = null;
+    let awaiting = null;
+    let pending = [];
+    let current = { turns: [], question: null, activity: null, busy: false, pending: [], error: null };
+    let inFlight = null;
+
+    /**
+     * The most recent assistant reply a view shows.
+     * @param {{turns?: Array<{role: string, text: string, thought?: boolean}>}|null} live
+     * @returns {string|null}
+     */
+    function latestReply(live) {
+      const turns = live && Array.isArray(live.turns) ? live.turns : [];
+      for (let i = turns.length - 1; i >= 0; i--) {
+        if (turns[i] && turns[i].role === 'assistant' && turns[i].thought !== true) return turns[i].text;
+      }
+      return null;
+    }
+
+    /**
+     * Publish a view when it differs from the last one published.
+     * @param {object} next
+     * @returns {object} The view
+     */
+    function publish(next) {
+      current = next;
+      const sig = JSON.stringify({
+        t: next.turns.map((t) => [t.role, t.text, t.thought === true]),
+        q: next.question, a: next.activity, b: next.busy, p: next.pending, e: next.error
+      });
+      if (sig !== lastSig) {
+        lastSig = sig;
+        opts.onUpdate(next);
+      }
+      return next;
+    }
+
+    /**
+     * Read the pane once and publish what it shows.
+     * @returns {Promise<object>} The view
+     */
+    async function poll() {
+      let res = null;
+      try {
+        res = await opts.peek();
+      } catch (err) {
+        res = null;
+      }
+      if (!res || !Array.isArray(res.lines)) {
+        return publish(Object.assign({}, current, { error: (res && res.error) || 'The pane did not answer' }));
+      }
+      const engine = String(res.engine || opts.engine || '');
+      const live = extractLiveTurns(res.lines, engine, []);
+      const turns = Array.isArray(live.turns) ? live.turns : [];
+      // A pending message leaves the list once the pane shows it.
+      pending = pending.filter((text) => !turns.some((t) => t && t.role === 'user' && sameMessage(text, t.text)));
+      let activity = live.activity || null;
+      if (awaiting) {
+        if (activity || latestReply(live) !== awaiting.reply || awaiting.reads >= AWAIT_REPLY_POLLS) {
+          awaiting = null;
+        } else {
+          awaiting.reads += 1;
+          activity = 'Working';
+        }
+      }
+      return publish({
+        turns, question: live.question || null, activity, busy: Boolean(activity) || pending.length > 0,
+        pending: pending.slice(), error: null
+      });
+    }
+
+    /**
+     * Send one message: shown as pending at once, delivered through the
+     * single sender, then the pane is read again.
+     * @param {string} text
+     * @returns {Promise<{ok: boolean, error?: string}>}
+     */
+    async function send(text) {
+      const message = String(text == null ? '' : text).trim();
+      if (!message) return { ok: false, error: 'Nothing to send' };
+      pending.push(message);
+      awaiting = { reply: latestReply(current), reads: 0 };
+      publish(Object.assign({}, current, { pending: pending.slice(), busy: true, activity: current.activity || 'Working', error: null }));
+      let result = null;
+      try {
+        result = await opts.send(message);
+      } catch (err) {
+        result = { ok: false, error: err && err.message ? err.message : 'The message was not sent' };
+      }
+      if (!result || result.ok !== true) {
+        const i = pending.lastIndexOf(message);
+        if (i !== -1) pending.splice(i, 1);
+        awaiting = null;
+        const error = (result && result.error) || 'The message was not sent';
+        publish(Object.assign({}, current, { pending: pending.slice(), busy: pending.length > 0, activity: null, error }));
+        return { ok: false, error };
+      }
+      await poll();
+      return { ok: true };
+    }
+
+    return {
+      start() {
+        if (timer !== null) return;
+        inFlight = poll();
+        timer = timers.setInterval(() => {
+          if (typeof opts.active === 'function' && !opts.active()) {
+            timers.clearInterval(timer);
+            timer = null;
+            return;
+          }
+          inFlight = poll();
+        }, pollMs);
+      },
+      stop() {
+        if (timer !== null) timers.clearInterval(timer);
+        timer = null;
+      },
+      poll,
+      send,
+      view: () => current,
+      /** The read started by `start` or the last tick, for callers and tests that wait on it. */
+      settled: () => inFlight || Promise.resolve(current)
+    };
+  }
+
+  /**
+   * A chat stream view as conversation bubbles (#3470): the pane's turns in
+   * the session chat's own markup ({@link liveTurnsMarkup}), then each pending
+   * message, then a note when the engine is busy or the pane did not answer.
+   * @param {object} view - A {@link createChatStream} view
+   * @param {string} name - Who the assistant is, for its bubble label
+   * @returns {string} HTML list items
+   */
+  function chatStreamMarkup(view, name) {
+    const v = view || {};
+    const turns = liveTurnsMarkup(v.turns, name);
+    const pendingItems = (Array.isArray(v.pending) ? v.pending : []).map((text) => `<li class="v6-conversation-event is-user is-pending">${chatRoleMarkup('user', '')}<span class="v6-conversation-content">${messageMarkup(text)}</span><span class="v6-chat-pending-note"> Sending…</span></li>`).join('');
+    const busy = v.busy && v.activity
+      ? `<li class="v6-conversation-event is-activity" aria-live="polite"><span class="v6-conversation-content">${escapeHtml(v.activity)}…</span></li>` : '';
+    const error = v.error
+      ? `<li class="v6-conversation-event is-error" role="alert"><span class="v6-conversation-content">${escapeHtml(v.error)}</span></li>` : '';
+    return turns + pendingItems + busy + error;
+  }
+
   /** A reply reporting a hold, a failure, an error or a refusal (#3082). */
   const BLOCKER_TEXT = /\b(?:HOLD|held|blocked|blocker|blocking|fail(?:ed|s|ing|ure)?|error|refus(?:ed|al|es)|cannot|can't|broken|red\b|timed out|timeout)/i;
 
@@ -13793,6 +13963,8 @@
   global.tcV6HoodKeyAction = hoodKeyAction;
   global.tcV6FormatElapsed = formatElapsed;
   global.tcV6ExtractLiveTurns = extractLiveTurns;
+  global.tcV6CreateChatStream = createChatStream;
+  global.tcV6ChatStreamMarkup = chatStreamMarkup;
   global.tcV6IsOperatorEcho = isOperatorEcho;
   global.tcV6CreateChatScrollCoordinator = createChatScrollCoordinator;
   global.tcV6IsSessionStatusBusy = isSessionStatusBusy;

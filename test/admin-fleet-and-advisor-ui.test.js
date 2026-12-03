@@ -446,16 +446,41 @@ function prepareAdvisorDocument(doc, ids) {
 function mountAdvisorChatWorkspace(opts) {
   const { doc, ids } = makeDocument(['advisorPanel', 'advisorFrame']);
   prepareAdvisorDocument(doc, ids);
+  const introStart = UI_SRC.indexOf('const ADVISOR_CHAT_INTRO = ');
+  const intro = UI_SRC.slice(introStart, UI_SRC.indexOf(';\n', introStart) + 1);
+  // #3470: the panel talks through the shared chat stream. The stream itself
+  // is v6-shell.js's (tested for real in test/advisor-chat-stream.test.js);
+  // here a recording stand-in proves the panel wires it, and only it.
+  const streams = [];
+  const win = {
+    tcV6CreateChatStream: (o) => {
+      const stream = { opts: o, started: 0, sent: [], start() { stream.started += 1; },
+        send: async (text) => { stream.sent.push(text); return (opts && opts.sendResult) || { ok: true }; } };
+      streams.push(stream);
+      return stream;
+    },
+    tcV6ChatStreamMarkup: (view) => `<li>${(view && view.turns ? view.turns.map((t) => t.text).join('|') : '')}${view && view.error ? `ERR:${view.error}` : ''}</li>`
+  };
+  if (opts && opts.noShell) { delete win.tcV6CreateChatStream; delete win.tcV6ChatStreamMarkup; }
+  const calls = [];
+  const fakeApi = async (url) => { calls.push(['GET', url]); return (opts && opts.peekResult) || null; };
+  fakeApi.lastError = 'boom';
+  const fakeMutate = async (url, method, body) => { calls.push([method, url, body]); return (opts && opts.mutateResult) || null; };
   const source = [
     `const state = { advisorOpen: ${Boolean(opts && opts.advisorOpen)} };`,
     'let advisorToggles = 0;',
     'function toggleAdvisor() { state.advisorOpen = !state.advisorOpen; advisorToggles += 1; }',
-    liftDeclaration(UI_SRC, 'function appendAdvisorChatTurn(role, text)'),
-    liftDeclaration(UI_SRC, 'function sendAdvisorChatMessage()'),
+    'const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");',
+    'let advisorChatStream = null;',
+    intro,
+    liftDeclaration(UI_SRC, 'function renderAdvisorChat(view)'),
+    liftDeclaration(UI_SRC, 'function startAdvisorChat()'),
+    liftDeclaration(UI_SRC, 'async function sendAdvisorChatMessage()'),
     liftDeclaration(UI_SRC, 'function addAdvisorChatWorkspace()'),
-    'return { state, addAdvisorChatWorkspace, sendAdvisorChatMessage, appendAdvisorChatTurn, advisorToggleCount: function () { return advisorToggles; } };'
+    'return { state, addAdvisorChatWorkspace, sendAdvisorChatMessage, startAdvisorChat, renderAdvisorChat, advisorToggleCount: function () { return advisorToggles; } };'
   ].join('\n');
-  return { doc, ids, api: new Function('document', source)(doc) };
+  const api = new Function('document', 'window', 'api', 'apiMutate', source)(doc, win, fakeApi, fakeMutate);
+  return { doc, ids, api, streams, calls };
 }
 
 /**
@@ -546,38 +571,26 @@ describe('Advisor v6 chat workspace (#3445)', () => {
     assert.equal(api.advisorToggleCount(), 1);
   });
 
-  it('sending a message echoes a user bubble and delivers it via the attached terminal\'s paste()', () => {
-    const { doc, ids, api } = mountAdvisorChatWorkspace();
+  it('sending goes through the chat stream\'s single sender, never the terminal frame (#3470)', async () => {
+    const { doc, ids, api, streams } = mountAdvisorChatWorkspace({ advisorOpen: true });
     api.addAdvisorChatWorkspace();
     const pasted = [];
     ids.advisorFrame.contentWindow = { term: { paste: (t) => pasted.push(t) } };
     const input = doc.getElementById('advisorChatInput');
-    input.value = 'hello advisor';
-    doc.getElementById('advisorChatSendBtn').dispatch('click');
+    input.value = '  hello advisor  ';
+    await api.sendAdvisorChatMessage();
+    assert.equal(streams.length, 1, 'one stream, created on demand');
+    assert.deepEqual(streams[0].sent, ['hello advisor']);
+    assert.deepEqual(pasted, [], 'nothing is typed into the terminal frame: one send is one message');
     assert.equal(input.value, '');
-    assert.deepEqual(pasted, ['hello advisor\r']);
-    // The mini-dom's plain `innerHTML` property is never re-serialized from
-    // appended children (test/_mini-dom.js has no real HTML serializer) —
-    // `.text` (defined by every `makeElement`, including this stream's own
-    // flat id-parsed node) walks the real appended `<li>`/`<span>` nodes'
-    // `textContent` instead, which is what `appendAdvisorChatTurn` actually sets.
-    assert.match(doc.getElementById('advisorChatStream').text, /hello advisor/);
   });
 
-  it('Enter sends, Shift+Enter does not', () => {
-    const { doc, ids, api } = mountAdvisorChatWorkspace();
-    const pasted = [];
-    ids.advisorFrame.contentWindow = { term: { paste: (t) => pasted.push(t) } };
+  it('Enter sends, Shift+Enter does not', async () => {
+    const { doc, api, streams } = mountAdvisorChatWorkspace({ advisorOpen: true });
     // Capture `#advisorChatInput`'s own 'keydown' listener the moment it is
-    // registered -- mini-dom's `withIdParsingInnerHTML` creates every
-    // id-bearing element from the assigned markup string directly (never
-    // via `document.createElement`, which the real `<textarea>` never
-    // goes through either), so `doc._register` -- called for every one of
-    // those elements as soon as the markup is parsed, and BEFORE
-    // `addAdvisorChatWorkspace`'s own later `input.addEventListener(...)`
-    // call -- is the only hook that exists before the real listener binds.
-    // `dispatch(type)` cannot stand in here: it builds a generic event with
-    // no `key`/`shiftKey` fields at all.
+    // registered: mini-dom creates id-bearing elements from the markup
+    // string, and `doc._register` runs before the real listener binds.
+    // `dispatch(type)` cannot stand in here, since it carries no key fields.
     const keydownListeners = [];
     const realRegister = doc._register.bind(doc);
     doc._register = (el) => {
@@ -593,17 +606,66 @@ describe('Advisor v6 chat workspace (#3445)', () => {
     keydownListeners.forEach((fn) => fn({ key: 'Enter', shiftKey: true, preventDefault() {} }));
     assert.equal(input.value, 'shift test', 'Shift+Enter must not send');
     keydownListeners.forEach((fn) => fn({ key: 'Enter', shiftKey: false, preventDefault() {} }));
-    assert.equal(input.value, '');
-    assert.deepEqual(pasted, ['shift test\r']);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(streams[0].sent, ['shift test']);
   });
 
-  it('when no terminal is attached, the send falls back to an inline notice instead of silently dropping the message', () => {
-    const { doc, api } = mountAdvisorChatWorkspace();
+  it('a failed send keeps the message in the composer so it is not lost', async () => {
+    const { doc, api } = mountAdvisorChatWorkspace({ advisorOpen: true, sendResult: { ok: false, error: 'not running' } });
+    api.addAdvisorChatWorkspace();
+    const input = doc.getElementById('advisorChatInput');
+    input.value = 'keep me';
+    await api.sendAdvisorChatMessage();
+    assert.equal(input.value, 'keep me');
+  });
+
+  it('without the shared stream helper, the send shows an inline notice instead of silently dropping the message', async () => {
+    const { doc, api } = mountAdvisorChatWorkspace({ noShell: true });
     api.addAdvisorChatWorkspace();
     const input = doc.getElementById('advisorChatInput');
     input.value = 'nobody home';
-    doc.getElementById('advisorChatSendBtn').dispatch('click');
-    assert.match(doc.getElementById('advisorChatStream').text, /Could not deliver that to the Advisor terminal/);
+    await api.sendAdvisorChatMessage();
+    assert.match(doc.getElementById('advisorChatStream').innerHTML, /The Advisor chat is not available on this page\./);
+    assert.equal(input.value, 'nobody home', 'the message stays in the composer');
+  });
+
+  it('the stream reads through GET /api/advisor/peek and sends through POST /api/advisor/send, the Advisor routes (#3470)', async () => {
+    const { api, streams, calls } = mountAdvisorChatWorkspace({ advisorOpen: true, peekResult: { lines: ['x'] }, mutateResult: { ok: true } });
+    api.startAdvisorChat();
+    const o = streams[0].opts;
+    assert.deepEqual(await o.peek(), { lines: ['x'] });
+    assert.deepEqual(await o.send('hi'), { ok: true });
+    assert.deepEqual(calls, [['GET', '/api/advisor/peek?lines=2000'], ['POST', '/api/advisor/send', { text: 'hi' }]]);
+  });
+
+  it('a failed peek or send carries the API error into the stream', async () => {
+    const { api, streams } = mountAdvisorChatWorkspace({ advisorOpen: true });
+    api.startAdvisorChat();
+    const o = streams[0].opts;
+    assert.deepEqual(await o.peek(), { error: 'boom' });
+    assert.deepEqual(await o.send('hi'), { ok: false, error: 'boom' });
+  });
+
+  it('polling follows the panel: active() reads whether it is open, and starting again restarts the same stream', () => {
+    const { api, streams } = mountAdvisorChatWorkspace({ advisorOpen: true });
+    api.startAdvisorChat();
+    assert.equal(streams[0].opts.active(), true);
+    api.state.advisorOpen = false;
+    assert.equal(streams[0].opts.active(), false);
+    api.state.advisorOpen = true;
+    api.startAdvisorChat();
+    assert.equal(streams.length, 1, 'reopening reuses the stream');
+    assert.equal(streams[0].started, 2);
+  });
+
+  it('draws each stream view under the fixed intro line', () => {
+    const { doc, api, streams } = mountAdvisorChatWorkspace({ advisorOpen: true });
+    api.addAdvisorChatWorkspace();
+    api.startAdvisorChat();
+    streams[0].opts.onUpdate({ turns: [{ role: 'assistant', text: 'native reply' }], pending: [] });
+    const html = doc.getElementById('advisorChatStream').innerHTML;
+    assert.match(html, /^<li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Advisor \(Morpheus\)/);
+    assert.match(html, /native reply/);
   });
 });
 
