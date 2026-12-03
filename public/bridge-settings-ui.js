@@ -477,7 +477,8 @@
   //   - mount() reads; neither it nor load() ever POSTs.
   //   - Save (and every form control) stays disabled until the latest read
   //     succeeded, and is refused in code too, not only by the disabled
-  //     button.
+  //     button. Every control is also disabled while a save is in flight,
+  //     so no edit can be accepted and then overwritten by its response.
   //   - Every Save sends every field, `advisoryEnabled` included, straight
   //     from a form painted from that read.
   //   - A read that resolves after a newer read or a write has started is
@@ -636,15 +637,24 @@
     }
 
     /**
-     * Enable the form and Save only while the form holds a successful read.
+     * Enable the form and Save only while the form holds a successful read
+     * and no save is in flight. While a save is pending, every control --
+     * fields, Save, Reload and Reset Loop Pause -- is disabled: an edit
+     * accepted then would be overwritten by the save's response repaint
+     * (PRR-B B1 on #3523), so it must not be accepted at all. The root
+     * carries `aria-busy` for the same span.
      * @returns {void}
      */
     function _syncControls() {
-      const editable = loadState === 'ok';
+      const editable = loadState === 'ok' && !saving;
       for (const suffix of ADVISORY_FORM_SUFFIXES) {
         if (el(suffix)) el(suffix).disabled = !editable;
       }
-      if (el('AdvisorySaveBtn')) el('AdvisorySaveBtn').disabled = !editable || saving;
+      if (el('AdvisorySaveBtn')) el('AdvisorySaveBtn').disabled = !editable;
+      if (el('AdvisoryReloadBtn')) el('AdvisoryReloadBtn').disabled = saving;
+      if (el('AdvisoryLoopResetBtn')) el('AdvisoryLoopResetBtn').disabled = saving;
+      const root = doc.getElementById(deps.rootId);
+      if (root) root.setAttribute('aria-busy', saving ? 'true' : 'false');
     }
 
     /**

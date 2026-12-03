@@ -916,6 +916,64 @@ describe('Advisor (Morpheus) Discord policy card — read-before-write (#3473, R
     assert.equal(doc.getElementById('apAdvisoryGlobalHourlyCap').value, '34');
   });
 
+  it('REGRESSION (PRR-B B1, PR #3523): a pending save disables EVERY control, issues no second save, and restores editability with the attempted values on failure', async () => {
+    const ALL = ['AdvisoryChannelId', 'AdvisoryAuthorIds', 'AdvisoryRequireMention', 'AdvisoryMaxTurns',
+      'AdvisoryAuthorHourlyCap', 'AdvisoryGlobalHourlyCap', 'AdvisoryReplyCooldown', 'AdvisoryMaxReplyLength',
+      'AdvisoryProtectedTopics', 'AdvisoryEnabled', 'AdvisorySaveBtn', 'AdvisoryReloadBtn', 'AdvisoryLoopResetBtn'];
+    const { api } = recordingApi(() => statusBody());
+    const posts = [];
+    let releaseSave;
+    const { doc, ui } = mountedAdvisoryPolicy({
+      api, apiMutate: (url, method, body) => { posts.push(body); return new Promise((resolve) => { releaseSave = resolve; }); }
+    });
+    ui.mount();
+    await tick();
+    const byId = (id) => doc.getElementById('ap' + id);
+    const root = doc.getElementById('root');
+    byId('AdvisoryAuthorHourlyCap').value = '13';
+    byId('AdvisoryAuthorHourlyCap').dispatch('input');
+
+    // 1. Pending: every control disabled, the root busy, and no second save.
+    const first = ui.save();
+    for (const id of ALL) assert.equal(byId(id).disabled, true, `${id} must be disabled while a save is pending`);
+    assert.equal(root.getAttribute('aria-busy'), 'true');
+    assert.equal(await ui.save(), false, 'a second save while one is pending is refused');
+    byId('AdvisorySaveBtn').dispatch('click');
+    await tick();
+    assert.equal(posts.length, 1, 'exactly one POST was issued');
+
+    // 2. Failure: editable again, nothing repainted, the attempted value kept.
+    api.lastError = 'network down';
+    releaseSave(null);
+    assert.equal(await first, false);
+    for (const id of ALL) assert.equal(byId(id).disabled, false, `${id} must be usable again after a failed save`);
+    assert.equal(root.getAttribute('aria-busy'), 'false');
+    assert.equal(byId('AdvisoryAuthorHourlyCap').value, '13', 'the attempted value survives for a retry');
+    assert.equal(byId('AdvisoryStatus').textContent, 'network down');
+
+    // 3. Retry succeeds: controls stay locked until the response is applied,
+    // then the authoritative response is painted and the form unlocks.
+    const retry = ui.save();
+    assert.equal(posts.length, 2);
+    assert.equal(byId('AdvisoryAuthorHourlyCap').disabled, true);
+    releaseSave({ allowlist: Object.assign({}, statusBody().allowlist, { advisoryAuthorHourlyCap: 13 }) });
+    assert.equal(await retry, true);
+    for (const id of ALL) assert.equal(byId(id).disabled, false, `${id} must be usable after a successful save`);
+    assert.equal(byId('AdvisoryAuthorHourlyCap').value, '13');
+    assert.equal(root.getAttribute('aria-busy'), 'false');
+  });
+
+  it('a successful save whose response carries no allowlist stays locked rather than re-enabling the form', async () => {
+    const { api } = recordingApi(() => statusBody());
+    const { doc, ui } = mountedAdvisoryPolicy({ api, apiMutate: async () => ({ allowlist: null }) });
+    ui.mount();
+    await tick();
+    assert.equal(await ui.save(), true);
+    assert.equal(doc.getElementById('apAdvisorySaveBtn').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryAuthorHourlyCap').disabled, true);
+    assert.equal(doc.getElementById('apAdvisoryReloadBtn').disabled, false, 'Reload stays available to recover');
+  });
+
   it('an automatic read never paints over edits made while it was in flight', async () => {
     let release;
     let n = 0;
