@@ -200,6 +200,38 @@ describe('aider dual-model config and launch (#3435)', () => {
     });
   });
 
+  // Provider-aware apiBase mapping. Verified against installed aider 0.86.2 /
+  // litellm 1.81.10: `openai-api-base` only sets OPENAI_API_BASE
+  // (aider/main.py), and litellm's `ollama` / `ollama_chat` providers resolve
+  // their base from a per-call api_base or OLLAMA_API_BASE, never
+  // OPENAI_API_BASE (litellm/main.py). So for Ollama models the env is the
+  // live route and the #2439 `openai-api-base` line is inert; a project mixing
+  // an Ollama-native base with an OpenAI-compatible `/v1` one uses
+  // `ollamaApiBase` and `apiBase` separately.
+  describe('apiBase provider mapping', () => {
+    it('an all-Ollama apiBase is both the OLLAMA_API_BASE env and the unchanged #2439 conf line', () => {
+      const cfg = withAider({ model: 'ollama_chat/a', editorModel: 'ollama_chat/e', apiBase: 'http://monad:11434' });
+      assert.equal(engines.resolveAiderLaunch(cfg, aider).env.OLLAMA_API_BASE, 'http://monad:11434');
+      assert.ok(settingLines(engines._generateAiderConf(cfg)).includes('openai-api-base: "http://monad:11434"'));
+    });
+
+    it('ollamaApiBase and an OpenAI-compatible apiBase stay two distinct routes', () => {
+      const cfg = withAider({ model: 'ollama_chat/a', weakModel: 'openai/small', ollamaApiBase: 'http://monad:11434', apiBase: 'http://monad:11434/v1' });
+      assert.equal(engines.resolveAiderLaunch(cfg, aider).env.OLLAMA_API_BASE, 'http://monad:11434');
+      const lines = settingLines(engines._generateAiderConf(cfg));
+      assert.ok(lines.includes('openai-api-base: "http://monad:11434/v1"'));
+      assert.ok(!lines.some((l) => l.includes('ollamaApiBase') || l.startsWith('ollama')), 'ollamaApiBase is env-only, never a conf key');
+    });
+
+    it('numCtx is a runtime env value only, never an Aider config key or CLI flag', () => {
+      const cfg = withAider({ model: 'ollama_chat/a', apiBase: 'http://h:11434', numCtx: 32768 });
+      assert.ok(!/num.?ctx/i.test(engines._generateAiderConf(cfg)));
+      const r = resolvePresent(cfg, aider, 'yesAlways');
+      assert.equal(r.env.AIDER_NUM_CTX, '32768');
+      assert.ok(!r.interpreter.args.some((a) => /num.?ctx/i.test(a)));
+    });
+  });
+
   describe('resolveAiderLaunch: interpreter', () => {
     const dual = { model: 'ollama_chat/deepseek-r1:32b', editorModel: 'ollama_chat/qwen', editorEditFormat: 'editor-diff' };
 
