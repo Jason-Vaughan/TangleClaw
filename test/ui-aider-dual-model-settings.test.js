@@ -194,20 +194,35 @@ describe('Aider settings card form and save patch (#3436)', () => {
     assert.deepEqual({ ...ctx.readAiderSettingsForm() }, { ...FULL, editorModel: null, editorEditFormat: null });
   });
 
-  it('sends nothing when nothing changed, including an untouched default-on agent toggle', () => {
+  it('sends nothing for an untouched card on a project with no saved settings', () => {
     const { ctx, doc } = load(CARD_FIELDS);
-    fillForm(doc, FULL);
-    assert.equal(ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm()), undefined);
     fillForm(doc, { architect: false, agentInterpreter: true });
     assert.equal(ctx.aiderSettingsPatch(null, ctx.readAiderSettingsForm()), undefined,
       'opening and saving an unconfigured Aider project writes no block');
+    assert.equal(ctx.aiderSettingsPatch({}, ctx.readAiderSettingsForm()), undefined);
   });
 
-  it('sends only the changed settings, with null for one that was cleared', () => {
+  it('sends every setting as shown, with null for a cleared one', () => {
     const { ctx, doc } = load(CARD_FIELDS);
     fillForm(doc, { ...FULL, model: 'ollama_chat/qwen2.5:72b', numCtx: null, agentInterpreter: false });
     assert.deepEqual({ ...ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm()) },
-      { model: 'ollama_chat/qwen2.5:72b', numCtx: null, agentInterpreter: false });
+      { ...FULL, model: 'ollama_chat/qwen2.5:72b', numCtx: null, agentInterpreter: false });
+  });
+
+  it('still sends what the card shows when the baseline it opened with is stale', () => {
+    // The project list can lag a recent save. Whatever the baseline says,
+    // the card's own values are what a save must write.
+    const { ctx, doc } = load(CARD_FIELDS);
+    fillForm(doc, FULL);
+    assert.deepEqual({ ...ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm()) }, FULL,
+      'a form equal to a stale baseline is still sent, not skipped as unchanged');
+  });
+
+  it('clears saved settings when the operator resets the card to its defaults', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    fillForm(doc, { architect: false, agentInterpreter: true });
+    const patch = JSON.parse(JSON.stringify(ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm())));
+    assert.deepEqual(projectConfig.mergeAiderSettings(FULL, patch), { architect: false, agentInterpreter: true });
   });
 
   it('builds a patch the server validator accepts, and that merges back to what the form shows', () => {
@@ -216,12 +231,9 @@ describe('Aider settings card form and save patch (#3436)', () => {
     const patch = ctx.aiderSettingsPatch(null, ctx.readAiderSettingsForm());
     const plain = JSON.parse(JSON.stringify(patch));
     assert.equal(projectConfig.aiderSettingsProblem(plain), null);
-    // The agent toggle is on by default, so leaving it on is not a change and
-    // is not written; an absent key reads back as on.
-    const { agentInterpreter, ...written } = FULL;
-    assert.equal(agentInterpreter, true);
-    assert.deepEqual(projectConfig.mergeAiderSettings(null, plain), written);
-    assert.match(ctx.renderAiderSettingsHtml(written), /id="settingsAiderAgentInterpreter" checked>/);
+    assert.deepEqual(projectConfig.mergeAiderSettings(null, plain), FULL);
+    // A hand-edited key the card does not show survives the save.
+    assert.deepEqual(projectConfig.mergeAiderSettings({ weakModel: 'w' }, plain), { weakModel: 'w', ...FULL });
   });
 });
 

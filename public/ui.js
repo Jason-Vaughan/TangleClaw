@@ -3178,26 +3178,27 @@ function readAiderSettingsForm() {
 }
 
 /**
- * The `rules.extensions.aider` update a save should send: only the settings
- * that differ from what is stored, with null clearing one. Undefined when
- * nothing changed, so an unrelated save (a tag edit) never writes an Aider
- * block the operator did not touch. An unset toggle compares as its default,
- * so leaving the agent interpreter on does not count as a change.
+ * The `rules.extensions.aider` update a save should send: every setting as
+ * the card shows it, null for a cleared one — what the operator sees is what
+ * is saved, as with every other control in this modal. Sending the whole
+ * card rather than a diff matters because the project list the modal opens
+ * from can lag a recent save, and a diff against a stale baseline would
+ * silently skip a value the operator can see. The one save that sends
+ * nothing is an untouched card on a project with no saved settings, so an
+ * unrelated save (a tag edit) never creates an Aider block.
  * @param {object|null} stored - The project's `aiderSettings`
  * @param {object|null} form - {@link readAiderSettingsForm}'s result
- * @returns {object|undefined} The changed settings, or undefined
+ * @returns {object|undefined} The settings to send, or undefined
  */
 function aiderSettingsPatch(stored, form) {
   if (!form) return undefined;
-  const s = stored || {};
-  const patch = {};
-  for (const key of Object.keys(form)) {
-    const has = Object.prototype.hasOwnProperty.call(s, key) && s[key] !== null;
-    const before = has ? s[key]
-      : (Object.prototype.hasOwnProperty.call(AIDER_SETTING_DEFAULTS, key) ? AIDER_SETTING_DEFAULTS[key] : null);
-    if (form[key] !== before) patch[key] = form[key];
-  }
-  return Object.keys(patch).length ? patch : undefined;
+  const hasStored = Boolean(stored) && Object.keys(stored).some((k) => stored[k] !== null);
+  const untouched = Object.keys(form).every((key) => (
+    Object.prototype.hasOwnProperty.call(AIDER_SETTING_DEFAULTS, key)
+      ? form[key] === AIDER_SETTING_DEFAULTS[key]
+      : form[key] === null));
+  if (untouched && !hasStored) return undefined;
+  return Object.assign({}, form);
 }
 
 /**
