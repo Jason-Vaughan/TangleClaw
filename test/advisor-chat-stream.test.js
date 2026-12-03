@@ -393,6 +393,43 @@ describe('tcV6CreateChatStream — one pending send per echo, never an older ide
   });
 });
 
+describe('tcV6CreateChatStream — an older read answering late never moves the baseline back (#3470, R-Gate 4)', () => {
+  it('REGRESSION: held peeks answered out of order — one echo clears exactly one of two identical pending sends', async () => {
+    const G = loadV6Shell();
+    const held = [];
+    const stream = G.tcV6CreateChatStream({
+      peek: () => new Promise((r) => held.push(r)),
+      send: async () => ({ ok: true }),
+      onUpdate: () => {},
+      timers: manualTimers()
+    });
+    const box = ['╭──────────────────────────────────╮', '│ >                                │', '╰──────────────────────────────────╯'];
+    const before = { lines: ['> hello', '⏺ Hi.', ...box], engine: 'claude' };
+    const oneEcho = { lines: ['> hello', '⏺ Hi.', '> again', ...box], engine: 'claude' };
+    const tick = () => new Promise((r) => setImmediate(r));
+
+    const p0 = stream.poll();
+    held[0](before);
+    await p0;
+    const sA = stream.send('again'); // its own read is held[1]
+    await tick();
+    const sB = stream.send('again'); // its own read is held[2]
+    await tick();
+    assert.equal(held.length, 3);
+    assert.deepEqual(plain(stream.view()).pending, ['again', 'again']);
+    held[2](oneEcho);              // the NEWER read answers first: one echo
+    await sB;
+    assert.deepEqual(plain(stream.view()).pending, ['again'], 'one echo clears one');
+    held[1](before);               // the OLDER read answers late, from before the echo
+    await sA;
+    const p3 = stream.poll();      // a later read still showing that one echo
+    held[3](oneEcho);
+    await p3;
+    assert.deepEqual(plain(stream.view()).pending, ['again'],
+      'the late stale answer was discarded, so the same echo is not counted twice');
+  });
+});
+
 describe('tcV6CreateChatStream — a failed send undoes only its own attempt (#3470, R-Gate 3)', () => {
   /**
    * A stream whose sends each wait for the test to settle them.
@@ -543,6 +580,26 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
     const G = loadV6Shell();
     const turns = plain(G.tcV6ExtractLiveTurns(['❯ Try "the other branch"', '⏺ Switched.', '────────', '❯ ', '────────'], 'claude', [])).turns;
     assert.deepEqual(turns, [{ role: 'user', text: 'Try "the other branch"' }, { role: 'assistant', text: 'Switched.' }]);
+  });
+
+  it('REGRESSION (R-Gate 4): a reply that quotes the launch banner mid-conversation keeps it', () => {
+    const G = loadV6Shell();
+    const lines = ['❯ what does the banner say?', '⏺ It reads:', ' ▐▛███▛█   Claude Code v2.1.283', '▝▜██████▀  Opus 5.5 · Claude Max',
+      '────────', '❯ ', '────────'];
+    const turns = plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns;
+    assert.deepEqual(turns.at(-1), { role: 'assistant', text: 'It reads:\n▐▛███▛█   Claude Code v2.1.283\n▝▜██████▀  Opus 5.5 · Claude Max' },
+      'the banner counts only as the read\'s first non-blank line');
+  });
+
+  it('REGRESSION (R-Gate 4): status-bar- and footer-shaped reply lines stay; the real footer under the composer goes', () => {
+    const G = loadV6Shell();
+    const lines = ['❯ which model and mode?', '⏺ Right now:', 'advisor-sandbox | Opus 5.5', '⏵⏵ auto mode on',
+      '────────', '❯ ', '────────', '  advisor-sandbox | Opus 5.5', '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 4 agents'];
+    const turns = plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns;
+    assert.deepEqual(turns, [
+      { role: 'user', text: 'which model and mode?' },
+      { role: 'assistant', text: 'Right now:\nadvisor-sandbox | Opus 5.5\n⏵⏵ auto mode on' }
+    ], 'above the composer they are the reply; below it they are the footer');
   });
 
   it('REGRESSION (R-Gate 3): keeps the exact content line "▐███  75%" and prose that mentions (shift+tab to cycle)', () => {

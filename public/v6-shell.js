@@ -3347,15 +3347,7 @@
     /^※\s*recap:/i,
     /\(disable recaps in \/config\)\s*$/i,
     /^[⏵⏸]+\s*bypass permissions/i,
-    // #3470: the same footer in every Claude Code mode ("⏵⏵ auto mode on
-    // (shift+tab to cycle) · ← 4 agents", accept edits, plan mode), seen
-    // live on the Advisor. Anchored to the footer's own glyph-and-mode
-    // start: prose that mentions "(shift+tab to cycle)" is a reply.
-    /^[⏵⏸]+\s*(?:auto mode|accept edits|plan mode)\b/i,
     /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i,
-    // #3470: the same status bar on a fresh session, before any usage is
-    // shown: just "<directory> | <Model> <version>". Seen live on the Advisor.
-    /^[\w.@-]+\s\|\s(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\s[\d.]+\s*$/i,
     // #3355 (Operator-reported): Codex's own middle-dot status bar footer
     // ("GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly
     // 99% left ... Goal stalled (/goal resume)") — a different shape
@@ -3404,6 +3396,19 @@
     /^\u2503\s*(?:◆\s+Thinking|…|$)/
   ]);
 
+  /**
+   * Claude Code's footer under its composer (#3470), seen live on the
+   * Advisor: the mode line in every mode ("⏵⏵ auto mode on (shift+tab to
+   * cycle) · ← 4 agents", accept edits, plan mode) and the status bar of a
+   * fresh session ("<directory> | <Model> <version>"). Positional: these
+   * apply only below the pane's final prompt line, where the footer is drawn,
+   * so a reply that happens to read like one is never dropped.
+   */
+  const LIVE_FOOTER_NOISE = Object.freeze([
+    /^[⏵⏸]+\s*(?:auto mode|accept edits|plan mode)\b/i,
+    /^[\w.@-]+\s\|\s(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\s[\d.]+\s*$/i
+  ]);
+
   /** The first line of Claude Code's launch banner: its logo, then "Claude Code v…". */
   const CLAUDE_BANNER_HEAD = /^\s*[\u2580-\u259F]+\s{2,}Claude Code v\d/;
   /** A banner caption line under it: more logo glyphs, then the model, plan or working directory. */
@@ -3411,28 +3416,27 @@
 
   /**
    * The pane's lines without Claude Code's launch banner (#3470): the
-   * logo-and-"Claude Code v…" line and the logo-led caption lines right
-   * under it (model and plan, working directory). Only that recognisable
-   * block goes; a reply line that merely opens with block characters
-   * ("▐████ 50%") is kept wherever it appears, because it has no banner
-   * head above it.
+   * logo-and-"Claude Code v…" line, when it is the read's first non-blank
+   * line, and the logo-led caption lines right under it (model and plan,
+   * working directory). Only that block, in that place, goes: a line that
+   * merely opens with block characters ("▐████ 50%"), or the same banner
+   * quoted later in the conversation, is kept.
    * @param {string[]} lines
    * @returns {string[]}
    */
   function dropClaudeLaunchBanner(lines) {
     const plainLine = (l) => String(l == null ? '' : l).replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
-    const out = [];
-    for (let i = 0; i < lines.length; i++) {
-      if (CLAUDE_BANNER_HEAD.test(plainLine(lines[i]))) {
-        let j = i + 1;
-        while (j < lines.length && j <= i + 2 && CLAUDE_BANNER_CAPTION.test(plainLine(lines[j]))) j++;
-        i = j - 1;
-        continue;
-      }
-      out.push(lines[i]);
-    }
-    return out;
+    // Positional: the banner is what a session draws first, so it counts only
+    // as the read's first non-blank line. The same shape later in the read
+    // is the conversation's (a reply quoting it, say), and stays.
+    let first = 0;
+    while (first < lines.length && !plainLine(lines[first]).trim()) first++;
+    if (first >= lines.length || !CLAUDE_BANNER_HEAD.test(plainLine(lines[first]))) return lines;
+    let end = first + 1;
+    while (end < lines.length && end <= first + 2 && CLAUDE_BANNER_CAPTION.test(plainLine(lines[end]))) end++;
+    return lines.slice(0, first).concat(lines.slice(end));
   }
+
 
   /**
    * Lines that start a tool block: what is indented under them is the
@@ -4009,6 +4013,13 @@
       if (isFenceDelim) inFence = !inFence;
     };
     const linesArr = dropClaudeLaunchBanner(Array.isArray(lines) ? lines : []);
+    // The final prompt line (the composer) bounds where footer chrome can be:
+    // LIVE_FOOTER_NOISE applies only below it, and nowhere when there is none.
+    let lastPromptIdx = -1;
+    for (let i = linesArr.length - 1; i >= 0; i--) {
+      const t = String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
+      if (t && LIVE_PROMPT.test(t)) { lastPromptIdx = i; break; }
+    }
     linesArr.forEach((raw, idx) => {
       if (typeof raw !== 'string') return;
       // eslint-disable-next-line no-control-regex
@@ -4274,7 +4285,8 @@
         return;
       }
       // Chrome and boilerplate are dropped, but do not swallow what follows.
-      if (LIVE_NOISE.some((re) => re.test(text))) {
+      if (LIVE_NOISE.some((re) => re.test(text))
+        || (lastPromptIdx >= 0 && idx > lastPromptIdx && LIVE_FOOTER_NOISE.some((re) => re.test(text)))) {
         // #3417: a `▸` preview is the queued prompt only while this turn is
         // still busy. The alt+m hint is handled above and never reaches here.
         if (activity && /^▸\s+(?!Thought\b)/.test(text)) queuedInputPending = true;
@@ -5105,6 +5117,9 @@
     let pending = [];
     /** The turns the previous read showed; null until the first read. */
     let prevTurns = null;
+    /** Reads started, and the newest one whose answer was committed. */
+    let readsStarted = 0;
+    let readCommitted = 0;
 
     /**
      * Whether two turns are the same turn as read from the pane.
@@ -5192,12 +5207,19 @@
      * @returns {Promise<object>} The view
      */
     async function poll() {
+      // Reads can overlap (a tick while a send's own read is in flight), and
+      // their answers can arrive out of order. Each read takes a number when
+      // it starts; an answer older than one already committed is discarded
+      // before anything is reconciled, so the baseline never moves backward.
+      const gen = ++readsStarted;
       let res = null;
       try {
         res = await opts.peek();
       } catch (err) {
         res = null;
       }
+      if (gen <= readCommitted) return current;
+      readCommitted = gen;
       if (!res || !Array.isArray(res.lines)) {
         return publish(Object.assign({}, current, { error: (res && res.error) || 'The pane did not answer' }));
       }
