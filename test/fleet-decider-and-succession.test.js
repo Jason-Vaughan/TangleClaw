@@ -540,6 +540,48 @@ describe('lib/routes/v6-fleets.js — governance routes', () => {
   });
 });
 
+describe('bulk-config: a member whose apply throws', () => {
+  it('is recorded as that member\'s failure; earlier and later members still apply; 207 PARTIAL_APPLY and the audit name exactly which changed', async (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, ids } = fleet(3);
+    const changed = [];
+    const r = router({
+      successionDeps: {
+        applySeatUpdate: async (p, u) => {
+          if (p.id === ids[1]) throw new Error('engine config write failed');
+          changed.push([p.id, u.effort]);
+          return { ok: true, errors: [], warnings: [] };
+        }
+      }
+    });
+    const res = await call(r, 'POST', `/api/v6/fleets/${groupId}/bulk-config`, { config: { effort: 'high' } });
+    assert.equal(res.statusCode, 207, JSON.stringify(res.body));
+    assert.equal(res.body.code, 'PARTIAL_APPLY');
+    assert.deepEqual(res.body.results.map((x) => [x.projectId, x.ok]), [[ids[0], true], [ids[1], false], [ids[2], true]]);
+    assert.deepEqual(res.body.results[1].errors, ['apply failed: engine config write failed']);
+    assert.deepEqual(changed, [[ids[0], 'high'], [ids[2], 'high']], 'the members before and after the throw were applied');
+    const rows = audit('fleet.bulk_config');
+    assert.equal(rows.length, 1);
+    const d = detailOf(rows[0]);
+    assert.equal(d.outcome, 'partial');
+    assert.deepEqual(d.applied, [ids[0], ids[2]]);
+    assert.deepEqual(d.failed, [{ projectId: ids[1], errors: ['apply failed: engine config write failed'] }]);
+  });
+
+  it('a member whose apply resolves to nothing usable is a failure, not a success', async (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, ids } = fleet(2);
+    const r = router({ successionDeps: { applySeatUpdate: async (p) => (p.id === ids[0] ? undefined : { ok: 'yes' }) } });
+    const res = await call(r, 'POST', `/api/v6/fleets/${groupId}/bulk-config`, { config: { effort: 'high' } });
+    assert.equal(res.statusCode, 207);
+    assert.deepEqual(res.body.results.map((x) => x.ok), [false, false]);
+    assert.deepEqual(res.body.results[0].errors, ['apply returned no result']);
+    assert.deepEqual(detailOf(audit('fleet.bulk_config')[0]).applied, []);
+  });
+});
+
 describe('lib/fleet-provisioner.js — baton holder check', () => {
   /**
    * Make `projectId` a verified Fleet Coordinator, as test/fleet-provisioner.test.js does.
