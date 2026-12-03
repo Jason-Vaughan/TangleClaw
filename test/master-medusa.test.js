@@ -115,6 +115,24 @@ class FakeWS {
   }
 }
 
+const _NBSP = ' ';
+const _DIVIDER = '──────────────────────────────────────────────────────────────────────────────';
+const _CLAUDE_IDLE_FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)';
+
+/**
+ * A realistic, LOCATED, empty Claude composer pane (#3459 PRR-B R1 BLOCKING
+ * 1): the preflight now fails closed on anything it cannot locate or
+ * confirm complete, so a test fixture for the happy path must be a genuine
+ * composer read, not blank lines (which `readComposerDraft` reads as
+ * `not-located` -- correctly refused, same as a real dialog/menu would be).
+ * @returns {{lines: string[], cursor: {x: number, y: number}}}
+ */
+function _emptyClaudeComposer() {
+  const row = `❯${_NBSP}`;
+  const lines = ['⏺ Done — the branch is pushed.', '', _DIVIDER, row, _DIVIDER, _CLAUDE_IDLE_FOOTER];
+  return { lines, cursor: { x: [...row].length, y: 3 } };
+}
+
 /**
  * A tmux fake with programmable liveness, derived the way `lib/tmux.js`
  * derives it (`hasSession` from `probeSession`), recording what was typed.
@@ -132,7 +150,15 @@ function fakeTmux({ alive = true, answered = true } = {}) {
     hasSession: () => probeSession().live,
     createSession: () => true,
     killSession: () => true,
-    sendKeys: (session, text, options) => { typed.push({ session, text, options }); }
+    sendKeys: (session, text, options) => { typed.push({ session, text, options }); },
+    // #3459: a realistic, located, empty Claude composer -- most tests in
+    // this file use Claude (RESOLVES); the one Codex-engine test below
+    // builds its own realistic Codex pane instead.
+    capturePane: () => ({ lines: _emptyClaudeComposer().lines }),
+    cursorInfo: () => {
+      const { cursor } = _emptyClaudeComposer();
+      return { ...cursor, line: _emptyClaudeComposer().lines[cursor.y] };
+    }
   };
 }
 
@@ -373,6 +399,12 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     const t = fakeTmux({ alive: true });
     const config = { master: { engine: 'codex' } };
     const enginesLib = { resolveDefaultEngine: (c) => c.defaultEngine };
+    // Codex's own empty composer (glyph + pad, no shimmer placeholder) --
+    // the fixture `fakeTmux` defaults to is Claude's, which this preflight
+    // would (correctly) refuse under a Codex profile.
+    const codexRow = '› ';
+    t.capturePane = () => ({ lines: [codexRow] });
+    t.cursorInfo = () => ({ x: [...codexRow].length, y: 0, line: codexRow });
     assert.equal(master.injectMasterCommand('x', { tmuxLib: t, config, enginesLib }).ok, true);
     assert.equal(t.typed[0].options.engineId, 'codex');
     assert.equal(master.masterWakeRecord({ tmuxLib: t, config, enginesLib }).engineId, 'codex',
@@ -444,6 +476,105 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     const live = fakeTmux({ alive: true });
     assert.match(master.injectMasterCommand('x'.repeat(4097), { tmuxLib: live }).error, /4096/);
     assert.equal(live.typed.length, 0);
+  });
+
+  describe('composer preflight (#3459): refuses rather than typing over a turn in flight or unrelated text', () => {
+    const NBSP = ' ';
+    const DIVIDER = '──────────────────────────────────────────────────────────────────────────────';
+    const BUSY_FOOTER = '  Generating… (esc to interrupt)';
+    const IDLE_FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)';
+
+    /**
+     * A fake tmux reporting a live Master whose pane holds exactly these rows.
+     * @param {string[]} composerRows - The composer's own rendered rows
+     * @param {string} footer - The trailing status row
+     * @returns {object} A fakeTmux-shaped stub
+     */
+    function fakeTmuxWithPane(composerRows, footer) {
+      const t = fakeTmux({ alive: true });
+      const lines = ['⏺ Done — the branch is pushed.', '', DIVIDER, ...composerRows, DIVIDER, footer];
+      const last = composerRows[composerRows.length - 1];
+      t.capturePane = () => ({ lines });
+      // `locateComposer` matches the cursor's row by CONTENT (`cursor.line`),
+      // never by index — `y` is cosmetic here.
+      t.cursorInfo = () => ({ x: [...last].length, y: 3 + composerRows.length - 1, line: last });
+      return t;
+    }
+
+    it('refuses when a turn is in flight (busy marker present), typing nothing', () => {
+      const t = fakeTmuxWithPane([`❯${NBSP}`], BUSY_FOOTER);
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, false);
+      assert.equal(r.code, 'MASTER_PANE_BUSY');
+      assert.equal(t.typed.length, 0);
+    });
+
+    it('refuses when the composer already holds unrelated operator text, typing nothing', () => {
+      const t = fakeTmuxWithPane([`❯${NBSP}half-typed reply to someone`], IDLE_FOOTER);
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, false);
+      assert.equal(r.code, 'MASTER_COMPOSER_OCCUPIED');
+      assert.equal(t.typed.length, 0);
+    });
+
+    it('delivers normally when the composer is empty and the pane is idle', () => {
+      const t = fakeTmuxWithPane([`❯${NBSP}`], IDLE_FOOTER);
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(t.typed.length, 1);
+    });
+
+    it('a pane that cannot be read fails closed rather than typing blind', () => {
+      const t = fakeTmux({ alive: true });
+      t.capturePane = () => { throw new Error('tmux gone'); };
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, false);
+      assert.equal(r.code, 'MASTER_PANE_UNREADABLE');
+      assert.equal(t.typed.length, 0);
+    });
+
+    // #3459 PRR-B R1 BLOCKING 1: fail-closed regressions for the three
+    // ways a read can prove NOTHING -- a missing wake profile, a composer
+    // the read never located, and a draft the read saw begin but never saw
+    // end. None of these is a positive busy/occupied signal; all three
+    // must still refuse, because "cannot prove safe" is not "safe".
+
+    it('refuses when the resolved engine has no wake profile at all, typing nothing', () => {
+      const t = fakeTmux({ alive: true });
+      const enginesLib = { resolveDefaultEngine: () => 'an-engine-with-no-wake-profile' };
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib });
+      assert.equal(r.ok, false);
+      assert.equal(r.code, 'MASTER_ENGINE_PROFILE_MISSING');
+      assert.equal(t.typed.length, 0);
+    });
+
+    it('refuses a composer the read could not locate at all (a dialog, a menu, a scrolled pane), typing nothing', () => {
+      const t = fakeTmux({ alive: true });
+      // No prompt glyph anywhere, and a cursor line that matches nothing in
+      // the capture -- `locateComposer`/`readComposerDraft` both read this
+      // as `not-located`, never as "empty".
+      t.capturePane = () => ({ lines: ['? Trust this folder?', '> 1. Yes, proceed', '  2. No, exit'] });
+      t.cursorInfo = () => ({ x: 2, y: 1, line: '> 1. Yes, proceed' });
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, false);
+      assert.equal(r.code, 'MASTER_COMPOSER_OCCUPIED');
+      assert.equal(t.typed.length, 0);
+    });
+
+    it('refuses a draft the read saw begin but never saw end (no lower border in the captured tail), typing nothing', () => {
+      const t = fakeTmux({ alive: true });
+      // A composer row with real typed text, and NO closing divider anywhere
+      // after it in the capture -- `_draftFromRegion` cannot find the
+      // border, so `complete` reads false: the read is truncated, and
+      // whatever is past the visible tail is unknown.
+      const row = `❯${NBSP}half-typed reply that keeps going`;
+      t.capturePane = () => ({ lines: ['⏺ Done — the branch is pushed.', '', DIVIDER, row] });
+      t.cursorInfo = () => ({ x: [...row].length, y: 3, line: row });
+      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      assert.equal(r.ok, false);
+      assert.equal(r.code, 'MASTER_COMPOSER_OCCUPIED');
+      assert.equal(t.typed.length, 0);
+    });
   });
 });
 

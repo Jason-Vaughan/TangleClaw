@@ -451,7 +451,12 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
       assert.equal(whoami.code, 2);
       assert.ok(whoami.ms >= 10000, `whoami gave up after ${whoami.ms} ms`);
       assert.match(whoami.stderr, /\[API_UNREACHABLE_FROM_CONTEXT\]/);
-      assert.match(whoami.stderr, /is unreachable from this execution context \(The operation was aborted due to timeout\)\. That is not proof the server is down/);
+      // #3461: a genuine AbortSignal.timeout firing (this fixture answers 11 s
+      // after a 10 s default timeout) now gets its OWN message, distinct from
+      // a refused/reset connection — re-probe language, never "...and stop".
+      assert.match(whoami.stderr, /timed out from this execution context \(The operation was aborted due to timeout\)\. A timeout is not proof of an outage/);
+      assert.match(whoami.stderr, /re-probe `tc status` or `GET \/api\/health`/);
+      assert.doesNotMatch(whoami.stderr, /and stop/, 'the timeout case must not tell the reader to stop checking for mail');
 
       assert.equal(status.code, 2);
       assert.ok(status.ms >= 10000, `queue status gave up after ${status.ms} ms`);

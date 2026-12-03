@@ -1770,18 +1770,49 @@ describe('medusa-wake — #2402 reply-guidance override and non-actionable-notic
     assert.equal(world.injected.length, 1, 'notice-shaped JSON from a non-system sender still wakes the session');
   });
 
-  it('never suppresses for the Master, which has no project config to read the setting from', () => {
+  it('#3496: does not suppress for the Master by default — same opt-in-off shape as a project with no setting', () => {
     const world = installWorld({
       sessions: [],
       masterRecord: {
         id: 'master', isMaster: true, name: 'Project Master', tmuxSession: 'tangleclaw-master',
         engineId: 'claude', sessionMode: 'tmux', status: 'active', medusaWake: true,
+        // suppressNonActionableWakes NOT set — an existing install's Master
+        // behaves exactly as it did before #3496.
         apiBase: '/api/master/medusa'
       },
       inbox: [systemNotice()]
     });
     tickThroughDebounce();
-    assert.equal(world.masterInjected.length, 1, 'the Master branch is unaffected by a setting it cannot read');
+    assert.equal(world.masterInjected.length, 1, 'default preserves today\'s behavior — opt-in only, same as a project');
+  });
+
+  it('#3496: suppresses for the Master once its own suppressNonActionableWakes is set, same as a project opting in', () => {
+    const world = installWorld({
+      sessions: [],
+      masterRecord: {
+        id: 'master', isMaster: true, name: 'Project Master', tmuxSession: 'tangleclaw-master',
+        engineId: 'claude', sessionMode: 'tmux', status: 'active', medusaWake: true,
+        suppressNonActionableWakes: true, apiBase: '/api/master/medusa'
+      },
+      inbox: [systemNotice()]
+    });
+    tickThroughDebounce();
+    assert.equal(world.masterInjected.length, 0);
+    assert.equal(world.recorded.some((r) => r.skipReason === 'non-actionable-notice-only'), true);
+  });
+
+  it('#3496: a real message alongside a notice still wakes the Master, even opted in', () => {
+    const world = installWorld({
+      sessions: [],
+      masterRecord: {
+        id: 'master', isMaster: true, name: 'Project Master', tmuxSession: 'tangleclaw-master',
+        engineId: 'claude', sessionMode: 'tmux', status: 'active', medusaWake: true,
+        suppressNonActionableWakes: true, apiBase: '/api/master/medusa'
+      },
+      inbox: [systemNotice(), { id: 'm1', from: 'peer', message: 'hello' }]
+    });
+    tickThroughDebounce();
+    assert.equal(world.masterInjected.length, 1, 'a real message alongside a notice still nudges the Master');
   });
 });
 

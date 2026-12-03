@@ -179,19 +179,40 @@ async function main() {
       // sandbox (Codex's, for one) blocks loopback while the host service is
       // healthy, and "the server may be down" was repeated by agents as a
       // real outage and relayed to the operator as such.
+      //
+      // #3461: a timed-out wait (AbortSignal.timeout firing — the server may
+      // still have the request and be working on it) is a DIFFERENT fact
+      // than a refused/reset connection (nothing on the other end at all),
+      // and the two were given identical "...and stop" prose. A session
+      // reading that generic text after one transient timeout on
+      // `tc message read` had no instruction to ever try again — it read as
+      // a durable verdict to stop checking mail for the rest of the turn, or
+      // across turns, rather than a single slow request worth re-probing.
+      // The timeout case now says explicitly to re-probe `/api/health`
+      // before concluding anything, rather than stopping cold; the
+      // connection-refused case keeps the stronger "stop" language, since
+      // nothing answered at all and a host-context check is the right next
+      // step either way.
+      const timedOut = err.name === 'TimeoutError';
       const unreachable = new Error(
-        `the TangleClaw API at ${url} is unreachable from this execution context `
-        + `(${err.cause?.message || err.message}). That is not proof the server is down: a managed sandbox `
-        + 'can block localhost even while the host service is healthy. Before reporting an outage, have a '
-        + 'host-context check made — the launchd state of com.tangleclaw.server, or a listening socket on '
-        + 'the port — by the operator or the Project Master; until then say the API was unreachable from '
-        + 'here, and stop'
+        timedOut
+          ? (`the TangleClaw API at ${url} timed out from this execution context `
+            + `(${err.cause?.message || err.message}). A timeout is not proof of an outage: the server may still `
+            + 'have the request and be working on it, or a managed sandbox may be slow to reach loopback. '
+            + 'This is transient — re-probe `tc status` or `GET /api/health` before concluding anything, and do '
+            + 'not treat one timed-out call as a reason to stop checking for mail on later turns')
+          : (`the TangleClaw API at ${url} is unreachable from this execution context `
+            + `(${err.cause?.message || err.message}). That is not proof the server is down: a managed sandbox `
+            + 'can block localhost even while the host service is healthy. Before reporting an outage, have a '
+            + 'host-context check made — the launchd state of com.tangleclaw.server, or a listening socket on '
+            + 'the port — by the operator or the Project Master; until then say the API was unreachable from '
+            + 'here, and stop')
       );
       unreachable.code = 'API_UNREACHABLE_FROM_CONTEXT';
       // The wait ran out, as opposed to the connection failing: the server may
       // have the request and still be working on it. A verb whose call changes
       // something says so in its own words.
-      if (err.name === 'TimeoutError') {
+      if (timedOut) {
         unreachable.timedOut = true;
         unreachable.timeoutMs = requestTimeoutMs(opts);
       }
