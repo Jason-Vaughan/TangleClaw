@@ -2954,6 +2954,25 @@ describe('projects', () => {
       assert.notEqual(await projects.listAllProjects(), before);
     });
 
+    it('a save through updateProject (e.g. #3436\'s Aider block) rebuilds the list: it never answers from a pre-save snapshot', async () => {
+      const name = `snap-aider-${Date.now()}`;
+      const created = projects.createProject({ name });
+      assert.ok(created.project, JSON.stringify(created.errors));
+      const before = await projects.listAllProjects();
+      const result = await projects.updateProject(name, { rules: { extensions: { aider: {
+        apiBase: 'http://monad:11434', model: 'ollama_chat/deepseek-r1:32b'
+      } } } });
+      assert.ok(result && !(result.errors && result.errors.length), JSON.stringify(result && result.errors));
+      const after = await projects.listAllProjects();
+      assert.notEqual(after, before, 'the save invalidated the snapshot, so this is a fresh build');
+      // The snapshot adds no staleness of its own: the list agrees with the
+      // layer beneath it. (That layer's per-project facts cache, which holds a
+      // project's config for FACTS_CACHE_TTL_MS, is unchanged by #3515 and
+      // behaves the same on main.)
+      const beneath = (await projects.listProjects()).find((p) => p.name === name);
+      assert.deepEqual(after.projects.find((p) => p.name === name).aiderSettings, beneath.aiderSettings);
+    });
+
     it('a build started BEFORE an invalidation never caches its pre-change answer (generation guard)', async () => {
       const inFlight = projects.listAllProjects();
       projects.invalidateProjectListSnapshots();
