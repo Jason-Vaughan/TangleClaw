@@ -1810,6 +1810,19 @@ describe('#3218 tcSanitizeMasterAttachmentFilename', () => {
 });
 
 describe('#3218 tcBindMasterDropzone', () => {
+  // #3538: the overlay shows only for a drag over an open, connected,
+  // rendered panel, at a point inside it. These fixtures make the panel
+  // live and put the drag inside it; the #3538 block below covers every
+  // case where it must not show.
+  const PANEL_RECT = { left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 };
+  const AT = { clientX: 10, clientY: 10 };
+  /** @param {object} el - A mini-DOM element, made an open, connected, rendered panel. */
+  function makeLive(el) {
+    el.classList.add('open');
+    el.isConnected = true;
+    el.getBoundingClientRect = () => PANEL_RECT;
+    return el;
+  }
   /** Captures every listener a target registers, by type, without needing a real removeEventListener. */
   function captureAddEventListener(target) {
     const handlers = {};
@@ -1830,6 +1843,7 @@ describe('#3218 tcBindMasterDropzone', () => {
    */
   function mountDropzone(onUpload) {
     const { doc, ids } = makeDocument(['masterPanel']);
+    makeLive(ids.masterPanel);
     const docHandlers = captureAddEventListener(doc);
     const panelHandlers = captureAddEventListener(ids.masterPanel);
     let overlayHandlers = null;
@@ -1856,7 +1870,7 @@ describe('#3218 tcBindMasterDropzone', () => {
     assert.ok(docHandlers.dragenter && docHandlers.dragenter.length, 'a dragenter listener must be registered on doc');
     docHandlers.dragenter[0]({ dataTransfer: { types: ['text/plain'] } });
     assert.equal(overlay.classList.contains('hidden'), true, 'a text-only drag must not reveal it');
-    docHandlers.dragenter[0]({ dataTransfer: { types: ['Files'] } });
+    docHandlers.dragenter[0]({ ...AT, dataTransfer: { types: ['Files'] } });
     assert.equal(overlay.classList.contains('hidden'), false, 'a file drag must reveal it');
   });
 
@@ -1867,7 +1881,7 @@ describe('#3218 tcBindMasterDropzone', () => {
     // been overwritten to the sanitized value (BLOCKING 2), so reading it
     // here would just compare the sanitized name to itself.
     const { docHandlers, overlayHandlers, overlay } = mountDropzone((file, sanitized) => uploaded.push([file.rawName, sanitized]));
-    docHandlers.dragenter[0]({ dataTransfer: { types: ['Files'] } });
+    docHandlers.dragenter[0]({ ...AT, dataTransfer: { types: ['Files'] } });
     assert.equal(overlay.classList.contains('hidden'), false, 'revealed before the drop');
     let prevented = false;
     const fileA = { name: 'notes (draft).log' };
@@ -1918,7 +1932,7 @@ describe('#3218 tcBindMasterDropzone', () => {
 
   it('a drag leaving the panel/overlay itself hides the overlay; crossing a child inside it does not', () => {
     const { overlay, docHandlers, panelHandlers } = mountDropzone();
-    docHandlers.dragenter[0]({ dataTransfer: { types: ['Files'] } });
+    docHandlers.dragenter[0]({ ...AT, dataTransfer: { types: ['Files'] } });
     assert.equal(overlay.classList.contains('hidden'), false);
     panelHandlers.dragleave[0]({ target: { id: 'some-unrelated-child' } });
     assert.equal(overlay.classList.contains('hidden'), false, 'leaving a child the drag merely crosses must not hide it');
@@ -1937,6 +1951,7 @@ describe('#3218 tcBindMasterDropzone', () => {
   // must leave the overlay hidden too.
   it('destroy() called mid-drag restores the frame\'s pointer-events and hides the overlay', () => {
     const { doc, ids } = makeDocument(['masterPanel', 'masterFrame']);
+    makeLive(ids.masterPanel);
     ids.masterFrame.style = {};
     const docHandlers = captureAddEventListener(doc);
     let overlay = null;
@@ -1947,7 +1962,7 @@ describe('#3218 tcBindMasterDropzone', () => {
       return el;
     };
     const bind = G.tcBindMasterDropzone({ doc, panelEl: ids.masterPanel, prefix: 'masterPanel', onUpload: () => {} });
-    docHandlers.dragenter[0]({ dataTransfer: { types: ['Files'] } });
+    docHandlers.dragenter[0]({ ...AT, dataTransfer: { types: ['Files'] } });
     assert.equal(overlay.classList.contains('hidden'), false, 'revealed mid-drag, before destroy');
     assert.equal(ids.masterFrame.style.pointerEvents, 'none');
     assert.doesNotThrow(() => bind.destroy());
@@ -1963,17 +1978,18 @@ describe('#3218 tcBindMasterDropzone', () => {
   // 'none' instead of what was really there before the drag started.
   it('dragenter -> repeated dragover -> drop restores the frame\'s PRE-DRAG pointer-events, not "none" re-captured mid-drag', () => {
     const { doc, ids } = makeDocument(['masterPanel', 'masterFrame']);
+    makeLive(ids.masterPanel);
     ids.masterFrame.style = { pointerEvents: 'auto' };
     const docHandlers = captureAddEventListener(doc);
     const panelHandlers = captureAddEventListener(ids.masterPanel);
     G.tcBindMasterDropzone({ doc, panelEl: ids.masterPanel, prefix: 'masterPanel', onUpload: () => {} });
-    docHandlers.dragenter[0]({ dataTransfer: { types: ['Files'] } });
+    docHandlers.dragenter[0]({ ...AT, dataTransfer: { types: ['Files'] } });
     assert.equal(ids.masterFrame.style.pointerEvents, 'none', 'disabled after dragenter');
     // Several dragover events, as a real drag would keep firing while it
     // continues over the panel — each must be a no-op on the capture.
-    panelHandlers.dragover[0]({ preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
-    panelHandlers.dragover[0]({ preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
-    panelHandlers.dragover[0]({ preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
+    panelHandlers.dragover[0]({ ...AT, preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
+    panelHandlers.dragover[0]({ ...AT, preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
+    panelHandlers.dragover[0]({ ...AT, preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
     assert.equal(ids.masterFrame.style.pointerEvents, 'none', 'still disabled mid-drag');
     panelHandlers.drop[0]({ preventDefault: () => {}, dataTransfer: { files: [] } });
     assert.equal(ids.masterFrame.style.pointerEvents, 'auto', 'restored to the PRE-DRAG value, not "none"');
@@ -1981,13 +1997,14 @@ describe('#3218 tcBindMasterDropzone', () => {
 
   it('dragenter -> repeated dragover -> destroy() restores the frame\'s PRE-DRAG pointer-events, not "none" re-captured mid-drag', () => {
     const { doc, ids } = makeDocument(['masterPanel', 'masterFrame']);
+    makeLive(ids.masterPanel);
     ids.masterFrame.style = { pointerEvents: 'auto' };
     const docHandlers = captureAddEventListener(doc);
     const panelHandlers = captureAddEventListener(ids.masterPanel);
     const bind = G.tcBindMasterDropzone({ doc, panelEl: ids.masterPanel, prefix: 'masterPanel', onUpload: () => {} });
-    docHandlers.dragenter[0]({ dataTransfer: { types: ['Files'] } });
-    panelHandlers.dragover[0]({ preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
-    panelHandlers.dragover[0]({ preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
+    docHandlers.dragenter[0]({ ...AT, dataTransfer: { types: ['Files'] } });
+    panelHandlers.dragover[0]({ ...AT, preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
+    panelHandlers.dragover[0]({ ...AT, preventDefault: () => {}, dataTransfer: { types: ['Files'] } });
     assert.equal(ids.masterFrame.style.pointerEvents, 'none');
     assert.doesNotThrow(() => bind.destroy());
     assert.equal(ids.masterFrame.style.pointerEvents, 'auto', 'restored to the PRE-DRAG value, not "none"');
@@ -2005,13 +2022,14 @@ describe('#3218 tcBindMasterDropzone', () => {
   // live, not just rely on the overlay's z-index.
   it('dashboard surface: positions the unpositioned panel, and disables/restores the frame\'s pointer-events across show/hide', () => {
     const { doc, ids } = makeDocument(['masterPanel', 'masterFrame']);
+    makeLive(ids.masterPanel);
     ids.masterPanel.style = {};
     ids.masterFrame.style = {};
     const docHandlers = captureAddEventListener(doc);
     const panelHandlers = captureAddEventListener(ids.masterPanel);
     G.tcBindMasterDropzone({ doc, panelEl: ids.masterPanel, prefix: 'masterPanel', onUpload: () => {} });
     assert.equal(ids.masterPanel.style.position, 'relative', 'the panel must become a positioned containing block');
-    docHandlers.dragenter[0]({ dataTransfer: { types: ['Files'] } });
+    docHandlers.dragenter[0]({ ...AT, dataTransfer: { types: ['Files'] } });
     assert.equal(ids.masterFrame.style.pointerEvents, 'none', 'the iframe must stop intercepting pointer input while a drag is live');
     panelHandlers.drop[0]({ preventDefault: () => {}, dataTransfer: { files: [] } });
     assert.equal(ids.masterFrame.style.pointerEvents, '', 'restored once the drop is handled (even an empty one)');
@@ -2024,6 +2042,7 @@ describe('#3218 tcBindMasterDropzone', () => {
   // the one that needs the fix.
   it('drawer surface: leaves an already-positioned panel alone, positions the frame\'s real (non-panel) parent, and still toggles pointer-events', () => {
     const { doc, ids } = makeDocument(['masterDrawer', 'masterDrawerFrameWrap', 'masterDrawerFrame']);
+    makeLive(ids.masterDrawer);
     ids.masterDrawer.style = { position: 'fixed' };
     ids.masterDrawerFrameWrap.style = {};
     ids.masterDrawerFrame.style = {};
@@ -2033,10 +2052,201 @@ describe('#3218 tcBindMasterDropzone', () => {
     G.tcBindMasterDropzone({ doc, panelEl: ids.masterDrawer, prefix: 'masterDrawer', onUpload: () => {} });
     assert.equal(ids.masterDrawer.style.position, 'fixed', 'already positioned via its own stylesheet rule — must not be downgraded to relative');
     assert.equal(ids.masterDrawerFrameWrap.style.position, 'relative', 'the frame\'s REAL parent (not the panel) is what needed the fix');
-    docHandlers.dragenter[0]({ dataTransfer: { types: ['Files'] } });
+    docHandlers.dragenter[0]({ ...AT, dataTransfer: { types: ['Files'] } });
     assert.equal(ids.masterDrawerFrame.style.pointerEvents, 'none');
     panelHandlers.drop[0]({ preventDefault: () => {}, dataTransfer: { files: [] } });
     assert.equal(ids.masterDrawerFrame.style.pointerEvents, '');
+  });
+});
+
+describe('#3538 tcBindMasterDropzone: the overlay never sticks over Admin Fleet', () => {
+  const PANEL_RECT = { left: 100, top: 50, right: 500, bottom: 350, width: 400, height: 300 };
+  const INSIDE = { clientX: 200, clientY: 100 };
+  const OUTSIDE = { clientX: 20, clientY: 20 };
+  const files = (at) => Object.assign({ dataTransfer: { types: ['Files'] } }, at);
+
+  /**
+   * A target that records every listener it is given and every one removed,
+   * with its capture flag, and can dispatch to what is still registered.
+   * @param {object} target
+   * @returns {{on: Function, live: Function, added: Array, removed: Array}}
+   */
+  function record(target) {
+    const added = [];
+    const removed = [];
+    const realAdd = typeof target.addEventListener === 'function' ? target.addEventListener.bind(target) : null;
+    target.addEventListener = (type, fn, opt) => { added.push({ type, fn, capture: opt === true }); if (realAdd) realAdd(type, fn, opt); };
+    target.removeEventListener = (type, fn, opt) => { removed.push({ type, fn, capture: opt === true }); };
+    const live = () => added.filter((a) => !removed.some((r) => r.type === a.type && r.fn === a.fn && r.capture === a.capture));
+    const on = (type, evt) => { for (const a of live().filter((x) => x.type === type)) a.fn(evt); };
+    return { on, live, added, removed };
+  }
+
+  /**
+   * Mount on a stand-in Master panel and frame, with a recorded document,
+   * window, panel and overlay.
+   * @param {{open?: boolean, connected?: boolean, rect?: object|null}} [opts]
+   */
+  function mount(opts) {
+    const o = Object.assign({ open: true, connected: true, rect: PANEL_RECT }, opts);
+    const { doc, ids } = makeDocument(['masterPanel', 'masterFrame']);
+    const panel = ids.masterPanel;
+    const frame = ids.masterFrame;
+    frame.style = { pointerEvents: 'auto' };
+    if (o.open) panel.classList.add('open');
+    panel.isConnected = o.connected;
+    if (o.rect !== null) panel.getBoundingClientRect = () => o.rect;
+    const win = {};
+    const d = record(doc);
+    const w = record(win);
+    const p = record(panel);
+    let overlay = null;
+    let ov = null;
+    const realCreateElement = doc.createElement.bind(doc);
+    doc.createElement = (tag) => {
+      const el = realCreateElement(tag);
+      // A browser element always has a style object; this stand-in's does not.
+      if (!el.style) el.style = {};
+      if (!overlay) { overlay = el; ov = record(el); }
+      return el;
+    };
+    const uploaded = [];
+    const bind = G.tcBindMasterDropzone({ doc, win, panelEl: panel, frameEl: frame, prefix: 'masterPanel', onUpload: (f, n) => uploaded.push(n) });
+    const shown = () => !overlay.classList.contains('hidden');
+    return { doc, win, panel, frame, overlay, d, w, p, ov, bind, uploaded, shown };
+  }
+
+  /** Start a live drag over the open panel. */
+  function activate(m) {
+    m.d.on('dragenter', files(INSIDE));
+    assert.equal(m.shown(), true, 'precondition: the drag over the open panel shows the overlay');
+    assert.equal(m.frame.style.pointerEvents, 'none');
+  }
+
+  it('REGRESSION: a file drag anywhere in the tab while the panel is CLOSED never shows it or touches the frame', () => {
+    const m = mount({ open: false });
+    m.d.on('dragenter', files(INSIDE));
+    m.p.on('dragover', Object.assign({ preventDefault: () => {} }, files(INSIDE)));
+    assert.equal(m.shown(), false);
+    assert.equal(m.frame.style.pointerEvents, 'auto', 'Admin Fleet stays interactive');
+  });
+
+  it('REGRESSION: with the panel open, a drag OUTSIDE its rect never shows it', () => {
+    const m = mount();
+    m.d.on('dragenter', files(OUTSIDE));
+    assert.equal(m.shown(), false);
+    assert.equal(m.frame.style.pointerEvents, 'auto');
+  });
+
+  it('fails closed: no coordinates, an empty rect, no rect at all, or a disconnected panel never shows it', () => {
+    for (const [label, opts, evt] of [
+      ['no coordinates', {}, files({})],
+      ['non-numeric coordinates', {}, files({ clientX: 'x', clientY: null })],
+      ['an empty rect', { rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } }, files({ clientX: 0, clientY: 0 })],
+      ['no getBoundingClientRect', { rect: null }, files(INSIDE)],
+      ['a disconnected panel', { connected: false }, files(INSIDE)],
+      ['an unknown connection state', { connected: undefined }, files(INSIDE)]
+    ]) {
+      const m = mount(opts);
+      m.d.on('dragenter', evt);
+      assert.equal(m.shown(), false, label);
+      assert.equal(m.frame.style.pointerEvents, 'auto', label);
+    }
+  });
+
+  it('a drag that moves off the panel onto the rest of the tab hides it again', () => {
+    const m = mount();
+    activate(m);
+    m.d.on('dragenter', files(OUTSIDE));
+    assert.equal(m.shown(), false);
+    assert.equal(m.frame.style.pointerEvents, 'auto');
+  });
+
+  for (const [label, fire] of [
+    ['a drop anywhere on the document (capture phase)', (m) => m.d.on('drop', { dataTransfer: { files: [] } })],
+    ['a drop on the window', (m) => m.w.on('drop', { dataTransfer: { files: [] } })],
+    ['dragend', (m) => m.d.on('dragend', {})],
+    ['the window losing focus', (m) => m.w.on('blur', {})],
+    ['Escape', (m) => m.d.on('keydown', { key: 'Escape' })],
+    ['the drag leaving the window (dragleave with no relatedTarget)', (m) => m.d.on('dragleave', { relatedTarget: null })],
+    ['a click on the overlay', (m) => m.ov.on('click', {})]
+  ]) {
+    it(`REGRESSION: ${label} hides it and restores the frame's pre-drag pointer-events`, () => {
+      const m = mount();
+      activate(m);
+      fire(m);
+      assert.equal(m.shown(), false);
+      assert.equal(m.frame.style.pointerEvents, 'auto', 'restored to what it was, never left at none');
+    });
+  }
+
+  it('the document drop and keydown listeners are capture-phase, so a handler that stops propagation cannot strand it', () => {
+    const m = mount();
+    const cap = (type) => m.d.added.find((a) => a.type === type);
+    assert.equal(cap('drop').capture, true);
+    assert.equal(cap('keydown').capture, true);
+  });
+
+  it('a dragleave that moves to another element inside the window does not hide it', () => {
+    const m = mount();
+    activate(m);
+    m.d.on('dragleave', { relatedTarget: { id: 'some-element' } });
+    assert.equal(m.shown(), true);
+  });
+
+  it('Escape while inactive, or another key while active, changes nothing', () => {
+    const m = mount();
+    assert.doesNotThrow(() => m.d.on('keydown', { key: 'Escape' }));
+    assert.equal(m.frame.style.pointerEvents, 'auto');
+    assert.equal(m.shown(), false);
+    activate(m);
+    m.d.on('keydown', { key: 'Enter' });
+    assert.equal(m.shown(), true, 'only Escape ends the drag');
+  });
+
+  it('cleanup is idempotent and nested paths still restore the PRE-DRAG value; a new drag after it works again', () => {
+    const m = mount();
+    activate(m);
+    m.d.on('dragend', {});
+    m.w.on('blur', {});
+    m.d.on('dragleave', { relatedTarget: null });
+    m.ov.on('click', {});
+    assert.equal(m.frame.style.pointerEvents, 'auto', 'never re-captured as none by a second hide');
+    m.frame.style.pointerEvents = 'initial';
+    activate(m);
+    m.d.on('drop', { dataTransfer: { files: [] } });
+    assert.equal(m.frame.style.pointerEvents, 'initial', 'the second drag captured its own pre-drag value');
+  });
+
+  it('a real drop on the overlay still uploads exactly once, after the document capture listener has hidden it', () => {
+    const m = mount();
+    activate(m);
+    const evt = { preventDefault: () => {}, dataTransfer: { files: [{ name: 'a b.png' }] } };
+    m.d.on('drop', evt);
+    m.ov.on('drop', evt);
+    m.p.on('drop', evt);
+    assert.deepEqual(m.uploaded, ['a-b.png']);
+    assert.equal(m.shown(), false);
+    assert.equal(m.frame.style.pointerEvents, 'auto');
+  });
+
+  it('destroy() removes every document, window, panel and overlay listener it added', () => {
+    const m = mount();
+    m.bind.destroy();
+    for (const [name, r] of [['document', m.d], ['window', m.w], ['panel', m.p], ['overlay', m.ov]]) {
+      assert.deepEqual(r.live().map((a) => a.type), [], `${name} listeners left behind`);
+    }
+    assert.ok(m.w.added.length >= 2, 'the window listeners were installed in the first place');
+  });
+
+  it('while active the overlay is visibly a drop target: a dashed border and a label; it stays aria-hidden', () => {
+    const m = mount();
+    assert.match(String(m.overlay.style.border), /dashed/);
+    const label = m.overlay.childNodes.find((c) => c.className === 'master-dropzone-label');
+    assert.ok(label, 'the label is mounted inside the overlay');
+    assert.equal(label.textContent, 'Drop files to attach to Project Master');
+    assert.equal(m.overlay.getAttribute('aria-hidden'), 'true');
+    assert.equal(m.shown(), false, 'and it is hidden until a drag is over the open panel');
   });
 });
 
