@@ -23,11 +23,12 @@
  * wrapper can compute wider than the viewport — never the iframe's own
  * content.
  *
- * ACTUAL BROWSER VERIFICATION IS PENDING (no Chrome automation or local
- * headless browser was available this session) — these assertions prove
- * the rules exist, are correctly scoped, and win the cascade; they cannot
- * prove how a real engine lays out the page. Tracked as the explicit
- * pre-merge browser-check gate, separate from this file.
+ * These assertions prove the rules exist, are correctly scoped, and win
+ * the cascade; they cannot prove how a real engine lays out the page. That
+ * half is the governed browser check: PR #3474 passed it in Chrome Round 3
+ * at 375x900 (all four requirements, with footer-height and
+ * viewport-containment measurements). A change to these rules owes a fresh
+ * browser check — passing this file alone does not carry that verdict over.
  */
 
 const { describe, it } = require('node:test');
@@ -207,12 +208,24 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     // viewport. This assertion fails while that base rule still wins.
     P('.v6-shell-status-bar .dash-stats', { 'flex-wrap': 'nowrap' });
     P('.v6-shell-status-bar .dash-stat', { 'white-space': 'nowrap' });
+    // The uptime stat is a sibling class, not a .dash-stat, so the rule
+    // above does not reach it; its longer "up 3d 4h" text is the one most
+    // likely to break onto a second line.
+    P('.v6-shell-status-bar .dash-stat-up', { 'white-space': 'nowrap' });
   });
 
   it('req 3: the Overview heading shrinks from the browser default so it does not crowd the pinned footer', () => {
     const decls = ruleIn(phone, PHONE_QUERY, '.v6-shell-title').decls;
-    assert.ok(decls['font-size'], '.v6-shell-title must set an explicit font-size in the phone block');
-    assert.notEqual(decls['font-size'], '2em', 'must actually shrink from a default-sized h1, not restate it');
+    const size = decls['font-size'];
+    assert.ok(size, '.v6-shell-title must set an explicit font-size in the phone block');
+    // A default <h1> renders at 2em (32px at a 16px root). "Compact" means
+    // well below that, not merely different from it: 1.5em / 24px is the
+    // ceiling, so a slip to 1.9em or 30px fails here as surely as 2em does.
+    const m = /^(\d*\.?\d+)(em|rem|px)$/.exec(size);
+    assert.ok(m, `.v6-shell-title font-size must be an em, rem or px length, got ${size}`);
+    const ceiling = m[2] === 'px' ? 24 : 1.5;
+    assert.ok(Number(m[1]) <= ceiling,
+      `.v6-shell-title font-size ${size} must be at most ${ceiling}${m[2]} to stay compact on a phone`);
   });
 
   it('req 4: the Classic terminal\'s own container and iframe cannot compute wider than the narrow viewport (container boundary only -- the iframe is cross-origin ttyd, never styled past this edge)', () => {
@@ -226,7 +239,8 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
       'body.v6-shell-active .dash-bar .v6-chat-actions .v6-chat-toggle-under-hood',
       '.v6-shell-watermark.has-status', '.v6-shell-status-bar', '.v6-usage-meter',
       '.v6-usage-slot', '.v6-usage-pill', '.v6-shell-watermark-mark', '.v6-shell-title',
-      '.v6-shell-status-bar .dash-stats', '.v6-shell-status-bar .dash-stat'
+      '.v6-shell-status-bar .dash-stats', '.v6-shell-status-bar .dash-stat',
+      '.v6-shell-status-bar .dash-stat-up'
     ]) {
       assert.doesNotThrow(() => ruleIn(phone, PHONE_QUERY, selector), `${selector} must be found inside ${PHONE_QUERY}`);
     }
