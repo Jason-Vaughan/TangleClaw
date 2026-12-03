@@ -3348,10 +3348,10 @@
     /\(disable recaps in \/config\)\s*$/i,
     /^[⏵⏸]+\s*bypass permissions/i,
     // #3470: the same footer in every Claude Code mode ("⏵⏵ auto mode on
-    // (shift+tab to cycle) · ← 4 agents", accept edits, plan mode), and
-    // its cycle hint wherever it trails a line. Seen live on the Advisor.
+    // (shift+tab to cycle) · ← 4 agents", accept edits, plan mode), seen
+    // live on the Advisor. Anchored to the footer's own glyph-and-mode
+    // start: prose that mentions "(shift+tab to cycle)" is a reply.
     /^[⏵⏸]+\s*(?:auto mode|accept edits|plan mode)\b/i,
-    /\(shift\+tab to cycle\)/i,
     /\|\s*(?:Opus|Sonnet|Haiku|Claude|GPT|Gemini)\b[^|]*\|\s*\d+%\s*left\s*$/i,
     // #3355 (Operator-reported): Codex's own middle-dot status bar footer
     // ("GPT-5.6-Sol medium · Ready · never · Context 56% left · weekly
@@ -5080,7 +5080,10 @@
     const pollMs = Number.isInteger(opts.pollMs) && opts.pollMs > 0 ? opts.pollMs : CHAT_POLL_MS;
     let timer = null;
     let lastSig = null;
-    let awaiting = null;
+    // Each send's settle window, oldest first: the newest drives the
+    // Working state, a reply or activity settles them all, and a failed send
+    // removes only its own (never a later or earlier send's).
+    let attempts = [];
     // A pending send is cleared by a NEWLY APPENDED user turn that echoes
     // it, never by one already in the pane: each read is lined up against
     // the previous read, and only the turns after that overlap are new. A
@@ -5192,9 +5195,10 @@
       // A pending message leaves the list once the pane shows it.
       reconcilePending(turns);
       let activity = live.activity || null;
+      const awaiting = attempts.length ? attempts[attempts.length - 1] : null;
       if (awaiting) {
         if (activity || latestReply(live) !== awaiting.reply || awaiting.reads >= AWAIT_REPLY_POLLS) {
-          awaiting = null;
+          attempts = [];
         } else {
           awaiting.reads += 1;
           activity = 'Working';
@@ -5217,8 +5221,12 @@
       if (!message) return { ok: false, error: 'Nothing to send' };
       // The echo must be measured against a read taken before the send.
       if (prevTurns === null) await poll();
-      pending.push({ text: message });
-      awaiting = { reply: latestReply(current), reads: 0 };
+      // This send's own pending entry and settle window: a failure undoes
+      // only these, never another send's.
+      const entry = { text: message };
+      pending.push(entry);
+      const attempt = { reply: latestReply(current), reads: 0 };
+      attempts.push(attempt);
       publish(Object.assign({}, current, { pending: pending.map((p) => p.text), busy: true, activity: current.activity || 'Working', error: null }));
       let result = null;
       try {
@@ -5227,12 +5235,23 @@
         result = { ok: false, error: err && err.message ? err.message : 'The message was not sent' };
       }
       if (!result || result.ok !== true) {
-        for (let i = pending.length - 1; i >= 0; i--) {
-          if (pending[i].text === message) { pending.splice(i, 1); break; }
+        // Remove this send's entry. If an identical echo already consumed it
+        // (that echo was another send's), remove the newest identical entry
+        // instead: a failed send never echoes, so one fewer is owed.
+        let i = pending.indexOf(entry);
+        if (i === -1) {
+          for (let j = pending.length - 1; j >= 0; j--) {
+            if (pending[j].text === message) { i = j; break; }
+          }
         }
-        awaiting = null;
+        if (i !== -1) pending.splice(i, 1);
+        attempts = attempts.filter((a) => a !== attempt);
         const error = (result && result.error) || 'The message was not sent';
-        publish(Object.assign({}, current, { pending: pending.map((p) => p.text), busy: pending.length > 0, activity: null, error }));
+        const waiting = attempts.length > 0;
+        publish(Object.assign({}, current, {
+          pending: pending.map((p) => p.text), busy: pending.length > 0 || waiting,
+          activity: waiting ? (current.activity || 'Working') : null, error
+        }));
         return { ok: false, error };
       }
       await poll();

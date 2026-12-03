@@ -393,6 +393,77 @@ describe('tcV6CreateChatStream — one pending send per echo, never an older ide
   });
 });
 
+describe('tcV6CreateChatStream — a failed send undoes only its own attempt (#3470, R-Gate 3)', () => {
+  /**
+   * A stream whose sends each wait for the test to settle them.
+   * @param {string[]} lines - The starting pane
+   * @returns {{stream: object, pane: {lines: string[]}, settle: function(number, object): void}}
+   */
+  function heldStream(lines) {
+    const G = loadV6Shell();
+    const pane = { lines };
+    const held = [];
+    const stream = G.tcV6CreateChatStream({
+      peek: async () => ({ lines: pane.lines.slice(), engine: 'claude' }),
+      send: () => new Promise((r) => held.push(r)),
+      onUpdate: () => {},
+      timers: manualTimers()
+    });
+    return { stream, pane, settle: (i, result) => held[i](result) };
+  }
+  const box = ['╭──────────────────────────────────╮', '│ >                                │', '╰──────────────────────────────────╯'];
+
+  it('REGRESSION: B succeeds, A fails afterward — B stays Working until its reply settles it', async () => {
+    const { stream, pane, settle } = heldStream(['> hello', '⏺ Hi.', ...box]);
+    await stream.poll();
+    const a = stream.send('first');
+    const b = stream.send('second');
+    pane.lines = ['> hello', '⏺ Hi.', '> second', ...box];
+    settle(1, { ok: true });
+    await b;
+    settle(0, { ok: false, error: 'first was refused' });
+    await a;
+    const afterFail = plain(stream.view());
+    assert.equal(afterFail.activity, 'Working', 'A\'s failure must not cancel B\'s settle window');
+    assert.equal(afterFail.busy, true);
+    assert.equal(afterFail.error, 'first was refused');
+    assert.deepEqual(afterFail.pending, [], 'B was echoed; A is gone');
+    await stream.poll();
+    assert.equal(plain(stream.view()).activity, 'Working', 'still settling: B has no reply yet');
+    pane.lines = ['> hello', '⏺ Hi.', '> second', '⏺ Got it.', ...box];
+    await stream.poll();
+    assert.equal(plain(stream.view()).activity, null, 'B\'s reply settles it');
+  });
+
+  it('REGRESSION: the reverse — A succeeds, then a later B fails — A stays Working', async () => {
+    const { stream, pane, settle } = heldStream(['> hello', '⏺ Hi.', ...box]);
+    await stream.poll();
+    const a = stream.send('first');
+    const b = stream.send('second');
+    pane.lines = ['> hello', '⏺ Hi.', '> first', ...box];
+    settle(0, { ok: true });
+    await a;
+    settle(1, { ok: false, error: 'second was refused' });
+    await b;
+    assert.equal(plain(stream.view()).activity, 'Working', 'B\'s failure must not cancel A\'s settle window');
+    assert.deepEqual(plain(stream.view()).pending, []);
+  });
+
+  it('REGRESSION: identical sends — B succeeds and echoes, A fails afterward — nothing is left pending', async () => {
+    const { stream, pane, settle } = heldStream(['> hello', '⏺ Hi.', ...box]);
+    await stream.poll();
+    const a = stream.send('again');
+    const b = stream.send('again');
+    // B's echo arrives; it clears the OLDEST identical entry (A's).
+    pane.lines = ['> hello', '⏺ Hi.', '> again', ...box];
+    settle(1, { ok: true });
+    await b;
+    settle(0, { ok: false, error: 'refused' });
+    await a;
+    assert.deepEqual(plain(stream.view()).pending, [], 'the failed send removes the one entry still owed');
+  });
+});
+
 describe('the shared parser drops Claude Code chrome seen on a real Advisor pane (#3470, real-Advisor check)', () => {
   /** A real Claude Code 2.1.283 pane, captured from a live Advisor (working directory generalized). */
   const REAL_PANE = [
@@ -435,6 +506,22 @@ describe('the shared parser drops Claude Code chrome seen on a real Advisor pane
     const turns = plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns;
     assert.deepEqual(turns.at(-1), { role: 'assistant', text: 'Progress:\n▐████ 50%\n▝▜██   25%\n▐▛███▛█   build 7' },
       'no "Claude Code v" head above them, so none is banner');
+  });
+
+  it('REGRESSION (R-Gate 3): keeps the exact content line "▐███  75%" and prose that mentions (shift+tab to cycle)', () => {
+    const G = loadV6Shell();
+    const lines = [
+      '> explain the modes',
+      '⏺ Progress so far:',
+      '▐███  75%',
+      'In Claude Code you press (shift+tab to cycle) between modes.',
+      '⏵⏵ auto mode on (shift+tab to cycle) · ← 4 agents'
+    ];
+    const turns = plain(G.tcV6ExtractLiveTurns(lines, 'claude', [])).turns;
+    assert.deepEqual(turns, [
+      { role: 'user', text: 'explain the modes' },
+      { role: 'assistant', text: 'Progress so far:\n▐███  75%\nIn Claude Code you press (shift+tab to cycle) between modes.' }
+    ], 'the content line and the prose stay; only the trailing mode footer goes');
   });
 
   it('removes only the recognisable banner block: its head and the logo captions right under it', () => {
