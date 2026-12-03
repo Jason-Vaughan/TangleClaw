@@ -4,6 +4,22 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.3] - 2026-12-02
+
+### Added
+- Global Settings → Engines & Quotas: the Claude Code dropdown collapses to one entry with a live Model/Effort picker (fed from the engine's real catalog, no hardcoded model lists), separated Global Project / Admin-PM / Advisor default cards, a sunset-recovery banner with one-click Live-Switch/Remap & Relaunch, and a Refresh Models button. Admin-PM's own model/effort pin now lives in Master Settings, and all three surfaces (Admin-PM, the global default, and the Advisor) validate a chosen model/effort against the resolved engine's live roster and reset with a warning on an incompatible engine change, instead of carrying no model/effort setting at all (#3441).
+- Admin-Claude, Admin-Codex, Admin-AGY and Admin-Grok are now real, live sessions instead of disabled placeholders: each provisions and launches at its engine's minimum-tier model (and, where the engine offers one, low effort) the same way an ordinary project does (#3443).
+- Discord `advisory-channel` messages are now served by the sandboxed Advisor ("Morpheus"), via a bounded, server-mediated single-turn responder, instead of ever waking Admin-PM — governed by a 3-layer Fleet Pack IP Shield (mechanical sandbox isolation, a prompt policy, and a server-side outbound filter) and configurable per-author/global hourly caps, a reply cooldown, and a max reply length (#3444).
+- Admin Fleet now opens one unified drawer with six clickable seat pills (Admin-PM, Admin-Claude, Admin-Codex, Admin-AGY, Admin-Grok, Advisor). Admin-PM and Advisor each show a clean v6 chat stream and composer with the raw CLI terminal collapsed under "Under the Hood"; Admin-Claude, Admin-Codex, Admin-AGY and Admin-Grok are honest, disabled, not-yet-wired placeholders. The separate top-bar Advisor button is retired in favor of the Advisor's own pill. Global Settings gains an Advisor (Morpheus) Discord policy card for the channel id, allowed bot/peer ids, mention requirement, consecutive-turn cap and Reset Loop Pause (#3445). Its separate utility-seat wiring in #3473 (Slice 2) remains deferred to v6.8.5 and is not included here.
+- A verified Fleet Coordinator, or a session granted delegated lifecycle authority (#2824), can now reconfigure a sibling project's engine, model, effort or default launch mode through `PATCH /api/projects/:name` — limited to those four fields, atomically: the whole request is refused if any other field is present (#3455).
+- Admin Fleet utility seats now recover automatically from a model-sunset failure — remapped to a confirmed replacement model and relaunched — with no operator needing to notice or click anything (#3467).
+
+### Fixed
+- v6 Chat: the composer's own scroll position on a long draft survives a background repoll re-render, focused or not, instead of jumping back to the top every few seconds (#3451).
+- v6 Fleet View mobile toolbar/footer and the Classic terminal container no longer clip or wrap awkwardly at narrow phone widths: the "Under the Hood" toggle and chat actions stay one row instead of wrapping to three, the footer telemetry and engine-usage meter scroll instead of wrapping to several rows, the Overview heading no longer crowds the pinned footer, and the Classic terminal's own container can no longer compute wider than the viewport (#3452).
+- v6 Chat: the header's own "Start `<Fleet>` (N offline)" count, Start Fleet's own launch targets, and an offline member's engine/model badge now stay in sync with the sidebar's own background polling instead of going stale for the rest of a visit (#3454).
+- An outage-takeover model switch now snapshots and rolls back its own continuity handoff/index artifacts if the write, the session termination, or any later step fails — matching the rollback the boundary-switch (relaunch) path already had — instead of leaving stale or half-written continuity state behind (#3468).
+
 ## [6.8.2] - 2026-12-02
 
 ### Added
