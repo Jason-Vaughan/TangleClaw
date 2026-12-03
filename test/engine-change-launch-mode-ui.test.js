@@ -256,6 +256,8 @@ describe('#2189 — the settings modal and an engine change', () => {
         tcLaunchModePatch: helpers.tcLaunchModePatch,
         tcResolveEngineProfile: helpers.tcResolveEngineProfile,
         collectWrapSectionsSelection: () => undefined,
+        // #3436: the modal-open Aider baseline; none on these engines.
+        settingsAiderBaseline: null,
         openBypassHiddenModal() { assert.fail('no confirmation is expected for a reset to the default mode'); }
       };
       vm.createContext(ctx);
@@ -339,6 +341,8 @@ describe('#2189 — the settings modal and an engine change', () => {
         tcLaunchModePatch: helpers.tcLaunchModePatch,
         tcResolveEngineProfile: helpers.tcResolveEngineProfile,
         collectWrapSectionsSelection: () => undefined,
+        // #3436: the modal-open Aider baseline; none on these engines.
+        settingsAiderBaseline: null,
         openBypassHiddenModal(body, mode, modeConfig) {
           confirmed = true;
           assert.equal(mode, 'bypassPermissions');

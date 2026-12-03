@@ -69,7 +69,8 @@ function load(ids = []) {
   // `const` declarations stay script-scoped in a vm, so the functions are
   // evaluated in the same script as the constants they read.
   const fns = [
-    'function renderAiderSettingsHtml', 'function readAiderSettingsForm', 'function aiderSettingsPatch',
+    'function renderAiderSettingsHtml', 'function readAiderSettingsForm', 'function normalizeAiderForm(',
+    'function aiderFormFromSettings(', 'function aiderSettingsPatch(',
     'function applyAiderPreset', 'function syncAiderEditorFields', 'function renderAiderSettings('
   ].map((d) => liftDeclaration(UI_SRC, d)).join('\n');
   vm.runInContext(`${constantsSource()}\n${fns}\n
@@ -77,6 +78,7 @@ function load(ids = []) {
     this.renderAiderSettingsHtml = renderAiderSettingsHtml;
     this.readAiderSettingsForm = readAiderSettingsForm;
     this.aiderSettingsPatch = aiderSettingsPatch;
+    this.aiderFormFromSettings = aiderFormFromSettings;
     this.applyAiderPreset = applyAiderPreset;
     this.renderAiderSettings = renderAiderSettings;`, ctx);
   return { ctx, doc };
@@ -190,11 +192,21 @@ describe('Aider settings card visibility (#3436)', () => {
   });
 });
 
-describe('Aider settings card form and save patch (#3436)', () => {
+describe('Aider settings card form and save patch (#3436, PRR-A selective patch)', () => {
+  /**
+   * The modal-open baseline for a project whose settings read `saved`, as
+   * openSettings records it.
+   * @param {object} ctx - Loaded card context
+   * @param {object|null} saved - The project's aiderSettings
+   * @returns {object} The baseline
+   */
+  const baseline = (ctx, saved) => ctx.aiderFormFromSettings(saved);
+  const plain = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
   it('reads nothing when the card is not rendered, so a non-Aider save sends no Aider block', () => {
     const { ctx } = load();
     assert.equal(ctx.readAiderSettingsForm(), null);
-    assert.equal(ctx.aiderSettingsPatch(FULL, null), undefined);
+    assert.equal(ctx.aiderSettingsPatch(baseline(ctx, FULL), null), undefined);
   });
 
   it('reads the inputs back as typed settings, blanks as null', () => {
@@ -204,46 +216,101 @@ describe('Aider settings card form and save patch (#3436)', () => {
     assert.deepEqual({ ...ctx.readAiderSettingsForm() }, { ...FULL, editorModel: null, editorEditFormat: null });
   });
 
-  it('sends nothing for an untouched card on a project with no saved settings', () => {
+  it('sends nothing for an untouched card, configured or not', () => {
     const { ctx, doc } = load(CARD_FIELDS);
     fillForm(doc, { architect: false, agenticShim: true });
     assert.equal(ctx.aiderSettingsPatch(null, ctx.readAiderSettingsForm()), undefined,
       'opening and saving an unconfigured Aider project writes no block');
-    assert.equal(ctx.aiderSettingsPatch({}, ctx.readAiderSettingsForm()), undefined);
-  });
-
-  it('sends every setting as shown, with null for a cleared one', () => {
-    const { ctx, doc } = load(CARD_FIELDS);
-    fillForm(doc, { ...FULL, model: 'ollama_chat/qwen2.5:72b', numCtx: null, agenticShim: false });
-    assert.deepEqual({ ...ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm()) },
-      { ...FULL, model: 'ollama_chat/qwen2.5:72b', numCtx: null, agenticShim: false });
-  });
-
-  it('still sends what the card shows when the baseline it opened with is stale', () => {
-    // The project list can lag a recent save. Whatever the baseline says,
-    // the card's own values are what a save must write.
-    const { ctx, doc } = load(CARD_FIELDS);
     fillForm(doc, FULL);
-    assert.deepEqual({ ...ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm()) }, FULL,
-      'a form equal to a stale baseline is still sent, not skipped as unchanged');
+    assert.equal(ctx.aiderSettingsPatch(baseline(ctx, FULL), ctx.readAiderSettingsForm()), undefined,
+      'an unrelated save on a configured project omits the Aider block entirely');
+  });
+
+  it('REGRESSION: a stale modal never overwrites fresher saved settings (cached M1, persisted M2, unrelated save)', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    const m1 = { ...FULL, model: 'ollama_chat/m1:1' };
+    const m2 = { ...FULL, model: 'ollama_chat/m2:1', numCtx: 131072 };
+    // The modal opens from a cached list still holding M1 (the server has M2),
+    // and the operator changes only a tag, so the card reads exactly as M1.
+    fillForm(doc, m1);
+    const patch = ctx.aiderSettingsPatch(baseline(ctx, m1), ctx.readAiderSettingsForm());
+    assert.equal(patch, undefined, 'no Aider block is sent, so nothing stale is written');
+    assert.deepEqual(projectConfig.mergeAiderSettings(m2, {}), m2, 'the stored M2 survives the save');
+  });
+
+  it('a stale modal sends only the one setting the operator changed, so the rest of the fresher block survives', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    const m1 = { ...FULL, model: 'ollama_chat/m1:1' };
+    const m2 = { ...FULL, model: 'ollama_chat/m2:1', numCtx: 131072, apiBase: 'http://m2-host:11434' };
+    fillForm(doc, { ...m1, editorModel: 'ollama_chat/new-editor:1' });
+    const patch = plain(ctx.aiderSettingsPatch(baseline(ctx, m1), ctx.readAiderSettingsForm()));
+    assert.deepEqual(patch, { editorModel: 'ollama_chat/new-editor:1' });
+    assert.deepEqual(projectConfig.mergeAiderSettings(m2, patch), { ...m2, editorModel: 'ollama_chat/new-editor:1' });
+  });
+
+  it('sends each single-field change on its own, with null for a cleared one', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    for (const [field, value] of [['apiBase', 'http://other:11434'], ['model', 'ollama_chat/qwen2.5:72b'],
+      ['numCtx', null], ['numCtx', 32768], ['agenticShim', false], ['apiBase', null]]) {
+      fillForm(doc, { ...FULL, [field]: value });
+      assert.deepEqual(plain(ctx.aiderSettingsPatch(baseline(ctx, FULL), ctx.readAiderSettingsForm())),
+        { [field]: value }, `${field} -> ${value}`);
+    }
+  });
+
+  it('turning architect mode off clears the editor model and format even when the baseline already had them unset', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    // The baseline has architect on but no editor settings (the stored block
+    // may still carry some); turning it off must clear them explicitly.
+    const base = { ...FULL, editorModel: null, editorEditFormat: null };
+    fillForm(doc, { ...base, architect: false });
+    assert.deepEqual(plain(ctx.aiderSettingsPatch(baseline(ctx, base), ctx.readAiderSettingsForm())),
+      { architect: false, editorModel: null, editorEditFormat: null });
+  });
+
+  it('turning architect mode on from unset sends it with the editor settings typed', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    fillForm(doc, { architect: true, editorModel: 'ollama_chat/e:1', editorEditFormat: 'udiff' });
+    assert.deepEqual(plain(ctx.aiderSettingsPatch(null, ctx.readAiderSettingsForm())),
+      { architect: true, editorModel: 'ollama_chat/e:1', editorEditFormat: 'udiff' });
+  });
+
+  it('clearing the editor model also clears the format, even when the baseline format was already unset', () => {
+    const { ctx, doc } = load(CARD_FIELDS);
+    const base = { ...FULL, editorEditFormat: null };
+    fillForm(doc, { ...base, editorModel: null });
+    assert.deepEqual(plain(ctx.aiderSettingsPatch(baseline(ctx, base), ctx.readAiderSettingsForm())),
+      { editorModel: null, editorEditFormat: null });
   });
 
   it('clears saved settings when the operator resets the card to its defaults', () => {
     const { ctx, doc } = load(CARD_FIELDS);
     fillForm(doc, { architect: false, agenticShim: true });
-    const patch = JSON.parse(JSON.stringify(ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm())));
+    const patch = plain(ctx.aiderSettingsPatch(baseline(ctx, FULL), ctx.readAiderSettingsForm()));
     assert.deepEqual(projectConfig.mergeAiderSettings(FULL, patch), { architect: false, agenticShim: true });
   });
 
   it('builds a patch the server validator accepts, and that merges back to what the form shows', () => {
     const { ctx, doc } = load(CARD_FIELDS);
     fillForm(doc, FULL);
-    const patch = ctx.aiderSettingsPatch(null, ctx.readAiderSettingsForm());
-    const plain = JSON.parse(JSON.stringify(patch));
-    assert.equal(projectConfig.aiderSettingsProblem(plain), null);
-    assert.deepEqual(projectConfig.mergeAiderSettings(null, plain), FULL);
+    const patch = plain(ctx.aiderSettingsPatch(null, ctx.readAiderSettingsForm()));
+    assert.equal(projectConfig.aiderSettingsProblem(patch), null);
+    // The agent toggle is on by default, so leaving it on is not a change.
+    const { agenticShim, ...written } = FULL;
+    assert.equal(agenticShim, true);
+    assert.deepEqual(projectConfig.mergeAiderSettings(null, patch), written);
     // A hand-edited key the card does not show survives the save.
-    assert.deepEqual(projectConfig.mergeAiderSettings({ weakModel: 'w' }, plain), { weakModel: 'w', ...FULL });
+    assert.deepEqual(projectConfig.mergeAiderSettings({ weakModel: 'w' }, patch), { weakModel: 'w', ...written });
+  });
+
+  it('the baseline reads saved settings as the card renders them (trimmed, defaults applied, rules normalized)', () => {
+    const { ctx } = load();
+    assert.deepEqual({ ...ctx.aiderFormFromSettings(null) }, {
+      apiBase: null, model: null, editorModel: null, editorEditFormat: null,
+      architect: false, numCtx: null, agenticShim: true
+    });
+    assert.deepEqual({ ...ctx.aiderFormFromSettings({ architect: false, editorModel: 'e', editorEditFormat: 'udiff' }) }.editorModel,
+      null, 'editor settings under architect off are not part of the baseline');
   });
 });
 
@@ -303,13 +370,17 @@ describe('Aider settings card wiring in the settings modal (#3436)', () => {
   it('places the card in the engine section, renders it on open, and re-renders on an engine switch', () => {
     const open = liftDeclaration(UI_SRC, 'function openSettings');
     assert.match(open, /<div id="settingsAiderContainer"><\/div>/);
-    assert.match(open, /renderAiderSettings\(initialSelection\.engine, aiderFormNow\)/);
+    assert.match(open, /settingsAiderBaseline = aiderFormFromSettings\(aiderFormNow\);\s*renderAiderSettings\(initialSelection\.engine, aiderFormNow\)/,
+      'the baseline is recorded once, when the modal opens');
+    assert.doesNotMatch(liftDeclaration(UI_SRC, 'function renderAiderSettings('), /settingsAiderBaseline/,
+      'an engine-switch re-render never moves the baseline');
+    assert.match(liftDeclaration(UI_SRC, 'function closeSettings'), /settingsAiderBaseline = null;/);
     assert.match(open, /aiderFormNow = readAiderSettingsForm\(\) \|\| aiderFormNow;\s*renderAiderSettings\(e\.target\.value, aiderFormNow\)/);
   });
 
   it('sends the patch under rules.extensions.aider through the save', () => {
     const save = liftDeclaration(UI_SRC, 'async function doSaveSettings');
-    assert.match(save, /aiderSettingsPatch\(project2 \? project2\.aiderSettings \|\| null : null, readAiderSettingsForm\(\)\)/);
+    assert.match(save, /aiderSettingsPatch\(settingsAiderBaseline, readAiderSettingsForm\(\)\)/);
     assert.match(save, /body\.rules = \{ extensions: \{ aider: aiderPatch \} \}/);
   });
 });
@@ -325,7 +396,7 @@ describe('Aider editor model, edit format and architect mode stay consistent (#3
   it('never sends an edit format without an editor model, even when one is selected', () => {
     const { ctx, doc } = load(CARD_FIELDS);
     fillForm(doc, { ...FULL, editorModel: null, editorEditFormat: 'udiff' });
-    const patch = JSON.parse(JSON.stringify(ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm())));
+    const patch = JSON.parse(JSON.stringify(ctx.aiderSettingsPatch(ctx.aiderFormFromSettings(FULL), ctx.readAiderSettingsForm())));
     assert.equal(patch.editorModel, null);
     assert.equal(patch.editorEditFormat, null, 'a stale format is cleared, not submitted');
     assert.equal(projectConfig.aiderSettingsProblem(patch), null);
@@ -336,7 +407,7 @@ describe('Aider editor model, edit format and architect mode stay consistent (#3
   it('sends the editor model and format as cleared while architect mode is off, so a single-model save is never read as architect mode', () => {
     const { ctx, doc } = load(CARD_FIELDS);
     fillForm(doc, { ...FULL, architect: false });
-    const patch = JSON.parse(JSON.stringify(ctx.aiderSettingsPatch(FULL, ctx.readAiderSettingsForm())));
+    const patch = JSON.parse(JSON.stringify(ctx.aiderSettingsPatch(ctx.aiderFormFromSettings(FULL), ctx.readAiderSettingsForm())));
     assert.equal(patch.architect, false);
     assert.equal(patch.editorModel, null);
     assert.equal(patch.editorEditFormat, null);

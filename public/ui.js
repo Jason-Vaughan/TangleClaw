@@ -2050,6 +2050,17 @@ let settingsTarget = null;
 let settingsOfferLaunch = false;
 
 /**
+ * The Aider card as it read when this open of the Settings modal began
+ * (#3436), normalized by `normalizeAiderForm`. A save sends only what the
+ * operator changed against it, never the whole card: the project list the
+ * modal opens from can lag a recent save, so resending everything would write
+ * stale values over fresher ones. Null when the modal is closed. Reset in
+ * `closeSettings()`.
+ * @type {object|null}
+ */
+let settingsAiderBaseline = null;
+
+/**
  * The Identity & Workspace card's path-health badge (#3214 R-Gate R5
  * BLOCKING 1): whether `project.path` is actually there and readable, and
  * whether it is a git repository — both already computed by `enrichProject`
@@ -2409,6 +2420,7 @@ function openSettings(name, options) {
   renderModelEffortPicker(initialSelection.engine, initialSelection.model, initialSelection.effort);
   // #3436: the Aider host/model card, shown only while the dropdown is Aider.
   let aiderFormNow = project.aiderSettings || null;
+  settingsAiderBaseline = aiderFormFromSettings(aiderFormNow);
   renderAiderSettings(initialSelection.engine, aiderFormNow);
   // CC-6 (#381): populate the per-project rule lists (async) once the
   // modal markup is in the DOM. project.id is the DB id the API scopes on.
@@ -3181,40 +3193,79 @@ function readAiderSettingsForm() {
 }
 
 /**
- * The `rules.extensions.aider` update a save should send: every setting as
- * the card shows it, null for a cleared one — what the operator sees is what
- * is saved, as with every other control in this modal. Sending the whole
- * card rather than a diff matters because the project list the modal opens
- * from can lag a recent save, and a diff against a stale baseline would
- * silently skip a value the operator can see. The one save that sends
- * nothing is an untouched card on a project with no saved settings, so an
- * unrelated save (a tag edit) never creates an Aider block. Hidden or
- * disabled fields are what the operator sees as not set: the editor model
- * and format are sent as cleared while architect mode is off, and the format
- * is sent as cleared while there is no editor model.
- * @param {object|null} stored - The project's `aiderSettings`
- * @param {object|null} form - {@link readAiderSettingsForm}'s result
- * @returns {object|undefined} The settings to send, or undefined
+ * The card's values with the rules that tie them together applied: the
+ * editor model and its format belong to architect mode, so with it off both
+ * are unset, and a format with no editor model applies to nothing, so it is
+ * unset too. Hidden or disabled fields therefore count as not set, which is
+ * how the operator sees them.
+ * @param {object} form - Card values, as {@link readAiderSettingsForm} returns them
+ * @returns {object} A normalized copy
  */
-function aiderSettingsPatch(stored, form) {
-  if (!form) return undefined;
-  form = Object.assign({}, form);
-  // The editor model and its format belong to architect mode: with it off
-  // they are hidden and saved as cleared, so a single-model launch is never
-  // read as architect mode. A format with no editor model applies to
-  // nothing, and the server refuses that combination.
-  if (form.architect !== true) {
-    form.editorModel = null;
-    form.editorEditFormat = null;
+function normalizeAiderForm(form) {
+  const out = Object.assign({}, form);
+  if (out.architect !== true) {
+    out.editorModel = null;
+    out.editorEditFormat = null;
   }
-  if (form.editorModel === null) form.editorEditFormat = null;
-  const hasStored = Boolean(stored) && Object.keys(stored).some((k) => stored[k] !== null);
-  const untouched = Object.keys(form).every((key) => (
-    Object.prototype.hasOwnProperty.call(AIDER_SETTING_DEFAULTS, key)
-      ? form[key] === AIDER_SETTING_DEFAULTS[key]
-      : form[key] === null));
-  if (untouched && !hasStored) return undefined;
-  return Object.assign({}, form);
+  if (out.editorModel === null) out.editorEditFormat = null;
+  return out;
+}
+
+/**
+ * The card's values as they read for some saved settings: what
+ * {@link readAiderSettingsForm} would return from a card rendered from them,
+ * normalized. Used for the baseline a save is measured against.
+ * @param {object|null} saved - The project's `aiderSettings`, or null
+ * @returns {object} One value per setting
+ */
+function aiderFormFromSettings(saved) {
+  const s = saved || {};
+  const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  return normalizeAiderForm({
+    apiBase: text(s.apiBase),
+    model: text(s.model),
+    editorModel: text(s.editorModel),
+    editorEditFormat: AIDER_EDITOR_EDIT_FORMAT_OPTIONS.includes(s.editorEditFormat) ? s.editorEditFormat : null,
+    architect: typeof s.architect === 'boolean' ? s.architect : AIDER_SETTING_DEFAULTS.architect,
+    numCtx: Number.isInteger(s.numCtx) ? s.numCtx : null,
+    agenticShim: typeof s.agenticShim === 'boolean' ? s.agenticShim : AIDER_SETTING_DEFAULTS.agenticShim
+  });
+}
+
+/**
+ * The `rules.extensions.aider` update a save should send: only the settings
+ * the operator changed since the modal opened, null for a cleared one, or
+ * undefined when nothing on the card changed, so the save sends no block at
+ * all. Measured against the modal-open baseline rather than the whole card
+ * because the project list the modal opens from can lag a recent save:
+ * resending everything would write those stale values over fresher ones,
+ * while an untouched setting sent nowhere leaves whatever is stored alone.
+ *
+ * Two clears ride along with the change that implies them, whatever the
+ * baseline says, because the stored block may be fresher than it: turning
+ * architect mode off sends the editor model and format as cleared, and
+ * clearing the editor model sends the format as cleared.
+ * @param {object|null} baseline - `settingsAiderBaseline`, or null for an
+ *   unconfigured project
+ * @param {object|null} form - {@link readAiderSettingsForm}'s result
+ * @returns {object|undefined} The changed settings, or undefined
+ */
+function aiderSettingsPatch(baseline, form) {
+  if (!form) return undefined;
+  const now = normalizeAiderForm(form);
+  const base = baseline ? normalizeAiderForm(baseline) : aiderFormFromSettings(null);
+  const patch = {};
+  for (const key of Object.keys(now)) {
+    if (now[key] !== base[key]) patch[key] = now[key];
+  }
+  if (patch.architect === false) {
+    patch.editorModel = null;
+    patch.editorEditFormat = null;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'editorModel') && patch.editorModel === null) {
+    patch.editorEditFormat = null;
+  }
+  return Object.keys(patch).length ? patch : undefined;
 }
 
 /**
@@ -3297,6 +3348,7 @@ function closeSettings() {
   document.getElementById('settingsModal').classList.remove('open');
   settingsTarget = null;
   settingsOfferLaunch = false;
+  settingsAiderBaseline = null;
   document.getElementById('settingsSaveLaunchBtn').classList.add('hidden');
   isolationOverrideReveal = false;
   projectRulesTargetId = null;
@@ -5549,9 +5601,10 @@ async function doSaveSettings(launchAfter = false) {
     const nextEffort = effortEl.value || null;
     if (nextEffort !== (project2 ? (project2.effort || null) : null)) body.effort = nextEffort;
   }
-  // #3436: the Aider card's changed settings, when the card is showing and
-  // something on it changed. The server merges them into the stored block.
-  const aiderPatch = aiderSettingsPatch(project2 ? project2.aiderSettings || null : null, readAiderSettingsForm());
+  // #3436: only the Aider settings changed since the modal opened, when the
+  // card is showing; an untouched card sends no block. The server merges
+  // them into the stored block.
+  const aiderPatch = aiderSettingsPatch(settingsAiderBaseline, readAiderSettingsForm());
   if (aiderPatch) body.rules = { extensions: { aider: aiderPatch } };
   // Eyes-open guard (client half — the server enforces the same rule): hiding
   // the picker while the effective default mode carries a warning removes the

@@ -951,6 +951,8 @@ describe('settings modal save: the keep toggle (#1708)', () => {
       // send, and a stand-in here would let the two drift apart unnoticed.
       tcLaunchModePatch: require('./_api-helper-globals')().tcLaunchModePatch,
       collectWrapSectionsSelection: () => undefined,
+      // #3436: the modal-open Aider baseline; none on these engines.
+      settingsAiderBaseline: null,
       openBypassHiddenModal() {}
     };
     vm.createContext(sandbox);
