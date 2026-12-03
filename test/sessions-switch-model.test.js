@@ -24,6 +24,7 @@ setLevel('error');
 const store = require('../lib/store');
 const { createServer } = require('../server');
 const { bindProject, sendAs } = require('./_shared-docs-callers');
+const { installTmuxGuard, removeTmuxGuard } = require('./_tmux-guard');
 
 /** Make `project` a verified Fleet Coordinator: the flag on disk, the role in the DB. */
 function makeCoordinator(project) {
@@ -50,9 +51,11 @@ describe('POST /api/sessions/:project/switch-model — Fleet Coordinator admissi
     store.config.save(config);
     server = createServer();
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    installTmuxGuard();
   });
 
   after(async () => {
+    removeTmuxGuard();
     await new Promise((resolve) => server.close(resolve));
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -90,15 +93,95 @@ describe('POST /api/sessions/:project/switch-model — Fleet Coordinator admissi
     assert.equal(res.data.code, 'NO_ACTIVE_SESSION', 'must reach switchSessionModel, not be turned back at the 403 admission gate');
   });
 
-  it('refuses the same verified Fleet Coordinator for outage-takeover mode (self, Operator or Master only)', async () => {
-    const pm = makeProject('TC-PM2');
+  // #3514 replaces #2598's "outage-takeover is self/Operator/Master only": a
+  // verified in-namespace coordinator may now request it, admitted only for a
+  // lane that is verifiably wedged, startup-not-ready or stale. (The test this
+  // replaces used a coordinator named `TC-PM2`, which derivePrefix rejects, so
+  // its 403 never actually exercised the mode rule; every coordinator below is
+  // a real `<Prefix>-PM`.)
+  it('admits the verified Fleet Coordinator to outage-takeover mode (#3514): no 403; a target with no session reaches NO_ACTIVE_SESSION', async () => {
+    const pm = makeProject('TCY-PM');
     makeCoordinator(pm);
     const pmBind = bindProject(pm);
-    const target = makeProject('TC-Lane-Y');
+    const target = makeProject('TCY-Lane-Y');
 
     const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/switch-model`,
       { engine: 'claude', model: 'claude-sonnet-5', mode: 'outage-takeover' }, pmBind.headers);
 
+    assert.equal(res.status, 409, JSON.stringify(res.data));
+    assert.equal(res.data.code, 'NO_ACTIVE_SESSION');
+  });
+
+  it('refuses a coordinator outage-takeover of a lane that is not yet eligible (fresh launch), with the evidence', async () => {
+    const pm = makeProject('TCF-PM');
+    makeCoordinator(pm);
+    const pmBind = bindProject(pm);
+    const target = makeProject('TCF-Lane-Fresh');
+    const session = store.sessions.start({ projectId: target.id, engineId: 'claude', tmuxSession: 'tc-lane-fresh-3514' });
+    try {
+      const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/switch-model`,
+        { engine: 'claude', model: 'claude-sonnet-5', mode: 'outage-takeover' }, pmBind.headers);
+      assert.equal(res.status, 409, JSON.stringify(res.data));
+      assert.equal(res.data.code, 'TAKEOVER_NOT_ELIGIBLE');
+      const e = res.data.takeoverEligibility;
+      assert.equal(e.eligible, false);
+      assert.equal(e.authority, 'fleet-coordinator');
+      assert.equal(e.evidence.sessionId, session.id);
+      assert.ok(e.evidence.launchStartedAt, 'the evidence carries its timestamps');
+      assert.match(e.reasons.join(' '), /under 300s/);
+    } finally {
+      store.sessions.kill(session.id, 'test cleanup');
+    }
+  });
+
+  it('admits a coordinator outage-takeover of a lane not READY for >= 5 minutes, past the gate (no pane is touched)', async () => {
+    const pm = makeProject('TCS-PM');
+    makeCoordinator(pm);
+    const pmBind = bindProject(pm);
+    const target = makeProject('TCS-Lane-Stuck');
+    const session = store.sessions.start({ projectId: target.id, engineId: 'claude', tmuxSession: 'tc-lane-stuck-3514' });
+    store.getDb().prepare("UPDATE sessions SET started_at = datetime('now', '-6 minutes') WHERE id = ?").run(session.id);
+    try {
+      const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/switch-model`,
+        { engine: 'claude', model: 'claude-sonnet-5', mode: 'outage-takeover', takeoverEligibility: { eligible: true, path: 'forged' } }, pmBind.headers);
+      // Admitted: the next step, the worktree snapshot, fails in this non-git
+      // fixture BEFORE any session is killed, so nothing reaches tmux.
+      assert.equal(res.data.code, 'SNAPSHOT_FAILED', JSON.stringify(res.data));
+      assert.equal(store.sessions.get(session.id).status, 'active', 'the snapshot failed first, so the session was not killed');
+    } finally {
+      if (store.sessions.get(session.id).status === 'active') store.sessions.kill(session.id, 'test cleanup');
+    }
+  });
+
+  it('gathers evidence for the target\'s CURRENT launch only: a receipt written under another launch counts as absent', () => {
+    const modelSwitch = require('../lib/model-switch');
+    const target = makeProject('TCL-Lane-Launch');
+    const session = store.sessions.start({ projectId: target.id, engineId: 'claude', tmuxSession: 'tc-lane-launch-3514' });
+    try {
+      store.workloadReceipts.append({
+        project_id: target.id, session_id: session.id, launch_id: 'some-other-launch', assignment_id: null,
+        state: 'working', clearance: 'do-not-clear', summary: 'another launch', wait_kind: null, wait_detail: null,
+        refs_json: '{"issues":[],"prs":[],"tasks":[]}', branch: null, head_sha: null, source: 'tc-cli', received_at: new Date().toISOString()
+      }, { minIntervalMs: 0, nowMs: Date.now() });
+      const ev = modelSwitch.gatherTakeoverEvidence(target, session, { observer: { get: () => ({ activity: 'unknown', reason: 'not-observed', observedAt: null, ageSeconds: null }) } });
+      assert.equal(ev.sessionId, session.id);
+      assert.equal(ev.launchId, null, 'this fixture has no launch sequence');
+      assert.equal(ev.receipt.present, false, 'the other launch\'s receipt is not this launch\'s');
+      assert.equal(ev.receipt.current, false);
+      assert.equal(ev.readinessBlocker, 'missing-launch-sequence');
+      assert.equal(ev.notReadyBasis, 'session-start');
+    } finally {
+      store.sessions.kill(session.id, 'test cleanup');
+    }
+  });
+
+  it('refuses a verified Fleet Coordinator outage-takeover OUTSIDE its fleet namespace (403)', async () => {
+    const pm = makeProject('TCO-PM');
+    makeCoordinator(pm);
+    const pmBind = bindProject(pm);
+    const outsider = makeProject('Other-Lane-Stuck');
+    const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(outsider.name)}/switch-model`,
+      { engine: 'claude', model: 'claude-sonnet-5', mode: 'outage-takeover' }, pmBind.headers);
     assert.equal(res.status, 403);
     assert.equal(res.data.code, 'FORBIDDEN');
   });

@@ -97,6 +97,118 @@ describe('activity observer budget and round-robin (ADR 0020 §5)', () => {
   });
 });
 
+// #3514: how long a session's current activity class has held, so a governed
+// coordinator takeover can require 15 minutes of rest (or of being unknown)
+// rather than one idle snapshot.
+describe('activitySince / activityForSeconds (#3514)', () => {
+  /** A harness whose verdict is switched by the test between ticks. */
+  function switchable() {
+    const state = { verdict: { idle: true, reason: 'at-prompt', digest: 'd', idleTicks: 2 }, fail: false };
+    const h = harness({
+      sessions: [S(1)],
+      captureMs: 0,
+      verdict: () => state.verdict,
+      capture: async (name) => { if (state.fail) throw new Error('tmux gone'); return { lines: [name], cursor: null }; }
+    });
+    return { ...h, state };
+  }
+  const BUSY = { idle: false, reason: 'pane-writing', digest: 'x', idleTicks: 0 };
+  const REST = { idle: true, reason: 'at-prompt', digest: 'd', idleTicks: 2 };
+
+  it('starts at the first observation of a class and carries over while the class holds', async () => {
+    const { obs, clock } = switchable();
+    const t0 = clock.t;
+    await obs.tick();
+    assert.equal(obs.get(1).activitySince, new Date(t0).toISOString());
+    assert.equal(obs.get(1).activityForSeconds, 0);
+    clock.t += 20000;
+    await obs.tick();
+    assert.equal(obs.get(1).activitySince, new Date(t0).toISOString(), 'unchanged class keeps its onset');
+    assert.equal(obs.get(1).activityForSeconds, 20);
+  });
+
+  it('resets on every class change (at-rest to busy and back)', async () => {
+    const { obs, clock, state } = switchable();
+    await obs.tick();
+    clock.t += 10000;
+    state.verdict = BUSY;
+    await obs.tick();
+    const busyAt = clock.t;
+    assert.equal(obs.get(1).activity, ACTIVITY.BUSY);
+    assert.equal(obs.get(1).activitySince, new Date(busyAt).toISOString());
+    clock.t += 10000;
+    state.verdict = REST;
+    await obs.tick();
+    assert.equal(obs.get(1).activitySince, new Date(clock.t).toISOString(), 'back at rest starts a new onset');
+  });
+
+  it('a capture failure drops to unknown and resets the onset; recovery resets it again', async () => {
+    const { obs, clock, state } = switchable();
+    await obs.tick();
+    clock.t += 10000;
+    state.fail = true;
+    await obs.tick();
+    assert.equal(obs.get(1).activity, ACTIVITY.UNKNOWN);
+    assert.equal(obs.get(1).activitySince, new Date(clock.t).toISOString());
+    const failedAt = clock.t;
+    clock.t += 10000;
+    await obs.tick();
+    assert.equal(obs.get(1).activitySince, new Date(failedAt).toISOString(), 'repeated failures keep the unknown onset');
+    clock.t += 5000;
+    state.fail = false;
+    await obs.tick();
+    assert.equal(obs.get(1).activity, ACTIVITY.AT_REST);
+    assert.equal(obs.get(1).activitySince, new Date(clock.t).toISOString());
+  });
+
+  it('a stale observation reports no duration: its unknown is synthetic', async () => {
+    const { obs, clock } = switchable();
+    await obs.tick();
+    clock.t += FRESH_MS + 1;
+    const r = obs.get(1);
+    assert.equal(r.activity, ACTIVITY.UNKNOWN);
+    assert.equal(r.activitySince, null);
+    assert.equal(r.activityForSeconds, null);
+  });
+
+  it('a restarted observer starts every duration fresh', async () => {
+    const first = switchable();
+    await first.obs.tick();
+    for (let k = 0; k < 60; k++) { first.clock.t += 10000; await first.obs.tick(); }
+    assert.equal(first.obs.get(1).activityForSeconds, 600, 'captures 10 s apart are continuous');
+    const second = switchable();
+    second.clock.t = first.clock.t;
+    await second.obs.tick();
+    assert.equal(second.obs.get(1).activityForSeconds, 0);
+  });
+
+  // PR #3529 R-Gate: same class is not enough — a gap longer than FRESH_MS
+  // between captures breaks continuity, so the onset restarts.
+  it('a gap longer than FRESH_MS between at-rest captures restarts the onset', async () => {
+    const { obs, clock } = switchable();
+    await obs.tick();
+    clock.t += FRESH_MS;
+    await obs.tick();
+    assert.equal(obs.get(1).activityForSeconds, FRESH_MS / 1000, 'exactly FRESH_MS apart is still continuous');
+    clock.t += FRESH_MS + 1;
+    await obs.tick();
+    const gapAt = clock.t;
+    assert.equal(obs.get(1).activitySince, new Date(gapAt).toISOString(), 'one ms past FRESH_MS restarts it at the new capture');
+    assert.equal(obs.get(1).activityForSeconds, 0);
+  });
+
+  it('leaves every existing field unchanged', async () => {
+    const { obs } = switchable();
+    await obs.tick();
+    const r = obs.get(1);
+    for (const k of ['activity', 'reason', 'observedAt', 'ageSeconds', 'provenance', 'modelRetirementSuspected', 'modelRetirementMatch']) {
+      assert.ok(k in r, k);
+    }
+    assert.equal(r.activity, ACTIVITY.AT_REST);
+    assert.equal(r.reason, 'at-rest');
+  });
+});
+
 describe('activity observer freshness and failure (ADR 0020 §5)', () => {
   it('one failed assessment reads unknown for that session and does not stall the rest of the tick', async () => {
     const { obs } = harness({
@@ -113,7 +225,8 @@ describe('activity observer freshness and failure (ADR 0020 §5)', () => {
     const { obs } = harness({ sessions: [] });
     assert.deepEqual(obs.get(42), {
       activity: 'unknown', reason: 'not-observed', observedAt: null, ageSeconds: null, provenance: 'engine-observed',
-      modelRetirementSuspected: false, modelRetirementMatch: null
+      modelRetirementSuspected: false, modelRetirementMatch: null,
+      activitySince: null, activityForSeconds: null
     });
   });
 
