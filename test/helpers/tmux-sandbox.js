@@ -44,6 +44,10 @@ const START_TIMEOUT_MS = 10000;
 /**
  * Create a sandbox controller. Call `start()` once in the file's `before`
  * and `stop()` once in its `after`; nothing here runs until `start()` does.
+ * @param {{realpathSync?: (p: string) => string}} [deps] - test-only override
+ *   for `fs.realpathSync` (default: the real one). Exists so a test can force
+ *   `start()`'s own post-probe verification to fail without faking anything
+ *   else, to prove the failure path cleans up a session it already started.
  * @returns {{
  *   start: () => void,
  *   stop: () => void,
@@ -52,7 +56,8 @@ const START_TIMEOUT_MS = 10000;
  *   socketPath: () => string,
  * }}
  */
-function createTmuxSandbox() {
+function createTmuxSandbox(deps = {}) {
+  const realpathSync = deps.realpathSync || fs.realpathSync;
   const saved = { TMUX: process.env.TMUX, TMUX_TMPDIR: process.env.TMUX_TMPDIR };
   let root = null;
   let socket = null;
@@ -79,24 +84,27 @@ function createTmuxSandbox() {
     root = fs.mkdtempSync('/tmp/tc-tmux-sbx-');
     delete process.env.TMUX;
     process.env.TMUX_TMPDIR = root;
+    const probe = uniqueSessionName('tmux-sandbox-probe');
     try {
       // `-f /dev/null`: this call starts the server, and the operator's own
       // tmux config, hooks and plugins have no place in a test's private one.
-      const probe = uniqueSessionName('tmux-sandbox-probe');
       execFileSync('tmux', ['-f', '/dev/null', 'new-session', '-d', '-s', probe, 'exec sleep 600'], { timeout: START_TIMEOUT_MS });
       const probedSocket = execFileSync('tmux', ['display-message', '-p', '-t', `=${probe}:`, '#{socket_path}'],
         { encoding: 'utf8', timeout: START_TIMEOUT_MS }).trim();
-      if (!fs.realpathSync(probedSocket).startsWith(fs.realpathSync(root) + path.sep)) {
-        // Not ours. Take back the one session just started there, by its exact
-        // name, and stop: nothing may run against that server.
-        try { execFileSync('tmux', ['kill-session', '-t', `=${probe}`], { timeout: START_TIMEOUT_MS, stdio: 'ignore' }); } catch { /* gone */ }
+      if (!realpathSync(probedSocket).startsWith(realpathSync(root) + path.sep)) {
         throw new Error(`tmux-sandbox: the server must be private to this file, but tmux answered from ${probedSocket}`);
       }
       socket = probedSocket;
     } catch (err) {
-      // Never leave the environment pointed at a root nothing will clean up:
-      // restore it exactly as `stop()` would, then let the caller see why
-      // starting failed.
+      // `new-session` may have already created a real session (and the
+      // private server behind it) before a LATER step in this same try
+      // block failed -- display-message, the realpath privacy check, or
+      // the check itself coming back negative. Take it back by its exact
+      // name, best-effort, while the environment still points at our own
+      // TMUX_TMPDIR, before that environment is restored below. A failed
+      // kill (nothing was ever created; the server already died) must never
+      // block the unconditional restoration that follows.
+      try { execFileSync('tmux', ['kill-session', '-t', `=${probe}`], { timeout: START_TIMEOUT_MS, stdio: 'ignore' }); } catch { /* gone, or never existed */ }
       if (saved.TMUX === undefined) delete process.env.TMUX; else process.env.TMUX = saved.TMUX;
       if (saved.TMUX_TMPDIR === undefined) delete process.env.TMUX_TMPDIR; else process.env.TMUX_TMPDIR = saved.TMUX_TMPDIR;
       if (root) fs.rmSync(root, { recursive: true, force: true });
