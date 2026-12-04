@@ -5040,6 +5040,13 @@ p.v6-history-secret {
 .v6-chat-pill.is-active { border-color: #56d364; color: #56d364; }
 .v6-chat-pill.is-idle { border-color: #d4a72c; color: #d4a72c; }
 .v6-chat-pill.is-offline { opacity: 0.7; }
+.v6-chat-pill.is-held { border-color: #f0883e; color: #f0883e; font-weight: 600; }
+/* #3464: Release Hold in the chat header: pill, button or confirm, result. */
+.v6-chat-release-hold { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.v6-chat-release-hold .v6-chat-pill { margin-left: 0; }
+.v6-chat-release-confirm-text { font-size: 0.85em; }
+.v6-chat-release-result { font-size: 0.85em; }
+.v6-chat-release-result.is-error { color: #f85149; }
 .v6-chat-actions {
   display: flex;
   flex-wrap: wrap;
