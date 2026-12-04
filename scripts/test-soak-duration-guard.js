@@ -128,24 +128,34 @@ function timerEvents(text, masked) {
 }
 
 /**
- * Real-timer call sites in one file's masked text — an ordered per-API
- * state machine over each `it(`/`test(` body's own events (PRR-A R1 P2
- * remediation Round 2, #3490, 2026-12-04: same-body PRESENCE of
- * `mock.timers.enable(` was not enough — a reset before the call, or an
- * `apis` list that does not name the timer actually used, must still
- * flag). State per tracked API, in `{off, covering, unknown}`, processed
- * in source order within each span:
- *   - `enable(...)` from `off`: `covering` if the call's own coverage names
- *     (or defaults to) this API, `unknown` if its `apis` list is not a
- *     static array of string literals, `off` otherwise (named, but not
- *     this one).
- *   - `enable(...)` from anything but `off` (already active): always
- *     `unknown` — a second `enable()` while active throws in real Node
- *     (`Invalid state: MockTimers is already enabled!`, verified), so no
- *     coverage claim about it is provable.
- *   - `reset(`/`disable(`: `off`, from any state.
- *   - a `setTimeout`/`setInterval` call: exempt only when this API's
- *     CURRENT state is `covering`; a violation at `off` or `unknown`.
+ * Real-timer call sites in one file's masked text — an ordered, GLOBAL
+ * MockTimers-lifecycle state machine over each `it(`/`test(` body's own
+ * events (PRR-A/PRR-B remediation Round 2, #3490, 2026-12-04: same-body
+ * PRESENCE of `mock.timers.enable(` was not enough; an EARLIER per-API
+ * design was also wrong, caught by a binding clarification before it
+ * shipped — `mock.timers.enable()`/`.reset()` is ONE GLOBAL flag, not
+ * independent per API, so `enable({apis:['Date']})` then
+ * `enable({apis:['setTimeout']})` throws in real Node — "Invalid state:
+ * MockTimers is already enabled!" — even though the first call never
+ * named `setTimeout`; a per-API model would have wrongly read the second
+ * call as a fresh, valid `off -> covering` transition for `setTimeout`).
+ *
+ * One state per test body: `{mode: 'off'|'active_known'|'unknown',
+ * coveredApis: Set<string>}`, processed in source order:
+ *   - `reset(`/`disable(`: `{mode: 'off', coveredApis: {}}`, from any state.
+ *   - `enable(...)` while `mode === 'off'`: the GLOBAL flag was off, so
+ *     this call is the one that actually activates it — `'active_known'`
+ *     with `coveredApis` set from the call's own coverage (the documented
+ *     default, or its static `apis` list) when provable, else `'unknown'`
+ *     when the `apis` list is not a static array of string literals.
+ *   - `enable(...)` while `mode !== 'off'` (already active, known or
+ *     unknown): ALWAYS `'unknown'`, regardless of this call's own
+ *     arguments — the flag was already on, so this call throws in real
+ *     Node and no coverage claim about it (or about what was active
+ *     before it) is provable.
+ *   - a `setTimeout`/`setInterval` call: exempt only when
+ *     `mode === 'active_known'` AND `coveredApis` names this exact API;
+ *     a violation at `'off'` or `'unknown'`.
  * A timer call outside every test body (a shared top-level helper, a
  * `before`/`beforeEach` hook) is never exempt — no mock-timer scope can
  * cover a cross-test helper.
@@ -161,20 +171,26 @@ function violatingLines(text, masked) {
   const spanned = new Set();
   for (const [open, end] of spans) {
     const inSpan = events.filter((e) => e.index > open && e.index < end);
-    const state = { setTimeout: 'off', setInterval: 'off' };
+    let mode = 'off';
+    let coveredApis = new Set();
     for (const e of inSpan) {
       spanned.add(e.index);
       if (e.kind === 'off') {
-        state.setTimeout = 'off';
-        state.setInterval = 'off';
+        mode = 'off';
+        coveredApis = new Set();
       } else if (e.kind === 'enable') {
-        for (const api of ['setTimeout', 'setInterval']) {
-          if (state[api] !== 'off') { state[api] = 'unknown'; continue; }
-          if (e.coverage === 'default') state[api] = 'covering';
-          else if (e.coverage === 'ambiguous') state[api] = 'unknown';
-          else state[api] = e.coverage[api] ? 'covering' : 'off';
+        if (mode !== 'off') {
+          mode = 'unknown'; // already active (known or unknown) -- a second enable() throws for real
+          coveredApis = new Set();
+        } else if (e.coverage === 'ambiguous') {
+          mode = 'unknown';
+        } else {
+          mode = 'active_known';
+          coveredApis = e.coverage === 'default'
+            ? new Set(['setTimeout', 'setInterval'])
+            : new Set(['setTimeout', 'setInterval'].filter((api) => e.coverage[api]));
         }
-      } else if (state[e.api] !== 'covering') {
+      } else if (!(mode === 'active_known' && coveredApis.has(e.api))) {
         violationIndices.add(e.index);
       }
     }

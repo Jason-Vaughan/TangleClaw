@@ -105,6 +105,22 @@ describe('the ordered timer-state machine (PRR-A R1 P2 remediation Round 2, #349
     assert.deepEqual(run(text), [4]);
   });
 
+  it('BINDING CLARIFICATION regression: a NON-covering enable, then a covering one, must NOT read as a fresh off->covering transition — MockTimers is one GLOBAL flag, not independent per API', () => {
+    // enable({apis:['Date']}) never names setTimeout, but it DOES globally
+    // activate MockTimers — so the very next enable() throws for real
+    // ("Invalid state: MockTimers is already enabled!"), regardless of
+    // which api it names. An earlier, WRONG per-API design read setTimeout's
+    // own state as still "off" after the first call (since it wasn't
+    // named) and treated the second as a valid off->covering transition —
+    // this is the exact case that caught it.
+    const text = body(
+      "t.mock.timers.enable({ apis: ['Date'] })", // globally activates MockTimers; does not cover setTimeout
+      "t.mock.timers.enable({ apis: ['setTimeout'] })", // already active globally -> unknown, not a fresh transition
+      'setTimeout(() => {}, 5)' // state is unknown, not covering -> violation
+    );
+    assert.deepEqual(run(text), [4]);
+  });
+
   it('an ambiguous enable after an already-covering enable also lands on UNKNOWN (the second enable being unprovable dominates, regardless of its own content)', () => {
     const text = body(
       "t.mock.timers.enable({ apis: ['setTimeout'] })",
