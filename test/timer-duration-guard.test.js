@@ -8,6 +8,9 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const guard = require('../scripts/test-soak-duration-guard');
 const graphLib = require('../scripts/_require-graph');
@@ -217,6 +220,13 @@ describe('the ratchet', () => {
     assert.equal(out.ok, false);
     assert.match(out.output, /stale baseline entry.*test\/fixed\.test\.js/);
   });
+
+  it('PRR-A Round 3, #3490: a missing baseline file fails closed with a named diagnostic, not silently clean', () => {
+    const missing = guard.readBaseline('/does/not/exist/soak-duration-baseline.json');
+    assert.equal(missing.entries, null);
+    assert.equal(missing.problems.length, 1);
+    assert.match(missing.problems[0], /missing baseline file.*\/does\/not\/exist\/soak-duration-baseline\.json/);
+  });
 });
 
 describe('main', () => {
@@ -234,5 +244,26 @@ describe('main', () => {
     const out = sink();
     assert.equal(guard.main(['--bogus'], { stdout: out }), 1);
     assert.match(out.text(), /usage: test-soak-duration-guard\.js/);
+  });
+
+  it('PRR-A Round 3, #3490: --check fails closed against a missing baseline file, but --write-baseline and plain report are unaffected', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-soak-guard-missing-'));
+    try {
+      const missingBaselinePath = path.join(tmp, 'does-not-exist.json');
+      const io = { root: tmp, ledger: { small: [], medium: [], large: [] }, baselinePath: missingBaselinePath };
+
+      const checkOut = sink();
+      assert.equal(guard.main(['--check'], { ...io, stdout: checkOut }), 1, '--check must fail closed on a missing tracked baseline');
+      assert.match(checkOut.text(), /missing baseline file/);
+
+      const reportOut = sink();
+      assert.equal(guard.main([], { ...io, stdout: reportOut }), 0, 'plain report mode never reads the baseline, so it is unaffected');
+
+      const writeOut = sink();
+      assert.equal(guard.main(['--write-baseline'], { ...io, stdout: writeOut }), 0, '--write-baseline bootstraps a fresh baseline regardless');
+      assert.ok(fs.existsSync(missingBaselinePath));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

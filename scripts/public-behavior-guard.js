@@ -69,14 +69,17 @@ function audit(io = {}) {
 /**
  * Read and validate the tracked baseline.
  * @param {string} file
- * @returns {{entries: Set<string>|null, problems: string[]}} `entries` null when unreadable (fresh baseline)
+ * @returns {{entries: Set<string>|null, problems: string[]}} `entries` null when unreadable; a
+ *   missing file carries a named diagnostic (PRR-A Round 3, #3490) so `--check` fails closed on
+ *   a deleted/missing tracked baseline instead of silently reporting clean — `--write-baseline`
+ *   and plain report mode never call this, so bootstrapping a fresh baseline is unaffected.
  */
 function readBaseline(file) {
   let raw;
   try {
     raw = fs.readFileSync(file, 'utf8');
   } catch (err) {
-    if (err.code === 'ENOENT') return { entries: null, problems: [] };
+    if (err.code === 'ENOENT') return { entries: null, problems: [`missing baseline file: ${file} — run --write-baseline to create it, or restore it if deleted by mistake`] };
     throw err;
   }
   let parsed;

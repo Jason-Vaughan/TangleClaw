@@ -61,14 +61,116 @@ function suiteFiles(io = {}) {
 }
 
 /**
+ * Every genuine `//` line comment's real text, by its 1-indexed line
+ * number (PRR-A Round 3, #3490: a raw-line regex scan is spoofable — a
+ * STRING containing the text `// #123` is not a comment, but a naive scan
+ * cannot tell the difference, nor can a per-line scanner that only tracks
+ * quotes: it cannot distinguish a `/` starting a regex literal from one
+ * starting a comment or a division operator, and cannot correctly skip a
+ * block comment or a multi-line template).
+ *
+ * A full-source single pass, structurally modeled on
+ * `_require-graph.js#mask`'s own string/template/regex/comment state
+ * machine (same quote/escape handling, the same `${...}` recursive
+ * template-expression handling, and the same `lastCode`-driven
+ * regex-vs-division heuristic — a `/` is a regex literal's start only
+ * where an operand is expected, never after an identifier, number, or
+ * closing bracket) — but instead of blanking matched spans, this records
+ * only the genuine `//` line comments it finds along the way. A block
+ * comment is skipped as a single unit, exactly like `mask()`, so content
+ * inside one — including a `//`-looking substring — is never read as a
+ * separate line comment. Kept local rather than added to
+ * `_require-graph.js`: that file's `mask()` has many other consumers, and
+ * this guard's need (real comment TEXT, not a blanked string) is narrower.
+ * @param {string} text
+ * @returns {Map<number, string>} 1-indexed line → that line's real
+ *   trailing `//...` comment text (lines with none are absent)
+ */
+function realCommentTextByLine(text) {
+  const starts = graphLib.lineStarts(text);
+  const out = new Map();
+  let i = 0;
+  let lastCode = '';
+  const skipString = (quote) => {
+    i++;
+    while (i < text.length && text[i] !== quote && text[i] !== '\n') {
+      if (text[i] === '\\') i++;
+      i++;
+    }
+    i++;
+  };
+  const skipTemplate = () => {
+    i++;
+    while (i < text.length && text[i] !== '`') {
+      if (text[i] === '\\') i += 2;
+      else if (text[i] === '$' && text[i + 1] === '{') {
+        i += 2;
+        lastCode = '{';
+        code(true);
+        i++;
+      } else i++;
+    }
+    i++;
+    lastCode = '`';
+  };
+  // Mask code from `i`. Inside a `${…}` it returns at the unmatched `}`
+  // that closes it, leaving `i` on that brace — same contract as
+  // `_require-graph.js#mask`'s own `code()`.
+  const code = (inExpression) => {
+    let depth = 0;
+    while (i < text.length) {
+      const c = text[i];
+      const next = text[i + 1];
+      if (inExpression && c === '}' && depth === 0) return;
+      if (c === '/' && next === '/') {
+        const end = text.indexOf('\n', i);
+        const stop = end === -1 ? text.length : end;
+        out.set(graphLib.lineOf(starts, i), text.slice(i, stop));
+        i = stop;
+      } else if (c === '/' && next === '*') {
+        const end = text.indexOf('*/', i + 2);
+        i = end === -1 ? text.length : end + 2;
+      } else if (c === '\'' || c === '"') {
+        skipString(c);
+        lastCode = c;
+      } else if (c === '`') {
+        skipTemplate();
+      } else if (c === '/' && /[(,=:[!&|?{};+\-*%<>~^]/.test(lastCode || '(') && !/[\w$)\]]/.test(lastCode)) {
+        // A regex literal: `/` where an operand is expected. Its body is
+        // skipped, never scanned for a comment start.
+        i++;
+        let inClass = false;
+        while (i < text.length && text[i] !== '\n' && (inClass || text[i] !== '/')) {
+          if (text[i] === '\\') i++;
+          else if (text[i] === '[') inClass = true;
+          else if (text[i] === ']') inClass = false;
+          i++;
+        }
+        i++;
+        lastCode = '/';
+      } else {
+        if (c === '{') depth++;
+        else if (c === '}') depth--;
+        if (!/\s/.test(c)) lastCode = c;
+        i++;
+      }
+    }
+  };
+  code(false);
+  return out;
+}
+
+/**
  * Whether the comment on `line` (1-indexed) or the line before it names a
- * reason: a `#`-prefixed issue reference, or the word `ledger`.
- * @param {string[]} lines - The file split on `\n`.
+ * reason: a `#`-prefixed issue reference, or the word `ledger`. Only a
+ * GENUINE `//` comment counts (PRR-A Round 3, #3490) — never text that
+ * merely looks like one inside a string, template, or regex literal.
+ * @param {Map<number, string>} commentsByLine - `realCommentTextByLine`'s own map.
  * @param {number} line - 1-indexed line of the `.skip(` call.
  * @returns {boolean}
  */
-function hasLedgerComment(lines, line) {
-  const candidates = [lines[line - 1] || '', lines[line - 2] || ''];
+function hasLedgerComment(commentsByLine, line) {
+  const candidates = [commentsByLine.get(line) || '', commentsByLine.get(line - 1) || ''];
   return candidates.some((l) => /\/\/.*(#\d+|ledger)/i.test(l));
 }
 
@@ -80,13 +182,14 @@ function hasLedgerComment(lines, line) {
  */
 function violationsIn(text, masked) {
   const starts = graphLib.lineStarts(text);
+  const commentsByLine = realCommentTextByLine(text);
   const out = [];
   let m;
   DECL_CALL.lastIndex = 0;
   while ((m = DECL_CALL.exec(masked)) !== null) {
     const kind = m[2];
     const line = graphLib.lineOf(starts, m.index);
-    if (kind === 'skip' && hasLedgerComment(text.split('\n'), line)) continue;
+    if (kind === 'skip' && hasLedgerComment(commentsByLine, line)) continue;
     out.push({ line, kind: `${m[1]}.${kind}` });
   }
   return out;
@@ -148,4 +251,4 @@ function main(argv, io = {}) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { suiteFiles, hasLedgerComment, violationsIn, audit, report, main };
+module.exports = { suiteFiles, realCommentTextByLine, hasLedgerComment, violationsIn, audit, report, main };

@@ -72,10 +72,11 @@ describe('the ratchet', () => {
     assert.match(out.output, /stale baseline entry.*test\/shrunk\.test\.js/);
   });
 
-  it('a missing baseline file is a fresh ratchet — no growth flagged yet, so --write-baseline can seed it', () => {
-    const empty = guard.readBaseline('/does/not/exist/test-size-baseline.json');
-    assert.equal(empty.entries, null);
-    assert.deepEqual(empty.problems, []);
+  it('PRR-A Round 3, #3490: a missing baseline file fails closed with a named diagnostic, not silently clean', () => {
+    const missing = guard.readBaseline('/does/not/exist/test-size-baseline.json');
+    assert.equal(missing.entries, null);
+    assert.equal(missing.problems.length, 1);
+    assert.match(missing.problems[0], /missing baseline file.*\/does\/not\/exist\/test-size-baseline\.json/);
   });
 });
 
@@ -110,5 +111,27 @@ describe('main — end to end against a real temp directory', () => {
     const out = sink();
     assert.equal(guard.main(['--bogus'], { stdout: out, root: '/virtual' }), 1);
     assert.match(out.text(), /usage: test-size-guard\.js/);
+  });
+
+  it('PRR-A Round 3, #3490: --check fails closed against a missing baseline file, but --write-baseline and plain report are unaffected', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-size-guard-missing-'));
+    fs.mkdirSync(path.join(tmp, 'test'));
+    try {
+      const missingBaselinePath = path.join(tmp, 'does-not-exist.json');
+      const io = { root: tmp, listDir: () => fs.readdirSync(path.join(tmp, 'test')), baselinePath: missingBaselinePath };
+
+      const checkOut = sink();
+      assert.equal(guard.main(['--check'], { ...io, stdout: checkOut }), 1, '--check must fail closed on a missing tracked baseline');
+      assert.match(checkOut.text(), /missing baseline file/);
+
+      const reportOut = sink();
+      assert.equal(guard.main([], { ...io, stdout: reportOut }), 0, 'plain report mode never reads the baseline, so it is unaffected');
+
+      const writeOut = sink();
+      assert.equal(guard.main(['--write-baseline'], { ...io, stdout: writeOut }), 0, '--write-baseline bootstraps a fresh baseline regardless');
+      assert.ok(fs.existsSync(missingBaselinePath));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

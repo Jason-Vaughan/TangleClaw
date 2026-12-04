@@ -8,6 +8,9 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const guard = require('../scripts/public-behavior-guard');
 
@@ -46,10 +49,11 @@ describe('the ratchet', () => {
 });
 
 describe('readBaseline', () => {
-  it('a missing file reads as a fresh baseline (no growth flagged yet)', () => {
+  it('PRR-A Round 3, #3490: a missing baseline file fails closed with a named diagnostic, not silently clean', () => {
     const r = guard.readBaseline('/does/not/exist/public-behavior-baseline.json');
     assert.equal(r.entries, null);
-    assert.deepEqual(r.problems, []);
+    assert.equal(r.problems.length, 1);
+    assert.match(r.problems[0], /missing baseline file.*\/does\/not\/exist\/public-behavior-baseline\.json/);
   });
 });
 
@@ -68,5 +72,26 @@ describe('main', () => {
     const out = sink();
     assert.equal(guard.main(['--bogus'], { stdout: out }), 1);
     assert.match(out.text(), /usage: public-behavior-guard\.js/);
+  });
+
+  it('PRR-A Round 3, #3490: --check fails closed against a missing baseline file, but --write-baseline and plain report are unaffected', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-public-behavior-guard-missing-'));
+    try {
+      const missingBaselinePath = path.join(tmp, 'does-not-exist.json');
+      const io = { root: tmp, tests: [], baselinePath: missingBaselinePath };
+
+      const checkOut = sink();
+      assert.equal(guard.main(['--check'], { ...io, stdout: checkOut }), 1, '--check must fail closed on a missing tracked baseline');
+      assert.match(checkOut.text(), /missing baseline file/);
+
+      const reportOut = sink();
+      assert.equal(guard.main([], { ...io, stdout: reportOut }), 0, 'plain report mode never reads the baseline, so it is unaffected');
+
+      const writeOut = sink();
+      assert.equal(guard.main(['--write-baseline'], { ...io, stdout: writeOut }), 0, '--write-baseline bootstraps a fresh baseline regardless');
+      assert.ok(fs.existsSync(missingBaselinePath));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

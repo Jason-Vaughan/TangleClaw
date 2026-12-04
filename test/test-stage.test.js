@@ -426,6 +426,45 @@ describe('stage 1: the static ring, in-process where it can be', () => {
     const result = stage.staticSteps().find((s) => s.name === 'hygiene guards').run();
     assert.equal(typeof result.ok, 'boolean', 'must execute the REAL exported contract, not skip it');
   });
+
+  it('#3490 PRR-A Round 3: the hygiene-guards step passes [\'--check\'] through to the real barrel, not report-only argv', () => {
+    // A fake double can't catch this: `fakeMain` above returns 0 no matter
+    // what argv it receives. This spies on the REAL barrel, delegating to
+    // its real main, and records what argv actually reached it.
+    const real = require('../scripts/hygiene-guards');
+    let seenArgv = null;
+    const spy = { main: (argv, io) => { seenArgv = argv; return real.main(argv, io); } };
+    const result = stage.staticSteps({ hygieneGuardsExists: () => true, requireHygieneGuards: () => spy }).find((s) => s.name === 'hygiene guards').run();
+    assert.deepEqual(seenArgv, ['--check']);
+    assert.equal(typeof result.ok, 'boolean');
+  });
+
+  it('#3490 PRR-A Round 3: a real violation from a real underlying guard makes the real composed step fail — the other 3 ratchets pass against a matching empty baseline, isolating the one that should fail', () => {
+    // A temp baseline satisfying all 3 ratchet schemas at once (test-size's
+    // "oversized", timer-duration's "files", public-behavior's "readers")
+    // so none of them read their own real (non-empty) baseline against this
+    // fixture's empty scan and wrongly report every real entry as stale.
+    const tmpBaseline = path.join(os.tmpdir(), `test-stage-combined-baseline-${process.pid}-${Date.now()}.json`);
+    fs.writeFileSync(tmpBaseline, JSON.stringify({ oversized: [], files: [], readers: [] }));
+    try {
+      const guardIo = {
+        root: '/virtual',
+        listDir: () => ['bad.test.js'],
+        readFile: () => "it.only('a', () => {});",
+        ledger: { small: [], medium: [], large: [] },
+        tests: [],
+        baselinePath: tmpBaseline
+      };
+      const result = stage.staticSteps({ hygieneGuardsExists: () => true, requireHygieneGuards: () => require('../scripts/hygiene-guards'), ...guardIo }).find((s) => s.name === 'hygiene guards').run();
+      assert.equal(result.ok, false);
+      assert.match(result.output, /test-skip-static-guard\].*it\.only/s);
+      assert.match(result.output, /\[ok  test-size-guard\]/);
+      assert.match(result.output, /\[ok  test-soak-duration-guard\]/);
+      assert.match(result.output, /\[ok  public-behavior-guard\]/);
+    } finally {
+      fs.unlinkSync(tmpBaseline);
+    }
+  });
 });
 
 describe('a real run on a fixture repository ends in the reconciliation', () => {
