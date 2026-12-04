@@ -371,4 +371,3 @@ describe('Bridge & Notifications Reach list: search/filter and selection helpers
     }
   });
 });
-

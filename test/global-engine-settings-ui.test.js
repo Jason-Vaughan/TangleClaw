@@ -348,4 +348,3 @@ describe('_loadEngineInventorySection: model & reasoning-effort roster panel (#3
     assert.match(nodes.gsEngineModelEffortPanel.innerHTML, /No model roster/);
   });
 });
-

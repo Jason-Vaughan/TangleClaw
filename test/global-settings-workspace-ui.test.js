@@ -963,4 +963,3 @@ describe('_gsShowCategory real execution never clobbers a preserved v6 route (#3
     assert.equal(gs.getActive(), 'bridge', 'the category still switches internally -- only the URL write is skipped');
   });
 });
-

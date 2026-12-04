@@ -102,7 +102,7 @@ describe('projects — create/read/update/delete', () => {
       assert.ok(fs.existsSync(path.join(projectsDir, 'new-project', '.tangleclaw', 'project.json')));
     });
 
-  
+
     it('does not seed wrap overrides for a prawduct project', async () => {
       const result = projects.createProject({
         name: 'no-seed-prawduct'
@@ -153,7 +153,7 @@ describe('projects — create/read/update/delete', () => {
       assert.ok(result.errors[0].includes('not found'));
     });
 
-  
+
     it('applies methodology default rules', async () => {
       const result = projects.createProject({
         name: 'rules-project'
