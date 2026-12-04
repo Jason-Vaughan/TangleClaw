@@ -27,6 +27,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 
+const BRIDGE_UI_PATH = path.join(__dirname, '..', 'public', 'bridge-settings-ui.js');
+
 /** @returns {object} The published globals of public/bridge-settings-ui.js. */
 function loadBridgeSettingsUiGlobal() {
   const sandbox = { console, setTimeout, clearTimeout };
@@ -265,3 +267,108 @@ describe('bridge-settings-ui.js notification policy -- live controls (#2884 I-Ga
     assert.doesNotMatch(doc.getElementById('bsPolicyList').innerHTML, /\(project\)/);
   });
 });
+
+describe('Bridge & Notifications Reach list: search/filter and selection helpers (#3420)', () => {
+  /** @returns {object} The published globals of public/bridge-settings-ui.js. */
+  function loadBridgeSettingsUiGlobal() {
+    const sandbox = { console, setTimeout, clearTimeout };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(BRIDGE_UI_PATH, 'utf8'), sandbox);
+    return sandbox;
+  }
+
+  const PROJECTS = [{ id: 1, name: 'alpha' }, { id: 2, name: 'beta' }, { id: 3, name: 'gamma' }];
+  const ESC = (s) => String(s);
+  let G;
+  beforeEach(() => { G = loadBridgeSettingsUiGlobal(); });
+
+  /** @returns {{doc: object, ui: object}} A mounted panel with the project list upgraded too. */
+  function mountedWithClickableProjectList() {
+    const { doc, ids } = makeDocument(['root']);
+    withIdParsingInnerHTML(ids.root, doc);
+    const ui = G.tcCreateBridgeSettingsUi({
+      doc, rootId: 'root', prefix: 'bs', esc: ESC, projects: PROJECTS, eventKinds: [],
+      api: async (p) => (p.includes('narrowing-prompt') ? { shouldPrompt: false } : { reach: { optouts: [{ projectId: 2 }] } })
+    });
+    ui.mount();
+    withIdParsingInnerHTML(doc.getElementById('bsProjectList'), doc);
+    return { doc, ui };
+  }
+
+  it('renders the search input, select/clear buttons, and a reach summary count after loadReach()', async () => {
+    const { doc, ui } = mountedWithClickableProjectList();
+    await ui.loadReach();
+    const html = doc.getElementById('root').innerHTML;
+    assert.match(html, /id="bsProjectSearch"/);
+    assert.match(html, /id="bsSelectVisibleBtn"/);
+    assert.match(html, /id="bsClearSelectionBtn"/);
+    assert.match(doc.getElementById('bsReachStatus').textContent, /2 project\(s\) in reach, 1 opted out/);
+  });
+
+  it('typing in the search box re-renders the list filtered to matching names only', async () => {
+    const { doc, ui } = mountedWithClickableProjectList();
+    await ui.loadReach();
+    const search = doc.getElementById('bsProjectSearch');
+    search.value = 'bet';
+    const fired = search.dispatch('input');
+    assert.equal(fired, true, 'a listener must actually be bound');
+    const html = doc.getElementById('bsProjectList').innerHTML;
+    assert.match(html, /beta/);
+    assert.doesNotMatch(html, /alpha/);
+    assert.doesNotMatch(html, /gamma/);
+  });
+
+  it('clearing the search box restores every project to the list', async () => {
+    const { doc, ui } = mountedWithClickableProjectList();
+    await ui.loadReach();
+    const search = doc.getElementById('bsProjectSearch');
+    search.value = 'bet';
+    search.dispatch('input');
+    search.value = '';
+    search.dispatch('input');
+    const html = doc.getElementById('bsProjectList').innerHTML;
+    assert.match(html, /alpha/);
+    assert.match(html, /beta/);
+    assert.match(html, /gamma/);
+  });
+
+  it('"Select visible" checks only the projects matching the current search term', async () => {
+    const { doc, ui } = mountedWithClickableProjectList();
+    await ui.loadReach();
+    const search = doc.getElementById('bsProjectSearch');
+    search.value = 'al'; // matches only "alpha"
+    search.dispatch('input');
+    doc.getElementById('bsSelectVisibleBtn').dispatch('click');
+    assert.equal(doc.getElementById('bsProjectCheck_1').checked, true, 'alpha matches "al"');
+    assert.equal(doc.getElementById('bsProjectCheck_2').checked, false, 'beta does not match "al"');
+    assert.equal(doc.getElementById('bsProjectCheck_3').checked, false, 'gamma does not match "al"');
+  });
+
+  it('"Clear selection" unchecks every project, visible or not', async () => {
+    const { doc, ui } = mountedWithClickableProjectList();
+    await ui.loadReach();
+    doc.getElementById('bsProjectCheck_1').checked = true;
+    doc.getElementById('bsProjectCheck_2').checked = true;
+    doc.getElementById('bsProjectCheck_3').checked = true;
+    doc.getElementById('bsClearSelectionBtn').dispatch('click');
+    assert.equal(doc.getElementById('bsProjectCheck_1').checked, false);
+    assert.equal(doc.getElementById('bsProjectCheck_2').checked, false);
+    assert.equal(doc.getElementById('bsProjectCheck_3').checked, false);
+  });
+
+  it('every pre-existing element id from the notification policy / channel sections is unchanged (dispatch requirement)', () => {
+    const src = fs.readFileSync(BRIDGE_UI_PATH, 'utf8');
+    for (const id of [
+      '${p}ReachStatus', '${p}NarrowingPrompt', '${p}NarrowingPromptText', '${p}NarrowingPromptDismiss',
+      '${p}ProjectList', '${p}ReachOptOutBtn', '${p}ReachOptInBtn', '${p}ProjectCheck_${project.id}',
+      '${p}PolicyStatus', '${p}PolicyScope', '${p}PolicyList', '${p}PolicyToggle_${kind}', '${p}PolicyClear_${kind}',
+      '${p}ChannelsStatus', '${p}ChannelList', '${p}NewChannelId', '${p}NewChannelName', '${p}NewChannelMode',
+      '${p}RegisterChannelBtn'
+    ]) {
+      assert.ok(src.includes(id), `missing pre-existing id: ${id}`);
+    }
+  });
+});
+

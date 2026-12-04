@@ -10,6 +10,7 @@ const { setLevel } = require('../lib/logger');
 const store = require('../lib/store');
 const master = require('../lib/master');
 const portScanner = require('../lib/port-scanner');
+const tailscaleIngress = require('../lib/tailscale-ingress');
 const { createServer, _setInstallPriorUse } = require('../server');
 const { operatorHeaders, signInOperator, attemptUnidentified, bindProject } = require('./_shared-docs-callers');
 const openInstallToken = require('../lib/open-install-token');
@@ -2238,4 +2239,295 @@ describe('API endpoints', () => {
       + 'master.applyMasterAccessLevel without stubbing it (see the accessLevel tests)');
   });
 
+});
+
+/**
+ * Make an HTTP request to the test server, identified as the operator's
+ * dashboard for a write (#2233) — same convention as `test/api-config.test.js`.
+ * @param {http.Server} server
+ * @param {string} method
+ * @param {string} urlPath
+ * @param {object} [body]
+ * @returns {Promise<{status: number, data: object}>}
+ */
+function requestDefaultEngine(server, method, urlPath, body) {
+  return new Promise((resolve, reject) => {
+    const addr = server.address();
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: addr.port,
+      path: urlPath,
+      method,
+      headers: { 'Content-Type': 'application/json', ...(method === 'PATCH' ? operatorHeaders(server) : {}) }
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let data;
+        try { data = JSON.parse(raw); } catch { data = raw; }
+        resolve({ status: res.statusCode, data });
+      });
+    });
+    req.on('error', reject);
+    if (body) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+describe('PATCH /api/config — defaultEngine validation (#2278)', () => {
+  let tmpDir;
+  let server;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-api-config-default-engine-'));
+    store._setBasePath(tmpDir);
+    store.init();
+    server = createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  /**
+   * The stored `defaultEngine` right now, read straight from the config file
+   * so an assertion that a refused PATCH left it untouched is not trusting
+   * the same in-process `store` instance the route itself wrote through.
+   * @returns {*}
+   */
+  function storedDefaultEngine() {
+    return JSON.parse(fs.readFileSync(path.join(tmpDir, 'config.json'), 'utf8')).defaultEngine;
+  }
+
+  it('accepts a known, usable engine id and persists it', async () => {
+    const { status, data } = await requestDefaultEngine(server, 'PATCH', '/api/config', { defaultEngine: 'claude' });
+    assert.equal(status, 200);
+    assert.equal(data.config.defaultEngine, 'claude');
+    assert.equal(storedDefaultEngine(), 'claude');
+  });
+
+  for (const bad of [123, true, {}, [], null]) {
+    it(`refuses a non-string defaultEngine (${JSON.stringify(bad)}) with 400, unchanged`, async () => {
+      const before_ = storedDefaultEngine();
+      const { status, data } = await requestDefaultEngine(server, 'PATCH', '/api/config', { defaultEngine: bad });
+      assert.equal(status, 400);
+      assert.equal(data.code, 'BAD_REQUEST');
+      assert.match(data.error, /non-empty string/);
+      assert.equal(storedDefaultEngine(), before_, 'a refused patch must not mutate the stored value');
+    });
+  }
+
+  it('refuses an empty string with 400, unchanged', async () => {
+    const before_ = storedDefaultEngine();
+    const { status, data } = await requestDefaultEngine(server, 'PATCH', '/api/config', { defaultEngine: '' });
+    assert.equal(status, 400);
+    assert.equal(data.code, 'BAD_REQUEST');
+    assert.match(data.error, /non-empty string/);
+    assert.equal(storedDefaultEngine(), before_);
+  });
+
+  it('refuses an id naming no configured engine, with 400, unchanged', async () => {
+    const before_ = storedDefaultEngine();
+    const { status, data } = await requestDefaultEngine(server, 'PATCH', '/api/config', { defaultEngine: 'no-such-engine-xyz' });
+    assert.equal(status, 400);
+    assert.equal(data.code, 'BAD_REQUEST');
+    assert.match(data.error, /is not a configured engine/);
+    assert.equal(storedDefaultEngine(), before_);
+  });
+
+  it('refuses an engine profile that does not parse as JSON, with 400, unchanged', async () => {
+    const before_ = storedDefaultEngine();
+    fs.writeFileSync(path.join(tmpDir, 'engines', 'broken-default.json'), '{ not json');
+    try {
+      const { status, data } = await requestDefaultEngine(server, 'PATCH', '/api/config', { defaultEngine: 'broken-default' });
+      assert.equal(status, 400);
+      assert.equal(data.code, 'BAD_REQUEST');
+      assert.match(data.error, /could not be read as JSON/);
+      assert.equal(storedDefaultEngine(), before_);
+    } finally {
+      fs.rmSync(path.join(tmpDir, 'engines', 'broken-default.json'));
+    }
+  });
+
+  it('refuses a profile file that does not identify as the id it was asked for, with 400, unchanged', async () => {
+    const before_ = storedDefaultEngine();
+    // Same identity test `master.engine` makes: a file saved under one name
+    // but carrying another engine's `id` is not that engine's profile.
+    fs.writeFileSync(path.join(tmpDir, 'engines', 'mismatched.json'),
+      JSON.stringify({ id: 'claude', name: 'Mismatched' }));
+    try {
+      const { status, data } = await requestDefaultEngine(server, 'PATCH', '/api/config', { defaultEngine: 'mismatched' });
+      assert.equal(status, 400);
+      assert.equal(data.code, 'BAD_REQUEST');
+      assert.match(data.error, /is not a configured engine/);
+      assert.equal(storedDefaultEngine(), before_);
+    } finally {
+      fs.rmSync(path.join(tmpDir, 'engines', 'mismatched.json'));
+    }
+  });
+
+  it('a patch touching only an unrelated field never runs the defaultEngine check at all', async () => {
+    const before_ = storedDefaultEngine();
+    const { status } = await requestDefaultEngine(server, 'PATCH', '/api/config', { chimeMuted: true });
+    assert.equal(status, 200);
+    assert.equal(storedDefaultEngine(), before_);
+  });
+});
+
+/**
+ * Make an HTTP request to the test server, sending the operator's dashboard
+ * identity on every write (#2233).
+ * @param {http.Server} server
+ * @param {string} method
+ * @param {string} urlPath
+ * @param {object} [body]
+ * @returns {Promise<{status: number, data: object}>}
+ */
+function requestTailscale(server, method, urlPath, body) {
+  return new Promise((resolve, reject) => {
+    const addr = server.address();
+    const headers = { 'Content-Type': 'application/json' };
+    if (method !== 'GET') Object.assign(headers, operatorHeaders(server));
+    const req = http.request({ hostname: '127.0.0.1', port: addr.port, path: urlPath, method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let data;
+        try {
+          data = JSON.parse(raw);
+        } catch {
+          data = raw;
+        }
+        resolve({ status: res.statusCode, data });
+      });
+    });
+    req.on('error', reject);
+    if (body) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+describe('tailscaleMode on /api/config (#1380)', () => {
+  let tmpDir;
+  let server;
+  let originalResolve;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-api-tailscale-'));
+    store._setBasePath(tmpDir);
+    store.init();
+    server = createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  beforeEach(async () => {
+    originalResolve = tailscaleIngress.resolveAdvertisedOrigin;
+    // Defense in depth, not just tidiness: `enabled: true` left over from a
+    // prior test (every test here PATCHes config, and `store` persists
+    // across the whole suite) would otherwise reach the REAL `tailscale`
+    // binary on the very next test that forgets to monkeypatch — exactly
+    // the subprocess spawn this file's "medium" tier (`test/tiers.json`)
+    // declares it never starts. Reset before every test, never after: an
+    // assertion failure must not skip the reset and poison the next test.
+    await requestTailscale(server, 'PATCH', '/api/config', { tailscaleMode: false });
+  });
+
+  afterEach(() => {
+    tailscaleIngress.resolveAdvertisedOrigin = originalResolve;
+  });
+
+  it('defaults to disabled, with no reach into tailscale at all', async () => {
+    let called = false;
+    tailscaleIngress.resolveAdvertisedOrigin = async (opts) => {
+      called = true;
+      return originalResolve(opts);
+    };
+    const { status, data } = await requestTailscale(server, 'GET', '/api/config');
+    assert.equal(status, 200);
+    assert.equal(called, true, 'the GET route must call through to resolve a status');
+    assert.deepEqual(data.tailscaleStatus, { ok: false, reason: 'disabled', detail: tailscaleIngress.FAILURE_MESSAGES.disabled });
+  });
+
+  it('PATCH persists tailscaleMode as a boolean', async () => {
+    tailscaleIngress.resolveAdvertisedOrigin = async () => ({ ok: false, reason: 'no-dns-name', detail: 'x' });
+    const { status, data } = await requestTailscale(server, 'PATCH', '/api/config', { tailscaleMode: true });
+    assert.equal(status, 200);
+    assert.equal(data.config.tailscaleMode, true);
+
+    const get = await requestTailscale(server, 'GET', '/api/config');
+    assert.equal(get.data.tailscaleMode, true);
+  });
+
+  it('refuses a non-boolean tailscaleMode', async () => {
+    const { status, data } = await requestTailscale(server, 'PATCH', '/api/config', { tailscaleMode: 'yes' });
+    assert.equal(status, 400);
+    assert.match(data.error, /tailscaleMode must be a boolean/);
+  });
+
+  it('passes enabled:true and the direct-mode server port when tailscaleMode is on', async () => {
+    // `effectiveServerPort` prefers `TANGLECLAW_PORT` over `config.serverPort`
+    // by design (a launched pane's own env) — cleared here so this test
+    // exercises the config fallback it is actually about, not the launch env.
+    const savedEnvPort = process.env.TANGLECLAW_PORT;
+    delete process.env.TANGLECLAW_PORT;
+    try {
+      // Monkeypatched BEFORE the PATCH that turns tailscaleMode on: that
+      // PATCH's own response already resolves `tailscaleStatus` (`_withBindState`
+      // runs on every save, not only every GET), so patching afterward would
+      // leave that one call hitting the real `tailscale` binary.
+      let seen = null;
+      tailscaleIngress.resolveAdvertisedOrigin = async (opts) => { seen = opts; return { ok: true, origin: 'https://fake:1', host: 'fake' }; };
+      await requestTailscale(server, 'PATCH', '/api/config', { tailscaleMode: true, ingressMode: 'direct', serverPort: 4455 });
+
+      const { status, data } = await requestTailscale(server, 'GET', '/api/config');
+      assert.equal(status, 200);
+      assert.equal(seen.enabled, true);
+      assert.equal(seen.port, 4455);
+      assert.equal(seen.scheme, 'http', 'direct mode with no cert configured answers http, like effectiveServerProtocol');
+      assert.deepEqual(data.tailscaleStatus, { ok: true, origin: 'https://fake:1', host: 'fake' });
+    } finally {
+      if (savedEnvPort === undefined) delete process.env.TANGLECLAW_PORT;
+      else process.env.TANGLECLAW_PORT = savedEnvPort;
+    }
+  });
+
+  it('passes the caddy front-door port and scheme, not the server-bound ones, in caddy mode', async () => {
+    let seen = null;
+    tailscaleIngress.resolveAdvertisedOrigin = async (opts) => { seen = opts; return { ok: false, reason: 'no-dns-name', detail: 'x' }; };
+    await requestTailscale(server, 'PATCH', '/api/config', { tailscaleMode: true, ingressMode: 'caddy', caddyHttpsPort: 9443, serverPort: 4455 });
+
+    await requestTailscale(server, 'GET', '/api/config');
+    assert.equal(seen.port, 9443);
+    // Caddy always terminates TLS for its site, independent of
+    // `effectiveServerProtocol` (which answers `http` in caddy mode on
+    // purpose — that is about the server's own internal bind, not what a
+    // tailnet client should use to reach it through Caddy).
+    assert.equal(seen.scheme, 'https');
+  });
+
+  it('passes enabled:false and still resolves a port when tailscaleMode is off', async () => {
+    await requestTailscale(server, 'PATCH', '/api/config', { tailscaleMode: false });
+    let seen = null;
+    tailscaleIngress.resolveAdvertisedOrigin = async (opts) => { seen = opts; return originalResolve(opts); };
+
+    const { data } = await requestTailscale(server, 'GET', '/api/config');
+    assert.equal(seen.enabled, false);
+    assert.equal(data.tailscaleStatus.reason, 'disabled');
+  });
+
+  it('PATCH response also carries tailscaleStatus, so the control re-renders from the server', async () => {
+    const { data } = await requestTailscale(server, 'PATCH', '/api/config', { chimeMuted: false });
+    assert.ok('tailscaleStatus' in data.config, 'the PATCH response must carry it as well');
+  });
 });

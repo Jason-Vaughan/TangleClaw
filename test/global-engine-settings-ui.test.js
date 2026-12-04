@@ -24,6 +24,7 @@ const { liftDeclaration, loadEsc } = require('./helpers/lift');
 const loadApiHelperGlobals = require('./_api-helper-globals');
 
 const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
+const UI_SRC = ui;
 const esc = loadEsc();
 
 describe('tcEngineCreationDefaults (#2747)', () => {
@@ -282,3 +283,69 @@ describe('create wizard per-engine creation-seed defaults (#2747)', () => {
     assert.match(body, /applied once when this project is created, and never changed automatically afterward/);
   });
 });
+
+describe('_loadEngineInventorySection: model & reasoning-effort roster panel (#3419)', () => {
+  it('renders a model selector then loads the effort selector for the default model', async () => {
+    const effortSrc = [
+      liftDeclaration(UI_SRC, 'async function _loadEngineInventorySection('),
+      liftDeclaration(UI_SRC, 'async function _loadEngineModelEffortPanel('),
+      liftDeclaration(UI_SRC, 'async function _loadEngineEffortSelector(')
+    ].join('\n');
+
+    const nodes = {};
+    const makeNode = (id) => (nodes[id] = { id, innerHTML: '', _listeners: {}, addEventListener(type, fn) { this._listeners[type] = fn; }, value: '' });
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    const panel = makeNode('gsEngineModelEffortPanel');
+    const effortBody = makeNode('gsEngineEffortBody');
+    // The real DOM auto-selects a freshly-rendered <select>'s first <option>
+    // as its .value; this stand-in doesn't parse HTML, so it is set to match
+    // what the real render below produces (its first model, "model-a") —
+    // the same thing the code's own `modelSelect.value` read depends on.
+    const modelSelect = makeNode('gsEngineModelSelect');
+    modelSelect.value = 'model-a';
+
+    const apiCalls = [];
+    const apiImpl = async (url) => {
+      apiCalls.push(url);
+      if (url.includes('/models')) {
+        return { state: 'ok', models: [{ id: 'model-a', label: 'Model A', available: true }, { id: 'model-b', label: 'Model B', available: false, reason: 'x' }] };
+      }
+      if (url.includes('/effort')) {
+        return { state: 'ok', perModel: true, defaultLevel: 'medium', levels: [{ id: 'low', label: 'Low', available: true }, { id: 'medium', label: 'Medium', available: true }] };
+      }
+      return null;
+    };
+
+    const fn = new Function('document', 'api', 'esc', `${effortSrc}\nreturn _loadEngineInventorySection === undefined ? _loadEngineModelEffortPanel : _loadEngineModelEffortPanel;`);
+    // Call _loadEngineModelEffortPanel directly (it is the one that renders
+    // the model select AND triggers the effort load) rather than the whole
+    // _loadEngineInventorySection, which also needs a real container and
+    // the inventory endpoint -- that larger surface is PRR-B-pinned already
+    // in test/global-engine-settings-ui.test.js and is not this file's job.
+    const loadPanel = fn(docStub, apiImpl, esc);
+    await loadPanel('engine-x');
+
+    assert.ok(apiCalls.some((u) => u === '/api/engines/engine-x/models'));
+    assert.match(panel.innerHTML, /id="gsEngineModelSelect"/);
+    assert.match(panel.innerHTML, /value="model-a"[^]*?Model A/);
+    assert.match(panel.innerHTML, /value="model-b" disabled[^]*?Model B \(unavailable\)/);
+
+    // The model select's own change handler was wired; its FIRST load fires
+    // immediately for the default (first) model.
+    assert.ok(apiCalls.some((u) => u === '/api/engines/engine-x/effort?model=model-a'));
+    assert.match(effortBody.innerHTML, /id="gsEngineEffortSelect"/);
+    assert.match(effortBody.innerHTML, /value="medium" selected/);
+  });
+
+  it('reports no roster rather than throwing when the engine offers none', async () => {
+    const src = liftDeclaration(UI_SRC, 'async function _loadEngineModelEffortPanel(');
+    const nodes = { gsEngineModelEffortPanel: { innerHTML: '' } };
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    const fn = new Function('document', 'api', 'esc', `${src}\nreturn _loadEngineModelEffortPanel;`)(
+      docStub, async () => ({ state: 'ok', models: [] }), esc
+    );
+    await fn('engine-x');
+    assert.match(nodes.gsEngineModelEffortPanel.innerHTML, /No model roster/);
+  });
+});
+
