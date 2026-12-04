@@ -911,6 +911,28 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.match(res.stderr, /give at most one of inline text, --stdin, --body-file/);
     });
 
+    // Critic rev-20261204T212205Z-55b9b921: `--stdin`/`--body-file` are
+    // LEADING flags (same as every other message-send flag) -- the usage
+    // string must say so, and a caller who puts either AFTER
+    // <workspace-id> instead (where only message text may go) must be
+    // refused, never silently sent as literal text. Both orderings tested.
+    it('--stdin after <workspace-id> is refused, never silently sent as the literal text "--stdin"', async () => {
+      const res = await message.run({ ...noopCtx, argv: ['send', 'ws-1', '--stdin'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /--stdin must come before <workspace-id>/);
+    });
+
+    it('--body-file after <workspace-id> is refused, never silently sent as literal text', async () => {
+      const res = await message.run({ ...noopCtx, argv: ['send', 'ws-1', '--body-file', '/etc/hostname'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /--body-file <path> must come before <workspace-id>/);
+    });
+
+    it('usage text places --stdin/--body-file before <workspace-id>, matching what the parser actually accepts', async () => {
+      const res = await message.run({ ...noopCtx, argv: [] });
+      assert.match(res.stdout || res.stderr, /\[--stdin \| --body-file <path>\] <workspace-id>/);
+    });
+
     it('an empty --stdin payload is a usage error, not a sent empty message', async () => {
       const res = await stubStdin('', () => message.run({ ...noopCtx, argv: ['send', '--stdin', 'ws-1'] }));
       assert.equal(res.code, 1);

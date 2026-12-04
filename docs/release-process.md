@@ -71,9 +71,15 @@ or forcing; re-running the workflow (`workflow_dispatch`) once that settles fini
 commit touches only the one release doc, never `version.json`, so it cannot re-trigger this same
 workflow. Adoption starts at v6.8.5 — `scripts/release-doc-finalize.js`'s `isAdopted()` leaves any
 older `docs/releases/*.md` untouched, since those were never written expecting this to happen to
-them. `test/release-workflow.test.js` carries a live guard that reads every adopted release doc's
-real tag/Release status from GitHub and fails if its section is out of date with reality — the
-check that would have caught v6.8.5 shipping stale on `main`.
+them. `test/release-workflow.test.js` covers `scripts/release-doc-finalize.js`'s decision logic
+fully offline (both directions of the finalized/pending invariant, idempotence, and the
+fail-closed behavior on an inconclusive fetch or `gh` answer) — it does not read real GitHub
+state: `.github/workflows/test.yml`'s suite-running step carries no `GH_TOKEN`, and `gh` itself
+refuses an unauthenticated read even of a public release, so a live cross-check there would be
+permanently red for a reason unrelated to the actual invariant. The real tag/Release
+verification that would have caught v6.8.5 shipping stale happens in **production** instead,
+inside the workflow's own authenticated finalization step above — every real release, not a
+recurring suite dependency.
 
 **Tag and Release are checked independently, never as one "already done" flag.** A run that pushed
 the tag and then failed before publishing would otherwise be unrecoverable — every re-run would see
