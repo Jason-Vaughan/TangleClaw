@@ -109,10 +109,48 @@ function pendingSection() {
 }
 
 /**
+ * @param {string} s
+ * @returns {string}
+ */
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Matches {@link finalizedSection}'s exact generated shape, and nothing
+ * else — fully anchored (`^`...`$`, no `m`/`s` flags) and with every
+ * variable field restricted to a single line (`[^\n]+`, or a stricter
+ * shape), so a malformed field or an attempted newline injection cannot
+ * extend the match past where the real section ends.
+ */
+const FINALIZED_SECTION_RE = new RegExp(
+  '^' + escapeRegExp(RELEASE_STATE_HEADING) + '\\n\\n'
+  + 'This release is merged, tagged, and published: commit [0-9a-f]{40}, tag v\\d+\\.\\d+\\.\\d+, '
+  + 'published at https://[^\\n]+\\.\\n$'
+);
+
+/**
+ * Whether `existingSection` (the "## Release state" heading plus everything
+ * after it) is byte-identical to {@link pendingSection} or matches the
+ * exact shape {@link finalizedSection} generates — the only two bodies this
+ * module itself ever writes.
+ * @param {string} existingSection
+ * @returns {boolean}
+ */
+function isRecognizedSectionBody(existingSection) {
+  return existingSection === pendingSection() || FINALIZED_SECTION_RE.test(existingSection);
+}
+
+/**
  * Replace a document's trailing "## Release state" section with `newSection`,
- * verbatim everywhere else. The heading must be the LAST top-level (`## `)
- * section in the file — true of every `docs/releases/*.md` file today — so
- * this never has to guess where the section ends.
+ * verbatim everywhere else. Refuses rather than guesses whenever that is not
+ * provably safe: if another top-level (`## `) section follows the heading
+ * (so this is not the last section after all), or if the existing section's
+ * body is not byte-identical to {@link pendingSection} or shaped exactly
+ * like {@link finalizedSection} — unexpected prose, a hand-edited section,
+ * or truncated/corrupted generated text all refuse instead of being
+ * silently deleted. Content can only ever be replaced after being proven to
+ * be one of the two shapes this module itself generates.
  * @param {string} docText
  * @param {string} newSection - Including its own heading line.
  * @returns {{ok: true, text: string}|{ok: false, reason: string}}
@@ -120,6 +158,14 @@ function pendingSection() {
 function applySection(docText, newSection) {
   const at = docText.lastIndexOf(`\n${RELEASE_STATE_HEADING}`);
   if (at === -1) return { ok: false, reason: `no "${RELEASE_STATE_HEADING}" section found` };
+  const existingSection = docText.slice(at + 1);
+  const afterHeading = existingSection.slice(RELEASE_STATE_HEADING.length);
+  if (/\n## /.test(afterHeading)) {
+    return { ok: false, reason: `another top-level section follows "${RELEASE_STATE_HEADING}" — refusing to replace blindly` };
+  }
+  if (!isRecognizedSectionBody(existingSection)) {
+    return { ok: false, reason: `the existing "${RELEASE_STATE_HEADING}" section is not one of the two recognized generated shapes — refusing to replace unexpected content` };
+  }
   return { ok: true, text: docText.slice(0, at + 1) + newSection };
 }
 
@@ -138,6 +184,26 @@ function decide(docText, facts) {
   const applied = applySection(docText, newSection);
   if (!applied.ok) return applied;
   return { ok: true, text: applied.text, changed: applied.text !== docText };
+}
+
+/**
+ * Whether `url` is a nonempty, absolute HTTPS URL with a hostname — the
+ * minimum a real GitHub Release URL must satisfy. Rejects a relative path,
+ * `file:`/`http:`/any other scheme, and anything that fails to parse as a
+ * URL at all. A release doc permanently claiming "published" needs more
+ * than "`gh` returned some string here".
+ * @param {unknown} url
+ * @returns {boolean}
+ */
+function isValidReleaseUrl(url) {
+  if (typeof url !== 'string' || url.length === 0) return false;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === 'https:' && parsed.hostname.length > 0;
 }
 
 /**
@@ -191,8 +257,21 @@ async function resolveReleaseFacts(git, tag, deps = {}) {
   } catch {
     return { ok: false, reason: 'gh release view answered with something that is not JSON' };
   }
-  if (data.isDraft) return { ok: true, tagExists: true, released: false, commit };
-  return { ok: true, tagExists: true, released: true, commit, url: data.url };
+  // JSON.parse succeeding proves nothing about SHAPE -- {} is valid JSON. A
+  // falsy-but-wrong-type isDraft (undefined, "false", 0) must never read as
+  // "not draft, so released" by accident: every field below is checked by
+  // exact type/value, and anything that doesn't fit is refused, not guessed.
+  if (typeof data !== 'object' || data === null) {
+    return { ok: false, reason: 'gh release view answered with JSON that is not an object' };
+  }
+  if (data.tagName !== tag) {
+    return { ok: false, reason: `gh release view answered for tag ${JSON.stringify(data.tagName)}, not the requested ${tag}` };
+  }
+  if (data.isDraft === true) return { ok: true, tagExists: true, released: false, commit };
+  if (data.isDraft === false && isValidReleaseUrl(data.url)) {
+    return { ok: true, tagExists: true, released: true, commit, url: data.url };
+  }
+  return { ok: false, reason: `gh release view for ${tag} answered with an unreadable isDraft/url shape (isDraft=${JSON.stringify(data.isDraft)}, url=${JSON.stringify(data.url)})` };
 }
 
 /**
@@ -256,7 +335,8 @@ async function main(argv) {
 
 module.exports = {
   Refusal, ADOPTION_FLOOR, parseSemver, isAdopted, finalizedSection, pendingSection,
-  applySection, decide, resolveReleaseFacts, parseArgs, main, RELEASE_STATE_HEADING
+  applySection, decide, resolveReleaseFacts, parseArgs, main, RELEASE_STATE_HEADING,
+  isValidReleaseUrl, isRecognizedSectionBody, FINALIZED_SECTION_RE
 };
 
 if (require.main === module) {

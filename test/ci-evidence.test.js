@@ -1004,6 +1004,62 @@ describe('merge-preflight — runPreflight() end to end, against a real local re
     assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
   });
 
+  // #3533 HOLD finding 2 (Critic): the mergeable gate must be a fail-closed
+  // allowlist (CLEAN; or UNSTABLE only when the required check is
+  // independently exact-head SUCCESS), not a DIRTY-only denylist, and it
+  // must gate on PR state === OPEN too.
+  const RED_CHECK_ANSWER = {
+    total_count: 1,
+    check_runs: [{ id: 2, name: 'test', head_sha: null, status: 'completed', conclusion: 'failure', app: 'github-actions', started_at: '2026-01-01T00:00:00Z', completed_at: '2026-01-01T00:05:00Z' }]
+  };
+
+  for (const mergeStateStatus of ['BLOCKED', 'BEHIND', 'DRAFT', 'HAS_HOOKS', 'UNKNOWN', '']) {
+    it(`mergeStateStatus=${JSON.stringify(mergeStateStatus)} (mergeable=MERGEABLE) → HOLD on mergeable, not a silent pass`, async () => {
+      const { dir, base, head } = makeRepo();
+      const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus } }), GREEN_CHECK_ANSWER, () =>
+        mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+      assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold', `mergeStateStatus=${mergeStateStatus} must not pass`);
+    });
+  }
+
+  it('an unrecognized/future mergeStateStatus value → HOLD, never a silent pass by default', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'SOME_FUTURE_GITHUB_VALUE' } }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
+  });
+
+  it('mergeStateStatus=UNSTABLE with the required check NOT green → HOLD (the carve-out only covers an independently green required check)', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE' } }), RED_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'required-check').status, 'hold');
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
+  });
+
+  it('mergeStateStatus=UNSTABLE with the required check independently exact-head SUCCESS → passes (the #3563 carve-out)', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE' } }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'required-check').status, 'pass');
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'pass');
+  });
+
+  it('PR state is not OPEN (e.g. CLOSED) → HOLD on mergeable regardless of mergeable/mergeStateStatus', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { state: 'CLOSED' } }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
+    assert.match(report.checks.find((c) => c.name === 'mergeable').detail, /not OPEN/);
+  });
+
+  it('CLEAN + MERGEABLE + OPEN still passes (positive regression — the baseline happy path)', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'pass');
+  });
+
   it('touches a file outside the declared --expected-files scope → HOLD on scope, naming the file', async () => {
     const { dir, base, head } = makeRepo();
     const report = await withFakeNetwork(prPayload({ base, head }), GREEN_CHECK_ANSWER, () =>

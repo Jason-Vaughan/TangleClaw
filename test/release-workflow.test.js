@@ -347,6 +347,105 @@ describe('scripts/release-doc-finalize.js — pure decision logic (offline, no n
     });
     assert.deepEqual(r, { ok: true, tagExists: true, released: true, commit: 'd'.repeat(40), url: 'https://example.invalid/v9.9.9' });
   });
+
+  // #3533 HOLD finding 1 (Critic): resolveReleaseFacts must not fail OPEN on
+  // successful-but-malformed JSON -- JSON.parse succeeding proves nothing
+  // about shape. Each case below is valid JSON that the old code would have
+  // silently read as "released" (a falsy isDraft) or crashed reading .url.
+  const SOME_GIT = (args) => {
+    if (args[0] === 'fetch') return { status: 0, stdout: '' };
+    if (args[0] === 'rev-parse') return { status: 0, stdout: `${'e'.repeat(40)}\n` };
+    return { status: 1, stdout: '' };
+  };
+  const ghAnswering = (body) => ({ exec: async () => ({ exitCode: 0, stdout: JSON.stringify(body), stderr: '' }) });
+
+  for (const [label, body] of [
+    ['an empty object', {}],
+    ['isDraft present but missing url', { tagName: 'v9.9.9', isDraft: false }],
+    ['url of the wrong type', { tagName: 'v9.9.9', isDraft: false, url: 12345 }],
+    ['an empty-string url', { tagName: 'v9.9.9', isDraft: false, url: '' }],
+    ['a relative-path url', { tagName: 'v9.9.9', isDraft: false, url: '/releases/v9.9.9' }],
+    ['an http:// (not https://) url', { tagName: 'v9.9.9', isDraft: false, url: 'http://example.invalid/v9.9.9' }],
+    ['a mismatched tagName', { tagName: 'v1.0.0', isDraft: false, url: 'https://example.invalid/v9.9.9' }],
+    ['isDraft as a string, not a boolean', { tagName: 'v9.9.9', isDraft: 'false', url: 'https://example.invalid/v9.9.9' }],
+  ]) {
+    it(`resolveReleaseFacts: ${label} → fails closed, never guesses released:true`, async () => {
+      const r = await finalize.resolveReleaseFacts(SOME_GIT, 'v9.9.9', ghAnswering(body));
+      assert.equal(r.ok, false, `${label} must refuse, not silently resolve`);
+    });
+  }
+
+  it('resolveReleaseFacts: a matching draft release (isDraft:true, matching tag) → ok, released:false', async () => {
+    const r = await finalize.resolveReleaseFacts(SOME_GIT, 'v9.9.9', ghAnswering({ tagName: 'v9.9.9', isDraft: true }));
+    assert.deepEqual(r, { ok: true, tagExists: true, released: false, commit: 'e'.repeat(40) });
+  });
+
+  it('resolveReleaseFacts: a draft release for a DIFFERENT tag → fails closed, not "this tag is draft"', async () => {
+    const r = await finalize.resolveReleaseFacts(SOME_GIT, 'v9.9.9', ghAnswering({ tagName: 'v1.0.0', isDraft: true }));
+    assert.equal(r.ok, false);
+  });
+
+  describe('isValidReleaseUrl (#3533 HOLD finding 1)', () => {
+    it('requires an absolute https:// URL with a hostname; rejects http:, file:, relative, empty, and non-string', () => {
+      assert.equal(finalize.isValidReleaseUrl('https://github.com/x/y/releases/tag/v1.0.0'), true);
+      assert.equal(finalize.isValidReleaseUrl('http://github.com/x/y'), false);
+      assert.equal(finalize.isValidReleaseUrl('file:///etc/passwd'), false);
+      assert.equal(finalize.isValidReleaseUrl('/relative/path'), false);
+      assert.equal(finalize.isValidReleaseUrl(''), false);
+      assert.equal(finalize.isValidReleaseUrl(undefined), false);
+      assert.equal(finalize.isValidReleaseUrl(42), false);
+      assert.equal(finalize.isValidReleaseUrl('not a url at all'), false);
+    });
+  });
+
+  describe('applySection — bounded splice, never a blind EOF replacement (#3533 HOLD finding 3)', () => {
+    const FACTS = { commit: 'f'.repeat(40), tag: 'v9.9.9', url: 'https://example.invalid/releases/tag/v9.9.9' };
+    const FINALIZED = finalize.finalizedSection(FACTS);
+    const PENDING = finalize.pendingSection();
+
+    it('a later top-level section after "## Release state" → refused, not silently deleted', () => {
+      const doc = `# Title\n\n${PENDING}## Appendix\n\nmore stuff here\n`;
+      const r = finalize.applySection(doc, FINALIZED);
+      assert.equal(r.ok, false);
+      assert.match(r.reason, /another top-level section follows/);
+    });
+
+    it('unexpected hand-written prose in the Release state body → refused, not silently deleted', () => {
+      const doc = `# Title\n\n${finalize.RELEASE_STATE_HEADING}\n\nSomeone wrote a manual note here.\n`;
+      const r = finalize.applySection(doc, FINALIZED);
+      assert.equal(r.ok, false);
+      assert.match(r.reason, /not one of the two recognized generated shapes/);
+    });
+
+    it('a truncated/corrupted finalized body (one field missing) → refused, not silently deleted', () => {
+      const doc = `# Title\n\n${finalize.RELEASE_STATE_HEADING}\n\nThis release is merged, tagged, and published: commit ${'f'.repeat(40)}\n`;
+      const r = finalize.applySection(doc, FINALIZED);
+      assert.equal(r.ok, false);
+      assert.match(r.reason, /not one of the two recognized generated shapes/);
+    });
+
+    it('pending → finalized transition still applies (positive case)', () => {
+      const doc = `# Title\n\n${PENDING}`;
+      const r = finalize.applySection(doc, FINALIZED);
+      assert.equal(r.ok, true);
+      assert.equal(r.text, `# Title\n\n${FINALIZED}`);
+    });
+
+    it('already finalized, re-run with the identical section → idempotent, no silent loss', () => {
+      const doc = `# Title\n\n${FINALIZED}`;
+      const r = finalize.applySection(doc, FINALIZED);
+      assert.equal(r.ok, true);
+      assert.equal(r.text, doc);
+    });
+
+    it('finalized for an OLDER run → correctly replaced by the new finalized section', () => {
+      const older = finalize.finalizedSection({ commit: 'a'.repeat(40), tag: 'v9.9.8', url: 'https://example.invalid/releases/tag/v9.9.8' });
+      const doc = `# Title\n\n${older}`;
+      const r = finalize.applySection(doc, FINALIZED);
+      assert.equal(r.ok, true);
+      assert.equal(r.text, `# Title\n\n${FINALIZED}`);
+    });
+  });
 });
 
 // A live cross-check against real tag/Release status was tried here and in

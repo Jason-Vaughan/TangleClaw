@@ -259,10 +259,27 @@ async function runPreflight({ cwd, pr, head, attestations, expectedFiles }) {
     hold(entry('required-check', 'hold', `'${CHECK_NAME}' could not be read: ${check.reason}`));
   }
 
-  if (data.mergeable === 'MERGEABLE' && String(data.mergeStateStatus || '').toUpperCase() !== 'DIRTY') {
-    hold(entry('mergeable', 'pass', `mergeable=${data.mergeable}, mergeStateStatus=${data.mergeStateStatus}`));
-  } else {
+  // Fail-closed allowlist, not a DIRTY-only denylist: CLEAN passes; UNSTABLE
+  // passes ONLY when the required check above is independently exact-head
+  // SUCCESS from the expected Actions app -- #3563 is a known, pre-existing,
+  // non-gating medium-tier test-stage baseline failure (reproduces on a
+  // clean main, unrelated to any PR's own correctness), so a non-required
+  // check failing must not block here when the required aggregate this
+  // command already verified is genuinely green. Every other named state
+  // (BLOCKED, BEHIND, DIRTY, DRAFT, HAS_HOOKS, UNKNOWN), an empty value, and
+  // anything not recognized at all, all hold.
+  const requiredCheckGreen = check.status === 'concluded' && check.conclusion === 'success' && check.app === ACTIONS_APP;
+  const mergeState = String(data.mergeStateStatus || '').toUpperCase();
+  if (data.state !== 'OPEN') {
+    hold(entry('mergeable', 'hold', `PR state is ${data.state}, not OPEN`));
+  } else if (data.mergeable !== 'MERGEABLE') {
     hold(entry('mergeable', 'hold', `mergeable=${data.mergeable}, mergeStateStatus=${data.mergeStateStatus}`));
+  } else if (mergeState === 'CLEAN') {
+    hold(entry('mergeable', 'pass', `mergeable=MERGEABLE, mergeStateStatus=CLEAN`));
+  } else if (mergeState === 'UNSTABLE' && requiredCheckGreen) {
+    hold(entry('mergeable', 'pass', `mergeable=MERGEABLE, mergeStateStatus=UNSTABLE, but the required '${CHECK_NAME}' check is independently exact-head SUCCESS (run ${check.runId}, app ${check.app}) — UNSTABLE here is a non-required check, e.g. the #3563 pre-existing medium-tier baseline failure, not the gate this command enforces`));
+  } else {
+    hold(entry('mergeable', 'hold', `mergeable=${data.mergeable}, mergeStateStatus=${data.mergeStateStatus} is not in the fail-closed allowlist (CLEAN; or UNSTABLE with the required check independently exact-head SUCCESS)`));
   }
 
   const closingIssues = (data.closingIssuesReferences || []).map((i) => i.number).filter((n) => Number.isInteger(n));

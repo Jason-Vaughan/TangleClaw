@@ -1233,6 +1233,47 @@ describe('the kaizen verb family (#3324)', () => {
       assert.equal(calls[0][1].rationale, payload);
     });
 
+    // #3533 HOLD finding 4 (Critic): the resolved rationale's bytes must
+    // never be trimmed, including a deliberate whitespace-only value, and
+    // `undefined` (nothing supplied) must be handled explicitly rather than
+    // by truthiness.
+    it('disposition: a rationale with leading/trailing whitespace is preserved exactly, refs appended after it', async () => {
+      const calls = [];
+      await kaizen.run({
+        ...noopCtx, argv: ['disposition', 'kz-1', '--disposition', 'scheduled', '--rationale', '  padded text  ', '--issue', '3324'],
+        postJson: async (p, body) => { calls.push([p, body]); return { ok: true, code: 'UPDATED' }; }
+      });
+      assert.equal(calls[0][1].rationale, '  padded text   (Issue #3324)');
+    });
+
+    it('disposition: a whitespace-only rationale with no refs is sent as-is, not coerced to undefined', async () => {
+      const calls = [];
+      await kaizen.run({
+        ...noopCtx, argv: ['disposition', 'kz-1', '--disposition', 'scheduled', '--rationale', '   '],
+        postJson: async (p, body) => { calls.push([p, body]); return { ok: true, code: 'UPDATED' }; }
+      });
+      assert.deepEqual(calls[0][1], { disposition: 'scheduled', rationale: '   ' });
+    });
+
+    it('disposition: a multi-line stdin rationale preserves embedded newlines exactly', async () => {
+      const calls = [];
+      const payload = 'line one\nline two\n';
+      await stubStdin(payload, () => kaizen.run({
+        ...noopCtx, argv: ['disposition', 'kz-1', '--disposition', 'scheduled', '--rationale-stdin'],
+        postJson: async (p, body) => { calls.push([p, body]); return { ok: true, code: 'UPDATED' }; }
+      }));
+      assert.equal(calls[0][1].rationale, payload);
+    });
+
+    it('disposition: no rationale + both --issue and --rule → "(Issue #n, Rule <id>)", unchanged from the current format', async () => {
+      const calls = [];
+      await kaizen.run({
+        ...noopCtx, argv: ['disposition', 'kz-1', '--disposition', 'scheduled', '--issue', '5', '--rule', 'rule-282'],
+        postJson: async (p, body) => { calls.push([p, body]); return { ok: true, code: 'UPDATED' }; }
+      });
+      assert.deepEqual(calls[0][1], { disposition: 'scheduled', rationale: '(Issue #5, Rule rule-282)' });
+    });
+
     it('disposition: --rationale + --rationale-stdin together → usage error, before any network call', async () => {
       const res = await kaizen.run({
         ...noopCtx, argv: ['disposition', 'kz-1', '--disposition', 'scheduled', '--rationale', 'x', '--rationale-stdin']
