@@ -309,6 +309,62 @@
   }
 
   /**
+   * The real fleet (a `project_groups` roster) behind one synthesized sidebar
+   * fleet (#3464), or null. The sidebar's fleets are grouped by name prefix
+   * and carry a slug id the fleet settings API cannot resolve, so the group
+   * is found from the members' own `GET /api/projects` rows instead: the ids
+   * every member's `groups` share must be exactly one, and every member must
+   * name that group the same way. Null for the catch-all Workspace Projects
+   * fleet, for a fleet with no members, for any member with no row or no
+   * group list, and for zero or several common groups or conflicting names.
+   * @param {{id: string, members: Array<{seatId: string}>}} fleet - A sidebar fleet.
+   * @param {(seatId: string) => (object|null|undefined)} rowFor - A member's project row.
+   * @returns {{groupId: string, name: string}|null}
+   */
+  function resolveFleetGroup(fleet, rowFor) {
+    if (!fleet || String(fleet.id) === WORKSPACE_PROJECT_ID) return null;
+    const members = Array.isArray(fleet.members) ? fleet.members : [];
+    if (!members.length || typeof rowFor !== 'function') return null;
+    let common = null;
+    const names = new Map();
+    for (const m of members) {
+      const row = m && m.seatId ? rowFor(String(m.seatId)) : null;
+      if (!row || !Array.isArray(row.groups)) return null;
+      const ids = new Set();
+      for (const g of row.groups) {
+        if (!g || g.id == null || String(g.id) === '') continue;
+        const id = String(g.id);
+        ids.add(id);
+        const name = typeof g.name === 'string' ? g.name : '';
+        if (!names.has(id)) names.set(id, new Set());
+        names.get(id).add(name);
+      }
+      common = common === null ? ids : new Set([...common].filter((id) => ids.has(id)));
+      if (!common.size) return null;
+    }
+    if (!common || common.size !== 1) return null;
+    const groupId = [...common][0];
+    const seen = names.get(groupId);
+    if (!seen || seen.size !== 1) return null;
+    const name = [...seen][0];
+    return name ? { groupId, name } : null;
+  }
+
+  /**
+   * The sidebar's ⚙ Fleet Settings button for one fleet row (#3464), or ''
+   * when the fleet resolves to no single real fleet.
+   * @param {{groupId: string, name: string}|null} group - From {@link resolveFleetGroup}.
+   * @param {string} idSuffix - The row's positional id suffix.
+   * @returns {string} HTML.
+   */
+  function fleetSettingsButtonMarkup(group, idSuffix) {
+    if (!group) return '';
+    const label = `Fleet Settings for ${group.name}`;
+    return `<button type="button" id="v6TreeFleetSettings-${idSuffix}" class="btn btn-secondary btn-small v6-tree-fleet-settings-btn"
+          data-fleet-settings-group="${escapeHtml(group.groupId)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"><span aria-hidden="true">⚙</span></button>`;
+  }
+
+  /**
    * The collapsible Logical Project -> Fleet -> Member sidebar (#2981
    * deliverable 2). Plain nested lists with real `<a href="#...">` links —
    * deliberately NOT `role="tree"`/`role="treeitem"` (WAI-ARIA's tree
@@ -337,6 +393,8 @@
     const activeResourceId = options.activeResourceId != null ? String(options.activeResourceId) : null;
     const collapsed = new Set(options.collapsed || []);
     const rename = options.rename || {};
+    // #3464: a fleet's real group, or null; no gear without the resolver.
+    const fleetGroupOf = (fleet) => (typeof options.fleetGroup === 'function' ? options.fleetGroup(fleet) : null);
     const list = Array.isArray(tree) ? tree : [];
     const items = list.map((project, pi) => {
       const projectActive = activeProjectId === String(project.id);
@@ -417,7 +475,7 @@
           return `<li>
             <div class="v6-tree-row">${fleetToggle}<a class="v6-shell-fleet${fleetActive ? ' is-active' : ''}" id="v6TreeLink-f${pi}-${fi}"
                aria-current="${fleetActive ? 'page' : 'false'}"
-               href="${escapeHtml(fleetHash)}" data-route="${escapeHtml(fleetHash)}">${escapeHtml(fleet.displayName)}</a>${fleetStartButtonMarkup(fleet, fleetNodeKey(project, fleet), `f${pi}-${fi}`)}</div>
+               href="${escapeHtml(fleetHash)}" data-route="${escapeHtml(fleetHash)}">${escapeHtml(fleet.displayName)}</a>${fleetStartButtonMarkup(fleet, fleetNodeKey(project, fleet), `f${pi}-${fi}`)}${fleetSettingsButtonMarkup(fleetGroupOf(fleet), `f${pi}-${fi}`)}</div>
             ${memberItems ? `<ul class="v6-shell-members">${memberItems}</ul>` : ''}
           </li>`;
         }).join(''));
@@ -440,11 +498,13 @@
       const flattenedStartButton = isFleet && flattenFleet
         ? fleetStartButtonMarkup(project.fleets[0], fleetNodeKey(project, project.fleets[0]), `p${pi}`)
         : '';
+      // #3464: the same flattened case has nowhere else for the fleet's ⚙ either.
+      const flattenedSettingsButton = isFleet && flattenFleet ? fleetSettingsButtonMarkup(fleetGroupOf(project.fleets[0]), `p${pi}`) : '';
       const projectRow = rename.key === projectKey
         ? sidebarRenameControlMarkup(projectKey, project.displayName, `p${pi}`, rename)
         : `${projectToggle}<a class="v6-shell-project${projectActive ? ' is-active' : ''}" id="v6TreeLink-p${pi}" data-rename-dblclick="${isFleet ? escapeHtml(projectKey) : ''}"
            aria-current="${projectActive ? 'page' : 'false'}"
-           href="${escapeHtml(projectHash)}" data-route="${escapeHtml(projectHash)}">${escapeHtml(project.displayName)}</a>${isFleet ? sidebarRenameControlMarkup(projectKey, project.displayName, `p${pi}`, rename) : ''}${flattenedStartButton}`;
+           href="${escapeHtml(projectHash)}" data-route="${escapeHtml(projectHash)}">${escapeHtml(project.displayName)}</a>${isFleet ? sidebarRenameControlMarkup(projectKey, project.displayName, `p${pi}`, rename) : ''}${flattenedStartButton}${flattenedSettingsButton}`;
       return `<li>
         <div class="v6-tree-row">${projectRow}</div>
         ${fleetItems ? `<ul class="${flattenFleet ? 'v6-shell-members' : 'v6-shell-fleets'}">${fleetItems}</ul>` : ''}
@@ -2912,6 +2972,46 @@
   }
 
   /**
+   * The chat header's Release Hold control (#3464), from the chat's control
+   * assignment as the controller last read it. Drawn only while the
+   * assignment is `held` with at least one active hold: never for an active
+   * or stopped lane. The first click asks for confirmation; while the release
+   * is in flight both buttons are locked. A result line, success or refusal,
+   * shows whatever the state.
+   * @param {{assignment: (object|null), confirming: boolean, pending: boolean,
+   *   error: (string|null), notice: (string|null)}|null} control
+   * @returns {string} HTML.
+   */
+  function releaseHoldMarkup(control) {
+    if (!control) return '';
+    const a = control.assignment;
+    const holds = a && a.state === 'held' && Array.isArray(a.activeHoldIds) ? a.activeHoldIds.length : 0;
+    const result = control.error
+      ? `<span id="v6ChatReleaseHoldResult" class="v6-chat-release-result is-error" role="alert">${escapeHtml(control.error)}</span>`
+      : (control.notice ? `<span id="v6ChatReleaseHoldResult" class="v6-chat-release-result" role="status">${escapeHtml(control.notice)}</span>` : '');
+    if (!holds) return result;
+    const pending = Boolean(control.pending);
+    const pill = `<span class="v6-chat-pill is-held" title="This lane is HELD by its control assignment">HELD</span>`;
+    if (!control.confirming) {
+      return `<span class="v6-chat-release-hold">${pill}<button type="button" id="v6ChatReleaseHold" class="btn btn-secondary btn-small v6-chat-release-btn"
+        title="Release this lane's HOLD" aria-label="Release Hold"${pending ? ' disabled' : ''}>⏵ Release Hold</button>${result}</span>`;
+    }
+    // The confirmation names the exact set it will release, by id and state
+    // generation (#3464 review), which the controller re-checks against a
+    // fresh read before sending: a same-count swap or a generation-only move
+    // reads differently on screen, not only inside the check.
+    const snap = control.confirmFor && Array.isArray(control.confirmFor.holdIds)
+      ? control.confirmFor : { holdIds: [...new Set(a.activeHoldIds.map(String))].sort(), generation: a.stateGeneration };
+    const named = snap.holdIds.length;
+    const what = `Release ${named} hold${named === 1 ? '' : 's'} on this lane?`;
+    const exact = `Holds ${snap.holdIds.join(', ')} at generation ${snap.generation}`;
+    return `<span class="v6-chat-release-hold" role="group" aria-label="${escapeHtml(`${what} ${exact}.`)}">${pill}<span class="v6-chat-release-confirm-text">${escapeHtml(what)}</span>
+      <span id="v6ChatReleaseHoldExact" class="v6-chat-release-exact" data-hold-ids="${escapeHtml(snap.holdIds.join(','))}" data-generation="${escapeHtml(String(snap.generation))}">${escapeHtml(exact)}</span>
+      <button type="button" id="v6ChatReleaseHoldConfirm" class="btn btn-primary btn-small"${pending ? ' disabled aria-busy="true"' : ''}>${pending ? 'Releasing…' : 'Release'}</button>
+      <button type="button" id="v6ChatReleaseHoldCancel" class="btn btn-secondary btn-small"${pending ? ' disabled' : ''}>Cancel</button>${result}</span>`;
+  }
+
+  /**
    * The centered offline startup hero (#3203): what a selected chat shows
    * in place of the stream and composer while its session is offline and
    * the operator has not switched to "View Previous Conversation". Three
@@ -3199,6 +3299,7 @@
         ${chat.telemetry !== undefined ? telemetryHeaderMarkup(chat.telemetry) : ''}
         <div class="v6-chat-actions">
           ${liveSession ? `<span id="v6ChatMedusaSlot" class="v6-chat-medusa-slot">${medusaIndicatorMarkup(chat.medusa)}</span>` : ''}
+          ${releaseHoldMarkup(chat.control)}
           ${startButton}${startFleetButton}${delegatePicker}${toDelegate}
           <button type="button" id="v6ChatToggleUnderHood" class="btn btn-secondary btn-small v6-chat-icon-btn v6-chat-toggle-under-hood"
             aria-pressed="${chat.hoodOpen ? 'true' : 'false'}" aria-controls="v6ChatUnderHood"
@@ -7586,6 +7687,14 @@
     // called for a project other than the one on screen, e.g. from the
     // sidebar or Overview).
     const launchState = new Map();
+    // #3464: each chat's control assignment as last read, keyed by project id:
+    // `{assignment, confirming, pending, error, notice}`. Release Hold is drawn
+    // from it, and only while `assignment.state` is `held` with active holds.
+    const chatControl = new Map();
+    // #3464: per project, the sequence number of the newest control read or change.
+    const controlSeq = new Map();
+    // #3464: projects with a release POST in flight; a newer read must not unlock them.
+    const releasesInFlight = new Set();
     // #3203: whether the offline hero has been switched to "View Previous
     // Conversation" mode, and that mode's own loaded snapshot -- both keyed
     // by project id, reset each time a fresh (still-offline) load of that
@@ -8220,6 +8329,8 @@
         current.view = { project, sessionId: null, chat };
         shell.setAttestation(pickAttestation(null, project));
         showChat(shell);
+        // #3464: whether this lane is HELD, for the header's Release Hold.
+        refreshChatControl(project);
         // #3053: an offline chat watches its status, so a session started
         // anywhere turns it Active without a click.
         if (startTimer) {
@@ -8282,6 +8393,8 @@
         : { project, sessionId, error: 'Could not load this session’s conversation events.', chat };
       shell.setAttestation(pickAttestation(attestations && attestations.attestations, project));
       showChat(shell);
+      // #3464: whether this lane is HELD, for the header's Release Hold.
+      refreshChatControl(project);
       if (startTimer) {
         // #3405: one tick at a time, same reason the offline poll above
         // guards itself with `checking` — a slow tick must not overlap the
@@ -8391,10 +8504,168 @@
           attachments: (attachments.get(key) || []).slice(),
           launchState: launchState.get(name) || null,
           viewingOfflineHistory: viewingOfflineHistory.has(key),
-          offlineHistory: offlineHistoryCache.get(key) || null
+          offlineHistory: offlineHistoryCache.get(key) || null,
+          control: chatControl.get(key) || null
         })
       });
       shell.setDetail({ kind: 'conversation', view: current.view });
+    }
+
+    /**
+     * Read the chat's project's open control assignment (#3464) from the
+     * operator's list, `GET /api/control/assignments`, and redraw the chat
+     * with it. `null` when the project has none; a failed read leaves the
+     * button off rather than guessing a state.
+     *
+     * Only the newest read for a project may land: every read and every
+     * Release Hold state change takes a new sequence number, and a read that
+     * resolves after a newer one began is dropped. Without that, a read started
+     * before a release could finish after the post-release read and redraw the
+     * lane as HELD again.
+     * @param {object} project - The chat's project row.
+     * @param {object} [keep] - Fields of the previous state to carry (a notice or an error).
+     * @returns {Promise<object|null>} The assignment, or null (also when this read was superseded).
+     */
+    async function refreshChatControl(project, keep) {
+      const key = String(project.id);
+      const mine = bumpControlSeq(key);
+      const list = await api('/api/control/assignments');
+      if (controlSeq.get(key) !== mine) return null;
+      const assignment = list && Array.isArray(list.assignments)
+        ? list.assignments.find((a) => a && String(a.projectId) === key) || null : null;
+      chatControl.set(key, Object.assign({ assignment, confirming: false, confirmFor: null, pending: releasesInFlight.has(key), error: null, notice: null }, keep || {}));
+      const shell = getShell();
+      if (shell && current && current.project && String(current.project.id) === key) showChat(shell);
+      return assignment;
+    }
+
+    /**
+     * Take the next control-state sequence number for a project (#3464):
+     * whatever began before it can no longer write that project's state.
+     * @param {string} key - The project id.
+     * @returns {number}
+     */
+    function bumpControlSeq(key) {
+      const next = (controlSeq.get(key) || 0) + 1;
+      controlSeq.set(key, next);
+      return next;
+    }
+
+    /**
+     * The exact hold set and generation a confirmation names (#3464): the
+     * distinct active hold ids, sorted, and the state generation they were read at.
+     * @param {object} a - An assignment.
+     * @returns {{holdIds: string[], generation: number}}
+     */
+    function holdSnapshot(a) {
+      const ids = Array.isArray(a && a.activeHoldIds) ? a.activeHoldIds.map(String) : [];
+      return { holdIds: [...new Set(ids)].sort(), generation: a ? a.stateGeneration : null };
+    }
+
+    /**
+     * Whether two hold snapshots name the same holds at the same generation.
+     * @param {{holdIds: string[], generation: number}} x
+     * @param {{holdIds: string[], generation: number}} y
+     * @returns {boolean}
+     */
+    function sameHolds(x, y) {
+      return Boolean(x && y) && x.generation === y.generation
+        && x.holdIds.length === y.holdIds.length && x.holdIds.every((id, i) => id === y.holdIds[i]);
+    }
+
+    /**
+     * A request id `lib/control-state.js` accepts (1-128 of `[A-Za-z0-9._:-]`),
+     * unique per release attempt so a retried click is a new command, never a replay.
+     * @returns {string}
+     */
+    function releaseRequestId() {
+      const rand = (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function')
+        ? globalThis.crypto.randomUUID() : `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+      return `v6-release:${Date.now()}:${rand}`;
+    }
+
+    /**
+     * The chat's Release Hold (#3464), in three steps: `request` asks for
+     * confirmation of the exact holds on screen, `cancel` withdraws it, and
+     * `confirm` re-reads the assignment fresh (`GET /api/control/assignments/:id`).
+     * A lane no longer held is not released. If the holds or the generation
+     * differ from what the confirmation named, nothing is sent: the
+     * confirmation is redrawn with the new set and must be confirmed again.
+     * Otherwise exactly the confirmed holds are released, at the confirmed
+     * generation. Nothing is shown as released until the server says so, and
+     * every outcome ends in a fresh read. The fresh read is dropped, with no
+     * write, redraw or send, if a newer control read began while it was out.
+     * @param {'request'|'confirm'|'cancel'} step
+     * @returns {Promise<void>}
+     */
+    async function releaseHold(step) {
+      if (!current || !current.project) return;
+      const project = current.project;
+      const key = String(project.id);
+      const st = chatControl.get(key);
+      if (!st || !st.assignment || st.pending) return;
+      const shell = getShell();
+      const set = (patch) => {
+        // A state change here outranks any read still in flight.
+        bumpControlSeq(key);
+        chatControl.set(key, Object.assign({}, chatControl.get(key), patch));
+        if (shell && current && current.project && String(current.project.id) === key) showChat(shell);
+      };
+      if (step === 'cancel') { set({ confirming: false, confirmFor: null }); return; }
+      if (step === 'request') {
+        set({ confirming: true, confirmFor: holdSnapshot(st.assignment), error: null, notice: null });
+        return;
+      }
+      if (step !== 'confirm' || !st.confirming || !st.confirmFor) return;
+      const asked = st.confirmFor;
+      set({ pending: true, error: null, notice: null });
+      // The fresh read belongs to this step: if any newer control read or
+      // change began while it was in flight, its answer is stale and nothing
+      // below may write, redraw or decide to send on it.
+      const token = controlSeq.get(key);
+      const fresh = await api(`/api/control/assignments/${encodeURIComponent(st.assignment.assignmentId)}`);
+      if (controlSeq.get(key) !== token) return;
+      const a = fresh && fresh.assignment;
+      if (!a || a.state !== 'held' || !Array.isArray(a.activeHoldIds) || !a.activeHoldIds.length) {
+        await refreshChatControl(project, {
+          error: a ? `Not released: this lane is ${a.state === 'held' ? 'held with no active hold' : `no longer held (${a.state})`}.`
+            : `Not released: ${api.lastError || 'its control state could not be read'}.`
+        });
+        return;
+      }
+      const now = holdSnapshot(a);
+      if (!sameHolds(asked, now)) {
+        // The lane changed since the confirmation was drawn: ask again about
+        // what is actually there, and send nothing until that is confirmed.
+        set({
+          assignment: a, confirming: true, confirmFor: now, pending: false,
+          notice: `The lane changed: it now has ${now.holdIds.length} hold${now.holdIds.length === 1 ? '' : 's'}. Confirm again to release exactly these.`
+        });
+        return;
+      }
+      let res;
+      releasesInFlight.add(key);
+      try {
+        res = await apiMutate(`/api/control/assignments/${encodeURIComponent(a.assignmentId)}/release`, 'POST', {
+          holdIds: asked.holdIds.slice(),
+          expectedGeneration: asked.generation,
+          requestId: releaseRequestId(),
+          reasonCode: 'operator-directive'
+        });
+      } finally {
+        releasesInFlight.delete(key);
+      }
+      // The outcome is shown through a fresh read, which itself yields to any
+      // newer read: nothing from before the POST is written back here.
+      if (!res) {
+        const code = api.lastErrorCode;
+        const why = code === 'STALE_GENERATION' || code === 'HOLD_NOT_ACTIVE'
+          ? 'the lane changed since it was read; review its state and try again'
+          : (api.lastError || 'the release was refused');
+        await refreshChatControl(project, { error: `Not released: ${why}.` });
+        return;
+      }
+      await refreshChatControl(project, { notice: 'Hold released.' });
     }
 
     /** Re-render the chat on screen with a send outcome line. */
@@ -10137,7 +10408,7 @@
     return {
       handleRoute, launchTemplate, enterHash, sendChat, changeDelegate, refresh, attachFiles, removeAttachment,
       startSession, startFleet, treeLinkClicked, renameProject, changeEngine, loadHistory, openHistorySession,
-      viewOfflineHistory, returnToStartCard, startFleetMembers,
+      viewOfflineHistory, returnToStartCard, startFleetMembers, releaseHold, refreshChatControl,
       createWorkspaceProject, convertToFleet, provisionFleet, requestUnfurl,
       loadBundledFleetSpecs, requestValidateFleetSpec, applyFleetSpec, exportFleetSpec,
       getProjects() { return projects; }
@@ -11108,6 +11379,17 @@
         }
         project.fleets.forEach((fleet, fi) => {
           const startFleetIdSuffix = isFleet && flattenFleet ? `p${pi}` : `f${pi}-${fi}`;
+          // #3464: the fleet's ⚙ opens its real fleet's settings, by the exact
+          // group the markup resolved, re-resolved here from the same rows.
+          const settingsBtn = doc.getElementById(`v6TreeFleetSettings-${startFleetIdSuffix}`);
+          if (settingsBtn && typeof options.onOpenFleetSettings === 'function') {
+            settingsBtn.addEventListener('click', (evt) => {
+              if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
+              if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+              const group = resolveFleetGroup(fleet, (id) => projectRows.get(String(id)));
+              if (group) options.onOpenFleetSettings(group.groupId, group.name);
+            });
+          }
           const startFleetBtn = doc.getElementById(`v6TreeStartFleet-${startFleetIdSuffix}`);
           if (startFleetBtn && typeof options.onStartFleet === 'function') {
             startFleetBtn.addEventListener('click', () => {
@@ -12035,6 +12317,14 @@
           settings.addEventListener('click', () => options.onOpenProjectSettings(String(project.name || '')));
         }
       });
+      // #3464: Release Hold's three buttons, each one step of the same flow.
+      [['v6ChatReleaseHold', 'request'], ['v6ChatReleaseHoldConfirm', 'confirm'], ['v6ChatReleaseHoldCancel', 'cancel']]
+        .forEach(([id, step]) => {
+          const btn = doc.getElementById(id);
+          if (btn && typeof options.onReleaseHold === 'function') {
+            btn.addEventListener('click', () => { if (!btn.disabled) options.onReleaseHold(step); });
+          }
+        });
       // #3203: "View Previous Conversation" -- a fresh fetch each click
       // (never cached across chats), so no id array to dedupe against.
       const viewHistory = doc.getElementById('v6ChatViewHistoryHero');
@@ -13333,7 +13623,8 @@
             memberInfo: (seatId) => {
               const row = projectRows.get(String(seatId));
               return row ? memberIndicators(row, engineHealth) : null;
-            }
+            },
+            fleetGroup: (fleet) => resolveFleetGroup(fleet, (id) => projectRows.get(String(id)))
           }) : '<p class="v6-sidebar-empty">No projects match these filters.</p>'}
           ${sidebarCollapsed ? '' : '<div id="v6SidebarResizeHandle" class="v6-sidebar-resize-handle" role="separator" aria-orientation="vertical" '
             + 'aria-label="Resize Fleet sidebar" aria-valuenow="' + sidebarWidth + '" aria-valuemin="' + V6_SIDEBAR_MIN_WIDTH + '" aria-valuemax="' + V6_SIDEBAR_MAX_WIDTH + '" '
@@ -14254,6 +14545,8 @@
   global.tcV6WaitingOnModel = waitingOnModel;
   global.tcV6WaitingOnMarkup = waitingOnMarkup;
   global.tcCreateV6Shell = tcCreateV6Shell;
+  global.tcV6ReleaseHoldMarkup = releaseHoldMarkup;
+  global.tcV6ResolveFleetGroup = resolveFleetGroup;
   global.tcV6StaggerFleetStartMs = STAGGER_FLEET_START_MS;
   global.tcV6ConnectionSaturated = tcV6ConnectionSaturated;
   global.tcV6ConnectionSaturationReason = tcV6ConnectionSaturationReason;

@@ -11809,6 +11809,10 @@ if (typeof window.tcCreateV6Shell === 'function') {
     // #3047: the Project Delegate Chat's controls.
     onSendChat(text) { v6Live.sendChat(text); },
     onChangeDelegate(nodeId, projectId) { v6Live.changeDelegate(nodeId, projectId); },
+    // #3464: the chat header's Release Hold, one step at a time (request, confirm, cancel).
+    onReleaseHold(step) { v6Live.releaseHold(step); },
+    // #3464: a sidebar fleet's gear opens Car 1's Fleet Settings panel for its real fleet (#3463).
+    onOpenFleetSettings(groupId, name) { openFleetSettings(groupId, name); },
     onRefreshChat() { v6Live.refresh(); },
     onOpenProjectSettings(projectName) { openSettings(projectName); },
     // #3153: the inline engine picker (chat control bar, sidebar and
