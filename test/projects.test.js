@@ -4813,7 +4813,7 @@ describe('projects', () => {
         assert.equal(checkedModel, 'gpt-6-luna', 'the launch must proceed with the REPLACEMENT model, not the retired one');
       } finally {
         engineModels.resolveModelRetirementForLaunch = realResolveRetirement;
-        if (result && result.session) store.sessions.kill(result.session.id, 'test cleanup');
+        if (result && result.session) sessions.killSession(name, 'test cleanup');
       }
     });
 
@@ -4826,7 +4826,7 @@ describe('projects', () => {
         assert.equal(result.error, null, result.error);
         assert.equal(scheduled.length, 0);
       } finally {
-        if (result && result.session) store.sessions.kill(result.session.id, 'test cleanup');
+        if (result && result.session) sessions.killSession(name, 'test cleanup');
       }
     });
 
@@ -4851,7 +4851,7 @@ describe('projects', () => {
         assert.equal(engineId, 'codex');
         assert.equal(model, 'gpt-5.6-sol');
       } finally {
-        if (result && result.session) store.sessions.kill(result.session.id, 'test cleanup');
+        if (result && result.session) sessions.killSession(name, 'test cleanup');
       }
     });
 
@@ -4866,7 +4866,7 @@ describe('projects', () => {
         assert.equal(result.error, null, result.error);
         assert.equal(scheduled.length, 0, 'the override engine has nothing to do with the model chosen for the project\'s own engine');
       } finally {
-        if (result && result.session) store.sessions.kill(result.session.id, 'test cleanup');
+        if (result && result.session) sessions.killSession(name, 'test cleanup');
       }
     });
   });
