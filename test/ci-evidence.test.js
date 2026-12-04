@@ -750,3 +750,119 @@ describe('ci-evidence — what the documents must keep saying', () => {
     assert.match(feedback.slice(feedback.lastIndexOf('\n## ', at)), /\*\*NOT SENT\.\*\*/);
   });
 });
+
+// #3533 — INT's merge preflight: separates what git/GitHub itself can prove
+// (exact head/tree/base/merge-base, the required check's identity and
+// terminal state, mergeability, changelog mapping, scope) from governance
+// attestations (dual PRR, Arc A-Gate) this repo has no durable store for —
+// those are explicit, schema-validated input, never scraped or hard-coded,
+// and the command's own `landable` verdict never authorizes a merge itself.
+describe('merge-preflight — pure logic (no network)', () => {
+  const mp = require('../scripts/merge-preflight');
+  const HEAD2 = 'e'.repeat(40);
+
+  it('judgeAttestation: missing entry → hold, names the gate', () => {
+    const r = mp.judgeAttestation(undefined, 'prrA', HEAD);
+    assert.equal(r.status, 'hold');
+    assert.match(r.detail, /not supplied/);
+  });
+
+  it('judgeAttestation: wrong head → hold, never silently accepted for a different head', () => {
+    const r = mp.judgeAttestation({ verdict: 'accept', head: OTHER, source: 'mx-1' }, 'prrA', HEAD);
+    assert.equal(r.status, 'hold');
+    assert.match(r.detail, /not the exact head/);
+  });
+
+  it('judgeAttestation: non-"accept" verdict → hold', () => {
+    const r = mp.judgeAttestation({ verdict: 'reject', head: HEAD, source: 'mx-1' }, 'prrA', HEAD);
+    assert.equal(r.status, 'hold');
+    assert.match(r.detail, /not an explicit accept/);
+  });
+
+  it('judgeAttestation: missing source reference → hold', () => {
+    const r = mp.judgeAttestation({ verdict: 'accept', head: HEAD }, 'prrA', HEAD);
+    assert.equal(r.status, 'hold');
+    assert.match(r.detail, /names no source reference/);
+  });
+
+  it('judgeAttestation: valid entry at the exact head → pass', () => {
+    const r = mp.judgeAttestation({ verdict: 'accept', head: HEAD, source: 'mx-1' }, 'prrA', HEAD);
+    assert.equal(r.status, 'pass');
+  });
+
+  it('parseArgs: --pr and --head are required, each validated by shape', () => {
+    assert.throws(() => mp.parseArgs(['--head', HEAD]), /--pr <number> is required/);
+    assert.throws(() => mp.parseArgs(['--pr', '1', '--head', 'not-a-sha']), /--head <40-hex sha> is required/);
+    assert.throws(() => mp.parseArgs(['--pr', '1', '--head', HEAD, '--bogus']), /unknown argument --bogus/);
+    assert.deepEqual(mp.parseArgs(['--pr', '42', '--head', HEAD, '--json']),
+      { pr: '42', head: HEAD, attestationsPath: null, expectedFilesPath: null, json: true });
+  });
+
+  it('readMergeBase: reads the one-line answer, or holds on a non-zero/empty result', () => {
+    const ok = (args) => (args[0] === 'merge-base' ? { status: 0, stdout: `${BASE_TIP}\n` } : { status: 1, stdout: '' });
+    assert.deepEqual(mp.readMergeBase(ok, BASE_TIP, HEAD), { ok: true, mergeBase: BASE_TIP });
+    const fails = () => ({ status: 1, stdout: '' });
+    assert.equal(mp.readMergeBase(fails, BASE_TIP, HEAD).ok, false);
+  });
+
+  it('readTreeOf: parses the tree line from a commit object, holds when git cannot read it even after fetching', () => {
+    const git = (args) => {
+      if (args[0] === 'fetch') return { status: 0, stdout: '' };
+      if (args[0] === 'cat-file') return { status: 0, stdout: `tree ${TREE}\nparent abc\nauthor x\n\nmsg\n` };
+      return { status: 1, stdout: '' };
+    };
+    assert.deepEqual(mp.readTreeOf(git, HEAD), { ok: true, tree: TREE });
+    const missing = (args) => (args[0] === 'fetch' ? { status: 0, stdout: '' } : { status: 128, stdout: '' });
+    assert.equal(mp.readTreeOf(missing, HEAD).ok, false);
+  });
+
+  it('readAttestations: a missing/unparseable file reads as {} (every gate then holds on its own), not a thrown error', () => {
+    assert.deepEqual(mp.readAttestations(null), null);
+    assert.deepEqual(mp.readAttestations('/no/such/attestations.json'), {});
+  });
+
+  it('readExpectedFiles: a missing/unparseable file reads as [] (scope check then holds on "touches files outside"), not a thrown error', () => {
+    assert.deepEqual(mp.readExpectedFiles(null), null);
+    assert.deepEqual(mp.readExpectedFiles('/no/such/expected.json'), []);
+  });
+
+  it('renderHuman: names the PR, every check with PASS/HOLD, and always states authorizedToMerge is false', () => {
+    const text = mp.renderHuman({
+      pr: '7', head: HEAD, repo: 'o/r', landable: true, authorizedToMerge: false,
+      checks: [{ name: 'exact-head', status: 'pass', detail: 'matches' }, { name: 'mergeable', status: 'hold', detail: 'DIRTY' }]
+    });
+    assert.match(text, /PR #7 @/);
+    assert.match(text, /\[PASS\] exact-head: matches/);
+    assert.match(text, /\[HOLD\] mergeable: DIRTY/);
+    assert.match(text, /landable: true \(informational only\)/);
+    assert.match(text, /authorizedToMerge: false/);
+  });
+
+  it('never names a transient message id (mx_... or a bare UUID) anywhere in its own source', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'merge-preflight.js'), 'utf8');
+    assert.doesNotMatch(src, /\bmx_[A-Za-z0-9_-]+\b/, 'no hard-coded Medusa exchange id');
+    assert.doesNotMatch(src, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i, 'no hard-coded UUID-shaped message id');
+  });
+});
+
+describe('merge-preflight — authorizedToMerge is always false, whatever landable is', () => {
+  const mp = require('../scripts/merge-preflight');
+
+  it('is false on the earliest refusal path (no git repo / no origin remote) — never computed, never omitted', async () => {
+    const outsideAnyRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-merge-preflight-norepo-'));
+    const report = await mp.runPreflight({ cwd: outsideAnyRepo, pr: '1', head: HEAD, attestations: null, expectedFiles: null });
+    assert.equal(report.landable, false);
+    assert.equal(report.authorizedToMerge, false, 'this command never authorizes a merge, landable or not');
+    assert.equal(report.checks[0].name, 'repository');
+    assert.equal(report.checks[0].status, 'hold');
+  });
+
+  it('source never computes authorizedToMerge — every object-literal assignment of it is the literal false', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'merge-preflight.js'), 'utf8');
+    // Anchored to a real object-literal property (ends in `,` or `}`), not a
+    // prose string that happens to contain the same words.
+    const occurrences = [...src.matchAll(/authorizedToMerge:\s*(\w+)\s*[,}]/g)].map((m) => m[1]);
+    assert.ok(occurrences.length > 0, 'authorizedToMerge must appear in every returned report');
+    for (const value of occurrences) assert.equal(value, 'false', `authorizedToMerge must be the literal false, found: ${value}`);
+  });
+});
