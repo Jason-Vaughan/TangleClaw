@@ -2,6 +2,7 @@
 
 ## Current release
 
+- [v6.8.5 — Fleet succession, Advisor controls, and workspace reliability](v6.8.5.md)
 - [v6.8.4 — Local Aider models, reliable wake delivery, and fleet template cleanup](v6.8.4.md)
 - [v6.8.3 — Fleet administration, Advisor controls, and responsive Chat](v6.8.3.md)
 - [v6.8.2 — Model retirement safety, global-rules receipts, and Codex SQLite recovery](v6.8.2.md)
