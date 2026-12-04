@@ -396,6 +396,69 @@ describe('scripts/release-doc-finalize.js — pure decision logic (offline, no n
       assert.equal(finalize.isValidReleaseUrl(42), false);
       assert.equal(finalize.isValidReleaseUrl('not a url at all'), false);
     });
+
+    // #3533 HOLD finding (round 2, PRR-B): new URL() silently strips/trims
+    // characters this module must never treat as absent, or the untouched
+    // raw string reaches the committed doc with them still in it. Exact
+    // round-trip equality (new URL(raw).href === raw) rejects every shape
+    // below in one check; real GitHub URLs round-trip exactly (next test).
+    const INJECTION_SHAPES = {
+      'embedded LF (the exact Markdown-heading-injection reproduction)': 'https://safe.example/\n## Injected',
+      'embedded CR': 'https://safe.example/\r## Injected',
+      'embedded CRLF': 'https://safe.example/\r\n## Injected',
+      'embedded TAB': 'https://safe.example/\t## Injected',
+      'another ASCII control (NUL)': 'https://safe.example/\x00abc',
+      'another ASCII control (VT)': 'https://safe.example/\x0babc',
+      'leading whitespace': ' https://safe.example/abc',
+      'trailing whitespace': 'https://safe.example/abc ',
+      'Unicode LINE SEPARATOR (U+2028)': 'https://safe.example/ ## Injected',
+      'Unicode PARAGRAPH SEPARATOR (U+2029)': 'https://safe.example/ ## Injected',
+      'Unicode NEL (U+0085)': 'https://safe.example/\u0085## Injected',
+    };
+    for (const [label, url] of Object.entries(INJECTION_SHAPES)) {
+      it(`rejects a url with ${label} — new URL() would silently strip/trim it, not reject it`, () => {
+        assert.equal(finalize.isValidReleaseUrl(url), false, `${label} must be rejected`);
+      });
+    }
+
+    it('every real/fixture GitHub-shaped URL round-trips exactly and is still accepted', () => {
+      for (const url of [
+        'https://github.com/Jason-Vaughan/TangleClaw/releases/tag/v6.8.5',
+        'https://example.invalid/v9.9.9',
+        'https://example.invalid/releases/tag/v9.9.9',
+      ]) {
+        assert.equal(new URL(url).href, url, `${url} must round-trip exactly for this test to be meaningful`);
+        assert.equal(finalize.isValidReleaseUrl(url), true);
+      }
+    });
+  });
+
+  describe('resolveReleaseFacts / decide — URL injection defense in depth (#3533 HOLD round 2)', () => {
+    it('resolveReleaseFacts: a gh release view answer with an LF-injected url → fails closed, never reaches decide()', async () => {
+      const git = (args) => {
+        if (args[0] === 'fetch') return { status: 0, stdout: '' };
+        if (args[0] === 'rev-parse') return { status: 0, stdout: `${'f'.repeat(40)}\n` };
+        return { status: 1, stdout: '' };
+      };
+      const r = await finalize.resolveReleaseFacts(git, 'v9.9.9', {
+        exec: async () => ({ exitCode: 0, stdout: JSON.stringify({ tagName: 'v9.9.9', isDraft: false, url: 'https://safe.example/\n## Injected' }), stderr: '' })
+      });
+      assert.equal(r.ok, false, 'an injected url must fail closed, not resolve to released:true');
+    });
+
+    it('decide(): malicious facts (bypassing resolveReleaseFacts) still refuse at the write boundary — doc bytes unchanged, deterministic reason, no injected heading', () => {
+      const pending = finalize.pendingSection();
+      const doc = `# Title\n\n${pending}`;
+      const maliciousFacts = { tagExists: true, released: true, commit: 'a'.repeat(40), tag: 'v9.9.9', url: 'https://safe.example/\n## Injected' };
+      const r = finalize.decide(doc, maliciousFacts);
+      assert.equal(r.ok, false);
+      assert.match(r.reason, /not a valid, exact-round-trip HTTPS release URL/);
+      // decide() returns {ok:false, reason}, never a `text` field -- there is
+      // nothing a caller could mistakenly write. The original doc itself
+      // was never touched: assert that directly too, for the record.
+      assert.equal(doc, `# Title\n\n${pending}`, 'the original document string must be unchanged');
+      assert.ok(!doc.includes('## Injected'), 'no injected heading must ever appear');
+    });
   });
 
   describe('applySection — bounded splice, never a blind EOF replacement (#3533 HOLD finding 3)', () => {

@@ -173,25 +173,52 @@ function applySection(docText, newSection) {
  * Decide the new content for one release doc, given the facts already
  * resolved about its tag/Release — pure, offline, no I/O. Idempotent: if
  * `docText` already carries byte-identical content, `changed` is false.
+ *
+ * `facts.url` is validated independently here, at the write boundary, even
+ * though {@link resolveReleaseFacts} already validates it upstream -- this
+ * is defense at the point that actually writes text into the doc, not a
+ * second normalization path: on a bad `url`, this function refuses before
+ * ever calling {@link finalizedSection}/{@link applySection}, so `docText`
+ * is returned untouched and no injected content can reach it, regardless
+ * of how `facts` was constructed or by what caller.
  * @param {string} docText - The current file content.
  * @param {{version: string, tagExists: boolean, released: boolean, tag: string, commit?: string, url?: string}} facts
  * @returns {{ok: true, text: string, changed: boolean}|{ok: false, reason: string}}
  */
 function decide(docText, facts) {
-  const newSection = (facts.tagExists && facts.released)
-    ? finalizedSection(facts)
-    : pendingSection();
+  let newSection;
+  if (facts.tagExists && facts.released) {
+    if (!isValidReleaseUrl(facts.url)) {
+      return { ok: false, reason: `facts.url is not a valid, exact-round-trip HTTPS release URL: ${JSON.stringify(facts.url)}` };
+    }
+    newSection = finalizedSection(facts);
+  } else {
+    newSection = pendingSection();
+  }
   const applied = applySection(docText, newSection);
   if (!applied.ok) return applied;
   return { ok: true, text: applied.text, changed: applied.text !== docText };
 }
 
 /**
- * Whether `url` is a nonempty, absolute HTTPS URL with a hostname — the
- * minimum a real GitHub Release URL must satisfy. Rejects a relative path,
- * `file:`/`http:`/any other scheme, and anything that fails to parse as a
- * URL at all. A release doc permanently claiming "published" needs more
- * than "`gh` returned some string here".
+ * Whether `url` is a nonempty, absolute HTTPS URL with a hostname, AND --
+ * the canonical gate, not an optional extra -- parses to EXACTLY itself
+ * (`new URL(url).href === url`). `new URL()` silently strips or trims
+ * characters this module must never treat as absent: ASCII tab/newline
+ * anywhere in the string, leading/trailing C0-control-or-space, and
+ * (empirically, not merely per the spec's wording) every Unicode line/
+ * paragraph separator tested (U+2028, U+2029, U+0085) all parse without
+ * throwing while producing a DIFFERENT `href` than the raw input -- so an
+ * attacker-controlled `data.url` containing e.g. a raw `\n` would pass a
+ * bare protocol/hostname check while this module went on to write that
+ * untouched raw string (newline included) into a committed Markdown file,
+ * injecting what reads as a new heading. Exact round-trip equality rejects
+ * every one of those shapes in a single check, by construction, rather
+ * than by enumerating characters to forbid -- and it costs nothing real:
+ * every genuine GitHub Release URL (and every url used by this file's own
+ * tests) already round-trips byte-for-byte. This function never WRITES a
+ * normalized form; it only ever answers whether the raw string handed to
+ * it is already, itself, the canonical one.
  * @param {unknown} url
  * @returns {boolean}
  */
@@ -203,6 +230,7 @@ function isValidReleaseUrl(url) {
   } catch {
     return false;
   }
+  if (parsed.href !== url) return false;
   return parsed.protocol === 'https:' && parsed.hostname.length > 0;
 }
 
