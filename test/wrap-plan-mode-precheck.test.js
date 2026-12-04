@@ -277,6 +277,11 @@ describe('#429 read-only pre-check — run()', () => {
     slept = 0;
     aic._internal.sendKeys = (session, prompt) => { sent.push({ session, prompt }); };
     aic._internal.sleep = async () => { slept += 1; };
+    // #3488: the real deliveryReceipt.verifySubmission polls on its own real
+    // setTimeout (not the `sleep` seam above), so left unstubbed every test
+    // through run() pays its full RECEIPT_WINDOW_MS. `unknown` is the outcome
+    // that falls through to the normal, already-stubbed completion path below.
+    aic._internal.verifySubmission = async () => ({ outcome: 'unknown', reason: 'stub: test provides no real pane' });
     aic._internal.newNonce = () => 'n0nce';
     aic._internal.readPaneTail = () => 'TCWRAP-DONE n0nce'; // the AI printed its completion line
     aic._internal.listWrapRules = () => [];
@@ -359,6 +364,9 @@ describe('#429 read-only pre-check — every tmux-path outcome carries the pre-c
     aic._internal.listWrapRules = () => [];
     aic._internal.readForVerify = () => null;
     aic._internal.sendKeys = () => {};
+    // #3488: see the sibling describe above — the real verifySubmission
+    // polls on its own real setTimeout, unaffected by the `sleep` seam.
+    aic._internal.verifySubmission = async () => ({ outcome: 'unknown', reason: 'stub: test provides no real pane' });
     aic._internal.newNonce = () => 'n0nce';
     aic._internal.readPaneTail = () => 'TCWRAP-DONE n0nce'; // the AI printed its completion line
   });

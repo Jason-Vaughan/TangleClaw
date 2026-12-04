@@ -10,6 +10,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const testReset = require('../lib/store/_test-reset');
 const porthub = require('../lib/porthub');
 const portScanner = require('../lib/port-scanner');
 
@@ -34,8 +35,7 @@ describe('porthub (store-backed)', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-porthub-'));
-    store._setBasePath(tmpDir);
-    store.init();
+    testReset.fastInit(store, tmpDir);
     probeFindsNothing();
   });
 

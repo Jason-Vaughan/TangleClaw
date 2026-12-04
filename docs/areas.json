@@ -16,6 +16,7 @@
       "paths": [
         "lib/store/_db.js",
         "lib/store/_schema.js",
+        "lib/store/_test-reset.js",
         "lib/store/fleet-governance.js"
       ]
     },

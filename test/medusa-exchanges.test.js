@@ -15,6 +15,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const testReset = require('../lib/store/_test-reset');
 const mx = require('../lib/medusa-exchanges');
 
 const UNBOUND = { kind: 'unbound' };
@@ -88,8 +89,7 @@ function assertReplayMatches(exchangeId) {
 describe('medusa-exchanges (#1839)', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-mx-'));
-    store._setBasePath(tmpDir);
-    store.init();
+    testReset.fastInit(store, tmpDir);
     clock = Date.parse('2026-09-25T12:00:00.000Z');
     mx._internal.now = () => new Date(clock);
   });
