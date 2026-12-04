@@ -576,10 +576,13 @@ describe('A refused launch leads to the override (#2229)', () => {
 });
 
 describe('The override\'s screens are wired into the two Settings modals (#2229)', () => {
-  it('Project Settings holds the switch\'s box and loads it with the panel', () => {
+  it('Project Settings holds the switch\'s box (markup — the call-site itself is RUN by the next test)', () => {
+    // Static HTML strings have no behavior to execute. loadProjectRules
+    // actually AWAITing refreshProjectIsolationOverride(projectId) is proven
+    // by the next test, which runs the real function and observes the call —
+    // this one checks only what a regex legitimately can: the box exists.
     assert.match(UI_SRC, /<div class="form-label">Launch isolation override<\/div>/);
     assert.match(UI_SRC, /id="projIsolationOverride" aria-live="polite"/);
-    assert.match(liftDeclaration(UI_SRC, 'async function loadProjectRules'), /await refreshProjectIsolationOverride\(projectId\);/);
   });
 
   it('Project Settings loads the Launch readiness line and the switch for the project it opened', async () => {
@@ -623,6 +626,11 @@ describe('The override\'s screens are wired into the two Settings modals (#2229)
   });
 
   it('Global Settings holds the install-wide switch\'s box and loads it on open', () => {
+    // openGlobalSettings is a ~450-line page initializer (engine options,
+    // bind-state copy, storage thresholds, …) — unlike the UI_FUNCTIONS this
+    // file runs for real, isolating it would mean stubbing nearly the whole
+    // Global Settings page for one call site, so this stays a source-level
+    // pin, scoped to the lifted function body rather than the whole file.
     const open = liftDeclaration(UI_SRC, 'function openGlobalSettings');
     assert.match(open, /<div class="gs-section-label">Launch isolation override<\/div>/);
     assert.match(open, /refreshIsolationOverride\(document\.getElementById\('gsIsolationOverrideSection'\), 'install', null\);/);

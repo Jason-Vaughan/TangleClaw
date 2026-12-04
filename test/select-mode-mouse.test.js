@@ -151,28 +151,71 @@ describe('Tap-to-focus (#574 RC4 — tcIsFocusTap)', () => {
   });
 
   it('is wired: touchend focuses through the predicate, touchcancel never focuses', () => {
-    const helper = fs.readFileSync(
-      path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
-    const body = liftBody(helper, 'function tcWireTerminalDragCopy(');
-    assert.ok(body, 'tcWireTerminalDragCopy must exist');
-    // The touchend handler must gate term.focus() on the tested predicate.
-    const touchendAt = body.indexOf("addEventListener('touchend'");
-    const touchcancelAt = body.indexOf("addEventListener('touchcancel'");
-    assert.ok(touchendAt !== -1 && touchcancelAt !== -1, 'both end handlers must exist');
-    const touchendSlice = body.slice(touchendAt, touchcancelAt);
-    assert.ok(touchendSlice.includes('tcIsFocusTap(') && touchendSlice.includes('term.focus()'),
-      'touchend must focus the terminal via tcIsFocusTap — the ghost-mouse ' +
+    // Direct-require the real tcWireTerminalDragCopy (UI-4C7R) against a fake
+    // terminal-frame doc/term and drive its actual touch lifecycle, rather
+    // than matching the wiring in source text.
+    const { tcWireTerminalDragCopy } = globalThis;
+    const win = {};
+    const iframeWin = { open() { return {}; }, console: { debug() {} }, MouseEvent: function MouseEvent() { return {}; } };
+    const term = makeFocusTerm();
+    const doc = makeTouchDoc(iframeWin);
+    assert.equal(tcWireTerminalDragCopy(win, term, doc), true);
+
+    doc.fire('touchstart', { touches: [{ clientX: 5, clientY: 5 }], target: {} });
+    doc.fire('touchend', {});
+    assert.equal(term.focusCalls, 1, 'a clean tap must focus via tcIsFocusTap — the ghost-mouse ' +
       'suppression swallows the synthesized mousedown that used to do it');
-    const touchcancelSlice = body.slice(touchcancelAt);
-    assert.ok(!touchcancelSlice.includes('term.focus()'),
-      'touchcancel must never focus (the system took the gesture back)');
+
+    term.focusCalls = 0;
+    doc.fire('touchstart', { touches: [{ clientX: 5, clientY: 5 }], target: {} });
+    doc.fire('touchcancel', {});
+    assert.equal(term.focusCalls, 0, 'touchcancel must never focus (the system took the gesture back)');
   });
 
-  it('is wired: the slop-exceed branch marks the gesture as a scroll', () => {
-    const helper = fs.readFileSync(
-      path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
-    const body = liftBody(helper, 'function tcWireTerminalDragCopy(');
-    assert.ok(body.includes('gestureMovedPastSlop = true'),
+  it('is wired: movement past the long-press slop disqualifies the tap from focusing (marks it a scroll)', () => {
+    const { tcWireTerminalDragCopy } = globalThis;
+    const win = {};
+    const iframeWin = { open() { return {}; }, console: { debug() {} }, MouseEvent: function MouseEvent() { return {}; } };
+    const term = makeFocusTerm();
+    const doc = makeTouchDoc(iframeWin);
+    tcWireTerminalDragCopy(win, term, doc);
+
+    doc.fire('touchstart', { touches: [{ clientX: 5, clientY: 5 }], target: {} });
+    doc.fire('touchmove', { touches: [{ clientX: 5, clientY: 30 }], preventDefault() {} }); // 25px > 12px SLOP_PX
+    doc.fire('touchend', {});
+    assert.equal(term.focusCalls, 0,
       'movement past the long-press slop must disqualify the tap, or every scroll would pop the keyboard');
   });
 });
+
+/** A fake xterm Terminal exposing just what the focus-tap wiring touches. */
+function makeFocusTerm() {
+  const term = {
+    cols: 80,
+    rows: 1,
+    options: {},
+    modes: { mouseTrackingMode: 'none' },
+    buffer: { active: { viewportY: 0, getLine: () => undefined } },
+    focusCalls: 0,
+    select() {},
+    getSelection: () => '',
+    focus() { term.focusCalls++; }
+  };
+  return term;
+}
+
+/** A fake terminal-frame document good enough for the touch lifecycle. */
+function makeTouchDoc(iframeWin) {
+  const listeners = {};
+  const doc = {
+    defaultView: iframeWin,
+    addEventListener(type, cb) { (listeners[type] = listeners[type] || []).push(cb); },
+    fire(type, e) { (listeners[type] || []).forEach((cb) => cb(e)); },
+    createElement: () => ({ style: {}, textContent: '', setAttribute() {}, addEventListener() {} }),
+    head: { appendChild() {} },
+    body: { appendChild() {} },
+    documentElement: { clientWidth: 320 },
+    querySelector: () => null
+  };
+  return doc;
+}

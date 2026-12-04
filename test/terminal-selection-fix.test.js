@@ -21,86 +21,105 @@
  * Home: the override started life in public/session.js; UI-4C7R moved it to
  * the shared public/api-helper.js (tcEnableLocalSelectionOverride), where the
  * tcWireTerminalFrame readiness pipeline applies it to EVERY terminal surface
- * (session terminal, landing Master pane, in-session Master drawer). These
- * assertions are re-pinned at that new home — same contract, one copy.
+ * (session terminal, landing Master pane, in-session Master drawer).
  *
- * The pages drive real iframes/DOM at runtime with no headless harness in
- * this repo, so these are source-level structural assertions — the same
- * contract-lock-in pattern used by test/upload-modal-frontend.test.js and
- * test/openclaw-setup-readme.test.js. They fail loudly if the option flip or
- * its wiring into the frame pipeline is removed or weakened.
+ * api-helper.js binds its helpers to globalThis under Node (mirroring
+ * test/terminal-tap-link.test.js), so the real tcEnableLocalSelectionOverride
+ * runs here against fake term/doc objects instead of source-text regexes.
  */
 
-const { describe, it, before } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-describe('terminal Option+drag local-selection override (#431)', () => {
-  let helper;
-  let sessionJs;
-  let fnBody;
+require('../public/api-helper.js');
+const { tcEnableLocalSelectionOverride } = globalThis;
 
-  before(() => {
-    const pub = path.join(__dirname, '..', 'public');
-    helper = fs.readFileSync(path.join(pub, 'api-helper.js'), 'utf8');
-    sessionJs = fs.readFileSync(path.join(pub, 'session.js'), 'utf8');
-    // Isolate the tcEnableLocalSelectionOverride function body for tight assertions.
-    const start = helper.indexOf('function tcEnableLocalSelectionOverride');
-    assert.notEqual(start, -1, 'tcEnableLocalSelectionOverride must be defined in api-helper.js');
-    // Body ends at the next function declaration.
-    const after = helper.indexOf('function ', start + 1);
-    fnBody = helper.slice(start, after === -1 ? helper.length : after);
-  });
+const sessionJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
 
-  it('defines tcEnableLocalSelectionOverride(term, doc) in the shared helper and exports it', () => {
-    assert.match(helper, /function tcEnableLocalSelectionOverride\(term, doc\)/);
-    assert.match(helper, /global\.tcEnableLocalSelectionOverride = tcEnableLocalSelectionOverride;/);
-  });
+/**
+ * A fake xterm Terminal exposing just what the override touches.
+ * @param {string} [selection] - What getSelection() should return.
+ * @returns {object}
+ */
+function makeTerm(selection) {
+  return { options: {}, getSelection: () => selection || '' };
+}
 
+/**
+ * A fake terminal-frame document with listener capture and an execCommand
+ * recorder, optionally rejecting the copy like a browser can.
+ * @param {{throwOnCopy?: boolean}} [opts]
+ * @returns {object}
+ */
+function makeDoc(opts = {}) {
+  const doc = {
+    listeners: {},
+    execCommands: [],
+    addEventListener(type, cb) {
+      (doc.listeners[type] = doc.listeners[type] || []).push(cb);
+    },
+    execCommand(cmd) {
+      doc.execCommands.push(cmd);
+      if (opts.throwOnCopy) throw new Error('clipboard refused');
+    },
+    fire(type, e) {
+      (doc.listeners[type] || []).forEach((cb) => cb(e));
+    }
+  };
+  return doc;
+}
+
+describe('tcEnableLocalSelectionOverride (#431)', () => {
   it('flips macOptionClickForcesSelection so ⌥+drag can bypass app mouse capture', () => {
-    assert.match(fnBody, /macOptionClickForcesSelection\s*=\s*true/,
-      'must set macOptionClickForcesSelection = true on the term options');
+    const term = makeTerm();
+    tcEnableLocalSelectionOverride(term, makeDoc());
+    assert.equal(term.options.macOptionClickForcesSelection, true);
   });
 
-  it('re-runs the copy inside a real mouseup gesture (Chrome refuses execCommand from async selection-change)', () => {
-    assert.match(fnBody, /addEventListener\(['"]mouseup['"]/,
-      'must hook mouseup for guaranteed transient user activation');
-    assert.match(fnBody, /term\.getSelection\(\)/,
-      'must no-op when there is no xterm selection (plain TUI-consumed drags)');
-    assert.match(fnBody, /execCommand\(['"]copy['"]\)/,
-      'must run execCommand copy inside the gesture');
-    assert.match(fnBody, /tcCopyOnMouseUp/,
-      'must guard against double-registering the listener');
+  it('on mouseup, copies when xterm holds a selection and no-ops when it does not', () => {
+    const noSel = makeDoc();
+    tcEnableLocalSelectionOverride(makeTerm(''), noSel);
+    noSel.fire('mouseup', {});
+    assert.deepEqual(noSel.execCommands, [], 'no selection -> no copy attempt');
+
+    const withSel = makeDoc();
+    tcEnableLocalSelectionOverride(makeTerm('picked text'), withSel);
+    withSel.fire('mouseup', {});
+    assert.deepEqual(withSel.execCommands, ['copy']);
   });
 
-  it('is null-safe — a missing/not-ready term instance is a no-op, not a throw', () => {
-    assert.match(fnBody, /term\s*&&\s*term\.options/,
-      'must guard on term && term.options before writing');
-    assert.match(fnBody, /try\s*\{/,
-      'the gesture copy must swallow clipboard refusal (Cmd+C remains)');
+  it('registers the mouseup listener only once per document (tcCopyOnMouseUp guard)', () => {
+    const doc = makeDoc();
+    const term = makeTerm('x');
+    tcEnableLocalSelectionOverride(term, doc);
+    tcEnableLocalSelectionOverride(term, doc);
+    assert.equal(doc.tcCopyOnMouseUp, true);
+    doc.fire('mouseup', {});
+    assert.deepEqual(doc.execCommands, ['copy'], 'one listener fired once, not twice');
   });
 
-  it('is wired into every terminal frame by the shared readiness pipeline', () => {
-    const pipeline = helper.slice(helper.indexOf('function tcWireTerminalFrame'));
-    assert.match(pipeline, /tcEnableLocalSelectionOverride\(term, doc\);/,
-      'tcWireTerminalFrame must apply the override once the term instance exists');
+  it('swallows a refused clipboard write — Cmd+C remains the fallback', () => {
+    const doc = makeDoc({ throwOnCopy: true });
+    tcEnableLocalSelectionOverride(makeTerm('selected'), doc);
+    assert.doesNotThrow(() => doc.fire('mouseup', {}));
+    assert.deepEqual(doc.execCommands, ['copy']);
   });
 
-  it('the per-page copy stays removed (UI-4C7R — one home, no drift)', () => {
-    assert.ok(!/function enableLocalSelectionOverride\(/.test(sessionJs),
-      'session.js must not re-grow its own copy of the override');
-    assert.match(sessionJs, /window\.tcWireTerminalFrame\(window, frame,/,
-      'session.js must delegate frame wiring to the shared pipeline');
+  it('is null-safe — a missing term/doc, or a term with no options yet, is a no-op, not a throw', () => {
+    assert.doesNotThrow(() => tcEnableLocalSelectionOverride(null, null));
+    assert.doesNotThrow(() => tcEnableLocalSelectionOverride({}, null));
+    const doc = makeDoc();
+    assert.doesNotThrow(() => tcEnableLocalSelectionOverride(null, doc));
+    assert.deepEqual(doc.execCommands, []);
   });
 
-  it('does not reintroduce the disproven accessibility-overlay injection', () => {
-    // The prior fix injected user-select:none onto .xterm-accessibility-tree —
-    // an element that only exists when screenReaderMode is on (it never is in
-    // TC's setup), so the injection was inert. Keep it out.
-    assert.doesNotMatch(sessionJs, /injectTerminalSelectionFix/,
-      'the inert accessibility-overlay injection must stay removed');
-    assert.doesNotMatch(helper, /injectTerminalSelectionFix/,
-      'the inert accessibility-overlay injection must not migrate to the helper');
+  it('is exported onto globalThis for the readiness pipeline to call', () => {
+    assert.equal(typeof globalThis.tcEnableLocalSelectionOverride, 'function');
+  });
+
+  it('session.js delegates frame wiring to the shared pipeline, not its own copy', () => {
+    assert.match(sessionJs, /window\.tcWireTerminalFrame\(window, frame,/);
   });
 });

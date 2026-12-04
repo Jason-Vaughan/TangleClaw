@@ -1,0 +1,35 @@
+{
+  "_comment": [
+    "test/*.test.js files that read a public/*.js file as source text with no runtime proof",
+    "(audit-source-readers.js's own `regex` class), as `node scripts/public-behavior-guard.js`",
+    "found them (#3490). A ratchet: `--check` (Stage 1) fails on one this list does not name",
+    "(new), and on an entry that converted to real execution or no longer exists (stale).",
+    "Converting a file to run it (test/helpers/lift.js, _mini-dom.js, vm) shrinks this with",
+    "`--write-baseline`; nothing adds to it by hand."
+  ],
+  "readers": [
+    "test/bind-policy-wiring.test.js",
+    "test/bridge-step-up-settings-wiring.test.js",
+    "test/cache-bump-guard.test.js",
+    "test/create-project-modal.test.js",
+    "test/global-rules-reset-button.test.js",
+    "test/governance-drift-badge.test.js",
+    "test/install-sh.test.js",
+    "test/launch-mode-settings.test.js",
+    "test/launchagent-scan.test.js",
+    "test/medusa-control.test.js",
+    "test/medusa-listener.test.js",
+    "test/openclaw-approve.test.js",
+    "test/operator-bridge-runbooks.test.js",
+    "test/operator-host-topology.test.js",
+    "test/project-update-two-phase.test.js",
+    "test/session-rules-panel.test.js",
+    "test/session-status-unknown.test.js",
+    "test/settings-credential.test.js",
+    "test/ub-self-update-action.test.js",
+    "test/upload-modal-frontend.test.js",
+    "test/v6-conversation-readability.test.js",
+    "test/wrap-drawer-triggers.test.js",
+    "test/wrap-popover-markup.test.js"
+  ]
+}

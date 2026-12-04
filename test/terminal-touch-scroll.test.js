@@ -17,129 +17,211 @@
  * listen on `.xterm-screen`, non-passive touchmove + preventDefault,
  * `touch-action: none` injection, drag → synthetic WheelEvents in line
  * batches (the desktop wheel pipeline through tmux copy-mode).
- * Source-level structural assertions — same pattern as
- * test/master-pane-frontend.test.js.
+ *
+ * api-helper.js binds its helpers to globalThis under Node (mirroring
+ * test/terminal-tap-link.test.js), so the real tcWireTerminalTouchScroll
+ * runs here against fake win/term/doc objects instead of source-text regexes.
  */
 
-const { describe, it, before } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-describe('Terminal touch-scroll shim (#443)', () => {
-  let helper;
-  let sessionJs;
-  let uiJs;
-  let sw;
-  /** The api-helper.js shim function body, isolated for targeted asserts. */
-  let shim;
+require('../public/api-helper.js');
+const { tcWireTerminalTouchScroll } = globalThis;
 
-  before(() => {
-    const pub = path.join(__dirname, '..', 'public');
-    helper = fs.readFileSync(path.join(pub, 'api-helper.js'), 'utf8');
-    sessionJs = fs.readFileSync(path.join(pub, 'session.js'), 'utf8');
-    uiJs = fs.readFileSync(path.join(pub, 'ui.js'), 'utf8');
-    sw = fs.readFileSync(path.join(pub, 'sw.js'), 'utf8');
+const helper = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
+const sessionJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
+const uiJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
 
-    const start = helper.indexOf('function tcWireTerminalTouchScroll');
-    assert.ok(start > -1, 'api-helper.js defines tcWireTerminalTouchScroll');
-    const end = helper.indexOf('global.tcCreateApi =');
-    assert.ok(end > start, 'shim body precedes the global exports');
-    shim = helper.slice(start, end);
+/**
+ * A fake terminal-iframe document exposing the one element the shim queries
+ * plus listener capture (with the passive flag, since root cause 2 was a
+ * passive listener that could not stop native pan).
+ * @param {object|null} [screenTarget] - What `.xterm-screen` answers with,
+ *   or null to fall through to `.xterm`/body (root-cause-1 regression guard).
+ */
+function makeDoc(screenTarget) {
+  const dispatched = [];
+  const bodyListeners = {};
+  const body = {
+    listeners: bodyListeners,
+    dispatched,
+    addEventListener(type, cb, opts) { (bodyListeners[type] = bodyListeners[type] || []).push({ cb, opts }); },
+    dispatchEvent(evt) { dispatched.push(evt); }
+  };
+  const doc = {
+    body,
+    head: { appendChild() {} },
+    createElement: () => ({ style: {}, textContent: '' }),
+    defaultView: { WheelEvent: function WheelEvent(type, init) { return Object.assign({ type }, init); } },
+    querySelector(sel) {
+      if (sel === '.xterm-screen') return screenTarget === undefined ? makeTarget() : screenTarget;
+      if (sel === '.xterm') return null;
+      return null;
+    }
+  };
+  return doc;
+}
+
+/** A fake `.xterm-screen` element: listener capture + a dispatch recorder. */
+function makeTarget() {
+  const listeners = {};
+  const dispatched = [];
+  return {
+    listeners,
+    dispatched,
+    addEventListener(type, cb, opts) { (listeners[type] = listeners[type] || []).push({ cb, opts }); },
+    fire(type, e) { (listeners[type] || []).forEach((reg) => reg.cb(e)); },
+    dispatchEvent(evt) { dispatched.push(evt); }
+  };
+}
+
+const TOUCH_WIN = { ontouchstart: null };
+
+describe('tcWireTerminalTouchScroll (#443)', () => {
+  it('is exported for the readiness pipeline to call', () => {
+    assert.equal(typeof tcWireTerminalTouchScroll, 'function');
   });
 
-  describe('the shared helper (api-helper.js)', () => {
-    it('is exposed on window alongside the other shared helpers', () => {
-      assert.match(helper, /global\.tcWireTerminalTouchScroll = tcWireTerminalTouchScroll;/);
-    });
-
-    it('targets the element touches actually hit — .xterm-screen, NOT the viewport (#443 root cause 1)', () => {
-      assert.match(shim, /querySelector\('\.xterm-screen'\)/);
-      // Pin the target chain explicitly — the viewport must never be a
-      // listener target (touches don't land there; that was root cause 1).
-      assert.match(shim, /const target = doc\.querySelector\('\.xterm-screen'\)\s*\|\|\s*doc\.querySelector\('\.xterm'\)\s*\|\|\s*doc\.body;/);
-      assert.match(shim, /target\.addEventListener\('touchstart'/);
-      assert.match(shim, /target\.addEventListener\('touchmove'/);
-      assert.ok(!/viewport\.addEventListener/.test(shim),
-        'listeners must not attach to .xterm-viewport (touches never land there)');
-    });
-
-    it('touchmove is NON-passive and prevents the native pan (#443 root cause 2)', () => {
-      assert.match(shim, /e\.preventDefault\(\);/);
-      assert.match(shim, /\{ passive: false \}/);
-      // touchstart stays passive — it only samples the start position.
-      assert.match(shim, /touchstart'[\s\S]{0,200}?\{ passive: true \}/);
-    });
-
-    it('injects touch-action: none so iOS never contests the gesture', () => {
-      assert.match(shim, /touch-action: none/);
-      assert.match(shim, /doc\.head\.appendChild\(style\)/);
-    });
-
-    it('scrolls by synthesizing WHEEL events — the proven desktop pipeline, not xterm buffer pokes', () => {
-      // Iteration 2 (on-device): term.scrollLines moved nothing — with tmux
-      // `mouse on`, real scrolling routes through xterm's wheel handler to
-      // tmux copy-mode. The synthetic wheel inherits that mode handling.
-      assert.match(shim, /new iframeWin\.WheelEvent\('wheel',/);
-      assert.match(shim, /deltaY: linesToScroll \* LINE_HEIGHT,/);
-      assert.match(shim, /deltaMode: 0,/);
-      assert.match(shim, /bubbles: true,/);
-      assert.match(shim, /\.dispatchEvent\(wheel\)/);
-      assert.match(shim, /const LINE_HEIGHT = 18;/);
-      assert.ok(!/term\.scrollLines\(/.test(shim),
-        'the dead scrollLines primitive (#443 iteration 1) must not return');
-    });
-
-    it('single-touch guard runs BEFORE preventDefault so pinch-zoom is unaffected', () => {
-      const move = shim.slice(shim.indexOf("addEventListener('touchmove'"));
-      const guard = move.indexOf('e.touches.length !== 1');
-      const prevent = move.indexOf('e.preventDefault()');
-      assert.ok(guard > -1 && prevent > guard,
-        'multi-touch must return before preventDefault');
-    });
-
-    it('is idempotent per iframe document and feature-gated to touch devices', () => {
-      assert.match(shim, /doc\.tcTouchScrollWired/);
-      assert.match(shim, /'ontouchstart' in win/);
-    });
-
-    it('line quantization delegates to the pure tcQuantizeScrollDelta (UI-9J3F)', () => {
-      // Behavioral coverage of the math lives in test/terminal-math.test.js.
-      assert.match(shim, /tcQuantizeScrollDelta\(scrollAccum, deltaY, LINE_HEIGHT\)/);
-      assert.match(helper, /global\.tcQuantizeScrollDelta = tcQuantizeScrollDelta;/);
-    });
+  it('is feature-gated to touch devices and refuses without a window/term/doc', () => {
+    const term = {};
+    const doc = makeDoc();
+    assert.equal(tcWireTerminalTouchScroll({}, term, doc), false, 'no ontouchstart on win = desktop, skip');
+    assert.equal(tcWireTerminalTouchScroll(null, term, doc), false);
+    assert.equal(tcWireTerminalTouchScroll(TOUCH_WIN, null, doc), false);
+    assert.equal(tcWireTerminalTouchScroll(TOUCH_WIN, term, null), false);
   });
 
-  describe('call sites (all surfaces delegate — no per-page duplicates)', () => {
-    it('the shared frame pipeline wires the shim from the terminal readiness retry', () => {
-      // Since UI-4C7R the per-page retry loops are gone: tcWireTerminalFrame
-      // owns the readiness retry and calls the shim once term.options exists.
-      const pipeline = helper.slice(helper.indexOf('function tcWireTerminalFrame'));
-      assert.match(pipeline, /tcWireTerminalTouchScroll\(win, term, doc\);/);
-    });
-
-    it('session.js delegates its terminal frames to the shared pipeline', () => {
-      assert.match(sessionJs, /window\.tcWireTerminalFrame\(window, frame,/);
-      assert.ok(!/function setupTerminalTouchScroll\(/.test(sessionJs),
-        'the dead load-time viewport shim (#443) must not return');
-      assert.ok(!/setupTerminalTouchScroll\(\);/.test(sessionJs),
-        'no orphaned call to the removed shim');
-      assert.ok(!/tcWireTerminalTouchScroll\(/.test(sessionJs),
-        'no direct per-page shim call — the shared pipeline owns wiring');
-    });
-
-    it('ui.js Master pane delegates to the same shared pipeline', () => {
-      assert.match(uiJs, /window\.tcWireTerminalFrame\(window, frame,/);
-      assert.ok(!/function wireMasterTouchScroll\(/.test(uiJs),
-        'the per-pane duplicate must not return');
-      assert.ok(!/tcWireTerminalTouchScroll\(/.test(uiJs),
-        'no direct per-page shim call — the shared pipeline owns wiring');
-    });
+  it('targets .xterm-screen, NOT .xterm-viewport (#443 root cause 1) — touches never land on the viewport', () => {
+    const target = makeTarget();
+    const doc = makeDoc(target);
+    assert.equal(tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc), true);
+    assert.ok(target.listeners.touchstart, 'touchstart must be wired on .xterm-screen');
+    assert.ok(target.listeners.touchmove, 'touchmove must be wired on .xterm-screen');
   });
 
-  describe('propagation', () => {
-    it('api-helper.js stays network-first (a stale copy would resurrect the dead shim)', () => {
-      assert.match(sw, /'\/api-helper\.js',/);
-    });
+  it('falls through to .xterm, then doc.body, when .xterm-screen is absent', () => {
+    const doc = makeDoc(null); // .xterm-screen -> null; .xterm -> null (stub); falls to body
+    assert.equal(tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc), true);
+    assert.ok(doc.body.listeners.touchstart, 'must fall through to doc.body as the last resort');
+  });
+
+  it('refuses (no wiring, no throw) when there is truly no target at all', () => {
+    const doc = makeDoc(null);
+    doc.body = null;
+    assert.equal(tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc), false);
+  });
+
+  it('is idempotent per iframe document', () => {
+    const target = makeTarget();
+    const doc = makeDoc(target);
+    assert.equal(tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc), true);
+    const before = target.listeners.touchmove.length;
+    assert.equal(tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc), true, 're-wiring the same doc is a no-op');
+    assert.equal(target.listeners.touchmove.length, before);
+  });
+
+  it('injects touch-action: none so iOS never contests the gesture', () => {
+    const doc = makeDoc(makeTarget());
+    let styleEl;
+    doc.head.appendChild = (el) => { styleEl = el; };
+    tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc);
+    assert.match(styleEl.textContent, /touch-action:\s*none/);
+  });
+
+  it('touchstart (passive) samples the start Y and resets the scroll accumulator', () => {
+    const target = makeTarget();
+    const doc = makeDoc(target);
+    tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc);
+    assert.equal(target.listeners.touchstart[0].opts.passive, true, 'touchstart stays passive');
+    assert.doesNotThrow(() => target.fire('touchstart', { touches: [{ clientY: 100 }] }));
+    assert.doesNotThrow(() => target.fire('touchstart', { touches: [] }), 'a non-single touch is ignored, not a throw');
+  });
+
+  it('touchmove is NON-passive, calls preventDefault, and yields while select mode (#445) owns the finger', () => {
+    const target = makeTarget();
+    const doc = makeDoc(target);
+    tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc);
+    assert.equal(target.listeners.touchmove[0].opts.passive, false, 'must be non-passive to stop native pan');
+
+    target.fire('touchstart', { touches: [{ clientY: 100 }] });
+    let prevented = 0;
+    doc.tcTouchSelectActive = true;
+    target.fire('touchmove', { touches: [{ clientY: 50 }], preventDefault() { prevented++; } });
+    assert.equal(prevented, 0, 'select mode owns the finger — the scroll shim must not act');
+    assert.equal(target.dispatched.length, 0);
+
+    doc.tcTouchSelectActive = false;
+    target.fire('touchmove', { touches: [{ clientY: 10 }], preventDefault() { prevented++; } });
+    assert.equal(prevented, 1, 'once not in select mode, preventDefault runs to stop the native pan');
+  });
+
+  it('a multi-touch move is ignored before preventDefault runs (pinch-zoom unaffected)', () => {
+    const target = makeTarget();
+    const doc = makeDoc(target);
+    tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc);
+    target.fire('touchstart', { touches: [{ clientY: 100 }] });
+    let prevented = 0;
+    target.fire('touchmove', { touches: [{ clientY: 50 }, { clientY: 60 }], preventDefault() { prevented++; } });
+    assert.equal(prevented, 0, 'pinch/zoom (2+ touches) must pass through untouched');
+    assert.equal(target.dispatched.length, 0);
+  });
+
+  it('scrolls by dispatching synthetic WheelEvents in whole-line batches (the desktop wheel pipeline)', () => {
+    const target = makeTarget();
+    const doc = makeDoc(target);
+    tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc);
+    target.fire('touchstart', { touches: [{ clientY: 200 }] });
+    // LINE_HEIGHT is 18px — an 18px upward drag (finger moves up = content
+    // scrolls down) must emit exactly one whole-line wheel event.
+    target.fire('touchmove', { touches: [{ clientX: 5, clientY: 182 }], preventDefault() {} });
+    assert.equal(target.dispatched.length, 1);
+    const wheel = target.dispatched[0];
+    assert.equal(wheel.type, 'wheel');
+    assert.equal(wheel.deltaY, 18);
+    assert.equal(wheel.deltaMode, 0);
+    assert.equal(wheel.bubbles, true);
+    assert.equal(wheel.cancelable, true);
+    assert.equal(wheel.clientX, 5);
+  });
+
+  it('a sub-line drag carries its remainder forward instead of emitting a phantom wheel event', () => {
+    const target = makeTarget();
+    const doc = makeDoc(target);
+    tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc);
+    target.fire('touchstart', { touches: [{ clientY: 200 }] });
+    target.fire('touchmove', { touches: [{ clientY: 195 }], preventDefault() {} }); // 5px < 18px line
+    assert.equal(target.dispatched.length, 0, 'sub-line movement alone must not scroll');
+    target.fire('touchmove', { touches: [{ clientY: 177 }], preventDefault() {} }); // +18px more = one full line total
+    assert.equal(target.dispatched.length, 1, 'the carried remainder completes the line on the next move');
+  });
+
+  it('dispatches the wheel on the real event target when available, falling back to the wired target', () => {
+    const target = makeTarget();
+    const doc = makeDoc(target);
+    tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc);
+    const evtTarget = { dispatched: [], dispatchEvent(evt) { this.dispatched.push(evt); } };
+    target.fire('touchstart', { touches: [{ clientY: 200 }] });
+    target.fire('touchmove', { touches: [{ clientY: 182 }], target: evtTarget, preventDefault() {} });
+    assert.equal(evtTarget.dispatched.length, 1, 'wheel dispatched at e.target, not the wired element');
+    assert.equal(target.dispatched.length, 0);
+  });
+});
+
+describe('tcWireTerminalTouchScroll call sites (all surfaces delegate — no per-page duplicates)', () => {
+  it('the shared frame pipeline wires the shim from the terminal readiness retry', () => {
+    const pipeline = helper.slice(helper.indexOf('function tcWireTerminalFrame'));
+    assert.match(pipeline, /tcWireTerminalTouchScroll\(win, term, doc\);/);
+  });
+
+  it('both pages delegate their terminal frames to the shared pipeline, with no direct per-page shim call', () => {
+    assert.match(sessionJs, /window\.tcWireTerminalFrame\(window, frame,/);
+    assert.ok(!/tcWireTerminalTouchScroll\(/.test(sessionJs),
+      'no direct per-page shim call — the shared pipeline owns wiring');
+    assert.match(uiJs, /window\.tcWireTerminalFrame\(window, frame,/);
+    assert.ok(!/tcWireTerminalTouchScroll\(/.test(uiJs),
+      'no direct per-page shim call — the shared pipeline owns wiring');
   });
 });

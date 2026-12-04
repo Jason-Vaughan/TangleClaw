@@ -24,8 +24,13 @@
  * temporary files and fixtures; any could be a source read.
  *
  * Every reader falls in one class, first match wins:
- *   - LIFT: it requires `test/helpers/lift.js`, which runs a shipped browser
- *     function from its text. Kept: it is how `public/` is tested in node.
+ *   - LIFT: it requires `test/helpers/lift.js` (brace-matched extraction),
+ *     `test/_api-helper-globals.js` (a `vm.runInContext` load of the whole
+ *     file), `node:vm`/`vm` directly, or a `public/*.js` file directly
+ *     (its IIFE binds to `globalThis` when `window` is absent, so a plain
+ *     `require()` runs it) — any of which RUNS a shipped function from its
+ *     text rather than asserting about the text itself. Kept: it is how
+ *     `public/` is tested in node.
  *   - REGEX-OF-BEHAVIOUR: it reads at least one named product code file (a
  *     `.js` file, or a `bin/` command, which is node with no extension).
  *     Split by RUNTIME PROOF, read from the require graph of every test file
@@ -124,6 +129,49 @@ function isCode(abs, root) {
 }
 
 /**
+ * Every identifier this file's text assigns, directly or derived through a
+ * `path.join`/`path.resolve` of another such identifier, from a temp-repo
+ * fixture constructor: `fs.mkdtempSync(` (the standard scratch-dir pattern)
+ * or `initRepo(` (`test/_temp-repo.js`'s fixture-repo constructor, itself
+ * built on mkdtemp). Both hand back a throwaway directory a test populates
+ * with its OWN fixture files, which can share a real source file's exact
+ * name (`server.js`, `package.json`) with none of its content. The
+ * assignment need not be a declaration (`let root;` then `root = ...` later
+ * is the common shape here) — any `id = <expr>` counts.
+ *
+ * @param {string} text - The file's full source.
+ * @returns {Set<string>}
+ */
+function tempRepoRoots(text) {
+  const assign = /\b([A-Za-z_$][\w$]*)\s*=\s*(?!=)([^;]+);/g;
+  const rhsOf = new Map();
+  let m;
+  while ((m = assign.exec(text)) !== null) if (!rhsOf.has(m[1])) rhsOf.set(m[1], m[2]);
+  const found = new Set();
+  for (const [id, rhs] of rhsOf) if (/\b(?:mkdtempSync|initRepo)\s*\(/.test(rhs)) found.add(id);
+  for (let pass = 0; pass < 3; pass++) {
+    for (const [id, rhs] of rhsOf) {
+      if (found.has(id)) continue;
+      const join = /^path\.(?:join|resolve)\(\s*([A-Za-z_$][\w$]*)\b/.exec(rhs);
+      if (join && found.has(join[1])) found.add(id);
+    }
+  }
+  return found;
+}
+
+/**
+ * Whether a `path.join()`/`path.resolve()` first argument names a temp-repo
+ * fixture root. @see tempRepoRoots
+ * @param {string} id - The argument, as source text.
+ * @param {string} text - The file's full source.
+ * @returns {boolean}
+ */
+function isTempRepoRoot(id, text) {
+  if (!/^[A-Za-z_$][\w$]*$/.test(id)) return false; // not a bare identifier
+  return tempRepoRoots(text).has(id);
+}
+
+/**
  * The source reads in one test file.
  *
  * @param {ReturnType<typeof graphLib.scanFile>} scan - The walker's scan of the file
@@ -162,17 +210,30 @@ function readsOf(scan, io) {
     const lit = graphLib.literalOf(a);
     const join = /^path\.(?:join|resolve)\(/.exec(a);
     const resolveReq = /^require\.resolve\(\s*(['"])((?:\\.|(?!\1).)*)\1\s*\)$/.exec(a);
+    let joinArgs = null;
     if (lit !== null) {
       r = { resolved: path.resolve(root, lit), bounded: true }; // tests run from the root, so a relative read is root-relative
     } else if (join) {
-      r = graphLib.resolveJoin(graphLib.splitArgs(graphLib.mask(a), a, join[0].length - 1).args, roots);
+      joinArgs = graphLib.splitArgs(graphLib.mask(a), a, join[0].length - 1).args;
+      r = graphLib.resolveJoin(joinArgs, roots);
     } else if (resolveReq && /^\.\.?\//.test(resolveReq[2])) {
       const f = graphLib.resolveFile(path.resolve(path.dirname(scan.file), resolveReq[2]), io);
       if (f) r = { resolved: f, bounded: true };
     } else if (roots.has(a)) {
       r = { resolved: roots.get(a), bounded: !io.isDir(roots.get(a)) };
     }
-    if (!r) { opaque.push({ line, arg: shown(args[0]) }); continue; }
+    if (!r) {
+      // A path.join() whose first segment is a temp-repo fixture root (a
+      // mkdtemp'd scratch dir, or a path initRepo() handed back) reads a
+      // FIXTURE under a name that happens to match a real source file
+      // (`path.join(work, 'server.js')` inside a throwaway git repo) — never
+      // product source, so it is excluded outright rather than left to swell
+      // the opaque count as if it were a genuine ambiguity worth a look.
+      if (!(joinArgs && joinArgs.length > 0 && isTempRepoRoot(joinArgs[0], text))) {
+        opaque.push({ line, arg: shown(args[0]) });
+      }
+      continue;
+    }
     if (!isSource(r.resolved, root)) continue;
     if (r.bounded) { if (!files.has(r.resolved)) files.set(r.resolved, { line, path: r.resolved }); } else dirs.push({ line, dir: r.resolved });
   }
@@ -272,6 +333,7 @@ function triage(ctx) {
   const rel = (abs) => path.relative(root, abs) || '.';
   const graph = graphLib.buildGraph(ctx.tests, ctx.graphIo);
   const lift = path.join(root, 'test', 'helpers', 'lift.js');
+  const apiHelperGlobals = path.join(root, 'test', '_api-helper-globals.js');
   const found = new Map();
   const readBy = new Map();
   const opaque = [];
@@ -288,7 +350,18 @@ function triage(ctx) {
   for (const t of ctx.tests) {
     const r = found.get(t);
     if (!r) continue;
-    const lifts = graph.get(t).requires.some((q) => q.resolved === lift);
+    // LIFT also covers running a shipped file through `node:vm` — directly,
+    // or via `test/_api-helper-globals.js`'s own `vm.runInContext` — not just
+    // `test/helpers/lift.js`'s brace-matched extraction; and a DIRECT
+    // `require('../public/x.js')` (`test/terminal-tap-link.test.js`'s own
+    // convention: `public/*.js`'s IIFE binds to `globalThis` when `window`
+    // is absent, so plain `require()` executes the real functions). All
+    // four run the real code rather than asserting about its source
+    // text (#3490).
+    const reqs = graph.get(t).requires;
+    const lifts = reqs.some((q) => q.resolved === lift || q.resolved === apiHelperGlobals
+      || (q.kind === 'bare' && (q.request === 'vm' || q.request === 'node:vm'))
+      || (q.resolved && q.resolved.startsWith(path.join(root, 'public') + path.sep)));
     if (!lifts && r.files.length === 0 && r.sweeps.length === 0) continue;
     const js = r.files.map((f) => f.path).filter((p) => isCode(p, root));
     const cls = lifts ? 'lift' : js.length > 0 ? 'regex' : 'guard';

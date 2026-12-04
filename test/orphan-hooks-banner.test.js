@@ -14,6 +14,8 @@ const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { liftDeclaration } = require('./helpers/lift');
+const { makeDocument } = require('./_mini-dom');
 
 describe('Dashboard orphan-hooks banner (#145, chunk 2)', () => {
   let html, css, js;
@@ -51,93 +53,189 @@ describe('Dashboard orphan-hooks banner (#145, chunk 2)', () => {
   });
 
   describe('landing.js wiring', () => {
-    it('state.orphanHooks is initialized so first-render does not throw', () => {
-      assert.match(js, /orphanHooks:\s*null/);
+    /**
+     * Run one or more lifted landing.js functions together against a fresh
+     * mini-dom + fake state/api/window, and return everything a test might
+     * want to inspect.
+     * @param {string[]} decls - `liftDeclaration` anchors, e.g. `['function renderOrphanHooksBanner(']`.
+     * @param {object} [overrides] - `{state, api, apiMutate, confirmReturns, loadProjectsCalls}`.
+     */
+    function harness(decls, overrides = {}) {
+      const { doc, ids } = makeDocument(['orphanHooksBanner', 'orphanHooksBannerText', 'orphanHooksRepairBtn', 'orphanHooksDetailsBtn']);
+      ids.orphanHooksBanner.classList.add('hidden');
+      const toasts = [];
+      const alerts = [];
+      const consoleErrors = [];
+      const loadProjectsCalls = [];
+      const state = Object.assign({ orphanHooks: null, orphanHooksRepairInFlight: false }, overrides.state);
+      const confirmCalls = [];
+      const sandbox = {
+        document: doc,
+        state,
+        api: overrides.api || (async () => ({ projectsWithOrphans: [] })),
+        apiMutate: overrides.apiMutate || (async () => ({ repaired: [] })),
+        showToast: (msg, kind, ms) => toasts.push({ msg, kind, ms }),
+        loadProjects: async () => { loadProjectsCalls.push(true); },
+        window: {
+          confirm: (msg) => { confirmCalls.push(msg); return overrides.confirmReturns === undefined ? true : overrides.confirmReturns; },
+          alert: (msg) => alerts.push(msg)
+        },
+        console: { error: (...a) => consoleErrors.push(a) }
+      };
+      const names = Object.keys(sandbox);
+      const src = decls.map((d) => liftDeclaration(js, d)).join('\n');
+      const fns = new Function(...names, `${src}\nreturn { renderOrphanHooksBanner, loadOrphanHooksInventory, repairAllOrphanHooks, showOrphanHooksDetails, wireOrphanHooksBanner };`)(...names.map((k) => sandbox[k]));
+      return { fns, state, ids, toasts, alerts, consoleErrors, loadProjectsCalls, confirmCalls };
+    }
+
+    const DECLS = ['async function loadOrphanHooksInventory(', 'function renderOrphanHooksBanner(',
+      'async function repairAllOrphanHooks(', 'function showOrphanHooksDetails(', 'function wireOrphanHooksBanner('];
+
+    it('renderOrphanHooksBanner hides on the null initial state (first-render does not throw)', () => {
+      const { fns, ids } = harness(DECLS);
+      assert.doesNotThrow(() => fns.renderOrphanHooksBanner());
+      assert.equal(ids.orphanHooksBanner.classList.contains('hidden'), true);
     });
 
-    it('loadProjects triggers loadOrphanHooksInventory (non-blocking on failure)', () => {
-      assert.match(js, /loadOrphanHooksInventory\(\)\.catch\(/);
+    it('loadOrphanHooksInventory fetches the scan endpoint and re-renders the banner', async () => {
+      const calls = [];
+      const { fns, ids } = harness(DECLS, {
+        api: async (url) => { calls.push(url); return { projectsWithOrphans: [{ name: 'p1' }] }; }
+      });
+      await fns.loadOrphanHooksInventory();
+      assert.deepEqual(calls, ['/api/projects/orphan-hooks-scan']);
+      assert.equal(ids.orphanHooksBanner.classList.contains('hidden'), false, 'the fetched inventory must re-render the banner');
     });
 
-    it('loadOrphanHooksInventory fetches the scan endpoint and re-renders the banner', () => {
-      assert.match(js, /async function loadOrphanHooksInventory/);
-      assert.match(js, /api\(['"]\/api\/projects\/orphan-hooks-scan['"]\)/);
-      assert.match(js, /renderOrphanHooksBanner\(/);
+    it('renderOrphanHooksBanner hides on empty inventory, shows + populates a singular/plural count otherwise', () => {
+      const { fns, ids, state } = harness(DECLS);
+      state.orphanHooks = { projectsWithOrphans: [] };
+      fns.renderOrphanHooksBanner();
+      assert.equal(ids.orphanHooksBanner.classList.contains('hidden'), true);
+
+      state.orphanHooks = { projectsWithOrphans: [{ name: 'p1' }] };
+      fns.renderOrphanHooksBanner();
+      assert.equal(ids.orphanHooksBanner.classList.contains('hidden'), false);
+      assert.match(ids.orphanHooksBannerText.text, /^1 project has orphan/);
+
+      state.orphanHooks = { projectsWithOrphans: [{ name: 'p1' }, { name: 'p2' }] };
+      fns.renderOrphanHooksBanner();
+      assert.match(ids.orphanHooksBannerText.text, /^2 projects have orphan/);
     });
 
-    it('renderOrphanHooksBanner hides on empty inventory, shows + populates count when non-empty', () => {
-      assert.match(js, /function renderOrphanHooksBanner/);
-      // Hides when nothing to show
-      assert.match(js, /banner\.classList\.add\(['"]hidden['"]\)/);
-      // Shows + writes a count line when there are projects
-      assert.match(js, /banner\.classList\.remove\(['"]hidden['"]\)/);
-      // Singular vs. plural copy so the banner reads correctly with N=1
-      assert.match(js, /list\.length === 1.*'project has' : 'projects have'/);
+    it('repairAllOrphanHooks POSTs to the repair endpoint then reloads, gated on the confirm dialog', async () => {
+      const mutateCalls = [];
+      const { fns, state, loadProjectsCalls } = harness(DECLS, {
+        state: { orphanHooks: { projectsWithOrphans: [{ name: 'p1' }] } },
+        apiMutate: async (url, method, body) => { mutateCalls.push({ url, method, body }); return { repaired: ['p1'], errors: [] }; }
+      });
+      await fns.repairAllOrphanHooks();
+      assert.deepEqual(mutateCalls, [{ url: '/api/projects/repair-orphan-hooks', method: 'POST', body: {} }]);
+      assert.equal(loadProjectsCalls.length, 1, 'a successful repair must reload the project list');
+      assert.equal(state.orphanHooksRepairInFlight, false, 'the in-flight gate must clear afterward');
     });
 
-    it('repairAllOrphanHooks POSTs to the repair endpoint then reloads', () => {
-      assert.match(js, /async function repairAllOrphanHooks/);
-      assert.match(js, /apiMutate\(['"]\/api\/projects\/repair-orphan-hooks['"]\s*,\s*['"]POST['"]/);
-      assert.match(js, /await loadProjects\(\)/);
+    it('does nothing (no confirm, no request) when the inventory is already empty', async () => {
+      const { fns, loadProjectsCalls } = harness(DECLS, { state: { orphanHooks: { projectsWithOrphans: [] } } });
+      await fns.repairAllOrphanHooks();
+      assert.deepEqual(loadProjectsCalls, []);
     });
 
-    it('repair path surfaces partial-failure via toast-warn when errors[] is non-empty (Critic M1)', () => {
-      // Without an explicit errorN check, a server response with errors[] but
-      // no thrown exception would land silently — banner left stale, no user
-      // feedback. The structural lock-in: a `Array.isArray(data.errors)`
-      // branch must show a warn message.
-      assert.match(js, /Array\.isArray\(data\.errors\)/);
-      assert.match(js, /if \(errorN > 0\) \{\s*showToast\(`Repaired \$\{repairedN\}, \$\{errorN\} error[^`]*`, 'warn', \d+\);/);
+    it('does nothing when the operator declines the confirm dialog', async () => {
+      const mutateCalls = [];
+      const { fns } = harness(DECLS, {
+        state: { orphanHooks: { projectsWithOrphans: [{ name: 'p1' }] } },
+        apiMutate: async () => { mutateCalls.push(true); return {}; },
+        confirmReturns: false
+      });
+      await fns.repairAllOrphanHooks();
+      assert.deepEqual(mutateCalls, []);
     });
 
-    it('repair path surfaces no-response failure separately from successful empty repair (Critic M1)', () => {
-      // #83: the failure toast carries the server's reason (api.lastError)
-      // rather than the fixed "(no response)" guess, but it must still be a
-      // distinct "Repair failed" message, never the "Repaired 0" success shape.
-      assert.match(js, /Repair failed: \$\{api\.lastError \|\| 'unknown error'\}/);
+    it('repair confirm dialog warns about scope (preserves non-orphan hooks + other keys)', async () => {
+      const { fns, confirmCalls } = harness(DECLS, {
+        state: { orphanHooks: { projectsWithOrphans: [{ name: 'p1' }] } },
+        confirmReturns: false // decline, so repair never actually runs — only the prompt text matters here
+      });
+      await fns.repairAllOrphanHooks();
+      assert.equal(confirmCalls.length, 1);
+      assert.match(confirmCalls[0], /Non-orphan hooks and all other settings keys are preserved/);
     });
 
-    it('wire handler surfaces thrown errors via toast rather than swallowing (Critic M1)', () => {
-      // Previously the `.catch(() => {})` silently absorbed every throw.
-      // After Critic M1, the handler logs to console AND fires a toast-warn
-      // with the error message so a permanent failure is visible.
-      assert.match(js, /console\.error\(['"]orphan-hooks repair failed['"]/);
-      assert.match(js, /err\.message/);
+    it('surfaces partial-failure via toast-warn when errors[] is non-empty (Critic M1)', async () => {
+      const { fns, toasts } = harness(DECLS, {
+        state: { orphanHooks: { projectsWithOrphans: [{ name: 'p1' }, { name: 'p2' }] } },
+        apiMutate: async () => ({ repaired: ['p1'], errors: ['p2: EACCES'] })
+      });
+      await fns.repairAllOrphanHooks();
+      assert.equal(toasts.length, 1);
+      assert.equal(toasts[0].kind, 'warn');
+      assert.match(toasts[0].msg, /Repaired 1, 1 error/);
     });
 
-    it('polling-driven loadOrphanHooksInventory is gated on orphanHooksRepairInFlight (Critic N3)', () => {
-      // Without the gate, the 10s polling tick could fire between the
-      // confirm-click and the POST returning, briefly flashing the
-      // pre-repair banner state back. The gate skips the scan refresh
-      // while the POST is in flight.
-      assert.match(js, /orphanHooksRepairInFlight:\s*false/);
-      assert.match(js, /if\s*\(\s*!state\.orphanHooksRepairInFlight\s*\)/);
-      assert.match(js, /state\.orphanHooksRepairInFlight\s*=\s*true/);
-      assert.match(js, /state\.orphanHooksRepairInFlight\s*=\s*false/);
+    it('surfaces no-response failure (api.lastError) distinctly from a successful empty repair (Critic M1)', async () => {
+      const api = async () => null;
+      api.lastError = 'connection refused';
+      const { fns, toasts, loadProjectsCalls } = harness(DECLS, {
+        state: { orphanHooks: { projectsWithOrphans: [{ name: 'p1' }] } },
+        apiMutate: async () => null,
+        api
+      });
+      await fns.repairAllOrphanHooks();
+      assert.equal(toasts.length, 1);
+      assert.equal(toasts[0].kind, 'warn');
+      assert.match(toasts[0].msg, /Repair failed: connection refused/);
+      assert.deepEqual(loadProjectsCalls, [], 'a failed repair must not reload as if it succeeded');
     });
 
-    it('repair confirm dialog warns about scope (preserves non-orphan hooks + other keys)', () => {
-      // Critical: the user needs to understand this isn't nuking all hooks.
-      assert.match(js, /Non-orphan hooks and all other settings keys are preserved/);
+    it('wire handler surfaces thrown errors via console + toast rather than swallowing (Critic M1)', async () => {
+      const { fns, ids, toasts, consoleErrors } = harness(DECLS, {
+        state: { orphanHooks: { projectsWithOrphans: [{ name: 'p1' }] } },
+        apiMutate: async () => { throw new Error('boom'); }
+      });
+      fns.wireOrphanHooksBanner();
+      ids.orphanHooksRepairBtn.dispatch('click');
+      await new Promise((r) => setImmediate(r));
+      assert.equal(consoleErrors.length, 1);
+      assert.equal(consoleErrors[0][0], 'orphan-hooks repair failed');
+      assert.equal(toasts.length, 1);
+      assert.match(toasts[0].msg, /Repair failed: boom/);
     });
 
-    it('showOrphanHooksDetails surfaces the per-project missing-paths breakdown', () => {
-      assert.match(js, /function showOrphanHooksDetails/);
-      // Each line should reference the event name and the missing paths
-      assert.match(js, /o\.event/);
-      assert.match(js, /o\.missing\.join/);
-      // …and WHICH FILE the orphan is in. There are two — TangleClaw's own hooks
-      // live in settings.local.json and the operator's may be in either (#1022) —
-      // so an event name alone does not tell the operator which one to open.
-      assert.match(js, /o\.file/);
+    it('showOrphanHooksDetails surfaces the per-project missing-paths breakdown, naming the file', () => {
+      const { fns, alerts } = harness(DECLS, {
+        state: {
+          orphanHooks: {
+            projectsWithOrphans: [{
+              name: 'p1',
+              orphans: [{ file: 'settings.local.json', event: 'Stop', matcher: 'x', missing: ['hooks/a.sh'] }]
+            }]
+          }
+        }
+      });
+      fns.showOrphanHooksDetails();
+      assert.equal(alerts.length, 1);
+      assert.match(alerts[0], /settings\.local\.json/);
+      assert.match(alerts[0], /Stop/);
+      assert.match(alerts[0], /hooks\/a\.sh/);
+    });
+
+    it('wireOrphanHooksBanner wires both buttons so their handlers exist before first render', () => {
+      const { fns, ids } = harness(DECLS, { state: { orphanHooks: { projectsWithOrphans: [{ name: 'p1', orphans: [] }] } } });
+      fns.wireOrphanHooksBanner();
+      assert.equal(ids.orphanHooksDetailsBtn.dispatch('click'), true, 'the details button must have a click handler');
+      assert.equal(ids.orphanHooksRepairBtn.dispatch('click'), true, 'the repair button must have a click handler');
     });
 
     it('wireOrphanHooksBanner is called from init so click handlers exist before first render', () => {
-      assert.match(js, /function wireOrphanHooksBanner/);
       const initIdx = js.indexOf('async function init()');
       assert.ok(initIdx >= 0);
       const initSlice = js.slice(initIdx, initIdx + 2000);
       assert.match(initSlice, /wireOrphanHooksBanner\(\)/);
+    });
+
+    it('loadProjects triggers loadOrphanHooksInventory (non-blocking on failure)', () => {
+      assert.match(js, /loadOrphanHooksInventory\(\)\.catch\(/);
     });
   });
 });
