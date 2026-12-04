@@ -2996,11 +2996,17 @@
       return `<span class="v6-chat-release-hold">${pill}<button type="button" id="v6ChatReleaseHold" class="btn btn-secondary btn-small v6-chat-release-btn"
         title="Release this lane's HOLD" aria-label="Release Hold"${pending ? ' disabled' : ''}>⏵ Release Hold</button>${result}</span>`;
     }
-    // The confirmation names the exact set it will release (#3464 review),
-    // which the controller re-checks against a fresh read before sending.
-    const named = control.confirmFor && Array.isArray(control.confirmFor.holdIds) ? control.confirmFor.holdIds.length : holds;
+    // The confirmation names the exact set it will release, by id and state
+    // generation (#3464 review), which the controller re-checks against a
+    // fresh read before sending: a same-count swap or a generation-only move
+    // reads differently on screen, not only inside the check.
+    const snap = control.confirmFor && Array.isArray(control.confirmFor.holdIds)
+      ? control.confirmFor : { holdIds: [...new Set(a.activeHoldIds.map(String))].sort(), generation: a.stateGeneration };
+    const named = snap.holdIds.length;
     const what = `Release ${named} hold${named === 1 ? '' : 's'} on this lane?`;
-    return `<span class="v6-chat-release-hold" role="group" aria-label="${escapeHtml(what)}">${pill}<span class="v6-chat-release-confirm-text">${escapeHtml(what)}</span>
+    const exact = `Holds ${snap.holdIds.join(', ')} at generation ${snap.generation}`;
+    return `<span class="v6-chat-release-hold" role="group" aria-label="${escapeHtml(`${what} ${exact}.`)}">${pill}<span class="v6-chat-release-confirm-text">${escapeHtml(what)}</span>
+      <span id="v6ChatReleaseHoldExact" class="v6-chat-release-exact" data-hold-ids="${escapeHtml(snap.holdIds.join(','))}" data-generation="${escapeHtml(String(snap.generation))}">${escapeHtml(exact)}</span>
       <button type="button" id="v6ChatReleaseHoldConfirm" class="btn btn-primary btn-small"${pending ? ' disabled aria-busy="true"' : ''}>${pending ? 'Releasing…' : 'Release'}</button>
       <button type="button" id="v6ChatReleaseHoldCancel" class="btn btn-secondary btn-small"${pending ? ' disabled' : ''}>Cancel</button>${result}</span>`;
   }
@@ -7687,6 +7693,8 @@
     const chatControl = new Map();
     // #3464: per project, the sequence number of the newest control read or change.
     const controlSeq = new Map();
+    // #3464: projects with a release POST in flight; a newer read must not unlock them.
+    const releasesInFlight = new Set();
     // #3203: whether the offline hero has been switched to "View Previous
     // Conversation" mode, and that mode's own loaded snapshot -- both keyed
     // by project id, reset each time a fresh (still-offline) load of that
@@ -8525,7 +8533,7 @@
       if (controlSeq.get(key) !== mine) return null;
       const assignment = list && Array.isArray(list.assignments)
         ? list.assignments.find((a) => a && String(a.projectId) === key) || null : null;
-      chatControl.set(key, Object.assign({ assignment, confirming: false, confirmFor: null, pending: false, error: null, notice: null }, keep || {}));
+      chatControl.set(key, Object.assign({ assignment, confirming: false, confirmFor: null, pending: releasesInFlight.has(key), error: null, notice: null }, keep || {}));
       const shell = getShell();
       if (shell && current && current.project && String(current.project.id) === key) showChat(shell);
       return assignment;
@@ -8585,7 +8593,8 @@
      * confirmation is redrawn with the new set and must be confirmed again.
      * Otherwise exactly the confirmed holds are released, at the confirmed
      * generation. Nothing is shown as released until the server says so, and
-     * every outcome ends in a fresh read.
+     * every outcome ends in a fresh read. The fresh read is dropped, with no
+     * write, redraw or send, if a newer control read began while it was out.
      * @param {'request'|'confirm'|'cancel'} step
      * @returns {Promise<void>}
      */
@@ -8610,7 +8619,12 @@
       if (step !== 'confirm' || !st.confirming || !st.confirmFor) return;
       const asked = st.confirmFor;
       set({ pending: true, error: null, notice: null });
+      // The fresh read belongs to this step: if any newer control read or
+      // change began while it was in flight, its answer is stale and nothing
+      // below may write, redraw or decide to send on it.
+      const token = controlSeq.get(key);
       const fresh = await api(`/api/control/assignments/${encodeURIComponent(st.assignment.assignmentId)}`);
+      if (controlSeq.get(key) !== token) return;
       const a = fresh && fresh.assignment;
       if (!a || a.state !== 'held' || !Array.isArray(a.activeHoldIds) || !a.activeHoldIds.length) {
         await refreshChatControl(project, {
@@ -8629,12 +8643,20 @@
         });
         return;
       }
-      const res = await apiMutate(`/api/control/assignments/${encodeURIComponent(a.assignmentId)}/release`, 'POST', {
-        holdIds: asked.holdIds.slice(),
-        expectedGeneration: asked.generation,
-        requestId: releaseRequestId(),
-        reasonCode: 'operator-directive'
-      });
+      let res;
+      releasesInFlight.add(key);
+      try {
+        res = await apiMutate(`/api/control/assignments/${encodeURIComponent(a.assignmentId)}/release`, 'POST', {
+          holdIds: asked.holdIds.slice(),
+          expectedGeneration: asked.generation,
+          requestId: releaseRequestId(),
+          reasonCode: 'operator-directive'
+        });
+      } finally {
+        releasesInFlight.delete(key);
+      }
+      // The outcome is shown through a fresh read, which itself yields to any
+      // newer read: nothing from before the POST is written back here.
       if (!res) {
         const code = api.lastErrorCode;
         const why = code === 'STALE_GENERATION' || code === 'HOLD_NOT_ACTIVE'
