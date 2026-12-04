@@ -7231,7 +7231,137 @@ p.v6-history-secret {
 .v6-sprint-gate-badge.is-inferred { border-style: dashed; }
 .v6-sprint-gate-badge.is-stale { text-decoration: line-through; }
 
-/* #3088: the charter versions and the train launch controls under Charter & Roadmap. */
+/* #3465: the dedicated Charter, Roadmap, Reports and Kaizen tabs. Charter
+   fields are spaced card rows; the roadmap's release cards show their car
+   or deliverable counts; report links and Kaizen rows wrap rather than
+   widen the page at 375/320. */
+.sprint-panel {
+  margin: 0 0 12px;
+}
+.sprint-panel-title {
+  font-weight: 600;
+  font-size: 1.05em;
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.sprint-charter-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.sprint-charter-row {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--v6-outline, #3d444d);
+  border-radius: 8px;
+  background: var(--card-bg, rgba(255, 255, 255, 0.02));
+}
+.sprint-charter-label {
+  margin: 0 0 4px;
+  font-size: 0.8em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
+}
+.sprint-charter-value {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sprint-charter-list,
+.sprint-charter-value .sprint-panel-approvals {
+  margin: 0;
+  padding-left: 18px;
+}
+.sprint-roadmap-panel,
+.sprint-kaizen-panel {
+  min-width: 0;
+}
+.sprint-roadmap-title {
+  margin: 0 0 8px;
+  font-size: 1.05em;
+  overflow-wrap: anywhere;
+}
+.sprint-roadmap-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.sprint-roadmap-metric {
+  padding: 8px 10px;
+  border: 1px solid var(--v6-outline, #3d444d);
+  border-radius: 8px;
+}
+.sprint-roadmap-metric-label {
+  font-size: 0.8em;
+  opacity: 0.75;
+}
+.sprint-roadmap-group-title {
+  margin: 12px 0 6px;
+  font-size: 1em;
+}
+.sprint-roadmap-release {
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--v6-outline, #3d444d);
+  border-radius: 8px;
+}
+.sprint-roadmap-release > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.sprint-roadmap-release > summary:focus-visible,
+.v6-report-links a:focus-visible,
+.sprint-kaizen-links a:focus-visible {
+  outline: 2px solid #58a6ff;
+  outline-offset: 2px;
+}
+.sprint-roadmap-car-table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.sprint-roadmap-car-table th,
+.sprint-roadmap-car-table td {
+  padding: 4px 8px;
+  text-align: left;
+}
+.v6-report-links,
+.sprint-kaizen-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+.sprint-kaizen-items,
+.sprint-kaizen-gate0-feed {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.sprint-kaizen-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--v6-outline, #3d444d);
+  overflow-wrap: anywhere;
+}
+.sprint-kaizen-category {
+  font-weight: 600;
+}
+.sprint-kaizen-state {
+  opacity: 0.75;
+}
+
+/* #3088: the charter versions and the train launch controls under Charter (Charter & Roadmap before #3465). */
 .v6-workspace-panel-subtitle {
   margin: 12px 0 6px;
   font-size: 1em;

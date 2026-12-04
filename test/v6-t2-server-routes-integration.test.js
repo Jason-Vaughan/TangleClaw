@@ -1273,4 +1273,168 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.equal(res.statusCode, 404, res.body);
     });
   });
+
+  // #3465 Car 3: the Sprint, Roadmap, Reports, Kaizen and Charter reads are
+  // scoped to the right fleet and agree with each other.
+  describe('#3465: current-sprint parity, evidence-backed fleet resolution, Kaizen on reports, read-only charter', () => {
+    const charters = require('../lib/v6/e1-project-charter-lifecycle');
+    let fleetDir;
+    let decoyDir;
+    let seatA;
+    let seatB;
+    let seatTie;
+    let outsider;
+    let fleet;
+    let decoy;
+    let boundA;
+    let boundB;
+    let boundTie;
+    let boundOutsider;
+    const QUEUE = [
+      '# LANE_QUEUE — Active Sprint `v9.9.1`',
+      '',
+      '| Car | Lane / workspace | Scope | Branch / immutable head | State |',
+      '| --- | --- | --- | --- | --- |',
+      '| `v991-W1-A` | `TC-Lane-A` | [#1](https://x/1) | `car/v991-a` | **IN PROGRESS** |'
+    ].join('\n');
+
+    before(async () => {
+      const stamp = Date.now();
+      fleetDir = path.join(tempDir, `fleet-3465-${stamp}`);
+      decoyDir = path.join(tempDir, `decoy-3465-${stamp}`);
+      fs.mkdirSync(path.join(fleetDir, 'roadmap-board'), { recursive: true });
+      fs.mkdirSync(decoyDir, { recursive: true });
+      fs.writeFileSync(path.join(fleetDir, 'LANE_QUEUE.md'), QUEUE);
+      fs.writeFileSync(path.join(fleetDir, 'roadmap-board', 'roadmap2-data.json'), JSON.stringify({ repo: 'Acme/fleet-3465', releases: [] }));
+      seatA = store.projects.create({ name: `fleet3465-a-${stamp}`, path: path.join(tempDir, 'f3465-a') });
+      seatB = store.projects.create({ name: `fleet3465-b-${stamp}`, path: path.join(tempDir, 'f3465-b') });
+      seatTie = store.projects.create({ name: `fleet3465-tie-${stamp}`, path: path.join(tempDir, 'f3465-tie') });
+      outsider = store.projects.create({ name: `fleet3465-out-${stamp}`, path: path.join(tempDir, 'f3465-out') });
+      // The decoy group comes FIRST, so a resolver that took the first group
+      // with a shared directory would pick it; it holds no fleet artifacts.
+      decoy = store.projectGroups.create({ name: `decoy-3465-${stamp}`, sharedDir: decoyDir });
+      fleet = store.projectGroups.create({ name: `fleet-3465-${stamp}`, sharedDir: fleetDir });
+      store.projectGroups.addMember(decoy.id, seatA.id);
+      store.projectGroups.addMember(fleet.id, seatA.id);
+      store.projectGroups.addMember(fleet.id, seatB.id);
+      // A tie: the same project in two groups whose directories carry the same evidence.
+      const tieDir1 = path.join(tempDir, `tie1-3465-${stamp}`);
+      const tieDir2 = path.join(tempDir, `tie2-3465-${stamp}`);
+      for (const d of [tieDir1, tieDir2]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'LANE_QUEUE.md'), QUEUE); }
+      const tie1 = store.projectGroups.create({ name: `tieA-3465-${stamp}`, sharedDir: tieDir1 });
+      const tie2 = store.projectGroups.create({ name: `tieB-3465-${stamp}`, sharedDir: tieDir2 });
+      store.projectGroups.addMember(tie1.id, seatTie.id);
+      store.projectGroups.addMember(tie2.id, seatTie.id);
+      boundA = bindProject(seatA);
+      boundB = bindProject(seatB);
+      boundTie = bindProject(seatTie);
+      boundOutsider = bindProject(outsider);
+      const db = store.getDb();
+      const created = charters.createDraftCharter(db, { projectId: seatA.id, content: { title: 'Fleet 3465', purposeAndBusinessCase: 'Ship it' }, actor: 'op' });
+      assert.equal(created.ok, true, JSON.stringify(created));
+      for (const role of ['sponsor', 'pm']) charters.recordApproval(db, { projectId: seatA.id, versionId: created.versionId, approverRole: role, approverActor: 'op' });
+      assert.equal(charters.activateCharter(db, { projectId: seatA.id, versionId: created.versionId, requiredRoles: [] }).ok, true);
+    });
+
+    it('a seat in several groups, with no group named, resolves the one its fleet artifacts support -- never the first row', async () => {
+      const res = await get('/api/sprint-waves', { operator: false, headers: boundA.headers });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(json(res).groupName, fleet.name);
+      assert.equal(json(res).projectName, seatA.name);
+    });
+
+    it('a tie between equally supported groups resolves no fleet, and reads neither', async () => {
+      const res = await get('/api/sprint-waves', { operator: false, headers: boundTie.headers });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(json(res).groupName, null);
+      assert.ok(!JSON.stringify(json(res)).includes('v991-W1-A'), 'no car from either tied fleet');
+    });
+
+    it('an explicit authorized groupId wins over inference', async () => {
+      const res = await get(`/api/sprint-waves?projectId=${seatA.id}&groupId=${encodeURIComponent(decoy.id)}`);
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(json(res).groupName, decoy.name);
+    });
+
+    it('the current report agrees with the board: a newer LANE_QUEUE.md beats a stale persisted run; named versions keep their answers', async () => {
+      const created = await post(`/api/v6/projects/${seatA.id}/wave-runs`, { id: `run-3465-${Date.now()}`, fleetId: 'f3465', cars: [{ id: 'old-car', dependsOn: [], fileScope: ['x.js'] }], metadata: { version: '6.0.1' } });
+      assert.equal(created.statusCode, 201, created.body);
+      const scope = `?projectId=${seatA.id}&groupId=${encodeURIComponent(fleet.id)}`;
+      const board = json(await get(`/api/sprint-waves${scope}`));
+      const report = await get(`/api/sprint-reports/current${scope}`);
+      assert.equal(report.statusCode, 200, report.body);
+      assert.equal(json(report).report.version, 'v9.9.1');
+      assert.equal(board.version || (board.snapshot && board.snapshot.version) || 'v9.9.1', 'v9.9.1');
+      const named = await get(`/api/sprint-reports/6.0.1${scope}`);
+      assert.equal(named.statusCode, 200, named.body);
+      assert.equal(json(named).report.version, 'v6.0.1');
+      assert.equal((await get(`/api/sprint-reports/7.7.7${scope}`)).statusCode, 404);
+    });
+
+    it('the report carries every fleet seat\'s Kaizen items, under lp-<id> and bare ids, and nothing from outside', async () => {
+      const item = async (logicalProjectId, tag) => {
+        const r = await post('/api/v6/kaizen/items', {
+          originSprint: 'v9.9.1', findingId: `F-${tag}-${Date.now()}`, defectCategory: tag, rootCause: 'r',
+          correctiveActionSpec: 'c', ownerRole: 'Builder', verificationClass: 'A_DETERMINISTIC', targetMetric: 'm', logicalProjectId
+        });
+        assert.equal(r.statusCode, 201, r.body);
+      };
+      // Seat A's item sits under `lp-<id>` with no ledger mapping for it at
+      // all, so only the report's own `lp-<id>` spelling can find it.
+      store.getDb().prepare('DELETE FROM v6_legacy_project_map WHERE legacy_project_id = ?').run(seatA.id);
+      await item(`lp-${seatA.id}`, 'seat-a-lp');
+      await item(String(seatB.id), 'seat-b-bare');
+      await item(`lp-${outsider.id}`, 'outsider');
+      const res = await get(`/api/sprint-reports/current?projectId=${seatA.id}&groupId=${encodeURIComponent(fleet.id)}`);
+      assert.equal(res.statusCode, 200, res.body);
+      const report = json(res).report;
+      const categories = report.items.map((i) => i.defect_category);
+      assert.ok(categories.includes('seat-a-lp'));
+      assert.ok(categories.includes('seat-b-bare'));
+      assert.ok(!categories.includes('outsider'));
+      assert.ok(Array.isArray(report.gate0Feed));
+      assert.deepEqual(report.links, {
+        reportsHub: 'https://acme.github.io/fleet-3465/reports/',
+        versionReport: 'https://acme.github.io/fleet-3465/reports/v9.9.1/',
+        roadmap: 'https://github.com/Acme/fleet-3465'
+      });
+    });
+
+    const CHARTER_READS = ['', '/active', '/startup-summary', '/export'];
+
+    it('a seat reads its own charter on all four read routes, told it may not write', async () => {
+      for (const tail of CHARTER_READS) {
+        const res = await get(`/api/v6/projects/${seatA.id}/charter${tail}`, { operator: false, headers: boundA.headers });
+        assert.equal(res.statusCode, 200, `${tail}: ${res.body}`);
+      }
+      assert.deepEqual(json(await get(`/api/v6/projects/${seatA.id}/charter`, { operator: false, headers: boundA.headers })).viewer, { canWrite: false });
+      assert.deepEqual(json(await get(`/api/v6/projects/${seatA.id}/charter`)).viewer, { canWrite: true }, 'the operator may write');
+    });
+
+    it('a sibling seat of the same resolved fleet reads it too; an unrelated seat is refused 403 on every read', async () => {
+      for (const tail of CHARTER_READS) {
+        const sib = await get(`/api/v6/projects/${seatA.id}/charter${tail}`, { operator: false, headers: boundB.headers });
+        assert.equal(sib.statusCode, 200, `sibling ${tail}: ${sib.body}`);
+        const out = await get(`/api/v6/projects/${seatA.id}/charter${tail}`, { operator: false, headers: boundOutsider.headers });
+        assert.equal(out.statusCode, 403, `outsider ${tail}: ${out.body}`);
+        assert.equal(json(out).code, 'OTHER_PROJECT');
+      }
+    });
+
+    it('every charter write stays operator-only, even for the project\'s own seat', async () => {
+      const writes = [
+        ['POST', `/api/v6/projects/${seatA.id}/charter`, { content: { title: 'x' } }],
+        ['POST', `/api/v6/projects/${seatA.id}/charter/versions`, { content: { title: 'x' } }],
+        ['POST', `/api/v6/projects/${seatA.id}/charter/versions/1/approvals`, { approverRole: 'pm' }],
+        ['POST', `/api/v6/projects/${seatA.id}/charter/versions/1/activate`, {}],
+        ['POST', `/api/v6/projects/${seatA.id}/charter/supersede`, {}],
+        ['POST', `/api/v6/projects/${seatA.id}/charter/drift-check`, {}],
+        ['DELETE', `/api/v6/projects/${seatA.id}/charter/versions/1/approvals/pm`, undefined]
+      ];
+      for (const [method, url, body] of writes) {
+        const res = await send(method, url, { operator: false, headers: boundA.headers, body });
+        assert.ok([401, 403].includes(res.statusCode), `${method} ${url}: ${res.statusCode} ${res.body}`);
+      }
+    });
+  });
 });

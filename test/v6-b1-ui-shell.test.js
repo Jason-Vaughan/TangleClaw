@@ -10045,7 +10045,7 @@ describe('Force Send (#3082 item 3, Ruling A757)', () => {
 
 describe('the workspace mode bar and wizard launcher (#3086)', () => {
   const G = loadV6Shell();
-  const MODES = ['chat', 'sprint', 'charter', 'kaizen', 'wizard'];
+  const MODES = ['chat', 'sprint', 'charter', 'roadmap', 'reports', 'kaizen', 'wizard'];
 
   it('shows the detail in Chat, the wizard only inside its own tab (#3165), and a panel in the data modes', () => {
     // #3165: Chat never shows the wizard/attestation, in or out of a conversation --
@@ -10060,7 +10060,7 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     assert.deepEqual(plain(G.tcV6WorkspaceVisibility('nonsense', true)), plain(G.tcV6WorkspaceVisibility('chat', true)));
   });
 
-  it('draws five tabs in order, one selected and in the tab order, each naming the region it shows, plus the launcher', () => {
+  it('draws seven tabs in order, one selected and in the tab order, each naming the region it shows, plus the launcher (#3465 split)', () => {
     const html = G.tcV6WorkspaceModeBarMarkup('charter');
     assert.match(html, /<div id="v6WorkspaceModeBar" class="v6-workspace-mode-bar" role="tablist" aria-label="Workspace">/);
     const tabs = [...html.matchAll(/<button type="button" role="tab" id="v6WorkspaceMode-(\w+)" class="v6-workspace-mode( is-active)?"\s+data-workspace-mode="\1" aria-selected="(true|false)" aria-controls="(\w+)"\s+tabindex="(-?\d)"><span aria-hidden="true">([^<]+)<\/span> ([^<]+)<\/button>/g)]
@@ -10068,8 +10068,10 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     assert.deepEqual(tabs, [
       ['chat', false, 'false', 'v6ShellDetail', '-1', '💬', 'Chat'],
       ['sprint', false, 'false', 'v6WorkspacePanel', '-1', '📋', 'Sprint &amp; Cars'],
-      ['charter', true, 'true', 'v6WorkspacePanel', '0', '🧭', 'Charter &amp; Roadmap'],
-      ['kaizen', false, 'false', 'v6WorkspacePanel', '-1', '📈', 'Kaizen &amp; Reports'],
+      ['charter', true, 'true', 'v6WorkspacePanel', '0', '🧭', 'Charter'],
+      ['roadmap', false, 'false', 'v6WorkspacePanel', '-1', '🗺️', 'Roadmap'],
+      ['reports', false, 'false', 'v6WorkspacePanel', '-1', '📑', 'Reports'],
+      ['kaizen', false, 'false', 'v6WorkspacePanel', '-1', '📈', 'Kaizen'],
       ['wizard', false, 'false', 'v6ShellWizard', '-1', '🧙', 'Wizard']
     ]);
     assert.match(html, /<button type="button" id="v6ShellWizardOpenTop" class="btn btn-secondary btn-small v6-wizard-open v6-wizard-open--top"\s+data-workspace-mode="wizard" title="New project or fleet: open the wizard"\s+aria-label="New project or fleet: open the wizard"><span aria-hidden="true">＋<\/span> New<\/button>/);
@@ -10134,7 +10136,7 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
   it('every tab controls a region drawn as a tab panel that names a tab (cumulative review W-2)', () => {
     const html = mount(undefined, { noChat: true }).root.innerHTML;
     const controls = [...html.matchAll(/role="tab" id="v6WorkspaceMode-\w+"[^>]*aria-controls="(\w+)"/g)].map((x) => x[1]);
-    assert.equal(controls.length, 5);
+    assert.equal(controls.length, 7);
     for (const id of new Set(controls)) {
       assert.match(html, new RegExp(`id="${id}"[^>]*role="tabpanel"[^>]*aria-labelledby="v6WorkspaceMode-\\w+"`), id);
     }
@@ -10187,7 +10189,7 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     m.key('v6WorkspaceMode-chat', 'ArrowLeft');
     m.key('v6WorkspaceMode-wizard', 'ArrowLeft');
     assert.deepEqual(m.selected(), ['kaizen']);
-    assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /Kaizen &amp; Reports/);
+    assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /<h2 class="v6-workspace-panel-title">Kaizen<\/h2>/);
     m.key('v6WorkspaceMode-kaizen', 'a');
     assert.deepEqual(m.selected(), ['kaizen'], 'another key does nothing');
   });
@@ -10479,7 +10481,7 @@ describe('the workspace data panels (#3086, Rulings A760, A761, A774)', () => {
     assert.equal(c.scripts[0].id, 'tcSprintWaveUiScript');
     assert.equal(c.scripts[0].src, '/sprint-wave-ui.js');
     assert.deepEqual(c.scripts[0].attrs, { 'data-tc-sprint-wave-ui': '1' }, 'marked as A760 names it');
-    c.load('charter');
+    c.load('roadmap');
     await new Promise((r) => setImmediate(r));
     assert.equal(c.scripts.length, 1, 'a second panel waits on the same script');
     assert.equal(c.scripts[0].listeners.load.length, 1, 'through the one wait already running');
@@ -11392,8 +11394,10 @@ describe('#3345 (#3325 fast-follow): project/fleet-scoped workspace panel reads'
     const fn = SRC.slice(SRC.indexOf('async function loadWorkspacePanel('), SRC.indexOf('\n    }\n\n    /**\n     * POST to a train launch'));
     assert.match(fn, /const activeProject = \(current && current\.project\)\s*\n\s*\|\| \(sh0 && projects \? resolveRouteProject\(route0, projects, delegates\(\)\) : null\);/);
     assert.match(fn, /encodeURIComponent\(activeProject\.id\)/);
-    assert.match(fn, /activeProject\.groupId \? `&groupId=\$\{encodeURIComponent\(activeProject\.groupId\)\}` : ''/);
-    assert.match(fn, /\(mode === 'kaizen' \? '\/api\/sprint-reports\/current' : '\/api\/sprint-waves'\) \+ scopeQuery/);
+    // #3465: the active fleet's resolved group id goes first.
+    assert.match(fn, /const scopeGroupId = activeProject \? workspaceScopeGroupId\(route0, activeProject\) : null;/);
+    assert.match(fn, /scopeGroupId \? `&groupId=\$\{encodeURIComponent\(scopeGroupId\)\}` : ''/);
+    assert.match(fn, /\(mode === 'kaizen' \|\| mode === 'reports' \? '\/api\/sprint-reports\/current' : '\/api\/sprint-waves'\) \+ scopeQuery/);
   });
 
   it('loadWorkspacePanel (#3355) falls back to resolving the project from the current ROUTE when `current` has not resolved yet, and defers an unscoped read on a project/fleet/conversation route until it has', () => {
@@ -11425,7 +11429,7 @@ describe('#3345 (#3325 fast-follow): project/fleet-scoped workspace panel reads'
     const fn = SRC.slice(SRC.indexOf('function refreshOpenWorkspacePanel('), SRC.indexOf('\n    /**\n     * POST to a train launch'));
     assert.match(fn, /if \(mine !== seq\) return;/);
     assert.match(fn, /sh && typeof sh\.getWorkspaceMode === 'function' \? sh\.getWorkspaceMode\(\) : null/);
-    assert.match(fn, /if \(mode === 'sprint' \|\| mode === 'charter' \|\| mode === 'kaizen'\) loadWorkspacePanel\(mode\);/);
+    assert.match(fn, /if \(mode === 'sprint' \|\| mode === 'charter' \|\| mode === 'roadmap' \|\| mode === 'reports' \|\| mode === 'kaizen'\) loadWorkspacePanel\(mode\);/);
   });
 
   // #3345's own project/fleet-scoped sprint/kaizen reads turned the

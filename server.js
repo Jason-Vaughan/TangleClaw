@@ -11001,28 +11001,70 @@ route('POST', '/api/v6/projects/:id/charter', (req, res, params, body) => {
   }), 201);
 });
 
+/**
+ * Admit a caller to one of the four read-only charter routes (#3465): the
+ * operator and the Project Master exactly as before (`operatorProjectCaller`
+ * plus `charter.read` authorization), and now also a launch-bound session for
+ * the requested project itself or for a sibling seat of that project's
+ * resolved fleet ({@link _v6InferProjectGroup}, the same resolution the sprint
+ * panels use). Identity and membership come from the server's own launch
+ * binding and group roster, never from the request. Any other bound session
+ * is refused 403 before the project is even looked up; an unbound caller gets
+ * the operator check's own refusal. Every charter WRITE route keeps
+ * `operatorProjectCaller` alone.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {number} projectId - The project in the path.
+ * @param {string} action - What is being read, for the refusal message.
+ * @returns {boolean} Whether the read may proceed; false once a refusal was sent.
+ */
+function _v6CharterReadCaller(req, res, projectId, action) {
+  const access = sharedDocsAccess.resolveAccess(req);
+  if (access.kind === sharedDocsAccess.KINDS.PROJECT && access.projectId != null) {
+    const bound = Number(access.projectId);
+    let allowed = Number.isSafeInteger(projectId) && bound === projectId;
+    if (!allowed && Number.isSafeInteger(projectId)) {
+      const project = store.projects.get(projectId);
+      const fleet = project ? _v6InferProjectGroup(project, store.projectGroups.getByProject(projectId)) : null;
+      allowed = Boolean(fleet) && store.projectGroups.listMembers(fleet.id).map(Number).includes(bound);
+    }
+    if (!allowed) {
+      errorResponse(res, 403, `A project session may ${action} only for its own project or a sibling seat in the same fleet.`, 'OTHER_PROJECT');
+      return false;
+    }
+    if (!store.projects.get(projectId)) {
+      errorResponse(res, 404, `Project "${projectId}" not found`, 'PROJECT_NOT_FOUND');
+      return false;
+    }
+    return true;
+  }
+  if (!operatorProjectCaller(req, res, action)) return false;
+  return Boolean(_v6RequireOperatorAuthz(res, v6Db(), projectId, 'charter.read'));
+}
+
 route('GET', '/api/v6/projects/:id/charter', (req, res, params) => {
-  if (!operatorProjectCaller(req, res, 'read a project charter')) return;
   const projectId = Number(params.id);
-  if (!_v6RequireOperatorAuthz(res, v6Db(), projectId, 'charter.read')) return;
+  if (!_v6CharterReadCaller(req, res, projectId, 'read a project charter')) return;
   const found = e1Charters.getCharter(v6Db(), { projectId });
   if (!found) return errorResponse(res, 404, 'No charter exists for this project', 'NOT_FOUND');
-  jsonResponse(res, 200, found);
+  // #3465: whether this caller may change the charter, so a read-only seat's
+  // UI shows no write controls. Only the operator and the Master may.
+  const access = sharedDocsAccess.resolveAccess(req);
+  const canWrite = access.kind === sharedDocsAccess.KINDS.OPERATOR || access.kind === sharedDocsAccess.KINDS.MASTER;
+  jsonResponse(res, 200, { ...found, viewer: { canWrite } });
 });
 
 route('GET', '/api/v6/projects/:id/charter/active', (req, res, params) => {
-  if (!operatorProjectCaller(req, res, 'read a project\'s active charter')) return;
   const projectId = Number(params.id);
-  if (!_v6RequireOperatorAuthz(res, v6Db(), projectId, 'charter.read')) return;
+  if (!_v6CharterReadCaller(req, res, projectId, 'read a project\'s active charter')) return;
   const active = e1Charters.getActiveCharter(v6Db(), { projectId });
   if (!active) return errorResponse(res, 404, 'No active charter for this project', 'NOT_FOUND');
   jsonResponse(res, 200, active);
 });
 
 route('GET', '/api/v6/projects/:id/charter/startup-summary', (req, res, params) => {
-  if (!operatorProjectCaller(req, res, 'read a project\'s charter startup summary')) return;
   const projectId = Number(params.id);
-  if (!_v6RequireOperatorAuthz(res, v6Db(), projectId, 'charter.read')) return;
+  if (!_v6CharterReadCaller(req, res, projectId, 'read a project\'s charter startup summary')) return;
   const summary = e1Charters.getStartupSummary(v6Db(), { projectId });
   if (!summary) return errorResponse(res, 404, 'No active charter for this project', 'NOT_FOUND');
   jsonResponse(res, 200, summary);
@@ -11113,9 +11155,8 @@ route('POST', '/api/v6/projects/:id/charter/supersede', (req, res, params) => {
 });
 
 route('GET', '/api/v6/projects/:id/charter/export', (req, res, params) => {
-  if (!operatorProjectCaller(req, res, 'export a project charter')) return;
   const projectId = Number(params.id);
-  if (!_v6RequireOperatorAuthz(res, v6Db(), projectId, 'charter.read')) return;
+  if (!_v6CharterReadCaller(req, res, projectId, 'export a project charter')) return;
   const exported = e1Charters.exportCharterJson(v6Db(), { projectId });
   if (!exported) return errorResponse(res, 404, 'No charter exists for this project', 'NOT_FOUND');
   jsonResponse(res, 200, { ...exported, markdown: e1Charters.exportCharterMarkdown(v6Db(), { projectId }) });
@@ -11619,6 +11660,53 @@ const ROADMAP_SYNC_STATUS_DEFAULT_PATH = '/Users/jasonvaughan/Documents/Projects
 const SPRINT_REPORTS_HUB_DEFAULT_PATH = '/Users/jasonvaughan/Documents/Projects/Shared/TangleClaw-Shared/sprint-reports/index.html';
 
 /**
+ * Fleet-artifact evidence that `group` is `project`'s sprint fleet (#3465):
+ * one point each for its shared directory holding a `LANE_QUEUE.md`, holding
+ * a `roadmap-board/roadmap2-data.json`, and for the project carrying a tag
+ * that names the group (its name without a `-shared`/`-fleet`/` group`
+ * suffix, alone or as a tag's leading dash segment). A group with no shared
+ * directory scores nothing: there is nothing of a fleet's to read under it.
+ * @param {{name?: string, sharedDir?: (string|null)}} group
+ * @param {{tags?: string[]}|null} project
+ * @returns {number}
+ */
+function _v6GroupEvidence(group, project) {
+  if (!group || !group.sharedDir) return 0;
+  const isFile = (p) => {
+    try { return fs.statSync(p).isFile(); } catch { return false; }
+  };
+  let score = 0;
+  if (isFile(path.join(group.sharedDir, 'LANE_QUEUE.md'))) score += 1;
+  if (isFile(path.join(group.sharedDir, 'roadmap-board', 'roadmap2-data.json'))) score += 1;
+  const stem = String(group.name || '').toLowerCase().replace(/[\s_-]+(shared|fleet|group)$/, '').trim();
+  const tags = project && Array.isArray(project.tags) ? project.tags.map((t) => String(t).toLowerCase()) : [];
+  if (stem && tags.some((t) => t === stem || t.startsWith(`${stem}-`))) score += 1;
+  return score;
+}
+
+/**
+ * The group an omitted `?groupId=` resolves to for `project` (#3465), from
+ * its ACTUAL memberships only: the one group with a shared directory when
+ * there is exactly one, else the single group with the strictly highest
+ * {@link _v6GroupEvidence}. Null when no membership has a shared directory,
+ * when the best score is a tie, or when no candidate shows any evidence at
+ * all -- the caller then reads no fleet's data rather than a guessed one,
+ * and never the first row the store happens to return.
+ * @param {object|null} project - The resolved project row.
+ * @param {Array<{id: string, name?: string, sharedDir?: (string|null)}>} groups - Its memberships.
+ * @returns {object|null} The chosen group, or null.
+ */
+function _v6InferProjectGroup(project, groups) {
+  const candidates = (Array.isArray(groups) ? groups : []).filter((g) => g && g.sharedDir);
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+  const scored = candidates.map((g) => ({ g, score: _v6GroupEvidence(g, project) }))
+    .sort((a, b) => b.score - a.score);
+  if (scored[0].score === 0 || scored[0].score === scored[1].score) return null;
+  return scored[0].g;
+}
+
+/**
  * The scope a sprint-waves/reports/github-activity request resolves to
  * (#3325 Fleet/Workspace Document & Wave Isolation): which project's and
  * which group's data to read, instead of always this server's own checkout
@@ -11694,8 +11782,10 @@ function _v6ResolveSprintScope(req) {
     projectPath = project ? project.path : null;
     projectName = project ? project.name : null;
     if (groupId === null) {
-      const owned = store.projectGroups.getByProject(projectId).find((g) => g.sharedDir);
-      if (owned) groupId = owned.id;
+      // #3465: an omitted group resolves only to a unique, evidence-backed
+      // membership -- never to whichever row the store happens to list first.
+      const inferred = _v6InferProjectGroup(project, store.projectGroups.getByProject(projectId));
+      if (inferred) groupId = inferred.id;
     }
   }
   let sharedDir = null;
@@ -11960,13 +12050,36 @@ function _v6LaneQueuePath(scope = {}) {
 function _v6LoadRoadmapSyncStatus(scope = {}) {
   try {
     if (_v6ScopedToProjectWithNoGroup(scope)) throw new Error('no sync-status path for this scope');
-    const statusPath = scope.sharedDir
-      ? path.join(scope.sharedDir, 'roadmap-board', 'public', 'roadmap', 'roadmap-sync-status.json')
-      : (process.env.TANGLECLAW_ROADMAP_SYNC_STATUS_PATH || ROADMAP_SYNC_STATUS_DEFAULT_PATH);
-    return JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+    for (const statusPath of _v6RoadmapSyncStatusPaths(scope)) {
+      let text;
+      try {
+        text = fs.readFileSync(statusPath, 'utf8');
+      } catch {
+        continue;
+      }
+      return JSON.parse(text);
+    }
+    return null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Where a scope's `roadmap-sync-status.json` may live, in the order to try
+ * (#3465): the published `roadmap-board/public/roadmap/` copy first, then
+ * the board's own `roadmap-board/` copy, under `scope.sharedDir` or this
+ * server's own default. An explicit `TANGLECLAW_ROADMAP_SYNC_STATUS_PATH`
+ * names the one file to read.
+ * @param {{sharedDir?: (string|null)}} [scope]
+ * @returns {string[]}
+ */
+function _v6RoadmapSyncStatusPaths(scope = {}) {
+  if (!scope.sharedDir && process.env.TANGLECLAW_ROADMAP_SYNC_STATUS_PATH) return [process.env.TANGLECLAW_ROADMAP_SYNC_STATUS_PATH];
+  const board = scope.sharedDir
+    ? path.join(scope.sharedDir, 'roadmap-board')
+    : path.dirname(path.dirname(path.dirname(ROADMAP_SYNC_STATUS_DEFAULT_PATH)));
+  return [path.join(board, 'public', 'roadmap', 'roadmap-sync-status.json'), path.join(board, 'roadmap-sync-status.json')];
 }
 
 /**
@@ -12025,6 +12138,43 @@ function _v6LoadSprintReportHtml(version, scope = {}) {
   }
 }
 
+/** Most distinct `roadmap2-data.json` files {@link _v6ReadRoadmapCached} keeps parsed (one per fleet in practice). */
+const V6_ROADMAP_CACHE_MAX = 16;
+/** resolved path -> {mtimeMs, size, data}; insertion order is recency, oldest first. */
+const _v6RoadmapCache = new Map();
+/** Counters a test reads to tell a cache hit from a re-read (#3465). */
+const _v6RoadmapCacheStats = { reads: 0, hits: 0 };
+
+/**
+ * A parsed `roadmap2-data.json`, cached by its resolved path, `mtimeMs` and
+ * `size` (#3465). Every call stats the file, so a change is seen on the very
+ * next request: a different mtime or size re-reads it and replaces that
+ * path's entry. At most {@link V6_ROADMAP_CACHE_MAX} paths are kept, the
+ * least recently used evicted first. Each caller gets its own deep copy,
+ * so nothing a caller does to its answer can reach the cached data. Throws
+ * whatever `statSync`/`readFileSync`/`JSON.parse` throws, and caches nothing
+ * then, exactly like the uncached read it replaces.
+ * @param {string} roadmapPath
+ * @returns {*}
+ */
+function _v6ReadRoadmapCached(roadmapPath) {
+  const key = path.resolve(roadmapPath);
+  const st = fs.statSync(key);
+  const hit = _v6RoadmapCache.get(key);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+    _v6RoadmapCacheStats.hits += 1;
+    _v6RoadmapCache.delete(key);
+    _v6RoadmapCache.set(key, hit);
+    return structuredClone(hit.data);
+  }
+  _v6RoadmapCacheStats.reads += 1;
+  const data = JSON.parse(fs.readFileSync(key, 'utf8'));
+  _v6RoadmapCache.delete(key);
+  _v6RoadmapCache.set(key, { mtimeMs: st.mtimeMs, size: st.size, data });
+  while (_v6RoadmapCache.size > V6_ROADMAP_CACHE_MAX) _v6RoadmapCache.delete(_v6RoadmapCache.keys().next().value);
+  return structuredClone(data);
+}
+
 /**
  * The roadmap data `GET /api/sprint-waves` grounds its release grouping and
  * PR links in (#3134): the real `roadmap2-data.json` when this machine can
@@ -12052,7 +12202,7 @@ function _v6LoadRoadmapData(scope = {}) {
     : (_v6ScopedToProjectWithNoGroup(scope) ? null : (process.env.TANGLECLAW_ROADMAP2_DATA_PATH || ROADMAP2_DATA_DEFAULT_PATH));
   try {
     if (!roadmapPath) throw new Error('no roadmap path for this scope');
-    const parsed = JSON.parse(fs.readFileSync(roadmapPath, 'utf8'));
+    const parsed = _v6ReadRoadmapCached(roadmapPath);
     if (parsed && Array.isArray(parsed.releases)) {
       return { data: parsed, repo: typeof parsed.repo === 'string' ? parsed.repo : null, source: 'roadmap2-data.json' };
     }
@@ -12147,6 +12297,58 @@ function _v6ChooseSprintDataSource(waveRunsData, laneQueueData, isCurrent) {
 }
 
 /**
+ * The Kaizen items, Gate 0 feed and report links for a sprint report's
+ * resolved scope (#3465), read only through the ledger's own exported
+ * readers. Every member seat of the resolved fleet (`scope.memberProjectIds`,
+ * else the lone `scope.projectId`) contributes its mapped logical project
+ * ids ({@link module:lib/v6/e5-kaizen-ledger.resolveLogicalProjectIdsForLegacyProject})
+ * and both spellings of its own id (`74` and `lp-74`), since items are
+ * recorded under either. Null for an unscoped request: these routes answer
+ * any caller, and with no project to scope to the answer would be every
+ * fleet's items.
+ * @param {{projectId?: (number|null), memberProjectIds?: (number[]|null), sharedDir?: (string|null)}} [scope]
+ * @param {string} [version] - The report's resolved version, for its link.
+ * @returns {{items: object[], gate0Feed: object[], links: object}|null}
+ */
+function _v6SprintKaizen(scope = {}, version) {
+  const members = Array.isArray(scope.memberProjectIds) && scope.memberProjectIds.length
+    ? scope.memberProjectIds : (scope.projectId != null ? [scope.projectId] : null);
+  if (!members) return null;
+  const db = v6Db();
+  const ids = new Set();
+  for (const id of members) {
+    ids.add(String(id));
+    ids.add(`lp-${id}`);
+    for (const lp of e5.resolveLogicalProjectIdsForLegacyProject(db, Number(id))) ids.add(String(lp));
+  }
+  const logicalProjectIds = [...ids];
+  return {
+    items: e5.listItems(db, { logicalProjectIds, limit: 200 }),
+    gate0Feed: e5.gate0Feed(db, { logicalProjectIds }),
+    links: _v6SprintReportLinks(scope, version)
+  };
+}
+
+/**
+ * The Sprint Reports Hub, one version's report, and the roadmap, as links for
+ * the resolved scope (#3465). The hub is the GitHub Pages site of the repo the
+ * scope's own roadmap names (`https://<owner>.github.io/<repo>/reports/`, the
+ * same address the reports catalog already links hub reports under), and the
+ * roadmap is that repo on GitHub. All null when the scope's roadmap names no repo.
+ * @param {object} scope
+ * @param {string} [version]
+ * @returns {{reportsHub: (string|null), versionReport: (string|null), roadmap: (string|null)}}
+ */
+function _v6SprintReportLinks(scope, version) {
+  const repo = _v6LoadRoadmapData(scope).repo;
+  const m = typeof repo === 'string' ? /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(repo) : null;
+  if (!m) return { reportsHub: null, versionReport: null, roadmap: null };
+  const hub = `https://${m[1].toLowerCase()}.github.io/${m[2]}/reports/`;
+  const v = typeof version === 'string' && /^v?\d+\.\d+\.\d+$/.test(version) ? `v${version.replace(/^v/, '')}` : null;
+  return { reportsHub: hub, versionReport: v ? `${hub}${v}/` : null, roadmap: `https://github.com/${repo}` };
+}
+
+/**
  * Live PRs, open issues, milestones and the latest release for the repo
  * `_v6LoadRoadmapData` resolved (#3134), reusing the exact fetch/header
  * pattern `_v6ProbeGithubConnection` already uses. Public, read-only GitHub
@@ -12235,6 +12437,13 @@ async function _v6SprintGithubActivity(scope = {}) {
       return _v6ChooseSprintDataSource(waveRunsData, laneQueueData, true);
     },
     getSprintDataForVersion: (version, scope) => {
+      // #3465: 'current' answers exactly as getSprintData does, so a report
+      // for the current sprint and the board never disagree about which
+      // source (a stale persisted run, or the newer LANE_QUEUE.md) is current.
+      if (version === 'current') {
+        return _v6ChooseSprintDataSource(nativeSprintTracker.sprintDataFromWaveRuns(waveRuns(), 'current', scope),
+          _v6LoadLaneQueueSprintData('current', scope), true);
+      }
       const waveRunsData = nativeSprintTracker.sprintDataFromWaveRuns(waveRuns(), version, scope);
       const waveCars = waveRunsData && Array.isArray(waveRunsData.cars) ? waveRunsData.cars : [];
       if (waveCars.length > 0) return waveRunsData;
@@ -12251,6 +12460,8 @@ async function _v6SprintGithubActivity(scope = {}) {
       return laneQueueCars.length > 0 ? laneQueueData : waveRunsData;
     },
     getRoadmapData: (scope) => _v6LoadRoadmapData(scope),
+    // #3465: the resolved fleet's Kaizen items across every member seat.
+    getKaizenItems: (scope, version) => _v6SprintKaizen(scope, version),
     // #3345 (#3325 fast-follow): a plain `https://github.com/<repo>` link
     // for whichever repo the resolved roadmap named (`roadmap.repo`) --
     // always a valid link for a repo this GitHub token (or the public,
@@ -12290,7 +12501,7 @@ async function _v6SprintGithubActivity(scope = {}) {
   // because it lacks a file it never had any reason to have.
   const syncStatusPath = process.env.TANGLECLAW_ROADMAP_SYNC_STATUS_PATH || ROADMAP_SYNC_STATUS_DEFAULT_PATH;
   const reportsHubPath = process.env.TANGLECLAW_SPRINT_REPORTS_HUB_PATH || SPRINT_REPORTS_HUB_DEFAULT_PATH;
-  if (fs.existsSync(syncStatusPath) || fs.existsSync(reportsHubPath)) {
+  if (_v6RoadmapSyncStatusPaths({}).some((p) => fs.existsSync(p)) || fs.existsSync(syncStatusPath) || fs.existsSync(reportsHubPath)) {
     sprintWaveDeps.getSyncStatus = (scope) => _v6LoadRoadmapSyncStatus(scope);
     sprintWaveDeps.getReportsHubHtml = (scope) => _v6LoadReportsHubHtml(scope);
     // #3175 (Ruling A871): same mount-time guard as the two deps above --
@@ -13947,4 +14158,4 @@ if (require.main === module) {
 }
 
 
-module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup };
+module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup, _v6InferProjectGroup, _v6GroupEvidence, _v6ReadRoadmapCached, _v6RoadmapCache, _v6RoadmapCacheStats, _v6RoadmapSyncStatusPaths, _v6LoadRoadmapData, _v6LoadRoadmapSyncStatus, _v6SprintKaizen, _v6SprintReportLinks, _v6CharterReadCaller };

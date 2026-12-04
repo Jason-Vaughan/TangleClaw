@@ -62,6 +62,31 @@
    */
   function parseRoute(hash) {
     const raw = typeof hash === 'string' ? hash : '';
+    // #3465: an optional `?tab=<mode>` names the workspace tab the route
+    // opens on (a deep link to Charter, Roadmap, Reports or Kaizen). It is
+    // read off before the path is split, and kept only when it names a
+    // real non-Chat mode, so every route without one reads exactly as before.
+    const q = raw.indexOf('?');
+    const tabMatch = q === -1 ? null : /(?:^|&)tab=([^&]*)/.exec(raw.slice(q + 1));
+    let tab = null;
+    try {
+      tab = tabMatch ? decodeURIComponent(tabMatch[1]) : null;
+    } catch {
+      tab = null;
+    }
+    const route = parseRoutePath(q === -1 ? raw : raw.slice(0, q));
+    if (route.view && tab && tab !== 'chat' && WORKSPACE_MODES.some((m) => m.key === tab)) route.tab = tab;
+    return route;
+  }
+
+  /**
+   * Parse a location hash's path (no `?tab=`) into a route: {@link parseRoute}'s
+   * own shapes, before #3465 added the tab.
+   * @param {string} hash
+   * @returns {object}
+   */
+  function parseRoutePath(hash) {
+    const raw = typeof hash === 'string' ? hash : '';
     const path = raw.replace(/^#\/?/, '');
     if (!path) return { view: null };
     let segments;
@@ -100,6 +125,18 @@
    */
   function routeHash(route) {
     if (!route || !route.view) return '#/';
+    const base = routePathHash(route);
+    // #3465: a workspace tab other than Chat rides along as `?tab=`.
+    const tab = route.tab && route.tab !== 'chat' && WORKSPACE_MODES.some((m) => m.key === route.tab) ? route.tab : null;
+    return tab && base !== '#/' ? `${base}?tab=${encodeURIComponent(tab)}` : base;
+  }
+
+  /**
+   * {@link routeHash} without the `?tab=` (#3465).
+   * @param {object} route
+   * @returns {string}
+   */
+  function routePathHash(route) {
     const enc = encodeURIComponent;
     switch (route.view) {
       case 'project': return `#/projects/${enc(route.projectId)}`;
@@ -704,8 +741,13 @@
   const WORKSPACE_MODES = Object.freeze([
     Object.freeze({ key: 'chat', glyph: '💬', label: 'Chat' }),
     Object.freeze({ key: 'sprint', glyph: '📋', label: 'Sprint & Cars' }),
-    Object.freeze({ key: 'charter', glyph: '🧭', label: 'Charter & Roadmap' }),
-    Object.freeze({ key: 'kaizen', glyph: '📈', label: 'Kaizen & Reports' }),
+    // #3465: Charter, Roadmap, Reports and Kaizen are each their own tab
+    // (and deep link). The `charter` and `kaizen` keys are the ones the
+    // combined tabs always had, so old callers and links still land.
+    Object.freeze({ key: 'charter', glyph: '🧭', label: 'Charter' }),
+    Object.freeze({ key: 'roadmap', glyph: '🗺️', label: 'Roadmap' }),
+    Object.freeze({ key: 'reports', glyph: '📑', label: 'Reports' }),
+    Object.freeze({ key: 'kaizen', glyph: '📈', label: 'Kaizen' }),
     Object.freeze({ key: 'wizard', glyph: '🧙', label: 'Wizard' })
   ]);
 
@@ -1212,6 +1254,9 @@
       const d = charter.data && typeof charter.data === 'object' ? charter.data : {};
       const c = d.charter && typeof d.charter === 'object' ? d.charter : {};
       const versions = Array.isArray(d.versions) ? d.versions : [];
+      // #3465: write controls only for a caller the server says may write
+      // (`viewer.canWrite`); a reply without it is the operator's, as before.
+      const viewerCanWrite = !(d.viewer && d.viewer.canWrite === false);
       const activeVersion = versions.find((v) => v && c.active_version_id != null && String(v.id) === String(c.active_version_id)) || null;
       let drawn = null;
       if (ui && typeof ui.renderCharterReadinessPanel === 'function') {
@@ -1240,10 +1285,12 @@
         const number = startupSummary && startupSummary.versionNumber != null ? startupSummary.versionNumber : null;
         drawn = `<p class="v6-workspace-item-stage">${escapeHtml(title)}${c.status ? ` · ${escapeHtml(c.status)}` : ''}${number != null ? ` · version ${escapeHtml(number)}` : ''}</p>`;
       }
-      top = `${drawn}${charterVersionsMarkup(d)}`;
+      top = `${drawn}${charterVersionsMarkup(d, viewerCanWrite)}`;
     }
+    // #3465: the roadmap and the planned waves have their own Roadmap tab;
+    // a caller still passing `waves` gets them below the charter, as before.
     return `<section class="v6-charter-section" aria-label="Charter">${top}</section>`
-      + `<section class="v6-charter-section" aria-label="Planned waves"><h3 class="v6-workspace-panel-subtitle">Planned waves</h3>${workspacePanelContent('charter', waves, null)}</section>`;
+      + (waves ? `<section class="v6-charter-section" aria-label="Planned waves"><h3 class="v6-workspace-panel-subtitle">Planned waves</h3>${plannedWavesMarkup(waves)}</section>` : '');
   }
 
   /**
@@ -1311,8 +1358,10 @@
    * @param {{charter?: object, versions?: Array<object>}} data - `GET /api/v6/projects/:id/charter`.
    * @returns {string} HTML.
    */
-  function charterVersionsMarkup(data) {
+  function charterVersionsMarkup(data, canWrite) {
     const d = data && typeof data === 'object' ? data : {};
+    // #3465: a read-only viewer sees each version, never an Activate button.
+    const writable = canWrite !== false;
     const charter = d.charter && typeof d.charter === 'object' ? d.charter : {};
     const activeId = charter.active_version_id != null ? String(charter.active_version_id) : null;
     const versions = Array.isArray(d.versions) ? d.versions.filter((v) => v && typeof v === 'object' && Number.isInteger(Number(v.id))) : [];
@@ -1325,6 +1374,7 @@
       return `<li class="v6-workspace-item"><span class="v6-workspace-item-id">${escapeHtml(label)}</span>`
         + (v.created_at ? ` <span class="v6-workspace-item-stage">${escapeHtml(v.created_at)}</span>` : '')
         + (active ? ' <span class="v6-workspace-item-lane">active</span>'
+          : !writable ? ''
           : ` <button type="button" id="v6CharterActivate-${id}" class="btn btn-secondary btn-small v6-charter-activate" data-version-id="${id}" data-version-number="${escapeHtml(number)}"`
             + ` aria-label="Activate ${escapeHtml(label)}">Activate</button>`)
         + '</li>';
@@ -1516,6 +1566,9 @@
           + '</li>';
       }).join('')}</ul>`;
     }
+    // #3465: Roadmap and Reports are tabs of their own now.
+    if (mode === 'roadmap') return roadmapPanelMarkup(data, ui);
+    if (mode === 'reports') return reportsPanelMarkup(data, ui);
     // The charter builder draws a charter, not this payload's waves (#3088), so
     // the waves here are always the built-in list; see charterPanelContent.
     const builder = mode === 'kaizen' ? 'renderKaizenLedgerPanel' : null;
@@ -1527,28 +1580,118 @@
         // Fall through to the built-in drawing.
       }
     }
-    if (mode === 'charter') {
-      const waves = Array.isArray(data.waves) ? data.waves.filter((w) => w && typeof w === 'object') : [];
-      if (!waves.length) return '<p class="v6-workspace-empty">No waves are planned yet.</p>';
-      return `<ul class="v6-workspace-list">${waves.map((w) => {
-        const cars = Array.isArray(w.cars) ? w.cars.length : 0;
-        return `<li class="v6-workspace-item"><span class="v6-workspace-item-id">Wave ${escapeHtml(w.id == null ? '?' : w.id)}</span>`
-          + ` <span class="v6-workspace-item-stage">${cars} car${cars === 1 ? '' : 's'}</span></li>`;
-      }).join('')}</ul>`;
-    }
-    if (mode === 'kaizen') {
-      const report = data.report && typeof data.report === 'object' ? data.report : null;
-      if (!report) return '<p class="v6-workspace-empty">No report for the current sprint yet.</p>';
-      const kpis = report.heroKpis && typeof report.heroKpis === 'object' ? report.heroKpis : {};
-      const triggered = (Array.isArray(report.guardrailLedger) ? report.guardrailLedger : []).filter((g) => g && g.triggered);
-      return `<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version || 'unknown')}</p>
+    if (mode === 'charter') return plannedWavesMarkup(r);
+    if (mode === 'kaizen') return reportKpisMarkup(data.report);
+    return '';
+  }
+
+  /**
+   * The planned waves of a `GET /api/sprint-waves` read, as a list (#3088;
+   * the Roadmap tab's since #3465).
+   * @param {{ok: boolean, data?: object}} result
+   * @returns {string} HTML.
+   */
+  function plannedWavesMarkup(result) {
+    const data = result && result.ok && result.data && typeof result.data === 'object' ? result.data : {};
+    const waves = Array.isArray(data.waves) ? data.waves.filter((w) => w && typeof w === 'object') : [];
+    if (!waves.length) return '<p class="v6-workspace-empty">No waves are planned yet.</p>';
+    return `<ul class="v6-workspace-list">${waves.map((w) => {
+      const cars = Array.isArray(w.cars) ? w.cars.length : 0;
+      return `<li class="v6-workspace-item"><span class="v6-workspace-item-id">Wave ${escapeHtml(w.id == null ? '?' : w.id)}</span>`
+        + ` <span class="v6-workspace-item-stage">${cars} car${cars === 1 ? '' : 's'}</span></li>`;
+    }).join('')}</ul>`;
+  }
+
+  /**
+   * A sprint report's version, hero KPIs and triggered guardrails (#3087;
+   * shared by the Reports and Kaizen tabs since #3465).
+   * @param {object|null} report
+   * @returns {string} HTML.
+   */
+  function reportKpisMarkup(report) {
+    if (!report || typeof report !== 'object') return '<p class="v6-workspace-empty">No report for the current sprint yet.</p>';
+    const kpis = report.heroKpis && typeof report.heroKpis === 'object' ? report.heroKpis : {};
+    const triggered = (Array.isArray(report.guardrailLedger) ? report.guardrailLedger : []).filter((g) => g && g.triggered);
+    return `<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version || 'unknown')}</p>
         <dl class="v6-workspace-kpis">${WORKSPACE_KPI_LABELS.map(([key, label]) => {
           const v = kpis[key];
           return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(v === null || v === undefined ? '—' : v)}</dd></div>`;
         }).join('')}</dl>
         ${triggered.length ? `<ul class="v6-workspace-list">${triggered.map((g) => `<li class="v6-workspace-item">Guardrail ${escapeHtml(g.guardrail)}: ${escapeHtml(g.count)}</li>`).join('')}</ul>` : ''}`;
+  }
+
+  /**
+   * A report's Sprint Reports Hub, version report and roadmap links (#3465),
+   * each drawn only for an http(s) address.
+   * @param {{reportsHub?: string, versionReport?: string, roadmap?: string}|null} links
+   * @returns {string} HTML.
+   */
+  function reportLinksMarkup(links) {
+    const l = links && typeof links === 'object' ? links : {};
+    const safe = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null);
+    const items = [['reportsHub', 'Sprint Reports Hub'], ['versionReport', 'This version\'s report'], ['roadmap', 'Roadmap']]
+      .map(([key, label]) => {
+        const href = safe(l[key]);
+        return href ? `<li><a id="v6ReportLink-${key}" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)} ↗</a></li>` : '';
+      }).join('');
+    return items ? `<ul class="v6-report-links" aria-label="Report links">${items}</ul>` : '';
+  }
+
+  /**
+   * The Reports tab (#3465): the current sprint report's KPIs, its links,
+   * and the reports catalog.
+   * @param {object} data - `GET /api/sprint-reports/current`'s body.
+   * @param {object|null} ui - `window.TangleClawSprintWaveUi`, if loaded.
+   * @returns {string} HTML.
+   */
+  function reportsPanelMarkup(data, ui) {
+    const report = data && data.report && typeof data.report === 'object' ? data.report : null;
+    if (!report) return '<p class="v6-workspace-empty">No report for the current sprint yet.</p>';
+    let catalog = '';
+    if (Array.isArray(report.reports) && report.reports.length && ui && typeof ui.renderSprintReportsCatalog === 'function') {
+      try {
+        const html = ui.renderSprintReportsCatalog({ reports: report.reports });
+        if (typeof html === 'string') catalog = html;
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a builder from another car that throws must not blank the panel
+        catalog = '';
+      }
     }
-    return '';
+    return reportKpisMarkup(report) + reportLinksMarkup(report.links) + catalog;
+  }
+
+  /**
+   * The Roadmap tab (#3465): the release-first roadmap from the waves read's
+   * `snapshot` (with the fleet's name and roadmap link), then the planned waves.
+   * @param {object} data - `GET /api/sprint-waves`'s body.
+   * @param {object|null} ui - `window.TangleClawSprintWaveUi`, if loaded.
+   * @returns {string} HTML.
+   */
+  function roadmapPanelMarkup(data, ui) {
+    const d = data && typeof data === 'object' ? data : {};
+    const snapshot = d.snapshot && typeof d.snapshot === 'object'
+      ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl })
+      : null;
+    let roadmap = '';
+    if (snapshot && ui && typeof ui.renderReleaseRoadmap === 'function') {
+      try {
+        const html = ui.renderReleaseRoadmap(snapshot);
+        if (typeof html === 'string') roadmap = html;
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a builder from another car that throws must not blank the panel
+        roadmap = '';
+      }
+    }
+    if (!roadmap && snapshot) {
+      const releases = snapshot.releases && typeof snapshot.releases === 'object' ? snapshot.releases : {};
+      const group = (title, list) => (Array.isArray(list) && list.length
+        ? `<h3 class="v6-workspace-panel-subtitle">${escapeHtml(title)}</h3><ul class="v6-workspace-list">${list.map((rel) => {
+          const n = Number(rel && rel.carCount) || 0;
+          const kind = rel && rel.countKind === 'deliverables' ? 'deliverable' : 'car';
+          return `<li class="v6-workspace-item"><span class="v6-workspace-item-id">${escapeHtml(rel && rel.version)}</span> <span class="v6-workspace-item-stage">${n} ${kind}${n === 1 ? '' : 's'}</span></li>`;
+        }).join('')}</ul>` : '');
+      roadmap = group('Active', releases.active) + group('Look-Ahead', releases.planned) + group('Shipped', releases.shipped);
+    }
+    return (roadmap || '<p class="v6-workspace-empty">No roadmap for this fleet yet.</p>')
+      + `<section class="v6-charter-section" aria-label="Planned waves"><h3 class="v6-workspace-panel-subtitle">Planned waves</h3>${plannedWavesMarkup({ ok: true, data: d })}</section>`;
   }
 
   /**
@@ -8512,6 +8655,36 @@
     }
 
     /**
+     * The real fleet group a workspace read is scoped to (#3465): the group
+     * {@link resolveFleetGroup} finds for the route's own fleet, or for the
+     * sidebar fleet that holds `activeProject`; else a `groupId` the project
+     * row itself carries; else null, leaving the server to infer one from
+     * evidence (or fail closed).
+     * @param {object|null} route - The shell's current route.
+     * @param {object} activeProject - The project the read is for.
+     * @returns {string|null}
+     */
+    function workspaceScopeGroupId(route, activeProject) {
+      const rows = Array.isArray(projects) ? projects : [];
+      const rowFor = (id) => rows.find((r) => r && String(r.id) === String(id)) || null;
+      const tree = synthesizeTreeFromProjects(rows);
+      let fleet = null;
+      if (route && route.view === 'fleet') {
+        const node = tree.find((n) => String(n.id) === String(route.projectId));
+        fleet = node ? node.fleets.find((f) => String(f.id) === String(route.fleetId)) || null : null;
+      }
+      if (!fleet) {
+        for (const node of tree) {
+          fleet = node.fleets.find((f) => f.members.some((m) => String(m.seatId) === String(activeProject.id))) || null;
+          if (fleet) break;
+        }
+      }
+      const group = fleet ? resolveFleetGroup(fleet, rowFor) : null;
+      if (group) return group.groupId;
+      return activeProject.groupId ? String(activeProject.groupId) : null;
+    }
+
+    /**
      * Read the chat's project's open control assignment (#3464) from the
      * operator's list, `GET /api/control/assignments`, and redraw the chat
      * with it. `null` when the project has none; a failed read leaves the
@@ -9194,11 +9367,20 @@
       if (!activeProject && route0 && (route0.view === 'project' || route0.view === 'fleet' || route0.view === 'conversation')) return;
       const gen = (workspacePanelGenByMode.get(mode) || 0) + 1;
       workspacePanelGenByMode.set(mode, gen);
+      // #3465: the active fleet's real group id goes first -- the route's
+      // own fleet, else the sidebar fleet the open project sits in, resolved
+      // from the members' own group memberships (resolveFleetGroup). A
+      // project in several groups (TC-Lane-PM is in TangleClaw-shared and
+      // TangleArk-Fleet) must never be left for the server to guess.
+      const scopeGroupId = activeProject ? workspaceScopeGroupId(route0, activeProject) : null;
       const scopeQuery = activeProject
         ? `?projectId=${encodeURIComponent(activeProject.id)}`
-          + (activeProject.groupId ? `&groupId=${encodeURIComponent(activeProject.groupId)}` : '')
+          + (scopeGroupId ? `&groupId=${encodeURIComponent(scopeGroupId)}` : '')
         : '';
-      const result = await read((mode === 'kaizen' ? '/api/sprint-reports/current' : '/api/sprint-waves') + scopeQuery);
+      // #3465: Reports and Kaizen read the current sprint report; Sprint &
+      // Cars and Roadmap read the waves; Charter reads only its charter.
+      const result = mode === 'charter' ? { ok: true, data: {} }
+        : await read((mode === 'kaizen' || mode === 'reports' ? '/api/sprint-reports/current' : '/api/sprint-waves') + scopeQuery);
       // Charter & Roadmap also reads the open project's charter (#3088).
       const project = mode === 'charter' && current && current.project ? current.project : null;
       const base = project ? `/api/v6/projects/${encodeURIComponent(project.id)}/charter` : null;
@@ -9230,7 +9412,7 @@
       if (activeProject && !(current && current.project && String(current.project.id) === String(activeProject.id))) return;
       const sh = getShell();
       if (!sh || typeof sh.setWorkspacePanel !== 'function') return;
-      sh.setWorkspacePanel(mode, mode === 'charter' ? charterPanelContent(charter, result, ui, extra) : workspacePanelContent(mode, result, ui));
+      sh.setWorkspacePanel(mode, mode === 'charter' ? charterPanelContent(charter, null, ui, extra) : workspacePanelContent(mode, result, ui));
       if (mode === 'kaizen') {
         const panel = pageDocument && pageDocument.getElementById ? pageDocument.getElementById('v6WorkspacePanel') : null;
         const workspaceData = result.data && typeof result.data === 'object' ? result.data : {};
@@ -9257,7 +9439,7 @@
       if (mine !== seq) return;
       const sh = getShell();
       const mode = sh && typeof sh.getWorkspaceMode === 'function' ? sh.getWorkspaceMode() : null;
-      if (mode === 'sprint' || mode === 'charter' || mode === 'kaizen') loadWorkspacePanel(mode);
+      if (mode === 'sprint' || mode === 'charter' || mode === 'roadmap' || mode === 'reports' || mode === 'kaizen') loadWorkspacePanel(mode);
     }
 
     /**
@@ -10590,6 +10772,8 @@
     let workspaceMode = 'chat';
     // The route the mode was last reset on; a different one resets it to Chat.
     let lastModeRouteKey;
+    // The `?tab=` the current route last named (#3465).
+    let lastRouteTab = null;
     // Each data mode's panel content, and the controller's loader for it (#3086).
     const workspacePanels = new Map();
     let workspaceLoader = null;
@@ -10706,6 +10890,29 @@
     }
 
     /**
+     * Write the chosen workspace tab into the location as `?tab=` (#3465),
+     * so it can be linked to and survives a reload. Uses `replaceState`,
+     * which fires no hashchange: switching tabs never reloads the route.
+     * @param {string} mode
+     * @returns {void}
+     */
+    function syncTabIntoUrl(mode) {
+      if (!currentRoute || !currentRoute.view) return;
+      const next = Object.assign({}, currentRoute, { tab: mode === 'chat' ? undefined : mode });
+      if (next.tab === undefined) delete next.tab;
+      currentRoute = next;
+      lastRouteTab = next.tab || null;
+      const hash = routeHash(next);
+      if (win && win.history && typeof win.history.replaceState === 'function') {
+        try {
+          win.history.replaceState(win.history.state === undefined ? null : win.history.state, '', hash);
+        } catch (err) { // prawduct:allow prawduct/broad-except -- a refused history write only loses the link, never the tab
+          // The tab still switched; only its link did not.
+        }
+      }
+    }
+
+    /**
      * Switch the workspace mode in place (#3086): show and hide the regions,
      * move the tab selection, and fill a data mode's panel. Nothing is
      * redrawn, so an open chat keeps its draft, scroll and focus state.
@@ -10715,6 +10922,7 @@
     function setWorkspaceMode(mode, opts) {
       if (!isWorkspaceMode(mode)) return;
       workspaceMode = mode;
+      syncTabIntoUrl(mode);
       const shown = workspaceVisibility(mode, Boolean(detail && detail.kind === 'conversation'));
       [['v6ShellDetail', shown.detail], ['v6ShellWizard', shown.wizard], ['v6ShellAttestation', shown.attestation],
         ['v6WorkspacePanel', shown.panel]].forEach(([id, show]) => {
@@ -13577,9 +13785,14 @@
       // after a reload, opens in Chat, so a chat is never hidden behind a mode
       // chosen elsewhere. A redraw on the same route (a poll, or the chat
       // arriving after the operator picked a tab) keeps the chosen mode.
-      const modeRouteKey = JSON.stringify(currentRoute);
+      // #3465: the route's own `?tab=` is not part of what makes it a new
+      // route; a new route opens on that tab (Chat without one), and a tab
+      // named afresh on the same route (Back, or an edited link) is honoured.
+      const { tab: routeTab, ...routeSansTab } = currentRoute;
+      const modeRouteKey = JSON.stringify(routeSansTab);
       if (modeRouteKey !== lastModeRouteKey) {
         lastModeRouteKey = modeRouteKey;
+        lastRouteTab = routeTab || null;
         workspaceMode = 'chat';
         // Every data-mode panel belongs to the project that was open: never
         // show it for another (#3088; widened to sprint/kaizen by #3345 --
@@ -13589,6 +13802,12 @@
         workspacePanels.delete('charter');
         workspacePanels.delete('sprint');
         workspacePanels.delete('kaizen');
+        workspacePanels.delete('roadmap');
+        workspacePanels.delete('reports');
+        if (routeTab && isWorkspaceMode(routeTab)) workspaceMode = routeTab;
+      } else if ((routeTab || null) !== lastRouteTab) {
+        lastRouteTab = routeTab || null;
+        if (routeTab && isWorkspaceMode(routeTab)) workspaceMode = routeTab;
       }
       const shown = workspaceVisibility(workspaceMode, inChat);
       const activityElapsed = syncBusy();
