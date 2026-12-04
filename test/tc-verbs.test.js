@@ -98,6 +98,30 @@ function receiptCount(verb) {
   ).get(verb).n;
 }
 
+/**
+ * Run `fn` with `process.stdin` replaced by a readable stream over
+ * `content`, restoring the real stdin property descriptor afterward even
+ * if `fn` throws (#3533). Same pattern as `test/reset-admin-store.test.js`'s
+ * `stubStdin`. Module scope (not nested in any one describe): both the
+ * message and kaizen long-text-ingestion tests need it, and those two
+ * describes do not share an enclosing scope.
+ * @param {string} content
+ * @param {() => Promise<*>} fn
+ * @returns {Promise<*>}
+ */
+async function stubStdin(content, fn) {
+  const { Readable } = require('node:stream');
+  const real = Object.getOwnPropertyDescriptor(process, 'stdin');
+  const fake = Readable.from([content]);
+  fake.isTTY = false;
+  Object.defineProperty(process, 'stdin', { value: fake, configurable: true });
+  try {
+    return await fn();
+  } finally {
+    Object.defineProperty(process, 'stdin', real);
+  }
+}
+
 describe('tc verb roster (lib/tc-verbs)', () => {
   it('declares every planned verb, and usage renders from the roster alone', () => {
     const ids = VERB_ROSTER.map((v) => v.id);
@@ -439,10 +463,18 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       }
     });
 
-    it('send without recipient or text → exit 1 before any network call', async () => {
-      const res = await message.run({ ...noopCtx, argv: ['send', 'ws-1'] });
+    it('send without a recipient at all → exit 1 before any network call', async () => {
+      const res = await message.run({ ...noopCtx, argv: ['send'] });
       assert.equal(res.code, 1);
       assert.match(res.stderr, /needs a recipient and a message/);
+    });
+
+    // #3533: with a recipient but no text source at all, the error is specific
+    // to the text (inline/--stdin/--body-file), not the old combined message.
+    it('send with a recipient but no text source → exit 1 before any network call', async () => {
+      const res = await message.run({ ...noopCtx, argv: ['send', 'ws-1'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /the message text needs a value \(inline text, --stdin, --body-file\)/);
     });
 
     // #918 — `tc message status <workspace-id>`.
@@ -823,6 +855,130 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.equal(on.code, 0);
       assert.match(on.stdout, /inbox is empty/);
     });
+
+  // #3533 — native literal-safe long-text ingestion for `tc message send`:
+  // kept INSIDE the message-family describe so `message`/`noopCtx` resolve.
+  // the shell has already tokenized/expanded argv by the time this process
+  // starts, so `--stdin`/`--body-file` exist to let a caller skip that
+  // expansion entirely rather than try to detect it after the fact.
+  describe('send: --stdin / --body-file long-text ingestion', () => {
+    const sendCtx = (postJson) => ({
+      env: {}, argv: [],
+      getJson: async () => ({ project: { id: 1, name: 'p' } }),
+      postJson: postJson || (async (_p, body) => ({ status: 'received', to: body.to }))
+    });
+
+    it('--stdin reads the whole message from stdin, backticks/`$()`/newlines byte-exact', async () => {
+      let posted;
+      const payload = 'line one with a `backtick` and $(a-command)\nline two\n';
+      const res = await stubStdin(payload, () => message.run({
+        ...sendCtx(async (_p, body) => { posted = body; return { status: 'received', to: body.to }; }),
+        argv: ['send', '--stdin', 'ws-1']
+      }));
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(posted.message, payload, 'no trim, no mangling — exactly what was piped in');
+    });
+
+    it('--body-file reads the named file, byte-exact including leading/trailing whitespace', async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-send-bodyfile-'));
+      const file = path.join(tmp, 'msg.txt');
+      const payload = '\n  leading blank + indent kept\ntrailing newline kept\n\n';
+      fs.writeFileSync(file, payload);
+      let posted;
+      const res = await message.run({
+        ...sendCtx(async (_p, body) => { posted = body; return { status: 'received', to: body.to }; }),
+        argv: ['send', '--body-file', file, 'ws-1']
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(posted.message, payload);
+    });
+
+    it('--body-file naming an unreadable/non-existent path refuses with the path and errno, before any network call', async () => {
+      const res = await message.run({ ...noopCtx, argv: ['send', '--body-file', '/no/such/path/xyz', 'ws-1'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /could not read --body-file path \/no\/such\/path\/xyz: ENOENT/);
+    });
+
+    it('inline text + --stdin together → usage error naming both sources, before any network call', async () => {
+      const res = await message.run({ ...noopCtx, argv: ['send', '--stdin', 'ws-1', 'inline too'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /give at most one of inline text, --stdin, --body-file/);
+    });
+
+    it('--stdin + --body-file together → usage error, before any network call', async () => {
+      const res = await message.run({ ...noopCtx, argv: ['send', '--stdin', '--body-file', '/tmp/whatever', 'ws-1'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /give at most one of inline text, --stdin, --body-file/);
+    });
+
+    it('an empty --stdin payload is a usage error, not a sent empty message', async () => {
+      const res = await stubStdin('', () => message.run({ ...noopCtx, argv: ['send', '--stdin', 'ws-1'] }));
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /the message text must not be empty/);
+    });
+
+    it('an empty --body-file is a usage error, not a sent empty message', async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-send-bodyfile-empty-'));
+      const file = path.join(tmp, 'empty.txt');
+      fs.writeFileSync(file, '');
+      const res = await message.run({ ...noopCtx, argv: ['send', '--body-file', file, 'ws-1'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /the message text must not be empty/);
+    });
+
+    it('legacy multi-word inline text is unaffected: joined with spaces, sent, no warning', async () => {
+      let posted;
+      const res = await message.run({
+        ...sendCtx(async (_p, body) => { posted = body; return { status: 'received', to: body.to }; }),
+        argv: ['send', 'ws-1', 'hello', 'there', 'friend']
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(posted.message, 'hello there friend');
+      assert.equal(res.stderr, undefined, 'ordinary multi-word text never warns');
+    });
+
+    // False-positive / true-positive pair for the env-dump-shaped heuristic
+    // (#3533): a prompt to double-check, never a refusal, and never applied
+    // to a source that already bypassed the shell.
+    it('inline text that merely contains several "=" words is NOT flagged (false-positive guard)', async () => {
+      const res = await message.run({
+        ...sendCtx(),
+        argv: ['send', 'ws-1', 'a=1', 'is', 'not', 'the', 'same', 'as', 'b=2', 'in', 'prose']
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(res.stderr, undefined, 'single-line space-joined text is never 3+ consecutive KEY=value LINES');
+    });
+
+    it('inline text with 3+ consecutive KEY=value lines warns on stderr but still sends (never blocks)', async () => {
+      let posted;
+      // Only a single argv token can carry a real embedded newline inline
+      // (space-joining multiple words can never produce one).
+      const res = await message.run({
+        ...sendCtx(async (_p, body) => { posted = body; return { status: 'received', to: body.to }; }),
+        argv: ['send', 'ws-1', 'PATH=/usr/bin\nHOME=/root\nUSER=root\n']
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(posted.message, 'PATH=/usr/bin\nHOME=/root\nUSER=root\n', 'the send still goes through, byte-exact');
+      assert.match(res.stderr, /looks like it may contain a leaked environment dump/);
+      assert.match(res.stderr, /--stdin or --body-file/, 'names the safe alternative');
+    });
+
+    it('the same env-dump-shaped text via --stdin never warns (only inline sources are flagged)', async () => {
+      const payload = 'PATH=/usr/bin\nHOME=/root\nUSER=root\n';
+      const res = await stubStdin(payload, () => message.run({ ...sendCtx(), argv: ['send', '--stdin', 'ws-1'] }));
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(res.stderr, undefined, 'a source that already bypassed the shell is never flagged');
+    });
+
+    it('the same env-dump-shaped text via --body-file never warns (only inline sources are flagged)', async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-send-bodyfile-envdump-'));
+      const file = path.join(tmp, 'envdump.txt');
+      fs.writeFileSync(file, 'PATH=/usr/bin\nHOME=/root\nUSER=root\n');
+      const res = await message.run({ ...sendCtx(), argv: ['send', '--body-file', file, 'ws-1'] });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(res.stderr, undefined, 'a source that already bypassed the shell is never flagged');
+    });
+  });
   });
 
   it('project-scoped verbs (rules, learnings) refuse to guess a missing project id', async () => {
@@ -973,6 +1129,178 @@ describe('the kaizen verb family (#3324)', () => {
       postJson: async (p, body) => { calls.push([p, body]); return { ok: true, code: 'UPDATED' }; }
     });
     assert.deepEqual(calls[0][1], { disposition: 'monitoring' });
+  });
+
+  // #3533 — semantic file alternatives for detect's three free-text fields
+  // (no --stdin: one stream cannot say which of three fields it fills), and
+  // --rationale-stdin / --rationale-file for disposition's one free-text field.
+  describe('long-text ingestion', () => {
+    function writeTmp(content) {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-kaizen-text-'));
+      const file = path.join(tmp, 'text.txt');
+      fs.writeFileSync(file, content);
+      return file;
+    }
+
+    const DETECT_BASE = [
+      'detect', '--origin-sprint', 'v1', '--finding-id', 'f1', '--defect-category', 'c1',
+      '--owner-role', 'builder', '--verification-class', 'A_DETERMINISTIC'
+    ];
+
+    it('detect: --root-cause-file / --corrective-action-file / --target-metric-file are each read byte-exact', async () => {
+      const calls = [];
+      const file = writeTmp('root cause with a `backtick` and $(cmd)\n');
+      const res = await kaizen.run({
+        ...noopCtx,
+        argv: [...DETECT_BASE, '--root-cause-file', file, '--corrective-action-file', file, '--target-metric-file', file],
+        postJson: async (p, body) => { calls.push([p, body]); return { ok: true, code: 'DETECTED', id: 'kz-1' }; }
+      });
+      assert.equal(res.code, 0, res.stderr);
+      const payload = 'root cause with a `backtick` and $(cmd)\n';
+      assert.equal(calls[0][1].rootCause, payload);
+      assert.equal(calls[0][1].correctiveActionSpec, payload);
+      assert.equal(calls[0][1].targetMetric, payload);
+    });
+
+    it('detect: --root-cause + --root-cause-file together → usage error naming both, before any network call', async () => {
+      const res = await kaizen.run({
+        ...noopCtx,
+        argv: [...DETECT_BASE, '--root-cause', 'inline', '--root-cause-file', writeTmp('x'), '--corrective-action', 'a', '--target-metric', 'm']
+      });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /--root-cause\/--root-cause-file: give at most one of inline text, --root-cause-file/);
+    });
+
+    it('detect: a required long-text field with neither inline nor file → usage error naming it, before any network call', async () => {
+      const res = await kaizen.run({
+        ...noopCtx,
+        argv: [...DETECT_BASE, '--corrective-action', 'a', '--target-metric', 'm']
+      });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /--root-cause\/--root-cause-file needs a value/);
+    });
+
+    it('detect: --root-cause-file naming an unreadable/non-existent path refuses with the path and errno', async () => {
+      const res = await kaizen.run({
+        ...noopCtx,
+        argv: [...DETECT_BASE, '--root-cause-file', '/no/such/path/abc', '--corrective-action', 'a', '--target-metric', 'm']
+      });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /could not read --root-cause-file path \/no\/such\/path\/abc: ENOENT/);
+    });
+
+    it('disposition: --rationale-file is read byte-exact and still folds in --issue/--rule', async () => {
+      const calls = [];
+      const file = writeTmp('rationale from a file, with a `backtick`');
+      const res = await kaizen.run({
+        ...noopCtx, argv: ['disposition', 'kz-1', '--disposition', 'scheduled', '--rationale-file', file, '--issue', '3324'],
+        postJson: async (p, body) => { calls.push([p, body]); return { ok: true, code: 'UPDATED' }; }
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.deepEqual(calls[0][1], { disposition: 'scheduled', rationale: 'rationale from a file, with a `backtick` (Issue #3324)' });
+    });
+
+    it('disposition: --rationale-stdin reads stdin, byte-exact', async () => {
+      const calls = [];
+      const payload = 'stdin rationale with $(a-command)';
+      const res = await stubStdin(payload, () => kaizen.run({
+        ...noopCtx, argv: ['disposition', 'kz-1', '--disposition', 'scheduled', '--rationale-stdin'],
+        postJson: async (p, body) => { calls.push([p, body]); return { ok: true, code: 'UPDATED' }; }
+      }));
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(calls[0][1].rationale, payload);
+    });
+
+    it('disposition: --rationale + --rationale-stdin together → usage error, before any network call', async () => {
+      const res = await kaizen.run({
+        ...noopCtx, argv: ['disposition', 'kz-1', '--disposition', 'scheduled', '--rationale', 'x', '--rationale-stdin']
+      });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /--rationale: give at most one of inline text, --rationale-stdin, --rationale-file/);
+    });
+
+    it('disposition: --rationale remains optional — omitting all three is still a valid call', async () => {
+      const calls = [];
+      await kaizen.run({
+        ...noopCtx, argv: ['disposition', 'kz-1', '--disposition', 'monitoring'],
+        postJson: async (p, body) => { calls.push([p, body]); return { ok: true, code: 'UPDATED' }; }
+      });
+      assert.deepEqual(calls[0][1], { disposition: 'monitoring' });
+    });
+  });
+});
+
+// #3533 — candidate submit already had --text-file; this adds --stdin
+// alongside it (never renamed, per the binding naming decision).
+describe('the candidate verb family: submit long-text ingestion (#3533)', () => {
+  const noopCtx = { env: {}, argv: [], getJson: async () => { throw new Error('unexpected fetch'); }, postJson: async () => { throw new Error('unexpected fetch'); } };
+  const candidate = VERB_ROSTER.find((v) => v.id === 'candidate');
+
+  it('--stdin reads the whole candidate text from stdin, byte-exact', async () => {
+    const calls = [];
+    const payload = 'candidate text with a `backtick` and $(cmd)';
+    const res = await stubStdin(payload, () => candidate.run({
+      ...noopCtx, argv: ['submit', '--kind', 'milestone', '--receipt', 'workload:5', '--stdin'],
+      postJson: async (p, body) => { calls.push([p, body]); return { candidateId: 'c1', replayed: false }; }
+    }));
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(calls[0][1].text, payload);
+  });
+
+  it('existing --text-file still works unchanged, byte-exact', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-candidate-text-'));
+    const file = path.join(tmp, 'text.txt');
+    const payload = 'file-based candidate text\nwith a newline\n';
+    fs.writeFileSync(file, payload);
+    const calls = [];
+    const res = await candidate.run({
+      ...noopCtx, argv: ['submit', '--kind', 'milestone', '--receipt', 'workload:5', '--text-file', file],
+      postJson: async (p, body) => { calls.push([p, body]); return { candidateId: 'c1', replayed: false }; }
+    });
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(calls[0][1].text, payload);
+  });
+
+  it('existing --text still works unchanged', async () => {
+    const calls = [];
+    const res = await candidate.run({
+      ...noopCtx, argv: ['submit', '--kind', 'milestone', '--receipt', 'workload:5', '--text', 'inline text'],
+      postJson: async (p, body) => { calls.push([p, body]); return { candidateId: 'c1', replayed: false }; }
+    });
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(calls[0][1].text, 'inline text');
+  });
+
+  it('--text + --text-file + --stdin together → usage error naming all three sources, before any network call', async () => {
+    const res = await candidate.run({
+      ...noopCtx, argv: ['submit', '--kind', 'milestone', '--receipt', 'workload:5', '--text', 'a', '--text-file', '/tmp/x', '--stdin']
+    });
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /give at most one of inline text, --stdin, --text-file/);
+  });
+
+  it('none of --text/--text-file/--stdin given → usage error, before any network call', async () => {
+    const res = await candidate.run({
+      ...noopCtx, argv: ['submit', '--kind', 'milestone', '--receipt', 'workload:5']
+    });
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /needs a value \(inline text, --stdin, --text-file\)/);
+  });
+
+  it('an empty --text is now a usage error, not a silently-submitted empty candidate', async () => {
+    const res = await candidate.run({
+      ...noopCtx, argv: ['submit', '--kind', 'milestone', '--receipt', 'workload:5', '--text', '']
+    });
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /must not be empty/);
+  });
+
+  it('--text-file naming an unreadable/non-existent path refuses with the path and errno, before any network call', async () => {
+    const res = await candidate.run({
+      ...noopCtx, argv: ['submit', '--kind', 'milestone', '--receipt', 'workload:5', '--text-file', '/no/such/path/qrs']
+    });
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /could not read --text-file path \/no\/such\/path\/qrs: ENOENT/);
   });
 });
 
