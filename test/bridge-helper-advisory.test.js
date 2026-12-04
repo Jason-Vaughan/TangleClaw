@@ -18,7 +18,7 @@ const path = require('node:path');
 const os = require('node:os');
 
 const config = require('../lib/bridge-helper/config');
-const { createInbound, isAdvisoryMessage, mentionsOperatorOrBot, REFUSAL_TEXT } = require('../lib/bridge-helper/inbound');
+const { createInbound, isAdvisoryMessage, isPermittedBotTurn, explicitlyMentionsSelf, mentionsOperatorOrBot, REFUSAL_TEXT } = require('../lib/bridge-helper/inbound');
 const { createOutbound } = require('../lib/bridge-helper/outbound');
 const { openState } = require('../lib/bridge-helper/state');
 const { BridgeError } = require('../lib/bridge-helper/bridge-client');
@@ -27,10 +27,15 @@ const IDS = { authorId: '100000000000000001', guildId: '200000000000000002', cha
 const ADVISORY_ID = '400000000000000004';
 const PEER_BOT_ID = '500000000000000005';
 const PEER_HUMAN_ID = '600000000000000006';
+// This bridge bot's own user id: a permitted bot is heard only when it
+// explicitly mentions it (#3512).
+const SELF_ID = '800000000000000008';
+// #3512: bots are allowlisted apart from people.
 const ALLOW = {
   authorId: IDS.authorId, guildId: IDS.guildId, channelId: IDS.channelId,
   dmChannelId: null, dmEnabled: false,
-  advisoryChannelId: ADVISORY_ID, advisoryAuthorIds: [PEER_BOT_ID, PEER_HUMAN_ID], advisoryEnabled: true
+  advisoryChannelId: ADVISORY_ID, advisoryGuildId: null, advisoryAuthorIds: [PEER_HUMAN_ID], advisoryBotAuthorIds: [PEER_BOT_ID],
+  advisoryEnabled: true
 };
 
 let tmpDir;
@@ -52,6 +57,17 @@ afterEach(() => {
  */
 function message(authorId, content, over = {}) {
   return { id: '700000000000000007', type: 0, author: { id: authorId }, guild_id: IDS.guildId, channel_id: ADVISORY_ID, content, ...over };
+}
+
+/**
+ * A permitted bot's message that explicitly mentions this bridge bot, the
+ * one shape a bot is heard in (#3512).
+ * @param {string} [authorId] - The bot's id.
+ * @param {object} [over] - Overrides.
+ * @returns {object}
+ */
+function botMessage(authorId = PEER_BOT_ID, over = {}) {
+  return message(authorId, `<@${SELF_ID}> hi`, { author: { id: authorId, bot: true }, mentions: [{ id: SELF_ID }], ...over });
 }
 
 describe('bridge-helper/config.js: the advisory surface (#2817-A)', () => {
@@ -100,9 +116,14 @@ describe('isAdvisoryMessage (#2817-A)', () => {
     assert.equal(isAdvisoryMessage(message(IDS.authorId, 'hi'), ALLOW, null), true);
   });
 
-  it('permits a BOT author only when that exact id is itself allowlisted', () => {
-    assert.equal(isAdvisoryMessage(message(PEER_BOT_ID, 'hi', { author: { id: PEER_BOT_ID, bot: true } }), ALLOW, null), true);
-    assert.equal(isAdvisoryMessage(message('900000000000000009', 'hi', { author: { id: '900000000000000009', bot: true } }), ALLOW, null), false);
+  it('permits a BOT author only when that exact id is on the bot allowlist and it explicitly mentions this bot (#3512)', () => {
+    assert.equal(isAdvisoryMessage(botMessage(), ALLOW, SELF_ID), true);
+    assert.equal(isAdvisoryMessage(botMessage('900000000000000009'), ALLOW, SELF_ID), false, 'a bot on no allowlist');
+    assert.equal(isAdvisoryMessage(botMessage(), { ...ALLOW, advisoryAuthorIds: [PEER_HUMAN_ID, PEER_BOT_ID], advisoryBotAuthorIds: [] }, SELF_ID), false,
+      'a bot on the people allowlist only is not a permitted bot');
+    assert.equal(isAdvisoryMessage(message(PEER_BOT_ID, 'hi', { author: { id: PEER_BOT_ID, bot: true } }), ALLOW, SELF_ID), false,
+      'a permitted bot that does not mention this bot');
+    assert.equal(isAdvisoryMessage(botMessage(), ALLOW, null), false, 'with no known self id, a bot mention cannot be checked');
   });
 
   it('rejects a human author who is on neither allowlist', () => {
@@ -168,7 +189,7 @@ describe('createInbound: the advisory anti-loop invariant (#2817-A)', () => {
 
   it('never posts a refusal reply back to a BOT sender -- an automated error reply would trigger it to reply in turn', async () => {
     const { handle, replies } = refusingHandler(403, 'NOT_ALLOWLISTED');
-    const code = await handle(message(PEER_BOT_ID, 'hi', { author: { id: PEER_BOT_ID, bot: true } }), {});
+    const code = await handle(botMessage(), { selfId: SELF_ID });
     assert.equal(code, 'inbound-refused');
     assert.deepEqual(replies, [], 'silent in Discord for a bot sender');
   });
@@ -191,7 +212,7 @@ describe('createInbound: the advisory anti-loop invariant (#2817-A)', () => {
       log: () => {},
       sleep: async () => { throw new Error('must never sleep/retry a terminal advisory refusal'); }
     });
-    const code = await handle(message(PEER_BOT_ID, 'hi', { author: { id: PEER_BOT_ID, bot: true } }), {});
+    const code = await handle(botMessage(), { selfId: SELF_ID });
     assert.equal(code, 'inbound-refused');
     assert.equal(calls, 1, 'not retried as transient');
     assert.deepEqual(replies, [], 'silent for the bot sender');
@@ -278,5 +299,100 @@ describe('createOutbound: advisory-channel items (#2817-A)', () => {
     assert.equal(result.posted, 1);
     assert.equal(posted.length, 1);
     assert.equal(posted[0].channelId, ADVISORY_ID);
+  });
+});
+
+describe('the advisory surface in a separate advisory server, and its permitted bots (#3512)', () => {
+  const ADVISORY_GUILD_ID = '210000000000000021';
+  const SEPARATE = { ...ALLOW, advisoryGuildId: ADVISORY_GUILD_ID };
+
+  /** @returns {string} A fresh config file path for one test. */
+  function file() {
+    return config.paths(tmpDir).config;
+  }
+
+  it('matches the advisory channel within its own server, and the operator\'s guild only when no advisory server is pinned', () => {
+    assert.equal(isAdvisoryMessage(message(PEER_HUMAN_ID, 'hi', { guild_id: ADVISORY_GUILD_ID }), SEPARATE, SELF_ID), true);
+    assert.equal(isAdvisoryMessage(message(PEER_HUMAN_ID, 'hi', { guild_id: IDS.guildId }), SEPARATE, SELF_ID), false,
+      'the same channel id claimed from the operator\'s own server is not the advisory surface once a separate one is pinned');
+    assert.equal(isAdvisoryMessage(message(PEER_HUMAN_ID, 'hi', { guild_id: IDS.guildId }), ALLOW, SELF_ID), true, 'unpinned: the operator\'s guild, as before');
+  });
+
+  it('never lets the advisory server reach the operator\'s own surface: an operator-channel id from the advisory server is ignored', () => {
+    assert.equal(isAdvisoryMessage(message(IDS.authorId, 'hi', { guild_id: ADVISORY_GUILD_ID, channel_id: IDS.channelId }), SEPARATE, SELF_ID), false);
+  });
+
+  it('counts only an explicit <@id> or <@!id> mention of this bot -- never a role, @everyone, @here, a typed name or a reply ping', () => {
+    const at = (content, over = {}) => explicitlyMentionsSelf(message(PEER_BOT_ID, content, { mentions: [{ id: SELF_ID }], ...over }), SELF_ID);
+    assert.equal(at(`<@${SELF_ID}> question`), true);
+    assert.equal(at(`hey <@!${SELF_ID}>`), true, 'the nickname form');
+    assert.equal(at('a reply that pinged us, with no mention typed'), false, 'a reply ping puts us in the mention data with no mention in the text');
+    assert.equal(at(`<@${SELF_ID}>`, { mentions: [] }), false, 'the text alone, with Discord not naming us, is not a mention');
+    assert.equal(at('@everyone look', { mentions: [], mention_everyone: true }), false);
+    assert.equal(at('@here look', { mentions: [], mention_everyone: true }), false);
+    assert.equal(at('<@&900000000000000009> role', { mentions: [], mention_roles: ['900000000000000009'] }), false);
+    assert.equal(at('@tangleclaw please', { mentions: [] }), false, 'the literal name is a person\'s signal, not a bot\'s');
+    assert.equal(explicitlyMentionsSelf(message(PEER_BOT_ID, `<@${SELF_ID}>`, { mentions: [{ id: SELF_ID }] }), null), false, 'no self id, nothing to match');
+  });
+
+  it('refuses a bot that answers or forwards this bot\'s own message, or a reference it cannot check -- the bot-to-bot loop', () => {
+    const ours = { message_reference: { message_id: '710000000000000071' }, referenced_message: { id: '710000000000000071', author: { id: SELF_ID } } };
+    assert.equal(isPermittedBotTurn(botMessage(PEER_BOT_ID, { type: 19, ...ours }), SELF_ID), false, 'a reply to our own output');
+    assert.equal(isPermittedBotTurn(botMessage(PEER_BOT_ID, { message_reference: { message_id: '710000000000000071' } }), SELF_ID), false,
+      'a reference whose message Discord did not include is not assumed harmless');
+    assert.equal(isPermittedBotTurn(botMessage(PEER_BOT_ID, { message_snapshots: [{ message: { content: 'ours' } }] }), SELF_ID), false, 'a forward');
+    const theirs = { message_reference: { message_id: '720000000000000072' }, referenced_message: { id: '720000000000000072', author: { id: PEER_HUMAN_ID } } };
+    assert.equal(isPermittedBotTurn(botMessage(PEER_BOT_ID, { type: 19, ...theirs }), SELF_ID), true, 'a reply to a person, with an explicit mention, is heard');
+    assert.equal(isAdvisoryMessage(botMessage(PEER_BOT_ID, { type: 19, ...ours }), ALLOW, SELF_ID), false, 'and the surface check applies it');
+  });
+
+  it('still refuses every bot not on the bot allowlist, and every webhook, however it mentions this bot', () => {
+    assert.equal(isAdvisoryMessage(botMessage('910000000000000091'), ALLOW, SELF_ID), false);
+    assert.equal(isAdvisoryMessage(botMessage(PEER_BOT_ID, { webhook_id: '1' }), ALLOW, SELF_ID), false);
+  });
+
+  it('sends the bridge the strict bot-mention signal beside the looser one', async () => {
+    const sent = [];
+    const handle = createInbound({
+      allow: ALLOW,
+      bridge: { sendInbound: async (m) => { sent.push(m); return { status: 202 }; } },
+      rest: { createMessage: async () => ({ id: 'r' }), addReaction: async () => {} },
+      log: () => {},
+      sleep: async () => {}
+    });
+    await handle(botMessage(), { selfId: SELF_ID });
+    await handle(message(PEER_HUMAN_ID, '@tangleclaw hi', { id: '700000000000000009' }), { selfId: SELF_ID });
+    assert.deepEqual(sent.map((m) => [m.mentionsBot, m.mentionsOperator]), [[true, true], [false, true]]);
+  });
+
+  it('tells a person, never a bot, that a message was over the advisory length cap', async () => {
+    const replies = [];
+    const handle = createInbound({
+      allow: ALLOW,
+      bridge: { sendInbound: async () => { throw new BridgeError(413, 'ADVISORY_INBOUND_TOO_LONG'); } },
+      rest: { createMessage: async (channelId, body) => { replies.push(body.content); return { id: 'r' }; }, addReaction: async () => {} },
+      log: () => {},
+      sleep: async () => { throw new Error('a length refusal is never retried'); }
+    });
+    assert.equal(await handle(message(PEER_HUMAN_ID, 'long'), { selfId: SELF_ID }), 'inbound-refused');
+    assert.equal(await handle(botMessage(PEER_BOT_ID, { id: '700000000000000010' }), { selfId: SELF_ID }), 'inbound-refused');
+    assert.deepEqual(replies, [REFUSAL_TEXT.ADVISORY_INBOUND_TOO_LONG]);
+  });
+
+  it('config: an optional advisory server and a separate bot list, each checked, each id named once, never both a person and a bot, nor the operator', () => {
+    const base = { baseUrl: 'http://127.0.0.1:3102', ...IDS, advisoryChannelId: ADVISORY_ID };
+    const v = config.writeConfig(file(), base);
+    assert.deepEqual([v.advisoryGuildId, v.advisoryBotAuthorIds], [null, []], 'absent fields default to the operator\'s guild and no bots');
+    const set = config.writeConfig(file(), { ...base, advisoryGuildId: ADVISORY_GUILD_ID, advisoryBotAuthorIds: [PEER_BOT_ID], advisoryEnabled: true });
+    assert.deepEqual([set.advisoryGuildId, set.advisoryBotAuthorIds, set.advisoryEnabled], [ADVISORY_GUILD_ID, [PEER_BOT_ID], true],
+      'a bot-only advisory surface is a valid one');
+    const refused = (over, field) => assert.throws(() => config.writeConfig(file(), { ...base, ...over }),
+      (err) => err instanceof config.ConfigError && err.field === field);
+    refused({ advisoryGuildId: 'not a snowflake' }, 'advisoryGuildId');
+    refused({ advisoryBotAuthorIds: ['not a snowflake'] }, 'advisoryBotAuthorIds');
+    refused({ advisoryAuthorIds: [PEER_BOT_ID], advisoryBotAuthorIds: [PEER_BOT_ID] }, 'advisoryBotAuthorIds');
+    refused({ advisoryAuthorIds: [PEER_HUMAN_ID, PEER_HUMAN_ID] }, 'advisoryAuthorIds');
+    refused({ advisoryBotAuthorIds: [PEER_BOT_ID, PEER_BOT_ID] }, 'advisoryBotAuthorIds');
+    refused({ advisoryBotAuthorIds: [IDS.authorId] }, 'advisoryBotAuthorIds');
   });
 });

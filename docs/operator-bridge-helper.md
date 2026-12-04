@@ -224,6 +224,51 @@ forward from the file already on disk when neither flag is given: pin `--dm-chan
 `--dm-enabled` re-run that still names `--base-url`/`--author`/`--guild`/`--channel` but needs no
 `--dm-channel` repeated. `preflight`'s `discord-dm-channel` check only runs once the surface is on.
 
+### 7. The advisory surface, in its own server if you choose (#2817-A, #3512)
+
+Optional, and off by default. One channel where allowlisted peers ask the Advisor questions. It
+carries no routing authority and never reaches the Master. The server side, including metering,
+is in [the bridge guide](operator-bridge.md#the-advisory-surface-its-own-server-its-bots-and-metering-3512).
+Like the DM surface, it is live only when the helper's config and the operator's pin
+(`POST /api/bridge/operator/advisory-allowlist`) agree.
+
+```sh
+"${TC_CHECKOUT:?set TC_CHECKOUT to the checkout the service runs from}/bin/tc-bridge-helper" configure --base-url 'http://127.0.0.1:3102' \
+  --author <your user id> --guild <server id> --channel <channel id> \
+  --advisory-channel <advisory channel id> --advisory-guild <advisory server id> \
+  --advisory-authors <person id>,<person id> --advisory-bot-authors <bot id> --advisory-enabled
+```
+
+- `--advisory-guild` names a separate advisory server: the bot must be a member of it. Leave it
+  out, or name the operator's own `--guild`, and the advisory channel must be in the operator's
+  server, as before. The helper checks that the channel is in that server and is not the
+  operator's channel, on `preflight` (`discord-advisory-channel`) and again at every startup. A
+  failure turns off the advisory surface alone and logs `advisory-surface-disabled-at-startup`
+  with its reason. The guild and DM surfaces keep running.
+- `--advisory-bot-authors` is the list of bots that may speak there, kept apart from the people
+  in `--advisory-authors`. An id is one or the other, and never your own. A permitted bot is heard
+  only when its message carries an explicit `<@bot>` mention of the bridge's bot, which Discord
+  also lists as a mention. A role mention, `@everyone`, `@here` or the bot's name typed as text is
+  not enough. It is never heard when it replies to or forwards something the bridge's bot posted,
+  or a message the helper cannot check. Every other bot, and every webhook, is ignored. The helper
+  never posts a refusal to a bot, so nothing it says can start a bot replying.
+- **After upgrading:** a bot you listed in `--advisory-authors` is not heard until you move it to
+  `--advisory-bot-authors`. Name both lists in the same `configure` call, the bot taken out of
+  the first and put in the second. A config naming one id in both is refused
+  (`Not written: advisoryBotAuthorIds is missing or not usable.`), and nothing is written. With
+  people `P1`, `P2` and a bot `B1` that was listed among them:
+
+  ```sh
+  "${TC_CHECKOUT:?set TC_CHECKOUT to the checkout the service runs from}/bin/tc-bridge-helper" configure --base-url 'http://127.0.0.1:3102' \
+    --author <your user id> --guild <server id> --channel <channel id> \
+    --advisory-authors P1,P2 --advisory-bot-authors B1
+  ```
+
+  Make the same move on the server (`advisoryAuthorIds` and `advisoryBotAuthorIds` in one
+  `POST /api/bridge/operator/advisory-allowlist`), then restart the helper.
+
+Every advisory flag carries over from the file on disk when it is not given, like the DM pair.
+
 ## Where it connects
 
 The helper connects to Discord's Gateway at the address Discord gives it, and resumes a dropped
@@ -535,6 +580,8 @@ TangleClaw's answer is echoed.
 | `outbound-digest-mismatch` | An item did not pass the helper's checks and was not posted. A defect to report. |
 | `outbound-foreign-channel` | An item named a destination the helper did not post to: no other channel it names, a reply whose original is elsewhere, or (#2433) a surface with no verified local pin (the DM surface is off or unverified here) or a bridge-claimed destination that disagrees with this run's own pin. The helper never posts on the bridge's say-so alone — a defect to report, and worth checking whether the DM surface's pin agrees on both sides (helper config and operator panel) if it names a DM item. |
 | `outbound-pass-failed` | A pass ended on a failure the helper did not expect. The line gives the failure's type and never its message. Report it, with the lines around it. |
+| `dm-surface-disabled-at-startup` | The pinned DM channel failed its startup check; `reason` says why. The DM surface is off for this run, and the guild surface is unaffected. See step 6. |
+| `advisory-surface-disabled-at-startup` | The pinned advisory channel failed its startup check (#3512). `advisory-channel-wrong-guild` means it is not in the advisory server (or, with none pinned, the operator's). Check `--advisory-guild`, and that the bot is a member of that server. The advisory surface is off for this run; the guild and DM surfaces are unaffected. See step 7. |
 
 ## What is not proven here
 

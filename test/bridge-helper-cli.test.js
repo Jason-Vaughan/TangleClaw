@@ -96,7 +96,7 @@ describe('bridge helper: its commands (#2031)', () => {
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
       baseUrl: 'http://127.0.0.1:3102', authorId: IDS.author, guildId: IDS.guild, channelId: IDS.channel, pollSeconds: 15, dmChannelId: null, dmEnabled: false,
-      advisoryChannelId: null, advisoryAuthorIds: [], advisoryEnabled: false
+      advisoryChannelId: null, advisoryGuildId: null, advisoryAuthorIds: [], advisoryBotAuthorIds: [], advisoryEnabled: false
     });
     const before = fs.readFileSync(file, 'utf8');
 
@@ -108,6 +108,29 @@ describe('bridge helper: its commands (#2031)', () => {
       assert.equal(await main(['configure', '--base-url', 'http://127.0.0.1:3102', '--guild', IDS.guild, '--channel', IDS.channel, ...args], env()), EXIT.usage, args.join(' '));
     }
     assert.equal(fs.readFileSync(file, 'utf8'), before, 'the config that passed still stands');
+  });
+
+  it('configure pins a separate advisory server and a bot list, carries both over, and reads the operator\'s own guild as none (#3512)', async () => {
+    await configured();
+    const file = paths(home).config;
+    const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const ADVISORY = '400000000000000004';
+    const ADVISORY_GUILD = '210000000000000021';
+    const BOT = '500000000000000005';
+    const base = ['--base-url', 'http://127.0.0.1:3102', '--author', IDS.author, '--guild', IDS.guild, '--channel', IDS.channel];
+
+    assert.equal(await main(['configure', ...base, '--advisory-channel', ADVISORY, '--advisory-guild', ADVISORY_GUILD,
+      '--advisory-bot-authors', BOT, '--advisory-enabled'], env()), EXIT.ok);
+    assert.deepEqual([read().advisoryGuildId, read().advisoryBotAuthorIds, read().advisoryEnabled], [ADVISORY_GUILD, [BOT], true]);
+
+    assert.equal(await main(['configure', ...base], env()), EXIT.ok, 'neither named: both carried over');
+    assert.deepEqual([read().advisoryGuildId, read().advisoryBotAuthorIds], [ADVISORY_GUILD, [BOT]]);
+
+    assert.equal(await main(['configure', ...base, '--advisory-guild', IDS.guild], env()), EXIT.ok);
+    assert.equal(read().advisoryGuildId, null, 'the operator\'s own guild is stored as none, so it follows a later --guild');
+
+    assert.equal(await main(['configure', ...base, '--advisory-bot-authors', IDS.author], env()), EXIT.usage, 'never the operator');
+    assert.deepEqual(err.pop(), 'Not written: advisoryBotAuthorIds is missing or not usable.');
   });
 
   it('configure carries the DM pair over from the config on disk when neither flag is given, unlike every other field (#2433)', async () => {

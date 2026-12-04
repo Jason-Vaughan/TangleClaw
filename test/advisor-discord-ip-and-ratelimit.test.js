@@ -203,6 +203,11 @@ describe('lib/advisor.js: runAdvisorTurn, the server-mediated single-turn respon
     const result = await advisor.runAdvisorTurn('hi', { home: tmpDir, enginesLib: AVAILABLE_ENGINES, spawnFn: () => fakeChild() });
     assert.equal(result.ok, true);
     assert.equal(result.text, 'hello from Morpheus');
+    // #3512: a successful turn also names the engine and model that answered,
+    // which metering prices it by; `model` is null when no model was pinned,
+    // so the engine's own default answered.
+    assert.equal(result.engineId, 'claude');
+    assert.equal(result.model, null);
   });
 
   it('kills the child and fails closed with a typed code on timeout, waiting for the real process exit before resolving (#3444 R-Gate N1)', async () => {

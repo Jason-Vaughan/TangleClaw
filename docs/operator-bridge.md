@@ -1159,6 +1159,80 @@ request.
 | `POST /api/bridge/operator/optouts`, `DELETE .../optouts/:projectId` | Takes a project out of reach of the bridge, or puts it back. `{project}` is a project id (`400 UNKNOWN_PROJECT` otherwise); putting back one that is not out is `404 OPTOUT_NOT_FOUND`. Audited. |
 | `POST /api/bridge/operator/pins`, `DELETE .../pins/:pinId` | Sets a pin for one conversation, or for every conversation when no `conversationKey` is given; revokes any active pin, the Master's included. |
 
+### The advisory surface: its own server, its bots, and metering (#3512)
+
+The advisory channel (#2817-A) is where allowlisted peers, not the operator, ask the Advisor
+questions. It has no routing or launch authority, and its messages never reach the Master
+(#3444). Three things widen it without loosening that.
+
+**It may live in a separate server.** `advisorySpaceId` pins the server the advisory channel is
+in. Unset, it is the operator's own server, as before. The operator's guild surface still
+answers only to the operator's server and channel: a message claiming the operator's channel
+from the advisory server is refused, and the reverse is too. The helper checks the advisory
+channel against that server at every startup and on `preflight`. A failure turns off the
+advisory surface alone; see [the helper guide](operator-bridge-helper.md).
+
+**Bots are allowlisted apart from people.** `advisoryBotAuthorIds` is its own list, and an id is a
+person or a bot, never both, and never the operator. A permitted bot is heard only when it
+explicitly mentions the bridge's bot, whatever `advisoryRequireMention` says. The helper checks
+that against Discord's mention data and the typed `<@id>`. A bot is never heard when it answers
+or forwards a message the bridge posted (`403 ADVISORY_BOT_SELF_REFERENCE`). A bot's turns count
+toward the consecutive-turn cap like any peer's. A bot on no list, and every webhook, is still
+ignored. Upgrading changes one behaviour: a bot that was listed among `advisoryAuthorIds` is no
+longer heard until it is moved to `advisoryBotAuthorIds`.
+
+**Moving a bot to the bot list after upgrading.** Send both lists in one change: the bot taken out
+of `advisoryAuthorIds` and put in `advisoryBotAuthorIds`. A change that names the same id in both
+lists is refused whole (`400 BAD_ALLOWLIST`); there is no precedence between them. With people
+`P1`, `P2` and a bot `B1` that was listed among them:
+
+```json
+POST /api/bridge/operator/advisory-allowlist
+{ "advisoryAuthorIds": ["P1", "P2"], "advisoryBotAuthorIds": ["B1"] }
+```
+
+Then make the same move on the helper (see [step 7 of the helper guide](operator-bridge-helper.md))
+and restart it. Until both sides have moved, the bot is not heard. `B1` must then mention the
+bridge's bot explicitly to be answered.
+
+**Metering is the operator's, and off until they turn it on.** With it on, each peer has a
+free allowance per UTC day: a prompt cap and a token cap, either of which `0` leaves uncapped.
+A turn costs one credit (`prompt` mode) or `ceil(tokens / tokensPerCredit)` (`token_weighted`
+mode). An engine that does not report tokens is counted at `ceil((input + output characters) / 4)`,
+and the turn is marked as estimated. Once the free allowance is used, prepaid credit pays,
+and prepaid credit never expires. A turn costing more than what is left takes the balance to
+zero and no further. Before any engine is called the gateway decides what pays for the
+turn, in this order: a live operator override, the operator-present grace window (the operator
+posted in the advisory channel within `operatorGraceMinutes`), the free allowance, then prepaid
+credit. With none left, the peer gets a reply the server writes itself, at no engine cost,
+labelled **Advisory allowance**. It gives the reset time and, when `topUpUrl` is set, that URL
+with `client_reference_id=<the peer's id>`. Deciding, running and recording happen one turn at a
+time, so two messages cannot both spend the last of an allowance. A turn that ran but could not
+be recorded is held with `advisory-unmetered` and not posted. The operator's own advisory messages
+are never metered. `maxInboundLength`, when above `0`, refuses a longer peer message before it
+is accepted (`413 ADVISORY_INBOUND_TOO_LONG`), whether or not metering is on.
+
+Cost is estimated only from a rate the operator set for the model that answered. There are no
+built-in prices. A turn by a model with no rate has a `null` estimate. A turn whose model was not
+reported, including one answered by the engine's own default because no model is pinned for the
+Advisor, is recorded with `model_used` null and is never priced: a rate matches only a model the
+Advisor actually reported. Pin the Advisor's model to have its turns priced.
+
+| Route | Does |
+|---|---|
+| `POST /api/bridge/operator/advisory-allowlist` | As before, plus `advisorySpaceId` (`null` follows the operator's server) and `advisoryBotAuthorIds`. The surface may be enabled with only bots. |
+| `POST /api/bridge/operator/advisory-metering` | Any of `enabled`, `mode` (`prompt`, `token_weighted`), `dailyPromptCap`, `dailyTokenCap`, `tokensPerCredit` (always a whole number of at least 1), `maxInboundLength`, `topUpUrl` (an `https` URL with no credentials; `null` or `''` clears it) and `operatorGraceMinutes`. A field left out keeps its value; a bad one refuses the whole change, `400 BAD_ADVISORY_METERING` naming the field. |
+| `POST /api/bridge/operator/advisory-rates` | `{model, inputPer1kUsd, outputPer1kUsd}` sets a model's USD rate per 1,000 tokens; `{model, clear: true}` removes it. Each rate is `0` or from `1e-12` to `1000`, and is stored exactly as sent, so it is never rounded to zero. A nonzero rate smaller than that is refused, since a turn priced by it could round to nothing. Cost estimates are not rounded either. `400 BAD_ADVISORY_RATE`. |
+| `POST /api/bridge/operator/advisory-override` | `{authorId, duration}`: `1h`, `2h`, `rest-of-day` (to the next UTC midnight) or `clear`. While live, the peer's turns are recorded but cost nothing. `400 ADVISORY_PEER_UNKNOWN` for an id on neither advisory list. |
+| `POST /api/bridge/operator/advisory-credits` | `{authorId, credits}`: adds prepaid credit, a whole number from 1 to 100,000. Answers the new balance. |
+| `GET /api/bridge/operator/advisory-usage` | `?day=YYYY-MM-DD` (today, UTC, when absent): the policy, the rates, and per peer with usage that day, prepaid credit or a live override: prompts, input and output tokens, credits burned, prepaid credit spent, the free prompts and tokens left (`null` where uncapped), the balance, the live override, and `estimatedCostUsd` with `unpricedTurns` counting the turns it leaves out. `400 BAD_ADVISORY_DAY`, refused unaudited like every other refusal. A read that answers is audited (`advisory-usage-read`), since it discloses each peer's usage. |
+
+Each write, and each usage read, is audited by operation (`advisory-metering`, `advisory-rate-set`,
+`advisory-rate-clear`, `advisory-override-set`, `advisory-override-clear`, `advisory-credit-grant`,
+`advisory-usage-read`), never with a peer's id. Each advisory list refuses an id it names twice,
+and an id named in both lists.
+The dashboard controls for these routes follow in a later change.
+
 ## Storage
 
 Schema v52 added these tables. `medusa_exchanges` is unchanged: a message the bridge sends is an
@@ -1242,6 +1316,14 @@ shape is a superset of every earlier one.
 | `bridge_aliases`, `bridge_pins` | Routing policy. Global pins are the operator's; the Master may hold a conversation pin, and may change a nickname only with an operator message behind it. One pin is active per scope and conversation. A global pin names one conversation, or none, which means all of them. |
 | `bridge_audit` | Every bridge write. Never updated; removed only by a compaction. |
 | `bridge_audit_anchor` | One row, always: how far compaction has reached, how many audit rows have left in total, and a digest chained across every compaction. It only moves forward. |
+| `bridge_advisory_ledger` | One row per metered advisory turn: the peer, the UTC day, tokens and whether they were estimated, credits burned, prepaid credit spent, how it was paid for, the model and the cost estimate. Never updated. Bridge schema v68 (#3512). |
+| `bridge_advisory_credits` | Each peer's prepaid balance, which never goes below zero, and what they were ever granted. Bridge schema v68. |
+| `bridge_advisory_overrides` | An operator's temporary bypass for one peer, until `expires_at`. Bridge schema v68. |
+
+Bridge schema v68 only adds tables, so no earlier table is rebuilt: every boot creates what is
+missing, a v67 store gains them on its next start, and a server from before v68 that meets a
+v68 store still accepts it. A prepaid debit and its ledger row are written in one transaction, so
+the balance and the ledger cannot disagree.
 
 The database does not run with foreign keys, so triggers enforce the same integrity: a body, a
 proof or a route-bound outbound item needs its route; a candidate-bound item needs its
@@ -1274,6 +1356,8 @@ starts, before any helper request is heard. Revoked pins and helper tokens leave
 | An uncollected `fleet-idle` or `gateway-recovered` notification, or route status notice | Let go after 24 hours, then kept 30 days |
 | Revoked Master generations | 90 days; the newest generation is always kept, so a number is never reused |
 | Audit rows | 90 days, then compacted |
+| Advisory ledger rows (#3512) | 90 days |
+| Advisory overrides | Until they expire |
 
 An open route, an undelivered reply, a live lease and the live credential are never removed,
 whatever their age.

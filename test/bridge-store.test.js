@@ -254,12 +254,24 @@ describe('bridge store (#2031)', () => {
     bridgeStore.masterCredentials.revoke('master-killed', { at: old });
     const g2 = bridgeStore.masterCredentials.mint('c'.repeat(64), { at: old });
     bridgeStore.masterCredentials.revoke('master-killed', { at: old });
+    // #3512: a metered turn past the ledger's retention, one still within it,
+    // an override that has expired and one still live.
+    const turn = (at) => bridgeStore.advisoryMetering.record({
+      authorId: '600000000000000006', routeId: null, day: at.slice(0, 10), inputTokens: 1, outputTokens: 1, estimated: true,
+      credits: 1, bonusDebited: 0, funding: 'free', mode: 'prompt', model: null, costUsd: null, at
+    });
+    turn(old);
+    turn(now);
+    bridgeStore.advisoryMetering.setOverride('600000000000000006', '1h', old, '2026-01-01T01:00:00.000Z');
+    bridgeStore.advisoryMetering.setOverride('600000000000000007', 'rest-of-day', now, '2026-10-05T00:00:00.000Z');
 
     const removed = bridgeStore.prune({ now });
     assert.deepEqual(removed, {
       nonces: 1, leases: 0, claims: 0, routes: 1, outbound: 0, candidates: 0, configCircuit: 0, questions: 0,
-      launches: 0, pins: 1, helperTokens: 1, credentials: 1, audit: 1
+      launches: 0, pins: 1, helperTokens: 1, credentials: 1, advisoryUsage: 1, advisoryOverrides: 1, audit: 1
     });
+    assert.deepEqual(db.prepare('SELECT created_at FROM bridge_advisory_ledger').all().map((r) => r.created_at), [now], 'the recent turn stays');
+    assert.deepEqual(bridgeStore.advisoryMetering.liveOverrides(now).map((o) => o.authorId), ['600000000000000007'], 'the live override stays');
     assert.equal(bridgeStore.helperTokens.active().tokenId, 't-new', 'the active token stays');
     assert.deepEqual(bridgeStore.pins.list().map((p) => p.pinId), ['p-new'], 'and so does the active pin');
     assert.equal(bridgeStore.routes.get('rt_1'), null);
