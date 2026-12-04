@@ -81,6 +81,7 @@ The important distinction is: **new or unattested launch = `tc start next`; alre
 | `tc message send <workspace-id> <text...>` | Sends a normal message to an exact workspace ID. |
 | `tc message send --priority blocking --reason <code> --reply-required <workspace-id> <text...>` | Opens a blocking, reply-required exchange. Optional send flags also include `--in-reply-to <message-id>`, `--no-reply`, `--escalate-after <minutes>` and `--request-id <id>`. |
 | `tc message send --no-wake <workspace-id> <text...>` | Delivers to the recipient's inbox without typing an active `[TangleClaw Switchboard]` pane wake for it — for an informational/FYI/receipt copy to anyone other than the next action owner. |
+| `tc message send --stdin <workspace-id>` or `tc message send --body-file <path> <workspace-id>` | Sends literal message text read from stdin or a file instead of shell argv — the way to send text containing backticks, `$()`, or other shell-special characters without it being substituted before `tc` ever sees it. `--stdin`/`--body-file` are LEADING flags, same as every other `message send` flag — they go BEFORE `<workspace-id>`, never after it. Placed after `<workspace-id>` (where only message text may go), `tc` refuses with a usage error rather than silently sending the flag's own name as literal text. |
 | `tc message read` | Reads this session's inbox and verifies that its listener is actually listening before claiming an empty inbox. |
 | `tc message ack <message-id> [<message-id>...]` | Marks received messages handled. This does not replace closing an exchange that you initiated. |
 | `tc message status <workspace-id>` | Shows whether a peer is reachable and why a message may not have been picked up. |
@@ -165,10 +166,10 @@ A thin client over `/api/v6/kaizen/*` (#3324): detect an Observer Gate 4 finding
 
 | Command | What it does |
 | --- | --- |
-| `tc kaizen detect --origin-sprint <v> --finding-id <id> --defect-category <c> --root-cause <text> --corrective-action <text> --owner-role <role> --verification-class <class> --target-metric <text> [--owner-lane <lane>] [--issue <n>] [--pr <n>] [--rule <id>] [--logical-project <id>]` | Records a new Kaizen finding (`lifecycle_state: Detected`, `gate0_disposition: unreviewed`). |
+| `tc kaizen detect --origin-sprint <v> --finding-id <id> --defect-category <c> --root-cause <text> --corrective-action <text> --owner-role <role> --verification-class <class> --target-metric <text> [--owner-lane <lane>] [--issue <n>] [--pr <n>] [--rule <id>] [--logical-project <id>]` | Records a new Kaizen finding (`lifecycle_state: Detected`, `gate0_disposition: unreviewed`). `--root-cause-file <path>`, `--corrective-action-file <path>`, and `--target-metric-file <path>` can each replace their inline `--root-cause`/`--corrective-action`/`--target-metric` counterpart, to pass literal text containing shell-special characters without shell substitution. No stdin variant — three independent long-text fields can't share one stdin stream. |
 | `tc kaizen list [--id <id>] [--logical-project <id>] [--origin-sprint <v>] [--lifecycle-state <s>] [--gate0-disposition <d>] [--limit <n>]` | Lists recorded items, newest first, matching every given filter — unlike `gate0-feed`, not scoped to open/due `lifecycle_state`s. |
 | `tc kaizen gate0-feed [--logical-project <id>]` | Lists every open/due item a Gate 0 sprint charter must disposition before dispatch, oldest first. |
-| `tc kaizen disposition <id> --disposition <scheduled\|monitoring\|deferred_with_rationale> [--rationale <text>] [--issue <n>] [--rule <id>]` | Records the item's Gate 0 disposition. `--issue`/`--rule` are folded into the rationale text — the ledger stores a linked issue/rule only at `detect` time, never on a later disposition update. |
+| `tc kaizen disposition <id> --disposition <scheduled\|monitoring\|deferred_with_rationale> [--rationale <text>\|--rationale-stdin\|--rationale-file <path>] [--issue <n>] [--rule <id>]` | Records the item's Gate 0 disposition. `--rationale-stdin`/`--rationale-file <path>` can replace inline `--rationale`, for literal text containing shell-special characters. `--issue`/`--rule` are folded into the rationale text as a trailing `(Issue #n, Rule <id>)` suffix — the ledger stores a linked issue/rule only at `detect` time, never on a later disposition update. |
 
 ## Operator notification candidates
 
@@ -177,7 +178,7 @@ A thin client over `/api/v6/kaizen/*` (#3324): detect an Observer Gate 4 finding
 | `tc candidate submit --kind <milestone\|operator-action-required> --receipt workload:<seq> --text "<text>"` | Offers a milestone or operator action to the Project Master, backed by this session's workload receipt. It posts nothing to the operator by itself. |
 | `tc candidate status [<id>]` | Reads what became of a submitted candidate. |
 
-Get `<seq>` from `tc workload show`. Repeat `--receipt workload:<seq>` to cite more of this session's receipts. `--text-file <file>` can replace `--text`; `--request-id <id>` makes an uncertain submission safe to retry. The Project Master reviews, merges, rejects or approves the candidate.
+Get `<seq>` from `tc workload show`. Repeat `--receipt workload:<seq>` to cite more of this session's receipts. `--text-file <file>` or `--stdin` can each replace `--text`, for literal text containing shell-special characters; `--request-id <id>` makes an uncertain submission safe to retry. The Project Master reviews, merges, rejects or approves the candidate.
 
 ## Operator bridge (Project Master only)
 
