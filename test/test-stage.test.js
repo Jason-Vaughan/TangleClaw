@@ -147,12 +147,22 @@ describe('#3488: soak filtering, sharding, and the soak stage', () => {
     assert.deepEqual(stage.excludeSoakFiles(files), ['test/a.test.js', 'test/b.test.js']);
   });
 
+  it('#3490: excludeSoakFiles preserves an ordinary test whose name happens to contain "soak" only as a substring of an unrelated word (regression: test/timer-duration-guard.test.js, renamed off test-soak-duration-guard.test.js, was wrongly swept into the soak/chaos exclusion by name alone)', () => {
+    assert.equal(stage.isSoakFile('test/timer-duration-guard.test.js'), false);
+    assert.deepEqual(stage.excludeSoakFiles(['test/timer-duration-guard.test.js', 'test/soak-x.test.js']), ['test/timer-duration-guard.test.js']);
+  });
+
   it('matches exactly the 17 real *soak*.test.js files, across whichever tiers the ledger puts them in', () => {
     // The ledger classifies by what a file DOES, not its name (small/medium/
     // large, per test/tiers.json's own header comment) — this proves the
     // filter still finds every one of them wherever that lands them.
+    // The filesystem side requires BOTH a real .test.js suffix AND the
+    // production predicate (#3490): isSoakFile alone would also match a
+    // same-named non-test artifact (a guard's own JSON baseline file).
     const soak = stage.soakFiles(path.join(REPO, 'test', 'tiers.json'));
-    const real = fs.readdirSync(path.join(REPO, 'test')).filter((f) => /soak/i.test(f)).map((f) => `test/${f}`);
+    const real = fs.readdirSync(path.join(REPO, 'test'))
+      .map((f) => `test/${f}`)
+      .filter((f) => f.endsWith('.test.js') && stage.isSoakFile(f));
     assert.deepEqual(soak.sort(), real.sort());
     assert.equal(soak.length, 17);
   });
@@ -364,7 +374,10 @@ describe('stage 1: the static ring, in-process where it can be', () => {
 
   it('names the three static-ring tests the lane rules name', () => {
     assert.deepEqual(stage.STATIC_RING, ['test/auto-merge-callers.test.js', 'test/tmux-session-names.test.js', 'test/wrap-indicator-card.test.js']);
-    assert.deepEqual(stage.staticSteps().map((s) => s.name), ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring']);
+    // Injected absent, not the real default — the real default (present or
+    // absent) is covered separately, below, by the production-default
+    // parity test; this one is only about the fixed seven-step fixture.
+    assert.deepEqual(stage.staticSteps({ hygieneGuardsExists: () => false }).map((s) => s.name), ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring']);
   });
 
   // Its wall time is a measurement for the pull request, not a contract this
