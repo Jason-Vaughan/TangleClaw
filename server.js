@@ -12302,31 +12302,67 @@ function _v6ChooseSprintDataSource(waveRunsData, laneQueueData, isCurrent) {
 }
 
 /**
+ * Both spellings a Kaizen `logical_project_id` may be recorded under for one
+ * project: the exact value plus its `lp-<n>`/bare `<n>` twin when it has that
+ * shape, and the value alone otherwise (#3465). Mirrors the ledger's own
+ * private normalization, which it does not export.
+ * @param {string} id
+ * @returns {string[]}
+ */
+function _v6KaizenIdSpellings(id) {
+  const lp = /^lp-(\d+)$/.exec(id);
+  if (lp) return [id, lp[1]];
+  if (/^\d+$/.test(id)) return [id, `lp-${id}`];
+  return [id];
+}
+
+/**
+ * The exact Kaizen logical-project allowlist for a sprint report bound to one
+ * selected scope (#3465). The selected legacy seats are the resolved group's
+ * roster when a group resolved (an empty roster selects nothing), else the
+ * lone scoped project, else none at all (null: an unscoped report reads no
+ * Kaizen). Each selected seat contributes both spellings of its own id, and
+ * `v6_legacy_project_map` is read for those numeric ids only, each mapped id
+ * with its twin. The ledger's `resolveLogicalProjectIdsForLegacyProject` is
+ * deliberately not used: it expands through every group a seat belongs to,
+ * so a seat shared with a second fleet would pull that fleet's items into
+ * this one's report.
+ * @param {{projectId?: (number|null), groupId?: (string|null), memberProjectIds?: (Array<number|string>|null)}} scope
+ * @returns {string[]|null} Deduplicated ids, possibly empty; null when unscoped.
+ */
+function _v6SprintKaizenScopeIds(scope = {}) {
+  let selected;
+  if (scope.groupId != null && Array.isArray(scope.memberProjectIds)) selected = scope.memberProjectIds;
+  else if (scope.projectId != null) selected = [scope.projectId];
+  else return null;
+  const legacyIds = [...new Set(selected.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  const ids = new Set();
+  for (const n of legacyIds) for (const spelling of _v6KaizenIdSpellings(String(n))) ids.add(spelling);
+  if (legacyIds.length) {
+    const rows = v6Db().prepare(
+      `SELECT DISTINCT logical_project_id FROM v6_legacy_project_map WHERE legacy_project_id IN (${legacyIds.map(() => '?').join(',')})`
+    ).all(...legacyIds);
+    for (const row of rows) for (const spelling of _v6KaizenIdSpellings(String(row.logical_project_id))) ids.add(spelling);
+  }
+  return [...ids];
+}
+
+/**
  * The Kaizen items, Gate 0 feed and report links for a sprint report's
  * resolved scope (#3465), read only through the ledger's own exported
- * readers. Every member seat of the resolved fleet (`scope.memberProjectIds`,
- * else the lone `scope.projectId`) contributes its mapped logical project
- * ids ({@link module:lib/v6/e5-kaizen-ledger.resolveLogicalProjectIdsForLegacyProject})
- * and both spellings of its own id (`74` and `lp-74`), since items are
- * recorded under either. Null for an unscoped request: these routes answer
+ * readers with the explicit allowlist from {@link _v6SprintKaizenScopeIds}.
+ * An empty allowlist stays an empty filter (the ledger returns no rows for
+ * it), never a wildcard. Null for an unscoped request: these routes answer
  * any caller, and with no project to scope to the answer would be every
  * fleet's items.
- * @param {{projectId?: (number|null), memberProjectIds?: (number[]|null), sharedDir?: (string|null)}} [scope]
+ * @param {{projectId?: (number|null), groupId?: (string|null), memberProjectIds?: (number[]|null), sharedDir?: (string|null)}} [scope]
  * @param {string} [version] - The report's resolved version, for its link.
  * @returns {{items: object[], gate0Feed: object[], links: object}|null}
  */
 function _v6SprintKaizen(scope = {}, version) {
-  const members = Array.isArray(scope.memberProjectIds) && scope.memberProjectIds.length
-    ? scope.memberProjectIds : (scope.projectId != null ? [scope.projectId] : null);
-  if (!members) return null;
+  const logicalProjectIds = _v6SprintKaizenScopeIds(scope);
+  if (logicalProjectIds === null) return null;
   const db = v6Db();
-  const ids = new Set();
-  for (const id of members) {
-    ids.add(String(id));
-    ids.add(`lp-${id}`);
-    for (const lp of e5.resolveLogicalProjectIdsForLegacyProject(db, Number(id))) ids.add(String(lp));
-  }
-  const logicalProjectIds = [...ids];
   return {
     items: e5.listItems(db, { logicalProjectIds, limit: 200 }),
     gate0Feed: e5.gate0Feed(db, { logicalProjectIds }),
@@ -14163,4 +14199,4 @@ if (require.main === module) {
 }
 
 
-module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup, _v6InferProjectGroup, _v6GroupEvidence, _v6ReadRoadmapCached, _v6RoadmapCache, _v6RoadmapCacheStats, _v6RoadmapSyncStatusPaths, _v6LoadRoadmapData, _v6LoadRoadmapSyncStatus, _v6SprintKaizen, _v6SprintReportLinks, _v6CharterReadCaller };
+module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup, _v6InferProjectGroup, _v6GroupEvidence, _v6ReadRoadmapCached, _v6RoadmapCache, _v6RoadmapCacheStats, _v6RoadmapSyncStatusPaths, _v6LoadRoadmapData, _v6LoadRoadmapSyncStatus, _v6SprintKaizen, _v6SprintKaizenScopeIds, _v6SprintReportLinks, _v6CharterReadCaller };

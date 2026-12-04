@@ -1400,6 +1400,83 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       });
     });
 
+    // Gate B on PR #3554: a seat shared by two fleets must not pull the other
+    // fleet's Kaizen into this one's report. Seat B's and seat C's items sit
+    // under mapped logical ids of no `lp-`/numeric shape, so only the ledger
+    // map read can reach either; G2 shares seat A with the fleet and holds C.
+    describe('a report bound to one fleet reads only that fleet\'s mapped Kaizen, never an overlapping fleet\'s', () => {
+      let seatC;
+      let g2;
+      let lpB;
+      let lpC;
+      before(async () => {
+        const stamp = Date.now();
+        const db = store.getDb();
+        seatC = store.projects.create({ name: `fleet3465-c-${stamp}`, path: path.join(tempDir, 'f3465-c') });
+        const g2Dir = path.join(tempDir, `g2-3465-${stamp}`);
+        fs.mkdirSync(g2Dir, { recursive: true });
+        g2 = store.projectGroups.create({ name: `g2-3465-${stamp}`, sharedDir: g2Dir });
+        store.projectGroups.addMember(g2.id, seatA.id);
+        store.projectGroups.addMember(g2.id, seatC.id);
+        lpB = `lpx-3465-b-${stamp}`;
+        lpC = `lpx-3465-c-${stamp}`;
+        for (const [lp, seat] of [[lpB, seatB], [lpC, seatC]]) {
+          db.prepare("INSERT INTO v6_logical_projects (id, display_name, origin) VALUES (?, ?, 'legacy')").run(lp, lp);
+          const moved = db.prepare('UPDATE v6_legacy_project_map SET logical_project_id = ? WHERE legacy_project_id = ?').run(lp, seat.id);
+          assert.equal(Number(moved.changes), 1, `seat ${seat.id} has a ledger mapping to move`);
+        }
+        for (const [lp, tag] of [[lpB, 'g1-mapped-b'], [lpC, 'g2-mapped-c']]) {
+          const r = await post('/api/v6/kaizen/items', {
+            originSprint: 'v9.9.1', findingId: `F-${tag}-${stamp}`, defectCategory: tag, rootCause: 'r',
+            correctiveActionSpec: 'c', ownerRole: 'Builder', verificationClass: 'A_DETERMINISTIC', targetMetric: 'm', logicalProjectId: lp
+          });
+          assert.equal(r.statusCode, 201, r.body);
+        }
+      });
+
+      /**
+       * Assert one report includes seat B's mapped item and excludes seat C's,
+       * in both the items list and the Gate 0 feed, with no duplicate rows.
+       * @param {object} report
+       */
+      function assertFleetOnly(report) {
+        for (const key of ['items', 'gate0Feed']) {
+          const categories = report[key].map((i) => i.defect_category);
+          assert.ok(categories.includes('g1-mapped-b'), `${key} carries the fleet seat's mapped item`);
+          assert.ok(!categories.includes('g2-mapped-c'), `${key} leaks the overlapping fleet's item`);
+          const ids = report[key].map((i) => i.id);
+          assert.equal(new Set(ids).size, ids.length, `${key} has no duplicate rows`);
+        }
+      }
+
+      it('with the fleet named explicitly', async () => {
+        const res = await get(`/api/sprint-reports/current?projectId=${seatA.id}&groupId=${encodeURIComponent(fleet.id)}`);
+        assert.equal(res.statusCode, 200, res.body);
+        assertFleetOnly(json(res).report);
+      });
+
+      it('with the group omitted, resolved uniquely from the fleet artifacts', async () => {
+        const res = await get('/api/sprint-reports/current', { operator: false, headers: boundA.headers });
+        assert.equal(res.statusCode, 200, res.body);
+        // Seat B belongs only to the fleet, so its item here proves the fleet resolved.
+        assertFleetOnly(json(res).report);
+      });
+
+      it('the allowlist is the selected seats and their mappings only, deduplicated; an empty roster selects nothing', () => {
+        const { _v6SprintKaizenScopeIds } = require('../server');
+        const ids = _v6SprintKaizenScopeIds({ projectId: seatA.id, groupId: fleet.id, memberProjectIds: [seatA.id, seatB.id, seatB.id, String(seatB.id)] });
+        assert.equal(new Set(ids).size, ids.length, 'no duplicates');
+        assert.ok(ids.includes(lpB) && ids.includes(`lp-${seatB.id}`) && ids.includes(String(seatB.id)));
+        assert.ok(!ids.includes(lpC) && !ids.includes(`lp-${seatC.id}`) && !ids.includes(String(seatC.id)));
+        assert.deepEqual(_v6SprintKaizenScopeIds({ projectId: seatA.id, groupId: fleet.id, memberProjectIds: [] }), []);
+        assert.equal(_v6SprintKaizenScopeIds({ projectId: null, groupId: null, memberProjectIds: null }), null);
+        const other = _v6SprintKaizenScopeIds({ projectId: seatA.id, groupId: g2.id, memberProjectIds: [seatA.id, seatC.id] });
+        assert.ok(other.includes(lpC) && !other.includes(lpB), 'the overlapping fleet reads its own seat, not the first fleet\'s');
+        const lone = _v6SprintKaizenScopeIds({ projectId: seatC.id, groupId: null, memberProjectIds: null });
+        assert.ok(lone.includes(lpC) && !lone.includes(lpB));
+      });
+    });
+
     const CHARTER_READS = ['', '/active', '/startup-summary', '/export'];
 
     it('a seat reads its own charter on all four read routes, told it may not write', async () => {
