@@ -3899,6 +3899,11 @@ function paintFleetSettings() {
   const body = document.getElementById('fleetSettingsBody');
   if (!body || !fleetSettingsState) return;
   body.innerHTML = renderFleetSettingsPanel(fleetSettingsState);
+  // The footer's Save lives outside the repainted body, so it is locked here
+  // under the same rule as every control inside it: while a read or write is
+  // in flight, and after a failed read.
+  const save = document.getElementById('fleetSettingsSaveBtn');
+  if (save) save.disabled = Boolean(fleetSettingsState.saving || fleetSettingsState.error);
 }
 
 /**
@@ -3918,7 +3923,7 @@ function ensureFleetSettingsModal() {
       <div class="fleet-settings-body" id="fleetSettingsBody"></div>
       <div class="modal-actions">
         <button type="button" class="btn" data-action="fleet-close">Close</button>
-        <button type="button" class="btn btn-primary" data-action="fleet-save">Save Fleet Settings</button>
+        <button type="button" class="btn btn-primary" id="fleetSettingsSaveBtn" data-action="fleet-save" disabled>Save Fleet Settings</button>
       </div>
     </div>`;
   document.body.appendChild(modal);

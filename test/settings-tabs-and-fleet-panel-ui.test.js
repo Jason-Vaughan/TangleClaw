@@ -89,7 +89,7 @@ function loadPanel(o) {
       isFleetSeat, renderFleetAuthoritySection, describeSeatSuccessionRole, fetchFleetSettings, loadFleetAuthority,
       renderFleetRulesReadOnly, renderInheritedRulesStack, loadInheritedGlobalRules, renderAdvancedReadOnlySection,
       buildFleetSettingsModel, renderFleetSettingsPanel, readFleetChainForm, readFleetBulkForm, saveFleetSettings,
-      applyFleetBulkConfig, handleFleetSettingsEvent, fleetGovernanceWrite,
+      applyFleetBulkConfig, handleFleetSettingsEvent, fleetGovernanceWrite, paintFleetSettings,
       FLEET_FAILOVER_OPTIONS, FLEET_BULK_FIELDS,
       setState: (st) => { fleetSettingsState = st; },
       getState: () => fleetSettingsState
@@ -382,6 +382,28 @@ describe('#3463 Fleet Settings panel', () => {
     const controls = html.match(/<(select|input|textarea)\b[^>]*>|<button\b[^>]*data-action="fleet-[^"]*"[^>]*>/g);
     assert.ok(controls.length > 0);
     for (const c of controls) assert.match(c, / disabled/, `${c} is disabled`);
+  });
+
+  it('the footer Save is locked while reading or saving and after a failed read, and enabled after a good read', () => {
+    const save = el({ disabled: false });
+    const p = loadPanel({ elements: { fleetSettingsBody: el(), fleetSettingsSaveBtn: save } });
+    const reading = p.fns.buildFleetSettingsModel('g1', 'Core', null, null, null);
+    reading.error = null;
+    reading.saving = true;
+    p.fns.setState(reading);
+    p.fns.paintFleetSettings();
+    assert.equal(save.disabled, true, 'locked while the first read is in flight');
+    p.fns.setState(p.fns.buildFleetSettingsModel('g1', 'Core', null, MEMBERS, 'down'));
+    p.fns.paintFleetSettings();
+    assert.equal(save.disabled, true, 'locked after a failed read');
+    const good = p.fns.buildFleetSettingsModel('g1', 'Core', read(), MEMBERS, null);
+    p.fns.setState(good);
+    p.fns.paintFleetSettings();
+    assert.equal(save.disabled, false, 'enabled after a good read');
+    good.saving = true;
+    p.fns.paintFleetSettings();
+    assert.equal(save.disabled, true, 'locked while a save is in flight');
+    assert.match(liftDeclaration(UI_SRC, 'function ensureFleetSettingsModal('), /id="fleetSettingsSaveBtn" data-action="fleet-save" disabled>/, 'starts locked before the first paint');
   });
 
   it('a roster read that failed is a failure too', () => {
