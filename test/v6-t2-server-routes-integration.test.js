@@ -289,11 +289,17 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
         reader.close();
 
         // Give the server's own unref'd background retry (server.js
-        // #_v6WalCheckpointTruncate) a chance to tick again and succeed --
-        // still no wal_checkpoint call from the test itself.
-        await new Promise((r) => setTimeout(r, 200));
+        // #_v6WalCheckpointTruncate, 25ms tick) a chance to tick again and
+        // succeed -- still no wal_checkpoint call from the test itself.
+        // Polled rather than a fixed sleep: a slow/loaded runner can miss
+        // several 25ms ticks before the checkpoint actually clears (#3489).
+        const walClear = () => !fs.existsSync(walPath) || fs.statSync(walPath).size === 0;
+        const deadline = Date.now() + 2000;
+        while (!walClear() && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 25));
+        }
 
-        assert.ok(!fs.existsSync(walPath) || fs.statSync(walPath).size === 0,
+        assert.ok(walClear(),
           `tangleclaw.db-wal must be truncated once the reader releases (size=${fs.existsSync(walPath) ? fs.statSync(walPath).size : 'missing'})`);
         if (fs.existsSync(walPath)) {
           assert.doesNotMatch(fs.readFileSync(walPath, 'latin1'), new RegExp(secretPayload));

@@ -10,6 +10,7 @@ const { execFileSync } = require('node:child_process');
 const { setLevel } = require('../lib/logger');
 const engineHealth = require('../lib/engine-health');
 const { uniqueSessionName } = require('./_tmux-session-names');
+const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 
 // #3130's own fix (test/tmux.test.js) never reached this file: `lib/tmux.js`'s
 // default-socket calls strip `TMUX` from their own child env so they target
@@ -215,11 +216,16 @@ describe('probeWebuiEngine — HTTP healthcheck for webui-mode sessions (#109)',
 describe('probeTmuxEngine — against a real tmux session (#109)', () => {
   const sessionName = uniqueSessionName('tc-engine-health');
   let created = false;
+  // Private tmux server for this describe (#3254): raw execFileSync calls
+  // with no socket override otherwise reach the host's shared tmux server.
+  const sandbox = createTmuxSandbox();
+  before(() => sandbox.start());
 
   after(() => {
     if (created) {
       try { execFileSync('tmux', ['kill-session', '-t', sessionName]); } catch { /* already gone */ }
     }
+    sandbox.stop();
   });
 
   it('a live session is answered and live, and captures pane output', () => {
@@ -255,6 +261,9 @@ describe('engine-health-routes — HTTP surface (#109)', () => {
   let operatorHeaders;
   let bindProject;
   let openInstallToken;
+  // Private tmux server for this describe (#3254): the real-tmux routes
+  // below create real sessions with no socket override.
+  const sandbox = createTmuxSandbox();
 
   /** Headers for a write route on an open (no-login) install: same-origin plus the anti-forgery token. */
   function writeHeaders() {
@@ -292,6 +301,7 @@ describe('engine-health-routes — HTTP surface (#109)', () => {
   }
 
   before(async () => {
+    sandbox.start();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-engine-health-routes-'));
     store = require('../lib/store');
     store._setBasePath(path.join(tmpDir, 'store'));
@@ -312,6 +322,7 @@ describe('engine-health-routes — HTTP surface (#109)', () => {
     await new Promise((resolve) => server.close(resolve));
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    sandbox.stop();
   });
 
   beforeEach(() => {

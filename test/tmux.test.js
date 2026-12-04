@@ -7,6 +7,7 @@ const path = require('node:path');
 const tmux = require('../lib/tmux');
 const { shellWord } = require('../lib/shell-word');
 const { uniqueSessionName } = require('./_tmux-session-names');
+const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 
 // #3130 — `lib/tmux.js`'s default-socket calls now strip `TMUX` from their
 // own child env so they target the TRUE default server rather than
@@ -569,6 +570,11 @@ describe('tmux', () => {
 
   describe('createSession - the pane it created (#2186)', () => {
     const { execFileSync } = require('node:child_process');
+    // Private tmux server for this describe (#3254): these calls have no
+    // socket override, so they otherwise reach the host's shared server.
+    const sandbox = createTmuxSandbox();
+    before(() => sandbox.start());
+    after(() => sandbox.stop());
 
     it('hands back the id of the pane the session started with, from the creating invocation', () => {
       const name = uniqueSessionName('born-pane');
@@ -2237,6 +2243,11 @@ describe('tmux', () => {
 describe('tmux — reading back a session\'s launch environment (#1626)', () => {
   const { execFileSync } = require('node:child_process');
   const name = uniqueSessionName('read-env-1626');
+  // Private tmux server for this describe (#3254): these calls have no
+  // socket override, so they otherwise reach the host's shared server.
+  const sandbox = createTmuxSandbox();
+  before(() => sandbox.start());
+  after(() => sandbox.stop());
 
   it('returns the value a session was created with, and nothing for an unset one', () => {
     // A REAL session, started with `-e` exactly as `createSession` does, because
@@ -2511,6 +2522,11 @@ describe('tmux — one pinned pane and its cursor, row for row (#2186)', () => {
   });
 
   describe('against a real tmux session', () => {
+    // Private tmux server for this describe (#3254): these calls have no
+    // socket override, so they otherwise reach the host's shared server.
+    const sandbox = createTmuxSandbox();
+    before(() => sandbox.start());
+    after(() => sandbox.stop());
     const name = uniqueSessionName('visible-pane-2186');
     const start = () => execFileSync('tmux', ['new-session', '-d', '-s', name, '-x', '60', '-y', '12', 'printf "\\n\\n  hello\\n> "; sleep 60']);
     const kill = () => { try { execFileSync('tmux', ['kill-session', '-t', `=${name}`]); } catch { /* already gone */ } };

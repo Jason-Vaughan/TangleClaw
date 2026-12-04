@@ -13,7 +13,7 @@
  * because logs carry names, never payloads.
  */
 
-const { describe, it, after, afterEach } = require('node:test');
+const { describe, it, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -30,6 +30,7 @@ const tmux = require('../lib/tmux');
 const draftStore = require('../lib/draft-store');
 const { IDLE_PANE, DIALOG_PANE, AG_TYPING_PANE } = require('./_wake-fixtures');
 const { uniqueSessionName } = require('./_tmux-session-names');
+const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 
 const NBSP = ' ';
 const CLAUDE_FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents';
@@ -171,6 +172,12 @@ describe('reading the draft through the engine\'s composer profile', () => {
 describe('the clear: records what it read, and still clears when it could not read', () => {
   const session = uniqueSessionName('draft_clear');
   const ATTEMPT = draftStore.sessionAttemptKey(9001);
+  // Private tmux server for this describe block only (#3254): these tests
+  // drive a real pane via `execSync('tmux ...')` with no socket override,
+  // which otherwise reaches the host's own shared tmux server.
+  const sandbox = createTmuxSandbox();
+  before(() => sandbox.start());
+  after(() => sandbox.stop());
 
   /**
    * Run `fn` with the logger's console copy captured.

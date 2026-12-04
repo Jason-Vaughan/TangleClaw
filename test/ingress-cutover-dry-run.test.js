@@ -31,6 +31,7 @@ const { spawnSync } = require('node:child_process');
 const REPO_ROOT = path.join(__dirname, '..');
 const CUTOVER = path.join(REPO_ROOT, 'scripts', 'ingress-cutover.js');
 const { DRY_RUN_WOULD_REFUSE_EXIT } = require('../scripts/ingress-cutover');
+const { canForceRefusal, NEEDS_REFUSAL } = require('./_eacces');
 
 describe('ingress-cutover --dry-run exit status (#1901)', () => {
   let root;
@@ -126,7 +127,8 @@ describe('ingress-cutover --dry-run exit status (#1901)', () => {
     assert.equal(forced.status, 0, 'with --force the real run would overwrite (after a backup), so it would proceed');
   });
 
-  it('exits 3 and names the reason for an unreadable Caddyfile, which --force does not cover', { skip: process.getuid && process.getuid() === 0 ? 'root reads a mode-000 file' : false }, () => {
+  it('exits 3 and names the reason for an unreadable Caddyfile, which --force does not cover' + NEEDS_REFUSAL, (t) => {
+    if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
     const box = sandbox('unreadable');
     initStore(box);
     fs.writeFileSync(box.caddyfile, 'x\n');
