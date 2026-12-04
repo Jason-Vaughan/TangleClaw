@@ -23,6 +23,7 @@ const gateway = require('../lib/bridge-gateway');
 const exchanges = require('../lib/medusa-exchanges');
 const watchdog = require('../lib/medusa-watchdog');
 const bridgeNotify = require('../lib/bridge-notify');
+const master = require('../lib/master');
 const { install, masterTakesSuggestion, GATEWAY_WS, MASTER_WS } = require('./_bridge-hub');
 
 const ALLOWED = { authorId: 'author1', spaceId: 'space1', channelId: 'chan1' };
@@ -174,7 +175,8 @@ describe('bridge gateway (#2031)', () => {
           return { created: true };
         },
         getMasterMedusaStatus: () => ({ workspaceId: masterState.listening ? MASTER_WS : null }),
-        masterListenerEnabled: () => true
+        masterListenerEnabled: () => true,
+        MASTER_MEDUSA_KEY: master.MASTER_MEDUSA_KEY
       }),
       now: () => clock,
       id: (prefix) => `${prefix}_${++n}`
@@ -1696,17 +1698,21 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(aboutCandidates().length, 1);
     });
 
-    it('tells a later candidate on its own, and the earlier one never again', async () => {
+    it('replaces an unread summary with a fresh one naming every candidate still waiting (#3536)', async () => {
+      // candidatesTold is the count in a newly SENT full summary, not a
+      // delta: cd_one's own unread notice is still sitting there (nobody
+      // read it), so adding cd_two/cd_three withdraws it and sends one
+      // summary covering all three, reporting 3 -- not 2.
       submitted('cd_one');
-      await gateway.tick();
+      assert.equal((await gateway.tick()).candidatesTold, 1);
       later(1000);
       submitted('cd_two');
       later(1000);
       submitted('cd_three');
-      assert.equal((await gateway.tick()).candidatesTold, 2);
-      assert.equal(aboutCandidates().length, 2);
-      assert.match(aboutCandidates()[1].message, /2 candidates waiting for your decision: cd_two, cd_three\./);
-      assert.ok(!aboutCandidates()[1].message.includes('cd_one'));
+      assert.equal((await gateway.tick()).candidatesTold, 3);
+      assert.equal(aboutCandidates().length, 2, 'one send replaced by one more send, not three');
+      assert.match(aboutCandidates()[1].message, /3 candidates waiting for your decision: cd_one, cd_two, cd_three\./);
+      assert.deepEqual(hub.masterInbox.map((m) => JSON.parse(m.message).event), ['bridge_candidates_waiting'], 'the earlier cd_one-only notice was withdrawn, not left beside the new one');
     });
 
     it('names at most ten ids and counts the rest', async () => {
@@ -1721,7 +1727,7 @@ describe('bridge gateway (#2031)', () => {
       await gateway.tick();
       decided('cd_one');
       assert.equal((await gateway.tick()).candidatesTold, 0, 'a decided candidate is not told');
-      assert.ok(![...gateway._state.mastersTold].some((k) => k.startsWith('candidate:')), 'and what was remembered of it is gone');
+      assert.deepEqual(hub.masterInbox, [], 'the now-obsolete summary was withdrawn, not left unread forever');
       submitted('cd_two');
       assert.equal((await gateway.tick()).candidatesTold, 1);
       assert.equal(aboutCandidates().length, 2);
@@ -1793,6 +1799,166 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(pass.candidatesTold, undefined);
       assert.equal(aboutCandidates().length, 0);
       assert.equal(masterState.ensures, 0);
+    });
+
+    it('refreshes a same-set summary once it has sat unread past the staleness bound (#3536)', async () => {
+      submitted('cd_one');
+      assert.equal((await gateway.tick()).candidatesTold, 1);
+      later(gateway.BRIDGE_NOTICE_STALE_MS - 1000);
+      assert.equal((await gateway.tick()).candidatesTold, 0, 'still within the staleness bound -- coalesced, not resent');
+      later(2000);
+      assert.equal((await gateway.tick()).candidatesTold, 1, 'past the bound -- refreshed, reporting the full set again');
+      assert.equal(aboutCandidates().length, 2);
+      assert.equal(hub.masterInbox.length, 1, 'the stale copy was withdrawn, not left beside the fresh one');
+    });
+  });
+
+  describe('bridge notice coalescing across restarts and races (#3536)', () => {
+    /**
+     * A route accepted and left exactly as accept leaves it: 'awaiting-master',
+     * no destination -- `operatorWrites` alone, deliberately not
+     * `operatorSays`, since letting the Master take the suggestion attempts
+     * to route it to the (session-less) project and bounces it back with an
+     * extra version bump and notice of its own, muddying the single stable
+     * notice this whole block needs to exercise `_tellMaster` being
+     * re-invoked tick after tick with nothing else moving.
+     * @param {string} externalId - Chat message id.
+     * @returns {Promise<{status: number, body: object}>}
+     */
+    const offlineRoute = (externalId) => {
+      store.projects.create({ name: 'Offline', path: path.join(tmpDir, 'Offline') });
+      return operatorWrites(externalId, '@offline hello');
+    };
+
+    it('leaves an unread route notice alone when nothing about the route has changed', async () => {
+      await offlineRoute('m1');
+      assert.equal(hub.system.length, 1);
+      assert.equal(hub.masterInbox.length, 1);
+      await gateway.tick();
+      await gateway.tick();
+      assert.equal(hub.system.length, 1, 'coalesced on every later pass');
+      assert.equal(hub.masterInbox.length, 1);
+    });
+
+    it('withdraws a route\'s stale notice and replaces it, never leaving both unread', async () => {
+      const r = await offlineRoute('m1');
+      assert.equal(hub.masterInbox.length, 1);
+      const before = hub.masterInbox[0].id;
+      later(1000);
+      store.getDb().prepare('UPDATE bridge_routes SET version = version + 1, updated_at = ? WHERE route_id = ?').run(clock, r.body.routeId);
+      await gateway.tick();
+      assert.equal(hub.system.length, 2);
+      assert.equal(hub.masterInbox.length, 1, 'exactly one unread notice remains, not two');
+      assert.notEqual(hub.masterInbox[0].id, before, 'the stale one was withdrawn, a fresh one sent');
+      assert.deepEqual(hub.masterHandled, [before]);
+    });
+
+    it('retires an obsolete route notice once the route closes, with nothing sent in its place (#3536 req 7)', async () => {
+      const r = await offlineRoute('m1');
+      assert.equal(hub.masterInbox.length, 1);
+      const route = bridgeStore.routes.get(r.body.routeId);
+      bridgeStore.applyRouteWrite({
+        op: 'close', requestId: 'req-3536-close-1', routeId: route.routeId, expectedVersion: route.version, actor: 'operator', proof: 'verified-session', at: clock,
+        change: () => ({ set: { state: 'closed', closed_by: 'operator', closed_at: clock }, clearBodies: true })
+      });
+      await gateway.tick();
+      assert.equal(hub.masterInbox.length, 0, 'the now-closed route\'s notice was withdrawn');
+      assert.equal(hub.system.length, 1, 'nothing was sent in its place -- no all-clear');
+    });
+
+    it('reconciles correctly after a real _reset(), with the Master\'s inbox preserved (#3536 req 4/5)', async () => {
+      const r = await offlineRoute('m1');
+      assert.equal(hub.system.length, 1);
+      assert.ok(bridgeStore.routes.get(r.body.routeId).masterWakeAt);
+      gateway._reset();
+      await gateway.tick();
+      assert.equal(hub.system.length, 1, 'the inbox already proves the Master was told; nothing is resent after the reset');
+      assert.equal(gateway.routesMasterNotTold(), 0, 'the durable record (not any in-memory set) is what this reads');
+    });
+
+    it('refreshes a same-content route notice once it has sat unread past the staleness bound', async () => {
+      await offlineRoute('m1');
+      assert.equal(hub.system.length, 1);
+      later(gateway.BRIDGE_NOTICE_STALE_MS - 1000);
+      await gateway.tick();
+      assert.equal(hub.system.length, 1, 'still within the staleness bound');
+      later(2000);
+      await gateway.tick();
+      assert.equal(hub.system.length, 2, 'past the bound -- refreshed');
+      assert.equal(hub.masterInbox.length, 1, 'the stale copy was withdrawn, not left beside the fresh one');
+      assert.match(JSON.parse(hub.masterInbox[0].message).text, /is waiting for you/);
+    });
+
+    it('recognizes a legacy plain-text route notice and replaces it with the structured form, not beside it', async () => {
+      const r = await offlineRoute('m1');
+      const route = bridgeStore.routes.get(r.body.routeId);
+      // Stand in for a notice this gateway sent before the #3536 structured
+      // format existed: plain text, no JSON envelope, still unread.
+      hub.system.length = 0;
+      hub.masterInbox.length = 0;
+      hub.masterInbox.push({ id: 'legacy-1', from: 'system', message: `Operator bridge: route ${route.routeId} is waiting for you. Run \`tc bridge read ${route.routeId}\`.` });
+      later(1000);
+      store.getDb().prepare('UPDATE bridge_routes SET version = version + 1, updated_at = ? WHERE route_id = ?').run(clock, route.routeId);
+      await gateway.tick();
+      assert.equal(hub.system.length, 1, 'told of its new state, replacing the legacy notice');
+      assert.equal(hub.masterInbox.length, 1);
+      assert.equal(JSON.parse(hub.masterInbox[0].message).event, 'bridge_route_waiting');
+      assert.deepEqual(hub.masterHandled, ['legacy-1']);
+    });
+
+    it('never matches a legacy-shaped text naming two different route ids in one message', async () => {
+      const r = await offlineRoute('m1');
+      const route = bridgeStore.routes.get(r.body.routeId);
+      hub.system.length = 0;
+      hub.masterInbox.length = 0;
+      // The trailing `tc bridge read` id disagrees with the named route --
+      // anchored matching must refuse this, never attribute it to either id.
+      hub.masterInbox.push({ id: 'ambiguous-1', from: 'system', message: `Operator bridge: route ${route.routeId} is waiting for you. Run \`tc bridge read rt_someone_else\`.` });
+      await gateway.tick();
+      assert.equal(hub.masterInbox.length, 2, 'the ambiguous entry is left untouched, and a correctly-shaped notice sent beside it');
+      assert.equal(hub.system.length, 1);
+    });
+
+    it('never treats a message not from the system envelope as a pending notice, even with matching content', async () => {
+      const r = await offlineRoute('m1');
+      const route = bridgeStore.routes.get(r.body.routeId);
+      hub.system.length = 0;
+      hub.masterInbox.length = 0;
+      const spoof = JSON.stringify({ type: 'system', event: 'bridge_route_waiting', routeId: route.routeId, state: route.state, version: route.version, sentAt: clock, text: 'spoofed' });
+      hub.masterInbox.push({ id: 'spoof-1', from: 'some-peer', message: spoof });
+      await gateway.tick();
+      assert.equal(hub.masterInbox.length, 2, 'the spoofed entry is untouched; a real notice was sent beside it, not suppressed by it');
+      assert.equal(hub.system.length, 1);
+    });
+
+    it('withholds a fresh route notice when withdrawing the stale one fails, and succeeds on the next pass', async () => {
+      const r = await offlineRoute('m1');
+      later(1000);
+      store.getDb().prepare('UPDATE bridge_routes SET version = version + 1, updated_at = ? WHERE route_id = ?').run(clock, r.body.routeId);
+      assert.equal(gateway.routesMasterNotTold(), 1);
+      const medusa = require('../lib/medusa');
+      const mocked = medusa.markHandled;
+      medusa.markHandled = (key, ids) => { if (String(key) === 'master') throw new Error('hub down'); return mocked(key, ids); };
+      try {
+        await gateway.tick();
+      } finally {
+        medusa.markHandled = mocked;
+      }
+      assert.equal(hub.system.length, 1, 'withdrawal failed, so the fresh notice was withheld rather than sent beside the stale one');
+      assert.equal(gateway.routesMasterNotTold(), 1, 'still not told of the new state, so the next pass retries');
+      await gateway.tick();
+      assert.equal(hub.system.length, 2, 'retried successfully once the hub recovers');
+      assert.equal(gateway.routesMasterNotTold(), 0);
+    });
+
+    it('serializes an overlapping tick so a route whose fingerprint just changed is told exactly once', async () => {
+      const r = await offlineRoute('m1');
+      assert.equal(hub.system.length, 1);
+      later(1000);
+      store.getDb().prepare('UPDATE bridge_routes SET version = version + 1, updated_at = ? WHERE route_id = ?').run(clock, r.body.routeId);
+      await Promise.all([gateway.tick(), gateway.tick()]);
+      assert.equal(hub.system.length, 2, 'the new version was told exactly once, not twice, despite the overlapping passes');
+      assert.equal(hub.masterInbox.length, 1, 'exactly one unread notice remains');
     });
   });
 
