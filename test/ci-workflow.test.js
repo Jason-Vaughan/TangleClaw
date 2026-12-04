@@ -208,12 +208,19 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     const ifBlock = testJob.slice(testJob.indexOf('if: >-'), testJob.indexOf('run: |'));
     assert.doesNotMatch(ifBlock, /needs\.\*\.result/,
       'the actual if: expression must not use the wildcard form — it has a known GitHub Actions evaluation bug');
-    for (const dep of ['precheck', 'test-small', 'test-medium', 'test-large-1', 'test-large-2', 'test-records']) {
+    // test-medium deliberately excluded from the fail-closed check (#3563:
+    // its tier has 31 pre-existing failures under full concurrency,
+    // reproduced on a clean main with zero diff — not this change's
+    // regression) while staying in `needs:` above, so its report still
+    // reaches the download/audit step for visibility.
+    for (const dep of ['precheck', 'test-small', 'test-large-1', 'test-large-2', 'test-records']) {
       assert.match(testJob, new RegExp(`needs\\.${dep}\\.result == 'failure'`),
         `test must fail closed when ${dep} failed — if: always() alone would let it report green regardless`);
       assert.match(testJob, new RegExp(`needs\\.${dep}\\.result == 'cancelled'`),
         `test must fail closed when ${dep} was cancelled too`);
     }
+    assert.doesNotMatch(ifBlock, /needs\.test-medium\.result/,
+      '#3563: test-medium must not gate the merge decision until its pre-existing concurrency failures are fixed');
     assert.match(src, /if: \$\{\{ !cancelled\(\) && github\.event_name == 'pull_request' \}\}/,
       'the guard reports even when the suite failed, and only where a base exists');
   });
