@@ -178,37 +178,55 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       'ordering must be download -> missing-report check -> audit, or a missing report could reach the audit unnoticed');
   });
 
-  it('#3488 PRR-B: scripts/require-test-reports.js — expectedReports returns exactly the right set per mode', () => {
+  it('#3488 PRR-B: scripts/require-test-reports.js — expectedReports returns exactly the right set per mode, as independent copies', () => {
     assert.deepEqual(requireTestReports.expectedReports('docs'), ['test-results-records.xml']);
     assert.deepEqual(requireTestReports.expectedReports('code'),
       ['test-results-small.xml', 'test-results-medium.xml', 'test-results-large-1.xml', 'test-results-large-2.xml']);
     assert.throws(() => requireTestReports.expectedReports('bogus'), /unknown --mode/);
+    // A caller mutating what it got back must never corrupt the shared
+    // constant or a later caller's own copy.
+    const first = requireTestReports.expectedReports('code');
+    first.push('something-a-caller-added.xml');
+    first[0] = 'mutated.xml';
+    const second = requireTestReports.expectedReports('code');
+    assert.deepEqual(second, ['test-results-small.xml', 'test-results-medium.xml', 'test-results-large-1.xml', 'test-results-large-2.xml'],
+      'mutating one returned array must never affect a later call');
   });
 
-  it('#3488 PRR-B: scripts/require-test-reports.js main() — real in-process execution, exact sets, all-present, each-missing, extras, bad mode', () => {
+  it('#3488 PRR-B: scripts/require-test-reports.js — parseArgs: valid docs/code, missing --mode, and a malformed value', () => {
+    assert.deepEqual(requireTestReports.parseArgs(['--mode', 'docs']), { mode: 'docs' });
+    assert.deepEqual(requireTestReports.parseArgs(['--mode', 'code']), { mode: 'code' });
+    assert.throws(() => requireTestReports.parseArgs([]), /usage: require-test-reports\.js --mode docs\|code/);
+    assert.throws(() => requireTestReports.parseArgs(['--mode']), /usage: require-test-reports\.js --mode docs\|code/, 'a --mode with no value must refuse, not read the next flag as the value');
+    assert.throws(() => requireTestReports.parseArgs(['--mode', 'bogus']), /usage: require-test-reports\.js --mode docs\|code/);
+  });
+
+  it('#3488 PRR-B: scripts/require-test-reports.js main() — real in-process execution, exact sets, all-present, each-missing (always alongside an unrelated extra), bad mode', () => {
     // Calls the REAL exported main() directly (a function call, not a
     // reimplementation and not a spawned process — #3488 PRR-B explicitly
     // asked for this over a shell-spawn, which would have forced this file
     // out of the Small tier for no real gain) against a real filesystem.
-    let dir = seedReportDir(['test-results-records.xml']);
+    const EXTRA = 'test-results-soak-nightly.xml';
+
+    let dir = seedReportDir(['test-results-records.xml', EXTRA]);
     try {
       const out = { text: '', write(s) { this.text += s; } };
       assert.equal(requireTestReports.main(['--mode', 'docs'], { cwd: dir, stdout: out }), 0, out.text);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
-    dir = seedReportDir([]);
+    dir = seedReportDir([EXTRA]);
     try {
       const out = { text: '', write(s) { this.text += s; } };
       const code = requireTestReports.main(['--mode', 'docs'], { cwd: dir, stdout: out });
       assert.equal(code, 1);
-      assert.match(out.text, /missing expected report file\(s\): test-results-records\.xml/);
+      assert.match(out.text, /missing expected report file\(s\): test-results-records\.xml/, 'the unrelated extra must never substitute for the missing expected file');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
     const codeFiles = ['test-results-small.xml', 'test-results-medium.xml', 'test-results-large-1.xml', 'test-results-large-2.xml'];
     // An unrelated extra file alongside all four expected ones: proves the
     // check only ever reads the named set and never lets an extra file
     // substitute for one of them.
-    dir = seedReportDir([...codeFiles, 'test-results-soak-nightly.xml']);
+    dir = seedReportDir([...codeFiles, EXTRA]);
     try {
       const out = { text: '', write(s) { this.text += s; } };
       assert.equal(requireTestReports.main(['--mode', 'code'], { cwd: dir, stdout: out }), 0, out.text);
@@ -217,19 +235,21 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     // #3563: test-results-medium.xml existing is all this check verifies —
     // it never reads WHAT the report says, so a medium report recording
     // real failures still passes here (the job's own non-required status,
-    // not this command, is what keeps #3563 from gating).
+    // not this command, is what keeps #3563 from gating). Each missing-one
+    // scenario ALSO carries the unrelated extra file, proving it cannot
+    // mask or substitute for the one genuinely missing file either.
     for (const missingOne of codeFiles) {
-      dir = seedReportDir(codeFiles.filter((f) => f !== missingOne));
+      dir = seedReportDir([...codeFiles.filter((f) => f !== missingOne), EXTRA]);
       try {
         const out = { text: '', write(s) { this.text += s; } };
         const code = requireTestReports.main(['--mode', 'code'], { cwd: dir, stdout: out });
         assert.equal(code, 1, `missing ${missingOne} must fail`);
         assert.match(out.text, new RegExp(`missing expected report file\\(s\\): ${missingOne.replace(/\./g, '\\.')}$`, 'm'),
-          `the failure must name exactly the missing file (${missingOne}), not a generic message`);
+          `the failure must name exactly the missing file (${missingOne}), not a generic message, and not be masked by the unrelated extra`);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     }
 
-    dir = seedReportDir([]);
+    dir = seedReportDir([EXTRA]);
     try {
       const out = { text: '', write(s) { this.text += s; } };
       assert.equal(requireTestReports.main(['--mode', 'bogus'], { cwd: dir, stdout: out }), 1, 'a malformed mode must fail closed');

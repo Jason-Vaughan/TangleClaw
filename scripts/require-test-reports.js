@@ -38,14 +38,17 @@ const EXPECTED_CODE = Object.freeze([
 ]);
 
 /**
- * The exact report filenames a run in `mode` must produce.
+ * The exact report filenames a run in `mode` must produce. Returns a fresh
+ * copy each call — `EXPECTED_DOCS`/`EXPECTED_CODE` are frozen already, but a
+ * copy means a caller's own mutation can never reach a later caller either,
+ * with no reliance on strict-mode throwing to notice it tried.
  * @param {string} mode - `'docs'` or `'code'`
  * @returns {string[]}
  * @throws {Error} When `mode` is neither
  */
 function expectedReports(mode) {
-  if (mode === 'docs') return EXPECTED_DOCS;
-  if (mode === 'code') return EXPECTED_CODE;
+  if (mode === 'docs') return [...EXPECTED_DOCS];
+  if (mode === 'code') return [...EXPECTED_CODE];
   throw new Error(`unknown --mode "${mode}" (expected docs or code)`);
 }
 
