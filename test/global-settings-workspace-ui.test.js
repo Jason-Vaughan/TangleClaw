@@ -671,13 +671,14 @@ describe('#3346 — full-page modal markup', () => {
       assert.match(modalBlock, /position:fixed; inset:0; width:100vw; height:100vh; max-width:100vw; max-height:100vh; margin:0; border-radius:0;/);
     });
 
-    it('has a rail of exactly 3 categories beside #settingsBody', () => {
+    it('has a rail of exactly 4 categories beside #settingsBody (#3463)', () => {
       assert.match(modalBlock, /<nav class="ps-category-rail" id="settingsCategoryRail"/);
       const railButtons = modalBlock.match(/data-ps-category="(\w+)"/g) || [];
       assert.deepEqual(railButtons, [
-        'data-ps-category="identity"',
         'data-ps-category="engine"',
-        'data-ps-category="governance"'
+        'data-ps-category="fleet"',
+        'data-ps-category="rules"',
+        'data-ps-category="advanced"'
       ]);
       assert.match(modalBlock, /<div class="ps-workspace-content" id="settingsBody"><\/div>/);
     });
@@ -698,7 +699,7 @@ describe('#3346 — full-page modal markup', () => {
       assert.match(css, /\.gs-category-section\[hidden\],\s*\n\s*\.ps-category-section\[hidden\]\s*\{/);
     });
 
-    it("openSettings() builds 3 .ps-category-section blocks via settingsCard(title, 'identity'|'engine'|'governance', ...), not .gs-category-section", () => {
+    it("openSettings() builds 4 .ps-category-section blocks via settingsCard(title, 'engine'|'fleet'|'rules'|'advanced', ...), not .gs-category-section (#3463)", () => {
       const src = fs.readFileSync(UI_PATH, 'utf8');
       const fn = liftDeclaration(src, 'function openSettings(');
       assert.match(fn, /class="ps-category-section" data-ps-category="\$\{category\}" hidden/);
@@ -707,9 +708,10 @@ describe('#3346 — full-page modal markup', () => {
       // by regex in that position) — category is the second.
       const calls = fn.match(/, '(\w+)', `$/gm) || [];
       assert.deepEqual(calls, [
-        ", 'identity', `",
         ", 'engine', `",
-        ", 'governance', `"
+        ", 'fleet', `",
+        ", 'rules', `",
+        ", 'advanced', `"
       ]);
       // its own explanatory comment legitimately names .gs-category-section
       // (why this modal does NOT reuse it) — only the markup it builds matters.
@@ -765,7 +767,7 @@ describe('#3346 — full-page modal markup', () => {
  * document at once — the actual isolation #3346 depends on.
  */
 describe('Project Settings rail behavior (#3346) — isolated from Global Settings', () => {
-  const PS_CATEGORIES = ['identity', 'engine', 'governance'];
+  const PS_CATEGORIES = ['engine', 'fleet', 'rules', 'advanced'];
 
   function makePsRailItem(prefix, category) {
     const item = { prefix, category, classes: new Set(), attrs: {} };
@@ -823,7 +825,7 @@ describe('Project Settings rail behavior (#3346) — isolated from Global Settin
     return factory;
   }
 
-  it('PS_CATEGORIES is exactly the 3 rail categories, in rail order', () => {
+  it('PS_CATEGORIES is exactly the 4 rail categories, in rail order (#3463)', () => {
     const { doc } = makePsEnv();
     const ps = loadPs()(doc);
     assert.deepEqual(ps.categories, PS_CATEGORIES);
@@ -838,7 +840,7 @@ describe('Project Settings rail behavior (#3346) — isolated from Global Settin
     }
     for (const item of psRailItems) {
       assert.equal(item.classes.has('is-active'), item.category === 'engine');
-      assert.equal(item.attrs['aria-pressed'], item.category === 'engine' ? 'true' : 'false');
+      assert.equal(item.attrs['aria-selected'], item.category === 'engine' ? 'true' : 'false', 'a tab, not a toggle button (#3463)');
     }
   });
 
@@ -846,7 +848,7 @@ describe('Project Settings rail behavior (#3346) — isolated from Global Settin
     const { doc } = makePsEnv();
     const ps = loadPs()(doc);
     ps.showCategory('not-a-real-category');
-    assert.equal(ps.getActive(), 'identity');
+    assert.equal(ps.getActive(), 'engine');
   });
 
   it('_psWireCategoryRail wires exactly once even if called twice (no doubled listeners)', () => {

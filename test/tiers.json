@@ -231,6 +231,7 @@
     "test/settings-modal-silentprime.test.js",
     "test/settings-narrow-overflow.test.js",
     "test/settings-silent-prime-render.test.js",
+    "test/settings-tabs-and-fleet-panel-ui.test.js",
     "test/settings-tailscale-mode-render.test.js",
     "test/setup-credential.test.js",
     "test/setup-engine-picker.test.js",

@@ -610,8 +610,8 @@ describe('#3214 Project Settings — settingsCard title escaping (R-Gate R1 BLOC
     return titles;
   }
 
-  it('public/ui.js calls settingsCard exactly 3 times, one per card', () => {
-    assert.equal(settingsCardTitles().length, 3);
+  it('public/ui.js calls settingsCard exactly 4 times, one per card (#3463)', () => {
+    assert.equal(settingsCardTitles().length, 4);
   });
 
   it('no title call site carries a pre-encoded HTML entity', () => {
