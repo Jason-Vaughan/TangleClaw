@@ -44,18 +44,38 @@ describe('tmux-sandbox start() failure path', () => {
     const saved = { TMUX: process.env.TMUX, TMUX_TMPDIR: process.env.TMUX_TMPDIR };
     let capturedPid = null;
     let capturedSocket = null;
+    let capturedProbeSession = null;
     const sandbox = createTmuxSandbox({
       realpathSync(p) {
         // The real flow's first realpathSync call receives the probed
         // socket path, with the real session (and its exec'd `sleep 600`
-        // child) already alive on it. Capture the child's real pid through
-        // that socket directly (`-S`, no env routing needed) before
-        // forcing the failure `start()` must recover from.
+        // child) already alive on it. One atomic snapshot through that
+        // socket (`-S`, no env routing needed), before forcing the failure
+        // `start()` must recover from -- two separate list-panes calls
+        // could not be paired reliably if this socket ever turned out to
+        // have more than one pane (no ordering guarantee across calls, and
+        // no safe way to tell which row is "ours").
         if (!capturedSocket) {
           capturedSocket = p;
-          capturedPid = Number(
-            execFileSync('tmux', ['-S', p, 'list-panes', '-a', '-F', '#{pane_pid}'], { encoding: 'utf8', timeout: 10000 }).trim()
-          );
+          // `::` rather than a tab: tmux's own -F format engine silently
+          // substitutes a tab (and other control characters) with `_`,
+          // which would make a session name and a pid indistinguishable.
+          const raw = execFileSync('tmux', ['-S', p, 'list-panes', '-a', '-F', '#{session_name}::#{pane_pid}'],
+            { encoding: 'utf8', timeout: 10000 });
+          const records = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+          // Only the expected private-test shape -- exactly one pane, on a
+          // server this call just created -- is treated as a cleanup
+          // identity. Zero, more than one, or a malformed record means this
+          // socket is NOT provably the single fresh pane this test made
+          // (most plausibly a TMUX_TMPDIR collision with some pre-existing,
+          // already-populated server), and nothing here may guess which
+          // row, if any, is ours: both captured* identities stay null, and
+          // the finally below takes no action at all for this run.
+          if (records.length === 1 && /^[^:]+::\d+$/.test(records[0])) {
+            const [sessionName, pidStr] = records[0].split('::');
+            capturedProbeSession = sessionName;
+            capturedPid = Number(pidStr);
+          }
         }
         throw new Error('forced test failure: socket verification');
       }
@@ -81,9 +101,18 @@ describe('tmux-sandbox start() failure path', () => {
     } finally {
       // Best-effort, always: if the assertions above ever run against a
       // broken fix (the child is NOT actually dead), this test must not
-      // itself leak the real server/child it created to force the failure.
-      if (capturedPid) { try { process.kill(capturedPid, 'SIGKILL'); } catch { /* already gone */ } }
-      if (capturedSocket) { try { execFileSync('tmux', ['-S', capturedSocket, 'kill-server'], { stdio: 'ignore', timeout: 10000 }); } catch { /* already gone */ } }
+      // itself leak the real child/session it created to force the
+      // failure -- but only by an identity already proven its own above.
+      // Never kill-server: an explicit-socket exact-session kill is safe
+      // even in the pathological case this socket was never private.
+      if (capturedPid) {
+        let alive = true;
+        try { process.kill(capturedPid, 0); } catch { alive = false; }
+        if (alive) { try { process.kill(capturedPid, 'SIGKILL'); } catch { /* already gone */ } }
+      }
+      if (capturedSocket && capturedProbeSession) {
+        try { execFileSync('tmux', ['-S', capturedSocket, 'kill-session', '-t', `=${capturedProbeSession}`], { stdio: 'ignore', timeout: 10000 }); } catch { /* already gone */ }
+      }
     }
   });
 });
