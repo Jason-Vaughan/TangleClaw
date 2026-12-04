@@ -2996,7 +2996,10 @@
       return `<span class="v6-chat-release-hold">${pill}<button type="button" id="v6ChatReleaseHold" class="btn btn-secondary btn-small v6-chat-release-btn"
         title="Release this lane's HOLD" aria-label="Release Hold"${pending ? ' disabled' : ''}>⏵ Release Hold</button>${result}</span>`;
     }
-    const what = `Release ${holds} hold${holds === 1 ? '' : 's'} on this lane?`;
+    // The confirmation names the exact set it will release (#3464 review),
+    // which the controller re-checks against a fresh read before sending.
+    const named = control.confirmFor && Array.isArray(control.confirmFor.holdIds) ? control.confirmFor.holdIds.length : holds;
+    const what = `Release ${named} hold${named === 1 ? '' : 's'} on this lane?`;
     return `<span class="v6-chat-release-hold" role="group" aria-label="${escapeHtml(what)}">${pill}<span class="v6-chat-release-confirm-text">${escapeHtml(what)}</span>
       <button type="button" id="v6ChatReleaseHoldConfirm" class="btn btn-primary btn-small"${pending ? ' disabled aria-busy="true"' : ''}>${pending ? 'Releasing…' : 'Release'}</button>
       <button type="button" id="v6ChatReleaseHoldCancel" class="btn btn-secondary btn-small"${pending ? ' disabled' : ''}>Cancel</button>${result}</span>`;
@@ -7682,6 +7685,8 @@
     // `{assignment, confirming, pending, error, notice}`. Release Hold is drawn
     // from it, and only while `assignment.state` is `held` with active holds.
     const chatControl = new Map();
+    // #3464: per project, the sequence number of the newest control read or change.
+    const controlSeq = new Map();
     // #3203: whether the offline hero has been switched to "View Previous
     // Conversation" mode, and that mode's own loaded snapshot -- both keyed
     // by project id, reset each time a fresh (still-offline) load of that
@@ -8503,19 +8508,61 @@
      * operator's list, `GET /api/control/assignments`, and redraw the chat
      * with it. `null` when the project has none; a failed read leaves the
      * button off rather than guessing a state.
+     *
+     * Only the newest read for a project may land: every read and every
+     * Release Hold state change takes a new sequence number, and a read that
+     * resolves after a newer one began is dropped. Without that, a read started
+     * before a release could finish after the post-release read and redraw the
+     * lane as HELD again.
      * @param {object} project - The chat's project row.
      * @param {object} [keep] - Fields of the previous state to carry (a notice or an error).
-     * @returns {Promise<object|null>} The assignment, or null.
+     * @returns {Promise<object|null>} The assignment, or null (also when this read was superseded).
      */
     async function refreshChatControl(project, keep) {
       const key = String(project.id);
+      const mine = bumpControlSeq(key);
       const list = await api('/api/control/assignments');
+      if (controlSeq.get(key) !== mine) return null;
       const assignment = list && Array.isArray(list.assignments)
         ? list.assignments.find((a) => a && String(a.projectId) === key) || null : null;
-      chatControl.set(key, Object.assign({ assignment, confirming: false, pending: false, error: null, notice: null }, keep || {}));
+      chatControl.set(key, Object.assign({ assignment, confirming: false, confirmFor: null, pending: false, error: null, notice: null }, keep || {}));
       const shell = getShell();
       if (shell && current && current.project && String(current.project.id) === key) showChat(shell);
       return assignment;
+    }
+
+    /**
+     * Take the next control-state sequence number for a project (#3464):
+     * whatever began before it can no longer write that project's state.
+     * @param {string} key - The project id.
+     * @returns {number}
+     */
+    function bumpControlSeq(key) {
+      const next = (controlSeq.get(key) || 0) + 1;
+      controlSeq.set(key, next);
+      return next;
+    }
+
+    /**
+     * The exact hold set and generation a confirmation names (#3464): the
+     * distinct active hold ids, sorted, and the state generation they were read at.
+     * @param {object} a - An assignment.
+     * @returns {{holdIds: string[], generation: number}}
+     */
+    function holdSnapshot(a) {
+      const ids = Array.isArray(a && a.activeHoldIds) ? a.activeHoldIds.map(String) : [];
+      return { holdIds: [...new Set(ids)].sort(), generation: a ? a.stateGeneration : null };
+    }
+
+    /**
+     * Whether two hold snapshots name the same holds at the same generation.
+     * @param {{holdIds: string[], generation: number}} x
+     * @param {{holdIds: string[], generation: number}} y
+     * @returns {boolean}
+     */
+    function sameHolds(x, y) {
+      return Boolean(x && y) && x.generation === y.generation
+        && x.holdIds.length === y.holdIds.length && x.holdIds.every((id, i) => id === y.holdIds[i]);
     }
 
     /**
@@ -8531,11 +8578,14 @@
 
     /**
      * The chat's Release Hold (#3464), in three steps: `request` asks for
-     * confirmation, `cancel` withdraws it, and `confirm` re-reads the
-     * assignment fresh (`GET /api/control/assignments/:id`) and releases
-     * exactly the holds active now, at the generation read now. A lane that is
-     * no longer held is not released. Nothing is shown as released until the
-     * server says so: every outcome, success or refusal, ends in a fresh read.
+     * confirmation of the exact holds on screen, `cancel` withdraws it, and
+     * `confirm` re-reads the assignment fresh (`GET /api/control/assignments/:id`).
+     * A lane no longer held is not released. If the holds or the generation
+     * differ from what the confirmation named, nothing is sent: the
+     * confirmation is redrawn with the new set and must be confirmed again.
+     * Otherwise exactly the confirmed holds are released, at the confirmed
+     * generation. Nothing is shown as released until the server says so, and
+     * every outcome ends in a fresh read.
      * @param {'request'|'confirm'|'cancel'} step
      * @returns {Promise<void>}
      */
@@ -8547,12 +8597,18 @@
       if (!st || !st.assignment || st.pending) return;
       const shell = getShell();
       const set = (patch) => {
+        // A state change here outranks any read still in flight.
+        bumpControlSeq(key);
         chatControl.set(key, Object.assign({}, chatControl.get(key), patch));
         if (shell && current && current.project && String(current.project.id) === key) showChat(shell);
       };
-      if (step === 'cancel') { set({ confirming: false }); return; }
-      if (step === 'request') { set({ confirming: true, error: null, notice: null }); return; }
-      if (step !== 'confirm' || !st.confirming) return;
+      if (step === 'cancel') { set({ confirming: false, confirmFor: null }); return; }
+      if (step === 'request') {
+        set({ confirming: true, confirmFor: holdSnapshot(st.assignment), error: null, notice: null });
+        return;
+      }
+      if (step !== 'confirm' || !st.confirming || !st.confirmFor) return;
+      const asked = st.confirmFor;
       set({ pending: true, error: null, notice: null });
       const fresh = await api(`/api/control/assignments/${encodeURIComponent(st.assignment.assignmentId)}`);
       const a = fresh && fresh.assignment;
@@ -8563,9 +8619,19 @@
         });
         return;
       }
+      const now = holdSnapshot(a);
+      if (!sameHolds(asked, now)) {
+        // The lane changed since the confirmation was drawn: ask again about
+        // what is actually there, and send nothing until that is confirmed.
+        set({
+          assignment: a, confirming: true, confirmFor: now, pending: false,
+          notice: `The lane changed: it now has ${now.holdIds.length} hold${now.holdIds.length === 1 ? '' : 's'}. Confirm again to release exactly these.`
+        });
+        return;
+      }
       const res = await apiMutate(`/api/control/assignments/${encodeURIComponent(a.assignmentId)}/release`, 'POST', {
-        holdIds: a.activeHoldIds.slice(),
-        expectedGeneration: a.stateGeneration,
+        holdIds: asked.holdIds.slice(),
+        expectedGeneration: asked.generation,
         requestId: releaseRequestId(),
         reasonCode: 'operator-directive'
       });

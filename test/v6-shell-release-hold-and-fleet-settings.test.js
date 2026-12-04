@@ -333,22 +333,25 @@ describe('Release Hold flow (#3464)', () => {
     assert.match(m.root.innerHTML, /id="v6ChatReleaseHold"/);
     assert.doesNotMatch(m.root.innerHTML, /id="v6ChatReleaseHoldConfirm"/);
     assert.equal(m.mutateCalls.length, 0, 'never a bare release');
+    const reads = m.calls.length;
     await m.live.releaseHold('confirm');
+    await m.settle();
     assert.equal(m.mutateCalls.length, 0, 'confirm without a request first sends nothing');
+    assert.ok(!m.calls.slice(reads).includes('/api/control/assignments/asg-1'), 'and does not even re-read');
+    assert.doesNotMatch(m.root.innerHTML, /id="v6ChatReleaseHoldConfirm"/, 'nor opens a confirmation');
   });
 
-  it('confirm re-reads fresh and releases exactly the active holds at that generation, then refreshes', async () => {
+  it('confirm re-reads fresh and releases exactly the confirmed holds at the confirmed generation, then refreshes', async () => {
     const m = mountChat({
       mutate: (url, method, body, api, map) => {
-        map['/api/control/assignments'] = { assignments: [assignment({ state: 'active', stateGeneration: 9, activeHoldIds: [] })] };
+        map['/api/control/assignments'] = { assignments: [assignment({ state: 'active', stateGeneration: 8, activeHoldIds: [] })] };
         return { assignment: { state: 'active' } };
       }
     });
     await m.settle();
-    // The lane changed between the list read and the click: a third hold, a newer generation.
-    m.map['/api/control/assignments/asg-1'] = { assignment: assignment({ stateGeneration: 8, activeHoldIds: ['h-a', 'h-b', 'h-c'] }) };
     m.doc.getElementById('v6ChatReleaseHold').dispatch('click');
     await m.settle();
+    assert.match(m.root.innerHTML, /Release 2 holds on this lane\?/);
     const before = m.calls.length;
     m.doc.getElementById('v6ChatReleaseHoldConfirm').dispatch('click');
     await m.settle();
@@ -358,12 +361,85 @@ describe('Release Hold flow (#3464)', () => {
     assert.equal(call.url, '/api/control/assignments/asg-1/release');
     assert.equal(call.method, 'POST');
     assert.deepEqual(Object.keys(call.body).sort(), ['expectedGeneration', 'holdIds', 'reasonCode', 'requestId']);
-    assert.deepEqual(call.body.holdIds, ['h-a', 'h-b', 'h-c']);
-    assert.equal(call.body.expectedGeneration, 8);
+    assert.deepEqual(call.body.holdIds, ['h-a', 'h-b']);
+    assert.equal(call.body.expectedGeneration, 7);
     assert.equal(call.body.reasonCode, 'operator-directive');
     assert.match(call.body.requestId, /^[A-Za-z0-9._:-]{1,128}$/);
     assert.doesNotMatch(m.root.innerHTML, /id="v6ChatReleaseHold"/, 'the refreshed lane is active: no button');
     assert.match(m.root.innerHTML, /role="status">Hold released\./);
+  });
+
+  for (const [label, changed, count] of [
+    ['a hold was added', assignment({ stateGeneration: 8, activeHoldIds: ['h-a', 'h-b', 'h-c'] }), 3],
+    ['a hold was removed', assignment({ stateGeneration: 8, activeHoldIds: ['h-b'] }), 1],
+    ['only the generation moved', assignment({ stateGeneration: 8 }), 2],
+    ['a hold was swapped at the same generation', assignment({ activeHoldIds: ['h-a', 'h-z'] }), 2]
+  ]) {
+    it(`when ${label} since the confirmation was drawn, nothing is sent until the new set is confirmed`, async () => {
+      const m = mountChat({
+        mutate: (url, method, body, api, map) => {
+          map['/api/control/assignments'] = { assignments: [assignment({ state: 'active', stateGeneration: 9, activeHoldIds: [] })] };
+          return { assignment: { state: 'active' } };
+        }
+      });
+      await m.settle();
+      m.doc.getElementById('v6ChatReleaseHold').dispatch('click');
+      await m.settle();
+      assert.match(m.root.innerHTML, /Release 2 holds on this lane\?/);
+      m.map['/api/control/assignments/asg-1'] = { assignment: changed };
+      m.doc.getElementById('v6ChatReleaseHoldConfirm').dispatch('click');
+      await m.settle();
+      assert.equal(m.mutateCalls.length, 0, `${label}: zero POST`);
+      assert.match(m.root.innerHTML, new RegExp(`Release ${count} holds? on this lane\\?`), `${label}: the confirmation names the new set`);
+      assert.match(m.root.innerHTML, /Confirm again to release exactly these\./);
+      // The second, explicit confirmation releases exactly what it now names.
+      m.doc.getElementById('v6ChatReleaseHoldConfirm').dispatch('click');
+      await m.settle();
+      assert.equal(m.mutateCalls.length, 1, `${label}: one POST after reconfirming`);
+      assert.deepEqual(m.mutateCalls[0].body.holdIds, [...changed.activeHoldIds].sort());
+      assert.equal(m.mutateCalls[0].body.expectedGeneration, changed.stateGeneration);
+      assert.match(m.mutateCalls[0].body.requestId, /^[A-Za-z0-9._:-]{1,128}$/);
+      assert.match(m.root.innerHTML, /Hold released\./);
+    });
+  }
+
+  it('a control read that started before a release and finishes after it never redraws the lane as HELD', async () => {
+    let releaseOld;
+    let deferNext = false;
+    const m = mountChat({
+      mutate: (url, method, body, api, map) => {
+        map.__active = true;
+        return { assignment: { state: 'active' } };
+      },
+      map: {
+        '/api/control/assignments': () => {
+          if (deferNext) {
+            deferNext = false;
+            // Answers HELD, but only when the test lets it, after the release.
+            return new Promise((r) => { releaseOld = () => r({ assignments: [assignment()] }); });
+          }
+          return m.map.__active
+            ? { assignments: [assignment({ state: 'active', stateGeneration: 8, activeHoldIds: [] })] }
+            : { assignments: [assignment()] };
+        },
+        '/api/control/assignments/asg-1': { assignment: assignment() }
+      }
+    });
+    await m.settle();
+    deferNext = true;
+    const older = m.live.refreshChatControl({ id: 12 });
+    m.doc.getElementById('v6ChatReleaseHold').dispatch('click');
+    await m.settle();
+    m.doc.getElementById('v6ChatReleaseHoldConfirm').dispatch('click');
+    await m.settle();
+    assert.match(m.root.innerHTML, /Hold released\./);
+    assert.doesNotMatch(m.root.innerHTML, /id="v6ChatReleaseHold"/);
+    releaseOld();
+    assert.equal(await older, null, 'the superseded read reports nothing');
+    await m.settle();
+    assert.doesNotMatch(m.root.innerHTML, /id="v6ChatReleaseHold"/, 'the late HELD answer is ignored');
+    assert.doesNotMatch(m.root.innerHTML, /class="v6-chat-pill is-held"/);
+    assert.match(m.root.innerHTML, /Hold released\./);
   });
 
   it('each release attempt carries a new request id', async () => {
