@@ -26,11 +26,15 @@
  * Every reader falls in one class, first match wins:
  *   - LIFT: it requires `test/helpers/lift.js` (brace-matched extraction),
  *     `test/_api-helper-globals.js` (a `vm.runInContext` load of the whole
- *     file), `node:vm`/`vm` directly, or a `public/*.js` file directly
- *     (its IIFE binds to `globalThis` when `window` is absent, so a plain
- *     `require()` runs it) — any of which RUNS a shipped function from its
- *     text rather than asserting about the text itself. Kept: it is how
- *     `public/` is tested in node.
+ *     file), a `public/*.js` file directly (its IIFE binds to `globalThis`
+ *     when `window` is absent, so a plain `require()` runs it), or
+ *     `node:vm`/`vm` directly WITH EVIDENCE the code it runs is lifted/read
+ *     product source (a `vm.runInContext`/`vm.createContext`/`new
+ *     vm.Script` call fed a `liftDeclaration(`/`liftBody(` call or a
+ *     `readFileSync(`-derived variable — `vmExecutesShippedSource`; a bare
+ *     `require('vm')` alone is NOT evidence, PRR-A R1 P2, #3490). Any of
+ *     these RUNS a shipped function from its text rather than asserting
+ *     about the text itself. Kept: it is how `public/` is tested in node.
  *   - REGEX-OF-BEHAVIOUR: it reads at least one named product code file (a
  *     `.js` file, or a `bin/` command, which is node with no extension).
  *     Split by RUNTIME PROOF, read from the require graph of every test file
@@ -169,6 +173,136 @@ function tempRepoRoots(text) {
 function isTempRepoRoot(id, text) {
   if (!/^[A-Za-z_$][\w$]*$/.test(id)) return false; // not a bare identifier
   return tempRepoRoots(text).has(id);
+}
+
+/**
+ * A `vm.runInContext(`/`vm.runInNewContext(`/`vm.createContext(`/`new
+ * vm.Script(` call — every `node:vm` use in this suite binds the module to
+ * the literal name `vm`.
+ */
+const VM_EXEC_CALL = /\bvm\.(?:runInContext|runInNewContext|createContext)\s*\(|\bnew\s+vm\.Script\s*\(/g;
+
+/**
+ * Whether a candidate expression is EVIDENCE that shipped product source
+ * (or a function extracted from it) is the code a `vm` call actually runs:
+ * a `liftDeclaration(`/`liftBody(` call, or a `readFileSync(` call — either
+ * directly in the expression, or one level of bare-identifier indirection
+ * through `rhsOf` (the same variable this file's own assignment binds it
+ * to). A bare `require('vm')` with no such call, or a `vm` call fed a
+ * literal/unrelated expression, is NOT evidence (PRR-A R1 P2, #3490,
+ * 2026-12-04: a generic module import is not proof of execution).
+ *
+ * @param {string} expr - The vm call's first-argument text (or similar).
+ * @param {Map<string, string>} rhsOf - identifier → its own RHS text, from `assignmentsOf`.
+ * @param {Set<string>} [seen] - Identifiers already followed, so a chain of
+ *   derivations (`SETUP_JS_SRC = RAW_SRC.replace(...)`, `RAW_SRC =
+ *   fs.readFileSync(...)` — `test/auth2-wizard-admin.test.js`'s own shape)
+ *   terminates rather than looping.
+ * @returns {boolean}
+ */
+function looksLikeLiftedSource(expr, rhsOf, seen = new Set()) {
+  const EVIDENCE = /\b(?:liftDeclaration|liftBody|readFileSync)\s*\(/;
+  if (EVIDENCE.test(expr)) return true;
+  const trimmed = expr.trim();
+  // The expression's own LEADING identifier, even under a `.prop`/`.method(…)`
+  // chain (`RAW_SRC.replace(...)`) — not just a bare identifier alone, so a
+  // transformation of already-read source still traces back to its read.
+  const lead = /^([A-Za-z_$][\w$]*)\b/.exec(trimmed);
+  if (lead && rhsOf.has(lead[1]) && !seen.has(lead[1])) {
+    seen.add(lead[1]);
+    if (looksLikeLiftedSource(rhsOf.get(lead[1]), rhsOf, seen)) return true;
+  }
+  // A template literal (`` `${fnSrc}\n...` `` — test/landing-wrap-single-
+  // flight.test.js's own shape) carries its evidence inside a `${...}`
+  // interpolation, not as the literal's own text; check each interpolated
+  // expression the same way, recursively.
+  if (/^`[\s\S]*`$/.test(trimmed)) {
+    const interpolations = [...trimmed.matchAll(/\$\{([^{}]*)\}/g)].map((m) => m[1]);
+    if (interpolations.some((part) => looksLikeLiftedSource(part, rhsOf, seen))) return true;
+  }
+  // A simple `+`-concatenation of several such expressions/identifiers
+  // (`test/launch-isolation-override-ui.test.js`'s `sandbox()` builds its
+  // injected source this way) — evidence in any one part is evidence for
+  // the whole.
+  if (expr.includes('+')) {
+    return expr.split('+').some((part) => looksLikeLiftedSource(part.trim(), rhsOf, seen));
+  }
+  return false;
+}
+
+/**
+ * Every bare identifier this file's text assigns, by its own RHS text (the
+ * first assignment seen, declaration or plain `id = expr;`).
+ * @param {string} text
+ * @returns {Map<string, string>}
+ */
+function assignmentsOf(text) {
+  const assign = /\b([A-Za-z_$][\w$]*)\s*=\s*(?!=)([^;]+);/g;
+  const rhsOf = new Map();
+  let m;
+  while ((m = assign.exec(text)) !== null) if (!rhsOf.has(m[1])) rhsOf.set(m[1], m[2]);
+  return rhsOf;
+}
+
+/**
+ * Every named function declaration's parameter names, each aliased to the
+ * `+`-joined text of every argument passed at that position across every
+ * call site in the file — so a parameterized loader helper
+ * (`function load(src) { ...; vm.runInContext(src, sandbox); }`, called as
+ * `load(UI_SRC)`/`load(SHELL_SRC)` — `test/v6-workspace-tabs-and-
+ * isolation-3465.test.js`'s own shape) traces a parameter back to the
+ * `readFileSync`-derived arguments it was actually called with, the same
+ * way `assignmentsOf` traces a plain variable. Simple param lists only (no
+ * destructuring, no nested-paren defaults) — this codebase's own loader
+ * helpers are always this plain.
+ * @param {string} text - The file's full source.
+ * @param {string} masked - Its mask.
+ * @returns {Map<string, string>}
+ */
+function paramEvidenceAliases(text, masked) {
+  const aliases = new Map();
+  const funcDecl = /\bfunction\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)/g;
+  let m;
+  while ((m = funcDecl.exec(masked)) !== null) {
+    const name = m[1];
+    const params = m[2].split(',').map((p) => p.trim().split(/[=\s]/)[0]).filter(Boolean);
+    if (params.length === 0) continue;
+    const callSite = new RegExp(`(?<!function\\s)\\b${name}\\s*\\(`, 'g');
+    let c;
+    while ((c = callSite.exec(masked)) !== null) {
+      const open = c.index + c[0].length - 1;
+      const { args } = graphLib.splitArgs(masked, text, open);
+      params.forEach((p, i) => {
+        if (args[i] === undefined) return;
+        aliases.set(p, aliases.has(p) ? `${aliases.get(p)} + ${args[i]}` : args[i]);
+      });
+    }
+  }
+  return aliases;
+}
+
+/**
+ * Whether this file's text shows real evidence that a `vm.runInContext`/
+ * `vm.createContext`/`new vm.Script` call actually runs shipped product
+ * source — not merely that `vm`/`node:vm` appears in its require graph.
+ *
+ * @param {string} text - The file's full source.
+ * @param {string} masked - Its mask.
+ * @returns {boolean}
+ */
+function vmExecutesShippedSource(text, masked) {
+  const rhsOf = assignmentsOf(text);
+  for (const [param, argText] of paramEvidenceAliases(text, masked)) {
+    if (!rhsOf.has(param)) rhsOf.set(param, argText);
+  }
+  let m;
+  VM_EXEC_CALL.lastIndex = 0;
+  while ((m = VM_EXEC_CALL.exec(masked)) !== null) {
+    const open = m.index + m[0].length - 1; // the match ends in its own opening '('
+    const { args } = graphLib.splitArgs(masked, text, open);
+    if (args.some((a) => looksLikeLiftedSource(a, rhsOf))) return true;
+  }
+  return false;
 }
 
 /**
@@ -350,18 +484,26 @@ function triage(ctx) {
   for (const t of ctx.tests) {
     const r = found.get(t);
     if (!r) continue;
-    // LIFT also covers running a shipped file through `node:vm` — directly,
-    // or via `test/_api-helper-globals.js`'s own `vm.runInContext` — not just
-    // `test/helpers/lift.js`'s brace-matched extraction; and a DIRECT
-    // `require('../public/x.js')` (`test/terminal-tap-link.test.js`'s own
-    // convention: `public/*.js`'s IIFE binds to `globalThis` when `window`
-    // is absent, so plain `require()` executes the real functions). All
-    // four run the real code rather than asserting about its source
-    // text (#3490).
+    // LIFT also covers running a shipped file through `test/_api-helper-
+    // globals.js`'s own whole-file `vm.runInContext` load, a direct
+    // `node:vm` use that itself shows evidence of running lifted/read
+    // product source (never a bare `require('vm')` alone — PRR-A R1 P2,
+    // #3490, 2026-12-04: a generic module import proves nothing about what
+    // it actually executes), or a DIRECT `require('../public/x.js')`
+    // (`test/terminal-tap-link.test.js`'s own convention: `public/*.js`'s
+    // IIFE binds to `globalThis` when `window` is absent, so plain
+    // `require()` executes the real functions). All run the real code
+    // rather than asserting about its source text (#3490).
     const reqs = graph.get(t).requires;
+    const usesBareVm = reqs.some((q) => q.kind === 'bare' && (q.request === 'vm' || q.request === 'node:vm'));
+    let vmProven = false;
+    if (usesBareVm) {
+      const text = ctx.graphIo.readFile(t);
+      vmProven = vmExecutesShippedSource(text, graphLib.mask(text));
+    }
     const lifts = reqs.some((q) => q.resolved === lift || q.resolved === apiHelperGlobals
-      || (q.kind === 'bare' && (q.request === 'vm' || q.request === 'node:vm'))
-      || (q.resolved && q.resolved.startsWith(path.join(root, 'public') + path.sep)));
+      || (q.resolved && q.resolved.startsWith(path.join(root, 'public') + path.sep)))
+      || vmProven;
     if (!lifts && r.files.length === 0 && r.sweeps.length === 0) continue;
     const js = r.files.map((f) => f.path).filter((p) => isCode(p, root));
     const cls = lifts ? 'lift' : js.length > 0 ? 'regex' : 'guard';
@@ -441,7 +583,11 @@ function main(argv, io = {}) {
   return 0;
 }
 
-module.exports = { SOURCE_ROOTS, FS_MODULES, isSource, isCode, receiverOf, normalizePathCall, readsOf, runtimeLoads, triage, report, main };
+module.exports = {
+  SOURCE_ROOTS, FS_MODULES, isSource, isCode, receiverOf, normalizePathCall, readsOf, runtimeLoads,
+  tempRepoRoots, isTempRepoRoot, assignmentsOf, paramEvidenceAliases, looksLikeLiftedSource, vmExecutesShippedSource,
+  triage, report, main
+};
 
 if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));

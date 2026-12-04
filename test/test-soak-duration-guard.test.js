@@ -18,24 +18,58 @@ function sink() {
   return { write: (s) => { text += s; return true; }, text: () => text };
 }
 
-describe('violatingLines + usesMockTimers', () => {
-  it('flags every real setTimeout/setInterval call site, by line', () => {
+describe('violatingLines (per-test-block scoping)', () => {
+  it('flags a real setTimeout/setInterval call site outside any it()/test() body — never exempt (no mock-timer scope can cover a shared helper)', () => {
     const text = "await new Promise((r) => setTimeout(r, 5));\nsetInterval(() => {}, 10);";
     const masked = graphLib.mask(text);
     assert.deepEqual(guard.violatingLines(text, masked), [1, 2]);
-  });
-
-  it('a file using node:test mock timers is excluded entirely, real setTimeout call sites included', () => {
-    const text = "t.mock.timers.enable({ apis: ['setTimeout'] });\nsetTimeout(() => {}, 100);";
-    const masked = graphLib.mask(text);
-    assert.equal(guard.usesMockTimers(masked), true);
-    assert.deepEqual(guard.violatingLines(text, masked), []);
   });
 
   it('a masked (string/comment) occurrence is never flagged', () => {
     const text = "const s = \"setTimeout(fn, 10)\";\n// setInterval(fn, 10) in a comment\nvoid s;";
     const masked = graphLib.mask(text);
     assert.deepEqual(guard.violatingLines(text, masked), []);
+  });
+
+  it('a real setTimeout inside the SAME it()/test() body as mock.timers.enable() is exempt', () => {
+    const text = [
+      "it('x', (t) => {",
+      "  t.mock.timers.enable({ apis: ['setTimeout'] });",
+      '  setTimeout(() => {}, 100);',
+      '});'
+    ].join('\n');
+    const masked = graphLib.mask(text);
+    assert.deepEqual(guard.violatingLines(text, masked), []);
+  });
+
+  it('PRR-A R1 P2 regression: a mock-timer test does NOT exempt a real wait in a SIBLING test', () => {
+    const text = [
+      "it('a', (t) => {",
+      "  t.mock.timers.enable({ apis: ['setTimeout'] });",
+      '  setTimeout(() => {}, 100);',
+      '});',
+      "it('b', () => {",
+      '  setTimeout(() => {}, 5);',
+      '});'
+    ].join('\n');
+    const masked = graphLib.mask(text);
+    // Line 2 (inside the mocked test) must stay exempt; line 6 (the sibling,
+    // no mock timers of its own) must still be flagged.
+    assert.deepEqual(guard.violatingLines(text, masked), [6]);
+  });
+
+  it('test(...) bodies are scoped the same way it(...) bodies are', () => {
+    const text = [
+      "test('a', (t) => {",
+      "  t.mock.timers.enable({ apis: ['setTimeout'] });",
+      '  setTimeout(() => {}, 100);',
+      '});',
+      "test('b', () => {",
+      '  setTimeout(() => {}, 5);',
+      '});'
+    ].join('\n');
+    const masked = graphLib.mask(text);
+    assert.deepEqual(guard.violatingLines(text, masked), [6]);
   });
 });
 

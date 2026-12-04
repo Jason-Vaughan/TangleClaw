@@ -53,35 +53,51 @@ const BASELINE_COMMENT = Object.freeze([
   'nothing adds to it by hand.'
 ]);
 
+/** An `it(`/`test(` call, including its `.only`/`.skip`/etc. dotted forms — a test body's own boundary. */
+const TEST_CALL = /\b(?:it|test)(?:\.\w+)?\s*\(/g;
+
 /**
- * Whether a file's masked text uses `node:test`'s mock-timers API anywhere —
- * a file that does may still carry a real `setTimeout` elsewhere (a
- * sibling test not using the mock), so this does not excuse the whole file,
- * only tells `violatingLines` which hits to skip within an active block is
- * out of scope for a static per-file guard; this guard flags the FILE, by
- * design simple enough to audit by eye.
+ * Every `it(`/`test(` call's balanced-paren span in masked text — the test
+ * body boundary a timer call site is scoped against.
  * @param {string} masked
- * @returns {boolean}
+ * @returns {Array<[number, number]>} `[openParenIndex, closeParenIndex]`, inclusive
  */
-function usesMockTimers(masked) {
-  return /\bmock\.timers\.enable\s*\(/.test(masked);
+function testBlockSpans(masked) {
+  const spans = [];
+  let m;
+  TEST_CALL.lastIndex = 0;
+  while ((m = TEST_CALL.exec(masked)) !== null) {
+    const open = m.index + m[0].length - 1;
+    const { end } = graphLib.splitArgs(masked, masked, open);
+    if (end > open) spans.push([open, end]);
+  }
+  return spans;
 }
 
 /**
- * Real-timer call sites in one file's masked text, skipped entirely when
- * the file uses mock timers throughout (the common, already-converted shape
- * this guard exists to reward, not re-flag).
+ * Real-timer call sites in one file's masked text. A call inside an
+ * `it(`/`test(` body is exempt only when `mock.timers.enable(` ALSO appears
+ * inside that SAME body — the file-wide exemption this replaced let one
+ * test's mock-timer use silently cover a real wait in an unrelated sibling
+ * test (PRR-A R1 P2, #3490 2026-12-04). A timer call outside every test
+ * body (a shared top-level helper, a `before`/`beforeEach` hook) is never
+ * exempt — no mock-timer scope can cover a cross-test helper, so this
+ * stays conservative rather than guessing.
  * @param {string} text
  * @param {string} masked
  * @returns {number[]} 1-indexed lines
  */
 function violatingLines(text, masked) {
-  if (usesMockTimers(masked)) return [];
   const starts = graphLib.lineStarts(text);
+  const spans = testBlockSpans(masked);
   const lines = [];
   let m;
   TIMER_CALL.lastIndex = 0;
-  while ((m = TIMER_CALL.exec(masked)) !== null) lines.push(graphLib.lineOf(starts, m.index));
+  while ((m = TIMER_CALL.exec(masked)) !== null) {
+    const enclosing = spans.find(([open, end]) => m.index > open && m.index < end);
+    if (enclosing && /\bmock\.timers\.enable\s*\(/.test(masked.slice(enclosing[0], enclosing[1]))) continue;
+    lines.push(graphLib.lineOf(starts, m.index));
+  }
   return lines;
 }
 
@@ -208,4 +224,4 @@ function main(argv, io = {}) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { BASELINE, BASELINE_COMMENT, usesMockTimers, violatingLines, audit, readBaseline, check, formatBaseline, report, main };
+module.exports = { BASELINE, BASELINE_COMMENT, testBlockSpans, violatingLines, audit, readBaseline, check, formatBaseline, report, main };

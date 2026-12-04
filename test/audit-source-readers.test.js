@@ -180,6 +180,80 @@ describe('isSource / isCode', () => {
   });
 });
 
+describe('vmExecutesShippedSource (PRR-A R1 P2, #3490, 2026-12-04)', () => {
+  const mask = (text) => require('../scripts/_require-graph').mask(text);
+
+  it('negative regression: a bare require("vm") fed only an unrelated fixture is NOT evidence, even with a separate regex-only public/ read', () => {
+    const text = [
+      "const vm = require('node:vm');",
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      "const UI = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+      'assert.match(UI, /some regex/);',
+      'const ctx = vm.createContext({});',
+      "vm.runInContext('1 + 1', ctx);" // unrelated fixture, never derived from UI
+    ].join('\n');
+    assert.equal(audit.vmExecutesShippedSource(text, mask(text)), false);
+  });
+
+  it('positive: vm.runInContext fed a bare readFileSync()\'d variable directly', () => {
+    const text = [
+      "const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+      'vm.runInContext(SRC, ctx);'
+    ].join('\n');
+    assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true);
+  });
+
+  it('positive: vm.runInContext fed a liftDeclaration()/liftBody() call directly', () => {
+    const text = "vm.runInContext(liftDeclaration(UI_SRC, 'function x('), ctx);";
+    assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true);
+  });
+
+  it('positive: a template-literal interpolation carrying the evidence (test/landing-wrap-single-flight.test.js\'s own shape)', () => {
+    const text = [
+      "const fnSrc = `${decl} ${liftBody(landing, decl)}`;",
+      "vm.runInContext(`${fnSrc}\\nthis.f = x;`, ctx);"
+    ].join('\n');
+    assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true);
+  });
+
+  it('positive: a chained transformation of a readFileSync\'d variable (test/auth2-wizard-admin.test.js\'s own shape)', () => {
+    const text = [
+      "const RAW_SRC = fs.readFileSync(SETUP_JS_PATH, 'utf8');",
+      "const SETUP_JS_SRC = RAW_SRC.replace(/a/, 'b');",
+      'vm.runInContext(SETUP_JS_SRC, sandbox);'
+    ].join('\n');
+    assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true);
+  });
+
+  it('positive: a parameterized loader helper, resolved through its call sites (test/v6-workspace-tabs-and-isolation-3465.test.js\'s own shape)', () => {
+    const text = [
+      "const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+      'function load(src) {',
+      '  const sandbox = {};',
+      '  vm.createContext(sandbox);',
+      '  vm.runInContext(src, sandbox);',
+      '  return sandbox;',
+      '}',
+      'load(UI_SRC);'
+    ].join('\n');
+    assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true);
+  });
+
+  it('positive: vm.runInNewContext (combines context + execution in one call)', () => {
+    const text = [
+      "const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');",
+      'vm.runInNewContext(SRC, sandbox);'
+    ].join('\n');
+    assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true);
+  });
+
+  it('a bare require("vm") with no runInContext/createContext/runInNewContext call anywhere is not evidence', () => {
+    const text = "const vm = require('node:vm');\nvoid vm;";
+    assert.equal(audit.vmExecutesShippedSource(text, mask(text)), false);
+  });
+});
+
 describe('main', () => {
   it('prints every class with its per-tier counts and the opaque reads per file, exit 0', () => {
     const out = sink();

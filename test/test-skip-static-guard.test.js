@@ -42,6 +42,19 @@ describe('violationsIn', () => {
     assert.deepEqual(v, [{ line: 1, kind: 'it.only' }, { line: 2, kind: 'describe.todo' }, { line: 3, kind: 'it.skip' }]);
   });
 
+  it('PRR-A R1 P2 regression: flags test.only/test.todo/test.skip the same way, and accepts a ledgered test.skip', () => {
+    const text = [
+      "test.only('a', () => {});",
+      "test.todo('b', () => {});",
+      "test.skip('c', () => {});",
+      '// ledger: environment gate',
+      "test.skip('d', () => {});"
+    ].join('\n');
+    const masked = require('../scripts/_require-graph').mask(text);
+    const v = guard.violationsIn(text, masked);
+    assert.deepEqual(v, [{ line: 1, kind: 'test.only' }, { line: 2, kind: 'test.todo' }, { line: 3, kind: 'test.skip' }]);
+  });
+
   it('a fixture string merely containing the text is never flagged (masked scan)', () => {
     const text = "const s = \"it.only('fake', () => {})\";\nvoid s;";
     const masked = require('../scripts/_require-graph').mask(text);

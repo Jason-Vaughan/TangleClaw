@@ -10,11 +10,23 @@
  * concern: that script audits a RUNTIME `t.skip()` call a test's body makes
  * conditionally (an environment gate, checked against the committed
  * `test/skip-ledger.json` after a real run). This guard instead scans
- * SOURCE TEXT for `it.only(`/`describe.only(`/`it.todo(`/`describe.todo(`/
- * `it.skip(`/`describe.skip(` — a DECLARATION that narrows or disables a
- * test/suite unconditionally, the moment the file is loaded, which no junit
- * report would ever show as a surprising skip (`.only` quietly drops every
- * OTHER test in the run; `.skip`/`.todo` never execute at all).
+ * SOURCE TEXT for `it.only(`/`describe.only(`/`test.only(`/`it.todo(`/
+ * `describe.todo(`/`test.todo(`/`it.skip(`/`describe.skip(`/`test.skip(` —
+ * a DECLARATION that narrows or disables a test/suite unconditionally, the
+ * moment the file is loaded, which no junit report would ever show as a
+ * surprising skip (`.only` quietly drops every OTHER test in the run;
+ * `.skip`/`.todo` never execute at all).
+ *
+ * Supported receivers are exactly `it`, `describe`, and `test` — the three
+ * names `node:test` exports and the only ones this repo's own convention
+ * ever destructures un-aliased (every `test/*.test.js` file requires
+ * `node:test` and binds these names directly: `const { describe, it } =
+ * require('node:test')`, never a rename). An aliased or renamed destructure
+ * (`const { it: t } = ...`) is a convention violation of its own and is
+ * explicitly out of scope for this static scan — PRR-A R1 P2 (#3490,
+ * 2026-12-04) flagged the missing `test` receiver specifically, not
+ * aliasing, which would need real scope-aware name resolution this guard
+ * does not attempt.
  *
  * `.only`/`.todo` are zero-tolerance: neither belongs in a committed file,
  * so either one fails this guard outright, with no baseline to grandfather
@@ -36,7 +48,7 @@ const graphLib = require('./_require-graph');
 const ROOT = path.join(__dirname, '..');
 const TEST_DIR = path.join(ROOT, 'test');
 
-const DECL_CALL = /\b(it|describe)\.(only|todo|skip)\s*\(/g;
+const DECL_CALL = /\b(it|describe|test)\.(only|todo|skip)\s*\(/g;
 
 /**
  * Every `test/*.test.js` file, repo-relative with a leading `test/`, sorted.

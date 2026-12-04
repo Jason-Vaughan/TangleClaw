@@ -23,6 +23,7 @@
     "test/launch-bootstrap-wiring.test.js",
     "test/master-pane-frontend.test.js",
     "test/medusa-control-component.test.js",
+    "test/medusa-listener.test.js",
     "test/openclaw-direct-trailing-slash.test.js",
     "test/openclaw-tunnel-state.test.js",
     "test/openclaw-version-route.test.js",
