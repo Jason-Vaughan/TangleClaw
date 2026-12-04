@@ -30,6 +30,8 @@ const enginesModule = require('../lib/engines');
 const launchKickoff = require('../lib/launch-kickoff');
 const launchBootstrap = require('../lib/launch-bootstrap');
 const startupDialog = require('../lib/startup-dialog');
+const projectHeal = require('../lib/project-heal');
+const passwordHashing = require('../lib/password');
 
 /**
  * Stand in for the work a launch defers until after its call returns, all of
@@ -98,12 +100,21 @@ function openTempStore(prefix) {
  */
 function launchStubbed(sessions, name) {
   const real = {
-    create: tmux.createSession, has: tmux.hasSession, kill: tmux.killSession, detect: enginesModule.detectEngine
+    create: tmux.createSession, has: tmux.hasSession, kill: tmux.killSession, detect: enginesModule.detectEngine,
+    heal: projectHeal.healOnLaunch
   };
   tmux.createSession = () => true;
   tmux.hasSession = () => false;
   tmux.killSession = () => true;
   enginesModule.detectEngine = () => ({ available: true, path: '/usr/bin/fake-engine' });
+  // #3488: the fixture's project directory is never a real git checkout, so
+  // the real heal always ends up spawning `git rev-parse` just to learn
+  // that — real process-spawn overhead, paid on every launch this fixture
+  // makes, for an answer that is the same every time. Stubbed to that exact
+  // "not a git repository" shape, the one `_locate` itself returns.
+  projectHeal.healOnLaunch = () => (
+    { report: null, migrated: false, migrateReason: '', exclude: 'skipped', excludeReason: 'not a git repository', trackedState: [] }
+  );
   try {
     return sessions.launchSession(name, {});
   } finally {
@@ -111,6 +122,7 @@ function launchStubbed(sessions, name) {
     tmux.hasSession = real.has;
     tmux.killSession = real.kill;
     enginesModule.detectEngine = real.detect;
+    projectHeal.healOnLaunch = real.heal;
   }
 }
 
@@ -146,6 +158,14 @@ function launchInRecovery(env, recoveryMode = 'operator') {
 
 const HOST = 'localhost:3102';
 const PASSWORD = 'correct-horse-battery';
+
+// #3488: `scryptSync` is deliberately slow (tens of ms per call), and every
+// test that arms login hashes this exact, never-varying password from
+// scratch. Computed for real once, then reused — `arm()` still writes a
+// genuine scrypt-shaped hash, just not a freshly-computed one after the
+// first call. `signIn()`'s own verify is untouched: that scrypt call is the
+// thing the login tests actually exist to exercise.
+let _cachedPasswordHash = null;
 
 /**
  * A browser-shaped client for the real request handler, with the login
@@ -209,7 +229,14 @@ function makeClient(handleRequest) {
    * @returns {void}
    */
   function arm() {
-    store.users.create('rosie', PASSWORD);
+    const real = passwordHashing.hashPassword;
+    if (_cachedPasswordHash === null) _cachedPasswordHash = real(PASSWORD);
+    passwordHashing.hashPassword = () => _cachedPasswordHash;
+    try {
+      store.users.create('rosie', PASSWORD);
+    } finally {
+      passwordHashing.hashPassword = real;
+    }
     const cfg = store.config.load();
     cfg.authEnabled = true;
     store.config.save(cfg);

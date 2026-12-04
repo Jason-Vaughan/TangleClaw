@@ -261,7 +261,63 @@ function offloadTier(tier, io) {
 const DECLARED_SUITE = Object.freeze(['--test', '--test-reporter=junit', '--test-reporter-destination={junit_xml}', 'test/*.test.js']);
 
 /** The stages `main` accepts, in the order the pyramid lists them. */
-const STAGES = Object.freeze(['1', '2', '3', '4', '5', 'all']);
+const STAGES = Object.freeze(['1', '2', '3', '4', '5', 'soak', 'all']);
+
+/**
+ * A `*soak*.test.js` file, by the one naming convention every soak/chaos
+ * suite in this repo actually uses (verified against `git ls-files`: exactly
+ * the 17 files this matches, nothing else) — never by tier, since the
+ * ledger classifies by what a file DOES at run time, not by what it is
+ * named, and these 17 span the small, medium and large tiers (#3488).
+ */
+const SOAK_PATTERN = /soak/i;
+
+/**
+ * @param {string} file - A repo-relative test file path
+ * @returns {boolean}
+ */
+function isSoakFile(file) {
+  return SOAK_PATTERN.test(path.basename(file));
+}
+
+/**
+ * Drop every `*soak*.test.js` file from a tier's list (#3488): PR CI runs
+ * the tiers with this applied, so the 17 soak/chaos suites — the long
+ * serial tail `.github/workflows/soak-nightly.yml` and `release.yml` cover
+ * instead — never ride a PR's wall-clock.
+ *
+ * @param {string[]} files
+ * @returns {string[]}
+ */
+function excludeSoakFiles(files) {
+  return files.filter((f) => !isSoakFile(f));
+}
+
+/**
+ * Every `*soak*.test.js` file across all three tiers, for the `soak` stage
+ * (#3488) — the nightly/release-only counterpart to `excludeSoakFiles`.
+ *
+ * @param {string} ledgerPath - Path to `test/tiers.json`
+ * @returns {string[]}
+ */
+function soakFiles(ledgerPath) {
+  const ledger = tiers.loadLedger(ledgerPath);
+  return [...ledger.small, ...ledger.medium, ...ledger.large].filter(isSoakFile);
+}
+
+/**
+ * Take this shard's slice of `files` (#3488, "2x large" in CI): a stable,
+ * deterministic partition by index — so a file's shard never depends on run
+ * order — rather than a byte range, so adding or removing a file shifts at
+ * most that file's own neighbors' totals, never the whole partition.
+ *
+ * @param {string[]} files
+ * @param {{index: number, total: number}} shard - 1-indexed `index`
+ * @returns {string[]}
+ */
+function shardFiles(files, shard) {
+  return files.filter((_, i) => i % shard.total === shard.index - 1);
+}
 
 /**
  * The arguments `all` hands node: the declared `test_command` with
@@ -399,7 +455,23 @@ function staticSteps() {
         const r = runNode(['--test', ...STATIC_RING], root, 'pipe');
         return { ok: r.status === 0, output: `${r.stdout || ''}${r.stderr || ''}`.trim() };
       }
-    }
+    },
+    // #3488: an optional seam for a repo hygiene guard owned elsewhere
+    // (W1-C, scripts/hygiene-guards.js). Absent today — this step is simply
+    // not in the list until that file lands, so this car and that one land
+    // with zero conflict either order. Once present, its own `main(argv,
+    // io)` contract matches every other step here: an array for argv (empty,
+    // since this step asks only for pass/fail), `{stdout}` for io, exit 0
+    // for pass.
+    ...(fs.existsSync(path.join(root, 'scripts', 'hygiene-guards.js')) ? [{
+      name: 'hygiene guards',
+      run: () => {
+        const guards = require('./hygiene-guards');
+        const out = sink();
+        const code = guards.main([], { stdout: out });
+        return { ok: code === 0, output: out.text() };
+      }
+    }] : [])
   ];
 }
 
@@ -479,18 +551,33 @@ function runSuite(label, argv, io) {
  * Parse argv into the stage and its options.
  *
  * @param {string[]} argv - Arguments after the script name
- * @returns {{stage: string, junitPath: string|null, specPath: string|null, base: string|null}}
+ * @returns {{stage: string, junitPath: string|null, specPath: string|null, base: string|null,
+ *   excludeSoak: boolean, shard: ({index: number, total: number}|null)}}
  */
 function parseArgs(argv) {
   const [stage, ...rest] = argv;
-  if (!STAGES.includes(stage)) throw new Error('usage: test-stage.js <1|2|3|4|5|all> [--junit <path>] [--spec <path|stdout>] [--base <ref>]');
-  const parsed = { stage, junitPath: null, specPath: null, base: null };
-  for (let i = 0; i < rest.length; i += 2) {
-    const [flag, value] = [rest[i], rest[i + 1]];
+  if (!STAGES.includes(stage)) {
+    throw new Error('usage: test-stage.js <1|2|3|4|5|soak|all> [--junit <path>] [--spec <path|stdout>] '
+      + '[--base <ref>] [--exclude-soak] [--shard <i>/<n>]');
+  }
+  const parsed = { stage, junitPath: null, specPath: null, base: null, excludeSoak: false, shard: null };
+  for (let i = 0; i < rest.length;) {
+    const flag = rest[i];
+    if (flag === '--exclude-soak' && ['3', '4', '5'].includes(stage)) {
+      parsed.excludeSoak = true;
+      i += 1;
+      continue;
+    }
+    const value = rest[i + 1];
     if (flag === '--junit' && value) parsed.junitPath = path.resolve(value);
     else if (flag === '--spec' && value) parsed.specPath = value === 'stdout' ? 'stdout' : path.resolve(value);
     else if (flag === '--base' && value && stage === '2') parsed.base = value;
-    else throw new Error(`unknown or incomplete argument: ${flag}`);
+    else if (flag === '--shard' && value && ['3', '4', '5'].includes(stage)) {
+      const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value);
+      if (!m || Number(m[1]) > Number(m[2])) throw new Error(`--shard requires <i>/<n>, 1-indexed and i <= n, got ${value}`);
+      parsed.shard = { index: Number(m[1]), total: Number(m[2]) };
+    } else throw new Error(`unknown or incomplete argument: ${flag}`);
+    i += 2;
   }
   return parsed;
 }
@@ -531,8 +618,25 @@ function main(argv, io = {}) {
   if (parsed.stage === 'all') {
     return runSuite('all (the declared suite)', allArgv(junitPath, parsed.specPath), { root, junitPath, specPath: parsed.specPath, out });
   }
+  if (parsed.stage === 'soak') {
+    // The nightly/release-only counterpart to `--exclude-soak`: every
+    // soak/chaos file, wherever its tier ledger entry puts it, run with the
+    // large tier's own guard-free, long-timeout shape (#3488) — these files
+    // do real subprocess/I/O work by design.
+    const files = soakFiles(path.join(root, 'test', 'tiers.json'));
+    if (files.length === 0) {
+      out.write('stage soak: the ledger lists no *soak*.test.js files; nothing to run\n');
+      return 0;
+    }
+    const specPath = parsed.specPath === null ? 'stdout' : parsed.specPath;
+    const nodeArgv = tierArgv('large', files, junitPath, specPath);
+    return runSuite(`stage soak (${files.length} files, no spawn/exec guard, --test-timeout=${LARGE_TIMEOUT_MS})`,
+      nodeArgv, { root, junitPath, specPath, out });
+  }
   const tier = TIER_OF_STAGE[parsed.stage];
-  const files = tiers.loadLedger(path.join(root, 'test', 'tiers.json'))[tier];
+  let files = tiers.loadLedger(path.join(root, 'test', 'tiers.json'))[tier];
+  if (parsed.excludeSoak) files = excludeSoakFiles(files);
+  if (parsed.shard) files = shardFiles(files, parsed.shard);
   if (files.length === 0) {
     // Never hand node an empty file list: with no files it discovers its own,
     // which is the whole suite, not this tier.
@@ -542,19 +646,22 @@ function main(argv, io = {}) {
   const offloaded = offloadTier(tier, { root, out, err: errOut, testament: io.testament });
   if (offloaded !== null) return offloaded;
   const specPath = parsed.specPath === null ? 'stdout' : parsed.specPath;
+  const shardLabel = parsed.shard ? `, shard ${parsed.shard.index}/${parsed.shard.total}` : '';
+  const soakLabel = parsed.excludeSoak ? ', soak excluded' : '';
   const guard = GUARD_OF_TIER[tier]
     ? `, guard ${GUARD_OF_TIER[tier]}, --test-timeout=${TIMEOUT_OF_TIER[tier]}`
     : `, no spawn/exec guard, --test-timeout=${TIMEOUT_OF_TIER[tier]}`;
   const nodeArgv = tierArgv(tier, files, junitPath, specPath);
-  const shown = `${nodeArgv.slice(0, nodeArgv.length - files.length).join(' ')} <${files.length} files: test/tiers.json ${tier}>`;
-  return runSuite(`stage ${parsed.stage} (${tier}, ${files.length} files${guard})`, nodeArgv, { root, junitPath, specPath, out, shown });
+  const shown = `${nodeArgv.slice(0, nodeArgv.length - files.length).join(' ')} <${files.length} files: test/tiers.json ${tier}${shardLabel}${soakLabel}>`;
+  return runSuite(`stage ${parsed.stage} (${tier}, ${files.length} files${guard}${shardLabel}${soakLabel})`, nodeArgv, { root, junitPath, specPath, out, shown });
 }
 
 module.exports = {
   STATIC_RING, GUARDED_TIMEOUT_MS, LARGE_TIMEOUT_MS, TIMEOUT_OF_TIER, TIER_OF_STAGE, GUARD_OF_TIER, DECLARED_SUITE, STAGES,
-  TESTAMENT_RUN_TIMEOUT_MS,
+  TESTAMENT_RUN_TIMEOUT_MS, SOAK_PATTERN,
   allArgv, tierArgv, syntaxCheck, trackedJs, staticSteps, runStatic, runSuite, parseArgs, main,
-  testamentBypassReason, resolveTestamentBin, runTestament, offloadTier
+  testamentBypassReason, resolveTestamentBin, runTestament, offloadTier,
+  isSoakFile, excludeSoakFiles, soakFiles, shardFiles
 };
 
 if (require.main === module) {

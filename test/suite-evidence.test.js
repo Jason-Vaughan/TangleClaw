@@ -301,9 +301,17 @@ describe('suite-evidence — the raw command identity, independent of what wraps
   // 3), not this file's — that is where the canary against a silent cutover
   // now lives.
 
-  it('the workflow runs node --test itself and uploads test results via upload-artifact after W2-CUT', () => {
+  it('the workflow runs the real runner itself (never this command) and uploads test results via upload-artifact after W2-CUT (#3488: sharded through test-stage.js)', () => {
     const workflow = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'test.yml'), 'utf8');
-    assert.match(workflow, /run: node --test .* 'test\/\*\.test\.js'/);
+    // #3488 sharded the single `run: node --test ... 'test/*.test.js'` line
+    // into four tier jobs, each running `node scripts/test-stage.js <N>` —
+    // which itself runs `node --test` (test-stage.test.js's own "all: the
+    // declared test_command" describe pins that), never this wrapper. The
+    // docs-only path (`test-records`) still runs `node --test` directly,
+    // against its own narrower file list.
+    assert.match(workflow, /run: node scripts\/test-stage\.js [345] --exclude-soak\b/, 'every tier shard must run through test-stage.js');
+    assert.match(workflow, /run: \|\n\s+node scripts\/test-stage\.js 1\n[\s\S]*?node --test --test-reporter=tap/,
+      'the docs-only Records Gate still runs node --test directly, against its own narrower file list');
     assert.ok(workflow.includes('upload-artifact'), 'upload-artifact step must be present after W2-CUT');
     assert.ok(!workflow.includes('suite-evidence'), 'CI does not run this command');
   });

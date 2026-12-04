@@ -241,12 +241,19 @@ describe('workflow action pins: this repository', () => {
   it('pins the Node runtime the privileged release job downloads to an exact version', () => {
     // setup-node resolves a partial version like `22` to the newest match when
     // the job runs, so the binary executing inside the contents: write job
-    // would be chosen at run time. Unprivileged workflows may track patches.
+    // would be chosen at run time. Unprivileged jobs — release.yml's own
+    // `test`/`soak` — may track patches; scoped to the `release:` job's own
+    // body, not the whole file, since #3488 added `soak` alongside it with
+    // the same loose `22` every other job in this repo's workflows uses.
     const src = files.find((f) => f.name === RELEASE_WORKFLOW).src;
-    const versions = [...src.matchAll(/^[ \t]*node-version:[ \t]*['"]?([^'"\s#]+)/gm)].map((m) => m[1]);
-    assert.ok(versions.length > 0, `${RELEASE_WORKFLOW} sets no node-version`);
+    const jobsBlock = src.slice(src.indexOf('\njobs:'));
+    const start = jobsBlock.indexOf('\n  release:');
+    assert.ok(start !== -1, `${RELEASE_WORKFLOW} has no release: job`);
+    const releaseJob = jobsBlock.slice(start + 1);
+    const versions = [...releaseJob.matchAll(/^[ \t]*node-version:[ \t]*['"]?([^'"\s#]+)/gm)].map((m) => m[1]);
+    assert.ok(versions.length > 0, `${RELEASE_WORKFLOW}'s release job sets no node-version`);
     for (const v of versions) {
-      assert.match(v, /^\d+\.\d+\.\d+$/, `${RELEASE_WORKFLOW} node-version ${v} is not an exact X.Y.Z`);
+      assert.match(v, /^\d+\.\d+\.\d+$/, `${RELEASE_WORKFLOW}'s release job node-version ${v} is not an exact X.Y.Z`);
     }
   });
 });

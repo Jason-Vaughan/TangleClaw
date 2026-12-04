@@ -36,27 +36,34 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # #3488: the suite (~30,900 tests, 17m14s as one serial job) is sharded
+  # across four parallel tier jobs below (`node scripts/test-stage.js`'s own
+  # small/medium/large tiers, large split 2-ways, every shard with the 17
+  # `*soak*.test.js` files excluded — those move to
+  # `soak-nightly.yml`/`release.yml` instead, since they are what made the
+  # Large tier's own timeout 25 minutes). `precheck` runs the cheap,
+  # PR-only gates once, up front, so a doomed PR never pays for four
+  # runners; its `docs_only` output steers every shard (and `test-records`)
+  # the same way the single job's own `docs-scope` step used to.
+  #
+  # `test` is the ONE job branch protection names (unchanged: this is the
+  # same job name the single-job workflow used, so no operator action is
+  # needed on this repo's branch-protection settings). It depends on every
+  # other job, runs `if: always()` so it reports even when a shard failed —
+  # withholding that would cost a whole round trip — and explicitly fails
+  # closed on any upstream failure or cancellation rather than defaulting to
+  # green, which is the one property that actually makes it the gate.
+  precheck:
     runs-on: ubuntu-latest
-    # A fork PR's run is approved by a maintainer, not trusted by default
-    # (#1550): bounding the job keeps a wedged or deliberately-stalling test
-    # from occupying a runner indefinitely once that approval is given.
-    # 35, not 20 (#3075): the suite (about 30,900 tests) now runs 16-20
-    # minutes, and the 20-minute cap was cancelling healthy runs mid-suite,
-    # PR checks and the release.yml call of this workflow alike. 35 leaves
-    # room to grow and still bounds a wedged run.
-    timeout-minutes: 35
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.docs-scope.outputs.docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The cache-bump guard asks whether a cache-first public/* asset
-          # changed RELATIVE TO the merge base, so both sides have to be in the
-          # clone; `merge-base` cannot answer in the default depth-1 checkout.
-          # ~16MB and 1,373 commits — a couple of seconds against a minute of
-          # suite, which is cheaper than the alternative: a separate job would
-          # carry a NEW check name, and `main`'s branch protection requires only
-          # `test`, so the guard would report a miss that `gh pr merge --auto`
-          # merges straight past.
+          # The cache-bump guard (in the `test` job below) and the docs-scope
+          # check here both ask "changed relative to the merge base", which
+          # `merge-base` cannot answer in the default depth-1 checkout.
           fetch-depth: 0
           # This workflow runs an approved fork PR's own code (#1550) — the
           # checkout has no reason to keep a credential a later step in that
@@ -69,8 +76,8 @@ jobs:
       - name: Scan for conflict markers
         # Raw markers were committed into a tracked governance file and merged to
         # main, where they sat across three sessions with no test, gate or wrap
-        # step noticing (#882). First step in the job because it is the cheapest
-        # question CI can ask and a corrupt tree makes every later answer suspect.
+        # step noticing (#882). First step because it is the cheapest question
+        # CI can ask and a corrupt tree makes every later answer suspect.
         run: node scripts/conflict-marker-scan.js
       - name: Require a changelog fragment on a code change
         # A push event has no pull request to read; the gate is a pull-request contract.
@@ -80,46 +87,188 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: node scripts/changelog-fragment-gate.js --pr "$PR_NUMBER"
       - name: Detect a docs/records/release-metadata-only diff
-        # Restricted to pull_request, like the cache-bump guard below: a push
-        # event has no base to diff against, and `docs_only` defaults to unset
-        # (the Records Gate step below treats that as "run the full suite").
+        # Restricted to pull_request: a push event has no base to diff
+        # against, and `docs_only` defaults to unset, which every shard below
+        # treats as "run the full tier" (same default the single-job workflow
+        # read from its own `docs-scope` step).
         if: github.event_name == 'pull_request'
         id: docs-scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/docs-records-only-diff.js --base "$BASE_SHA"
-      - name: Run test suite
-        # Two reporters: tap to the log as before, and junit to a file for the
-        # audit below. The audit is what turns "CI green" into a statement of
-        # what CI actually ran — the runner has no engine CLIs, sits in UTC and
-        # is not macOS, so a slice of the suite skips here by design (#844).
-        if: steps.docs-scope.outputs.docs_only != 'true'
-        run: node --test --test-reporter=tap --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml 'test/*.test.js'
+
+  test-small:
+    needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Run the small tier
+        run: node scripts/test-stage.js 3 --exclude-soak --junit test-results-small.xml --spec stdout
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-small
+          path: test-results-small.xml
+
+  test-medium:
+    needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Run the medium tier
+        run: node scripts/test-stage.js 4 --exclude-soak --junit test-results-medium.xml --spec stdout
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-medium
+          path: test-results-medium.xml
+
+  # The large tier (#2691's own no-spawn-guard tier, real subprocesses and
+  # real I/O) is the slowest and biggest, so it is the one split in two —
+  # "2x large" — rather than the small/medium tiers, which are each already
+  # well under the other shards' wall time alone.
+  test-large-1:
+    needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Run the large tier, shard 1/2
+        run: node scripts/test-stage.js 5 --exclude-soak --shard 1/2 --junit test-results-large-1.xml --spec stdout
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-large-1
+          path: test-results-large-1.xml
+
+  test-large-2:
+    needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Run the large tier, shard 2/2
+        run: node scripts/test-stage.js 5 --exclude-soak --shard 2/2 --junit test-results-large-2.xml --spec stdout
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-large-2
+          path: test-results-large-2.xml
+
+  test-records:
+    needs: precheck
+    if: needs.precheck.outputs.docs_only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - name: Run the Records Gate (docs/records/release-metadata diff only)
         # A diff this narrow cannot change what any CODE path does, so the
         # full suite is replaced by what actually certifies a records/release
         # change: the fast local stages, the features-index/changelog/release
         # contract tests, and the index-verify script they depend on. Still
-        # writes test-results.xml in the same shape, so the audit and the
+        # writes a junit report in the same shape, so the audit and the
         # artifact upload below are unaffected by which branch ran.
-        if: steps.docs-scope.outputs.docs_only == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           node scripts/test-stage.js 1
           node scripts/verify-features-index.js --base "$BASE_SHA"
-          node --test --test-reporter=tap --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml test/features-index.test.js test/changelog-*.test.js test/release-*.test.js
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      - name: Audit what this run did not execute
-        # Fails on any skipped test that test/skip-ledger.json does not name,
-        # so a new environment-gated test cannot join the not-run set
-        # unannounced. Writes "certified N of M" to the step summary.
-        run: node scripts/test-skip-audit.js test-results.xml
+          node --test --test-reporter=tap --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results-records.xml test/features-index.test.js test/changelog-*.test.js test/release-*.test.js
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-results
-          path: test-results.xml
+          name: test-results-records
+          path: test-results-records.xml
+
+  # The one job branch protection names. `if: always()` so it reports even
+  # when a shard failed or was skipped by the docs-only branch, and the
+  # explicit upstream-result check right below is what makes that safe: a
+  # job that merely finishes is not a job that passed.
+  test:
+    needs: [precheck, test-small, test-medium, test-large-1, test-large-2, test-records]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fail on any upstream job that did not succeed or skip
+        # `skipped` is the docs-only branch's OTHER three shards (or
+        # `test-records` on a code-change PR) — expected, not a failure.
+        # Anything else (`failure`, `cancelled`) fails this gate closed.
+        #
+        # Named explicitly, not `contains(needs.*.result, ...)`: that
+        # wildcard form has a known GitHub Actions evaluation bug (it can
+        # silently read as false), which is disqualifying for the one
+        # expression this whole job exists to get right.
+        if: >-
+          needs.precheck.result == 'failure' || needs.precheck.result == 'cancelled' ||
+          needs.test-small.result == 'failure' || needs.test-small.result == 'cancelled' ||
+          needs.test-medium.result == 'failure' || needs.test-medium.result == 'cancelled' ||
+          needs.test-large-1.result == 'failure' || needs.test-large-1.result == 'cancelled' ||
+          needs.test-large-2.result == 'failure' || needs.test-large-2.result == 'cancelled' ||
+          needs.test-records.result == 'failure' || needs.test-records.result == 'cancelled'
+        run: |
+          echo "a dependency job did not succeed:"
+          echo '${{ toJSON(needs) }}'
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Download every shard's test results
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-results-*
+          merge-multiple: true
+      - name: Audit what this run did not execute
+        # Fails on any skipped test that test/skip-ledger.json does not name,
+        # so a new environment-gated test cannot join the not-run set
+        # unannounced. Writes "certified N of M" to the step summary.
+        # test-skip-audit.js takes any number of junit reports; only the
+        # files present on disk get passed (the docs-only branch produced
+        # just one, a code-change PR produced four).
+        if: ${{ !cancelled() }}
+        run: node scripts/test-skip-audit.js test-results-*.xml
       - name: Guard the service-worker cache generation
         # A public/* asset served cache-first keeps being served from a browser's
         # existing cache until CACHE_NAME changes, so shipping one without a bump
@@ -142,4 +291,3 @@ jobs:
           # interpolated into the shell line.
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/cache-bump-guard.js --base "$BASE_SHA"
-

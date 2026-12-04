@@ -17,6 +17,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const testReset = require('../lib/store/_test-reset');
 const bridgeStore = require('../lib/bridge-store');
 const gateway = require('../lib/bridge-gateway');
 const exchanges = require('../lib/medusa-exchanges');
@@ -152,8 +153,7 @@ function later(ms) {
 describe('bridge gateway (#2031)', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-bridge-gateway-'));
-    store._setBasePath(tmpDir);
-    store.init();
+    testReset.fastInit(store, tmpDir);
     clock = '2026-10-04T00:00:00.000Z';
     // The notifier judges "how long ago" by its own clock. Left on the real one it measured this
     // file's fixed 2026-10-04 timeline against today, and every notification test here began to
