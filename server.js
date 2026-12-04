@@ -11012,13 +11012,18 @@ route('POST', '/api/v6/projects/:id/charter', (req, res, params, body) => {
  * is refused 403 before the project is even looked up; an unbound caller gets
  * the operator check's own refusal. Every charter WRITE route keeps
  * `operatorProjectCaller` alone.
+ *
+ * Called as each route's first statement, `if (!_v6CharterReadCaller(req,
+ * res, '<action>')) return;`, the fail-closed guard shape every /api/v6 route
+ * opens with, so the project id is read here from the request path itself.
  * @param {http.IncomingMessage} req
  * @param {http.ServerResponse} res
- * @param {number} projectId - The project in the path.
  * @param {string} action - What is being read, for the refusal message.
  * @returns {boolean} Whether the read may proceed; false once a refusal was sent.
  */
-function _v6CharterReadCaller(req, res, projectId, action) {
+function _v6CharterReadCaller(req, res, action) {
+  const m = /^\/api\/v6\/projects\/([^/]+)\/charter(?:\/|$)/.exec(reqUrl(req).pathname);
+  const projectId = m ? Number(decodeURIComponent(m[1])) : NaN;
   const access = sharedDocsAccess.resolveAccess(req);
   if (access.kind === sharedDocsAccess.KINDS.PROJECT && access.projectId != null) {
     const bound = Number(access.projectId);
@@ -11043,8 +11048,8 @@ function _v6CharterReadCaller(req, res, projectId, action) {
 }
 
 route('GET', '/api/v6/projects/:id/charter', (req, res, params) => {
+  if (!_v6CharterReadCaller(req, res, 'read a project charter')) return;
   const projectId = Number(params.id);
-  if (!_v6CharterReadCaller(req, res, projectId, 'read a project charter')) return;
   const found = e1Charters.getCharter(v6Db(), { projectId });
   if (!found) return errorResponse(res, 404, 'No charter exists for this project', 'NOT_FOUND');
   // #3465: whether this caller may change the charter, so a read-only seat's
@@ -11055,16 +11060,16 @@ route('GET', '/api/v6/projects/:id/charter', (req, res, params) => {
 });
 
 route('GET', '/api/v6/projects/:id/charter/active', (req, res, params) => {
+  if (!_v6CharterReadCaller(req, res, 'read a project\'s active charter')) return;
   const projectId = Number(params.id);
-  if (!_v6CharterReadCaller(req, res, projectId, 'read a project\'s active charter')) return;
   const active = e1Charters.getActiveCharter(v6Db(), { projectId });
   if (!active) return errorResponse(res, 404, 'No active charter for this project', 'NOT_FOUND');
   jsonResponse(res, 200, active);
 });
 
 route('GET', '/api/v6/projects/:id/charter/startup-summary', (req, res, params) => {
+  if (!_v6CharterReadCaller(req, res, 'read a project\'s charter startup summary')) return;
   const projectId = Number(params.id);
-  if (!_v6CharterReadCaller(req, res, projectId, 'read a project\'s charter startup summary')) return;
   const summary = e1Charters.getStartupSummary(v6Db(), { projectId });
   if (!summary) return errorResponse(res, 404, 'No active charter for this project', 'NOT_FOUND');
   jsonResponse(res, 200, summary);
@@ -11155,8 +11160,8 @@ route('POST', '/api/v6/projects/:id/charter/supersede', (req, res, params) => {
 });
 
 route('GET', '/api/v6/projects/:id/charter/export', (req, res, params) => {
+  if (!_v6CharterReadCaller(req, res, 'export a project charter')) return;
   const projectId = Number(params.id);
-  if (!_v6CharterReadCaller(req, res, projectId, 'export a project charter')) return;
   const exported = e1Charters.exportCharterJson(v6Db(), { projectId });
   if (!exported) return errorResponse(res, 404, 'No charter exists for this project', 'NOT_FOUND');
   jsonResponse(res, 200, { ...exported, markdown: e1Charters.exportCharterMarkdown(v6Db(), { projectId }) });
