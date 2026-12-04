@@ -929,6 +929,7 @@ files = [
   "test/tmux-named-paste-buffer.test.js",
   "test/tmux-pane-start-commands.test.js",
   "test/tmux-read-pane-async.test.js",
+  "test/tmux-sandbox.test.js",
   "test/tmux-session-names.test.js",
   "test/tmux-tcc.test.js",
   "test/tmux.test.js",

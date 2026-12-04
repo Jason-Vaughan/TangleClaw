@@ -1,0 +1,60 @@
+name: Soak nightly
+
+# Runs the 17 `*soak*.test.js` files on a schedule (#3488).
+#
+# These are what made the old single-job test.yml's Large tier timeout 25
+# minutes (test/soak-guest.test.js alone has run ~270-800s): real
+# subprocess/I/O-bound chaos and soak suites, slow by design, not stuck. #3488
+# pulled them out of every PR's own run (test.yml's tier shards all pass
+# `--exclude-soak`) and release.yml's own `soak` job proves them against the
+# exact commit a release publishes — this workflow is the THIRD leg: a
+# continuous, scheduled signal in between releases, on main, so a soak/chaos
+# regression is caught within a day rather than waiting for the next release
+# to ship one.
+#
+# Deliberately not a PR check and not required by branch protection: it reads
+# only main, on its own schedule, and a failure here is an incident to
+# investigate, not something that blocks anyone's merge.
+
+on:
+  schedule:
+    # Daily, off the hour and offset from this repo's other nightly crons
+    # (upstream-drift.yml's 06:17, scorecard-verify.yml's hourly :07/:37) so
+    # none of them queue behind each other on a shared runner pool.
+    - cron: '41 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    # Generous relative to a single PR job (#1550's "bounded, not unbounded"
+    # still applies — a wedged run must not hold a runner forever), since
+    # this runs once a day, not on every push, and the suite's own files
+    # include deliberate multi-minute probe-hang simulations.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # node:sqlite requires Node 22+; matches the production runtime
+          node-version: 22
+
+      - name: Run the soak/chaos suite
+        run: node scripts/test-stage.js soak --junit test-results-soak.xml --spec stdout
+
+      - name: Audit what this run did not execute
+        if: always()
+        run: node scripts/test-skip-audit.js test-results-soak.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-soak-nightly
+          path: test-results-soak.xml

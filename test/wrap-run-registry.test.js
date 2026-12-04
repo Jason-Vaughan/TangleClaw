@@ -373,6 +373,30 @@ describe('wrap-run-registry (#583)', () => {
   // `lib/medusa-wake.js` nudging the project at all. These pin the readers
   // against the same threshold `begin` has always used.
   describe('a wedged run stops being believed by readers (#1314)', () => {
+    /**
+     * Run `fn` with the logger's "Stale wrap run permitted an action"
+     * warnings captured into an array, restoring stdout and the log level
+     * afterward even if `fn` throws.
+     * @param {(warnings: string[]) => void} fn
+     */
+    function withStaleWarnings(fn) {
+      const warnings = [];
+      const origWrite = process.stdout.write.bind(process.stdout);
+      const { setLevel } = require('../lib/logger');
+      setLevel('warn');
+      process.stdout.write = (chunk, ...rest) => {
+        const text = String(chunk);
+        if (text.includes('Stale wrap run permitted an action')) warnings.push(text);
+        return origWrite(chunk, ...rest);
+      };
+      try {
+        fn(warnings);
+      } finally {
+        process.stdout.write = origWrite;
+        setLevel('error');
+      }
+    }
+
     it('get reports a stale run as not running, and says so, keeping its identity', () => {
       const claim = registry.begin('proj-a', 7);
 
@@ -414,16 +438,7 @@ describe('wrap-run-registry (#583)', () => {
     // walks past is a moment it just permitted a restart a live run would have
     // refused. The warning must fire once, not on every restart attempt.
     it('anyRunning warns once per stale run at the restart site, via warnStale', () => {
-      const warnings = [];
-      const origWrite = process.stdout.write.bind(process.stdout);
-      const { setLevel } = require('../lib/logger');
-      setLevel('warn');
-      process.stdout.write = (chunk, ...rest) => {
-        const text = String(chunk);
-        if (text.includes('Stale wrap run permitted an action')) warnings.push(text);
-        return origWrite(chunk, ...rest);
-      };
-      try {
+      withStaleWarnings((warnings) => {
         const claim = registry.begin('proj-a', 1);
         fakeNow += registry.STALE_RUN_MS;
         assert.equal(registry.anyRunning(), null, 'the stale run no longer blocks restart');
@@ -442,26 +457,25 @@ describe('wrap-run-registry (#583)', () => {
         registry.anyRunning();
         assert.equal(warnings.length, 2, 'a different run id re-arms the latch');
         assert.match(warnings[1], new RegExp(takeover.runId));
-      } finally {
-        process.stdout.write = origWrite;
-        setLevel('error');
-      }
+      });
     });
 
     it('warnStale is a no-op for a project with no run, a live run, or an already-settled one', () => {
-      // No run at all.
-      registry.warnStale('never-wrapped', 'restart');
-      // Live run.
-      registry.begin('proj-a', 1);
-      registry.warnStale('proj-a', 'restart');
-      // Settled run, however old.
-      finish('proj-a', { ok: true });
-      fakeNow += registry.STALE_RUN_MS * 2;
-      registry.warnStale('proj-a', 'restart');
-      // None of the above throw, and none of it is assertable beyond "it does
-      // not throw" without hooking the logger — covered precisely by the
-      // explicit one-shot test above for the one case that DOES log.
-      assert.ok(true);
+      withStaleWarnings((warnings) => {
+        // No run at all.
+        registry.warnStale('never-wrapped', 'restart');
+        // Live run.
+        registry.begin('proj-a', 1);
+        registry.warnStale('proj-a', 'restart');
+        // Settled run, however old.
+        finish('proj-a', { ok: true });
+        fakeNow += registry.STALE_RUN_MS * 2;
+        registry.warnStale('proj-a', 'restart');
+        // None of these three cases is actually stale-and-running, so none
+        // of them should reach the one-shot warn the explicit test above
+        // covers for the case that DOES log.
+        assert.equal(warnings.length, 0, 'none of these three no-op cases is a stale running wrap');
+      });
     });
 
     it('anyRunning still names a live wrap when another project holds a wedged one', () => {
@@ -480,16 +494,7 @@ describe('wrap-run-registry (#583)', () => {
     // did not (warnStale's own contract: only when actually permitting
     // something a live run would have refused).
     it('anyRunning does not warn about a stale project when another project is live — the restart was not actually permitted', () => {
-      const warnings = [];
-      const origWrite = process.stdout.write.bind(process.stdout);
-      const { setLevel: setLvl } = require('../lib/logger');
-      setLvl('warn');
-      process.stdout.write = (chunk, ...rest) => {
-        const text = String(chunk);
-        if (text.includes('Stale wrap run permitted an action')) warnings.push(text);
-        return origWrite(chunk, ...rest);
-      };
-      try {
+      withStaleWarnings((warnings) => {
         registry.begin('proj-wedged', 1);
         fakeNow += registry.STALE_RUN_MS;
         registry.begin('proj-live', 2);
@@ -502,10 +507,7 @@ describe('wrap-run-registry (#583)', () => {
         assert.equal(registry.anyRunning(), null);
         assert.equal(warnings.length, 1);
         assert.match(warnings[0], /proj-wedged/);
-      } finally {
-        process.stdout.write = origWrite;
-        setLvl('error');
-      }
+      });
     });
 
     it('subscribe closes a stream opened on a wedged run instead of hanging it', () => {
