@@ -40,9 +40,6 @@ const tiers = require('./test-tiers');
 const ROOT = path.join(__dirname, '..');
 const BASELINE = path.join(ROOT, 'test', 'soak-duration-baseline.json');
 
-/** A real wall-clock wait: `setTimeout(`/`setInterval(` with no mock-timers guard on the same file. */
-const TIMER_CALL = /\b(?:setTimeout|setInterval)\s*\(/g;
-
 /** What the baseline file says at its top. */
 const BASELINE_COMMENT = Object.freeze([
   'small/medium-tier test/*.test.js files that block on a real setTimeout/setInterval wait,',
@@ -74,31 +71,118 @@ function testBlockSpans(masked) {
   return spans;
 }
 
+/** Every `mock.timers.enable(`/`.reset(`/`.disable(` call, and every real timer call, in source order. */
+const EVENT_CALL = /\bmock\.timers\.enable\s*\(|\bmock\.timers\.(?:reset|disable)\s*\(|\b(?:setTimeout|setInterval)\s*\(/g;
+
 /**
- * Real-timer call sites in one file's masked text. A call inside an
- * `it(`/`test(` body is exempt only when `mock.timers.enable(` ALSO appears
- * inside that SAME body — the file-wide exemption this replaced let one
- * test's mock-timer use silently cover a real wait in an unrelated sibling
- * test (PRR-A R1 P2, #3490 2026-12-04). A timer call outside every test
- * body (a shared top-level helper, a `before`/`beforeEach` hook) is never
- * exempt — no mock-timer scope can cover a cross-test helper, so this
- * stays conservative rather than guessing.
+ * An `enable(...)` call's API coverage, from its own argument text.
+ *
+ * `enable()` with no argument, or `enable({...})` with no `apis` property,
+ * covers the documented default — verified empirically (Node v22.22.3):
+ * both `setTimeout` and `setInterval` fire under a bare mocked tick with no
+ * `apis` given. A static array of string literals covers exactly the named
+ * entries. Anything else in the array (a variable, a spread, a computed
+ * expression) cannot be proven either way — `'ambiguous'`, never a guess.
+ *
+ * @param {string} argText - The call's own first-argument text (or `''`).
+ * @returns {'default'|'ambiguous'|{setTimeout: boolean, setInterval: boolean}}
+ */
+function apisCoverage(argText) {
+  const trimmed = (argText || '').trim();
+  if (trimmed === '') return 'default';
+  const key = /\bapis\s*:\s*/.exec(trimmed);
+  if (!key) return 'default'; // an options object with no `apis` key at all
+  const afterKey = trimmed.slice(key.index + key[0].length);
+  const arrMatch = /^\[[^\]]*\]/.exec(afterKey);
+  if (!arrMatch) return 'ambiguous'; // `apis` IS present, but its value is not a bracketed array literal (a bare identifier, a call, ...)
+  const arr = arrMatch[0];
+  const strings = [...arr.matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g)].map((x) => x[2]);
+  const nonStringContent = arr.replace(/(['"])(?:\\.|(?!\1).)*\1/g, '').replace(/[[\],\s]/g, '');
+  if (nonStringContent !== '') return 'ambiguous'; // the array holds something besides quoted strings
+  return { setTimeout: strings.includes('setTimeout'), setInterval: strings.includes('setInterval') };
+}
+
+/**
+ * Every tracked event in a file's masked text, source-order, with enough
+ * detail for `violatingLines`'s per-span state machine.
  * @param {string} text
  * @param {string} masked
- * @returns {number[]} 1-indexed lines
+ * @returns {Array<{index: number, kind: 'enable'|'off'|'timer', api?: string, coverage?: *}>}
+ */
+function timerEvents(text, masked) {
+  const events = [];
+  let m;
+  EVENT_CALL.lastIndex = 0;
+  while ((m = EVENT_CALL.exec(masked)) !== null) {
+    const open = m.index + m[0].length - 1;
+    if (/enable\s*\($/.test(m[0])) {
+      const { args } = graphLib.splitArgs(masked, text, open);
+      events.push({ index: m.index, kind: 'enable', coverage: apisCoverage(args[0]) });
+    } else if (/(?:reset|disable)\s*\($/.test(m[0])) {
+      events.push({ index: m.index, kind: 'off' });
+    } else {
+      events.push({ index: m.index, kind: 'timer', api: /^setTimeout/.test(m[0]) ? 'setTimeout' : 'setInterval' });
+    }
+  }
+  return events;
+}
+
+/**
+ * Real-timer call sites in one file's masked text — an ordered per-API
+ * state machine over each `it(`/`test(` body's own events (PRR-A R1 P2
+ * remediation Round 2, #3490, 2026-12-04: same-body PRESENCE of
+ * `mock.timers.enable(` was not enough — a reset before the call, or an
+ * `apis` list that does not name the timer actually used, must still
+ * flag). State per tracked API, in `{off, covering, unknown}`, processed
+ * in source order within each span:
+ *   - `enable(...)` from `off`: `covering` if the call's own coverage names
+ *     (or defaults to) this API, `unknown` if its `apis` list is not a
+ *     static array of string literals, `off` otherwise (named, but not
+ *     this one).
+ *   - `enable(...)` from anything but `off` (already active): always
+ *     `unknown` — a second `enable()` while active throws in real Node
+ *     (`Invalid state: MockTimers is already enabled!`, verified), so no
+ *     coverage claim about it is provable.
+ *   - `reset(`/`disable(`: `off`, from any state.
+ *   - a `setTimeout`/`setInterval` call: exempt only when this API's
+ *     CURRENT state is `covering`; a violation at `off` or `unknown`.
+ * A timer call outside every test body (a shared top-level helper, a
+ * `before`/`beforeEach` hook) is never exempt — no mock-timer scope can
+ * cover a cross-test helper.
+ * @param {string} text
+ * @param {string} masked
+ * @returns {number[]} 1-indexed lines, sorted, deduplicated
  */
 function violatingLines(text, masked) {
   const starts = graphLib.lineStarts(text);
   const spans = testBlockSpans(masked);
-  const lines = [];
-  let m;
-  TIMER_CALL.lastIndex = 0;
-  while ((m = TIMER_CALL.exec(masked)) !== null) {
-    const enclosing = spans.find(([open, end]) => m.index > open && m.index < end);
-    if (enclosing && /\bmock\.timers\.enable\s*\(/.test(masked.slice(enclosing[0], enclosing[1]))) continue;
-    lines.push(graphLib.lineOf(starts, m.index));
+  const events = timerEvents(text, masked);
+  const violationIndices = new Set();
+  const spanned = new Set();
+  for (const [open, end] of spans) {
+    const inSpan = events.filter((e) => e.index > open && e.index < end);
+    const state = { setTimeout: 'off', setInterval: 'off' };
+    for (const e of inSpan) {
+      spanned.add(e.index);
+      if (e.kind === 'off') {
+        state.setTimeout = 'off';
+        state.setInterval = 'off';
+      } else if (e.kind === 'enable') {
+        for (const api of ['setTimeout', 'setInterval']) {
+          if (state[api] !== 'off') { state[api] = 'unknown'; continue; }
+          if (e.coverage === 'default') state[api] = 'covering';
+          else if (e.coverage === 'ambiguous') state[api] = 'unknown';
+          else state[api] = e.coverage[api] ? 'covering' : 'off';
+        }
+      } else if (state[e.api] !== 'covering') {
+        violationIndices.add(e.index);
+      }
+    }
   }
-  return lines;
+  for (const e of events) {
+    if (e.kind === 'timer' && !spanned.has(e.index)) violationIndices.add(e.index);
+  }
+  return [...violationIndices].map((i) => graphLib.lineOf(starts, i)).sort((a, b) => a - b);
 }
 
 /**
@@ -224,4 +308,7 @@ function main(argv, io = {}) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { BASELINE, BASELINE_COMMENT, testBlockSpans, violatingLines, audit, readBaseline, check, formatBaseline, report, main };
+module.exports = {
+  BASELINE, BASELINE_COMMENT, testBlockSpans, apisCoverage, timerEvents, violatingLines,
+  audit, readBaseline, check, formatBaseline, report, main
+};

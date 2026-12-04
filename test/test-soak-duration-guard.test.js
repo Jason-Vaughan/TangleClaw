@@ -73,6 +73,101 @@ describe('violatingLines (per-test-block scoping)', () => {
   });
 });
 
+describe('apisCoverage', () => {
+  it('no argument, or an options object with no apis key, is the documented default (covers both tracked APIs)', () => {
+    assert.deepEqual(guard.apisCoverage(''), 'default');
+    assert.deepEqual(guard.apisCoverage('{}'), 'default');
+  });
+
+  it('a static array of string literals covers exactly the named entries', () => {
+    assert.deepEqual(guard.apisCoverage("{ apis: ['setTimeout'] }"), { setTimeout: true, setInterval: false });
+    assert.deepEqual(guard.apisCoverage("{ apis: ['setInterval', 'Date'] }"), { setTimeout: false, setInterval: true });
+    assert.deepEqual(guard.apisCoverage("{ apis: ['Date'] }"), { setTimeout: false, setInterval: false });
+  });
+
+  it('an apis array holding anything but quoted strings is ambiguous, never guessed', () => {
+    assert.equal(guard.apisCoverage('{ apis: TIMER_LIST }'), 'ambiguous');
+    assert.equal(guard.apisCoverage("{ apis: [...EXTRA, 'setTimeout'] }"), 'ambiguous');
+  });
+});
+
+describe('the ordered timer-state machine (PRR-A R1 P2 remediation Round 2, #3490, 2026-12-04)', () => {
+  /** Build a single it()-body test fixture from body lines. */
+  const body = (...lines) => `it('x', (t) => {\n${lines.map((l) => `  ${l};`).join('\n')}\n});`;
+  const run = (text) => guard.violatingLines(text, graphLib.mask(text));
+
+  it('a covering enable, then a NON-covering enable (apis change), leaves the state UNKNOWN — a second enable while active is unprovable', () => {
+    const text = body(
+      "t.mock.timers.enable({ apis: ['setTimeout'] })", // -> setTimeout: covering
+      "t.mock.timers.enable({ apis: ['Date'] })", // already active -> unknown (not "off", not newly covering either)
+      'setTimeout(() => {}, 5)' // state is unknown, not covering -> violation
+    );
+    assert.deepEqual(run(text), [4]);
+  });
+
+  it('an ambiguous enable after an already-covering enable also lands on UNKNOWN (the second enable being unprovable dominates, regardless of its own content)', () => {
+    const text = body(
+      "t.mock.timers.enable({ apis: ['setTimeout'] })",
+      't.mock.timers.enable({ apis: TIMER_LIST })',
+      'setTimeout(() => {}, 5)'
+    );
+    assert.deepEqual(run(text), [4]);
+  });
+
+  it('a repeated, identical enable() while already active is unprovable too — real Node throws "already enabled", no coverage claim about it holds', () => {
+    const text = body(
+      "t.mock.timers.enable({ apis: ['setTimeout'] })",
+      "t.mock.timers.enable({ apis: ['setTimeout'] })",
+      'setTimeout(() => {}, 5)'
+    );
+    assert.deepEqual(run(text), [4]);
+  });
+
+  it('enable-AFTER-the-call: the call runs while state is still off', () => {
+    const text = body(
+      'setTimeout(() => {}, 5)',
+      "t.mock.timers.enable({ apis: ['setTimeout'] })"
+    );
+    assert.deepEqual(run(text), [2]);
+  });
+
+  it('reset() BEFORE the call turns coverage back off, even after a genuine covering enable', () => {
+    const text = body(
+      "t.mock.timers.enable({ apis: ['setTimeout'] })",
+      't.mock.timers.reset()',
+      'setTimeout(() => {}, 5)'
+    );
+    assert.deepEqual(run(text), [4]);
+  });
+
+  it('reset() then a fresh enable() cleanly re-covers (matches real Node: enable after reset never throws)', () => {
+    const text = body(
+      "t.mock.timers.enable({ apis: ['setTimeout'] })",
+      't.mock.timers.reset()',
+      "t.mock.timers.enable({ apis: ['setTimeout'] })",
+      'setTimeout(() => {}, 5)'
+    );
+    assert.deepEqual(run(text), []);
+  });
+
+  it('coverage is tracked per API: covering setTimeout does not cover a setInterval call in the same body', () => {
+    const text = body(
+      "t.mock.timers.enable({ apis: ['setTimeout'] })",
+      'setInterval(() => {}, 5)'
+    );
+    assert.deepEqual(run(text), [3]);
+  });
+
+  it('a bare enable() (documented default) covers both tracked APIs', () => {
+    const text = body(
+      't.mock.timers.enable()',
+      'setTimeout(() => {}, 5)',
+      'setInterval(() => {}, 5)'
+    );
+    assert.deepEqual(run(text), []);
+  });
+});
+
 describe('audit', () => {
   it('scans only small/medium tiers, never large', () => {
     const io = {

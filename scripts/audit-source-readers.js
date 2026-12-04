@@ -28,13 +28,18 @@
  *     `test/_api-helper-globals.js` (a `vm.runInContext` load of the whole
  *     file), a `public/*.js` file directly (its IIFE binds to `globalThis`
  *     when `window` is absent, so a plain `require()` runs it), or
- *     `node:vm`/`vm` directly WITH EVIDENCE the code it runs is lifted/read
- *     product source (a `vm.runInContext`/`vm.createContext`/`new
- *     vm.Script` call fed a `liftDeclaration(`/`liftBody(` call or a
- *     `readFileSync(`-derived variable — `vmExecutesShippedSource`; a bare
- *     `require('vm')` alone is NOT evidence, PRR-A R1 P2, #3490). Any of
- *     these RUNS a shipped function from its text rather than asserting
- *     about the text itself. Kept: it is how `public/` is tested in node.
+ *     `node:vm`/`vm` directly WITH EVIDENCE an actual execution sink —
+ *     `vm.runInContext`/`vm.runInNewContext`, or a `new vm.Script(code)`
+ *     instance whose OWN variable later has `.runInContext(`/
+ *     `.runInNewContext(`/`.runInThisContext(` called on it — runs code
+ *     tracing to a `liftDeclaration(`/`liftBody(` call or a
+ *     `readFileSync(`-derived variable (`vmExecutesShippedSource`). A bare
+ *     `require('vm')` alone, or `vm.createContext` alone (sandbox setup,
+ *     never execution), is NOT evidence, and a `Script` built but never
+ *     run on one of those three methods is compilation only (PRR-A R1 P2,
+ *     #3490, both rounds 2026-12-04). Any of the recognized sinks RUNS a
+ *     shipped function from its text rather than asserting about the text
+ *     itself. Kept: it is how `public/` is tested in node.
  *   - REGEX-OF-BEHAVIOUR: it reads at least one named product code file (a
  *     `.js` file, or a `bin/` command, which is node with no extension).
  *     Split by RUNTIME PROOF, read from the require graph of every test file
@@ -176,11 +181,24 @@ function isTempRepoRoot(id, text) {
 }
 
 /**
- * A `vm.runInContext(`/`vm.runInNewContext(`/`vm.createContext(`/`new
- * vm.Script(` call — every `node:vm` use in this suite binds the module to
- * the literal name `vm`.
+ * A `vm.runInContext(`/`vm.runInNewContext(` call — the two MODULE-LEVEL
+ * execution sinks `node:vm` offers (every use in this suite binds the
+ * module to the literal name `vm`). Deliberately excludes
+ * `vm.createContext(` — it only builds the sandbox OBJECT a sink later
+ * runs code against; it never executes anything itself, so it is not an
+ * execution sink no matter what it is fed (PRR-A R1 P2 remediation Round
+ * 2, #3490, 2026-12-04: Round 1 wrongly treated it as one). A bare `new
+ * vm.Script(code)` is COMPILATION, not execution either — handled
+ * separately by `scriptRunEvidence`, which requires a later run-method
+ * call on that SAME instance before its constructor code counts.
  */
-const VM_EXEC_CALL = /\bvm\.(?:runInContext|runInNewContext|createContext)\s*\(|\bnew\s+vm\.Script\s*\(/g;
+const VM_EXEC_CALL = /\bvm\.(?:runInContext|runInNewContext)\s*\(/g;
+
+/** `new vm.Script(` — compilation only; paired with a later run call by `scriptRunEvidence`. */
+const SCRIPT_CTOR = /\bnew\s+vm\.Script\s*\(/g;
+
+/** A `.runInContext(`/`.runInNewContext(`/`.runInThisContext(` instance method call, any receiver. */
+const SCRIPT_RUN_METHOD = /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:runInContext|runInNewContext|runInThisContext)\s*\(/g;
 
 /**
  * Whether a candidate expression is EVIDENCE that shipped product source
@@ -282,9 +300,49 @@ function paramEvidenceAliases(text, masked) {
 }
 
 /**
- * Whether this file's text shows real evidence that a `vm.runInContext`/
- * `vm.createContext`/`new vm.Script` call actually runs shipped product
- * source — not merely that `vm`/`node:vm` appears in its require graph.
+ * Whether a `new vm.Script(code)` instance is EVER actually run: its own
+ * constructor code is evidence only if the SAME instance (identified by
+ * the variable its constructor was assigned to — source-to-instance
+ * identity, preserved rather than "a Script exists and a run call exists
+ * somewhere") later has `.runInContext(`/`.runInNewContext(`/
+ * `.runInThisContext(` called on it. A `Script` built but never run on any
+ * of those three is compilation only, never evidence (PRR-A R1 P2
+ * remediation Round 2, #3490, 2026-12-04).
+ *
+ * @param {string} text - The file's full source.
+ * @param {string} masked - Its mask.
+ * @param {Map<string, string>} rhsOf - identifier → its own RHS text, from `assignmentsOf`.
+ * @returns {boolean}
+ */
+function scriptRunEvidence(text, masked, rhsOf) {
+  const byVar = new Map(); // instance variable -> its constructor's code argument
+  let m;
+  SCRIPT_CTOR.lastIndex = 0;
+  while ((m = SCRIPT_CTOR.exec(masked)) !== null) {
+    const open = m.index + m[0].length - 1;
+    const { args } = graphLib.splitArgs(masked, text, open);
+    // The variable this specific construction is assigned to, if any
+    // (`const script = new vm.Script(...)` or `script = new vm.Script(...)`).
+    const before = masked.slice(0, m.index);
+    const assign = /\b(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before);
+    if (assign && args.length > 0) byVar.set(assign[1], args[0]);
+  }
+  if (byVar.size === 0) return false;
+  SCRIPT_RUN_METHOD.lastIndex = 0;
+  while ((m = SCRIPT_RUN_METHOD.exec(masked)) !== null) {
+    const code = byVar.get(m[1]);
+    if (code !== undefined && looksLikeLiftedSource(code, rhsOf)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether this file's text shows real evidence that an actual `vm`
+ * execution sink — `vm.runInContext`/`vm.runInNewContext`, or a `new
+ * vm.Script` instance that is LATER actually run — runs shipped product
+ * source. Not merely that `vm`/`node:vm` appears in its require graph
+ * (that import proves nothing on its own), and not `vm.createContext`
+ * alone (setup, never execution).
  *
  * @param {string} text - The file's full source.
  * @param {string} masked - Its mask.
@@ -302,7 +360,7 @@ function vmExecutesShippedSource(text, masked) {
     const { args } = graphLib.splitArgs(masked, text, open);
     if (args.some((a) => looksLikeLiftedSource(a, rhsOf))) return true;
   }
-  return false;
+  return scriptRunEvidence(text, masked, rhsOf);
 }
 
 /**
@@ -585,7 +643,8 @@ function main(argv, io = {}) {
 
 module.exports = {
   SOURCE_ROOTS, FS_MODULES, isSource, isCode, receiverOf, normalizePathCall, readsOf, runtimeLoads,
-  tempRepoRoots, isTempRepoRoot, assignmentsOf, paramEvidenceAliases, looksLikeLiftedSource, vmExecutesShippedSource,
+  tempRepoRoots, isTempRepoRoot, assignmentsOf, paramEvidenceAliases, looksLikeLiftedSource,
+  scriptRunEvidence, vmExecutesShippedSource,
   triage, report, main
 };
 

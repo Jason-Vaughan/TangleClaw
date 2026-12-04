@@ -248,9 +248,66 @@ describe('vmExecutesShippedSource (PRR-A R1 P2, #3490, 2026-12-04)', () => {
     assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true);
   });
 
-  it('a bare require("vm") with no runInContext/createContext/runInNewContext call anywhere is not evidence', () => {
+  it('a bare require("vm") with no runInContext/runInNewContext/Script call anywhere is not evidence', () => {
     const text = "const vm = require('node:vm');\nvoid vm;";
     assert.equal(audit.vmExecutesShippedSource(text, mask(text)), false);
+  });
+
+  describe('Round 2 (PRR-A/PRR-B, remediation Round 2, #3490, 2026-12-04): createContext is setup, never execution', () => {
+    it('negative: vm.createContext alone, even fed evidence-shaped content, is NOT an execution sink', () => {
+      const text = [
+        "const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+        'const ctx = vm.createContext(SRC);' // SRC passed to createContext, not to a real sink
+      ].join('\n');
+      assert.equal(audit.vmExecutesShippedSource(text, mask(text)), false);
+    });
+
+    it('negative: createContext alongside an UNRELATED runInContext call stays false (the sink itself must be fed the evidence, not merely coexist with it)', () => {
+      const text = [
+        "const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+        'const ctx = vm.createContext(SRC);',
+        "vm.runInContext('1 + 1', ctx);" // the real sink is fed an unrelated literal
+      ].join('\n');
+      assert.equal(audit.vmExecutesShippedSource(text, mask(text)), false);
+    });
+
+    it('negative: a new vm.Script(code) instance that is constructed but never run on any method is compilation only', () => {
+      const text = [
+        "const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+        'const script = new vm.Script(SRC);' // never run
+      ].join('\n');
+      assert.equal(audit.vmExecutesShippedSource(text, mask(text)), false);
+    });
+
+    it('negative: a Script instance run, but a DIFFERENT instance\'s code — source-to-instance identity must not cross-credit', () => {
+      const text = [
+        "const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+        'const liftedScript = new vm.Script(SRC);', // never run
+        "const unrelatedScript = new vm.Script('1 + 1');",
+        'unrelatedScript.runInContext(ctx);' // a DIFFERENT instance is the one actually run
+      ].join('\n');
+      assert.equal(audit.vmExecutesShippedSource(text, mask(text)), false);
+    });
+
+    it('positive: a new vm.Script(code) instance that IS later run via .runInContext()', () => {
+      const text = [
+        "const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+        'const script = new vm.Script(SRC);',
+        'script.runInContext(ctx);'
+      ].join('\n');
+      assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true);
+    });
+
+    it('positive: the same Script pattern via .runInNewContext() and .runInThisContext()', () => {
+      for (const method of ['runInNewContext', 'runInThisContext']) {
+        const text = [
+          "const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+          'const script = new vm.Script(SRC);',
+          `script.${method}(ctx);`
+        ].join('\n');
+        assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true, method);
+      }
+    });
   });
 });
 
