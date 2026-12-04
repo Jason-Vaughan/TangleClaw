@@ -85,26 +85,40 @@ function createTmuxSandbox(deps = {}) {
     delete process.env.TMUX;
     process.env.TMUX_TMPDIR = root;
     const probe = uniqueSessionName('tmux-sandbox-probe');
+    let provisionalSocket = null;
     try {
       // `-f /dev/null`: this call starts the server, and the operator's own
       // tmux config, hooks and plugins have no place in a test's private one.
       execFileSync('tmux', ['-f', '/dev/null', 'new-session', '-d', '-s', probe, 'exec sleep 600'], { timeout: START_TIMEOUT_MS });
-      const probedSocket = execFileSync('tmux', ['display-message', '-p', '-t', `=${probe}:`, '#{socket_path}'],
+      provisionalSocket = execFileSync('tmux', ['display-message', '-p', '-t', `=${probe}:`, '#{socket_path}'],
         { encoding: 'utf8', timeout: START_TIMEOUT_MS }).trim();
-      if (!realpathSync(probedSocket).startsWith(realpathSync(root) + path.sep)) {
-        throw new Error(`tmux-sandbox: the server must be private to this file, but tmux answered from ${probedSocket}`);
+      if (!realpathSync(provisionalSocket).startsWith(realpathSync(root) + path.sep)) {
+        throw new Error(`tmux-sandbox: the server must be private to this file, but tmux answered from ${provisionalSocket}`);
       }
-      socket = probedSocket;
+      socket = provisionalSocket;
     } catch (err) {
       // `new-session` may have already created a real session (and the
       // private server behind it) before a LATER step in this same try
       // block failed -- display-message, the realpath privacy check, or
       // the check itself coming back negative. Take it back by its exact
-      // name, best-effort, while the environment still points at our own
-      // TMUX_TMPDIR, before that environment is restored below. A failed
-      // kill (nothing was ever created; the server already died) must never
-      // block the unconditional restoration that follows.
-      try { execFileSync('tmux', ['kill-session', '-t', `=${probe}`], { timeout: START_TIMEOUT_MS, stdio: 'ignore' }); } catch { /* gone, or never existed */ }
+      // name, best-effort, before the environment is restored below. A
+      // failed kill (nothing was ever created; the server already died)
+      // must never block the unconditional restoration that follows.
+      //
+      // Prefer the socket this attempt actually obtained (`-S`, explicit)
+      // over env-routed resolution: an exact-session kill through it is
+      // safe even in the "not private" case, where the socket may belong
+      // to a server this file does not own -- it only ever takes down the
+      // one session we created, by its exact unique name, never anyone
+      // else's. A private server still exits on its own once its one
+      // session closes, the same end state `kill-server` would reach.
+      // Only when no socket was ever obtained does this fall back to the
+      // env-routed kill (TMUX unset, TMUX_TMPDIR still our own root).
+      if (provisionalSocket) {
+        try { execFileSync('tmux', ['-S', provisionalSocket, 'kill-session', '-t', `=${probe}`], { timeout: START_TIMEOUT_MS, stdio: 'ignore' }); } catch { /* already gone */ }
+      } else {
+        try { execFileSync('tmux', ['kill-session', '-t', `=${probe}`], { timeout: START_TIMEOUT_MS, stdio: 'ignore' }); } catch { /* gone, or never existed */ }
+      }
       if (saved.TMUX === undefined) delete process.env.TMUX; else process.env.TMUX = saved.TMUX;
       if (saved.TMUX_TMPDIR === undefined) delete process.env.TMUX_TMPDIR; else process.env.TMUX_TMPDIR = saved.TMUX_TMPDIR;
       if (root) fs.rmSync(root, { recursive: true, force: true });
