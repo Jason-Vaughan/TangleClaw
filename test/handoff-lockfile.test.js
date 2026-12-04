@@ -16,6 +16,7 @@ const path = require('node:path');
 
 const lockfile = require('../lib/handoff-lockfile.js');
 const { buildHandoffDocument, serializeDocument, digestOf } = require('../lib/handoff-publication.js');
+const { canForceRefusal, NEEDS_REFUSAL } = require('./_eacces');
 
 const tmpDirs = [];
 let project;
@@ -145,7 +146,8 @@ describe('reading a handoff file', () => {
     assert.match(corrupt.reason, /not JSON/);
   });
 
-  it('reports an unreadable file as unreadable, never as absent', { skip: process.getuid && process.getuid() === 0 ? 'running as root' : false }, () => {
+  it('reports an unreadable file as unreadable, never as absent' + NEEDS_REFUSAL, (t) => {
+    if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
     lockfile.writeStaged(project, doc('pub-a'));
     lockfile.promoteStaged(project, 'pub-a', null);
     const file = lockfile.currentPath(project);

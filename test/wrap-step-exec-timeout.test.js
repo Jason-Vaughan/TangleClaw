@@ -32,6 +32,17 @@ const { execFileArgs, TIMEOUT_EXIT_CODE } = exec;
 const SHORT_TIMEOUT_MS = 300;
 
 /**
+ * For a command whose shell must itself fork a background grandchild and
+ * write its pid to a marker file before the timeout fires (#3542): on a
+ * slow/loaded runner, `SHORT_TIMEOUT_MS` can elapse before the shell even
+ * reaches that `echo $!`, leaving the marker empty or missing -- a failure
+ * in the test's own setup, not in the group-kill behaviour under test. This
+ * margin is still far shorter than the backgrounded `sleep 30`, so it still
+ * proves the kill is a real timeout, not the process ending on its own.
+ */
+const GROUP_KILL_MARKER_TIMEOUT_MS = 2000;
+
+/**
  * Poll until `pid` is gone (ESRCH), or fail. The group-kill signal and the
  * shell's own exit (which resolves `execShell`'s promise) race each other, so
  * the grandchild asserted against here is not guaranteed dead the instant the
@@ -158,7 +169,7 @@ describe('wrap exec shell — a killed command is named as killed (#894)', () =>
         try {
           const result = await step._internal.execShell(
             `sleep 30 & echo $! > ${markerFile}; wait`,
-            { cwd: os.tmpdir(), timeoutMs: SHORT_TIMEOUT_MS }
+            { cwd: os.tmpdir(), timeoutMs: GROUP_KILL_MARKER_TIMEOUT_MS }
           );
 
           assert.equal(result.timedOut, true, 'still reported as a timeout, not an ordinary failure');

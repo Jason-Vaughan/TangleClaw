@@ -8,6 +8,7 @@ const path = require('node:path');
 
 const driver = require('../lib/soak/driver');
 const sched = require('../lib/soak/schedule');
+const { canForceRefusal, NEEDS_REFUSAL } = require('./_eacces');
 
 const MIN = 60 * 1000;
 
@@ -1115,7 +1116,8 @@ describe('soak driver — the log lock and header', () => {
       assert.throws(() => driver.readLog(logPath), (err) => err.code === 'LOG_LOCK_LOST_INVALID');
     });
 
-    it('reports LOCK_LOST_UNRECORDED, and still writes no end, when the sidecar cannot be created', { skip: process.getuid && process.getuid() === 0 ? 'running as root: chmod does not deny root' : false }, async () => {
+    it('reports LOCK_LOST_UNRECORDED, and still writes no end, when the sidecar cannot be created' + NEEDS_REFUSAL, async (t) => {
+      if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
       const s = apiSchedule();
       const executors = recordingExecutors([]);
       const k = s.events[0].kind;
@@ -1268,7 +1270,8 @@ describe('soak driver — the log lock and header', () => {
       await assert.rejects(driver.runSchedule({ schedule: s, executors: recordingExecutors([]), ctx: {}, logPath, clock: fakeClock(T0) }), (err) => err.code === 'LOG_SEGMENT_UNRECONCILED' && err.details.lockFound !== null);
     });
 
-    it('keeps the unrecorded double fault condemned: the lock is lost AND the sidecar cannot be written', { skip: process.getuid && process.getuid() === 0 ? 'running as root: chmod does not deny root' : false }, async () => {
+    it('keeps the unrecorded double fault condemned: the lock is lost AND the sidecar cannot be written' + NEEDS_REFUSAL, async (t) => {
+      if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
       const s = apiSchedule();
       const executors = recordingExecutors([]);
       const k = s.events[0].kind;
@@ -1448,7 +1451,6 @@ describe('soak driver — the log lock and header', () => {
 });
 
 describe('soak driver — ownership that cannot be verified', () => {
-  const asRoot = process.getuid && process.getuid() === 0 ? 'running as root: chmod does not deny root' : false;
   const lockFile = () => `${logPath}.lock`;
   const logLines = () => records(logPath);
   const deadPid = () => require('node:child_process').spawnSync(process.execPath, ['-e', '0']).pid;
@@ -1484,7 +1486,8 @@ describe('soak driver — ownership that cannot be verified', () => {
   // V1, variant 1: the lock became unreadable mid-run, and the sidecar could
   // not have been written either. It used to fail LOCK_LOST_UNRECORDED and,
   // once the lock read back, resume as an ordinary crash to ended=true.
-  it('V1 mid-run: stops at an unreadable lock with nothing more written, and a later resume is recorded and never clean', { skip: asRoot }, async () => {
+  it('V1 mid-run: stops at an unreadable lock with nothing more written, and a later resume is recorded and never clean' + NEEDS_REFUSAL, async (t) => {
+    if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
     const owner = { pid: deadPid(), host: os.hostname() };
     const executors = secondEventDoes(() => { fs.chmodSync(lockFile(), 0o000); fs.chmodSync(dir, 0o500); });
     try {
@@ -1522,7 +1525,8 @@ describe('soak driver — ownership that cannot be verified', () => {
   // lock file itself is never touched) at the third event, then is restored.
   // Nothing about the lock file differs afterwards, so no lock metadata could
   // tell this apart from an ordinary crash.
-  it('V1 with only the directory unreadable: stops, leaves everything in place, and the resume is marked', { skip: asRoot }, async () => {
+  it('V1 with only the directory unreadable: stops, leaves everything in place, and the resume is marked' + NEEDS_REFUSAL, async (t) => {
+    if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
     const owner = { pid: deadPid(), host: os.hostname() };
     const executors = {};
     let calls = 0;
@@ -1647,7 +1651,8 @@ describe('soak driver — ownership that cannot be verified', () => {
       await assert.rejects(run(), (err) => err.code === 'LOG_SEGMENT_INVALID', 'a repair under an open segment is a rewrite, and refused');
     });
 
-    it('keeps the mark through a resume whose record could not be written', { skip: asRoot }, async () => {
+    it('keeps the mark through a resume whose record could not be written' + NEEDS_REFUSAL, async (t) => {
+      if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
       let restore;
       const result = await failThenResume({
         clock: (() => {
@@ -1706,7 +1711,8 @@ describe('soak driver — ownership that cannot be verified', () => {
       assert.throws(() => driver.readLog(logPath), (err) => err.code === 'LOG_LOCK_LOST');
     });
 
-    it('condemns a segment whose lock is unreadable at recovery, even once it reads back as the exact owner', { skip: asRoot }, async () => {
+    it('condemns a segment whose lock is unreadable at recovery, even once it reads back as the exact owner' + NEEDS_REFUSAL, async (t) => {
+      if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
       const owner = { pid: deadPid(), host: os.hostname() };
       await crashed(owner, JSON.stringify(owner));
       fs.chmodSync(lockFile(), 0o000);
@@ -1726,7 +1732,8 @@ describe('soak driver — ownership that cannot be verified', () => {
       await assert.rejects(run(), (err) => err.code === 'LOG_LOCK_LOST');
     });
 
-    it('is permanent only once recorded: a directory unreadable at recovery refuses, names the directory, and a later resume is still marked', { skip: asRoot }, async () => {
+    it('is permanent only once recorded: a directory unreadable at recovery refuses, names the directory, and a later resume is still marked' + NEEDS_REFUSAL, async (t) => {
+      if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
       const owner = { pid: deadPid(), host: os.hostname() };
       await crashed(owner, JSON.stringify(owner));
       fs.chmodSync(dir, 0o000);
@@ -1744,7 +1751,8 @@ describe('soak driver — ownership that cannot be verified', () => {
       assert.deepEqual([result.status, result.ownershipUnverified], ['completed-ownership-unverified', true], 'the documented exception: it resumes, but never clean');
     });
 
-    it('still says the sidecar itself cannot be read when only the sidecar is unreadable', { skip: asRoot }, async () => {
+    it('still says the sidecar itself cannot be read when only the sidecar is unreadable' + NEEDS_REFUSAL, async (t) => {
+      if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
       fs.writeFileSync(logPath, '');
       fs.writeFileSync(driver.lockLostPath(logPath), '{}');
       fs.chmodSync(driver.lockLostPath(logPath), 0o000);

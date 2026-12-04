@@ -21,7 +21,7 @@
  * Callers `t.skip()` on a false answer rather than returning silently, so the
  * run says which tests did not execute. Each such skip is on
  * `test/skip-ledger.json` under `eacces-fixtures`, matched by the
- * "(needs a directory this process cannot read)" suffix every one of them
+ * " (needs a directory this process cannot read)" suffix every one of them
  * carries — a silent early return would let the tier disappear from a green run
  * with nothing saying so.
  *
@@ -50,7 +50,12 @@ function canForceRefusal() {
   }
 }
 
-/** The suffix every refusal-dependent test title carries, so one ledger pattern covers the tier. */
-const NEEDS_REFUSAL = '(needs a directory this process cannot read)';
+/**
+ * The suffix every refusal-dependent test title carries, so one ledger
+ * pattern covers the tier. Leads with a space: every caller appends it with
+ * `title + NEEDS_REFUSAL`, and `test/skip-ledger.json`'s regex requires the
+ * space before the parenthesis.
+ */
+const NEEDS_REFUSAL = ' (needs a directory this process cannot read)';
 
 module.exports = { canForceRefusal, NEEDS_REFUSAL };
