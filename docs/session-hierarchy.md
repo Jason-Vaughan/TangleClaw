@@ -89,8 +89,26 @@ exactly this wiring, after the Allowed File Envelope originally excluded it.)
 
 `lib/medusa.js`'s `getMessages(sessionId)` (Ruling A506-W2B-SCOPE-R2 widened this car's file
 envelope to include it) annotates every returned message with `fromConfiguredSuperior`: whether
-its `from` is the recipient's project's configured superior's CURRENT active session, via
-`isAuthorizedSuperiorSender` -- never a stale workspace id. This module stays deliberately
+its `from` is the CURRENT active session of a project the recipient answers to, via
+`isAuthorizedSuperiorSender` -- never a stale workspace id. Two independent bindings qualify
+(#3552), checked in this order:
+
+1. the recipient's hierarchy config `reportsTo` superior, as above;
+2. the recipient's explicitly named, verified **Fleet Coordinator**: its own `project.json`
+   names the coordinator in `workloadNudge.coordinatorProject` (a default or invalid value names
+   nobody; the group-membership fallback other modules use is deliberately not consulted), that
+   name resolves to a live, unarchived project other than itself, the coordinator's `project.json`
+   carries `fleetCoordinator: true`, the coordinator holds an active `project-manager` coordinator
+   role (an `architect` role never qualifies), and the coordinator has an active session whose
+   registered workspace id is the sender.
+
+A coordinator's workspace id is re-minted on every launch, so a member can never trust a
+remembered id; both paths resolve the current one from the registry at read time, which is what
+makes a stale id read `false`. Every fact in the second path is server-owned state, never
+anything the envelope claims. A missing fact reads as "not the coordinator" and is named at debug
+level, so a member whose coordinator reads `false` can be diagnosed; a lookup that throws anywhere
+along the path reads the same way (warned) rather than an exception out of an inbox read -- while a malformed or
+failing fleet binding can never revoke a hierarchy superior's standing. This module stays deliberately
 store-agnostic otherwise (every other function here works from a caller-supplied path/id alone),
 so the lookup degrades to `false` rather than throwing when no SQL store is available at all --
 the same posture every other optional fact in this module takes. The annotation is purely

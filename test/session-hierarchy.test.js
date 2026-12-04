@@ -445,6 +445,265 @@ describe('#1578 session hierarchy', () => {
     it('never throws for an unknown session id (no project context)', () => {
       assert.deepEqual(medusa.getMessages('no-such-session'), []);
     });
+
+    // ----------------------------------------------------------------------
+    // #3552: the SECOND binding the flag honors -- the member's explicitly
+    // named, verified Fleet Coordinator -- against the same real store,
+    // registry and FakeWS as above. Every fact is set up for real (two
+    // `project.json` files, a `coordinator_roles` grant, a live session with
+    // a registered workspace) and the negative cases withdraw ONE fact each,
+    // so every `false` below names the specific missing fact, not a stub.
+    // ----------------------------------------------------------------------
+    describe('a verified Fleet Coordinator binding (#3552)', () => {
+      let roleSeq = 0;
+      let extraSessions;
+
+      /** @returns {string} An ISO timestamp for a role grant/revoke. */
+      const now = () => new Date().toISOString();
+
+      /**
+       * The member side of the binding: who this project names as its coordinator.
+       * Written raw, so an invalid value can be exercised too.
+       * @param {string} memberPath
+       * @param {*} coordinatorProject
+       * @returns {void}
+       */
+      function nameCoordinator(memberPath, coordinatorProject) {
+        store.projectConfig.save(memberPath, { workloadNudge: { coordinatorProject } });
+      }
+
+      /**
+       * The coordinator side: the Operator-granted flag on disk plus the DB role.
+       * Merges into whatever `project.json` already says (`save` rewrites the
+       * whole file), so a project that is BOTH member and coordinator -- the
+       * self-naming control -- keeps the `workloadNudge` block it just wrote.
+       * @param {{id: number, path: string}} project
+       * @param {{flag?: boolean, role?: (string|null)}} [opts]
+       * @returns {void}
+       */
+      function grantCoordinator(project, { flag = true, role = 'project-manager' } = {}) {
+        store.projectConfig.save(project.path, { ...store.projectConfig.load(project.path), fleetCoordinator: flag });
+        if (role) {
+          store.coordinatorRoles.grant({ roleId: `role_3552_${project.id}_${++roleSeq}`, projectId: project.id, role, note: null, now: now() });
+        }
+      }
+
+      /**
+       * Start and register a session for a project outside the shared fixtures,
+       * remembered for teardown.
+       * @param {{id: number, path: string}} project
+       * @param {string} tmuxSession
+       * @returns {{session: object, workspaceId: string}}
+       */
+      function listenAs(project, tmuxSession) {
+        const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession, primePrompt: '' });
+        extraSessions.push(session);
+        return { session, workspaceId: startListening(session.id, project.path).workspaceId };
+      }
+
+      /**
+       * The complete, valid binding: Subordinate names Superior; Superior is
+       * flagged, holds the project-manager role, and is listening.
+       * @returns {{sup: {workspaceId: string}, sub: {fake: FakeWS}}}
+       */
+      function bindAndListen() {
+        nameCoordinator(subPath, 'Superior');
+        grantCoordinator(superior);
+        const sup = startListening(superiorSession.id, supPath);
+        const sub = startListening(subordinateSession.id, subPath);
+        return { sup, sub };
+      }
+
+      /**
+       * Deliver one message `from` a workspace to the subordinate and read its flag.
+       * @param {{fake: FakeWS}} sub
+       * @param {string} from
+       * @returns {boolean}
+       */
+      function flagFrom(sub, from) {
+        const id = `m-${++roleSeq}`;
+        sub.fake._recv({ type: 'new_message', messageId: id, message: { id, from, message: 'dispatch' } });
+        const msgs = medusa.getMessages(subordinateSession.id);
+        return msgs[msgs.length - 1].fromConfiguredSuperior;
+      }
+
+      beforeEach(() => {
+        extraSessions = [];
+      });
+
+      afterEach(() => {
+        for (const session of extraSessions) {
+          medusa.stopSession(session.id);
+          store.sessions.kill(session.id, 'test cleanup');
+        }
+        store.coordinatorRoles.revoke(superior.id, now());
+        store.coordinatorRoles.revoke(subordinate.id, now());
+        store.coordinatorRoles.revoke(unrelated.id, now());
+        store.projects.unarchive(superior.id);
+        for (const projectPath of [subPath, supPath, unrelated.path]) {
+          fs.rmSync(path.join(projectPath, '.tangleclaw', 'project.json'), { force: true });
+        }
+      });
+
+      it('flags true for the named coordinator\'s current workspace id, with no hierarchy config at all', () => {
+        const { sup, sub } = bindAndListen();
+        assert.equal(sessionHierarchy.getConfig(subordinate), null, 'precondition: only the fleet binding is configured');
+        assert.equal(flagFrom(sub, sup.workspaceId), true);
+      });
+
+      it('rotating workspace: after the coordinator relaunches, its old id reads false and its new id true, with no config change', () => {
+        const { sup, sub } = bindAndListen();
+        const staleId = sup.workspaceId;
+        assert.equal(flagFrom(sub, staleId), true, 'precondition: the binding is live before the relaunch');
+
+        medusa.stopSession(superiorSession.id);
+        store.sessions.kill(superiorSession.id, 'relaunch');
+        superiorSession = store.sessions.start({ projectId: superior.id, engineId: 'claude', tmuxSession: 'tc-hierarchy-medusa-sup-relaunched', primePrompt: '' });
+        const relaunched = startListening(superiorSession.id, supPath);
+        assert.notEqual(relaunched.workspaceId, staleId, 'precondition: a relaunch mints a new workspace id');
+
+        assert.equal(flagFrom(sub, staleId), false);
+        assert.equal(flagFrom(sub, relaunched.workspaceId), true);
+      });
+
+      it('the hierarchy superior stays authorized when the fleet binding is malformed AND its lookup throws (independent first path)', () => {
+        sessionHierarchy.setConfig(subordinate, { reportsTo: 'Superior', delegatedScope: ['wrap'] });
+        nameCoordinator(subPath, 'NoSuchProject');
+        const sup = startListening(superiorSession.id, supPath);
+        const sub = startListening(subordinateSession.id, subPath);
+        const real = store.coordinatorRoles.getActiveForProject;
+        store.coordinatorRoles.getActiveForProject = () => { throw new Error('injected fleet-lookup failure'); };
+        try {
+          assert.equal(flagFrom(sub, sup.workspaceId), true);
+        } finally {
+          store.coordinatorRoles.getActiveForProject = real;
+        }
+      });
+
+      // Each row withdraws exactly one fact from the complete binding (or
+      // substitutes a near-miss for it) and returns the `from` to test; the
+      // flag must read false for every one.
+      const negativeControls = [
+        {
+          name: 'a stranger workspace id, even with a complete binding',
+          arrange: () => { const { sub } = bindAndListen(); return { sub, from: 'stranger-deadbeef' }; }
+        },
+        {
+          name: 'a DIFFERENT verified coordinator the member does not name (cross-project)',
+          arrange: () => {
+            const { sub } = bindAndListen();
+            grantCoordinator(unrelated);
+            const other = listenAs(unrelated, 'tc-hierarchy-medusa-unrelated');
+            return { sub, from: other.workspaceId };
+          }
+        },
+        {
+          name: 'the named coordinator lacks fleetCoordinator: true',
+          arrange: () => {
+            nameCoordinator(subPath, 'Superior');
+            grantCoordinator(superior, { flag: false });
+            const sup = startListening(superiorSession.id, supPath);
+            return { sub: startListening(subordinateSession.id, subPath), from: sup.workspaceId };
+          }
+        },
+        {
+          name: 'the named coordinator\'s project-manager role has been revoked',
+          arrange: () => {
+            const { sup, sub } = bindAndListen();
+            store.coordinatorRoles.revoke(superior.id, now());
+            return { sub, from: sup.workspaceId };
+          }
+        },
+        {
+          name: 'the named coordinator holds an architect role, not project-manager',
+          arrange: () => {
+            nameCoordinator(subPath, 'Superior');
+            grantCoordinator(superior, { role: 'architect' });
+            const sup = startListening(superiorSession.id, supPath);
+            return { sub: startListening(subordinateSession.id, subPath), from: sup.workspaceId };
+          }
+        },
+        {
+          name: 'the named coordinator has no active session (its last registered id is stale)',
+          arrange: () => {
+            const { sup, sub } = bindAndListen();
+            medusa.stopSession(superiorSession.id);
+            store.sessions.kill(superiorSession.id, 'gone');
+            return { sub, from: sup.workspaceId };
+          }
+        },
+        {
+          name: 'the member names ITSELF as coordinator, however well it otherwise qualifies',
+          arrange: () => {
+            nameCoordinator(subPath, 'Subordinate');
+            grantCoordinator(subordinate);
+            const sub = startListening(subordinateSession.id, subPath);
+            return { sub, from: medusa.getStatus(subordinateSession.id).workspaceId };
+          }
+        },
+        {
+          name: 'the member names an unknown project',
+          arrange: () => {
+            nameCoordinator(subPath, 'NoSuchProject');
+            grantCoordinator(superior);
+            const sup = startListening(superiorSession.id, supPath);
+            return { sub: startListening(subordinateSession.id, subPath), from: sup.workspaceId };
+          }
+        },
+        {
+          name: 'the member\'s coordinatorProject is not a valid project name (invalid, so it names nobody)',
+          arrange: () => {
+            nameCoordinator(subPath, 42);
+            grantCoordinator(superior);
+            const sup = startListening(superiorSession.id, supPath);
+            return { sub: startListening(subordinateSession.id, subPath), from: sup.workspaceId };
+          }
+        },
+        {
+          name: 'the named coordinator project is archived',
+          arrange: () => {
+            const { sup, sub } = bindAndListen();
+            store.projects.archive(superior.id);
+            return { sub, from: sup.workspaceId };
+          }
+        }
+      ];
+
+      for (const control of negativeControls) {
+        it(`flags false for ${control.name}`, () => {
+          const { sub, from } = control.arrange();
+          assert.equal(flagFrom(sub, from), false);
+        });
+      }
+
+      // Fail closed at every lookup boundary the fleet path crosses: with the
+      // complete binding proven live first, a throw from any one read must
+      // turn the flag false -- never propagate out of an inbox read.
+      const lookupBoundaries = [
+        { name: 'store.projectConfig.load', owner: () => store.projectConfig, method: 'load' },
+        { name: 'store.projects.getByName', owner: () => store.projects, method: 'getByName' },
+        { name: 'store.coordinatorRoles.getActiveForProject', owner: () => store.coordinatorRoles, method: 'getActiveForProject' },
+        { name: 'store.sessions.getActive', owner: () => store.sessions, method: 'getActive' },
+        { name: 'medusaRegistry.getWorkspaceId', owner: () => medusaRegistry, method: 'getWorkspaceId' }
+      ];
+
+      for (const boundary of lookupBoundaries) {
+        it(`fails closed (false, no throw) when ${boundary.name} throws`, () => {
+          const { sup, sub } = bindAndListen();
+          assert.equal(flagFrom(sub, sup.workspaceId), true, 'precondition: the binding is live before the fault');
+          const owner = boundary.owner();
+          const real = owner[boundary.method];
+          owner[boundary.method] = () => { throw new Error(`injected ${boundary.name} failure`); };
+          try {
+            let flag;
+            assert.doesNotThrow(() => { flag = flagFrom(sub, sup.workspaceId); });
+            assert.equal(flag, false);
+          } finally {
+            owner[boundary.method] = real;
+          }
+        });
+      }
+    });
   });
 
   // ------------------------------------------------------------------------
