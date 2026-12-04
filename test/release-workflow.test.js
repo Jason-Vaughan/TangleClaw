@@ -75,6 +75,17 @@ function stepIndex(name) {
   return i;
 }
 
+/**
+ * The text of one step, from its `- name:` line to the next step.
+ * @param {string} name - Step name.
+ * @returns {string}
+ */
+function step(name) {
+  const start = stepIndex(name);
+  const next = PUBLISH.indexOf('\n      - ', start + 1);
+  return PUBLISH.slice(start, next < 0 ? PUBLISH.length : next);
+}
+
 describe('release.yml publishes only the commit this run tested (#1551)', () => {
   it('test.yml can be called as a reusable workflow', () => {
     const on = code(topLevelBlock(TEST, 'on'));
@@ -172,17 +183,6 @@ describe('release.yml grants the write token only to the publishing job', () => 
 describe('release.yml refuses unpublishable release notes before any tag, push or release (#2080)', () => {
   const GATE = 'Refuse release notes GitHub cannot publish';
 
-  /**
-   * The text of one step, from its `- name:` line to the next step.
-   * @param {string} name - Step name.
-   * @returns {string}
-   */
-  function step(name) {
-    const start = stepIndex(name);
-    const next = PUBLISH.indexOf('\n      - ', start + 1);
-    return PUBLISH.slice(start, next < 0 ? PUBLISH.length : next);
-  }
-
   it('measures the extracted notes after extraction and before the tag is created, pushed or verified, and before publishing', () => {
     const gate = stepIndex(GATE);
     assert.ok(stepIndex('Extract release notes from CHANGELOG') < gate);
@@ -210,3 +210,155 @@ describe('release.yml refuses unpublishable release notes before any tag, push o
     }
   });
 });
+
+// #3533 (Track 2) — docs/releases/vX.Y.Z.md is drafted inside the release-cut
+// PR, before merge/tag/publish are true, and nothing ever revisited it after
+// they became true (v6.8.5 shipped on main still saying "not merged, tagged,
+// or published" well after it was all three).
+describe('release.yml finalizes the release doc after publish (#3533)', () => {
+  const FINALIZE = 'Finalize the release doc\'s "Release state" section';
+
+  it('runs after the publish step, unconditionally — including the already-released healing path', () => {
+    assert.ok(stepIndex('Publish the GitHub Release') < stepIndex(FINALIZE));
+    // Unlike the steps above it, this one carries no `if:` gating it on
+    // release_exists — by this point in the job the tag+Release are
+    // confirmed to exist either way, which is exactly what "also runs when
+    // healing an already-released state" requires.
+    const body = step(FINALIZE);
+    assert.doesNotMatch(body, /^\s+if:/m, 'must run whether this job just published or was healing an already-released state');
+  });
+
+  it('fetches fresh origin/main before writing, and never force-pushes or touches a tag', () => {
+    const body = step(FINALIZE);
+    assert.match(body, /git fetch --quiet origin main/);
+    assert.match(body, /git checkout --quiet origin\/main/);
+    assert.doesNotMatch(body, /--force|-f\b/, 'never force-pushes');
+    assert.doesNotMatch(body, /git tag|git push origin.*refs\/tags/, 'never creates or moves a tag');
+  });
+
+  it('runs the finalize script scoped to the released version, and only commits when it actually changed something', () => {
+    const body = step(FINALIZE);
+    assert.match(body, /node scripts\/release-doc-finalize\.js --version "\$VERSION"/);
+    assert.match(body, /git diff --quiet -- "docs\/releases\/v\$VERSION\.md"/);
+  });
+
+  it('a push race fails the step loudly rather than retrying or forcing', () => {
+    const body = step(FINALIZE);
+    assert.match(body, /if ! git push origin HEAD:main; then/);
+    assert.match(body, /::error::/);
+    assert.match(body, /exit 1/);
+  });
+});
+
+describe('scripts/release-doc-finalize.js — pure decision logic (offline, no network)', () => {
+  const finalize = require('../scripts/release-doc-finalize');
+
+  const PENDING_DOC = '# v9.9.9 — Title\n\nSome prose.\n\n## Release state\n\n'
+    + 'This document is part of the release-cut PR. The cut is not merged, tagged, or published. '
+    + 'This PR does not create a tag or publish a release. The later landing must be a true '
+    + 'two-parent merge so the Release workflow tests and tags the landed merge SHA before publishing.\n';
+
+  it('isAdopted: the floor is v6.8.5, nothing before it, nothing retroactive', () => {
+    assert.equal(finalize.isAdopted('6.8.5'), true);
+    assert.equal(finalize.isAdopted('6.8.6'), true);
+    assert.equal(finalize.isAdopted('6.9.0'), true);
+    assert.equal(finalize.isAdopted('7.0.0'), true);
+    assert.equal(finalize.isAdopted('6.8.4'), false);
+    assert.equal(finalize.isAdopted('6.7.9'), false);
+    assert.equal(finalize.isAdopted('5.0.0'), false);
+  });
+
+  it('decide: a tagged + released fact set finalizes a pending doc, naming the exact commit/tag/url', () => {
+    const facts = { version: '9.9.9', tag: 'v9.9.9', tagExists: true, released: true, commit: 'a'.repeat(40), url: 'https://example.invalid/v9.9.9' };
+    const r = finalize.decide(PENDING_DOC, facts);
+    assert.equal(r.ok, true);
+    assert.equal(r.changed, true);
+    assert.match(r.text, /This release is merged, tagged, and published: commit a{40}, tag v9\.9\.9, published at https:\/\/example\.invalid\/v9\.9\.9\./);
+    assert.ok(r.text.startsWith('# v9.9.9 — Title\n\nSome prose.\n\n'), 'everything before the section is untouched');
+  });
+
+  it('decide: idempotent — finalizing an already-finalized doc changes nothing', () => {
+    const facts = { version: '9.9.9', tag: 'v9.9.9', tagExists: true, released: true, commit: 'b'.repeat(40), url: 'https://example.invalid/v9.9.9' };
+    const once = finalize.decide(PENDING_DOC, facts);
+    const twice = finalize.decide(once.text, facts);
+    assert.equal(twice.changed, false);
+    assert.equal(twice.text, once.text);
+  });
+
+  it('decide: no tag yet → stays pending, never finalized early', () => {
+    const r = finalize.decide(PENDING_DOC, { version: '9.9.9', tag: 'v9.9.9', tagExists: false, released: false });
+    assert.equal(r.changed, false, 'already pending, and a missing tag must not finalize it');
+    assert.match(r.text, /not merged, tagged, or published/);
+  });
+
+  it('decide: a tag that exists but a draft (unpublished) Release → stays pending, not finalized', () => {
+    const r = finalize.decide(PENDING_DOC, { version: '9.9.9', tag: 'v9.9.9', tagExists: true, released: false });
+    assert.equal(r.changed, false);
+    assert.match(r.text, /not merged, tagged, or published/);
+  });
+
+  it('applySection: refuses when the doc has no "## Release state" heading at all, rather than guessing where to write', () => {
+    const r = finalize.applySection('# no such section here\n', finalize.pendingSection());
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /no ".*Release state.* section found/);
+  });
+
+  it('parseArgs: --version X.Y.Z is required and validated by shape', () => {
+    assert.throws(() => finalize.parseArgs([]), /--version X\.Y\.Z is required/);
+    assert.throws(() => finalize.parseArgs(['--version', 'not-semver']), /--version X\.Y\.Z is required/);
+    assert.throws(() => finalize.parseArgs(['--version', '1.2.3', '--bogus']), /unknown argument --bogus/);
+    assert.deepEqual(finalize.parseArgs(['--version', '6.8.6', '--json']), { version: '6.8.6', json: true });
+  });
+
+  it('resolveReleaseFacts: an inconclusive fetch AND an inconclusive ls-remote probe fails closed (not "tag absent")', async () => {
+    const alwaysFails = () => ({ status: 1, stdout: '' });
+    const r = await finalize.resolveReleaseFacts(alwaysFails, 'v9.9.9');
+    assert.equal(r.ok, false, 'an unreadable fact must never read as "not tagged yet" — that would un-finalize a real release');
+  });
+
+  it('resolveReleaseFacts: a clean "no such tag" (ls-remote exit 2) reads as genuinely untagged, not an error', async () => {
+    const git = (args) => {
+      if (args[0] === 'fetch') return { status: 1, stdout: '' };
+      if (args[0] === 'ls-remote') return { status: 2, stdout: '' };
+      return { status: 1, stdout: '' };
+    };
+    const r = await finalize.resolveReleaseFacts(git, 'v9.9.9');
+    assert.deepEqual(r, { ok: true, tagExists: false, released: false });
+  });
+
+  it('resolveReleaseFacts: tag present, Release view fails → fails closed (never defaults to "no Release")', async () => {
+    const git = (args) => {
+      if (args[0] === 'fetch') return { status: 0, stdout: '' };
+      if (args[0] === 'rev-parse') return { status: 0, stdout: `${'c'.repeat(40)}\n` };
+      return { status: 1, stdout: '' };
+    };
+    const r = await finalize.resolveReleaseFacts(git, 'v9.9.9', { exec: async () => ({ exitCode: 1, stdout: '', stderr: 'rate limited' }) });
+    assert.equal(r.ok, false);
+  });
+
+  it('resolveReleaseFacts: tag present, published Release confirmed → ok with commit and url', async () => {
+    const git = (args) => {
+      if (args[0] === 'fetch') return { status: 0, stdout: '' };
+      if (args[0] === 'rev-parse') return { status: 0, stdout: `${'d'.repeat(40)}\n` };
+      return { status: 1, stdout: '' };
+    };
+    const r = await finalize.resolveReleaseFacts(git, 'v9.9.9', {
+      exec: async () => ({ exitCode: 0, stdout: JSON.stringify({ isDraft: false, url: 'https://example.invalid/v9.9.9', tagName: 'v9.9.9' }), stderr: '' })
+    });
+    assert.deepEqual(r, { ok: true, tagExists: true, released: true, commit: 'd'.repeat(40), url: 'https://example.invalid/v9.9.9' });
+  });
+});
+
+// A live cross-check against real tag/Release status was tried here and in
+// test/ci-evidence.test.js and withdrawn (#3533): `gh release view` refuses
+// outright with no token, even for a public release, and test.yml's "Run
+// test suite" step carries no GH_TOKEN -- the check would be permanently
+// red in real CI for an auth reason unrelated to the actual invariant.
+// The full real-state check (exact tag peel + published non-draft Release)
+// remains mandatory in PRODUCTION: release.yml's own authenticated
+// finalization step (which does carry secrets.GITHUB_TOKEN) verifies it
+// before every doc-only update, every release. What this file keeps is
+// full offline coverage of scripts/release-doc-finalize.js's own decision
+// logic above -- including the tag-peel and published/draft Release cases,
+// exercised through resolveReleaseFacts()'s injectable `exec`, not a live
+// network call.

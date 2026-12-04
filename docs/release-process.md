@@ -58,6 +58,23 @@ The workflow never moves or deletes a tag. A refusal is for the Operator to reso
 Only the publishing job holds `contents: write`. The workflow's default token, which the suite runs
 with, is read-only.
 
+**The release doc's own "Release state" section is finalized after publish, not left as a draft
+forever (#3533).** `docs/releases/vX.Y.Z.md` is written inside the release-cut PR, before any of
+"merged, tagged, published" is true — its closing section says exactly that in plain language. Once
+the tag and Release are both confirmed (just published this run, or already there from an earlier,
+partially-completed run — the "healing" case), the workflow's last step runs
+`scripts/release-doc-finalize.js --version X.Y.Z`, which rewrites that one section to name the real
+commit, tag, and Release URL, then commits and pushes the change directly to `main` (fetched fresh
+first, so the commit lands on `main`'s current tip rather than this run's own starting checkout). A
+push that loses the race (`main` moved again in between) fails the step loudly rather than retrying
+or forcing; re-running the workflow (`workflow_dispatch`) once that settles finishes the job. The
+commit touches only the one release doc, never `version.json`, so it cannot re-trigger this same
+workflow. Adoption starts at v6.8.5 — `scripts/release-doc-finalize.js`'s `isAdopted()` leaves any
+older `docs/releases/*.md` untouched, since those were never written expecting this to happen to
+them. `test/release-workflow.test.js` carries a live guard that reads every adopted release doc's
+real tag/Release status from GitHub and fails if its section is out of date with reality — the
+check that would have caught v6.8.5 shipping stale on `main`.
+
 **Tag and Release are checked independently, never as one "already done" flag.** A run that pushed
 the tag and then failed before publishing would otherwise be unrecoverable — every re-run would see
 the tag, report success, and publish nothing. Because the two are separate, re-running heals a
