@@ -60,28 +60,87 @@ function suiteFiles(io = {}) {
   return list.filter((f) => f.endsWith('.test.js')).map((f) => `test/${f}`).sort();
 }
 
+// Keywords after which an operand (including a regex literal) is
+// expected. `break`/`continue`/`debugger` never take a slash-adjacent
+// operand of their own, but the statement that follows them (at the next
+// ASI boundary or `;`) can start with anything, including a bare
+// regex-literal expression statement, so they classify the same way.
+const OPERAND_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'yield', 'await', 'delete', 'void', 'typeof',
+  'new', 'in', 'of', 'instanceof', 'else', 'do', 'default',
+  'break', 'continue', 'debugger', 'extends'
+]);
+const VALUE_KEYWORDS = new Set(['this', 'true', 'false', 'null', 'undefined', 'super']);
+// Keywords whose `(` is a CONTROL HEAD: the statement following its `)`
+// can start with anything, including a bare regex-literal expression
+// statement. Every other `(` (grouping, call, function/arrow params) is
+// a GROUPING role, where what follows `)` is itself a produced value.
+const CONTROL_KEYWORDS = new Set(['if', 'while', 'for', 'switch', 'with']);
+const OPERAND_PUNCT = /[(,=:[!&|?{};+\-*%<>~^]/;
+const WORD_START = /[a-zA-Z_$]/;
+const WORD_CONT = /[\w$]/;
+const DIGIT = /[0-9]/;
+const FLAG_CHAR = /[a-zA-Z]/;
+
 /**
  * Every genuine `//` line comment's real text, by its 1-indexed line
- * number (PRR-A Round 3, #3490: a raw-line regex scan is spoofable — a
- * STRING containing the text `// #123` is not a comment, but a naive scan
- * cannot tell the difference, nor can a per-line scanner that only tracks
- * quotes: it cannot distinguish a `/` starting a regex literal from one
- * starting a comment or a division operator, and cannot correctly skip a
- * block comment or a multi-line template).
+ * number (PRR-A, #3490: a raw-line regex scan is spoofable — a STRING
+ * containing the text `// #123` is not a comment, but a naive scan cannot
+ * tell the difference; nor can a per-line, quote-only scanner, which
+ * cannot distinguish a `/` starting a regex literal from one starting a
+ * comment or a division operator, nor correctly skip a block comment or
+ * multi-line template; nor can a single-character "last code character"
+ * heuristic (`_require-graph.js#mask`'s own regex-vs-division check,
+ * which this guard's first fix modeled itself on), since a KEYWORD ending
+ * in a word character — `return`, `break`, `extends`, … — then reads
+ * identically to an IDENTIFIER having just produced a value).
  *
- * A full-source single pass, structurally modeled on
- * `_require-graph.js#mask`'s own string/template/regex/comment state
- * machine (same quote/escape handling, the same `${...}` recursive
- * template-expression handling, and the same `lastCode`-driven
- * regex-vs-division heuristic — a `/` is a regex literal's start only
- * where an operand is expected, never after an identifier, number, or
- * closing bracket) — but instead of blanking matched spans, this records
- * only the genuine `//` line comments it finds along the way. A block
- * comment is skipped as a single unit, exactly like `mask()`, so content
- * inside one — including a `//`-looking substring — is never read as a
- * separate line comment. Kept local rather than added to
- * `_require-graph.js`: that file's `mask()` has many other consumers, and
- * this guard's need (real comment TEXT, not a blanked string) is narrower.
+ * A full-source single pass with an explicit whole-TOKEN
+ * `'operand'`/`'value'` classifier (never a single trailing character):
+ *   - `'operand'` (a following `/` starts a regex literal) after: open
+ *     delimiters/operators already in `OPERAND_PUNCT`; the keywords in
+ *     `OPERAND_KEYWORDS` (an operand, or a statement that can itself
+ *     start with a regex, genuinely follows each one); the CLOSE of a
+ *     CONTROL-HEAD paren (`if (…)`, `while (…)`, `for (…)`, `for await
+ *     (…)` — `await` never downgrades a pending control-head to a plain
+ *     grouping paren — `switch (…)`, `with (…)`); an optional same-line
+ *     LABEL immediately after `break`/`continue` (tracked through to the
+ *     next line-terminator/`;`, so the label word itself never gets
+ *     mis-read as a value-producing identifier); and the ambiguous close
+ *     of `}` (ends either a block statement or an object literal — fails
+ *     closed toward `'operand'`, see below).
+ *   - `'value'` (a following `/` is division or `/=`) after: any OTHER
+ *     identifier, the literal keywords in `VALUE_KEYWORDS`, a number, a
+ *     string/template (fully skipped as a unit), a closing `)`/`]` from a
+ *     GROUPING/call/parameter paren (anything not tagged `'control'` on
+ *     a paren-role stack), postfix `++`/`--`, and a complete regex
+ *     literal including its trailing flags.
+ *   - a word-token immediately preceded by `.` or `?.` is ALWAYS a
+ *     property name (`'value'`), whatever it is spelled — `obj.return`,
+ *     `obj.typeof` — never checked against the keyword sets at all.
+ *   - `//` and `/*` are checked first, UNCONDITIONALLY, before any
+ *     operand/value branching — matching real JS, where a `/` immediately
+ *     followed by `/` or `*` can never start a regex literal, in any
+ *     context.
+ *
+ * Fail-closed direction: every ambiguous default above resolves toward
+ * `'operand'`. Resolving toward `'operand'` when `'value'` was actually
+ * correct can only make the scanner OVER-skip a span of real code as if
+ * it were a regex body — which can only SUPPRESS comment recognition
+ * inside that span (a real comment there goes unseen, producing an
+ * extra, safe false-positive violation a human can resolve). It can
+ * NEVER grant a FAKE annotation real status, because a fake annotation
+ * is only ever recognized via the plain-code path that genuinely checks
+ * `//` at every position — never via the regex-skip path, which records
+ * nothing. The dangerous direction — resolving toward `'value'` when a
+ * real keyword/control-head/label context was correct — is exactly what
+ * every explicit rule above exists to rule out, never left to a default.
+ *
+ * Kept local rather than folded into `_require-graph.js#mask`: that
+ * file's `mask()` has many other consumers and shares this same
+ * single-character blind spot for its own purpose; this guard's need
+ * (real comment TEXT, under an adversarial reviewer, not a blanked
+ * string) is narrower and significantly stricter.
  * @param {string} text
  * @returns {Map<number, string>} 1-indexed line → that line's real
  *   trailing `//...` comment text (lines with none are absent)
@@ -90,7 +149,14 @@ function realCommentTextByLine(text) {
   const starts = graphLib.lineStarts(text);
   const out = new Map();
   let i = 0;
-  let lastCode = '';
+  let state = 'operand';
+  let justSawDot = false; // last token was `.` or `?.`: the next word-token is a property name
+  const parens = []; // 'control' | 'group', one per open `(`
+  let pendingControlKeyword = false; // last word-token was if/while/for/switch/with
+  let labelExpected = false; // just saw break/continue, same line: the next
+                              // word-token (if any, before a line break) is
+                              // a label reference, never a value-producing
+                              // identifier.
   const skipString = (quote) => {
     i++;
     while (i < text.length && text[i] !== quote && text[i] !== '\n') {
@@ -98,6 +164,7 @@ function realCommentTextByLine(text) {
       i++;
     }
     i++;
+    state = 'value';
   };
   const skipTemplate = () => {
     i++;
@@ -105,39 +172,42 @@ function realCommentTextByLine(text) {
       if (text[i] === '\\') i += 2;
       else if (text[i] === '$' && text[i + 1] === '{') {
         i += 2;
-        lastCode = '{';
+        state = 'operand';
         code(true);
         i++;
       } else i++;
     }
     i++;
-    lastCode = '`';
+    state = 'value';
   };
-  // Mask code from `i`. Inside a `${…}` it returns at the unmatched `}`
-  // that closes it, leaving `i` on that brace — same contract as
-  // `_require-graph.js#mask`'s own `code()`.
+  // Scan code from `i`. Inside a `${…}` it returns at the unmatched `}`
+  // that closes it, leaving `i` on that brace.
   const code = (inExpression) => {
     let depth = 0;
     while (i < text.length) {
       const c = text[i];
       const next = text[i + 1];
       if (inExpression && c === '}' && depth === 0) return;
+
       if (c === '/' && next === '/') {
         const end = text.indexOf('\n', i);
         const stop = end === -1 ? text.length : end;
         out.set(graphLib.lineOf(starts, i), text.slice(i, stop));
         i = stop;
-      } else if (c === '/' && next === '*') {
+        continue;
+      }
+      if (c === '/' && next === '*') {
         const end = text.indexOf('*/', i + 2);
         i = end === -1 ? text.length : end + 2;
-      } else if (c === '\'' || c === '"') {
-        skipString(c);
-        lastCode = c;
-      } else if (c === '`') {
-        skipTemplate();
-      } else if (c === '/' && /[(,=:[!&|?{};+\-*%<>~^]/.test(lastCode || '(') && !/[\w$)\]]/.test(lastCode)) {
-        // A regex literal: `/` where an operand is expected. Its body is
-        // skipped, never scanned for a comment start.
+        continue;
+      }
+      if (c === '\'' || c === '"') { skipString(c); justSawDot = false; continue; }
+      if (c === '`') { skipTemplate(); justSawDot = false; continue; }
+
+      if (c === '/' && state === 'operand') {
+        // A regex literal: `/` where an operand is expected. Its body
+        // (and trailing flags) are skipped as a unit, never scanned for
+        // a comment start.
         i++;
         let inClass = false;
         while (i < text.length && text[i] !== '\n' && (inClass || text[i] !== '/')) {
@@ -146,14 +216,121 @@ function realCommentTextByLine(text) {
           else if (text[i] === ']') inClass = false;
           i++;
         }
-        i++;
-        lastCode = '/';
-      } else {
-        if (c === '{') depth++;
-        else if (c === '}') depth--;
-        if (!/\s/.test(c)) lastCode = c;
-        i++;
+        i++; // past the closing /
+        while (i < text.length && FLAG_CHAR.test(text[i])) i++; // flags
+        state = 'value';
+        justSawDot = false;
+        continue;
       }
+
+      if (c === '?' && next === '.' && !DIGIT.test(text[i + 2] || '')) {
+        // Optional chaining `?.` (not a ternary `?` immediately followed
+        // by a decimal literal, e.g. `x ? .5 : 1`).
+        i += 2;
+        justSawDot = true;
+        continue;
+      }
+      if (c === '.' && !DIGIT.test(next || '')) {
+        // A member-access dot (not the start of a decimal like `.5`).
+        i++;
+        justSawDot = true;
+        continue;
+      }
+
+      if ((c === '+' && next === '+') || (c === '-' && next === '-')) {
+        // Postfix/prefix `++`/`--`: a 2-character token that leaves state
+        // unchanged either way — postfix (state was 'value') stays
+        // 'value' (the incremented expression is itself a value); prefix
+        // (state was 'operand') stays 'operand' (an operand still
+        // follows). Handled before the generic `+`/`-` punctuation check,
+        // which would otherwise fire on the FIRST character alone.
+        i += 2;
+        justSawDot = false;
+        continue;
+      }
+
+      if (WORD_START.test(c)) {
+        const wordStart = i;
+        i++;
+        while (i < text.length && WORD_CONT.test(text[i])) i++;
+        const word = text.slice(wordStart, i);
+
+        if (labelExpected && !justSawDot) {
+          // A `break`/`continue` LABEL, same line: not an expression —
+          // state stays 'operand' for the statement that follows this
+          // one's own line-terminator/`;`.
+          state = 'operand';
+          labelExpected = false;
+          pendingControlKeyword = false;
+          justSawDot = false;
+          continue;
+        }
+
+        const awaitContinuesControl = word === 'await' && pendingControlKeyword && !justSawDot;
+        if (justSawDot) {
+          state = 'value'; // a property name, whatever it's spelled
+        } else if (awaitContinuesControl) {
+          state = 'operand'; // `for await (` -- irrelevant until `)` pops
+        } else if (CONTROL_KEYWORDS.has(word)) {
+          state = 'operand'; // irrelevant until the matching `)` pops
+        } else if (word === 'break' || word === 'continue') {
+          state = 'operand';
+          labelExpected = true;
+        } else if (OPERAND_KEYWORDS.has(word)) {
+          state = 'operand';
+        } else if (VALUE_KEYWORDS.has(word)) {
+          state = 'value';
+        } else {
+          state = 'value'; // a plain identifier/label just evaluated, or
+                            // about to be followed by `:` (handled by the
+                            // `:` punctuation rule below either way)
+        }
+        pendingControlKeyword = !justSawDot && (CONTROL_KEYWORDS.has(word) || awaitContinuesControl);
+        justSawDot = false;
+        continue;
+      }
+
+      if (DIGIT.test(c)) {
+        i++;
+        while (i < text.length && /[\w.]/.test(text[i])) i++;
+        state = 'value';
+        justSawDot = false;
+        continue;
+      }
+
+      // Single-character punctuation and operators.
+      if (c === '(') {
+        parens.push(pendingControlKeyword ? 'control' : 'group');
+        pendingControlKeyword = false;
+        state = 'operand';
+      } else if (c === ')') {
+        const role = parens.pop() || 'group';
+        state = role === 'control' ? 'operand' : 'value';
+      } else if (c === ']') {
+        state = 'value';
+      } else if (c === '{') {
+        depth++;
+        state = 'operand';
+      } else if (c === '}') {
+        depth--;
+        state = 'operand'; // ambiguous (block vs. object-literal close); fails closed toward regex-allowed
+      } else if (c === '/') {
+        state = 'operand'; // division or /=: the divisor operand follows
+      } else if (OPERAND_PUNCT.test(c)) {
+        state = 'operand';
+      }
+      // Whitespace never clears pendingControlKeyword/justSawDot --
+      // preserves "if (" / "while  (" across the space before a
+      // control keyword's `(`. A line terminator specifically ends
+      // ASI's window for an optional break/continue label (same-line
+      // only): clear labelExpected there, but not on a plain space/tab.
+      if (c === '\n') labelExpected = false;
+      if (!/\s/.test(c)) {
+        justSawDot = false;
+        pendingControlKeyword = false;
+        labelExpected = false;
+      }
+      i++;
     }
   };
   code(false);

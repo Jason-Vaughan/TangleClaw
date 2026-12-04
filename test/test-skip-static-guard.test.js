@@ -94,7 +94,157 @@ describe('realCommentTextByLine (PRR-A Round 3, #3490: full-source lexical pass,
   });
 });
 
+describe('realCommentTextByLine — PRR-A/PRR-B Round 4: keyword-led regex literals, a single-character heuristic cannot distinguish a keyword from a value-producing identifier', () => {
+  const byLine = (text) => guard.realCommentTextByLine(text);
+  const has = (map, line, expectComment) => assert.equal(map.has(line), expectComment);
+
+  for (const kw of ['throw', 'typeof', 'void', 'delete']) {
+    it(`a ${kw}-keyword regex literal's character-class spoof is never read as a real comment`, () => {
+      has(byLine(`${kw} /[//] #123/;`), 1, false);
+    });
+    it(`a real comment is still found after a ${kw}-keyword regex literal`, () => {
+      assert.equal(byLine(`${kw} /a\\/b/; // #777 real`).get(1), '// #777 real');
+    });
+  }
+
+  it('a return-keyword regex literal\'s character-class spoof is never read as a real comment (the original reviewer repro)', () => {
+    has(byLine('function f() {\n  return /[//] #123/;\n}'), 2, false);
+  });
+  it('a real comment is still found after a return-keyword regex literal', () => {
+    assert.equal(byLine('function f() {\n  return /a\\/b/; // #778 real\n}').get(2), '// #778 real');
+  });
+  it('a new-keyword regex literal\'s character-class spoof is never read as a real comment', () => {
+    has(byLine("new RegExp(/[//] #123/);"), 1, false);
+  });
+  it('a case-keyword regex literal\'s character-class spoof is never read as a real comment', () => {
+    has(byLine('switch(x) { case /[//] #123/.test(y): break; }'), 1, false);
+  });
+  it('a yield-keyword regex literal\'s character-class spoof is never read as a real comment', () => {
+    has(byLine('function* g() { yield /[//] #123/; }'), 1, false);
+  });
+  it('an await-keyword regex literal\'s character-class spoof is never read as a real comment', () => {
+    has(byLine('async function a() { await /[//] #123/; }'), 1, false);
+  });
+
+  it('an if-control-head regex statement\'s character-class spoof is never read as a real comment', () => {
+    has(byLine("if (true) /[//] #123/.test('x');"), 1, false);
+  });
+  it('a real comment is still found after an if-control-head regex statement', () => {
+    assert.equal(byLine("if (true) /a\\/b/; // #779 real").get(1), '// #779 real');
+  });
+  it('a while-control-head regex statement\'s character-class spoof is never read as a real comment', () => {
+    has(byLine("while (false) /[//] #123/.test('x');"), 1, false);
+  });
+  it('a bare for-control-head regex statement\'s character-class spoof is never read as a real comment', () => {
+    has(byLine("for (;;) /[//] #123/.test('x');"), 1, false);
+  });
+  it('a with-control-head regex statement\'s character-class spoof is never read as a real comment', () => {
+    has(byLine("with (x) /[//] #123/.test('y');"), 1, false);
+  });
+  it('a real comment is still found after a with-control-head regex statement', () => {
+    assert.equal(byLine('with (x) /a\\/b/; // #780 real').get(1), '// #780 real');
+  });
+  it('a for-await-control-head regex statement\'s character-class spoof is never read as a real comment (await does not downgrade the pending control-head)', () => {
+    has(byLine("async function f() {\n  for await (const x of y) /[//] #123/.test('z');\n}"), 2, false);
+  });
+  it('a real comment is still found after a for-await-control-head regex statement', () => {
+    assert.equal(byLine('async function f() {\n  for await (const x of y) /a\\/b/; // #781 real\n}').get(2), '// #781 real');
+  });
+  it('switch\'s own discriminant paren does not leak a control-head role onto a later grouping paren', () => {
+    assert.equal(byLine('switch (x) { case 1: break; }\nconst y = (a+b)/c; // #782 real').get(2), '// #782 real');
+  });
+  it('a grouping paren (not a control head) still reads division after its close', () => {
+    assert.equal(byLine('const y = (a+b)/c; // #783 real').get(1), '// #783 real');
+  });
+  it('a call paren (not a control head) still reads division after its close', () => {
+    assert.equal(byLine('const y = f(a,b)/c; // #784 real').get(1), '// #784 real');
+  });
+  it('a property literally named like a control keyword, called, still reads division after its close (the pending-control-keyword flag respects the dot override)', () => {
+    assert.equal(byLine('const z = obj.if(x) /2; // #785 real').get(1), '// #785 real');
+  });
+
+  it('a labeled break\'s ASI statement start is not evaded by the label token itself', () => {
+    has(byLine("outer: while (true) {\n  break outer\n  /[//] #123/.test('x');\n}"), 3, false);
+  });
+  it('a labeled continue\'s ASI statement start is not evaded by the label token itself', () => {
+    has(byLine("outer: while (true) {\n  continue outer\n  /[//] #123/.test('x');\n}"), 3, false);
+  });
+  it('a real comment is still found on the line after a labeled break', () => {
+    assert.equal(byLine('outer: while (true) {\n  break outer\n  /a\\/b/; // #786 real\n}').get(3), '// #786 real');
+  });
+  it('an unlabeled break\'s ASI statement start is still correctly closed (regression guard)', () => {
+    has(byLine("while (true) {\n  break\n  /[//] #123/.test('x');\n}"), 3, false);
+  });
+  it('a debugger statement\'s ASI statement start is not evaded', () => {
+    has(byLine("debugger\n/[//] #123/.test('x');"), 2, false);
+  });
+  it('an explicit break; (no label) does not leak labelExpected into the following, unrelated statement', () => {
+    assert.equal(byLine('while (true) { break; }\nconst z = obj.prop /2; // #787 real').get(2), '// #787 real');
+  });
+
+  it('a class-extends regex literal\'s character-class spoof is never read as a real comment', () => {
+    has(byLine('class A extends /[//] #123/ {}'), 1, false);
+  });
+  it('a real comment is still found after a class-extends regex literal', () => {
+    assert.equal(byLine('class A extends /a\\/b/ {} // #788 real').get(1), '// #788 real');
+  });
+
+  it('postfix ++ then division is not mistaken for a regex literal', () => {
+    assert.equal(byLine('let x = 1; x++ /2; // #789 real').get(1), '// #789 real');
+  });
+  it('postfix -- then division is not mistaken for a regex literal', () => {
+    assert.equal(byLine('let x = 1; x-- /2; // #790 real').get(1), '// #790 real');
+  });
+  it('prefix ++ before an identifier does not itself break later division', () => {
+    assert.equal(byLine('let x = 1; ++x; const y = x/2; // #791 real').get(1), '// #791 real');
+  });
+
+  it('obj.return is a property access, not the return keyword — division after it is correctly recognized', () => {
+    assert.equal(byLine('const z = obj.return /2; // #792 real').get(1), '// #792 real');
+  });
+  it('obj?.return (optional chaining) is also a property access', () => {
+    assert.equal(byLine('const z = obj?.return /2; // #793 real').get(1), '// #793 real');
+  });
+  it('obj.typeof is a property access, not the typeof keyword', () => {
+    assert.equal(byLine('const z = obj.typeof /2; // #794 real').get(1), '// #794 real');
+  });
+
+  it('a ternary followed by a decimal literal is not mistaken for optional chaining', () => {
+    assert.equal(byLine('const z = x ? .5 : 1; const w = y/2; // #795 real').get(1), '// #795 real');
+  });
+  it('a scientific-notation numeric literal then division is correctly recognized', () => {
+    assert.equal(byLine('const z = 1e+10/2; // #796 real').get(1), '// #796 real');
+  });
+  it('a regex with flags then division is correctly recognized', () => {
+    assert.equal(byLine('const r = /ab/gi; const z = c/d; // #797 real').get(1), '// #797 real');
+  });
+});
+
 describe('violationsIn', () => {
+  it('PRR-A/PRR-B Round 4: a return-keyword regex literal\'s character-class spoof no longer evades an un-ledgered it.skip that follows', () => {
+    const text = "function f() {\n  return /[//] #123/;\n  it.skip('x', () => {});\n}";
+    const masked = require('../scripts/_require-graph').mask(text);
+    assert.deepEqual(guard.violationsIn(text, masked), [{ line: 3, kind: 'it.skip' }]);
+  });
+
+  it('PRR-A/PRR-B Round 4: an if-control-head regex statement no longer evades an un-ledgered it.skip that follows', () => {
+    const text = "if (true) /[//] #123/.test('x');\nit.skip('x', () => {});";
+    const masked = require('../scripts/_require-graph').mask(text);
+    assert.deepEqual(guard.violationsIn(text, masked), [{ line: 2, kind: 'it.skip' }]);
+  });
+
+  it('PRR-A/PRR-B Round 4: a labeled break\'s ASI statement start no longer evades an un-ledgered it.skip that follows', () => {
+    const text = "outer: while (true) {\n  break outer\n  /[//] #123/.test('x');\n}\nit.skip('x', () => {});";
+    const masked = require('../scripts/_require-graph').mask(text);
+    assert.deepEqual(guard.violationsIn(text, masked), [{ line: 5, kind: 'it.skip' }]);
+  });
+
+  it('PRR-A/PRR-B Round 4: a class-extends regex literal no longer evades an un-ledgered it.skip that follows', () => {
+    const text = "class A extends /[//] #123/ {}\nit.skip('x', () => {});";
+    const masked = require('../scripts/_require-graph').mask(text);
+    assert.deepEqual(guard.violationsIn(text, masked), [{ line: 2, kind: 'it.skip' }]);
+  });
+
   it('PRR-A Round 3, #3490: an un-ledgered .skip spoofing a fake annotation inside its own string argument is still flagged', () => {
     const text = "it.skip('contains // #123 spoofed inside a string', () => {});";
     const masked = require('../scripts/_require-graph').mask(text);
