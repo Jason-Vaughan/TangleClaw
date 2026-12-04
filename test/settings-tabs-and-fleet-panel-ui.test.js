@@ -202,7 +202,7 @@ describe('#3463 rail tab behaviour', () => {
    * @param {object} byId
    * @returns {object}
    */
-  function loadRail(items, byId) {
+  function loadRail(items, byId, win) {
     const start = UI_SRC.indexOf('const PS_CATEGORIES = [');
     const wire = liftDeclaration(UI_SRC, 'function _psWireCategoryRail(');
     const block = UI_SRC.slice(start, UI_SRC.indexOf(wire) + wire.length);
@@ -210,8 +210,79 @@ describe('#3463 rail tab behaviour', () => {
       querySelectorAll: (sel) => (sel === '.ps-category-rail-item' ? items : []),
       getElementById: (id) => byId[id] || null
     };
-    return new Function('document', `${block}; return { _psShowCategory, _psCategoryForKey, _psWireCategoryRail };`)(doc);
+    return new Function('document', 'window', `${block}; return { _psShowCategory, _psCategoryForKey, _psWireCategoryRail, _psSyncRailOrientation, PS_RAIL_HORIZONTAL_QUERY };`)(doc, win);
   }
+
+  /**
+   * A stand-in `window.matchMedia` for one query whose answer a test can flip,
+   * firing the `change` listeners the way a browser does on a resize.
+   * @param {boolean} narrow - Whether the viewport starts at 720px or below.
+   * @returns {object}
+   */
+  function mediaWindow(narrow) {
+    const listeners = [];
+    const mq = {
+      matches: narrow,
+      addEventListener: (type, fn) => { if (type === 'change') listeners.push(fn); },
+      resize(toNarrow) { mq.matches = toNarrow; listeners.forEach((fn) => fn({ matches: toNarrow })); }
+    };
+    const queries = [];
+    return { mq, listeners, queries, matchMedia: (q) => { queries.push(q); return mq; } };
+  }
+
+  /**
+   * A stand-in rail element that records its attributes.
+   * @returns {object}
+   */
+  function railEl() {
+    const r = el();
+    r.setAttribute = (n, v) => { r.attrs[n] = v; };
+    return r;
+  }
+
+  it('declares the rail vertical above 720px and horizontal at or below, the breakpoint style.css lays it out by', () => {
+    const wide = railEl();
+    const wideWin = mediaWindow(false);
+    loadRail([], { settingsCategoryRail: wide }, wideWin)._psSyncRailOrientation();
+    assert.equal(wide.attrs['aria-orientation'], 'vertical');
+    const narrow = railEl();
+    const narrowWin = mediaWindow(true);
+    const rail = loadRail([], { settingsCategoryRail: narrow }, narrowWin);
+    rail._psSyncRailOrientation();
+    assert.equal(narrow.attrs['aria-orientation'], 'horizontal');
+    assert.equal(rail.PS_RAIL_HORIZONTAL_QUERY, '(max-width: 720px)');
+    const css = fs.readFileSync(CSS_PATH, 'utf8');
+    const at = css.indexOf(`@media ${rail.PS_RAIL_HORIZONTAL_QUERY} {`);
+    assert.ok(at > -1, 'style.css has the same breakpoint');
+    const block = css.slice(at, css.indexOf('\n}', at));
+    assert.match(block, /\.ps-category-rail \{[^}]*flex-direction: row/, 'and lays the rail out as a row inside it');
+  });
+
+  it('follows a resize across the breakpoint while the modal is open, both ways, wired once', () => {
+    const r = railEl();
+    const win = mediaWindow(false);
+    const rail = loadRail([], { settingsCategoryRail: r }, win);
+    rail._psWireCategoryRail();
+    rail._psWireCategoryRail();
+    assert.equal(win.listeners.length, 1, 'one change listener, however often the modal opens');
+    rail._psSyncRailOrientation();
+    assert.equal(r.attrs['aria-orientation'], 'vertical');
+    win.mq.resize(true);
+    assert.equal(r.attrs['aria-orientation'], 'horizontal');
+    win.mq.resize(false);
+    assert.equal(r.attrs['aria-orientation'], 'vertical');
+  });
+
+  it('keeps the vertical default where matchMedia is unavailable', () => {
+    const r = railEl();
+    loadRail([], { settingsCategoryRail: r }, undefined)._psSyncRailOrientation();
+    assert.equal(r.attrs['aria-orientation'], 'vertical');
+  });
+
+  it('openSettings declares the orientation every time it opens, after wiring the rail', () => {
+    const body = liftBody(UI_SRC, 'function openSettings(');
+    assert.ok(body.indexOf('_psSyncRailOrientation();') > body.indexOf('_psWireCategoryRail();'));
+  });
 
   /**
    * A stand-in rail tab.

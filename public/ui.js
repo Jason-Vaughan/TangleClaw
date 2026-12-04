@@ -2379,6 +2379,7 @@ function openSettings(name, options) {
 
   _psShowCategory(PS_CATEGORIES[0]);
   _psWireCategoryRail();
+  _psSyncRailOrientation();
 
   // Provenance preview (#1885): what the line will read, with this project's
   // name and the engine now selected. `tcProvenancePreview` owns the wording.
@@ -3444,6 +3445,27 @@ function _psCategoryForKey(current, key) {
   return null;
 }
 
+// #3463: the rail is a column beside the panels, but public/style.css lays it
+// out as a scrolling row at 720px and below, so its declared orientation must
+// follow the layout, including a resize while the modal is open. The query is
+// style.css's own breakpoint for `.ps-category-rail`.
+const PS_RAIL_HORIZONTAL_QUERY = '(max-width: 720px)';
+
+/**
+ * Set #settingsCategoryRail's `aria-orientation` to match how it is drawn now
+ * (#3463): `horizontal` at 720px and below, `vertical` above. A page with no
+ * `matchMedia` keeps the vertical default index.html declares.
+ * @returns {void}
+ */
+function _psSyncRailOrientation() {
+  if (typeof document.getElementById !== 'function') return;
+  const rail = document.getElementById('settingsCategoryRail');
+  if (!rail) return;
+  const mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(PS_RAIL_HORIZONTAL_QUERY) : null;
+  rail.setAttribute('aria-orientation', mq && mq.matches ? 'horizontal' : 'vertical');
+}
+
 // Click wiring for #settingsCategoryRail (#3346). Its buttons are static
 // markup in index.html, siblings of #settingsBody rather than inside it, so
 // openSettings()'s `body.innerHTML = ...` never rebuilds them — wired
@@ -3453,6 +3475,13 @@ let _psRailWired = false;
 function _psWireCategoryRail() {
   if (_psRailWired) return;
   _psRailWired = true;
+  // #3463: re-declare the orientation whenever the layout crosses the
+  // breakpoint, open or not, so it is right the moment the rail is shown.
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia(PS_RAIL_HORIZONTAL_QUERY);
+    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', _psSyncRailOrientation);
+    else if (typeof mq.addListener === 'function') mq.addListener(_psSyncRailOrientation);
+  }
   document.querySelectorAll('.ps-category-rail-item').forEach((item) => {
     item.addEventListener('click', () => _psShowCategory(item.getAttribute('data-ps-category')));
     // A property handler, so wiring stays one listener per tab (#3463).
