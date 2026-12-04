@@ -41,6 +41,28 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-04 — Operator Bridge notice coalescing, Car V686-W2-A-BRIDGE
+
+<!-- prawduct: type=fixed | scope=bridge-notice-coalesce-3536 -->
+
+- #3536: the Project Master's unread Medusa inbox no longer accumulates a
+  duplicate notice for the same route or the candidate backlog on every
+  pass. A route notice or the candidate-waiting summary is now coalesced
+  to at most one unread entry per identity in `lib/bridge-gateway.js`:
+  replaced when the route's state/version/text or the candidate set
+  changes, refreshed if the same content has sat unread past a 5-minute
+  staleness bound, and withdrawn with nothing sent in its place once a
+  route closes or the candidate backlog empties. A per-notice-identity
+  async lock serializes the read-withdraw-send sequence against an
+  overlapping tick. Legacy plain-text notices from before this change are
+  recognized (anchored, routeId-matched) and replaced rather than
+  duplicated. The coalescing decision itself is restart-safe, because it
+  is made by reading the Master's own persisted inbox and the existing
+  durable `masterWakeAt` record fresh every pass; the per-notice-identity
+  lock is in-memory, but only transient current-process serialization
+  against an overlapping tick, not something correctness depends on
+  surviving a restart.
+
 ## 2026-12-01 — Model-sunset defaults/migrations, Antigravity live roster + reconciler, Codex SQLite threads, Car v682-W1-B
 
 <!-- prawduct: type=added | scope=v682-w1-b -->

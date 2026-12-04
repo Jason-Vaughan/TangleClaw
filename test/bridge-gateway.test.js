@@ -1811,6 +1811,38 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(aboutCandidates().length, 2);
       assert.equal(hub.masterInbox.length, 1, 'the stale copy was withdrawn, not left beside the fresh one');
     });
+
+    it('sends nothing for a candidate summary when reading the inbox itself fails, and recovers next pass', async () => {
+      submitted('cd_one');
+      const medusa = require('../lib/medusa');
+      const mocked = medusa.getMessages;
+      medusa.getMessages = (key) => { if (String(key) === 'master') throw new Error('hub down'); return mocked(key); };
+      try {
+        assert.equal((await gateway.tick()).candidatesTold, 0);
+      } finally {
+        medusa.getMessages = mocked;
+      }
+      assert.equal(aboutCandidates().length, 0);
+      assert.equal((await gateway.tick()).candidatesTold, 1, 'recovers once the inbox read succeeds again');
+    });
+
+    it('withdraws nothing for an emptied candidate backlog when reading the inbox itself fails', async () => {
+      submitted('cd_one');
+      await gateway.tick();
+      assert.equal(hub.masterInbox.length, 1);
+      decided('cd_one');
+      const medusa = require('../lib/medusa');
+      const mocked = medusa.getMessages;
+      medusa.getMessages = (key) => { if (String(key) === 'master') throw new Error('hub down'); return mocked(key); };
+      try {
+        assert.equal((await gateway.tick()).candidatesTold, 0);
+      } finally {
+        medusa.getMessages = mocked;
+      }
+      assert.equal(hub.masterInbox.length, 1, 'the read failed, so the now-obsolete summary could not be withdrawn yet');
+      assert.equal((await gateway.tick()).candidatesTold, 0);
+      assert.equal(hub.masterInbox.length, 0, 'withdrawn once the inbox read recovers');
+    });
   });
 
   describe('bridge notice coalescing across restarts and races (#3536)', () => {
@@ -1959,6 +1991,58 @@ describe('bridge gateway (#2031)', () => {
       await Promise.all([gateway.tick(), gateway.tick()]);
       assert.equal(hub.system.length, 2, 'the new version was told exactly once, not twice, despite the overlapping passes');
       assert.equal(hub.masterInbox.length, 1, 'exactly one unread notice remains');
+    });
+
+    it('prunes its own per-route lock entry once the route closes, instead of growing it forever', async () => {
+      const r = await offlineRoute('m1');
+      const route = bridgeStore.routes.get(r.body.routeId);
+      assert.ok(gateway._bridgeNoticeLocks.has(`route:${route.routeId}`), 'the lock entry exists while the route is open');
+      bridgeStore.applyRouteWrite({
+        op: 'close', requestId: 'req-3536-prune-1', routeId: route.routeId, expectedVersion: route.version, actor: 'operator', proof: 'verified-session', at: clock,
+        change: () => ({ set: { state: 'closed', closed_by: 'operator', closed_at: clock }, clearBodies: true })
+      });
+      await gateway.tick();
+      assert.ok(!gateway._bridgeNoticeLocks.has(`route:${route.routeId}`), 'pruned once the route is no longer open, so this cannot grow without bound');
+    });
+
+    it('withholds a fresh route notice when reading the inbox itself fails, and succeeds once it recovers', async () => {
+      const r = await offlineRoute('m1');
+      later(1000);
+      store.getDb().prepare('UPDATE bridge_routes SET version = version + 1, updated_at = ? WHERE route_id = ?').run(clock, r.body.routeId);
+      const medusa = require('../lib/medusa');
+      const mocked = medusa.getMessages;
+      medusa.getMessages = (key) => { if (String(key) === 'master') throw new Error('hub down'); return mocked(key); };
+      try {
+        await gateway.tick();
+      } finally {
+        medusa.getMessages = mocked;
+      }
+      assert.equal(hub.system.length, 1, 'the read failed, so nothing new was sent');
+      assert.equal(gateway.routesMasterNotTold(), 1, 'still not told of the new state');
+      await gateway.tick();
+      assert.equal(hub.system.length, 2, 'retried successfully once the inbox read recovers');
+      assert.equal(gateway.routesMasterNotTold(), 0);
+    });
+
+    it('retires nothing for a closed route when reading the inbox itself fails, and recovers next pass', async () => {
+      const r = await offlineRoute('m1');
+      assert.equal(hub.masterInbox.length, 1);
+      const route = bridgeStore.routes.get(r.body.routeId);
+      bridgeStore.applyRouteWrite({
+        op: 'close', requestId: 'req-3536-readfail-1', routeId: route.routeId, expectedVersion: route.version, actor: 'operator', proof: 'verified-session', at: clock,
+        change: () => ({ set: { state: 'closed', closed_by: 'operator', closed_at: clock }, clearBodies: true })
+      });
+      const medusa = require('../lib/medusa');
+      const mocked = medusa.getMessages;
+      medusa.getMessages = (key) => { if (String(key) === 'master') throw new Error('hub down'); return mocked(key); };
+      try {
+        await gateway.tick();
+      } finally {
+        medusa.getMessages = mocked;
+      }
+      assert.equal(hub.masterInbox.length, 1, 'the read failed, so retirement is deferred, not skipped silently forever');
+      await gateway.tick();
+      assert.equal(hub.masterInbox.length, 0, 'retired once the inbox read recovers');
     });
   });
 
