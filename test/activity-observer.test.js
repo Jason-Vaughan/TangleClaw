@@ -6,12 +6,13 @@
  * and the freshness contract are asserted exactly rather than timed.
  */
 
-const { describe, it } = require('node:test');
+const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { uniqueSessionName } = require('./_tmux-session-names');
+const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 
 const observerMod = require('../lib/activity-observer');
 const { createObserver, ACTIVITY, TICK_BUDGET_MS, FRESH_MS, captureAsync } = observerMod;
@@ -481,6 +482,11 @@ describe('activity observer scope (ADR 0020 §5, §8)', () => {
 describe('captureAsync against a real tmux pane', () => {
   let hasTmux = true;
   try { execFileSync('tmux', ['-V'], { stdio: 'ignore' }); } catch { hasTmux = false; }
+  // Private tmux server for this describe (#3254): raw execFileSync calls
+  // with no socket override otherwise reach the host's shared tmux server.
+  const sandbox = createTmuxSandbox();
+  before(() => { if (hasTmux) sandbox.start(); });
+  after(() => { if (hasTmux) sandbox.stop(); });
 
   it('captures a live pane asynchronously and refuses a missing one', { skip: hasTmux ? false : 'tmux not installed' }, async () => {
     const name = uniqueSessionName('observer');
