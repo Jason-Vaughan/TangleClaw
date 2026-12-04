@@ -257,7 +257,7 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
     });
   });
 
-  describe('#3088: a real charter in the Charter & Roadmap mode, and activating a version from it', () => {
+  describe('#3088: a real charter in the Charter mode (Charter & Roadmap before #3465), and activating a version from it', () => {
     it('draws the active charter\'s real title and approvals, refuses an unapproved version, and activates an approved one by its number', async () => {
       const charters = require('../lib/v6/e1-project-charter-lifecycle');
       const db = store.getDb();
@@ -306,7 +306,8 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       withIdParsingInnerHTML(doc.getElementById('v6TrainOutcome'), doc);
       const panel = () => doc.getElementById('v6WorkspacePanel').innerHTML;
       assert.match(panel(), /<div class="sprint-panel-title">Ship v6\.4<\/div>/, 'the real title, from the startup summary');
-      assert.match(panel(), /<span class="sprint-panel-label">Status<\/span><span class="sprint-panel-value">amended<\/span>/);
+      // #3465: the charter's fields are card rows now, not a plain label/value dump.
+      assert.match(panel(), /<dt class="sprint-charter-label">Status<\/dt><dd class="sprint-charter-value">amended<\/dd>/);
       assert.match(panel(), /<li class="sprint-panel-approval">sponsor: <\/li><li class="sprint-panel-approval">pm: <\/li>|<li class="sprint-panel-approval">pm: <\/li><li class="sprint-panel-approval">sponsor: <\/li>/);
       assert.match(panel(), /Version 1<\/span>[^<]*(<span class="v6-workspace-item-stage">[^<]*<\/span> )?<span class="v6-workspace-item-lane">active<\/span>/);
       const button = new RegExp(`id="v6CharterActivate-${draft.versionId}"[^>]*data-version-number="2"`);

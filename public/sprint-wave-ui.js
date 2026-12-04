@@ -377,6 +377,22 @@
    * @param {*} value
    * @returns {string}
    */
+  /**
+   * A report's Sprint Reports Hub, version report and roadmap links (#3465),
+   * each only for an http(s) address.
+   * @param {{reportsHub?: string, versionReport?: string, roadmap?: string}|null} links
+   * @returns {string} HTML.
+   */
+  function _reportLinksHtml(links) {
+    const l = links && typeof links === 'object' ? links : {};
+    const items = [['reportsHub', 'Sprint Reports Hub'], ['versionReport', 'This version\'s report'], ['roadmap', 'Roadmap']]
+      .map(([key, label]) => {
+        const href = _safeHref(l[key]);
+        return href ? `<li><a href="${_escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${_escapeHtml(label)} ↗</a></li>` : '';
+      }).join('');
+    return items ? `<ul class="sprint-kaizen-links">${items}</ul>` : '';
+  }
+
   function _row(label, value) {
     if (value === undefined || value === null || value === '') return '';
     const shown = typeof value === 'object' ? JSON.stringify(value) : value;
@@ -423,13 +439,25 @@
       disjointHtml = `<div class="sprint-panel-disjoint ${ok ? 'is-ok' : 'is-conflict'}">`
         + `${ok ? 'File-disjoint' : `Not disjoint: ${_escapeHtml(Array.isArray(conflicts) ? conflicts.length : 0)} conflict(s)`}</div>`;
     }
+    // #3465: one spaced card row per field, and only for a field that has a
+    // value -- Status, Version, Mission, Constraints, Approved roles -- in
+    // place of the plain field dump. Constraints given as a list are a list.
+    const constraints = _field(summary, 'activeConstraints');
+    const constraintsHtml = Array.isArray(constraints)
+      ? (constraints.length ? `<ul class="sprint-charter-list">${constraints.map((c) => `<li>${_escapeHtml(typeof c === 'object' && c !== null ? JSON.stringify(c) : c)}</li>`).join('')}</ul>` : '')
+      : null;
+    const card = (label, body) => (body
+      ? `<div class="sprint-charter-row"><dt class="sprint-charter-label">${_escapeHtml(label)}</dt><dd class="sprint-charter-value">${body}</dd></div>`
+      : '');
+    const text = (v) => (v === undefined || v === null || v === '' ? '' : _escapeHtml(typeof v === 'object' ? JSON.stringify(v) : v));
+    const rows = card('Status', text(_field(charter, 'status')))
+      + card('Version', text(_field(summary, 'versionNumber') || _field(version, 'version_number', 'versionNumber')))
+      + card('Mission', text(_field(summary, 'mission')))
+      + card('Constraints', constraintsHtml === null ? text(constraints) : constraintsHtml)
+      + card('Approved roles', approvalItems ? `<ul class="sprint-panel-approvals">${approvalItems}</ul>` : '');
     const html = '<section class="sprint-panel sprint-charter-panel">'
       + `<div class="sprint-panel-title">${_escapeHtml(title || 'No active charter')}</div>`
-      + _row('Status', _field(charter, 'status'))
-      + _row('Version', _field(summary, 'versionNumber') || _field(version, 'version_number', 'versionNumber'))
-      + _row('Mission', _field(summary, 'mission'))
-      + _row('Constraints', _field(summary, 'activeConstraints'))
-      + (approvalItems ? `<ul class="sprint-panel-approvals">${approvalItems}</ul>` : '<div class="sprint-panel-empty">No approvals recorded</div>')
+      + (rows ? `<dl class="sprint-charter-rows">${rows}</dl>` : '<div class="sprint-panel-empty">No charter details recorded</div>')
       + disjointHtml
       + '</section>'
       + (roadmapSnapshot ? renderReleaseRoadmap(roadmapSnapshot) : '');
@@ -490,6 +518,7 @@
       + (itemHtml ? `<ul class="sprint-kaizen-items">${itemHtml}</ul>` : '<div class="sprint-panel-empty">No Kaizen items</div>')
       + (feedHtml ? `<ul class="sprint-kaizen-gate0-feed">${feedHtml}</ul>` : '')
       + reportHtml
+      + _reportLinksHtml(d.links)
       + (reportsCatalog ? renderSprintReportsCatalog({ reports: reportsCatalog }) : '')
       + '</section>';
     if (container && typeof container === 'object') container.innerHTML = html;
@@ -594,7 +623,7 @@
 
     const releaseCard = (release, open) => (
       `<details class="sprint-roadmap-release"${open ? ' open' : ''} data-version="${_escapeHtml(release.version)}">`
-      + `<summary>${_escapeHtml(release.version)} (${_escapeHtml(release.carCount === undefined ? 0 : release.carCount)} car${release.carCount === 1 ? '' : 's'})</summary>`
+      + `<summary>${_escapeHtml(release.version)} (${_escapeHtml(release.carCount === undefined ? 0 : release.carCount)} ${release.countKind === 'deliverables' ? 'deliverable' : 'car'}${release.carCount === 1 ? '' : 's'})</summary>`
       + carTable(release.version) + '</details>'
     );
 
