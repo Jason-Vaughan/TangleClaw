@@ -98,9 +98,19 @@ describe('release.yml publishes only the commit this run tested (#1551)', () => 
     assert.match(test, /^\s+uses:\s+\.\/\.github\/workflows\/test\.yml\s*$/m);
   });
 
-  it('the publishing job needs the test job', () => {
+  it('the publishing job needs both the test job and the soak job (#3488)', () => {
+    // #3488 pulled the 17 soak/chaos files out of `test` (now sharded, soak
+    // excluded, via test.yml); `soak` is the one place a release's exact
+    // commit still proves them, so publishing must depend on it too, not
+    // just `test` alone.
     assert.ok(PUBLISH, 'release.yml has no `release` job');
-    assert.match(PUBLISH, /^\s+needs:\s+(?:test|\[\s*test\s*\])\s*$/m);
+    assert.match(PUBLISH, /^\s+needs:\s+\[\s*test\s*,\s*soak\s*\]\s*$/m);
+  });
+
+  it('the soak job runs scripts/test-stage.js soak, and release needs it fresh — not a status function that defaults to green', () => {
+    const soak = code(RELEASE_JOBS.get('soak') || '');
+    assert.ok(soak, 'release.yml has no `soak` job');
+    assert.match(soak, /node scripts\/test-stage\.js soak\b/);
   });
 
   it('the publishing job has no status function that would run it after a failed test', () => {

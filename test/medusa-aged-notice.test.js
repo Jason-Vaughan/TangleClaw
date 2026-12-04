@@ -28,6 +28,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const testReset = require('../lib/store/_test-reset');
 const mx = require('../lib/medusa-exchanges');
 const watchdog = require('../lib/medusa-watchdog');
 const disposition = require('../lib/medusa-delivery-disposition');
@@ -109,8 +110,7 @@ describe('aged notices (#2086)', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-aged-notice-'));
-    store._setBasePath(tmpDir);
-    store.init();
+    testReset.fastInit(store, tmpDir);
     clock = T0;
     mx._internal.now = () => new Date(clock);
     pm = mkProject('pm');
