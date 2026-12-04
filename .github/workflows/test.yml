@@ -271,6 +271,24 @@ jobs:
         with:
           pattern: test-results-*
           merge-multiple: true
+      - name: Confirm every expected shard's report actually arrived
+        # #3488 PRR-B: a job can report success at the job level while its
+        # own upload-artifact step still failed to produce the file (a
+        # transient upload error, a step that crashed before writing junit)
+        # — the audit below only reads whatever test-results-*.xml the
+        # glob finds, so a MISSING expected report is invisible to it.
+        # scripts/require-test-reports.js names the expected set explicitly
+        # by mode and fails loudly on any gap, rather than letting the audit
+        # silently certify fewer reports than the PR actually needed.
+        # Existence only — #3563's disclosed medium test failures still
+        # produce a real test-results-medium.xml, so they pass this check
+        # and are caught (deliberately, see the dependency-result step
+        # above) by neither this nor the fail-closed check, only by
+        # `test-medium`'s own non-required status.
+        if: ${{ !cancelled() }}
+        env:
+          REPORT_MODE: ${{ needs.precheck.outputs.docs_only == 'true' && 'docs' || 'code' }}
+        run: node scripts/require-test-reports.js --mode "$REPORT_MODE"
       - name: Audit what this run did not execute
         # Fails on any skipped test that test/skip-ledger.json does not name,
         # so a new environment-gated test cannot join the not-run set

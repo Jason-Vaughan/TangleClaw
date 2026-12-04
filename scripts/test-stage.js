@@ -416,10 +416,20 @@ function sink() {
  * be pointed at another checkout and silently check this one instead would
  * be worse than one that cannot be pointed at all.
  *
+ * @param {{hygieneGuardsExists?: function(): boolean,
+ *   requireHygieneGuards?: function(): {main: function(string[], object): number}}} [io] -
+ *   Test seam for the optional hygiene-guards step (#3488 PRR-A): both
+ *   default to the real `fs.existsSync(scripts/hygiene-guards.js)` /
+ *   `require('./hygiene-guards')` when omitted, so production behavior
+ *   (`runStatic`, which calls this with no `io`) is unchanged. Lets a test
+ *   prove both the absent and the present/executed branch without ever
+ *   creating, overwriting or unlinking the real file.
  * @returns {Array<{name: string, run: function(): {ok: boolean, output: string}}>}
  */
-function staticSteps() {
+function staticSteps(io = {}) {
   const root = ROOT;
+  const hygieneGuardsExists = io.hygieneGuardsExists || (() => fs.existsSync(path.join(root, 'scripts', 'hygiene-guards.js')));
+  const requireHygieneGuards = io.requireHygieneGuards || (() => require('./hygiene-guards'));
   return [
     { name: 'syntax', run: () => syntaxCheck(trackedJs(root)) },
     {
@@ -463,10 +473,10 @@ function staticSteps() {
     // io)` contract matches every other step here: an array for argv (empty,
     // since this step asks only for pass/fail), `{stdout}` for io, exit 0
     // for pass.
-    ...(fs.existsSync(path.join(root, 'scripts', 'hygiene-guards.js')) ? [{
+    ...(hygieneGuardsExists() ? [{
       name: 'hygiene guards',
       run: () => {
-        const guards = require('./hygiene-guards');
+        const guards = requireHygieneGuards();
         const out = sink();
         const code = guards.main([], { stdout: out });
         return { ok: code === 0, output: out.text() };
@@ -625,8 +635,12 @@ function main(argv, io = {}) {
     // do real subprocess/I/O work by design.
     const files = soakFiles(path.join(root, 'test', 'tiers.json'));
     if (files.length === 0) {
-      out.write('stage soak: the ledger lists no *soak*.test.js files; nothing to run\n');
-      return 0;
+      // #3488 PRR-B: a stage that certified nothing must never report green —
+      // an empty selection used to return 0 here, which a downstream
+      // aggregate that only audits reports it actually received cannot tell
+      // apart from "ran, all passed."
+      out.write('stage soak: REFUSED: the ledger lists no *soak*.test.js files — never report a stage that certified nothing as green\n');
+      return 1;
     }
     const specPath = parsed.specPath === null ? 'stdout' : parsed.specPath;
     const nodeArgv = tierArgv('large', files, junitPath, specPath);
@@ -637,17 +651,23 @@ function main(argv, io = {}) {
   let files = tiers.loadLedger(path.join(root, 'test', 'tiers.json'))[tier];
   if (parsed.excludeSoak) files = excludeSoakFiles(files);
   if (parsed.shard) files = shardFiles(files, parsed.shard);
+  const shardLabel = parsed.shard ? `, shard ${parsed.shard.index}/${parsed.shard.total}` : '';
+  const soakLabel = parsed.excludeSoak ? ', soak excluded' : '';
   if (files.length === 0) {
-    // Never hand node an empty file list: with no files it discovers its own,
-    // which is the whole suite, not this tier.
-    out.write(`stage ${parsed.stage} (${tier}): the ledger lists no files; nothing to run\n`);
-    return 0;
+    // #3488 PRR-B: never hand node an empty file list (it would discover
+    // the whole suite, not this tier) — but a selection that certifies
+    // nothing must also never report green. A silent `return 0` here, with
+    // no junit written, is indistinguishable from "ran, all passed" to a
+    // downstream aggregate that only audits reports it actually received
+    // (a missing file, not a failing one). REFUSE loudly instead: a
+    // misconfigured --shard total, or a future ledger change that empties
+    // a tier, fails the job rather than silently certifying nothing.
+    out.write(`stage ${parsed.stage} (${tier}${shardLabel}${soakLabel}): REFUSED: the configured selection has no files to run — never report a stage that certified nothing as green\n`);
+    return 1;
   }
   const offloaded = offloadTier(tier, { root, out, err: errOut, testament: io.testament });
   if (offloaded !== null) return offloaded;
   const specPath = parsed.specPath === null ? 'stdout' : parsed.specPath;
-  const shardLabel = parsed.shard ? `, shard ${parsed.shard.index}/${parsed.shard.total}` : '';
-  const soakLabel = parsed.excludeSoak ? ', soak excluded' : '';
   const guard = GUARD_OF_TIER[tier]
     ? `, guard ${GUARD_OF_TIER[tier]}, --test-timeout=${TIMEOUT_OF_TIER[tier]}`
     : `, no spawn/exec guard, --test-timeout=${TIMEOUT_OF_TIER[tier]}`;

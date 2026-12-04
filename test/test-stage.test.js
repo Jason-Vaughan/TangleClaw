@@ -234,17 +234,47 @@ describe('#3488: soak filtering, sharding, and the soak stage', () => {
       assert.doesNotMatch(junit, /name="ran-c"/);
     });
 
-    it('the soak stage reports nothing-to-run rather than discovering the whole suite, when the ledger has no soak files', () => {
+    it('#3488 PRR-B: the soak stage REFUSES (never reports green) rather than discovering the whole suite, when the ledger has no soak files', () => {
       const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-test-stage-nosoak-'));
       try {
         fs.mkdirSync(path.join(emptyRoot, 'test'), { recursive: true });
         fs.writeFileSync(path.join(emptyRoot, 'test', 'tiers.json'), `${JSON.stringify({ small: [], medium: [], large: [] }, null, 2)}\n`);
         const out = sink();
         const code = stage.main(['soak'], { stdout: out, root: emptyRoot });
-        assert.equal(code, 0);
-        assert.match(out.text(), /the ledger lists no \*soak\*\.test\.js files; nothing to run/);
+        assert.equal(code, 1, 'a stage that certified nothing must never exit 0');
+        assert.match(out.text(), /REFUSED: the ledger lists no \*soak\*\.test\.js files/);
       } finally {
         fs.rmSync(emptyRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('#3488 PRR-B: an empty UNSHARDED tier REFUSES rather than reporting green with nothing certified', () => {
+      const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-test-stage-emptytier-'));
+      try {
+        fs.mkdirSync(path.join(emptyRoot, 'test'), { recursive: true });
+        fs.writeFileSync(path.join(emptyRoot, 'test', 'tiers.json'), `${JSON.stringify({ small: [], medium: [], large: [] }, null, 2)}\n`);
+        const out = sink();
+        const code = stage.main(['4'], { stdout: out, root: emptyRoot });
+        assert.equal(code, 1, 'an empty tier must never exit 0 — a downstream aggregate auditing only the reports it received cannot tell "certified nothing" apart from "all passed"');
+        assert.match(out.text(), /stage 4 \(medium\): REFUSED: the configured selection has no files to run/);
+      } finally {
+        fs.rmSync(emptyRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('#3488 PRR-B: a --shard total that leaves one slice empty REFUSES that slice rather than reporting green', () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-test-stage-emptyshard-'));
+      try {
+        fs.mkdirSync(path.join(root, 'test'), { recursive: true });
+        // One file: shardFiles' `i % total === index - 1` sends it to shard
+        // 1 of 2 (index 0 % 2 === 0), leaving shard 2 of 2 with nothing.
+        fs.writeFileSync(path.join(root, 'test', 'tiers.json'), `${JSON.stringify({ small: [], medium: [], large: ['test/only.test.js'] }, null, 2)}\n`);
+        const out = sink();
+        const code = stage.main(['5', '--shard', '2/2'], { stdout: out, root });
+        assert.equal(code, 1, 'a shard left empty by the split must never exit 0');
+        assert.match(out.text(), /stage 5 \(large, shard 2\/2\): REFUSED: the configured selection has no files to run/);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
       }
     });
   });
@@ -350,29 +380,38 @@ describe('stage 1: the static ring, in-process where it can be', () => {
     assert.match(r.stdout, /^stage 1 \(static\): \d+ ms, green$/m);
   });
 
-  it('#3488: the optional hygiene-guards step is absent until scripts/hygiene-guards.js exists, then appears and runs', () => {
-    assert.ok(!fs.existsSync(path.join(REPO, 'scripts', 'hygiene-guards.js')),
-      'fixture precondition: W1-C has not landed scripts/hygiene-guards.js here yet');
-    assert.deepEqual(stage.staticSteps().map((s) => s.name),
-      ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring'],
-      'absent today: this car and W1-C land with zero conflict either order');
-    // Prove the OTHER half live, without permanently adding the file W1-C
-    // owns: drop a minimal stand-in, assert the step appears and is run,
-    // then remove it so the repo is left exactly as it was.
-    const guardPath = path.join(REPO, 'scripts', 'hygiene-guards.js');
-    fs.writeFileSync(guardPath, "'use strict';\nfunction main(argv, io) { io.stdout.write('stand-in guard ran\\n'); return 0; }\nmodule.exports = { main };\n");
-    try {
-      delete require.cache[guardPath];
-      const names = stage.staticSteps().map((s) => s.name);
-      assert.deepEqual(names, ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring', 'hygiene guards']);
-      const step = stage.staticSteps().find((s) => s.name === 'hygiene guards');
-      const result = step.run();
-      assert.equal(result.ok, true);
-      assert.match(result.output, /stand-in guard ran/);
-    } finally {
-      delete require.cache[guardPath];
-      fs.rmSync(guardPath, { force: true });
+  it('#3488 PRR-A: the optional hygiene-guards step, injected — absent -> 7 steps; present -> 8th step, actually executed', () => {
+    // Both branches, proven now, purely through injection — the real
+    // scripts/hygiene-guards.js is never read, created, written or
+    // unlinked by this test either way.
+    const SEVEN_STEPS = ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring'];
+
+    const namesAbsent = stage.staticSteps({ hygieneGuardsExists: () => false }).map((s) => s.name);
+    assert.deepEqual(namesAbsent, SEVEN_STEPS, 'absent: this car and W1-C land with zero conflict either order');
+
+    const fakeMain = (argv, io) => { io.stdout.write('stand-in guard ran\n'); return 0; };
+    const stepsPresent = stage.staticSteps({ hygieneGuardsExists: () => true, requireHygieneGuards: () => ({ main: fakeMain }) });
+    assert.deepEqual(stepsPresent.map((s) => s.name), [...SEVEN_STEPS, 'hygiene guards']);
+    const result = stepsPresent.find((s) => s.name === 'hygiene guards').run();
+    assert.equal(result.ok, true);
+    assert.match(result.output, /stand-in guard ran/);
+  });
+
+  it('#3488 PRR-A: the hygiene-guards step\'s production defaults match the real checkout\'s actual state, whichever it is', () => {
+    // No hard precondition either way: reads whatever is actually true of
+    // this checkout right now and asserts the matching behavior, so this
+    // keeps passing before AND after W1-C lands the real file — unlike a
+    // test that hard-asserts one state, which breaks the moment the other
+    // becomes true.
+    const reallyExists = fs.existsSync(path.join(REPO, 'scripts', 'hygiene-guards.js'));
+    const names = stage.staticSteps().map((s) => s.name); // real defaults — no injection
+    if (!reallyExists) {
+      assert.deepEqual(names, ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring']);
+      return;
     }
+    assert.ok(names.includes('hygiene guards'), 'the real file exists, so the real step must appear');
+    const result = stage.staticSteps().find((s) => s.name === 'hygiene guards').run();
+    assert.equal(typeof result.ok, 'boolean', 'must execute the REAL exported contract, not skip it');
   });
 });
 
@@ -447,11 +486,11 @@ describe('fine', () => { it('passes', () => {}); });
     assert.match(out.text(), /^RED: the report carries 1 failure element/m);
   });
 
-  it('runs nothing for an empty tier rather than letting node discover its own files', () => {
+  it('#3488 PRR-B: REFUSES an empty tier rather than letting node discover its own files or reporting green with nothing certified', () => {
     const out = sink();
     const code = stage.main(['4', '--junit', path.join(root, 'stage4.xml')], { stdout: out, root });
-    assert.equal(code, 0);
-    assert.equal(out.text(), 'stage 4 (medium): the ledger lists no files; nothing to run\n');
+    assert.equal(code, 1);
+    assert.equal(out.text(), 'stage 4 (medium): REFUSED: the configured selection has no files to run — never report a stage that certified nothing as green\n');
     assert.equal(fs.existsSync(path.join(root, 'stage4.xml')), false);
   });
 
