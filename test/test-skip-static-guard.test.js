@@ -220,6 +220,79 @@ describe('realCommentTextByLine — PRR-A/PRR-B Round 4: keyword-led regex liter
   });
 });
 
+describe('realCommentTextByLine — PRR Round 4/5: restricted-production ASI across comments and every JS line-terminator code point', () => {
+  const byLine = (text) => guard.realCommentTextByLine(text);
+  const has = (map, line, expectComment) => assert.equal(map.has(line), expectComment);
+
+  it('return, then a block comment WITH an embedded line terminator, is still an ASI boundary (the character right after the comment is not itself one)', () => {
+    has(byLine("function f() {\n  return /*\n*/ {}\n  /[//] #930/.test('x');\n}"), 4, false);
+  });
+  it('return, then a line comment, then a newline, is still an ASI boundary', () => {
+    has(byLine("function f() {\n  return //x\n  {}\n  /[//] #931/.test('x');\n}"), 4, false);
+  });
+  it('return, then a SAME-LINE block comment with NO embedded line terminator, is NOT an ASI boundary — the operand still follows on this line', () => {
+    assert.equal(byLine('function f() { return /* x */ {} ; } // #932 real').get(1), '// #932 real');
+  });
+  it('yield, then a block comment WITH an embedded line terminator, is still an ASI boundary', () => {
+    has(byLine("function* g() {\n  yield /*\n*/ {}\n  /[//] #933/.test('x');\n}"), 4, false);
+  });
+  it('return, then a bare CR, is still an ASI boundary (not just LF)', () => {
+    has(byLine('function f() { return\r{}\r/[//] #934/.test(\'x\'); }'), 1, false);
+  });
+  it('throw never gets ASI treatment — a line terminator right after it is itself invalid JS, so the operand is unconditionally same-line', () => {
+    has(byLine("function f() { throw /[//] #936/; }"), 1, false);
+  });
+});
+
+describe('realCommentTextByLine — PRR Round 5: export default function/class is a declaration, sequence-bound to export -> default -> async -> function|class', () => {
+  const byLine = (text) => guard.realCommentTextByLine(text);
+  const has = (map, line, expectComment) => assert.equal(map.has(line), expectComment);
+
+  it('export default anonymous function is a declaration', () => {
+    has(byLine("export default function() {}\n/[//] #940/.test('x');"), 2, false);
+  });
+  it('export default named function is a declaration', () => {
+    has(byLine("export default function foo() {}\n/[//] #941/.test('x');"), 2, false);
+  });
+  it('export default async function is a declaration', () => {
+    has(byLine("export default async function() {}\n/[//] #942/.test('x');"), 2, false);
+  });
+  it('export default anonymous class is a declaration', () => {
+    has(byLine("export default class {}\n/[//] #943/.test('x');"), 2, false);
+  });
+  it('export default named class is a declaration', () => {
+    has(byLine("export default class Foo {}\n/[//] #944/.test('x');"), 2, false);
+  });
+  it('a comment between default and function does not break the sequence', () => {
+    has(byLine("export default /* c */ function() {}\n/[//] #966/.test('x');"), 2, false);
+  });
+  it('a comment between async and function does not break the sequence', () => {
+    has(byLine("export default async /* c */ function() {}\n/[//] #968/.test('x');"), 2, false);
+  });
+  it('a real comment after an export-default declaration is still correctly recognized', () => {
+    assert.equal(byLine('export default function() {}\n// #969 real').get(2), '// #969 real');
+  });
+
+  it('a switch default case label does not arm the sequence — no export in sight', () => {
+    assert.equal(byLine('switch (x) { default: function f(){}; break; }\nconst z = a/b; // #970 real').get(2), '// #970 real');
+  });
+  it('an object property named default does not arm the sequence — a value, not export-default', () => {
+    assert.equal(byLine('const o = {default: function(){}};\nconst z = a/b; // #971 real').get(2), '// #971 real');
+  });
+  it('a parenthesized export-default function expression is correctly division-eligible, not a declaration', () => {
+    assert.equal(byLine('export default (function() {}) / 2; // #972 real').get(1), '// #972 real');
+  });
+  it('export default of an arbitrary expression leaves a LATER, unrelated function declaration unaffected', () => {
+    assert.equal(byLine('export default 1;\nconst f = function() {} / 2; // #973 real').get(2), '// #973 real');
+  });
+  it('export {x as default} does not arm the sequence for a later unrelated function', () => {
+    has(byLine("const x = 1;\nexport {x as default};\nfunction f() {}\n/[//] #974/.test('x');"), 4, false);
+  });
+  it('a plain identifier merely starting with "default" is never matched', () => {
+    assert.equal(byLine('const default_ = 1;\nconst f = function() {} / 2; // #977 real').get(2), '// #977 real');
+  });
+});
+
 describe('violationsIn', () => {
   it('PRR-A/PRR-B Round 4: a return-keyword regex literal\'s character-class spoof no longer evades an un-ledgered it.skip that follows', () => {
     const text = "function f() {\n  return /[//] #123/;\n  it.skip('x', () => {});\n}";
@@ -243,6 +316,24 @@ describe('violationsIn', () => {
     const text = "class A extends /[//] #123/ {}\nit.skip('x', () => {});";
     const masked = require('../scripts/_require-graph').mask(text);
     assert.deepEqual(guard.violationsIn(text, masked), [{ line: 2, kind: 'it.skip' }]);
+  });
+
+  it('PRR Round 4: a return-ASI-then-comment bypass no longer evades an un-ledgered it.skip that follows', () => {
+    const text = "function f() {\n  return /*\n*/ {}\n  /[//] #930/.test('x');\n  it.skip('x', () => {});\n}";
+    const masked = require('../scripts/_require-graph').mask(text);
+    assert.deepEqual(guard.violationsIn(text, masked), [{ line: 5, kind: 'it.skip' }]);
+  });
+
+  it('PRR Round 5: an export-default function declaration bypass no longer evades an un-ledgered it.skip that follows', () => {
+    const text = "export default function() {}\n/[//] #940/.test('x');\nit.skip('x', () => {});";
+    const masked = require('../scripts/_require-graph').mask(text);
+    assert.deepEqual(guard.violationsIn(text, masked), [{ line: 3, kind: 'it.skip' }]);
+  });
+
+  it('PRR Round 5: a semicolon immediately before an unrelated function declaration does not open a bypass (OPERAND_PUNCT/dedicated-branch regression)', () => {
+    const text = "x;\nfunction f() {}\n/[//] #999/.test('x');\nit.skip('x', () => {});";
+    const masked = require('../scripts/_require-graph').mask(text);
+    assert.deepEqual(guard.violationsIn(text, masked), [{ line: 4, kind: 'it.skip' }]);
   });
 
   it('PRR-A Round 3, #3490: an un-ledgered .skip spoofing a fake annotation inside its own string argument is still flagged', () => {
