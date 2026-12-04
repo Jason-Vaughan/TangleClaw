@@ -45,7 +45,19 @@ describe('tmux-sandbox start() failure path', () => {
     let capturedPid = null;
     let capturedSocket = null;
     let capturedProbeSession = null;
+    // start()'s own catch requests this root's removal; recorded rather
+    // than acted on, so the socket inside it stays reachable for THIS
+    // test's own finally to attempt cleanup through -- otherwise, by the
+    // time any caller regains control from start(), the real removal has
+    // already run, and no socket-based cleanup (session-kill or
+    // kill-server) could ever reach a server whose root is already gone.
+    // A raw-pid signal could reach it even then, but not safely (pid
+    // reuse): this keeps the fallback socket-based instead.
+    let deferredRemoveRoot = null;
     const sandbox = createTmuxSandbox({
+      removeFailedStartRoot(p) {
+        deferredRemoveRoot = p;
+      },
       realpathSync(p) {
         // The real flow's first realpathSync call receives the probed
         // socket path, with the real session (and its exec'd `sleep 600`
@@ -86,32 +98,43 @@ describe('tmux-sandbox start() failure path', () => {
 
       assert.ok(Number.isInteger(capturedPid) && capturedPid > 0, 'the live child pid was captured before the forced failure');
 
+      // start() asked to remove exactly the root its own socket lives
+      // under -- not some other path, and not nothing. Resolved on both
+      // sides: mkdtempSync's raw path and tmux's own reported socket path
+      // can disagree only on a symlinked /tmp (e.g. macOS's /private/tmp),
+      // never on which directory they actually name.
+      const expectedRoot = path.dirname(path.dirname(capturedSocket));
+      assert.equal(fs.realpathSync(deferredRemoveRoot), expectedRoot, 'the deferred removal request names the socket\'s own root');
+
       // Bounded poll, not an immediate single check: kill-session returning
-      // does not guarantee the kernel has reaped the child yet.
+      // does not guarantee the kernel has reaped the child yet. If the
+      // production fix is working, the real kill already ran inside
+      // start()'s own catch, before it ever reached removeFailedStartRoot
+      // -- this observes that, unaffected by the root removal being
+      // deferred below.
       assert.ok(await pollDead(capturedPid, 2000),
         'the backgrounded sleep 600 child must actually be dead, not merely unreachable');
 
       assert.equal(process.env.TMUX, saved.TMUX, 'TMUX is restored to its pre-call value');
       assert.equal(process.env.TMUX_TMPDIR, saved.TMUX_TMPDIR, 'TMUX_TMPDIR is restored to its pre-call value');
-
-      // The captured socket lives at <root>/tmux-<uid>/<name>; its root is
-      // the mkdtemp directory start() created and must be gone too.
-      const root = path.dirname(path.dirname(capturedSocket));
-      assert.equal(fs.existsSync(root), false, 'the temp root is removed even though start() failed');
     } finally {
-      // Best-effort, always: if the assertions above ever run against a
-      // broken fix (the child is NOT actually dead), this test must not
-      // itself leak the real child/session it created to force the
-      // failure -- but only by an identity already proven its own above.
-      // Never kill-server: an explicit-socket exact-session kill is safe
-      // even in the pathological case this socket was never private.
-      if (capturedPid) {
-        let alive = true;
-        try { process.kill(capturedPid, 0); } catch { alive = false; }
-        if (alive) { try { process.kill(capturedPid, 'SIGKILL'); } catch { /* already gone */ } }
-      }
+      // The real removal was deferred above specifically so the socket is
+      // still reachable here: an exact-session kill through it, by the
+      // identity the single-record capture already proved was ours --
+      // never kill-server, never a signal by pid (a liveness probe only
+      // proves SOME process exists at that pid right now, not that it is
+      // still the one this test captured; the OS is free to reuse a dead
+      // child's pid for an unrelated process before this block runs).
+      // This is a genuine safety net, not a decorative one: if the
+      // production fix is broken, this is what actually cleans up the
+      // orphan, because the socket has not yet been deleted out from
+      // under it.
       if (capturedSocket && capturedProbeSession) {
         try { execFileSync('tmux', ['-S', capturedSocket, 'kill-session', '-t', `=${capturedProbeSession}`], { stdio: 'ignore', timeout: 10000 }); } catch { /* already gone */ }
+      }
+      if (deferredRemoveRoot) {
+        fs.rmSync(deferredRemoveRoot, { recursive: true, force: true });
+        assert.equal(fs.existsSync(deferredRemoveRoot), false, 'the temp root is removed once this test completes its own deferred cleanup');
       }
     }
   });

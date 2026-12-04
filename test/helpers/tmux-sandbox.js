@@ -44,10 +44,16 @@ const START_TIMEOUT_MS = 10000;
 /**
  * Create a sandbox controller. Call `start()` once in the file's `before`
  * and `stop()` once in its `after`; nothing here runs until `start()` does.
- * @param {{realpathSync?: (p: string) => string}} [deps] - test-only override
- *   for `fs.realpathSync` (default: the real one). Exists so a test can force
- *   `start()`'s own post-probe verification to fail without faking anything
- *   else, to prove the failure path cleans up a session it already started.
+ * @param {{realpathSync?: (p: string) => string, removeFailedStartRoot?: (p: string) => void}} [deps] -
+ *   test-only overrides. `realpathSync` (default: the real one) exists so a
+ *   test can force `start()`'s own post-probe verification to fail without
+ *   faking anything else, to prove the failure path cleans up a session it
+ *   already started. `removeFailedStartRoot` (default: the real, immediate
+ *   `fs.rmSync(root, {recursive:true,force:true})`) is called ONLY from
+ *   `start()`'s own catch, on the path that already failed; a test may defer
+ *   the real removal (recording the request instead of acting on it) to
+ *   keep the root/socket reachable long enough to attempt its own cleanup
+ *   through it, before performing the real removal itself.
  * @returns {{
  *   start: () => void,
  *   stop: () => void,
@@ -58,6 +64,7 @@ const START_TIMEOUT_MS = 10000;
  */
 function createTmuxSandbox(deps = {}) {
   const realpathSync = deps.realpathSync || fs.realpathSync;
+  const removeFailedStartRoot = deps.removeFailedStartRoot || ((p) => fs.rmSync(p, { recursive: true, force: true }));
   const saved = { TMUX: process.env.TMUX, TMUX_TMPDIR: process.env.TMUX_TMPDIR };
   let root = null;
   let socket = null;
@@ -121,7 +128,7 @@ function createTmuxSandbox(deps = {}) {
       }
       if (saved.TMUX === undefined) delete process.env.TMUX; else process.env.TMUX = saved.TMUX;
       if (saved.TMUX_TMPDIR === undefined) delete process.env.TMUX_TMPDIR; else process.env.TMUX_TMPDIR = saved.TMUX_TMPDIR;
-      if (root) fs.rmSync(root, { recursive: true, force: true });
+      if (root) removeFailedStartRoot(root);
       root = null;
       throw err;
     }
