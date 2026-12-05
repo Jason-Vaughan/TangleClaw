@@ -366,13 +366,16 @@ describe('suite-evidence — namespace and mode inference (#3573)', () => {
   it('isInArtifactNamespace: the retired legacy name and every real shard name are in; an unrelated name is not', () => {
     assert.equal(suite.isInArtifactNamespace(suite.LEGACY_ARTIFACT_NAME), true);
     for (const name of [SMALL, MEDIUM, LARGE1, LARGE2, RECORDS]) assert.equal(suite.isInArtifactNamespace(name), true, name);
-    for (const name of ['coverage-report', 'lint-results', 'test-results-report-coverage-but-not-shaped-right', '']) {
-      // The last of these DOES start with a prefix of 'test-results-' only if
-      // it is actually that literal prefix; verify the boundary precisely below too.
-      if (!name.startsWith('test-results-') && name !== 'test-results') assert.equal(suite.isInArtifactNamespace(name), false, name);
+    // Genuinely outside the namespace -- neither the exact legacy name nor
+    // any 'test-results-'-prefixed name.
+    for (const name of ['coverage-report', 'lint-results', '']) {
+      assert.equal(suite.isInArtifactNamespace(name), false, name);
     }
-    assert.equal(suite.isInArtifactNamespace('coverage-report'), false);
-    assert.equal(suite.isInArtifactNamespace('lint-results'), false);
+    // #3573 post-merge finding 4 (previously a misleading, no-op case): this
+    // name genuinely DOES start with 'test-results-', so it IS in-namespace
+    // per the real prefix rule -- asserted explicitly as true, never
+    // silently skipped behind a predicate that happened to exclude it.
+    assert.equal(suite.isInArtifactNamespace('test-results-report-coverage-but-not-shaped-right'), true);
   });
 
   it('isInArtifactNamespace: the bare legacy name does not itself satisfy the prefixed-shard check (the boundary the trailing hyphen exists for)', () => {
@@ -428,6 +431,10 @@ describe('suite-evidence — ci mode writes the merged report when every fact ho
       ['base_branch', 'main'], ['base_tip', BASE_TIP], ['ledger_sha256', evidence.readLedger(path.join(r.dir, 'skip-ledger.json'))],
       ['mode', 'code'], ['shard_artifact_names', `${SMALL},${MEDIUM},${LARGE1},${LARGE2}`],
       ['shard_artifact_ids', `${SHARD_IDS[SMALL]},${SHARD_IDS[MEDIUM]},${SHARD_IDS[LARGE1]},${SHARD_IDS[LARGE2]}`],
+      // #3573 post-merge: medium is green in this fixture, so the explicit
+      // zero/no-exemption form is what a downstream consumer must see --
+      // never an omitted property standing in for an inferred zero.
+      ['exempt_red_policy', suite.EXEMPTION_POLICY], ['exempt_red_source', MEDIUM], ['exempt_red_fail', '0'], ['exempt_red_cancelled', '0'],
       ['complement_entries_ran', '1'], ['complement_entries_total', '1'], ['read_at', NOW]
     ]) {
       assert.ok(merged.includes(`<property name="${name}" value="${value}"/>`), `property ${name}=${value}`);
@@ -437,7 +444,32 @@ describe('suite-evidence — ci mode writes the merged report when every fact ho
     const verdict = results.reconcileText(merged);
     assert.equal(verdict.ok, true, results.formatReconciliation(verdict));
     const shardTotal = SMALL_SUMMARY.tests + MEDIUM_SUMMARY.tests + LARGE1_SUMMARY.tests + LARGE2_SUMMARY.tests;
-    assert.equal(verdict.canonical, shardTotal + COMPLEMENT_SUMMARY.tests);
+    const expectedTotal = shardTotal + COMPLEMENT_SUMMARY.tests;
+    assert.equal(verdict.canonical, expectedTotal);
+    // Restored (#3573 post-merge finding 3): the skip-audit walker's own
+    // reader must count the identical total the reconciler does -- a
+    // regression here would mean the two real consumers of this file
+    // disagree about how many leaves it carries.
+    assert.equal(results.parseJunit(merged).total, expectedTotal);
+  });
+
+  it('medium red emits the real exemption (fail/cancelled matching its own disclosed count exactly)', async (t) => {
+    const mediumRedSummary = { ...MEDIUM_RED_SUMMARY };
+    const r = await run(t, { shardXml: { [MEDIUM]: MEDIUM_RED_XML } });
+    const merged = fs.readFileSync(r.junitPath, 'utf8');
+    assert.ok(merged.includes(`<property name="exempt_red_policy" value="${suite.EXEMPTION_POLICY}"/>`));
+    assert.ok(merged.includes(`<property name="exempt_red_source" value="${MEDIUM}"/>`));
+    assert.ok(merged.includes(`<property name="exempt_red_fail" value="${mediumRedSummary.fail}"/>`));
+    assert.ok(merged.includes(`<property name="exempt_red_cancelled" value="${mediumRedSummary.cancelled}"/>`));
+  });
+
+  it('docs mode emits the explicit no-exemption form (source "none", fail/cancelled "0")', async (t) => {
+    const r = await run(t, { artifacts: DOCS_ARTIFACTS });
+    const merged = fs.readFileSync(r.junitPath, 'utf8');
+    assert.ok(merged.includes(`<property name="exempt_red_policy" value="${suite.EXEMPTION_POLICY}"/>`));
+    assert.ok(merged.includes(`<property name="exempt_red_source" value="${suite.EXEMPTION_SOURCE_NONE}"/>`));
+    assert.ok(merged.includes('<property name="exempt_red_fail" value="0"/>'));
+    assert.ok(merged.includes('<property name="exempt_red_cancelled" value="0"/>'));
   });
 
   it('says what it did: each fact as it held, the downloads, the complement, and where the report is', async (t) => {

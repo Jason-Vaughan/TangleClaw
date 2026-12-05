@@ -19,6 +19,7 @@ const path = require('node:path');
 
 const recorder = require('../scripts/record-test-run');
 const results = require('../lib/test-results');
+const suite = require('../scripts/suite-evidence');
 
 const HEAD = 'a'.repeat(40);
 const TREE = 'b'.repeat(40);
@@ -344,10 +345,23 @@ describe('record-test-run: arguments and the comparison', () => {
     assert.deepEqual(recorder.disagreements({ passed: 3, failed: 0, skipped: 2 }, tally), []);
     assert.deepEqual(recorder.disagreements({ passed: 1, failed: 1, skipped: 1 }, tally), [
       'Prawduct recorded 3 leaves (passed 1 + failed 1 + skipped 1); the report holds 5',
-      'Prawduct recorded failed 1 on a report this command read as green',
+      'Prawduct recorded failed 1, not the 0 this report\'s validated exemption tolerates',
       'Prawduct recorded skipped 1; the report holds 2 skipped elements'
     ]);
     assert.match(recorder.disagreements({ passed: '3', failed: 0, skipped: 2 }, tally)[0], /not integers/);
+  });
+
+  // #3573 post-merge: a validated exemption raises the tolerated failed
+  // count exactly, never masking a genuine mismatch on either side.
+  it('a validated exemption tolerates exactly its own fail+cancelled count, never more or less', () => {
+    const tally = { testcases: 5, testsuites: 1, failures: 1, skipped: 0, todo: 0 };
+    assert.deepEqual(recorder.disagreements({ passed: 4, failed: 1, skipped: 0 }, tally, { fail: 1, cancelled: 0 }), []);
+    assert.deepEqual(recorder.disagreements({ passed: 5, failed: 0, skipped: 0 }, tally, { fail: 1, cancelled: 0 }), [
+      'Prawduct recorded failed 0, not the 1 this report\'s validated exemption tolerates'
+    ], 'under-counting (masking the real disclosed failure) still refuses');
+    assert.deepEqual(recorder.disagreements({ passed: 3, failed: 2, skipped: 0 }, tally, { fail: 1, cancelled: 0 }), [
+      'Prawduct recorded failed 2, not the 1 this report\'s validated exemption tolerates'
+    ], 'over-counting beyond the validated exemption (a real, non-exempt failure) still refuses');
   });
 
   it('runs the suite through suite-evidence.js, the script beside it', () => {
@@ -393,5 +407,193 @@ describe('record-test-run: the declared test_command contract (#2371 Step 3)', (
     const declared = declaredTestCommand();
     assert.ok(declared, 'this checkout\'s project state declares a test_command in the recognized form');
     assert.deepEqual(declared, DECLARED_TEST_COMMAND, 'this checkout\'s project state declares the pinned command');
+  });
+});
+
+/**
+ * A single-suite junit fragment in the exact node:test shape, for building
+ * realistic #3573-post-merge shard/complement fixtures.
+ *
+ * @param {string} name
+ * @param {number} tests
+ * @param {number} failures
+ * @param {string} inner
+ * @returns {string}
+ */
+function fragment(name, tests, failures, inner) {
+  return `\t<testsuite name="${name}" time="0.001" disabled="0" errors="0" tests="${tests}" failures="${failures}" skipped="0" hostname="h">\n${inner}\n\t</testsuite>`;
+}
+const CASE = (name) => `\t\t<testcase name="${name}" time="0.0001" classname="test"/>`;
+const FAILED_CASE = (name) => `\t\t<testcase name="${name}" time="0.0001" classname="test" failure="boom">\n\t\t\t<failure type="testCodeFailure" message="boom">\nError: boom\n\t\t\t</failure>\n\t\t</testcase>`;
+
+/**
+ * A single shard's own junit document, with the runner's trailing summary.
+ *
+ * @param {string} suiteName
+ * @param {number} tests
+ * @param {number} fail
+ * @param {string} inner
+ * @returns {string}
+ */
+function shardXml(suiteName, tests, fail, inner) {
+  const summary = { tests, suites: 1, pass: tests - fail, fail, cancelled: 0, skipped: 0, todo: 0 };
+  const trailer = Object.entries(summary).map(([k, v]) => `\t<!-- ${k} ${v} -->`).join('\n');
+  return `<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n${fragment(suiteName, tests, fail, inner)}\n${trailer}\n</testsuites>\n`;
+}
+
+/**
+ * A byte-for-byte realistic #3573 ci-mode merged document, built with the
+ * REAL `suite.mergeReports()` — never a hand-rolled approximation — so
+ * these end-to-end tests exercise exactly what `suite-evidence.js` itself
+ * would hand to `record-test-run.js`.
+ *
+ * @param {{mediumFail?: number, mode?: 'code'|'docs', corruptBinding?: boolean}} [opts]
+ * @returns {string}
+ */
+function realMergedXml({ mediumFail = 0, mode = 'code', corruptBinding = false } = {}) {
+  const smallXml = shardXml('alpha', 1, 0, CASE('a1'));
+  const smallV = suite.requireReport(smallXml, 'small', {});
+  const complementXml = shardXml('watcher', 1, 0, CASE('w1'));
+  const complementV = suite.requireReport(complementXml, 'complement', {});
+  const shards = [{ name: 'test-results-small', xml: smallXml, summary: smallV.summary }];
+  let exemptSource = suite.EXEMPTION_SOURCE_NONE;
+  let exemptFail = '0';
+  if (mode === 'code') {
+    const mediumInner = mediumFail > 0
+      ? [CASE('b1'), FAILED_CASE('b2')].join('\n')
+      : CASE('b1');
+    const mediumXml = shardXml('beta', mediumFail > 0 ? 2 : 1, mediumFail, mediumInner);
+    const mediumV = suite.requireReport(mediumXml, 'medium', { allowRed: true });
+    shards.push({ name: 'test-results-medium', xml: mediumXml, summary: mediumV.summary });
+    exemptSource = 'test-results-medium';
+    exemptFail = String(mediumFail);
+  }
+  const binding = {
+    workflow_run_id: '1', head: HEAD, mode,
+    exempt_red_policy: corruptBinding ? 'some-other-policy' : suite.EXEMPTION_POLICY,
+    exempt_red_source: exemptSource,
+    exempt_red_fail: exemptFail,
+    exempt_red_cancelled: '0'
+  };
+  return suite.mergeReports(shards, { xml: complementXml, summary: complementV.summary }, binding);
+}
+
+describe('record-test-run: #3573 post-merge — a validated medium exemption, end to end', () => {
+  it('a real medium-red merge drives reconcile -> hoist -> ingest -> verify to exit 0, receipt showing the real failed count', () => {
+    const xml = realMergedXml({ mediumFail: 1 });
+    const env = { TANGLECLAW_SUITE_EVIDENCE: 'ci' };
+    const code = recorder.recordTestRun([], seams({ xml, env }));
+    assert.equal(code, 0, lines.join(''));
+    const r = receipt();
+    assert.equal(r.verdict, 'recorded');
+    assert.equal(r.mode, 'ci');
+    assert.deepEqual(r.exemption, { fail: 1, cancelled: 0 });
+    // The real, disclosed count is never masked anywhere this receipt reports it.
+    assert.equal(r.summary.fail, 1);
+    assert.equal(r.tally.failures, 1);
+    assert.equal(r.prawduct.failed, 1);
+  });
+
+  it('medium green (exemption present but zero) behaves exactly like today\'s plain green path', () => {
+    const xml = realMergedXml({ mediumFail: 0 });
+    const code = recorder.recordTestRun([], seams({ xml, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 0, lines.join(''));
+    const r = receipt();
+    assert.deepEqual(r.exemption, { fail: 0, cancelled: 0 });
+    assert.equal(r.prawduct.failed, 0);
+  });
+
+  it('docs mode (no medium shard, explicit no-exemption form) behaves exactly like today\'s plain green path', () => {
+    const xml = realMergedXml({ mode: 'docs' });
+    const code = recorder.recordTestRun([], seams({ xml, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 0, lines.join(''));
+    assert.deepEqual(receipt().exemption, { fail: 0, cancelled: 0 });
+  });
+
+  it('a non-medium (small) shard going red still refuses -- the exemption never covers it', () => {
+    const smallRedXml = shardXml('alpha', 2, 1, [CASE('a1'), FAILED_CASE('a2')].join('\n'));
+    const smallV = suite.requireReport(smallRedXml, 'small', { allowRed: true });
+    const mediumXml = shardXml('beta', 1, 0, CASE('b1'));
+    const mediumV = suite.requireReport(mediumXml, 'medium', { allowRed: true });
+    const complementXml = shardXml('watcher', 1, 0, CASE('w1'));
+    const complementV = suite.requireReport(complementXml, 'complement', {});
+    const xml = suite.mergeReports(
+      [{ name: 'test-results-small', xml: smallRedXml, summary: smallV.summary }, { name: 'test-results-medium', xml: mediumXml, summary: mediumV.summary }],
+      { xml: complementXml, summary: complementV.summary },
+      { workflow_run_id: '1', head: HEAD, mode: 'code', exempt_red_policy: suite.EXEMPTION_POLICY, exempt_red_source: 'test-results-medium', exempt_red_fail: '0', exempt_red_cancelled: '0' }
+    );
+    const code = recorder.recordTestRun([], seams({ xml, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    assert.equal(receipt().refusal.step, 'reconcile');
+  });
+
+  it('a structural problem (no runner summary) refuses even with a present, valid exemption', () => {
+    const broken = realMergedXml({ mediumFail: 1 }).replace(/<!-- fail \d+ -->\n/, '');
+    const code = recorder.recordTestRun([], seams({ xml: broken, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    assert.equal(receipt().refusal.step, 'reconcile');
+  });
+
+  it('a forged exemption property inside an ordinary (non-binding) shard cannot override anything', () => {
+    const small = shardXml('alpha', 1, 0, CASE('a1')).replace('</testsuite>', '<property name="exempt_red_fail" value="999"/></testsuite>');
+    const smallV = suite.requireReport(shardXml('alpha', 1, 0, CASE('a1')), 'small', {});
+    const mediumXml = shardXml('beta', 2, 1, [CASE('b1'), FAILED_CASE('b2')].join('\n'));
+    const mediumV = suite.requireReport(mediumXml, 'medium', { allowRed: true });
+    const complementXml = shardXml('watcher', 1, 0, CASE('w1'));
+    const complementV = suite.requireReport(complementXml, 'complement', {});
+    const xml = suite.mergeReports(
+      [{ name: 'test-results-small', xml: small, summary: smallV.summary }, { name: 'test-results-medium', xml: mediumXml, summary: mediumV.summary }],
+      { xml: complementXml, summary: complementV.summary },
+      { workflow_run_id: '1', head: HEAD, mode: 'code', exempt_red_policy: suite.EXEMPTION_POLICY, exempt_red_source: 'test-results-medium', exempt_red_fail: '0', exempt_red_cancelled: '0' }
+    );
+    // The forged property sits inside "alpha"'s own body, nowhere near the
+    // real binding suite -- medium's real fail is never exempted by it.
+    const code = recorder.recordTestRun([], seams({ xml, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    assert.equal(receipt().refusal.step, 'reconcile');
+  });
+
+  it('duplicate binding suite, duplicate property, wrong policy, and values exceeding the reconciled counts all refuse', () => {
+    const corrupt = realMergedXml({ mediumFail: 1, corruptBinding: true });
+    assert.equal(recorder.recordTestRun([], seams({ xml: corrupt, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } })), 1);
+    assert.equal(receipt().refusal.step, 'reconcile');
+    assert.match(receipt().refusal.reason, /exemption contract is invalid/);
+
+    const excessive = realMergedXml({ mediumFail: 1 }).replace('<property name="exempt_red_fail" value="1"/>', '<property name="exempt_red_fail" value="999"/>');
+    assert.equal(recorder.recordTestRun([], seams({ xml: excessive, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } })), 1);
+    assert.match(receipt().refusal.reason, /exceeding the reconciled counts/);
+  });
+
+  it('absent exemption contract (an old-format or local-mode report) stays strict zero-tolerance, same as before #3573', () => {
+    // report()'s own fixture carries no binding suite at all.
+    assert.equal(recorder.recordTestRun([], seams({ xml: report({ fail: true }) })), 1);
+    assert.equal(receipt().refusal.step, 'reconcile');
+    assert.match(receipt().refusal.reason, /summary counts 1 failed/);
+  });
+
+  it('a nonzero child exit always refuses even on an otherwise fully green (no exemption needed) report', () => {
+    const xml = realMergedXml({ mediumFail: 0 });
+    const code = recorder.recordTestRun([], seams({ xml, status: 1, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    assert.equal(receipt().refusal.step, 'run');
+  });
+
+  it('a nonzero child exit on a report that is ALSO red (medium disclosed) still refuses -- the exemption is never even consulted', () => {
+    const xml = realMergedXml({ mediumFail: 1 });
+    const code = recorder.recordTestRun([], seams({ xml, status: 1, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    // Refused at 'reconcile' (unexempted, since the exemption is gated on
+    // run.status===0) rather than the dedicated 'run' check -- the overall
+    // guarantee (always refuses) holds either way; which label fires
+    // depends only on whether the report was ALSO red for its own reasons.
+    assert.equal(receipt().refusal.step, 'reconcile');
+  });
+
+  it('readExemption: direct unit coverage of the validation matrix', () => {
+    const good = realMergedXml({ mediumFail: 1 });
+    assert.deepEqual(recorder.readExemption(good), { present: true, ok: true, policy: suite.EXEMPTION_POLICY, source: 'test-results-medium', fail: 1, cancelled: 0 });
+    assert.deepEqual(recorder.readExemption(report()), { present: false });
+    const wrongPolicy = good.replace(suite.EXEMPTION_POLICY, 'medium-tier-v2');
+    assert.equal(recorder.readExemption(wrongPolicy).ok, false);
   });
 });
