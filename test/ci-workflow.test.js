@@ -385,23 +385,72 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     return body.join('\n');
   }
 
+  /** Shell control separators after which an unquoted `#` also starts a comment (#3593 PRR-B round 2). */
+  const SHELL_SEPARATOR_CHARS = new Set([';', '|', '&', '(', ')']);
+
+  /**
+   * Strip a trailing shell comment from one line of `run:` content -- a
+   * `#` is a comment only when it is UNQUOTED, UNESCAPED, and sits at the
+   * start of a shell token: line start, after whitespace, or after a
+   * control separator (`; | & ( )`). Inside single/double quotes it is
+   * literal text (`'# --base x'`); escaped with a backslash outside
+   * quotes it is literal too (`foo\#bar`); embedded mid-word (`foo#bar`)
+   * it is neither a comment nor a token boundary, so scanning continues
+   * past it rather than truncating (#3593 PRR-B round 2). Quote/escape
+   * state is tracked per line only, never carried across a line break.
+   * @param {string} line
+   * @returns {string}
+   */
+  function stripShellComment(line) {
+    let inSingle = false;
+    let inDouble = false;
+    let escapeNext = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (escapeNext) {
+        escapeNext = false;
+        continue;
+      }
+      if (ch === '\\' && !inSingle) {
+        escapeNext = true;
+        continue;
+      }
+      if (ch === "'" && !inDouble) {
+        inSingle = !inSingle;
+        continue;
+      }
+      if (ch === '"' && !inSingle) {
+        inDouble = !inDouble;
+        continue;
+      }
+      if (ch === '#' && !inSingle && !inDouble) {
+        const prevChar = i === 0 ? null : line[i - 1];
+        const atTokenStart = prevChar === null || /\s/.test(prevChar) || SHELL_SEPARATOR_CHARS.has(prevChar);
+        if (atTokenStart) return line.slice(0, i);
+      }
+    }
+    return line;
+  }
+
   /**
    * Whether `step` actually RUNS a comparison against an unquoted `--base`
    * option -- never a bare `BASE_SHA` mention (an env reference or a
    * comment is not proof anything compares against it, #3593 PRR-B gap 1)
    * and never `--base` sitting inside a quoted string literal (e.g.
-   * `echo "--base"`, where it is argument text, not a flag), and never a
-   * mention in the step's `name:`/`env:`/elsewhere that isn't actually run.
-   * Quoted string CONTENTS are blanked out first, so only a `--base` token
-   * that survives outside every quoted span, within the isolated `run:`
-   * content specifically, counts.
+   * `echo "--base"`, where it is argument text, not a flag), or inside an
+   * inline shell comment (#3593 PRR-B round 2), and never a mention in
+   * the step's `name:`/`env:`/elsewhere that isn't actually run. Inline
+   * comments are stripped per line, then quoted string CONTENTS are
+   * blanked out, so only a `--base` token that survives both, within the
+   * isolated `run:` content specifically, counts.
    * @param {string} step
    * @returns {boolean}
    */
   function hasRealBaseFlag(step) {
     const runContent = runBlockOf(step);
     if (runContent === null) return false;
-    const withoutQuotedContents = runContent.replace(/"[^"]*"|'[^']*'/g, '""');
+    const commentsStripped = runContent.split('\n').map(stripShellComment).join('\n');
+    const withoutQuotedContents = commentsStripped.replace(/"[^"]*"|'[^']*'/g, '""');
     return /(?:^|\s)--base\s+\S/m.test(withoutQuotedContents);
   }
 
@@ -427,7 +476,23 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
   }
 
   it('every job\'s own --base comparison is bound to the fetch-depth: 0 of the checkout that actually precedes it (#3593 PRR-B)', () => {
-    // Adversarial fixtures first, each a small literal job body, proving the
+    // stripShellComment itself first, directly: proves the comment/escape/
+    // token-boundary rules hold before trusting hasRealBaseFlag's own use
+    // of it (#3593 PRR-B round 2).
+    assert.equal(stripShellComment('true;# comment --base'), 'true;',
+      'a control separator (;) also starts a token, so # right after it is a comment');
+    assert.equal(stripShellComment('foo|# comment --base'), 'foo|',
+      'the same holds for | (and, by the same rule, & ( ))');
+    assert.equal(stripShellComment('echo foo\\#bar'), 'echo foo\\#bar',
+      'an escaped # is literal text, never a comment start');
+    assert.equal(stripShellComment('echo foo#bar'), 'echo foo#bar',
+      '# embedded mid-word is neither a comment nor a token boundary');
+    assert.equal(stripShellComment("echo '# --base x'"), "echo '# --base x'",
+      'a quoted # is literal text, never a comment');
+    assert.equal(stripShellComment('echo start # trailing'), 'echo start ',
+      'a genuine inline comment, preceded by whitespace, is stripped');
+
+    // Adversarial fixtures next, each a small literal job body, proving the
     // walker itself before trusting it against the real file below.
     assertBaseComparisonsAreUnshallowed(`
   fake-comment-only:
@@ -526,6 +591,61 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
         run: node b.js --base "$BASE_SHA"
 `, 'second comparison regresses'), /effective checkout depth of 1/,
       'each comparison binds to its OWN preceding checkout, not the first one seen in the job');
+
+    // #3593 PRR-B round 2: inline shell comments, which the job-body-level
+    // full-line comment stripper never touches (its own line starts with
+    // real content, not `#`), must be stripped by hasRealBaseFlag itself.
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-inline-comment:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: a fake comparison living only in an inline comment
+        run: echo hi # node script.js --base ""
+`, 'single-line inline comment'), 'a --base inside an inline comment is not a real comparison');
+
+    // The block form specifically: a line with REAL content before its own
+    // inline `#` survives the earlier full-line stripper (which only drops
+    // a line that STARTS with `#`), so this is the case that actually
+    // exercises stripShellComment -- a bare `  # ...` continuation line
+    // would already have been removed before reaching this helper at all,
+    // proving nothing new.
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-inline-comment-in-block:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: a multi-line run with a genuinely inline comment
+        run: |
+          echo start
+          echo mid # node script.js --base ""
+          echo end
+`, 'inline comment inside a run: | block'), 'a --base inside a block-form inline comment is not a real comparison');
+
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-quoted-hash:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: echoes a literal string containing a hash, never a comment
+        run: echo '# --base x'
+`, 'quoted #'), 'a # inside a quoted string is literal text, never a comment, and never a real flag either way');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-real-before-trailing-comment:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: a real comparison followed by an explanatory comment
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA" # explanation
+`, 'real --base before a trailing comment'), /effective checkout depth of 1/,
+      'stripping the trailing comment must not also strip the real flag that precedes it');
 
     // #3593: `test-records` runs `verify-features-index.js --base
     // "$BASE_SHA"`, which needs `git log/diff BASE_SHA...HEAD` -- unresolvable
