@@ -57,12 +57,15 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   1. **`.github/workflows/test.yml`:** `test-records`'s checkout now carries `fetch-depth: 0`, matching
      `precheck`'s and `test`'s own. No change to `persist-credentials`, any other job, the shard matrix, or
      any trigger/permission.
-  2. **`test/ci-workflow.test.js`:** a new test asserts, generically, that EVERY job whose own body reads a
-     `BASE_SHA`/`--base` comparison also declares `fetch-depth: 0` within that SAME job -- not merely
-     somewhere in the file, which is what let this ship in the first place (the existing cache-generation
-     test's own `fetch-depth: 0` assertion was unscoped, so `test`'s correct checkout satisfied it even
-     while `test-records` had none). That existing assertion is now scoped to `test`'s own body via the
-     file's existing `jobBody()` helper, closing the same gap there.
+  2. **`test/ci-workflow-base-depth.test.js`** (new file, split out of `test/ci-workflow.test.js` once this
+     unit's structural/shell helpers and adversarial fixtures grew past the tracked 1,500-line
+     test-size-guard ratchet; registered in the Small tier in `test/tiers.json` and `.testament.toml`): a
+     new test asserts, generically, that EVERY job whose own body reads a `BASE_SHA`/`--base` comparison
+     also declares `fetch-depth: 0` within that SAME job -- not merely somewhere in the file, which is what
+     let this ship in the first place. Separately, in **`test/ci-workflow.test.js`**, the existing
+     cache-generation test's own `fetch-depth: 0` assertion was unscoped, so `test`'s correct checkout
+     satisfied it even while `test-records` had none; that assertion is now scoped to `test`'s own body via
+     the file's existing `jobBody()` helper, closing the same gap there.
   3. Downstream of the real failure, the aggregate `test` job's later `!cancelled()` steps (artifact
      download, report audit, cache guard) still ran after the job's own unconditional checkout was skipped
      by the earlier failed dependency-check step, producing `MODULE_NOT_FOUND` -- confirmed pure cascade
