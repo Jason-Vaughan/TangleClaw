@@ -24,6 +24,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const audit = require('../scripts/audit-source-readers');
+const graphLib = require('../scripts/_require-graph');
 
 const ROOT = path.resolve('/virtual');
 
@@ -308,6 +309,225 @@ describe('vmExecutesShippedSource (PRR-A R1 P2, #3490, 2026-12-04)', () => {
         assert.equal(audit.vmExecutesShippedSource(text, mask(text)), true, method);
       }
     });
+  });
+});
+
+describe('resolveLiftedTargets -- per-target proof is an exact, bounded expression grammar (PRR-A R2 remediation, Arc Round 1-5 rulings, #3490, 2026-12-04)', () => {
+  const TESTFILE = path.join(ROOT, 'test', 'fixture.test.js');
+  const RFS = (file) => `fs.readFileSync(path.join(__dirname, '..', 'public', '${file}'), 'utf8')`;
+  const WIZARD_REPLACE = ".replace(/^const wizard = /m, 'var wizard = ')";
+
+  /** Resolve `expr` against `assignText`'s own declarations, as a per-target reader would. */
+  function resolve(expr, assignText) {
+    const text = `${assignText}\n${expr};`;
+    const rhsOf = audit.assignmentsOf(text);
+    const masked = graphLib.mask(text);
+    const roots = graphLib.rootConstants(text, masked, TESTFILE);
+    roots.set('__dirname', path.dirname(TESTFILE)); // rootConstants deletes __dirname; resolveJoin needs it directly
+    const found = audit.resolveLiftedTargets(expr, rhsOf, roots, ROOT, new Set(), { calls: 0 }, 0);
+    return [...found].map((p) => path.relative(ROOT, p)).sort();
+  }
+
+  it('a bare identifier assigned via readFileSync resolves to its own target', () => {
+    assert.deepEqual(resolve('SESSION_SRC', `const SESSION_SRC = ${RFS('session.js')};`), ['public/session.js']);
+  });
+
+  it('the one named .replace() form on a readFileSync-derived constant resolves to its source target (the setup.js wizard-hoist shape)', () => {
+    assert.deepEqual(resolve('DERIVED', `const RAW_SRC = ${RFS('session.js')};\nconst DERIVED = RAW_SRC${WIZARD_REPLACE};`), ['public/session.js']);
+  });
+
+  it('a +-concatenation of two readFileSync-derived constants resolves both targets', () => {
+    assert.deepEqual(resolve('A + B', `const A = ${RFS('session.js')};\nconst B = ${RFS('ui.js')};`), ['public/session.js', 'public/ui.js']);
+  });
+
+  it('the real setup.js wizard-hoist shape: a named .replace() call as one +-operand, not the whole expression, still resolves correctly', () => {
+    const expr = `RAW_SRC${WIZARD_REPLACE} + '\\n;globalThis.wizard = wizard;\\n'`;
+    assert.deepEqual(resolve(expr, `const RAW_SRC = ${RFS('setup.js')};`), ['public/setup.js']);
+  });
+
+  it('a template-literal interpolation of a readFileSync-derived constant resolves its target', () => {
+    assert.deepEqual(resolve('`${SESSION_SRC}\\nextra`', `const SESSION_SRC = ${RFS('session.js')};`), ['public/session.js']);
+  });
+
+  it('a liftDeclaration/liftBody call wrapping a readFileSync-derived constant resolves its target', () => {
+    assert.deepEqual(resolve("liftDeclaration(SESSION_SRC, 'function f(')", `const SESSION_SRC = ${RFS('session.js')};`), ['public/session.js']);
+  });
+
+  it('a parameterized loader\'s call-site argument resolves through paramEvidenceAliases (the v6-workspace-tabs-and-isolation-3465.test.js shape)', () => {
+    const text = `const SHELL_SRC = ${RFS('v6-shell.js')};\nfunction load(src) { return src; }\nload(SHELL_SRC);`;
+    const rhsOf = audit.assignmentsOf(text);
+    const masked = graphLib.mask(text);
+    for (const [param, argText] of audit.paramEvidenceAliases(text, masked)) if (!rhsOf.has(param)) rhsOf.set(param, argText);
+    const roots = graphLib.rootConstants(text, masked, TESTFILE);
+    roots.set('__dirname', path.dirname(TESTFILE));
+    const found = audit.resolveLiftedTargets('src', rhsOf, roots, ROOT, new Set(), { calls: 0 }, 0);
+    assert.deepEqual([...found].map((p) => path.relative(ROOT, p)), ['public/v6-shell.js']);
+  });
+
+  it('negative: a string literal merely containing an identifier\'s name proves nothing', () => {
+    assert.deepEqual(resolve("'SESSION_SRC'", `const SESSION_SRC = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: an identifier used as an object-key, not a value, proves nothing', () => {
+    assert.deepEqual(resolve("{ SESSION_SRC: 'unrelated' }", `const SESSION_SRC = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: an identifier present only as an unused sibling object member proves nothing', () => {
+    assert.deepEqual(resolve("{ a: SESSION_SRC, b: 'realThing' }.b", `const SESSION_SRC = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: an identifier inside an unselected ternary branch proves nothing', () => {
+    assert.deepEqual(resolve('false ? SESSION_SRC : \'x\'', `const SESSION_SRC = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: a property access on an unrelated base object proves nothing', () => {
+    assert.deepEqual(resolve('obj.SESSION_SRC', `const SESSION_SRC = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: an identifier\'s name appearing only inside a comment proves nothing', () => {
+    assert.deepEqual(resolve("/* SESSION_SRC */ 'y'", `const SESSION_SRC = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: an unrelated method-chain expression with no lift/readFileSync call anywhere proves nothing (the account-self-service-ui.test.js extract() wrapper shape)', () => {
+    assert.deepEqual(resolve("fns.map((f) => extract(SESSION_SRC, f)).join('\\n')", `const SESSION_SRC = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: readFileSync-looking text inside a string literal argument is not a real call', () => {
+    assert.deepEqual(resolve("'calls readFileSync(oops) here'", `const SESSION_SRC = ${RFS('session.js')};`), []);
+  });
+
+  it('property access on one member of a multi-member object literal credits only that member, never its siblings (the error-string-parity.test.js SRC.ui shape)', () => {
+    const assignText = `const SRC = { session: ${RFS('session.js')}, ui: ${RFS('ui.js')}, landing: ${RFS('landing.js')} };`;
+    assert.deepEqual(resolve('SRC.ui', assignText), ['public/ui.js']);
+  });
+
+  it('negative: property access naming a key the object literal does not have fails closed', () => {
+    const assignText = `const SRC = { session: ${RFS('session.js')}, ui: ${RFS('ui.js')} };`;
+    assert.deepEqual(resolve('SRC.missing', assignText), []);
+  });
+
+  it('negative: a nested object literal\'s same-named key one level deeper does not satisfy a depth-1 property lookup', () => {
+    const assignText = `const SRC = { session: ${RFS('session.js')}, wrapper: { ui: ${RFS('ui.js')} } };`;
+    assert.deepEqual(resolve('SRC.ui', assignText), []);
+  });
+
+  it('negative: a direct readFileSync call inside an unselected conditional branch proves nothing', () => {
+    assert.deepEqual(resolve("false ? RAW : 'x'", `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: a direct readFileSync call as an unused object member proves nothing', () => {
+    assert.deepEqual(resolve("{ a: RAW, b: 'realThing' }.b", `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: .includes() is not an accepted method and refuses outright', () => {
+    assert.deepEqual(resolve("RAW.includes('x')", `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: .indexOf() is not an accepted method and refuses outright', () => {
+    assert.deepEqual(resolve("RAW.indexOf('x')", `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: .match() is not an accepted method and refuses outright', () => {
+    assert.deepEqual(resolve('RAW.match(/x/)', `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: a custom/unknown method name is not accepted and refuses outright', () => {
+    assert.deepEqual(resolve('RAW.customTransform()', `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: .replace() with any argument pair other than the one named form refuses outright', () => {
+    assert.deepEqual(resolve("RAW.replace('a','b')", `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: .slice(0, 0) is empty-string-producing and not accepted -- refuses, no fallback', () => {
+    assert.deepEqual(resolve('RAW.slice(0, 0)', `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: .slice() with equal dynamic boundaries (indexOf results that happen to match) is not accepted -- refuses', () => {
+    assert.deepEqual(resolve("RAW.slice(RAW.indexOf('x'), RAW.indexOf('x'))", `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: .slice(start, end) with any arguments at all is not accepted, even plausible-looking ones -- refuses, no fallback', () => {
+    assert.deepEqual(resolve('RAW.slice(10, 200)', `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('negative: exact no-argument .slice() is also not accepted (the corpus never uses this form on a source constant, so no exception is carved for it)', () => {
+    assert.deepEqual(resolve('RAW.slice()', `const RAW = ${RFS('session.js')};`), []);
+  });
+
+  it('depth and total-call budget bound a pathological expression without hanging (run directly against the real account-self-service-ui.test.js vm.runInContext argument)', () => {
+    const realArg = "`${fns.map((f) => extract(SESSION_SRC, f)).join('\\n')}\\n`";
+    const assignText = `const SESSION_SRC = ${RFS('session.js')};\nconst fns = ['a', 'b'];\nfunction extract(src, name) { return liftDeclaration(src, 'function ' + name + '('); }`;
+    const start = Date.now();
+    const result = resolve(realArg, assignText);
+    assert.ok(Date.now() - start < 1000, 'must not hang');
+    assert.deepEqual(result, []); // extract()'s own liftDeclaration call is buried inside a .map() callback, never a recognized exact position
+  });
+});
+
+describe('triage: per-target proof, not file-wide (PRR-A R2 remediation, Arc Round 1-5 rulings, #3490, 2026-12-04)', () => {
+  function tinyRepo(files) {
+    const abs = new Map(Object.entries(files).map(([r, t]) => [path.join(ROOT, r), t]));
+    const dirs = new Set([ROOT]);
+    for (const f of abs.keys()) { let d = path.dirname(f); while (d !== ROOT) { dirs.add(d); d = path.dirname(d); } }
+    const graphIo = { root: ROOT, readFile: (f) => abs.get(f), isFile: (f) => abs.has(f), isDir: (f) => dirs.has(f) };
+    const tests = [...abs.keys()].filter((f) => f.endsWith('.test.js')).sort();
+    return { root: ROOT, tests, graphIo };
+  }
+
+  it('a test file proving only SOME of its public/*.js targets classifies regex, not lift', () => {
+    const files = {
+      'public/session.js': 'function s() {}',
+      'public/ui.js': 'function u() {}',
+      'test/helpers/lift.js': 'module.exports = {};',
+      'test/mixed.test.js': [
+        HEAD,
+        "const { liftDeclaration } = require('./helpers/lift');",
+        "const SESSION_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');",
+        "const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+        "liftDeclaration(SESSION_SRC, 'function s(');", // proves session.js only
+        'assert.match(UI_SRC, /function u/);' // ui.js is read but never executed
+      ].join('\n')
+    };
+    const result = audit.triage(tinyRepo(files));
+    const reader = result.readers.find((r) => r.file === 'test/mixed.test.js');
+    assert.equal(reader.cls, 'regex');
+    assert.deepEqual(reader.unproven, ['public/ui.js']);
+  });
+
+  it('a test file proving EVERY one of its public/*.js targets still classifies lift (no regression for a fully-proven file)', () => {
+    const files = {
+      'public/session.js': 'function s() {}',
+      'public/ui.js': 'function u() {}',
+      'test/helpers/lift.js': 'module.exports = {};',
+      'test/full.test.js': [
+        HEAD,
+        "const { liftDeclaration } = require('./helpers/lift');",
+        "const SESSION_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');",
+        "const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
+        "liftDeclaration(SESSION_SRC, 'function s(');",
+        "liftDeclaration(UI_SRC, 'function u(');"
+      ].join('\n')
+    };
+    const result = audit.triage(tinyRepo(files));
+    const reader = result.readers.find((r) => r.file === 'test/full.test.js');
+    assert.equal(reader.cls, 'lift');
+    assert.deepEqual(reader.unproven, []);
+  });
+
+  it('a test file with zero lift evidence anywhere stays regex with an EMPTY unproven list (not every public target it reads)', () => {
+    const files = {
+      'public/session.js': 'function s() {}',
+      'test/pureregex.test.js': [
+        HEAD,
+        "const SESSION_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');",
+        'assert.match(SESSION_SRC, /function s/);'
+      ].join('\n')
+    };
+    const result = audit.triage(tinyRepo(files));
+    const reader = result.readers.find((r) => r.file === 'test/pureregex.test.js');
+    assert.equal(reader.cls, 'regex');
+    assert.deepEqual(reader.unproven, []);
   });
 });
 

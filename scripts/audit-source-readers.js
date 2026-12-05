@@ -363,6 +363,453 @@ function vmExecutesShippedSource(text, masked) {
   return scriptRunEvidence(text, masked, rhsOf);
 }
 
+// The ONE named, exact `.replace(...)` form this repo's real corpus uses to
+// derive a lift-ready source constant (the setup.js wizard IIFE -> `var`
+// hoist, identical across 6 files: setup-engine-picker, setup-wizard-dir-
+// error, setup-wizard-login-gate, setup-wizard-engines, setup-wizard-
+// notice-wording, setup-wizard-https). Both arguments must match this EXACT
+// literal text -- not "any regex"/"any string" -- because an unrestricted
+// `.replace` can erase or rewrite arbitrary content; this one specific,
+// reviewed substitution provably rewrites only one anchored line's leading
+// keyword and leaves everything else byte-identical (PRR-A R2/Arc Round
+// 4/5, #3490, 2026-12-04).
+const ALLOWED_REPLACE_ARGS = ["/^const wizard = /m", "'var wizard = '"];
+
+/**
+ * The value text of one top-level property of a `{...}` object-literal
+ * source, by name -- depth-1 only (a nested object's own same-named key
+ * never matches), found on MASKED text so a colon inside a string/comment
+ * can't manufacture a false property boundary. Returns null (fail closed)
+ * when `objText` isn't a whole object literal or the property isn't found
+ * at depth 1 -- callers must never fall back to the whole object's value on
+ * a miss, since forwarding a multi-member object's FULL text for a single
+ * accessed property is exactly the false-positive shape a `SRC.ui` access
+ * on `const SRC = {session: ..., ui: ..., landing: ...}` -- a real pattern
+ * in this repo (`test/error-string-parity.test.js`) -- would otherwise
+ * produce: crediting session's/landing's own evidence to a property access
+ * that only ever read `ui`.
+ *
+ * @param {string} objText - Candidate object-literal source text.
+ * @param {string} propName - The property name to project to.
+ * @returns {string|null}
+ */
+function objectLiteralPropertyValue(objText, propName) {
+  const trimmed = objText.trim();
+  const masked = graphLib.mask(trimmed);
+  if (!/^\{[\s\S]*\}$/.test(masked)) return null;
+  const keyRe = new RegExp(`(?:^|[{,])\\s*(?:'${propName}'|"${propName}"|${propName})\\s*:`, 'g');
+  let m;
+  while ((m = keyRe.exec(masked)) !== null) {
+    // Depth at the match start, counting braces/brackets/parens up to AND
+    // INCLUDING the matched boundary character itself -- when the match
+    // starts with `{` (the object's or a nested object's own FIRST key),
+    // that opening brace is AT `m.index`, so a strict `k < m.index` loop
+    // would never count it, under-counting depth by exactly 1 for every
+    // first-key match (nested or not).
+    let d = 0;
+    for (let k = 0; k <= m.index; k++) {
+      const c = masked[k];
+      if (c === '{' || c === '[' || c === '(') d++;
+      else if (c === '}' || c === ']' || c === ')') d--;
+    }
+    if (d !== 1) continue; // only a depth-1 key (direct member of THIS object) qualifies
+    const colonEnd = m.index + m[0].length;
+    let j = colonEnd, d2 = 1;
+    while (j < masked.length && d2 > 0) {
+      const c = masked[j];
+      if (c === '{' || c === '[' || c === '(') d2++;
+      else if (c === '}' || c === ']' || c === ')') { d2--; if (d2 === 0) break; }
+      else if (c === ',' && d2 === 1) break;
+      j++;
+    }
+    return trimmed.slice(colonEnd, j).trim();
+  }
+  return null;
+}
+
+/**
+ * A `readFileSync` argument's own path argument, resolved the same way
+ * `readsOf` resolves a read's path argument: a literal, a `path.join`/
+ * `path.resolve` of a root constant and literal segments, or a bare root
+ * constant itself.
+ *
+ * @param {string} argText - The argument's source text.
+ * @param {Map<string, string>} roots - From `graphLib.rootConstants`, plus `__dirname`.
+ * @param {string} root
+ * @returns {string|null}
+ */
+function resolvePathArgText(argText, roots, root) {
+  const a = normalizePathCall(argText.trim());
+  const lit = graphLib.literalOf(a);
+  if (lit !== null) return path.resolve(root, lit);
+  const join = /^path\.(?:join|resolve)\(/.exec(a);
+  if (join) {
+    const joinArgs = graphLib.splitArgs(graphLib.mask(a), a, join[0].length - 1).args;
+    const r = graphLib.resolveJoin(joinArgs, roots);
+    return r ? r.resolved : null;
+  }
+  if (roots.has(a)) return roots.get(a);
+  return null;
+}
+
+/** Strip balanced outer parentheses, repeatedly, when they wrap the WHOLE expression. */
+function stripOuterParens(trimmed) {
+  for (;;) {
+    if (trimmed[0] !== '(' || trimmed[trimmed.length - 1] !== ')') return trimmed;
+    const masked = graphLib.mask(trimmed);
+    let d = 0, closesAtEnd = true;
+    for (let i = 0; i < masked.length; i++) {
+      if (masked[i] === '(') d++;
+      else if (masked[i] === ')') { d--; if (d === 0 && i !== masked.length - 1) { closesAtEnd = false; break; } }
+    }
+    if (!closesAtEnd) return trimmed;
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+}
+
+/**
+ * The last TOP-LEVEL (bracket-depth-0) `.` in `masked`, or -1. Used to peel
+ * one trailing `.prop` / `.method(...)` layer off the expression so its
+ * BASE can be resolved recursively, regardless of the base's own shape.
+ */
+function lastTopLevelDot(masked) {
+  let d = 0, last = -1;
+  for (let i = 0; i < masked.length; i++) {
+    const c = masked[i];
+    if (c === '(' || c === '[' || c === '{') d++;
+    else if (c === ')' || c === ']' || c === '}') d--;
+    else if (c === '.' && d === 0) last = i;
+  }
+  return last;
+}
+
+/**
+ * Every TOP-LEVEL (bracket-depth-0) `+` position in `masked`, or an empty
+ * array when none exist. `+` is the lowest-precedence operator this grammar
+ * recognizes, so a top-level `+` must be split BEFORE any other check runs
+ * -- `RAW.replace(...) + 'literal'` is a +-concatenation whose FIRST operand
+ * happens to end in a method call, not a method call whose argument happens
+ * to be followed by `+`; checking the trailing-chain peel first would
+ * wrongly treat the whole expression as "ends in a call" and miss that the
+ * call is only one operand of an outer `+` (Arc Round 4 correction, #3490,
+ * 2026-12-04).
+ */
+function topLevelPlusPositions(masked) {
+  let d = 0;
+  const positions = [];
+  for (let i = 0; i < masked.length; i++) {
+    const c = masked[i];
+    if (c === '(' || c === '[' || c === '{') d++;
+    else if (c === ')' || c === ']' || c === '}') d--;
+    else if (c === '+' && d === 0) positions.push(i);
+  }
+  return positions;
+}
+
+/**
+ * Resolve `text` down to an object-literal VALUE TEXT for `.prop`
+ * projection -- only a bare identifier/alias chase is allowed here (never a
+ * `.method()`/readFileSync/lift call, which never themselves PRODUCE an
+ * object literal in this repo's real patterns), so this is intentionally
+ * narrower than `resolveLiftedTargets` below.
+ *
+ * @param {string} text
+ * @param {Map<string, string>} rhsOf
+ * @param {Set<string>} seen
+ * @returns {string|null}
+ */
+function resolveToObjectLiteral(text, rhsOf, seen) {
+  const trimmed = stripOuterParens(text.trim());
+  const masked = graphLib.mask(trimmed);
+  if (/^\{[\s\S]*\}$/.test(masked)) return trimmed;
+  if (/^[A-Za-z_$][\w$]*$/.test(masked) && rhsOf.has(trimmed) && !seen.has(`obj:${trimmed}`)) {
+    seen.add(`obj:${trimmed}`);
+    return resolveToObjectLiteral(rhsOf.get(trimmed), rhsOf, seen);
+  }
+  return null;
+}
+
+/**
+ * Sound, bounded, EXACT-GRAMMAR per-target proof resolver (PRR-A R2
+ * remediation, Arc Round 1-5 rulings, #3490, 2026-12-04): every branch
+ * below is an ANCHORED match against the WHOLE (paren-stripped) expression
+ * -- never a scan for evidence "somewhere inside" an arbitrary expression
+ * -- so a readFileSync call sitting in an unselected ternary branch, an
+ * unused object member, a string literal, or a comment contributes
+ * nothing: none of those positions can ever BE the whole expression this
+ * function is asked to resolve, by construction, since the caller only
+ * ever hands this function a position its OWN grammar already decided is a
+ * real value-carrying slot (a +-operand, a template interpolation, a
+ * traced base, a lift call's own source argument) -- conditionals, logical
+ * selection, and whole object/array literal VALUES are never such a slot
+ * and are refused outright.
+ *
+ * Dispatch order (lowest precedence first): (1) strip outer parens; (2)
+ * top-level `+`: split, recurse every operand -- checked FIRST, see
+ * `topLevelPlusPositions`'s own doc for why order matters; (3) an EXACT
+ * `readFileSync(...)` call spanning the whole expression, checked before
+ * the generic trailing-chain peel below (its own receiver, `fs.`/
+ * `require('fs').`, would otherwise be mistaken for an arbitrary
+ * chained-method base with "readFileSync" misread as the method name);
+ * (4) an EXACT `liftDeclaration(source, ...)`/`liftBody(source, ...)`
+ * call, tracing ONLY the source argument, checked before the peel for the
+ * same reason; (5) a trailing `.method(...)`/`.prop` peeled off a BASE
+ * that is itself resolved through this SAME function, recursively, so a
+ * chain of any depth stays exact at every hop -- the ONLY accepted method
+ * is the one named `.replace(/^const wizard = /m, 'var wizard = ')` form
+ * (exact literal arguments only); every other method name, including
+ * `.slice(...)` in any argument form (Arc Round 5: "cannot introduce
+ * foreign bytes" is weaker than "necessarily contributes target bytes" --
+ * `.slice(0, 0)`, equal dynamic boundaries, or an out-of-range pair can
+ * return an empty string a vm call executes successfully with zero
+ * shipped target bytes actually run; the corpus never uses even an exact
+ * no-argument `.slice()` on a source constant, so no exception is carved
+ * for it either), refuses outright with no fallback to any other grammar
+ * rule for that same text; a bare `.prop` (no call) projects through
+ * `objectLiteralPropertyValue` only, a miss resolving nothing; (6) an
+ * exact bare identifier/alias; (7) an exact whole template literal:
+ * recurse ONLY the real `${...}` interpolations, via `graphLib.mask`'s
+ * `keepTemplateExpressions: true` mode (its default mode blanks a
+ * template's interpolations right along with its literal text, so finding
+ * them needs this purpose-built view); (8) anything else -- a conditional
+ * (`?:`), logical selection (`&&`/`||`), a whole object/array literal
+ * VALUE, an arbitrary call, any other shape -- refuses outright, failing
+ * closed by construction rather than by an added exclusion list.
+ *
+ * Bounded by a depth ceiling (8) AND a total-call budget (2000) together,
+ * not depth alone: a pathological expression simply stops contributing
+ * further targets, never hangs (verified directly against the real
+ * `test/account-self-service-ui.test.js`, the file whose
+ * `vm.runInContext` argument hung an earlier, unbounded recursive design).
+ *
+ * @param {string} expr
+ * @param {Map<string, string>} rhsOf - identifier -> its own RHS text, from `assignmentsOf`.
+ * @param {Map<string, string>} roots - From `graphLib.rootConstants`, plus `__dirname`.
+ * @param {string} root
+ * @param {Set<string>} seen - Identifiers already followed, cycle guard.
+ * @param {{calls: number}} budget - Total-call budget, shared across one top-level call's whole recursion.
+ * @param {number} depth
+ * @returns {Set<string>} Absolute paths this expression provably reads.
+ */
+function resolveLiftedTargets(expr, rhsOf, roots, root, seen, budget, depth) {
+  const found = new Set();
+  budget.calls++;
+  if (depth > 8 || budget.calls > 2000) return found; // depth + total-call budget, not depth alone
+  const trimmed = stripOuterParens(expr.trim());
+  const masked = graphLib.mask(trimmed);
+
+  // Top-level `+`-concatenation, checked FIRST (lowest precedence): every
+  // operand is traced recursively, and this is the whole match for this
+  // expression.
+  {
+    const plusPositions = topLevelPlusPositions(masked);
+    if (plusPositions.length > 0) {
+      let partStart = 0;
+      for (const i of [...plusPositions, masked.length]) {
+        const part = trimmed.slice(partStart, i);
+        for (const p of resolveLiftedTargets(part, rhsOf, roots, root, seen, budget, depth + 1)) found.add(p);
+        partStart = i + 1;
+      }
+      return found;
+    }
+  }
+
+  // Exact direct readFileSync(...) call -- checked BEFORE the generic
+  // trailing-chain peel below. Anchored at position 0, with ONLY the
+  // known-safe receiver prefixes this repo's own real reads use (bare,
+  // `fs.`, or `require('fs'|'node:fs').`) accepted ahead of it -- not an
+  // arbitrary prefix -- and the call must span the WHOLE expression.
+  {
+    // Matched against the REAL (unmasked) text, not `masked` -- the
+    // receiver's own quoted module specifier ('fs'/'node:fs') is exactly
+    // the string content `mask()` blanks, so this one anchored,
+    // position-0 check reads the real characters rather than scanning
+    // arbitrary text for evidence.
+    const prefix = /^(?:fs\s*\.\s*|require\(\s*(['"])(?:node:)?fs\1\s*\)\s*\.\s*)?readFileSync\s*\(/;
+    const m = prefix.exec(trimmed);
+    if (m) {
+      const open = m[0].length - 1; // the match (anchored at index 0) ends in its own '('
+      const { args, end } = graphLib.splitArgs(masked, trimmed, open);
+      if (end === masked.length - 1 && args.length > 0) {
+        const p = resolvePathArgText(args[0], roots, root);
+        if (p) found.add(p);
+        return found;
+      }
+    }
+  }
+
+  // Exact direct liftDeclaration(source, ...) / liftBody(source, ...)
+  // call, spanning the whole expression; trace ONLY the source argument.
+  // Also checked before the generic peel, for the same reason.
+  {
+    const m = /^(?:liftDeclaration|liftBody)\s*\(/.exec(masked);
+    if (m) {
+      const open = masked.indexOf('(', m.index);
+      const { args, end } = graphLib.splitArgs(masked, trimmed, open);
+      if (end === masked.length - 1 && args.length > 0) {
+        for (const p of resolveLiftedTargets(args[0], rhsOf, roots, root, seen, budget, depth + 1)) found.add(p);
+        return found;
+      }
+    }
+  }
+
+  // Peel a trailing `.method(...)` or `.prop` layer -- whichever comes
+  // last in the text is the OUTERMOST operation applied to everything
+  // before it, so it must be checked before any "is the WHOLE expression
+  // exactly X" check below (those only apply when there is no trailing
+  // chain left to peel). readFileSync/liftDeclaration/liftBody already
+  // matched above when they are themselves the outermost call, so a
+  // method name reaching here is never one of those three.
+  const dot = lastTopLevelDot(masked);
+  if (dot !== -1) {
+    const baseText = trimmed.slice(0, dot);
+    const afterDot = masked.slice(dot + 1);
+    const callMatch = /^([A-Za-z_$][\w$]*)\s*\(/.exec(afterDot);
+    if (callMatch) {
+      const open = dot + 1 + callMatch[0].length - 1;
+      const { args, end } = graphLib.splitArgs(masked, trimmed, open);
+      const methodName = callMatch[1];
+      const isWholeExpr = end === masked.length - 1;
+      // The ONLY accepted method, in any form: the one named `.replace`
+      // call, with exact literal arguments -- `.slice(...)` (any
+      // arguments, including none) and every other method name refuse
+      // outright, with no fallback to any other grammar rule for this
+      // same text, since the expression's own shape (ends in a call)
+      // rules out every other accepted form (Arc Round 5, #3490).
+      if (isWholeExpr && methodName === 'replace'
+        && args.length === 2
+        && args[0].trim() === ALLOWED_REPLACE_ARGS[0]
+        && args[1].trim() === ALLOWED_REPLACE_ARGS[1]) {
+        for (const p of resolveLiftedTargets(baseText, rhsOf, roots, root, seen, budget, depth + 1)) found.add(p);
+        return found;
+      }
+      return found;
+    }
+    const propMatch = /^([A-Za-z_$][\w$]*)$/.exec(afterDot);
+    if (propMatch) {
+      const baseVal = resolveToObjectLiteral(baseText, rhsOf, seen);
+      if (baseVal !== null) {
+        const propVal = objectLiteralPropertyValue(baseVal, propMatch[1]);
+        if (propVal !== null) {
+          for (const p of resolveLiftedTargets(propVal, rhsOf, roots, root, seen, budget, depth + 1)) found.add(p);
+        }
+      }
+      return found;
+    }
+    // A trailing `.` that isn't a plain `.prop` or `.method(...)` (e.g.
+    // ends mid-expression some other way) refuses -- fails closed.
+    return found;
+  }
+
+  // No readFileSync/lift call and no trailing chain to peel: the WHOLE
+  // expression must itself be exactly one of the remaining base forms.
+
+  // Exact bare identifier/alias.
+  if (/^[A-Za-z_$][\w$]*$/.test(masked)) {
+    if (rhsOf.has(trimmed) && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      for (const p of resolveLiftedTargets(rhsOf.get(trimmed), rhsOf, roots, root, seen, budget, depth + 1)) found.add(p);
+    }
+    return found;
+  }
+
+  // Exact whole template literal: recurse ONLY the real `${...}`
+  // interpolations, via graphLib.mask's keepTemplateExpressions:true mode.
+  if (/^`[\s\S]*`$/.test(masked)) {
+    const maskedKeep = graphLib.mask(trimmed, { keepTemplateExpressions: true });
+    let i = 0, open = -1;
+    while ((open = maskedKeep.indexOf('${', i)) !== -1) {
+      let d = 1, j = open + 2;
+      while (j < maskedKeep.length && d > 0) { if (maskedKeep[j] === '{') d++; else if (maskedKeep[j] === '}') d--; j++; }
+      const part = trimmed.slice(open + 2, j - 1);
+      for (const p of resolveLiftedTargets(part, rhsOf, roots, root, seen, budget, depth + 1)) found.add(p);
+      i = j;
+    }
+    return found;
+  }
+
+  // Conditionals (?:), logical selection (&&/||), whole object/array
+  // literal VALUES, arbitrary calls, and anything else: refused outright,
+  // no match -- fails closed.
+  return found;
+}
+
+/**
+ * Every `public/*.js` target this test file's `liftDeclaration`/
+ * `liftBody`/`vm` evidence provably executes, by the exact grammar above.
+ * Combines all 4 lift mechanisms `triage()` already recognizes at the
+ * file level: a direct `require('../public/x.js')` (exact, already
+ * target-specific); `test/_api-helper-globals.js` (a FIXED-target helper,
+ * hardcoded to always load exactly `public/api-helper.js`, no parameter,
+ * so requiring it proves exactly that one path); every top-level
+ * `liftDeclaration(`/`liftBody(` call anywhere in the file (not only
+ * inside a vm call -- a lift-only test with no vm at all still proves
+ * this way); and every `vm.runInContext`/`vm.runInNewContext` call
+ * argument plus any `vm.Script` instance later actually run.
+ * `paramEvidenceAliases` is merged into `rhsOf` first, so a parameterized
+ * loader helper's call-site arguments still resolve
+ * (`test/v6-workspace-tabs-and-isolation-3465.test.js`'s own shape).
+ *
+ * @param {string} t - Absolute test file path.
+ * @param {string} text - Its full source.
+ * @param {string} masked - Its mask.
+ * @param {Array<{resolved: string|null}>} reqs - `scan.requires`.
+ * @param {string} root
+ * @returns {Set<string>} Absolute paths this file provably executes.
+ */
+function provenTargetsOf(t, text, masked, reqs, root) {
+  const proven = new Set();
+  const publicDir = path.join(root, 'public') + path.sep;
+  for (const q of reqs) if (q.resolved && q.resolved.startsWith(publicDir)) proven.add(q.resolved);
+  if (reqs.some((q) => q.resolved === path.join(root, 'test', '_api-helper-globals.js'))) {
+    proven.add(path.join(root, 'public', 'api-helper.js'));
+  }
+
+  const roots = graphLib.rootConstants(text, masked, t);
+  roots.set('__dirname', path.dirname(t));
+  const rhsOf = assignmentsOf(text);
+  for (const [param, argText] of paramEvidenceAliases(text, masked)) {
+    if (!rhsOf.has(param)) rhsOf.set(param, argText);
+  }
+  const budget = { calls: 0 };
+
+  const LIFT_CALL_TOPLEVEL = /\b(?:liftDeclaration|liftBody)\s*\(/g;
+  let m;
+  LIFT_CALL_TOPLEVEL.lastIndex = 0;
+  while ((m = LIFT_CALL_TOPLEVEL.exec(masked)) !== null) {
+    const open = m.index + m[0].length - 1;
+    const { args } = graphLib.splitArgs(masked, text, open);
+    if (args.length > 0) {
+      for (const p of resolveLiftedTargets(args[0], rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
+    }
+  }
+
+  VM_EXEC_CALL.lastIndex = 0;
+  while ((m = VM_EXEC_CALL.exec(masked)) !== null) {
+    const open = m.index + m[0].length - 1;
+    const { args } = graphLib.splitArgs(masked, text, open);
+    for (const a of args) for (const p of resolveLiftedTargets(a, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
+  }
+  const byVar = new Map();
+  SCRIPT_CTOR.lastIndex = 0;
+  while ((m = SCRIPT_CTOR.exec(masked)) !== null) {
+    const open = m.index + m[0].length - 1;
+    const { args } = graphLib.splitArgs(masked, text, open);
+    const before = masked.slice(0, m.index);
+    const assign = /\b(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before);
+    if (assign && args.length > 0) byVar.set(assign[1], args[0]);
+  }
+  if (byVar.size > 0) {
+    SCRIPT_RUN_METHOD.lastIndex = 0;
+    while ((m = SCRIPT_RUN_METHOD.exec(masked)) !== null) {
+      const code = byVar.get(m[1]);
+      if (code !== undefined) for (const p of resolveLiftedTargets(code, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
+    }
+  }
+
+  return proven;
+}
+
 /**
  * The source reads in one test file.
  *
@@ -516,9 +963,11 @@ function escapeRegExp(s) {
  *   `tests` absolute; `tierOf` repo-relative test → tier, for the per-tier counts
  * @returns {{
  *   readers: Array<{file: string, tier: string|null, cls: 'lift'|'regex'|'guard', proof: 'self'|'other'|'none'|null,
- *     reads: string[], unloaded: string[], sweeps: string[]}>,
+ *     reads: string[], unloaded: string[], sweeps: string[], unproven: string[]}>,
  *   opaque: Array<{file: string, line: number, arg: string}>
- * }} Paths repo-relative, sorted
+ * }} Paths repo-relative, sorted. `unproven` lists any `public/*.js` target
+ *   this reader reads but cannot prove executed (empty when `cls` is not
+ *   `'regex'`, or when every public target it reads is proven).
  */
 function triage(ctx) {
   const root = ctx.root;
@@ -554,17 +1003,49 @@ function triage(ctx) {
     // rather than asserting about its source text (#3490).
     const reqs = graph.get(t).requires;
     const usesBareVm = reqs.some((q) => q.kind === 'bare' && (q.request === 'vm' || q.request === 'node:vm'));
+    const js = r.files.map((f) => f.path).filter((p) => isCode(p, root));
+    const publicDir = path.join(root, 'public') + path.sep;
+    const publicJs = js.filter((p) => p.startsWith(publicDir));
+    let text = null, masked = null;
+    const ensureText = () => { if (text === null) { text = ctx.graphIo.readFile(t); masked = graphLib.mask(text); } };
     let vmProven = false;
     if (usesBareVm) {
-      const text = ctx.graphIo.readFile(t);
-      vmProven = vmExecutesShippedSource(text, graphLib.mask(text));
+      ensureText();
+      vmProven = vmExecutesShippedSource(text, masked);
     }
     const lifts = reqs.some((q) => q.resolved === lift || q.resolved === apiHelperGlobals
       || (q.resolved && q.resolved.startsWith(path.join(root, 'public') + path.sep)))
       || vmProven;
     if (!lifts && r.files.length === 0 && r.sweeps.length === 0) continue;
-    const js = r.files.map((f) => f.path).filter((p) => isCode(p, root));
-    const cls = lifts ? 'lift' : js.length > 0 ? 'regex' : 'guard';
+    // A FILE-WIDE `lifts` boolean (any of the 4 mechanisms exists SOMEWHERE
+    // in the file) is not the same claim as "every public/*.js target this
+    // file reads is actually proven" (PRR-A R1 P2 remediation, Arc Round
+    // 1-5 rulings, #3490, 2026-12-04 — the original BLOCKING finding: a
+    // file using the lift mechanism for ONE target classified 'lift' even
+    // when it separately reads ANOTHER public target by regex only, with
+    // zero execution proof for that second target). When `lifts` is true
+    // AND this file reads at least one public/*.js file, `cls` requires
+    // EVERY one of them to be in `provenTargetsOf`'s per-target result,
+    // not merely that the file-wide `lifts` flag is true. A file with
+    // `lifts` already false needs no per-target check at all — it was
+    // already correctly 'regex' (zero lift evidence anywhere), and running
+    // `provenTargetsOf` on it would trivially find nothing, wrongly
+    // populating `unproven` with every public target it reads even though
+    // nothing about its classification is actually in question. Likewise
+    // a file with no public/*.js reads at all (only lib/server/scripts,
+    // which `public-behavior-guard.js` never looks at) keeps the original
+    // file-wide `lifts` gate unchanged, since nothing in this
+    // remediation's reviewed scope extends per-target proof there.
+    let cls;
+    let unproven = [];
+    if (lifts && publicJs.length > 0) {
+      ensureText();
+      const proven = provenTargetsOf(t, text, masked, reqs, root);
+      unproven = publicJs.filter((p) => !proven.has(p));
+      cls = unproven.length === 0 ? 'lift' : js.length > 0 ? 'regex' : 'guard';
+    } else {
+      cls = lifts ? 'lift' : js.length > 0 ? 'regex' : 'guard';
+    }
     let proof = null;
     const unloaded = js.filter((p) => !loads.all.has(p));
     if (cls === 'regex') {
@@ -578,7 +1059,8 @@ function triage(ctx) {
       proof,
       reads: r.files.map((f) => rel(f.path)),
       unloaded: cls === 'regex' ? unloaded.map(rel) : [],
-      sweeps: [...new Set(r.sweeps.map((s) => `${rel(s.dir)}/`))].sort()
+      sweeps: [...new Set(r.sweeps.map((s) => `${rel(s.dir)}/`))].sort(),
+      unproven: unproven.map(rel)
     });
   }
   readers.sort((a, b) => (a.file < b.file ? -1 : 1));
@@ -645,6 +1127,7 @@ module.exports = {
   SOURCE_ROOTS, FS_MODULES, isSource, isCode, receiverOf, normalizePathCall, readsOf, runtimeLoads,
   tempRepoRoots, isTempRepoRoot, assignmentsOf, paramEvidenceAliases, looksLikeLiftedSource,
   scriptRunEvidence, vmExecutesShippedSource,
+  objectLiteralPropertyValue, resolveLiftedTargets, provenTargetsOf,
   triage, report, main
 };
 

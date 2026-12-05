@@ -23,6 +23,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { liftDeclaration } = require('./helpers/lift');
 
 require('../public/api-helper.js');
 const { tcWireTerminalDragCopy, tcCellFromPoint, tcSelectionSpan } = globalThis;
@@ -361,5 +362,35 @@ describe('tcWireTerminalDragCopy call sites (all surfaces)', () => {
     const pipeline = helper.slice(helper.indexOf('function tcWireTerminalFrame'));
     assert.match(pipeline, /tcEnableLocalSelectionOverride\(term, doc\);/);
     assert.match(helper, /macOptionClickForcesSelection = true/);
+  });
+});
+
+describe('attachMasterDrawerFrame / attachMasterFrame — real execution proof, alongside the structural absence check above', () => {
+  it('session.js: attachMasterDrawerFrame really invokes the shared tcWireTerminalFrame pipeline', () => {
+    const calls = [];
+    const stubWindow = { tcWireTerminalFrame: (...args) => calls.push(args) };
+    const stubDocument = { getElementById: () => ({ dataset: {} }) };
+    const stubSessionState = { config: { theme: 'dark' } };
+    const loader = new Function('document', 'window', 'sessionState',
+      liftDeclaration(sessionJs, 'function attachMasterDrawerFrame(') + '\nreturn attachMasterDrawerFrame;');
+    const attachMasterDrawerFrame = loader(stubDocument, stubWindow, stubSessionState);
+    assert.doesNotThrow(() => attachMasterDrawerFrame());
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], stubWindow);
+    assert.equal(typeof calls[0][2], 'function');
+  });
+
+  it('ui.js: attachMasterFrame really invokes the shared tcWireTerminalFrame pipeline', () => {
+    const calls = [];
+    const stubWindow = { tcWireTerminalFrame: (...args) => calls.push(args) };
+    const stubDocument = { getElementById: () => ({ dataset: {} }) };
+    const stubState = { config: { theme: 'dark' } };
+    const loader = new Function('document', 'window', 'state',
+      liftDeclaration(uiJs, 'function attachMasterFrame(') + '\nreturn attachMasterFrame;');
+    const attachMasterFrame = loader(stubDocument, stubWindow, stubState);
+    assert.doesNotThrow(() => attachMasterFrame());
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], stubWindow);
+    assert.equal(typeof calls[0][2], 'function');
   });
 });
