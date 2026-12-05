@@ -527,6 +527,26 @@ describe('record-test-run: #3573 post-merge — a validated medium exemption, en
     assert.equal(receipt().refusal.step, 'reconcile');
   });
 
+  // #3573 post-merge Critic finding (WARNING): the "uncounted failure
+  // element" anomaly (a suite body that threw before its tests ran, which
+  // the runner itself reports as fail 0 and exits 0 for) must still refuse
+  // even with a present, valid exemption elsewhere in the document --
+  // exercised explicitly, not left to the arithmetic's own mutual
+  // exclusivity (a nonzero exemption implies nonzero summary.fail, which
+  // itself rules the anomaly's own trigger out) to go untested.
+  it('an uncounted failure element (outside medium, structurally hidden) refuses even with a present, valid (zero) exemption', () => {
+    const xml = realMergedXml({ mediumFail: 0 }); // medium green: exemption present, valid, fail:0/cancelled:0
+    assert.equal(recorder.readExemption(xml).ok, true, 'sanity: the exemption really is present and valid here');
+    // Inject an uncounted <failure> into the complement's own body without
+    // touching ITS trailing summary -- exactly the "threw before its tests
+    // ran" shape, now hidden behind an otherwise-valid, zero exemption.
+    const corrupted = xml.replace('<testcase name="w1"', '<testcase name="w1-broken"><failure message="boom"/></testcase><testcase name="w1"');
+    const code = recorder.recordTestRun([], seams({ xml: corrupted, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    assert.equal(receipt().refusal.step, 'reconcile');
+    assert.match(receipt().refusal.reason, /failure element\(s\) the summary does not count/);
+  });
+
   it('a structural problem (no runner summary) refuses even with a present, valid exemption', () => {
     const broken = realMergedXml({ mediumFail: 1 }).replace(/<!-- fail \d+ -->\n/, '');
     const code = recorder.recordTestRun([], seams({ xml: broken, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
@@ -553,7 +573,7 @@ describe('record-test-run: #3573 post-merge — a validated medium exemption, en
     assert.equal(receipt().refusal.step, 'reconcile');
   });
 
-  it('duplicate binding suite, duplicate property, wrong policy, and values exceeding the reconciled counts all refuse', () => {
+  it('end to end: a wrong policy, and values exceeding the reconciled counts, both refuse (duplicate suite/property have their own dedicated readExemption tests below)', () => {
     const corrupt = realMergedXml({ mediumFail: 1, corruptBinding: true });
     assert.equal(recorder.recordTestRun([], seams({ xml: corrupt, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } })), 1);
     assert.equal(receipt().refusal.step, 'reconcile');
@@ -589,11 +609,95 @@ describe('record-test-run: #3573 post-merge — a validated medium exemption, en
     assert.equal(receipt().refusal.step, 'reconcile');
   });
 
-  it('readExemption: direct unit coverage of the validation matrix', () => {
+  it('readExemption: the valid and absent cases', () => {
     const good = realMergedXml({ mediumFail: 1 });
     assert.deepEqual(recorder.readExemption(good), { present: true, ok: true, policy: suite.EXEMPTION_POLICY, source: 'test-results-medium', fail: 1, cancelled: 0 });
     assert.deepEqual(recorder.readExemption(report()), { present: false });
-    const wrongPolicy = good.replace(suite.EXEMPTION_POLICY, 'medium-tier-v2');
-    assert.equal(recorder.readExemption(wrongPolicy).ok, false);
+  });
+
+  /**
+   * One `suite-evidence: binding` testsuite, with `overrides` replacing or
+   * removing properties from the valid baseline (`props.<key> = null`
+   * removes it), and `extra` appended verbatim -- for exact, narrow control
+   * over #3573 post-merge's validation matrix.
+   *
+   * @param {Object<string, string|null>} [overrides]
+   * @param {string} [extra] - Raw markup appended inside the suite, verbatim
+   * @returns {string}
+   */
+  function bindingXml(overrides = {}, extra = '') {
+    const props = {
+      mode: 'code', exempt_red_policy: suite.EXEMPTION_POLICY, exempt_red_source: 'test-results-medium',
+      exempt_red_fail: '1', exempt_red_cancelled: '0', ...overrides
+    };
+    const lines2 = Object.entries(props).filter(([, v]) => v !== null).map(([k, v]) => `<property name="${k}" value="${v}"/>`);
+    return `<?xml version="1.0"?><testsuites><testsuite name="${suite.BINDING_SUITE}">${lines2.join('')}${extra}</testsuite></testsuites>`;
+  }
+
+  // #3573 post-merge Critic finding (BLOCKING): readExemption's own
+  // validation matrix was almost entirely untested -- direct coverage of
+  // every refusal branch, each verified to refuse by REASON, not just by
+  // an overall end-to-end exit code.
+  it('readExemption: a duplicate binding suite refuses, naming the count', () => {
+    const one = bindingXml();
+    const dup = one.replace('</testsuites>', `${one.match(/<testsuite[\s\S]*<\/testsuite>/)[0]}</testsuites>`);
+    const r = recorder.readExemption(dup);
+    assert.equal(r.present, true);
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /2 "suite-evidence: binding" testsuites found/);
+  });
+
+  it('readExemption: a duplicate property within the one binding suite refuses, naming it', () => {
+    const dup = bindingXml({}, '<property name="exempt_red_fail" value="999"/>');
+    const r = recorder.readExemption(dup);
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /more than one "exempt_red_fail" property/);
+  });
+
+  it('readExemption: each missing required property refuses, naming it', () => {
+    for (const key of ['mode', 'exempt_red_policy', 'exempt_red_source', 'exempt_red_fail', 'exempt_red_cancelled']) {
+      const r = recorder.readExemption(bindingXml({ [key]: null }));
+      assert.equal(r.ok, false, key);
+      assert.match(r.reason, new RegExp(`missing: .*${key}`), key);
+    }
+  });
+
+  it('readExemption: a mode that is neither "code" nor "docs" refuses', () => {
+    const r = recorder.readExemption(bindingXml({ mode: 'something-else' }));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /mode is "something-else"/);
+  });
+
+  it('readExemption: an unrecognized policy refuses', () => {
+    const r = recorder.readExemption(bindingXml({ exempt_red_policy: 'medium-tier-v2' }));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /not the recognized/);
+  });
+
+  it('readExemption: mode code requires exempt_red_source exactly "test-results-medium"', () => {
+    const wrong = recorder.readExemption(bindingXml({ mode: 'code', exempt_red_source: 'none' }));
+    assert.equal(wrong.ok, false);
+    assert.match(wrong.reason, /mode is code but exempt_red_source/);
+    const other = recorder.readExemption(bindingXml({ mode: 'code', exempt_red_source: 'test-results-small' }));
+    assert.equal(other.ok, false);
+  });
+
+  it('readExemption: mode docs requires exempt_red_source exactly "none"', () => {
+    const r = recorder.readExemption(bindingXml({ mode: 'docs', exempt_red_source: 'test-results-medium' }));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /mode is docs but exempt_red_source/);
+  });
+
+  it('readExemption: non-canonical fail/cancelled values all refuse (negative, leading zero, non-numeric, decimal, over the digit cap)', () => {
+    for (const bad of ['-1', '01', 'abc', '1.5', '9999999999']) {
+      const r = recorder.readExemption(bindingXml({ exempt_red_fail: bad }));
+      assert.equal(r.ok, false, bad);
+      assert.match(r.reason, /not both canonical non-negative decimal integers/, bad);
+    }
+  });
+
+  it('readExemption: the largest canonical shape (9 digits) is accepted; a 10th digit is not', () => {
+    assert.equal(recorder.readExemption(bindingXml({ exempt_red_fail: '999999999' })).ok, true);
+    assert.equal(recorder.readExemption(bindingXml({ exempt_red_fail: '9999999999' })).ok, false);
   });
 });
