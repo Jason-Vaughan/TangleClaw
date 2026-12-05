@@ -41,6 +41,55 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-05 — suite-evidence.js reads the real sharded CI artifacts again, Car V686-W2-B-EVIDENCE
+
+<!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->
+
+- #3573: `scripts/suite-evidence.js`'s ci-mode evidence (`TANGLECLAW_SUITE_EVIDENCE=ci`,
+  Rule #270.5's mandated CI-evidence mechanism) hard-coded a single expected artifact
+  name, `test-results`, left over from before #3488 (PR #3565) sharded
+  `.github/workflows/test.yml` into four parallel tier jobs, each uploading its own
+  artifact (`test-results-small`/`-medium`/`-large-1`/`-large-2`, or
+  `test-results-records` alone on a docs-only run). No run has produced the old single
+  artifact since, so this gate refused unconditionally on every code-touching PR,
+  regardless of how green the real CI run was. Reproduced directly against the named
+  failing run (`47450405209`) before any code was written.
+- Fixed by reading the exact expected shard set per mode from
+  `scripts/require-test-reports.js`'s already-shipped `expectedReports(mode)` (never
+  redefined), inferring docs-vs-code mode from which artifact names are actually
+  present (this script has no visibility into the workflow's own `docs_only` output),
+  and generalizing the per-artifact exact-head/run binding checks from one artifact to
+  N. The retired bare `test-results` name is a named refusal, not a silent fallback —
+  the single-artifact compatibility path was explicitly dropped as unverifiable against
+  anything real.
+- `#3563` preserved explicitly: the medium tier is required to exist and be a
+  structurally coherent report, but never required green — its real content, disclosed
+  failures included, is merged into the evidence verbatim and visible, exactly
+  mirroring how `test.yml`'s own `test` job already excludes `needs.test-medium.result`
+  from what fails it closed.
+- Genuine-duplication protection went through two design rounds before landing:
+  an initial proposal to reject a `<testsuite>` name repeated across shards was
+  caught, by direct measurement against the real artifact data, as a false-positive
+  generator — 3,534 top-level suites, only 3,512 unique names, six legitimate
+  cross-shard collisions (`store`, `parseArgs`, `classify`, `evaluate`, `constants`, an
+  empty name) from unrelated files a tier partitioner correctly placed in different
+  shards. Replaced with two mechanical checks that cannot misfire on ordinary naming
+  coincidence: a duplicate artifact id across the paginated list, and byte-identical
+  report content (sha256 of the raw downloaded bytes) under two different shard names.
+  A positive regression proves two different shards sharing an identical suite name,
+  with different content, still succeed and both merge verbatim.
+- Pagination (`gh api --paginate --slurp`) is now validated explicitly before any
+  shard-name logic runs: every page's shape, every page's own `total_count` agreeing,
+  the flattened count matching that total, every artifact id unique across the
+  flattened list, and each flattened artifact record's own shape (a well-formed
+  object with a valid positive safe-integer id and a non-empty string name) —
+  closing a candidate-intake-stage finding that a malformed record (`null`, a
+  scalar, or one missing `name`) could throw an uncaught `TypeError` or silently
+  flatten into a garbage artifact instead of refusing by name.
+- No `lib/test-results.js`, workflow, or ledger changes — the new duplicate-suite-name
+  checking this fix ultimately discarded would have needed one; the mechanical checks
+  that replaced it did not.
+
 ## 2026-12-01 — Model-sunset defaults/migrations, Antigravity live roster + reconciler, Codex SQLite threads, Car v682-W1-B
 
 <!-- prawduct: type=added | scope=v682-w1-b -->
