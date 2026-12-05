@@ -773,10 +773,17 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     // in the default depth-1 checkout, and deterministically failed every
     // PR's required `test` job (never a flake) until fixed. precheck and
     // test have an identical need and already carried fetch-depth: 0.
-    // Proven here against the REAL, current file -- not just synthetic
-    // fixtures -- so a future job with this same need is caught the same way.
+    // Proven here against the REAL, current file, over EVERY job -- not a
+    // hardcoded list of the three known today -- using the same anchored
+    // job-name enumeration the file's own "bounds every job with an
+    // explicit timeout-minutes (#1550)" test already relies on, so a
+    // future job with this same need is caught the same way, not just the
+    // one this fix was built from.
     const src = workflowSource();
-    for (const name of ['precheck', 'test', 'test-records']) {
+    const jobsBlock = src.slice(src.indexOf('\njobs:'));
+    const jobNames = (jobsBlock.match(/^  \w[\w-]*:$/gm) || []).map((m) => m.trim().slice(0, -1));
+    assert.ok(jobNames.length > 0, 'no jobs found in the workflow');
+    for (const name of jobNames) {
       assertBaseComparisonsAreUnshallowed(jobBody(src, name), name);
     }
   });
