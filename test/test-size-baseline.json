@@ -8,23 +8,19 @@
   "oversized": [
     {
       "file": "test/admin-fleet-and-advisor-ui.test.js",
-      "lines": 1555
+      "lines": 1683
     },
     {
       "file": "test/api-auth-session.test.js",
-      "lines": 1649
+      "lines": 1782
     },
     {
       "file": "test/api-bridge-gateway.test.js",
-      "lines": 4354
+      "lines": 4381
     },
     {
       "file": "test/api-config.test.js",
-      "lines": 2241
-    },
-    {
-      "file": "test/api-medusa.test.js",
-      "lines": 5026
+      "lines": 2533
     },
     {
       "file": "test/api-sessions.test.js",
@@ -32,7 +28,7 @@
     },
     {
       "file": "test/bridge-gateway.test.js",
-      "lines": 2183
+      "lines": 2569
     },
     {
       "file": "test/bridge-helper-relay.test.js",
@@ -119,16 +115,20 @@
       "lines": 2433
     },
     {
-      "file": "test/projects.test.js",
-      "lines": 4874
-    },
-    {
       "file": "test/server-info.test.js",
       "lines": 1775
     },
     {
-      "file": "test/sessions.test.js",
-      "lines": 6919
+      "file": "test/sessions-prime-prompt.test.js",
+      "lines": 1713
+    },
+    {
+      "file": "test/sessions-standalone.test.js",
+      "lines": 1639
+    },
+    {
+      "file": "test/sessions-wrap.test.js",
+      "lines": 1735
     },
     {
       "file": "test/setting-disposition.test.js",
@@ -140,7 +140,7 @@
     },
     {
       "file": "test/soak-driver.test.js",
-      "lines": 2071
+      "lines": 2079
     },
     {
       "file": "test/soak-guest.test.js",
@@ -151,8 +151,8 @@
       "lines": 4387
     },
     {
-      "file": "test/startup-dialog.test.js",
-      "lines": 5505
+      "file": "test/startup-dialog-session-writer.test.js",
+      "lines": 1846
     },
     {
       "file": "test/store-bridge-migration.test.js",
@@ -164,7 +164,7 @@
     },
     {
       "file": "test/tc-verbs.test.js",
-      "lines": 1923
+      "lines": 2314
     },
     {
       "file": "test/tmux-tcc.test.js",
@@ -172,15 +172,15 @@
     },
     {
       "file": "test/tmux.test.js",
-      "lines": 2633
+      "lines": 2649
     },
     {
       "file": "test/usage-windows.test.js",
-      "lines": 2922
+      "lines": 2927
     },
     {
-      "file": "test/v6-b1-ui-shell.test.js",
-      "lines": 13376
+      "file": "test/v6-b1-shell-04.test.js",
+      "lines": 1504
     },
     {
       "file": "test/v6-browser-shell-and-conversation-e2e.test.js",
@@ -188,7 +188,7 @@
     },
     {
       "file": "test/v6-t2-server-routes-integration.test.js",
-      "lines": 1517
+      "lines": 1523
     },
     {
       "file": "test/wrap-drawer.test.js",
