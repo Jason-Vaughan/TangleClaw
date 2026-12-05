@@ -294,16 +294,24 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
   });
 
   /**
-   * One step of a job body: the text from its own `- uses:`/`- name:`/`- id:`
-   * line up to (not including) the next one, full-line comments already
-   * stripped by the caller so a prose mention inside one can never be read
-   * as the real config or command it describes (#3593 PRR-B).
-   * @param {string} strippedBody - A job body with every full-line comment removed
+   * One step of a job body: the text from its own `- ` list-item marker up
+   * to (not including) the next one -- ANY step marker, regardless of
+   * which key follows it, so an "unnamed" step whose own first (and only)
+   * key is `run:` (e.g. `- run: ...`, with no `uses:`/`name:`/`id:` at
+   * all) is still recognized as its own step rather than merging into the
+   * PRECEDING one (#3593 PRR-A round 2, gap 2). Comment handling lives
+   * entirely inside `hasRealBaseFlag`'s own `buildExecutableView` now, not
+   * as a pre-pass here, since a blind "delete any line starting with #"
+   * pre-pass could delete a line that is really inside an open multi-line
+   * quote from an earlier line (#3593 PRR-A round 2, gap 1) -- `stepsOf`
+   * itself never depended on that pre-pass for correctness, since no
+   * comment line can ever match this split pattern.
+   * @param {string} body - A job body
    * @returns {string[]}
    */
-  function stepsOf(strippedBody) {
-    return strippedBody
-      .split(/(?=^ {6}- (?:uses|name|id):)/m)
+  function stepsOf(body) {
+    return body
+      .split(/(?=^ {6}- )/m)
       .filter((s) => s.trim() !== '');
   }
 
@@ -362,16 +370,23 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * isolates `with:` -- either the rest of a single-line `run: <command>`,
    * or every non-blank line more indented than a block `run: |` -- so a
    * `--base` (or anything else) mentioned in the step's `name:`/`env:`/
-   * elsewhere can never be read as part of what actually runs.
+   * elsewhere can never be read as part of what actually runs. Recognizes
+   * `run:` whether it sits on its own nested line (under a `name:`/`env:`)
+   * or as the step's OWN first key right after its `- ` marker (an
+   * "unnamed" step, #3593 PRR-A round 2, gap 2) -- the leading-whitespace
+   * indent captured for either form is identical in effect (6 for the
+   * unnamed form, since `^(\s*)` stops at the `-`; whatever the nested
+   * `run:` line's own indent is otherwise), so the existing
+   * more-indented-than-this-line block-extraction below needs no change.
    * @param {string} step
    * @returns {string|null} null if the step has no `run:` key at all
    */
   function runBlockOf(step) {
     const lines = step.split('\n');
-    const idx = lines.findIndex((l) => /^\s*run:/.test(l));
+    const idx = lines.findIndex((l) => /^\s*-?\s*run:/.test(l));
     if (idx === -1) return null;
     const runLine = lines[idx];
-    const inline = runLine.match(/^\s*run:\s*(.*)$/)[1].trim();
+    const inline = runLine.match(/^\s*-?\s*run:\s*(.*)$/)[1].trim();
     if (inline !== '' && !/^[|>][+-]?$/.test(inline)) return inline;
     const runIndent = runLine.match(/^(\s*)/)[1].length;
     const body = [];
@@ -389,73 +404,51 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
   const SHELL_SEPARATOR_CHARS = new Set([';', '|', '&', '(', ')']);
 
   /**
-   * Strip a trailing shell comment from one line of `run:` content -- a
-   * `#` is a comment only when it is UNQUOTED, UNESCAPED, and sits at the
-   * start of a shell token: line start, after whitespace, or after a
-   * control separator (`; | & ( )`). Inside single/double quotes it is
-   * literal text (`'# --base x'`); escaped with a backslash outside
-   * quotes it is literal too (`foo\#bar`); embedded mid-word (`foo#bar`)
-   * it is neither a comment nor a token boundary, so scanning continues
-   * past it rather than truncating (#3593 PRR-B round 2). Quote/escape
-   * state is tracked per line only, never carried across a line break.
-   * @param {string} line
+   * Build an "executable view" of the WHOLE (possibly multi-line) `run:`
+   * content in ONE continuous pass: quote and escape state persist ACROSS
+   * physical newlines, never reset per line (#3593 PRR-A round 2, gap 1).
+   * Every character inside a quoted span becomes a placeholder (`x`,
+   * never whitespace, so a real `--base ""` still reads as the flag
+   * followed by a non-whitespace argument after blanking); quote
+   * DELIMITERS and every character outside any quoted span are preserved
+   * verbatim; a backslash-escape outside single quotes is honored the
+   * same way throughout, so an escaped quote never toggles quote state
+   * and can never mismatch with an unrelated LATER delimiter the way a
+   * plain `/"[^"]*"|'[^']*'/` regex can (#3593 PRR-A round 1). A shell
+   * comment (an unquoted, unescaped `#` at a token boundary: line start,
+   * after whitespace, or after a control separator `; | & ( )`) is
+   * skipped only to the END OF ITS OWN LINE, matching real shell
+   * semantics, and reaching a newline always clears both the in-comment
+   * state and any pending escape -- a trailing unquoted backslash at the
+   * end of one line must never escape the first character of the next
+   * (#3593 PRR-A round 2, binding clarification: handle the newline
+   * BEFORE ordinary escaped-character handling, and never let `inSingle`/
+   * `inDouble` themselves be touched by reaching a newline, since a
+   * quoted span genuinely spans the line break). A `#` that is NOT at a
+   * token boundary (embedded mid-word, `foo#bar`), or that sits inside a
+   * still-open quote from an EARLIER line, is never comment-detected at
+   * all -- real shell does not require a comment's own content to balance
+   * its quotes, and a `#`-led line fully inside an open multi-line quote
+   * is quoted CONTENT, never a comment, so a later real closer plus a new
+   * command can still expose an active `--base` after it.
+   * @param {string} runContent
    * @returns {string}
    */
-  function stripShellComment(line) {
+  function buildExecutableView(runContent) {
     let inSingle = false;
     let inDouble = false;
     let escapeNext = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (escapeNext) {
-        escapeNext = false;
-        continue;
-      }
-      if (ch === '\\' && !inSingle) {
-        escapeNext = true;
-        continue;
-      }
-      if (ch === "'" && !inDouble) {
-        inSingle = !inSingle;
-        continue;
-      }
-      if (ch === '"' && !inSingle) {
-        inDouble = !inDouble;
-        continue;
-      }
-      if (ch === '#' && !inSingle && !inDouble) {
-        const prevChar = i === 0 ? null : line[i - 1];
-        const atTokenStart = prevChar === null || /\s/.test(prevChar) || SHELL_SEPARATOR_CHARS.has(prevChar);
-        if (atTokenStart) return line.slice(0, i);
-      }
-    }
-    return line;
-  }
-
-  /**
-   * Build an "executable view" of one line of (already comment-stripped)
-   * `run:` content: every character inside a quoted span becomes a
-   * placeholder (`x`, never whitespace, so a real `--base ""` still reads
-   * as the flag followed by a non-whitespace argument after blanking),
-   * quote DELIMITERS and every character outside any quoted span are
-   * preserved verbatim, and backslash-escapes outside single quotes are
-   * honored by the exact same state machine `stripShellComment` already
-   * uses -- an escaped quote is never treated as a real delimiter, so it
-   * can never mismatch with an unrelated LATER delimiter the way a plain
-   * `/"[^"]*"|'[^']*'/` regex can (#3593 PRR-A: that regex paired an
-   * escaped quote with a real one across an active `--base`, blanking a
-   * genuine comparison -- a false negative that would have let a real
-   * shallow checkout pass this check undetected).
-   * @param {string} line
-   * @returns {string}
-   */
-  function toExecutableView(line) {
-    let inSingle = false;
-    let inDouble = false;
-    let escapeNext = false;
+    let inComment = false;
     let out = '';
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
+    for (let i = 0; i < runContent.length; i++) {
+      const ch = runContent[i];
+      if (ch === '\n') {
+        inComment = false;
+        escapeNext = false;
+        out += '\n';
+        continue;
+      }
+      if (inComment) continue;
       if (escapeNext) {
         escapeNext = false;
         out += (inSingle || inDouble) ? 'x' : ch;
@@ -476,6 +469,14 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
         out += ch;
         continue;
       }
+      if (ch === '#' && !inSingle && !inDouble) {
+        const prevChar = i === 0 ? null : runContent[i - 1];
+        const atTokenStart = prevChar === null || /\s/.test(prevChar) || SHELL_SEPARATOR_CHARS.has(prevChar);
+        if (atTokenStart) {
+          inComment = true;
+          continue;
+        }
+      }
       out += (inSingle || inDouble) ? 'x' : ch;
     }
     return out;
@@ -485,22 +486,19 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * Whether `step` actually RUNS a comparison against an unquoted `--base`
    * option -- never a bare `BASE_SHA` mention (an env reference or a
    * comment is not proof anything compares against it, #3593 PRR-B gap 1)
-   * and never `--base` sitting inside a quoted string literal (e.g.
-   * `echo "--base"`, where it is argument text, not a flag), or inside an
-   * inline shell comment (#3593 PRR-B round 2), and never a mention in
-   * the step's `name:`/`env:`/elsewhere that isn't actually run. Inline
-   * comments are stripped per line, then quoted string CONTENTS are
-   * blanked out via the escape-aware `toExecutableView` (#3593 PRR-A), so
-   * only a `--base` token that survives both, within the isolated `run:`
-   * content specifically, counts.
+   * and never `--base` sitting inside a quoted string literal, or inside
+   * a shell comment, including one spanning only part of a multi-line
+   * quoted span (#3593 PRR-A rounds 1-2), and never a mention in the
+   * step's `name:`/`env:`/elsewhere that isn't actually run. Only a
+   * `--base` token that survives `buildExecutableView`'s single
+   * continuous pass over the isolated `run:` content counts.
    * @param {string} step
    * @returns {boolean}
    */
   function hasRealBaseFlag(step) {
     const runContent = runBlockOf(step);
     if (runContent === null) return false;
-    const executableView = runContent.split('\n').map(stripShellComment).map(toExecutableView).join('\n');
-    return /(?:^|\s)--base\s+\S/m.test(executableView);
+    return /(?:^|\s)--base\s+\S/m.test(buildExecutableView(runContent));
   }
 
   /**
@@ -513,9 +511,18 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * @returns {void}
    */
   function assertBaseComparisonsAreUnshallowed(body, label) {
-    const stripped = body.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    // No blind job-body-level comment stripping here (#3593 PRR-A round 2,
+    // gap 1): that would delete a line starting with `#` even when it is
+    // really inside an open multi-line quote carried from an earlier
+    // line, which is exactly the class of bug this round fixes. Comment
+    // handling lives entirely inside hasRealBaseFlag's own
+    // buildExecutableView now; stepsOf/withBlockOf/fetchDepthOf never
+    // depended on a comment pre-pass for correctness in the first place
+    // (no comment line can match stepsOf's own split pattern, and
+    // fetchDepthOf's regex is anchored to an exact "fetch-depth: N" line
+    // a comment-prefixed line can never match).
     let effectiveDepth = null;
-    for (const step of stepsOf(stripped)) {
+    for (const step of stepsOf(body)) {
       if (isCheckoutStep(step)) effectiveDepth = fetchDepthOf(step);
       if (hasRealBaseFlag(step)) {
         assert.equal(effectiveDepth, 0,
@@ -525,41 +532,53 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
   }
 
   it('every job\'s own --base comparison is bound to the fetch-depth: 0 of the checkout that actually precedes it (#3593 PRR-B)', () => {
-    // stripShellComment itself first, directly: proves the comment/escape/
-    // token-boundary rules hold before trusting hasRealBaseFlag's own use
-    // of it (#3593 PRR-B round 2).
-    assert.equal(stripShellComment('true;# comment --base'), 'true;',
+    // buildExecutableView itself first, directly: proves the comment/
+    // escape/quote/token-boundary rules hold -- including across a
+    // physical newline -- before trusting hasRealBaseFlag's own use of it
+    // (#3593 PRR-A rounds 1-2).
+    assert.equal(buildExecutableView('true;# comment --base'), 'true;',
       'a control separator (;) also starts a token, so # right after it is a comment');
-    assert.equal(stripShellComment('foo|# comment --base'), 'foo|',
+    assert.equal(buildExecutableView('foo|# comment --base'), 'foo|',
       'the same holds for | (and, by the same rule, & ( ))');
-    assert.equal(stripShellComment('echo foo\\#bar'), 'echo foo\\#bar',
+    assert.equal(buildExecutableView('echo foo\\#bar'), 'echo foo\\#bar',
       'an escaped # is literal text, never a comment start');
-    assert.equal(stripShellComment('echo foo#bar'), 'echo foo#bar',
+    assert.equal(buildExecutableView('echo foo#bar'), 'echo foo#bar',
       '# embedded mid-word is neither a comment nor a token boundary');
-    assert.equal(stripShellComment("echo '# --base x'"), "echo '# --base x'",
-      'a quoted # is literal text, never a comment');
-    assert.equal(stripShellComment('echo start # trailing'), 'echo start ',
+    assert.equal(buildExecutableView("echo '# --base x'"), "echo 'xxxxxxxxxx'",
+      'a quoted # is literal text, never a comment -- and its quoted CONTENT (including the --base it contains) is correctly blanked, same as any other quoted span');
+    assert.equal(buildExecutableView('echo start # trailing'), 'echo start ',
       'a genuine inline comment, preceded by whitespace, is stripped');
-
-    // toExecutableView itself, directly: proves the escape-aware quote
-    // scanner replacing the old naive regex before trusting hasRealBaseFlag's
-    // own use of it (#3593 PRR-A).
     assert.equal(
-      toExecutableView(String.raw`echo "a\"b" --base "$BASE_SHA"`),
+      buildExecutableView(String.raw`echo "a\"b" --base "$BASE_SHA"`),
       'echo "xxxx" --base "xxxxxxxxx"',
       'A: an escaped inner quote never closes the span early, so the DISTINCT real closing quote is found correctly and the real flag after it stays visible');
     assert.equal(
-      toExecutableView(String.raw`echo it\'s fine --base 'y'`),
+      buildExecutableView(String.raw`echo it\'s fine --base 'y'`),
       "echo it\\'s fine --base 'x'",
       'B: an escaped apostrophe outside any quoting never toggles single-quote state, so the real flag stays visible and only the later real argument is blanked');
     assert.equal(
-      toExecutableView(String.raw`echo "a\"--base x"`),
+      buildExecutableView(String.raw`echo "a\"--base x"`),
       'echo "xxxxxxxxxxx"',
       'C: --base living entirely inside one continuous quoted span (which also contains an escaped quote) is correctly blanked throughout, with no early close');
     assert.equal(
-      toExecutableView(String.raw`node script.js --base "$BASE_SHA"`),
+      buildExecutableView(String.raw`node script.js --base "$BASE_SHA"`),
       'node script.js --base "xxxxxxxxx"',
       'D: the ordinary already-working case is unaffected');
+
+    // #3593 PRR-A round 2, gap 1: quote/escape state now carries across a
+    // physical newline within a multi-line run: | block.
+    assert.equal(
+      buildExecutableView('echo "line one\n# not a comment, inside the quote\nstill quoted"\nnode x.js --base "$BASE_SHA"'),
+      'echo "xxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxx"\nnode x.js --base "xxxxxxxxx"',
+      'E: a #-led line fully inside an open multi-line quote is quoted content, never a comment; the real closer two lines later correctly exposes the later active flag');
+    assert.equal(
+      buildExecutableView('echo "line one\n--base should not count here\nstill quoted"'),
+      'echo "xxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxx"',
+      'F: --base living entirely inside the still-open multi-line quote (no later real closer before it) stays blanked throughout');
+    assert.equal(
+      buildExecutableView('echo hi \\\n"literal" --base "$BASE_SHA"'),
+      'echo hi \\\n"xxxxxxx" --base "xxxxxxxxx"',
+      'G: a trailing unquoted backslash at end-of-line must not escape the first character of the next line -- the real quote-open right after it, and the active flag that follows, must both be read correctly');
 
     // Adversarial fixtures next, each a small literal job body, proving the
     // walker itself before trusting it against the real file below.
@@ -767,6 +786,100 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
         run: node script.js --base "$BASE_SHA"
 `, 'case D'), /effective checkout depth of 1/,
       'the ordinary unquoted-flag-with-quoted-argument case must remain unaffected');
+
+    // #3593 PRR-A round 2, gap 1 (pipeline level): quote state carried
+    // across physical newlines in a real run: | block.
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-case-e-multiline-quote-with-comment-line:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: case E -- a #-led line fully inside an open multi-line quote
+        env:
+          BASE_SHA: x
+        run: |
+          echo "line one
+          # not a comment, inside the quote
+          still quoted"
+          node x.js --base "$BASE_SHA"
+`, 'case E'), /effective checkout depth of 1/,
+      'the embedded #-led line must stay quoted content, so the real closer and the later active flag are both correctly seen');
+
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-case-f-multiline-quoted-only:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: case F -- --base entirely inside a still-open multi-line quote
+        run: |
+          echo "line one
+          --base should not count here
+          still quoted"
+`, 'case F'), '--base entirely inside an open multi-line quote, with no later real closer before it, is not a real comparison');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-case-g-backslash-newline:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: case G -- a trailing unquoted backslash must not escape across the line break
+        env:
+          BASE_SHA: x
+        run: |
+          echo hi \\
+          "literal" --base "$BASE_SHA"
+`, 'case G'), /effective checkout depth of 1/,
+      'the real quote-open and the active flag right after a trailing backslash-newline must both be read correctly, not swallowed by a leaked escape');
+
+    // #3593 PRR-A round 2, gap 2 (pipeline level + direct structural
+    // proof): an "unnamed" step whose own first (and only) key is `run:`
+    // must be recognized as its own step, not merged into the preceding
+    // named one.
+    const namedThenUnnamedBody = `
+  fake-named-then-unnamed:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: harmless named run
+        run: echo hi
+      - run: node x.js --base "$BASE_SHA"
+`;
+    const namedThenUnnamedSteps = stepsOf(namedThenUnnamedBody);
+    assert.equal(namedThenUnnamedSteps.length, 4,
+      'the job preamble, the checkout, the named step, and the unnamed step must each be their own element');
+    assert.equal(hasRealBaseFlag(namedThenUnnamedSteps[3]), true,
+      'the LAST element -- the unnamed step specifically -- must be the one that owns the active comparison, proving it was not merged into the named step before it');
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(namedThenUnnamedBody, 'named then unnamed'), /effective checkout depth of 1/,
+      'the overall walk must still throw: the unnamed step\'s own real comparison is bound to the shallow checkout that precedes it');
+
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-unnamed-quoted-only:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - run: echo "--base x"
+`, 'unnamed quoted-only'), 'an unnamed step whose --base is entirely quoted must not trigger, even though it is correctly recognized as its own step');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-depth-across-mixed-steps:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - name: named harmless
+        run: echo hi
+      - run: node x.js --base "$BASE_SHA"
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - run: node y.js --base "$BASE_SHA"
+`, 'depth across mixed steps'), /effective checkout depth of 1/,
+      'effectiveDepth tracking must still correctly carry across a mix of named and unnamed steps: the FIRST comparison (depth 0) must not throw and the SECOND (depth 1) must');
 
     // #3593: `test-records` runs `verify-features-index.js --base
     // "$BASE_SHA"`, which needs `git log/diff BASE_SHA...HEAD` -- unresolvable
