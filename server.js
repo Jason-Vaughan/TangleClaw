@@ -6646,6 +6646,11 @@ route('PUT', '/api/startup-prompt', (req, res, _params, body) => {
 // handlers call still live here and are handed over.
 require('./lib/routes/wrap').register({ controlRefused, controlJobSubject, coordinatorGateRefused });
 
+// #3580: the SSOT Master Document Repository's routes, registered from
+// their own module (Pattern A, mirroring the two calls directly above);
+// `controlRefused` is the one server.js helper its publish handler needs.
+require('./lib/routes/ssot-docs').register({ controlRefused });
+
 // ── CC-5: operator-facing cross-session continuity search ──
 // These read the per-project continuity store (changelog + wrap summaries +
 // cold transcripts), distinct from GET /api/sessions/:project/history (lib/routes/sessions.js), which

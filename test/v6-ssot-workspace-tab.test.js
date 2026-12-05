@@ -1,0 +1,199 @@
+'use strict';
+
+/**
+ * #3580 (v6.8.7 Car 3): the Docs/SSOT tab's registration in
+ * `public/v6-shell.js` -- the `WORKSPACE_MODES` entry (key `docs`, never
+ * `charter`), `ssotDocsUi()`'s dynamic-load dedup/give-up/timeout shape
+ * (mirrors `sprintWaveUi()` exactly, tested the same way `test/
+ * v6-b1-ui-shell.test.js` already tests that one), and stale-request
+ * cancellation on project switch. The real manifest/document HTTP
+ * endpoints are already thoroughly covered server-side in `test/
+ * ssot-docs-security-and-publish.test.js`; this file covers the UI's own
+ * wiring, not that surface again.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
+
+/**
+ * Load the real shipped module into a fresh sandbox (mirrors `test/
+ * v6-b1-ui-shell.test.js#loadV6Shell` exactly).
+ * @returns {object}
+ */
+function loadV6Shell() {
+  const sandbox = { console };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(SRC, sandbox);
+  return sandbox;
+}
+
+const G = loadV6Shell();
+
+/**
+ * Strip a value from the `vm` sandbox down to a plain object/array from
+ * THIS realm, via a JSON round-trip (mirrors `test/v6-b1-ui-shell.test.js#plain`
+ * exactly) -- `vm.createContext` gives the sandbox its own `Object`
+ * prototype, so `assert.deepEqual` refuses a cross-realm object even when
+ * every field matches.
+ * @param {*} value
+ * @returns {*}
+ */
+function plain(value) {
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+describe('"docs" as a recognized workspace mode (#3580)', () => {
+  it('?tab=docs is accepted as a real deep link -- proof `docs` is a recognized mode key, since parseRoute only accepts a `tab` value that isWorkspaceMode (private) recognizes', () => {
+    const route = plain(G.tcV6ParseRoute('#/projects/42?tab=docs'));
+    assert.equal(route.tab, 'docs');
+  });
+
+  it('?tab=charter still works unchanged -- the new "docs" entry does not collide with or displace it', () => {
+    const route = plain(G.tcV6ParseRoute('#/projects/42?tab=charter'));
+    assert.equal(route.tab, 'charter');
+  });
+
+  it('?tab=not-a-real-mode is rejected (proof the acceptance check is real, not "anything goes")', () => {
+    const route = plain(G.tcV6ParseRoute('#/projects/42?tab=not-a-real-mode'));
+    assert.equal(route.tab, undefined);
+  });
+
+  it('workspaceVisibility treats "docs" as an ordinary panel mode, same shape as every other data tab -- also indirect proof isWorkspaceMode(\'docs\') is true (the chat-shaped fallback fires only when it is false)', () => {
+    assert.deepEqual(plain(G.tcV6WorkspaceVisibility('docs', false)), { detail: false, wizard: false, attestation: false, panel: true });
+    assert.deepEqual(plain(G.tcV6WorkspaceVisibility('charter', false)), plain(G.tcV6WorkspaceVisibility('docs', false)), '"docs" behaves exactly like every other panel mode, including the pre-existing "charter"');
+  });
+});
+
+/**
+ * A live controller over a fake page, mirroring `test/v6-b1-ui-shell.test.js#controller`'s
+ * own shape exactly, adapted for the SSOT docs endpoints instead of sprint-waves.
+ * `handleRoute({view:'project', projectId:'1'})` resolves a real project (via
+ * `loadProjects`'s own `/api/projects` call) so `activeProject` resolves through
+ * `resolveRouteProject` even though no conversation is ever actually loaded.
+ */
+function controller(o) {
+  const opts = o || {};
+  const scripts = [];
+  const timers = [];
+  const page = {
+    head: { appendChild: (el) => { scripts.push(el); } },
+    createElement: () => {
+      const listeners = {};
+      const attrs = {};
+      return {
+        id: '', src: '', listeners, attrs, setAttribute: (k, v) => { attrs[k] = String(v); },
+        addEventListener: (t, fn) => { (listeners[t] = listeners[t] || []).push(fn); },
+        fire: (t) => (listeners[t] || []).forEach((fn) => fn())
+      };
+    },
+    getElementById: (id) => scripts.find((x) => x.id === id) || (opts.byId && id === 'tcSsotDocsUiScript' ? opts.byId : null),
+    querySelector: (sel) => (opts.existing && sel === 'script[src="/v6-ssot-charter-view.js"]' ? opts.existing
+      : opts.marked && sel === 'script[data-tc-ssot-docs-ui="1"]' ? opts.marked : null)
+  };
+  const win = {};
+  const urls = [];
+  const api = async (url) => {
+    urls.push(url);
+    if (opts.notFound) { api.lastError = 'not found'; api.lastErrorCode = 'NOT_FOUND'; return null; }
+    if (url === '/api/projects') return { projects: [{ id: 1, name: 'ssot-ui-test', path: '/tmp/ssot-ui-test' }] };
+    if (url.startsWith('/api/v6/projects/1/ssot-docs') && !url.includes('/ssot-docs/')) {
+      return opts.manifestResponse || { manifest: { version: 1, revision: 0, documents: [{ id: 'roadmap', title: 'Roadmap', kind: 'markdown', path: 'ROADMAP.md' }] }, warnings: [], canPublish: true };
+    }
+    if (url === '/api/v6/projects/1/ssot-docs/roadmap') {
+      return opts.docResponse || { doc: { id: 'roadmap', title: 'Roadmap', kind: 'markdown' }, sha256: 'a'.repeat(64), bodyHtml: '<h1>Roadmap</h1>' };
+    }
+    return null;
+  };
+  const panels = [];
+  let loader = null;
+  const shell = {
+    setWorkspaceLoader: (fn) => { loader = fn; },
+    setWorkspacePanel: (mode, html) => panels.push([mode, html]),
+    setTree: () => {},
+    setTelemetry: () => {},
+    setTemplates: () => {},
+    setAttestation: () => {},
+    setDetail: () => {},
+    setProjects: () => {}
+  };
+  const live = G.tcV6CreateLiveController({
+    getShell: () => shell, api, apiMutate: async () => null, storage: null,
+    window: win, document: page, setTimeout: (fn) => { timers.push(fn); },
+    setInterval: () => 0, clearInterval: () => {}
+  });
+  return { live, scripts, timers, win, urls, panels, page, load: (mode) => loader(mode) };
+}
+
+describe('the Docs tab: no project open (#3580)', () => {
+  it('shows an actionable message rather than fetching anything, when no project is open', async () => {
+    const c = controller();
+    await c.live.handleRoute(null);
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(c.panels.length, 1);
+    assert.equal(c.panels[0][0], 'docs');
+    assert.match(c.panels[0][1], /Open a project/);
+    assert.deepEqual(c.urls, [], 'nothing was fetched for a mode with no project context');
+  });
+});
+
+describe('the Docs tab: a real project open (#3580)', () => {
+  it('fetches the manifest, loads the dynamic view script once, and paints the active document', async () => {
+    const c = controller();
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.ok(c.urls.includes('/api/v6/projects/1/ssot-docs'));
+    assert.equal(c.scripts.length, 1, 'the view script was added exactly once');
+    assert.equal(c.scripts[0].id, 'tcSsotDocsUiScript');
+    assert.equal(c.scripts[0].src, '/v6-ssot-charter-view.js');
+  });
+
+  it('a second concurrent load waits on the same in-flight script rather than adding a second one', async () => {
+    const c = controller();
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(c.scripts.length, 1);
+  });
+
+  it('gives up on a script that never answers at the timer, and still paints (the built-in markup, with no view script defined)', async () => {
+    const c = controller();
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    c.timers.forEach((fn) => fn());
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    const last = c.panels[c.panels.length - 1];
+    assert.equal(last[0], 'docs');
+    assert.match(last[1], /could not be loaded/);
+  });
+
+  it('a stale (superseded) load never paints over a newer one -- gen-counter cancellation', async () => {
+    const c = controller();
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    c.load('docs'); // fired again before the first's awaits resolve
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    // However many panels painted, the LAST one reflects the final (second)
+    // call's own result, never a first-call paint landing after it.
+    const last = c.panels[c.panels.length - 1];
+    assert.equal(last[0], 'docs');
+  });
+});

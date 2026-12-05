@@ -798,7 +798,7 @@ describe('Force Send (#3082 item 3, Ruling A757)', () => {
 
 describe('the workspace mode bar and wizard launcher (#3086)', () => {
   const G = loadV6Shell();
-  const MODES = ['chat', 'sprint', 'charter', 'roadmap', 'reports', 'kaizen', 'wizard'];
+  const MODES = ['chat', 'sprint', 'charter', 'roadmap', 'reports', 'kaizen', 'docs', 'wizard'];
 
   it('shows the detail in Chat, the wizard only inside its own tab (#3165), and a panel in the data modes', () => {
     // #3165: Chat never shows the wizard/attestation, in or out of a conversation --
@@ -813,7 +813,7 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     assert.deepEqual(plain(G.tcV6WorkspaceVisibility('nonsense', true)), plain(G.tcV6WorkspaceVisibility('chat', true)));
   });
 
-  it('draws seven tabs in order, one selected and in the tab order, each naming the region it shows, plus the launcher (#3465 split)', () => {
+  it('draws eight tabs in order, one selected and in the tab order, each naming the region it shows, plus the launcher (#3465 split, #3580 Docs)', () => {
     const html = G.tcV6WorkspaceModeBarMarkup('charter');
     assert.match(html, /<div id="v6WorkspaceModeBar" class="v6-workspace-mode-bar" role="tablist" aria-label="Workspace">/);
     const tabs = [...html.matchAll(/<button type="button" role="tab" id="v6WorkspaceMode-(\w+)" class="v6-workspace-mode( is-active)?"\s+data-workspace-mode="\1" aria-selected="(true|false)" aria-controls="(\w+)"\s+tabindex="(-?\d)"><span aria-hidden="true">([^<]+)<\/span> ([^<]+)<\/button>/g)]
@@ -825,6 +825,7 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
       ['roadmap', false, 'false', 'v6WorkspacePanel', '-1', '🗺️', 'Roadmap'],
       ['reports', false, 'false', 'v6WorkspacePanel', '-1', '📑', 'Reports'],
       ['kaizen', false, 'false', 'v6WorkspacePanel', '-1', '📈', 'Kaizen'],
+      ['docs', false, 'false', 'v6WorkspacePanel', '-1', '📚', 'Docs'],
       ['wizard', false, 'false', 'v6ShellWizard', '-1', '🧙', 'Wizard']
     ]);
     assert.match(html, /<button type="button" id="v6ShellWizardOpenTop" class="btn btn-secondary btn-small v6-wizard-open v6-wizard-open--top"\s+data-workspace-mode="wizard" title="New project or fleet: open the wizard"\s+aria-label="New project or fleet: open the wizard"><span aria-hidden="true">＋<\/span> New<\/button>/);
@@ -889,7 +890,7 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
   it('every tab controls a region drawn as a tab panel that names a tab (cumulative review W-2)', () => {
     const html = mount(undefined, { noChat: true }).root.innerHTML;
     const controls = [...html.matchAll(/role="tab" id="v6WorkspaceMode-\w+"[^>]*aria-controls="(\w+)"/g)].map((x) => x[1]);
-    assert.equal(controls.length, 7);
+    assert.equal(controls.length, 8);
     for (const id of new Set(controls)) {
       assert.match(html, new RegExp(`id="${id}"[^>]*role="tabpanel"[^>]*aria-labelledby="v6WorkspaceMode-\\w+"`), id);
     }
@@ -941,10 +942,10 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     assert.deepEqual(m.selected(), ['chat']);
     m.key('v6WorkspaceMode-chat', 'ArrowLeft');
     m.key('v6WorkspaceMode-wizard', 'ArrowLeft');
-    assert.deepEqual(m.selected(), ['kaizen']);
-    assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /<h2 class="v6-workspace-panel-title">Kaizen<\/h2>/);
-    m.key('v6WorkspaceMode-kaizen', 'a');
-    assert.deepEqual(m.selected(), ['kaizen'], 'another key does nothing');
+    assert.deepEqual(m.selected(), ['docs'], '#3580: the new last-before-wizard tab');
+    assert.equal(m.doc.getElementById('v6WorkspacePanel').getAttribute('aria-labelledby'), 'v6WorkspaceMode-docs');
+    m.key('v6WorkspaceMode-docs', 'a');
+    assert.deepEqual(m.selected(), ['docs'], 'another key does nothing');
   });
 
   it('every route opens in Chat, a reload included; a redraw on the same route keeps the chosen mode (chunk review W-1)', () => {
