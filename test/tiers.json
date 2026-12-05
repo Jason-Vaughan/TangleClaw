@@ -49,6 +49,7 @@
     "test/chime-control.test.js",
     "test/chunk-boundary-ui-browser.test.js",
     "test/ci-status.test.js",
+    "test/ci-workflow-base-depth.test.js",
     "test/ci-workflow.test.js",
     "test/clipboard-copy.test.js",
     "test/continuity.test.js",
