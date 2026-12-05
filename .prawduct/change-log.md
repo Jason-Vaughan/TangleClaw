@@ -41,6 +41,57 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-05 — Native pane_not_ready bounded retry-kickoff, v6.8.7 Car 4, Car V687-HF-C
+
+<!-- prawduct: type=added | scope=native-retry-kickoff-3581 -->
+
+- Added #3581: a Codex native-delivery session's one automatic startup kickoff attempt that hit
+  `pane_not_ready` used to give up permanently; ten minutes later `lib/launch-unready.js` refused to
+  nudge it (native delivery is never typed into, correctly), and `lib/medusa-wake.js` then suppressed
+  every dispatch indefinitely, stranding the session until an Operator manually typed `tc start next`.
+  1. **`lib/launch-bootstrap.js`:** on a `pane_not_ready` outcome, `bootstrap()` now arms a bounded
+     retry loop instead of returning `not-sent` — one in-flight attempt per session (`_retryState`),
+     ticking every 4s up to a 10-attempt / 45s ceiling. Each tick re-reads the live sequence and
+     aborts cleanly (no further attempt) the moment the sequence disappears, is replaced, its cursor
+     advances, or a mooting fire already exists; it also re-checks `control-gate#checkMutation` fresh
+     on every tick, fail-closed. `retryKickoff(sessionId)` is the new entry point a second caller can
+     use directly, returning one of `retry-scheduled | retry-in-progress | already-fired |
+     control-refused | session-gone` plus `_armRetry`'s own `RETRY_OUTCOME_MEANINGS`. The one-flight
+     idempotency key now threads an `attemptNumber` so a retried attempt gets its own fire row instead
+     of permanently colliding with attempt 1's blocked row.
+  2. **`lib/launch-unready.js`:** a native sequence's own recovery goes exclusively through
+     `retryKickoff` now, never the legacy idle/profile/injectLine nudge chain — the persisted/returned
+     verdict stays the single pre-existing `native-startup` string for every `retryKickoff` result,
+     since `launch_sequences.last_unready_verdict` has a DB CHECK constraint enumerating its exact
+     allowed values.
+  3. **`lib/routes/sessions.js`:** `POST /api/sessions/:project/retry-kickoff`, for the Operator or a
+     server-verified Fleet Coordinator acting on a sibling in its own namespace only — narrower than
+     this file's `/switch-model`/`/recover-retired-model` siblings on purpose: an unauthorized
+     self-target, a missing project, and an out-of-scope caller all get the identical flat 404/
+     `NOT_FOUND`, resolved and proven BEFORE `coordinatorGateRefused` ever runs, so none of the three
+     discloses anything about epoch/target state the others don't. The route carries new
+     `gatedSelfTarget: 'denied-before-gate'` registration metadata to say so structurally; an
+     otherwise-authorized caller is still fenced 409/`COORDINATOR_FENCED` by the target's own
+     coordinator-rotation gate before `retryKickoff` is ever called. A live sequence whose
+     `startupDelivery !== 'native'` is refused 409 `NOT_NATIVE_DELIVERY` rather than silently no-op'ing.
+  4. **`test/api-coordinator-rotation.test.js`:** the repo-wide own-launch coordinator sweep now
+     branches on `gatedSelfTarget` — routes without it keep the existing 409/`COORDINATOR_FENCED`
+     assertion, routes carrying it get a parallel 404/`NOT_FOUND` assertion instead, plus hygiene
+     checks that the metadata is only ever declared alongside `gatedAction` and is actually exercised
+     by at least one real route. Also closes a pre-existing, unrelated #3578 gap in the same sweep
+     (`POST .../model-recheck` had no `gatedAction` and no exemption) with one new `KNOWN_UNGATED`
+     entry; that route's own code is untouched.
+  5. **`test/sessions-retry-kickoff-route.test.js`** (new): the route's own admission ordering —
+     Operator and in-namespace Fleet Coordinator both reach `retryKickoff`; an otherwise-authorized
+     Fleet Coordinator is still stopped by the target's own fenced coordinator-rotation row before
+     `retryKickoff` is ever called; a self-target, a missing project, and a cross-fleet coordinator
+     probing the same real target are byte-for-byte indistinguishable 404s; `retryKickoff` is never
+     invoked on any refused path, proven via a tracked stub, not merely by absence of a call list.
+  6. **`test/tiers.json` / `.testament.toml`:** registered this phase's new test file plus two Phase 1
+     files (`test/launch-bootstrap-pane-retry.test.js`, `test/launch-unready-native-recovery.test.js`)
+     that were missing from the tier ledger entirely — a pre-existing gap from Car 4's Phase 1, fixed
+     mechanically via `scripts/test-tiers.js --write`/`--testament`, not hand-edited.
+
 ## 2026-12-05 — Launch-wake × model-unverified × CONTROL_HELD deadlock, v6.8.7 hotfix
 
 <!-- prawduct: type=fixed | scope=launch-wake-model-unverified-3578 -->
