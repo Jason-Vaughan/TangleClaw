@@ -18,13 +18,16 @@
  *                declared suite; ci: CI's exact-head report merged with the
  *                complement). This command runs no suite of its own.
  *   2. reconcile the raw report with `lib/test-results.js`: it must be the run
- *                its summary describes, and green.
+ *                its summary describes, and either green or carrying only
+ *                the precisely validated CI exemption for medium's own
+ *                #3573-disclosed red (never anything else).
  *   3. hoist     every leaf beneath a top-level `<testsuite>`, conserving
  *                leaves, failures and skips.
  *   4. ingest    `prawduct-hook test-evidence record --from-junit <hoisted>`.
  *   5. verify    `.prawduct/.test-evidence.json`: Prawduct's passed + failed +
- *                skipped equal the report's leaves, failed is 0, and skipped
- *                equals the report's skipped elements.
+ *                skipped equal the report's leaves, failed equals exactly
+ *                the validated exemption total (zero normally, never more),
+ *                and skipped equals the report's skipped elements.
  *
  * The record names one commit and is about that commit only. The checkout must
  * be clean (tracked changes and untracked files alike; gitignored files are
@@ -34,8 +37,13 @@
  * must equal HEAD's tree. A run cannot be recorded against a head it did not
  * test, nor a head against a run of something else.
  *
- * Prawduct is reached only at step 4, so a refusal before it records nothing,
- * and the gate keeps reading whatever it read before (stale for a new tree).
+ * Prawduct is reached only at step 4, so a refusal before it records nothing.
+ * The prior `.prawduct/.test-evidence.json` is removed immediately before
+ * every ingest attempt -- local or ci, green or exempt-red -- so a failed
+ * attempt never leaves a stale record from a different invocation looking
+ * current: after step 4, there is either no record at all (the hook never
+ * wrote one, or wrote one this command did not yet verify) or the one this
+ * exact invocation just wrote, never an old one standing in for it.
  * A refusal at step 5 cannot withdraw Prawduct's record; the receipt says it is
  * wrong and the command exits 1.
  *
@@ -84,7 +92,7 @@ const AFTER_REFUSAL = Object.freeze({
   run: 'nothing was recorded',
   reconcile: 'nothing was recorded',
   hoist: 'nothing was recorded',
-  ingest: 'Prawduct refused or could not be reached: its record is whatever it was before, not this run\'s',
+  ingest: 'Prawduct refused or could not be reached: the prior evidence was already cleared before this attempt, so nothing current exists -- never the record of an earlier run',
   verify: 'the receipt marks Prawduct\'s record wrong'
 });
 
@@ -500,21 +508,48 @@ function recordTestRun(argv, io = {}) {
 
     // 4. ingest
     requireSameCheckout(git, expected, 'before the ingest');
+    // Freshness is a general ingest invariant -- local or ci, green or
+    // exempt-red: a failed attempt may intentionally leave NO current
+    // evidence rather than preserve a leftover record from a different
+    // invocation that could otherwise be mistaken for this one's.
+    const evidencePath = path.join(root, PATHS.evidence);
+    fs.rmSync(evidencePath, { force: true });
     const ingest = runPrawduct(['test-evidence', 'record', '--from-junit', hoistedPath]);
     if (ingest.error) throw new Refusal('ingest', `prawduct-hook could not be started: ${ingest.error.message}`);
-    if (ingest.status !== 0) throw new Refusal('ingest', `prawduct-hook test-evidence record exited ${ingest.status}: ${String(ingest.stderr || ingest.stdout || '').trim()}`);
-    out.write('step 4 ingest: prawduct-hook test-evidence record --from-junit accepted the report\n');
+    const exemptTotal = exemption.fail + exemption.cancelled;
+    if (ingest.status === 1 && exemptTotal > 0) {
+      // Exit 1 from `record --from-junit` means, and only means, a complete
+      // record was already atomically written and its own failed count is
+      // nonzero -- never a crash or a parse failure, both of which are exit
+      // 2. Tolerated ONLY when a validated exemption already independently
+      // justifies disclosed failures; step 5 remains the sole count
+      // authority (disagreements() against receipt.exemption), never
+      // duplicated here.
+      if (!fs.existsSync(evidencePath)) {
+        throw new Refusal('ingest', `prawduct-hook test-evidence record exited 1 but left no evidence record behind -- a validated exemption (fail ${exemption.fail}, cancelled ${exemption.cancelled}) was expected to tolerate disclosed failures, but nothing fresh exists to verify`);
+      }
+      out.write(`step 4 ingest: prawduct-hook test-evidence record --from-junit exited 1 (expected -- a validated exemption of fail ${exemption.fail}, cancelled ${exemption.cancelled} tolerates disclosed failures); record accepted, continuing to verify\n`);
+    } else if (ingest.status !== 0) {
+      throw new Refusal('ingest', `prawduct-hook test-evidence record exited ${ingest.status}: ${String(ingest.stderr || ingest.stdout || '').trim()}`);
+    } else {
+      out.write('step 4 ingest: prawduct-hook test-evidence record --from-junit accepted the report\n');
+    }
 
     // 5. verify
     let record;
     try {
-      record = JSON.parse(fs.readFileSync(path.join(root, PATHS.evidence), 'utf8'));
+      record = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
     } catch (err) {
       throw new Refusal('verify', `${PATHS.evidence} could not be read back: ${err.message}`);
     }
     receipt.prawduct = { passed: record.passed, failed: record.failed, skipped: record.skipped, command: record.command, evidence_tree: record.evidence_tree === undefined ? null : record.evidence_tree };
-    if (typeof record.command !== 'string' || !record.command.includes(hoistedPath)) {
-      throw new Refusal('verify', `${PATHS.evidence} is not the record of ${hoistedPath} (its command is ${JSON.stringify(record.command)})`);
+    // Exact match only -- a substring/contains check would accept any
+    // command merely mentioning hoistedPath somewhere (a wrong invocation
+    // with an extra argument, a prefix/suffix path, a second --from-junit),
+    // none of which is actually the one real invocation this run made.
+    const expectedCommand = `--from-junit ${hoistedPath}`;
+    if (record.command !== expectedCommand) {
+      throw new Refusal('verify', `${PATHS.evidence} is not the record of ${hoistedPath} (its command is ${JSON.stringify(record.command)}, expected exactly ${JSON.stringify(expectedCommand)})`);
     }
     if (record.evidence_tree !== receipt.tree) {
       throw new Refusal('verify', record.evidence_tree === undefined

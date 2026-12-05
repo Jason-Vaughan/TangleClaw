@@ -41,6 +41,32 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-05 — a validated medium-tier exemption now completes against the real prawduct-hook, not just tests' own fake, Car V686-W2-B-EVIDENCE
+
+<!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->
+
+- #3573's first-ever Rule #270.5 live proof (post-merge, run on the real
+  `main` CI artifacts, not a fixture) exposed a real gap: the real
+  `prawduct-hook test-evidence record --from-junit` deliberately exits 1
+  (never a crash — confirmed directly from the installed plugin's own
+  source) whenever it atomically writes a complete, trustworthy record
+  whose own failed count is nonzero, but `scripts/record-test-run.js`
+  treated every nonzero ingest exit as an automatic refusal. A validated,
+  tolerated medium-tier exemption — the entire point of every prior round
+  on this car — could therefore never complete against the real hook; it
+  only ever worked in tests, where the fake hook always exits 0.
+- Fixed: a nonzero ingest exit is now tolerated only when a validated
+  exemption already independently justifies disclosed failures (status
+  exactly 1, and this invocation's own freshly-recreated evidence record)
+  — every other status (2, or anything unexpected) and every green/
+  no-exemption run still refuse exactly as strictly as before. The prior
+  evidence record is now cleared immediately before every ingest attempt
+  (local or CI, green or exempt-red, not only the new tolerated case), so
+  a failed attempt can never be mistaken for a leftover, stale one — a
+  failed attempt now leaves no evidence rather than an outdated one. Step
+  5 (`disagreements()` against `receipt.exemption`) remains the sole count
+  authority; nothing is duplicated at the ingest step.
+
 ## 2026-12-05 — suite-evidence.js's medium-tier decision now survives being written down, Car V686-W2-B-EVIDENCE
 
 <!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->
