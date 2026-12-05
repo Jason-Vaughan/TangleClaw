@@ -70,6 +70,30 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
      download, report audit, cache guard) still ran after the job's own unconditional checkout was skipped
      by the earlier failed dependency-check step, producing `MODULE_NOT_FOUND` -- confirmed pure cascade
      noise from the one real defect above, not a second one.
+  4. Review correction: the scanner's own YAML-scalar handling had two false greens. A quoted `uses:`
+     checkout reference was matched with an ad hoc regex that rejected legal YAML escaping (a doubled
+     apostrophe in a single-quoted value, a backslash escape in a double-quoted one), so a real shallow
+     checkout written that way could go unrecognized. A quoted inline `run:` value was handed to the shell
+     scanner with its YAML quote delimiters still attached, which the scanner misread as shell quoting,
+     hiding a real `--base` inside what it wrongly treated as one already-quoted span. Both now resolve
+     through one shared, bounded, fail-closed scalar parser, **`test/helpers/yaml-scalar.js`**
+     (`parseYamlScalar`): plain scalars read as-is to a legal trailing comment; single-quoted decodes only
+     a doubled apostrophe (YAML's only escape in that style); double-quoted decodes only `\"` and `\\`,
+     explicitly refusing (returning `null`, never guessing) every other escape, including ones YAML itself
+     legally defines (`\n`, `\t`, hex/unicode) that this bounded parser does not support. A `uses:`/`run:`
+     value that starts with a quote but cannot be resolved this way now THROWS rather than silently
+     becoming "not a checkout" -- the quote signals real checkout/command intent, so dropping it silently
+     would let it vanish from the depth-tracking model instead of failing closed. Direct unit coverage for
+     the parser lives in the new **`test/yaml-scalar.test.js`**. This correction's own fixture growth, on
+     top of the prior round's, pushed the combined scanner past the 1,500-line cap again; this time the
+     fix is architectural, not just relocation: the entire scanner closure (every helper, unchanged in
+     behavior apart from the two corrections above) moved to a new shared module,
+     **`test/helpers/ci-base-depth-scanner.js`**, and the fixtures split along a domain seam into
+     **`test/ci-workflow-base-depth.test.js`** (run-content/shell-scanning) and the new
+     **`test/ci-workflow-checkout-step.test.js`** (checkout recognition) -- both requiring the same shared
+     module, so the scanner logic is never duplicated across files. Both new top-level test files are
+     registered in the Small tier in `test/tiers.json` and `.testament.toml`; the two helper modules are
+     unregistered, per this repo's own `test/helpers/` convention.
 
 ## 2026-12-05 — Native pane_not_ready bounded retry-kickoff, v6.8.7 Car 4, Car V687-HF-C
 
