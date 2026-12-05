@@ -1037,7 +1037,7 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
 `, 'case I'), /effective checkout depth of 1/,
       'an escaped whitespace character must keep the following # mid-word rather than starting a comment, so the later real --base past the ; separator on the same line remains visible');
 
-    // #3593 (PRR-B P1): runBlockOf/withBlockOf/fetchDepthOf must each be
+    // #3593: runBlockOf/withBlockOf/fetchDepthOf must each be
     // bounded to the step's own direct key, never a deeper-nested
     // occurrence of the same key name inside some OTHER mapping.
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
