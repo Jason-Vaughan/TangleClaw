@@ -41,6 +41,46 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-05 — suite-evidence.js's medium-tier decision now survives being written down, Car V686-W2-B-EVIDENCE
+
+<!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->
+
+- #3573 post-merge correction: an independent lane's own mandatory final-head
+  Critic found that `scripts/suite-evidence.js`'s correct per-shard success
+  decision (medium's own #3563-disclosed red tolerated, every other shard
+  strictly green) did not survive being written down. The merged junit file
+  it writes carries no trace of that decision; `scripts/record-test-run.js`
+  — the one real, already-activated downstream consumer — independently
+  re-reads the same file and judges it as a whole, summing medium's real
+  failures into the merged summary and refusing one process later, exactly
+  reproducing the failure #3573 itself was meant to close. Reproduced
+  directly with real fixtures before any fix was written.
+- Fixed: `scripts/suite-evidence.js` now writes a validated, versioned
+  exemption (`exempt_red_policy`/`exempt_red_source`/`exempt_red_fail`/
+  `exempt_red_cancelled`) to the binding facts, derived only from medium's
+  own already-verified summary — always an explicit value, including an
+  explicit zero/no-exemption form for docs mode or a green medium tier,
+  never an omitted property standing in for an inferred zero.
+  `scripts/record-test-run.js` reads it from exactly one `suite-evidence:
+  binding` testsuite (never a global `<property>` scan, so a forged
+  property inside an ordinary shard's own content cannot be mistaken for
+  it), validates the policy, source, mode, and canonical non-negative
+  integer shape strictly, and tolerates red only up to that exact validated
+  amount — computed as explicit residual arithmetic on `judged.summary`'s
+  own fields, never by pattern-matching `judged.red`'s text. Any residual
+  fail/cancelled, any structural problem (`judged.problems` are never
+  exempt), an uncounted-failure-element anomaly, a missing/malformed/
+  excessive claim, or a nonzero child exit all still refuse. Prawduct's own
+  evidence record (step 5's `disagreements()`) is held to the identical
+  bound, so the real, disclosed failure count is never masked anywhere this
+  pipeline reports it.
+- Two test-quality findings from the same review, fixed in this commit: a
+  `results.parseJunit(merged).total` cross-check against the skip-audit
+  walker's own reader (dropped during #3573's original full rewrite of
+  `test/suite-evidence.test.js`) is restored; a namespace test's predicate-
+  guarded loop that silently never asserted anything for one of its own
+  listed cases is replaced with an explicit assertion for every case.
+
 ## 2026-12-05 — suite-evidence.js reads the real sharded CI artifacts again, Car V686-W2-B-EVIDENCE
 
 <!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->
@@ -89,6 +129,28 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 - No `lib/test-results.js`, workflow, or ledger changes — the new duplicate-suite-name
   checking this fix ultimately discarded would have needed one; the mechanical checks
   that replaced it did not.
+
+## 2026-12-04 — Operator Bridge notice coalescing, Car V686-W2-A-BRIDGE
+
+<!-- prawduct: type=fixed | scope=bridge-notice-coalesce-3536 -->
+
+- #3536: the Project Master's unread Medusa inbox no longer accumulates a
+  duplicate notice for the same route or the candidate backlog on every
+  pass. A route notice or the candidate-waiting summary is now coalesced
+  to at most one unread entry per identity in `lib/bridge-gateway.js`:
+  replaced when the route's state/version/text or the candidate set
+  changes, refreshed if the same content has sat unread past a 5-minute
+  staleness bound, and withdrawn with nothing sent in its place once a
+  route closes or the candidate backlog empties. A per-notice-identity
+  async lock serializes the read-withdraw-send sequence against an
+  overlapping tick. Legacy plain-text notices from before this change are
+  recognized (anchored, routeId-matched) and replaced rather than
+  duplicated. The coalescing decision itself is restart-safe, because it
+  is made by reading the Master's own persisted inbox and the existing
+  durable `masterWakeAt` record fresh every pass; the per-notice-identity
+  lock is in-memory, but only transient current-process serialization
+  against an overlapping tick, not something correctness depends on
+  surviving a restart.
 
 ## 2026-12-04 — Fleet Coordinator dispatches read `fromConfiguredSuperior: true`, v6.8.6 W2 trial car
 

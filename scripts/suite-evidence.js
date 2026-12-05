@@ -96,6 +96,16 @@ const ARTIFACT_NAMESPACE_PREFIX = 'test-results-';
 /** #3563: required to exist and be structurally coherent, never required green. */
 const MEDIUM_ARTIFACT_NAME = 'test-results-medium';
 
+/**
+ * The exemption policy's version, written as a binding fact so a downstream
+ * consumer can recognize exactly which contract these numbers follow and
+ * refuse rather than guess if it ever changes shape (#3573 post-merge).
+ */
+const EXEMPTION_POLICY = 'medium-tier-v1';
+
+/** The `exempt_red_source` value when no shard is exempt (docs mode: no medium shard exists). */
+const EXEMPTION_SOURCE_NONE = 'none';
+
 /** The name of the testsuite that carries the binding facts in the merged report. */
 const BINDING_SUITE = 'suite-evidence: binding';
 
@@ -601,6 +611,19 @@ async function runCi(parsed, seams) {
     if (evidence.readLedger(ledgerPath) !== read.ledgerSha256) throw new Refusal('the skip ledger changed while the complement ran');
     out.write('fact 10 holds: the tree and the ledger are as they were\n');
 
+    // #3573 post-merge: the exemption a downstream consumer may tolerate is
+    // derived ONLY from the already-validated exact medium shard's own
+    // verdict (shardReports' own summary, computed above by requireReport
+    // against the real downloaded report) -- never a separate, independently
+    // asserted number. Docs mode, or medium itself green, both produce the
+    // explicit zero/no-exemption form, never an omitted property: a
+    // consumer must see a definite "0, source none/medium" fact, not infer
+    // zero from absence.
+    const mediumReport = shardReports.find((s) => s.name === MEDIUM_ARTIFACT_NAME);
+    const exemptRedFail = mediumReport ? mediumReport.summary.fail : 0;
+    const exemptRedCancelled = mediumReport ? mediumReport.summary.cancelled : 0;
+    const exemptRedSource = mediumReport ? MEDIUM_ARTIFACT_NAME : EXEMPTION_SOURCE_NONE;
+
     const binding = {
       repository: read.repository,
       head: read.head,
@@ -619,6 +642,10 @@ async function runCi(parsed, seams) {
       mode: read.mode,
       shard_artifact_names: read.shardArtifacts.map((a) => a.name).join(','),
       shard_artifact_ids: read.shardArtifacts.map((a) => a.id).join(','),
+      exempt_red_policy: EXEMPTION_POLICY,
+      exempt_red_source: exemptRedSource,
+      exempt_red_fail: String(exemptRedFail),
+      exempt_red_cancelled: String(exemptRedCancelled),
       complement_entries_ran: String(complement.entriesRan),
       complement_entries_total: String(complement.entriesTotal),
       read_at: seams.now().toISOString()
@@ -759,6 +786,7 @@ async function main(argv, io = {}) {
 
 module.exports = {
   MODE_ENV, CI_MODE, LEGACY_ARTIFACT_NAME, ARTIFACT_NAMESPACE_PREFIX, MEDIUM_ARTIFACT_NAME, BINDING_SUITE, FACTS,
+  EXEMPTION_POLICY, EXEMPTION_SOURCE_NONE,
   modeOf, parseArgs, shardArtifactNames, isInArtifactNamespace, flattenArtifactPages, readArtifacts, downloadArtifact,
   inferMode, requireShardArtifacts, requireReport, requireGreenReport, childrenOf, mergeReports, sha256,
   readFacts, runCi, explainCi, main, _internal

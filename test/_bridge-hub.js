@@ -36,7 +36,27 @@ const PATCHED = ['sendMessage', 'getStatus', 'getMessages', 'markHandled', 'send
 function install() {
   const real = Object.fromEntries(PATCHED.map((name) => [name, medusa[name]]));
   const hub = {
-    sent: [], system: [], inbox: [], handled: [], workspaces: new Map(), failSend: null, systemFails: false,
+    // #3536: `masterInbox` is the Master's OWN unread system-notice inbox --
+    // separate from `inbox`, which is the Bridge gateway's own reply inbox
+    // (a different key, `gateway.GATEWAY_KEY`, not 'master'). `system` stays
+    // a flat, never-pruned log of every system send ever made, for the
+    // existing tests that just want to see "was this sent" -- `masterInbox`
+    // is what `getMessages('master')`/`markHandled('master', ids)` actually
+    // read and mutate, modeling what a real unread inbox does.
+    // `handled` stays scoped to the gateway's OWN reply-inbox dedup
+    // (existing tests read it as exactly that); `masterHandled` is the
+    // parallel record for the Master inbox's own withdrawals (#3536).
+    // `masterListenerRegistered` (default true) models a fact independent
+    // of `masterState.listening`/`getMasterMedusaStatus().workspaceId`: a
+    // real Medusa listener being registered for 'master' at all. The real
+    // `getMessages`/`markHandled` key off that listener, not off any
+    // reported status -- a status read of null/stale can coexist with a
+    // genuinely registered, readable listener, which is exactly the
+    // distinction this flag exists to let a test represent. Only the
+    // 'master' branches of getMessages/markHandled consult it; no other
+    // mock behavior changes.
+    sent: [], system: [], masterInbox: [], inbox: [], handled: [], masterHandled: [], masterListenerRegistered: true,
+    workspaces: new Map(), failSend: null, systemFails: false,
     restore() { Object.assign(medusa, real); }
   };
   const workspaceOf = (key) => {
@@ -46,15 +66,27 @@ function install() {
   };
   Object.assign(medusa, {
     getStatus: (key) => ({ workspaceId: workspaceOf(key), state: workspaceOf(key) ? 'listening' : 'off', unread: 0 }),
-    getMessages: (key) => (String(key) === gateway.GATEWAY_KEY ? hub.inbox.slice() : []),
-    markHandled: (_key, ids) => {
+    getMessages: (key) => {
+      if (String(key) === gateway.GATEWAY_KEY) return hub.inbox.slice();
+      if (String(key) === 'master') return hub.masterListenerRegistered ? hub.masterInbox.slice() : [];
+      return [];
+    },
+    markHandled: (key, ids) => {
+      if (String(key) === 'master') {
+        if (!hub.masterListenerRegistered) return;
+        hub.masterHandled.push(...ids);
+        hub.masterInbox = hub.masterInbox.filter((m) => !ids.includes(m.id));
+        return;
+      }
       hub.handled.push(...ids);
       hub.inbox = hub.inbox.filter((m) => !ids.includes(m.id));
     },
     sendSystemMessage: async (m) => {
       if (hub.systemFails) throw Object.assign(new Error('bridge unreachable'), { code: 'BRIDGE_UNREACHABLE' });
       hub.system.push(m);
-      return { status: 'received', id: `sys-${++issued}`, to: m.to };
+      const id = `sys-${++issued}`;
+      if (m.to === MASTER_WS) hub.masterInbox.push({ id, from: 'system', message: m.message });
+      return { status: 'received', id, to: m.to };
     },
     startSession: () => ({ state: 'listening', workspaceId: GATEWAY_WS }),
     stopSession: () => {},
