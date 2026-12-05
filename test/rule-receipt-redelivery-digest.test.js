@@ -15,9 +15,10 @@
  *    for a set.
  *  - `recordAcknowledgedDigest`: the ONLY place an acknowledgment is ever
  *    written — after `store.sessionRuleDeliveries.markDelivered` itself
- *    succeeds (`lib/routes/tc.js`), never from a mere paste succeeding
- *    (PRR-A Round 3 BLOCKING 3's own invariant, unchanged by this feature).
- *    Fails closed: any unresolvable ruleId records nothing at all.
+ *    succeeds (`lib/routes/tc.js`), never from a mere paste succeeding (a
+ *    successful paste only proves the reminder was sent, never that the
+ *    engine consumed it, and this feature does not change that). Fails
+ *    closed: any unresolvable ruleId records nothing at all.
  *  - `isAlreadyAcknowledged`: same-session, same-content (by digest, not by
  *    id) suppression; fails closed toward NOT suppressing on any read
  *    failure or absence.
@@ -41,19 +42,22 @@ setLevel('error');
 const store = require('../lib/store');
 const tmux = require('../lib/tmux');
 const redelivery = require('../lib/rule-receipt-redelivery');
+// The pure digest derivation itself lives in `./rule-label`
+// (store-free) — exercise the real import path every real caller uses.
+const { ruleContentDigest, ruleContentDigestLabel, ruleSetDigest } = require('../lib/rule-label');
 
 describe('#3579 — canonical rule-content digest', () => {
   it('ruleContentDigest is a 64-character lowercase hex sha256 of the exact UTF-8 bytes', () => {
-    const d = redelivery.ruleContentDigest('hello');
+    const d = ruleContentDigest('hello');
     assert.match(d, /^[0-9a-f]{64}$/);
     const crypto = require('node:crypto');
     assert.equal(d, crypto.createHash('sha256').update('hello', 'utf8').digest('hex'));
   });
 
   it('never trims or normalizes — a trailing space or newline is a genuinely different digest', () => {
-    const a = redelivery.ruleContentDigest('always X');
-    const b = redelivery.ruleContentDigest('always X ');
-    const c = redelivery.ruleContentDigest('always X\n');
+    const a = ruleContentDigest('always X');
+    const b = ruleContentDigest('always X ');
+    const c = ruleContentDigest('always X\n');
     assert.notEqual(a, b);
     assert.notEqual(a, c);
     assert.notEqual(b, c);
@@ -61,29 +65,29 @@ describe('#3579 — canonical rule-content digest', () => {
 
   it('ruleContentDigestLabel is the first 12 characters of the SAME full digest — one derivation, not two', () => {
     const content = 'a rule';
-    assert.equal(redelivery.ruleContentDigestLabel(content), redelivery.ruleContentDigest(content).slice(0, 12));
+    assert.equal(ruleContentDigestLabel(content), ruleContentDigest(content).slice(0, 12));
   });
 
   it('ruleSetDigest is order-independent — two reads of the same set, differently ordered, identify alike', () => {
-    const a = redelivery.ruleSetDigest(['rule one', 'rule two', 'rule three']);
-    const b = redelivery.ruleSetDigest(['rule three', 'rule one', 'rule two']);
+    const a = ruleSetDigest(['rule one', 'rule two', 'rule three']);
+    const b = ruleSetDigest(['rule three', 'rule one', 'rule two']);
     assert.equal(a, b);
   });
 
   it('ruleSetDigest preserves duplicates — two different rules sharing identical content both count', () => {
-    const one = redelivery.ruleSetDigest(['same text']);
-    const two = redelivery.ruleSetDigest(['same text', 'same text']);
+    const one = ruleSetDigest(['same text']);
+    const two = ruleSetDigest(['same text', 'same text']);
     assert.notEqual(one, two);
   });
 
   it('ruleSetDigest differs for a different set, even one with the same total count', () => {
-    const a = redelivery.ruleSetDigest(['a', 'b']);
-    const b = redelivery.ruleSetDigest(['a', 'c']);
+    const a = ruleSetDigest(['a', 'b']);
+    const b = ruleSetDigest(['a', 'c']);
     assert.notEqual(a, b);
   });
 
   it('ruleSetDigest of an empty set is a fixed, deterministic value, not an error', () => {
-    assert.equal(redelivery.ruleSetDigest([]), redelivery.ruleSetDigest([]));
+    assert.equal(ruleSetDigest([]), ruleSetDigest([]));
   });
 });
 
@@ -123,7 +127,7 @@ describe('#3579 — recordAcknowledgedDigest / isAlreadyAcknowledged', () => {
     const rule = store.sessionRules.create({ projectId: project.id, content: 'rule content A', kind: 'startup', createdBy: 'operator' });
     const result = redelivery.recordAcknowledgedDigest(project.path, 101, [rule.id]);
     assert.equal(result.recorded, true);
-    assert.equal(result.digest, redelivery.ruleSetDigest(['rule content A']));
+    assert.equal(result.digest, ruleSetDigest(['rule content A']));
   });
 
   it('fails closed — records NOTHING at all when any named ruleId cannot be resolved (retired/rotated away)', () => {
@@ -143,7 +147,7 @@ describe('#3579 — recordAcknowledgedDigest / isAlreadyAcknowledged', () => {
     redelivery.recordAcknowledgedDigest(project.path, 103, [rule.id]);
     const onDisk = JSON.parse(fs.readFileSync(stateFile(project), 'utf8'));
     assert.deepEqual(onDisk[55], { count: 1, lastAttemptAt: 123, exhaustedAt: null });
-    assert.equal(onDisk.acknowledged[103], redelivery.ruleSetDigest(['rule content C']));
+    assert.equal(onDisk.acknowledged[103], ruleSetDigest(['rule content C']));
   });
 
   it('preserves a DIFFERENT session\'s existing acknowledgment when recording a new one', () => {

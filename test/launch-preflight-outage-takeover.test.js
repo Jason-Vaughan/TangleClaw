@@ -51,12 +51,20 @@ function outageDoc(o = {}) {
 }
 
 /**
- * A publication row as the store shapes one.
+ * A publication row as the store shapes one — every field
+ * `_resolveCurrentPublication` validates before trusting the document,
+ * since row 4.5 requires the same genuinely-current row every later
+ * verdict row does: `state`, `fileDigest`, `eligibleAt`, and `seq` all
+ * have to agree, not just `publicationId`.
  * @param {object} [o] - Overrides.
  * @returns {object}
  */
 function pub(o = {}) {
-  return { publicationId: 'pid-outage-1', kind: 'checkpoint', eligibleVia: 'checkpoint-complete', ...o };
+  return {
+    publicationId: 'pid-outage-1', seq: 1, projectId: PROJECT, sessionId: PREDECESSOR_ID,
+    wrapRunId: 'run-outage-1', kind: 'checkpoint', state: 'published', fileDigest: DIGEST,
+    eligibleAt: '2026-11-01T00:00:00Z', eligibleVia: 'checkpoint-complete', ...o
+  };
 }
 
 /**
@@ -138,6 +146,41 @@ describe('runPreflight — OUTAGE_TAKEOVER verdict (#3579)', () => {
   it('is covered by the module\'s own exhaustiveness bucket — reachable from this file without touching that test', () => {
     assert.ok(preflight.RECONCILIATION_VERDICTS.has(VERDICTS.OUTAGE_TAKEOVER));
     assert.ok(!preflight.RECOVERY_VERDICTS.has(VERDICTS.OUTAGE_TAKEOVER));
+  });
+
+  // The verdict must require the SAME validated current
+  // publication every later row trusts, never the raw file alone — forged,
+  // stale, or mismatched-current coverage.
+
+  it('falls through to CRASH_RECOVERY when current.json parses fine but has no matching publication row at all (forged file)', () => {
+    const r = runPreflight(ctx({ publications: [] }));
+    assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
+  });
+
+  it('falls through to CRASH_RECOVERY when the matching row exists but was never bound eligible (staged, not genuinely current)', () => {
+    const r = runPreflight(ctx({ publications: [pub({ eligibleAt: null, eligibleVia: null, state: 'staged' })] }));
+    assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
+  });
+
+  it('falls through to CRASH_RECOVERY when the row\'s fileDigest does not match the file actually on disk (stale/tampered file)', () => {
+    const r = runPreflight(ctx({ publications: [pub({ fileDigest: 'sha256:a-different-digest' })] }));
+    assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
+  });
+
+  it('falls through to CRASH_RECOVERY when a NEWER publication exists — this current.json is stale, superseded', () => {
+    const r = runPreflight(ctx({
+      publications: [pub(), pub({ publicationId: 'pid-outage-2', seq: 2, sessionId: PREDECESSOR_ID + 1 })]
+    }));
+    assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
+  });
+
+  it('falls through to CRASH_RECOVERY when the validated row\'s own sessionId disagrees with the document\'s claimed predecessorSessionId (two independent sources that do not agree)', () => {
+    // The row (SQLite, written at staging time) says one session; the doc
+    // (the JSON file, independently readable/editable) claims another.
+    // Neither alone is forged — they simply disagree, which must never
+    // resolve in outage-takeover's favor.
+    const r = runPreflight(ctx({ publications: [pub({ sessionId: PREDECESSOR_ID + 5 })] }));
+    assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
   });
 });
 
