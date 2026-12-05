@@ -59,12 +59,48 @@ describe('launch bootstrap (#1825 B3)', () => {
     launchBootstrap._internal.awaitPaneReady = async () => { markerAsks += 1; return readiness; };
     launchBootstrap._internal.fire = async (input) => { fires.push(input); return answer(input); };
     launchBootstrap._internal.logActivity = (entry) => activity.push(entry);
+    // (#3581) The bounded native pane_not_ready retry's own seams: no
+    // schema/store backs this file's tests, so these stay simple and
+    // permissive -- the specific retry/eligibility/control-gate behaviors
+    // have their own dedicated, thorough coverage in
+    // test/launch-bootstrap-pane-retry.test.js. Here they exist only so a
+    // retry armed by one of this file's own existing cases runs to
+    // completion safely (never throwing, never touching a real store) and
+    // can be drained before a test ends.
+    launchBootstrap._internal.firesForSession = () => [];
+    launchBootstrap._internal.activeFire = () => null;
+    launchBootstrap._internal.getProject = (pid) => (pid === 7 ? { id: 7, name: 'TangleClaw-Builder1' } : null);
+    launchBootstrap._internal.controlCheck = () => null;
+    launchBootstrap._internal.now = () => Date.now();
+    // No real timer: each scheduled retry tick runs on the next microtask
+    // queue turn, so draining a loop costs no real wall-clock wait.
+    launchBootstrap._internal.setTimeout = (fn) => { setImmediate(fn); return {}; };
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // (#3581) Drain any retry a test armed but did not itself await, BEFORE
+    // swapping the seams back to REAL -- centralizing this here means no
+    // individual test can forget it and leak a scheduled tick into
+    // whichever test runs next (the same cross-test contamination risk
+    // documented on `drainRetry` above, defended here as a backstop).
+    const state = launchBootstrap._retryState.get(100);
+    if (state) await state.done;
     Object.assign(launchBootstrap._internal, REAL);
     launchBootstrap.reset();
   });
+
+  /**
+   * Drain sequence 100's own armed retry loop to its terminal state, if one
+   * is running -- a no-op when nothing was armed. Every case that can now
+   * produce `'retry-scheduled'` ends with this, so a loop never outlives
+   * its own test and leaks a scheduled tick into whichever test runs next
+   * (#3581).
+   * @returns {Promise<string|undefined>}
+   */
+  function drainRetry() {
+    const state = launchBootstrap._retryState.get(100);
+    return state ? state.done : Promise.resolve(undefined);
+  }
 
   describe('the native path', () => {
     it('fires once through the service after the pane gate, under the launch key and the internal caller', async () => {
@@ -92,32 +128,40 @@ describe('launch bootstrap (#1825 B3)', () => {
       readiness = { gated: true, ready: false, waitedMs: 90000, reason: 'the at-rest marker never appeared' };
       answer = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 6, outcome: 'blocked', reasonCode: 'pane_not_ready' }, reasonCode: 'pane_not_ready' } });
       const outcome = await launchBootstrap.bootstrap({ ...NATIVE });
-      assert.equal(outcome, 'not-sent');
-      assert.equal(fires.length, 1, 'the attempt goes through the service exactly once');
+      // (#3581) A native pane_not_ready outcome is no longer terminal: a
+      // bounded retry is armed instead of the old 'not-sent'. The ORIGINAL
+      // attempt itself is otherwise unchanged -- still exactly one fire()
+      // call, still the same recorded paneGate/reasonCode.
+      assert.equal(outcome, 'retry-scheduled');
+      assert.equal(fires.length, 1, 'the ORIGINAL attempt goes through the service exactly once');
       assert.deepEqual(fires[0].paneGate, { ready: false, reason: 'the at-rest marker never appeared' });
       assert.equal(activity[0].detail.reasonCode, 'pane_not_ready');
+      await drainRetry();
     });
 
     it('an engine with no at-rest marker cannot be observed ready, and says so rather than sending', async () => {
       readiness = { gated: false, reason: 'engine codex declares no positive at-rest marker' };
       answer = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 7, outcome: 'blocked', reasonCode: 'pane_not_ready' } } });
-      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent');
+      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled');
       assert.equal(fires[0].paneGate.ready, false);
       assert.match(fires[0].paneGate.reason, /no positive at-rest marker/);
+      await drainRetry();
     });
 
     it('a readiness gate that throws is a gate that did not pass', async () => {
       launchBootstrap._internal.awaitPaneReady = async () => { throw new Error('tmux gone'); };
       answer = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 8, outcome: 'blocked', reasonCode: 'pane_not_ready' } } });
-      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent');
+      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled');
       assert.equal(fires[0].paneGate.ready, false);
       assert.match(fires[0].paneGate.reason, /tmux gone/);
+      await drainRetry();
     });
 
     it('a native session with no pane is not observed ready', async () => {
       answer = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 9, outcome: 'blocked', reasonCode: 'pane_not_ready' } } });
-      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE, tmuxName: null }), 'not-sent');
+      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE, tmuxName: null }), 'retry-scheduled');
       assert.equal(fires[0].paneGate.ready, false);
+      await drainRetry();
     });
 
     it('the adapter\'s own pre-send blocker is reported as not sent, never retried, and never pasted', async () => {
@@ -174,13 +218,17 @@ describe('launch bootstrap (#1825 B3)', () => {
         readiness = { gated: true, ready: true, waitedMs: 10 };
         gate = answerOf;
         answer = BLOCKED;
-        assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent', name);
+        assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled', name);
         assert.equal(markerAsks, 0, `${name}: a runtime unknown never passes by the status marker`);
         assert.equal(fires.length, 1, name);
         assert.equal(fires[0].paneGate.ready, false, name);
         assert.equal(fires[0].paneGate.proof, 'adapter', name);
         assert.equal(fires[0].paneGate.unavailable, true, `${name}: a proof that could not be made`);
         assert.ok(fires[0].paneGate.reason, name);
+        // Drained before the next iteration's own reset() -- otherwise this
+        // iteration's armed retry (#3581) could tick during a LATER
+        // iteration, using its reassigned stubs.
+        await drainRetry();
       }
     });
 
@@ -200,8 +248,10 @@ describe('launch bootstrap (#1825 B3)', () => {
     it('a pane the adapter saw not ready at the window\'s end is one attempt, carrying its last observation, its remedy, and that it was SEEN', async () => {
       gate = { answer: 'not-ready', unavailable: false, observation: 'the pane was not seen at an empty composer: the composer holds typed text', remedy: 'Press Fire startup prompt once the pane shows an empty composer.', whole: null };
       answer = BLOCKED;
-      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent');
-      assert.equal(fires.length, 1, 'recorded once, never retried');
+      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled');
+      // (#3581) recorded once immediately -- a bounded retry is armed, not
+      // a second immediate attempt, so fires.length is still 1 right here.
+      assert.equal(fires.length, 1, 'recorded once at this point; a bounded retry is armed, not a second immediate attempt');
       assert.deepEqual(fires[0].paneGate, {
         ready: false, proof: 'adapter', unavailable: false,
         reason: 'the pane was not seen at an empty composer: the composer holds typed text',
@@ -210,6 +260,7 @@ describe('launch bootstrap (#1825 B3)', () => {
       assert.equal(activity[0].detail.reasonCode, 'pane_not_ready');
       assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'already-fired');
       assert.equal(fires.length, 1);
+      await drainRetry();
     });
 
     it('an unreadable pane and an unanswering channel are each carried as a proof that was unavailable', async () => {
@@ -218,9 +269,10 @@ describe('launch bootstrap (#1825 B3)', () => {
         fires = [];
         gate = { answer: 'not-ready', unavailable: true, observation, remedy: 'Press Fire startup prompt once the pane shows an empty composer.', whole: null };
         answer = BLOCKED;
-        assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent');
+        assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled');
         assert.equal(fires[0].paneGate.unavailable, true, observation);
         assert.equal(fires[0].paneGate.reason, observation);
+        await drainRetry();
       }
     });
 
@@ -235,11 +287,15 @@ describe('launch bootstrap (#1825 B3)', () => {
     it('A READY GATE FOLLOWED BY A REFUSED LAST LOOK IS ONE ROW, NOT TWO: the fire\'s own blocked answer is the outcome and nothing is tried again', async () => {
       gate = { answer: 'ready' };
       answer = BLOCKED;
-      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent');
+      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled');
       assert.equal(fires.length, 1);
       assert.equal(fires[0].paneGate.ready, true);
       assert.equal(activity.length, 1);
+      // (#3581) The ORIGINAL attempt's own logged outcome is still
+      // 'not-sent' -- bootstrap()'s own RETURN value changes to
+      // 'retry-scheduled' only after this activity entry is written.
       assert.deepEqual(activity[0].detail, { sequenceId: 100, startupDelivery: 'native', outcome: 'not-sent', fireId: 20, reasonCode: 'pane_not_ready' });
+      await drainRetry();
     });
 
     it('a legacy launch never asks the adapter, and a native session with no pane asks nothing', async () => {
@@ -340,6 +396,23 @@ describe('launch bootstrap (#1825 B3)', () => {
       launchBootstrap.reset();
       answer = () => ({ status: 500, body: { code: 'INTERNAL_ERROR' } });
       await run({ ...NATIVE });
+
+      // (#3581) The three new outcomes, each actually driven, not merely
+      // asserted into existence.
+      launchBootstrap.reset();
+      answer = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 21, outcome: 'blocked', reasonCode: 'pane_not_ready' }, reasonCode: 'pane_not_ready' } });
+      await run({ ...NATIVE }); // 'retry-scheduled' -- arms the bounded retry
+      // While that retry is still armed (`_retryState` reads 'retrying'),
+      // retryKickoff for the SAME session collapses to 'retry-in-progress'
+      // rather than starting a second concurrent loop.
+      produced.add(launchBootstrap.retryKickoff(42));
+      await drainRetry(); // let it exhaust before moving on, never leaking into the next case
+
+      launchBootstrap.reset();
+      launchBootstrap._internal.controlCheck = () => ({ code: 'CONTROL_HELD', status: 423 });
+      produced.add(launchBootstrap.retryKickoff(42)); // 'control-refused', refused before anything is armed
+      launchBootstrap._internal.controlCheck = () => null;
+
       assert.deepEqual([...produced].sort(), Object.keys(launchBootstrap.OUTCOME_MEANINGS).sort());
     });
   });
