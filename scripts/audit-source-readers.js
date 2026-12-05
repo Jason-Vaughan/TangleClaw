@@ -735,20 +735,113 @@ function resolveLiftedTargets(expr, rhsOf, roots, root, seen, budget, depth) {
 }
 
 /**
+ * `new Function(...)` -- the dominant real-corpus execution sink for a
+ * lifted/read source constant (50 test files, PRR-A R2 Round 6, #3490,
+ * 2026-12-05), not previously recognized at all.
+ */
+const NEW_FUNCTION_CTOR = /\bnew\s+Function\s*\(/g;
+
+/**
+ * Classify what a `{` at `openPos` in `masked` opens, by what precedes it
+ * (masked text, so a string/comment can't manufacture a false keyword).
+ * Arc Round 6 amendment #1, #3490, 2026-12-05: the one-hop invocation
+ * proof below must be LEXICAL-SCOPE sound, not merely test-block sound --
+ * a plain control-flow block (if/for/while/switch/try/catch/do/else/
+ * finally) or any other non-callable block is TRANSPARENT (never itself
+ * a scope boundary for this search, consistent with real JS: a function
+ * body is what matters for "where can this name be called from", not an
+ * arbitrary nested block), while a function/arrow-with-block-body/method-
+ * shorthand/getter/setter opener IS a boundary. A `{` this classifier
+ * cannot place in either category returns `'unknown'` -- the caller must
+ * refuse proof rather than guess which way it goes.
+ *
+ * @param {string} masked
+ * @param {number} openPos - Index of the `{`.
+ * @returns {'function'|'transparent'|'unknown'}
+ */
+function classifyBrace(masked, openPos) {
+  const before = masked.slice(Math.max(0, openPos - 400), openPos);
+  // Arrow function with a block body: `(...) => {` or `ident => {`.
+  if (/(?:\)|[A-Za-z_$][\w$]*)\s*=>\s*$/.test(before)) return 'function';
+  // function keyword -- declaration or expression, named/anonymous, generator or not.
+  if (/\bfunction\s*\*?\s*(?:[A-Za-z_$][\w$]*)?\s*\([^()]*\)\s*$/.test(before)) return 'function';
+  // Unambiguous control-flow/plain-block openers -- never a scope boundary.
+  if (/\b(?:if|for|while|switch|do|else|try|finally)\s*(?:\([^()]*\))?\s*$/.test(before)) return 'transparent';
+  if (/\bcatch\s*(?:\([^()]*\))?\s*$/.test(before)) return 'transparent';
+  // A bare block statement, or the start of the file: `;`/`{`/`}`/start immediately before `{`.
+  if (/(?:^|[;{}])\s*$/.test(before)) return 'transparent';
+  // Method shorthand / getter / setter in an object or class body:
+  // `name(...) {`, `get name() {`, `set name(...) {`, optionally async/generator.
+  if (/(?:^|[,;{}(])\s*(?:async\s+)?(?:\*\s*)?(?:get\s+|set\s+)?[A-Za-z_$][\w$]*\s*\([^()]*\)\s*$/.test(before)) return 'function';
+  return 'unknown';
+}
+
+/**
+ * The `[openBrace, closeBrace]` span of the NEAREST enclosing
+ * function-like body containing `pos`, walking OUTWARD through the real
+ * brace-nesting stack (built once, by a single forward scan) -- skipping
+ * past every TRANSPARENT (plain-block) ancestor, stopping at the first
+ * FUNCTION-like one. Returns `null` when `pos` is at genuine
+ * program-top-level (no function-like ancestor at all -- a file-tail
+ * search is then permitted). Returns `'AMBIGUOUS'` the moment an
+ * UNCLASSIFIABLE brace is encountered on the way out, before any
+ * function-like boundary is found -- the caller must refuse proof for
+ * this occurrence entirely rather than guess past it.
+ *
+ * @param {string} masked
+ * @param {number} pos
+ * @returns {[number, number]|null|'AMBIGUOUS'}
+ */
+function nearestCallableBodySpan(masked, pos) {
+  const stack = [];
+  for (let i = 0; i < pos; i++) {
+    const c = masked[i];
+    if (c === '{') stack.push(i);
+    else if (c === '}') stack.pop();
+  }
+  for (let k = stack.length - 1; k >= 0; k--) {
+    const openPos = stack[k];
+    const cls = classifyBrace(masked, openPos);
+    if (cls === 'unknown') return 'AMBIGUOUS';
+    if (cls === 'function') {
+      let d = 1, j = openPos + 1;
+      while (j < masked.length && d > 0) {
+        if (masked[j] === '{') d++;
+        else if (masked[j] === '}') d--;
+        j++;
+      }
+      return [openPos, j - 1];
+    }
+    // transparent -- keep walking outward
+  }
+  return null; // genuine program-top-level
+}
+
+/**
  * Every `public/*.js` target this test file's `liftDeclaration`/
- * `liftBody`/`vm` evidence provably executes, by the exact grammar above.
- * Combines all 4 lift mechanisms `triage()` already recognizes at the
- * file level: a direct `require('../public/x.js')` (exact, already
- * target-specific); `test/_api-helper-globals.js` (a FIXED-target helper,
- * hardcoded to always load exactly `public/api-helper.js`, no parameter,
- * so requiring it proves exactly that one path); every top-level
- * `liftDeclaration(`/`liftBody(` call anywhere in the file (not only
- * inside a vm call -- a lift-only test with no vm at all still proves
- * this way); and every `vm.runInContext`/`vm.runInNewContext` call
- * argument plus any `vm.Script` instance later actually run.
- * `paramEvidenceAliases` is merged into `rhsOf` first, so a parameterized
- * loader helper's call-site arguments still resolve
- * (`test/v6-workspace-tabs-and-isolation-3465.test.js`'s own shape).
+ * `liftBody`/`vm`/`new Function` evidence provably executes, by the
+ * exact grammar above. Combines the mechanisms `triage()` already
+ * recognizes at the file level: a direct `require('../public/x.js')`
+ * (exact, already target-specific); `test/_api-helper-globals.js` (a
+ * FIXED-target helper, hardcoded to always load exactly
+ * `public/api-helper.js`, no parameter, so requiring it proves exactly
+ * that one path); every `vm.runInContext`/`vm.runInNewContext` call
+ * argument plus any `vm.Script` instance later actually run; and every
+ * `new Function(...)` construction that is genuinely INVOKED (PRR-A R2
+ * Round 6, #3490, 2026-12-05 -- the dominant real-corpus sink, 50 files,
+ * not previously recognized at all). `paramEvidenceAliases` is merged
+ * into `rhsOf` first, so a parameterized loader helper's call-site
+ * arguments still resolve (`test/v6-workspace-tabs-and-isolation-3465.
+ * test.js`'s own shape).
+ *
+ * A standalone top-level `liftDeclaration(`/`liftBody(` scan -- crediting
+ * a call's target merely because the call exists, regardless of what
+ * happens to its return value -- was REMOVED outright (PRR-A R2 Round 6
+ * P2 #1, #3490, 2026-12-05: "helper invocation is extraction, not
+ * execution"; a discarded or never-sunk result proved nothing real, and
+ * every legitimate case is already found by tracing a genuine sink's own
+ * argument backward through this same grammar, which already recognizes
+ * liftDeclaration/liftBody as an intermediate position).
  *
  * @param {string} t - Absolute test file path.
  * @param {string} text - Its full source.
@@ -772,17 +865,7 @@ function provenTargetsOf(t, text, masked, reqs, root) {
     if (!rhsOf.has(param)) rhsOf.set(param, argText);
   }
   const budget = { calls: 0 };
-
-  const LIFT_CALL_TOPLEVEL = /\b(?:liftDeclaration|liftBody)\s*\(/g;
   let m;
-  LIFT_CALL_TOPLEVEL.lastIndex = 0;
-  while ((m = LIFT_CALL_TOPLEVEL.exec(masked)) !== null) {
-    const open = m.index + m[0].length - 1;
-    const { args } = graphLib.splitArgs(masked, text, open);
-    if (args.length > 0) {
-      for (const p of resolveLiftedTargets(args[0], rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
-    }
-  }
 
   VM_EXEC_CALL.lastIndex = 0;
   while ((m = VM_EXEC_CALL.exec(masked)) !== null) {
@@ -804,6 +887,41 @@ function provenTargetsOf(t, text, masked, reqs, root) {
     while ((m = SCRIPT_RUN_METHOD.exec(masked)) !== null) {
       const code = byVar.get(m[1]);
       if (code !== undefined) for (const p of resolveLiftedTargets(code, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
+    }
+  }
+
+  // new Function(...params, body) -- the LAST argument is always the
+  // body per JS semantics, regardless of how many param args precede it
+  // or whether they're spread. Proof requires genuine invocation: either
+  // IMMEDIATE (`new Function(...)()`, directly chained), or ONE HOP of
+  // indirection (assigned to a bare identifier that is LATER called
+  // `ident(` -- searched only within the SAME lexical scope the
+  // assignment occurs in, strictly after the assignment's own position,
+  // never a sibling or nested unrelated scope). Never assumed invoked
+  // merely because it was constructed (the same "compilation only"
+  // standard already applied to vm.Script above).
+  NEW_FUNCTION_CTOR.lastIndex = 0;
+  while ((m = NEW_FUNCTION_CTOR.exec(masked)) !== null) {
+    const open = m.index + m[0].length - 1;
+    const { args, end } = graphLib.splitArgs(masked, text, open);
+    if (args.length === 0) continue;
+    const body = args[args.length - 1];
+    const afterCtor = masked.slice(end + 1).trimStart();
+    if (afterCtor.startsWith('(')) {
+      for (const p of resolveLiftedTargets(body, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
+      continue;
+    }
+    const before = masked.slice(0, m.index);
+    const assign = /\b(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before);
+    if (!assign) continue;
+    const varName = assign[1];
+    const scopeSpan = nearestCallableBodySpan(masked, m.index);
+    if (scopeSpan === 'AMBIGUOUS') continue; // refuse -- unclassifiable enclosing scope
+    const searchStart = end + 1;
+    const searchEnd = scopeSpan === null ? masked.length : scopeSpan[1] + 1;
+    const callRe = new RegExp(`(?<![\\w$.])${varName}\\s*\\(`);
+    if (callRe.test(masked.slice(searchStart, searchEnd))) {
+      for (const p of resolveLiftedTargets(body, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
     }
   }
 

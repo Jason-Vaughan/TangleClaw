@@ -92,6 +92,62 @@ describe('apisCoverage', () => {
     assert.equal(guard.apisCoverage('{ apis: TIMER_LIST }'), 'ambiguous');
     assert.equal(guard.apisCoverage("{ apis: [...EXTRA, 'setTimeout'] }"), 'ambiguous');
   });
+
+  describe('exact depth-1 property grammar, not a raw-text regex search (PRR-A R2 Round 6 correction + Arc amendment, #3490, 2026-12-05)', () => {
+    it('the exact reported finding: a commented-out fake apis: before the real Date-only property must read the REAL property, not the comment', () => {
+      const argText = "{\n    // apis: ['setTimeout', 'setInterval']\n    apis: ['Date']\n  }";
+      assert.deepEqual(guard.apisCoverage(argText), { setTimeout: false, setInterval: false });
+    });
+
+    it('a fake apis: inside a string-literal property VALUE, with the real apis key absent, reads default, not the fake array', () => {
+      assert.deepEqual(guard.apisCoverage('{ label: "apis: [\'setTimeout\', \'setInterval\']" }'), 'default');
+    });
+
+    it('a fake apis: inside a NESTED object (not top-level), with the real top-level having no apis key, reads default', () => {
+      assert.deepEqual(guard.apisCoverage("{ nested: { apis: ['setTimeout', 'setInterval'] } }"), 'default');
+    });
+
+    it('duplicate bare apis keys at depth 1 are ambiguous, never guesses which one real JS would keep', () => {
+      assert.equal(guard.apisCoverage("{ apis: ['setTimeout'], apis: ['setInterval'] }"), 'ambiguous');
+    });
+
+    it('a spread at depth 1 is ambiguous (unknown what it contributes) even alongside a real-looking apis key', () => {
+      assert.equal(guard.apisCoverage("{ ...extra, apis: ['setTimeout'] }"), 'ambiguous');
+    });
+
+    it('a quoted apis key is ambiguous, not silently ignored as absent', () => {
+      assert.equal(guard.apisCoverage("{ 'apis': ['setTimeout'] }"), 'ambiguous');
+    });
+
+    it('a computed key is ambiguous, since it could dynamically evaluate to "apis"', () => {
+      assert.equal(guard.apisCoverage("{ [someExpr]: ['setTimeout'] }"), 'ambiguous');
+    });
+
+    it('a sibling property after the real apis array (test/terminal-drag-copy.test.js\'s own shape) does not disturb the real reading', () => {
+      assert.deepEqual(guard.apisCoverage("{ apis: ['Date'], now: 1_700_000_000_000 }"), { setTimeout: false, setInterval: false });
+    });
+
+    it('Arc Round 6 amendment #2: a shorthand property named apis (no colon at all) is ambiguous, not default', () => {
+      assert.equal(guard.apisCoverage('{ apis }'), 'ambiguous');
+    });
+
+    it('Arc Round 6 amendment #2: a method shorthand named apis is ambiguous, not default', () => {
+      assert.equal(guard.apisCoverage('{ apis() { return []; } }'), 'ambiguous');
+    });
+
+    it('Arc Round 6 amendment #2: a getter named apis is ambiguous, not default', () => {
+      assert.equal(guard.apisCoverage('{ get apis() { return []; } }'), 'ambiguous');
+    });
+
+    it('Arc Round 6 amendment #2: a setter named apis is ambiguous, not default', () => {
+      assert.equal(guard.apisCoverage('{ set apis(v) { this._apis = v; } }'), 'ambiguous');
+    });
+
+    it('a shorthand property or method with an UNRELATED name is safely ignored, still default', () => {
+      assert.deepEqual(guard.apisCoverage('{ now }'), 'default');
+      assert.deepEqual(guard.apisCoverage('{ foo() { return 1; } }'), 'default');
+    });
+  });
 });
 
 describe('the ordered timer-state machine (PRR-A R1 P2 remediation Round 2, #3490, 2026-12-04)', () => {

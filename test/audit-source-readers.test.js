@@ -465,7 +465,166 @@ describe('resolveLiftedTargets -- per-target proof is an exact, bounded expressi
   });
 });
 
-describe('triage: per-target proof, not file-wide (PRR-A R2 remediation, Arc Round 1-5 rulings, #3490, 2026-12-04)', () => {
+describe('provenTargetsOf -- sink-reaching proof, not mere lift-call existence (PRR-A R2 Round 6, #3490, 2026-12-05)', () => {
+  const TESTFILE2 = path.join(ROOT, 'test', 'fixture2.test.js');
+  const RFS2 = (file) => `fs.readFileSync(path.join(__dirname, '..', 'public', '${file}'), 'utf8')`;
+
+  /** Every target `bodyLines`' lift/vm/new-Function evidence provably executes. */
+  function proven(bodyLines) {
+    const text = bodyLines.join('\n');
+    const masked = graphLib.mask(text);
+    const found = audit.provenTargetsOf(TESTFILE2, text, masked, [], ROOT);
+    return [...found].map((p) => path.relative(ROOT, p)).sort();
+  }
+
+  it('negative: a discarded liftDeclaration result (extraction with no execution) proves nothing', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "liftDeclaration(UI_SRC, 'function someFunc(');"
+    ]), []);
+  });
+
+  it('negative: a liftBody result assigned but never passed to any sink proves nothing', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const body = liftBody(UI_SRC, 'function someFunc(');"
+    ]), []);
+  });
+
+  it('negative: obj.liftBody (a receiver-qualified call, not the bare helper) proves nothing -- not a recognized call form', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "obj.liftBody(UI_SRC, 'function someFunc(');"
+    ]), []);
+  });
+
+  it('positive: vm.runInContext fed liftDeclaration directly (direct nesting, baseline case)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "vm.runInContext(liftDeclaration(UI_SRC, 'function f('), ctx);"
+    ]), ['public/ui.js']);
+  });
+
+  it('positive: a liftDeclaration result aliased through a variable, then fed to vm.runInContext (one-hop indirection)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const src = liftDeclaration(UI_SRC, 'function f(');",
+      'vm.runInContext(src, ctx);'
+    ]), ['public/ui.js']);
+  });
+
+  it('positive: new Function(...) immediately invoked with a template-literal body interpolating liftDeclaration (the dominant real corpus shape)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "new Function(`${liftDeclaration(UI_SRC, 'function f(')}\\nreturn f;`)();"
+    ]), ['public/ui.js']);
+  });
+
+  it('positive: new Function(...) assigned to a variable, invoked later within the same function body (the master-control-bar.test.js loadX() shape)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'function loadIt() {',
+      "  return new Function(`${liftDeclaration(UI_SRC, 'function f(')}\\nreturn f;`)();",
+      '}',
+      'loadIt();'
+    ]), ['public/ui.js']);
+  });
+
+  it('negative: new Function(...) constructed but never invoked anywhere -- compilation only, same standard as vm.Script', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const factory = new Function(`${liftDeclaration(UI_SRC, 'function f(')}\\nreturn f;`);"
+    ]), []);
+  });
+
+  it('positive: new Function with spread param names and spread call args, immediately invoked (the project-rules-modal.test.js build() shape)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const names = ['a', 'b'];",
+      "const build = (sig, decl) => new Function(...names, `return ${sig} ${liftBody(UI_SRC, decl)};`)(...names.map((n) => n));"
+    ]), ['public/ui.js']);
+  });
+
+  it('mixed-target: one target proven via a real sink, a different target read by regex only -- the original PRR-A R1 finding shape', () => {
+    assert.deepEqual(proven([
+      `const SESSION_SRC = ${RFS2('session.js')};`,
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "vm.runInContext(liftDeclaration(SESSION_SRC, 'function s('), ctx);",
+      'assert.match(UI_SRC, /function u/);'
+    ]), ['public/session.js']);
+  });
+
+  it('indirect/dynamic: a lift call buried inside a .map() callback feeding new Function -- opaque, refuses (the account-self-service-ui.test.js extract() precedent)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const fns = ['a', 'b'];",
+      "const body = fns.map((f) => liftDeclaration(UI_SRC, 'function ' + f + '(')).join('\\n');",
+      'new Function(body)();'
+    ]), []);
+  });
+
+  it('regression: two DIFFERENT it() blocks each declare a same-named local (`loader`) wrapping a different target -- both must prove, neither collapsed by a file-wide name map (the terminal-touch-scroll.test.js / terminal-drag-copy.test.js real shape)', () => {
+    assert.deepEqual(proven([
+      `const SESSION_SRC = ${RFS2('session.js')};`,
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "it('session', () => {",
+      "  const loader = new Function(`${liftDeclaration(SESSION_SRC, 'function s(')}\\nreturn s;`);",
+      '  const s = loader();',
+      '});',
+      "it('ui', () => {",
+      "  const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '  const u = loader();',
+      '});'
+    ]), ['public/session.js', 'public/ui.js']);
+  });
+
+  it('Arc Round 6 amendment #1 required regression: the SAME local identifier in two ORDINARY helper functions -- one invoked within its own body, one dead -- unrelated helper scopes must not lend proof to each other', () => {
+    assert.deepEqual(proven([
+      `const SESSION_SRC = ${RFS2('session.js')};`,
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'function helperInvoked() {',
+      "  const loader = new Function(`${liftDeclaration(SESSION_SRC, 'function s(')}\\nreturn s;`);",
+      '  return loader();',
+      '}',
+      'function helperDead() {',
+      "  const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '  // loader is never called here',
+      '}',
+      'helperInvoked();'
+    ]), ['public/session.js']);
+  });
+
+  it('lexical-scope: a plain if-block nested inside a function is transparent -- a call site outside the if-block but still within the same function must still prove', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'function helper(cond) {',
+      '  if (cond) {',
+      "    const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '    return loader();',
+      '  }',
+      '}',
+      'helper(true);'
+    ]), ['public/ui.js']);
+  });
+
+  it('lexical-scope: a call site in a SIBLING nested function must not lend proof across function boundaries, even though both share an outer enclosing function', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'function outer() {',
+      '  function inner1() {',
+      "    const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '  }',
+      '  function inner2() {',
+      '    return loader();',
+      '  }',
+      '  inner1(); inner2();',
+      '}',
+      'outer();'
+    ]), []);
+  });
+});
+
+describe('triage: per-target proof, not file-wide (PRR-A R2 remediation, Arc Round 1-5/6 rulings, #3490, 2026-12-05)', () => {
   function tinyRepo(files) {
     const abs = new Map(Object.entries(files).map(([r, t]) => [path.join(ROOT, r), t]));
     const dirs = new Set([ROOT]);
@@ -482,11 +641,12 @@ describe('triage: per-target proof, not file-wide (PRR-A R2 remediation, Arc Rou
       'test/helpers/lift.js': 'module.exports = {};',
       'test/mixed.test.js': [
         HEAD,
+        "const vm = require('node:vm');",
         "const { liftDeclaration } = require('./helpers/lift');",
         "const SESSION_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');",
         "const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
-        "liftDeclaration(SESSION_SRC, 'function s(');", // proves session.js only
-        'assert.match(UI_SRC, /function u/);' // ui.js is read but never executed
+        "vm.runInContext(liftDeclaration(SESSION_SRC, 'function s('), ctx);", // reaches a real sink -- proves session.js
+        'assert.match(UI_SRC, /function u/);' // ui.js is read but never reaches any sink
       ].join('\n')
     };
     const result = audit.triage(tinyRepo(files));
@@ -502,17 +662,36 @@ describe('triage: per-target proof, not file-wide (PRR-A R2 remediation, Arc Rou
       'test/helpers/lift.js': 'module.exports = {};',
       'test/full.test.js': [
         HEAD,
+        "const vm = require('node:vm');",
         "const { liftDeclaration } = require('./helpers/lift');",
         "const SESSION_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');",
         "const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');",
-        "liftDeclaration(SESSION_SRC, 'function s(');",
-        "liftDeclaration(UI_SRC, 'function u(');"
+        "vm.runInContext(liftDeclaration(SESSION_SRC, 'function s('), ctx);",
+        "vm.runInContext(liftDeclaration(UI_SRC, 'function u('), ctx);"
       ].join('\n')
     };
     const result = audit.triage(tinyRepo(files));
     const reader = result.readers.find((r) => r.file === 'test/full.test.js');
     assert.equal(reader.cls, 'lift');
     assert.deepEqual(reader.unproven, []);
+  });
+
+  it('a discarded liftDeclaration result (extraction with no execution) does NOT prove its target -- the exact PRR-A R2 Round 6 P2 #1 finding, reproduced at the triage() level', () => {
+    const files = {
+      'public/session.js': 'function s() {}',
+      'test/helpers/lift.js': 'module.exports = {};',
+      'test/discarded.test.js': [
+        HEAD,
+        "const { liftDeclaration } = require('./helpers/lift');",
+        "const SESSION_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');",
+        "liftDeclaration(SESSION_SRC, 'function s(');", // extraction only -- its return value is discarded, never reaches a sink
+        'assert.match(SESSION_SRC, /function s/);'
+      ].join('\n')
+    };
+    const result = audit.triage(tinyRepo(files));
+    const reader = result.readers.find((r) => r.file === 'test/discarded.test.js');
+    assert.equal(reader.cls, 'regex');
+    assert.deepEqual(reader.unproven, ['public/session.js']);
   });
 
   it('a test file with zero lift evidence anywhere stays regex with an EMPTY unproven list (not every public target it reads)', () => {

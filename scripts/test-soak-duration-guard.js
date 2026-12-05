@@ -75,14 +75,107 @@ function testBlockSpans(masked) {
 const EVENT_CALL = /\bmock\.timers\.enable\s*\(|\bmock\.timers\.(?:reset|disable)\s*\(|\b(?:setTimeout|setInterval)\s*\(/g;
 
 /**
- * An `enable(...)` call's API coverage, from its own argument text.
+ * Depth-1 top-level properties of a `{...}` object literal, as masked
+ * segments split on depth-1 commas (mirrors `audit-source-readers.js`'s
+ * `objectLiteralPropertyValue`'s own depth counting, extended here to
+ * enumerate every property rather than look one up by name — not shared
+ * code, since these are separate guard scripts with separate concerns).
+ * Trim boundaries are computed from the MASKED slice only, then the SAME
+ * offsets are applied to the real slice — trimming each side
+ * independently diverges the instant a comment sits in the leading/
+ * trailing whitespace: masked turns it to blank spaces (trimmed away),
+ * but the real text's own comment characters are not whitespace at all,
+ * so a plain `.trim()` would leave the comment text as the real
+ * segment's apparent start, no longer aligned with where the masked
+ * segment's own key:value match begins.
  *
- * `enable()` with no argument, or `enable({...})` with no `apis` property,
- * covers the documented default — verified empirically (Node v22.22.3):
- * both `setTimeout` and `setInterval` fire under a bare mocked tick with no
- * `apis` given. A static array of string literals covers exactly the named
- * entries. Anything else in the array (a variable, a spread, a computed
- * expression) cannot be proven either way — `'ambiguous'`, never a guess.
+ * @param {string} masked
+ * @param {string} real
+ * @returns {Array<{maskedSeg: string, realSeg: string}>|null} `null` when
+ *   `masked` isn't a whole `{...}` object literal.
+ */
+function depth1Properties(masked, real) {
+  if (!/^\{[\s\S]*\}$/.test(masked)) return null;
+  const inner = masked.slice(1, -1);
+  const innerReal = real.slice(1, -1);
+  const segs = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i <= inner.length; i++) {
+    const c = inner[i];
+    if (c === '{' || c === '[' || c === '(') depth++;
+    else if (c === '}' || c === ']' || c === ')') depth--;
+    if (i === inner.length || (c === ',' && depth === 0)) {
+      const rawMasked = inner.slice(start, i);
+      const leading = rawMasked.length - rawMasked.replace(/^\s+/, '').length;
+      const trailing = rawMasked.length - rawMasked.replace(/\s+$/, '').length;
+      const from = start + leading;
+      const to = i - trailing;
+      if (to > from) segs.push({ maskedSeg: inner.slice(from, to), realSeg: innerReal.slice(from, to) });
+      start = i + 1;
+    }
+  }
+  return segs;
+}
+
+/**
+ * Classify ONE depth-1 object-literal property segment's own shape
+ * (masked text only — a string/comment can never manufacture a key
+ * shape). Every real JS property-list member is covered explicitly, so
+ * nothing falls through unclassified (Arc Round 6 amendment #2, #3490,
+ * 2026-12-05): spread, getter, setter, (async/generator) method
+ * shorthand, quoted key, computed key, bare `key: value`, bare
+ * shorthand (`{apis}`, no colon), and a final `'unrecognized'`
+ * catch-all for anything matching none of those — itself a reason to
+ * refuse, never to assume default.
+ *
+ * @param {string} maskedSeg
+ * @returns {{kind: string, name?: string, valueLen?: number}}
+ */
+function classifySegment(maskedSeg) {
+  if (/^\.\.\./.test(maskedSeg)) return { kind: 'spread' };
+  let m = /^(get|set)\s+([A-Za-z_$][\w$]*)\s*\(/.exec(maskedSeg);
+  if (m) return { kind: m[1] === 'get' ? 'getter' : 'setter', name: m[2] };
+  m = /^(?:async\s+)?(?:\*\s*)?([A-Za-z_$][\w$]*)\s*\(/.exec(maskedSeg);
+  if (m) return { kind: 'method', name: m[1] };
+  m = /^(['"])((?:\\.|(?!\1).)*)\1\s*:/.exec(maskedSeg);
+  if (m) return { kind: 'quoted-key', name: m[2] };
+  if (/^\[/.test(maskedSeg)) return { kind: 'computed-key' };
+  m = /^([A-Za-z_$][\w$]*)\s*:\s*([\s\S]*)$/.exec(maskedSeg);
+  if (m) return { kind: 'bare-key', name: m[1], valueLen: m[2].length };
+  m = /^([A-Za-z_$][\w$]*)$/.exec(maskedSeg);
+  if (m) return { kind: 'shorthand', name: m[1] };
+  return { kind: 'unrecognized' };
+}
+
+/**
+ * An `enable(...)` call's API coverage, from its own argument text —
+ * EXACT, fail-closed grammar (PRR-A R2 Round 6 correction + Arc's
+ * amendment, #3490, 2026-12-05). The original design regex-searched the
+ * RAW argument text for `apis\s*:`, so a string/comment/computed-content
+ * occurrence of that text anywhere in the argument could be matched
+ * INSTEAD of the real top-level property, producing false coverage
+ * (reproduced: a commented-out fake `apis: ['setTimeout','setInterval']`
+ * ahead of a real, Date-only `apis: ['Date']` property read as fully
+ * covered when it covers neither).
+ *
+ * This version enumerates the object literal's own depth-1 properties
+ * only and classifies EVERY one's shape explicitly (`classifySegment`):
+ * a spread anywhere (unknown what it contributes); a quoted/computed key
+ * (could dynamically spell `apis`); a getter/setter/method/shorthand
+ * actually named `apis` (defines or shadows `apis` without ever being
+ * the one accepted bare-key-with-array-value form); more than one bare
+ * `apis:` key (duplicate, never guesses which real JS would keep); or
+ * any segment this classifier cannot place at all — every one of these
+ * makes the WHOLE call `'ambiguous'`, never silently treated as absent
+ * (which this function's caller would otherwise read as the permissive
+ * documented default). Only a SINGLE, unambiguous bare
+ * `apis: <exact array of string literals>` key is ever treated as real
+ * coverage; zero apis-shaped segments of ANY kind confirms `'default'`
+ * honestly, not merely "zero colon-matches" — `enable()` with no
+ * argument, or `enable({...})` with no `apis`-shaped segment of any
+ * kind, covers the documented default (verified empirically, Node
+ * v22.22.3: both `setTimeout` and `setInterval` fire under a bare
+ * mocked tick with no `apis` given).
  *
  * @param {string} argText - The call's own first-argument text (or `''`).
  * @returns {'default'|'ambiguous'|{setTimeout: boolean, setInterval: boolean}}
@@ -90,10 +183,53 @@ const EVENT_CALL = /\bmock\.timers\.enable\s*\(|\bmock\.timers\.(?:reset|disable
 function apisCoverage(argText) {
   const trimmed = (argText || '').trim();
   if (trimmed === '') return 'default';
-  const key = /\bapis\s*:\s*/.exec(trimmed);
-  if (!key) return 'default'; // an options object with no `apis` key at all
-  const afterKey = trimmed.slice(key.index + key[0].length);
-  const arrMatch = /^\[[^\]]*\]/.exec(afterKey);
+  const masked = graphLib.mask(trimmed);
+  const props = depth1Properties(masked, trimmed);
+  if (props === null) return 'ambiguous'; // not a statically-understood object literal at all
+
+  let bareApisCount = 0;
+  let ambiguous = false;
+  let apisValueReal = null;
+
+  for (const { maskedSeg, realSeg } of props) {
+    const cls = classifySegment(maskedSeg);
+    switch (cls.kind) {
+      case 'spread':
+        ambiguous = true;
+        break;
+      case 'quoted-key':
+      case 'computed-key':
+        // The name is either unknown (computed) or spelled in a form
+        // this grammar never accepts as real coverage (quoted) — either
+        // way it could be shadowing or defining `apis` outside the one
+        // recognized bare form, so it is suspicious regardless of name.
+        ambiguous = true;
+        break;
+      case 'getter':
+      case 'setter':
+      case 'method':
+      case 'shorthand':
+        if (cls.name === 'apis') ambiguous = true;
+        break; // a different name: not apis-related, safe to ignore
+      case 'bare-key':
+        if (cls.name === 'apis') {
+          bareApisCount++;
+          apisValueReal = realSeg.slice(realSeg.length - cls.valueLen);
+        }
+        break;
+      case 'unrecognized':
+        ambiguous = true; // a malformed/unplaceable segment -- refuse, never assume default
+        break;
+      default:
+        ambiguous = true; // defensive: any future unhandled classification also refuses
+    }
+  }
+
+  if (ambiguous) return 'ambiguous';
+  if (bareApisCount > 1) return 'ambiguous'; // duplicate key
+  if (bareApisCount === 0) return 'default'; // confirmed: no apis-shaped segment of ANY kind, nothing suspicious
+  // Exactly one unambiguous bare `apis` key -- parse its value.
+  const arrMatch = /^\[[^\]]*\]$/.exec(apisValueReal.trim());
   if (!arrMatch) return 'ambiguous'; // `apis` IS present, but its value is not a bracketed array literal (a bare identifier, a call, ...)
   const arr = arrMatch[0];
   const strings = [...arr.matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g)].map((x) => x[2]);
@@ -328,6 +464,6 @@ function main(argv, io = {}) {
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
 module.exports = {
-  BASELINE, BASELINE_COMMENT, testBlockSpans, apisCoverage, timerEvents, violatingLines,
-  audit, readBaseline, check, formatBaseline, report, main
+  BASELINE, BASELINE_COMMENT, testBlockSpans, apisCoverage, depth1Properties, classifySegment,
+  timerEvents, violatingLines, audit, readBaseline, check, formatBaseline, report, main
 };
