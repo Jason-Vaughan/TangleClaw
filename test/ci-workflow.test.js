@@ -433,6 +433,55 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
   }
 
   /**
+   * Build an "executable view" of one line of (already comment-stripped)
+   * `run:` content: every character inside a quoted span becomes a
+   * placeholder (`x`, never whitespace, so a real `--base ""` still reads
+   * as the flag followed by a non-whitespace argument after blanking),
+   * quote DELIMITERS and every character outside any quoted span are
+   * preserved verbatim, and backslash-escapes outside single quotes are
+   * honored by the exact same state machine `stripShellComment` already
+   * uses -- an escaped quote is never treated as a real delimiter, so it
+   * can never mismatch with an unrelated LATER delimiter the way a plain
+   * `/"[^"]*"|'[^']*'/` regex can (#3593 PRR-A: that regex paired an
+   * escaped quote with a real one across an active `--base`, blanking a
+   * genuine comparison -- a false negative that would have let a real
+   * shallow checkout pass this check undetected).
+   * @param {string} line
+   * @returns {string}
+   */
+  function toExecutableView(line) {
+    let inSingle = false;
+    let inDouble = false;
+    let escapeNext = false;
+    let out = '';
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (escapeNext) {
+        escapeNext = false;
+        out += (inSingle || inDouble) ? 'x' : ch;
+        continue;
+      }
+      if (ch === '\\' && !inSingle) {
+        escapeNext = true;
+        out += inDouble ? 'x' : ch;
+        continue;
+      }
+      if (ch === "'" && !inDouble) {
+        inSingle = !inSingle;
+        out += ch;
+        continue;
+      }
+      if (ch === '"' && !inSingle) {
+        inDouble = !inDouble;
+        out += ch;
+        continue;
+      }
+      out += (inSingle || inDouble) ? 'x' : ch;
+    }
+    return out;
+  }
+
+  /**
    * Whether `step` actually RUNS a comparison against an unquoted `--base`
    * option -- never a bare `BASE_SHA` mention (an env reference or a
    * comment is not proof anything compares against it, #3593 PRR-B gap 1)
@@ -441,17 +490,17 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * inline shell comment (#3593 PRR-B round 2), and never a mention in
    * the step's `name:`/`env:`/elsewhere that isn't actually run. Inline
    * comments are stripped per line, then quoted string CONTENTS are
-   * blanked out, so only a `--base` token that survives both, within the
-   * isolated `run:` content specifically, counts.
+   * blanked out via the escape-aware `toExecutableView` (#3593 PRR-A), so
+   * only a `--base` token that survives both, within the isolated `run:`
+   * content specifically, counts.
    * @param {string} step
    * @returns {boolean}
    */
   function hasRealBaseFlag(step) {
     const runContent = runBlockOf(step);
     if (runContent === null) return false;
-    const commentsStripped = runContent.split('\n').map(stripShellComment).join('\n');
-    const withoutQuotedContents = commentsStripped.replace(/"[^"]*"|'[^']*'/g, '""');
-    return /(?:^|\s)--base\s+\S/m.test(withoutQuotedContents);
+    const executableView = runContent.split('\n').map(stripShellComment).map(toExecutableView).join('\n');
+    return /(?:^|\s)--base\s+\S/m.test(executableView);
   }
 
   /**
@@ -491,6 +540,26 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       'a quoted # is literal text, never a comment');
     assert.equal(stripShellComment('echo start # trailing'), 'echo start ',
       'a genuine inline comment, preceded by whitespace, is stripped');
+
+    // toExecutableView itself, directly: proves the escape-aware quote
+    // scanner replacing the old naive regex before trusting hasRealBaseFlag's
+    // own use of it (#3593 PRR-A).
+    assert.equal(
+      toExecutableView(String.raw`echo "a\"b" --base "$BASE_SHA"`),
+      'echo "xxxx" --base "xxxxxxxxx"',
+      'A: an escaped inner quote never closes the span early, so the DISTINCT real closing quote is found correctly and the real flag after it stays visible');
+    assert.equal(
+      toExecutableView(String.raw`echo it\'s fine --base 'y'`),
+      "echo it\\'s fine --base 'x'",
+      'B: an escaped apostrophe outside any quoting never toggles single-quote state, so the real flag stays visible and only the later real argument is blanked');
+    assert.equal(
+      toExecutableView(String.raw`echo "a\"--base x"`),
+      'echo "xxxxxxxxxxx"',
+      'C: --base living entirely inside one continuous quoted span (which also contains an escaped quote) is correctly blanked throughout, with no early close');
+    assert.equal(
+      toExecutableView(String.raw`node script.js --base "$BASE_SHA"`),
+      'node script.js --base "xxxxxxxxx"',
+      'D: the ordinary already-working case is unaffected');
 
     // Adversarial fixtures next, each a small literal job body, proving the
     // walker itself before trusting it against the real file below.
@@ -646,6 +715,58 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
         run: node script.js --base "$BASE_SHA" # explanation
 `, 'real --base before a trailing comment'), /effective checkout depth of 1/,
       'stripping the trailing comment must not also strip the real flag that precedes it');
+
+    // #3593 PRR-A: the pipeline-level A-D cases, same shell text as the
+    // direct toExecutableView fixtures above, now through the full
+    // assertBaseComparisonsAreUnshallowed walker.
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-case-a-double-quote-escape:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: case A -- escaped inner quote, then a DISTINCT real closer, before the flag
+        env:
+          BASE_SHA: x
+        run: echo "a\\"b" --base "$BASE_SHA"
+`, 'case A'), /effective checkout depth of 1/,
+      'an escaped inner quote must not close the span early, hiding the real flag that follows');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-case-b-single-quote-escape:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: case B -- escaped apostrophe outside quoting, a real flag, a real later argument
+        env:
+          BASE_SHA: x
+        run: echo it\\'s fine --base 'y'
+`, 'case B'), /effective checkout depth of 1/,
+      'an escaped apostrophe outside any quoting must not toggle single-quote state and must not hide the real flag');
+
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-case-c-quoted-only:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: case C -- --base living entirely inside one continuous quoted span
+        run: echo "a\\"--base x"
+`, 'case C'), '--base entirely inside one quoted span, even one containing an escaped quote, is not a real comparison');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-case-d-ordinary:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: case D -- the ordinary, already-working case
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'case D'), /effective checkout depth of 1/,
+      'the ordinary unquoted-flag-with-quoted-argument case must remain unaffected');
 
     // #3593: `test-records` runs `verify-features-index.js --base
     // "$BASE_SHA"`, which needs `git log/diff BASE_SHA...HEAD` -- unresolvable
