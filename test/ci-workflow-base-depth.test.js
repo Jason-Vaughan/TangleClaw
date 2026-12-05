@@ -76,18 +76,41 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
    * `uses:` is the step's own first key (`      - uses: ...`, 6-space
    * marker) or sits at the step's own direct-child level, nested under a
    * `name:`/`id:` that came first (`        uses: ...`, exactly 8 spaces,
-   * #3593). Deliberately anchored to those two EXACT indentations, not
-   * `/^\s*uses:/` with no bound: a `uses:` key nested
-   * deeper still (e.g. inside an `env:`/`with:` mapping, where a value
-   * happens to be named `uses` too) sits at 10+ spaces and must never
-   * match -- `withBlockOf`/`runBlockOf` already isolate their OWN target
-   * key this same way, by its real structural position, never by an
-   * unbounded scan of the whole step's text.
+   * #3593). Uses the same `directStepKeyLineIndices` ownership model as
+   * `run:`/`with:`/`fetch-depth:`: anchored to those two EXACT
+   * indentations, never an unbounded `/^\s*uses:/` -- a `uses:` key
+   * nested deeper still (e.g. inside an `env:`/`with:` mapping, where a
+   * value happens to be named `uses` too) sits at 10+ spaces and must
+   * never match -- and fails closed (throws) on more than one direct
+   * `uses:` key, same as the sibling helpers.
+   *
+   * Once the one direct-key line is found, its value is parsed with a
+   * SINGLE fully-anchored match over that one line alone (never an
+   * unanchored scan, never anything that could span into a different
+   * line): an ordinary unquoted scalar, a double-quoted scalar, or a
+   * single-quoted scalar (#3593) -- a real `uses:` reference legally
+   * takes any of the three -- optionally followed by whitespace and a
+   * legal trailing comment, with nothing else permitted before the end
+   * of the line. An unterminated quote, trailing non-comment junk after
+   * a quoted value, or any other malformed syntax matches nothing and is
+   * correctly NOT recognized as a checkout (fails closed: it is never
+   * credited as advancing `effectiveDepth`, the same safe direction as
+   * not being a checkout at all). The resolved value is then compared
+   * for an EXACT, nonempty `actions/checkout@<ref>` form -- a quoted
+   * reference to some other action, or an empty ref, is correctly not a
+   * checkout either.
    * @param {string} step
    * @returns {boolean}
    */
   function isCheckoutStep(step) {
-    return /^ {6}- uses:\s*actions\/checkout@/.test(step) || /^ {8}uses:\s*actions\/checkout@/m.test(step);
+    const candidates = directStepKeyLineIndices(step, 'uses');
+    assert.ok(candidates.length <= 1, `step has ${candidates.length} direct uses: keys -- ambiguous`);
+    if (candidates.length === 0) return false;
+    const line = step.split('\n')[candidates[0]];
+    const m = line.match(/^\s*(?:- )?uses:\s*(?:"([^"]*)"|'([^']*)'|((?!["'])\S+))\s*(?:#.*)?$/);
+    if (!m) return false;
+    const resolved = m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3]);
+    return /^actions\/checkout@\S+$/.test(resolved);
   }
 
   /**
@@ -1267,6 +1290,180 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           fetch-depth: 1
 `, 'duplicate fetch-depth'), /ambiguous/,
       'two direct fetch-depth: keys inside one with: mapping is malformed -- fetchDepthOf must fail closed (throw) rather than silently picking one');
+  });
+
+  it('two direct uses: keys on the same step is ambiguous and fails closed', () => {
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-duplicate-direct-uses:
+    steps:
+      - uses: actions/checkout@abc
+        uses: actions/checkout@def
+        with:
+          fetch-depth: 0
+`, 'duplicate direct uses'), /ambiguous/,
+      'two direct uses: keys on the same step is malformed -- isCheckoutStep must fail closed (throw) rather than silently picking one');
+  });
+
+  // #3593: isCheckoutStep's unquoted-only value check missed a LEGAL
+  // quoted uses: reference entirely, so a real depth-0 checkout followed
+  // by a real but quoted shallow checkout left effectiveDepth falsely
+  // stuck at the EARLIER safe value, letting a later active comparison
+  // wrongly pass.
+  it('a quoted checkout following a safe one is still recognized, closing the regression', () => {
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-quoted-checkout-regression:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - name: a second, legally quoted checkout, shallow this time
+        uses: "actions/checkout@abc"
+        with:
+          fetch-depth: 1
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'quoted checkout regression'), /effective checkout depth of 1/,
+      'the later quoted checkout must be recognized and must update effectiveDepth to its own shallow depth, not leave the earlier safe depth-0 wrongly governing a comparison it does not actually precede');
+  });
+
+  it('a double-quoted uses: value is recognized as a real checkout', () => {
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-double-quoted-checkout:
+    steps:
+      - uses: "actions/checkout@abc"
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'double-quoted checkout'), 'a double-quoted uses: value must be recognized as a real checkout, correctly reading its own fetch-depth: 0');
+  });
+
+  it('a single-quoted uses: value is recognized as a real checkout', () => {
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-single-quoted-checkout:
+    steps:
+      - uses: 'actions/checkout@abc'
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'single-quoted checkout'), 'a single-quoted uses: value must be recognized as a real checkout, correctly reading its own fetch-depth: 0');
+  });
+
+  it('an unquoted uses: value is still recognized (conservation)', () => {
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-unquoted-checkout-conserved:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'unquoted checkout conserved'), 'the original unquoted form must still be recognized exactly as before, proving no regression from widening to quoted forms');
+  });
+
+  it('a legal trailing comment after a quoted checkout does not prevent recognition', () => {
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-checkout-trailing-comment:
+    steps:
+      - uses: "actions/checkout@abc" # pin this version
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'checkout trailing comment'), 'a legal trailing comment after the quoted uses: value must not prevent the checkout from being recognized');
+  });
+
+  it('a quoted non-checkout action is correctly not recognized as a checkout', () => {
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-quoted-non-checkout:
+    steps:
+      - uses: "actions/setup-node@v4"
+        with:
+          node-version: 22
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'quoted non-checkout action'), /effective checkout depth of null/,
+      'a quoted reference to a DIFFERENT action must never be credited as a checkout, so effectiveDepth stays null -- no preceding checkout exists at all');
+  });
+
+  it('an unterminated quote on a uses: value is not recognized as a checkout (fails closed)', () => {
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-unterminated-quote-checkout:
+    steps:
+      - name: a malformed uses: value, unterminated quote
+        uses: "actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'unterminated quote checkout'), /effective checkout depth of null/,
+      'an unterminated quote must not be credited as a real checkout at all -- effectiveDepth stays null, proving the malformed step\'s own fetch-depth: 0 is never wrongly trusted to make the later comparison safe');
+  });
+
+  it('trailing junk after a quoted uses: value is not recognized as a checkout (fails closed)', () => {
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-trailing-junk-checkout:
+    steps:
+      - name: a malformed uses: value, trailing junk after the quote
+        uses: "actions/checkout@abc"junk
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'trailing junk checkout'), /effective checkout depth of null/,
+      'trailing non-comment junk after a quoted value must not be credited as a real checkout -- effectiveDepth stays null, proving the malformed step\'s own fetch-depth: 0 is never wrongly trusted');
+  });
+
+  it('an empty checkout ref is not recognized as a checkout (fails closed)', () => {
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-empty-ref-checkout:
+    steps:
+      - name: a malformed uses: value, empty ref after @
+        uses: actions/checkout@
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'empty ref checkout'), /effective checkout depth of null/,
+      'an empty ref after the @ must not be credited as a real checkout -- effectiveDepth stays null, proving the malformed step\'s own fetch-depth: 0 is never wrongly trusted');
+  });
+
+  it('a cross-line match can never credit a checkout from a different line', () => {
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-cross-line-checkout:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: a step whose uses: value could only be completed by reading the NEXT line
+        uses: "actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'cross-line checkout'), /effective checkout depth of 1/,
+      'the scanner must parse only the one selected line -- it must never read the following with: fetch-depth: 0 line as if it completed the unterminated quote above it, which would wrongly credit a checkout that is not actually there');
   });
 
   it('the real workflow: every job is scanned for its own base comparison (#3593)', () => {
