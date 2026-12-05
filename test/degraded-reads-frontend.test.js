@@ -542,11 +542,26 @@ describe('the dashboard actually consults the helpers (#885)', () => {
     landing = fs.readFileSync(path.join(root, 'public/landing.js'), 'utf8');
   });
 
-  it('landing.js keeps the scan block instead of discarding it', () => {
+  it('landing.js keeps the scan block instead of discarding it', async () => {
     // Mutation: drop the assignment. Every guard above still passes and the
-    // dashboard renders nothing — the helpers would be dead code.
-    const body = liftBody(landing, 'async function loadProjects()');
-    assert.match(body, /state\.projectsScan\s*=\s*data\.scan/,
+    // dashboard renders nothing — the helpers would be dead code. Run the
+    // real loadProjects(), with every OTHER collaborator stubbed, and read
+    // state.projectsScan back — proving the value actually survives the
+    // call rather than matching source text for the assignment.
+    const state = { projects: [] };
+    const scan = { dir: '/p', complete: true, code: null, reason: null, hint: null, listed: null };
+    const render = liftRenderer(landing, 'async function loadProjects()', 'loadProjects', {
+      document: { getElementById: () => null },
+      state,
+      api: async (url) => (url === '/api/projects?archived=true' ? { projects: [], scan } : { projects: [] }),
+      showToast: () => {}, hideToast: () => {},
+      collectTags: () => {}, collectEngines: () => {},
+      renderProjects: () => {}, renderSessionCount: () => {}, updateUnregisteredToggle: () => {},
+      sendBootBeacon: () => {}, loadOrphanHooksInventory: async () => {},
+      pollCoalescer: null, ARCHIVED_REFRESH_EVERY_POLLS: 3
+    });
+    await render();
+    assert.deepEqual(state.projectsScan, scan,
       'loadProjects must keep the scan block; the notice cannot render without it');
     assert.match(landing, /projectsScan:\s*null/,
       'state must declare projectsScan so the first render has a defined value');

@@ -3,8 +3,15 @@
 /*
  * Frontend regression tests for C2 / #353 — the per-project governance badge.
  * public/ui.js renders the compact project card; public/style.css carries the
- * visual treatment. Source-level structural assertions lock in the contract,
- * matching the pattern in test/orphan-hooks-banner.test.js.
+ * visual treatment.
+ *
+ * `driftBadge`'s computation (one ternary assignment inside the much larger
+ * renderCard(), which closes over a dozen other sub-badge renderers and
+ * browser globals — too much to lift wholesale for one badge) is sliced out
+ * by its own statement boundaries and run with `new Function`, the same
+ * assignment-slicing convention test/history-drawer-uploads.test.js uses —
+ * so these assertions read the actual output of the real ternary for every
+ * governanceState, not source text.
  *
  * Since #538 the badge marks a legacy-governance MIGRATION CANDIDATE, not a
  * fault: with no methodology label left to contradict, a project that simply
@@ -24,32 +31,37 @@ describe('Project card governance badge (C2, #353)', () => {
     css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   });
 
-  describe('ui.js render', () => {
-    it('computes the badge gated on the governed-vendored state only', () => {
-      assert.match(js, /const driftBadge\s*=\s*project\.governanceState === 'governed-vendored'/);
-    });
+  /**
+   * Run the real `driftBadge` assignment against a fake `project`.
+   * @param {string} governanceState
+   * @returns {string}
+   */
+  function driftBadge(governanceState) {
+    const start = js.indexOf('const driftBadge = project.governanceState');
+    const end = js.indexOf('const awarenessBadge =', start);
+    assert.ok(start !== -1 && end > start, 'driftBadge must still be computed before awarenessBadge');
+    const snippet = js.slice(start, end);
+    return new Function('project', `${snippet}\nreturn driftBadge;`)({ governanceState });
+  }
 
-    it('the badge uses the badge-drift class and a descriptive title', () => {
-      assert.match(js, /class="badge badge-drift"[^`]*title=/);
-      assert.match(js, /legacy governance/i);
-    });
+  it('renders the badge only for governed-vendored, and nothing for every other state', () => {
+    const rendered = driftBadge('governed-vendored');
+    assert.match(rendered, /class="badge badge-drift"/);
+    assert.match(rendered, /legacy governance/i);
+    assert.match(rendered, /title="[^"]+"/, 'the badge must carry an explanatory title');
 
-    it('renders nothing for every other state (empty-string fallthrough)', () => {
-      // The ternary must fall through to '' so governed-plugin, ungoverned, and
-      // not-applicable cards show no badge.
-      assert.match(js, /governanceState === 'governed-vendored'[\s\S]*?:\s*''/);
-    });
+    for (const state of ['governed-plugin', 'ungoverned', 'not-applicable', undefined, null]) {
+      assert.equal(driftBadge(state), '', `state ${state} must render no badge at all`);
+    }
+  });
 
-    it('never badges the ungoverned state (#538)', () => {
-      // The neutral state must not regain an alarming treatment: most projects
-      // are simply not Prawduct-governed, and badging them all is noise.
-      assert.doesNotMatch(js, /governanceState === 'ungoverned'/);
-      assert.doesNotMatch(js, /drift-no-governance/);
-    });
+  it('never badges the ungoverned state (#538) — most of the fleet is simply not governed', () => {
+    assert.equal(driftBadge('ungoverned'), '', 'the neutral state must stay silent, not noisy');
+    assert.doesNotMatch(driftBadge('ungoverned'), /drift-no-governance/);
+  });
 
-    it('the driftBadge is placed in the card-row template', () => {
-      assert.match(js, /\$\{driftBadge\}/);
-    });
+  it('the driftBadge is placed in the card-row template', () => {
+    assert.match(js, /\$\{driftBadge\}/);
   });
 
   describe('style.css', () => {

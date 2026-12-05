@@ -26,7 +26,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const { liftDeclaration } = require('./helpers/lift');
+const { liftDeclaration, liftBody } = require('./helpers/lift');
 
 const engines = require('../lib/engines');
 const store = require('../lib/store');
@@ -829,12 +829,35 @@ describe('the settings surfaces render the disposition rather than their own wor
   const UI = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
 
   it('the settings modal renders the reason it was given', () => {
-    const start = UI.indexOf('function renderSilentPrimeToggle');
-    assert.ok(start >= 0);
-    const src = UI.slice(start, UI.indexOf('\n}', start));
-    assert.match(src, /tcSettingDisposition\('silentPrime'/);
-    assert.match(src, /esc\(disposition\.reason\)/, 'the rendered words are the predicate\'s');
-    assert.doesNotMatch(src, /supportsSilentPrime/, 'no second capability gate in the browser');
+    // renderSilentPrimeToggle lifted and run against the real
+    // tcSettingDisposition/tcResolveEngineProfile (api-helper.js) and a
+    // mini-dom container, so this reads the actual rendered hint text for an
+    // engine that genuinely does not support the setting — not source text.
+    const helpers = loadApiHelperGlobals();
+    const container = { innerHTML: '' };
+    const state = {
+      engines: [{ id: 'codex', name: 'Codex', capabilities: { silentPrime: false } }]
+    };
+    new Function('document', 'state', 'esc', 'tcSettingDisposition', 'tcResolveEngineProfile',
+      `${liftDeclaration(UI, 'function renderSilentPrimeToggle(')}\nrenderSilentPrimeToggle('codex', true, null);`
+    )({ getElementById: () => container }, state, (s) => String(s == null ? '' : s),
+      helpers.tcSettingDisposition, helpers.tcResolveEngineProfile);
+
+    const disposition = helpers.tcSettingDisposition('silentPrime', { silentPrime: true },
+      helpers.tcResolveEngineProfile(state.engines, 'codex', null));
+    assert.equal(disposition.applies, false, 'precondition: this profile must not support silentPrime');
+    assert.match(container.innerHTML, /disabled/, 'an inapplicable setting renders its control disabled');
+    assert.match(container.innerHTML, new RegExp(disposition.reason.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+      'the rendered words must be the predicate\'s own reason, not a second restatement');
+    assert.doesNotMatch(container.innerHTML, /settingsSilentPrime"/,
+      'the live checkbox (vs. the disabled stand-in) must not render when the setting does not apply');
+    // Absence of a whole second code path, not a behavior of this one input —
+    // stays a source check (there is nothing to execute for "this dead
+    // function doesn't exist"), scoped to the function itself so an unrelated
+    // comment mentioning the retired predicate elsewhere in the file can't
+    // trip it.
+    assert.doesNotMatch(liftBody(UI, 'function renderSilentPrimeToggle('), /supportsSilentPrime/,
+      'no second capability gate in the browser');
   });
 
   it('renderStartupRulesWarning renders live and tracks the engine it is asked about (#1269)', () => {
@@ -1107,13 +1130,33 @@ describe('an engine with no config file says what it cannot carry (#1251)', () =
   });
 
   it('the settings modal renders the reason where the engine is chosen', () => {
+    // renderGeneratedConfigNotice lifted and run against the real
+    // tcSettingDisposition/tcResolveEngineProfile, so this reads the actual
+    // rendered hint for a profile that genuinely cannot carry a generated
+    // config — not source text.
     const UI = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
-    const src = liftDeclaration(UI, 'function renderGeneratedConfigNotice');
-    assert.match(src, /tcSettingDisposition\('generatedConfig'/);
-    assert.match(src, /esc\(disposition\.reason\)/, 'the rendered words are the predicate\'s');
-    assert.doesNotMatch(src, /configFormat/, 'no second carrier gate in the modal');
+    const helpers = loadApiHelperGlobals();
+    const container = { innerHTML: '' };
+    const state = {
+      engines: [{ id: 'codex', name: 'Codex', configFormat: { filename: null } }]
+    };
+    new Function('document', 'state', 'esc', 'tcSettingDisposition', 'tcResolveEngineProfile',
+      `${liftDeclaration(UI, 'function renderGeneratedConfigNotice(')}\nrenderGeneratedConfigNotice('codex', null);`
+    )({ getElementById: () => container }, state, (s) => String(s == null ? '' : s),
+      helpers.tcSettingDisposition, helpers.tcResolveEngineProfile);
+
+    const profile = helpers.tcResolveEngineProfile(state.engines, 'codex', null);
+    const disposition = helpers.tcSettingDisposition('generatedConfig', null, profile, { pluginGoverned: false });
+    assert.equal(disposition.applies, false, 'precondition: a null filename must not carry a generated config');
+    assert.match(container.innerHTML, new RegExp(disposition.reason.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+      'the rendered words must be the predicate\'s own reason, not a second restatement');
+    // Absence of a whole second carrier gate, not a behavior of this input —
+    // stays a source check, scoped to the function itself.
+    assert.doesNotMatch(liftDeclaration(UI, 'function renderGeneratedConfigNotice('), /configFormat/,
+      'no second carrier gate in the modal');
     // Re-rendered against the dropdown, not only the saved engine: the operator
     // needs to read it while choosing, not after a launch that dropped the lot.
+    // (Module-scope event-listener wiring — not a function body to run.)
     assert.match(UI, /renderGeneratedConfigNotice\(e\.target\.value/);
   });
 });

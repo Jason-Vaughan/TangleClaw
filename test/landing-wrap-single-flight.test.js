@@ -17,7 +17,8 @@ const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { liftBody } = require('./helpers/lift');
+const { liftBody, liftDeclaration } = require('./helpers/lift');
+const { makeDocument } = require('./_mini-dom');
 
 describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
   let landing;
@@ -27,32 +28,97 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
     landing = fs.readFileSync(path.join(root, 'public/landing.js'), 'utf8');
   });
 
-  it('tracks an in-flight flag', () => {
-    assert.ok(landing.includes('let wrapInFlight = false'),
-      'landing.js must track an in-flight flag');
+  /**
+   * Run the real confirmWrap/closeWrapModal/syncWrapConfirmButton together
+   * (they share `wrapInFlight` and call each other by bare identifier)
+   * against a mini-dom + fake collaborators.
+   * @param {{apiMutateResult?: object|null, apiLastErrorCode?: string, apiLastBody?: object, apiLastError?: string, failure?: string|null}} [opts]
+   */
+  function harness({ apiMutateResult = { runId: 'r1' }, apiLastErrorCode, apiLastBody, apiLastError, failure = null } = {}) {
+    const { doc, ids } = makeDocument(['wrapModal', 'wrapConfirmBtn', 'wrapCancelBtn', 'wrapPassword', 'wrapKeepRunning', 'wrapError']);
+    ids.wrapModal.classList.add('open');
+    ids.wrapConfirmBtn.textContent = 'Wrap';
+    const mutateCalls = [];
+    const loadProjectsCalls = [];
+    const strandedCalls = [];
+    const api = () => {};
+    api.lastErrorCode = apiLastErrorCode;
+    api.lastBody = apiLastBody;
+    api.lastError = apiLastError;
+    const sandbox = {
+      document: doc,
+      wrapTarget: 'proj-1',
+      wrapStrandedItems: null,
+      apiMutate: async (...a) => { mutateCalls.push(a); return apiMutateResult; },
+      api,
+      encodeURIComponent,
+      tcStrandedKeys: (items) => items,
+      awaitDashboardWrapFailure: async () => failure,
+      loadProjects: async () => { loadProjectsCalls.push(true); },
+      showWrapStranded: (items) => strandedCalls.push(items)
+    };
+    const names = Object.keys(sandbox);
+    const src = 'let wrapInFlight = false;\n'
+      + [liftDeclaration(landing, 'function syncWrapConfirmButton('), liftDeclaration(landing, 'function closeWrapModal('),
+        liftDeclaration(landing, 'async function confirmWrap(')].join('\n');
+    const fns = new Function(...names, `${src}\nreturn { confirmWrap, closeWrapModal, syncWrapConfirmButton, get wrapInFlight() { return wrapInFlight; } };`)(...names.map((k) => sandbox[k]));
+    return { fns, ids, mutateCalls, loadProjectsCalls, strandedCalls };
+  }
+
+  it('confirmWrap guards re-entrancy, locks both buttons during the request, and resets in finally', async () => {
+    const { fns, ids, mutateCalls } = harness();
+    const run = fns.confirmWrap();
+    assert.equal(ids.wrapConfirmBtn.disabled, true, 'Confirm must disable immediately');
+    assert.equal(ids.wrapCancelBtn.disabled, true, 'Cancel must disable immediately');
+    assert.equal(ids.wrapConfirmBtn.text, 'Wrapping…');
+    assert.equal(fns.wrapInFlight, true);
+
+    // A second confirm while the first is in flight must be a no-op (no second POST).
+    await fns.confirmWrap();
+    assert.equal(mutateCalls.length, 1, 'the re-entrancy guard must suppress a concurrent second click');
+
+    await run;
+    assert.equal(fns.wrapInFlight, false, 'finally must reset the flag so a later wrap can run');
+    assert.equal(ids.wrapConfirmBtn.disabled, false);
+    assert.equal(ids.wrapCancelBtn.disabled, false);
+    assert.equal(ids.wrapConfirmBtn.text, 'Wrap', 'the prior label must be restored');
   });
 
-  it('confirmWrap guards re-entrancy, locks both buttons, and resets in finally', () => {
-    const body = liftBody(landing, 'async function confirmWrap()');
-    assert.ok(body.includes('if (wrapInFlight) return'),
-      'confirmWrap must bail when a wrap is already in flight');
-    assert.ok(body.includes('wrapInFlight = true'),
-      'must set the flag before the POST');
-    assert.ok(/confirmBtn\.disabled = true/.test(body) && /cancelBtn\.disabled = true/.test(body),
-      'must disable both Confirm and Cancel while wrapping');
-    assert.ok(/Wrapping/.test(body),
-      'must show a Wrapping… label');
-    assert.ok(body.includes('} finally {') && /wrapInFlight = false/.test(body),
-      'must reset the in-flight flag in finally (so a failed/hung wrap re-enables)');
+  it('closeWrapModal blocks user closes while a wrap is in flight (strict force check), but confirmWrap force-closes on success', async () => {
+    const { fns, ids } = harness();
+    const run = fns.confirmWrap();
+    fns.closeWrapModal(); // backdrop click — no force argument
+    assert.equal(ids.wrapModal.classList.contains('open'), true, 'a plain close must not dismiss mid-wrap');
+    fns.closeWrapModal({ type: 'click' }); // Cancel's handler passes the click Event — still not `true`
+    assert.equal(ids.wrapModal.classList.contains('open'), true);
+
+    await run;
+    assert.equal(ids.wrapModal.classList.contains('open'), false, 'confirmWrap must force-close on success');
   });
 
-  it('closeWrapModal blocks user closes while a wrap is in flight (strict force check)', () => {
-    assert.ok(landing.includes('if (wrapInFlight && force !== true) return'),
-      'closeWrapModal must block Cancel/backdrop closes mid-wrap via a strict force check');
-    // The success path must force-close past that guard.
-    const body = liftBody(landing, 'async function confirmWrap()');
-    assert.ok(body.includes('closeWrapModal(true)'),
-      'confirmWrap must force-close the modal on success');
+  it('a failure after the 202 reopens the error and never force-closes', async () => {
+    const { fns, ids, loadProjectsCalls } = harness({ failure: 'wrap pipeline threw: boom' });
+    await fns.confirmWrap();
+    assert.equal(ids.wrapModal.classList.contains('open'), true, 'a named failure must not close the modal');
+    assert.equal(ids.wrapError.text, 'wrap pipeline threw: boom');
+    assert.equal(ids.wrapError.classList.contains('hidden'), false);
+    assert.equal(loadProjectsCalls.length, 1, 'the project list still refreshes so the card reflects the failed wrap');
+  });
+
+  it('a POST refusal surfaces the server reason inline and re-enables, without closing', async () => {
+    const { fns, ids } = harness({ apiMutateResult: null, apiLastError: 'tmux busy' });
+    await fns.confirmWrap();
+    assert.equal(ids.wrapError.text, 'tmux busy');
+    assert.equal(ids.wrapModal.classList.contains('open'), true);
+    assert.equal(ids.wrapConfirmBtn.disabled, false, 'finally must still re-enable on a refusal');
+  });
+
+  it('a STRANDED_WRAPS refusal shows the stranded list instead of a plain error', async () => {
+    const { fns, strandedCalls } = harness({
+      apiMutateResult: null, apiLastErrorCode: 'STRANDED_WRAPS', apiLastBody: { items: [{ pr: 1 }] }
+    });
+    await fns.confirmWrap();
+    assert.deepEqual(strandedCalls, [[{ pr: 1 }]]);
   });
 
   it('has no timer-driven lifecycle (state tracks the request, not a clock)', () => {

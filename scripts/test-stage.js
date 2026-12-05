@@ -423,11 +423,19 @@ function sink() {
  *   `require('./hygiene-guards')` when omitted, so production behavior
  *   (`runStatic`, which calls this with no `io`) is unchanged. Lets a test
  *   prove both the absent and the present/executed branch without ever
- *   creating, overwriting or unlinking the real file.
+ *   creating, overwriting or unlinking the real file. Every OTHER key on
+ *   `io` (PRR-A Round 3, #3490) is forwarded as-is to the real barrel's own
+ *   `main(['--check'], io)` call, alongside `stdout` — production calls
+ *   this with no `io` at all, so that forwarded remainder is `{}` and
+ *   behavior is unchanged; a test can use it to drive a REAL underlying
+ *   guard (via its own documented `io` contract: `root`, `listDir`,
+ *   `readFile`, `ledger`, `tests`, `baselinePath`, …) to a real violation
+ *   through the real composed step, rather than a fake double.
  * @returns {Array<{name: string, run: function(): {ok: boolean, output: string}}>}
  */
 function staticSteps(io = {}) {
   const root = ROOT;
+  const { hygieneGuardsExists: _hgExists, requireHygieneGuards: _reqHg, ...guardIo } = io;
   const hygieneGuardsExists = io.hygieneGuardsExists || (() => fs.existsSync(path.join(root, 'scripts', 'hygiene-guards.js')));
   const requireHygieneGuards = io.requireHygieneGuards || (() => require('./hygiene-guards'));
   return [
@@ -470,15 +478,18 @@ function staticSteps(io = {}) {
     // (W1-C, scripts/hygiene-guards.js). Absent today — this step is simply
     // not in the list until that file lands, so this car and that one land
     // with zero conflict either order. Once present, its own `main(argv,
-    // io)` contract matches every other step here: an array for argv (empty,
-    // since this step asks only for pass/fail), `{stdout}` for io, exit 0
-    // for pass.
+    // io)` contract matches every other step here that gates on a real
+    // check: `['--check']` for argv (PRR-A Round 3, #3490 — an empty argv
+    // runs every guard in report-only mode, which always exits 0 and never
+    // gates anything), `{ ...guardIo, stdout: out }` for io (the seam's own
+    // remainder, `{}` in production — see this function's own JSDoc), exit
+    // 0 for pass.
     ...(hygieneGuardsExists() ? [{
       name: 'hygiene guards',
       run: () => {
         const guards = requireHygieneGuards();
         const out = sink();
-        const code = guards.main([], { stdout: out });
+        const code = guards.main(['--check'], { ...guardIo, stdout: out });
         return { ok: code === 0, output: out.text() };
       }
     }] : [])

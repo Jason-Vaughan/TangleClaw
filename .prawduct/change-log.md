@@ -156,6 +156,26 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   checking this fix ultimately discarded would have needed one; the mechanical checks
   that replaced it did not.
 
+## 2026-12-04 — Behavioral test conversions, dead-slice cleanup, test-suite hygiene guards, Car v686-W1-C
+
+<!-- prawduct: type=internal | scope=v686-w1-c -->
+
+- #3490: converted 23 `public/*.js`-exercising frontend tests from source-regex structural
+  pins to real behavioral execution (`test/helpers/lift.js` + `test/_mini-dom.js` + `vm`/
+  `test/_api-helper-globals.js`), removed 6 dead/duplicate test slices (a removed-function
+  dead negative check in two files, a `sw.js` propagation block superseded by the direct
+  check it duplicated, three verbatim/superseded duplicate assertions), and added four
+  Stage 1 hygiene guards behind one barrel (`scripts/hygiene-guards.js`): `test-size-guard.js`
+  (1,500-line cap), `test-skip-static-guard.js` (zero-tolerance `.only`/`.todo`/un-ledgered
+  static `.skip`), `test-soak-duration-guard.js` (no real `setTimeout`/`setInterval` wait in a
+  `small`/`medium` tier file), and `public-behavior-guard.js` (no new `public/*.js` regex-only
+  reader) — each a shrinking-baseline ratchet in `audit-dead-exports.js`'s own style.
+  `scripts/audit-source-readers.js` now also recognizes `vm`/`test/_api-helper-globals.js`/
+  direct-`require()` of a `public/*.js` file as real execution (not just
+  `test/helpers/lift.js`), and excludes temp-repo fixture reads (`mkdtempSync`/`initRepo`-
+  derived paths) that happen to share a real source file's name from its opaque-read count.
+  Recurring audit cadence documented in `docs/TEST_AUDIT_CADENCE.md`.
+
 ## 2026-12-04 — Operator Bridge notice coalescing, Car V686-W2-A-BRIDGE
 
 <!-- prawduct: type=fixed | scope=bridge-notice-coalesce-3536 -->
