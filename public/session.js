@@ -391,8 +391,72 @@ function renderStartupReadinessBanner(readiness) {
     el.classList.remove('startup-pending');
     el.innerHTML = `<strong>Needs attention</strong>`
       + `<span class="engine-error-note"> This session's launch is not ready (${esc(readiness.blocker || 'unready')}). Ordinary commands wait until it clears.</span>`;
+    // #3578: a stale `model-unverified` (the engine never showed its model
+    // inside the launch's reconcile window) is the one blocker an Operator
+    // can clear without killing the session -- one bounded re-read of the
+    // engine's own record, through the same server operation the status
+    // poll uses passively, so the button can never disagree with the poll.
+    if (readiness.blocker === 'model-unverified') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'startupReadinessReverify';
+      btn.className = 'banner-btn';
+      btn.textContent = 'Re-verify';
+      btn.title = 'Re-read the engine\'s own session record for the launch model now; nothing is typed into the pane';
+      btn.addEventListener('click', () => { reverifyLaunchModel(btn); });
+      el.appendChild(btn);
+    }
   }
   el.classList.remove('hidden');
+}
+
+/**
+ * The Re-verify action (#3578): `POST /api/sessions/:project/model-recheck`,
+ * Operator-only on the server. Disabled while in flight; the banner is
+ * re-rendered from the readiness the server answers with, never from an
+ * optimistic guess, and every outcome -- cleared, still unverified, pending,
+ * nothing to re-verify, or a refused/failed request -- is said in a toast.
+ * @param {HTMLButtonElement} btn - The banner's button, disabled while in flight.
+ * @returns {Promise<void>}
+ */
+async function reverifyLaunchModel(btn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const originalText = btn.textContent;
+  btn.textContent = 'Re-verifying…';
+  try {
+    const response = await tcFetch(`/api/sessions/${encodeURIComponent(projectName)}/model-recheck`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
+    });
+    let result = null;
+    try { result = await response.json(); } catch { result = null; }
+    if (!response.ok || !result || !result.ok) {
+      const why = (result && (result.error || result.code)) || `HTTP ${response.status}`;
+      showBannerActionToast(`Re-verify refused: ${why}`, true);
+      return;
+    }
+    // The two unverified cases need different remedies, so they get
+    // different sentences: nothing observed yet (take a turn, retry) versus
+    // a different model observed (a relaunch, not another retry).
+    const mismatch = result.outcome === 'unverified' && result.observed && result.observed.model;
+    const said = {
+      'verified': 'Launch model verified — the session is admitted to ordinary work.',
+      'unverified': mismatch
+        ? `Model mismatch: the engine is running ${mismatch}, not the requested ${result.requested || 'model'}. Re-verifying again will not change that; relaunch with the right model.`
+        : 'Still unverified: the engine has not shown its model yet. Take a turn in the session, then re-verify.',
+      'pending': 'The launch-time verification is still running; nothing to re-verify yet.',
+      'not-applicable': 'Nothing to re-verify: this launch is already verified or requested no model.'
+    };
+    showBannerActionToast(said[result.outcome] || `Re-verify: ${result.outcome}`, result.outcome === 'unverified');
+    renderStartupReadinessBanner(result.startupReadiness);
+  } catch (err) {
+    showBannerActionToast(`Re-verify failed: ${err && err.message ? err.message : 'request failed'}`, true);
+  } finally {
+    if (document.body.contains(btn)) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  }
 }
 
 /**

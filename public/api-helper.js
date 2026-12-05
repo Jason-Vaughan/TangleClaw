@@ -4409,13 +4409,43 @@
     }
 
     /**
+     * How the unread count splits for display (#3578). The server's additive
+     * buckets (`unreadCurrent`, `unreadCarried`, `unreadSystemNotices`) are
+     * used ONLY when all three are finite non-negative integers summing to
+     * the raw `unread`; anything else — an older server, a partial payload,
+     * a sum that does not add up — falls back to the legacy single count, so
+     * the badge never shows a split the server did not actually assert.
+     * @param {{unread: number, unreadCurrent?: number, unreadCarried?: number, unreadSystemNotices?: number}} st - State.
+     * @returns {{current: number, carried: number, notices: number, extra: number, split: boolean}}
+     */
+    function unreadView(st) {
+      const unread = Number.isInteger(st.unread) && st.unread >= 0 ? st.unread : 0;
+      const parts = [st.unreadCurrent, st.unreadCarried, st.unreadSystemNotices];
+      const coherent = parts.every((n) => Number.isInteger(n) && n >= 0) && parts[0] + parts[1] + parts[2] === unread;
+      if (!coherent) return { current: unread, carried: 0, notices: 0, extra: 0, split: false };
+      return { current: parts[0], carried: parts[1], notices: parts[2], extra: parts[1] + parts[2], split: true };
+    }
+    /**
+     * The unread clause for labels: `3 unread`, or `1 unread, +2 carried/notices (1 carried over, 1 notice)`.
+     * @param {{current: number, carried: number, notices: number, extra: number}} view - From `unreadView`.
+     * @returns {string}
+     */
+    function unreadClause(view) {
+      if (view.extra === 0) return `${view.current} unread`;
+      const detail = [
+        view.carried > 0 ? `${view.carried} carried over from a previous session` : null,
+        view.notices > 0 ? `${view.notices} control notice${view.notices === 1 ? '' : 's'}` : null
+      ].filter(Boolean).join(', ');
+      return `${view.current} unread, +${view.extra} carried/notices (${detail})`;
+    }
+    /**
      * Human-readable status text for the control's accessible label + tooltip.
      * This is the never-color-only source of truth for the listener state.
      * @param {{state: string, unread: number, lastError: (string|null)}} st - State.
      * @returns {string}
      */
     function stateLabel(st) {
-      const unread = st.unread > 0 ? `, ${st.unread} unread` : '';
+      const unread = st.unread > 0 ? `, ${unreadClause(unreadView(st))}` : '';
       const blocked = sendBlocked(st) ? ', receive-only at this access level' : '';
       switch (st.state) {
         case 'listening': return `Medusa session comms: on, listening${unread}${blocked}. Click to disable.`;
@@ -4438,7 +4468,7 @@
     function helpText(st) {
       const doing = {
         listening: 'On — listening for messages from your other TangleClaw sessions'
-          + (st.unread > 0 ? ` (${st.unread} unread — click the badge to read)` : ''),
+          + (st.unread > 0 ? ` (${unreadClause(unreadView(st))} — click the badge to read)` : ''),
         connecting: `Connecting to the message bridge…${diagnosis(st)}`,
         error: `Enabled but can't reach the bridge — ${st.lastError || 'auto-retrying'}${diagnosis(st)}`
       }[st.state] || `Off — ${subject} can't send or receive session messages`;
@@ -4521,9 +4551,15 @@
       const badge = el('badge');
       if (badge) {
         if (m.unread > 0) {
-          badge.textContent = String(m.unread);
+          // #3578: count the mail addressed to THIS session, and say what
+          // else is waiting (carried-over predecessor mail, control notices)
+          // visibly and in the accessible label — from the server's
+          // additive buckets when they are coherent, else the legacy count.
+          const view = unreadView(m);
+          badge.textContent = view.extra > 0 ? `${view.current} +${view.extra}` : String(view.current);
           badge.hidden = false;
-          badge.setAttribute('aria-label', `Open Medusa inbox (${m.unread} unread)`);
+          badge.setAttribute('aria-label', `Open Medusa inbox (${unreadClause(view)})`);
+          badge.title = view.extra > 0 ? `${unreadClause(view)} — carried-over and notice mail stays listed until handled` : '';
         } else if (!_nicknameSendRefusalReason(m)) {
           // #1576 I-Gate Round 2 C1: the badge is the ONLY control bound to
           // `openInbox`, and the @nickname composer lives inside that panel
@@ -4601,6 +4637,12 @@
       if (!data) return;
       m.state = data.state;
       m.unread = data.unread || 0;
+      // #3578: the additive unread buckets, re-read from every payload so a
+      // split can never outlive the count it explains (`unreadView` then
+      // checks they still sum to `unread` before the badge shows a split).
+      for (const key of ['unreadCurrent', 'unreadCarried', 'unreadSystemNotices']) {
+        if (Number.isInteger(data[key])) m[key] = data[key]; else delete m[key];
+      }
       m.workspaceId = data.workspaceId || null;
       m.lastError = data.lastError || null;
       // NOT `api.lastErrorCode`, which lives on the api() function object in this
@@ -4703,7 +4745,12 @@
       const rows = messages.slice().reverse().map((msg) => {
         const from = esc(msg.from || 'unknown');
         const body = esc(msg.message || '');
-        return `<div class="medusa-msg"><div class="medusa-msg-from">${from}</div><div class="medusa-msg-body">${body}</div></div>`;
+        // #3578: the same split the badge counts, one click later — a carried-
+        // over body or a control notice is labelled in its row, never hidden.
+        const tag = msg.systemNotice === 'control_changed'
+          ? '<span class="medusa-msg-tag medusa-msg-tag--notice"> · control notice</span>'
+          : (msg.carriedOver ? '<span class="medusa-msg-tag medusa-msg-tag--carried"> · carried over from a previous session</span>' : '');
+        return `<div class="medusa-msg"><div class="medusa-msg-from">${from}${tag}</div><div class="medusa-msg-body">${body}</div></div>`;
       }).join('');
       return `${head}${compose}${rows}`;
     }

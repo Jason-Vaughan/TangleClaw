@@ -41,6 +41,76 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-05 — Launch-wake × model-unverified × CONTROL_HELD deadlock, v6.8.7 hotfix
+
+<!-- prawduct: type=fixed | scope=launch-wake-model-unverified-3578 -->
+
+- Fixed #3578: a governed takeover that relaunched a Claude session while its lane was
+  `CONTROL_HELD` stalled for hours. Four facts chained: the launch's model verification timed out
+  `UNOBSERVED` before any turn ran; `lib/sessions.js#_recheckModelAdmission` hardcoded
+  `engine !== 'codex'` so Claude was never re-read; the hold refused the kickoff and the unready
+  nudge (#1861, correctly — a typed send is a pane write), so `readyAt` stayed null; and
+  `lib/medusa-wake.js` stamped every hold `startup-not-ready`, which the disposition table classes
+  "the monitor retries by itself" — false while held or model-unverified, so the one real re-entry
+  message sat undelivered while the badge counted 20 unread for 1 owed message.
+  1. **`lib/profile-reconciler.js`:** `recheckUnobservedModel` gains a `claude` branch over the
+     PRR-hardened `_readClaudeActiveModel` (fail-closed: `projectPath` + finite `startedAtMs`
+     required, predecessor transcripts excluded by first timestamp and by `excludeSessionIds`,
+     `minRecordTimestampMs` floored at the launch, the second-aligned ambiguity rule intact);
+     `RECHECKABLE_ENGINES`/`canRecheckUnobserved` are the one predicate the admission gate shares.
+     Read-only: no `/model`, no `/clear`.
+  2. **`lib/sessions.js`:** `_recheckModelAdmission` uses that predicate instead of the hardcode
+     and passes the launch's recorded `excludeSessionIds`/`engineSessionId`; `_verifyModelAfterLaunch`
+     records them on the durable row (optional keys). New `recheckModelAdmission(project)` is the
+     single operation the status poll (which invokes the shared gate on each read, with Claude
+     engine-record reads throttled to once per 10 s unless Operator-forced) and the route share, answering
+     `verified | unverified | pending | not-applicable | no-session` from the pre-state read BEFORE
+     the block runs, so it never claims a write it did not make. The latest verification row is now
+     picked by id, not `created_at` alone (one-second resolution ties a launch row with a recheck).
+  3. **`lib/routes/sessions.js`:** `POST /api/sessions/:project/model-recheck`, Operator-only through
+     `_requireOperatorWrite`, deliberately not behind `controlRefused` (it types nothing and persists
+     only observation-derived admission metadata), so it works while HELD; 404 with no active
+     session; idempotent.
+  4. **`lib/medusa-wake.js`:** the three startup holds stamp `startup-control-held` (lane HELD or
+     STOPPED; reported first when a model blocker coexists) or `startup-model-unverified` instead of
+     a false retryable `startup-not-ready`, via lazy `controlBlocking`/`startupReadiness` seams (a
+     throwing seam falls back to the plain hold, logged). No nudge is typed in any case.
+  5. **`lib/medusa-delivery-disposition.js`:** both codes are `configuration` with new next actions
+     `release-hold` and `reverify-model` that name the actor; `startup-not-ready` keeps `wait`.
+  6. **`lib/medusa.js`:** carried mail is stamped `carriedFrom` on a clone at capture (the original
+     body is not mutated and nothing is ACKed; the existing carry cap may still trim the oldest
+     entries, as before); `getMessages` adds `carriedOver` and a narrowly defined `systemNotice`
+     (`from:'system'` + parsed `control_changed`); the listener status gains mutually exclusive
+     `unreadCurrent`/`unreadCarried`/`unreadSystemNotices` over the unread tail, summing to the
+     unchanged `unread`, from one shared status projection used by both `startSession` returns and
+     `getStatus` (the Bridge fields remain `getStatus`-only).
+  7. **`public/session.js`:** a Re-verify button on the `model-unverified` banner calls the route,
+     disabled in flight, re-rendering from the server's readiness and saying every outcome.
+     **`public/api-helper.js`:** the badge counts `unreadCurrent` and shows `+N carried/notices`
+     visibly and in title/aria, only when the three buckets are coherent integers summing to
+     `unread`; otherwise the legacy count.
+  8. **Tests:** `test/session-model-recheck-ui.test.js` (reconciler, shared operation, route incl.
+     HELD/refusal/404/idempotency/zero-inject, banner) and
+     `test/medusa-startup-blockers-and-carried-mail.test.js` (hold precedence, seam fallback,
+     disposition contract, carried-mail buckets, markRead/markHandled, legacy bodies); registered in
+     `test/tiers.json`/`.testament.toml` (large for the recheck suite, which drives the real server;
+     medium for the wake/inbox suite). `docs/areas.json` maps source files only, so it needed no
+     change.
+  9. **Critic `cumulative` rev-20261205T074141Z-ab74f0ef (1 BLOCKING, 8 warnings, 10 notes), resolved
+     in one commit:** the badge split now has tests (`applyStatus` also had to fold the three
+     bucket fields into state, or the renderer never saw them); `recheckModelAdmission` answers
+     `not-applicable`, never `verified`, for a launch that requested no model, and returns
+     `observed`/`requested` so the Operator's toast tells a model mismatch (relaunch) from
+     nothing-observed-yet (take a turn); the recheck's own row fallback picks the latest row by id;
+     the passive Claude recheck is rate-limited per session (10 s; the Operator path forces a read;
+     Codex keeps #3257's re-read-on-every-ask contract, which `test/profile-reconciler.test.js`
+     pins); the inbox panel labels carried-over rows and control notices so the badge's split
+     survives a click; the Re-verify button uses the sibling `banner-btn` class; the misplaced
+     JSDoc is back on `stateLabel`. Accepted on the record: the `test/medusa-wake.test.js` scan
+     widening and the `docs/configuration-reference.md` route row (both outside this car's 15-path
+     cap, reported to the Architect), the optional `engineSessionId` row key, the stripped
+     annotation keys named beside their producer, and the lane-clone governance files.
+
 ## 2026-12-05 — a validated medium-tier exemption now completes against the real prawduct-hook, not just tests' own fake, Car V686-W2-B-EVIDENCE
 
 <!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->

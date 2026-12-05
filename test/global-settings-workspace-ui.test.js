@@ -29,6 +29,7 @@ const path = require('node:path');
 const { liftDeclaration } = require('./helpers/lift');
 
 const UI_PATH = path.join(__dirname, '..', 'public', 'ui.js');
+const UI_SRC = fs.readFileSync(UI_PATH, 'utf8');
 const HTML_PATH = path.join(__dirname, '..', 'public', 'index.html');
 const CSS_PATH = path.join(__dirname, '..', 'public', 'style.css');
 const SESSION_HTML_PATH = path.join(__dirname, '..', 'public', 'session.html');
@@ -861,5 +862,104 @@ describe('Project Settings rail behavior (#3346) — isolated from Global Settin
     ps.wireCategoryRail();
     ps.wireCategoryRail();
     assert.equal(addCount, psRailItems.length, 'second call must be a no-op');
+  });
+});
+
+describe('Global Settings keeps v6 Fleet View active across open/close (#3420)', () => {
+  it('openGlobalSettings captures the current hash into _gsReturnHash, unless it is itself a #settings/* deep link', () => {
+    const fn = liftDeclaration(UI_SRC, 'function openGlobalSettings(');
+    assert.match(fn, /_gsReturnHash\s*=\s*window\.location\.hash\.startsWith\(GS_HASH_PREFIX\)\s*\?\s*''\s*:\s*window\.location\.hash/);
+  });
+
+  it('_gsShowCategory skips writing #settings/<cat> whenever a return hash is set', () => {
+    const fn = liftDeclaration(UI_SRC, 'function _gsShowCategory(');
+    assert.match(fn, /if\s*\(_gsReturnHash\)\s*return;/);
+  });
+
+  it('closeGlobalSettings restores _gsReturnHash via replaceState, then clears it', () => {
+    const fn = liftDeclaration(UI_SRC, 'function closeGlobalSettings(');
+    assert.match(fn, /if\s*\(_gsReturnHash\)\s*\{/);
+    assert.match(fn, /window\.history\.replaceState\(null, '', window\.location\.pathname \+ window\.location\.search \+ _gsReturnHash\)/);
+    assert.match(fn, /_gsReturnHash\s*=\s*'';/);
+  });
+
+  it('saveGlobalSettings still delegates to closeGlobalSettings (so saving also restores the route)', () => {
+    const fn = liftDeclaration(UI_SRC, 'async function saveGlobalSettings(');
+    assert.match(fn, /closeGlobalSettings\(\);/);
+  });
+});
+
+describe('_gsShowCategory real execution never clobbers a preserved v6 route (#3420)', () => {
+  /**
+   * Build the GS_CATEGORIES-through-_gsWireSearchFilter block (same span
+   * test/global-settings-workspace-ui.test.js's own harness uses) and run
+   * it in an isolated sandbox, with `_gsReturnHash` settable from outside
+   * via the returned `setReturnHash`.
+   * @returns {{showCategory: Function, setReturnHash: Function, getActive: Function, historyCalls: string[], win: object}}
+   */
+  function loadGs() {
+    const startIdx = UI_SRC.indexOf('const GS_CATEGORIES = [');
+    assert.ok(startIdx > -1, 'GS_CATEGORIES must exist');
+    const wireSearchDecl = liftDeclaration(UI_SRC, 'function _gsWireSearchFilter(');
+    const endIdx = UI_SRC.indexOf(wireSearchDecl) + wireSearchDecl.length;
+    const block = UI_SRC.slice(startIdx, endIdx);
+
+    const historyCalls = [];
+    const sections = [
+      { category: 'general', hidden: false }, { category: 'storage', hidden: false },
+      { category: 'engines', hidden: false }, { category: 'security', hidden: false },
+      { category: 'backups', hidden: false }, { category: 'bridge', hidden: false }
+    ];
+    const railItems = sections.map((s) => ({ category: s.category, classes: new Set(), attrs: {} }));
+    const win = { location: { hash: '' }, history: { replaceState: (_s, _t, url) => { historyCalls.push(url); win.location.hash = String(url).includes('#') ? url.slice(url.indexOf('#')) : ''; } } };
+    const searchEl = { value: '' };
+    const doc = {
+      querySelectorAll: (sel) => {
+        if (sel === '.gs-category-section') {
+          return sections.map((s) => ({
+            getAttribute: () => s.category,
+            set hidden(v) { s.hidden = v; },
+            get hidden() { return s.hidden; }
+          }));
+        }
+        if (sel === '.gs-category-rail-item') {
+          return railItems.map((r) => ({
+            getAttribute: () => r.category,
+            classList: { toggle: (c, on) => (on ? r.classes.add(c) : r.classes.delete(c)) },
+            setAttribute: (name, v) => { r.attrs[name] = v; }
+          }));
+        }
+        return [];
+      },
+      getElementById: (id) => (id === 'gsSearchFilter' ? searchEl : null)
+    };
+    const factory = new Function('document', 'window', `
+      ${block}
+      return {
+        showCategory: _gsShowCategory,
+        activeCategoryFromHash: _gsActiveCategoryFromHash,
+        setReturnHash: (v) => { _gsReturnHash = v; },
+        getActive: () => gsActiveCategory
+      };
+    `);
+    const gs = factory(doc, win);
+    return { ...gs, historyCalls, win };
+  }
+
+  it('with no return hash set, still writes #settings/<cat> (unchanged #3319 behavior)', () => {
+    const gs = loadGs();
+    gs.showCategory('bridge');
+    assert.equal(gs.historyCalls.length, 1);
+    assert.equal(gs.win.location.hash, '#settings/bridge');
+  });
+
+  it('with a return hash set (opened over a v6 route), writes nothing at all', () => {
+    const gs = loadGs();
+    gs.setReturnHash('#v6');
+    gs.win.location.hash = '#v6';
+    gs.showCategory('bridge');
+    assert.equal(gs.historyCalls.length, 0, 'must never call replaceState while a return hash is held');
+    assert.equal(gs.win.location.hash, '#v6', 'the real route must be left exactly as it was');
+    assert.equal(gs.getActive(), 'bridge', 'the category still switches internally -- only the URL write is skipped');
   });
 });
