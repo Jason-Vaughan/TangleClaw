@@ -466,6 +466,7 @@
     "test/medusa-exchanges.test.js",
     "test/medusa-send-pruned-exchange.test.js",
     "test/medusa-startup-announce.test.js",
+    "test/medusa-startup-blockers-and-carried-mail.test.js",
     "test/medusa-wake-backoff.test.js",
     "test/medusa-wake-codex-fixtures.test.js",
     "test/medusa-wake-engine-activity.test.js",
