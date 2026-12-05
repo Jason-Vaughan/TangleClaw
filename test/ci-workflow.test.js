@@ -334,19 +334,44 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
   }
 
   /**
-   * The step's own `with:` mapping body, isolated by indentation so a
+   * Every line index in `step` whose own key, at the exact step-key
+   * level, is `key:` -- either the step's first line (6-space `- key:`
+   * marker) or its direct-child level (exactly 8 spaces, `key:`), never
+   * a deeper-nested occurrence of the same key name inside some OTHER
+   * mapping (`env:`, `with:`) (#3593). Collecting every match rather
+   * than the first lets a caller fail closed on genuine ambiguity
+   * (duplicate direct keys -- invalid YAML in practice, but this
+   * hand-rolled scanner refuses to silently guess rather than parse it).
+   * @param {string} step
+   * @param {string} key - A literal key name (`uses`, `with`, `run`)
+   * @returns {number[]}
+   */
+  function directStepKeyLineIndices(step, key) {
+    const lines = step.split('\n');
+    const indices = [];
+    lines.forEach((l, i) => {
+      if (new RegExp(`^ {6}- ${key}:`).test(l) || new RegExp(`^ {8}${key}:`).test(l)) indices.push(i);
+    });
+    return indices;
+  }
+
+  /**
+   * The step's own `with:` mapping, isolated by indentation so a
    * `fetch-depth`-shaped mention anywhere else in the step (its `name:`,
    * an `env:` value, stray text) can never be read as the real key
    * (#3593). Collects every non-blank line strictly more indented than
    * the `with:` line itself, stopping at the first line back at or
-   * above that indentation.
+   * above that indentation. Throws if more than one direct `with:` key
+   * exists (ambiguous); returns null if none does.
    * @param {string} step
-   * @returns {string|null} null if the step has no `with:` mapping at all
+   * @returns {{indent: number, text: string}|null}
    */
   function withBlockOf(step) {
     const lines = step.split('\n');
-    const idx = lines.findIndex((l) => /^\s*with:\s*$/.test(l));
-    if (idx === -1) return null;
+    const candidates = directStepKeyLineIndices(step, 'with');
+    assert.ok(candidates.length <= 1, `step has ${candidates.length} direct with: keys -- ambiguous`);
+    if (candidates.length === 0) return null;
+    const idx = candidates[0];
     const withIndent = lines[idx].match(/^(\s*)/)[1].length;
     const body = [];
     for (let i = idx + 1; i < lines.length; i++) {
@@ -356,22 +381,33 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       if (indent <= withIndent) break;
       body.push(line);
     }
-    return body.join('\n');
+    return { indent: withIndent, text: body.join('\n') };
   }
 
   /**
    * A checkout step's effective `fetch-depth`: the number from its own
    * isolated `with:` mapping's `fetch-depth` key, or `1` -- GitHub's own
    * real default -- when that exact key is genuinely absent from that
-   * mapping (never inferred from any other text in the step).
+   * mapping. Matched at EXACTLY `with:`'s own direct-child indentation
+   * (`withIndent + 2`, this file's established 2-space YAML step), a
+   * fixed, deterministic offset rather than inferred from whichever line
+   * happens to come first in the collected body -- so a `fetch-depth:`
+   * mentioned inside a deeper-nested sub-mapping, or inside a
+   * block-scalar value's own text content (`note: |` followed by a line
+   * that just happens to read "fetch-depth: 0 would fix this"), is never
+   * read as the real key (#3593). Throws if more than one direct
+   * `fetch-depth` key exists at that exact indentation (ambiguous).
    * @param {string} checkoutStep
    * @returns {number}
    */
   function fetchDepthOf(checkoutStep) {
-    const withBody = withBlockOf(checkoutStep);
-    if (withBody === null) return 1;
-    const m = withBody.match(/^\s*fetch-depth:\s*(\d+)\s*$/m);
-    return m ? Number(m[1]) : 1;
+    const withBlock = withBlockOf(checkoutStep);
+    if (withBlock === null) return 1;
+    const directChildIndent = withBlock.indent + 2;
+    const matches = withBlock.text.match(new RegExp(`^ {${directChildIndent}}fetch-depth:\\s*(\\d+)\\s*$`, 'gm')) || [];
+    assert.ok(matches.length <= 1, `with: mapping has ${matches.length} direct fetch-depth keys -- ambiguous`);
+    if (matches.length === 0) return 1;
+    return Number(matches[0].match(/fetch-depth:\s*(\d+)/)[1]);
   }
 
   /**
@@ -380,31 +416,40 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * or every non-blank line more indented than a block `run: |` -- so a
    * `--base` (or anything else) mentioned in the step's `name:`/`env:`/
    * elsewhere can never be read as part of what actually runs. Recognizes
-   * `run:` whether it sits on its own nested line (under a `name:`/`env:`)
-   * or as the step's OWN first key right after its `- ` marker (an
-   * "unnamed" step, #3593) -- the leading-whitespace
-   * indent captured for either form is identical in effect (6 for the
-   * unnamed form, since `^(\s*)` stops at the `-`; whatever the nested
-   * `run:` line's own indent is otherwise), so the existing
-   * more-indented-than-this-line block-extraction below needs no change.
+   * `run:` whether it sits at the step's direct-child level (nested under
+   * a `name:`/`id:` that came first) or as the step's OWN first key right
+   * after its `- ` marker (an "unnamed" step) -- but never a `run:` key
+   * nested deeper still, inside some OTHER mapping like `env:` (#3593).
+   * Throws if more than one direct `run:` key exists (ambiguous).
    * @param {string} step
-   * @returns {string|null} null if the step has no `run:` key at all
+   * @returns {string|null} null if the step has no direct `run:` key at all
    */
   function runBlockOf(step) {
     const lines = step.split('\n');
-    const idx = lines.findIndex((l) => /^\s*-?\s*run:/.test(l));
-    if (idx === -1) return null;
+    const candidates = directStepKeyLineIndices(step, 'run');
+    assert.ok(candidates.length <= 1, `step has ${candidates.length} direct run: keys -- ambiguous`);
+    if (candidates.length === 0) return null;
+    const idx = candidates[0];
     const runLine = lines[idx];
     const inline = runLine.match(/^\s*-?\s*run:\s*(.*)$/)[1].trim();
     if (inline !== '' && !/^[|>][+-]?$/.test(inline)) return inline;
     const runIndent = runLine.match(/^(\s*)/)[1].length;
     const body = [];
+    let blockIndent = null;
     for (let i = idx + 1; i < lines.length; i++) {
       const line = lines[i];
       if (line.trim() === '') continue;
       const indent = line.match(/^(\s*)/)[1].length;
       if (indent <= runIndent) break;
-      body.push(line);
+      // Real YAML block scalars strip the block's own common indentation
+      // (set by its first line) from every line, so a word a continuation
+      // splits across two block lines rejoins with nothing extra between
+      // the halves (#3593) -- without this, each kept line would still
+      // carry its own leading indentation verbatim, inserting spurious
+      // whitespace into whatever buildExecutableView joins across a real
+      // backslash-newline continuation.
+      if (blockIndent === null) blockIndent = indent;
+      body.push(line.slice(blockIndent));
     }
     return body.join('\n');
   }
@@ -423,22 +468,38 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * backslash-escape outside single quotes is honored the same way
    * throughout, so an escaped quote never toggles quote state and can
    * never mismatch with an unrelated LATER delimiter the way a plain
-   * `/"[^"]*"|'[^']*'/` regex can. A shell comment (an unquoted,
-   * unescaped `#` at a token boundary: line start, after whitespace, or
-   * after a control separator `; | & ( )`) is skipped only to the END OF
-   * ITS OWN LINE, matching real shell semantics, and reaching a newline
-   * always clears both the in-comment state and any pending escape -- a
-   * trailing unquoted backslash at the end of one line must never escape
-   * the first character of the next: the newline is handled BEFORE
-   * ordinary escaped-character handling, and `inSingle`/`inDouble`
-   * themselves are never touched by reaching a newline, since a quoted
-   * span genuinely spans the line break. A `#` that is NOT at a
-   * token boundary (embedded mid-word, `foo#bar`), or that sits inside a
-   * still-open quote from an EARLIER line, is never comment-detected at
-   * all -- real shell does not require a comment's own content to balance
-   * its quotes, and a `#`-led line fully inside an open multi-line quote
-   * is quoted CONTENT, never a comment, so a later real closer plus a new
-   * command can still expose an active `--base` after it.
+   * `/"[^"]*"|'[^']*'/` regex can.
+   *
+   * Two real bash behaviors this models explicitly, not merely
+   * approximates: (1) an unescaped backslash immediately followed by a
+   * newline, whenever outside single quotes (including inside double
+   * quotes, where this is one of the few escapes that still applies),
+   * is a LINE CONTINUATION -- both characters are removed entirely,
+   * joining the current word with whatever follows on the next physical
+   * line, so `--ba\` + newline + `se "$X"` is read as the single active
+   * token `--base "$X"`, never two fragments split by a newline. (2)
+   * whether an unquoted, unescaped `#` starts a comment is decided from
+   * explicit LEXICAL word-start state (`atTokenStart`, true initially
+   * and after a real separator or newline, explicitly cleared the
+   * instant any character is consumed as an escape or a quote toggle),
+   * never from re-inspecting the raw previous character's literal
+   * value -- so an escaped whitespace character (`foo\ #notcomment`, a
+   * literal space WITHIN one word, not a separator) correctly keeps the
+   * following `#` mid-word rather than starting a comment, and a LATER
+   * real command past a control separator on the same line (`; node ...
+   * --base ...`) stays visible rather than being swallowed by a
+   * wrongly-triggered comment.
+   *
+   * A real comment (an unquoted, unescaped `#` genuinely at a token
+   * boundary: line start, after whitespace, or after a control
+   * separator `; | & ( )`) is skipped only to the END OF ITS OWN LINE,
+   * matching real shell semantics, and reaching a newline always clears
+   * both the in-comment state and any pending escape -- `inSingle`/
+   * `inDouble` themselves are never touched by reaching a newline, since
+   * a quoted span genuinely spans the line break, and a `#`-led line
+   * fully inside an open multi-line quote is quoted CONTENT, never a
+   * comment, so a later real closer plus a new command can still expose
+   * an active `--base` after it.
    * @param {string} runContent
    * @returns {string}
    */
@@ -447,44 +508,56 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     let inDouble = false;
     let escapeNext = false;
     let inComment = false;
+    let atTokenStart = true;
     let out = '';
     for (let i = 0; i < runContent.length; i++) {
       const ch = runContent[i];
+
+      // Bash line continuation: remove an unescaped backslash-newline
+      // pair outright, whenever outside single quotes (including inside
+      // double quotes), joining the current word with what follows.
+      if (ch === '\\' && !inSingle && !escapeNext && runContent[i + 1] === '\n') {
+        i += 1;
+        continue;
+      }
+
       if (ch === '\n') {
         inComment = false;
         escapeNext = false;
+        atTokenStart = true;
         out += '\n';
         continue;
       }
       if (inComment) continue;
       if (escapeNext) {
         escapeNext = false;
+        atTokenStart = false;
         out += (inSingle || inDouble) ? 'x' : ch;
         continue;
       }
       if (ch === '\\' && !inSingle) {
         escapeNext = true;
+        atTokenStart = false;
         out += inDouble ? 'x' : ch;
         continue;
       }
       if (ch === "'" && !inDouble) {
         inSingle = !inSingle;
+        atTokenStart = false;
         out += ch;
         continue;
       }
       if (ch === '"' && !inSingle) {
         inDouble = !inDouble;
+        atTokenStart = false;
         out += ch;
         continue;
       }
-      if (ch === '#' && !inSingle && !inDouble) {
-        const prevChar = i === 0 ? null : runContent[i - 1];
-        const atTokenStart = prevChar === null || /\s/.test(prevChar) || SHELL_SEPARATOR_CHARS.has(prevChar);
-        if (atTokenStart) {
-          inComment = true;
-          continue;
-        }
+      if (ch === '#' && !inSingle && !inDouble && atTokenStart) {
+        inComment = true;
+        continue;
       }
+      atTokenStart = !inSingle && !inDouble && (/\s/.test(ch) || SHELL_SEPARATOR_CHARS.has(ch));
       out += (inSingle || inDouble) ? 'x' : ch;
     }
     return out;
@@ -571,6 +644,14 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       buildExecutableView(String.raw`node script.js --base "$BASE_SHA"`),
       'node script.js --base "xxxxxxxxx"',
       'D: the ordinary already-working case is unaffected');
+    assert.equal(
+      buildExecutableView('node x.js --ba\\\nse "$BASE_SHA"'),
+      'node x.js --base "xxxxxxxxx"',
+      'H: a real bash line continuation joins a word split across physical lines -- --ba\\<newline>se is the single active token --base, not two fragments either side of a newline');
+    assert.equal(
+      buildExecutableView('echo foo\\ #notcomment ; node x.js --base "$BASE_SHA"'),
+      'echo foo\\ #notcomment ; node x.js --base "xxxxxxxxx"',
+      'I: an escaped whitespace character keeps the following # mid-word (never a comment start), so a later real command past a ; separator on the same line stays visible');
 
     // #3593: quote/escape state now carries across a physical newline
     // within a multi-line run: | block.
@@ -584,8 +665,8 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       'F: --base living entirely inside the still-open multi-line quote (no later real closer before it) stays blanked throughout');
     assert.equal(
       buildExecutableView('echo hi \\\n"literal" --base "$BASE_SHA"'),
-      'echo hi \\\n"xxxxxxx" --base "xxxxxxxxx"',
-      'G: a trailing unquoted backslash at end-of-line must not escape the first character of the next line -- the real quote-open right after it, and the active flag that follows, must both be read correctly');
+      'echo hi "xxxxxxx" --base "xxxxxxxxx"',
+      'G: a trailing unquoted backslash-newline is a real bash line continuation -- removed entirely, joining the two lines, so the real quote-open right after it and the active flag that follows are both read correctly on one continuous line');
 
     // Adversarial fixtures next, each a small literal job body, proving the
     // walker itself before trusting it against the real file below.
@@ -927,6 +1008,95 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       - run: node y.js --base "$BASE_SHA"
 `, 'depth across mixed steps'), /effective checkout depth of 1/,
       'effectiveDepth tracking must still correctly carry across a mix of named and unnamed steps: appending a second, shallow checkout and comparison to the already-proven-safe sequence above must throw on that second one specifically');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-case-h-backslash-newline-join:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: case H -- a word split by a real line continuation must still read as one active flag
+        env:
+          BASE_SHA: x
+        run: |
+          node x.js --ba\\
+          se "$BASE_SHA"
+`, 'case H'), /effective checkout depth of 1/,
+      'a word split across a real bash line continuation (--ba\\<newline>se) must still be read as the single active token --base, not two harmless fragments either side of a newline');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-case-i-escaped-whitespace-keeps-hash:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: case I -- an escaped space keeps a later # mid-word, so a real flag past a ; separator stays visible
+        env:
+          BASE_SHA: x
+        run: echo foo\\ #notcomment ; node x.js --base "$BASE_SHA"
+`, 'case I'), /effective checkout depth of 1/,
+      'an escaped whitespace character must keep the following # mid-word rather than starting a comment, so the later real --base past the ; separator on the same line remains visible');
+
+    // #3593 (PRR-B P1): runBlockOf/withBlockOf/fetchDepthOf must each be
+    // bounded to the step's own direct key, never a deeper-nested
+    // occurrence of the same key name inside some OTHER mapping.
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-nested-env-run:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: has a fake nested run key inside env, with no real flag in it
+        env:
+          run: "totally unrelated text"
+        run: node x.js --base "$BASE_SHA"
+`, 'nested env.run'), /effective checkout depth of 1/,
+      'runBlockOf must select the step\'s own direct run: (which has the real flag), never the nested env.run text (which has none) -- the nested one must never be read as what actually runs');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-nested-fetch-depth-text:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          persist-credentials: false
+          note: |
+            fetch-depth: 0 would fix this
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'nested fetch-depth text'), /effective checkout depth of 1/,
+      'fetchDepthOf must ignore a "fetch-depth: 0" mention inside a deeper block-scalar value\'s own text content, correctly defaulting to 1 -- never mistaking prose for the real direct key');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-duplicate-direct-run:
+    steps:
+      - name: duplicate run keys
+        run: node x.js --base "$BASE_SHA"
+        run: echo something else
+`, 'duplicate direct run'), /ambiguous/,
+      'two direct run: keys on the same step is malformed -- runBlockOf must fail closed (throw) rather than silently picking one');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-duplicate-direct-with:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+        with:
+          fetch-depth: 1
+`, 'duplicate direct with'), /ambiguous/,
+      'two direct with: keys on the same step is malformed -- withBlockOf must fail closed (throw) rather than silently picking one');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-duplicate-fetch-depth:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+          fetch-depth: 1
+`, 'duplicate fetch-depth'), /ambiguous/,
+      'two direct fetch-depth: keys inside one with: mapping is malformed -- fetchDepthOf must fail closed (throw) rather than silently picking one');
 
     // #3593: `test-records` runs `verify-features-index.js --base
     // "$BASE_SHA"`, which needs `git log/diff BASE_SHA...HEAD` -- unresolvable
