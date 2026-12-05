@@ -526,6 +526,7 @@
     "test/soak-medusa-stub.test.js",
     "test/sprint-report-gate.test.js",
     "test/ssot-docs-routes-and-provisioning.test.js",
+    "test/ssot-docs-security-and-publish.test.js",
     "test/startup-control-codex.test.js",
     "test/startup-dialog-declarations.test.js",
     "test/startup-dialog-frames.test.js",
