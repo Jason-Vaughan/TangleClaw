@@ -68,8 +68,20 @@ function pub(o = {}) {
 }
 
 /**
+ * The completion marker `lib/model-switch.js` writes only after a kill is
+ * independently proven to have completed, never merely "returned no
+ * error" (#3579).
+ * @param {object} [o] - Overrides.
+ * @returns {object}
+ */
+function completionMarker(o = {}) {
+  return { publicationId: 'pid-outage-1', predecessorSessionId: PREDECESSOR_ID, completedAt: '2026-11-01T00:05:00Z', ...o };
+}
+
+/**
  * A minimal `runPreflight` context whose newest session CRASHED, with a
- * current outage-takeover handoff naming it as the predecessor.
+ * current outage-takeover handoff naming it as the predecessor and a
+ * matching completion marker.
  * @param {object} [o] - Overrides.
  * @returns {object}
  */
@@ -85,6 +97,7 @@ function ctx(o = {}) {
     handoffEpoch: { epochSessionId: 0, baseline: BASELINES.EMPTY, baselineReason: null },
     worktreeProbe: { toplevelExists: true, headSha: 'abc123', branch: 'main' },
     fallbackRootHead: null,
+    outageTakeoverCompletion: completionMarker(),
     ...o
   };
 }
@@ -180,6 +193,41 @@ describe('runPreflight — OUTAGE_TAKEOVER verdict (#3579)', () => {
     // Neither alone is forged — they simply disagree, which must never
     // resolve in outage-takeover's favor.
     const r = runPreflight(ctx({ publications: [pub({ sessionId: PREDECESSOR_ID + 5 })] }));
+    assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
+  });
+
+  // A validated publication is published BEFORE the kill (by design), so it
+  // can exist whether or not the kill itself ever completed. The
+  // completion marker is the one fact that tells "this takeover's kill
+  // genuinely completed" apart from "it was staged/published but the kill
+  // failed, or the publish itself never finished" — both of which leave no
+  // marker, and both of which must fall through to ordinary CRASH_RECOVERY
+  // if this same predecessor session later ends for an unrelated reason.
+
+  it('falls through to CRASH_RECOVERY when no completion marker exists at all (kill-failure-then-natural-crash, or publish-failure-then-natural-crash: neither ever wrote one)', () => {
+    const r = runPreflight(ctx({ outageTakeoverCompletion: null }));
+    assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
+  });
+
+  it('falls through to CRASH_RECOVERY when the marker names a DIFFERENT publicationId (a stale marker from an earlier, different attempt)', () => {
+    const r = runPreflight(ctx({ outageTakeoverCompletion: completionMarker({ publicationId: 'pid-outage-OLD' }) }));
+    assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
+  });
+
+  it('falls through to CRASH_RECOVERY when the marker names a DIFFERENT predecessorSessionId than the newest session', () => {
+    const r = runPreflight(ctx({ outageTakeoverCompletion: completionMarker({ predecessorSessionId: PREDECESSOR_ID + 9 }) }));
+    assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
+  });
+
+  it('grants OUTAGE_TAKEOVER on the ordinary successful path — current.row, row/doc identity, AND a matching completion marker all agree', () => {
+    const r = runPreflight(ctx());
+    assert.equal(r.verdict, VERDICTS.OUTAGE_TAKEOVER);
+  });
+
+  it('is unaffected on ordinary crash recovery with no outage-takeover ever attempted — zero regression', () => {
+    const r = runPreflight(ctx({
+      publications: [], file: { state: FILE_STATES.ABSENT, doc: null, digest: null }, outageTakeoverCompletion: null
+    }));
     assert.equal(r.verdict, VERDICTS.CRASH_RECOVERY);
   });
 });

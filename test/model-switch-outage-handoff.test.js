@@ -30,6 +30,7 @@ setLevel('error');
 const store = require('../lib/store');
 const modelSwitch = require('../lib/model-switch');
 const lockfile = require('../lib/handoff-lockfile');
+const launchPreflightContext = require('../lib/launch-preflight-context');
 
 /**
  * The project's current published `tc.handoff/1` document.
@@ -41,6 +42,26 @@ function readCurrentDoc(proj) {
   const result = lockfile.readHandoffFile(lockfile.currentPath(proj));
   assert.equal(result.outcome, 'ok', `current.json should be a valid document (${result.reason})`);
   return result.doc;
+}
+
+/**
+ * The bare path of the completion-marker file (#3579).
+ * @param {object} proj - Project record.
+ * @returns {string}
+ */
+function markerPath(proj) {
+  return path.join(proj.path, '.tangleclaw', 'outage-takeover-completed.json');
+}
+
+/**
+ * A `killSession` result that PROVES this call did the killing — the
+ * exact three-field shape `_killGenuinelyCompleted` requires.
+ * @param {number} sessionId
+ * @param {object} [o] - Overrides, to build an ambiguous/non-matching shape.
+ * @returns {object}
+ */
+function provenKill(sessionId, o = {}) {
+  return { error: null, session: { id: sessionId, status: store.SESSION_STATUS.KILLED, stoppedBy: store.SESSION_STOP_SOURCES.MODEL_SWITCH, ...o } };
 }
 
 describe('outage-takeover publishes a real tc.handoff/1 checkpoint (#3579)', () => {
@@ -255,5 +276,186 @@ describe('outage-takeover publishes a real tc.handoff/1 checkpoint (#3579)', () 
     assert.equal(killed, true);
     const doc = readCurrentDoc(project);
     assert.equal(doc.capsuleDigest, null);
+  });
+
+  // #3579 — the completion marker that proves a takeover's kill genuinely
+  // completed, never merely that `killSession` returned no error.
+
+  it('writes the completion marker, matching the publication, only once the kill is independently proven to have completed', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      killSession: () => provenKill(session.id),
+      launchSuccessor: () => ({ error: null })
+    });
+    assert.equal(result.ok, true, result.error);
+    const marker = JSON.parse(fs.readFileSync(markerPath(project), 'utf8'));
+    const published = store.handoffs.getPublished(project.id);
+    assert.equal(marker.publicationId, published.publicationId);
+    assert.equal(marker.predecessorSessionId, session.id);
+    assert.equal(typeof marker.completedAt, 'string');
+  });
+
+  it('does NOT write the marker when killSession returns an AMBIGUOUS already-ended result (same session id, but status is not "killed")', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      // Mirrors lib/sessions.js#killSession's own `killedByThisCall: false`
+      // branch: `error: null`, but the row shows it ended some other way
+      // (a wrap finishing first) before this call ever ran.
+      killSession: () => provenKill(session.id, { status: store.SESSION_STATUS.WRAPPED }),
+      launchSuccessor: () => ({ error: null })
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(fs.existsSync(markerPath(project)), false);
+  });
+
+  it('does NOT write the marker when the returned session row names a DIFFERENT session id', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      killSession: () => provenKill(session.id + 999),
+      launchSuccessor: () => ({ error: null })
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(fs.existsSync(markerPath(project)), false);
+  });
+
+  it('does NOT write the marker when stoppedBy names a different source (someone/something else\'s kill)', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      killSession: () => provenKill(session.id, { stoppedBy: store.SESSION_STOP_SOURCES.API }),
+      launchSuccessor: () => ({ error: null })
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(fs.existsSync(markerPath(project)), false);
+  });
+
+  it('does NOT write the marker when killSession returns a genuine error — the existing TERMINATE_FAILED path, unchanged', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      killSession: () => ({ error: 'pane would not die' })
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'TERMINATE_FAILED');
+    assert.equal(fs.existsSync(markerPath(project)), false);
+  });
+
+  it('does NOT write the marker when the publish itself fails — the kill never even runs on this path', async () => {
+    store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      killSession: () => { throw new Error('must never be called'); },
+      publishHandoff: () => ({ published: false, reason: 'transient' })
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'HANDOFF_PUBLISH_FAILED');
+    assert.equal(fs.existsSync(markerPath(project)), false);
+  });
+
+  it('a marker-write failure is bounded/logged and does not block the rest of the flow (successor launch still proceeds)', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    let launched = false;
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      killSession: () => provenKill(session.id),
+      writeMarker: () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); },
+      launchSuccessor: () => { launched = true; return { error: null }; }
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(launched, true);
+    assert.equal(fs.existsSync(markerPath(project)), false);
+  });
+
+  it('end-to-end: lib/launch-preflight-context.js#buildContext reads the marker this module wrote, correctly, after a genuinely proven kill', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      killSession: () => provenKill(session.id),
+      launchSuccessor: () => ({ error: null })
+    });
+    assert.equal(result.ok, true, result.error);
+    const published = store.handoffs.getPublished(project.id);
+    const ctx = launchPreflightContext.buildContext(project);
+    assert.deepEqual(ctx.outageTakeoverCompletion, {
+      publicationId: published.publicationId,
+      predecessorSessionId: session.id,
+      completedAt: ctx.outageTakeoverCompletion.completedAt
+    });
+    assert.equal(typeof ctx.outageTakeoverCompletion.completedAt, 'string');
+  });
+
+  // lib/launch-preflight-context.js#buildContext's own marker parsing:
+  // fails closed to null on every kind of absence or defect, never throws.
+
+  describe('buildContext\'s outageTakeoverCompletion parsing fails closed (#3579)', () => {
+    function writeMarkerRaw(proj, text) {
+      const dir = path.join(proj.path, '.tangleclaw');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'outage-takeover-completed.json'), text);
+    }
+
+    it('is null when no marker file exists at all', () => {
+      const ctx = launchPreflightContext.buildContext(project);
+      assert.equal(ctx.outageTakeoverCompletion, null);
+    });
+
+    it('is null for corrupt JSON — never throws', () => {
+      writeMarkerRaw(project, 'not valid json {{{');
+      const ctx = launchPreflightContext.buildContext(project);
+      assert.equal(ctx.outageTakeoverCompletion, null);
+    });
+
+    it('is null for valid JSON that is not an object (e.g. a bare array)', () => {
+      writeMarkerRaw(project, '[1,2,3]');
+      const ctx = launchPreflightContext.buildContext(project);
+      assert.equal(ctx.outageTakeoverCompletion, null);
+    });
+
+    it('is null when publicationId is missing or empty', () => {
+      writeMarkerRaw(project, JSON.stringify({ publicationId: '', predecessorSessionId: 1, completedAt: '2026-11-01T00:00:00Z' }));
+      const ctx = launchPreflightContext.buildContext(project);
+      assert.equal(ctx.outageTakeoverCompletion, null);
+    });
+
+    it('is null when predecessorSessionId is not a positive integer', () => {
+      for (const bad of [0, -1, 1.5, 'abc', null]) {
+        writeMarkerRaw(project, JSON.stringify({ publicationId: 'pid-1', predecessorSessionId: bad, completedAt: '2026-11-01T00:00:00Z' }));
+        const ctx = launchPreflightContext.buildContext(project);
+        assert.equal(ctx.outageTakeoverCompletion, null, `predecessorSessionId ${JSON.stringify(bad)} must not validate`);
+      }
+    });
+
+    it('is null when completedAt is missing or unparseable', () => {
+      for (const bad of [undefined, '', 'not a date', 123]) {
+        writeMarkerRaw(project, JSON.stringify({ publicationId: 'pid-1', predecessorSessionId: 1, completedAt: bad }));
+        const ctx = launchPreflightContext.buildContext(project);
+        assert.equal(ctx.outageTakeoverCompletion, null, `completedAt ${JSON.stringify(bad)} must not validate`);
+      }
+    });
+
+    it('is the exact parsed object for a genuinely well-formed marker', () => {
+      writeMarkerRaw(project, JSON.stringify({ publicationId: 'pid-1', predecessorSessionId: 7, completedAt: '2026-11-01T00:00:00Z' }));
+      const ctx = launchPreflightContext.buildContext(project);
+      assert.deepEqual(ctx.outageTakeoverCompletion, { publicationId: 'pid-1', predecessorSessionId: 7, completedAt: '2026-11-01T00:00:00Z' });
+    });
   });
 });
