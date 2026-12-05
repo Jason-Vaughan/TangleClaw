@@ -3806,6 +3806,33 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal((await call('POST', '/api/bridge/operator/enable', { headers: asMaster() })).status, 403);
     });
 
+    it('tc sends the credential to the bridge\'s own routes and nowhere else, whatever the verb (migrated from test/api-bridge.test.js, #3491)', async () => {
+      const seen = [];
+      const http = require('node:http');
+      const spy = http.createServer((req, res) => {
+        seen.push({ url: req.url, credential: req.headers['x-tangleclaw-bridge-credential'] || null });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{}');
+      });
+      await new Promise((resolve) => spy.listen(0, '127.0.0.1', resolve));
+      // A launch id, as every Master pane has: it is what makes `tc` add its
+      // control-banner lookup to a bridge call.
+      const over = { TANGLECLAW_LAUNCH_ID: 'launch-for-this-test', TANGLECLAW_API: `http://127.0.0.1:${spy.address().port}` };
+      try {
+        await tc(['bridge', 'status'], over);
+        await tc(['whoami'], over);
+        await tc(['ports'], over);
+      } finally {
+        await new Promise((resolve) => spy.close(resolve));
+      }
+      const bridgeCalls = seen.filter((s) => s.url.startsWith('/api/bridge/'));
+      const otherCalls = seen.filter((s) => !s.url.startsWith('/api/bridge/'));
+      assert.ok(bridgeCalls.length >= 1 && otherCalls.length >= 1);
+      assert.ok(bridgeCalls.every((s) => s.credential === masterCredential));
+      assert.ok(otherCalls.every((s) => s.credential === null), 'no other request carries the credential');
+      assert.ok(otherCalls.some((s) => s.url.startsWith('/api/control/mine')), 'the banner lookup a bridge call makes was observed');
+    });
+
     it('the helper token is created only where its one showing cannot be read on the way: https, this machine, or this machine\'s own proxy saying https', async () => {
       const mint = (req) => bridgeApi.handle(bridgeApi.routeFor('POST', '/api/bridge/operator/helper-token'), { req: { ...SIGNED_IN, ...req }, headers: (req && req.headers) || {} });
       const db = store.getDb();
