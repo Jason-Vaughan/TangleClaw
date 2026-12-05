@@ -50,15 +50,29 @@ const DECLARED_TEST_COMMAND = 'node --test --test-reporter=junit --test-reporter
 
 describe('parseArgs', () => {
   it('accepts each stage and the three options, --base for stage 2 only', () => {
-    assert.deepEqual(stage.parseArgs(['1']), { stage: '1', junitPath: null, specPath: null, base: null });
-    assert.deepEqual(stage.parseArgs(['all', '--junit', 'out/j.xml', '--spec', 'stdout']), { stage: 'all', junitPath: path.resolve('out/j.xml'), specPath: 'stdout', base: null });
+    assert.deepEqual(stage.parseArgs(['1']), { stage: '1', junitPath: null, specPath: null, base: null, excludeSoak: false, shard: null });
+    assert.deepEqual(stage.parseArgs(['all', '--junit', 'out/j.xml', '--spec', 'stdout']),
+      { stage: 'all', junitPath: path.resolve('out/j.xml'), specPath: 'stdout', base: null, excludeSoak: false, shard: null });
     assert.equal(stage.parseArgs(['3', '--spec', 'out/s.log']).specPath, path.resolve('out/s.log'));
     assert.equal(stage.parseArgs(['2', '--base', 'main']).base, 'main');
     assert.throws(() => stage.parseArgs(['3', '--base', 'main']), /unknown or incomplete argument: --base/);
   });
 
+  it('#3488: --exclude-soak and --shard apply only to the tier stages (3/4/5)', () => {
+    assert.equal(stage.parseArgs(['3', '--exclude-soak']).excludeSoak, true);
+    assert.equal(stage.parseArgs(['4', '--exclude-soak']).excludeSoak, true);
+    assert.equal(stage.parseArgs(['5', '--exclude-soak']).excludeSoak, true);
+    assert.deepEqual(stage.parseArgs(['5', '--shard', '2/3']).shard, { index: 2, total: 3 });
+    assert.throws(() => stage.parseArgs(['1', '--exclude-soak']), /unknown or incomplete argument: --exclude-soak/);
+    assert.throws(() => stage.parseArgs(['soak', '--exclude-soak']), /unknown or incomplete argument: --exclude-soak/);
+    assert.throws(() => stage.parseArgs(['1', '--shard', '1/2']), /unknown or incomplete argument: --shard/);
+    assert.throws(() => stage.parseArgs(['5', '--shard', '0/2']), /--shard requires <i>\/<n>/);
+    assert.throws(() => stage.parseArgs(['5', '--shard', '3/2']), /--shard requires <i>\/<n>/);
+    assert.throws(() => stage.parseArgs(['5', '--shard', 'bogus']), /--shard requires <i>\/<n>/);
+  });
+
   it('refuses an unknown stage, an unknown flag and a flag without a value', () => {
-    assert.throws(() => stage.parseArgs(['6']), /usage: test-stage\.js <1\|2\|3\|4\|5\|all>/);
+    assert.throws(() => stage.parseArgs(['6']), /usage: test-stage\.js <1\|2\|3\|4\|5\|soak\|all>/);
     assert.throws(() => stage.parseArgs([]), /usage/);
     assert.throws(() => stage.parseArgs(['1', '--fast']), /unknown or incomplete argument: --fast/);
     assert.throws(() => stage.parseArgs(['1', '--junit']), /unknown or incomplete argument: --junit/);
@@ -116,6 +130,163 @@ describe('stages 3, 4 and 5: the ledger\'s tiers, guarded where the tier promise
     assert.ok(stage.LARGE_TIMEOUT_MS > stage.GUARDED_TIMEOUT_MS, 'the Large tier needs a more generous budget than Medium');
     assert.ok(stage.LARGE_TIMEOUT_MS > 804000, 'must clear the slowest known Large file pre-fix (test/soak-guest.test.js, ~804s alone) with margin');
     for (const guard of Object.values(stage.GUARD_OF_TIER)) assert.ok(fs.existsSync(path.join(REPO, guard)), guard);
+  });
+});
+
+describe('#3488: soak filtering, sharding, and the soak stage', () => {
+  it('isSoakFile matches by basename, case-insensitively, and nothing else', () => {
+    assert.equal(stage.isSoakFile('test/soak-guest.test.js'), true);
+    assert.equal(stage.isSoakFile('test/v6-full-stack-soak-and-chaos.test.js'), true);
+    assert.equal(stage.isSoakFile('test/SOAK-weird-case.test.js'), true);
+    assert.equal(stage.isSoakFile('test/store.test.js'), false);
+    assert.equal(stage.isSoakFile('test/soakbox/unrelated.test.js'), false, 'matches the file name, not a parent directory');
+  });
+
+  it('excludeSoakFiles drops only soak files, preserving order', () => {
+    const files = ['test/a.test.js', 'test/soak-x.test.js', 'test/b.test.js'];
+    assert.deepEqual(stage.excludeSoakFiles(files), ['test/a.test.js', 'test/b.test.js']);
+  });
+
+  it('#3490: excludeSoakFiles preserves an ordinary test whose name happens to contain "soak" only as a substring of an unrelated word (regression: test/timer-duration-guard.test.js, renamed off test-soak-duration-guard.test.js, was wrongly swept into the soak/chaos exclusion by name alone)', () => {
+    assert.equal(stage.isSoakFile('test/timer-duration-guard.test.js'), false);
+    assert.deepEqual(stage.excludeSoakFiles(['test/timer-duration-guard.test.js', 'test/soak-x.test.js']), ['test/timer-duration-guard.test.js']);
+  });
+
+  it('matches exactly the 17 real *soak*.test.js files, across whichever tiers the ledger puts them in', () => {
+    // The ledger classifies by what a file DOES, not its name (small/medium/
+    // large, per test/tiers.json's own header comment) — this proves the
+    // filter still finds every one of them wherever that lands them.
+    // The filesystem side requires BOTH a real .test.js suffix AND the
+    // production predicate (#3490): isSoakFile alone would also match a
+    // same-named non-test artifact (a guard's own JSON baseline file).
+    const soak = stage.soakFiles(path.join(REPO, 'test', 'tiers.json'));
+    const real = fs.readdirSync(path.join(REPO, 'test'))
+      .map((f) => `test/${f}`)
+      .filter((f) => f.endsWith('.test.js') && stage.isSoakFile(f));
+    assert.deepEqual(soak.sort(), real.sort());
+    assert.equal(soak.length, 17);
+  });
+
+  it('shardFiles partitions by index deterministically, covering every file exactly once across shards', () => {
+    const files = Array.from({ length: 7 }, (_, i) => `test/f${i}.test.js`);
+    const shard1 = stage.shardFiles(files, { index: 1, total: 3 });
+    const shard2 = stage.shardFiles(files, { index: 2, total: 3 });
+    const shard3 = stage.shardFiles(files, { index: 3, total: 3 });
+    assert.deepEqual([...shard1, ...shard2, ...shard3].sort(), files.sort());
+    assert.deepEqual(shard1, ['test/f0.test.js', 'test/f3.test.js', 'test/f6.test.js']);
+  });
+
+  describe('main(): --exclude-soak, --shard, and the soak stage', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-test-stage-soak-'));
+    after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(root, 'test', 'helpers'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'test', 'helpers', 'preload-small.js'),
+      `require(${JSON.stringify(path.join(REPO, 'test', 'helpers', 'preload-small.js'))});\n`);
+    for (const name of ['a', 'soak-b', 'c', 'soak-d']) {
+      fs.writeFileSync(path.join(root, 'test', `${name}.test.js`),
+        `'use strict';\nconst { test } = require('node:test');\ntest('ran-${name}', () => {});\n`);
+    }
+    fs.writeFileSync(path.join(root, 'test', 'tiers.json'), `${JSON.stringify({
+      small: ['test/a.test.js', 'test/soak-b.test.js'], medium: ['test/c.test.js'], large: ['test/soak-d.test.js']
+    }, null, 2)}\n`);
+    const env = { TANGLECLAW_NO_TESTAMENT: '1' };
+
+    it('--exclude-soak drops the tier\'s own soak files, running everything else', () => {
+      const out = sink();
+      const junitPath = path.join(root, 'exclude-soak.xml');
+      const prev = process.env.TANGLECLAW_NO_TESTAMENT;
+      process.env.TANGLECLAW_NO_TESTAMENT = env.TANGLECLAW_NO_TESTAMENT;
+      try {
+        const code = stage.main(['3', '--exclude-soak', '--junit', junitPath], { stdout: out, root });
+        assert.equal(code, 0, out.text());
+      } finally {
+        if (prev === undefined) delete process.env.TANGLECLAW_NO_TESTAMENT; else process.env.TANGLECLAW_NO_TESTAMENT = prev;
+      }
+      assert.match(out.text(), /stage 3 \(small, 1 files.*soak excluded\)/);
+      const junit = fs.readFileSync(junitPath, 'utf8');
+      assert.match(junit, /name="ran-a"/);
+      assert.doesNotMatch(junit, /name="ran-soak-b"/);
+    });
+
+    it('--shard runs only this shard\'s slice of the tier', () => {
+      const out = sink();
+      const junitPath = path.join(root, 'shard.xml');
+      const prev = process.env.TANGLECLAW_NO_TESTAMENT;
+      process.env.TANGLECLAW_NO_TESTAMENT = env.TANGLECLAW_NO_TESTAMENT;
+      try {
+        const code = stage.main(['3', '--shard', '1/2', '--junit', junitPath], { stdout: out, root });
+        assert.equal(code, 0, out.text());
+      } finally {
+        if (prev === undefined) delete process.env.TANGLECLAW_NO_TESTAMENT; else process.env.TANGLECLAW_NO_TESTAMENT = prev;
+      }
+      assert.match(out.text(), /stage 3 \(small, 1 files.*shard 1\/2/);
+      const junit = fs.readFileSync(junitPath, 'utf8');
+      assert.match(junit, /name="ran-a"/);
+      assert.doesNotMatch(junit, /name="ran-soak-b"/, 'shard 1/2 of 2 small files takes exactly one of them');
+    });
+
+    it('the soak stage runs every soak file across every tier, large-shaped (no guard)', () => {
+      const out = sink();
+      const junitPath = path.join(root, 'soak.xml');
+      const prev = process.env.TANGLECLAW_NO_TESTAMENT;
+      process.env.TANGLECLAW_NO_TESTAMENT = env.TANGLECLAW_NO_TESTAMENT;
+      try {
+        const code = stage.main(['soak', '--junit', junitPath], { stdout: out, root });
+        assert.equal(code, 0, out.text());
+      } finally {
+        if (prev === undefined) delete process.env.TANGLECLAW_NO_TESTAMENT; else process.env.TANGLECLAW_NO_TESTAMENT = prev;
+      }
+      assert.match(out.text(), /stage soak \(2 files, no spawn\/exec guard/);
+      const junit = fs.readFileSync(junitPath, 'utf8');
+      assert.match(junit, /name="ran-soak-b"/);
+      assert.match(junit, /name="ran-soak-d"/);
+      assert.doesNotMatch(junit, /name="ran-a"/);
+      assert.doesNotMatch(junit, /name="ran-c"/);
+    });
+
+    it('#3488 PRR-B: the soak stage REFUSES (never reports green) rather than discovering the whole suite, when the ledger has no soak files', () => {
+      const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-test-stage-nosoak-'));
+      try {
+        fs.mkdirSync(path.join(emptyRoot, 'test'), { recursive: true });
+        fs.writeFileSync(path.join(emptyRoot, 'test', 'tiers.json'), `${JSON.stringify({ small: [], medium: [], large: [] }, null, 2)}\n`);
+        const out = sink();
+        const code = stage.main(['soak'], { stdout: out, root: emptyRoot });
+        assert.equal(code, 1, 'a stage that certified nothing must never exit 0');
+        assert.match(out.text(), /REFUSED: the ledger lists no \*soak\*\.test\.js files/);
+      } finally {
+        fs.rmSync(emptyRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('#3488 PRR-B: an empty UNSHARDED tier REFUSES rather than reporting green with nothing certified', () => {
+      const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-test-stage-emptytier-'));
+      try {
+        fs.mkdirSync(path.join(emptyRoot, 'test'), { recursive: true });
+        fs.writeFileSync(path.join(emptyRoot, 'test', 'tiers.json'), `${JSON.stringify({ small: [], medium: [], large: [] }, null, 2)}\n`);
+        const out = sink();
+        const code = stage.main(['4'], { stdout: out, root: emptyRoot });
+        assert.equal(code, 1, 'an empty tier must never exit 0 — a downstream aggregate auditing only the reports it received cannot tell "certified nothing" apart from "all passed"');
+        assert.match(out.text(), /stage 4 \(medium\): REFUSED: the configured selection has no files to run/);
+      } finally {
+        fs.rmSync(emptyRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('#3488 PRR-B: a --shard total that leaves one slice empty REFUSES that slice rather than reporting green', () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-test-stage-emptyshard-'));
+      try {
+        fs.mkdirSync(path.join(root, 'test'), { recursive: true });
+        // One file: shardFiles' `i % total === index - 1` sends it to shard
+        // 1 of 2 (index 0 % 2 === 0), leaving shard 2 of 2 with nothing.
+        fs.writeFileSync(path.join(root, 'test', 'tiers.json'), `${JSON.stringify({ small: [], medium: [], large: ['test/only.test.js'] }, null, 2)}\n`);
+        const out = sink();
+        const code = stage.main(['5', '--shard', '2/2'], { stdout: out, root });
+        assert.equal(code, 1, 'a shard left empty by the split must never exit 0');
+        assert.match(out.text(), /stage 5 \(large, shard 2\/2\): REFUSED: the configured selection has no files to run/);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 });
 
@@ -203,7 +374,10 @@ describe('stage 1: the static ring, in-process where it can be', () => {
 
   it('names the three static-ring tests the lane rules name', () => {
     assert.deepEqual(stage.STATIC_RING, ['test/auto-merge-callers.test.js', 'test/tmux-session-names.test.js', 'test/wrap-indicator-card.test.js']);
-    assert.deepEqual(stage.staticSteps().map((s) => s.name), ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring']);
+    // Injected absent, not the real default — the real default (present or
+    // absent) is covered separately, below, by the production-default
+    // parity test; this one is only about the fixed seven-step fixture.
+    assert.deepEqual(stage.staticSteps({ hygieneGuardsExists: () => false }).map((s) => s.name), ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring']);
   });
 
   // Its wall time is a measurement for the pull request, not a contract this
@@ -217,6 +391,79 @@ describe('stage 1: the static ring, in-process where it can be', () => {
       assert.match(r.stdout, new RegExp(`^  ok   ${name} \\(\\d+ ms\\)$`, 'm'));
     }
     assert.match(r.stdout, /^stage 1 \(static\): \d+ ms, green$/m);
+  });
+
+  it('#3488 PRR-A: the optional hygiene-guards step, injected — absent -> 7 steps; present -> 8th step, actually executed', () => {
+    // Both branches, proven now, purely through injection — the real
+    // scripts/hygiene-guards.js is never read, created, written or
+    // unlinked by this test either way.
+    const SEVEN_STEPS = ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring'];
+
+    const namesAbsent = stage.staticSteps({ hygieneGuardsExists: () => false }).map((s) => s.name);
+    assert.deepEqual(namesAbsent, SEVEN_STEPS, 'absent: this car and W1-C land with zero conflict either order');
+
+    const fakeMain = (argv, io) => { io.stdout.write('stand-in guard ran\n'); return 0; };
+    const stepsPresent = stage.staticSteps({ hygieneGuardsExists: () => true, requireHygieneGuards: () => ({ main: fakeMain }) });
+    assert.deepEqual(stepsPresent.map((s) => s.name), [...SEVEN_STEPS, 'hygiene guards']);
+    const result = stepsPresent.find((s) => s.name === 'hygiene guards').run();
+    assert.equal(result.ok, true);
+    assert.match(result.output, /stand-in guard ran/);
+  });
+
+  it('#3488 PRR-A: the hygiene-guards step\'s production defaults match the real checkout\'s actual state, whichever it is', () => {
+    // No hard precondition either way: reads whatever is actually true of
+    // this checkout right now and asserts the matching behavior, so this
+    // keeps passing before AND after W1-C lands the real file — unlike a
+    // test that hard-asserts one state, which breaks the moment the other
+    // becomes true.
+    const reallyExists = fs.existsSync(path.join(REPO, 'scripts', 'hygiene-guards.js'));
+    const names = stage.staticSteps().map((s) => s.name); // real defaults — no injection
+    if (!reallyExists) {
+      assert.deepEqual(names, ['syntax', 'conflict markers', 'strict assertions', 'CLAUDE.md block', 'tiers ledger', 'dead exports', 'static ring']);
+      return;
+    }
+    assert.ok(names.includes('hygiene guards'), 'the real file exists, so the real step must appear');
+    const result = stage.staticSteps().find((s) => s.name === 'hygiene guards').run();
+    assert.equal(typeof result.ok, 'boolean', 'must execute the REAL exported contract, not skip it');
+  });
+
+  it('#3490 PRR-A Round 3: the hygiene-guards step passes [\'--check\'] through to the real barrel, not report-only argv', () => {
+    // A fake double can't catch this: `fakeMain` above returns 0 no matter
+    // what argv it receives. This spies on the REAL barrel, delegating to
+    // its real main, and records what argv actually reached it.
+    const real = require('../scripts/hygiene-guards');
+    let seenArgv = null;
+    const spy = { main: (argv, io) => { seenArgv = argv; return real.main(argv, io); } };
+    const result = stage.staticSteps({ hygieneGuardsExists: () => true, requireHygieneGuards: () => spy }).find((s) => s.name === 'hygiene guards').run();
+    assert.deepEqual(seenArgv, ['--check']);
+    assert.equal(typeof result.ok, 'boolean');
+  });
+
+  it('#3490 PRR-A Round 3: a real violation from a real underlying guard makes the real composed step fail — the other 3 ratchets pass against a matching empty baseline, isolating the one that should fail', () => {
+    // A temp baseline satisfying all 3 ratchet schemas at once (test-size's
+    // "oversized", timer-duration's "files", public-behavior's "readers")
+    // so none of them read their own real (non-empty) baseline against this
+    // fixture's empty scan and wrongly report every real entry as stale.
+    const tmpBaseline = path.join(os.tmpdir(), `test-stage-combined-baseline-${process.pid}-${Date.now()}.json`);
+    fs.writeFileSync(tmpBaseline, JSON.stringify({ oversized: [], files: [], readers: [] }));
+    try {
+      const guardIo = {
+        root: '/virtual',
+        listDir: () => ['bad.test.js'],
+        readFile: () => "it.only('a', () => {});",
+        ledger: { small: [], medium: [], large: [] },
+        tests: [],
+        baselinePath: tmpBaseline
+      };
+      const result = stage.staticSteps({ hygieneGuardsExists: () => true, requireHygieneGuards: () => require('../scripts/hygiene-guards'), ...guardIo }).find((s) => s.name === 'hygiene guards').run();
+      assert.equal(result.ok, false);
+      assert.match(result.output, /test-skip-static-guard\].*it\.only/s);
+      assert.match(result.output, /\[ok  test-size-guard\]/);
+      assert.match(result.output, /\[ok  test-soak-duration-guard\]/);
+      assert.match(result.output, /\[ok  public-behavior-guard\]/);
+    } finally {
+      fs.unlinkSync(tmpBaseline);
+    }
   });
 });
 
@@ -291,11 +538,11 @@ describe('fine', () => { it('passes', () => {}); });
     assert.match(out.text(), /^RED: the report carries 1 failure element/m);
   });
 
-  it('runs nothing for an empty tier rather than letting node discover its own files', () => {
+  it('#3488 PRR-B: REFUSES an empty tier rather than letting node discover its own files or reporting green with nothing certified', () => {
     const out = sink();
     const code = stage.main(['4', '--junit', path.join(root, 'stage4.xml')], { stdout: out, root });
-    assert.equal(code, 0);
-    assert.equal(out.text(), 'stage 4 (medium): the ledger lists no files; nothing to run\n');
+    assert.equal(code, 1);
+    assert.equal(out.text(), 'stage 4 (medium): REFUSED: the configured selection has no files to run — never report a stage that certified nothing as green\n');
     assert.equal(fs.existsSync(path.join(root, 'stage4.xml')), false);
   });
 

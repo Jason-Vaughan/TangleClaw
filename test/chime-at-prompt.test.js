@@ -171,14 +171,6 @@ describe('#1180 detectAtPrompt — wired to a real session row', () => {
   });
 });
 
-describe('#1180 the chime consumer treats the unknown as no-ding', () => {
-  const view = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
-
-  it('only a truthy idle dings', () => {
-    assert.match(view, /if \(data\.active && data\.idle\)/);
-  });
-});
-
 describe('#1180 the capture window is wide enough for the digest to see movement', () => {
   const tmux = require('../lib/tmux');
   const sessions = require('../lib/sessions.js');

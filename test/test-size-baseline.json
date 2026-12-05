@@ -1,0 +1,214 @@
+{
+  "_comment": [
+    "test/*.test.js files over 1500 lines, as `node scripts/test-size-guard.js` found",
+    "them (#3490). A ratchet: `--check` (Stage 1) fails on a file over the cap this list does not",
+    "name, and on an entry whose file has shrunk back under the cap or no longer exists. Splitting",
+    "a file under the cap shrinks this with `--write-baseline`; nothing adds to it by hand."
+  ],
+  "oversized": [
+    {
+      "file": "test/admin-fleet-and-advisor-ui.test.js",
+      "lines": 1555
+    },
+    {
+      "file": "test/api-auth-session.test.js",
+      "lines": 1649
+    },
+    {
+      "file": "test/api-bridge-gateway.test.js",
+      "lines": 4354
+    },
+    {
+      "file": "test/api-config.test.js",
+      "lines": 2241
+    },
+    {
+      "file": "test/api-medusa.test.js",
+      "lines": 5026
+    },
+    {
+      "file": "test/api-sessions.test.js",
+      "lines": 1833
+    },
+    {
+      "file": "test/bridge-gateway.test.js",
+      "lines": 2183
+    },
+    {
+      "file": "test/bridge-helper-relay.test.js",
+      "lines": 1620
+    },
+    {
+      "file": "test/bridge-notify.test.js",
+      "lines": 1818
+    },
+    {
+      "file": "test/caddy-drift.test.js",
+      "lines": 1515
+    },
+    {
+      "file": "test/check-watch-monitor.test.js",
+      "lines": 1908
+    },
+    {
+      "file": "test/coordinator-rotation.test.js",
+      "lines": 1913
+    },
+    {
+      "file": "test/engines.test.js",
+      "lines": 3865
+    },
+    {
+      "file": "test/eval-audit.test.js",
+      "lines": 1527
+    },
+    {
+      "file": "test/ingress-cutover.test.js",
+      "lines": 1527
+    },
+    {
+      "file": "test/launch-readiness-panel.test.js",
+      "lines": 1603
+    },
+    {
+      "file": "test/master-control-bar.test.js",
+      "lines": 2515
+    },
+    {
+      "file": "test/master-pane-frontend.test.js",
+      "lines": 1613
+    },
+    {
+      "file": "test/master.test.js",
+      "lines": 4403
+    },
+    {
+      "file": "test/medusa-listener.test.js",
+      "lines": 1727
+    },
+    {
+      "file": "test/medusa-wake.test.js",
+      "lines": 3565
+    },
+    {
+      "file": "test/merge-queue-advance.test.js",
+      "lines": 1530
+    },
+    {
+      "file": "test/merge-queue-api.test.js",
+      "lines": 2285
+    },
+    {
+      "file": "test/model-switch.test.js",
+      "lines": 2849
+    },
+    {
+      "file": "test/native-sprint-tracker.test.js",
+      "lines": 3438
+    },
+    {
+      "file": "test/plan-train-card.test.js",
+      "lines": 1719
+    },
+    {
+      "file": "test/primary-checkout-guard.test.js",
+      "lines": 1742
+    },
+    {
+      "file": "test/profile-reconciler.test.js",
+      "lines": 2433
+    },
+    {
+      "file": "test/projects.test.js",
+      "lines": 4874
+    },
+    {
+      "file": "test/server-info.test.js",
+      "lines": 1775
+    },
+    {
+      "file": "test/sessions.test.js",
+      "lines": 6919
+    },
+    {
+      "file": "test/setting-disposition.test.js",
+      "lines": 1638
+    },
+    {
+      "file": "test/setup-wizard-login-gate.test.js",
+      "lines": 1524
+    },
+    {
+      "file": "test/soak-driver.test.js",
+      "lines": 2071
+    },
+    {
+      "file": "test/soak-guest.test.js",
+      "lines": 1524
+    },
+    {
+      "file": "test/startup-control-codex.test.js",
+      "lines": 4387
+    },
+    {
+      "file": "test/startup-dialog.test.js",
+      "lines": 5505
+    },
+    {
+      "file": "test/store-bridge-migration.test.js",
+      "lines": 2053
+    },
+    {
+      "file": "test/system-health.test.js",
+      "lines": 1585
+    },
+    {
+      "file": "test/tc-verbs.test.js",
+      "lines": 1923
+    },
+    {
+      "file": "test/tmux-tcc.test.js",
+      "lines": 1803
+    },
+    {
+      "file": "test/tmux.test.js",
+      "lines": 2633
+    },
+    {
+      "file": "test/usage-windows.test.js",
+      "lines": 2922
+    },
+    {
+      "file": "test/v6-b1-ui-shell.test.js",
+      "lines": 13376
+    },
+    {
+      "file": "test/v6-browser-shell-and-conversation-e2e.test.js",
+      "lines": 2318
+    },
+    {
+      "file": "test/v6-t2-server-routes-integration.test.js",
+      "lines": 1517
+    },
+    {
+      "file": "test/wrap-drawer.test.js",
+      "lines": 2348
+    },
+    {
+      "file": "test/wrap-file-ownership.test.js",
+      "lines": 1586
+    },
+    {
+      "file": "test/wrap-pipeline.test.js",
+      "lines": 4561
+    },
+    {
+      "file": "test/wrap-step-ai-content.test.js",
+      "lines": 2225
+    },
+    {
+      "file": "test/wrap-step-priming-roll.test.js",
+      "lines": 2122
+    }
+  ]
+}

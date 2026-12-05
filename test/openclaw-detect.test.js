@@ -10,6 +10,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setLevel } = require('../lib/logger');
+const { liftDeclaration } = require('./helpers/lift');
+const { makeDocument } = require('./_mini-dom');
 
 setLevel('error');
 
@@ -271,13 +273,45 @@ describe('openclaw-detect (#306-followup)', () => {
       assert.match(html, /id="ocDetectBtn"/);
       assert.match(html, /class="oc-detect-row"/);
     });
-    it('defines detectOcInstanceDir, posts to the detect endpoint, and wires the button', () => {
-      assert.match(ui, /async function detectOcInstanceDir\(\)/);
-      assert.match(ui, /apiMutate\('\/api\/openclaw\/detect-instance-dir', 'POST'/);
-      assert.match(ui, /\$\('ocDetectBtn'\)\.addEventListener\('click', detectOcInstanceDir\)/);
+    /**
+     * Run the real detectOcInstanceDir against a mini-dom form + a fake apiMutate.
+     * @param {{host?: string, sshUser?: string, sshKeyPath?: string}} fields - Form values.
+     * @param {Function} [apiMutate] - Fake apiMutate; defaults to never resolving/called.
+     */
+    function runDetect(fields, apiMutate) {
+      const { doc, ids } = makeDocument(['ocHost', 'ocSshUser', 'ocSshKeyPath', 'ocDetectBtn', 'ocInstanceDir']);
+      ids.ocHost.value = fields.host || '';
+      ids.ocSshUser.value = fields.sshUser || '';
+      ids.ocSshKeyPath.value = fields.sshKeyPath || '';
+      ids.ocDetectBtn.textContent = 'Detect';
+      const toasts = [];
+      const run = new Function('document', 'apiMutate', 'showToast',
+        `${liftDeclaration(ui, 'async function detectOcInstanceDir(')}\nreturn detectOcInstanceDir();`
+      )(doc, apiMutate || (async () => null), (msg, kind) => toasts.push({ msg, kind }));
+      return { run, ids, toasts };
+    }
+
+    it('posts to the detect endpoint with the SSH fields and fills in the detected dir', async () => {
+      const calls = [];
+      const { run, ids, toasts } = runDetect(
+        { host: 'h', sshUser: 'u', sshKeyPath: '~/.ssh/id' },
+        async (url, method, body) => { calls.push({ url, method, body }); return { dirs: ['/srv/oc'] }; }
+      );
+      await run;
+      assert.deepEqual(calls, [{ url: '/api/openclaw/detect-instance-dir', method: 'POST', body: { host: 'h', sshUser: 'u', sshKeyPath: '~/.ssh/id' } }]);
+      assert.equal(ids.ocInstanceDir.value, '/srv/oc');
+      assert.equal(toasts[0].kind, 'ok');
+      assert.equal(ids.ocDetectBtn.disabled, false, 'the button must re-enable in finally');
+      assert.equal(ids.ocDetectBtn.text, 'Detect', 'the prior label must be restored');
     });
-    it('guards on the SSH fields before calling out', () => {
-      assert.match(ui, /Fill Host, SSH User, and SSH Key Path first/);
+
+    it('guards on the SSH fields before calling out', async () => {
+      let called = false;
+      const { run, toasts } = runDetect({ host: '', sshUser: 'u', sshKeyPath: 'k' }, async () => { called = true; return {}; });
+      await run;
+      assert.equal(called, false, 'an incomplete form must never reach the API');
+      assert.equal(toasts[0].kind, 'warn');
+      assert.match(toasts[0].msg, /Fill Host, SSH User, and SSH Key Path first/);
     });
   });
 });

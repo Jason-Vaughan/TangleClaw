@@ -12,16 +12,19 @@
  *   - instanceDir set   → async-fetched `ocVer-<id>` value (current behavior)
  *   - instanceDir unset → muted "Set Instance Dir to enable" hint
  *
- * ui.js renders DOM via innerHTML strings and has many top-level deps, so
- * source-level structural assertions are the pragmatic contract lock-in —
- * the same pattern used in test/settings-modal-silentprime.test.js and
- * test/session-wrapper.test.js.
+ * renderOpenclawConnections() is lifted (test/helpers/lift.js) and run
+ * against a fake `state`/`api` and the real `esc`/`jsArg` from landing.js, so
+ * these assertions read the actual rendered HTML and the real async-fetch
+ * loop's effect, not source text. The CSS declaration (test 5) has no
+ * executable behavior to run, so it stays a direct stylesheet check.
  */
 
 const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { liftDeclaration, loadEsc, loadJsArg } = require('./helpers/lift');
+const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 
 describe('OpenClaw connection detail — Version row always renders (#306)', () => {
   let src;
@@ -32,40 +35,72 @@ describe('OpenClaw connection detail — Version row always renders (#306)', () 
     css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   });
 
-  it('renders the Version label unconditionally (not wrapped in a conn.instanceDir guard)', () => {
-    // The label must NOT be inside `${conn.instanceDir ? <label+value> : ''}`.
-    // Regression guard: the pre-#306 form gated the whole label away.
-    assert.doesNotMatch(
-      src,
-      /\$\{conn\.instanceDir\s*\?\s*`<span class="oc-detail-label">Version<\/span>/,
-      'the Version label must not be gated behind conn.instanceDir (pre-#306 bug)'
+  /**
+   * Run the real renderOpenclawConnections() and return the panel + the
+   * recorded `/version` fetch calls it made.
+   * @param {object} connOverrides
+   * @param {{openclawOpen?: boolean, apiResult?: object|null}} [opts]
+   * @returns {Promise<{html: string, el: object|null, apiCalls: string[]}>}
+   */
+  async function renderCard(connOverrides, { openclawOpen = true, apiResult = { version: '1.2.3' } } = {}) {
+    const { doc, ids } = makeDocument(['openclawPanel']);
+    withIdParsingInnerHTML(ids.openclawPanel, doc);
+    const apiCalls = [];
+    const state = {
+      openclawConnections: [Object.assign({
+        id: 'c1', name: 'prod', host: 'h', port: 22, sshUser: 'u',
+        sshKeyPath: '~/.ssh/id', cliCommand: 'openclaw-cli', localPort: 4100,
+        bridgePort: null, instanceDir: null
+      }, connOverrides)],
+      openclawItemsOpen: {},
+      openclawTunnelStatus: {},
+      openclawOpen
+    };
+    const api = (url) => { apiCalls.push(url); return Promise.resolve(apiResult); };
+    new Function('document', 'state', 'esc', 'jsArg', 'api',
+      `${liftDeclaration(src, 'function renderOpenclawConnections(')}\nrenderOpenclawConnections();`
+    )(doc, state, loadEsc('landing.js'), loadJsArg('landing.js'), api);
+    await new Promise((r) => setImmediate(r)); // let the version-fetch .then() settle
+    return { html: ids.openclawPanel.innerHTML, el: doc.getElementById('ocVer-c1'), apiCalls };
+  }
+
+  it('renders the Version label unconditionally, even with no instanceDir', async () => {
+    // THE MUTATION THIS CATCHES: re-gate the label behind conn.instanceDir
+    // (the pre-#306 bug) — the label itself must survive either branch.
+    const { html: withDir } = await renderCard({ instanceDir: '/srv/oc' });
+    const { html: withoutDir } = await renderCard({ instanceDir: null });
+    for (const html of [withDir, withoutDir]) {
+      assert.match(html, /<span class="oc-detail-label">Version<\/span>/);
+    }
+  });
+
+  it('async-fetches and fills the version on the instanceDir-set branch', async () => {
+    const { html, el, apiCalls } = await renderCard(
+      { instanceDir: '/srv/oc' }, { apiResult: { version: '9.9.9' } }
     );
-    // The label is emitted before the value branch.
-    assert.match(
-      src,
-      /<span class="oc-detail-label">Version<\/span>\$\{conn\.instanceDir/,
-      'Version label should be unconditional, immediately followed by the instanceDir value branch'
-    );
+    assert.match(html, /OpenClaw instance image tag \(\/srv\/oc\/\.env\)/, 'tooltip names the instance .env');
+    assert.deepEqual(apiCalls, ['/api/openclaw/connections/c1/version']);
+    assert.ok(el, 'the ocVer-<id> element must exist to be populated');
+    assert.equal(el.text, '9.9.9', 'a successful fetch fills in the real version');
   });
 
-  it('keeps the async-fetched value (ocVer-<id> + "checking…") on the instanceDir-set branch', () => {
-    assert.match(src, /id="ocVer-\$\{esc\(conn\.id\)\}"/);
-    assert.match(src, /checking…/);
-    // The fetchable value still carries the instance .env tooltip.
-    assert.match(src, /OpenClaw instance image tag \(\$\{esc\(conn\.instanceDir\)\}\/\.env\)/);
+  it('falls back to "unknown" (+ the error as a tooltip) when the version fetch fails to resolve one', async () => {
+    const { el } = await renderCard({ instanceDir: '/srv/oc' }, { apiResult: { error: 'SSH timed out' } });
+    assert.equal(el.text, 'unknown');
+    assert.equal(el.title, 'SSH timed out');
   });
 
-  it('shows a muted, actionable hint when instanceDir is unset', () => {
-    assert.match(src, /oc-detail-value oc-detail-muted/);
-    assert.match(src, /Set Instance Dir to enable/);
-    // The hint's tooltip tells the operator how to enable it.
-    assert.match(src, /Set this connection's Instance Dir.*to read its OpenClaw image tag over SSH/);
+  it('shows a muted, actionable hint when instanceDir is unset, and never fetches for it', async () => {
+    const { html, apiCalls } = await renderCard({ instanceDir: null });
+    assert.match(html, /oc-detail-value oc-detail-muted/);
+    assert.match(html, /Set Instance Dir to enable/);
+    assert.match(html, /Set this connection's Instance Dir.*to read its OpenClaw image tag over SSH/);
+    assert.deepEqual(apiCalls, [], 'no instanceDir -> nothing fetchable -> no SSH probe');
   });
 
-  it('still only async-fetches versions for connections with an instanceDir', () => {
-    // The hint branch has no ocVer-<id> element to populate, so the fetch loop
-    // must keep skipping connections without an instanceDir.
-    assert.match(src, /for \(const conn of state\.openclawConnections\)\s*\{\s*\n\s*if \(!conn\.instanceDir\) continue;/);
+  it('never probes while the OpenClaw panel is closed, even for a connection with an instanceDir', async () => {
+    const { apiCalls } = await renderCard({ instanceDir: '/srv/oc' }, { openclawOpen: false });
+    assert.deepEqual(apiCalls, [], 'a closed panel must not hold a browser connection open for an offline host');
   });
 
   it('defines the .oc-detail-muted style used by the hint', () => {

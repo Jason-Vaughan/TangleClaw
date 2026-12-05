@@ -10,14 +10,14 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const testReset = require('../lib/store/_test-reset');
 
 describe('store.openclawConnections', () => {
   let tmpDir;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-openclaw-'));
-    store._setBasePath(tmpDir);
-    store.init();
+    testReset.fastInit(store, tmpDir);
   });
 
   afterEach(() => {

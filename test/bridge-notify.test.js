@@ -17,6 +17,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const testReset = require('../lib/store/_test-reset');
 const bridgeStore = require('../lib/bridge-store');
 const bridgeNotify = require('../lib/bridge-notify');
 const bridgeSchema = require('../lib/bridge-schema');
@@ -86,8 +87,7 @@ function notifications() {
 describe('bridge notifications (#2031)', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-bridge-notify-'));
-    store._setBasePath(tmpDir);
-    store.init();
+    testReset.fastInit(store, tmpDir);
     clock = '2026-10-04T00:00:00.000Z';
     lanes = [];
     realDeps = { ...bridgeNotify._deps };

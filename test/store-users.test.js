@@ -8,6 +8,7 @@ const os = require('node:os');
 const { DatabaseSync } = require('node:sqlite');
 const store = require('../lib/store');
 const password = require('../lib/password');
+const { canForceRefusal, NEEDS_REFUSAL } = require('./_eacces');
 
 describe('store.users — the tier-1 principal (ADR 0015, #1417)', () => {
   let tempDir;
@@ -332,7 +333,8 @@ describe('the accounts-established marker (#1420)', () => {
     assert.doesNotThrow(() => store.users.create('jason', 'pw'));
   });
 
-  it('throws, rather than answering false, when the marker cannot be checked', { skip: process.getuid && process.getuid() === 0 }, () => {
+  it('throws, rather than answering false, when the marker cannot be checked' + NEEDS_REFUSAL, (t) => {
+    if (!canForceRefusal()) { t.skip('this process can read a 000 directory'); return; }
     fs.chmodSync(tempDir, 0o000);
     assert.throws(() => store.users.accountsEstablished(), (err) => err.code !== 'ENOENT');
   });

@@ -15,6 +15,9 @@ const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { liftDeclaration } = require('./helpers/lift');
+const { makeDocument } = require('./_mini-dom');
+const { AUTH_STATUSES } = require('../lib/auth-identity');
 
 describe('AUTH-2K9D dashboard warning surface', () => {
   let landing;
@@ -39,24 +42,39 @@ describe('AUTH-2K9D dashboard warning surface', () => {
     assert.match(landing, /renderAuthStatus\(data\.authStatus\)/);
   });
 
-  it('defines renderAuthStatus + the pure _authStatusWarning mapper', () => {
-    assert.match(landing, /function renderAuthStatus\(/);
-    assert.match(landing, /function _authStatusWarning\(/);
-  });
+  /** The real _authStatusWarning, lifted and run. */
+  function authStatusWarning(status) {
+    return new Function(`${liftDeclaration(landing, 'function _authStatusWarning(')}\nreturn _authStatusWarning;`)()(status);
+  }
+
+  /**
+   * Run the real renderAuthStatus against a mini-dom chip.
+   * @param {string|null} authStatus
+   * @returns {{el: object, bannerCalls: Array}}
+   */
+  function render(authStatus) {
+    const { doc, ids } = makeDocument(['authStatusWarning']);
+    ids.authStatusWarning.classList.add('hidden');
+    const bannerCalls = [];
+    new Function('document', 'renderNoLoginBanner',
+      `${liftDeclaration(landing, 'function _authStatusWarning(')}\n${liftDeclaration(landing, 'function renderAuthStatus(')}\nrenderAuthStatus(${JSON.stringify(authStatus)});`
+    )(doc, (s) => bannerCalls.push(s));
+    return { el: ids.authStatusWarning, bannerCalls };
+  }
 
   it('warns on the four states that need the operator, and only those (#1420)', () => {
-    const mapperBody = landing.slice(landing.indexOf('function _authStatusWarning('));
-    const fnBody = mapperBody.slice(0, mapperBody.indexOf('\n}\n') + 2);
-    for (const status of ['account-required', 'locked', 'unreadable', 'fallback']) {
-      assert.match(fnBody, new RegExp(`authStatus === '${status}'`), status);
+    const warned = [];
+    for (const status of AUTH_STATUSES) {
+      const msg = authStatusWarning(status);
+      if (msg) warned.push(status);
     }
-    assert.equal((fnBody.match(/return '⚠/g) || []).length, 4);
-    // The expected states stay silent.
-    assert.doesNotMatch(fnBody, /authStatus === '(open|armed)'/);
+    assert.deepEqual(warned.sort(), ['account-required', 'fallback', 'locked', 'unreadable'].sort());
+    assert.equal(authStatusWarning('open'), null, 'open must stay silent');
+    assert.equal(authStatusWarning('armed'), null, 'armed must stay silent');
     // A locked install names the one recovery that works for it.
-    assert.match(fnBody, /reset-admin\.js --store/);
+    assert.match(authStatusWarning('locked'), /reset-admin\.js --store/);
     // A fallback is temporary by design, so the chip names the way back.
-    assert.match(fnBody, /gate-fallback\.js --undo/);
+    assert.match(authStatusWarning('fallback'), /gate-fallback\.js --undo/);
     // The proxy-header diagnostics are gone: nothing reads that header any more.
     assert.doesNotMatch(landing, /configured-inert|configured-no-identity|configured-bypassed|header_up X-Auth-User/);
   });
@@ -64,22 +82,27 @@ describe('AUTH-2K9D dashboard warning surface', () => {
   it('every status the server can send has a decided rendering', () => {
     // A value the mapper has never heard of renders nothing, which is right for
     // `open`/`armed` and wrong for a closed state — so the enum (the gate's own
-    // states) and the mapper are checked against each other. A state added to
-    // the gate turns this red until its rendering is decided.
-    const { AUTH_STATUSES } = require('../lib/auth-identity');
-    const mapperBody = landing.slice(landing.indexOf('function _authStatusWarning('));
-    const fnBody = mapperBody.slice(0, mapperBody.indexOf('\n}\n') + 2);
+    // states) and the real mapper's actual output are checked against each
+    // other. A state added to the gate turns this red until its rendering is
+    // decided.
     for (const status of AUTH_STATUSES) {
-      const warns = fnBody.includes(`authStatus === '${status}'`);
+      const warns = authStatusWarning(status) !== null;
       const silent = status === 'open' || status === 'armed';
       assert.equal(warns, !silent, `${status}: ${silent ? 'silent' : 'warns'}`);
     }
   });
 
   it('is state-driven: shows on a message, hides (clears) otherwise — no dismiss/timer', () => {
-    // The render clears + hides when there is no warning message (self-clearing).
-    assert.match(landing, /classList\.add\('hidden'\)/);
-    assert.match(landing, /classList\.remove\('hidden'\)/);
+    const warning = render('locked');
+    assert.equal(warning.el.classList.contains('hidden'), false);
+    assert.match(warning.el.text, /reset-admin\.js/);
+    assert.equal(warning.el.title, authStatusWarning('locked'));
+    assert.deepEqual(warning.bannerCalls, ['locked'], 'the no-login banner is driven by the same one poll');
+
+    const clear = render('open');
+    assert.equal(clear.el.classList.contains('hidden'), true, 'a resolved state self-clears and hides');
+    assert.equal(clear.el.text, '');
+
     // No timer-driven lifecycle on this chip (per the no-UI-timers rule): the
     // render body must not schedule its own dismissal.
     const renderBody = landing.slice(landing.indexOf('function renderAuthStatus('));

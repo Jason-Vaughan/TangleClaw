@@ -11,6 +11,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const testReset = require('../lib/store/_test-reset');
 
 describe('store', () => {
   let tmpDir;
@@ -844,29 +845,37 @@ describe('the schema module and the facade seam (#2248)', () => {
     assert.doesNotMatch(schemaSrc, /require\(['"]\.\.\/store(\.js)?['"]\)/, 'the schema must not require lib/store.js');
     assert.doesNotMatch(schemaSrc, /require\(['"]\.\/index(\.js)?['"]\)/, 'nor a facade under another name');
     assert.match(schemaSrc, /projectConfigApi = deps \? deps\.projectConfigApi : null/, 'projectConfigApi arrives through _bind');
+    // #3488: the open-and-bind sequence (schema._bind through _createTables)
+    // moved out of init() into _openAndBindDb(), shared with the fast
+    // template-reset path, which skips the DDL but still needs every module
+    // bound first. init() itself must still call it.
     const bind = facadeSrc.indexOf(
       'schema._bind({ db: _db, dbFile: _dbFile, projectConfigApi, SESSION_STATUS, SESSION_STOP_SOURCES });'
     );
-    const create = facadeSrc.indexOf('\n  _createTables();');
+    const create = facadeSrc.indexOf('\n    _createTables();');
     assert.ok(bind !== -1, 'the facade binds the schema');
     assert.ok(create !== -1 && bind < create, 'and does so before the chain runs');
+    assert.match(facadeSrc, /\n  _openAndBindDb\(true\);/, 'init() calls the open-and-bind sequence');
   });
 
   it('every module under lib/store/ that exports _bind is bound by the facade and guards its own handle', () => {
     // The slip `BOUND_MODULES` exists to catch is a module the facade requires
     // but never binds. Nothing at runtime can tell "forgotten" from "closed", so
     // the contract is read off the sources: each binder is required by the
-    // facade and either bound by name in `init()` or listed in `BOUND_MODULES`;
-    // and a domain module guards over its OWN `_db`, because the shared guard
-    // in `_db.js` would pass for a module whose handle was never bound.
+    // facade and either bound by name in `_openAndBindDb()` (the open-and-bind
+    // sequence init() and the fast template-reset path both run through,
+    // #3488) or listed in `BOUND_MODULES`; and a domain module guards over its
+    // OWN `_db`, because the shared guard in `_db.js` would pass for a module
+    // whose handle was never bound.
     const dir = path.join(__dirname, '..', 'lib', 'store');
     const boundList = facadeSrc.match(/const BOUND_MODULES = \[([^\]]*)\];/);
     assert.ok(boundList, 'the facade declares BOUND_MODULES');
     const listed = boundList[1].split(',').map((s) => s.trim()).filter(Boolean);
-    // The by-name arm reads init()'s body only: `close()` also calls `_bind(null)`,
-    // and a module unbound there but never bound in init() must not pass.
-    const initStart = facadeSrc.indexOf('\nfunction init() {');
-    assert.ok(initStart !== -1, 'the facade defines init()');
+    // The by-name arm reads _openAndBindDb()'s body only: `close()` also calls
+    // `_bind(null)`, and a module unbound there but never bound on the open
+    // path must not pass.
+    const initStart = facadeSrc.indexOf('\nfunction _openAndBindDb(createSchema) {');
+    assert.ok(initStart !== -1, 'the facade defines _openAndBindDb()');
     const initBody = facadeSrc.slice(initStart, facadeSrc.indexOf('\n}\n', initStart));
     const binders = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).filter((f) => {
       const src = fs.readFileSync(path.join(dir, f), 'utf8');
@@ -1197,5 +1206,69 @@ describe('the schema module and the facade seam (#2248)', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     });
+  });
+});
+
+// #3488: `lib/store/_test-reset.js` copies a once-built template instead of
+// repeating init()'s DDL/migration/sync work for every test. Proven against
+// the real facade, not a mock, because the whole point is that the copy
+// ends up equivalent to what a real `init()` would have produced.
+describe('lib/store/_test-reset.js (fast template reset, #3488)', () => {
+  let dirs;
+
+  beforeEach(() => { dirs = []; });
+  afterEach(() => {
+    try { store.close(); } catch { /* already closed */ }
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+    testReset._resetTemplate();
+  });
+
+  function freshDir() {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-test-reset-'));
+    dirs.push(d);
+    return d;
+  }
+
+  it('produces a store at the current schema version, usable through the facade', () => {
+    const d = freshDir();
+    testReset.fastInit(store, d);
+    assert.ok(fs.existsSync(path.join(d, 'config.json')), 'config.json carried over from the template');
+    assert.ok(fs.existsSync(path.join(d, 'engines')), 'engines dir carried over from the template');
+    const proj = store.projects.create({ name: 'fast-reset', path: path.join(d, 'proj'), engine: 'claude' });
+    assert.ok(proj.id, 'the copied db actually accepts writes');
+    assert.equal(store.projects.get(proj.id).name, 'fast-reset');
+  });
+
+  it('a second reset (template already built) is equivalent, not merely fast', () => {
+    const d1 = freshDir();
+    testReset.fastInit(store, d1);
+    store.close();
+
+    const d2 = freshDir();
+    testReset.fastInit(store, d2);
+    store.close();
+
+    const { DatabaseSync } = require('node:sqlite');
+    const db1 = new DatabaseSync(path.join(d1, 'tangleclaw.db'));
+    const db2 = new DatabaseSync(path.join(d2, 'tangleclaw.db'));
+    const v1Row = db1.prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get();
+    const v2Row = db2.prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get();
+    assert.equal(v1Row.version, store.CURRENT_SCHEMA_VERSION);
+    assert.equal(v2Row.version, store.CURRENT_SCHEMA_VERSION);
+    db1.close();
+    db2.close();
+  });
+
+  it('_resetTemplate() forces a rebuild that still works', () => {
+    const d1 = freshDir();
+    testReset.fastInit(store, d1);
+    store.close();
+
+    testReset._resetTemplate();
+
+    const d2 = freshDir();
+    testReset.fastInit(store, d2);
+    const proj = store.projects.create({ name: 'after-reset-template', path: path.join(d2, 'proj'), engine: 'claude' });
+    assert.ok(proj.id, 'a rebuilt template still produces a usable store');
   });
 });

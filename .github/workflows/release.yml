@@ -58,10 +58,37 @@ jobs:
       contents: read
     uses: ./.github/workflows/test.yml
 
+  # #3488: the 17 `*soak*.test.js` files were pulled out of every PR's own
+  # run (test.yml's tier shards all pass `--exclude-soak`) because they are
+  # what made the Large tier's own per-file timeout 25 minutes. A release
+  # still has to prove the exact commit it publishes passes them — this is
+  # the one place that happens, same "tested and released are the same
+  # commit by construction" discipline the `test` job above already keeps.
+  soak:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Run the soak/chaos suite
+        run: node scripts/test-stage.js soak --junit test-results-soak.xml --spec stdout
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-soak
+          path: test-results-soak.xml
+
   release:
-    # No status function in `if:`, so this job is skipped unless `test`
-    # succeeded. Adding always() or !cancelled() here would publish untested code.
-    needs: test
+    # No status function in `if:`, so this job is skipped unless both `test`
+    # and `soak` succeeded. Adding always() or !cancelled() here would
+    # publish a commit whose soak/chaos suite never actually ran clean.
+    needs: [test, soak]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -245,3 +272,40 @@ jobs:
           set -euo pipefail
           gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
           echo "Published $TAG"
+
+      # #3533 — docs/releases/vX.Y.Z.md is drafted inside the release-cut PR,
+      # before any of "merged, tagged, published" is true; nothing ever
+      # revisited it afterward, which is how v6.8.5's copy shipped on main
+      # still saying "not merged, tagged, or published" well after it was all
+      # three. Runs unconditionally here (not gated on release_exists above):
+      # by this point in the job the tag+Release are confirmed to exist,
+      # whether published just now or healed from an earlier partial run,
+      # which is exactly the "already-released healing path" this step must
+      # also cover. Never recurses: it touches only docs/releases/*.md, never
+      # version.json, so it cannot re-trigger this workflow's own `on.push.paths`.
+      - name: Finalize the release doc's "Release state" section
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Fresh origin/main, not GITHUB_SHA: the finalize commit must land
+          # on main's CURRENT tip, which may have moved since this run's own
+          # checkout, same discipline as every other step here that writes
+          # to origin rather than trusting its starting checkout.
+          git fetch --quiet origin main
+          git checkout --quiet origin/main
+          node scripts/release-doc-finalize.js --version "$VERSION"
+          if git diff --quiet -- "docs/releases/v$VERSION.md"; then
+            echo "docs/releases/v$VERSION.md already finalized — nothing to commit."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "docs/releases/v$VERSION.md"
+            git commit -m "docs: finalize v$VERSION release state"
+            if ! git push origin HEAD:main; then
+              echo "::error::could not push the finalized docs/releases/v$VERSION.md to main -- main likely moved since the fetch above. Re-run this workflow (workflow_dispatch) once that settles; this step never force-pushes and never moves a tag."
+              exit 1
+            fi
+          fi

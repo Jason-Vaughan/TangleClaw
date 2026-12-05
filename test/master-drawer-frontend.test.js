@@ -18,6 +18,8 @@ const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { liftDeclaration } = require('./helpers/lift');
+const { makeDocument } = require('./_mini-dom');
 
 describe('Project Master drawer — session page (chunk G slice 3, #331)', () => {
   let html;
@@ -70,84 +72,140 @@ describe('Project Master drawer — session page (chunk G slice 3, #331)', () =>
   });
 
   describe('ensure-then-attach flow', () => {
-    it('opening the drawer runs the ensure flow', () => {
-      assert.match(drawerSection, /function openMasterDrawer\(\)/);
-      assert.match(drawerSection, /ensureMasterDrawerAttached\(\);/);
+    /**
+     * Lift setMasterDrawerStatus/openMasterDrawer/closeMasterDrawer/
+     * ensureMasterDrawerAttached/attachMasterDrawerFrame together (they call
+     * each other by bare identifier) and run them for real against a mini-dom
+     * + fake api/masterBar/sessionState/window.
+     * @param {{apiResult?: object|null, apiLastError?: string, apiLastErrorCode?: string}} [opts]
+     */
+    function harness({ apiResult = { created: true, engine: null }, apiLastError, apiLastErrorCode } = {}) {
+      const { doc, ids } = makeDocument(['masterBackdrop', 'masterDrawer', 'masterBtn', 'masterDrawerFrame']);
+      const barCalls = [];
+      const wireCalls = [];
+      const sessionState = { masterOpen: false, masterEnsuring: false, config: { theme: 'dark' } };
+      const apiCalls = [];
+      const api = (...args) => { apiCalls.push(args); return Promise.resolve(apiResult); };
+      api.lastError = apiLastError;
+      api.lastErrorCode = apiLastErrorCode;
+      const masterBar = {
+        setStatus(...a) { barCalls.push(['setStatus', ...a]); },
+        loadModel(...a) { barCalls.push(['loadModel', ...a]); },
+        loadAccess(...a) { barCalls.push(['loadAccess', ...a]); }
+      };
+      const win = { tcWireTerminalFrame: (...a) => { wireCalls.push(a); } };
+      const sandbox = { document: doc, sessionState, api, masterBar, window: win };
+      const names = Object.keys(sandbox);
+      const src = ['function setMasterDrawerStatus(', 'function openMasterDrawer(', 'function closeMasterDrawer(',
+        'async function ensureMasterDrawerAttached(', 'function attachMasterDrawerFrame(']
+        .map((d) => liftDeclaration(js, d)).join('\n');
+      const fns = new Function(...names, `${src}\nreturn { openMasterDrawer, closeMasterDrawer, ensureMasterDrawerAttached, attachMasterDrawerFrame };`)(...names.map((k) => sandbox[k]));
+      return { fns, ids, sessionState, apiCalls, barCalls, wireCalls };
+    }
+
+    it('opening the drawer shows the panel and runs the ensure flow', async () => {
+      const { fns, ids, apiCalls, barCalls } = harness();
+      const run = fns.openMasterDrawer();
+      assert.equal(ids.masterBackdrop.classList.contains('open'), true);
+      assert.equal(ids.masterDrawer.classList.contains('open'), true);
+      assert.equal(ids.masterBtn.getAttribute('aria-expanded'), 'true');
+      assert.deepEqual(barCalls[0], ['setStatus', 'pending', 'Starting master session…', undefined]);
+      await run;
+      assert.equal(apiCalls.length, 1);
+      assert.deepEqual(apiCalls[0], ['/api/master/ensure', { method: 'POST' }]);
     });
 
-    it('ensure POSTs /api/master/ensure and only attaches on success', () => {
-      const fn = drawerSection.slice(
-        drawerSection.indexOf('async function ensureMasterDrawerAttached'),
-        drawerSection.indexOf('function attachMasterDrawerFrame')
-      );
-      assert.match(fn, /api\('\/api\/master\/ensure', \{ method: 'POST' \}\)/);
-      // Failure path returns BEFORE attachMasterDrawerFrame is reached.
-      const failIdx = fn.indexOf('if (!result)');
-      const attachIdx = fn.indexOf('attachMasterDrawerFrame()');
-      assert.ok(failIdx > -1, 'ensure checks the api() null-on-error contract');
-      assert.ok(attachIdx > failIdx, 'attach happens only after the failure guard');
-      // See the same change on the dashboard's pane: an ensure refused because
-      // tmux never answered is an unknown, not a down master.
-      assert.match(fn, /setMasterDrawerStatus\(unknown \? '' : 'down'/);
+    it('attaches the iframe only once ensure succeeds', async () => {
+      const { fns, ids, wireCalls } = harness({ apiResult: { created: true, engine: { name: 'claude' } } });
+      await fns.ensureMasterDrawerAttached();
+      assert.equal(wireCalls.length, 1, 'a successful ensure must wire the terminal frame');
+      assert.equal(ids.masterDrawerFrame.src, '/terminal/?arg=tangleclaw-master');
     });
 
-    it('renders an unestablished liveness the same way the dashboard does', () => {
-      // The cross-surface invariant, and the reason it is a test rather than a
-      // convention: the dashboard pill and the session badge drifted into
-      // different answers about the same release, and #931 cost a whole release
-      // to merge them back. These two ensure paths are separate functions in
-      // separate files answering one question, so the only thing keeping them
-      // together is a guard that fails when one moves without the other.
-      const uiSrc = fs.readFileSync(
-        path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
-      for (const [name, src] of [['session.js', js], ['ui.js', uiSrc]]) {
-        assert.match(src, /api\.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN'/,
-          `${name} must branch on the code, not on the wording of the message`);
-      }
+    it('does not attach when ensure fails, and reports the server message with a retry affordance', async () => {
+      const { fns, ids, wireCalls, barCalls } = harness({ apiResult: null, apiLastError: 'tmux refused' });
+      await fns.ensureMasterDrawerAttached();
+      assert.equal(wireCalls.length, 0, 'a failed ensure must never attach');
+      assert.equal(ids.masterDrawerFrame.src, undefined, 'no src set on failure');
+      assert.deepEqual(barCalls[barCalls.length - 1], ['setStatus', 'down', 'tmux refused', true]);
     });
 
-    it('failure surfaces the real server message and a retry affordance', () => {
-      assert.match(drawerSection, /api\.lastError/);
-      // Retry is the bar's now; the page supplies the handler rather than
-      // binding the button itself.
-      assert.match(js, /onRetry: ensureMasterDrawerAttached/);
+    it('renders an unestablished liveness as unknown, not down (same code the dashboard branches on)', async () => {
+      const { fns, barCalls } = harness({ apiResult: null, apiLastErrorCode: 'MASTER_LIVENESS_UNKNOWN', apiLastError: 'no answer' });
+      await fns.ensureMasterDrawerAttached();
+      assert.deepEqual(barCalls[barCalls.length - 1], ['setStatus', '', 'no answer', true]);
+
+      // The cross-surface invariant, and the reason the code is also checked
+      // here: the dashboard pill and the session badge drifted into different
+      // answers about the same release (#931). ui.js's own ensure path is a
+      // separate function in a separate file answering the same question, so
+      // only a guard that reads BOTH sources catches one moving without the
+      // other — it is not something this file's lifted session.js function
+      // alone could ever prove.
+      const uiSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
+      assert.match(uiSrc, /api\.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN'/,
+        'ui.js must branch on the same code, not the wording of the message');
     });
 
-    it('the iframe attaches to the reserved tmux session, once per page load', () => {
-      assert.match(drawerSection, /frame\.src = '\/terminal\/\?arg=tangleclaw-master';/);
-      assert.match(drawerSection, /if \(frame\.dataset\.attached === 'true'\) return;/);
+    it('the iframe attaches once per page load — a second attach call does not re-wire', async () => {
+      const { fns, wireCalls } = harness();
+      await fns.ensureMasterDrawerAttached();
+      assert.equal(wireCalls.length, 1);
+      fns.attachMasterDrawerFrame();
+      assert.equal(wireCalls.length, 1, 'already-attached guard must skip a second wire');
     });
 
-    it('re-ensure is re-entrant-guarded', () => {
-      assert.match(drawerSection, /if \(sessionState\.masterEnsuring\) return;/);
+    it('re-ensure is re-entrant-guarded — a second call while one is in flight makes no second request', async () => {
+      const { fns, apiCalls } = harness();
+      const first = fns.ensureMasterDrawerAttached();
+      const second = fns.ensureMasterDrawerAttached();
+      await Promise.all([first, second]);
+      assert.equal(apiCalls.length, 1, 'the in-flight guard must suppress the concurrent call');
     });
 
-    it('closing only hides the surface — the master session persists', () => {
-      const closeFn = drawerSection.slice(
-        drawerSection.indexOf('function closeMasterDrawer'),
-        drawerSection.indexOf('async function ensureMasterDrawerAttached')
-      );
-      assert.ok(!/api\(/.test(closeFn), 'close must not call the API (no kill, no re-ensure)');
-      assert.match(closeFn, /classList\.remove\('open'\)/);
+    it('closing only hides the surface — the master session persists, no API call', () => {
+      const { fns, ids, apiCalls } = harness();
+      fns.closeMasterDrawer();
+      assert.equal(ids.masterBackdrop.classList.contains('open'), false);
+      assert.equal(ids.masterDrawer.classList.contains('open'), false);
+      assert.equal(ids.masterBtn.getAttribute('aria-expanded'), 'false');
+      assert.deepEqual(apiCalls, [], 'close must not call the API (no kill, no re-ensure)');
     });
   });
 
   describe('terminal parity (shared pipeline)', () => {
-    it('delegates frame wiring to the shared pipeline (theme + #431 + #443 + #445)', () => {
-      assert.match(drawerSection, /window\.tcWireTerminalFrame\(window, frame,/);
-    });
+    it('delegates frame wiring to the shared pipeline (theme + #431 + #443 + #445)', async () => {
+      const { doc, ids } = makeDocument(['masterDrawerFrame']);
+      const wireCalls = [];
+      const sessionState = { config: { theme: 'light' } };
+      const win = { tcWireTerminalFrame: (...a) => wireCalls.push(a) };
+      new Function('document', 'window', 'sessionState',
+        `${liftDeclaration(js, 'function attachMasterDrawerFrame(')}\nattachMasterDrawerFrame();`
+      )(doc, win, sessionState);
+      assert.equal(wireCalls.length, 1);
+      const [w, frame, getTheme] = wireCalls[0];
+      assert.equal(w, win);
+      assert.equal(frame, ids.masterDrawerFrame);
 
-    it('passes the operator theme lazily so config loaded after attach still wins', () => {
-      assert.match(drawerSection, /\(\) => \(sessionState\.config && sessionState\.config\.theme\) \|\| 'dark'/);
+      // Lazy theme getter: config loaded AFTER attach must still win (#431/#443/#445
+      // all read theme through this same closure at wire time, not attach time).
+      assert.equal(getTheme(), 'light');
+      sessionState.config.theme = 'high-contrast';
+      assert.equal(getTheme(), 'high-contrast', 'the theme getter must re-read config live, not a captured snapshot');
+      sessionState.config = null;
+      assert.equal(getTheme(), 'dark', 'missing config falls back to dark');
     });
 
     it('live theme switches repaint the drawer terminal too', () => {
-      const applyFn = js.slice(
-        js.indexOf('function applyTerminalTheme'),
-        js.indexOf('function applyTerminalTheme') + 700
-      );
-      assert.match(applyFn, /'masterDrawerFrame'/);
-      assert.match(applyFn, /tcApplyTerminalTheme\(term, theme\)/);
+      const applyCalls = [];
+      const term = {};
+      const frame = { contentWindow: { term } };
+      const doc = { getElementById: (id) => (id === 'masterDrawerFrame' ? frame : null) };
+      const win = { tcApplyTerminalTheme: (...a) => applyCalls.push(a) };
+      new Function('document', 'window',
+        `${liftDeclaration(js, 'function applyTerminalTheme(')}\napplyTerminalTheme('light');`
+      )(doc, win);
+      assert.deepEqual(applyCalls, [[term, 'light']]);
     });
   });
 
@@ -156,6 +214,9 @@ describe('Project Master drawer — session page (chunk G slice 3, #331)', () =>
       assert.match(js, /\$\('masterBtn'\)\.addEventListener\('click', openMasterDrawer\)/);
       assert.match(js, /\$\('masterCloseBtn'\)\.addEventListener\('click', closeMasterDrawer\)/);
       assert.match(js, /\$\('masterBackdrop'\)\.addEventListener\('click', closeMasterDrawer\)/);
+      // Retry is the bar's now; the page supplies the handler rather than
+      // binding the button itself.
+      assert.match(js, /onRetry: ensureMasterDrawerAttached/);
     });
 
     it('no timer-driven polling in the drawer section (no-UI-timers rule)', () => {

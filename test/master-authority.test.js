@@ -19,6 +19,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const testReset = require('../lib/store/_test-reset');
 const serviceToken = require('../lib/service-token');
 const masterAuthority = require('../lib/master-authority');
 const { ORCHESTRATOR_ROLE_TERMINOLOGY } = require('../lib/master');
@@ -28,8 +29,7 @@ describe('lib/master-authority.js', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-master-authority-'));
-    store._setBasePath(tmpDir);
-    store.init();
+    testReset.fastInit(store, tmpDir);
   });
 
   afterEach(() => {

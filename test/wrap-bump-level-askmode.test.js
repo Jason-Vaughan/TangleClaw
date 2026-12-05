@@ -19,7 +19,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const { liftBody } = require('./helpers/lift');
+const { liftBody, liftDeclaration } = require('./helpers/lift');
+const { makeDocument } = require('./_mini-dom');
 const versionBump = require('../lib/wrap-steps/version-bump');
 
 function loadHelpers() {
@@ -94,6 +95,13 @@ describe('#540 ask-mode — the modal wiring (source pins)', () => {
     assert.match(html, /<label[^>]*for="wrapBumpLevel"/, 'label is tied to the select');
   });
 
+  // confirmWrap/retryWrap close over a dozen other module-level `let`s
+  // (wrapSkippedAiSteps, wrapPathDecisions, wrapProceedPastStranded, ...) and
+  // window.tcWrapRunController — unlike openWrapModal/syncWrapReleaseControls
+  // below, isolating them would mean stubbing nearly the whole wrap-modal
+  // module state for one accessor's wiring, so these two stay source-level
+  // pins (same exception class as test/master-drawer-frontend.test.js's
+  // "bindings + discipline" module-scope checks).
   it('confirmWrap captures the choice and sends it through the shared option assembler', () => {
     const body = liftBody(session, 'async function confirmWrap()');
     assert.match(body, /getElementById\('wrapBumpLevel'\)/, 'reads the select');
@@ -104,29 +112,74 @@ describe('#540 ask-mode — the modal wiring (source pins)', () => {
       'threads the assembled options into the wrap POST body');
   });
 
-  it('openWrapModal resets the choice to Auto, so a cancelled pick cannot re-arm', () => {
-    const body = liftBody(session, 'function openWrapModal()');
-    assert.match(body, /wrapBumpLevel/, 'the modal reset touches the bump select');
-    assert.match(body, /bumpEl\.value\s*=\s*''/, 'and clears it back to Auto');
-  });
-
   it('retryWrap replays the choice via the pure helper accessor', () => {
     const body = liftBody(session, 'async function retryWrap()');
     assert.match(body, /bumpLevel:\s*\(\)\s*=>\s*wrapBumpLevel/,
       'retry supplies the bumpLevel accessor so the pipeline re-runs with the same choice');
   });
 
-  // #1497 — syncWrapReleaseControls offNote and legacy versionBumpEnabled guard
-  it('syncWrapReleaseControls sets offNote text mentioning the API override path', () => {
-    const body = liftBody(session, 'function syncWrapReleaseControls()');
-    assert.match(body, /release.*cut.*options|options.*release.*cut/i,
-      'offNote text mentions passing release: cut in options to override the off state');
+  it('openWrapModal resets the choice to Auto, so a cancelled pick cannot re-arm', () => {
+    const { doc, ids } = makeDocument([
+      'wrapText', 'wrapError', 'wrapPassword', 'wrapBumpLevel', 'wrapRelease', 'wrapKeepRunning',
+      'wrapReleaseGroup', 'wrapReleaseOff', 'wrapBumpGroup', 'wrapPasswordGroup', 'wrapConfirmBtn', 'wrapModal',
+      'wrapReviewFiles' // pre-registered so the one-time insertion branch (irrelevant here) is skipped
+    ]);
+    ids.wrapBumpLevel.value = 'major'; // a prior pick, left armed by a cancel
+    ids.wrapRelease.value = 'cut';
+    const sessionState = { project: {}, config: {} };
+    new Function('document', 'sessionState', 'esc', 'projectName',
+      'showWrapModalStranded', 'syncWrapReleaseControls', 'refreshWrapReleaseMode',
+      `${liftDeclaration(session, 'function openWrapModal(')}\nopenWrapModal();`
+    )(doc, sessionState, (s) => s, 'proj-1', () => {}, () => {}, async () => false);
+    assert.equal(ids.wrapBumpLevel.value, '', 'the bump pick must reset to Auto on every open');
+    assert.equal(ids.wrapRelease.value, '', 'the release pick must reset too, for the same reason');
   });
 
-  it('syncWrapReleaseControls treats legacy versionBumpEnabled:false as off (A466-G2)', () => {
-    const body = liftBody(session, 'function syncWrapReleaseControls()');
-    assert.match(body, /versionBumpEnabled\s*===\s*false/,
-      'const off covers legacy versionBumpEnabled:false projects without a releaseMode field');
+  describe('syncWrapReleaseControls (#1497)', () => {
+    /**
+     * Run the real syncWrapReleaseControls for a given project + current
+     * form state, and return the resulting control states.
+     * @param {object} project - `sessionState.project`.
+     * @param {string} [releaseValue] - The release select's current value.
+     */
+    function sync(project, releaseValue = '') {
+      const { doc, ids } = makeDocument([
+        'wrapReleaseGroup', 'wrapReleaseOff', 'wrapBumpGroup', 'wrapRelease', 'wrapBumpLevel', 'wrapReleaseHint'
+      ]);
+      ids.wrapRelease.value = releaseValue;
+      ids.wrapBumpLevel.value = 'major';
+      const sessionState = { project };
+      new Function('document', 'sessionState',
+        `${liftDeclaration(session, 'function syncWrapReleaseControls(')}\nsyncWrapReleaseControls();`
+      )(doc, sessionState);
+      return ids;
+    }
+
+    it('sets offNote text mentioning the API override path when releases are off', () => {
+      const ids = sync({ releaseMode: 'off' });
+      assert.equal(ids.wrapReleaseGroup.classList.contains('hidden'), true);
+      assert.equal(ids.wrapReleaseOff.classList.contains('hidden'), false);
+      assert.match(ids.wrapReleaseOff.text, /release.*cut.*options|options.*release.*cut/i,
+        'offNote text mentions passing release: cut in options to override the off state');
+    });
+
+    it('treats legacy versionBumpEnabled:false as off (A466-G2)', () => {
+      const legacy = sync({ versionBumpEnabled: false }); // no releaseMode field at all
+      assert.equal(legacy.wrapReleaseGroup.classList.contains('hidden'), true,
+        'a legacy project with versionBumpEnabled:false must still read as off');
+      const modern = sync({ releaseMode: 'auto' });
+      assert.equal(modern.wrapReleaseGroup.classList.contains('hidden'), false, 'a modern on-mode project is unaffected');
+    });
+
+    it('offers the bump level only while Release is set to Cut, clearing a stale pick otherwise', () => {
+      const cutting = sync({ releaseMode: 'auto' }, 'cut');
+      assert.equal(cutting.wrapBumpGroup.classList.contains('hidden'), false);
+      assert.equal(cutting.wrapBumpLevel.value, 'major', 'a real choice while cutting is left alone');
+
+      const holding = sync({ releaseMode: 'auto' }, 'hold');
+      assert.equal(holding.wrapBumpGroup.classList.contains('hidden'), true);
+      assert.equal(holding.wrapBumpLevel.value, '', 'the bump level has no meaning off the Cut path and must clear');
+    });
   });
 });
 

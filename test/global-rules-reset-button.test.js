@@ -24,7 +24,6 @@ const path = require('node:path');
 const PUBLIC = path.join(__dirname, '..', 'public');
 const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
 const INDEX = read('index.html');
-const SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 
 /**
  * Every client script the pages load — the set that could issue the request.
@@ -56,11 +55,5 @@ describe('Global Rules editor Reset button (#243)', () => {
       assert.doesNotMatch(text, /rules\/global\/reset/, `${name} still calls the reset route`);
       assert.doesNotMatch(text, /resetGlobalRules|RulesReset/, `${name} still carries reset handler code`);
     }
-  });
-
-  it('the server route stays for back-compat', () => {
-    // Removing the button is a UI decision; the endpoint contract is pinned by
-    // test/api-globalrules.test.js. This guards the two from drifting together.
-    assert.match(SERVER, /route\('POST', '\/api\/rules\/global\/reset'/);
   });
 });

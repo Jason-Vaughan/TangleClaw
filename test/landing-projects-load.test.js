@@ -334,10 +334,17 @@ describe('listProjects facts stale-while-revalidate + serial background refresh 
         `exactly ${projects.MAX_CONCURRENT_FACTS_REFRESHES} refresh(es) may have started; the rest must still be queued`);
 
       // Drain the queue one release at a time, confirming the cap holds
-      // throughout and that issue order matches queue (FIFO) order.
-      let guard = 0;
-      while (order.length < names.length && guard < 1000) {
-        guard += 1;
+      // throughout and that issue order matches queue (FIFO) order. Bounded
+      // by wall-clock time, not a tick count (#3534): once `Date.now` is
+      // past FACTS_CACHE_TTL_MS, every OTHER project registered earlier in
+      // this file is stale too, and its refresh goes through the real
+      // scanner child on the same serial queue -- on a slow runner those
+      // real round trips can outlast a fixed 1000-tick budget before our
+      // five stubbed refreshes are all even issued. `Date.now` here already
+      // tracks real elapsed time (offset by a constant), so a time deadline
+      // reflects real wall-clock, not runner tick speed.
+      const drainDeadline = Date.now() + 10000;
+      while (order.length < names.length && Date.now() < drainDeadline) {
         if (releasers.size > 0) {
           const next = [...releasers.keys()][0];
           releasers.get(next)();
@@ -345,7 +352,8 @@ describe('listProjects facts stale-while-revalidate + serial background refresh 
         }
         await new Promise((r) => setImmediate(r));
       }
-      assert.ok(guard < 1000, 'the queue must drain in a bounded number of ticks');
+      assert.ok(order.length === names.length,
+        'the queue must drain within a generous, runner-speed-independent deadline');
       // Release whatever is still held so nothing leaks past this test.
       for (const resolve of releasers.values()) resolve();
       await new Promise((r) => setImmediate(r));

@@ -812,36 +812,41 @@ describe('lib/usage-windows — scan budget and per-file cache (#2766 BLOCKING 1
   }
 
   it('a scan deadline stops opening further files once it passes, rather than finishing an unbounded pass', () => {
-    // 10 files at 200ms each is 2000ms of unbounded work against a 500ms
-    // budget — this must come back having read only SOME of them, not all,
-    // and well under what the full set would have cost.
+    // #3488: both the per-file sleep and the test's own deadline are test-
+    // controlled here (unlike the fixed-budget tests below), so both scale
+    // down together, keeping the same ~4x unbounded-vs-budget ratio the
+    // original 2000ms-vs-500ms pairing had. 10 files at 50ms each is 500ms of
+    // unbounded work against a 120ms budget — this must come back having
+    // read only SOME of them, not all, and well under what the full set
+    // would have cost.
     const deps = {
       readdir: () => fakeEntries(10),
       stat: () => ({ mtimeMs: 1000, size: 1 }),
-      readFile: () => { sleepSync(200); return ''; },
-      scanDeadlineMs: Date.now() + 500
+      readFile: () => { sleepSync(50); return ''; },
+      scanDeadlineMs: Date.now() + 120
     };
     const started = Date.now();
     const records = uw.parseClaudeTranscripts('/fake/claude', deps);
     const elapsed = Date.now() - started;
-    assert.ok(elapsed < 1800, `a bounded pass must not run anywhere near the full unbounded 2000ms (took ${elapsed}ms)`);
+    assert.ok(elapsed < 450, `a bounded pass must not run anywhere near the full unbounded 500ms (took ${elapsed}ms)`);
     assert.ok(records.length < 10, 'at least one file must have been skipped once the deadline passed');
   });
 
   it('the upfront stat pass itself is bounded, not just the later read-and-parse loop — a huge file COUNT alone cannot block past budget (#2766 BLOCKING 1, PRR-B Round 2)', () => {
     // A slow `stat`, not a slow `readFile`: proves the deadline is checked
     // during the stat-and-sort phase that runs BEFORE any file is read, the
-    // exact phase PRR-B's round 2 named as still unbounded.
+    // exact phase PRR-B's round 2 named as still unbounded. #3488: scaled
+    // down with its sibling test above — see that comment.
     const deps = {
       readdir: () => fakeEntries(10),
-      stat: () => { sleepSync(200); return { mtimeMs: 1000, size: 1 }; },
+      stat: () => { sleepSync(50); return { mtimeMs: 1000, size: 1 }; },
       readFile: () => '',
-      scanDeadlineMs: Date.now() + 500
+      scanDeadlineMs: Date.now() + 120
     };
     const started = Date.now();
     const records = uw.parseClaudeTranscripts('/fake/claude', deps);
     const elapsed = Date.now() - started;
-    assert.ok(elapsed < 1800, `stat-ing every file must not run anywhere near the full unbounded 2000ms (took ${elapsed}ms)`);
+    assert.ok(elapsed < 450, `stat-ing every file must not run anywhere near the full unbounded 500ms (took ${elapsed}ms)`);
     assert.ok(records.length < 10, 'at least one file must never even have been stat-ed once the deadline passed');
   });
 
@@ -2468,7 +2473,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       const execFileAsync = (cmd) => Promise.resolve(
         cmd === 'claude' ? 'Current week (all models): 50% used' : 'Gemini Models\tWeekly Limit Remaining\t20%\t2026-12-01T00:00:00Z'
       );
-      const all = await uw.refreshAllUsageProbes({ probeStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0 });
+      const all = await uw.refreshAllUsageProbes({ probeStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0 });
       assert.deepEqual(Object.keys(all).sort(), ['antigravity', 'claude', 'codex', 'grok']);
       assert.equal(all.claude.weeklyRemainingPct, 50);
       assert.equal(all.antigravity.weeklyRemainingPct, 20);
@@ -2504,7 +2509,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       const execFileAsync = (cmd) => cmd === 'claude'
         ? Promise.reject(Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' }))
         : Promise.resolve('Gemini Models\tWeekly Limit Remaining\t20%\t2026-12-01T00:00:00Z');
-      const all = await uw.refreshAllUsageProbes({ probeStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0 });
+      const all = await uw.refreshAllUsageProbes({ probeStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0 });
       assert.equal(all.claude.status, 'not-present');
       assert.equal(all.antigravity.weeklyRemainingPct, 20);
       assert.equal(all.codex.weeklyRemainingPct, 10);
@@ -2529,7 +2534,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       const execFileAsync = (cmd) => Promise.resolve(
         cmd === 'claude' ? 'Current week (all models): 50% used' : 'Gemini Models\tWeekly Limit Remaining\t20%\t2026-12-01T00:00:00Z'
       );
-      const all = await uw.refreshAllUsageProbes({ probeStore: writeFailingStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0 });
+      const all = await uw.refreshAllUsageProbes({ probeStore: writeFailingStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0 });
       assert.equal(all.claude.weeklyRemainingPct, 50, 'unaffected by codex rejecting');
       assert.equal(all.antigravity.weeklyRemainingPct, 20, 'unaffected by codex rejecting');
       assert.equal(all.codex.weeklyRemainingPct, 44, 'falls back to the last-persisted snapshot');
@@ -2550,7 +2555,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       const execFileAsync = (cmd) => Promise.resolve(
         cmd === 'claude' ? 'Current week (all models): 50% used' : 'Gemini Models\tWeekly Limit Remaining\t20%\t2026-12-01T00:00:00Z'
       );
-      const all = await uw.refreshAllUsageProbes({ probeStore: writeFailingStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0 });
+      const all = await uw.refreshAllUsageProbes({ probeStore: writeFailingStore, tmux, execFileAsync, startupDelayMs: 0, trustDelayMs: 0, usageDelayMs: 0 });
       assert.deepEqual(Object.keys(all).sort(), ['antigravity', 'claude', 'codex', 'grok']);
       assert.equal(all.codex.weeklyRemainingPct, null);
       assert.equal(all.codex.refreshDegraded, true);

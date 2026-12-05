@@ -11,6 +11,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const testReset = require('../lib/store/_test-reset');
 const porthub = require('../lib/porthub');
 const tunnel = require('../lib/tunnel');
 const portScanner = require('../lib/port-scanner');
@@ -72,8 +73,7 @@ describe('tunnel', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-tunnel-'));
-    store._setBasePath(tmpDir);
-    store.init();
+    testReset.fastInit(store, tmpDir);
     probeAnswersFromTestServers();
   });
 

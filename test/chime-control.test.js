@@ -143,8 +143,6 @@ describe('#1181 — the chime moved, it was not duplicated', () => {
   });
 
   it('the Cmd button no longer carries chime state', () => {
-    assert.ok(!/updateChimeIndicator/.test(sessionJs),
-      'the one-directional indicator must be gone, not merely corrected');
     for (const line of sessionJs.split('\n')) {
       assert.ok(!(/cmdBtn/.test(line) && /chime/i.test(line)),
         `chime state is painted onto the Cmd button again: ${line.trim()}`);

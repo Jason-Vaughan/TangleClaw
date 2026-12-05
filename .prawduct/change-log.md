@@ -41,6 +41,210 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-05 — a validated medium-tier exemption now completes against the real prawduct-hook, not just tests' own fake, Car V686-W2-B-EVIDENCE
+
+<!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->
+
+- #3573's first-ever Rule #270.5 live proof (post-merge, run on the real
+  `main` CI artifacts, not a fixture) exposed a real gap: the real
+  `prawduct-hook test-evidence record --from-junit` deliberately exits 1
+  (never a crash — confirmed directly from the installed plugin's own
+  source) whenever it atomically writes a complete, trustworthy record
+  whose own failed count is nonzero, but `scripts/record-test-run.js`
+  treated every nonzero ingest exit as an automatic refusal. A validated,
+  tolerated medium-tier exemption — the entire point of every prior round
+  on this car — could therefore never complete against the real hook; it
+  only ever worked in tests, where the fake hook always exits 0.
+- Fixed: a nonzero ingest exit is now tolerated only when a validated
+  exemption already independently justifies disclosed failures (status
+  exactly 1, and this invocation's own freshly-recreated evidence record)
+  — every other status (2, or anything unexpected) and every green/
+  no-exemption run still refuse exactly as strictly as before. The prior
+  evidence record is now cleared immediately before every ingest attempt
+  (local or CI, green or exempt-red, not only the new tolerated case), so
+  a failed attempt can never be mistaken for a leftover, stale one — a
+  failed attempt now leaves no evidence rather than an outdated one. Step
+  5 (`disagreements()` against `receipt.exemption`) remains the sole count
+  authority; nothing is duplicated at the ingest step.
+
+## 2026-12-05 — suite-evidence.js's medium-tier decision now survives being written down, Car V686-W2-B-EVIDENCE
+
+<!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->
+
+- #3573 post-merge correction: an independent lane's own mandatory final-head
+  Critic found that `scripts/suite-evidence.js`'s correct per-shard success
+  decision (medium's own #3563-disclosed red tolerated, every other shard
+  strictly green) did not survive being written down. The merged junit file
+  it writes carries no trace of that decision; `scripts/record-test-run.js`
+  — the one real, already-activated downstream consumer — independently
+  re-reads the same file and judges it as a whole, summing medium's real
+  failures into the merged summary and refusing one process later, exactly
+  reproducing the failure #3573 itself was meant to close. Reproduced
+  directly with real fixtures before any fix was written.
+- Fixed: `scripts/suite-evidence.js` now writes a validated, versioned
+  exemption (`exempt_red_policy`/`exempt_red_source`/`exempt_red_fail`/
+  `exempt_red_cancelled`) to the binding facts, derived only from medium's
+  own already-verified summary — always an explicit value, including an
+  explicit zero/no-exemption form for docs mode or a green medium tier,
+  never an omitted property standing in for an inferred zero.
+  `scripts/record-test-run.js` reads it from exactly one `suite-evidence:
+  binding` testsuite (never a global `<property>` scan, so a forged
+  property inside an ordinary shard's own content cannot be mistaken for
+  it), validates the policy, source, mode, and canonical non-negative
+  integer shape strictly, and tolerates red only up to that exact validated
+  amount — computed as explicit residual arithmetic on `judged.summary`'s
+  own fields, never by pattern-matching `judged.red`'s text. Any residual
+  fail/cancelled, any structural problem (`judged.problems` are never
+  exempt), an uncounted-failure-element anomaly, a missing/malformed/
+  excessive claim, or a nonzero child exit all still refuse. Prawduct's own
+  evidence record (step 5's `disagreements()`) is held to the identical
+  bound, so the real, disclosed failure count is never masked anywhere this
+  pipeline reports it.
+- Two test-quality findings from the same review, fixed in this commit: a
+  `results.parseJunit(merged).total` cross-check against the skip-audit
+  walker's own reader (dropped during #3573's original full rewrite of
+  `test/suite-evidence.test.js`) is restored; a namespace test's predicate-
+  guarded loop that silently never asserted anything for one of its own
+  listed cases is replaced with an explicit assertion for every case.
+
+## 2026-12-05 — suite-evidence.js reads the real sharded CI artifacts again, Car V686-W2-B-EVIDENCE
+
+<!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->
+
+- #3573: `scripts/suite-evidence.js`'s ci-mode evidence (`TANGLECLAW_SUITE_EVIDENCE=ci`,
+  Rule #270.5's mandated CI-evidence mechanism) hard-coded a single expected artifact
+  name, `test-results`, left over from before #3488 (PR #3565) sharded
+  `.github/workflows/test.yml` into four parallel tier jobs, each uploading its own
+  artifact (`test-results-small`/`-medium`/`-large-1`/`-large-2`, or
+  `test-results-records` alone on a docs-only run). No run has produced the old single
+  artifact since, so this gate refused unconditionally on every code-touching PR,
+  regardless of how green the real CI run was. Reproduced directly against the named
+  failing run (`47450405209`) before any code was written.
+- Fixed by reading the exact expected shard set per mode from
+  `scripts/require-test-reports.js`'s already-shipped `expectedReports(mode)` (never
+  redefined), inferring docs-vs-code mode from which artifact names are actually
+  present (this script has no visibility into the workflow's own `docs_only` output),
+  and generalizing the per-artifact exact-head/run binding checks from one artifact to
+  N. The retired bare `test-results` name is a named refusal, not a silent fallback —
+  the single-artifact compatibility path was explicitly dropped as unverifiable against
+  anything real.
+- `#3563` preserved explicitly: the medium tier is required to exist and be a
+  structurally coherent report, but never required green — its real content, disclosed
+  failures included, is merged into the evidence verbatim and visible, exactly
+  mirroring how `test.yml`'s own `test` job already excludes `needs.test-medium.result`
+  from what fails it closed.
+- Genuine-duplication protection went through two design rounds before landing:
+  an initial proposal to reject a `<testsuite>` name repeated across shards was
+  caught, by direct measurement against the real artifact data, as a false-positive
+  generator — 3,534 top-level suites, only 3,512 unique names, six legitimate
+  cross-shard collisions (`store`, `parseArgs`, `classify`, `evaluate`, `constants`, an
+  empty name) from unrelated files a tier partitioner correctly placed in different
+  shards. Replaced with two mechanical checks that cannot misfire on ordinary naming
+  coincidence: a duplicate artifact id across the paginated list, and byte-identical
+  report content (sha256 of the raw downloaded bytes) under two different shard names.
+  A positive regression proves two different shards sharing an identical suite name,
+  with different content, still succeed and both merge verbatim.
+- Pagination (`gh api --paginate --slurp`) is now validated explicitly before any
+  shard-name logic runs: every page's shape, every page's own `total_count` agreeing,
+  the flattened count matching that total, every artifact id unique across the
+  flattened list, and each flattened artifact record's own shape (a well-formed
+  object with a valid positive safe-integer id and a non-empty string name) —
+  closing a candidate-intake-stage finding that a malformed record (`null`, a
+  scalar, or one missing `name`) could throw an uncaught `TypeError` or silently
+  flatten into a garbage artifact instead of refusing by name.
+- No `lib/test-results.js`, workflow, or ledger changes — the new duplicate-suite-name
+  checking this fix ultimately discarded would have needed one; the mechanical checks
+  that replaced it did not.
+
+## 2026-12-04 — Behavioral test conversions, dead-slice cleanup, test-suite hygiene guards, Car v686-W1-C
+
+<!-- prawduct: type=internal | scope=v686-w1-c -->
+
+- #3490: converted 23 `public/*.js`-exercising frontend tests from source-regex structural
+  pins to real behavioral execution (`test/helpers/lift.js` + `test/_mini-dom.js` + `vm`/
+  `test/_api-helper-globals.js`), removed 6 dead/duplicate test slices (a removed-function
+  dead negative check in two files, a `sw.js` propagation block superseded by the direct
+  check it duplicated, three verbatim/superseded duplicate assertions), and added four
+  Stage 1 hygiene guards behind one barrel (`scripts/hygiene-guards.js`): `test-size-guard.js`
+  (1,500-line cap), `test-skip-static-guard.js` (zero-tolerance `.only`/`.todo`/un-ledgered
+  static `.skip`), `test-soak-duration-guard.js` (no real `setTimeout`/`setInterval` wait in a
+  `small`/`medium` tier file), and `public-behavior-guard.js` (no new `public/*.js` regex-only
+  reader) — each a shrinking-baseline ratchet in `audit-dead-exports.js`'s own style.
+  `scripts/audit-source-readers.js` now also recognizes `vm`/`test/_api-helper-globals.js`/
+  direct-`require()` of a `public/*.js` file as real execution (not just
+  `test/helpers/lift.js`), and excludes temp-repo fixture reads (`mkdtempSync`/`initRepo`-
+  derived paths) that happen to share a real source file's name from its opaque-read count.
+  Recurring audit cadence documented in `docs/TEST_AUDIT_CADENCE.md`.
+
+## 2026-12-04 — Operator Bridge notice coalescing, Car V686-W2-A-BRIDGE
+
+<!-- prawduct: type=fixed | scope=bridge-notice-coalesce-3536 -->
+
+- #3536: the Project Master's unread Medusa inbox no longer accumulates a
+  duplicate notice for the same route or the candidate backlog on every
+  pass. A route notice or the candidate-waiting summary is now coalesced
+  to at most one unread entry per identity in `lib/bridge-gateway.js`:
+  replaced when the route's state/version/text or the candidate set
+  changes, refreshed if the same content has sat unread past a 5-minute
+  staleness bound, and withdrawn with nothing sent in its place once a
+  route closes or the candidate backlog empties. A per-notice-identity
+  async lock serializes the read-withdraw-send sequence against an
+  overlapping tick. Legacy plain-text notices from before this change are
+  recognized (anchored, routeId-matched) and replaced rather than
+  duplicated. The coalescing decision itself is restart-safe, because it
+  is made by reading the Master's own persisted inbox and the existing
+  durable `masterWakeAt` record fresh every pass; the per-notice-identity
+  lock is in-memory, but only transient current-process serialization
+  against an overlapping tick, not something correctness depends on
+  surviving a restart.
+
+## 2026-12-04 — Fleet Coordinator dispatches read `fromConfiguredSuperior: true`, v6.8.6 W2 trial car
+
+<!-- prawduct: type=fixed | scope=fleet-coordinator-superior-3552 -->
+
+- Fixed #3552: a Medusa dispatch from a member lane's configured Fleet Coordinator arrived
+  annotated `fromConfiguredSuperior: false`, so a cautious engine refused to treat it as
+  authorized work and paused for a human. Root cause: `lib/medusa.js#getMessages` derived the
+  flag from `lib/session-hierarchy.js#isAuthorizedSuperiorSender`, which consulted only the
+  recipient's `.tangleclaw/session-hierarchy.json` (`reportsTo`, #1578). The Fleet Coordinator
+  binding (#2937/#3263) — coordinator `fleetCoordinator: true` + active `project-manager`
+  `coordinator_roles` row + the member's `workloadNudge.coordinatorProject` — is a separate
+  mechanism it never read, so a lane with no hierarchy file read `false` for every coordinator
+  message. Workspace rotation was not the defect: both bindings resolve the CURRENT workspace
+  id from the registry at read time; rotation only means a remembered id can never stand in.
+  1. **`lib/session-hierarchy.js`:** `isAuthorizedSuperiorSender` now checks two independent
+     bindings in order — the hierarchy superior exactly as before (extracted to
+     `_hierarchySuperiorWorkspaceId`), then the member's explicitly named, verified Fleet
+     Coordinator (`_fleetCoordinatorWorkspaceId`: explicit non-default/non-invalid
+     `coordinatorProject`, resolving to a live, unarchived, non-self project with
+     `fleetCoordinator: true`, an active `project-manager` role, a name ending case-sensitively
+     in `-PM` with a non-empty prefix (`lib/fleet-provisioner.js#derivePrefix`, reused through a
+     lazy call-time require because fleet-provisioner's own graph loads this module), and an
+     active session whose registered workspace id equals the sender). Any missing fact reads `null`, named at debug
+     level so a member whose coordinator reads `false` can be diagnosed; a lookup that throws
+     anywhere along the fleet path is warned and reads `false`, never out of an inbox read, and
+     can never revoke a hierarchy superior's standing. The #2853 group fallback and
+     the `architect` role are deliberately out of scope.
+  2. **`lib/medusa.js`:** `getMessages` JSDoc aligned to the two-binding contract; no logic.
+  3. **`test/session-hierarchy.test.js`:** a nested suite inside the existing `getMessages`
+     cases, against the same real store/registry/FakeWS: the positive binding with no
+     hierarchy file; the rotating-workspace regression (relaunch mints a new id: old `false`,
+     new `true`, no config change); hierarchy precedence with a malformed fleet binding whose
+     lookup throws; ten table-driven negative controls (stranger, unnamed cross-project
+     coordinator, flag off, role revoked, `architect` role, no active session, self, unknown
+     name, invalid value, archived); and table-driven fail-closed cases across every lookup
+     boundary the fleet path crosses. The 51 pre-existing tests are untouched.
+  4. **`docs/session-hierarchy.md`:** "Wired: Medusa sender verification" now states both
+     bindings and the fail-closed/precedence rules. `changelog.d/3552.fleet-coordinator-
+     superior-flag.fixed.md` carries the release note.
+  5. **PRR-A R1 (BLOCKING, resolved):** the fleet path verified flag, role and live session but
+     omitted `verifyCoordinatorAuthority`'s identity rule, so an Operator grant on a non-`-PM`
+     project qualified here while canonical authority refused it (`BAD_PM_NAME`); the suite's own
+     coordinator fixture `Superior` was the false positive. Fixed by reusing the exported
+     `derivePrefix` as one more fail-closed step; the fleet tests now bind to `Fleet-PM`, and
+     `Superior` (otherwise valid, not `-PM`), `-PM` (empty prefix) and `Fleet-pm` (case) are exact
+     negatives, with `derivePrefix` throwing added to the fail-closed boundaries.
+
 ## 2026-12-01 — Model-sunset defaults/migrations, Antigravity live roster + reconciler, Codex SQLite threads, Car v682-W1-B
 
 <!-- prawduct: type=added | scope=v682-w1-b -->

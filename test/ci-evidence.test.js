@@ -750,3 +750,486 @@ describe('ci-evidence — what the documents must keep saying', () => {
     assert.match(feedback.slice(feedback.lastIndexOf('\n## ', at)), /\*\*NOT SENT\.\*\*/);
   });
 });
+
+// #3533 — INT's merge preflight: separates what git/GitHub itself can prove
+// (exact head/tree/base/merge-base, the required check's identity and
+// terminal state, mergeability, changelog mapping, scope) from governance
+// attestations (dual PRR, Arc A-Gate) this repo has no durable store for —
+// those are explicit, schema-validated input, never scraped or hard-coded,
+// and the command's own `landable` verdict never authorizes a merge itself.
+describe('merge-preflight — pure logic (no network)', () => {
+  const mp = require('../scripts/merge-preflight');
+  const HEAD2 = 'e'.repeat(40);
+
+  it('judgeAttestation: missing entry → hold, names the gate', () => {
+    const r = mp.judgeAttestation(undefined, 'prrA', HEAD);
+    assert.equal(r.status, 'hold');
+    assert.match(r.detail, /not supplied/);
+  });
+
+  it('judgeAttestation: wrong head → hold, never silently accepted for a different head', () => {
+    const r = mp.judgeAttestation({ verdict: 'accept', head: OTHER, source: 'mx-1' }, 'prrA', HEAD);
+    assert.equal(r.status, 'hold');
+    assert.match(r.detail, /not the exact head/);
+  });
+
+  it('judgeAttestation: non-"accept" verdict → hold', () => {
+    const r = mp.judgeAttestation({ verdict: 'reject', head: HEAD, source: 'mx-1' }, 'prrA', HEAD);
+    assert.equal(r.status, 'hold');
+    assert.match(r.detail, /not an explicit accept/);
+  });
+
+  it('judgeAttestation: missing source reference → hold', () => {
+    const r = mp.judgeAttestation({ verdict: 'accept', head: HEAD }, 'prrA', HEAD);
+    assert.equal(r.status, 'hold');
+    assert.match(r.detail, /names no source reference/);
+  });
+
+  it('judgeAttestation: valid entry at the exact head → pass', () => {
+    const r = mp.judgeAttestation({ verdict: 'accept', head: HEAD, source: 'mx-1' }, 'prrA', HEAD);
+    assert.equal(r.status, 'pass');
+  });
+
+  it('parseArgs: --pr and --head are required, each validated by shape', () => {
+    assert.throws(() => mp.parseArgs(['--head', HEAD]), /--pr <number> is required/);
+    assert.throws(() => mp.parseArgs(['--pr', '1', '--head', 'not-a-sha']), /--head <40-hex sha> is required/);
+    assert.throws(() => mp.parseArgs(['--pr', '1', '--head', HEAD, '--bogus']), /unknown argument --bogus/);
+    assert.deepEqual(mp.parseArgs(['--pr', '42', '--head', HEAD, '--json']),
+      { pr: '42', head: HEAD, attestationsPath: null, expectedFilesPath: null, json: true });
+  });
+
+  it('readMergeBase: reads the one-line answer, or holds on a non-zero/empty result', () => {
+    const ok = (args) => (args[0] === 'merge-base' ? { status: 0, stdout: `${BASE_TIP}\n` } : { status: 1, stdout: '' });
+    assert.deepEqual(mp.readMergeBase(ok, BASE_TIP, HEAD), { ok: true, mergeBase: BASE_TIP });
+    const fails = () => ({ status: 1, stdout: '' });
+    assert.equal(mp.readMergeBase(fails, BASE_TIP, HEAD).ok, false);
+  });
+
+  it('readTreeOf: parses the tree line from a commit object, holds when git cannot read it even after fetching', () => {
+    const git = (args) => {
+      if (args[0] === 'fetch') return { status: 0, stdout: '' };
+      if (args[0] === 'cat-file') return { status: 0, stdout: `tree ${TREE}\nparent abc\nauthor x\n\nmsg\n` };
+      return { status: 1, stdout: '' };
+    };
+    assert.deepEqual(mp.readTreeOf(git, HEAD), { ok: true, tree: TREE });
+    const missing = (args) => (args[0] === 'fetch' ? { status: 0, stdout: '' } : { status: 128, stdout: '' });
+    assert.equal(mp.readTreeOf(missing, HEAD).ok, false);
+  });
+
+  it('readAttestations: a missing/unparseable file reads as {} (every gate then holds on its own), not a thrown error', () => {
+    assert.deepEqual(mp.readAttestations(null), null);
+    assert.deepEqual(mp.readAttestations('/no/such/attestations.json'), {});
+  });
+
+  it('readExpectedFiles: a missing/unparseable file reads as [] (scope check then holds on "touches files outside"), not a thrown error', () => {
+    assert.deepEqual(mp.readExpectedFiles(null), null);
+    assert.deepEqual(mp.readExpectedFiles('/no/such/expected.json'), []);
+  });
+
+  it('renderHuman: names the PR, every check with PASS/HOLD, and always states authorizedToMerge is false', () => {
+    const text = mp.renderHuman({
+      pr: '7', head: HEAD, repo: 'o/r', landable: true, authorizedToMerge: false,
+      checks: [{ name: 'exact-head', status: 'pass', detail: 'matches' }, { name: 'mergeable', status: 'hold', detail: 'DIRTY' }]
+    });
+    assert.match(text, /PR #7 @/);
+    assert.match(text, /\[PASS\] exact-head: matches/);
+    assert.match(text, /\[HOLD\] mergeable: DIRTY/);
+    assert.match(text, /landable: true \(informational only\)/);
+    assert.match(text, /authorizedToMerge: false/);
+  });
+
+  it('never names a transient message id (mx_... or a bare UUID) anywhere in its own source', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'merge-preflight.js'), 'utf8');
+    assert.doesNotMatch(src, /\bmx_[A-Za-z0-9_-]+\b/, 'no hard-coded Medusa exchange id');
+    assert.doesNotMatch(src, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i, 'no hard-coded UUID-shaped message id');
+  });
+});
+
+describe('merge-preflight — authorizedToMerge is always false, whatever landable is', () => {
+  const mp = require('../scripts/merge-preflight');
+
+  it('is false on the earliest refusal path (no git repo / no origin remote) — never computed, never omitted', async () => {
+    const outsideAnyRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-merge-preflight-norepo-'));
+    const report = await mp.runPreflight({ cwd: outsideAnyRepo, pr: '1', head: HEAD, attestations: null, expectedFiles: null });
+    assert.equal(report.landable, false);
+    assert.equal(report.authorizedToMerge, false, 'this command never authorizes a merge, landable or not');
+    assert.equal(report.checks[0].name, 'repository');
+    assert.equal(report.checks[0].status, 'hold');
+  });
+
+  it('source never computes authorizedToMerge — every object-literal assignment of it is the literal false', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'merge-preflight.js'), 'utf8');
+    // Anchored to a real object-literal property (ends in `,` or `}`), not a
+    // prose string that happens to contain the same words.
+    const occurrences = [...src.matchAll(/authorizedToMerge:\s*(\w+)\s*[,}]/g)].map((m) => m[1]);
+    assert.ok(occurrences.length > 0, 'authorizedToMerge must appear in every returned report');
+    for (const value of occurrences) assert.equal(value, 'false', `authorizedToMerge must be the literal false, found: ${value}`);
+  });
+});
+
+// Critic R-1: runPreflight()'s own 9-branch decision logic had no coverage
+// beyond the single earliest-refusal path. A REAL throwaway local repo
+// (initRepo, same isolation every other real-git test in this file uses)
+// gives real tree/merge-base/head answers with no network; only the two
+// seams that actually touch GitHub (mp._internal.exec for `gh pr view`,
+// lib/github-checks's own _internal.exec for the required check) are
+// mocked.
+describe('merge-preflight — runPreflight() end to end, against a real local repo', () => {
+  const mp = require('../scripts/merge-preflight');
+  const githubChecks = require('../lib/github-checks');
+  const { execFileSync } = require('node:child_process');
+
+  /**
+   * A throwaway repo with one base commit on `main`, one child commit on
+   * `feature` (the "PR head"), and an `origin` remote `readRepository`
+   * can parse. `readTreeOf()` DOES run a real `git fetch origin <sha>` --
+   * `http.proxy` is pointed at a local port nothing listens on, so that
+   * fetch fails in milliseconds with no real network traffic ever leaving
+   * the machine (readTreeOf already tolerates a failed fetch and falls
+   * through to the local `cat-file`, which is all these tests need, since
+   * the commit is already present locally). A `url.insteadOf` rewrite was
+   * tried first and rejected: it also rewrites what `git remote get-url`
+   * itself reports, which broke `readRepository`'s own parsing.
+   * `initRepo` is the one imported at the top of this file, same
+   * isolation every other real-git test here already uses.
+   * @returns {{dir: string, base: string, head: string, git: function}}
+   */
+  function makeRepo() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-merge-preflight-repo-'));
+    initRepo(dir, ['-b', 'main']);
+    const git = (args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+    git(['config', 'user.email', 'test@example.invalid']);
+    git(['config', 'user.name', 'Test']);
+    git(['remote', 'add', 'origin', 'https://github.com/Jason-Vaughan/TangleClaw.git']);
+    git(['config', 'http.proxy', 'http://127.0.0.1:1']);
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'base\n');
+    git(['add', 'a.txt']);
+    git(['commit', '-q', '-m', 'base']);
+    const base = git(['rev-parse', 'HEAD']).trim();
+    git(['checkout', '-q', '-b', 'feature']);
+    fs.writeFileSync(path.join(dir, 'b.txt'), 'head\n');
+    git(['add', 'b.txt']);
+    git(['commit', '-q', '-m', 'head']);
+    const head = git(['rev-parse', 'HEAD']).trim();
+    return { dir, base, head, git };
+  }
+
+  /** A full PR payload shaped like `gh pr view --json <PR_FIELDS>`'s answer. */
+  function prPayload({ base, head, overrides = {} }) {
+    return {
+      number: 7, state: 'OPEN', isDraft: false, headRefOid: head, headRefName: 'feature',
+      baseRefName: 'main', baseRefOid: base, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
+      changedFiles: 1, files: [{ path: 'b.txt' }], closingIssuesReferences: [{ number: 9001 }],
+      url: 'https://github.com/Jason-Vaughan/TangleClaw/pull/7', ...overrides
+    };
+  }
+
+  /** A `readCheck`-shaped success answer for the 'test' check. */
+  const GREEN_CHECK_ANSWER = {
+    total_count: 1,
+    check_runs: [{ id: 1, name: 'test', head_sha: null, status: 'completed', conclusion: 'success', app: 'github-actions', started_at: '2026-01-01T00:00:00Z', completed_at: '2026-01-01T00:05:00Z' }]
+  };
+
+  const ACCEPTED_ATTESTATIONS = (head) => ({
+    prrA: { verdict: 'accept', head, source: 'mx-aaa' },
+    prrB: { verdict: 'accept', head, source: 'mx-bbb' },
+    arcGate: { verdict: 'accept', head, source: 'mx-ccc' }
+  });
+
+  /**
+   * Install fake execs for `gh pr view` (this module) and the required
+   * check (lib/github-checks), restoring the real ones after `fn`.
+   * @param {object} prData - What `gh pr view` should answer (already the parsed object).
+   * @param {object} checkAnswer - What the check-runs API should answer (already parsed).
+   * @param {() => Promise<*>} fn
+   */
+  async function withFakeNetwork(prData, checkAnswer, fn) {
+    const realMpExec = mp._internal.exec;
+    const realChecksExec = githubChecks._internal.exec;
+    mp._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify(prData), stderr: '' });
+    githubChecks._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify({ ...checkAnswer, check_runs: checkAnswer.check_runs.map((r) => ({ ...r, head_sha: prData.headRefOid })) }), stderr: '' });
+    try {
+      return await fn();
+    } finally {
+      mp._internal.exec = realMpExec;
+      githubChecks._internal.exec = realChecksExec;
+    }
+  }
+
+  it('every mechanical + governance gate passing → landable true, authorizedToMerge still false', async () => {
+    const { dir, base, head } = makeRepo();
+    fs.mkdirSync(path.join(dir, 'changelog.d'));
+    fs.writeFileSync(path.join(dir, 'changelog.d', '9001.x.added.md'), '- Something (#9001)\n');
+    const report = await withFakeNetwork(prPayload({ base, head }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: ['b.txt'] }));
+    assert.equal(report.landable, true, JSON.stringify(report.checks, null, 2));
+    assert.equal(report.authorizedToMerge, false);
+    const byName = Object.fromEntries(report.checks.map((c) => [c.name, c.status]));
+    assert.deepEqual(byName, {
+      'pr-read': 'pass', draft: 'pass', 'exact-head': 'pass', tree: 'pass', 'merge-base': 'pass',
+      'required-check': 'pass', mergeable: 'pass', 'changelog-mapping': 'pass', scope: 'pass',
+      'governance:prrA': 'pass', 'governance:prrB': 'pass', 'governance:arcGate': 'pass'
+    });
+  });
+
+  it('a stale candidate (live PR head differs from the head being checked) → HOLD on exact-head, nothing further mechanically checked', async () => {
+    const { dir, base, head } = makeRepo();
+    const liveHeadMovedOn = 'f'.repeat(40);
+    const report = await withFakeNetwork(prPayload({ base, head: liveHeadMovedOn }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.landable, false);
+    assert.equal(report.authorizedToMerge, false);
+    const exactHead = report.checks.find((c) => c.name === 'exact-head');
+    assert.equal(exactHead.status, 'hold');
+    assert.match(exactHead.detail, new RegExp(liveHeadMovedOn));
+    assert.equal(report.checks.some((c) => c.name === 'required-check'), false, 'nothing past exact-head is even attempted on a stale candidate');
+  });
+
+  it('the required check failed → HOLD on required-check only, everything else can still pass', async () => {
+    const { dir, base, head } = makeRepo();
+    const redCheck = { total_count: 1, check_runs: [{ id: 2, name: 'test', head_sha: null, status: 'completed', conclusion: 'failure', app: 'github-actions', started_at: '2026-01-01T00:00:00Z', completed_at: '2026-01-01T00:05:00Z' }] };
+    const report = await withFakeNetwork(prPayload({ base, head }), redCheck, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.landable, false);
+    const rc = report.checks.find((c) => c.name === 'required-check');
+    assert.equal(rc.status, 'hold');
+    assert.match(rc.detail, /concluded failure/);
+  });
+
+  it('GitHub reports a conflicting merge → HOLD on mergeable', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' } }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.landable, false);
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
+  });
+
+  // #3533 HOLD finding 2 (Critic): the mergeable gate must be a fail-closed
+  // allowlist (CLEAN; or UNSTABLE only when the required check is
+  // independently exact-head SUCCESS), not a DIRTY-only denylist, and it
+  // must gate on PR state === OPEN too.
+  const RED_CHECK_ANSWER = {
+    total_count: 1,
+    check_runs: [{ id: 2, name: 'test', head_sha: null, status: 'completed', conclusion: 'failure', app: 'github-actions', started_at: '2026-01-01T00:00:00Z', completed_at: '2026-01-01T00:05:00Z' }]
+  };
+
+  for (const mergeStateStatus of ['BLOCKED', 'BEHIND', 'DRAFT', 'HAS_HOOKS', 'UNKNOWN', '']) {
+    it(`mergeStateStatus=${JSON.stringify(mergeStateStatus)} (mergeable=MERGEABLE) → HOLD on mergeable, not a silent pass`, async () => {
+      const { dir, base, head } = makeRepo();
+      const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus } }), GREEN_CHECK_ANSWER, () =>
+        mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+      assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold', `mergeStateStatus=${mergeStateStatus} must not pass`);
+    });
+  }
+
+  it('an unrecognized/future mergeStateStatus value → HOLD, never a silent pass by default', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'SOME_FUTURE_GITHUB_VALUE' } }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
+  });
+
+  it('mergeStateStatus=UNSTABLE with the required check NOT green → HOLD (the carve-out only covers an independently green required check)', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE' } }), RED_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'required-check').status, 'hold');
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
+  });
+
+  it('mergeStateStatus=UNSTABLE with the required check independently exact-head SUCCESS → passes (the #3563 carve-out)', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE' } }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'required-check').status, 'pass');
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'pass');
+  });
+
+  it('PR state is not OPEN (e.g. CLOSED) → HOLD on mergeable regardless of mergeable/mergeStateStatus', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { state: 'CLOSED' } }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
+    assert.match(report.checks.find((c) => c.name === 'mergeable').detail, /not OPEN/);
+  });
+
+  it('CLEAN + MERGEABLE + OPEN still passes (positive regression — the baseline happy path)', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'pass');
+  });
+
+  it('touches a file outside the declared --expected-files scope → HOLD on scope, naming the file', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: ['some-other-file.txt'] }));
+    const scope = report.checks.find((c) => c.name === 'scope');
+    assert.equal(scope.status, 'hold');
+    assert.match(scope.detail, /b\.txt/);
+  });
+
+  it('a draft PR → HOLD on draft, independent of everything else', async () => {
+    const { dir, base, head } = makeRepo();
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { isDraft: true } }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'draft').status, 'hold');
+  });
+
+  it('a closing issue with no changelog.d/ fragment → HOLD on changelog-mapping, naming the issue', async () => {
+    const { dir, base, head } = makeRepo();
+    // No changelog.d/ created at all -- the closing issue (#9001, from
+    // prPayload's default) has nowhere a fragment could live.
+    const report = await withFakeNetwork(prPayload({ base, head }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    const mapping = report.checks.find((c) => c.name === 'changelog-mapping');
+    assert.equal(mapping.status, 'hold');
+    assert.match(mapping.detail, /9001/);
+  });
+
+  it('a head unresolvable even locally (not fetchable, not a real object) → HOLD on tree', async () => {
+    const { dir, base, head } = makeRepo();
+    const unresolvableHead = 'b'.repeat(40);
+    const report = await withFakeNetwork(prPayload({ base, head: unresolvableHead }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head: unresolvableHead, attestations: ACCEPTED_ATTESTATIONS(unresolvableHead), expectedFiles: null }));
+    assert.equal(report.landable, false);
+    const tree = report.checks.find((c) => c.name === 'tree');
+    assert.equal(tree.status, 'hold');
+    assert.match(tree.detail, /not available locally even after fetching origin/);
+  });
+
+  it('the PR\'s claimed base has moved past what the head actually descends from → HOLD on merge-base', async () => {
+    const { dir, base, head, git } = makeRepo();
+    // Advance `main` with a THIRD commit `head` was branched before and
+    // never rebased onto -- merge-base(newerMain, head) resolves to the
+    // original `base`, not `newerMain`, exactly the "base moved since this
+    // PR last rebased it in" case runPreflight's merge-base check exists for.
+    git(['checkout', '-q', 'main']);
+    fs.writeFileSync(path.join(dir, 'c.txt'), 'newer main\n');
+    git(['add', 'c.txt']);
+    git(['commit', '-q', '-m', 'main moved on']);
+    const newerMain = git(['rev-parse', 'HEAD']).trim();
+    assert.notEqual(newerMain, base, 'sanity: main genuinely moved');
+    const report = await withFakeNetwork(prPayload({ base: newerMain, head }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.landable, false);
+    const mergeBase = report.checks.find((c) => c.name === 'merge-base');
+    assert.equal(mergeBase.status, 'hold');
+    assert.match(mergeBase.detail, /the base has moved/);
+  });
+
+  it('a missing governance attestation → HOLD on that one gate only, mechanical gates unaffected', async () => {
+    const { dir, base, head } = makeRepo();
+    fs.mkdirSync(path.join(dir, 'changelog.d'));
+    fs.writeFileSync(path.join(dir, 'changelog.d', '9001.x.added.md'), '- Something (#9001)\n');
+    const attestations = ACCEPTED_ATTESTATIONS(head);
+    delete attestations.arcGate;
+    const report = await withFakeNetwork(prPayload({ base, head }), GREEN_CHECK_ANSWER, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations, expectedFiles: ['b.txt'] }));
+    assert.equal(report.landable, false);
+    assert.equal(report.checks.find((c) => c.name === 'governance:arcGate').status, 'hold');
+    assert.equal(report.checks.find((c) => c.name === 'governance:prrA').status, 'pass');
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'pass', 'mechanical gates are independent of governance gates');
+  });
+
+  // readPr()'s three failure branches: `gh pr view` throwing, exiting
+  // non-zero, or answering something that is not JSON. Each must become a
+  // single `pr-read` HOLD, never a thrown exception out of runPreflight.
+  it('readPr: gh pr view throws → HOLD on pr-read, not a thrown exception', async () => {
+    const { dir } = makeRepo();
+    const realExec = mp._internal.exec;
+    mp._internal.exec = async () => { throw new Error('ECONNRESET'); };
+    try {
+      const report = await mp.runPreflight({ cwd: dir, pr: '7', head: HEAD, attestations: null, expectedFiles: null });
+      assert.equal(report.landable, false);
+      assert.equal(report.checks.find((c) => c.name === 'pr-read').status, 'hold');
+      assert.match(report.checks.find((c) => c.name === 'pr-read').detail, /could not run/);
+    } finally {
+      mp._internal.exec = realExec;
+    }
+  });
+
+  it('readPr: gh pr view exits non-zero → HOLD on pr-read', async () => {
+    const { dir } = makeRepo();
+    const realExec = mp._internal.exec;
+    mp._internal.exec = async () => ({ exitCode: 1, stdout: '', stderr: 'gh: PR not found' });
+    try {
+      const report = await mp.runPreflight({ cwd: dir, pr: '7', head: HEAD, attestations: null, expectedFiles: null });
+      assert.equal(report.landable, false);
+      assert.equal(report.checks.find((c) => c.name === 'pr-read').status, 'hold');
+    } finally {
+      mp._internal.exec = realExec;
+    }
+  });
+
+  it('readPr: gh pr view answers something that is not JSON → HOLD on pr-read', async () => {
+    const { dir } = makeRepo();
+    const realExec = mp._internal.exec;
+    mp._internal.exec = async () => ({ exitCode: 0, stdout: 'not json at all', stderr: '' });
+    try {
+      const report = await mp.runPreflight({ cwd: dir, pr: '7', head: HEAD, attestations: null, expectedFiles: null });
+      assert.equal(report.landable, false);
+      assert.equal(report.checks.find((c) => c.name === 'pr-read').status, 'hold');
+      assert.match(report.checks.find((c) => c.name === 'pr-read').detail, /not JSON/);
+    } finally {
+      mp._internal.exec = realExec;
+    }
+  });
+
+  // required-check's remaining branches: still running, no run found at
+  // all, and the read itself failing/unreadable. `readCheck`'s own
+  // `_internal.exec` seam is used directly here (not via withFakeNetwork's
+  // GREEN_CHECK_ANSWER) so each check-runs answer is exact.
+  it('required-check: the check is still running → HOLD, names the run id', async () => {
+    const { dir, base, head } = makeRepo();
+    const running = { total_count: 1, check_runs: [{ id: 3, name: 'test', head_sha: head, status: 'in_progress', conclusion: null, app: 'github-actions', started_at: '2026-01-01T00:00:00Z', completed_at: null }] };
+    const realMpExec = mp._internal.exec;
+    const realChecksExec = githubChecks._internal.exec;
+    mp._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify(prPayload({ base, head })), stderr: '' });
+    githubChecks._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify(running), stderr: '' });
+    try {
+      const report = await mp.runPreflight({ cwd: dir, pr: '7', head, attestations: null, expectedFiles: null });
+      const rc = report.checks.find((c) => c.name === 'required-check');
+      assert.equal(rc.status, 'hold');
+      assert.match(rc.detail, /still running \(run 3\)/);
+    } finally {
+      mp._internal.exec = realMpExec;
+      githubChecks._internal.exec = realChecksExec;
+    }
+  });
+
+  it('required-check: no run found on this head at all → HOLD', async () => {
+    const { dir, base, head } = makeRepo();
+    const notFound = { total_count: 0, check_runs: [] };
+    const realMpExec = mp._internal.exec;
+    const realChecksExec = githubChecks._internal.exec;
+    mp._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify(prPayload({ base, head })), stderr: '' });
+    githubChecks._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify(notFound), stderr: '' });
+    try {
+      const report = await mp.runPreflight({ cwd: dir, pr: '7', head, attestations: null, expectedFiles: null });
+      const rc = report.checks.find((c) => c.name === 'required-check');
+      assert.equal(rc.status, 'hold');
+      assert.match(rc.detail, /no 'test' run found/);
+    } finally {
+      mp._internal.exec = realMpExec;
+      githubChecks._internal.exec = realChecksExec;
+    }
+  });
+
+  it('required-check: the read itself is unavailable (gh api failure) → HOLD, never a thrown exception', async () => {
+    const { dir, base, head } = makeRepo();
+    const realMpExec = mp._internal.exec;
+    const realChecksExec = githubChecks._internal.exec;
+    mp._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify(prPayload({ base, head })), stderr: '' });
+    githubChecks._internal.exec = async () => { throw new Error('rate limited'); };
+    try {
+      const report = await mp.runPreflight({ cwd: dir, pr: '7', head, attestations: null, expectedFiles: null });
+      const rc = report.checks.find((c) => c.name === 'required-check');
+      assert.equal(rc.status, 'hold');
+      assert.match(rc.detail, /could not be read/);
+    } finally {
+      mp._internal.exec = realMpExec;
+      githubChecks._internal.exec = realChecksExec;
+    }
+  });
+});

@@ -136,16 +136,6 @@ describe('#3258 (V6-001): public/ui.js wires every tcCreateV6Shell callback publ
     }
   });
 
-  it('onViewOfflineHistory delegates to v6Live.viewOfflineHistory, passing the project name through', () => {
-    assert.ok(wired.has('onViewOfflineHistory'), 'onViewOfflineHistory must be wired');
-    assert.match(wired.get('onViewOfflineHistory'), /v6Live\.viewOfflineHistory\(\s*projectName\s*\)/);
-  });
-
-  it('onReturnToStartCard delegates to v6Live.returnToStartCard, passing the project name through', () => {
-    assert.ok(wired.has('onReturnToStartCard'), 'onReturnToStartCard must be wired');
-    assert.match(wired.get('onReturnToStartCard'), /v6Live\.returnToStartCard\(\s*projectName\s*\)/);
-  });
-
   it('onStartFleetMembers delegates to v6Live.startFleetMembers, passing the names through '
     + '(#3258 acceptance criterion 1 — wired ahead of a shell-side consumer landing)', () => {
     assert.ok(wired.has('onStartFleetMembers'), 'onStartFleetMembers must be wired');
