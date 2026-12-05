@@ -700,4 +700,172 @@ describe('record-test-run: #3573 post-merge — a validated medium exemption, en
     assert.equal(recorder.readExemption(bindingXml({ exempt_red_fail: '999999999' })).ok, true);
     assert.equal(recorder.readExemption(bindingXml({ exempt_red_fail: '9999999999' })).ok, false);
   });
+
+  /**
+   * A binding suite built from raw `<property>` markup, verbatim -- for
+   * grammar-edge-case tests `bindingXml`'s key/value-only overrides can't
+   * express (attribute order, malformed attributes, non-self-closing
+   * elements, the `<properties>` wrapper, a raw dangling `<property`).
+   *
+   * @param {string} propsMarkup
+   * @returns {string}
+   */
+  function rawSuite(propsMarkup) {
+    return `<?xml version="1.0"?><testsuites><testsuite name="${suite.BINDING_SUITE}">${propsMarkup}</testsuite></testsuites>`;
+  }
+
+  const VALID_PROPS = { mode: 'code', exempt_red_policy: suite.EXEMPTION_POLICY, exempt_red_source: 'test-results-medium', exempt_red_fail: '1', exempt_red_cancelled: '0' };
+  /** The 5 required properties, each as a self-closing element in `order` ('nv' name-before-value, 'vn' reversed). */
+  function requiredPropsMarkup(order = 'nv') {
+    return Object.entries(VALID_PROPS).map(([k, v]) => (order === 'nv' ? `<property name="${k}" value="${v}"/>` : `<property value="${v}" name="${k}"/>`)).join('');
+  }
+
+  it('readExemption: docs mode with a nonzero exempt_red_fail refuses', () => {
+    const r = recorder.readExemption(bindingXml({ mode: 'docs', exempt_red_source: 'none', exempt_red_fail: '3', exempt_red_cancelled: '0' }));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /mode is docs but exempt_red_fail\/exempt_red_cancelled are not both "0"/);
+  });
+
+  it('readExemption: docs mode with a nonzero exempt_red_cancelled refuses (separately from fail)', () => {
+    const r = recorder.readExemption(bindingXml({ mode: 'docs', exempt_red_source: 'none', exempt_red_fail: '0', exempt_red_cancelled: '2' }));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /mode is docs but exempt_red_fail\/exempt_red_cancelled are not both "0"/);
+  });
+
+  it('readExemption: a single valid property is accepted in either attribute order, same decoded value', () => {
+    const nv = recorder.readExemption(rawSuite(requiredPropsMarkup('nv')));
+    const vn = recorder.readExemption(rawSuite(requiredPropsMarkup('vn')));
+    assert.deepEqual(nv, { present: true, ok: true, policy: suite.EXEMPTION_POLICY, source: 'test-results-medium', fail: 1, cancelled: 0 });
+    assert.deepEqual(vn, nv);
+  });
+
+  it('readExemption: a reversed-order duplicate of a recognized property is still caught -- the P1 bug this grammar exists to close', () => {
+    const dup = rawSuite(requiredPropsMarkup('nv') + '<property value="999" name="exempt_red_fail"/>');
+    const r = recorder.readExemption(dup);
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /more than one "exempt_red_fail" property/);
+  });
+
+  it('readExemption: an unrecognized but well-formed property name is tolerated as an uninterpreted binding fact', () => {
+    const withExtra = rawSuite(requiredPropsMarkup('nv') + '<property name="ledger_sha256" value="deadbeef"/>');
+    const r = recorder.readExemption(withExtra);
+    assert.deepEqual(r, { present: true, ok: true, policy: suite.EXEMPTION_POLICY, source: 'test-results-medium', fail: 1, cancelled: 0 });
+  });
+
+  it('readExemption: an unrecognized attribute key on an otherwise-valid element refuses', () => {
+    const r = recorder.readExemption(rawSuite(requiredPropsMarkup('nv').replace('<property name="mode" value="code"/>', '<property name="mode" value="code" extra="x"/>')));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /carries an attribute other than name\/value: "extra"/);
+  });
+
+  it('readExemption: a repeated attribute within one element refuses', () => {
+    const r = recorder.readExemption(rawSuite(requiredPropsMarkup('nv').replace('<property name="mode" value="code"/>', '<property name="mode" name="docs" value="code"/>')));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /repeats its own "name" attribute/);
+  });
+
+  it('readExemption: a property element missing its value attribute refuses', () => {
+    const r = recorder.readExemption(rawSuite(requiredPropsMarkup('nv').replace('<property name="mode" value="code"/>', '<property name="mode"/>')));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /missing its name or value attribute/);
+  });
+
+  it('readExemption: a non-self-closing property element refuses', () => {
+    const r = recorder.readExemption(rawSuite(requiredPropsMarkup('nv').replace('<property name="mode" value="code"/>', '<property name="mode" value="code">')));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /is not self-closing/);
+  });
+
+  it('readExemption: the <properties> wrapper itself is never miscounted as a property element', () => {
+    const r = recorder.readExemption(rawSuite(`<properties>${requiredPropsMarkup('nv')}</properties>`));
+    assert.deepEqual(r, { present: true, ok: true, policy: suite.EXEMPTION_POLICY, source: 'test-results-medium', fail: 1, cancelled: 0 });
+  });
+
+  it('readExemption: a dangling, unterminated <property (no closing ">" at all) refuses via the raw-vs-recognized backstop', () => {
+    const r = recorder.readExemption(rawSuite(requiredPropsMarkup('nv') + '<property name="trailing"'));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /was not recognized as a well-formed, self-closing element/);
+  });
+
+  it('readExemption: the full real mergeReports()-produced binding suite -- every real binding fact, the <properties> wrapper, and all -- parses successfully and yields the five exemption values', () => {
+    const smallXml = shardXml('alpha', 1, 0, CASE('a1'));
+    const smallV = suite.requireReport(smallXml, 'small', {});
+    const complementXml = shardXml('watcher', 1, 0, CASE('w1'));
+    const complementV = suite.requireReport(complementXml, 'complement', {});
+    const mediumXml = shardXml('beta', 2, 1, [CASE('b1'), FAILED_CASE('b2')].join('\n'));
+    const mediumV = suite.requireReport(mediumXml, 'medium', { allowRed: true });
+    const shards = [
+      { name: 'test-results-small', xml: smallXml, summary: smallV.summary },
+      { name: 'test-results-medium', xml: mediumXml, summary: mediumV.summary }
+    ];
+    // Every real key runCi() populates (scripts/suite-evidence.js), not just
+    // the subset realMergedXml()'s own reduced helper uses -- the exact
+    // shape PRR-B/Arc's amendment named: repository/head/tree/check/
+    // workflow/base/ledger/shard/complement/read facts alongside the 5
+    // exemption fields.
+    const fullBinding = {
+      repository: 'Jason-Vaughan/TangleClaw', head: HEAD, tree: TREE,
+      check_name: 'test', check_run_id: '123', check_app: 'github-actions', check_completed_at: '2026-12-05T00:00:00Z',
+      workflow_name: 'test', workflow_run_id: '456', workflow_event: 'pull_request',
+      base_branch: 'main', base_tip: 'c'.repeat(40),
+      ledger_path: '.testament.toml', ledger_sha256: 'd'.repeat(64),
+      mode: 'code', shard_artifact_names: 'test-results-small,test-results-medium', shard_artifact_ids: '1,2',
+      exempt_red_policy: suite.EXEMPTION_POLICY, exempt_red_source: 'test-results-medium', exempt_red_fail: '1', exempt_red_cancelled: '0',
+      complement_entries_ran: '1', complement_entries_total: '1', read_at: '2026-12-05T00:00:01Z'
+    };
+    const merged = suite.mergeReports(shards, { xml: complementXml, summary: complementV.summary }, fullBinding);
+    const r = recorder.readExemption(merged);
+    assert.deepEqual(r, { present: true, ok: true, policy: suite.EXEMPTION_POLICY, source: 'test-results-medium', fail: 1, cancelled: 0 });
+  });
+});
+
+describe('record-test-run: #3573 corrective round 2 -- validating a present contract on green reports too', () => {
+  it('a valid, nonzero exemption claim riding an already-green report refuses as excessive/mismatched, never silently accepted', () => {
+    // Hand-construct a merged document whose own summary/tally are
+    // genuinely green (no medium shard, no disclosed red anywhere) but
+    // whose binding suite still claims a nonzero exemption -- exactly the
+    // #3573 post-merge gap: before this fix, readExemption() was only ever
+    // consulted inside the red branch, so this claim was never even read.
+    const smallXml = shardXml('alpha', 1, 0, CASE('a1'));
+    const smallV = suite.requireReport(smallXml, 'small', {});
+    const complementXml = shardXml('watcher', 1, 0, CASE('w1'));
+    const complementV = suite.requireReport(complementXml, 'complement', {});
+    // mode 'code' here, not 'docs': docs mode's own zero-count rule would
+    // refuse this claim as structurally invalid before recordTestRun's new
+    // green-excessive check is ever reached, testing the wrong branch.
+    const binding = { workflow_run_id: '1', head: HEAD, mode: 'code', exempt_red_policy: suite.EXEMPTION_POLICY, exempt_red_source: 'test-results-medium', exempt_red_fail: '0', exempt_red_cancelled: '0' };
+    const merged = suite.mergeReports([{ name: 'test-results-small', xml: smallXml, summary: smallV.summary }], { xml: complementXml, summary: complementV.summary }, binding);
+    // The merged document itself is genuinely green (no medium shard at
+    // all, so nothing real is red); forge the claim's own fail count onto
+    // it directly, bypassing the producer (which would never emit this),
+    // simulating a corrupted/forged contract exactly as the other
+    // forged-property tests above do. The claim is structurally VALID per
+    // readExemption's own rules (mode code + source test-results-medium is
+    // a legal shape) -- it is excessive only because the real report it
+    // rides is already green, which is exactly what this new check catches.
+    const forged = merged.replace('<property name="exempt_red_fail" value="0"/>', '<property name="exempt_red_fail" value="3"/>');
+    assert.equal(recorder.recordTestRun([], seams({ xml: forged, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } })), 1);
+    assert.equal(receipt().refusal.step, 'reconcile');
+    assert.match(receipt().refusal.reason, /already green; a nonzero exemption against a green summary is excessive\/mismatched/);
+    assert.deepEqual(calls.prawduct, []);
+  });
+
+  it('an invalid (malformed) exemption contract riding an already-green report refuses, not silently accepted -- the core P2 gap', () => {
+    const smallXml = shardXml('alpha', 1, 0, CASE('a1'));
+    const smallV = suite.requireReport(smallXml, 'small', {});
+    const complementXml = shardXml('watcher', 1, 0, CASE('w1'));
+    const complementV = suite.requireReport(complementXml, 'complement', {});
+    const binding = { workflow_run_id: '1', head: HEAD, mode: 'docs', exempt_red_policy: 'some-other-policy', exempt_red_source: suite.EXEMPTION_SOURCE_NONE, exempt_red_fail: '0', exempt_red_cancelled: '0' };
+    const merged = suite.mergeReports([{ name: 'test-results-small', xml: smallXml, summary: smallV.summary }], { xml: complementXml, summary: complementV.summary }, binding);
+    assert.equal(recorder.recordTestRun([], seams({ xml: merged, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } })), 1);
+    assert.equal(receipt().refusal.step, 'reconcile');
+    assert.match(receipt().refusal.reason, /exemption contract is invalid/);
+    assert.deepEqual(calls.prawduct, []);
+  });
+
+  it('a valid, exactly-zero exemption claim on a green report remains accepted and silent, unaffected by this fix', () => {
+    const xml = realMergedXml({ mode: 'docs' });
+    assert.equal(recorder.recordTestRun([], seams({ xml, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } })), 0, lines.join(''));
+    assert.deepEqual(receipt().exemption, { fail: 0, cancelled: 0 });
+  });
 });

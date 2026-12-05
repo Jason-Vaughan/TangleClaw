@@ -218,6 +218,15 @@ function disagreements(recorded, tally, exemption = { fail: 0, cancelled: 0 }) {
 /** A canonical non-negative decimal integer: no sign, no leading zero except "0" itself. */
 const COUNT_SHAPE = /^(?:0|[1-9][0-9]{0,8})$/;
 
+/** Every raw `<property` element start, self-closing or not -- the backstop's own count. */
+const PROPERTY_START_RE = /<property\b/g;
+/** One `<property ...>` element, attributes in either order, self-closing or not. */
+const PROPERTY_TAG_RE = /<property\b([^>]*)>/g;
+/** The whole attribute blob (after stripping a trailing "/"): zero or more whitespace-led name="value" pairs, nothing else. */
+const PROPERTY_BLOB_RE = /^(?:\s+[a-zA-Z_][a-zA-Z0-9_]*="[^"]*")*\s*$/;
+/** One attribute pair, applied only once the blob is confirmed to be exactly a sequence of these. */
+const PROPERTY_ATTR_RE = /([a-zA-Z_][a-zA-Z0-9_]*)="([^"]*)"/g;
+
 /**
  * @param {string} s
  * @returns {string}
@@ -246,6 +255,18 @@ function escapeRegExp(s) {
  * `local`/`ci` `receipt.mode`, which the caller gates on separately before
  * ever calling this function.
  *
+ * The binding suite legitimately carries many more properties than the 5
+ * exemption fields (repository/head/tree/check/workflow/base/ledger/shard/
+ * complement/read facts -- `suite-evidence.js`'s own `binding` object).
+ * Every `<property>` element is parsed structurally regardless of its
+ * attribute order and regardless of whether its name is one of the 5; an
+ * unrecognized name is tolerated as an uninterpreted binding fact, never
+ * refused. Only the element's own well-formedness (self-closing, exactly
+ * `name`/`value` attributes, no attribute repeated within one element) and
+ * a DUPLICATE decoded name anywhere in the suite (any name, either
+ * attribute order) are refused -- a duplicate is never decidable as to
+ * which copy is real, so it is never silently resolved by picking one.
+ *
  * @param {string} xml - The raw merged report
  * @returns {{present: false}|{present: true, ok: true, policy: string, source: string, fail: number, cancelled: number}|{present: true, ok: false, reason: string}}
  */
@@ -255,13 +276,41 @@ function readExemption(xml) {
   if (suites.length === 0) return { present: false };
   if (suites.length > 1) return { present: true, ok: false, reason: `${suites.length} "${BINDING_SUITE}" testsuites found; which carries the real facts is not decidable` };
   const body = suites[0][1];
-  const propRe = /<property\s+name="([^"]*)"\s+value="([^"]*)"\s*\/>/g;
+
   const props = {};
-  for (const [, rawName, rawValue] of body.matchAll(propRe)) {
-    const name = results.decodeXml(rawName);
+  let recognized = 0;
+  for (const [, rawAttrs] of body.matchAll(PROPERTY_TAG_RE)) {
+    recognized++;
+    const trimmed = rawAttrs.trimEnd();
+    if (!trimmed.endsWith('/')) {
+      return { present: true, ok: false, reason: 'a "<property>" element in the binding suite is not self-closing' };
+    }
+    const blob = trimmed.slice(0, -1);
+    if (!PROPERTY_BLOB_RE.test(blob)) {
+      return { present: true, ok: false, reason: 'a "<property>" element in the binding suite has attributes that are not a clean, double-quoted name="value" list' };
+    }
+    const attrs = {};
+    for (const [, key, value] of blob.matchAll(PROPERTY_ATTR_RE)) {
+      if (key !== 'name' && key !== 'value') {
+        return { present: true, ok: false, reason: `a "<property>" element in the binding suite carries an attribute other than name/value: "${key}"` };
+      }
+      if (Object.hasOwn(attrs, key)) {
+        return { present: true, ok: false, reason: `a "<property>" element in the binding suite repeats its own "${key}" attribute` };
+      }
+      attrs[key] = value;
+    }
+    if (!Object.hasOwn(attrs, 'name') || !Object.hasOwn(attrs, 'value')) {
+      return { present: true, ok: false, reason: 'a "<property>" element in the binding suite is missing its name or value attribute' };
+    }
+    const name = results.decodeXml(attrs.name);
     if (Object.hasOwn(props, name)) return { present: true, ok: false, reason: `the binding suite carries more than one "${name}" property` };
-    props[name] = results.decodeXml(rawValue);
+    props[name] = results.decodeXml(attrs.value);
   }
+  const rawCount = [...body.matchAll(PROPERTY_START_RE)].length;
+  if (rawCount !== recognized) {
+    return { present: true, ok: false, reason: 'the binding suite contains a "<property" occurrence that was not recognized as a well-formed, self-closing element' };
+  }
+
   const required = ['mode', 'exempt_red_policy', 'exempt_red_source', 'exempt_red_fail', 'exempt_red_cancelled'];
   const missing = required.filter((k) => !Object.hasOwn(props, k));
   if (missing.length) return { present: true, ok: false, reason: `the binding suite is missing: ${missing.join(', ')}` };
@@ -279,6 +328,9 @@ function readExemption(xml) {
   }
   if (!COUNT_SHAPE.test(props.exempt_red_fail) || !COUNT_SHAPE.test(props.exempt_red_cancelled)) {
     return { present: true, ok: false, reason: `exempt_red_fail/exempt_red_cancelled are not both canonical non-negative decimal integers: ${JSON.stringify(props.exempt_red_fail)}, ${JSON.stringify(props.exempt_red_cancelled)}` };
+  }
+  if (props.mode === 'docs' && (props.exempt_red_fail !== '0' || props.exempt_red_cancelled !== '0')) {
+    return { present: true, ok: false, reason: `mode is docs but exempt_red_fail/exempt_red_cancelled are not both "0" (${JSON.stringify(props.exempt_red_fail)}, ${JSON.stringify(props.exempt_red_cancelled)}); docs mode has no medium shard and therefore no legitimate nonzero exemption` };
   }
   return {
     present: true, ok: true, policy: props.exempt_red_policy, source: props.exempt_red_source,
@@ -386,28 +438,43 @@ function recordTestRun(argv, io = {}) {
     // that threw before its tests ran) are recomputed independently here
     // from judged's own structured fields, and neither bypasses
     // `judged.problems`, which are never exempt.
+    //
+    // `judged.problems` are NEVER exempt -- checked first and alone, before
+    // anything below ever touches `judged.summary`, which is `null`
+    // precisely when a problem (e.g. no runner summary at all) is what's
+    // wrong, not a count the exemption arithmetic could read.
+    if (judged.problems.length > 0) {
+      throw new Refusal('reconcile', [...judged.problems, ...judged.red].join('; '));
+    }
+    // A present contract is validated unconditionally -- on a GREEN report
+    // too, not only a red one (#3573's own post-merge mistake: a forged or
+    // mismatched claim riding a green report bypassed validation entirely
+    // because it was once read only inside the red branch below).
     let exemption = { fail: 0, cancelled: 0 };
+    let claimed = { present: false };
+    if (receipt.mode === 'ci' && run.status === 0) {
+      claimed = readExemption(rawXml);
+      if (claimed.present && !claimed.ok) {
+        throw new Refusal('reconcile', `the binding suite's exemption contract is invalid: ${claimed.reason}`);
+      }
+    }
+    if (claimed.present) {
+      // Checked before the generic exceeds-the-reconciled-counts check
+      // below: every green summary's fail/cancelled are both 0 by
+      // `reconcile()`'s own contract, so a generic `claimed.fail >
+      // judged.summary.fail` would ALWAYS fire first for any nonzero
+      // claim against a green report, making this branch unreachable if
+      // it ran second -- a nonzero claim against green is its own,
+      // distinctly-worded refusal, not an instance of "exceeds."
+      if (judged.ok && (claimed.fail > 0 || claimed.cancelled > 0)) {
+        throw new Refusal('reconcile', `the binding suite claims an exemption (fail ${claimed.fail}, cancelled ${claimed.cancelled}) but the reconciled report is already green; a nonzero exemption against a green summary is excessive/mismatched`);
+      }
+      if (claimed.fail > judged.summary.fail || claimed.cancelled > judged.summary.cancelled) {
+        throw new Refusal('reconcile', `the binding suite claims an exemption (fail ${claimed.fail}, cancelled ${claimed.cancelled}) exceeding the reconciled counts (fail ${judged.summary.fail}, cancelled ${judged.summary.cancelled})`);
+      }
+      exemption = { fail: claimed.fail, cancelled: claimed.cancelled };
+    }
     if (!judged.ok) {
-      // `judged.problems` are NEVER exempt -- checked first and alone,
-      // before anything below ever touches `judged.summary`, which is
-      // `null` precisely when a problem (e.g. no runner summary at all)
-      // is what's wrong, not a count the exemption arithmetic could read.
-      if (judged.problems.length > 0) {
-        throw new Refusal('reconcile', [...judged.problems, ...judged.red].join('; '));
-      }
-      let claimed = { present: false };
-      if (receipt.mode === 'ci' && run.status === 0) {
-        claimed = readExemption(rawXml);
-        if (claimed.present && !claimed.ok) {
-          throw new Refusal('reconcile', `the binding suite's exemption contract is invalid: ${claimed.reason}`);
-        }
-      }
-      if (claimed.present) {
-        if (claimed.fail > judged.summary.fail || claimed.cancelled > judged.summary.cancelled) {
-          throw new Refusal('reconcile', `the binding suite claims an exemption (fail ${claimed.fail}, cancelled ${claimed.cancelled}) exceeding the reconciled counts (fail ${judged.summary.fail}, cancelled ${judged.summary.cancelled})`);
-        }
-        exemption = { fail: claimed.fail, cancelled: claimed.cancelled };
-      }
       const residualFail = judged.summary.fail - exemption.fail;
       const residualCancelled = judged.summary.cancelled - exemption.cancelled;
       const uncountedFailureElements = judged.tally.failures > 0 && judged.summary.fail + judged.summary.cancelled === 0;
