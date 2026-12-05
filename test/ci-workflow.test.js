@@ -316,12 +316,22 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
   }
 
   /**
-   * Whether `step` is an `actions/checkout` step.
+   * Whether `step` is an `actions/checkout` step -- recognized whether
+   * `uses:` is the step's own first key (`      - uses: ...`, 6-space
+   * marker) or sits at the step's own direct-child level, nested under a
+   * `name:`/`id:` that came first (`        uses: ...`, exactly 8 spaces,
+   * #3593 Critic round 2). Deliberately anchored to those two EXACT
+   * indentations, not `/^\s*uses:/` with no bound: a `uses:` key nested
+   * deeper still (e.g. inside an `env:`/`with:` mapping, where a value
+   * happens to be named `uses` too) sits at 10+ spaces and must never
+   * match -- `withBlockOf`/`runBlockOf` already isolate their OWN target
+   * key this same way, by its real structural position, never by an
+   * unbounded scan of the whole step's text.
    * @param {string} step
    * @returns {boolean}
    */
   function isCheckoutStep(step) {
-    return /^ {6}- uses: actions\/checkout@/.test(step);
+    return /^ {6}- uses:\s*actions\/checkout@/.test(step) || /^ {8}uses:\s*actions\/checkout@/m.test(step);
   }
 
   /**
@@ -865,6 +875,49 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       - run: echo "--base x"
 `, 'unnamed quoted-only'), 'an unnamed step whose --base is entirely quoted must not trigger, even though it is correctly recognized as its own step');
 
+    // #3593 Critic round 2: isCheckoutStep must recognize a name:-first
+    // checkout step (uses: nested at the step's own 8-space child level),
+    // and must NOT recognize a `uses:` key nested deeper still (e.g.
+    // inside env:), even when its value happens to look like a real
+    // checkout action reference.
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-name-first-checkout:
+    steps:
+      - name: Checkout
+        uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'name-first checkout'), 'a name:-first checkout step must still be recognized, and its own fetch-depth: 0 correctly read');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-deeper-nested-uses-is-not-checkout:
+    steps:
+      - name: not a checkout at all
+        env:
+          uses: "actions/checkout@fake"
+        run: echo hi
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'deeper-nested env.uses is not a checkout'), /effective checkout depth of null/,
+      'a uses: key nested inside env: (10 spaces, not the step\'s own 6/8-space key level) must never be read as a real checkout -- effectiveDepth stays null, so the later comparison correctly cannot find any preceding checkout at all');
+
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-depth-zero-alone:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - name: named harmless
+        run: echo hi
+      - run: node x.js --base "$BASE_SHA"
+`, 'depth zero alone'), 'the first comparison alone, correctly preceded by depth 0, must not throw -- proven independently of the second, bad comparison below');
+
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-depth-across-mixed-steps:
     steps:
@@ -879,7 +932,7 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
           fetch-depth: 1
       - run: node y.js --base "$BASE_SHA"
 `, 'depth across mixed steps'), /effective checkout depth of 1/,
-      'effectiveDepth tracking must still correctly carry across a mix of named and unnamed steps: the FIRST comparison (depth 0) must not throw and the SECOND (depth 1) must');
+      'effectiveDepth tracking must still correctly carry across a mix of named and unnamed steps: appending a second, shallow checkout and comparison to the already-proven-safe sequence above must throw on that second one specifically');
 
     // #3593: `test-records` runs `verify-features-index.js --base
     // "$BASE_SHA"`, which needs `git log/diff BASE_SHA...HEAD` -- unresolvable
