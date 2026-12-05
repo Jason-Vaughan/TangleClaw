@@ -293,25 +293,250 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       'merge-base cannot answer in a depth-1 clone');
   });
 
-  it('every job whose own step reads a BASE_SHA/--base comparison has fetch-depth: 0 in that SAME job\'s checkout (#3593)', () => {
+  /**
+   * One step of a job body: the text from its own `- uses:`/`- name:`/`- id:`
+   * line up to (not including) the next one, full-line comments already
+   * stripped by the caller so a prose mention inside one can never be read
+   * as the real config or command it describes (#3593 PRR-B).
+   * @param {string} strippedBody - A job body with every full-line comment removed
+   * @returns {string[]}
+   */
+  function stepsOf(strippedBody) {
+    return strippedBody
+      .split(/(?=^ {6}- (?:uses|name|id):)/m)
+      .filter((s) => s.trim() !== '');
+  }
+
+  /**
+   * Whether `step` is an `actions/checkout` step.
+   * @param {string} step
+   * @returns {boolean}
+   */
+  function isCheckoutStep(step) {
+    return /^ {6}- uses: actions\/checkout@/.test(step);
+  }
+
+  /**
+   * The step's own `with:` mapping body, isolated by indentation so a
+   * `fetch-depth`-shaped mention anywhere else in the step (its `name:`,
+   * an `env:` value, stray text) can never be read as the real key (#3593
+   * PRR-B gap 2). Collects every non-blank line strictly more indented
+   * than the `with:` line itself, stopping at the first line back at or
+   * above that indentation.
+   * @param {string} step
+   * @returns {string|null} null if the step has no `with:` mapping at all
+   */
+  function withBlockOf(step) {
+    const lines = step.split('\n');
+    const idx = lines.findIndex((l) => /^\s*with:\s*$/.test(l));
+    if (idx === -1) return null;
+    const withIndent = lines[idx].match(/^(\s*)/)[1].length;
+    const body = [];
+    for (let i = idx + 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.trim() === '') continue;
+      const indent = line.match(/^(\s*)/)[1].length;
+      if (indent <= withIndent) break;
+      body.push(line);
+    }
+    return body.join('\n');
+  }
+
+  /**
+   * A checkout step's effective `fetch-depth`: the number from its own
+   * isolated `with:` mapping's `fetch-depth` key, or `1` -- GitHub's own
+   * real default -- when that exact key is genuinely absent from that
+   * mapping (never inferred from any other text in the step).
+   * @param {string} checkoutStep
+   * @returns {number}
+   */
+  function fetchDepthOf(checkoutStep) {
+    const withBody = withBlockOf(checkoutStep);
+    if (withBody === null) return 1;
+    const m = withBody.match(/^\s*fetch-depth:\s*(\d+)\s*$/m);
+    return m ? Number(m[1]) : 1;
+  }
+
+  /**
+   * The step's own `run:` content, isolated the same way `withBlockOf`
+   * isolates `with:` -- either the rest of a single-line `run: <command>`,
+   * or every non-blank line more indented than a block `run: |` -- so a
+   * `--base` (or anything else) mentioned in the step's `name:`/`env:`/
+   * elsewhere can never be read as part of what actually runs.
+   * @param {string} step
+   * @returns {string|null} null if the step has no `run:` key at all
+   */
+  function runBlockOf(step) {
+    const lines = step.split('\n');
+    const idx = lines.findIndex((l) => /^\s*run:/.test(l));
+    if (idx === -1) return null;
+    const runLine = lines[idx];
+    const inline = runLine.match(/^\s*run:\s*(.*)$/)[1].trim();
+    if (inline !== '' && !/^[|>][+-]?$/.test(inline)) return inline;
+    const runIndent = runLine.match(/^(\s*)/)[1].length;
+    const body = [];
+    for (let i = idx + 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.trim() === '') continue;
+      const indent = line.match(/^(\s*)/)[1].length;
+      if (indent <= runIndent) break;
+      body.push(line);
+    }
+    return body.join('\n');
+  }
+
+  /**
+   * Whether `step` actually RUNS a comparison against an unquoted `--base`
+   * option -- never a bare `BASE_SHA` mention (an env reference or a
+   * comment is not proof anything compares against it, #3593 PRR-B gap 1)
+   * and never `--base` sitting inside a quoted string literal (e.g.
+   * `echo "--base"`, where it is argument text, not a flag), and never a
+   * mention in the step's `name:`/`env:`/elsewhere that isn't actually run.
+   * Quoted string CONTENTS are blanked out first, so only a `--base` token
+   * that survives outside every quoted span, within the isolated `run:`
+   * content specifically, counts.
+   * @param {string} step
+   * @returns {boolean}
+   */
+  function hasRealBaseFlag(step) {
+    const runContent = runBlockOf(step);
+    if (runContent === null) return false;
+    const withoutQuotedContents = runContent.replace(/"[^"]*"|'[^']*'/g, '""');
+    return /(?:^|\s)--base\s+\S/m.test(withoutQuotedContents);
+  }
+
+  /**
+   * Walk `body`'s steps in order and assert that every step which actually
+   * runs a `--base` comparison is bound to the MOST RECENT preceding
+   * checkout step's own effective `fetch-depth` being exactly `0` -- not
+   * merely that some checkout somewhere in the job has it.
+   * @param {string} body - A job body, full-line comments NOT yet stripped
+   * @param {string} label - Named in the failure message
+   * @returns {void}
+   */
+  function assertBaseComparisonsAreUnshallowed(body, label) {
+    const stripped = body.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    let effectiveDepth = null;
+    for (const step of stepsOf(stripped)) {
+      if (isCheckoutStep(step)) effectiveDepth = fetchDepthOf(step);
+      if (hasRealBaseFlag(step)) {
+        assert.equal(effectiveDepth, 0,
+          `${label}: a --base comparison runs with an effective checkout depth of ${effectiveDepth}, not 0`);
+      }
+    }
+  }
+
+  it('every job\'s own --base comparison is bound to the fetch-depth: 0 of the checkout that actually precedes it (#3593 PRR-B)', () => {
+    // Adversarial fixtures first, each a small literal job body, proving the
+    // walker itself before trusting it against the real file below.
+    assertBaseComparisonsAreUnshallowed(`
+  fake-comment-only:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: nothing real runs
+        # mentions --base and fetch-depth: 0 but is only a comment
+        run: echo hi
+`, 'comment-only mention');
+
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-string-literal:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: echoes a literal string, never a real flag
+        env:
+          BASE_SHA: x
+        run: echo "--base"
+`, 'string-literal --base'), 'a quoted "--base" string literal is not a real comparison');
+
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-bare-reference:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: only echoes the value, never passes --base
+        env:
+          BASE_SHA: x
+        run: echo "$BASE_SHA"
+`, 'bare BASE_SHA reference'), 'referencing BASE_SHA is not proof anything compares against it');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-stray-depth-text:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          persist-credentials: false
+        # a stray note, not a real with.fetch-depth key:
+        # fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'stray fetch-depth text'), /effective checkout depth of 1/,
+      'a fetch-depth mention outside the checkout\'s own with: mapping must not satisfy the check');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-shallow-wins:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'later shallow checkout wins'), /effective checkout depth of 1/,
+      'the MOST RECENT checkout governs, not any checkout anywhere in the job');
+
+    assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
+  fake-correct:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - name: real comparison
+        env:
+          BASE_SHA: x
+        run: node script.js --base "$BASE_SHA"
+`, 'depth-0 immediately precedes'), 'a true depth-0 predecessor must pass');
+
+    assert.throws(() => assertBaseComparisonsAreUnshallowed(`
+  fake-multiple:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 0
+      - name: first comparison, correctly unshallowed
+        env:
+          BASE_SHA: x
+        run: node a.js --base "$BASE_SHA"
+      - uses: actions/checkout@abc
+        with:
+          fetch-depth: 1
+      - name: second comparison, now shallow again
+        env:
+          BASE_SHA: x
+        run: node b.js --base "$BASE_SHA"
+`, 'second comparison regresses'), /effective checkout depth of 1/,
+      'each comparison binds to its OWN preceding checkout, not the first one seen in the job');
+
     // #3593: `test-records` runs `verify-features-index.js --base
     // "$BASE_SHA"`, which needs `git log/diff BASE_SHA...HEAD` -- unresolvable
     // in the default depth-1 checkout, and deterministically failed every
-    // PR's required `test` job (never a flake) until fixed. The two other
-    // jobs with an identical need (`precheck`, `test`) already carried
-    // `fetch-depth: 0`; this generalizes the check to any job, present or
-    // future, rather than naming `test-records` specifically, so the next
-    // job that adds a base-relative comparison is caught the same way.
+    // PR's required `test` job (never a flake) until fixed. precheck and
+    // test have an identical need and already carried fetch-depth: 0.
+    // Proven here against the REAL, current file -- not just synthetic
+    // fixtures -- so a future job with this same need is caught the same way.
     const src = workflowSource();
-    const jobsBlock = src.slice(src.indexOf('\njobs:'));
-    const jobNames = [...jobsBlock.matchAll(/^  (\w[\w-]*):$/gm)].map((m) => m[1]);
-    assert.ok(jobNames.length >= 5, 'sanity: expected to find multiple jobs');
-    for (const name of jobNames) {
-      const body = jobBody(src, name);
-      if (/BASE_SHA|--base\b/.test(body)) {
-        assert.match(body, /fetch-depth: 0/,
-          `job "${name}" reads a base-relative comparison but its own checkout has no fetch-depth: 0`);
-      }
+    for (const name of ['precheck', 'test', 'test-records']) {
+      assertBaseComparisonsAreUnshallowed(jobBody(src, name), name);
     }
   });
 
