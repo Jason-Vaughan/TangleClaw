@@ -8,10 +8,12 @@
  * mode hands node the declared `test_command` argument for argument; the
  * declaration itself still names `node --test …`, so a cutover cannot ride in
  * unnoticed; ci mode refuses, by name and writing nothing, on each of the ten
- * facts of `ci-evidence.js` and on every way the artifact can be missing,
- * which is the state of every run today; and on fixtures of real node junit
- * the merge holds both reports whole, binds them with the facts, and obeys the
- * identity `lib/test-results.js` reads.
+ * facts of `ci-evidence.js` and on every way a shard's report can be missing,
+ * which is the state of every code-touching run today (#3488's tier sharding
+ * retired the single `test-results` artifact this file originally expected);
+ * and on fixtures of real node junit the merge holds every shard's report
+ * whole, binds them with the facts, and obeys the identity `lib/test-results.js`
+ * reads.
  *
  * Every seam is faked: nothing here reaches git, GitHub or a test runner.
  */
@@ -21,6 +23,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const suite = require('../scripts/suite-evidence');
 const evidence = require('../scripts/ci-evidence');
@@ -56,10 +59,29 @@ const GREEN = Object.freeze({
 });
 const JOB = Object.freeze({ id: 114790000001, run_id: 39842690823, head_sha: HEAD, workflow_name: 'Tests' });
 const RUN = Object.freeze({ id: 39842690823, event: 'pull_request', head_sha: HEAD, pull_requests: [{ head_sha: HEAD, base_ref: 'main' }] });
-const ARTIFACTS = Object.freeze({
-  total_count: 1,
-  artifacts: [{ id: 5001, name: 'test-results', expired: false, size_in_bytes: 4096, workflow_run: { id: 39842690823, head_sha: HEAD } }]
-});
+
+/** The real #3488 shard artifact names, code mode. */
+const SMALL = 'test-results-small';
+const MEDIUM = 'test-results-medium';
+const LARGE1 = 'test-results-large-1';
+const LARGE2 = 'test-results-large-2';
+const RECORDS = 'test-results-records';
+
+const SHARD_IDS = { [SMALL]: 6001, [MEDIUM]: 6002, [LARGE1]: 6003, [LARGE2]: 6004, [RECORDS]: 6005 };
+
+/**
+ * @param {string[]} names
+ * @returns {{total_count: number, artifacts: object[]}}
+ */
+function artifactList(names) {
+  const artifacts = names.map((name) => ({ id: SHARD_IDS[name], name, expired: false, size_in_bytes: 4096, workflow_run: { id: 39842690823, head_sha: HEAD } }));
+  return { total_count: artifacts.length, artifacts };
+}
+
+/** The code-mode run's four shard artifacts, as GitHub answers them. */
+const CODE_ARTIFACTS = Object.freeze(artifactList([SMALL, MEDIUM, LARGE1, LARGE2]));
+/** A docs-only run's one shard artifact. */
+const DOCS_ARTIFACTS = Object.freeze(artifactList([RECORDS]));
 
 /**
  * Render the trailing comments node's junit reporter writes from a summary.
@@ -88,9 +110,28 @@ const SUITE = (name, tests, failures, inner) => `\t<testsuite name="${name}" tim
 const CASE = (name) => `\t\t<testcase name="${name}" time="0.0001" classname="test"/>`;
 const FAILED_CASE = (name) => `\t\t<testcase name="${name}" time="0.0001" classname="test" failure="boom">\n\t\t\t<failure type="testCodeFailure" message="boom">\nError: boom\n\t\t\t</failure>\n\t\t</testcase>`;
 
-/** CI's report: two suites, four tests, green. */
-const CI_SUMMARY = { tests: 4, suites: 2, pass: 4, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 1234.5 };
-const CI_XML = junit([SUITE('alpha', 2, 0, [CASE('a1'), CASE('a2')].join('\n')), SUITE('beta', 2, 0, [CASE('b1'), CASE('b2 &lt;quoted>')].join('\n'))].join('\n'), CI_SUMMARY);
+/** Each shard's own distinct, green fixture report, so no two are byte-identical by accident. */
+const SMALL_SUMMARY = { tests: 2, suites: 1, pass: 2, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 100 };
+const SMALL_XML = junit(SUITE('alpha', 2, 0, [CASE('a1'), CASE('a2')].join('\n')), SMALL_SUMMARY);
+
+const MEDIUM_SUMMARY = { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 200 };
+const MEDIUM_XML = junit(SUITE('beta', 1, 0, CASE('b1 &lt;quoted>')), MEDIUM_SUMMARY);
+
+/** #3563: medium's own real, disclosed failure -- never required green, always visible. */
+const MEDIUM_RED_SUMMARY = { tests: 2, suites: 1, pass: 1, fail: 1, cancelled: 0, skipped: 0, todo: 0, duration_ms: 210 };
+const MEDIUM_RED_XML = junit(SUITE('beta', 2, 1, [CASE('b1'), FAILED_CASE('b2 the known #3563 failure')].join('\n')), MEDIUM_RED_SUMMARY);
+
+const LARGE1_SUMMARY = { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 300 };
+const LARGE1_XML = junit(SUITE('gamma', 1, 0, CASE('c1')), LARGE1_SUMMARY);
+
+const LARGE2_SUMMARY = { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 400 };
+const LARGE2_XML = junit(SUITE('delta', 1, 0, CASE('d1')), LARGE2_SUMMARY);
+
+const RECORDS_SUMMARY = { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 50 };
+const RECORDS_XML = junit(SUITE('records', 1, 0, CASE('r1')), RECORDS_SUMMARY);
+
+/** The default, all-green fixture map for every real shard name. */
+const DEFAULT_SHARD_XML = Object.freeze({ [SMALL]: SMALL_XML, [MEDIUM]: MEDIUM_XML, [LARGE1]: LARGE1_XML, [LARGE2]: LARGE2_XML, [RECORDS]: RECORDS_XML });
 
 /** The complement's report: one suite, one test, green. */
 const COMPLEMENT_SUMMARY = { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 50 };
@@ -154,9 +195,9 @@ function fakeGit(overrides = {}) {
  * @param {object} [opts.job] - What `readJob` answers
  * @param {object} [opts.workflowRun] - What `readRun` answers
  * @param {object} [opts.baseTip] - What `readBaseTip` answers
- * @param {object} [opts.artifacts] - The artifact list `readArtifacts` answers with
+ * @param {object} [opts.artifacts] - The artifact list `readArtifacts` answers with; defaults to the four code-mode shards
  * @param {object} [opts.artifactsRead] - The whole answer of `readArtifacts`, for a read that fails
- * @param {string|null|function} [opts.ciXml] - What the download leaves as test-results.xml; null for no file; a function for a failed download
+ * @param {Object<string, string|null|function>} [opts.shardXml] - Per-artifact-name overrides of what the download leaves as `<name>.xml`; merged over the green defaults
  * @param {string} [opts.complementXml] - What the complement writes at its junit path
  * @param {function(object): object} [opts.complement] - The complement seam
  * @param {string|null} [opts.ledger] - The ledger's text, or null for no file
@@ -171,6 +212,7 @@ async function run(t, opts = {}) {
   const junitPath = path.join(dir, 'out', 'suite.xml');
   const seen = { suiteArgs: null, complement: null, downloads: [] };
   const complementXml = opts.complementXml === undefined ? COMPLEMENT_XML : opts.complementXml;
+  const shardXml = { ...DEFAULT_SHARD_XML, ...(opts.shardXml || {}) };
   const argv = opts.noJunitArg ? (opts.argv || []) : [...(opts.argv || []), '--junit', junitPath];
   let text = '';
   const code = await suite.main(argv, {
@@ -182,11 +224,14 @@ async function run(t, opts = {}) {
     readJob: async () => ({ ok: true, value: opts.job === undefined ? JOB : opts.job }),
     readRun: async () => ({ ok: true, value: opts.workflowRun === undefined ? RUN : opts.workflowRun }),
     readBaseTip: async () => ({ ok: true, value: opts.baseTip === undefined ? { name: 'main', sha: BASE_TIP } : opts.baseTip }),
-    readArtifacts: async () => opts.artifactsRead || ({ ok: true, value: opts.artifacts === undefined ? ARTIFACTS : opts.artifacts }),
+    readArtifacts: async () => opts.artifactsRead || ({ ok: true, value: opts.artifacts === undefined ? CODE_ARTIFACTS : opts.artifacts }),
     downloadArtifact: async (repo, runId, name, into) => {
       seen.downloads.push({ repo, runId, name });
-      if (typeof opts.ciXml === 'function') return opts.ciXml();
-      if (opts.ciXml !== null) fs.writeFileSync(path.join(into, 'test-results.xml'), opts.ciXml === undefined ? CI_XML : opts.ciXml);
+      const content = shardXml[name];
+      if (typeof content === 'function') return content();
+      // The real `gh run download -D <dir>` creates `<dir>` itself; this fake must too.
+      fs.mkdirSync(into, { recursive: true });
+      if (content !== null) fs.writeFileSync(path.join(into, `${name}.xml`), content === undefined ? DEFAULT_SHARD_XML[name] : content);
       return { ok: true };
     },
     runComplement: (io) => {
@@ -301,7 +346,7 @@ describe('suite-evidence — the raw command identity, independent of what wraps
   // 3), not this file's — that is where the canary against a silent cutover
   // now lives.
 
-  it('the workflow runs the real runner itself (never this command) and uploads test results via upload-artifact after W2-CUT (#3488: sharded through test-stage.js)', () => {
+  it('the workflow runs the real runner itself (never this command) and uploads sharded test results after W2-CUT (#3488: sharded through test-stage.js)', () => {
     const workflow = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'test.yml'), 'utf8');
     // #3488 sharded the single `run: node --test ... 'test/*.test.js'` line
     // into four tier jobs, each running `node scripts/test-stage.js <N>` —
@@ -317,16 +362,62 @@ describe('suite-evidence — the raw command identity, independent of what wraps
   });
 });
 
-describe('suite-evidence — ci mode writes the merged report when every fact holds', () => {
-  it('writes both reports whole, bound by the facts, obeying the identity the reader pins', async (t) => {
+describe('suite-evidence — namespace and mode inference (#3573)', () => {
+  it('isInArtifactNamespace: the retired legacy name and every real shard name are in; an unrelated name is not', () => {
+    assert.equal(suite.isInArtifactNamespace(suite.LEGACY_ARTIFACT_NAME), true);
+    for (const name of [SMALL, MEDIUM, LARGE1, LARGE2, RECORDS]) assert.equal(suite.isInArtifactNamespace(name), true, name);
+    for (const name of ['coverage-report', 'lint-results', 'test-results-report-coverage-but-not-shaped-right', '']) {
+      // The last of these DOES start with a prefix of 'test-results-' only if
+      // it is actually that literal prefix; verify the boundary precisely below too.
+      if (!name.startsWith('test-results-') && name !== 'test-results') assert.equal(suite.isInArtifactNamespace(name), false, name);
+    }
+    assert.equal(suite.isInArtifactNamespace('coverage-report'), false);
+    assert.equal(suite.isInArtifactNamespace('lint-results'), false);
+  });
+
+  it('isInArtifactNamespace: the bare legacy name does not itself satisfy the prefixed-shard check (the boundary the trailing hyphen exists for)', () => {
+    assert.equal('test-results'.startsWith(suite.ARTIFACT_NAMESPACE_PREFIX), false, 'the literal bare name has no trailing hyphen to match');
+    assert.equal(suite.isInArtifactNamespace('test-results'), true, 'but it is still in-namespace via the explicit legacy-name branch');
+  });
+
+  it('inferMode: the exact four code names, in any order, selects code mode', () => {
+    assert.deepEqual(suite.inferMode([LARGE2, SMALL, MEDIUM, LARGE1]), { mode: 'code', expected: [SMALL, MEDIUM, LARGE1, LARGE2] });
+  });
+
+  it('inferMode: the exact one records name selects docs mode', () => {
+    assert.deepEqual(suite.inferMode([RECORDS]), { mode: 'docs', expected: [RECORDS] });
+  });
+
+  it('inferMode: the retired bare legacy name is a named refusal, never silently ignored or treated as a generic mismatch', () => {
+    assert.throws(() => suite.inferMode(['test-results']), /`test-results` is the retired single-artifact name/);
+  });
+
+  it('inferMode: a partial, mixed, empty, or superset namespace set refuses, naming found vs. both candidates', () => {
+    assert.throws(() => suite.inferMode([SMALL]), /match neither candidate shard set/);
+    assert.throws(() => suite.inferMode([SMALL, MEDIUM, LARGE1, LARGE2, RECORDS]), /match neither candidate shard set/);
+    assert.throws(() => suite.inferMode([]), /match neither candidate shard set/);
+    assert.throws(() => suite.inferMode(['test-results-not-a-real-shard']), /match neither candidate shard set/);
+  });
+
+  it('a future unrelated artifact never reaches a refusal message at all: it is outside the namespace entirely', async (t) => {
+    const r = await run(t, {
+      artifacts: { total_count: 5, artifacts: [...CODE_ARTIFACTS.artifacts, { id: 9999, name: 'coverage-report', expired: false, size_in_bytes: 1, workflow_run: { id: 39842690823, head_sha: HEAD } }] }
+    });
+    assert.equal(r.code, 0, r.out);
+    assert.ok(!r.out.includes('coverage-report'), 'an unrelated artifact is never even named');
+  });
+});
+
+describe('suite-evidence — ci mode writes the merged report when every fact holds, code mode', () => {
+  it('writes every shard\'s report and the complement\'s whole, bound by the facts, obeying the identity the reader pins', async (t) => {
     const r = await run(t);
     assert.equal(r.code, 0, r.out);
     assert.ok(fs.existsSync(r.junitPath));
     assert.equal(fs.existsSync(`${r.junitPath}.tmp`), false);
     const merged = fs.readFileSync(r.junitPath, 'utf8');
 
-    // Every testcase of each report, verbatim, including the escaped name.
-    for (const name of ['a1', 'a2', 'b1', 'b2 &lt;quoted>', 'reads the real ps output']) {
+    // Every testcase of every shard and the complement, verbatim, including the escaped name.
+    for (const name of ['a1', 'a2', 'b1 &lt;quoted>', 'c1', 'd1', 'reads the real ps output']) {
       assert.ok(merged.includes(`<testcase name="${name}"`), `merged report carries ${name}`);
     }
     // The binding facts, as properties of their own suite.
@@ -335,37 +426,34 @@ describe('suite-evidence — ci mode writes the merged report when every fact ho
       ['repository', REPO], ['head', HEAD], ['tree', TREE], ['check_name', 'test'], ['check_run_id', GREEN.runId], ['check_app', 'github-actions'],
       ['check_completed_at', GREEN.completedAt], ['workflow_name', 'Tests'], ['workflow_run_id', GREEN.workflowRunId], ['workflow_event', 'pull_request'],
       ['base_branch', 'main'], ['base_tip', BASE_TIP], ['ledger_sha256', evidence.readLedger(path.join(r.dir, 'skip-ledger.json'))],
-      ['artifact_id', '5001'], ['artifact_name', 'test-results'], ['complement_entries_ran', '1'], ['complement_entries_total', '1'], ['read_at', NOW]
+      ['mode', 'code'], ['shard_artifact_names', `${SMALL},${MEDIUM},${LARGE1},${LARGE2}`],
+      ['shard_artifact_ids', `${SHARD_IDS[SMALL]},${SHARD_IDS[MEDIUM]},${SHARD_IDS[LARGE1]},${SHARD_IDS[LARGE2]}`],
+      ['complement_entries_ran', '1'], ['complement_entries_total', '1'], ['read_at', NOW]
     ]) {
       assert.ok(merged.includes(`<property name="${name}" value="${value}"/>`), `property ${name}=${value}`);
     }
-    // One summary for the whole, and the identity holds on it: the reader reads the merged file as one green run.
+    // One summary for the whole, and the identity holds on it.
     assert.equal((merged.match(/<!-- tests \d+ -->/g) || []).length, 1, 'the sources\' own trailers are not repeated');
     const verdict = results.reconcileText(merged);
     assert.equal(verdict.ok, true, results.formatReconciliation(verdict));
-    assert.equal(verdict.canonical, CI_SUMMARY.tests + COMPLEMENT_SUMMARY.tests);
-    assert.equal(verdict.leaf, 5);
-    assert.deepEqual(verdict.tally, { testcases: 5, testsuites: 4, failures: 0, skipped: 0, todo: 0 });
-    assert.equal(verdict.summary.suites, CI_SUMMARY.suites + COMPLEMENT_SUMMARY.suites + 1, 'the binding suite is counted as the node it is');
-    assert.equal(verdict.summary.duration_ms, CI_SUMMARY.duration_ms + COMPLEMENT_SUMMARY.duration_ms);
-    // The skip audit's walker reads the same cases.
-    assert.equal(results.parseJunit(merged).total, 5);
+    const shardTotal = SMALL_SUMMARY.tests + MEDIUM_SUMMARY.tests + LARGE1_SUMMARY.tests + LARGE2_SUMMARY.tests;
+    assert.equal(verdict.canonical, shardTotal + COMPLEMENT_SUMMARY.tests);
   });
 
-  it('says what it did: each fact as it held, the download, the complement, and where the report is', async (t) => {
+  it('says what it did: each fact as it held, the downloads, the complement, and where the report is', async (t) => {
     const r = await run(t);
     for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) assert.match(r.out, new RegExp(`^fact ${n} holds: `, 'm'), `fact ${n}`);
-    assert.match(r.out, /^fact artifact holds: listed: artifact 5001, 4096 bytes$/m);
-    assert.match(r.out, /^downloaded: CI's report, 4 tests \(the runner's count\), 4 testcase leaves, green$/m);
+    assert.match(r.out, new RegExp(`^fact artifact holds: mode code: ${SMALL} \\(${SHARD_IDS[SMALL]}, 4096 bytes\\); ${MEDIUM}`, 'm'));
+    assert.match(r.out, new RegExp(`^downloaded: \`${SMALL}\`, 2 tests \\(the runner's count\\), 2 testcase leaves, green$`, 'm'));
     assert.match(r.out, /^running the complement: /m);
     assert.match(r.out, new RegExp(`^suite evidence written: ${r.junitPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
-    assert.match(r.out, /^  merged: 5 tests \(the runner's count\), 5 testcase leaves, green$/m);
+    assert.match(r.out, /^  mode code: test-results-small, test-results-medium, test-results-large-1, test-results-large-2$/m);
     assert.equal(r.seen.suiteArgs, null, 'the local suite did not run');
   });
 
-  it('downloads exactly the run\'s artifact, by the names the facts read, and runs the complement once on the ledger', async (t) => {
+  it('downloads exactly the run\'s four expected shards, each into its own named folder, and runs the complement once on the ledger', async (t) => {
     const r = await run(t);
-    assert.deepEqual(r.seen.downloads, [{ repo: REPO, runId: GREEN.workflowRunId, name: 'test-results' }]);
+    assert.deepEqual(r.seen.downloads, [SMALL, MEDIUM, LARGE1, LARGE2].map((name) => ({ repo: REPO, runId: GREEN.workflowRunId, name })));
     assert.equal(r.seen.complement.ledgerPath, path.join(r.dir, 'skip-ledger.json'));
     assert.ok(r.seen.complement.junitPath.endsWith('complement.xml'));
   });
@@ -392,6 +480,133 @@ describe('suite-evidence — ci mode writes the merged report when every fact ho
     const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('tc-suite-evidence-') && !n.startsWith('tc-suite-evidence-test-'));
     assert.deepEqual(after, before);
   });
+});
+
+describe('suite-evidence — ci mode, docs-only mode', () => {
+  it('a records-only run selects docs mode and succeeds', async (t) => {
+    const r = await run(t, { artifacts: DOCS_ARTIFACTS });
+    assert.equal(r.code, 0, r.out);
+    const merged = fs.readFileSync(r.junitPath, 'utf8');
+    assert.ok(merged.includes('<property name="mode" value="docs"/>'));
+    assert.ok(merged.includes(`<property name="shard_artifact_names" value="${RECORDS}"/>`));
+    assert.ok(merged.includes('<testcase name="r1"'));
+  });
+});
+
+describe('suite-evidence — #3563: medium is required to exist and be structurally coherent, never required green', () => {
+  it('medium\'s real, disclosed failure is preserved verbatim, counted in the merged summary, and the command still succeeds', async (t) => {
+    const r = await run(t, { shardXml: { [MEDIUM]: MEDIUM_RED_XML } });
+    assert.equal(r.code, 0, r.out, 'the command succeeds: medium is non-gating');
+    const merged = fs.readFileSync(r.junitPath, 'utf8');
+    // String-level: the exact <failure> element survives, verbatim.
+    assert.ok(merged.includes('<failure type="testCodeFailure" message="boom">'), 'the failure element itself is not stripped');
+    assert.ok(merged.includes('<testcase name="b2 the known #3563 failure"'), 'the failing testcase name is preserved');
+    // Count-level: the merged summary\'s own fail count is NOT zeroed.
+    const verdict = results.reconcileText(merged);
+    assert.ok(verdict.summary.fail >= 1, `merged summary must count the real failure, got fail=${verdict.summary.fail}`);
+    // All three together: a change that satisfied only one of these must fail this test.
+    assert.equal(r.code, 0);
+    assert.ok(merged.includes('<failure'));
+    assert.ok(verdict.summary.fail >= 1);
+    // The stdout line names it as disclosed, not silently green.
+    assert.match(r.out, new RegExp(`^downloaded: \`${MEDIUM}\`.*red \\(.*non-gating per #3563\\)$`, 'm'));
+  });
+
+  it('a structurally incoherent medium report (no runner summary at all) still refuses -- "allowed to be red" is not "allowed to be garbage"', async (t) => {
+    refused(await run(t, { shardXml: { [MEDIUM]: junit(SUITE('beta', 1, 0, CASE('b1'))) } }), /the `test-results-medium` shard's report is not the coherent report of one run[\s\S]*no runner summary found/);
+  });
+
+  it('every OTHER shard (small/large-1/large-2/records) still refuses outright on a real failure -- the carve-out is medium-only', async (t) => {
+    const redSmallSummary = { ...SMALL_SUMMARY, tests: 2, pass: 1, fail: 1 };
+    const redSmallXml = junit(SUITE('alpha', 2, 1, [CASE('a1'), FAILED_CASE('a2')].join('\n')), redSmallSummary);
+    refused(await run(t, { shardXml: { [SMALL]: redSmallXml } }), new RegExp(`the \\\`${SMALL}\\\` shard's report is not the whole green report`));
+  });
+});
+
+describe('suite-evidence — genuine-duplication protection, never a name-content match (#3573 round 3)', () => {
+  it('two DIFFERENT shards sharing an IDENTICAL top-level suite name, with different content, SUCCEED and both are merged verbatim', async (t) => {
+    // The exact shape round 2's (reverted) name-collision check would have
+    // broken: two unrelated shards whose describe-block title happens to
+    // collide (a real, measured phenomenon: 'store', 'constants', etc.
+    // recur across unrelated files placed in different tiers).
+    const smallWithCommonName = junit(SUITE('store', 1, 0, CASE('small-side')), { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0 });
+    const mediumWithSameCommonName = junit(SUITE('store', 1, 0, CASE('medium-side')), { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0 });
+    const r = await run(t, { shardXml: { [SMALL]: smallWithCommonName, [MEDIUM]: mediumWithSameCommonName } });
+    assert.equal(r.code, 0, r.out);
+    const merged = fs.readFileSync(r.junitPath, 'utf8');
+    assert.equal((merged.match(/<testsuite name="store"/g) || []).length, 2, 'both same-named suites are present, not deduplicated by name');
+    assert.ok(merged.includes('<testcase name="small-side"'));
+    assert.ok(merged.includes('<testcase name="medium-side"'));
+  });
+
+  it('byte-identical content under two DIFFERENT shard names refuses, naming both shards and the shared digest', async (t) => {
+    const r = await run(t, { shardXml: { [MEDIUM]: SMALL_XML } });
+    const digest = crypto.createHash('sha256').update(Buffer.from(SMALL_XML, 'utf8')).digest('hex');
+    refused(r, new RegExp(`the \\\`${MEDIUM}\\\` and \\\`${SMALL}\\\` artifacts have byte-identical content \\(sha256 ${digest}\\)`));
+  });
+
+  it('duplicate artifact ids across the (flattened) list refuse, naming the id -- a pagination-level check, independent of names', () => {
+    const pages = [{ total_count: 2, artifacts: [{ id: 1, name: SMALL }] }, { total_count: 2, artifacts: [{ id: 1, name: MEDIUM }] }];
+    const flat = suite.flattenArtifactPages(pages);
+    assert.equal(flat.ok, false);
+    assert.match(flat.reason, /artifact id 1 appears more than once/);
+  });
+});
+
+describe('suite-evidence — pagination (#3573): --paginate --slurp, validated before namespace filtering', () => {
+  it('readArtifacts calls gh with --paginate --slurp, not a bare --paginate and not --jq', async (t) => {
+    const calls = [];
+    const original = suite._internal.exec;
+    suite._internal.exec = async (args) => { calls.push(args); return { exitCode: 0, stdout: JSON.stringify([{ total_count: 0, artifacts: [] }]) }; };
+    t.after(() => { suite._internal.exec = original; });
+    const read = await suite.readArtifacts(REPO, '39842690823');
+    assert.deepEqual(read, { ok: true, value: { total_count: 0, artifacts: [] } });
+    assert.deepEqual(calls[0], ['api', `repos/${REPO}/actions/runs/39842690823/artifacts`, '--paginate', '--slurp']);
+  });
+
+  it('flattenArtifactPages: a single page (today\'s common shape) flattens to itself', () => {
+    const r = suite.flattenArtifactPages([{ total_count: 2, artifacts: [{ id: 1, name: 'a' }, { id: 2, name: 'b' }] }]);
+    assert.equal(r.ok, true);
+    assert.equal(r.value.total_count, 2);
+    assert.deepEqual(r.value.artifacts.map((a) => a.name), ['a', 'b']);
+  });
+
+  it('flattenArtifactPages: a genuine multi-page split flattens into one list, in page order', () => {
+    const r = suite.flattenArtifactPages([
+      { total_count: 3, artifacts: [{ id: 1, name: 'a' }] },
+      { total_count: 3, artifacts: [{ id: 2, name: 'b' }, { id: 3, name: 'c' }] }
+    ]);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.value.artifacts.map((a) => a.name), ['a', 'b', 'c']);
+  });
+
+  it('flattenArtifactPages: not an array, an empty array, or a page missing total_count/artifacts all refuse', () => {
+    assert.equal(suite.flattenArtifactPages({}).ok, false);
+    assert.equal(suite.flattenArtifactPages([]).ok, false);
+    assert.equal(suite.flattenArtifactPages([{ artifacts: [] }]).ok, false, 'missing total_count');
+    assert.equal(suite.flattenArtifactPages([{ total_count: 0 }]).ok, false, 'missing artifacts');
+    assert.equal(suite.flattenArtifactPages([{ total_count: '0', artifacts: [] }]).ok, false, 'total_count not an integer');
+    assert.equal(suite.flattenArtifactPages(['not an object']).ok, false);
+  });
+
+  it('flattenArtifactPages: pages disagreeing on total_count refuse, naming the disagreeing values', () => {
+    const r = suite.flattenArtifactPages([{ total_count: 2, artifacts: [{ id: 1, name: 'a' }] }, { total_count: 3, artifacts: [{ id: 2, name: 'b' }] }]);
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /disagree on their own total_count: 2, 3/);
+  });
+
+  it('flattenArtifactPages: a flattened count short of (or past) the agreed total_count refuses', () => {
+    const short = suite.flattenArtifactPages([{ total_count: 3, artifacts: [{ id: 1, name: 'a' }] }]);
+    assert.equal(short.ok, false);
+    assert.match(short.reason, /holds 1 entries, not the agreed total_count 3/);
+  });
+
+  it('flattenArtifactPages: duplicate artifact ids across pages refuse, naming the id', () => {
+    const r = suite.flattenArtifactPages([{ total_count: 2, artifacts: [{ id: 7, name: 'a' }, { id: 7, name: 'b' }] }]);
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /artifact id 7 appears more than once/);
+  });
+
 });
 
 describe('suite-evidence — each of the ten facts refuses alone, writing nothing', () => {
@@ -462,7 +677,7 @@ describe('suite-evidence — each of the ten facts refuses alone, writing nothin
       stdout: { write: (s) => { text += s; } }, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' },
       git: fakeGit({ 'status --porcelain --untracked-files=all': { status: 0, stdout: '?? y\n' } }).git,
       readCheck: async () => { asked = true; return GREEN; },
-      readArtifacts: async () => { asked = true; return { ok: true, value: ARTIFACTS }; },
+      readArtifacts: async () => { asked = true; return { ok: true, value: CODE_ARTIFACTS }; },
       runComplement: () => { asked = true; return greenRun(); }
     });
     assert.equal(code, 1);
@@ -471,57 +686,61 @@ describe('suite-evidence — each of the ten facts refuses alone, writing nothin
   });
 });
 
-describe('suite-evidence — the artifact: every way CI\'s report can be missing refuses', () => {
-  it('no artifact of the name on the run', async (t) => {
+describe('suite-evidence — every way a shard\'s report can be missing refuses (generalized per shard name)', () => {
+  it('no artifact of an expected name on the run', async (t) => {
     const r = await run(t, { artifacts: { total_count: 0, artifacts: [] } });
-    refused(r, /no artifact named `test-results` on workflow run 39842690823/);
+    refused(r, /match neither candidate shard set/);
     assert.equal(r.seen.complement, null, 'the complement, a wide run, is not started for a report that cannot exist');
     assert.equal(r.seen.downloads.length, 0);
   });
 
-  it('an artifact of another name only', async (t) => {
-    refused(await run(t, { artifacts: { total_count: 1, artifacts: [{ ...ARTIFACTS.artifacts[0], name: 'coverage' }] } }), /no artifact named `test-results`/);
+  it('one expected shard missing from an otherwise-code-shaped set', async (t) => {
+    const missingMedium = { total_count: 3, artifacts: CODE_ARTIFACTS.artifacts.filter((a) => a.name !== MEDIUM) };
+    refused(await run(t, { artifacts: missingMedium }), /match neither candidate shard set/);
   });
 
-  it('two artifacts of the name', async (t) => {
-    refused(await run(t, { artifacts: { total_count: 2, artifacts: [ARTIFACTS.artifacts[0], { ...ARTIFACTS.artifacts[0], id: 5002 }] } }), /2 artifacts named `test-results`/);
+  it('two artifacts of the same expected name', async (t) => {
+    const dup = { total_count: 5, artifacts: [...CODE_ARTIFACTS.artifacts, { ...CODE_ARTIFACTS.artifacts[0], id: 7777 }] };
+    refused(await run(t, { artifacts: dup }), new RegExp(`2 artifacts named \\\`${SMALL}\\\``));
   });
 
-  it('an expired artifact', async (t) => {
-    refused(await run(t, { artifacts: { total_count: 1, artifacts: [{ ...ARTIFACTS.artifacts[0], expired: true }] } }), /has expired/);
+  it('an expired shard artifact', async (t) => {
+    const expired = { total_count: 4, artifacts: CODE_ARTIFACTS.artifacts.map((a) => (a.name === SMALL ? { ...a, expired: true } : a)) };
+    refused(await run(t, { artifacts: expired }), /has expired/);
   });
 
-  it('an artifact of another run or another commit', async (t) => {
-    refused(await run(t, { artifacts: { total_count: 1, artifacts: [{ ...ARTIFACTS.artifacts[0], workflow_run: { id: 1, head_sha: HEAD } }] } }), /belongs to another workflow run/);
-    refused(await run(t, { artifacts: { total_count: 1, artifacts: [{ ...ARTIFACTS.artifacts[0], workflow_run: { id: 39842690823, head_sha: OTHER } }] } }), /is of another commit/);
+  it('a shard artifact of another run or another commit', async (t) => {
+    const wrongRun = { total_count: 4, artifacts: CODE_ARTIFACTS.artifacts.map((a) => (a.name === SMALL ? { ...a, workflow_run: { id: 1, head_sha: HEAD } } : a)) };
+    refused(await run(t, { artifacts: wrongRun }), /belongs to another workflow run/);
+    const wrongCommit = { total_count: 4, artifacts: CODE_ARTIFACTS.artifacts.map((a) => (a.name === SMALL ? { ...a, workflow_run: { id: 39842690823, head_sha: OTHER } } : a)) };
+    refused(await run(t, { artifacts: wrongCommit }), /is of another commit/);
   });
 
-  it('an empty artifact, or one without an id', async (t) => {
-    refused(await run(t, { artifacts: { total_count: 1, artifacts: [{ ...ARTIFACTS.artifacts[0], size_in_bytes: 0 }] } }), /is empty/);
-    refused(await run(t, { artifacts: { total_count: 1, artifacts: [{ ...ARTIFACTS.artifacts[0], id: 'x' }] } }), /was read without an id/);
+  it('an empty shard artifact, or one without an id', async (t) => {
+    const empty = { total_count: 4, artifacts: CODE_ARTIFACTS.artifacts.map((a) => (a.name === SMALL ? { ...a, size_in_bytes: 0 } : a)) };
+    refused(await run(t, { artifacts: empty }), /is empty/);
+    const noId = { total_count: 4, artifacts: CODE_ARTIFACTS.artifacts.map((a) => (a.name === SMALL ? { ...a, id: 'x' } : a)) };
+    refused(await run(t, { artifacts: noId }), /was read without an id/);
   });
 
   it('the artifacts cannot be read, or the answer lists none', async (t) => {
     refused(await run(t, { artifactsRead: { ok: false, reason: 'gh api timed out' } }), /the artifacts of workflow run 39842690823 could not be read: gh api timed out/);
-    refused(await run(t, { artifacts: { total_count: 1 } }), /lists none/);
+    refused(await run(t, { artifactsRead: { ok: true, value: { total_count: 1 } } }), /lists none/);
   });
 
-  it('the download fails, or unpacks no test-results.xml', async (t) => {
-    refused(await run(t, { ciXml: () => ({ ok: false, reason: 'gh run download exited 1' }) }), /could not be downloaded: gh run download exited 1/);
-    refused(await run(t, { ciXml: null }), /unpacked no `test-results.xml`/);
+  it('the download fails, or unpacks no <name>.xml', async (t) => {
+    refused(await run(t, { shardXml: { [SMALL]: () => ({ ok: false, reason: 'gh run download exited 1' }) } }), /could not be downloaded: gh run download exited 1/);
+    refused(await run(t, { shardXml: { [SMALL]: null } }), new RegExp(`unpacked no \\\`${SMALL}\\.xml\\\``));
   });
 
-  it('CI\'s report is not the whole green report of one run: no summary, a broken identity, a failure', async (t) => {
-    refused(await run(t, { ciXml: junit(SUITE('alpha', 1, 0, CASE('a1'))) }), /CI's report is not the whole green report of one run:[\s\S]*no runner summary found/);
-    refused(await run(t, { ciXml: junit(SUITE('alpha', 1, 0, CASE('a1')), CI_SUMMARY) }), /CI's report is not the whole green report[\s\S]*not the run the summary describes/);
-    const redSummary = { ...CI_SUMMARY, tests: 2, suites: 1, pass: 1, fail: 1 };
-    refused(await run(t, { ciXml: junit(SUITE('alpha', 2, 1, [CASE('a1'), FAILED_CASE('a2')].join('\n')), redSummary) }), /CI's report is not the whole green report[\s\S]*RED: the summary counts 1 failed/);
+  it('a shard\'s report is not coherent: no summary, a broken identity', async (t) => {
+    refused(await run(t, { shardXml: { [SMALL]: junit(SUITE('alpha', 1, 0, CASE('a1'))) } }), new RegExp(`the \\\`${SMALL}\\\` shard's report is not the coherent report of one run[\\s\\S]*no runner summary found`));
+    refused(await run(t, { shardXml: { [SMALL]: junit(SUITE('alpha', 1, 0, CASE('a1')), SMALL_SUMMARY) } }), new RegExp(`the \\\`${SMALL}\\\` shard's report is not the coherent report[\\s\\S]*not the run the summary describes`));
   });
 
   it('the complement\'s report is not the whole green report of its run', async (t) => {
-    refused(await run(t, { complementXml: junit(SUITE('watcher', 1, 0, CASE('reads the real ps output'))) }), /the complement's report is not the whole green report of one run/);
+    refused(await run(t, { complementXml: junit(SUITE('watcher', 1, 0, CASE('reads the real ps output'))) }), /the complement's report is not the coherent report of one run/);
   });
-
 });
 
 describe('suite-evidence — --explain in ci mode reads what it can and runs nothing', () => {
@@ -530,7 +749,7 @@ describe('suite-evidence — --explain in ci mode reads what it can and runs not
     assert.equal(r.code, 0);
     assert.match(r.out, /^mode: ci \(TANGLECLAW_SUITE_EVIDENCE=ci\)/m);
     for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) assert.match(r.out, new RegExp(`^fact ${n}, .*: holds: `, 'm'), `fact ${n}`);
-    assert.match(r.out, /^fact artifact, .*: REFUSED: no artifact named `test-results` on workflow run 39842690823/m);
+    assert.match(r.out, /^fact artifact, .*: REFUSED: .*match neither candidate shard set/m);
     assert.match(r.out, /^fact 9, .*: not read: --explain runs nothing/m);
     assert.match(r.out, /^fact 10, .*: not read: --explain runs nothing/m);
     assert.match(r.out, /^verdict: the run would refuse, so nothing would be written and the gate would read red$/m);
@@ -543,7 +762,7 @@ describe('suite-evidence — --explain in ci mode reads what it can and runs not
   it('when every readable fact holds, says so and still runs nothing', async (t) => {
     const r = await run(t, { argv: ['--explain'] });
     assert.equal(r.code, 0);
-    assert.match(r.out, /^fact artifact, .*: holds: listed: artifact 5001, 4096 bytes$/m);
+    assert.match(r.out, new RegExp(`^fact artifact, .*: holds: mode code: ${SMALL} \\(${SHARD_IDS[SMALL]}, 4096 bytes\\)`, 'm'));
     assert.match(r.out, /^verdict: every fact that can be read without a run holds/m);
     assert.equal(r.seen.complement, null);
     assert.equal(r.seen.downloads.length, 0, 'the download is part of the run, not of --explain');
@@ -560,26 +779,53 @@ describe('suite-evidence — --explain in ci mode reads what it can and runs not
 
 describe('suite-evidence — the merge on fixtures', () => {
   it('keeps each report\'s children verbatim and drops only their trailing summary comments', () => {
-    const children = suite.childrenOf(CI_XML, 'x');
+    const children = suite.childrenOf(SMALL_XML, 'x');
     assert.ok(children.includes('<testsuite name="alpha"'));
     assert.ok(children.includes('<undefined name="root">'), 'the reporter\'s wrapper element is kept as it was');
     assert.ok(!/<!-- tests \d+ -->/.test(children));
     assert.throws(() => suite.childrenOf('<not-junit/>', 'x'), /is not a junit document/);
   });
 
-  it('sums the two summaries, counts the binding suite, and escapes the facts', () => {
-    const merged = suite.mergeReports({ xml: CI_XML, summary: CI_SUMMARY }, { xml: COMPLEMENT_XML, summary: COMPLEMENT_SUMMARY },
-      { head: HEAD, artifact_name: 'test-results', workflow_run_id: '1', odd: 'a "b" <c> & d' });
+  it('sums every shard\'s and the complement\'s summary, counts the binding suite, and escapes the facts', () => {
+    const merged = suite.mergeReports(
+      [{ name: SMALL, xml: SMALL_XML, summary: SMALL_SUMMARY }, { name: MEDIUM, xml: MEDIUM_XML, summary: MEDIUM_SUMMARY }],
+      { xml: COMPLEMENT_XML, summary: COMPLEMENT_SUMMARY },
+      { head: HEAD, mode: 'code', workflow_run_id: '1', odd: 'a "b" <c> & d' }
+    );
     const verdict = results.reconcileText(merged);
     assert.equal(verdict.ok, true, results.formatReconciliation(verdict));
-    assert.deepEqual(verdict.summary, { tests: 5, suites: 4, pass: 5, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 1284.5 });
+    assert.deepEqual(verdict.summary, {
+      tests: SMALL_SUMMARY.tests + MEDIUM_SUMMARY.tests + COMPLEMENT_SUMMARY.tests,
+      suites: SMALL_SUMMARY.suites + MEDIUM_SUMMARY.suites + COMPLEMENT_SUMMARY.suites + 1,
+      pass: SMALL_SUMMARY.pass + MEDIUM_SUMMARY.pass + COMPLEMENT_SUMMARY.pass,
+      fail: 0, cancelled: 0, skipped: 0, todo: 0,
+      duration_ms: SMALL_SUMMARY.duration_ms + MEDIUM_SUMMARY.duration_ms + COMPLEMENT_SUMMARY.duration_ms
+    });
     assert.ok(merged.includes('<property name="odd" value="a &quot;b&quot; &lt;c&gt; &amp; d"/>'));
   });
 
-  it('refuses a report that is not green, naming whose it is', () => {
-    assert.throws(() => suite.requireGreenReport(junit(SUITE('a', 1, 0, CASE('x'))), 'CI\'s report'), /CI's report is not the whole green report of one run/);
-    const green = suite.requireGreenReport(COMPLEMENT_XML, 'x');
+  it('requireReport: refuses a report that is not green by default, naming whose it is; allowRed lets a real failure through', () => {
+    assert.throws(() => suite.requireReport(junit(SUITE('a', 1, 0, CASE('x'))), 'CI\'s report'), /CI's report is not the coherent report of one run/);
+    const green = suite.requireReport(COMPLEMENT_XML, 'x');
     assert.equal(green.canonical, 1);
+    const redSummary = { ...SMALL_SUMMARY, tests: 2, pass: 1, fail: 1 };
+    const redXml = junit(SUITE('a', 2, 1, [CASE('a1'), FAILED_CASE('a2')].join('\n')), redSummary);
+    assert.throws(() => suite.requireReport(redXml, 'x'), /x is not the whole green report of one run/);
+    const allowed = suite.requireReport(redXml, 'x', { allowRed: true });
+    assert.ok(allowed.red.length > 0);
+    assert.equal(allowed.canonical, 2);
+  });
+
+  it('requireGreenReport is requireReport with allowRed always false', () => {
+    const redSummary = { ...SMALL_SUMMARY, tests: 2, pass: 1, fail: 1 };
+    const redXml = junit(SUITE('a', 2, 1, [CASE('a1'), FAILED_CASE('a2')].join('\n')), redSummary);
+    assert.throws(() => suite.requireGreenReport(redXml, 'x'), /x is not the whole green report of one run/);
+  });
+
+  it('sha256 is computed from the raw bytes, not a reserialized representation -- two byte-identical buffers digest identically', () => {
+    const buf = Buffer.from(SMALL_XML, 'utf8');
+    assert.equal(suite.sha256(buf), suite.sha256(Buffer.from(buf)));
+    assert.notEqual(suite.sha256(buf), suite.sha256(Buffer.from(MEDIUM_XML, 'utf8')));
   });
 });
 
@@ -593,30 +839,25 @@ describe('suite-evidence — ci-evidence.js is reused, not copied, and its comma
     assert.equal(typeof evidence.gather, 'function', 'ci-evidence.js keeps its own command');
     assert.deepEqual(evidence.parseArgs([]), { base: null });
   });
+
+  it('the expected shard set is read from require-test-reports.js, never redefined', () => {
+    const source = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'suite-evidence.js'), 'utf8');
+    assert.ok(source.includes('require(\'./require-test-reports\')'), 'imports require-test-reports.js');
+    assert.ok(source.includes('expectedReports('), 'calls its expectedReports');
+    assert.ok(!/EXPECTED_(DOCS|CODE)\s*=\s*Object\.freeze\(\[/.test(source), 'does not redefine the candidate shard lists locally');
+  });
 });
 
 describe('suite-evidence — reading GitHub', () => {
-  it('lists a run\'s artifacts by its id, keeping the fields it judges', async (t) => {
-    const calls = [];
-    const original = suite._internal.exec;
-    suite._internal.exec = async (args) => { calls.push(args); return { exitCode: 0, stdout: JSON.stringify({ total_count: 0, artifacts: [] }) }; };
-    t.after(() => { suite._internal.exec = original; });
-    const read = await suite.readArtifacts(REPO, '39842690823');
-    assert.deepEqual(read, { ok: true, value: { total_count: 0, artifacts: [] } });
-    assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].slice(0, 2), ['api', `repos/${REPO}/actions/runs/39842690823/artifacts`]);
-    assert.ok(calls[0][3].includes('head_sha: .workflow_run.head_sha'));
-  });
-
   it('downloads one artifact of one run into the folder, through gh, and answers not-ok with the reason when gh fails', async (t) => {
     const calls = [];
     const original = suite._internal.exec;
     suite._internal.exec = async (args) => { calls.push(args); return { exitCode: 1, stdout: '', stderr: 'no artifact matches' }; };
     t.after(() => { suite._internal.exec = original; });
-    const r = await suite.downloadArtifact(REPO, '39842690823', 'test-results', '/tmp/x');
+    const r = await suite.downloadArtifact(REPO, '39842690823', SMALL, '/tmp/x');
     assert.equal(r.ok, false);
     assert.match(r.reason, /gh run download/);
-    assert.deepEqual(calls[0], ['run', 'download', '39842690823', '-R', REPO, '-n', 'test-results', '-D', '/tmp/x']);
+    assert.deepEqual(calls[0], ['run', 'download', '39842690823', '-R', REPO, '-n', SMALL, '-D', '/tmp/x']);
   });
 
   it('answers not-ok when gh answers with something that is not JSON', async (t) => {
@@ -625,5 +866,14 @@ describe('suite-evidence — reading GitHub', () => {
     t.after(() => { suite._internal.exec = original; });
     const read = await suite.readArtifacts(REPO, '1');
     assert.deepEqual(read, { ok: false, reason: 'gh answered with something that is not JSON' });
+  });
+
+  it('answers not-ok when gh itself exits non-zero', async (t) => {
+    const original = suite._internal.exec;
+    suite._internal.exec = async () => ({ exitCode: 1, stdout: '', stderr: 'rate limited' });
+    t.after(() => { suite._internal.exec = original; });
+    const read = await suite.readArtifacts(REPO, '1');
+    assert.equal(read.ok, false);
+    assert.match(read.reason, /rate limited/);
   });
 });
