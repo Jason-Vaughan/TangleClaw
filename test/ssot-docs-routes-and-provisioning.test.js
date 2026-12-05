@@ -97,6 +97,12 @@ describe('validateRelativeSegment', () => {
   });
 });
 
+describe('manifestFilePath', () => {
+  it('names the project-managed override under .tangleclaw', () => {
+    assert.equal(ssot.manifestFilePath('/x/y'), path.join('/x/y', '.tangleclaw', 'docs-manifest.json'));
+  });
+});
+
 describe('resolveEffectiveManifest', () => {
   it('falls back to the canonical default when no project manifest exists, revision 0', () => {
     const r = ssot.resolveEffectiveManifest(tmp, {});
