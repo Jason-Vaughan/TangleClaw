@@ -1843,6 +1843,38 @@ describe('bridge gateway (#2031)', () => {
       assert.equal((await gateway.tick()).candidatesTold, 0);
       assert.equal(hub.masterInbox.length, 0, 'withdrawn once the inbox read recovers');
     });
+
+    it('retires an obsolete candidate summary when Master status has no workspace id but the registered inbox remains readable', async () => {
+      submitted('cd_one');
+      await gateway.tick();
+      assert.equal(hub.masterInbox.length, 1);
+      decided('cd_one');
+      // The mock's getMessages/markHandled for 'master' are unconditional on
+      // masterState.listening -- exactly matching the real system, where a
+      // stale/null workspaceId read and an actually-unreachable inbox are
+      // two different facts. This forces only the former: the inbox stays
+      // genuinely readable throughout, so the fix (no longer gating this
+      // withdrawal on workspaceId at all) must retire the notice on THIS
+      // tick, not wait for workspaceId to read non-null again.
+      masterState.listening = false;
+      assert.equal((await gateway.tick()).candidatesTold, 0);
+      assert.equal(hub.masterInbox.length, 0, 'withdrawn despite the stale/null workspace status, since the inbox itself was reachable all along');
+    });
+
+    it('withdraws a stale duplicate candidate summary even when a fresh matching one already exists', async () => {
+      submitted('cd_one');
+      hub.masterInbox.length = 0;
+      hub.system.length = 0;
+      // Two unread summaries already sitting in the inbox for the SAME
+      // identity -- one stale/wrong, one that already exactly matches the
+      // current waiting set. A naive "does any match" check would read the
+      // second as proof nothing needs to change and leave the first behind.
+      hub.masterInbox.push({ id: 'stale-cand-1', from: 'system', message: JSON.stringify({ type: 'system', event: 'bridge_candidates_waiting', ids: ['cd_zero'], sentAt: clock, text: 'Operator bridge: 1 candidate waiting for your decision: cd_zero. Run `tc bridge candidates`.' }) });
+      hub.masterInbox.push({ id: 'fresh-cand-1', from: 'system', message: JSON.stringify({ type: 'system', event: 'bridge_candidates_waiting', ids: ['cd_one'], sentAt: clock, text: 'Operator bridge: 1 candidate waiting for your decision: cd_one. Run `tc bridge candidates`.' }) });
+      assert.equal((await gateway.tick()).candidatesTold, 1, 'both duplicates withdrawn, one correct notice sent, reporting the full set');
+      assert.equal(hub.masterInbox.length, 1, 'exactly one unread summary remains, not two');
+      assert.deepEqual(hub.masterHandled.sort(), ['fresh-cand-1', 'stale-cand-1']);
+    });
   });
 
   describe('bridge notice coalescing across restarts and races (#3536)', () => {
@@ -2043,6 +2075,88 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(hub.masterInbox.length, 1, 'the read failed, so retirement is deferred, not skipped silently forever');
       await gateway.tick();
       assert.equal(hub.masterInbox.length, 0, 'retired once the inbox read recovers');
+    });
+
+    it('withdraws an unread reply-held notice once the route is released, with nothing sent in its place', async () => {
+      const alpha = liveProject('Alpha');
+      const r = await operatorSays('m1', '@alpha status?');
+      await hub.sessionSends(alpha, { inReplyTo: hub.fromGateway()[0].hubId, text: 'all green' });
+      gateway.drainInbox();
+      await gateway.tick();
+      const route = bridgeStore.routes.get(r.body.routeId);
+      assert.equal(route.state, 'reply-held');
+      assert.equal(hub.masterInbox.length, 1, 'the reply-held notice is sitting unread');
+      const before = hub.system.length;
+      // 'released' is a real, non-closed state -- `_retireObsoleteRouteNotices`
+      // must not treat it as still needing its notice, since `_needsMaster`
+      // never fires for a released route again.
+      bridgeStore.applyRouteWrite({
+        op: 'release', requestId: 'req-3536-release-1', routeId: route.routeId, expectedVersion: route.version,
+        actor: 'master', proof: 'master-launch', masterGeneration: 1, at: clock,
+        change: (current) => ({
+          set: { state: 'released' },
+          outbound: { idemKey: `route:${current.routeId}:answer`, kind: 'reply', sourceLabel: 'Project Master', text: 'all clear', digest: bridgeStore.digest('all clear'), releasedGeneration: 1 }
+        })
+      });
+      await gateway.tick();
+      assert.equal(hub.masterInbox.length, 0, 'the now-released route\'s notice was withdrawn');
+      assert.equal(hub.system.length, before, 'nothing was sent in its place -- no all-clear');
+    });
+
+    it('withdraws a stale duplicate route notice even when a fresh matching one already exists', async () => {
+      const r = await offlineRoute('m1');
+      const route = bridgeStore.routes.get(r.body.routeId);
+      hub.masterInbox.length = 0;
+      hub.system.length = 0;
+      const text = `Operator bridge: route ${route.routeId} is waiting for you. Run \`tc bridge read ${route.routeId}\`.`;
+      // Two unread notices already sitting in the inbox for the SAME
+      // routeId -- one legacy/stale, one that already exactly matches the
+      // route's current state/version/text. A naive "does any match" check
+      // would read the second as proof nothing needs to change and leave
+      // the first behind.
+      hub.masterInbox.push({ id: 'stale-route-1', from: 'system', message: `Operator bridge: route ${route.routeId} has a reply held for your release. Run \`tc bridge read ${route.routeId}\`.` });
+      hub.masterInbox.push({ id: 'fresh-route-1', from: 'system', message: JSON.stringify({ type: 'system', event: 'bridge_route_waiting', routeId: route.routeId, state: route.state, version: route.version, sentAt: clock, text }) });
+      await gateway.tick();
+      assert.equal(hub.system.length, 1, 'both duplicates withdrawn, one correct notice sent');
+      assert.equal(hub.masterInbox.length, 1, 'exactly one unread notice remains, not two');
+      assert.deepEqual(hub.masterHandled.sort(), ['fresh-route-1', 'stale-route-1']);
+    });
+
+    it('reconciles duplicate unread notices correctly after a real _reset(), keeping exactly one', async () => {
+      const r = await offlineRoute('m1');
+      const route = bridgeStore.routes.get(r.body.routeId);
+      hub.masterInbox.length = 0;
+      hub.system.length = 0;
+      const text = `Operator bridge: route ${route.routeId} is waiting for you. Run \`tc bridge read ${route.routeId}\`.`;
+      hub.masterInbox.push({ id: 'stale-route-2', from: 'system', message: `Operator bridge: route ${route.routeId} has a reply held for your release. Run \`tc bridge read ${route.routeId}\`.` });
+      hub.masterInbox.push({ id: 'fresh-route-2', from: 'system', message: JSON.stringify({ type: 'system', event: 'bridge_route_waiting', routeId: route.routeId, state: route.state, version: route.version, sentAt: clock, text }) });
+      gateway._reset();
+      await gateway.tick();
+      assert.equal(hub.system.length, 1, 'cleaned up correctly with no prior in-memory history to rely on');
+      assert.equal(hub.masterInbox.length, 1, 'exactly one unread notice remains');
+    });
+
+    it('withholds everything when withdrawing duplicate unread notices fails, and succeeds next pass', async () => {
+      const r = await offlineRoute('m1');
+      const route = bridgeStore.routes.get(r.body.routeId);
+      hub.masterInbox.length = 0;
+      hub.system.length = 0;
+      const text = `Operator bridge: route ${route.routeId} is waiting for you. Run \`tc bridge read ${route.routeId}\`.`;
+      hub.masterInbox.push({ id: 'stale-route-3', from: 'system', message: `Operator bridge: route ${route.routeId} has a reply held for your release. Run \`tc bridge read ${route.routeId}\`.` });
+      hub.masterInbox.push({ id: 'fresh-route-3', from: 'system', message: JSON.stringify({ type: 'system', event: 'bridge_route_waiting', routeId: route.routeId, state: route.state, version: route.version, sentAt: clock, text }) });
+      const medusa = require('../lib/medusa');
+      const mocked = medusa.markHandled;
+      medusa.markHandled = (key, ids) => { if (String(key) === 'master') throw new Error('hub down'); return mocked(key, ids); };
+      try {
+        await gateway.tick();
+      } finally {
+        medusa.markHandled = mocked;
+      }
+      assert.equal(hub.system.length, 0, 'withdrawal failed, so nothing new was sent either');
+      assert.equal(hub.masterInbox.length, 2, 'both duplicates are still there, untouched');
+      await gateway.tick();
+      assert.equal(hub.system.length, 1, 'retried successfully once the hub recovers');
+      assert.equal(hub.masterInbox.length, 1);
     });
   });
 
