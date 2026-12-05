@@ -457,9 +457,44 @@ describe('#1578 session hierarchy', () => {
     describe('a verified Fleet Coordinator binding (#3552)', () => {
       let roleSeq = 0;
       let extraSessions;
+      // The fleet fixtures are their own projects: a coordinator MUST be named
+      // `<Prefix>-PM` (lib/fleet-provisioner.js#derivePrefix, the rule
+      // verifyCoordinatorAuthority applies), so the hierarchy fixtures above
+      // (`Superior`, deliberately not `-PM`) cannot serve as one -- which is
+      // exactly what makes `Superior` the right negative control below.
+      let coordinator;
+      let coordPath;
+      let coordinatorSession;
+      let otherPm;
+      let emptyPrefix;
+      let lowerCase;
+      const fleetDirs = [];
 
       /** @returns {string} An ISO timestamp for a role grant/revoke. */
       const now = () => new Date().toISOString();
+
+      /**
+       * Create a real project row with its own temp directory, remembered for teardown.
+       * @param {string} name
+       * @returns {object} The project row.
+       */
+      function createFleetProject(name) {
+        const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-hierarchy-fleet-')));
+        fleetDirs.push(dir);
+        return store.projects.create({ name, path: dir, engine: 'claude' });
+      }
+
+      before(() => {
+        coordinator = createFleetProject('Fleet-PM');
+        coordPath = coordinator.path;
+        otherPm = createFleetProject('Other-PM');
+        emptyPrefix = createFleetProject('-PM');
+        lowerCase = createFleetProject('Fleet-pm');
+      });
+
+      after(() => {
+        for (const dir of fleetDirs) fs.rmSync(dir, { recursive: true, force: true });
+      });
 
       /**
        * The member side of the binding: who this project names as its coordinator.
@@ -502,16 +537,16 @@ describe('#1578 session hierarchy', () => {
       }
 
       /**
-       * The complete, valid binding: Subordinate names Superior; Superior is
+       * The complete, valid binding: Subordinate names Fleet-PM; Fleet-PM is
        * flagged, holds the project-manager role, and is listening.
-       * @returns {{sup: {workspaceId: string}, sub: {fake: FakeWS}}}
+       * @returns {{coord: {workspaceId: string}, sub: {fake: FakeWS}}}
        */
       function bindAndListen() {
-        nameCoordinator(subPath, 'Superior');
-        grantCoordinator(superior);
-        const sup = startListening(superiorSession.id, supPath);
+        nameCoordinator(subPath, 'Fleet-PM');
+        grantCoordinator(coordinator);
+        const coord = startListening(coordinatorSession.id, coordPath);
         const sub = startListening(subordinateSession.id, subPath);
-        return { sup, sub };
+        return { coord, sub };
       }
 
       /**
@@ -529,6 +564,7 @@ describe('#1578 session hierarchy', () => {
 
       beforeEach(() => {
         extraSessions = [];
+        coordinatorSession = store.sessions.start({ projectId: coordinator.id, engineId: 'claude', tmuxSession: 'tc-hierarchy-medusa-coord', primePrompt: '' });
       });
 
       afterEach(() => {
@@ -536,30 +572,30 @@ describe('#1578 session hierarchy', () => {
           medusa.stopSession(session.id);
           store.sessions.kill(session.id, 'test cleanup');
         }
-        store.coordinatorRoles.revoke(superior.id, now());
-        store.coordinatorRoles.revoke(subordinate.id, now());
-        store.coordinatorRoles.revoke(unrelated.id, now());
-        store.projects.unarchive(superior.id);
-        for (const projectPath of [subPath, supPath, unrelated.path]) {
-          fs.rmSync(path.join(projectPath, '.tangleclaw', 'project.json'), { force: true });
+        medusa.stopSession(coordinatorSession.id);
+        store.sessions.kill(coordinatorSession.id, 'test cleanup');
+        for (const project of [coordinator, otherPm, emptyPrefix, lowerCase, superior, subordinate, unrelated]) {
+          store.coordinatorRoles.revoke(project.id, now());
+          fs.rmSync(path.join(project.path, '.tangleclaw', 'project.json'), { force: true });
         }
+        store.projects.unarchive(coordinator.id);
       });
 
       it('flags true for the named coordinator\'s current workspace id, with no hierarchy config at all', () => {
-        const { sup, sub } = bindAndListen();
+        const { coord, sub } = bindAndListen();
         assert.equal(sessionHierarchy.getConfig(subordinate), null, 'precondition: only the fleet binding is configured');
-        assert.equal(flagFrom(sub, sup.workspaceId), true);
+        assert.equal(flagFrom(sub, coord.workspaceId), true);
       });
 
       it('rotating workspace: after the coordinator relaunches, its old id reads false and its new id true, with no config change', () => {
-        const { sup, sub } = bindAndListen();
-        const staleId = sup.workspaceId;
+        const { coord, sub } = bindAndListen();
+        const staleId = coord.workspaceId;
         assert.equal(flagFrom(sub, staleId), true, 'precondition: the binding is live before the relaunch');
 
-        medusa.stopSession(superiorSession.id);
-        store.sessions.kill(superiorSession.id, 'relaunch');
-        superiorSession = store.sessions.start({ projectId: superior.id, engineId: 'claude', tmuxSession: 'tc-hierarchy-medusa-sup-relaunched', primePrompt: '' });
-        const relaunched = startListening(superiorSession.id, supPath);
+        medusa.stopSession(coordinatorSession.id);
+        store.sessions.kill(coordinatorSession.id, 'relaunch');
+        coordinatorSession = store.sessions.start({ projectId: coordinator.id, engineId: 'claude', tmuxSession: 'tc-hierarchy-medusa-coord-relaunched', primePrompt: '' });
+        const relaunched = startListening(coordinatorSession.id, coordPath);
         assert.notEqual(relaunched.workspaceId, staleId, 'precondition: a relaunch mints a new workspace id');
 
         assert.equal(flagFrom(sub, staleId), false);
@@ -592,44 +628,71 @@ describe('#1578 session hierarchy', () => {
           name: 'a DIFFERENT verified coordinator the member does not name (cross-project)',
           arrange: () => {
             const { sub } = bindAndListen();
-            grantCoordinator(unrelated);
-            const other = listenAs(unrelated, 'tc-hierarchy-medusa-unrelated');
+            grantCoordinator(otherPm);
+            const other = listenAs(otherPm, 'tc-hierarchy-medusa-other-pm');
             return { sub, from: other.workspaceId };
+          }
+        },
+        {
+          name: 'an otherwise-valid coordinator (flagged, active project-manager role, live) whose name does not end in -PM',
+          arrange: () => {
+            nameCoordinator(subPath, 'Superior');
+            grantCoordinator(superior);
+            const sup = startListening(superiorSession.id, supPath);
+            return { sub: startListening(subordinateSession.id, subPath), from: sup.workspaceId };
+          }
+        },
+        {
+          name: 'an otherwise-valid coordinator named exactly -PM (empty prefix)',
+          arrange: () => {
+            nameCoordinator(subPath, '-PM');
+            grantCoordinator(emptyPrefix);
+            const bare = listenAs(emptyPrefix, 'tc-hierarchy-medusa-empty-prefix');
+            return { sub: startListening(subordinateSession.id, subPath), from: bare.workspaceId };
+          }
+        },
+        {
+          name: 'an otherwise-valid coordinator named Fleet-pm (the -PM suffix is case-sensitive)',
+          arrange: () => {
+            nameCoordinator(subPath, 'Fleet-pm');
+            grantCoordinator(lowerCase);
+            const lower = listenAs(lowerCase, 'tc-hierarchy-medusa-lower-pm');
+            return { sub: startListening(subordinateSession.id, subPath), from: lower.workspaceId };
           }
         },
         {
           name: 'the named coordinator lacks fleetCoordinator: true',
           arrange: () => {
-            nameCoordinator(subPath, 'Superior');
-            grantCoordinator(superior, { flag: false });
-            const sup = startListening(superiorSession.id, supPath);
-            return { sub: startListening(subordinateSession.id, subPath), from: sup.workspaceId };
+            nameCoordinator(subPath, 'Fleet-PM');
+            grantCoordinator(coordinator, { flag: false });
+            const coord = startListening(coordinatorSession.id, coordPath);
+            return { sub: startListening(subordinateSession.id, subPath), from: coord.workspaceId };
           }
         },
         {
           name: 'the named coordinator\'s project-manager role has been revoked',
           arrange: () => {
-            const { sup, sub } = bindAndListen();
-            store.coordinatorRoles.revoke(superior.id, now());
-            return { sub, from: sup.workspaceId };
+            const { coord, sub } = bindAndListen();
+            store.coordinatorRoles.revoke(coordinator.id, now());
+            return { sub, from: coord.workspaceId };
           }
         },
         {
           name: 'the named coordinator holds an architect role, not project-manager',
           arrange: () => {
-            nameCoordinator(subPath, 'Superior');
-            grantCoordinator(superior, { role: 'architect' });
-            const sup = startListening(superiorSession.id, supPath);
-            return { sub: startListening(subordinateSession.id, subPath), from: sup.workspaceId };
+            nameCoordinator(subPath, 'Fleet-PM');
+            grantCoordinator(coordinator, { role: 'architect' });
+            const coord = startListening(coordinatorSession.id, coordPath);
+            return { sub: startListening(subordinateSession.id, subPath), from: coord.workspaceId };
           }
         },
         {
           name: 'the named coordinator has no active session (its last registered id is stale)',
           arrange: () => {
-            const { sup, sub } = bindAndListen();
-            medusa.stopSession(superiorSession.id);
-            store.sessions.kill(superiorSession.id, 'gone');
-            return { sub, from: sup.workspaceId };
+            const { coord, sub } = bindAndListen();
+            medusa.stopSession(coordinatorSession.id);
+            store.sessions.kill(coordinatorSession.id, 'gone');
+            return { sub, from: coord.workspaceId };
           }
         },
         {
@@ -645,26 +708,26 @@ describe('#1578 session hierarchy', () => {
           name: 'the member names an unknown project',
           arrange: () => {
             nameCoordinator(subPath, 'NoSuchProject');
-            grantCoordinator(superior);
-            const sup = startListening(superiorSession.id, supPath);
-            return { sub: startListening(subordinateSession.id, subPath), from: sup.workspaceId };
+            grantCoordinator(coordinator);
+            const coord = startListening(coordinatorSession.id, coordPath);
+            return { sub: startListening(subordinateSession.id, subPath), from: coord.workspaceId };
           }
         },
         {
           name: 'the member\'s coordinatorProject is not a valid project name (invalid, so it names nobody)',
           arrange: () => {
             nameCoordinator(subPath, 42);
-            grantCoordinator(superior);
-            const sup = startListening(superiorSession.id, supPath);
-            return { sub: startListening(subordinateSession.id, subPath), from: sup.workspaceId };
+            grantCoordinator(coordinator);
+            const coord = startListening(coordinatorSession.id, coordPath);
+            return { sub: startListening(subordinateSession.id, subPath), from: coord.workspaceId };
           }
         },
         {
           name: 'the named coordinator project is archived',
           arrange: () => {
-            const { sup, sub } = bindAndListen();
-            store.projects.archive(superior.id);
-            return { sub, from: sup.workspaceId };
+            const { coord, sub } = bindAndListen();
+            store.projects.archive(coordinator.id);
+            return { sub, from: coord.workspaceId };
           }
         }
       ];
@@ -678,25 +741,28 @@ describe('#1578 session hierarchy', () => {
 
       // Fail closed at every lookup boundary the fleet path crosses: with the
       // complete binding proven live first, a throw from any one read must
-      // turn the flag false -- never propagate out of an inbox read.
+      // turn the flag false -- never propagate out of an inbox read. The
+      // fleet-provisioner entry is reached through the lazy call-time
+      // require, so patching the module's export is what the code sees.
       const lookupBoundaries = [
         { name: 'store.projectConfig.load', owner: () => store.projectConfig, method: 'load' },
         { name: 'store.projects.getByName', owner: () => store.projects, method: 'getByName' },
         { name: 'store.coordinatorRoles.getActiveForProject', owner: () => store.coordinatorRoles, method: 'getActiveForProject' },
+        { name: 'fleet-provisioner.derivePrefix', owner: () => require('../lib/fleet-provisioner'), method: 'derivePrefix' },
         { name: 'store.sessions.getActive', owner: () => store.sessions, method: 'getActive' },
         { name: 'medusaRegistry.getWorkspaceId', owner: () => medusaRegistry, method: 'getWorkspaceId' }
       ];
 
       for (const boundary of lookupBoundaries) {
         it(`fails closed (false, no throw) when ${boundary.name} throws`, () => {
-          const { sup, sub } = bindAndListen();
-          assert.equal(flagFrom(sub, sup.workspaceId), true, 'precondition: the binding is live before the fault');
+          const { coord, sub } = bindAndListen();
+          assert.equal(flagFrom(sub, coord.workspaceId), true, 'precondition: the binding is live before the fault');
           const owner = boundary.owner();
           const real = owner[boundary.method];
           owner[boundary.method] = () => { throw new Error(`injected ${boundary.name} failure`); };
           try {
             let flag;
-            assert.doesNotThrow(() => { flag = flagFrom(sub, sup.workspaceId); });
+            assert.doesNotThrow(() => { flag = flagFrom(sub, coord.workspaceId); });
             assert.equal(flag, false);
           } finally {
             owner[boundary.method] = real;

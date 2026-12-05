@@ -99,8 +99,10 @@ its `from` is the CURRENT active session of a project the recipient answers to, 
    nobody; the group-membership fallback other modules use is deliberately not consulted), that
    name resolves to a live, unarchived project other than itself, the coordinator's `project.json`
    carries `fleetCoordinator: true`, the coordinator holds an active `project-manager` coordinator
-   role (an `architect` role never qualifies), and the coordinator has an active session whose
-   registered workspace id is the sender.
+   role (an `architect` role never qualifies), the coordinator's name ends case-sensitively in
+   `-PM` with a non-empty prefix (the same `derivePrefix` rule `lib/fleet-provisioner.js`'s
+   `verifyCoordinatorAuthority` applies, reused rather than restated), and the coordinator has an
+   active session whose registered workspace id is the sender.
 
 A coordinator's workspace id is re-minted on every launch, so a member can never trust a
 remembered id; both paths resolve the current one from the registry at read time, which is what

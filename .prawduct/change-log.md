@@ -60,8 +60,10 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
      `_hierarchySuperiorWorkspaceId`), then the member's explicitly named, verified Fleet
      Coordinator (`_fleetCoordinatorWorkspaceId`: explicit non-default/non-invalid
      `coordinatorProject`, resolving to a live, unarchived, non-self project with
-     `fleetCoordinator: true`, an active `project-manager` role, and an active session whose
-     registered workspace id equals the sender). Any missing fact reads `null`, named at debug
+     `fleetCoordinator: true`, an active `project-manager` role, a name ending case-sensitively
+     in `-PM` with a non-empty prefix (`lib/fleet-provisioner.js#derivePrefix`, reused through a
+     lazy call-time require because fleet-provisioner's own graph loads this module), and an
+     active session whose registered workspace id equals the sender). Any missing fact reads `null`, named at debug
      level so a member whose coordinator reads `false` can be diagnosed; a lookup that throws
      anywhere along the fleet path is warned and reads `false`, never out of an inbox read, and
      can never revoke a hierarchy superior's standing. The #2853 group fallback and
@@ -78,6 +80,13 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   4. **`docs/session-hierarchy.md`:** "Wired: Medusa sender verification" now states both
      bindings and the fail-closed/precedence rules. `changelog.d/3552.fleet-coordinator-
      superior-flag.fixed.md` carries the release note.
+  5. **PRR-A R1 (BLOCKING, resolved):** the fleet path verified flag, role and live session but
+     omitted `verifyCoordinatorAuthority`'s identity rule, so an Operator grant on a non-`-PM`
+     project qualified here while canonical authority refused it (`BAD_PM_NAME`); the suite's own
+     coordinator fixture `Superior` was the false positive. Fixed by reusing the exported
+     `derivePrefix` as one more fail-closed step; the fleet tests now bind to `Fleet-PM`, and
+     `Superior` (otherwise valid, not `-PM`), `-PM` (empty prefix) and `Fleet-pm` (case) are exact
+     negatives, with `derivePrefix` throwing added to the fail-closed boundaries.
 
 ## 2026-12-01 — Model-sunset defaults/migrations, Antigravity live roster + reconciler, Codex SQLite threads, Car v682-W1-B
 
