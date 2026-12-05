@@ -298,6 +298,43 @@ describe('#3578 model-admission recheck — Claude, the shared operation, the ro
       assert.equal(mismatch.requested, 'claude-sonnet-5');
     });
 
+    it('reports the mismatch the LAUNCH itself persisted when it rightly refuses to re-read it — no engine read, no write, blocker intact', () => {
+      session = startUnverifiedClaudeSession({ observed: { engine: 'claude', model: 'claude-opus-5-5' } });
+      const real = reconciler.recheckUnobservedModel;
+      let reads = 0;
+      reconciler.recheckUnobservedModel = (...args) => { reads += 1; return real(...args); };
+      try {
+        const r = sessions.recheckModelAdmission(project);
+        assert.equal(r.outcome, 'unverified');
+        assert.deepEqual(r.observed, { engine: 'claude', model: 'claude-opus-5-5' }, 'the persisted launch-time mismatch is the diagnostic');
+        assert.equal(r.requested, 'claude-sonnet-5');
+        assert.equal(r.startupReadiness.blocker, 'model-unverified', 'nothing is cleared');
+        assert.equal(reads, 0, 'a confirmed mismatch is never re-read');
+        assert.equal(store.activity.query({ sessionId: session.id, eventType: 'session.model-launch-verified' }).length, 1, 'nothing written');
+      } finally {
+        reconciler.recheckUnobservedModel = real;
+      }
+    });
+
+    it('says nothing from a malformed persisted row: a partial or non-object `observed`, or a missing requested model, reads as null', () => {
+      for (const bad of [
+        { observed: { engine: 'claude' } },
+        { observed: { model: 'claude-opus-5-5' } },
+        { observed: 'claude-opus-5-5' },
+        { observed: ['claude', 'claude-opus-5-5'] },
+        { observed: { engine: 'claude', model: 'claude-opus-5-5' }, model: '' }
+      ]) {
+        const s = startUnverifiedClaudeSession(bad);
+        try {
+          const r = sessions.recheckModelAdmission(project);
+          assert.equal(r.outcome, 'unverified', JSON.stringify(bad));
+          assert.equal(r.observed, null, `malformed diagnostics must read as null: ${JSON.stringify(bad)}`);
+        } finally {
+          store.sessions.kill(s.id, 'test cleanup');
+        }
+      }
+    });
+
     it('rate-limits the PASSIVE recheck per session while the forced Operator path always reads', () => {
       session = startUnverifiedClaudeSession();
       const real = reconciler.recheckUnobservedModel;
@@ -377,6 +414,16 @@ describe('#3578 model-admission recheck — Claude, the shared operation, the ro
       it('answers 404 for an unknown project', async () => {
         const res = await sendAs(server, 'POST', '/api/sessions/No-Such-Project/model-recheck', {}, writeHeaders);
         assert.equal(res.status, 404);
+      });
+
+      it('returns the launch-time persisted mismatch through the route, so the banner can say relaunch rather than take a turn', async () => {
+        session = startUnverifiedClaudeSession({ observed: { engine: 'claude', model: 'claude-opus-5-5' } });
+        const res = await sendAs(server, 'POST', url(), {}, writeHeaders);
+        assert.equal(res.status, 200, JSON.stringify(res.data));
+        assert.equal(res.data.outcome, 'unverified');
+        assert.deepEqual(res.data.observed, { engine: 'claude', model: 'claude-opus-5-5' });
+        assert.equal(res.data.requested, 'claude-sonnet-5');
+        assert.equal(res.data.startupReadiness.blocker, 'model-unverified');
       });
 
       it('works while the lane is CONTROL_HELD, injects nothing into the pane, and reports the verdict with the readiness it produced', async () => {
@@ -541,6 +588,21 @@ describe('#3578 model-admission recheck — Claude, the shared operation, the ro
       assert.match(toasts[0].msg, /Still unverified/);
       assert.match(toasts[0].msg, /Take a turn/);
       assert.ok(!banner.classList.contains('hidden'));
+    });
+
+    it('a launch-time persisted mismatch, as the route now returns it, gets the relaunch remedy while an unobserved answer still says take a turn', async () => {
+      const persisted = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, outcome: 'unverified', blocker: 'model-unverified', observed: { engine: 'claude', model: 'claude-opus-5-5' }, requested: 'claude-sonnet-5', startupReadiness: { state: 'needs-attention', blocker: 'model-unverified' } }) });
+      const a = makeContext({ fetchImpl: persisted });
+      a.ctx.renderStartupReadinessBanner({ state: 'needs-attention', blocker: 'model-unverified' });
+      await a.ctx.reverifyLaunchModel(a.created[0]);
+      assert.match(a.toasts[0].msg, /relaunch/i);
+      assert.doesNotMatch(a.toasts[0].msg, /Take a turn/);
+      const unobserved = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, outcome: 'unverified', blocker: 'model-unverified', observed: null, requested: 'claude-sonnet-5', startupReadiness: { state: 'needs-attention', blocker: 'model-unverified' } }) });
+      const b = makeContext({ fetchImpl: unobserved });
+      b.ctx.renderStartupReadinessBanner({ state: 'needs-attention', blocker: 'model-unverified' });
+      await b.ctx.reverifyLaunchModel(b.created[0]);
+      assert.match(b.toasts[0].msg, /Take a turn/);
+      assert.doesNotMatch(b.toasts[0].msg, /relaunch/i);
     });
 
     it('tells a mismatch apart from nothing-observed: a relaunch, not another retry', async () => {

@@ -62,7 +62,8 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   2. **`lib/sessions.js`:** `_recheckModelAdmission` uses that predicate instead of the hardcode
      and passes the launch's recorded `excludeSessionIds`/`engineSessionId`; `_verifyModelAfterLaunch`
      records them on the durable row (optional keys). New `recheckModelAdmission(project)` is the
-     single operation the status poll (passively, on every read) and the route share, answering
+     single operation the status poll (which invokes the shared gate on each read, with Claude
+     engine-record reads throttled to once per 10 s unless Operator-forced) and the route share, answering
      `verified | unverified | pending | not-applicable | no-session` from the pre-state read BEFORE
      the block runs, so it never claims a write it did not make. The latest verification row is now
      picked by id, not `created_at` alone (one-second resolution ties a launch row with a recheck).
@@ -76,11 +77,13 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
      throwing seam falls back to the plain hold, logged). No nudge is typed in any case.
   5. **`lib/medusa-delivery-disposition.js`:** both codes are `configuration` with new next actions
      `release-hold` and `reverify-model` that name the actor; `startup-not-ready` keeps `wait`.
-  6. **`lib/medusa.js`:** carried mail is stamped `carriedFrom` on a clone at capture (nothing
-     mutated, dropped or ACKed); `getMessages` adds `carriedOver` and a narrowly defined
-     `systemNotice` (`from:'system'` + parsed `control_changed`); `getStatus` adds mutually
-     exclusive `unreadCurrent`/`unreadCarried`/`unreadSystemNotices` over the unread tail, summing
-     to the unchanged `unread`.
+  6. **`lib/medusa.js`:** carried mail is stamped `carriedFrom` on a clone at capture (the original
+     body is not mutated and nothing is ACKed; the existing carry cap may still trim the oldest
+     entries, as before); `getMessages` adds `carriedOver` and a narrowly defined `systemNotice`
+     (`from:'system'` + parsed `control_changed`); the listener status gains mutually exclusive
+     `unreadCurrent`/`unreadCarried`/`unreadSystemNotices` over the unread tail, summing to the
+     unchanged `unread`, from one shared status projection used by both `startSession` returns and
+     `getStatus` (the Bridge fields remain `getStatus`-only).
   7. **`public/session.js`:** a Re-verify button on the `model-unverified` banner calls the route,
      disabled in flight, re-rendering from the server's readiness and saying every outcome.
      **`public/api-helper.js`:** the badge counts `unreadCurrent` and shows `+N carried/notices`
@@ -90,8 +93,9 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
      HELD/refusal/404/idempotency/zero-inject, banner) and
      `test/medusa-startup-blockers-and-carried-mail.test.js` (hold precedence, seam fallback,
      disposition contract, carried-mail buckets, markRead/markHandled, legacy bodies); registered in
-     `test/tiers.json`/`.testament.toml` (medium). `docs/areas.json` maps source files only, so it
-     needed no change.
+     `test/tiers.json`/`.testament.toml` (large for the recheck suite, which drives the real server;
+     medium for the wake/inbox suite). `docs/areas.json` maps source files only, so it needed no
+     change.
   9. **Critic `cumulative` rev-20261205T074141Z-ab74f0ef (1 BLOCKING, 8 warnings, 10 notes), resolved
      in one commit:** the badge split now has tests (`applyStatus` also had to fold the three
      bucket fields into state, or the renderer never saw them); `recheckModelAdmission` answers
