@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.6 — Test-suite reliability, release evidence, and takeover recovery](v6.8.6.md)
+
 - [v6.8.5 — Fleet succession, Advisor controls, and workspace reliability](v6.8.5.md)
 - [v6.8.4 — Local Aider models, reliable wake delivery, and fleet template cleanup](v6.8.4.md)
 - [v6.8.3 — Fleet administration, Advisor controls, and responsive Chat](v6.8.3.md)
