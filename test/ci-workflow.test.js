@@ -470,14 +470,14 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       - uses: actions/checkout@abc
         with:
           persist-credentials: false
-        # a stray note, not a real with.fetch-depth key:
-        # fetch-depth: 0
+        env:
+          NOTE: "fetch-depth: 0 would fix this, but is not actually set above"
       - name: real comparison
         env:
           BASE_SHA: x
         run: node script.js --base "$BASE_SHA"
 `, 'stray fetch-depth text'), /effective checkout depth of 1/,
-      'a fetch-depth mention outside the checkout\'s own with: mapping must not satisfy the check');
+      'a NON-COMMENT fetch-depth mention outside the checkout\'s own with: mapping must not satisfy the check');
 
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-shallow-wins:
