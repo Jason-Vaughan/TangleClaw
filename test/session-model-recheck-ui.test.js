@@ -316,24 +316,53 @@ describe('#3578 model-admission recheck — Claude, the shared operation, the ro
       }
     });
 
-    it('says nothing from a malformed persisted row: a partial or non-object `observed`, or a missing requested model, reads as null', () => {
-      for (const bad of [
-        { observed: { engine: 'claude' } },
-        { observed: { model: 'claude-opus-5-5' } },
-        { observed: 'claude-opus-5-5' },
-        { observed: ['claude', 'claude-opus-5-5'] },
-        { observed: { engine: 'claude', model: 'claude-opus-5-5' }, model: '' }
-      ]) {
+    // Every refusal of the exact durable failed-mismatch contract. The seeded
+    // row starts from the real producer's shape ({ model: 'claude-sonnet-5',
+    // engine: 'claude', ok: false, state: 'hold', observed: null }) and each
+    // row below perturbs exactly one thing; `observed` with a different model
+    // is the only shape that may read as a diagnostic.
+    const persistedRefusals = [
+      ['partial observed: engine only', { observed: { engine: 'claude' } }],
+      ['partial observed: model only', { observed: { model: 'claude-opus-5-5' } }],
+      ['observed is a string', { observed: 'claude-opus-5-5' }],
+      ['observed is an array', { observed: ['claude', 'claude-opus-5-5'] }],
+      ['requested model empty', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, model: '' }],
+      ['requested model missing', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, model: undefined }],
+      ['requested model padded', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, model: ' claude-sonnet-5' }],
+      ['ok missing', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, ok: undefined }],
+      ['ok true', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, ok: true }],
+      ['ok non-boolean falsy', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, ok: 0 }],
+      ['ok non-boolean string', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, ok: 'false' }],
+      ['requested engine missing', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, engine: undefined }],
+      ['requested engine empty', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, engine: '' }],
+      ['requested engine padded', { observed: { engine: 'claude', model: 'claude-opus-5-5' }, engine: 'claude ' }],
+      ['cross-engine observation', { observed: { engine: 'codex', model: 'gpt-6-luna' } }],
+      ['observed engine padded', { observed: { engine: ' claude', model: 'claude-opus-5-5' } }],
+      ['observed model padded', { observed: { engine: 'claude', model: 'claude-opus-5-5 ' } }],
+      ['observed model empty', { observed: { engine: 'claude', model: '' } }],
+      ['observed model equals requested (not a mismatch)', { observed: { engine: 'claude', model: 'claude-sonnet-5' } }],
+      ['observed model equals requested only after trimming (still refused: padded)', { observed: { engine: 'claude', model: 'claude-sonnet-5 ' } }]
+    ];
+    for (const [name, bad] of persistedRefusals) {
+      it(`says nothing from a persisted row that breaks the contract: ${name}`, () => {
         const s = startUnverifiedClaudeSession(bad);
+        const real = reconciler.recheckUnobservedModel;
+        let reads = 0;
+        reconciler.recheckUnobservedModel = (...args) => { reads += 1; return real(...args); };
         try {
           const r = sessions.recheckModelAdmission(project);
-          assert.equal(r.outcome, 'unverified', JSON.stringify(bad));
           assert.equal(r.observed, null, `malformed diagnostics must read as null: ${JSON.stringify(bad)}`);
+          if (bad.ok !== true) assert.equal(r.startupReadiness.blocker, 'model-unverified', 'the blocker is never cleared by a diagnostic read');
+          assert.equal(store.activity.query({ sessionId: s.id, eventType: 'session.model-launch-verified' }).length, 1, 'nothing written');
+          // A row whose `observed` is non-null is never re-read; one whose
+          // `observed` is a non-object is refused by the same guard.
+          if (bad.observed !== undefined && bad.observed !== null) assert.equal(reads, 0, 'no engine read for a row that already observed something');
         } finally {
+          reconciler.recheckUnobservedModel = real;
           store.sessions.kill(s.id, 'test cleanup');
         }
-      }
-    });
+      });
+    }
 
     it('rate-limits the PASSIVE recheck per session while the forced Operator path always reads', () => {
       session = startUnverifiedClaudeSession();
