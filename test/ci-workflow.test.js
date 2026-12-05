@@ -299,13 +299,12 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * which key follows it, so an "unnamed" step whose own first (and only)
    * key is `run:` (e.g. `- run: ...`, with no `uses:`/`name:`/`id:` at
    * all) is still recognized as its own step rather than merging into the
-   * PRECEDING one (#3593 PRR-A round 2, gap 2). Comment handling lives
-   * entirely inside `hasRealBaseFlag`'s own `buildExecutableView` now, not
-   * as a pre-pass here, since a blind "delete any line starting with #"
-   * pre-pass could delete a line that is really inside an open multi-line
-   * quote from an earlier line (#3593 PRR-A round 2, gap 1) -- `stepsOf`
-   * itself never depended on that pre-pass for correctness, since no
-   * comment line can ever match this split pattern.
+   * PRECEDING one (#3593). Comment handling lives entirely inside
+   * `hasRealBaseFlag`'s own `buildExecutableView` now, not as a pre-pass
+   * here, since a blind "delete any line starting with #" pre-pass could
+   * delete a line that is really inside an open multi-line quote from an
+   * earlier line -- `stepsOf` itself never depended on that pre-pass for
+   * correctness, since no comment line can ever match this split pattern.
    * @param {string} body - A job body
    * @returns {string[]}
    */
@@ -320,8 +319,8 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * `uses:` is the step's own first key (`      - uses: ...`, 6-space
    * marker) or sits at the step's own direct-child level, nested under a
    * `name:`/`id:` that came first (`        uses: ...`, exactly 8 spaces,
-   * #3593 Critic round 2). Deliberately anchored to those two EXACT
-   * indentations, not `/^\s*uses:/` with no bound: a `uses:` key nested
+   * #3593). Deliberately anchored to those two EXACT indentations, not
+   * `/^\s*uses:/` with no bound: a `uses:` key nested
    * deeper still (e.g. inside an `env:`/`with:` mapping, where a value
    * happens to be named `uses` too) sits at 10+ spaces and must never
    * match -- `withBlockOf`/`runBlockOf` already isolate their OWN target
@@ -337,9 +336,9 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
   /**
    * The step's own `with:` mapping body, isolated by indentation so a
    * `fetch-depth`-shaped mention anywhere else in the step (its `name:`,
-   * an `env:` value, stray text) can never be read as the real key (#3593
-   * PRR-B gap 2). Collects every non-blank line strictly more indented
-   * than the `with:` line itself, stopping at the first line back at or
+   * an `env:` value, stray text) can never be read as the real key
+   * (#3593). Collects every non-blank line strictly more indented than
+   * the `with:` line itself, stopping at the first line back at or
    * above that indentation.
    * @param {string} step
    * @returns {string|null} null if the step has no `with:` mapping at all
@@ -383,7 +382,7 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * elsewhere can never be read as part of what actually runs. Recognizes
    * `run:` whether it sits on its own nested line (under a `name:`/`env:`)
    * or as the step's OWN first key right after its `- ` marker (an
-   * "unnamed" step, #3593 PRR-A round 2, gap 2) -- the leading-whitespace
+   * "unnamed" step, #3593) -- the leading-whitespace
    * indent captured for either form is identical in effect (6 for the
    * unnamed form, since `^(\s*)` stops at the `-`; whatever the nested
    * `run:` line's own indent is otherwise), so the existing
@@ -410,31 +409,30 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     return body.join('\n');
   }
 
-  /** Shell control separators after which an unquoted `#` also starts a comment (#3593 PRR-B round 2). */
+  /** Shell control separators after which an unquoted `#` also starts a comment (#3593). */
   const SHELL_SEPARATOR_CHARS = new Set([';', '|', '&', '(', ')']);
 
   /**
    * Build an "executable view" of the WHOLE (possibly multi-line) `run:`
    * content in ONE continuous pass: quote and escape state persist ACROSS
-   * physical newlines, never reset per line (#3593 PRR-A round 2, gap 1).
-   * Every character inside a quoted span becomes a placeholder (`x`,
-   * never whitespace, so a real `--base ""` still reads as the flag
-   * followed by a non-whitespace argument after blanking); quote
-   * DELIMITERS and every character outside any quoted span are preserved
-   * verbatim; a backslash-escape outside single quotes is honored the
-   * same way throughout, so an escaped quote never toggles quote state
-   * and can never mismatch with an unrelated LATER delimiter the way a
-   * plain `/"[^"]*"|'[^']*'/` regex can (#3593 PRR-A round 1). A shell
-   * comment (an unquoted, unescaped `#` at a token boundary: line start,
-   * after whitespace, or after a control separator `; | & ( )`) is
-   * skipped only to the END OF ITS OWN LINE, matching real shell
-   * semantics, and reaching a newline always clears both the in-comment
-   * state and any pending escape -- a trailing unquoted backslash at the
-   * end of one line must never escape the first character of the next
-   * (#3593 PRR-A round 2, binding clarification: handle the newline
-   * BEFORE ordinary escaped-character handling, and never let `inSingle`/
-   * `inDouble` themselves be touched by reaching a newline, since a
-   * quoted span genuinely spans the line break). A `#` that is NOT at a
+   * physical newlines, never reset per line (#3593). Every character
+   * inside a quoted span becomes a placeholder (`x`, never whitespace, so
+   * a real `--base ""` still reads as the flag followed by a
+   * non-whitespace argument after blanking); quote DELIMITERS and every
+   * character outside any quoted span are preserved verbatim; a
+   * backslash-escape outside single quotes is honored the same way
+   * throughout, so an escaped quote never toggles quote state and can
+   * never mismatch with an unrelated LATER delimiter the way a plain
+   * `/"[^"]*"|'[^']*'/` regex can. A shell comment (an unquoted,
+   * unescaped `#` at a token boundary: line start, after whitespace, or
+   * after a control separator `; | & ( )`) is skipped only to the END OF
+   * ITS OWN LINE, matching real shell semantics, and reaching a newline
+   * always clears both the in-comment state and any pending escape -- a
+   * trailing unquoted backslash at the end of one line must never escape
+   * the first character of the next: the newline is handled BEFORE
+   * ordinary escaped-character handling, and `inSingle`/`inDouble`
+   * themselves are never touched by reaching a newline, since a quoted
+   * span genuinely spans the line break. A `#` that is NOT at a
    * token boundary (embedded mid-word, `foo#bar`), or that sits inside a
    * still-open quote from an EARLIER line, is never comment-detected at
    * all -- real shell does not require a comment's own content to balance
@@ -495,10 +493,10 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
   /**
    * Whether `step` actually RUNS a comparison against an unquoted `--base`
    * option -- never a bare `BASE_SHA` mention (an env reference or a
-   * comment is not proof anything compares against it, #3593 PRR-B gap 1)
-   * and never `--base` sitting inside a quoted string literal, or inside
-   * a shell comment, including one spanning only part of a multi-line
-   * quoted span (#3593 PRR-A rounds 1-2), and never a mention in the
+   * comment is not proof anything compares against it, #3593) and never
+   * `--base` sitting inside a quoted string literal, or inside a shell
+   * comment, including one spanning only part of a multi-line quoted
+   * span, and never a mention in the
    * step's `name:`/`env:`/elsewhere that isn't actually run. Only a
    * `--base` token that survives `buildExecutableView`'s single
    * continuous pass over the isolated `run:` content counts.
@@ -521,10 +519,9 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
    * @returns {void}
    */
   function assertBaseComparisonsAreUnshallowed(body, label) {
-    // No blind job-body-level comment stripping here (#3593 PRR-A round 2,
-    // gap 1): that would delete a line starting with `#` even when it is
-    // really inside an open multi-line quote carried from an earlier
-    // line, which is exactly the class of bug this round fixes. Comment
+    // No blind job-body-level comment stripping here (#3593): that would
+    // delete a line starting with `#` even when it is really inside an
+    // open multi-line quote carried from an earlier line. Comment
     // handling lives entirely inside hasRealBaseFlag's own
     // buildExecutableView now; stepsOf/withBlockOf/fetchDepthOf never
     // depended on a comment pre-pass for correctness in the first place
@@ -541,11 +538,11 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     }
   }
 
-  it('every job\'s own --base comparison is bound to the fetch-depth: 0 of the checkout that actually precedes it (#3593 PRR-B)', () => {
+  it('every job\'s own --base comparison is bound to the fetch-depth: 0 of the checkout that actually precedes it (#3593)', () => {
     // buildExecutableView itself first, directly: proves the comment/
     // escape/quote/token-boundary rules hold -- including across a
     // physical newline -- before trusting hasRealBaseFlag's own use of it
-    // (#3593 PRR-A rounds 1-2).
+    // (#3593).
     assert.equal(buildExecutableView('true;# comment --base'), 'true;',
       'a control separator (;) also starts a token, so # right after it is a comment');
     assert.equal(buildExecutableView('foo|# comment --base'), 'foo|',
@@ -575,8 +572,8 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       'node script.js --base "xxxxxxxxx"',
       'D: the ordinary already-working case is unaffected');
 
-    // #3593 PRR-A round 2, gap 1: quote/escape state now carries across a
-    // physical newline within a multi-line run: | block.
+    // #3593: quote/escape state now carries across a physical newline
+    // within a multi-line run: | block.
     assert.equal(
       buildExecutableView('echo "line one\n# not a comment, inside the quote\nstill quoted"\nnode x.js --base "$BASE_SHA"'),
       'echo "xxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxx"\nnode x.js --base "xxxxxxxxx"',
@@ -690,9 +687,9 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
 `, 'second comparison regresses'), /effective checkout depth of 1/,
       'each comparison binds to its OWN preceding checkout, not the first one seen in the job');
 
-    // #3593 PRR-B round 2: inline shell comments, which the job-body-level
-    // full-line comment stripper never touches (its own line starts with
-    // real content, not `#`), must be stripped by hasRealBaseFlag itself.
+    // #3593: an inline shell comment -- one that follows real content on
+    // the same line, rather than being the line's own first character --
+    // must be stripped by hasRealBaseFlag itself.
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-inline-comment:
     steps:
@@ -703,12 +700,10 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
         run: echo hi # node script.js --base ""
 `, 'single-line inline comment'), 'a --base inside an inline comment is not a real comparison');
 
-    // The block form specifically: a line with REAL content before its own
-    // inline `#` survives the earlier full-line stripper (which only drops
-    // a line that STARTS with `#`), so this is the case that actually
-    // exercises stripShellComment -- a bare `  # ...` continuation line
-    // would already have been removed before reaching this helper at all,
-    // proving nothing new.
+    // The block form specifically: a line with REAL content before its
+    // own inline `#`, inside a multi-line run: | block, must have only
+    // the trailing comment removed -- the real content before it on the
+    // same line must survive.
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-inline-comment-in-block:
     steps:
@@ -745,8 +740,8 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
 `, 'real --base before a trailing comment'), /effective checkout depth of 1/,
       'stripping the trailing comment must not also strip the real flag that precedes it');
 
-    // #3593 PRR-A: the pipeline-level A-D cases, same shell text as the
-    // direct toExecutableView fixtures above, now through the full
+    // #3593: the pipeline-level A-D cases, same shell text as the direct
+    // buildExecutableView fixtures above, now through the full
     // assertBaseComparisonsAreUnshallowed walker.
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-case-a-double-quote-escape:
@@ -797,8 +792,8 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
 `, 'case D'), /effective checkout depth of 1/,
       'the ordinary unquoted-flag-with-quoted-argument case must remain unaffected');
 
-    // #3593 PRR-A round 2, gap 1 (pipeline level): quote state carried
-    // across physical newlines in a real run: | block.
+    // #3593 (pipeline level): quote state carried across physical
+    // newlines in a real run: | block.
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-case-e-multiline-quote-with-comment-line:
     steps:
@@ -844,10 +839,9 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
 `, 'case G'), /effective checkout depth of 1/,
       'the real quote-open and the active flag right after a trailing backslash-newline must both be read correctly, not swallowed by a leaked escape');
 
-    // #3593 PRR-A round 2, gap 2 (pipeline level + direct structural
-    // proof): an "unnamed" step whose own first (and only) key is `run:`
-    // must be recognized as its own step, not merged into the preceding
-    // named one.
+    // #3593 (pipeline level and direct structural proof): an "unnamed"
+    // step whose own first (and only) key is `run:` must be recognized as
+    // its own step, not merged into the preceding named one.
     const namedThenUnnamedBody = `
   fake-named-then-unnamed:
     steps:
@@ -875,8 +869,8 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       - run: echo "--base x"
 `, 'unnamed quoted-only'), 'an unnamed step whose --base is entirely quoted must not trigger, even though it is correctly recognized as its own step');
 
-    // #3593 Critic round 2: isCheckoutStep must recognize a name:-first
-    // checkout step (uses: nested at the step's own 8-space child level),
+    // #3593: isCheckoutStep must recognize a name:-first checkout step
+    // (uses: nested at the step's own 8-space child level),
     // and must NOT recognize a `uses:` key nested deeper still (e.g.
     // inside env:), even when its value happens to look like a real
     // checkout action reference.
