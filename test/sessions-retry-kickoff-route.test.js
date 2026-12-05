@@ -113,6 +113,35 @@ describe('POST /api/sessions/:project/retry-kickoff — admission (#3581 Phase 2
     assert.deepEqual(retryKickoffCalls, [session.id]);
   });
 
+  it('an authorized Operator targeting a project with no active session gets a flat 404 NOT_FOUND, never reaching retryKickoff', async () => {
+    const target = makeProject('rk-no-active-session-target');
+    let writeHeaders = await operatorOf(server)();
+    const me = await sendAs(server, 'GET', '/api/auth/me', undefined, operatorHeaders(server));
+    if (me.data && me.data.openInstallToken) writeHeaders = { ...writeHeaders, 'x-tc-open-token': me.data.openInstallToken };
+
+    const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/retry-kickoff`, {}, writeHeaders);
+    assert.equal(res.status, 404, JSON.stringify(res.data));
+    assert.equal(res.data.code, 'NOT_FOUND');
+    assert.deepEqual(retryKickoffCalls, []);
+  });
+
+  it('an authorized Operator targeting a project whose active session has no native launch sequence gets 409 NOT_NATIVE_DELIVERY, never reaching retryKickoff', async () => {
+    const target = makeProject('rk-non-native-target');
+    // bindProject() builds a session's launch snapshot with no
+    // startupDelivery override at all, unlike this file's own
+    // nativeSession() -- the active session this route then reads has no
+    // native launch sequence, exercising the route's OTHER state check.
+    bindProject(target);
+    let writeHeaders = await operatorOf(server)();
+    const me = await sendAs(server, 'GET', '/api/auth/me', undefined, operatorHeaders(server));
+    if (me.data && me.data.openInstallToken) writeHeaders = { ...writeHeaders, 'x-tc-open-token': me.data.openInstallToken };
+
+    const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/retry-kickoff`, {}, writeHeaders);
+    assert.equal(res.status, 409, JSON.stringify(res.data));
+    assert.equal(res.data.code, 'NOT_NATIVE_DELIVERY');
+    assert.deepEqual(retryKickoffCalls, []);
+  });
+
   it('a verified Fleet Coordinator reaches retryKickoff for a sibling in its own namespace, when the target is not rotating', async () => {
     const pm = makeProject('RK-Fleet-PM');
     makeCoordinator(pm);
