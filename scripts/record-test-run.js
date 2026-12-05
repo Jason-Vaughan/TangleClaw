@@ -18,13 +18,16 @@
  *                declared suite; ci: CI's exact-head report merged with the
  *                complement). This command runs no suite of its own.
  *   2. reconcile the raw report with `lib/test-results.js`: it must be the run
- *                its summary describes, and green.
+ *                its summary describes, and either green or carrying only
+ *                the precisely validated CI exemption for medium's own
+ *                #3573-disclosed red (never anything else).
  *   3. hoist     every leaf beneath a top-level `<testsuite>`, conserving
  *                leaves, failures and skips.
  *   4. ingest    `prawduct-hook test-evidence record --from-junit <hoisted>`.
  *   5. verify    `.prawduct/.test-evidence.json`: Prawduct's passed + failed +
- *                skipped equal the report's leaves, failed is 0, and skipped
- *                equals the report's skipped elements.
+ *                skipped equal the report's leaves, failed equals exactly
+ *                the validated exemption total (zero normally, never more),
+ *                and skipped equals the report's skipped elements.
  *
  * The record names one commit and is about that commit only. The checkout must
  * be clean (tracked changes and untracked files alike; gitignored files are
@@ -34,8 +37,13 @@
  * must equal HEAD's tree. A run cannot be recorded against a head it did not
  * test, nor a head against a run of something else.
  *
- * Prawduct is reached only at step 4, so a refusal before it records nothing,
- * and the gate keeps reading whatever it read before (stale for a new tree).
+ * Prawduct is reached only at step 4, so a refusal before it records nothing.
+ * The prior `.prawduct/.test-evidence.json` is removed immediately before
+ * every ingest attempt -- local or ci, green or exempt-red -- so a failed
+ * attempt never leaves a stale record from a different invocation looking
+ * current: after step 4, there is either no record at all (the hook never
+ * wrote one, or wrote one this command did not yet verify) or the one this
+ * exact invocation just wrote, never an old one standing in for it.
  * A refusal at step 5 cannot withdraw Prawduct's record; the receipt says it is
  * wrong and the command exits 1.
  *
@@ -84,7 +92,7 @@ const AFTER_REFUSAL = Object.freeze({
   run: 'nothing was recorded',
   reconcile: 'nothing was recorded',
   hoist: 'nothing was recorded',
-  ingest: 'Prawduct refused or could not be reached: its record is whatever it was before, not this run\'s',
+  ingest: 'Prawduct refused or could not be reached: the prior evidence was already cleared before this attempt, so nothing current exists -- never the record of an earlier run',
   verify: 'the receipt marks Prawduct\'s record wrong'
 });
 
@@ -535,8 +543,13 @@ function recordTestRun(argv, io = {}) {
       throw new Refusal('verify', `${PATHS.evidence} could not be read back: ${err.message}`);
     }
     receipt.prawduct = { passed: record.passed, failed: record.failed, skipped: record.skipped, command: record.command, evidence_tree: record.evidence_tree === undefined ? null : record.evidence_tree };
-    if (typeof record.command !== 'string' || !record.command.includes(hoistedPath)) {
-      throw new Refusal('verify', `${PATHS.evidence} is not the record of ${hoistedPath} (its command is ${JSON.stringify(record.command)})`);
+    // Exact match only -- a substring/contains check would accept any
+    // command merely mentioning hoistedPath somewhere (a wrong invocation
+    // with an extra argument, a prefix/suffix path, a second --from-junit),
+    // none of which is actually the one real invocation this run made.
+    const expectedCommand = `--from-junit ${hoistedPath}`;
+    if (record.command !== expectedCommand) {
+      throw new Refusal('verify', `${PATHS.evidence} is not the record of ${hoistedPath} (its command is ${JSON.stringify(record.command)}, expected exactly ${JSON.stringify(expectedCommand)})`);
     }
     if (record.evidence_tree !== receipt.tree) {
       throw new Refusal('verify', record.evidence_tree === undefined

@@ -242,7 +242,7 @@ describe('record-test-run: each step refuses, and nothing reaches Prawduct befor
     const prawduct = () => ({ status: 2, stderr: 'error: refusing to record' });
     assert.equal(recorder.recordTestRun([], seams({ prawduct })), 1);
     assert.deepEqual(receipt().refusal, { step: 'ingest', reason: 'prawduct-hook test-evidence record exited 2: error: refusing to record' });
-    assert.match(lines.join(''), /its record is whatever it was before, not this run's/);
+    assert.match(lines.join(''), /the prior evidence was already cleared before this attempt, so nothing current exists/);
     assert.doesNotMatch(lines.join(''), /marks Prawduct's record wrong/);
   });
 
@@ -928,6 +928,10 @@ describe('record-test-run: #3573 corrective round 3 -- the real prawduct-hook in
     assert.equal(r.refusal.step, 'ingest');
     assert.match(r.refusal.reason, /left no evidence record behind/);
     assert.equal(r.prawduct, null, 'the stale record was never read into the receipt');
+    // The exact scenario this narration must not lie about: a real
+    // pre-existing record WAS here and is now genuinely gone (cleared
+    // before this attempt), never "whatever it was before."
+    assert.match(lines.join(''), /the prior evidence was already cleared before this attempt, so nothing current exists/);
   });
 
   it('a fresh but malformed/wrong-path record under a tolerated status 1 still fails at verify, never silently accepted', () => {
@@ -987,5 +991,54 @@ describe('record-test-run: #3573 corrective round 3 -- the real prawduct-hook in
     const r = receipt();
     assert.equal(r.refusal.step, 'verify');
     assert.match(r.refusal.reason, /could not be read back/);
+  });
+});
+
+describe('record-test-run: #3573 corrective round 4 -- step 5 requires the exact command, never a substring match', () => {
+  it('the exact command passes', () => {
+    assert.equal(recorder.recordTestRun([], seams()), 0, lines.join(''));
+    assert.match(receipt().prawduct.command, /^--from-junit .*\.prawduct\.junit\.xml$/);
+  });
+
+  it('a command with an unexpected PREFIX before --from-junit refuses', () => {
+    const hoisted = path.join(root, '.tangleclaw', 'test-runs', `${HEAD}.prawduct.junit.xml`);
+    const prawduct = fakePrawduct(root, { override: { command: `echo --from-junit ${hoisted}` } });
+    const code = recorder.recordTestRun([], seams({ prawduct }));
+    assert.equal(code, 1);
+    const r = receipt();
+    assert.equal(r.refusal.step, 'verify');
+    assert.match(r.refusal.reason, /is not the record of/);
+    assert.match(r.refusal.reason, /expected exactly/);
+  });
+
+  it('a command with an unexpected SUFFIX after the hoisted path refuses', () => {
+    const hoisted = path.join(root, '.tangleclaw', 'test-runs', `${HEAD}.prawduct.junit.xml`);
+    const prawduct = fakePrawduct(root, { override: { command: `--from-junit ${hoisted} --quiet` } });
+    const code = recorder.recordTestRun([], seams({ prawduct }));
+    assert.equal(code, 1);
+    assert.equal(receipt().refusal.step, 'verify');
+  });
+
+  it('a command carrying an extra token/argument alongside the exact one refuses', () => {
+    const hoisted = path.join(root, '.tangleclaw', 'test-runs', `${HEAD}.prawduct.junit.xml`);
+    const prawduct = fakePrawduct(root, { override: { command: `--from-junit ${hoisted} --from-junit ${hoisted}` } });
+    const code = recorder.recordTestRun([], seams({ prawduct }));
+    assert.equal(code, 1);
+    assert.equal(receipt().refusal.step, 'verify');
+  });
+
+  it('a command naming the right hoisted path but as a SECOND, duplicated --from-junit argument refuses', () => {
+    const hoisted = path.join(root, '.tangleclaw', 'test-runs', `${HEAD}.prawduct.junit.xml`);
+    const prawduct = fakePrawduct(root, { override: { command: `--from-junit /tmp/decoy.xml --from-junit ${hoisted}` } });
+    const code = recorder.recordTestRun([], seams({ prawduct }));
+    assert.equal(code, 1);
+    assert.equal(receipt().refusal.step, 'verify');
+  });
+
+  it('a wholly unrelated path still refuses (preserving the existing negative)', () => {
+    const prawduct = fakePrawduct(root, { override: { command: '--from-junit /tmp/someone-else.xml' } });
+    const code = recorder.recordTestRun([], seams({ prawduct }));
+    assert.equal(code, 1);
+    assert.match(receipt().refusal.reason, /is not the record of/);
   });
 });
