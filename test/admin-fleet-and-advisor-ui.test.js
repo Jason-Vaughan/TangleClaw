@@ -21,13 +21,15 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const { liftDeclaration } = require('./helpers/lift');
+const { liftDeclaration, loadEsc } = require('./helpers/lift');
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { setLevel } = require('../lib/logger');
 
 setLevel('error');
 
 const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
+const ADVISOR_LIB_PATH = path.join(__dirname, '..', 'lib', 'advisor.js');
+const esc = loadEsc();
 const BRIDGE_SETTINGS_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'bridge-settings-ui.js'), 'utf8');
 
 const masterSectionStart = UI_SRC.indexOf('── Project Master');
@@ -1551,5 +1553,131 @@ describe('operatorAdvisoryAllowlist — real route-level characterization (#3445
     }
     const edge = entry.handler({ body: Object.assign({}, base, { advisoryProtectedTopics: ['x'.repeat(100), 'y'.repeat(99)] }) }, { user: 'test-op' });
     assert.equal(edge.status, 200, '200 joined characters is the inclusive ceiling, matching the client');
+  });
+});
+
+describe('Advisor quick-config card (#3419, picker rebuilt live by #3441)', () => {
+  // #3441 removed the hardcoded ADVISOR_MODEL_PRESETS array (the issue's own
+  // explicit ask) in favor of a live fetch against the Advisor's configured
+  // engine's real catalog -- this describe block's own two tests below
+  // exercise the new behavior; test/advisor-discord-ip-and-ratelimit.test.js
+  // is unrelated (#3444, a different car, same "Advisor" name).
+  // #3441 (Architect Ruling A683-3441-2) rebuilt this card again on top of
+  // the shared `_renderModelEffortPicker`/`_renderEffortSelect` cascade
+  // (the same helper the Global Defaults card uses) to add a real
+  // reasoning-effort picker -- all three declarations are lifted together,
+  // the same "grep every isolated lift" discipline this repo's own
+  // learnings require for a free FUNCTION reference, not just a free
+  // variable.
+  const liftAdvisorCard = () => [
+    liftDeclaration(UI_SRC, 'async function _loadAdvisorQuickConfigCard('),
+    liftDeclaration(UI_SRC, 'async function _renderModelEffortPicker('),
+    liftDeclaration(UI_SRC, 'async function _renderEffortSelect(')
+  ].join('\n');
+
+  it('renders a live Model+Effort picker fed from the configured engine\'s catalog, current model/effort, and Discord Advisor running status', async () => {
+    const src = liftAdvisorCard();
+    const nodes = {};
+    const makeNode = (id) => (nodes[id] = { id, innerHTML: '', _listeners: {}, addEventListener(type, fn) { this._listeners[type] = fn; }, value: '', textContent: '' });
+    makeNode('gsAdvisorQuickConfigCard');
+    makeNode('gsAdvisorModelEffortBody');
+    makeNode('gsAdvisorEffortBody');
+    makeNode('gsAdvisorModelPresetHint');
+    makeNode('gsAdvisorModelPresetSaveBtn');
+    // Same reasoning as the engine-inventory panel's own test above: the
+    // real DOM auto-selects a freshly-rendered <select>'s first <option>,
+    // this non-parsing stand-in does not, so it is pre-set to match what
+    // the render below actually produces.
+    makeNode('gsAdvisorModel').value = 'sonnet';
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    const apiCalls = [];
+    const apiImpl = async (url) => {
+      apiCalls.push(url);
+      if (url === '/api/advisor/settings') return { engine: 'claude', model: 'sonnet', effort: 'high', autoStart: false };
+      if (url === '/api/advisor/status') return { exists: true };
+      if (url === '/api/engines/claude/models') {
+        return { models: [{ id: 'haiku', label: 'Haiku', available: true }, { id: 'sonnet', label: 'Sonnet', available: true }] };
+      }
+      if (url === '/api/engines/claude/effort?model=sonnet') {
+        return { levels: [{ id: 'low', label: 'Low', available: true }, { id: 'high', label: 'High', available: true }] };
+      }
+      return null;
+    };
+    const fn = new Function('document', 'api', 'esc', `${src}\nreturn _loadAdvisorQuickConfigCard;`)(docStub, apiImpl, esc);
+    await fn();
+    assert.ok(apiCalls.includes('/api/engines/claude/models'), 'reads the configured engine\'s own live catalog');
+    assert.ok(apiCalls.includes('/api/engines/claude/effort?model=sonnet'), 'reads the effort roster for the pre-selected model');
+    assert.match(nodes.gsAdvisorQuickConfigCard.innerHTML, /Status: running/);
+    assert.match(nodes.gsAdvisorModelEffortBody.innerHTML, /<select class="form-select" id="gsAdvisorModel">/);
+    assert.match(nodes.gsAdvisorModelEffortBody.innerHTML, /value="sonnet" selected/);
+    assert.match(nodes.gsAdvisorEffortBody.innerHTML, /id="gsAdvisorEffort"/);
+    assert.match(nodes.gsAdvisorEffortBody.innerHTML, /value="high" selected/);
+  });
+
+  it('defaults the catalog read to claude when the Advisor has no engine pinned yet', async () => {
+    const src = liftAdvisorCard();
+    const nodes = {};
+    const makeNode = (id) => (nodes[id] = { id, innerHTML: '', _listeners: {}, addEventListener() {}, value: '', textContent: '' });
+    makeNode('gsAdvisorQuickConfigCard');
+    makeNode('gsAdvisorModelEffortBody');
+    makeNode('gsAdvisorEffortBody');
+    makeNode('gsAdvisorModel');
+    makeNode('gsAdvisorModelPresetHint');
+    makeNode('gsAdvisorModelPresetSaveBtn');
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    const apiCalls = [];
+    const apiImpl = async (url) => {
+      apiCalls.push(url);
+      if (url === '/api/advisor/settings') return { engine: null, model: null, effort: null, autoStart: false };
+      if (url === '/api/advisor/status') return { exists: false };
+      if (url === '/api/engines/claude/models') return { models: [] };
+      if (url.startsWith('/api/engines/claude/effort')) return { levels: [] };
+      return null;
+    };
+    const fn = new Function('document', 'api', 'esc', `${src}\nreturn _loadAdvisorQuickConfigCard;`)(docStub, apiImpl, esc);
+    await fn();
+    assert.ok(apiCalls.includes('/api/engines/claude/models'));
+  });
+
+  it('offers the same presets as a datalist on the control bar\'s own Model input (public/api-helper.js)', () => {
+    const apiHelperSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
+    const fn = liftDeclaration(apiHelperSrc, 'function tcAdvisorControlBarMarkup(');
+    assert.match(fn, /list="\$\{p\}ModelPresetList"/);
+    for (const id of ['claude-haiku-4-5', 'haiku', 'claude-sonnet-4-6', 'sonnet', 'grok-4.7', 'gpt-5.4-mini']) {
+      assert.match(fn, new RegExp(`<option value="${id.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}">`));
+    }
+  });
+});
+
+describe('lib/advisor.js CURATED_KNOWLEDGE: operator tips file (#3419)', () => {
+  const advisorSrc = fs.readFileSync(ADVISOR_LIB_PATH, 'utf8');
+
+  it('declares the new knowledge file', () => {
+    assert.match(advisorSrc, /'knowledge\/tangleclaw-operator-tips-and-workflows\.md':/);
+  });
+
+  it('covers every topic the dispatch named', () => {
+    const start = advisorSrc.indexOf("'knowledge/tangleclaw-operator-tips-and-workflows.md':");
+    assert.ok(start > -1);
+    const end = advisorSrc.indexOf('\n});', start);
+    const text = advisorSrc.slice(start, end);
+    for (const topic of [
+      'v6 Fleet View', 'Under the Hood', 'ghost-text autocomplete', 'Send Immediately', 'Alt+M',
+      'Multi-Engine Fleet Roles', 'Medusa switchboard', 'Dual R-Gate', 'Testament'
+    ]) {
+      assert.match(text, new RegExp(topic.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), `missing topic: ${topic}`);
+    }
+  });
+
+  it('is written to the sandbox by ensureAdvisorSandbox, same as every other curated file', () => {
+    const advisor = require('../lib/advisor');
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-advisor-tips-'));
+    try {
+      advisor.ensureAdvisorSandbox(tmp);
+      assert.ok(fs.existsSync(path.join(tmp, 'knowledge', 'tangleclaw-operator-tips-and-workflows.md')));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
