@@ -46,7 +46,17 @@ function install() {
     // `handled` stays scoped to the gateway's OWN reply-inbox dedup
     // (existing tests read it as exactly that); `masterHandled` is the
     // parallel record for the Master inbox's own withdrawals (#3536).
-    sent: [], system: [], masterInbox: [], inbox: [], handled: [], masterHandled: [], workspaces: new Map(), failSend: null, systemFails: false,
+    // `masterListenerRegistered` (default true) models a fact independent
+    // of `masterState.listening`/`getMasterMedusaStatus().workspaceId`: a
+    // real Medusa listener being registered for 'master' at all. The real
+    // `getMessages`/`markHandled` key off that listener, not off any
+    // reported status -- a status read of null/stale can coexist with a
+    // genuinely registered, readable listener, which is exactly the
+    // distinction this flag exists to let a test represent. Only the
+    // 'master' branches of getMessages/markHandled consult it; no other
+    // mock behavior changes.
+    sent: [], system: [], masterInbox: [], inbox: [], handled: [], masterHandled: [], masterListenerRegistered: true,
+    workspaces: new Map(), failSend: null, systemFails: false,
     restore() { Object.assign(medusa, real); }
   };
   const workspaceOf = (key) => {
@@ -58,11 +68,12 @@ function install() {
     getStatus: (key) => ({ workspaceId: workspaceOf(key), state: workspaceOf(key) ? 'listening' : 'off', unread: 0 }),
     getMessages: (key) => {
       if (String(key) === gateway.GATEWAY_KEY) return hub.inbox.slice();
-      if (String(key) === 'master') return hub.masterInbox.slice();
+      if (String(key) === 'master') return hub.masterListenerRegistered ? hub.masterInbox.slice() : [];
       return [];
     },
     markHandled: (key, ids) => {
       if (String(key) === 'master') {
+        if (!hub.masterListenerRegistered) return;
         hub.masterHandled.push(...ids);
         hub.masterInbox = hub.masterInbox.filter((m) => !ids.includes(m.id));
         return;

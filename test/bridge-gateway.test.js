@@ -1861,6 +1861,28 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(hub.masterInbox.length, 0, 'withdrawn despite the stale/null workspace status, since the inbox itself was reachable all along');
     });
 
+    it('a truly unregistered Master listener safely no-ops, and the obsolete summary is withdrawn once it is registered again', async () => {
+      // Distinguishes this from the test above: there, workspaceId read
+      // null/stale while the real listener stayed registered throughout
+      // (the status/reachability mismatch the fix targets). Here the
+      // listener is genuinely gone -- getMessages('master') itself must
+      // return [] -- a different fact the fix must never confuse with
+      // "nothing to withdraw," since there both ARE a stale notice AND no
+      // way to reach it right now.
+      submitted('cd_one');
+      await gateway.tick();
+      assert.equal(hub.masterInbox.length, 1, 'the summary landed while the listener was genuinely registered');
+      decided('cd_one');
+      hub.masterListenerRegistered = false;
+      await assert.doesNotReject(async () => {
+        assert.equal((await gateway.tick()).candidatesTold, 0, 'nothing to send regardless');
+      });
+      assert.equal(hub.masterHandled.length, 0, 'no withdrawal was attempted -- the inbox was genuinely unreachable, not merely reporting an unhelpful status');
+      hub.masterListenerRegistered = true;
+      assert.equal((await gateway.tick()).candidatesTold, 0);
+      assert.equal(hub.masterInbox.length, 0, 'withdrawn now that the listener is registered again -- a safe no-op while unreachable, not silent permanent leakage');
+    });
+
     it('withdraws a stale duplicate candidate summary even when a fresh matching one already exists', async () => {
       submitted('cd_one');
       hub.masterInbox.length = 0;

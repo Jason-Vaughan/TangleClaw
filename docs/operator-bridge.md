@@ -627,8 +627,12 @@ tc candidate submit --kind milestone --receipt workload:<seq> --text "PR 12 merg
 - **Nothing is posted.** A candidate never reaches the helper by itself.
 - **The Master is told.** Within one bridge pass of a submit, the Project Master gets one notice
   naming the candidates newly waiting, by id and never by their text, and a stopped Master is
-  started under the same backoff a route uses. Each is told once while it waits; after a server
-  restart the Master is told once more of what still waits (#2547).
+  started under the same backoff a route uses. A matching unread notice already sitting in the
+  Master's own inbox is read as proof of "told" and nothing is resent, surviving a server restart
+  unchanged (#2547, coalesced per #3536): a fresh notice is sent only when the waiting set's
+  content actually changed, the unread copy has gone stale past a bounded window, or the prior
+  notice is absent, a duplicate, or in the legacy pre-#3536 shape — never unconditionally "once
+  more" on every restart.
 
 The Master decides, through `tc bridge`:
 
