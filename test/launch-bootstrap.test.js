@@ -142,7 +142,7 @@ describe('launch bootstrap (#1825 B3)', () => {
     it('an engine with no at-rest marker cannot be observed ready, and says so rather than sending', async () => {
       readiness = { gated: false, reason: 'engine codex declares no positive at-rest marker' };
       answer = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 7, outcome: 'blocked', reasonCode: 'pane_not_ready' } } });
-      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled');
+      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent');
       assert.equal(fires[0].paneGate.ready, false);
       assert.match(fires[0].paneGate.reason, /no positive at-rest marker/);
       await drainRetry();
@@ -151,7 +151,7 @@ describe('launch bootstrap (#1825 B3)', () => {
     it('a readiness gate that throws is a gate that did not pass', async () => {
       launchBootstrap._internal.awaitPaneReady = async () => { throw new Error('tmux gone'); };
       answer = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 8, outcome: 'blocked', reasonCode: 'pane_not_ready' } } });
-      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled');
+      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent');
       assert.equal(fires[0].paneGate.ready, false);
       assert.match(fires[0].paneGate.reason, /tmux gone/);
       await drainRetry();
@@ -218,7 +218,7 @@ describe('launch bootstrap (#1825 B3)', () => {
         readiness = { gated: true, ready: true, waitedMs: 10 };
         gate = answerOf;
         answer = BLOCKED;
-        assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled', name);
+        assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent', name);
         assert.equal(markerAsks, 0, `${name}: a runtime unknown never passes by the status marker`);
         assert.equal(fires.length, 1, name);
         assert.equal(fires[0].paneGate.ready, false, name);
@@ -269,7 +269,7 @@ describe('launch bootstrap (#1825 B3)', () => {
         fires = [];
         gate = { answer: 'not-ready', unavailable: true, observation, remedy: 'Press Fire startup prompt once the pane shows an empty composer.', whole: null };
         answer = BLOCKED;
-        assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'retry-scheduled');
+        assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent');
         assert.equal(fires[0].paneGate.unavailable, true, observation);
         assert.equal(fires[0].paneGate.reason, observation);
         await drainRetry();
