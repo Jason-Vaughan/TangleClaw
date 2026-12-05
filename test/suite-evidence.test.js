@@ -607,6 +607,51 @@ describe('suite-evidence — pagination (#3573): --paginate --slurp, validated b
     assert.match(r.reason, /artifact id 7 appears more than once/);
   });
 
+  // #3573 candidate-intake HOLD: flattenArtifactPages validated PAGE shape but
+  // projected every artifact RECORD unconditionally -- a null record threw an
+  // uncaught TypeError at `a.id`; a scalar record silently "succeeded" into a
+  // garbage all-undefined projected artifact (no throw at all); a record with
+  // no name flattened fine but threw downstream at isInArtifactNamespace's
+  // `.startsWith()`. Every record is now validated, by position, before any
+  // projection happens.
+  it('flattenArtifactPages: null, scalar, and array artifact records refuse by position without throwing', () => {
+    for (const bad of [null, 'a string', 42, []]) {
+      const r = suite.flattenArtifactPages([{ total_count: 1, artifacts: [bad] }]);
+      assert.equal(r.ok, false, `${JSON.stringify(bad)} must refuse, not throw`);
+      assert.match(r.reason, /artifact record 1 of 1 is not an object/);
+    }
+  });
+
+  it('flattenArtifactPages: missing, non-integer, non-positive, and unsafe artifact ids refuse before projection', () => {
+    for (const badId of [undefined, 'not-a-number', 1.5, 0, -5, Number.MAX_SAFE_INTEGER + 2]) {
+      const r = suite.flattenArtifactPages([{ total_count: 1, artifacts: [{ id: badId, name: 'a' }] }]);
+      assert.equal(r.ok, false, `id ${JSON.stringify(badId)} must refuse`);
+      assert.match(r.reason, /has no valid positive integer id/);
+    }
+  });
+
+  it('flattenArtifactPages: missing, non-string, and empty artifact names refuse before namespace filtering', () => {
+    for (const badName of [undefined, 42, '']) {
+      const r = suite.flattenArtifactPages([{ total_count: 1, artifacts: [{ id: 1, name: badName }] }]);
+      assert.equal(r.ok, false, `name ${JSON.stringify(badName)} must refuse`);
+      assert.match(r.reason, /has no valid non-empty string name/);
+    }
+  });
+
+  it('flattenArtifactPages: valid records across pages still flatten and valid unrelated artifacts remain ignorable', () => {
+    const r = suite.flattenArtifactPages([
+      { total_count: 2, artifacts: [{ id: 1, name: 'coverage-report' }] },
+      { total_count: 2, artifacts: [{ id: 2, name: SMALL }] }
+    ]);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.value.artifacts.map((a) => a.name), ['coverage-report', SMALL]);
+    // Record SHAPE validity is independent of namespace membership: a
+    // real, well-shaped 'coverage-report' artifact still flattens cleanly
+    // here, exactly like any other valid record -- it is only ignored
+    // LATER, by isInArtifactNamespace, never refused for failing shape.
+    assert.equal(suite.isInArtifactNamespace('coverage-report'), false);
+  });
+
 });
 
 describe('suite-evidence — each of the ten facts refuses alone, writing nothing', () => {

@@ -214,9 +214,11 @@ async function ghRead(apiPath) {
  * JSON array instead, which this function is the one reader of. Validated
  * BEFORE any artifact-name filtering: a page that is not the expected shape,
  * pages that disagree on `total_count`, a flattened count that does not
- * match that agreed total, or two artifacts sharing an id across pages, are
- * all refused here, closed -- a pagination-level problem is never allowed to
- * reach namespace or mode logic looking like a clean, if short, list.
+ * match that agreed total, two artifacts sharing an id across pages, or an
+ * individual artifact RECORD that is not an object, has no valid positive
+ * safe-integer id, or no non-empty string name, are all refused here,
+ * closed -- a pagination- or record-level problem is never allowed to reach
+ * namespace or mode logic looking like a clean, if short, list.
  *
  * @param {*} pages - The slurped array, parsed
  * @returns {{ok: true, value: {total_count: number, artifacts: object[]}}|{ok: false, reason: string}}
@@ -236,10 +238,31 @@ function flattenArtifactPages(pages) {
     return { ok: false, reason: `the pages disagree on their own total_count: ${[...totals].join(', ')}` };
   }
   const [total_count] = totals;
-  const artifacts = pages.flatMap((p) => p.artifacts.map((a) => ({
+  // Every raw record is validated BEFORE projection -- the fields namespace
+  // filtering and mode inference touch (id, name) must never reach them
+  // malformed. A record of unknown provenance refuses here regardless of
+  // whether it would later turn out to be in-namespace or not; "ignored"
+  // in this module means a real, well-shaped artifact outside the
+  // test-results namespace, never a record this shape check can't trust.
+  const raw = pages.flatMap((p) => p.artifacts);
+  for (let i = 0; i < raw.length; i++) {
+    const a = raw[i];
+    if (!a || typeof a !== 'object' || Array.isArray(a)) {
+      return { ok: false, reason: `artifact record ${i + 1} of ${raw.length} is not an object: ${JSON.stringify(a)}` };
+    }
+    // isSafeInteger, not isInteger: an id JSON numeric precision can no
+    // longer preserve exactly must never pass as if it identified anything.
+    if (!Number.isSafeInteger(a.id) || a.id <= 0) {
+      return { ok: false, reason: `artifact record ${i + 1} of ${raw.length} has no valid positive integer id: ${JSON.stringify(a.id)}` };
+    }
+    if (typeof a.name !== 'string' || a.name.length === 0) {
+      return { ok: false, reason: `artifact record ${i + 1} of ${raw.length} (id ${a.id}) has no valid non-empty string name: ${JSON.stringify(a.name)}` };
+    }
+  }
+  const artifacts = raw.map((a) => ({
     id: a.id, name: a.name, expired: a.expired, size_in_bytes: a.size_in_bytes,
     workflow_run: { id: a.workflow_run && a.workflow_run.id, head_sha: a.workflow_run && a.workflow_run.head_sha }
-  })));
+  }));
   if (artifacts.length !== total_count) {
     return { ok: false, reason: `the flattened artifact list holds ${artifacts.length} entries, not the agreed total_count ${total_count}` };
   }

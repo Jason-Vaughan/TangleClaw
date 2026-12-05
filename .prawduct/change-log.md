@@ -80,8 +80,12 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   with different content, still succeed and both merge verbatim.
 - Pagination (`gh api --paginate --slurp`) is now validated explicitly before any
   shard-name logic runs: every page's shape, every page's own `total_count` agreeing,
-  the flattened count matching that total, and every artifact id unique across the
-  flattened list.
+  the flattened count matching that total, every artifact id unique across the
+  flattened list, and each flattened artifact record's own shape (a well-formed
+  object with a valid positive safe-integer id and a non-empty string name) —
+  closing a candidate-intake-stage finding that a malformed record (`null`, a
+  scalar, or one missing `name`) could throw an uncaught `TypeError` or silently
+  flatten into a garbage artifact instead of refusing by name.
 - No `lib/test-results.js`, workflow, or ledger changes — the new duplicate-suite-name
   checking this fix ultimately discarded would have needed one; the mechanical checks
   that replaced it did not.
