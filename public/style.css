@@ -7681,3 +7681,82 @@ p.v6-history-secret {
   .modal-content.fleet-settings-modal { width: 100%; max-height: 100vh; border-radius: 0; padding: 14px; }
   .fleet-authority-row .btn { width: 100%; }
 }
+
+/* #3580: the Docs tab (SSOT Master Document Repository) -- the index/document
+   split `public/v6-ssot-charter-view.js` renders, mounted into the Docs tab by
+   `public/v6-shell.js`'s loadSsotDocsPanel/renderSsotDocsPanel. */
+.v6-ssot-view {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+.v6-ssot-index {
+  flex: 0 0 auto;
+  min-width: 14em;
+  max-width: 20em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-right: 1px solid var(--v6-outline, #3d444d);
+}
+.v6-ssot-index-row { margin-bottom: 2px; }
+.v6-ssot-index-link {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-decoration: none;
+  color: inherit;
+}
+.v6-ssot-index-link:hover,
+.v6-ssot-index-link:focus-visible { background: var(--card-bg, #0d0d0d); }
+.v6-ssot-index-title { overflow-wrap: anywhere; }
+.v6-ssot-index-kind { font-size: 0.8em; color: var(--text-muted); white-space: nowrap; }
+.v6-ssot-document {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.v6-ssot-document-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+.v6-ssot-document-title { margin: 0; }
+.v6-ssot-document-path { font-size: 0.82em; color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.v6-ssot-document-body { overflow-wrap: anywhere; }
+.v6-ssot-document-empty { color: var(--text-muted); }
+.v6-ssot-loading { color: var(--text-muted); padding: 12px 0; }
+.v6-ssot-error { color: var(--danger); padding: 12px 0; }
+.v6-ssot-lock-badge {
+  font-size: 0.78em;
+  color: var(--warning);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.v6-ssot-publish-btn { margin-left: auto; }
+.v6-ssot-listing { margin: 0; padding-left: 1.2em; }
+.v6-ssot-listing-entry { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .v6-ssot-view { flex-direction: column; }
+  .v6-ssot-index {
+    width: 100%;
+    max-width: none;
+    border-right: none;
+    border-bottom: 1px solid var(--v6-outline, #3d444d);
+    padding-bottom: 8px;
+  }
+}
+
+/* #3580: the pre-existing Charter-document section renderer (#3275), styled
+   for the first time now that the Docs tab actually mounts it. */
+.v6-charter-sections { margin: 0; padding: 0; }
+.v6-charter-section { margin-bottom: 16px; }
+.v6-charter-section-title { margin: 0 0 6px; }
+.v6-charter-section-body { overflow-wrap: anywhere; }
+.v6-charter-runtime-links { margin: 6px 0; padding-left: 20px; }
+.v6-charter-kaizen-dispositions { margin: 6px 0; padding-left: 20px; }
