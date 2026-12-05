@@ -516,63 +516,102 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
     }
   }
 
-  it('every job\'s own --base comparison is bound to the fetch-depth: 0 of the checkout that actually precedes it (#3593)', () => {
-    // buildExecutableView itself first, directly: proves the comment/
-    // escape/quote/token-boundary rules hold -- including across a
-    // physical newline -- before trusting hasRealBaseFlag's own use of it
-    // (#3593).
+  it('a control separator (;) starts a token boundary for #', () => {
     assert.equal(buildExecutableView('true;# comment --base'), 'true;',
       'a control separator (;) also starts a token, so # right after it is a comment');
+  });
+
+  it('the same holds for other control separators (| & ( ))', () => {
     assert.equal(buildExecutableView('foo|# comment --base'), 'foo|',
       'the same holds for | (and, by the same rule, & ( ))');
+  });
+
+  it('an escaped # is literal text, never a comment start', () => {
     assert.equal(buildExecutableView('echo foo\\#bar'), 'echo foo\\#bar',
       'an escaped # is literal text, never a comment start');
+  });
+
+  it('# embedded mid-word is neither a comment nor a token boundary', () => {
     assert.equal(buildExecutableView('echo foo#bar'), 'echo foo#bar',
       '# embedded mid-word is neither a comment nor a token boundary');
+  });
+
+  it('a quoted # is literal text, never a comment, and its content is blanked', () => {
     assert.equal(buildExecutableView("echo '# --base x'"), "echo 'xxxxxxxxxx'",
       'a quoted # is literal text, never a comment -- and its quoted CONTENT (including the --base it contains) is correctly blanked, same as any other quoted span');
+  });
+
+  it('a genuine inline comment is stripped', () => {
     assert.equal(buildExecutableView('echo start # trailing'), 'echo start ',
       'a genuine inline comment, preceded by whitespace, is stripped');
+  });
+
+  it('case A: an escaped inner quote does not close the span early', () => {
     assert.equal(
       buildExecutableView(String.raw`echo "a\"b" --base "$BASE_SHA"`),
       'echo "xxxx" --base "xxxxxxxxx"',
       'A: an escaped inner quote never closes the span early, so the DISTINCT real closing quote is found correctly and the real flag after it stays visible');
+  });
+
+  it('case B: an escaped apostrophe outside quoting does not toggle single-quote state', () => {
     assert.equal(
       buildExecutableView(String.raw`echo it\'s fine --base 'y'`),
       "echo it\\'s fine --base 'x'",
       'B: an escaped apostrophe outside any quoting never toggles single-quote state, so the real flag stays visible and only the later real argument is blanked');
+  });
+
+  it('case C: --base entirely inside one continuous quoted span is blanked', () => {
     assert.equal(
       buildExecutableView(String.raw`echo "a\"--base x"`),
       'echo "xxxxxxxxxxx"',
       'C: --base living entirely inside one continuous quoted span (which also contains an escaped quote) is correctly blanked throughout, with no early close');
+  });
+
+  it('case D: the ordinary already-working case is unaffected', () => {
     assert.equal(
       buildExecutableView(String.raw`node script.js --base "$BASE_SHA"`),
       'node script.js --base "xxxxxxxxx"',
       'D: the ordinary already-working case is unaffected');
+  });
+
+  it('case H: a real bash line continuation joins a word split across physical lines', () => {
     assert.equal(
       buildExecutableView('node x.js --ba\\\nse "$BASE_SHA"'),
       'node x.js --base "xxxxxxxxx"',
       'H: a real bash line continuation joins a word split across physical lines -- --ba\\<newline>se is the single active token --base, not two fragments either side of a newline');
+  });
+
+  it('case I: an escaped whitespace character keeps a later # mid-word', () => {
     assert.equal(
       buildExecutableView('echo foo\\ #notcomment ; node x.js --base "$BASE_SHA"'),
       'echo foo\\ #notcomment ; node x.js --base "xxxxxxxxx"',
       'I: an escaped whitespace character keeps the following # mid-word (never a comment start), so a later real command past a ; separator on the same line stays visible');
+  });
 
+  it('case E: a #-led line fully inside an open multi-line quote is quoted content, never a comment', () => {
     // #3593: quote/escape state now carries across a physical newline
     // within a multi-line run: | block.
     assert.equal(
       buildExecutableView('echo "line one\n# not a comment, inside the quote\nstill quoted"\nnode x.js --base "$BASE_SHA"'),
       'echo "xxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxx"\nnode x.js --base "xxxxxxxxx"',
       'E: a #-led line fully inside an open multi-line quote is quoted content, never a comment; the real closer two lines later correctly exposes the later active flag');
+  });
+
+  it('case F: --base entirely inside a still-open multi-line quote is not a real comparison', () => {
     assert.equal(
       buildExecutableView('echo "line one\n--base should not count here\nstill quoted"'),
       'echo "xxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxx"',
       'F: --base living entirely inside the still-open multi-line quote (no later real closer before it) stays blanked throughout');
+  });
+
+  it('case G: a trailing unquoted backslash-newline removes the line continuation', () => {
     assert.equal(
       buildExecutableView('echo hi \\\n"literal" --base "$BASE_SHA"'),
       'echo hi "xxxxxxx" --base "xxxxxxxxx"',
       'G: a trailing unquoted backslash-newline is a real bash line continuation -- removed entirely, joining the two lines, so the real quote-open right after it and the active flag that follows are both read correctly on one continuous line');
+  });
 
+  it('comment-only mention is not a real comparison', () => {
     // Adversarial fixtures next, each a small literal job body, proving the
     // walker itself before trusting it against the real file below.
     assertBaseComparisonsAreUnshallowed(`
@@ -585,7 +624,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         # mentions --base and fetch-depth: 0 but is only a comment
         run: echo hi
 `, 'comment-only mention');
+  });
 
+  it('a fully-quoted "--base" word, shallow checkout, must throw', () => {
     // #3593: a resolved shell word exactly equal to --base counts even
     // when it is fully quoted and even for a command (echo) that would
     // not itself treat it as a flag -- deliberately conservative, since
@@ -605,7 +646,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node script.js "--base" "$BASE_SHA"
 `, 'quoted --base word, shallow'), /effective checkout depth of 1/,
       'a fully-quoted "--base" resolves to the exact word --base and must still be bound to fetch-depth: 0, same as the unquoted form');
+  });
 
+  it('the same fully-quoted "--base" word, unshallowed checkout, must not throw', () => {
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-quoted-base-word-unshallowed:
     steps:
@@ -617,7 +660,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           BASE_SHA: x
         run: node script.js "--base" "$BASE_SHA"
 `, 'quoted --base word, unshallowed'), 'the same fully-quoted --base must not throw once the preceding checkout is correctly unshallowed');
+  });
 
+  it('concatenated quote segments resolve to one word', () => {
     // #3593: adjacent quoted/unquoted segments concatenate into ONE
     // resolved word exactly as bash does -- --"base" and '--ba'se must
     // both resolve to the single word --base, never be missed because
@@ -634,7 +679,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node x.js --"base" "$BASE_SHA"
 `, 'concatenated quote segments'), /effective checkout depth of 1/,
       '--"base" must resolve to the single word --base, concatenating the unquoted prefix with the quoted remainder');
+  });
 
+  it('--base-extra suffix is one word, not the flag', () => {
     // #3593: --base as a PREFIX of a larger resolved word (no separator
     // after it) must never count -- exact-word matching only.
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
@@ -646,7 +693,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
       - name: --base-extra is one word, not the flag
         run: node x.js --base-extra y
 `, '--base-extra suffix'), '--base-extra is a single resolved word, not an exact match for --base, and must not trigger even at a shallow depth');
+  });
 
+  it('--base inside a larger quoted phrase is only a substring', () => {
     // #3593: a whole quoted phrase containing the substring --base
     // resolves to ONE word with its internal space intact (the space is
     // inside the quote, so it is not a separator) -- must never count.
@@ -659,7 +708,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
       - name: --base is only a substring of one larger quoted word
         run: echo "prefix --base suffix"
 `, '--base inside a quoted phrase'), 'a whole quoted phrase resolves to one word with --base only as a substring, never an exact match');
+  });
 
+  it('bare BASE_SHA reference is not proof anything compares against it', () => {
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-bare-reference:
     steps:
@@ -671,7 +722,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           BASE_SHA: x
         run: echo "$BASE_SHA"
 `, 'bare BASE_SHA reference'), 'referencing BASE_SHA is not proof anything compares against it');
+  });
 
+  it('stray fetch-depth text outside the with: mapping does not satisfy the check', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-stray-depth-text:
     steps:
@@ -686,7 +739,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node script.js --base "$BASE_SHA"
 `, 'stray fetch-depth text'), /effective checkout depth of 1/,
       'a NON-COMMENT fetch-depth mention outside the checkout\'s own with: mapping must not satisfy the check');
+  });
 
+  it('the most recent checkout governs, not any checkout anywhere in the job', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-shallow-wins:
     steps:
@@ -702,7 +757,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node script.js --base "$BASE_SHA"
 `, 'later shallow checkout wins'), /effective checkout depth of 1/,
       'the MOST RECENT checkout governs, not any checkout anywhere in the job');
+  });
 
+  it('a true depth-0 predecessor must pass', () => {
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-correct:
     steps:
@@ -714,7 +771,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           BASE_SHA: x
         run: node script.js --base "$BASE_SHA"
 `, 'depth-0 immediately precedes'), 'a true depth-0 predecessor must pass');
+  });
 
+  it('each comparison binds to its own preceding checkout', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-multiple:
     steps:
@@ -734,7 +793,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node b.js --base "$BASE_SHA"
 `, 'second comparison regresses'), /effective checkout depth of 1/,
       'each comparison binds to its OWN preceding checkout, not the first one seen in the job');
+  });
 
+  it('a single-line inline comment is not a real comparison', () => {
     // #3593: an inline shell comment -- one that follows real content on
     // the same line, rather than being the line's own first character --
     // must be stripped by hasRealBaseFlag itself.
@@ -747,7 +808,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
       - name: a fake comparison living only in an inline comment
         run: echo hi # node script.js --base ""
 `, 'single-line inline comment'), 'a --base inside an inline comment is not a real comparison');
+  });
 
+  it('an inline comment inside a run: | block is stripped, real content before it survives', () => {
     // The block form specifically: a line with REAL content before its
     // own inline `#`, inside a multi-line run: | block, must have only
     // the trailing comment removed -- the real content before it on the
@@ -764,7 +827,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           echo mid # node script.js --base ""
           echo end
 `, 'inline comment inside a run: | block'), 'a --base inside a block-form inline comment is not a real comparison');
+  });
 
+  it('a quoted # is literal text and never a real flag either way (pipeline)', () => {
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-quoted-hash:
     steps:
@@ -774,7 +839,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
       - name: echoes a literal string containing a hash, never a comment
         run: echo '# --base x'
 `, 'quoted #'), 'a # inside a quoted string is literal text, never a comment, and never a real flag either way');
+  });
 
+  it('a real --base before a trailing comment is not stripped along with it', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-real-before-trailing-comment:
     steps:
@@ -787,7 +854,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node script.js --base "$BASE_SHA" # explanation
 `, 'real --base before a trailing comment'), /effective checkout depth of 1/,
       'stripping the trailing comment must not also strip the real flag that precedes it');
+  });
 
+  it('case A (pipeline): an escaped inner quote must not hide the real flag that follows', () => {
     // #3593: the pipeline-level A-D cases, same shell text as the direct
     // buildExecutableView fixtures above, now through the full
     // assertBaseComparisonsAreUnshallowed walker.
@@ -803,7 +872,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: echo "a\\"b" --base "$BASE_SHA"
 `, 'case A'), /effective checkout depth of 1/,
       'an escaped inner quote must not close the span early, hiding the real flag that follows');
+  });
 
+  it('case B (pipeline): an escaped apostrophe must not hide the real flag', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-case-b-single-quote-escape:
     steps:
@@ -816,7 +887,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: echo it\\'s fine --base 'y'
 `, 'case B'), /effective checkout depth of 1/,
       'an escaped apostrophe outside any quoting must not toggle single-quote state and must not hide the real flag');
+  });
 
+  it('case C (pipeline): --base entirely inside one quoted span is not a real comparison', () => {
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-case-c-quoted-only:
     steps:
@@ -826,7 +899,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
       - name: case C -- --base living entirely inside one continuous quoted span
         run: echo "a\\"--base x"
 `, 'case C'), '--base entirely inside one quoted span, even one containing an escaped quote, is not a real comparison');
+  });
 
+  it('case D (pipeline): the ordinary unquoted-flag case must remain unaffected', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-case-d-ordinary:
     steps:
@@ -839,7 +914,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node script.js --base "$BASE_SHA"
 `, 'case D'), /effective checkout depth of 1/,
       'the ordinary unquoted-flag-with-quoted-argument case must remain unaffected');
+  });
 
+  it('case E (pipeline): the embedded #-led line stays quoted content', () => {
     // #3593 (pipeline level): quote state carried across physical
     // newlines in a real run: | block.
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
@@ -858,7 +935,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           node x.js --base "$BASE_SHA"
 `, 'case E'), /effective checkout depth of 1/,
       'the embedded #-led line must stay quoted content, so the real closer and the later active flag are both correctly seen');
+  });
 
+  it('case F (pipeline): --base entirely inside an open multi-line quote is not a real comparison', () => {
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-case-f-multiline-quoted-only:
     steps:
@@ -871,7 +950,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           --base should not count here
           still quoted"
 `, 'case F'), '--base entirely inside an open multi-line quote, with no later real closer before it, is not a real comparison');
+  });
 
+  it('case G (pipeline): the real quote-open and active flag after a backslash-newline are read correctly', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-case-g-backslash-newline:
     steps:
@@ -886,7 +967,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           "literal" --base "$BASE_SHA"
 `, 'case G'), /effective checkout depth of 1/,
       'the real quote-open and the active flag right after a trailing backslash-newline must both be read correctly, not swallowed by a leaked escape');
+  });
 
+  it('an unnamed run: step is recognized as its own step, not merged into the preceding one', () => {
     // #3593 (pipeline level and direct structural proof): an "unnamed"
     // step whose own first (and only) key is `run:` must be recognized as
     // its own step, not merged into the preceding named one.
@@ -907,7 +990,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
       'the LAST element -- the unnamed step specifically -- must be the one that owns the active comparison, proving it was not merged into the named step before it');
     assert.throws(() => assertBaseComparisonsAreUnshallowed(namedThenUnnamedBody, 'named then unnamed'), /effective checkout depth of 1/,
       'the overall walk must still throw: the unnamed step\'s own real comparison is bound to the shallow checkout that precedes it');
+  });
 
+  it('an unnamed step whose --base is entirely quoted must not trigger', () => {
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-unnamed-quoted-only:
     steps:
@@ -916,7 +1001,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           fetch-depth: 1
       - run: echo "--base x"
 `, 'unnamed quoted-only'), 'an unnamed step whose --base is entirely quoted must not trigger, even though it is correctly recognized as its own step');
+  });
 
+  it('a name:-first checkout step is still recognized', () => {
     // #3593: isCheckoutStep must recognize a name:-first checkout step
     // (uses: nested at the step's own 8-space child level),
     // and must NOT recognize a `uses:` key nested deeper still (e.g.
@@ -934,7 +1021,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           BASE_SHA: x
         run: node script.js --base "$BASE_SHA"
 `, 'name-first checkout'), 'a name:-first checkout step must still be recognized, and its own fetch-depth: 0 correctly read');
+  });
 
+  it('a uses: key nested inside env: is never read as a real checkout', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-deeper-nested-uses-is-not-checkout:
     steps:
@@ -948,7 +1037,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node script.js --base "$BASE_SHA"
 `, 'deeper-nested env.uses is not a checkout'), /effective checkout depth of null/,
       'a uses: key nested inside env: (10 spaces, not the step\'s own 6/8-space key level) must never be read as a real checkout -- effectiveDepth stays null, so the later comparison correctly cannot find any preceding checkout at all');
+  });
 
+  it('the first comparison alone, correctly preceded by depth 0, must not throw', () => {
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-depth-zero-alone:
     steps:
@@ -959,7 +1050,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: echo hi
       - run: node x.js --base "$BASE_SHA"
 `, 'depth zero alone'), 'the first comparison alone, correctly preceded by depth 0, must not throw -- proven independently of the second, bad comparison below');
+  });
 
+  it('effectiveDepth tracking carries correctly across a mix of named and unnamed steps', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-depth-across-mixed-steps:
     steps:
@@ -975,7 +1068,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
       - run: node y.js --base "$BASE_SHA"
 `, 'depth across mixed steps'), /effective checkout depth of 1/,
       'effectiveDepth tracking must still correctly carry across a mix of named and unnamed steps: appending a second, shallow checkout and comparison to the already-proven-safe sequence above must throw on that second one specifically');
+  });
 
+  it('case H (pipeline): a word split by a real line continuation reads as one active flag', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-case-h-backslash-newline-join:
     steps:
@@ -990,7 +1085,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           se "$BASE_SHA"
 `, 'case H'), /effective checkout depth of 1/,
       'a word split across a real bash line continuation (--ba\\<newline>se) must still be read as the single active token --base, not two harmless fragments either side of a newline');
+  });
 
+  it('case I (pipeline): an escaped space keeps a later # mid-word', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-case-i-escaped-whitespace-keeps-hash:
     steps:
@@ -1003,7 +1100,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: echo foo\\ #notcomment ; node x.js --base "$BASE_SHA"
 `, 'case I'), /effective checkout depth of 1/,
       'an escaped whitespace character must keep the following # mid-word rather than starting a comment, so the later real --base past the ; separator on the same line remains visible');
+  });
 
+  it('run: |2 -- explicit indentation indicator, no chomping', () => {
     // #3593: runBlockOf must recognize the full legal literal (|) block
     // header grammar -- an optional explicit indentation digit (1-9) and
     // an optional chomping indicator (+/-), in either legal order -- not
@@ -1019,7 +1118,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           node x.js --base "$BASE_SHA"
 `, 'explicit indent |2'), /effective checkout depth of 1/,
       'run: |2 must be recognized as a literal block header with explicit indentation 2, not misread as literal inline command text "|2"');
+  });
 
+  it('run: |2- -- explicit indentation plus strip chomping, nested content keeps its own relative indent', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-explicit-indent-2-strip:
     steps:
@@ -1033,7 +1134,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           fi
 `, 'explicit indent and chomping |2-'), /effective checkout depth of 1/,
       'run: |2- must strip only the explicit 2-space indentation, leaving the if/fi body\'s own deeper nesting intact so the real flag inside it is still found');
+  });
 
+  it('run: |-2 -- the other legal header order', () => {
     assert.doesNotThrow(() => assertBaseComparisonsAreUnshallowed(`
   fake-reversed-indicator-order:
     steps:
@@ -1044,7 +1147,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: |-2
           node x.js --base "$BASE_SHA"
 `, 'reversed indicator order |-2'), 'run: |-2 (chomping before the digit) is the other legal header order and must parse the same as |2-, correctly finding depth 0 safe');
+  });
 
+  it('a legal trailing header comment does not prevent the header from being recognized', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-header-trailing-comment:
     steps:
@@ -1056,7 +1161,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           node x.js --base "$BASE_SHA"
 `, 'header trailing comment'), /effective checkout depth of 1/,
       'a legal trailing comment after the block header itself must not prevent the header from being recognized');
+  });
 
+  it('a malformed block scalar header fails closed', () => {
     // #3593: a header that LOOKS like a block scalar (starts with | or
     // >, the only way an unquoted plain scalar legally can) but does not
     // match the grammar must throw -- never silently become literal
@@ -1071,7 +1178,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
 `, 'malformed header'), /malformed block scalar header/,
         `run: ${malformed} is not a legal block scalar header and must fail closed, not be read as literal command text`);
     }
+  });
 
+  it('a valid folded (>) header is refused with its own distinct message', () => {
     // #3593: folded style (>) is a deliberate, disclosed refusal, not a
     // malformed-header case -- a VALID folded header must still throw,
     // with its own distinct message, rather than being extracted with
@@ -1087,7 +1196,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
 `, 'folded header'), /unsupported folded/,
         `run: ${folded} is a legal folded header but must be refused with its own distinct message, since folding is not supported`);
     }
+  });
 
+  it('runBlockOf selects the step\'s own direct run:, never a nested env.run', () => {
     // #3593: runBlockOf/withBlockOf/fetchDepthOf must each be
     // bounded to the step's own direct key, never a deeper-nested
     // occurrence of the same key name inside some OTHER mapping.
@@ -1103,7 +1214,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node x.js --base "$BASE_SHA"
 `, 'nested env.run'), /effective checkout depth of 1/,
       'runBlockOf must select the step\'s own direct run: (which has the real flag), never the nested env.run text (which has none) -- the nested one must never be read as what actually runs');
+  });
 
+  it('fetchDepthOf ignores fetch-depth text inside a deeper block-scalar value', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-nested-fetch-depth-text:
     steps:
@@ -1118,7 +1231,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: node script.js --base "$BASE_SHA"
 `, 'nested fetch-depth text'), /effective checkout depth of 1/,
       'fetchDepthOf must ignore a "fetch-depth: 0" mention inside a deeper block-scalar value\'s own text content, correctly defaulting to 1 -- never mistaking prose for the real direct key');
+  });
 
+  it('two direct run: keys on the same step is ambiguous and fails closed', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-duplicate-direct-run:
     steps:
@@ -1127,7 +1242,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
         run: echo something else
 `, 'duplicate direct run'), /ambiguous/,
       'two direct run: keys on the same step is malformed -- runBlockOf must fail closed (throw) rather than silently picking one');
+  });
 
+  it('two direct with: keys on the same step is ambiguous and fails closed', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-duplicate-direct-with:
     steps:
@@ -1138,7 +1255,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           fetch-depth: 1
 `, 'duplicate direct with'), /ambiguous/,
       'two direct with: keys on the same step is malformed -- withBlockOf must fail closed (throw) rather than silently picking one');
+  });
 
+  it('two direct fetch-depth: keys is ambiguous and fails closed', () => {
     assert.throws(() => assertBaseComparisonsAreUnshallowed(`
   fake-duplicate-fetch-depth:
     steps:
@@ -1148,7 +1267,9 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
           fetch-depth: 1
 `, 'duplicate fetch-depth'), /ambiguous/,
       'two direct fetch-depth: keys inside one with: mapping is malformed -- fetchDepthOf must fail closed (throw) rather than silently picking one');
+  });
 
+  it('the real workflow: every job is scanned for its own base comparison (#3593)', () => {
     // #3593: `test-records` runs `verify-features-index.js --base
     // "$BASE_SHA"`, which needs `git log/diff BASE_SHA...HEAD` -- unresolvable
     // in the default depth-1 checkout, and deterministically failed every
@@ -1168,5 +1289,6 @@ describe('CI workflow (.github/workflows/test.yml) -- #3593 base-depth scanner',
       assertBaseComparisonsAreUnshallowed(jobBody(src, name), name);
     }
   });
+
 
 });
