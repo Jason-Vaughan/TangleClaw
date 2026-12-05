@@ -194,11 +194,8 @@ function isTempRepoRoot(id, text) {
  */
 const VM_EXEC_CALL = /\bvm\.(?:runInContext|runInNewContext)\s*\(/g;
 
-/** `new vm.Script(` — compilation only; paired with a later run call by `scriptRunEvidence`. */
+/** `new vm.Script(` — compilation only; paired with a later run call by `vmScriptRunCodes`. */
 const SCRIPT_CTOR = /\bnew\s+vm\.Script\s*\(/g;
-
-/** A `.runInContext(`/`.runInNewContext(`/`.runInThisContext(` instance method call, any receiver. */
-const SCRIPT_RUN_METHOD = /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:runInContext|runInNewContext|runInThisContext)\s*\(/g;
 
 /**
  * Whether a candidate expression is EVIDENCE that shipped product source
@@ -301,12 +298,16 @@ function paramEvidenceAliases(text, masked) {
 
 /**
  * Whether a `new vm.Script(code)` instance is EVER actually run: its own
- * constructor code is evidence only if the SAME instance (identified by
- * the variable its constructor was assigned to — source-to-instance
- * identity, preserved rather than "a Script exists and a run call exists
- * somewhere") later has `.runInContext(`/`.runInNewContext(`/
- * `.runInThisContext(` called on it. A `Script` built but never run on any
- * of those three is compilation only, never evidence (PRR-A R1 P2
+ * constructor code is evidence only if the SAME instance later has
+ * `.runInContext(`/`.runInNewContext(`/`.runInThisContext(` called on it,
+ * by the exact binding/extent/nested-exclusion grammar `oneHopInvoked`
+ * applies to `new Function` below -- no file-wide name map collapses
+ * scopes for this mechanism either (Arc Round 7 addendum #B binding
+ * correction, #3490, 2026-12-05: the ORIGINAL file-wide `byVar` Map here,
+ * keyed by the same unconstrained assignment regex later also found
+ * vulnerable on `new Function`, had zero scoping at all -- worse than
+ * that bug, not merely its sibling). A `Script` built but never run on
+ * any of those three is compilation only, never evidence (PRR-A R1 P2
  * remediation Round 2, #3490, 2026-12-04).
  *
  * @param {string} text - The file's full source.
@@ -315,23 +316,8 @@ function paramEvidenceAliases(text, masked) {
  * @returns {boolean}
  */
 function scriptRunEvidence(text, masked, rhsOf) {
-  const byVar = new Map(); // instance variable -> its constructor's code argument
-  let m;
-  SCRIPT_CTOR.lastIndex = 0;
-  while ((m = SCRIPT_CTOR.exec(masked)) !== null) {
-    const open = m.index + m[0].length - 1;
-    const { args } = graphLib.splitArgs(masked, text, open);
-    // The variable this specific construction is assigned to, if any
-    // (`const script = new vm.Script(...)` or `script = new vm.Script(...)`).
-    const before = masked.slice(0, m.index);
-    const assign = /\b(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before);
-    if (assign && args.length > 0) byVar.set(assign[1], args[0]);
-  }
-  if (byVar.size === 0) return false;
-  SCRIPT_RUN_METHOD.lastIndex = 0;
-  while ((m = SCRIPT_RUN_METHOD.exec(masked)) !== null) {
-    const code = byVar.get(m[1]);
-    if (code !== undefined && looksLikeLiftedSource(code, rhsOf)) return true;
+  for (const code of vmScriptRunCodes(masked, text)) {
+    if (looksLikeLiftedSource(code, rhsOf)) return true;
   }
   return false;
 }
@@ -818,6 +804,229 @@ function nearestCallableBodySpan(masked, pos) {
 }
 
 /**
+ * The `[openBrace, closeBrace]` span of the SINGLE immediately-enclosing
+ * `{...}` block of ANY KIND containing `pos` -- no classification, no
+ * transparent-skipping, since a `const`/`let` declaration's own scope IS
+ * its immediately-enclosing block, whatever kind it is (Arc Round 7
+ * addendum #A, #3490, 2026-12-05: block-scoping, not callable-scoping --
+ * `{ const loader = new Function(...); } loader();` must not credit the
+ * outer-scope call, since real JS block-scopes `const`/`let` to their own
+ * declaring block, unlike `var`, which stays function/program-scoped via
+ * `nearestCallableBodySpan` above). Returns `null` at genuine
+ * program-top-level (no enclosing brace at all) -- the declaration's
+ * scope is then the rest of the module.
+ *
+ * @param {string} masked
+ * @param {number} pos
+ * @returns {[number, number]|null}
+ */
+function nearestEnclosingBlockSpan(masked, pos) {
+  const stack = [];
+  for (let i = 0; i < pos; i++) {
+    if (masked[i] === '{') stack.push(i);
+    else if (masked[i] === '}') stack.pop();
+  }
+  if (stack.length === 0) return null;
+  const openPos = stack[stack.length - 1];
+  let d = 1, j = openPos + 1;
+  while (j < masked.length && d > 0) {
+    if (masked[j] === '{') d++;
+    else if (masked[j] === '}') d--;
+    j++;
+  }
+  return [openPos, j - 1];
+}
+
+/**
+ * Whether `[open, close]` (inclusive brace positions) DIRECTLY declares
+ * `varName` with `const`/`let` at its OWN statement level -- a
+ * declaration sitting only inside a deeper NESTED block does not count
+ * (Arc Round 7 binding correction, #3490, 2026-12-05: "shadow masking
+ * must follow exact lexical ownership... a declaration solely inside a
+ * deeper descendant must not cause its ancestors to be blanked"). Built
+ * by blanking every nested `{...}` span first (so only this block's own
+ * direct-level text remains visible), then testing for the declaration
+ * keyword against THAT. `var` is deliberately excluded from the pattern
+ * -- a `var` re-declaration anywhere is the SAME function-scoped
+ * binding, never a shadow, so it must never trigger exclusion here.
+ *
+ * @param {string} masked
+ * @param {number} open
+ * @param {number} close
+ * @param {string} varName
+ * @returns {boolean}
+ */
+function directlyDeclares(masked, open, close, varName) {
+  const chars = masked.slice(open, close + 1).split('');
+  let i = 1; // skip the block's own opening '{'
+  while (i < chars.length - 1) { // stop before the block's own closing '}'
+    if (chars[i] === '{') {
+      let d = 1, j = i + 1;
+      while (j < chars.length && d > 0) {
+        if (chars[j] === '{') d++;
+        else if (chars[j] === '}') d--;
+        j++;
+      }
+      for (let k = i; k < j && k < chars.length; k++) if (chars[k] !== '\n') chars[k] = ' ';
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return new RegExp(`\\b(?:const|let)\\s+${varName}\\b`).test(chars.join(''));
+}
+
+/**
+ * `masked.slice(start, end)` with every EXCLUDED nested span blanked out.
+ * A span is excluded when it is a nested function-like body (a nested
+ * callable body covers its own var/parameter/function-local bindings
+ * entirely, excluded wholesale regardless), OR when classifying it is
+ * genuinely ambiguous (`classifyBrace` returns `'unknown'` -- fails
+ * closed LOCALLY: this specific span is excluded, never left exposed to
+ * the search), OR when it is the EXACT block whose own DIRECT lexical
+ * scope declares `varName` with `const`/`let` (`directlyDeclares` --
+ * never a deeper descendant's declaration, Arc Round 7 addendum #A/
+ * binding correction, #3490, 2026-12-05: `const loader = X; { loader();
+ * { const loader = Y; loader(); } loader(); }` excludes ONLY the inner
+ * `{ const loader = Y; ... }` block -- both outer `loader()` calls,
+ * before and after it, remain visible and still credit X). A plain
+ * block with NONE of these properties stays transparent: the scan
+ * advances by one and continues linearly into its own content, so a
+ * function-like body, an ambiguous span, or the exact shadow block
+ * nested further inside it is still found and excluded on its own terms
+ * -- never by blanking an ancestor that merely CONTAINS one.
+ *
+ * @param {string} masked
+ * @param {number} start
+ * @param {number} end
+ * @param {string} varName - The binding this search is trying to prove a call for.
+ * @returns {string} Same length as `masked.slice(start, end)`.
+ */
+function maskExcludedRegions(masked, start, end, varName) {
+  const chars = masked.slice(start, end).split('');
+  let i = 0;
+  while (i < chars.length) {
+    if (chars[i] === '{') {
+      const absolutePos = start + i;
+      let d = 1, j = absolutePos + 1;
+      while (j < end && d > 0) {
+        if (masked[j] === '{') d++;
+        else if (masked[j] === '}') d--;
+        j++;
+      }
+      const cls = classifyBrace(masked, absolutePos);
+      const exclude = cls === 'function' || cls === 'unknown' || directlyDeclares(masked, absolutePos, j - 1, varName);
+      if (exclude) {
+        for (let k = i; k < j - start && k < chars.length; k++) {
+          if (chars[k] !== '\n') chars[k] = ' ';
+        }
+        i = j - start;
+        continue;
+      }
+      // transparent, no direct shadow here -- advance linearly so nested
+      // structure within it is still examined on its own terms.
+    }
+    i++;
+  }
+  return chars.join('');
+}
+
+/**
+ * The assigned-to identifier and declaration kind, ONLY for a simple,
+ * unambiguous statement-level `const|let|var ident = ` declaration
+ * immediately preceding a constructor call (Arc Round 7 addendum,
+ * #3490, 2026-12-05: "prefer the smallest corpus-sufficient contract" --
+ * bare reassignment, property/optional-chain assignment, parameter
+ * defaults, for-loop headers, destructuring, and multi-declarator
+ * statements are ALL refused outright, never specially carved around --
+ * the real corpus's own one-hop usage is 100% simple `const`
+ * declarations). The declaration keyword itself must be immediately
+ * preceded (ignoring whitespace) by a genuine STATEMENT boundary --
+ * start-of-file, `;`, `{`, or `}` -- which is what excludes a for-loop's
+ * own init clause (`for (const x = ...; ...)`, preceded by `for (`) from
+ * being misread as a real top-level declaration. Multi-declarator
+ * statements (`const a = 1, loader = ...`) and destructuring are
+ * excluded by construction: the pattern requires the keyword immediately
+ * before the identifier with only whitespace between, which neither
+ * shape satisfies.
+ *
+ * @param {string} before - Masked text up to (not including) the constructor call's own match start.
+ * @returns {{name: string, kind: 'const'|'let'|'var'}|null}
+ */
+function declarationTarget(before) {
+  const m = /(?:^|[;{}])\s*(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before);
+  if (!m) return null;
+  return { name: m[2], kind: m[1] };
+}
+
+/**
+ * Whether a constructor's assigned-to binding is genuinely invoked, by
+ * the exact rule its declaration kind implies (Arc Round 7 addendum,
+ * #3490, 2026-12-05): `const`/`let` bound proof search to the declaring
+ * LEXICAL BLOCK (`nearestEnclosingBlockSpan` -- its own real JS scope);
+ * `var` bounds it to the declaring CALLABLE/program region
+ * (`nearestCallableBodySpan` -- matching `var`'s real hoisting
+ * semantics). In every case, `maskExcludedRegions` excludes every
+ * nested callable body, ambiguous span, and exact shadow block within
+ * that region before the call-site regex runs. Any non-declaration LHS
+ * shape refuses outright via `declarationTarget` returning `null`.
+ * Shared by BOTH `new Function(...)` (`buildCallRe` matches a bare call
+ * `ident(`) and `new vm.Script(code)` (`buildCallRe` matches
+ * `ident.runInContext(`-shaped) -- no file-wide name map collapses
+ * scopes for either.
+ *
+ * @param {string} masked
+ * @param {number} ctorMatchIndex - Index of the constructor call's own match start.
+ * @param {number} ctorEnd - Index of the constructor call's own closing paren.
+ * @param {(name: string) => RegExp} buildCallRe
+ * @returns {boolean}
+ */
+function oneHopInvoked(masked, ctorMatchIndex, ctorEnd, buildCallRe) {
+  const before = masked.slice(0, ctorMatchIndex);
+  const decl = declarationTarget(before);
+  if (decl === null) return false;
+  let regionSpan;
+  if (decl.kind === 'var') {
+    regionSpan = nearestCallableBodySpan(masked, ctorMatchIndex);
+    if (regionSpan === 'AMBIGUOUS') return false;
+  } else {
+    regionSpan = nearestEnclosingBlockSpan(masked, ctorMatchIndex);
+  }
+  const searchStart = ctorEnd + 1;
+  const searchEnd = regionSpan === null ? masked.length : regionSpan[1] + 1;
+  if (searchEnd <= searchStart) return false;
+  const searchRegion = maskExcludedRegions(masked, searchStart, searchEnd, decl.name);
+  return buildCallRe(decl.name).test(searchRegion);
+}
+
+const SCRIPT_RUN_CALL_RE = (name) => new RegExp(`(?<![\\w$.])${name}\\s*\\.\\s*(?:runInContext|runInNewContext|runInThisContext)\\s*\\(`);
+
+/**
+ * Every `new vm.Script(code)` construction in this file whose assigned
+ * instance is genuinely, scope-soundly run, yielding each one's own
+ * `code` argument. Shared by `scriptRunEvidence` (file-wide existence
+ * check) and `provenTargetsOf` (per-target proof) so both consumers of
+ * this mechanism apply the identical binding/extent/nested-exclusion
+ * grammar `oneHopInvoked` already applies to `new Function` -- no
+ * file-wide name map collapses scopes for either (Arc Round 7 addendum
+ * #B, #3490, 2026-12-05).
+ *
+ * @param {string} masked
+ * @param {string} text
+ * @returns {Generator<string>}
+ */
+function* vmScriptRunCodes(masked, text) {
+  SCRIPT_CTOR.lastIndex = 0;
+  let m;
+  while ((m = SCRIPT_CTOR.exec(masked)) !== null) {
+    const open = m.index + m[0].length - 1;
+    const { args, end } = graphLib.splitArgs(masked, text, open);
+    if (args.length === 0) continue;
+    if (oneHopInvoked(masked, m.index, end, SCRIPT_RUN_CALL_RE)) yield args[0];
+  }
+}
+
+/**
  * Every `public/*.js` target this test file's `liftDeclaration`/
  * `liftBody`/`vm`/`new Function` evidence provably executes, by the
  * exact grammar above. Combines the mechanisms `triage()` already
@@ -873,33 +1082,21 @@ function provenTargetsOf(t, text, masked, reqs, root) {
     const { args } = graphLib.splitArgs(masked, text, open);
     for (const a of args) for (const p of resolveLiftedTargets(a, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
   }
-  const byVar = new Map();
-  SCRIPT_CTOR.lastIndex = 0;
-  while ((m = SCRIPT_CTOR.exec(masked)) !== null) {
-    const open = m.index + m[0].length - 1;
-    const { args } = graphLib.splitArgs(masked, text, open);
-    const before = masked.slice(0, m.index);
-    const assign = /\b(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before);
-    if (assign && args.length > 0) byVar.set(assign[1], args[0]);
-  }
-  if (byVar.size > 0) {
-    SCRIPT_RUN_METHOD.lastIndex = 0;
-    while ((m = SCRIPT_RUN_METHOD.exec(masked)) !== null) {
-      const code = byVar.get(m[1]);
-      if (code !== undefined) for (const p of resolveLiftedTargets(code, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
-    }
+  for (const code of vmScriptRunCodes(masked, text)) {
+    for (const p of resolveLiftedTargets(code, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
   }
 
   // new Function(...params, body) -- the LAST argument is always the
   // body per JS semantics, regardless of how many param args precede it
   // or whether they're spread. Proof requires genuine invocation: either
-  // IMMEDIATE (`new Function(...)()`, directly chained), or ONE HOP of
-  // indirection (assigned to a bare identifier that is LATER called
-  // `ident(` -- searched only within the SAME lexical scope the
-  // assignment occurs in, strictly after the assignment's own position,
-  // never a sibling or nested unrelated scope). Never assumed invoked
-  // merely because it was constructed (the same "compilation only"
-  // standard already applied to vm.Script above).
+  // IMMEDIATE (`new Function(...)()`, directly chained), or the same
+  // scope-sound one-hop indirection `oneHopInvoked` applies to vm.Script
+  // above (Arc Round 7 addendum, #3490, 2026-12-05 -- binding extent by
+  // declaration kind, nested-callable/ambiguous/shadow exclusion, bare
+  // reassignment refused entirely). Never assumed invoked merely because
+  // it was constructed (the same "compilation only" standard already
+  // applied to vm.Script above).
+  const NEW_FUNCTION_CALL_RE = (name) => new RegExp(`(?<![\\w$.])${name}\\s*\\(`);
   NEW_FUNCTION_CTOR.lastIndex = 0;
   while ((m = NEW_FUNCTION_CTOR.exec(masked)) !== null) {
     const open = m.index + m[0].length - 1;
@@ -911,16 +1108,7 @@ function provenTargetsOf(t, text, masked, reqs, root) {
       for (const p of resolveLiftedTargets(body, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
       continue;
     }
-    const before = masked.slice(0, m.index);
-    const assign = /\b(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before);
-    if (!assign) continue;
-    const varName = assign[1];
-    const scopeSpan = nearestCallableBodySpan(masked, m.index);
-    if (scopeSpan === 'AMBIGUOUS') continue; // refuse -- unclassifiable enclosing scope
-    const searchStart = end + 1;
-    const searchEnd = scopeSpan === null ? masked.length : scopeSpan[1] + 1;
-    const callRe = new RegExp(`(?<![\\w$.])${varName}\\s*\\(`);
-    if (callRe.test(masked.slice(searchStart, searchEnd))) {
+    if (oneHopInvoked(masked, m.index, end, NEW_FUNCTION_CALL_RE)) {
       for (const p of resolveLiftedTargets(body, rhsOf, roots, root, new Set(), budget, 0)) proven.add(p);
     }
   }

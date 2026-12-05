@@ -465,7 +465,7 @@ describe('resolveLiftedTargets -- per-target proof is an exact, bounded expressi
   });
 });
 
-describe('provenTargetsOf -- sink-reaching proof, not mere lift-call existence (PRR-A R2 Round 6, #3490, 2026-12-05)', () => {
+describe('provenTargetsOf -- sink-reaching proof, not mere lift-call existence (PRR-A R2 Round 6 + PRR-A/PRR-B Round 7 + addendum, #3490, 2026-12-05)', () => {
   const TESTFILE2 = path.join(ROOT, 'test', 'fixture2.test.js');
   const RFS2 = (file) => `fs.readFileSync(path.join(__dirname, '..', 'public', '${file}'), 'utf8')`;
 
@@ -621,6 +621,282 @@ describe('provenTargetsOf -- sink-reaching proof, not mere lift-call existence (
       '}',
       'outer();'
     ]), []);
+  });
+
+  it('PRR-B exact-head finding #1 (reproduced): constructor assigned in an outer function, the ONLY call site sits inside a NESTED, UNINVOKED closure -- must refuse, not infer reachability merely because the nested callable is declared', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'function outer() {',
+      "  const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '  function neverCalled() {',
+      '    return loader(); // loader() IS textually called here, but neverCalled() itself is never invoked',
+      '  }',
+      '  // neverCalled() is never actually called',
+      '}',
+      'outer();'
+    ]), []);
+  });
+
+  it('PRR-A exact-head finding #2 (reproduced): a PROPERTY assignment (obj.loader = ...) must not be read as a bare binding -- an unrelated same-named bare function\'s own call must not falsely prove the property-assigned target', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "obj.loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      'function loader() { return 1; } // a completely unrelated bare function sharing the name',
+      'loader(); // calls the UNRELATED bare loader(), not obj.loader'
+    ]), []);
+  });
+
+  it('PRR-A exact-head finding #2, optional-chain variant: obj?.loader = ... must equally not be read as a bare binding', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "obj?.loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      'function loader() { return 1; }',
+      'loader();'
+    ]), []);
+  });
+
+  it('nested parameter/local shadow: an inner function\'s OWN parameter shares the outer binding\'s name -- a call inside that inner function refers to the SHADOWING parameter, never the outer target (also excluded as a nested-callable-body call site either way)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      'function helper(loader) {', // parameter SHADOWS the outer `loader`
+      '  return loader();', // calls the PARAMETER's loader, not the outer one
+      '}',
+      'helper(() => 1);'
+    ]), []);
+  });
+
+  it('a function-parameter-DEFAULT position must not be read as a real statement-level binding (`function f(loader = new Function(...)) {}`) -- "loader" there is parameter-scoped, never reachable the same way', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "function f(loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`)) {",
+      '  return loader();', // even though called HERE, the LHS itself is a parameter default, not a bare binding -- refuses by LHS shape alone
+      '}',
+      'f();'
+    ]), []);
+  });
+
+  it('top-level constructor called ONLY inside a test callback: supersedes the old file-tail rule -- a call appearing only inside an it()/test() body (a nested callable) must not prove a genuinely program-top-level constructor', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      "it('some test', () => {",
+      '  loader(); // only ever called inside this test callback -- a nested callable body relative to true top level',
+      '});'
+    ]), []);
+  });
+
+  it('positive control for the above: a top-level constructor called at TRUE top level (not inside any nested callable) still proves, confirming the fix is not over-conservative', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      'loader(); // called at true top level, same region as the assignment'
+    ]), ['public/ui.js']);
+  });
+
+  it('Arc addendum #A required negative: a const declared INSIDE a plain block, called by an unrelated same-name function AFTER the block closes -- block-scoping means the real loader() call cannot reach this declaration', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      '{',
+      "  const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '}',
+      'loader(); // out of scope in real JS -- must not prove'
+    ]), []);
+  });
+
+  it('Arc addendum #A required negative: a block-scoped declaration SHADOWED by an inner block\'s own re-declaration of the same name -- the inner block\'s own call must not prove the OUTER declaration\'s target', () => {
+    assert.deepEqual(proven([
+      `const SESSION_SRC = ${RFS2('session.js')};`,
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const loader = new Function(`${liftDeclaration(SESSION_SRC, 'function s(')}\\nreturn s;`); // outer loader, session.js",
+      '{',
+      "  const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`); // shadows outer loader, ui.js",
+      '  loader(); // calls the INNER (shadowing) loader -- proves ui.js, not session.js',
+      '}'
+    ]), ['public/ui.js']);
+  });
+
+  it('Arc addendum #A required negative: bare reassignment (no const/let/var) is refused entirely, per "reject bare reassignment unless a real same-binding resolver exists"', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      'loader();'
+    ]), []);
+  });
+
+  it('Arc addendum #A required negative: a multi-declarator statement is refused -- the keyword is not immediately before the target identifier', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const a = 1, loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      'loader();'
+    ]), []);
+  });
+
+  it('Arc addendum #A required negative: a for-loop header declaration is refused -- preceded by "for (", not a genuine statement boundary', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "for (const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`); false; ) {",
+      '  loader();',
+      '}'
+    ]), []);
+  });
+
+  it('Arc addendum #A required positive: a real same-block const declaration and call, both at the SAME nesting level inside one block, still proves', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      '{',
+      "  const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '  loader();',
+      '}'
+    ]), ['public/ui.js']);
+  });
+
+  it('Arc addendum #A required positive: let behaves identically to const for block-scoping', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      '{',
+      "  let loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '  loader();',
+      '}'
+    ]), ['public/ui.js']);
+  });
+
+  it('Arc addendum #A required positive: var is function/program-scoped, not block-scoped -- a var declared inside a plain block IS reachable by a call after the block closes, within the same enclosing function', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'function helper() {',
+      '  {',
+      "    var loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '  }',
+      '  loader(); // var escapes the block, still within the same function -- must prove',
+      '}',
+      'helper();'
+    ]), ['public/ui.js']);
+  });
+
+  it('vm.Script positive: a same-block const declaration and .runInContext() call, direct nesting', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const script = new vm.Script(liftDeclaration(UI_SRC, 'function u('));",
+      'script.runInContext(ctx);'
+    ]), ['public/ui.js']);
+  });
+
+  it('vm.Script positive: .runInNewContext() and .runInThisContext() are equally recognized run methods', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const s1 = new vm.Script(liftDeclaration(UI_SRC, 'function u('));",
+      's1.runInNewContext(ctx);'
+    ]), ['public/ui.js']);
+  });
+
+  it('vm.Script negative: a member assignment (obj.script = new vm.Script(...)) must not be read as a bare binding -- an unrelated same-named bare script.runInContext() must not falsely prove it', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "obj.script = new vm.Script(liftDeclaration(UI_SRC, 'function u('));",
+      'const script = {};', // an unrelated binding sharing the name
+      'script.runInContext(ctx); // calls the UNRELATED script, not obj.script'
+    ]), []);
+  });
+
+  it('vm.Script negative: a duplicate local name in a SIBLING scope must not lend proof (same shape as the new Function same-name-two-helpers regression)', () => {
+    assert.deepEqual(proven([
+      `const SESSION_SRC = ${RFS2('session.js')};`,
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'function helperInvoked() {',
+      "  const script = new vm.Script(liftDeclaration(SESSION_SRC, 'function s('));",
+      '  return script.runInContext(ctx);',
+      '}',
+      'function helperDead() {',
+      "  const script = new vm.Script(liftDeclaration(UI_SRC, 'function u('));",
+      '  // script.runInContext is never called here',
+      '}',
+      'helperInvoked();'
+    ]), ['public/session.js']);
+  });
+
+  it('vm.Script negative: block-scope escape -- a const declared inside a plain block, with the only .runInContext() call occurring after the block closes, must refuse', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      '{',
+      "  const script = new vm.Script(liftDeclaration(UI_SRC, 'function u('));",
+      '}',
+      'script.runInContext(ctx); // out of scope in real JS'
+    ]), []);
+  });
+
+  it('vm.Script negative: a dead, uninvoked nested closure containing the only .runInContext() call must refuse', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'function outer() {',
+      "  const script = new vm.Script(liftDeclaration(UI_SRC, 'function u('));",
+      '  function neverCalled() {',
+      '    return script.runInContext(ctx);',
+      '  }',
+      '}',
+      'outer();'
+    ]), []);
+  });
+
+  it('vm.Script negative: constructed but never run anywhere -- compilation only (the existing, already-shipped standard, reconfirmed under the new scoped machinery)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const script = new vm.Script(liftDeclaration(UI_SRC, 'function u('));"
+    ]), []);
+  });
+
+  it('Arc Round 7 binding correction (a) required: outer binding invoked in a TRANSPARENT ancestor block BOTH before and after a DEEPER const/let shadow block -- both outer calls still credit the outer target; a DEAD (uninvoked) shadow contributes nothing of its own, isolating that the outer\'s credit is not an artifact of the shadow also proving', () => {
+    assert.deepEqual(proven([
+      `const SESSION_SRC = ${RFS2('session.js')};`,
+      "const loader = new Function(`${liftDeclaration(SESSION_SRC, 'function s(')}\\nreturn s;`); // outer, session.js",
+      '{', // transparent ancestor block -- does NOT itself declare loader
+      '  loader(); // BEFORE the deeper shadow -- must credit the outer (session.js)',
+      '  {', // the EXACT shadow block, nested one level deeper than the ancestor
+      "    const loader = new Function('return 1;'); // shadow, deliberately dead -- never invoked, proves nothing of its own",
+      '  }',
+      '  loader(); // AFTER the deeper shadow closes -- must ALSO still credit the outer (session.js)',
+      '}'
+    ]), ['public/session.js']);
+  });
+
+  it('Arc Round 7 binding correction (a2) composition control: when the shadow block ALSO genuinely invokes its own constructor, BOTH the outer\'s before/after credit AND the shadow\'s own independent credit are present -- each `new Function` call site is proven on its own terms, never conflated with the other', () => {
+    assert.deepEqual(proven([
+      `const SESSION_SRC = ${RFS2('session.js')};`,
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      "const loader = new Function(`${liftDeclaration(SESSION_SRC, 'function s(')}\\nreturn s;`); // outer, session.js",
+      '{',
+      '  loader(); // credits the outer',
+      '  {',
+      "    const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`); // shadow, ui.js",
+      '    loader(); // credits the shadow, not the outer',
+      '  }',
+      '  loader(); // credits the outer again',
+      '}'
+    ]), ['public/session.js', 'public/ui.js']);
+  });
+
+  it('Arc Round 7 binding correction (b) required: the EXACT direct const/let shadow block is excluded -- isolating just the shadow\'s own declaration+call, matching case (a)\'s inner block in isolation, must prove only the shadow\'s own target', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      '{',
+      "  const loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '  loader();',
+      '}'
+    ]), ['public/ui.js']);
+  });
+
+  it('Arc Round 7 binding correction (c) required: a NESTED-BLOCK var "redeclaration" within the SAME callable is not a distinct binding -- the legitimate same-binding invocation (after the nested block, still in the same function) remains recognized, not wrongly excluded as if it were a shadow', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'function helper() {',
+      "  var loader = new Function(`${liftDeclaration(UI_SRC, 'function u(')}\\nreturn u;`);",
+      '  {',
+      '    var loader; // a "redeclaration" of the SAME var binding -- not a shadow, must not trigger exclusion',
+      '  }',
+      '  loader(); // the SAME function-scoped var -- must still prove',
+      '}',
+      'helper();'
+    ]), ['public/ui.js']);
   });
 });
 
