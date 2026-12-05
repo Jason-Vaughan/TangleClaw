@@ -400,7 +400,7 @@ function renderStartupReadinessBanner(readiness) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'startupReadinessReverify';
-      btn.className = 'banner-action';
+      btn.className = 'banner-btn';
       btn.textContent = 'Re-verify';
       btn.title = 'Re-read the engine\'s own session record for the launch model now; nothing is typed into the pane';
       btn.addEventListener('click', () => { reverifyLaunchModel(btn); });
@@ -435,9 +435,15 @@ async function reverifyLaunchModel(btn) {
       showBannerActionToast(`Re-verify refused: ${why}`, true);
       return;
     }
+    // The two unverified cases need different remedies, so they get
+    // different sentences: nothing observed yet (take a turn, retry) versus
+    // a different model observed (a relaunch, not another retry).
+    const mismatch = result.outcome === 'unverified' && result.observed && result.observed.model;
     const said = {
       'verified': 'Launch model verified — the session is admitted to ordinary work.',
-      'unverified': 'Still unverified: the engine has not shown the requested model yet (take a turn, then try again), or it showed a different one.',
+      'unverified': mismatch
+        ? `Model mismatch: the engine is running ${mismatch}, not the requested ${result.requested || 'model'}. Re-verifying again will not change that; relaunch with the right model.`
+        : 'Still unverified: the engine has not shown its model yet. Take a turn in the session, then re-verify.',
       'pending': 'The launch-time verification is still running; nothing to re-verify yet.',
       'not-applicable': 'Nothing to re-verify: this launch is already verified or requested no model.'
     };

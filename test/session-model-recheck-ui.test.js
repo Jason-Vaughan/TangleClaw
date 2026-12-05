@@ -228,7 +228,16 @@ describe('#3578 model-admission recheck — Claude, the shared operation, the ro
       assert.equal(before.state, 'needs-attention');
       assert.equal(before.blocker, 'model-unverified');
       writeTranscript(claudeHome, 'claude-s1', claudeTurn(projectPath, 'claude-sonnet-5', startedAtMsOf(session)));
-      const after = sessions.activeStartupReadiness(project);
+      // Inside the passive cooldown the standing verdict is repeated without
+      // a read; the next poll after it is what self-heals. Collapse the
+      // interval rather than wait it out.
+      sessions._setModelRecheckCooldownMsForTests(0);
+      let after;
+      try {
+        after = sessions.activeStartupReadiness(project);
+      } finally {
+        sessions._setModelRecheckCooldownMsForTests();
+      }
       assert.notEqual(after.blocker, 'model-unverified', 'the status poll alone clears a stale UNOBSERVED once a turn exists');
       const rows = store.activity.query({ sessionId: session.id, eventType: 'session.model-launch-verified' });
       const newest = rows.reduce((best, row) => (best === null || row.id > best.id ? row : best), null);
@@ -261,6 +270,49 @@ describe('#3578 model-admission recheck — Claude, the shared operation, the ro
       session = startUnverifiedClaudeSession({ excludeSessionIds: ['claude-s1'] });
       writeTranscript(claudeHome, 'claude-s1', claudeTurn(projectPath, 'claude-sonnet-5', startedAtMsOf(session)));
       assert.equal(sessions.recheckModelAdmission(project).outcome, 'unverified', 'the excluded predecessor id is not this launch\'s evidence');
+    });
+
+    it('answers not-applicable (never "verified") for a launch that requested no model at all', () => {
+      const launchId = launchSequence.mintLaunchId();
+      const snapshot = launchSequence.buildSnapshot({
+        launchId, project, engineProfile: store.engines.get('claude'),
+        applicability: { applicable: false, reason: 'test' }, rendered: null, rules: []
+      });
+      session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'tc-3578-norequest', launchSequence: snapshot });
+      const r = sessions.recheckModelAdmission(project);
+      assert.equal(r.outcome, 'not-applicable');
+      assert.equal(r.blocker, null);
+      assert.equal(store.activity.query({ sessionId: session.id, eventType: 'session.model-launch-verified' }).length, 0, 'nothing written');
+    });
+
+    it('reports WHAT the engine showed on a mismatch, and nothing-yet when no turn has run', () => {
+      session = startUnverifiedClaudeSession();
+      const nothingYet = sessions.recheckModelAdmission(project);
+      assert.equal(nothingYet.outcome, 'unverified');
+      assert.equal(nothingYet.observed, null, 'no turn observed yet');
+      assert.equal(nothingYet.requested, 'claude-sonnet-5');
+      writeTranscript(claudeHome, 'claude-s1', claudeTurn(projectPath, 'claude-opus-5-5', startedAtMsOf(session)));
+      const mismatch = sessions.recheckModelAdmission(project);
+      assert.equal(mismatch.outcome, 'unverified');
+      assert.deepEqual(mismatch.observed, { engine: 'claude', model: 'claude-opus-5-5' }, 'the Operator is told which model actually runs');
+      assert.equal(mismatch.requested, 'claude-sonnet-5');
+    });
+
+    it('rate-limits the PASSIVE recheck per session while the forced Operator path always reads', () => {
+      session = startUnverifiedClaudeSession();
+      const real = reconciler.recheckUnobservedModel;
+      let reads = 0;
+      reconciler.recheckUnobservedModel = (...args) => { reads += 1; return real(...args); };
+      try {
+        sessions.activeStartupReadiness(project);
+        sessions.activeStartupReadiness(project);
+        sessions.activeStartupReadiness(project);
+        assert.equal(reads, 1, 'three status reads inside the cooldown cost one engine-record read');
+        sessions.recheckModelAdmission(project);
+        assert.equal(reads, 2, 'the Operator\'s re-verify reads regardless of the cooldown');
+      } finally {
+        reconciler.recheckUnobservedModel = real;
+      }
     });
 
     it('answers no-session with a ready default when the project has no active session', () => {
@@ -481,13 +533,28 @@ describe('#3578 model-admission recheck — Claude, the shared operation, the ro
     });
 
     it('reports an unverified outcome honestly as an error toast and keeps the blocker visible', async () => {
-      const still = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, outcome: 'unverified', startupReadiness: { state: 'needs-attention', blocker: 'model-unverified' } }) });
+      const still = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, outcome: 'unverified', observed: null, requested: 'claude-sonnet-5', startupReadiness: { state: 'needs-attention', blocker: 'model-unverified' } }) });
       const { ctx, toasts, created, banner } = makeContext({ fetchImpl: still });
       ctx.renderStartupReadinessBanner({ state: 'needs-attention', blocker: 'model-unverified' });
       await ctx.reverifyLaunchModel(created[0]);
       assert.equal(toasts[0].isError, true);
       assert.match(toasts[0].msg, /Still unverified/);
+      assert.match(toasts[0].msg, /Take a turn/);
       assert.ok(!banner.classList.contains('hidden'));
+    });
+
+    it('tells a mismatch apart from nothing-observed: a relaunch, not another retry', async () => {
+      const mismatch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, outcome: 'unverified', observed: { engine: 'claude', model: 'claude-opus-5-5' }, requested: 'claude-sonnet-5', startupReadiness: { state: 'needs-attention', blocker: 'model-unverified' } }) });
+      const { ctx, toasts, created } = makeContext({ fetchImpl: mismatch });
+      ctx.renderStartupReadinessBanner({ state: 'needs-attention', blocker: 'model-unverified' });
+      assert.equal(created[0].className, 'banner-btn', 'styled like its sibling banner buttons');
+      await ctx.reverifyLaunchModel(created[0]);
+      assert.equal(toasts[0].isError, true);
+      assert.match(toasts[0].msg, /Model mismatch/);
+      assert.match(toasts[0].msg, /claude-opus-5-5/);
+      assert.match(toasts[0].msg, /claude-sonnet-5/);
+      assert.match(toasts[0].msg, /relaunch/i);
+      assert.doesNotMatch(toasts[0].msg, /Take a turn/);
     });
   });
 });

@@ -92,6 +92,20 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
      disposition contract, carried-mail buckets, markRead/markHandled, legacy bodies); registered in
      `test/tiers.json`/`.testament.toml` (medium). `docs/areas.json` maps source files only, so it
      needed no change.
+  9. **Critic `cumulative` rev-20261205T074141Z-ab74f0ef (1 BLOCKING, 8 warnings, 10 notes), resolved
+     in one commit:** the badge split now has tests (`applyStatus` also had to fold the three
+     bucket fields into state, or the renderer never saw them); `recheckModelAdmission` answers
+     `not-applicable`, never `verified`, for a launch that requested no model, and returns
+     `observed`/`requested` so the Operator's toast tells a model mismatch (relaunch) from
+     nothing-observed-yet (take a turn); the recheck's own row fallback picks the latest row by id;
+     the passive Claude recheck is rate-limited per session (10 s; the Operator path forces a read;
+     Codex keeps #3257's re-read-on-every-ask contract, which `test/profile-reconciler.test.js`
+     pins); the inbox panel labels carried-over rows and control notices so the badge's split
+     survives a click; the Re-verify button uses the sibling `banner-btn` class; the misplaced
+     JSDoc is back on `stateLabel`. Accepted on the record: the `test/medusa-wake.test.js` scan
+     widening and the `docs/configuration-reference.md` route row (both outside this car's 15-path
+     cap, reported to the Architect), the optional `engineSessionId` row key, the stripped
+     annotation keys named beside their producer, and the lane-clone governance files.
 
 ## 2026-12-05 — a validated medium-tier exemption now completes against the real prawduct-hook, not just tests' own fake, Car V686-W2-B-EVIDENCE
 

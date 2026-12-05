@@ -385,3 +385,91 @@ describe('#3578 lib/medusa.js — carried-over mail and control notices are clas
     assert.equal(status.unreadCurrent, undefined);
   });
 });
+
+// --------------------------------------------------------------------------
+// public/api-helper.js — the shared Medusa control's badge and inbox panel,
+// run for real (`test/_api-helper-globals.js` loads the whole file in a vm;
+// `test/_mini-dom.js` gives it a document), the `test/medusa-control-
+// component.test.js` pattern.
+// --------------------------------------------------------------------------
+describe('#3578 the shared badge counts current mail and shows the carried/notice split only when the buckets cohere', () => {
+  const loadApiHelperGlobals = require('./_api-helper-globals');
+  const { makeDocument } = require('./_mini-dom');
+  const G = loadApiHelperGlobals();
+
+  /**
+   * A control over a mini document, with an `api` answering by url suffix.
+   * @param {object} [answers]
+   * @returns {{c: object, el: object, api: Function}}
+   */
+  function control(answers = {}) {
+    const ids = G.tcMedusaIds('');
+    const { doc, ids: el } = makeDocument(Object.values(ids).filter(Boolean));
+    for (const key of ['control', 'badge', 'peers', 'panel']) el[ids[key]].hidden = true;
+    doc.addEventListener = () => {};
+    const api = async (url) => {
+      const a = answers[url.replace(/^.*\/medusa\//, '')];
+      return typeof a === 'function' ? a() : (a === undefined ? null : a);
+    };
+    const c = G.tcCreateMedusaControl({ doc, api, apiBase: '/api/sessions/p/medusa', ids });
+    return { c, el: { badge: el[ids.badge], heads: el[ids.heads], panel: el[ids.panel] }, api };
+  }
+  const base = { state: 'listening', workspaceId: 'p-1', lastError: null, loops: [], outbound: { allowed: true, reason: null } };
+
+  it('coherent buckets: the badge counts current mail and names the carried/notice extra visibly, in aria and in title', () => {
+    const { c, el } = control();
+    c.applyStatus({ ...base, unread: 4, unreadCurrent: 1, unreadCarried: 1, unreadSystemNotices: 2 });
+    assert.equal(el.badge.hidden, false);
+    assert.equal(el.badge.textContent, '1 +3');
+    assert.match(el.badge.getAttribute('aria-label'), /1 unread, \+3 carried\/notices \(1 carried over from a previous session, 2 control notices\)/);
+    assert.match(el.badge.title, /carried over from a previous session/);
+    assert.match(el.heads.getAttribute('aria-label'), /1 unread, \+3 carried\/notices/);
+    assert.match(el.heads.title, /1 unread, \+3 carried\/notices/);
+  });
+
+  it('coherent buckets with nothing extra: a plain count, no split, no title', () => {
+    const { c, el } = control();
+    c.applyStatus({ ...base, unread: 3, unreadCurrent: 3, unreadCarried: 0, unreadSystemNotices: 0 });
+    assert.equal(el.badge.textContent, '3');
+    assert.equal(el.badge.getAttribute('aria-label'), 'Open Medusa inbox (3 unread)');
+    assert.equal(el.badge.title, '');
+  });
+
+  it('falls back to the legacy count when the buckets are absent, non-integers, negative, or do not sum to unread', () => {
+    for (const bad of [
+      {},
+      { unreadCurrent: 1, unreadCarried: 1 },
+      { unreadCurrent: 1.5, unreadCarried: 1, unreadSystemNotices: 1.5 },
+      { unreadCurrent: -1, unreadCarried: 3, unreadSystemNotices: 2 },
+      { unreadCurrent: 1, unreadCarried: 1, unreadSystemNotices: 1 }
+    ]) {
+      const { c, el } = control();
+      c.applyStatus({ ...base, unread: 4, ...bad });
+      assert.equal(el.badge.textContent, '4', JSON.stringify(bad));
+      assert.equal(el.badge.getAttribute('aria-label'), 'Open Medusa inbox (4 unread)', JSON.stringify(bad));
+    }
+  });
+
+  it('a single carried-over message reads in the singular, and a single notice too', () => {
+    const { c, el } = control();
+    c.applyStatus({ ...base, unread: 3, unreadCurrent: 1, unreadCarried: 1, unreadSystemNotices: 1 });
+    assert.match(el.badge.getAttribute('aria-label'), /1 carried over from a previous session, 1 control notice\)/);
+  });
+
+  it('the inbox panel labels carried-over rows and control notices, and leaves current mail unlabelled', async () => {
+    const messages = [
+      { id: 'a', from: 'tc-lane-pm-1', message: 'current', carriedOver: false, systemNotice: null },
+      { id: 'b', from: 'tc-lane-pm-1', message: 'carried', carriedOver: true, systemNotice: null },
+      { id: 'c', from: 'system', message: '{"event":"control_changed"}', carriedOver: true, systemNotice: 'control_changed' }
+    ];
+    const { c, el } = control({ messages: { messages } });
+    c.applyStatus({ ...base, unread: 3, unreadCurrent: 1, unreadCarried: 1, unreadSystemNotices: 1 });
+    await c.openInbox();
+    const html = el.panel.innerHTML;
+    assert.equal((html.match(/medusa-msg-tag--carried/g) || []).length, 1, 'exactly the carried peer row is tagged carried');
+    assert.equal((html.match(/medusa-msg-tag--notice/g) || []).length, 1, 'exactly the notice row is tagged notice');
+    assert.match(html, /carried over from a previous session/);
+    assert.match(html, /control notice/);
+    assert.equal((html.match(/class="medusa-msg"/g) || []).length, 3, 'nothing is hidden');
+  });
+});
