@@ -748,6 +748,13 @@
     Object.freeze({ key: 'roadmap', glyph: '🗺️', label: 'Roadmap' }),
     Object.freeze({ key: 'reports', glyph: '📑', label: 'Reports' }),
     Object.freeze({ key: 'kaizen', glyph: '📈', label: 'Kaizen' }),
+    // #3580: the SSOT Master Document Repository. Deliberately 'docs', not
+    // 'charter' -- that key is already the DB-versioned Charter subsystem
+    // above (#3088/#3465, server.js's /api/v6/projects/:id/charter*), a
+    // wholly different system from lib/project-docs-ssot.js's file-backed
+    // manifest Charter concept. No relationship between the two. Grouped
+    // with the other data tabs, before Wizard (which is not a data tab).
+    Object.freeze({ key: 'docs', glyph: '📚', label: 'Docs' }),
     Object.freeze({ key: 'wizard', glyph: '🧙', label: 'Wizard' })
   ]);
 
@@ -9248,6 +9255,55 @@
       return sprintUiLoad;
     }
 
+    // The SSOT docs view script (#3580), the same load-once/give-up/triple-
+    // dedup shape as sprintWaveUi() immediately above -- mirrored exactly,
+    // not re-derived, so the two loaders behave identically to any caller.
+    const SSOT_DOCS_UI_SRC = '/v6-ssot-charter-view.js';
+    const SSOT_DOCS_UI_ID = 'tcSsotDocsUiScript';
+    let ssotDocsUiLoad = null;
+    let ssotDocsUiGaveUp = false;
+
+    /**
+     * `window.tcV6MountSsotView` (and its siblings), loading {@link
+     * SSOT_DOCS_UI_SRC} at most once (#3580) -- see {@link sprintWaveUi}'s
+     * own doc comment immediately above; this mirrors it exactly.
+     * @returns {Promise<object|null>}
+     */
+    function ssotDocsUi() {
+      const present = pageWindow && pageWindow.tcV6MountSsotView;
+      if (present) return Promise.resolve(pageWindow);
+      if (ssotDocsUiLoad) return ssotDocsUiLoad;
+      if (ssotDocsUiGaveUp) return Promise.resolve(null);
+      if (!pageDocument || typeof pageDocument.createElement !== 'function') return Promise.resolve(null);
+      ssotDocsUiLoad = new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          resolve((pageWindow && pageWindow.tcV6MountSsotView && pageWindow) || null);
+        };
+        const query = (sel) => (typeof pageDocument.querySelector === 'function' ? pageDocument.querySelector(sel) : null);
+        let script = (typeof pageDocument.getElementById === 'function' && pageDocument.getElementById(SSOT_DOCS_UI_ID))
+          || query('script[data-tc-ssot-docs-ui="1"]') || query(`script[src="${SSOT_DOCS_UI_SRC}"]`);
+        if (!script) {
+          script = pageDocument.createElement('script');
+          script.id = SSOT_DOCS_UI_ID;
+          script.src = SSOT_DOCS_UI_SRC;
+          if (typeof script.setAttribute === 'function') script.setAttribute('data-tc-ssot-docs-ui', '1');
+          (pageDocument.head || pageDocument.body).appendChild(script);
+        }
+        script.addEventListener('load', done);
+        script.addEventListener('error', done);
+        later(done, 10000);
+      });
+      ssotDocsUiLoad.then((ui) => {
+        if (ui) return;
+        ssotDocsUiLoad = null;
+        ssotDocsUiGaveUp = true;
+      });
+      return ssotDocsUiLoad;
+    }
+
     function installTangleLensPanel(panel, reportData) {
       if (!panel || typeof panel.insertAdjacentHTML !== 'function' || typeof panel.querySelector !== 'function') return;
       const d = reportData && typeof reportData === 'object' ? reportData : {};
@@ -9367,6 +9423,16 @@
       if (!activeProject && route0 && (route0.view === 'project' || route0.view === 'fleet' || route0.view === 'conversation')) return;
       const gen = (workspacePanelGenByMode.get(mode) || 0) + 1;
       workspacePanelGenByMode.set(mode, gen);
+      // #3580: the SSOT Docs tab has its own, entirely different read (the
+      // manifest API, not sprint-waves/charter) and its own in-pane
+      // document selection -- handled here, fully, rather than threaded
+      // through the shared sprint/charter logic below that does not apply
+      // to it. Reuses this same gen/activeProject guard pair (set just
+      // above) before ever touching the DOM.
+      if (mode === 'docs') {
+        await loadSsotDocsPanel(activeProject, gen);
+        return;
+      }
       // #3465: the active fleet's real group id goes first -- the route's
       // own fleet, else the sidebar fleet the open project sits in, resolved
       // from the members' own group memberships (resolveFleetGroup). A
@@ -9421,10 +9487,104 @@
       }
     }
 
+    /** Which document is selected within the Docs tab, by project id (#3580) -- in-memory only; not deep-linked to a specific document, only the tab itself is. */
+    const ssotActiveDocIdByProject = new Map();
+
+    /**
+     * Load and render the SSOT Docs tab's whole panel for `project` (#3580):
+     * the manifest, the previously (or newly) selected document's rendered
+     * content, and the dynamically-loaded view script's markup -- guarded
+     * by the SAME `gen`/project-match pair {@link loadWorkspacePanel}
+     * already captured before calling this, so a superseded call (a newer
+     * load, or the operator having since switched projects) never paints.
+     * @param {{id: number}|null} project
+     * @param {number} gen
+     * @returns {Promise<void>}
+     */
+    async function loadSsotDocsPanel(project, gen) {
+      const sh = getShell();
+      if (!sh || typeof sh.setWorkspacePanel !== 'function') return;
+      if (!project) {
+        // No dynamic-load dependency here on purpose: a caller with no
+        // project context yet should not have to wait on (or trigger) the
+        // SSOT view script just to be told to open a project first.
+        sh.setWorkspacePanel('docs', '<div class="v6-ssot-error" role="alert">Open a project to see its documents.</div>');
+        return;
+      }
+      sh.setWorkspacePanel('docs', (pageWindow && pageWindow.tcV6RenderSsotLoadingMarkup && pageWindow.tcV6RenderSsotLoadingMarkup()) || 'Loading…');
+      const manifestData = await api(`/api/v6/projects/${encodeURIComponent(project.id)}/ssot-docs`);
+      const manifestErr = manifestData ? null : (api.lastError || 'This project\'s documents could not be loaded.');
+      if (gen !== workspacePanelGenByMode.get('docs')) return;
+      if (!(current && current.project && String(current.project.id) === String(project.id))) return;
+      const ui = await ssotDocsUi();
+      if (gen !== workspacePanelGenByMode.get('docs')) return;
+      if (!(current && current.project && String(current.project.id) === String(project.id))) return;
+      if (manifestErr) {
+        sh.setWorkspacePanel('docs', (ui && ui.tcV6RenderSsotErrorMarkup && ui.tcV6RenderSsotErrorMarkup(manifestErr)) || manifestErr);
+        return;
+      }
+      const manifest = manifestData.manifest;
+      const canPublish = !!manifestData.canPublish;
+      const documents = (manifest && Array.isArray(manifest.documents)) ? manifest.documents : [];
+      const activeId = ssotActiveDocIdByProject.get(project.id) || (documents[0] && documents[0].id) || null;
+      ssotActiveDocIdByProject.set(project.id, activeId);
+      await renderSsotDocsPanel(project, gen, manifest, canPublish, activeId);
+    }
+
+    /**
+     * Render the Docs tab's panel for one already-resolved manifest and
+     * active document id (#3580) -- the shared rendering step both the
+     * initial load and in-tab navigation (clicking another document in the
+     * index) go through, so they paint identically.
+     * @param {{id: number}} project
+     * @param {number} gen
+     * @param {object} manifest
+     * @param {boolean} canPublish
+     * @param {string|null} activeId
+     * @returns {Promise<void>}
+     */
+    async function renderSsotDocsPanel(project, gen, manifest, canPublish, activeId) {
+      const sh = getShell();
+      if (!sh || typeof sh.setWorkspacePanel !== 'function') return;
+      const ui = pageWindow;
+      const documents = (manifest && Array.isArray(manifest.documents)) ? manifest.documents : [];
+      const activeDoc = documents.find((d) => d.id === activeId) || null;
+      let bodyHtml = '';
+      let charter = null;
+      let lockInfo = null;
+      if (activeDoc && activeDoc.kind === 'directory') {
+        const listing = await api(`/api/v6/projects/${encodeURIComponent(project.id)}/ssot-docs/${encodeURIComponent(activeDoc.id)}/listing`);
+        if (gen !== workspacePanelGenByMode.get('docs')) return;
+        bodyHtml = listing && Array.isArray(listing.entries) && listing.entries.length
+          ? `<ul class="v6-ssot-listing">${listing.entries.map((e) => `<li class="v6-ssot-listing-entry">${escapeHtml(e.path)}</li>`).join('')}</ul>`
+          : '<p class="v6-ssot-document-empty">This folder is empty.</p>';
+      } else if (activeDoc) {
+        const docRes = await api(`/api/v6/projects/${encodeURIComponent(project.id)}/ssot-docs/${encodeURIComponent(activeDoc.id)}`);
+        if (gen !== workspacePanelGenByMode.get('docs')) return;
+        if (!(current && current.project && String(current.project.id) === String(project.id))) return;
+        if (docRes && docRes.kind === 'charter') charter = docRes.charter;
+        else bodyHtml = (docRes && docRes.bodyHtml) || '';
+      }
+      const html = (ui && ui.tcV6MountSsotView)
+        ? ui.tcV6MountSsotView(pageDocument, { manifest, activeDocumentId: activeId, activeDocument: activeDoc, bodyHtml, charter, canPublish, lockInfo })
+        : '<div class="v6-ssot-error" role="alert">The documents view could not be loaded.</div>';
+      sh.setWorkspacePanel('docs', html);
+      const panel = pageDocument && pageDocument.getElementById ? pageDocument.getElementById('v6WorkspacePanel') : null;
+      if (panel && ui && typeof ui.tcV6AttachSsotViewListeners === 'function') {
+        ui.tcV6AttachSsotViewListeners(panel, {
+          onNavigate: (docId) => {
+            ssotActiveDocIdByProject.set(project.id, docId);
+            renderSsotDocsPanel(project, gen, manifest, canPublish, docId);
+          }
+        });
+      }
+    }
+
     /**
      * Re-fetch the currently-open data-mode panel (Sprint & Cars, Charter &
-     * Roadmap, Kaizen & Reports), if one is open, against whatever project
-     * is now active (#3345, #3325 fast-follow). A no-op for `chat`/`wizard`
+     * Roadmap, Kaizen & Reports, Docs (#3580)), if one is open, against
+     * whatever project is now active (#3345, #3325 fast-follow). A no-op
+     * for `chat`/`wizard`
      * or when no panel is open at all — `getWorkspaceMode()` is the shell's
      * own current tab, read fresh each call rather than cached, since the
      * operator could be on any tab by the time `loadConversation`'s own
@@ -9439,7 +9599,7 @@
       if (mine !== seq) return;
       const sh = getShell();
       const mode = sh && typeof sh.getWorkspaceMode === 'function' ? sh.getWorkspaceMode() : null;
-      if (mode === 'sprint' || mode === 'charter' || mode === 'roadmap' || mode === 'reports' || mode === 'kaizen') loadWorkspacePanel(mode);
+      if (mode === 'sprint' || mode === 'charter' || mode === 'roadmap' || mode === 'reports' || mode === 'kaizen' || mode === 'docs') loadWorkspacePanel(mode);
     }
 
     /**

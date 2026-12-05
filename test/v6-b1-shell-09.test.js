@@ -787,11 +787,11 @@ describe('#3345 (#3325 fast-follow): project/fleet-scoped workspace panel reads'
       /current = \{ project, sessionId, launchId: \(status && status\.launchId\) \|\| null, ctx, mine, view: null \};\s*\n[\s\S]{0,800}?refreshOpenWorkspacePanel\(mine\);/);
   });
 
-  it('refreshOpenWorkspacePanel only re-loads for an OPEN data-mode panel (sprint/charter/kaizen), never chat/wizard, and respects the mine/seq staleness guard', () => {
+  it('refreshOpenWorkspacePanel only re-loads for an OPEN data-mode panel (sprint/charter/kaizen/docs), never chat/wizard, and respects the mine/seq staleness guard', () => {
     const fn = SRC.slice(SRC.indexOf('function refreshOpenWorkspacePanel('), SRC.indexOf('\n    /**\n     * POST to a train launch'));
     assert.match(fn, /if \(mine !== seq\) return;/);
     assert.match(fn, /sh && typeof sh\.getWorkspaceMode === 'function' \? sh\.getWorkspaceMode\(\) : null/);
-    assert.match(fn, /if \(mode === 'sprint' \|\| mode === 'charter' \|\| mode === 'roadmap' \|\| mode === 'reports' \|\| mode === 'kaizen'\) loadWorkspacePanel\(mode\);/);
+    assert.match(fn, /if \(mode === 'sprint' \|\| mode === 'charter' \|\| mode === 'roadmap' \|\| mode === 'reports' \|\| mode === 'kaizen' \|\| mode === 'docs'\) loadWorkspacePanel\(mode\);/);
   });
 
   // #3345's own project/fleet-scoped sprint/kaizen reads turned the

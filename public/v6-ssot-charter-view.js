@@ -6,17 +6,17 @@
  * shows the selected one, plus a read-only renderer for the Functional
  * Project Charter's structured sections (V6-037).
  *
- * NOT YET MOUNTED into `public/v6-shell.js`'s central pane (#3275 R-Gate
- * scope note): that file is outside this car's envelope (concurrent Wave
- * 1 cars touch it for #3260/#3261/#3277), so a later car's own 2-line
- * integration is `tcV6MountSsotView(doc, {...})`'s return value assigned
- * into the pane's root, the same pattern `public/sprint-wave-ui.js`'s
- * own not-yet-mounted view helpers already follow.
+ * Mounted into `public/v6-shell.js`'s central pane as of #3580 (v6.8.7 Car
+ * 3), via `ssotDocsUi()`'s dynamic load plus `tcV6AttachSsotViewListeners`
+ * below — the 2-line integration this file's own earlier comment
+ * anticipated, the same pattern `public/sprint-wave-ui.js`'s own helpers
+ * already follow.
  *
- * Markdown -> HTML conversion is explicitly NOT this file's job: no
- * Markdown renderer exists anywhere in this repo yet (checked before
- * writing this), and building one is its own undertaking, not a
- * byproduct of a documentation-manifest car. `tcV6RenderSsotDocumentMarkup`
+ * Markdown -> HTML conversion is explicitly NOT this file's job — that
+ * claim in an earlier version of this comment was itself stale:
+ * `lib/plan-docs.js#renderPlanBody` already existed, server-side, before
+ * this file's own first commit, and #3580's `lib/routes/ssot-docs.js`
+ * reuses it rather than building a second one. `tcV6RenderSsotDocumentMarkup`
  * takes already-rendered, trusted HTML for a `markdown`/`html`-kind
  * document; only the `charter` kind renders its own content, because that
  * content is this module's own structured data, not parsed Markdown.
@@ -66,19 +66,62 @@
   }
 
   /**
+   * A loading state for the reader pane, shown while a document's content
+   * is being fetched (#3580). Accessible: `role="status"` so a screen
+   * reader announces it without the page needing to move focus.
+   * @returns {string} HTML.
+   */
+  function tcV6RenderSsotLoadingMarkup() {
+    return '<div class="v6-ssot-loading" role="status">Loading…</div>';
+  }
+
+  /**
+   * An error state for the reader pane (#3580) — `message` is server text
+   * (a refusal reason), always escaped; never raw HTML.
+   * @param {string} [message]
+   * @returns {string} HTML.
+   */
+  function tcV6RenderSsotErrorMarkup(message) {
+    return `<div class="v6-ssot-error" role="alert">${escapeHtml(message || 'This document could not be loaded.')}</div>`;
+  }
+
+  /**
+   * Lock/attestation metadata for a Shared-Group document (#3580), or an
+   * empty string when there is nothing to show (no lock, or not a
+   * Shared-Group document at all — most project-managed documents never
+   * call this).
+   * @param {{lockedByProject?: string, expiresAt?: string}|null} [lockInfo]
+   * @returns {string} HTML, `''` when there is no live lock.
+   */
+  function tcV6RenderSsotLockBadgeMarkup(lockInfo) {
+    if (!lockInfo || !lockInfo.lockedByProject) return '';
+    return `<span class="v6-ssot-lock-badge" data-ssot-lock-holder="${escapeHtml(lockInfo.lockedByProject)}">`
+      + `Locked by ${escapeHtml(lockInfo.lockedByProject)}</span>`;
+  }
+
+  /**
    * The reader pane chrome around one document's content. `bodyHtml` is
    * already-rendered, trusted HTML this function does not itself escape
    * or sanitize — see this file's own top comment for why no Markdown
    * conversion happens here.
    * @param {{id: string, title: string, path: string}|null} doc
    * @param {string} [bodyHtml]
+   * @param {{canPublish?: boolean, lockInfo?: object|null}} [opts] - `canPublish` is
+   *   always a SERVER-computed flag from the manifest response (#3580) — this function never
+   *   decides authorization itself, only whether to render the affordance the server already
+   *   said is allowed. The real publish route independently re-verifies regardless.
    * @returns {string} HTML.
    */
-  function tcV6RenderSsotDocumentMarkup(doc, bodyHtml) {
+  function tcV6RenderSsotDocumentMarkup(doc, bodyHtml, opts) {
     if (!doc) return '<div class="v6-ssot-document is-empty">Select a document to view it here.</div>';
+    const o = opts || {};
+    const lockBadge = tcV6RenderSsotLockBadgeMarkup(o.lockInfo);
+    const publishBtn = o.canPublish
+      ? `<button type="button" class="btn btn-secondary v6-ssot-publish-btn" data-ssot-publish="${escapeHtml(doc.id)}">Edit</button>`
+      : '';
     return `<article class="v6-ssot-document" data-ssot-doc="${escapeHtml(doc.id)}">`
       + `<header class="v6-ssot-document-header"><h3 class="v6-ssot-document-title">${escapeHtml(doc.title)}</h3>`
-      + `<span class="v6-ssot-document-path">${escapeHtml(doc.path)}</span></header>`
+      + `<span class="v6-ssot-document-path">${escapeHtml(doc.path)}</span>${lockBadge}${publishBtn}</header>`
       + `<div class="v6-ssot-document-body">${bodyHtml || '<p class="v6-ssot-document-empty">No content yet.</p>'}</div>`
       + '</article>';
   }
@@ -186,14 +229,13 @@
   }
 
   /**
-   * Mounts a minimal, self-contained SSOT index + reader (#3275 AC2) —
-   * NOT yet wired into `public/v6-shell.js`'s central pane; see this
-   * file's own top comment for the integration point a later car uses.
+   * Mounts a minimal, self-contained SSOT index + reader (#3275 AC2).
+   * Still a pure markup function — attach behavior separately with {@link
+   * tcV6AttachSsotViewListeners} once this HTML is in the DOM.
    * @param {object} doc - `document`, or `test/_mini-dom.js`'s stand-in (unused directly; kept
-   *   for signature parity with this repo's other `tcV6Create*`/`tcV6Mount*` functions, which
-   *   take it to attach listeners — this one is a pure markup function with none yet to attach).
+   *   for signature parity with this repo's other `tcV6Create*`/`tcV6Mount*` functions).
    * @param {{manifest?: object|null, activeDocumentId?: string|null, activeDocument?: object|null,
-   *   bodyHtml?: string, charter?: object|null}} [opts]
+   *   bodyHtml?: string, charter?: object|null, canPublish?: boolean, lockInfo?: object|null}} [opts]
    * @returns {string} HTML for the whole SSOT view (index + reader pane).
    */
   function tcV6MountSsotView(doc, opts) {
@@ -201,7 +243,38 @@
     const index = tcV6RenderSsotIndexMarkup(o.manifest, { activeDocumentId: o.activeDocumentId });
     const isCharter = Boolean(o.activeDocument && o.activeDocument.kind === 'charter');
     const bodyHtml = isCharter ? tcV6RenderCharterSectionsMarkup(o.charter) : o.bodyHtml;
-    return `<div class="v6-ssot-view">${index}${tcV6RenderSsotDocumentMarkup(o.activeDocument, bodyHtml)}</div>`;
+    const doc1 = tcV6RenderSsotDocumentMarkup(o.activeDocument, bodyHtml, { canPublish: o.canPublish, lockInfo: o.lockInfo });
+    return `<div class="v6-ssot-view">${index}${doc1}</div>`;
+  }
+
+  /**
+   * Delegated click wiring for a mounted SSOT view (#3580) — one listener
+   * on `rootEl` rather than one per index row/button, so re-rendering the
+   * markup (a new document loaded, the index refreshed) never needs this
+   * called again. Safe in-TC cross-doc navigation: only `.v6-ssot-index-link`
+   * (a real manifest id in `data-ssot-doc`, never arbitrary content) can
+   * trigger `onNavigate` — there is no link-rewriting inside a rendered
+   * document body to intercept (#3580's own correction: `renderInline`
+   * leaves an unrecognized custom scheme as inert literal text, so no
+   * safe anchor to attach a handler to exists there at all).
+   * @param {Element} rootEl - The element `tcV6MountSsotView`'s HTML was inserted into.
+   * @param {{onNavigate?: function(string): void, onPublish?: function(string): void}} [handlers]
+   * @returns {void}
+   */
+  function tcV6AttachSsotViewListeners(rootEl, handlers) {
+    if (!rootEl || typeof rootEl.addEventListener !== 'function') return;
+    const h = handlers || {};
+    rootEl.addEventListener('click', (event) => {
+      const navLink = event.target.closest && event.target.closest('.v6-ssot-index-link');
+      if (navLink && typeof h.onNavigate === 'function') {
+        h.onNavigate(navLink.getAttribute('data-ssot-doc'));
+        return;
+      }
+      const publishBtn = event.target.closest && event.target.closest('.v6-ssot-publish-btn');
+      if (publishBtn && typeof h.onPublish === 'function') {
+        h.onPublish(publishBtn.getAttribute('data-ssot-publish'));
+      }
+    });
   }
 
   global.tcV6RenderSsotIndexMarkup = tcV6RenderSsotIndexMarkup;
@@ -209,4 +282,8 @@
   global.tcV6RenderKaizenDispositionsMarkup = tcV6RenderKaizenDispositionsMarkup;
   global.tcV6RenderCharterSectionsMarkup = tcV6RenderCharterSectionsMarkup;
   global.tcV6MountSsotView = tcV6MountSsotView;
+  global.tcV6RenderSsotLoadingMarkup = tcV6RenderSsotLoadingMarkup;
+  global.tcV6RenderSsotErrorMarkup = tcV6RenderSsotErrorMarkup;
+  global.tcV6RenderSsotLockBadgeMarkup = tcV6RenderSsotLockBadgeMarkup;
+  global.tcV6AttachSsotViewListeners = tcV6AttachSsotViewListeners;
 })(typeof window !== 'undefined' ? window : globalThis);
