@@ -500,15 +500,37 @@ function recordTestRun(argv, io = {}) {
 
     // 4. ingest
     requireSameCheckout(git, expected, 'before the ingest');
+    // Freshness is a general ingest invariant -- local or ci, green or
+    // exempt-red: a failed attempt may intentionally leave NO current
+    // evidence rather than preserve a leftover record from a different
+    // invocation that could otherwise be mistaken for this one's.
+    const evidencePath = path.join(root, PATHS.evidence);
+    fs.rmSync(evidencePath, { force: true });
     const ingest = runPrawduct(['test-evidence', 'record', '--from-junit', hoistedPath]);
     if (ingest.error) throw new Refusal('ingest', `prawduct-hook could not be started: ${ingest.error.message}`);
-    if (ingest.status !== 0) throw new Refusal('ingest', `prawduct-hook test-evidence record exited ${ingest.status}: ${String(ingest.stderr || ingest.stdout || '').trim()}`);
-    out.write('step 4 ingest: prawduct-hook test-evidence record --from-junit accepted the report\n');
+    const exemptTotal = exemption.fail + exemption.cancelled;
+    if (ingest.status === 1 && exemptTotal > 0) {
+      // Exit 1 from `record --from-junit` means, and only means, a complete
+      // record was already atomically written and its own failed count is
+      // nonzero -- never a crash or a parse failure, both of which are exit
+      // 2. Tolerated ONLY when a validated exemption already independently
+      // justifies disclosed failures; step 5 remains the sole count
+      // authority (disagreements() against receipt.exemption), never
+      // duplicated here.
+      if (!fs.existsSync(evidencePath)) {
+        throw new Refusal('ingest', `prawduct-hook test-evidence record exited 1 but left no evidence record behind -- a validated exemption (fail ${exemption.fail}, cancelled ${exemption.cancelled}) was expected to tolerate disclosed failures, but nothing fresh exists to verify`);
+      }
+      out.write(`step 4 ingest: prawduct-hook test-evidence record --from-junit exited 1 (expected -- a validated exemption of fail ${exemption.fail}, cancelled ${exemption.cancelled} tolerates disclosed failures); record accepted, continuing to verify\n`);
+    } else if (ingest.status !== 0) {
+      throw new Refusal('ingest', `prawduct-hook test-evidence record exited ${ingest.status}: ${String(ingest.stderr || ingest.stdout || '').trim()}`);
+    } else {
+      out.write('step 4 ingest: prawduct-hook test-evidence record --from-junit accepted the report\n');
+    }
 
     // 5. verify
     let record;
     try {
-      record = JSON.parse(fs.readFileSync(path.join(root, PATHS.evidence), 'utf8'));
+      record = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
     } catch (err) {
       throw new Refusal('verify', `${PATHS.evidence} could not be read back: ${err.message}`);
     }

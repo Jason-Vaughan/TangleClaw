@@ -50,11 +50,15 @@ function report({ fail = false } = {}) {
  * top-level suites and writes its record.
  *
  * @param {string} root - The repository root
- * @param {object} [override] - Fields to write instead of the counted ones
+ * @param {object} [opts]
+ * @param {object} [opts.override] - Fields to write instead of the counted ones
+ * @param {number} [opts.status] - The exit status to return (default 0)
+ * @param {boolean} [opts.skipWrite] - Simulate a real invocation that never wrote anything, despite returning `status`
  * @returns {function(string[]): {status: number}}
  */
-function fakePrawduct(root, override = {}) {
+function fakePrawduct(root, { override = {}, status = 0, skipWrite = false } = {}) {
   return (args) => {
+    if (skipWrite) return { status };
     const file = args[args.indexOf('--from-junit') + 1];
     const v = results.prawductView(fs.readFileSync(file, 'utf8'));
     const failed = v.failures + v.errors;
@@ -65,7 +69,7 @@ function fakePrawduct(root, override = {}) {
     };
     fs.mkdirSync(path.join(root, '.prawduct'), { recursive: true });
     fs.writeFileSync(path.join(root, '.prawduct', '.test-evidence.json'), JSON.stringify(record));
-    return { status: 0 };
+    return { status };
   };
 }
 
@@ -261,7 +265,7 @@ describe('record-test-run: each step refuses, and nothing reaches Prawduct befor
 
   it('refuses at verify when Prawduct recorded fewer leaves than the report holds', () => {
     // What 3.6.1 records for the raw report: 2 leaves beneath top-level suites.
-    const prawduct = fakePrawduct(root, { passed: 1, failed: 0, skipped: 1 });
+    const prawduct = fakePrawduct(root, { override: { passed: 1, failed: 0, skipped: 1 } });
     assert.equal(recorder.recordTestRun([], seams({ prawduct })), 1);
     const r = receipt();
     assert.equal(r.refusal.step, 'verify');
@@ -270,7 +274,7 @@ describe('record-test-run: each step refuses, and nothing reaches Prawduct befor
   });
 
   it('refuses at verify when the record is not the one this run asked for', () => {
-    const prawduct = fakePrawduct(root, { command: '--from-junit /tmp/someone-else.xml' });
+    const prawduct = fakePrawduct(root, { override: { command: '--from-junit /tmp/someone-else.xml' } });
     assert.equal(recorder.recordTestRun([], seams({ prawduct })), 1);
     assert.match(receipt().refusal.reason, /is not the record of/);
   });
@@ -318,7 +322,7 @@ describe('record-test-run: the record names the one clean commit that ran', () =
   });
 
   it('refuses at verify when Prawduct captured a different tree than the one that ran', () => {
-    const prawduct = fakePrawduct(root, { evidence_tree: 'e'.repeat(40) });
+    const prawduct = fakePrawduct(root, { override: { evidence_tree: 'e'.repeat(40) } });
     assert.equal(recorder.recordTestRun([], seams({ prawduct })), 1);
     const r = receipt();
     assert.equal(r.refusal.step, 'verify');
@@ -326,7 +330,7 @@ describe('record-test-run: the record names the one clean commit that ran', () =
   });
 
   it('refuses at verify when Prawduct\'s record carries no evidence_tree', () => {
-    const prawduct = fakePrawduct(root, { evidence_tree: undefined });
+    const prawduct = fakePrawduct(root, { override: { evidence_tree: undefined } });
     assert.equal(recorder.recordTestRun([], seams({ prawduct })), 1);
     assert.match(receipt().refusal.reason, /carries no evidence_tree/);
   });
@@ -867,5 +871,121 @@ describe('record-test-run: #3573 corrective round 2 -- validating a present cont
     const xml = realMergedXml({ mode: 'docs' });
     assert.equal(recorder.recordTestRun([], seams({ xml, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } })), 0, lines.join(''));
     assert.deepEqual(receipt().exemption, { fail: 0, cancelled: 0 });
+  });
+});
+
+describe('record-test-run: #3573 corrective round 3 -- the real prawduct-hook ingest-status contract (exit 1 means a complete record with real failures, never a crash)', () => {
+  it('a realistic exempt-red fake writes the exact fresh record and returns 1 -- proceeds to verify and records', () => {
+    const xml = realMergedXml({ mediumFail: 1 });
+    const prawduct = fakePrawduct(root, { status: 1 });
+    const code = recorder.recordTestRun([], seams({ xml, prawduct, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 0, lines.join(''));
+    const r = receipt();
+    assert.equal(r.verdict, 'recorded');
+    assert.deepEqual(r.exemption, { fail: 1, cancelled: 0 });
+    assert.equal(r.prawduct.failed, 1);
+    assert.match(lines.join(''), /exited 1 \(expected -- a validated exemption of fail 1, cancelled 0 tolerates disclosed failures\)/);
+  });
+
+  it('a nonzero exemption with a cancelled component (not just fail) still unlocks the tolerated ingest path -- the authority is fail + cancelled', () => {
+    // A medium shard disclosing 1 CANCELLED test and 0 literal failures --
+    // isolates the cancelled half of the exemption total from the fail
+    // half, so a gate that only checked `exemption.fail > 0` would
+    // wrongly refuse this.
+    const smallXml = shardXml('alpha', 1, 0, CASE('a1'));
+    const smallV = suite.requireReport(smallXml, 'small', {});
+    const complementXml = shardXml('watcher', 1, 0, CASE('w1'));
+    const complementV = suite.requireReport(complementXml, 'complement', {});
+    const mediumXml = '<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n' + fragment('beta', 2, 0, [CASE('b1'), CASE('b2')].join('\n')) + '\n'
+      + '\t<!-- tests 2 -->\n\t<!-- suites 1 -->\n\t<!-- pass 1 -->\n\t<!-- fail 0 -->\n\t<!-- cancelled 1 -->\n\t<!-- skipped 0 -->\n\t<!-- todo 0 -->\n'
+      + '</testsuites>\n';
+    const mediumV = suite.requireReport(mediumXml, 'medium', { allowRed: true });
+    const binding = { workflow_run_id: '1', head: HEAD, mode: 'code', exempt_red_policy: suite.EXEMPTION_POLICY, exempt_red_source: 'test-results-medium', exempt_red_fail: '0', exempt_red_cancelled: '1' };
+    const merged = suite.mergeReports(
+      [{ name: 'test-results-small', xml: smallXml, summary: smallV.summary }, { name: 'test-results-medium', xml: mediumXml, summary: mediumV.summary }],
+      { xml: complementXml, summary: complementV.summary }, binding
+    );
+    assert.deepEqual(recorder.readExemption(merged), { present: true, ok: true, policy: suite.EXEMPTION_POLICY, source: 'test-results-medium', fail: 0, cancelled: 1 });
+    // The fake hook's own default `failed` is computed from literal
+    // <failure> elements, which this cancelled-only medium shard has none
+    // of -- overridden to the real Prawduct record a cancelled outcome
+    // would actually carry (disagreements()'s own tolerance is exactly
+    // exemption.fail + exemption.cancelled, matched here deliberately).
+    const prawduct = fakePrawduct(root, { status: 1, override: { passed: 3, failed: 1 } });
+    const code = recorder.recordTestRun([], seams({ xml: merged, prawduct, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 0, lines.join(''));
+    assert.deepEqual(receipt().exemption, { fail: 0, cancelled: 1 });
+  });
+
+  it('a stale pre-existing record plus a status-1 ingest that writes nothing new refuses -- the stale content is never read', () => {
+    fs.mkdirSync(path.join(root, '.prawduct'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.prawduct', '.test-evidence.json'), JSON.stringify({ command: '--from-junit /some/other/run.xml', evidence_tree: TREE, passed: 999, failed: 1, skipped: 0 }));
+    const xml = realMergedXml({ mediumFail: 1 });
+    const prawduct = fakePrawduct(root, { status: 1, skipWrite: true });
+    const code = recorder.recordTestRun([], seams({ xml, prawduct, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    const r = receipt();
+    assert.equal(r.refusal.step, 'ingest');
+    assert.match(r.refusal.reason, /left no evidence record behind/);
+    assert.equal(r.prawduct, null, 'the stale record was never read into the receipt');
+  });
+
+  it('a fresh but malformed/wrong-path record under a tolerated status 1 still fails at verify, never silently accepted', () => {
+    const xml = realMergedXml({ mediumFail: 1 });
+    const prawduct = fakePrawduct(root, { status: 1, override: { command: '--from-junit /tmp/someone-else.xml' } });
+    const code = recorder.recordTestRun([], seams({ xml, prawduct, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    const r = receipt();
+    assert.equal(r.refusal.step, 'verify');
+    assert.match(r.refusal.reason, /is not the record of/);
+  });
+
+  it('a fresh record with the wrong tree under a tolerated status 1 still fails at verify', () => {
+    const xml = realMergedXml({ mediumFail: 1 });
+    const prawduct = fakePrawduct(root, { status: 1, override: { evidence_tree: 'e'.repeat(40) } });
+    const code = recorder.recordTestRun([], seams({ xml, prawduct, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    assert.equal(receipt().refusal.step, 'verify');
+  });
+
+  it('a fresh record whose counts disagree with the real tally/exemption under a tolerated status 1 still fails at verify', () => {
+    const xml = realMergedXml({ mediumFail: 1 });
+    const prawduct = fakePrawduct(root, { status: 1, override: { failed: 999 } });
+    const code = recorder.recordTestRun([], seams({ xml, prawduct, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    const r = receipt();
+    assert.equal(r.refusal.step, 'verify');
+    assert.match(r.refusal.reason, /failed/);
+  });
+
+  it('green/zero-exemption report with a status-1 ingest refuses even though a file was written -- strict zero-exit preserved', () => {
+    const xml = realMergedXml({ mediumFail: 0 });
+    const prawduct = fakePrawduct(root, { status: 1 });
+    const code = recorder.recordTestRun([], seams({ xml, prawduct, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+    assert.equal(code, 1);
+    const r = receipt();
+    assert.equal(r.refusal.step, 'ingest');
+    assert.match(r.refusal.reason, /exited 1/);
+  });
+
+  it('status 2 (or any other unexpected code) always refuses, exemption present or not', () => {
+    for (const status of [2, 3, 127]) {
+      const xml = realMergedXml({ mediumFail: 1 });
+      const prawduct = fakePrawduct(root, { status });
+      const code = recorder.recordTestRun([], seams({ xml, prawduct, env: { TANGLECLAW_SUITE_EVIDENCE: 'ci' } }));
+      assert.equal(code, 1, String(status));
+      assert.equal(receipt().refusal.step, 'ingest', String(status));
+    }
+  });
+
+  it('status 0 without a newly written record refuses rather than reading stale evidence -- the general freshness invariant, not only for status 1', () => {
+    fs.mkdirSync(path.join(root, '.prawduct'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.prawduct', '.test-evidence.json'), JSON.stringify({ command: '--from-junit /some/other/run.xml', evidence_tree: TREE, passed: 2, failed: 0, skipped: 0 }));
+    const prawduct = fakePrawduct(root, { status: 0, skipWrite: true });
+    const code = recorder.recordTestRun([], seams({ prawduct }));
+    assert.equal(code, 1);
+    const r = receipt();
+    assert.equal(r.refusal.step, 'verify');
+    assert.match(r.refusal.reason, /could not be read back/);
   });
 });
