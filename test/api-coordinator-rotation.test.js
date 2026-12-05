@@ -279,7 +279,20 @@ describe('API — every gated route answers the epoch gate (#2032)', () => {
     assert.ok(masterGated.some((r) => r.pattern === '/api/master/medusa/send'));
   });
 
-  for (const r of testable) {
+  // (#3581 Phase 2) A route may declare `gatedSelfTarget: 'denied-before-gate'`
+  // alongside its own `gatedAction` when its OWN authorization refuses an
+  // unauthorized self-target (and a missing/out-of-scope one) with the SAME
+  // flat 404, BEFORE ever reaching `coordinatorGateRefused` — a real,
+  // reviewed exception to the ordinary shape every OTHER gated route has
+  // (allow self-service through to the gate, which then fences a rotating
+  // caller with 409/COORDINATOR_FENCED). Encoded in registration metadata,
+  // not a route-pattern allowlist here, so it travels with the route and a
+  // reviewer sees WHY at the point of declaration, not in a second list.
+  const preAuthDeniedSelfTarget = (r) => r.options.gatedSelfTarget === 'denied-before-gate';
+  const ordinaryTestable = testable.filter((r) => !preAuthDeniedSelfTarget(r));
+  const selfTargetPreAuthDenied = testable.filter(preAuthDeniedSelfTarget);
+
+  for (const r of ordinaryTestable) {
     it(`${r.method} ${r.pattern} is fenced for the rotating coordinator's own launch (gatedAction: ${r.options.gatedAction})`, async () => {
       const url = urlFor(r.pattern, 'gate-coordinator');
       const { status, data } = await req(url, r.method, genericBody(r.method), coordinatorHeaders());
@@ -287,6 +300,24 @@ describe('API — every gated route answers the epoch gate (#2032)', () => {
       assert.equal(data.code, 'COORDINATOR_FENCED');
     });
   }
+
+  for (const r of selfTargetPreAuthDenied) {
+    it(`${r.method} ${r.pattern} refuses its own rotating launch as an unauthorized self-target, 404 before the coordinator gate (gatedSelfTarget: ${r.options.gatedSelfTarget})`, async () => {
+      const url = urlFor(r.pattern, 'gate-coordinator');
+      const { status, data } = await req(url, r.method, genericBody(r.method), coordinatorHeaders());
+      assert.equal(status, 404, `${r.method} ${url}: ${JSON.stringify(data)}`);
+      assert.equal(data.code, 'NOT_FOUND');
+    });
+  }
+
+  it('gatedSelfTarget metadata is declared only alongside gatedAction, and is actually exercised by at least one route', () => {
+    const all = require('../server')._routePatterns();
+    const withSelfTarget = all.filter((r) => r.options && r.options.gatedSelfTarget);
+    assert.ok(withSelfTarget.length >= 1, 'expected gatedSelfTarget to be real, exercised metadata, not dead declaration machinery');
+    for (const r of withSelfTarget) {
+      assert.ok(r.options.gatedAction, `${r.method} ${r.pattern} declares gatedSelfTarget with no gatedAction -- it is only meaningful on a route the coordinator gate would otherwise apply to`);
+    }
+  });
 
   it('a rotating coordinator cannot finalize another lane under lifecycle authority (#2027)', async () => {
     const url = `/api/sessions/${encodeURIComponent(other.name)}/finalize`;
@@ -349,7 +380,8 @@ describe('API — every gated route answers the epoch gate (#2032)', () => {
     'POST /api/sessions/:project/decisions': 'fenced inline (#2037): the handler calls coordinatorGateRefused(req, res, project.id, \'session-command\') before doing anything else, same shape as the other inline-fenced entries above — recording a lane-local decision request exercises no further coordinator authority beyond that, and answering is Operator-only',
     'POST /api/sessions/:project/wrap/cancel': 'stops a wrap before its commit step; it publishes and finalizes nothing',
     'POST /api/sessions/:project/chunk-boundary/validate-next-dispatch': 'a pure read (the admission gate check, #2888); it writes nothing, same shape as the launch/reconciliation entry above',
-    'POST /api/sessions/:project/launch/recovery-clear-peer': 'fenced inline (#1713): the handler verifies peer coordinator authority directly via store.coordinatorRoles (lib/launch-recovery-clear.js#validatePeerClearance) and refuses an unverified caller, a self-clear, or a clearing project with no active architect/project-manager role before mutating anything'
+    'POST /api/sessions/:project/launch/recovery-clear-peer': 'fenced inline (#1713): the handler verifies peer coordinator authority directly via store.coordinatorRoles (lib/launch-recovery-clear.js#validatePeerClearance) and refuses an unverified caller, a self-clear, or a clearing project with no active architect/project-manager role before mutating anything',
+    'POST /api/sessions/:project/model-recheck': 'signed-in Operator-write-only (#3578); exercises no coordinator authority; persists observation-derived admission metadata only'
   };
 
   it('every mutating route in the gate-relevant families either declares gatedAction or names a reason it does not', () => {

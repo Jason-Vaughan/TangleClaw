@@ -36,6 +36,7 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
   let sessions;
   let realSeams;
   let injected;
+  let retryKickoffCalls;
 
   before(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-unready-'));
@@ -67,6 +68,20 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
     launchUnready._internal.inject = (projectName, command, options) => {
       injected.push({ projectName, command, options });
       return { ok: true, error: null };
+    };
+    // (#3581) The native branch's own recovery call is a DIFFERENT
+    // module's concern (lib/launch-bootstrap.js, covered in depth by
+    // test/launch-bootstrap-pane-retry.test.js) -- stubbed here, exactly
+    // like every other seam above, so this file's own native-startup
+    // case never runs the real retry chain (real timers, real
+    // startup-prompt.fire(), real store) detached in the background
+    // against this file's shared store and sessions with no real tmux
+    // pane. Deterministic: always resolves synchronously to a fixed
+    // code, arms nothing.
+    retryKickoffCalls = [];
+    launchUnready._internal.retryKickoff = (sessionId) => {
+      retryKickoffCalls.push(sessionId);
+      return 'retry-scheduled';
     };
   });
 
@@ -218,13 +233,22 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
 
   it('stamps the window but never types into a launch that selected native startup control (#1825 F2)', () => {
     const { session, sequence } = bindSequence('unready-native', { startupDelivery: 'native' });
+    // (#3581) `verdictFor`/`tick` is not async and awaits nothing -- this
+    // whole test runs to completion synchronously, which is itself
+    // structural proof that no real timer/Promise chain was ever started:
+    // `_judge`'s native branch calls the STUBBED `retryKickoff` above,
+    // never the real lib/launch-bootstrap.js function (which would arm a
+    // real setTimeout-driven retry against the real store). The stub
+    // fully replaces the real one; there is no real chain left to escape.
     assert.equal(verdictFor(sequence, 11 * MINUTE), 'native-startup');
+    assert.deepEqual(retryKickoffCalls, [session.id], 'the native branch calls the retry-kickoff seam, not a real background chain');
     const row = store.launchSequences.getByLaunchId(sequence.launchId);
     assert.ok(row.unreadyAt, 'the observation is still recorded');
     assert.equal(row.nudgeCount, 0);
     assert.deepEqual(injectedFor(session.id), [], 'the nudge is a keystroke fallback and the native pane gets none');
     // And not on the next tick either: the answer is the launch's, not the tick's.
     assert.equal(verdictFor(sequence, 30 * MINUTE), 'native-startup');
+    assert.deepEqual(retryKickoffCalls, [session.id, session.id], 'recovery is attempted again on a later tick, still through the stub only');
     assert.deepEqual(injectedFor(session.id), []);
   });
 
