@@ -64,7 +64,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const results = require('../lib/test-results');
-const { modeOf } = require('./suite-evidence');
+const { modeOf, BINDING_SUITE, MEDIUM_ARTIFACT_NAME, EXEMPTION_POLICY, EXEMPTION_SOURCE_NONE } = require('./suite-evidence');
 
 const ROOT = path.join(__dirname, '..');
 const SUITE_EVIDENCE = path.join(__dirname, 'suite-evidence.js');
@@ -190,18 +190,152 @@ function requireSameCheckout(git, expected, when) {
  *
  * @param {{passed: number, failed: number, skipped: number}} recorded - From `.test-evidence.json`
  * @param {{testcases: number, failures: number, skipped: number, todo: number}} tally - The raw report's tally
+ * @param {{fail: number, cancelled: number}} [exemption] - The validated #3573 post-merge exemption; `{fail:0, cancelled:0}` when none
  * @returns {string[]} Every disagreement, empty when the record is the report's
  */
-function disagreements(recorded, tally) {
+function disagreements(recorded, tally, exemption = { fail: 0, cancelled: 0 }) {
   const out = [];
   const leaves = recorded.passed + recorded.failed + recorded.skipped;
   if (![recorded.passed, recorded.failed, recorded.skipped].every(Number.isInteger)) {
     return [`the record's counts are not integers: passed ${recorded.passed}, failed ${recorded.failed}, skipped ${recorded.skipped}`];
   }
   if (leaves !== tally.testcases) out.push(`Prawduct recorded ${leaves} leaves (passed ${recorded.passed} + failed ${recorded.failed} + skipped ${recorded.skipped}); the report holds ${tally.testcases}`);
-  if (recorded.failed !== 0) out.push(`Prawduct recorded failed ${recorded.failed} on a report this command read as green`);
+  // With no exemption (the default, and every pre-#3573-post-merge case),
+  // tolerated is 0 -- byte-for-byte the original "read as green" check.
+  // With a validated exemption, Prawduct's own count is still required to
+  // match EXACTLY what the exemption accounts for -- never more (a real,
+  // non-exempt failure), never less (hoisting or ingest silently dropping
+  // the exempt shard's own real, disclosed failures would be exactly the
+  // kind of masking #3563 forbids).
+  const tolerated = exemption.fail + exemption.cancelled;
+  if (recorded.failed !== tolerated) {
+    out.push(`Prawduct recorded failed ${recorded.failed}, not the ${tolerated} this report's validated exemption tolerates`);
+  }
   if (recorded.skipped !== tally.skipped + tally.todo) out.push(`Prawduct recorded skipped ${recorded.skipped}; the report holds ${tally.skipped + tally.todo} skipped elements`);
   return out;
+}
+
+/** A canonical non-negative decimal integer: no sign, no leading zero except "0" itself. */
+const COUNT_SHAPE = /^(?:0|[1-9][0-9]{0,8})$/;
+
+/** Every raw `<property` element start, self-closing or not -- the backstop's own count. */
+const PROPERTY_START_RE = /<property\b/g;
+/** One `<property ...>` element, attributes in either order, self-closing or not. */
+const PROPERTY_TAG_RE = /<property\b([^>]*)>/g;
+/** The whole attribute blob (after stripping a trailing "/"): zero or more whitespace-led name="value" pairs, nothing else. */
+const PROPERTY_BLOB_RE = /^(?:\s+[a-zA-Z_][a-zA-Z0-9_]*="[^"]*")*\s*$/;
+/** One attribute pair, applied only once the blob is confirmed to be exactly a sequence of these. */
+const PROPERTY_ATTR_RE = /([a-zA-Z_][a-zA-Z0-9_]*)="([^"]*)"/g;
+
+/**
+ * @param {string} s
+ * @returns {string}
+ */
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Read the #3573 post-merge exemption contract from the one
+ * `suite-evidence: binding` testsuite a ci-mode merged report carries, if
+ * any -- never a global scan of every `<property>` in the document, so a
+ * forged property anywhere inside an ordinary shard's own content cannot be
+ * mistaken for this contract.
+ *
+ * Absent entirely (local mode, or an older report format predating this
+ * contract): `{present: false}` -- the caller's own default, zero
+ * tolerance, applies; this is the ONLY case allowed to default rather than
+ * refuse, because no claim was made at all. Present but malformed in any
+ * way -- more than one binding suite, a duplicate property, a missing,
+ * wrong, or malformed value, a policy/source/mode mismatch -- is always
+ * `{present: true, ok: false, reason}`: a claim was made and it does not
+ * hold, which refuses, never defaults permissively. `mode` here is the
+ * binding suite's OWN `code`/`docs` artifact-mode property (`suite-
+ * evidence.js`'s `read.mode`) -- distinct from this file's own
+ * `local`/`ci` `receipt.mode`, which the caller gates on separately before
+ * ever calling this function.
+ *
+ * The binding suite legitimately carries many more properties than the 5
+ * exemption fields (repository/head/tree/check/workflow/base/ledger/shard/
+ * complement/read facts -- `suite-evidence.js`'s own `binding` object).
+ * Every `<property>` element is parsed structurally regardless of its
+ * attribute order and regardless of whether its name is one of the 5; an
+ * unrecognized name is tolerated as an uninterpreted binding fact, never
+ * refused. Only the element's own well-formedness (self-closing, exactly
+ * `name`/`value` attributes, no attribute repeated within one element) and
+ * a DUPLICATE decoded name anywhere in the suite (any name, either
+ * attribute order) are refused -- a duplicate is never decidable as to
+ * which copy is real, so it is never silently resolved by picking one.
+ *
+ * @param {string} xml - The raw merged report
+ * @returns {{present: false}|{present: true, ok: true, policy: string, source: string, fail: number, cancelled: number}|{present: true, ok: false, reason: string}}
+ */
+function readExemption(xml) {
+  const suiteRe = new RegExp(`<testsuite\\b[^>]*\\bname="${escapeRegExp(BINDING_SUITE)}"[^>]*>([\\s\\S]*?)<\\/testsuite>`, 'g');
+  const suites = [...xml.matchAll(suiteRe)];
+  if (suites.length === 0) return { present: false };
+  if (suites.length > 1) return { present: true, ok: false, reason: `${suites.length} "${BINDING_SUITE}" testsuites found; which carries the real facts is not decidable` };
+  const body = suites[0][1];
+
+  const props = {};
+  let recognized = 0;
+  for (const [, rawAttrs] of body.matchAll(PROPERTY_TAG_RE)) {
+    recognized++;
+    const trimmed = rawAttrs.trimEnd();
+    if (!trimmed.endsWith('/')) {
+      return { present: true, ok: false, reason: 'a "<property>" element in the binding suite is not self-closing' };
+    }
+    const blob = trimmed.slice(0, -1);
+    if (!PROPERTY_BLOB_RE.test(blob)) {
+      return { present: true, ok: false, reason: 'a "<property>" element in the binding suite has attributes that are not a clean, double-quoted name="value" list' };
+    }
+    const attrs = {};
+    for (const [, key, value] of blob.matchAll(PROPERTY_ATTR_RE)) {
+      if (key !== 'name' && key !== 'value') {
+        return { present: true, ok: false, reason: `a "<property>" element in the binding suite carries an attribute other than name/value: "${key}"` };
+      }
+      if (Object.hasOwn(attrs, key)) {
+        return { present: true, ok: false, reason: `a "<property>" element in the binding suite repeats its own "${key}" attribute` };
+      }
+      attrs[key] = value;
+    }
+    if (!Object.hasOwn(attrs, 'name') || !Object.hasOwn(attrs, 'value')) {
+      return { present: true, ok: false, reason: 'a "<property>" element in the binding suite is missing its name or value attribute' };
+    }
+    const name = results.decodeXml(attrs.name);
+    if (Object.hasOwn(props, name)) return { present: true, ok: false, reason: `the binding suite carries more than one "${name}" property` };
+    props[name] = results.decodeXml(attrs.value);
+  }
+  const rawCount = [...body.matchAll(PROPERTY_START_RE)].length;
+  if (rawCount !== recognized) {
+    return { present: true, ok: false, reason: 'the binding suite contains a "<property" occurrence that was not recognized as a well-formed, self-closing element' };
+  }
+
+  const required = ['mode', 'exempt_red_policy', 'exempt_red_source', 'exempt_red_fail', 'exempt_red_cancelled'];
+  const missing = required.filter((k) => !Object.hasOwn(props, k));
+  if (missing.length) return { present: true, ok: false, reason: `the binding suite is missing: ${missing.join(', ')}` };
+  if (props.mode !== 'code' && props.mode !== 'docs') {
+    return { present: true, ok: false, reason: `mode is ${JSON.stringify(props.mode)}, neither "code" nor "docs"` };
+  }
+  if (props.exempt_red_policy !== EXEMPTION_POLICY) {
+    return { present: true, ok: false, reason: `exempt_red_policy is ${JSON.stringify(props.exempt_red_policy)}, not the recognized "${EXEMPTION_POLICY}"` };
+  }
+  if (props.mode === 'code' && props.exempt_red_source !== MEDIUM_ARTIFACT_NAME) {
+    return { present: true, ok: false, reason: `mode is code but exempt_red_source is ${JSON.stringify(props.exempt_red_source)}, not "${MEDIUM_ARTIFACT_NAME}"` };
+  }
+  if (props.mode === 'docs' && props.exempt_red_source !== EXEMPTION_SOURCE_NONE) {
+    return { present: true, ok: false, reason: `mode is docs but exempt_red_source is ${JSON.stringify(props.exempt_red_source)}, not "${EXEMPTION_SOURCE_NONE}"` };
+  }
+  if (!COUNT_SHAPE.test(props.exempt_red_fail) || !COUNT_SHAPE.test(props.exempt_red_cancelled)) {
+    return { present: true, ok: false, reason: `exempt_red_fail/exempt_red_cancelled are not both canonical non-negative decimal integers: ${JSON.stringify(props.exempt_red_fail)}, ${JSON.stringify(props.exempt_red_cancelled)}` };
+  }
+  if (props.mode === 'docs' && (props.exempt_red_fail !== '0' || props.exempt_red_cancelled !== '0')) {
+    return { present: true, ok: false, reason: `mode is docs but exempt_red_fail/exempt_red_cancelled are not both "0" (${JSON.stringify(props.exempt_red_fail)}, ${JSON.stringify(props.exempt_red_cancelled)}); docs mode has no medium shard and therefore no legitimate nonzero exemption` };
+  }
+  return {
+    present: true, ok: true, policy: props.exempt_red_policy, source: props.exempt_red_source,
+    fail: Number(props.exempt_red_fail), cancelled: Number(props.exempt_red_cancelled)
+  };
 }
 
 /**
@@ -233,7 +367,7 @@ function recordTestRun(argv, io = {}) {
   const now = io.now || (() => new Date());
 
   const receipt = {
-    head: null, tree: null, dirty: null, mode: null, summary: null, tally: null,
+    head: null, tree: null, dirty: null, mode: null, summary: null, tally: null, exemption: null,
     raw: null, hoisted: null, prawduct: null, verdict: 'refused', refusal: null, written_at: null
   };
   const receiptPath = path.join(root, PATHS.receipt);
@@ -292,7 +426,64 @@ function recordTestRun(argv, io = {}) {
     receipt.summary = judged.summary;
     receipt.tally = judged.tally;
     out.write(`step 2 reconcile:\n${results.formatReconciliation(judged)}\n`);
-    if (!judged.ok) throw new Refusal('reconcile', [...judged.problems, ...judged.red].join('; '));
+
+    // #3573 post-merge: a ci-mode report may carry a validated, bounded
+    // exemption for medium's own #3563-disclosed red -- consulted ONLY in
+    // ci mode and ONLY once suite-evidence.js itself exited 0 (a nonzero
+    // child exit always refuses below, exemption or not). `judged.red`'s
+    // TEXT is never pattern-matched; the allowed arithmetic is explicit:
+    // residual fail/cancelled (summary minus the validated exemption,
+    // never negative in effect since a residual <= 0 simply isn't red)
+    // and the separate "uncounted failure element" anomaly (a suite body
+    // that threw before its tests ran) are recomputed independently here
+    // from judged's own structured fields, and neither bypasses
+    // `judged.problems`, which are never exempt.
+    //
+    // `judged.problems` are NEVER exempt -- checked first and alone, before
+    // anything below ever touches `judged.summary`, which is `null`
+    // precisely when a problem (e.g. no runner summary at all) is what's
+    // wrong, not a count the exemption arithmetic could read.
+    if (judged.problems.length > 0) {
+      throw new Refusal('reconcile', [...judged.problems, ...judged.red].join('; '));
+    }
+    // A present contract is validated unconditionally -- on a GREEN report
+    // too, not only a red one (#3573's own post-merge mistake: a forged or
+    // mismatched claim riding a green report bypassed validation entirely
+    // because it was once read only inside the red branch below).
+    let exemption = { fail: 0, cancelled: 0 };
+    let claimed = { present: false };
+    if (receipt.mode === 'ci' && run.status === 0) {
+      claimed = readExemption(rawXml);
+      if (claimed.present && !claimed.ok) {
+        throw new Refusal('reconcile', `the binding suite's exemption contract is invalid: ${claimed.reason}`);
+      }
+    }
+    if (claimed.present) {
+      // Checked before the generic exceeds-the-reconciled-counts check
+      // below: every green summary's fail/cancelled are both 0 by
+      // `reconcile()`'s own contract, so a generic `claimed.fail >
+      // judged.summary.fail` would ALWAYS fire first for any nonzero
+      // claim against a green report, making this branch unreachable if
+      // it ran second -- a nonzero claim against green is its own,
+      // distinctly-worded refusal, not an instance of "exceeds."
+      if (judged.ok && (claimed.fail > 0 || claimed.cancelled > 0)) {
+        throw new Refusal('reconcile', `the binding suite claims an exemption (fail ${claimed.fail}, cancelled ${claimed.cancelled}) but the reconciled report is already green; a nonzero exemption against a green summary is excessive/mismatched`);
+      }
+      if (claimed.fail > judged.summary.fail || claimed.cancelled > judged.summary.cancelled) {
+        throw new Refusal('reconcile', `the binding suite claims an exemption (fail ${claimed.fail}, cancelled ${claimed.cancelled}) exceeding the reconciled counts (fail ${judged.summary.fail}, cancelled ${judged.summary.cancelled})`);
+      }
+      exemption = { fail: claimed.fail, cancelled: claimed.cancelled };
+    }
+    if (!judged.ok) {
+      const residualFail = judged.summary.fail - exemption.fail;
+      const residualCancelled = judged.summary.cancelled - exemption.cancelled;
+      const uncountedFailureElements = judged.tally.failures > 0 && judged.summary.fail + judged.summary.cancelled === 0;
+      if (residualFail > 0 || residualCancelled > 0 || uncountedFailureElements) {
+        throw new Refusal('reconcile', [...judged.problems, ...judged.red].join('; '));
+      }
+      out.write(`step 2 reconcile: tolerated a validated exemption (fail ${exemption.fail}, cancelled ${exemption.cancelled}) -- every other red reason absent\n`);
+    }
+    receipt.exemption = exemption;
     if (run.status !== 0) throw new Refusal('run', `suite-evidence.js exited ${run.status} although its report reads green`);
 
     // 3. hoist
@@ -330,7 +521,7 @@ function recordTestRun(argv, io = {}) {
         ? `${PATHS.evidence} carries no evidence_tree, so nothing ties Prawduct's record to the tree ${receipt.tree} that ran`
         : `Prawduct captured tree ${record.evidence_tree} at ingest; the run was of ${receipt.head}'s tree ${receipt.tree}`);
     }
-    const wrong = disagreements(record, judged.tally);
+    const wrong = disagreements(record, judged.tally, receipt.exemption);
     if (wrong.length) throw new Refusal('verify', wrong.join('; '));
     receipt.verdict = 'recorded';
     out.write(`step 5 verify: Prawduct recorded passed ${record.passed}, failed ${record.failed}, skipped ${record.skipped}: the report's ${judged.tally.testcases} leaves, all of them\n`);
@@ -350,7 +541,7 @@ function recordTestRun(argv, io = {}) {
   }
 }
 
-module.exports = { SUITE_EVIDENCE, PATHS, STEPS, Refusal, parseArgs, readCheckout, disagreements, recordTestRun };
+module.exports = { SUITE_EVIDENCE, PATHS, STEPS, Refusal, parseArgs, readCheckout, disagreements, readExemption, recordTestRun };
 
 if (require.main === module) {
   process.exitCode = recordTestRun(process.argv.slice(2));
