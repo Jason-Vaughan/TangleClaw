@@ -284,8 +284,35 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       'the guard must run with a comparison base taken from the environment');
     assert.match(src, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/,
       'the base comes from the pull request GitHub resolved');
-    assert.match(src, /fetch-depth: 0/,
+    // Scoped to the `test` job's OWN body (#3593): an unscoped match against
+    // the whole file would pass even if THIS job's own checkout lacked
+    // `fetch-depth: 0`, as long as some OTHER job's checkout happened to
+    // carry it — exactly the blind spot that let `test-records` ship
+    // without one.
+    assert.match(jobBody(src, 'test'), /fetch-depth: 0/,
       'merge-base cannot answer in a depth-1 clone');
+  });
+
+  it('every job whose own step reads a BASE_SHA/--base comparison has fetch-depth: 0 in that SAME job\'s checkout (#3593)', () => {
+    // #3593: `test-records` runs `verify-features-index.js --base
+    // "$BASE_SHA"`, which needs `git log/diff BASE_SHA...HEAD` -- unresolvable
+    // in the default depth-1 checkout, and deterministically failed every
+    // PR's required `test` job (never a flake) until fixed. The two other
+    // jobs with an identical need (`precheck`, `test`) already carried
+    // `fetch-depth: 0`; this generalizes the check to any job, present or
+    // future, rather than naming `test-records` specifically, so the next
+    // job that adds a base-relative comparison is caught the same way.
+    const src = workflowSource();
+    const jobsBlock = src.slice(src.indexOf('\njobs:'));
+    const jobNames = [...jobsBlock.matchAll(/^  (\w[\w-]*):$/gm)].map((m) => m[1]);
+    assert.ok(jobNames.length >= 5, 'sanity: expected to find multiple jobs');
+    for (const name of jobNames) {
+      const body = jobBody(src, name);
+      if (/BASE_SHA|--base\b/.test(body)) {
+        assert.match(body, /fetch-depth: 0/,
+          `job "${name}" reads a base-relative comparison but its own checkout has no fetch-depth: 0`);
+      }
+    }
   });
 
   it('the cache guard runs in the job branch protection requires, which still depends on every other job and fails closed (#625, #3488)', () => {

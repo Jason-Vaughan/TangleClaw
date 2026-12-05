@@ -41,6 +41,33 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-05 — CI's test-records job could never resolve its own base diff (v6.8.6 release blocker)
+
+<!-- prawduct: type=fixed | scope=test-records-fetch-depth-3593 -->
+
+- Fixed #3593 (v6.8.6 release blocker, release PR #3592 frozen pending this): `.github/workflows/test.yml`'s
+  `test-records` job (the docs-only Records Gate) ran `node scripts/verify-features-index.js --base
+  "$BASE_SHA"`, which needs a `git log/diff BASE_SHA...HEAD`-style comparison the job's own checkout could
+  not supply -- it had no `fetch-depth` override, defaulting to a shallow depth-1 clone, so git refused the
+  comparison outright (`fatal: Invalid symmetric difference expression <base>...HEAD`). This failed
+  deterministically on every pull request that reached this job, not a flake: a rerun could never repair it.
+  The two other jobs with an identical need (`precheck`'s `docs-records-only-diff.js`, `test`'s
+  `cache-bump-guard.js`) already carried `fetch-depth: 0` for the same reason; `test-records` was the one
+  job that had it added without the matching checkout change.
+  1. **`.github/workflows/test.yml`:** `test-records`'s checkout now carries `fetch-depth: 0`, matching
+     `precheck`'s and `test`'s own. No change to `persist-credentials`, any other job, the shard matrix, or
+     any trigger/permission.
+  2. **`test/ci-workflow.test.js`:** a new test asserts, generically, that EVERY job whose own body reads a
+     `BASE_SHA`/`--base` comparison also declares `fetch-depth: 0` within that SAME job -- not merely
+     somewhere in the file, which is what let this ship in the first place (the existing cache-generation
+     test's own `fetch-depth: 0` assertion was unscoped, so `test`'s correct checkout satisfied it even
+     while `test-records` had none). That existing assertion is now scoped to `test`'s own body via the
+     file's existing `jobBody()` helper, closing the same gap there.
+  3. Downstream of the real failure, the aggregate `test` job's later `!cancelled()` steps (artifact
+     download, report audit, cache guard) still ran after the job's own unconditional checkout was skipped
+     by the earlier failed dependency-check step, producing `MODULE_NOT_FOUND` -- confirmed pure cascade
+     noise from the one real defect above, not a second one.
+
 ## 2026-12-05 — Native pane_not_ready bounded retry-kickoff, v6.8.7 Car 4, Car V687-HF-C
 
 <!-- prawduct: type=added | scope=native-retry-kickoff-3581 -->
