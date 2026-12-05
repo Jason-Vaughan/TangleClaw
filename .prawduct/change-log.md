@@ -41,6 +41,13 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-05 — native SSOT document repository tab and publishing, Car V687-HF-B
+
+<!-- prawduct: type=added | scope=v687-hf-b -->
+
+- Added a native Docs tab for browsing and publishing project documents inside
+  TangleClaw, with project document registries provisioned automatically.
+
 ## 2026-12-05 — a validated medium-tier exemption now completes against the real prawduct-hook, not just tests' own fake, Car V686-W2-B-EVIDENCE
 
 <!-- prawduct: type=fixed | scope=v686-w2-b-evidence -->
