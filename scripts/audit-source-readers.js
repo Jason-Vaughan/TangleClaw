@@ -838,17 +838,115 @@ function nearestEnclosingBlockSpan(masked, pos) {
 }
 
 /**
+ * The index, within `text`, of the first top-level `;` or `of`/`in`
+ * separator -- "top-level" meaning not inside any `(){}[]` nesting
+ * (Arc Round 7 third addendum, #3490, 2026-12-05: a flat `[^;]*`/
+ * `[^()]*` approximation cannot stay correct once a computed key,
+ * default value, call, or nested destructuring puts one of those
+ * characters inside the span it's trying to bound -- depth is tracked
+ * properly instead). Used to find the end of a `for` header's own
+ * binding-pattern clause (before `of`/`in`, or before the first `;` in
+ * a 3-clause `for`), never used for `catch`, whose whole header IS the
+ * pattern.
+ *
+ * @param {string} text
+ * @returns {number} -1 if no top-level separator is found.
+ */
+function topLevelForSeparator(text) {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '(' || c === '{' || c === '[') { depth++; continue; }
+    if (c === ')' || c === '}' || c === ']') { depth--; continue; }
+    if (depth !== 0) continue;
+    if (c === ';') return i;
+    if (/^\s+(?:of|in)\s+/.test(text.slice(i))) return i;
+  }
+  return -1;
+}
+
+/**
+ * Whether a `for`/`catch` header's own text lexically binds `name`
+ * (Arc Round 7 third addendum, #3490, 2026-12-05). For `catch`, the
+ * whole header IS the binding pattern (simple `catch (name)` or
+ * destructured `catch ({name})`/`catch ([name])`, any depth/alias/
+ * default) -- a bare presence test is enough and deliberately
+ * conservative ("overmasking a source-key-only occurrence is
+ * acceptable; false credit is not"). For `for` (including the async
+ * `for await` sibling, Arc's binding amendment, #3490, 2026-12-05 --
+ * the caller normalizes both to `'for'` since the header grammar is
+ * identical), only a leading `const`/`let` declares a NEW
+ * per-iteration/per-clause lexical binding (a bare `var`, or no
+ * declaration at all -- `for (i = 0; ...)`, `for (;;)` -- is never
+ * treated as a shadow here); the binding clause runs up to the first
+ * TOP-LEVEL `of`/`in`/`;` (`topLevelForSeparator`), so a nested call's
+ * own parens/commas/semicolons inside e.g. an iterable expression or a
+ * default value never truncate it early or extend it too far.
+ *
+ * @param {'for'|'catch'} keyword
+ * @param {string} headerText - The text strictly between the header's own balanced parens.
+ * @param {string} name
+ * @returns {boolean}
+ */
+function headerBindsName(keyword, headerText, name) {
+  const nameRe = new RegExp(`\\b${name}\\b`);
+  if (keyword === 'catch') return nameRe.test(headerText);
+  const declMatch = /^\s*(?:const|let)\s*/.exec(headerText);
+  if (!declMatch) return false;
+  const rest = headerText.slice(declMatch[0].length);
+  const sepIdx = topLevelForSeparator(rest);
+  const bindingText = sepIdx === -1 ? rest : rest.slice(0, sepIdx);
+  return nameRe.test(bindingText);
+}
+
+/**
+ * The index of the start of the matching `(` for a `)` at `closeParenPos`,
+ * scanning backward with proper paren-depth counting (never a flat
+ * lookbehind regex, which cannot stay balanced across nested parens).
+ *
+ * @param {string} masked
+ * @param {number} closeParenPos
+ * @returns {number} -1 if unbalanced.
+ */
+function matchingOpenParen(masked, closeParenPos) {
+  let d = 1, i = closeParenPos - 1;
+  while (i >= 0 && d > 0) {
+    if (masked[i] === ')') d++;
+    else if (masked[i] === '(') d--;
+    i--;
+  }
+  return d === 0 ? i + 1 : -1;
+}
+
+/**
  * Whether `[open, close]` (inclusive brace positions) DIRECTLY declares
  * `varName` with `const`/`let` at its OWN statement level -- a
  * declaration sitting only inside a deeper NESTED block does not count
  * (Arc Round 7 binding correction, #3490, 2026-12-05: "shadow masking
  * must follow exact lexical ownership... a declaration solely inside a
- * deeper descendant must not cause its ancestors to be blanked"). Built
- * by blanking every nested `{...}` span first (so only this block's own
- * direct-level text remains visible), then testing for the declaration
- * keyword against THAT. `var` is deliberately excluded from the pattern
- * -- a `var` re-declaration anywhere is the SAME function-scoped
- * binding, never a shadow, so it must never trigger exclusion here.
+ * deeper descendant must not cause its ancestors to be blanked"), OR
+ * whose own HEADER (a `catch (...)`/`for (...)`/`for await (...)`
+ * immediately preceding this exact `{`, found via balanced backward
+ * paren-matching, never a flat `[^()]*` approximation that a nested
+ * call/computed key/default inside the header would break) lexically
+ * binds `varName` (Arc Round 7 third addendum + binding amendment,
+ * #3490, 2026-12-05).
+ *
+ * Built by walking this block's own direct statement level, blanking
+ * every nested BLOCK STATEMENT's `{...}` span (so a deeper block's own
+ * declaration never counts as direct), while a `{` or `[` immediately
+ * preceded by `const`/`let` (ignoring whitespace) is a DESTRUCTURING
+ * PATTERN opener, not a block statement: its FULL matching span (found
+ * by same-type depth counting, so an internal mix of the other bracket
+ * kind -- `const [{ loader }] = xs`, `const { a: { loader } } = x` --
+ * never breaks it) is tested directly for `varName` and never blanked
+ * or recursed into, at any nesting depth (a destructuring pattern
+ * cannot contain a block statement, so nothing inside one needs
+ * excluding on these grounds either way). A block-scoped `class name`
+ * declaration and a block-level `function`/generator/async-generator
+ * `name(` declaration are also recognized directly. `var` is
+ * deliberately never treated as a shadow by any of this -- a `var`
+ * "redeclaration" anywhere is the SAME function-scoped binding.
  *
  * @param {string} masked
  * @param {number} open
@@ -857,23 +955,94 @@ function nearestEnclosingBlockSpan(masked, pos) {
  * @returns {boolean}
  */
 function directlyDeclares(masked, open, close, varName) {
+  const nameRe = new RegExp(`\\b${varName}\\b`);
+  const classFnRe = new RegExp(`\\bclass\\s+${varName}\\b|\\bfunction\\s*\\*?\\s*${varName}\\s*\\(|\\b(?:const|let)\\s+${varName}\\b`);
   const chars = masked.slice(open, close + 1).split('');
   let i = 1; // skip the block's own opening '{'
   while (i < chars.length - 1) { // stop before the block's own closing '}'
-    if (chars[i] === '{') {
+    const c = chars[i];
+    if (c === '{' || c === '[') {
+      const absolutePos = open + i;
+      const isPatternOpener = /\b(?:const|let)\s*$/.test(masked.slice(Math.max(0, absolutePos - 20), absolutePos));
+      if (c === '[' && !isPatternOpener) { i++; continue; } // an ordinary array literal value -- never walked, as before
+      const closeChar = c === '{' ? '}' : ']';
       let d = 1, j = i + 1;
       while (j < chars.length && d > 0) {
-        if (chars[j] === '{') d++;
-        else if (chars[j] === '}') d--;
+        if (chars[j] === c) d++;
+        else if (chars[j] === closeChar) d--;
         j++;
       }
-      for (let k = i; k < j && k < chars.length; k++) if (chars[k] !== '\n') chars[k] = ' ';
+      if (isPatternOpener) {
+        if (nameRe.test(chars.slice(i, j).join(''))) return true;
+      } else {
+        for (let k = i; k < j && k < chars.length; k++) if (chars[k] !== '\n') chars[k] = ' ';
+      }
       i = j;
       continue;
     }
     i++;
   }
-  return new RegExp(`\\b(?:const|let)\\s+${varName}\\b`).test(chars.join(''));
+  if (classFnRe.test(chars.join(''))) return true;
+  // This block's own header, if it has one (`catch (...) {`/`for (...)
+  // {`/`for await (...) {` immediately before `open`).
+  let k = open - 1;
+  while (k >= 0 && /\s/.test(masked[k])) k--;
+  if (masked[k] === ')') {
+    const openParen = matchingOpenParen(masked, k);
+    if (openParen !== -1) {
+      const keywordMatch = /\b(for(?:\s+await)?|catch)\s*$/.exec(masked.slice(Math.max(0, openParen - 20), openParen));
+      if (keywordMatch && headerBindsName(keywordMatch[1].startsWith('for') ? 'for' : 'catch', masked.slice(openParen + 1, k), varName)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether an UNBRACED `for`/`for-in`/`for-of`/`for await` loop lexically
+ * binding `name` appears anywhere in `masked.slice(start, end)` -- the
+ * one shadow-capable shape with NO block span to exclude at all, since
+ * its single-statement body is never wrapped in `{...}` (Arc Round 7
+ * second addendum, #3490, 2026-12-05: "when the binding extent cannot
+ * be represented safely... refuse proof... rather than expose a
+ * possibly shadowed call"). "Unbraced" is decided by the actual
+ * IMMEDIATE token following the header's own balanced closing paren --
+ * `{` means braced (handled instead by `directlyDeclares` when
+ * `maskExcludedRegions`'s own walk reaches that specific brace); any
+ * other token, including a DIFFERENT control construct whose OWN body
+ * happens to be braced (`for (const loader of xs) if (ok) { loader();
+ * }` -- the for-loop's immediate body is the `if` statement, not a
+ * brace, so this is UNBRACED), never inferred from a later descendant
+ * brace (Arc Round 7 third addendum, #3490, 2026-12-05). The caller
+ * fails closed on a hit: refuses the OUTER occurrence's proof entirely
+ * for this region, never attempting to carve out just the loop's own
+ * single statement.
+ *
+ * @param {string} masked
+ * @param {number} start
+ * @param {number} end
+ * @param {string} name
+ * @returns {boolean}
+ */
+function hasUnbracedLoopShadow(masked, start, end, name) {
+  const FOR_RE = /\bfor(?:\s+await)?\s*\(/g;
+  FOR_RE.lastIndex = start;
+  let m;
+  while ((m = FOR_RE.exec(masked)) !== null && m.index < end) {
+    const openParen = m.index + m[0].length - 1;
+    let d = 1, j = openParen + 1;
+    while (j < masked.length && d > 0) {
+      if (masked[j] === '(') d++;
+      else if (masked[j] === ')') d--;
+      j++;
+    }
+    if (d !== 0 || j > end) { FOR_RE.lastIndex = m.index + 1; continue; } // unbalanced/out-of-region -- not this region's concern
+    if (headerBindsName('for', masked.slice(openParen + 1, j - 1), name)) {
+      const afterHeader = masked.slice(j, end).replace(/^\s+/, '');
+      if (!afterHeader.startsWith('{')) return true;
+    }
+    FOR_RE.lastIndex = j;
+  }
+  return false;
 }
 
 /**
@@ -884,17 +1053,17 @@ function directlyDeclares(masked, open, close, varName) {
  * genuinely ambiguous (`classifyBrace` returns `'unknown'` -- fails
  * closed LOCALLY: this specific span is excluded, never left exposed to
  * the search), OR when it is the EXACT block whose own DIRECT lexical
- * scope declares `varName` with `const`/`let` (`directlyDeclares` --
- * never a deeper descendant's declaration, Arc Round 7 addendum #A/
- * binding correction, #3490, 2026-12-05: `const loader = X; { loader();
- * { const loader = Y; loader(); } loader(); }` excludes ONLY the inner
- * `{ const loader = Y; ... }` block -- both outer `loader()` calls,
- * before and after it, remain visible and still credit X). A plain
- * block with NONE of these properties stays transparent: the scan
- * advances by one and continues linearly into its own content, so a
- * function-like body, an ambiguous span, or the exact shadow block
- * nested further inside it is still found and excluded on its own terms
- * -- never by blanking an ancestor that merely CONTAINS one.
+ * scope declares `varName` (`directlyDeclares` -- never a deeper
+ * descendant's declaration, Arc Round 7 addendum #A/binding correction,
+ * #3490, 2026-12-05: `const loader = X; { loader(); { const loader = Y;
+ * loader(); } loader(); }` excludes ONLY the inner `{ const loader = Y;
+ * ... }` block -- both outer `loader()` calls, before and after it,
+ * remain visible and still credit X). A plain block with NONE of these
+ * properties stays transparent: the scan advances by one and continues
+ * linearly into its own content, so a function-like body, an ambiguous
+ * span, or the exact shadow block nested further inside it is still
+ * found and excluded on its own terms -- never by blanking an ancestor
+ * that merely CONTAINS one.
  *
  * @param {string} masked
  * @param {number} start
@@ -995,6 +1164,7 @@ function oneHopInvoked(masked, ctorMatchIndex, ctorEnd, buildCallRe) {
   const searchStart = ctorEnd + 1;
   const searchEnd = regionSpan === null ? masked.length : regionSpan[1] + 1;
   if (searchEnd <= searchStart) return false;
+  if (hasUnbracedLoopShadow(masked, searchStart, searchEnd, decl.name)) return false;
   const searchRegion = maskExcludedRegions(masked, searchStart, searchEnd, decl.name);
   return buildCallRe(decl.name).test(searchRegion);
 }

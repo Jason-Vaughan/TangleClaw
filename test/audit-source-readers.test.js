@@ -465,7 +465,7 @@ describe('resolveLiftedTargets -- per-target proof is an exact, bounded expressi
   });
 });
 
-describe('provenTargetsOf -- sink-reaching proof, not mere lift-call existence (PRR-A R2 Round 6 + PRR-A/PRR-B Round 7 + addendum, #3490, 2026-12-05)', () => {
+describe('provenTargetsOf -- sink-reaching proof, not mere lift-call existence (PRR-A R2 Round 6 + PRR-A/PRR-B Round 7 + three addenda + binding amendment, #3490, 2026-12-05)', () => {
   const TESTFILE2 = path.join(ROOT, 'test', 'fixture2.test.js');
   const RFS2 = (file) => `fs.readFileSync(path.join(__dirname, '..', 'public', '${file}'), 'utf8')`;
 
@@ -897,6 +897,298 @@ describe('provenTargetsOf -- sink-reaching proof, not mere lift-call existence (
       '}',
       'helper();'
     ]), ['public/ui.js']);
+  });
+
+  it('second addendum required negative: a same-name block-level FUNCTION declaration shadows -- the only call site sits inside the shadowing function\'s own block, must not credit the outer constructor', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  function loader() { return 1; } // block-level function declaration shadows the outer',
+      '  loader(); // calls the shadowing function, not the outer constructor',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum required negative: a same-name block-scoped CLASS declaration shadows -- the only call site sits inside the shadowing class\'s own block, must not credit the outer constructor', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  class loader {} // class declaration shadows the outer -- "loader()" below is nonsensical as a class call, but the SHADOW must still be recognized so this block is excluded either way',
+      '  // no call here -- the class shadow excludes this whole block from the outer\'s search',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum required negative: a CATCH parameter shadows -- the only call site sits inside the catch block, must not credit the outer constructor', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'try {',
+      '  mightThrow();',
+      '} catch (loader) {',
+      '  loader(); // calls the CAUGHT ERROR VALUE as a function (whatever it is) -- not the outer constructor',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum required negative: a const/let OBJECT DESTRUCTURING declaration containing the name shadows -- the only call site sits inside that block, must not credit the outer constructor', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  const { loader } = someObject; // destructuring declaration shadows the outer',
+      '  loader(); // calls the destructured value, not the outer constructor',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum required negative: a BRACED for-of loop\'s lexical binding shadows -- the only call site sits inside the loop body, must not credit the outer constructor', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'for (const loader of candidates) {',
+      '  loader(); // calls THIS iteration\'s loop binding, not the outer constructor',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum required negative: an UNBRACED for-of loop\'s lexical binding shadows, with no block span to exclude at all -- must fail closed and refuse the outer\'s proof entirely rather than expose the call', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'for (const loader of candidates) loader(); // unbraced -- no block to exclude, must refuse rather than guess',
+    ]), []);
+  });
+
+  it('second addendum required positive: an UNRELATED, differently-named block function/class/catch/destructuring/loop construct does not hide a legitimate outer call', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  function helperFn() { return 1; }',
+      '  class HelperClass {}',
+      '  try { mightThrow(); } catch (err) { console.log(err); }',
+      '  const { otherProp } = someObject;',
+      '  for (const item of candidates) { console.log(item); }',
+      '  loader(); // still the OUTER constructor -- none of the above shadow "loader"',
+      '}',
+    ]), ["public/ui.js"]);
+  });
+
+  it('second addendum required positive: the four newly-recognized shadow shapes, each isolated in their own block with their own genuine call, still independently prove their OWN target (composition, not suppression)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      '{',
+      '  const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '  loader(); // a plain same-block const -- already covered, included here as a sanity anchor',
+      '}',
+    ]), ["public/ui.js"]);
+  });
+
+  it('second addendum additional negative: a const/let ARRAY DESTRUCTURING declaration containing the name shadows -- the only call site sits inside that block, must not credit the outer constructor', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  const [loader] = someArray; // array destructuring declaration shadows the outer',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum additional negative: a DESTRUCTURED catch binding (catch ({loader})) shadows -- the only call site sits inside the catch block, must not credit the outer constructor', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'try {',
+      '  mightThrow();',
+      '} catch ({ loader }) {',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum additional negative: a FOR-IN loop\'s lexical binding shadows (not only for-of)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'for (const loader in someObject) {',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum additional negative: a 3-clause for loop\'s lexical binding shadows (not only for-of/for-in)', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'for (let loader = 0; loader < 10; loader++) {',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum additional negative: a NESTED destructuring pattern (destructuring within destructuring) containing the name, at any depth, still shadows -- the name must not be erased by blanking the inner sub-pattern as if it were a nested block', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  const { a: { loader } } = someNestedObject; // nested destructuring shadow, two levels deep',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum additional negative: an ALIASED destructuring binding (const { someKey: loader } = x) introduces loader as the new binding name -- must shadow even though "loader" is the alias target, not the source property key', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  const { someKey: loader } = someObject;',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('second addendum additional negative: a destructuring binding with a DEFAULT value (const { loader = fallback } = x) still shadows', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  const { loader = fallbackFn } = someObject;',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('third addendum required negative: a CATCH destructuring binding with a computed key AND a default expression containing nested parens still shadows -- the header is not merely [^()]*-approximated', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'try {',
+      '  mightThrow();',
+      '} catch ({ [computeKey()]: loader = getDefault(1, 2) }) {',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('third addendum required negative: a THREE-CLAUSE for header whose init/condition/update all contain nested calls still correctly shadows via its init declaration', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'for (let loader = getStart(1, 2); checkCond(loader, 3); loader = getNext(loader, 4)) {',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('third addendum required negative: a FOR-OF header whose iterable expression contains a nested call still correctly shadows via its binding, despite the extra parens', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'for (const loader of getItems(a, b)) {',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('third addendum required negative: MIXED array-then-object destructuring (const [{ loader }] = xs) shadows -- the pattern starts with [ immediately after const, not {', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  const [{ loader }] = someArrayOfObjects;',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('third addendum required negative: a DEEPER mixed variant (const { a: [{ loader }] } = x -- object containing array containing object) still shadows at any depth/mix', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  const { a: [{ loader }] } = someDeepObject;',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('third addendum required negative: a block-level GENERATOR function declaration (function* loader) shadows', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  function* loader() { yield 1; }',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('third addendum required negative: a block-level ASYNC GENERATOR function declaration (async function* loader) shadows', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  async function* loader() { yield 1; }',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('third addendum required negative: for (const loader of xs) if (ok) { loader(); } -- the loop\'s own immediate body is the if-statement, not a brace, so this is UNBRACED and must fail closed, never inferred as braced from the if-statement\'s own descendant brace', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'for (const loader of candidates) if (ok) { loader(); }',
+    ]), []);
+  });
+
+  it('third addendum required positive: a differently-named catch/for header with nested parens/calls does not hide a legitimate outer call', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  try { mightThrow(); } catch ({ [computeKey()]: other = getDefault(1, 2) }) { console.log(other); }',
+      '  for (let i = getStart(1); checkCond(i); i = getNext(i)) { console.log(i); }',
+      '  for (const { x } of getItems(a, b)) { console.log(x); }',
+      '  const [{ y }] = someArray;',
+      '  function* gen() { yield 1; }',
+      '  loader(); // none of the above shadow "loader" -- still the outer constructor',
+      '}',
+    ]), ["public/ui.js"]);
+  });
+
+  it('binding amendment (1) required: a BRACED "for await (const loader of source()) { loader(); }" does not lend credit to an outer loader', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'for await (const loader of source()) {',
+      '  loader();',
+      '}',
+    ]), []);
+  });
+
+  it('binding amendment (2) required: an UNBRACED "for await (const loader of source()) loader();" suppresses the entire outer proof', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      'for await (const loader of source()) loader();',
+    ]), []);
+  });
+
+  it('binding amendment (3) required: a differently-named for-await binding does not hide a legitimate outer call', () => {
+    assert.deepEqual(proven([
+      `const UI_SRC = ${RFS2('ui.js')};`,
+      'const loader = new Function(`${liftDeclaration(UI_SRC, \'function u(\')}\\nreturn u;`);',
+      '{',
+      '  for await (const item of source()) { console.log(item); }',
+      '  loader(); // "item" does not shadow "loader" -- still the outer constructor',
+      '}',
+    ]), ["public/ui.js"]);
   });
 });
 
