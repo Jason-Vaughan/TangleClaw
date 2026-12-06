@@ -478,12 +478,116 @@ describe('CI workflow (.github/workflows/test.yml) -- #3597 workflow_call medium
     return next === -1 ? rest : rest.slice(0, next + 1);
   }
 
-  it('declares allow-medium-failure as an optional boolean defaulting false', () => {
-    const scoped = workflowCallBody(workflowSource());
-    assert.match(scoped, /^\s+allow-medium-failure:\s*$/m, 'workflow_call.inputs.allow-medium-failure missing');
-    assert.match(scoped, /^\s+type: boolean\s*$/m);
-    assert.match(scoped, /^\s+required: false\s*$/m);
-    assert.match(scoped, /^\s+default: false\s*$/m);
+  /**
+   * A named `workflow_call.inputs` entry's own body — from its `<name>:`
+   * line (6-space indent) through, but not including, the next sibling
+   * input at that SAME indent, or the end of the `inputs:` block. Its own
+   * attributes (`type:`, `required:`, `default:`) live one level deeper,
+   * at 8 spaces (confirmed exact against the real file). Scoping this
+   * tightly — and pairing it with an EXACT `/^ {8}.../m` match, never a
+   * loose `^\s+` one — is what lets an assertion distinguish "this input's
+   * own attribute" from a sibling's identically-worded one, from one
+   * misplaced at the same 6-space level as the key itself, and from one
+   * nested deeper than 8 spaces (#3597 PRR-B HOLD / PRR-A N1).
+   * @param {string} src - workflowSource(), or an adversarial fixture of
+   *   the same on/workflow_call/inputs/permissions/jobs shape.
+   * @param {string} name - Input key, e.g. 'allow-medium-failure'.
+   * @returns {string}
+   */
+  function inputBody(src, name) {
+    const callBlock = workflowCallBody(src);
+    const inputsStart = callBlock.indexOf('\n    inputs:');
+    assert.ok(inputsStart !== -1, 'workflow_call.inputs missing');
+    const inputsBlock = callBlock.slice(inputsStart + 1);
+    const nameStart = inputsBlock.indexOf(`\n      ${name}:`);
+    assert.ok(nameStart !== -1, `input "${name}" not found`);
+    const rest = inputsBlock.slice(nameStart + 1);
+    const next = rest.slice(1).search(/^      \w[\w-]*:/m);
+    return next === -1 ? rest : rest.slice(0, next + 1);
+  }
+
+  /**
+   * A minimal `on.workflow_call.inputs`-shaped fixture, for exercising
+   * `inputBody`'s own scoping in isolation from today's real YAML (#3597
+   * adversarial controls) — same `on:` / `permissions:` / `jobs:` markers
+   * `workflowCallBody`/`inputBody` require, nothing else real.
+   * @param {string} inputsBody - Raw lines under `inputs:`, caller-indented.
+   * @returns {string}
+   */
+  function fakeWorkflowCallSource(inputsBody) {
+    return [
+      'name: Fixture',
+      '',
+      'on:',
+      '  workflow_call:',
+      '    inputs:',
+      inputsBody,
+      '  workflow_dispatch:',
+      '',
+      'permissions:',
+      '  contents: read',
+      '',
+      'jobs:',
+      '  x:',
+      '    runs-on: ubuntu-latest',
+      ''
+    ].join('\n');
+  }
+
+  it('allow-medium-failure directly owns exactly eight-space type: boolean / required: false / default: false — not a sibling\'s, not misplaced (#3597 PRR-B HOLD / PRR-A N1)', () => {
+    const body = inputBody(workflowSource(), 'allow-medium-failure');
+    assert.match(body, /^ {8}type: boolean *$/m);
+    assert.match(body, /^ {8}required: false *$/m);
+    assert.match(body, /^ {8}default: false *$/m);
+  });
+
+  it('a correctly shaped SIBLING input cannot satisfy allow-medium-failure\'s own missing attributes — and does satisfy itself when queried directly (#3597 adversarial fixture)', () => {
+    const src = fakeWorkflowCallSource([
+      '      allow-medium-failure:',
+      '        description: deliberately missing type/required/default',
+      '      other-flag:',
+      '        type: boolean',
+      '        required: false',
+      '        default: false'
+    ].join('\n'));
+    const target = inputBody(src, 'allow-medium-failure');
+    assert.doesNotMatch(target, /type: boolean/);
+    assert.doesNotMatch(target, /required: false/);
+    assert.doesNotMatch(target, /default: false/);
+    // Positive control: the sibling itself, correctly shaped, still passes
+    // when queried by its own name — proves the scoping works at all, not
+    // just that it refuses the malformed target.
+    const sibling = inputBody(src, 'other-flag');
+    assert.match(sibling, /^ {8}type: boolean *$/m);
+    assert.match(sibling, /^ {8}required: false *$/m);
+    assert.match(sibling, /^ {8}default: false *$/m);
+  });
+
+  it('attributes misplaced at the SAME six-space level as the key itself (not nested under it) cannot satisfy it (#3597 adversarial fixture)', () => {
+    const src = fakeWorkflowCallSource([
+      '      allow-medium-failure:',
+      '      type: boolean',
+      '      required: false',
+      '      default: false'
+    ].join('\n'));
+    const body = inputBody(src, 'allow-medium-failure');
+    assert.doesNotMatch(body, /^ {8}type: boolean/m);
+    assert.doesNotMatch(body, /^ {8}required: false/m);
+    assert.doesNotMatch(body, /^ {8}default: false/m);
+  });
+
+  it('attributes nested DEEPER than eight spaces cannot satisfy the exact eight-space ownership check (#3597 adversarial fixture)', () => {
+    const src = fakeWorkflowCallSource([
+      '      allow-medium-failure:',
+      '        unexpected-wrapper:',
+      '          type: boolean',
+      '          required: false',
+      '          default: false'
+    ].join('\n'));
+    const body = inputBody(src, 'allow-medium-failure');
+    assert.doesNotMatch(body, /^ {8}type: boolean/m);
+    assert.doesNotMatch(body, /^ {8}required: false/m);
+    assert.doesNotMatch(body, /^ {8}default: false/m);
   });
 
   it('continue-on-error appears exactly once across every job, and only on test-medium\'s "Run the medium tier" step', () => {

@@ -566,11 +566,23 @@ describe('release.yml opts test.yml\'s workflow_call into the #3563 medium exemp
     assert.equal(occurrences.length, 1, `expected exactly one continue-on-error in test.yml, found ${occurrences.length}`);
   });
 
-  it('workflow_call declares allow-medium-failure as optional, boolean, defaulting false', () => {
+  it('workflow_call declares allow-medium-failure as optional, boolean, defaulting false -- directly, not via a sibling or a misplaced attribute (#3597 PRR-B HOLD / PRR-A N1)', () => {
+    // Narrow, direct-child scoping only -- deliberately NOT the adversarial
+    // fixture suite (that proof lives once, in ci-workflow.test.js's own
+    // #3597 describe, over the same `inputBody` extraction logic; re-running
+    // it here would duplicate a claim about the EXTRACTOR, not add a new
+    // claim about this file's own cross-workflow concern).
     const on = code(topLevelBlock(TEST, 'on'));
-    assert.match(on, /^\s+allow-medium-failure:\s*$/m);
-    assert.match(on, /^\s+type: boolean\s*$/m);
-    assert.match(on, /^\s+required: false\s*$/m);
-    assert.match(on, /^\s+default: false\s*$/m);
+    const inputsStart = on.indexOf('\n    inputs:');
+    assert.ok(inputsStart !== -1, 'workflow_call.inputs missing');
+    const inputsBlock = on.slice(inputsStart + 1);
+    const nameStart = inputsBlock.indexOf('\n      allow-medium-failure:');
+    assert.ok(nameStart !== -1, 'input "allow-medium-failure" not found');
+    const rest = inputsBlock.slice(nameStart + 1);
+    const next = rest.slice(1).search(/^      \w[\w-]*:/m);
+    const body = next === -1 ? rest : rest.slice(0, next + 1);
+    assert.match(body, /^ {8}type: boolean *$/m);
+    assert.match(body, /^ {8}required: false *$/m);
+    assert.match(body, /^ {8}default: false *$/m);
   });
 });
