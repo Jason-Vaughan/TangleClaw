@@ -819,12 +819,15 @@
     // variables it is explicitly given -- same reasoning as
     // STRUCTURED_REFUSALS staying reachable only through the full
     // tcCreateUpdateBeacon closure above.
-    const MEDUSA_DRIFT_REFUSAL_CODES = new Set(['git-error', 'dirty-tree', 'not-fast-forwardable', 'restart-failed', 'restart-unverified']);
+    const MEDUSA_DRIFT_REFUSAL_CODES = new Set([
+      'git-error', 'dirty-tree', 'not-fast-forwardable', 'untracked-collision', 'restart-failed', 'restart-unverified'
+    ]);
     // The chip's short label per refusal; the full reason goes in its title.
     const MEDUSA_DRIFT_REFUSAL_LABELS = {
       'git-error': 'git error',
       'dirty-tree': 'local changes',
       'not-fast-forwardable': 'cannot fast-forward',
+      'untracked-collision': 'untracked files collide',
       'restart-failed': 'Hub restart refused or failed',
       'restart-unverified': 'Hub restart unverified'
     };
@@ -887,7 +890,19 @@
         // #3048: the reason stays on the chip, not only in an alert a
         // browser may suppress. The next drift render replaces it.
         const shortReason = (refusal && MEDUSA_DRIFT_REFUSAL_LABELS[api.lastErrorCode]) || 'request failed';
-        el.textContent = `⚠ Medusa update not applied: ${shortReason}`;
+        // #3600: gated on the CODE too, not just the flags -- `restart-failed`
+        // can ALSO carry `fastForwarded: true` (a merge succeeded, then the
+        // restart command itself was refused or threw), and that is a known
+        // failure, not merely unconfirmed; showing "verification pending"
+        // there would be actively misleading. Only `restart-unverified`
+        // means "it happened, confirming it did not" -- every other code's
+        // wording is unchanged.
+        const appliedButUnverified = Boolean(
+          refusal && api.lastErrorCode === 'restart-unverified' && (refusal.fastForwarded || refusal.restarted)
+        );
+        el.textContent = appliedButUnverified
+          ? `⚠ Medusa updated/restarted, verification pending: ${shortReason}`
+          : `⚠ Medusa update not applied: ${shortReason}`;
         el.title = `${String(message).replace(/\.\s*$/, '')}. Click to try again.`;
         alertFn(`Medusa drift action failed: ${message}`);
         return;

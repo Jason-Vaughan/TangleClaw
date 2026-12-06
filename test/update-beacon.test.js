@@ -1331,6 +1331,28 @@ describe('tcWireMedusaDriftAction (#2956)', () => {
     assert.match(alerts[0], /uncommitted changes/);
   });
 
+  it('restart-unverified wording distinguishes applied/restarted-pending from genuinely not applied, both flag combinations, every other code conserved (#3600)', async () => {
+    const cases = [
+      ['restart-unverified', { fastForwarded: true, restarted: false }, 'pending'],
+      ['restart-unverified', { fastForwarded: false, restarted: true }, 'pending'],
+      ['restart-unverified', { fastForwarded: true, restarted: true }, 'pending'],
+      ['restart-unverified', { fastForwarded: false, restarted: false }, 'not'],
+      ['untracked-collision', {}, 'not'], // ordinary refusal, never carries either flag
+      // A merge CAN succeed before the restart command itself is refused or
+      // throws -- restart-failed carries fastForwarded:true too, but that is
+      // a known failure, never merely unconfirmed (the Critic's own finding,
+      // #3600 round 2).
+      ['restart-failed', { fastForwarded: true, restarted: false }, 'not']
+    ];
+    for (const [code, flags, kind] of cases) {
+      const lastBody = { ok: false, code, error: `${code} happened`, ...flags };
+      const { btn } = wire({ confirm: () => true, alert: () => {}, api: { lastErrorCode: code, lastBody, lastError: 'HTTP 409' }, apiMutate: async () => null });
+      await btn.click();
+      const expectPrefix = kind === 'pending' ? '⚠ Medusa updated/restarted, verification pending:' : '⚠ Medusa update not applied:';
+      assert.ok(btn.textContent.startsWith(expectPrefix), `${code} ${JSON.stringify(flags)} -> ${btn.textContent}`);
+    }
+  });
+
   it('a refusal whose code is not in the known structured set falls back to api.lastError, never a stale lastBody', async () => {
     const alerts = [];
     const fakeApi = { lastErrorCode: null, lastBody: { ok: false, code: 'dirty-tree', error: 'stale body from an earlier, unrelated call' }, lastError: 'Connection lost.' };
