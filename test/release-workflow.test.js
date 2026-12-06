@@ -63,6 +63,7 @@ function code(text) {
 
 const RELEASE_JOBS = jobs(RELEASE);
 const PUBLISH = code(RELEASE_JOBS.get('release') || '');
+const TEST_JOBS = jobs(TEST);
 
 /**
  * Index of a step's `- name:` line in the publishing job.
@@ -534,3 +535,42 @@ describe('scripts/release-doc-finalize.js — pure decision logic (offline, no n
 // logic above -- including the tag-peel and published/draft Release cases,
 // exercised through resolveReleaseFacts()'s injectable `exec`, not a live
 // network call.
+
+describe('release.yml opts test.yml\'s workflow_call into the #3563 medium exemption, and only there (#3597)', () => {
+  it('allow-medium-failure:true appears exactly once across every release.yml job, and only on the test job', () => {
+    const all = [...RELEASE.matchAll(/^\s*allow-medium-failure:\s*true\s*$/gm)];
+    assert.equal(all.length, 1, `expected exactly one allow-medium-failure:true, found ${all.length}`);
+    const testJob = code(RELEASE_JOBS.get('test') || '');
+    assert.match(testJob, /^\s+allow-medium-failure:\s*true\s*$/m, 'release.yml\'s test job must pass allow-medium-failure: true');
+  });
+
+  it('soak and release carry no allow-medium-failure, and release keeps its existing fail-closed shape', () => {
+    const soak = code(RELEASE_JOBS.get('soak') || '');
+    assert.doesNotMatch(soak, /allow-medium-failure/, 'the soak job must not opt into the medium exemption');
+    assert.doesNotMatch(PUBLISH, /allow-medium-failure/, 'the release job must not opt into the medium exemption');
+    // Re-assert (not just trust) the pre-existing invariants this change
+    // must not disturb: needs: [test, soak] and no status function.
+    assert.match(PUBLISH, /^\s+needs:\s+\[\s*test\s*,\s*soak\s*\]\s*$/m);
+    const ifs = [...PUBLISH.matchAll(/^ {4}if:\s*(.*)$/gm)].map((m) => m[1]);
+    for (const cond of ifs) {
+      assert.doesNotMatch(cond, /always\(\)|cancelled\(\)|failure\(\)/, `job-level if: ${cond}`);
+    }
+  });
+
+  it('test.yml\'s test-medium job is the only place continue-on-error exists, and it is conditioned on this exact input', () => {
+    const medium = TEST_JOBS.get('test-medium');
+    assert.ok(medium, 'test.yml has no test-medium job');
+    assert.match(code(medium), /continue-on-error:\s*\$\{\{\s*inputs\.allow-medium-failure\s*==\s*true\s*\}\}/);
+    const jobsBlock = topLevelBlock(TEST, 'jobs');
+    const occurrences = [...code(jobsBlock).matchAll(/^\s*continue-on-error:/gm)];
+    assert.equal(occurrences.length, 1, `expected exactly one continue-on-error in test.yml, found ${occurrences.length}`);
+  });
+
+  it('workflow_call declares allow-medium-failure as optional, boolean, defaulting false', () => {
+    const on = code(topLevelBlock(TEST, 'on'));
+    assert.match(on, /^\s+allow-medium-failure:\s*$/m);
+    assert.match(on, /^\s+type: boolean\s*$/m);
+    assert.match(on, /^\s+required: false\s*$/m);
+    assert.match(on, /^\s+default: false\s*$/m);
+  });
+});

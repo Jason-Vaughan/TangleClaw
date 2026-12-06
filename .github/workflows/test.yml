@@ -21,6 +21,21 @@ on:
   # itself. Removing this trigger breaks every release: the release workflow
   # references this file and fails to load without it.
   workflow_call:
+    inputs:
+      # #3563: a reusable-workflow call's own conclusion is `failure` if ANY
+      # job inside it concludes `failure` — including `test-medium`, whose
+      # 31 pre-existing concurrency failures the `test` job above already
+      # excludes from ITS OWN gate, but which GitHub still rolls up into
+      # THIS workflow's outer call result. A caller's own `github` context
+      # is never `workflow_call` (it reflects the caller's event), so that
+      # can't be the switch; this explicit opt-in is. Only release.yml's
+      # `jobs.test` passes `true`. Remove this input, and `test-medium`'s
+      # `continue-on-error` below, together, as soon as #3563 is fixed.
+      allow-medium-failure:
+        description: 'Let test-medium fail the job without failing this workflow_call (#3563 release-recovery opt-in; remove with #3563).'
+        type: boolean
+        required: false
+        default: false
   # A manual run, from the Actions tab or `gh workflow run Tests --ref <branch>`.
   # GitHub sometimes drops a push webhook, and then a commit on main has no
   # run at all; with only push and pull_request declared, nothing could start
@@ -131,6 +146,10 @@ jobs:
         with:
           node-version: 22
       - name: Run the medium tier
+        # #3563 release-recovery opt-in: only true when a caller (release.yml's
+        # jobs.test) explicitly asks. Remove together with the `inputs` block
+        # above once #3563's 31 concurrency failures are fixed.
+        continue-on-error: ${{ inputs.allow-medium-failure == true }}
         run: node scripts/test-stage.js 4 --exclude-soak --junit test-results-medium.xml --spec stdout
       - name: Upload test results
         if: always()

@@ -431,3 +431,104 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     );
   });
 });
+
+describe('CI workflow (.github/workflows/test.yml) -- #3597 workflow_call medium-tier exemption', () => {
+  /**
+   * Read the workflow file once per assertion set (same contract as the
+   * sibling describe above; not shared across describes on purpose, since
+   * each is independently readable).
+   * @returns {string}
+   */
+  function workflowSource() {
+    return fs.readFileSync(WORKFLOW, 'utf8');
+  }
+
+  /**
+   * Same scoping contract as the sibling describe's own `jobBody` (by
+   * design: this file deliberately keeps two copies rather than share one
+   * across describes, the same way `test/helpers/ci-base-depth-scanner.js`
+   * keeps its own copy rather than import this file's).
+   * @param {string} src - workflowSource()
+   * @param {string} name - Job key, e.g. 'test-medium'
+   * @returns {string}
+   */
+  function jobBody(src, name) {
+    const jobsBlock = src.slice(src.indexOf('\njobs:'));
+    const start = jobsBlock.indexOf(`\n  ${name}:`);
+    assert.ok(start !== -1, `job "${name}" not found`);
+    const rest = jobsBlock.slice(start + 1);
+    const next = rest.slice(1).search(/^  \w[\w-]*:$/m);
+    return next === -1 ? rest : rest.slice(0, next + 1);
+  }
+
+  /**
+   * `on.workflow_call`'s own body, scoped the same way `jobBody` scopes a
+   * job — from its header through, but not including, the next top-level
+   * `on.*` trigger key — so an assertion about its `inputs:` cannot
+   * accidentally match `workflow_dispatch:` or any other trigger.
+   * @param {string} src - workflowSource()
+   * @returns {string}
+   */
+  function workflowCallBody(src) {
+    const onBlock = src.slice(src.indexOf('\non:'), src.indexOf('\npermissions:'));
+    const start = onBlock.indexOf('\n  workflow_call:');
+    assert.ok(start !== -1, 'on.workflow_call missing');
+    const rest = onBlock.slice(start + 1);
+    const next = rest.slice(1).search(/^  \w[\w-]*:$/m);
+    return next === -1 ? rest : rest.slice(0, next + 1);
+  }
+
+  it('declares allow-medium-failure as an optional boolean defaulting false', () => {
+    const scoped = workflowCallBody(workflowSource());
+    assert.match(scoped, /^\s+allow-medium-failure:\s*$/m, 'workflow_call.inputs.allow-medium-failure missing');
+    assert.match(scoped, /^\s+type: boolean\s*$/m);
+    assert.match(scoped, /^\s+required: false\s*$/m);
+    assert.match(scoped, /^\s+default: false\s*$/m);
+  });
+
+  it('continue-on-error appears exactly once across every job, and only on test-medium\'s "Run the medium tier" step', () => {
+    const src = workflowSource();
+    const jobsBlock = src.slice(src.indexOf('\njobs:'));
+    const all = [...jobsBlock.matchAll(/^\s*continue-on-error:.*$/gm)];
+    assert.equal(all.length, 1, `expected exactly one continue-on-error workflow-wide, found ${all.length}`);
+    assert.match(all[0][0], /\$\{\{\s*inputs\.allow-medium-failure\s*==\s*true\s*\}\}/);
+
+    const medium = jobBody(src, 'test-medium');
+    const stepStart = medium.indexOf('- name: Run the medium tier');
+    assert.ok(stepStart !== -1, 'test-medium has no "Run the medium tier" step');
+    const nextStep = medium.indexOf('\n      - ', stepStart + 1);
+    const stepBody = nextStep === -1 ? medium.slice(stepStart) : medium.slice(stepStart, nextStep);
+    assert.match(stepBody, /continue-on-error:/, 'continue-on-error must sit on the "Run the medium tier" step itself');
+
+    // Negative check: no OTHER job carries it, including test-medium's own
+    // other two steps (checkout, setup-node) and "Upload test results".
+    for (const name of ['precheck', 'test-small', 'test-large-1', 'test-large-2', 'test-records', 'test']) {
+      assert.doesNotMatch(jobBody(src, name), /continue-on-error:/, `job "${name}" must not carry continue-on-error`);
+    }
+    const beforeStep = medium.slice(0, stepStart);
+    assert.doesNotMatch(beforeStep, /continue-on-error:/, 'checkout/setup-node steps must not carry continue-on-error');
+  });
+
+  it('the medium tier still runs its real command and still uploads its results unconditionally', () => {
+    const medium = jobBody(workflowSource(), 'test-medium');
+    assert.match(medium, /run: node scripts\/test-stage\.js 4 --exclude-soak --junit test-results-medium\.xml --spec stdout/,
+      'test-medium must still run the real medium-tier command, unmodified');
+    assert.match(medium, /- name: Upload test results\s*\n\s+if: always\(\)/,
+      'test-medium must still upload test-results-medium.xml unconditionally, regardless of continue-on-error');
+  });
+
+  it('the aggregate test job still validates every shard\'s report, including the medium artifact (#3488 PRR-B coverage, explicitly re-checked for #3597)', () => {
+    // continue-on-error touches only test-medium's own step; this job
+    // (test.yml's "test", downstream of every shard) must still download
+    // every test-results-* artifact (medium's included), still run
+    // require-test-reports.js, and still run test-skip-audit.js over
+    // test-results-*.xml. Checked explicitly here rather than trusted
+    // implicitly from the sibling describe's own pre-existing coverage.
+    const testJob = jobBody(workflowSource(), 'test');
+    assert.match(testJob, /pattern: test-results-\*/, 'the download step must still glob every shard, medium included');
+    assert.match(testJob, /run: node scripts\/require-test-reports\.js --mode "\$REPORT_MODE"/,
+      'require-test-reports.js must still run and still see the medium report via its named expected set');
+    assert.match(testJob, /run: node scripts\/test-skip-audit\.js test-results-\*\.xml/,
+      'test-skip-audit.js must still run over every shard\'s report, medium included');
+  });
+});
