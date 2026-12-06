@@ -29,18 +29,31 @@ describe('medusa-drift (#2956)', () => {
       drift._internal.pathExists = () => false;
       drift._internal.execFileAsync = async () => { throw new Error('must not run git'); };
       const out = await drift.localCheckoutStatus({ checkoutPath: '/nonexistent/Medusa-PM' });
-      assert.deepEqual(out, { installed: false, path: '/nonexistent/Medusa-PM', gitSha: null, commitsBehind: null, updateAvailable: false, error: null });
+      assert.deepEqual(out, { installed: false, path: '/nonexistent/Medusa-PM', gitSha: null, commitsBehind: null, updateAvailable: false, packageVersion: null, error: null });
     });
 
-    it('reads the HEAD sha and commitsBehind when the checkout is current', async () => {
+    it('reads the HEAD sha, commitsBehind, and packageVersion when the checkout is current (#3600)', async () => {
       drift._internal.pathExists = () => true;
+      drift._internal.readLocalPackageVersion = () => '1.4.0';
       drift._internal.execFileAsync = async (cmd, args) => {
         if (args.includes('rev-parse')) return { stdout: `${LOCAL_SHA}\n` };
         if (args.includes('rev-list')) return { stdout: '0\n' };
         throw new Error(`unexpected git ${args.join(' ')}`);
       };
       const out = await drift.localCheckoutStatus({ checkoutPath: '/fake/Medusa-PM' });
-      assert.deepEqual(out, { installed: true, path: '/fake/Medusa-PM', gitSha: LOCAL_SHA, commitsBehind: 0, updateAvailable: false, error: null });
+      assert.deepEqual(out, { installed: true, path: '/fake/Medusa-PM', gitSha: LOCAL_SHA, commitsBehind: 0, updateAvailable: false, packageVersion: '1.4.0', error: null });
+    });
+
+    it('reads packageVersion:null, never throwing, when package.json is missing/unreadable/malformed (#3600)', async () => {
+      drift._internal.pathExists = () => true;
+      drift._internal.readLocalPackageVersion = () => null;
+      drift._internal.execFileAsync = async (cmd, args) => {
+        if (args.includes('rev-parse')) return { stdout: `${LOCAL_SHA}\n` };
+        if (args.includes('rev-list')) return { stdout: '0\n' };
+        throw new Error(`unexpected git ${args.join(' ')}`);
+      };
+      const out = await drift.localCheckoutStatus({ checkoutPath: '/fake/Medusa-PM' });
+      assert.equal(out.packageVersion, null);
     });
 
     it('reads updateAvailable:true when behind origin/main', async () => {
@@ -86,7 +99,10 @@ describe('medusa-drift (#2956)', () => {
         return { ok: true, json: async () => ({ version: '1.2.3', gitSha: UPSTREAM_SHA, capabilities: ['idempotency'] }) };
       };
       const out = await drift.hubVersionStatus({ bridgeHttpUrl: 'http://localhost:3009' });
-      assert.deepEqual(out, { reachable: true, gitSha: UPSTREAM_SHA, version: '1.2.3', capabilities: ['idempotency'], error: null });
+      assert.deepEqual(out, {
+        reachable: true, gitSha: UPSTREAM_SHA, rawGitSha: UPSTREAM_SHA, gitShaReason: null,
+        version: '1.2.3', capabilities: ['idempotency'], uptime: null, startedAt: null, error: null
+      });
     });
 
     it('falls back to /version when /health answers not-ok', async () => {
@@ -114,6 +130,49 @@ describe('medusa-drift (#2956)', () => {
       const out = await drift.hubVersionStatus({ bridgeHttpUrl: 'http://localhost:3009' });
       assert.equal(out.reachable, false);
       assert.ok(out.error);
+    });
+
+    it('normalizes the "unknown" sentinel (case-insensitive, trimmed) to gitSha:null, never a literal string a comparison could match (#3600)', async () => {
+      for (const raw of ['unknown', 'UNKNOWN', '  Unknown  ']) {
+        drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: raw }) });
+        const out = await drift.hubVersionStatus({ bridgeHttpUrl: 'http://localhost:3009' });
+        assert.equal(out.gitSha, null, `raw=${JSON.stringify(raw)}`);
+        assert.equal(out.rawGitSha, raw);
+        assert.equal(out.gitShaReason, 'hub-reports-unknown');
+      }
+    });
+
+    it('normalizes non-hex garbage to gitSha:null, reason non-hex -- never coerced into a valid SHA (#3600)', async () => {
+      for (const raw of ['not-a-sha', '12345', 'g1g2g3g', 'abc 1234']) {
+        drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: raw }) });
+        const out = await drift.hubVersionStatus({ bridgeHttpUrl: 'http://localhost:3009' });
+        assert.equal(out.gitSha, null, `raw=${JSON.stringify(raw)}`);
+        assert.equal(out.gitShaReason, 'non-hex');
+      }
+    });
+
+    it('accepts a valid short (7-char) SHA, lowercased, same as a full one -- an outer trim is applied, nothing more (#3600)', async () => {
+      drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: `  ${UPSTREAM_SHA.slice(0, 7).toUpperCase()}  ` }) });
+      const out = await drift.hubVersionStatus({ bridgeHttpUrl: 'http://localhost:3009' });
+      assert.equal(out.gitSha, UPSTREAM_SHA.slice(0, 7).toLowerCase());
+      assert.equal(out.gitShaReason, null);
+    });
+
+    it('reads uptime/startedAt when present and well-typed, and null when absent or malformed (#3600)', async () => {
+      drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: UPSTREAM_SHA, uptime: 42.5, startedAt: '2026-12-06T00:00:00.000Z' }) });
+      const ok = await drift.hubVersionStatus({ bridgeHttpUrl: 'http://localhost:3009' });
+      assert.equal(ok.uptime, 42.5);
+      assert.equal(ok.startedAt, '2026-12-06T00:00:00.000Z');
+
+      drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: UPSTREAM_SHA, uptime: 'not-a-number', startedAt: 12345 }) });
+      const malformed = await drift.hubVersionStatus({ bridgeHttpUrl: 'http://localhost:3009' });
+      assert.equal(malformed.uptime, null);
+      assert.equal(malformed.startedAt, null);
+
+      drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: UPSTREAM_SHA }) });
+      const absent = await drift.hubVersionStatus({ bridgeHttpUrl: 'http://localhost:3009' });
+      assert.equal(absent.uptime, null);
+      assert.equal(absent.startedAt, null);
     });
   });
 
@@ -150,6 +209,45 @@ describe('medusa-drift (#2956)', () => {
       drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: UPSTREAM_SHA }) });
       const out = await drift.getDrift({ force: true, checkoutPath: '/fake/Medusa-PM' });
       assert.equal(out.hubRestartNeeded, false);
+    });
+
+    it('never reads hubRestartNeeded:true for an "unknown" Hub gitSha, regardless of updateAvailable (#3600)', async () => {
+      for (const commitsBehind of [0, 3]) {
+        drift._internal.pathExists = () => true;
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (args.includes('rev-parse')) return { stdout: `${LOCAL_SHA}\n` };
+          if (args.includes('rev-list')) return { stdout: `${commitsBehind}\n` };
+          throw new Error('unexpected');
+        };
+        drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: 'unknown' }) });
+        const out = await drift.getDrift({ force: true, checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.updateAvailable, commitsBehind > 0);
+        assert.equal(out.hubRestartNeeded, false, `commitsBehind=${commitsBehind}`);
+      }
+    });
+
+    it('a short Hub-reported SHA matches a full local one by valid >= 7-char prefix, clearing pending and never flagging drift (#3600)', async () => {
+      drift._internal.pathExists = () => true;
+      drift._internal.execFileAsync = async (cmd, args) => {
+        if (args.includes('rev-parse')) return { stdout: `${LOCAL_SHA}\n` };
+        if (args.includes('rev-list')) return { stdout: '0\n' };
+        throw new Error('unexpected');
+      };
+      drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: LOCAL_SHA.slice(0, 7) }) });
+      const out = await drift.getDrift({ force: true, checkoutPath: '/fake/Medusa-PM' });
+      assert.equal(out.hubRestartNeeded, false);
+    });
+
+    it('a real mismatch between two full, valid SHAs still flags hubRestartNeeded -- the fix only excuses unknown/null, never a genuine disagreement (#3600)', async () => {
+      drift._internal.pathExists = () => true;
+      drift._internal.execFileAsync = async (cmd, args) => {
+        if (args.includes('rev-parse')) return { stdout: `${LOCAL_SHA}\n` };
+        if (args.includes('rev-list')) return { stdout: '0\n' };
+        throw new Error('unexpected');
+      };
+      drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: UPSTREAM_SHA }) });
+      const out = await drift.getDrift({ force: true, checkoutPath: '/fake/Medusa-PM' });
+      assert.equal(out.hubRestartNeeded, true);
     });
 
     it('caches for drift.TTL_MS and expires exactly then; force bypasses it regardless', async (t) => {
@@ -658,6 +756,236 @@ describe('medusa-drift (#2956)', () => {
 
       const polled = await drift.getDrift({ checkoutPath: '/fake/Medusa-PM' });
       assert.equal(polled.hubRestartNeeded, true, 'a plain, non-force poll right after must see it too, not a stale cached false');
+    });
+
+    describe('#3600: unknown-gitSha restart-verification fallback (uptime/startedAt + version)', () => {
+      beforeEach(() => {
+        drift._internal.readLocalPackageVersion = () => '1.4.0';
+      });
+
+      it('a genuine restart is confirmed by uptime reset + matching version, even though the Hub never reports a usable gitSha; clears pending so the next click is a no-op', async () => {
+        drift._internal.pathExists = () => true;
+        // commitsBehind:1 -- the fast-forward itself is what triggers the
+        // restart attempt here (hubRestartNeeded alone never fires for an
+        // "unknown" gitSha, by this same fix's own rule, so this test's
+        // trigger has to be realistic: an update landing, same as the real
+        // Medusa v1.0.0-rc2 -> v1.4.0 jump the issue describes).
+        const { impl, calls } = gitStub({ commitsBehind: 1 });
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (cmd !== 'git') calls.push('restart-marker');
+          return impl(cmd, args);
+        };
+        const restarted = () => calls.some((c) => c === 'restart-marker');
+        drift._internal.fetchImpl = async () => ({
+          ok: true,
+          json: async () => ({ gitSha: 'unknown', version: '1.4.0', uptime: restarted() ? 2 : 500 })
+        });
+        drift._internal.restartHubCommand = () => ({ cmd: 'true', args: [] });
+
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.ok, true, JSON.stringify(out));
+        assert.equal(out.fastForwarded, true);
+        assert.equal(out.restarted, true);
+        assert.equal(out.snapshot.hubRestartNeeded, false, 'the returned snapshot must already read cleared');
+
+        const polled = await drift.getDrift({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(polled.hubRestartNeeded, false, 'cleared in the cache too, not just the one response');
+
+        // The checkout is now caught up (a real git state would read 0
+        // here after that merge actually landed) -- the hub, still never
+        // reporting a usable gitSha, must not re-trigger on its own.
+        const { impl: impl2 } = gitStub({ commitsBehind: 0 });
+        drift._internal.execFileAsync = impl2;
+        const next = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(next.restarted, false, 'nothing pending any more -- the next click is a true no-op');
+      });
+
+      it('no pre-action baseline (the Hub was unreachable before this action began) leaves the fallback unable to confirm anything', async () => {
+        drift._internal.pathExists = () => true;
+        const { impl, calls } = gitStub({ commitsBehind: 0 });
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (cmd !== 'git') calls.push('restart-marker');
+          return impl(cmd, args);
+        };
+        const restarted = () => calls.some((c) => c === 'restart-marker');
+        drift._internal.fetchImpl = async () => {
+          if (!restarted()) throw new Error('ECONNREFUSED'); // unreachable BEFORE: no baseline to compare against
+          return { ok: true, json: async () => ({ gitSha: 'unknown', version: '1.4.0', uptime: 2 }) };
+        };
+        drift._internal.restartHubCommand = () => ({ cmd: 'true', args: [] });
+
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.ok, false);
+        assert.equal(out.code, 'restart-unverified');
+      });
+
+      it('uptime that stays equal or increases (no reset) does not confirm, even with a matching version and startedAt absent', async () => {
+        drift._internal.pathExists = () => true;
+        const { impl, calls } = gitStub({ commitsBehind: 1 });
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (cmd !== 'git') calls.push('restart-marker');
+          return impl(cmd, args);
+        };
+        drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: 'unknown', version: '1.4.0', uptime: 500 }) });
+        drift._internal.restartHubCommand = () => ({ cmd: 'true', args: [] });
+
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.ok, false);
+        assert.equal(out.code, 'restart-unverified');
+      });
+
+      it('an absent local package version, or one that disagrees with the Hub\'s, never confirms -- even with a real uptime reset', async () => {
+        drift._internal.pathExists = () => true;
+        for (const [localVersion, hubVersion] of [[null, '1.4.0'], ['1.4.0', '1.3.9']]) {
+          drift._internal.readLocalPackageVersion = () => localVersion;
+          const { impl, calls } = gitStub({ commitsBehind: 1 });
+          drift._internal.execFileAsync = async (cmd, args) => {
+            if (cmd !== 'git') calls.push('restart-marker');
+            return impl(cmd, args);
+          };
+          const restarted = () => calls.some((c) => c === 'restart-marker');
+          drift._internal.fetchImpl = async () => ({
+            ok: true,
+            json: async () => ({ gitSha: 'unknown', version: hubVersion, uptime: restarted() ? 2 : 500 })
+          });
+          drift._internal.restartHubCommand = () => ({ cmd: 'true', args: [] });
+
+          const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+          assert.equal(out.ok, false, `local=${localVersion} hub=${hubVersion}`);
+          assert.equal(out.code, 'restart-unverified');
+        }
+      });
+
+      it('a valid, matching gitSha (short or full prefix) is still verified by the primary path alone, with no uptime/version data needed', async () => {
+        drift._internal.pathExists = () => true;
+        const { impl, calls } = gitStub({ commitsBehind: 0 });
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (cmd !== 'git') calls.push('restart-marker');
+          return impl(cmd, args);
+        };
+        const restarted = () => calls.some((c) => c === 'restart-marker');
+        drift._internal.fetchImpl = async () => ({
+          ok: true,
+          json: async () => ({ gitSha: restarted() ? LOCAL_SHA.slice(0, 7) : UPSTREAM_SHA })
+        });
+        drift._internal.restartHubCommand = () => ({ cmd: 'true', args: [] });
+
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.ok, true, JSON.stringify(out));
+        assert.equal(out.restarted, true);
+      });
+
+      it('a real SHA that is confirmed must never be rescued into a mismatch by the fallback -- a valid, mismatched gitSha stays unverified even with uptime reset and a matching version', async () => {
+        drift._internal.pathExists = () => true;
+        const { impl, calls } = gitStub({ commitsBehind: 0 });
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (cmd !== 'git') calls.push('restart-marker');
+          return impl(cmd, args);
+        };
+        const restarted = () => calls.some((c) => c === 'restart-marker');
+        drift._internal.fetchImpl = async () => ({
+          ok: true,
+          json: async () => ({ gitSha: UPSTREAM_SHA, version: '1.4.0', uptime: restarted() ? 2 : 500 })
+        });
+        drift._internal.restartHubCommand = () => ({ cmd: 'true', args: [] });
+
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.ok, false);
+        assert.equal(out.code, 'restart-unverified');
+        assert.match(out.error, /still reports a gitSha that does not match the checkout/);
+      });
+
+      it('an "unknown" Hub gitSha gets the targeted launchd/v1.4.1+ diagnostic, distinct from the pre-#70 no-gitSha-at-all wording', async () => {
+        drift._internal.pathExists = () => true;
+        const { impl, calls } = gitStub({ commitsBehind: 1 });
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (cmd !== 'git') calls.push('restart-marker');
+          return impl(cmd, args);
+        };
+        drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: 'unknown' }) });
+        drift._internal.restartHubCommand = () => ({ cmd: 'true', args: [] });
+
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.code, 'restart-unverified');
+        assert.match(out.error, /gitSha: "unknown"/);
+        assert.match(out.error, /launchd/);
+        assert.match(out.error, /v1\.4\.1\+/);
+      });
+
+      it('an unknown/unreadable local checkout gitSha, with no update available, triggers no restart at all -- a clean no-op, not a spurious attempt', async () => {
+        drift._internal.pathExists = () => true;
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (args.includes('rev-parse')) throw new Error('fatal: not a git repository'); // local gitSha stays null
+          throw new Error(`unexpected git ${args.join(' ')}`);
+        };
+        let restartCalled = false;
+        drift._internal.restartHubCommand = () => { restartCalled = true; return { cmd: 'true', args: [] }; };
+        drift._internal.fetchImpl = async () => ({ ok: true, json: async () => ({ gitSha: UPSTREAM_SHA }) });
+
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.ok, true, JSON.stringify(out));
+        assert.equal(out.restarted, false);
+        assert.equal(restartCalled, false, 'an unreadable local gitSha must never, on its own, read as a reason to restart');
+      });
+    });
+
+    describe('#3600: untracked-file collision diagnostics (merge --ff-only refused by colliding untracked files)', () => {
+      /**
+       * The real `git merge --ff-only` stderr shape for an untracked
+       * collision -- same wording git itself uses, just "merge" where the
+       * sibling `lib/update-applier.js` fixture (for `git checkout`) says
+       * "checkout"/"switch branches".
+       * @param {string[]} paths
+       * @returns {Error}
+       */
+      function untrackedCollisionError(paths) {
+        return Object.assign(new Error('Command failed: git merge --ff-only origin/main'), {
+          stderr: 'error: The following untracked working tree files would be overwritten by merge:\n'
+            + paths.map((p) => `\t${p}`).join('\n') + '\nPlease move or remove them before you merge.\nAborting\n'
+        });
+      }
+
+      it('names the exact colliding untracked files, as code untracked-collision, instead of the generic not-fast-forwardable message', async () => {
+        drift._internal.pathExists = () => true;
+        const { impl } = gitStub({ commitsBehind: 1, dirty: false });
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (args.includes('merge')) throw untrackedCollisionError(['config.json', 'data/cache.db']);
+          return impl(cmd, args);
+        };
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.ok, false);
+        assert.equal(out.code, 'untracked-collision');
+        assert.match(out.error, /config\.json/);
+        assert.match(out.error, /data\/cache\.db/);
+        assert.match(out.error, /branch main/);
+        assert.doesNotMatch(out.error, /could not be fast-forwarded onto origin\/main:/);
+      });
+
+      it('bounds the named paths at DIRTY_SUMMARY_LIMIT, with an explicit remainder count', async () => {
+        drift._internal.pathExists = () => true;
+        const { impl } = gitStub({ commitsBehind: 1, dirty: false });
+        const paths = Array.from({ length: 8 }, (_, i) => `file${i}.txt`);
+        drift._internal.execFileAsync = async (cmd, args) => {
+          if (args.includes('merge')) throw untrackedCollisionError(paths);
+          return impl(cmd, args);
+        };
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.code, 'untracked-collision');
+        // Only the first DIRTY_SUMMARY_LIMIT (5) are named explicitly.
+        assert.match(out.error, /file0\.txt/);
+        assert.match(out.error, /file4\.txt/);
+        assert.doesNotMatch(out.error, /file5\.txt/);
+        assert.match(out.error, /and 3 more/);
+      });
+
+      it('an unrelated merge failure (diverged history, no such ref) stays not-fast-forwardable, never misclassified as a collision', async () => {
+        drift._internal.pathExists = () => true;
+        const { impl } = gitStub({ commitsBehind: 1, dirty: false, failMerge: true });
+        drift._internal.execFileAsync = impl;
+        const out = await drift.applyDriftAction({ checkoutPath: '/fake/Medusa-PM' });
+        assert.equal(out.code, 'not-fast-forwardable');
+        assert.match(out.error, /could not be fast-forwarded onto origin\/main:/);
+      });
     });
 
     describe('#3048: the dirty-tree check reads tracked changes only, and names them', () => {
