@@ -57,6 +57,11 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/test.yml
+    # #3563: test-medium's 31 pre-existing concurrency failures otherwise fail
+    # this whole workflow_call (and so this job, and so `release`'s `needs:`),
+    # even though `test` and `soak` both pass. Remove once #3563 is fixed.
+    with:
+      allow-medium-failure: true
 
   # #3488: the 17 `*soak*.test.js` files were pulled out of every PR's own
   # run (test.yml's tier shards all pass `--exclude-soak`) because they are

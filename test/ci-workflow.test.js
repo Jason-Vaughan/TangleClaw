@@ -431,3 +431,208 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     );
   });
 });
+
+describe('CI workflow (.github/workflows/test.yml) -- #3597 workflow_call medium-tier exemption', () => {
+  /**
+   * Read the workflow file once per assertion set (same contract as the
+   * sibling describe above; not shared across describes on purpose, since
+   * each is independently readable).
+   * @returns {string}
+   */
+  function workflowSource() {
+    return fs.readFileSync(WORKFLOW, 'utf8');
+  }
+
+  /**
+   * Same scoping contract as the sibling describe's own `jobBody` (by
+   * design: this file deliberately keeps two copies rather than share one
+   * across describes, the same way `test/helpers/ci-base-depth-scanner.js`
+   * keeps its own copy rather than import this file's).
+   * @param {string} src - workflowSource()
+   * @param {string} name - Job key, e.g. 'test-medium'
+   * @returns {string}
+   */
+  function jobBody(src, name) {
+    const jobsBlock = src.slice(src.indexOf('\njobs:'));
+    const start = jobsBlock.indexOf(`\n  ${name}:`);
+    assert.ok(start !== -1, `job "${name}" not found`);
+    const rest = jobsBlock.slice(start + 1);
+    const next = rest.slice(1).search(/^  \w[\w-]*:$/m);
+    return next === -1 ? rest : rest.slice(0, next + 1);
+  }
+
+  /**
+   * `on.workflow_call`'s own body, scoped the same way `jobBody` scopes a
+   * job — from its header through, but not including, the next top-level
+   * `on.*` trigger key — so an assertion about its `inputs:` cannot
+   * accidentally match `workflow_dispatch:` or any other trigger.
+   * @param {string} src - workflowSource()
+   * @returns {string}
+   */
+  function workflowCallBody(src) {
+    const onBlock = src.slice(src.indexOf('\non:'), src.indexOf('\npermissions:'));
+    const start = onBlock.indexOf('\n  workflow_call:');
+    assert.ok(start !== -1, 'on.workflow_call missing');
+    const rest = onBlock.slice(start + 1);
+    const next = rest.slice(1).search(/^  \w[\w-]*:$/m);
+    return next === -1 ? rest : rest.slice(0, next + 1);
+  }
+
+  /**
+   * A named `workflow_call.inputs` entry's own body — from its `<name>:`
+   * line (6-space indent) through, but not including, the next sibling
+   * input at that SAME indent, or the end of the `inputs:` block. Its own
+   * attributes (`type:`, `required:`, `default:`) live one level deeper,
+   * at 8 spaces (confirmed exact against the real file). Scoping this
+   * tightly — and pairing it with an EXACT `/^ {8}.../m` match, never a
+   * loose `^\s+` one — is what lets an assertion distinguish "this input's
+   * own attribute" from a sibling's identically-worded one, from one
+   * misplaced at the same 6-space level as the key itself, and from one
+   * nested deeper than 8 spaces (#3597 PRR-B HOLD / PRR-A N1).
+   * @param {string} src - workflowSource(), or an adversarial fixture of
+   *   the same on/workflow_call/inputs/permissions/jobs shape.
+   * @param {string} name - Input key, e.g. 'allow-medium-failure'.
+   * @returns {string}
+   */
+  function inputBody(src, name) {
+    const callBlock = workflowCallBody(src);
+    const inputsStart = callBlock.indexOf('\n    inputs:');
+    assert.ok(inputsStart !== -1, 'workflow_call.inputs missing');
+    const inputsBlock = callBlock.slice(inputsStart + 1);
+    const nameStart = inputsBlock.indexOf(`\n      ${name}:`);
+    assert.ok(nameStart !== -1, `input "${name}" not found`);
+    const rest = inputsBlock.slice(nameStart + 1);
+    const next = rest.slice(1).search(/^      \w[\w-]*:/m);
+    return next === -1 ? rest : rest.slice(0, next + 1);
+  }
+
+  /**
+   * A minimal `on.workflow_call.inputs`-shaped fixture, for exercising
+   * `inputBody`'s own scoping in isolation from today's real YAML (#3597
+   * adversarial controls) — same `on:` / `permissions:` / `jobs:` markers
+   * `workflowCallBody`/`inputBody` require, nothing else real.
+   * @param {string} inputsBody - Raw lines under `inputs:`, caller-indented.
+   * @returns {string}
+   */
+  function fakeWorkflowCallSource(inputsBody) {
+    return [
+      'name: Fixture',
+      '',
+      'on:',
+      '  workflow_call:',
+      '    inputs:',
+      inputsBody,
+      '  workflow_dispatch:',
+      '',
+      'permissions:',
+      '  contents: read',
+      '',
+      'jobs:',
+      '  x:',
+      '    runs-on: ubuntu-latest',
+      ''
+    ].join('\n');
+  }
+
+  it('allow-medium-failure directly owns exactly eight-space type: boolean / required: false / default: false — not a sibling\'s, not misplaced (#3597 PRR-B HOLD / PRR-A N1)', () => {
+    const body = inputBody(workflowSource(), 'allow-medium-failure');
+    assert.match(body, /^ {8}type: boolean *$/m);
+    assert.match(body, /^ {8}required: false *$/m);
+    assert.match(body, /^ {8}default: false *$/m);
+  });
+
+  it('a correctly shaped SIBLING input cannot satisfy allow-medium-failure\'s own missing attributes — and does satisfy itself when queried directly (#3597 adversarial fixture)', () => {
+    const src = fakeWorkflowCallSource([
+      '      allow-medium-failure:',
+      '        description: deliberately missing type/required/default',
+      '      other-flag:',
+      '        type: boolean',
+      '        required: false',
+      '        default: false'
+    ].join('\n'));
+    const target = inputBody(src, 'allow-medium-failure');
+    assert.doesNotMatch(target, /type: boolean/);
+    assert.doesNotMatch(target, /required: false/);
+    assert.doesNotMatch(target, /default: false/);
+    // Positive control: the sibling itself, correctly shaped, still passes
+    // when queried by its own name — proves the scoping works at all, not
+    // just that it refuses the malformed target.
+    const sibling = inputBody(src, 'other-flag');
+    assert.match(sibling, /^ {8}type: boolean *$/m);
+    assert.match(sibling, /^ {8}required: false *$/m);
+    assert.match(sibling, /^ {8}default: false *$/m);
+  });
+
+  it('attributes misplaced at the SAME six-space level as the key itself (not nested under it) cannot satisfy it (#3597 adversarial fixture)', () => {
+    const src = fakeWorkflowCallSource([
+      '      allow-medium-failure:',
+      '      type: boolean',
+      '      required: false',
+      '      default: false'
+    ].join('\n'));
+    const body = inputBody(src, 'allow-medium-failure');
+    assert.doesNotMatch(body, /^ {8}type: boolean/m);
+    assert.doesNotMatch(body, /^ {8}required: false/m);
+    assert.doesNotMatch(body, /^ {8}default: false/m);
+  });
+
+  it('attributes nested DEEPER than eight spaces cannot satisfy the exact eight-space ownership check (#3597 adversarial fixture)', () => {
+    const src = fakeWorkflowCallSource([
+      '      allow-medium-failure:',
+      '        unexpected-wrapper:',
+      '          type: boolean',
+      '          required: false',
+      '          default: false'
+    ].join('\n'));
+    const body = inputBody(src, 'allow-medium-failure');
+    assert.doesNotMatch(body, /^ {8}type: boolean/m);
+    assert.doesNotMatch(body, /^ {8}required: false/m);
+    assert.doesNotMatch(body, /^ {8}default: false/m);
+  });
+
+  it('continue-on-error appears exactly once across every job, and only on test-medium\'s "Run the medium tier" step', () => {
+    const src = workflowSource();
+    const jobsBlock = src.slice(src.indexOf('\njobs:'));
+    const all = [...jobsBlock.matchAll(/^\s*continue-on-error:.*$/gm)];
+    assert.equal(all.length, 1, `expected exactly one continue-on-error workflow-wide, found ${all.length}`);
+    assert.match(all[0][0], /\$\{\{\s*inputs\.allow-medium-failure\s*==\s*true\s*\}\}/);
+
+    const medium = jobBody(src, 'test-medium');
+    const stepStart = medium.indexOf('- name: Run the medium tier');
+    assert.ok(stepStart !== -1, 'test-medium has no "Run the medium tier" step');
+    const nextStep = medium.indexOf('\n      - ', stepStart + 1);
+    const stepBody = nextStep === -1 ? medium.slice(stepStart) : medium.slice(stepStart, nextStep);
+    assert.match(stepBody, /continue-on-error:/, 'continue-on-error must sit on the "Run the medium tier" step itself');
+
+    // Negative check: no OTHER job carries it, including test-medium's own
+    // other two steps (checkout, setup-node) and "Upload test results".
+    for (const name of ['precheck', 'test-small', 'test-large-1', 'test-large-2', 'test-records', 'test']) {
+      assert.doesNotMatch(jobBody(src, name), /continue-on-error:/, `job "${name}" must not carry continue-on-error`);
+    }
+    const beforeStep = medium.slice(0, stepStart);
+    assert.doesNotMatch(beforeStep, /continue-on-error:/, 'checkout/setup-node steps must not carry continue-on-error');
+  });
+
+  it('the medium tier still runs its real command and still uploads its results unconditionally', () => {
+    const medium = jobBody(workflowSource(), 'test-medium');
+    assert.match(medium, /run: node scripts\/test-stage\.js 4 --exclude-soak --junit test-results-medium\.xml --spec stdout/,
+      'test-medium must still run the real medium-tier command, unmodified');
+    assert.match(medium, /- name: Upload test results\s*\n\s+if: always\(\)/,
+      'test-medium must still upload test-results-medium.xml unconditionally, regardless of continue-on-error');
+  });
+
+  it('the aggregate test job still validates every shard\'s report, including the medium artifact (#3488 PRR-B coverage, explicitly re-checked for #3597)', () => {
+    // continue-on-error touches only test-medium's own step; this job
+    // (test.yml's "test", downstream of every shard) must still download
+    // every test-results-* artifact (medium's included), still run
+    // require-test-reports.js, and still run test-skip-audit.js over
+    // test-results-*.xml. Checked explicitly here rather than trusted
+    // implicitly from the sibling describe's own pre-existing coverage.
+    const testJob = jobBody(workflowSource(), 'test');
+    assert.match(testJob, /pattern: test-results-\*/, 'the download step must still glob every shard, medium included');
+    assert.match(testJob, /run: node scripts\/require-test-reports\.js --mode "\$REPORT_MODE"/,
+      'require-test-reports.js must still run and still see the medium report via its named expected set');
+    assert.match(testJob, /run: node scripts\/test-skip-audit\.js test-results-\*\.xml/,
+      'test-skip-audit.js must still run over every shard\'s report, medium included');
+  });
+});
