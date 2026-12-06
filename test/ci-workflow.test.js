@@ -284,7 +284,12 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
       'the guard must run with a comparison base taken from the environment');
     assert.match(src, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/,
       'the base comes from the pull request GitHub resolved');
-    assert.match(src, /fetch-depth: 0/,
+    // Scoped to the `test` job's OWN body (#3593): an unscoped match against
+    // the whole file would pass even if THIS job's own checkout lacked
+    // `fetch-depth: 0`, as long as some OTHER job's checkout happened to
+    // carry it — exactly the blind spot that let `test-records` ship
+    // without one.
+    assert.match(jobBody(src, 'test'), /fetch-depth: 0/,
       'merge-base cannot answer in a depth-1 clone');
   });
 

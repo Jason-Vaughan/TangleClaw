@@ -59,6 +59,8 @@ files = [
   "test/chime-control.test.js",
   "test/chunk-boundary-ui-browser.test.js",
   "test/ci-status.test.js",
+  "test/ci-workflow-base-depth.test.js",
+  "test/ci-workflow-checkout-step.test.js",
   "test/ci-workflow.test.js",
   "test/clipboard-copy.test.js",
   "test/continuity.test.js",
@@ -393,6 +395,7 @@ files = [
   "test/wrap-stream-client.test.js",
   "test/wrap-stream-event-vocabulary.test.js",
   "test/wrap-untrack-offer-ui.test.js",
+  "test/yaml-scalar.test.js",
   "test/z-index-scale.test.js",
 ]
 command = ["node", "--test", "--test-concurrency=1", "--require", "./test/helpers/preload-small.js", "--test-timeout=300000", "--test-reporter=junit", "--test-reporter-destination={junit}", "{files}"]

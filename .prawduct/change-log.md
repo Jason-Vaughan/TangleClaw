@@ -41,6 +41,60 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-05 — CI's test-records job could never resolve its own base diff (v6.8.6 release blocker)
+
+<!-- prawduct: type=fixed | scope=test-records-fetch-depth-3593 -->
+
+- Fixed #3593 (v6.8.6 release blocker, release PR #3592 frozen pending this): `.github/workflows/test.yml`'s
+  `test-records` job (the docs-only Records Gate) ran `node scripts/verify-features-index.js --base
+  "$BASE_SHA"`, which needs a `git log/diff BASE_SHA...HEAD`-style comparison the job's own checkout could
+  not supply -- it had no `fetch-depth` override, defaulting to a shallow depth-1 clone, so git refused the
+  comparison outright (`fatal: Invalid symmetric difference expression <base>...HEAD`). This failed
+  deterministically on every pull request that reached this job, not a flake: a rerun could never repair it.
+  The two other jobs with an identical need (`precheck`'s `docs-records-only-diff.js`, `test`'s
+  `cache-bump-guard.js`) already carried `fetch-depth: 0` for the same reason; `test-records` was the one
+  job that had it added without the matching checkout change.
+  1. **`.github/workflows/test.yml`:** `test-records`'s checkout now carries `fetch-depth: 0`, matching
+     `precheck`'s and `test`'s own. No change to `persist-credentials`, any other job, the shard matrix, or
+     any trigger/permission.
+  2. **`test/ci-workflow-base-depth.test.js`** (new file, split out of `test/ci-workflow.test.js` once this
+     unit's structural/shell helpers and adversarial fixtures grew past the tracked 1,500-line
+     test-size-guard ratchet; registered in the Small tier in `test/tiers.json` and `.testament.toml`): a
+     new test asserts, generically, that EVERY job whose own body reads a `BASE_SHA`/`--base` comparison
+     also declares `fetch-depth: 0` within that SAME job -- not merely somewhere in the file, which is what
+     let this ship in the first place. Separately, in **`test/ci-workflow.test.js`**, the existing
+     cache-generation test's own `fetch-depth: 0` assertion was unscoped, so `test`'s correct checkout
+     satisfied it even while `test-records` had none; that assertion is now scoped to `test`'s own body via
+     the file's existing `jobBody()` helper, closing the same gap there.
+  3. Downstream of the real failure, the aggregate `test` job's later `!cancelled()` steps (artifact
+     download, report audit, cache guard) still ran after the job's own unconditional checkout was skipped
+     by the earlier failed dependency-check step, producing `MODULE_NOT_FOUND` -- confirmed pure cascade
+     noise from the one real defect above, not a second one.
+  4. Review correction: the scanner's own YAML-scalar handling had two false greens. A quoted `uses:`
+     checkout reference was matched with an ad hoc regex that rejected legal YAML escaping (a doubled
+     apostrophe in a single-quoted value, a backslash escape in a double-quoted one), so a real shallow
+     checkout written that way could go unrecognized. A quoted inline `run:` value was handed to the shell
+     scanner with its YAML quote delimiters still attached, which the scanner misread as shell quoting,
+     hiding a real `--base` inside what it wrongly treated as one already-quoted span. Both now resolve
+     through one shared, bounded, fail-closed scalar parser, **`test/helpers/yaml-scalar.js`**
+     (`parseYamlScalar`): plain scalars read as-is to a legal trailing comment; single-quoted decodes only
+     a doubled apostrophe (YAML's only escape in that style); double-quoted decodes only `\"` and `\\`,
+     explicitly refusing (returning `null`, never guessing) every other escape, including ones YAML itself
+     legally defines (`\n`, `\t`, hex/unicode) that this bounded parser does not support. A `uses:`/`run:`
+     value that starts with a quote but cannot be resolved this way now THROWS rather than silently
+     becoming "not a checkout" -- the quote signals real checkout/command intent, so dropping it silently
+     would let it vanish from the depth-tracking model instead of failing closed. Direct unit coverage for
+     the parser lives in the new **`test/yaml-scalar.test.js`**. This correction's own fixture growth, on
+     top of the prior round's, pushed the combined scanner past the 1,500-line cap again; this time the
+     fix is architectural, not just relocation: the entire scanner closure (every helper, unchanged in
+     behavior apart from the two corrections above) moved to a new shared module,
+     **`test/helpers/ci-base-depth-scanner.js`**, and the fixtures split along a domain seam into
+     **`test/ci-workflow-base-depth.test.js`** (run-content/shell-scanning) and the new
+     **`test/ci-workflow-checkout-step.test.js`** (checkout recognition) -- both requiring the same shared
+     module, so the scanner logic is never duplicated across files. Both new top-level test files are
+     registered in the Small tier in `test/tiers.json` and `.testament.toml`; the two helper modules are
+     unregistered, per this repo's own `test/helpers/` convention.
+
 ## 2026-12-05 — Native pane_not_ready bounded retry-kickoff, v6.8.7 Car 4, Car V687-HF-C
 
 <!-- prawduct: type=added | scope=native-retry-kickoff-3581 -->
