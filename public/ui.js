@@ -11819,6 +11819,8 @@ if (typeof window.tcCreateV6Shell === 'function') {
     onLaunchTemplate(templateId) { v6Live.launchTemplate(templateId); },
     // #3047: the Project Delegate Chat's controls.
     onSendChat(text) { v6Live.sendChat(text); },
+    // #3539: Send Immediately (Alt+M)'s force-flush of a CLI-queued prompt.
+    onSendQueuedImmediately(name) { v6Live.sendQueuedImmediately(name); },
     onChangeDelegate(nodeId, projectId) { v6Live.changeDelegate(nodeId, projectId); },
     // #3464: the chat header's Release Hold, one step at a time (request, confirm, cancel).
     onReleaseHold(step) { v6Live.releaseHold(step); },

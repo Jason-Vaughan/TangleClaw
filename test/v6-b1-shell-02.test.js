@@ -458,6 +458,32 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     while (pending.length) await pending.shift();
   });
 
+  describe('sendQueuedImmediately — Send Immediately (Alt+M) force-flush (#3539)', () => {
+    it('on success, posts exactly one atomic rawKey "M-m" through the authenticated apiMutate client', async () => {
+      const { win, live, mutateCalls, settle } = mountLive(baseMap(), { mutate: (url) => (/\/command$/.test(url) ? { ok: true } : null) });
+      win.location.hash = '#/resources/11/conversation';
+      await settle();
+      await live.sendQueuedImmediately('TC-Lane-B');
+      assert.deepEqual(mutateCalls.map((c) => [c.url, c.method, c.body && c.body.rawKey]), [['/api/sessions/TC-Lane-B/command', 'POST', 'M-m']]);
+    });
+
+    it('on refusal, surfaces the error through the same showSend path as every other composer send, and never throws', async () => {
+      const { win, root, live, settle } = mountLive(baseMap(), { mutate: () => null });
+      win.location.hash = '#/resources/11/conversation';
+      await settle();
+      await assert.doesNotReject(live.sendQueuedImmediately('TC-Lane-B'));
+      assert.match(root.innerHTML, /v6-chat-send-status is-error[^>]*>Not sent: the server refused it</);
+    });
+
+    it('does nothing for an empty/missing name', async () => {
+      const { win, mutateCalls, settle, live } = mountLive(baseMap(), { mutate: (url) => (/\/command$/.test(url) ? { ok: true } : null) });
+      win.location.hash = '#/resources/11/conversation';
+      await settle();
+      await live.sendQueuedImmediately('');
+      assert.deepEqual(mutateCalls, []);
+    });
+  });
+
   describe('the live-chat poll is single-flight, and never blocks its own peek update on the piggybacked sidebar refresh (#3405)', () => {
     it('a second tick firing while the first is still in flight is a no-op (single-flight)', async () => {
       let statusCalls = 0;

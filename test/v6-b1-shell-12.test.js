@@ -204,54 +204,26 @@ describe('Send Immediately button and Alt+M (#3417)', () => {
     assert.doesNotMatch(hidden, /v6ChatSendImmediately/);
   });
 
-  /**
-   * Record each POST and answer the keys route with `keysOk`.
-   * @param {boolean} keysOk
-   * @returns {{urls: Array, fetch: function}}
-   */
-  function recordFetch(keysOk) {
-    const urls = [];
-    const fetch = (url, init) => {
-      urls.push([url, JSON.parse(init.body)]);
-      if (String(url).endsWith('/keys')) return Promise.resolve({ ok: keysOk, status: keysOk ? 200 : 404 });
-      return Promise.resolve({ ok: true, status: 200 });
-    };
-    return { urls, fetch };
-  }
-
-  const queuedSend = [
-    ['/api/sessions/TC-Lane-D/keys', { keys: ['Escape', 'm'] }],
-    ['/api/sessions/TC-Lane-D/command', { rawKey: 'Escape' }],
-    ['/api/sessions/TC-Lane-D/command', { command: 'm', enter: false }]
-  ];
-
-  it('a click posts the keys route and falls back when that answer is not ok', async () => {
-    const { urls, fetch } = recordFetch(false);
+  it('a click emits onSendQueuedImmediately once with the active project name, with no network call of its own (#3539)', () => {
+    const calls = [];
     const { doc } = mountShell({
-      fetch,
+      onSendQueuedImmediately(name) { calls.push(name); },
       detail: { kind: 'conversation', view: view(true) }
     });
     doc.getElementById('v6ChatSendImmediately').dispatch('click');
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(urls, queuedSend);
+    assert.deepEqual(calls, ['TC-Lane-D']);
   });
 
-  it('stops after an ok keys response', async () => {
-    const { urls, fetch } = recordFetch(true);
-    const { doc } = mountShell({
-      fetch,
-      detail: { kind: 'conversation', view: view(true) }
-    });
-    doc.getElementById('v6ChatSendImmediately').dispatch('click');
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(urls, [queuedSend[0]]);
+  it('a click with no onSendQueuedImmediately wired does nothing and does not throw (#3539)', () => {
+    const { doc } = mountShell({ detail: { kind: 'conversation', view: view(true) } });
+    assert.doesNotThrow(() => doc.getElementById('v6ChatSendImmediately').dispatch('click'));
   });
 
-  it('Alt+M and the macOS µ chord preventDefault and send the same keys', async () => {
-    const { urls, fetch } = recordFetch(false);
+  it('Alt+M and the macOS µ chord preventDefault and each emit onSendQueuedImmediately once; a plain "m" does neither (#3539)', () => {
+    const calls = [];
     const prevented = [];
     const keydowns = new Map();
-    const { doc, shell } = mountShell({ fetch });
+    const { doc, shell } = mountShell({ onSendQueuedImmediately(name) { calls.push(name); } });
     const register = doc._register.bind(doc);
     doc._register = (el) => {
       const add = el.addEventListener.bind(el);
@@ -264,15 +236,11 @@ describe('Send Immediately button and Alt+M (#3417)', () => {
     shell.setDetail({ kind: 'conversation', view: view(true) });
     const onKey = keydowns.get('v6ChatView');
     assert.equal(typeof onKey, 'function');
-    const settle = () => new Promise((resolve) => setImmediate(resolve));
     onKey({ altKey: true, code: 'KeyM', key: 'm', preventDefault() { prevented.push('m'); } });
-    await settle();
     onKey({ altKey: true, key: 'µ', preventDefault() { prevented.push('µ'); } });
-    await settle();
     onKey({ altKey: false, key: 'm', preventDefault() { prevented.push('plain'); } });
-    await settle();
     assert.deepEqual(prevented, ['m', 'µ']);
-    assert.deepEqual(urls, queuedSend.concat(queuedSend));
+    assert.deepEqual(calls, ['TC-Lane-D', 'TC-Lane-D']);
   });
 });
 

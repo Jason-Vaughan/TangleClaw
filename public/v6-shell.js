@@ -9104,6 +9104,29 @@
     }
 
     /**
+     * Force-deliver the CLI-queued prompt (#3417, #3539): tmux's own atomic
+     * `M-m` (Alt+M) keystroke, sent through the authenticated command route
+     * — replacing the old `/keys` 404 and its unauthenticated, two-step
+     * Escape/m fallback that silently swallowed every failure. A refusal
+     * surfaces through the same `showSend` error path every other composer
+     * send already uses, guarded by {@link onScreen} the same way `sendChat`
+     * is, rather than being swallowed. `apiMutate` never rejects (it
+     * resolves `null` on any failure), so this never produces an unhandled
+     * rejection for its click/keydown callers.
+     * @param {string} name - The session's project name.
+     * @returns {Promise<void>}
+     */
+    async function sendQueuedImmediately(name) {
+      const projectName = String(name || '');
+      if (!projectName) return;
+      const chat = current;
+      const sent = await apiMutate(`/api/sessions/${encodeURIComponent(projectName)}/command`, 'POST', { rawKey: 'M-m' });
+      if (!sent && chat && onScreen(chat)) {
+        showSend({ kind: 'error', message: `Not sent: ${api.lastError || 'the server refused it'}` });
+      }
+    }
+
+    /**
      * Save a message too long for the command route as a file in the target
      * project's secrets store (#3079), through the same secure-clipboard
      * route and operator proof attachments use.
@@ -10748,7 +10771,7 @@
     }
 
     return {
-      handleRoute, launchTemplate, enterHash, sendChat, changeDelegate, refresh, attachFiles, removeAttachment,
+      handleRoute, launchTemplate, enterHash, sendChat, sendQueuedImmediately, changeDelegate, refresh, attachFiles, removeAttachment,
       startSession, startFleet, treeLinkClicked, renameProject, changeEngine, loadHistory, openHistorySession,
       viewOfflineHistory, returnToStartCard, startFleetMembers, releaseHold, refreshChatControl,
       createWorkspaceProject, convertToFleet, provisionFleet, requestUnfurl,
@@ -12053,41 +12076,6 @@
     }
 
     /**
-     * Force-deliver the CLI-queued prompt (#3417). Escape then `m` is the
-     * sequence Option+M is supposed to send and does not, on macOS.
-     * Posts `{ keys: ['Escape', 'm'] }` to `POST /api/sessions/:name/keys`.
-     * That route is not on this server, and this car cannot add it, so a
-     * response that is not ok falls back to the command route: allowlisted
-     * `rawKey: 'Escape'`, then the letter m with enter false.
-     * This does not read a new shell callback. Every `options.on*` name
-     * this file consumes has to be wired in `public/ui.js`, which is
-     * outside this car (#3258).
-     * @param {string} name - The session's project name.
-     * @returns {void}
-     */
-    function sendQueuedImmediately(name) {
-      const projectName = String(name || '');
-      if (!projectName) return;
-      const keys = ['Escape', 'm'];
-      const fetchImpl = typeof options.fetch === 'function' ? options.fetch
-        : (typeof fetch === 'function' ? fetch : null);
-      if (!fetchImpl) return;
-      const post = (url, body) => fetchImpl(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      const enc = encodeURIComponent(projectName);
-      Promise.resolve(post(`/api/sessions/${enc}/keys`, { keys })).then((res) => {
-        if (res && res.ok) return null;
-        return post(`/api/sessions/${enc}/command`, { rawKey: 'Escape' })
-          .then(() => post(`/api/sessions/${enc}/command`, { command: 'm', enter: false }));
-      }).catch(() => {
-        // prawduct:allow prawduct/broad-except -- a failed force-send leaves the live pane exactly as it was; nothing downstream depends on this outcome
-      });
-    }
-
-    /**
      * Dispatch Under the Hood's Interactive CLI Mode (#3135): the page's
      * own `options.onHoodCommand`, when it wires one, is the one true
      * path. Until Wave 2 adds that 1-line callback to `public/ui.js` (PM
@@ -12531,7 +12519,7 @@
       if (sendImmediately) {
         sendImmediately.addEventListener('click', () => {
           const name = activeChatProjectName();
-          if (name) sendQueuedImmediately(name);
+          if (name && typeof options.onSendQueuedImmediately === 'function') options.onSendQueuedImmediately(name);
         });
       }
       const chatView = doc.getElementById('v6ChatView');
@@ -12541,7 +12529,7 @@
           const name = activeChatProjectName();
           if (!name) return;
           if (typeof evt.preventDefault === 'function') evt.preventDefault();
-          sendQueuedImmediately(name);
+          if (typeof options.onSendQueuedImmediately === 'function') options.onSendQueuedImmediately(name);
         });
       }
       const autoPreviewBtn = doc.getElementById('v6ChatAutoPreview');
