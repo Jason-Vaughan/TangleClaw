@@ -30,9 +30,7 @@
     "test/openclaw-version-route.test.js",
     "test/openclaw-version.test.js",
     "test/projects-async-io.test.js",
-    "test/secure-clipboard.test.js",
     "test/shared-docs-events.test.js",
-    "test/sidecar.test.js",
     "test/soak-executors.test.js",
     "test/soak-medusa-stub.test.js",
     "test/startup-control-codex.test.js",
@@ -43,7 +41,6 @@
     "test/terminal-frame-wiring.test.js",
     "test/terminal-tap-link.test.js",
     "test/v6-b1-shell-03.test.js",
-    "test/v6-t2-server-routes-integration.test.js",
     "test/v6-ui-shell-mount-wiring.test.js",
     "test/wrap-drawer-docs-parity.test.js",
     "test/ws-unix-client.test.js"
