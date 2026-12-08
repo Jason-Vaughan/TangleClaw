@@ -345,22 +345,131 @@ describe('api-sessions', () => {
       assert.equal(res.body.code, 'INVALID_RAW_KEY');
     });
 
-    it('accepts rawKey "M-m" and sends exactly one atomic tmux keystroke for Send Immediately (Alt+M) (#3539)', async () => {
-      const tmux = require('../lib/tmux');
-      const realSendRawKey = tmux.sendRawKey;
-      const calls = [];
-      tmux.sendRawKey = (tmuxSession, key) => { calls.push({ tmuxSession, key }); };
-      const project = store.projects.getByName('api-sess-test');
-      const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'api-sess-altm' });
-      try {
-        const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'M-m' });
-        assert.equal(res.status, 200);
-        assert.deepEqual(res.body, { ok: true, project: 'api-sess-test', rawKey: 'M-m' });
-        assert.deepEqual(calls, [{ tmuxSession: 'api-sess-altm', key: 'M-m' }]);
-      } finally {
-        tmux.sendRawKey = realSendRawKey;
-        store.sessions.kill(session.id, 'test cleanup');
+    describe('rawKey "M-m" (Send Immediately / Alt+M) own-project-or-operator authorization (#3539, PRR-B/Ruling A3539-R5)', () => {
+      /** @returns {Record<string, string>} The dashboard's full operator proof on this open install (genuine operator, not just same-origin). */
+      const mmProofHeaders = () => ({ ...operatorHeaders(server), 'X-TC-Open-Token': require('../lib/open-install-token').mint() });
+
+      /**
+       * Stub `tmux.sendRawKey` and stand up an active session for a project.
+       * @param {{id: number}} project
+       * @param {string} tmuxSession
+       * @returns {{session: object, calls: Array, cleanup: () => void}}
+       */
+      function primeRawKeySession(project, tmuxSession) {
+        const tmux = require('../lib/tmux');
+        const real = tmux.sendRawKey;
+        const calls = [];
+        tmux.sendRawKey = (ts, key) => { calls.push({ tmuxSession: ts, key }); };
+        const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession });
+        return { session, calls, cleanup: () => { tmux.sendRawKey = real; store.sessions.kill(session.id, 'test cleanup'); } };
       }
+
+      it('a genuine operator (full proof, not just same-origin) succeeds with exactly one atomic call', async () => {
+        const project = store.projects.getByName('api-sess-test');
+        const primed = primeRawKeySession(project, 'api-sess-altm-operator');
+        try {
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'M-m' }, mmProofHeaders());
+          assert.equal(res.status, 200);
+          assert.deepEqual(res.body, { ok: true, project: 'api-sess-test', rawKey: 'M-m' });
+          assert.deepEqual(primed.calls, [{ tmuxSession: 'api-sess-altm-operator', key: 'M-m' }]);
+        } finally {
+          primed.cleanup();
+        }
+      });
+
+      it('same-origin alone (no open-install token) is refused -- it is not the full operator proof', async () => {
+        const project = store.projects.getByName('api-sess-test');
+        const primed = primeRawKeySession(project, 'api-sess-altm-notoken');
+        try {
+          const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'M-m' });
+          assert.equal(res.status, 403);
+          assert.equal(res.body.code, 'OPEN_INSTALL_TOKEN_INVALID');
+          assert.deepEqual(primed.calls, []);
+        } finally {
+          primed.cleanup();
+        }
+      });
+
+      it('a verified SAME-project launch binding succeeds exactly once', async () => {
+        const project = store.projects.create({ name: `mm-same-${Math.random().toString(36).slice(2)}`,
+          path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-mm-same-')), engine: 'claude' });
+        // Built like `bindProject` (test/_shared-docs-callers.js), but with a
+        // real `tmuxSession` on the SAME `start()` call -- `bindProject`
+        // itself never starts a pane, and there is no supported way to add
+        // one to an already-started session afterward.
+        const launchSequence = require('../lib/launch-sequence');
+        const launchId = launchSequence.mintLaunchId();
+        const snapshot = launchSequence.buildSnapshot({
+          launchId, project, engineProfile: store.engines.get('claude'),
+          applicability: { applicable: false, reason: 'test binding' }, rendered: null, rules: []
+        });
+        const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'mm-same-pane', launchSequence: snapshot });
+        const headers = { 'x-tangleclaw-project-id': String(project.id), 'x-tangleclaw-launch-id': launchId };
+        const tmux = require('../lib/tmux');
+        const real = tmux.sendRawKey;
+        const calls = [];
+        tmux.sendRawKey = (ts, key) => { calls.push({ tmuxSession: ts, key }); };
+        try {
+          const res = await request(server, 'POST', `/api/sessions/${encodeURIComponent(project.name)}/command`,
+            { rawKey: 'M-m' }, headers);
+          assert.equal(res.status, 200, JSON.stringify(res.body));
+          assert.deepEqual(calls, [{ tmuxSession: 'mm-same-pane', key: 'M-m' }]);
+        } finally {
+          tmux.sendRawKey = real;
+          store.sessions.kill(session.id, 'test cleanup');
+        }
+      });
+
+      it('a verified binding to project A targeting project B is refused 403, with zero tmux calls', async () => {
+        const callerProject = store.projects.create({ name: `mm-caller-${Math.random().toString(36).slice(2)}`,
+          path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-mm-caller-')), engine: 'claude' });
+        const bound = bindProject(callerProject);
+        const targetProject = store.projects.getByName('api-sess-test');
+        const primed = primeRawKeySession(targetProject, 'api-sess-altm-crossproj');
+        try {
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'M-m' }, bound.headers);
+          assert.equal(res.status, 403, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'RAW_KEY_OWN_PROJECT_ONLY');
+          assert.deepEqual(primed.calls, [], 'the recipient pane is never typed into');
+        } finally {
+          primed.cleanup();
+          store.sessions.kill(bound.sessionId, 'test cleanup');
+        }
+      });
+
+      it('a cross-project binding cannot elevate itself by also sending dashboard/same-origin-shaped headers -- still 403, zero tmux calls', async () => {
+        const callerProject = store.projects.create({ name: `mm-forged-${Math.random().toString(36).slice(2)}`,
+          path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-mm-forged-')), engine: 'claude' });
+        const bound = bindProject(callerProject);
+        const targetProject = store.projects.getByName('api-sess-test');
+        const primed = primeRawKeySession(targetProject, 'api-sess-altm-forged');
+        try {
+          const forgedHeaders = { ...bound.headers, ...operatorHeaders(server), 'X-TC-Open-Token': require('../lib/open-install-token').mint() };
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'M-m' }, forgedHeaders);
+          assert.equal(res.status, 403, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'RAW_KEY_OWN_PROJECT_ONLY', 'the launch binding is judged on its own merits, never waved through by the extra dashboard-shaped headers');
+          assert.deepEqual(primed.calls, [], 'the recipient pane is never typed into');
+        } finally {
+          primed.cleanup();
+          store.sessions.kill(bound.sessionId, 'test cleanup');
+        }
+      });
+
+      it('a preexisting non-M-m raw key (e.g. "Up") keeps its prior cross-project reach -- this patch did not redefine the older UTH contract', async () => {
+        const callerProject = store.projects.create({ name: `mm-uth-${Math.random().toString(36).slice(2)}`,
+          path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-mm-uth-')), engine: 'claude' });
+        const bound = bindProject(callerProject);
+        const targetProject = store.projects.getByName('api-sess-test');
+        const primed = primeRawKeySession(targetProject, 'api-sess-uth-crossproj');
+        try {
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'Up' }, bound.headers);
+          assert.equal(res.status, 200, JSON.stringify(res.body));
+          assert.deepEqual(primed.calls, [{ tmuxSession: 'api-sess-uth-crossproj', key: 'Up' }]);
+        } finally {
+          primed.cleanup();
+          store.sessions.kill(bound.sessionId, 'test cleanup');
+        }
+      });
     });
 
     it('returns 409 STARTUP_DIALOG, naming the dialog, while the pane shows one (#2128)', async () => {
