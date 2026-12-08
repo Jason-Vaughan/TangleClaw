@@ -339,10 +339,10 @@ describe('Kaizen and Reports show the report links (#3465 c, f)', () => {
 describe('the workspace tabs are split, deep-linkable, and keep their old keys (#3465 f)', () => {
   const G = load(SHELL_SRC);
 
-  it('seven tabs, in order, with Charter, Roadmap, Reports and Kaizen each their own', () => {
+  it('eight tabs, in order, with Charter, Roadmap, Reports and Kaizen each their own', () => {
     const html = G.tcV6WorkspaceModeBarMarkup('roadmap');
     const keys = [...html.matchAll(/id="v6WorkspaceMode-(\w+)"/g)].map((m) => m[1]);
-    assert.deepEqual(keys, ['chat', 'sprint', 'charter', 'roadmap', 'reports', 'kaizen', 'wizard']);
+    assert.deepEqual(keys, ['chat', 'sprint', 'charter', 'roadmap', 'reports', 'kaizen', 'docs', 'wizard']);
     assert.match(html, /id="v6WorkspaceMode-roadmap" class="v6-workspace-mode is-active"/);
     for (const label of ['Charter', 'Roadmap', 'Reports', 'Kaizen']) assert.match(html, new RegExp(`</span> ${label}</button>`));
   });
