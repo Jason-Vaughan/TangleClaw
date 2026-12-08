@@ -9661,7 +9661,7 @@ async function ensureMasterAttached() {
  * hand (`docs/runbooks/activate-the-operator-bridge.md` step 7), just
  * without the second click.
  */
-function relaunchMaster() {
+async function relaunchMaster() {
   if (state.masterEnsuring) return;
   if (!window.confirm(
     'Relaunch the Project Master?\n\n'
@@ -9670,19 +9670,24 @@ function relaunchMaster() {
   )) return;
   state.masterEnsuring = true;
   setMasterStatus('pending', 'Relaunching master session…');
-  api('/api/master/kill', { method: 'POST' })
-    .then(() => api('/api/master/ensure', { method: 'POST' }))
-    .then((result) => {
-      state.masterEnsuring = false;
-      if (!result) {
-        const unknown = api.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN';
-        setMasterStatus(unknown ? '' : 'down',
-          api.lastError || 'Failed to relaunch the master session', true);
-        return;
-      }
-      setMasterStatus('live', 'Admin-PM session relaunched');
-      if (masterBar) masterBar.loadAccess();
-    });
+  try {
+    await api('/api/master/kill', { method: 'POST' });
+    const result = await api('/api/master/ensure', { method: 'POST' });
+    if (!result) {
+      const unknown = api.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN';
+      setMasterStatus(unknown ? '' : 'down',
+        api.lastError || 'Failed to relaunch the master session', true);
+      return;
+    }
+    setMasterStatus('live', 'Admin-PM session relaunched');
+    if (masterBar) masterBar.loadAccess();
+  } catch (err) {
+    // A thrown rejection (rather than api()'s own resolved-null failure
+    // shape) still must not leave the retry latch stuck closed (#3540).
+    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to relaunch the master session', true);
+  } finally {
+    state.masterEnsuring = false;
+  }
 }
 
 /**
@@ -9800,9 +9805,9 @@ function addMasterFleetRow(prefix) {
  * `lib/master.js#wrapMasterSession`). Unlike the plain `relaunchMaster()`
  * above (#3130), this leaves something on disk for the fresh session (or a
  * human) to reconcile against — see that function's own docblock.
- * @returns {void}
+ * @returns {Promise<void>}
  */
-function wrapAndRelaunchMaster() {
+async function wrapAndRelaunchMaster() {
   if (state.masterEnsuring) return;
   if (!window.confirm(
     'Wrap and relaunch Admin-PM?\n\n'
@@ -9811,8 +9816,8 @@ function wrapAndRelaunchMaster() {
   )) return;
   state.masterEnsuring = true;
   setMasterStatus('pending', 'Wrapping and relaunching Admin-PM…');
-  api('/api/master/wrap', { method: 'POST' }).then((result) => {
-    state.masterEnsuring = false;
+  try {
+    const result = await api('/api/master/wrap', { method: 'POST' });
     if (!result) {
       setMasterStatus('down', api.lastError || 'Failed to wrap and relaunch Admin-PM', true);
       return;
@@ -9823,7 +9828,13 @@ function wrapAndRelaunchMaster() {
     // state, same one-shot-on-action philosophy `refreshMasterDot`'s own
     // docblock already states for this panel — no timer added.
     refreshMasterDot();
-  });
+  } catch (err) {
+    // A thrown rejection (rather than api()'s own resolved-null failure
+    // shape) still must not leave the retry latch stuck closed (#3540).
+    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to wrap and relaunch Admin-PM', true);
+  } finally {
+    state.masterEnsuring = false;
+  }
 }
 
 
