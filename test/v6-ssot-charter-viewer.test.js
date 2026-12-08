@@ -376,4 +376,30 @@ describe('tcV6MountSsotView (#3275 AC2)', () => {
     assert.match(html, /v6-charter-sections/);
     assert.match(html, /Ship it\./);
   });
+
+  it('does not render an Edit control from canPublish alone when no publish handler is wired', () => {
+    const html = G.tcV6MountSsotView(null, {
+      manifest, activeDocumentId: 'roadmap', activeDocument: manifest.documents[0],
+      canPublish: true
+    });
+    assert.doesNotMatch(html, /data-ssot-publish=/);
+    assert.doesNotMatch(html, />Edit<\/button>/);
+  });
+
+  it('renders and wires Edit when canPublish and a real publish handler are supplied', () => {
+    const published = [];
+    const onPublish = (docId) => published.push(docId);
+    const html = G.tcV6MountSsotView(null, {
+      manifest, activeDocumentId: 'roadmap', activeDocument: manifest.documents[0],
+      canPublish: true, onPublish
+    });
+    assert.match(html, /data-ssot-publish="roadmap">Edit<\/button>/);
+
+    let clickListener;
+    const root = { addEventListener: (type, listener) => { if (type === 'click') clickListener = listener; } };
+    G.tcV6AttachSsotViewListeners(root, { onPublish });
+    const publishButton = { getAttribute: (name) => name === 'data-ssot-publish' ? 'roadmap' : null };
+    clickListener({ target: { closest: (selector) => selector === '.v6-ssot-publish-btn' ? publishButton : null } });
+    assert.deepEqual(published, ['roadmap']);
+  });
 });

@@ -106,17 +106,17 @@
    * conversion happens here.
    * @param {{id: string, title: string, path: string}|null} doc
    * @param {string} [bodyHtml]
-   * @param {{canPublish?: boolean, lockInfo?: object|null}} [opts] - `canPublish` is
-   *   always a SERVER-computed flag from the manifest response (#3580) — this function never
-   *   decides authorization itself, only whether to render the affordance the server already
-   *   said is allowed. The real publish route independently re-verifies regardless.
+   * @param {{canPublish?: boolean, onPublish?: function(string): void, lockInfo?: object|null}} [opts]
+   *   `canPublish` is always a SERVER-computed flag from the manifest response (#3580).
+   *   A publish affordance is rendered only when the caller also supplies a real handler;
+   *   the real publish route independently re-verifies authorization regardless.
    * @returns {string} HTML.
    */
   function tcV6RenderSsotDocumentMarkup(doc, bodyHtml, opts) {
     if (!doc) return '<div class="v6-ssot-document is-empty">Select a document to view it here.</div>';
     const o = opts || {};
     const lockBadge = tcV6RenderSsotLockBadgeMarkup(o.lockInfo);
-    const publishBtn = o.canPublish
+    const publishBtn = o.canPublish && typeof o.onPublish === 'function'
       ? `<button type="button" class="btn btn-secondary v6-ssot-publish-btn" data-ssot-publish="${escapeHtml(doc.id)}">Edit</button>`
       : '';
     return `<article class="v6-ssot-document" data-ssot-doc="${escapeHtml(doc.id)}">`
@@ -235,7 +235,8 @@
    * @param {object} doc - `document`, or `test/_mini-dom.js`'s stand-in (unused directly; kept
    *   for signature parity with this repo's other `tcV6Create*`/`tcV6Mount*` functions).
    * @param {{manifest?: object|null, activeDocumentId?: string|null, activeDocument?: object|null,
-   *   bodyHtml?: string, charter?: object|null, canPublish?: boolean, lockInfo?: object|null}} [opts]
+   *   bodyHtml?: string, charter?: object|null, canPublish?: boolean,
+   *   onPublish?: function(string): void, lockInfo?: object|null}} [opts]
    * @returns {string} HTML for the whole SSOT view (index + reader pane).
    */
   function tcV6MountSsotView(doc, opts) {
@@ -243,7 +244,9 @@
     const index = tcV6RenderSsotIndexMarkup(o.manifest, { activeDocumentId: o.activeDocumentId });
     const isCharter = Boolean(o.activeDocument && o.activeDocument.kind === 'charter');
     const bodyHtml = isCharter ? tcV6RenderCharterSectionsMarkup(o.charter) : o.bodyHtml;
-    const doc1 = tcV6RenderSsotDocumentMarkup(o.activeDocument, bodyHtml, { canPublish: o.canPublish, lockInfo: o.lockInfo });
+    const doc1 = tcV6RenderSsotDocumentMarkup(o.activeDocument, bodyHtml, {
+      canPublish: o.canPublish, onPublish: o.onPublish, lockInfo: o.lockInfo
+    });
     return `<div class="v6-ssot-view">${index}${doc1}</div>`;
   }
 
