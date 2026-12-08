@@ -142,6 +142,11 @@ describe('#3258 (V6-001): public/ui.js wires every tcCreateV6Shell callback publ
     assert.match(wired.get('onStartFleetMembers'), /v6Live\.startFleetMembers\(\s*names\s*\)/);
   });
 
+  it('onSendQueuedImmediately delegates to v6Live.sendQueuedImmediately, passing the name through (#3539)', () => {
+    assert.ok(wired.has('onSendQueuedImmediately'), 'onSendQueuedImmediately must be wired');
+    assert.match(wired.get('onSendQueuedImmediately'), /v6Live\.sendQueuedImmediately\(\s*name\s*\)/);
+  });
+
   it('root-cause guard: public/v6-shell.js still reads onViewOfflineHistory/onReturnToStartCard '
     + '(if it ever stops, say so loudly rather than let the audit above pass for the wrong reason)', () => {
     assert.match(SHELL_SRC, /options\.onViewOfflineHistory/);

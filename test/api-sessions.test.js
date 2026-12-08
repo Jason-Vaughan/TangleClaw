@@ -339,6 +339,30 @@ describe('api-sessions', () => {
       assert.ok(res.body.error.includes('maximum length'));
     });
 
+    it('rejects an unknown rawKey with 400 INVALID_RAW_KEY', async () => {
+      const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'bogus' });
+      assert.equal(res.status, 400);
+      assert.equal(res.body.code, 'INVALID_RAW_KEY');
+    });
+
+    it('accepts rawKey "M-m" and sends exactly one atomic tmux keystroke for Send Immediately (Alt+M) (#3539)', async () => {
+      const tmux = require('../lib/tmux');
+      const realSendRawKey = tmux.sendRawKey;
+      const calls = [];
+      tmux.sendRawKey = (tmuxSession, key) => { calls.push({ tmuxSession, key }); };
+      const project = store.projects.getByName('api-sess-test');
+      const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'api-sess-altm' });
+      try {
+        const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'M-m' });
+        assert.equal(res.status, 200);
+        assert.deepEqual(res.body, { ok: true, project: 'api-sess-test', rawKey: 'M-m' });
+        assert.deepEqual(calls, [{ tmuxSession: 'api-sess-altm', key: 'M-m' }]);
+      } finally {
+        tmux.sendRawKey = realSendRawKey;
+        store.sessions.kill(session.id, 'test cleanup');
+      }
+    });
+
     it('returns 409 STARTUP_DIALOG, naming the dialog, while the pane shows one (#2128)', async () => {
       const tmux = require('../lib/tmux');
       const real = { hasSession: tmux.hasSession, capturePane: tmux.capturePane, sendKeys: tmux.sendKeys, probeSession: tmux.probeSession };
