@@ -152,9 +152,9 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         masterSection.indexOf('function addMasterRelaunchButton')
       );
       assert.match(fn, /window\.confirm\(/);
-      assert.match(fn, /api\('\/api\/master\/kill', \{ method: 'POST' \}\)/);
-      assert.match(fn, /\.then\(\(\) => api\('\/api\/master\/ensure', \{ method: 'POST' \}\)\)/);
-      // Kill is issued and its promise chained before ensure ever runs.
+      assert.match(fn, /await api\('\/api\/master\/kill', \{ method: 'POST' \}\);/);
+      assert.match(fn, /const result = await api\('\/api\/master\/ensure', \{ method: 'POST' \}\);/);
+      // Kill is issued and awaited before ensure ever runs.
       const killIdx = fn.indexOf("api('/api/master/kill'");
       const ensureIdx = fn.indexOf("api('/api/master/ensure'");
       assert.ok(killIdx > -1 && ensureIdx > killIdx, 'kill must be issued, and chained, before ensure');
@@ -185,6 +185,81 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
       );
       assert.match(fn, /masterPanelRelaunchBtn/);
       assert.match(fn, /relaunchBtn\.classList\.toggle\('hidden', status === 'down'\);/);
+    });
+  });
+
+  describe('relaunchMaster() / wrapAndRelaunchMaster(): the retry latch always releases, even on rejection (#3540)', () => {
+    /**
+     * Lift both functions exactly as shipped and run them in an isolated
+     * sandbox, with every free variable they close over (`state`, `api`,
+     * `setMasterStatus`, `masterBar`, `window`, `refreshMasterDot`) injected
+     * rather than the page's real ones.
+     * @param {Function} apiStub - async (url, fetchOpts) => *; may carry a
+     *   `lastError`/`lastErrorCode` property, exactly as the real `api()` does.
+     * @returns {{state: object, statusCalls: Array<object>, counts: {masterBar: number, refresh: number}, relaunchMaster: Function, wrapAndRelaunchMaster: Function}}
+     */
+    function mountRelaunchFns(apiStub) {
+      const state = { masterEnsuring: false };
+      const statusCalls = [];
+      const setMasterStatus = (status, text, showRetry) => statusCalls.push({ status, text, showRetry });
+      const counts = { masterBar: 0, refresh: 0 };
+      const masterBar = { loadAccess: () => { counts.masterBar += 1; } };
+      const refreshMasterDot = () => { counts.refresh += 1; };
+      const windowStub = { confirm: () => true };
+      const sandbox = new Function('state', 'api', 'setMasterStatus', 'masterBar', 'window', 'refreshMasterDot', `
+        ${liftDeclaration(js, 'async function relaunchMaster(')}
+        ${liftDeclaration(js, 'async function wrapAndRelaunchMaster(')}
+        return { relaunchMaster, wrapAndRelaunchMaster };
+      `)(state, apiStub, setMasterStatus, masterBar, windowStub, refreshMasterDot);
+      return { state, statusCalls, counts, ...sandbox };
+    }
+
+    it('relaunchMaster(): a thrown rejection still releases the latch and surfaces the real error, not a swallowed one', async () => {
+      const apiStub = async () => { throw new Error('socket hang up'); };
+      apiStub.lastError = null;
+      apiStub.lastErrorCode = null;
+      const { state, statusCalls, counts, relaunchMaster } = mountRelaunchFns(apiStub);
+      await relaunchMaster();
+      assert.equal(state.masterEnsuring, false, 'the retry latch must release even when the request throws');
+      const last = statusCalls[statusCalls.length - 1];
+      assert.equal(last.status, 'down');
+      assert.equal(last.text, 'socket hang up', 'falls back to the thrown error\'s own message when api.lastError was never set');
+      assert.equal(last.showRetry, true);
+      assert.equal(counts.masterBar, 0, 'a rejected relaunch must not repaint access controls as if it had succeeded');
+    });
+
+    it('relaunchMaster(): api.lastError set at the time of the throw wins over the thrown error\'s own message', async () => {
+      const apiStub = async () => { apiStub.lastError = 'Kill refused: operator required'; throw new Error('unused'); };
+      apiStub.lastErrorCode = null;
+      const { state, statusCalls, relaunchMaster } = mountRelaunchFns(apiStub);
+      await relaunchMaster();
+      assert.equal(state.masterEnsuring, false);
+      assert.equal(statusCalls[statusCalls.length - 1].text, 'Kill refused: operator required');
+    });
+
+    it('wrapAndRelaunchMaster(): a thrown rejection still releases the latch, surfaces the real error, and never reports live', async () => {
+      const apiStub = async () => { throw new Error('socket hang up'); };
+      apiStub.lastError = null;
+      apiStub.lastErrorCode = null;
+      const { state, statusCalls, counts, wrapAndRelaunchMaster } = mountRelaunchFns(apiStub);
+      await wrapAndRelaunchMaster();
+      assert.equal(state.masterEnsuring, false, 'the retry latch must release even when the request throws');
+      const last = statusCalls[statusCalls.length - 1];
+      assert.equal(last.status, 'down');
+      assert.equal(last.text, 'socket hang up');
+      assert.equal(last.showRetry, true);
+      assert.ok(!statusCalls.some((c) => c.status === 'live'), 'a rejected wrap must never report live');
+      assert.equal(counts.masterBar, 0);
+      assert.equal(counts.refresh, 0, 'a rejected wrap must not re-read continuity as if the relaunch had completed');
+    });
+
+    it('wrapAndRelaunchMaster(): api.lastError set at the time of the throw wins over the thrown error\'s own message', async () => {
+      const apiStub = async () => { apiStub.lastError = 'Wrap refused: operator required'; throw new Error('unused'); };
+      apiStub.lastErrorCode = null;
+      const { state, statusCalls, wrapAndRelaunchMaster } = mountRelaunchFns(apiStub);
+      await wrapAndRelaunchMaster();
+      assert.equal(state.masterEnsuring, false);
+      assert.equal(statusCalls[statusCalls.length - 1].text, 'Wrap refused: operator required');
     });
   });
 
