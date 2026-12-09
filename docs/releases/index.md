@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.7 — High-priority reliability fixes and native workspace documentation](v6.8.7.md)
+
 - [v6.8.6 — Reliable release evidence, fleet safety, and CLI improvements](v6.8.6.md)
 
 - [v6.8.5 — Fleet succession, Advisor controls, and workspace reliability](v6.8.5.md)

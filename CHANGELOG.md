@@ -4,6 +4,53 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.7] - 2026-12-08
+
+### Added
+- Added a native Docs tab for browsing and publishing project documents in TangleClaw, with automatically provisioned document registries (#3580).
+- Admin Fleet: the Operator or a verified Fleet Coordinator/delegate can now
+  publish a project's five fixed workspace SSOT artifacts (Sprints, Charter,
+  Roadmap, Reports, Kaizen) via `POST /api/projects/:name/workspace/<section>/publish`
+  or `tc docs workspace-publish`, each auto-registered in the project's
+  document manifest and managed Registry with a real `GET /ssot/:project/:docId`
+  deep link into the Docs/SSOT tab (#3582).
+
+### Fixed
+- "Send Immediately (Alt+M)" in the v6 chat composer now actually works: it
+  no longer posts to a `/keys` route the server never had, and no longer
+  falls back to an unauthenticated, two-step `Escape`-then-`m` send that
+  silently swallowed every failure. A real Alt+M (or the macOS `µ` chord)
+  now delivers one atomic tmux keystroke through the same authenticated
+  command route every other chat send already uses, and a refused send now
+  shows the reason in the composer's status line instead of doing nothing
+  (#3539).
+- Admin Fleet: a failed Wrap & Relaunch or Relaunch attempt now surfaces the
+  real error and releases the retry latch, instead of leaving the button
+  permanently disabled until page reload (#3540).
+- The Medium test tier no longer fails on 16 files whose exercised code
+  legitimately shells out (host/tailnet detection, tmux, engine-CLI
+  detection, clipboard, etc.) — the tier's own "starts no subprocess"
+  contract was correct, but these files were classified as Medium instead
+  of Large. Reclassified them to Large via the canonical tier generator,
+  with no test-body or production changes; every moved test still runs,
+  now unguarded in Large (#3563).
+- Medusa Hub drift detection no longer treats the Hub's `"unknown"` gitSha
+  sentinel (a stripped `launchd` `PATH`, or a Hub predating
+  `Jason-Vaughan/Medusa#70`/`#91`) as a real mismatch: it never permanently
+  traps the restart-needed/unverified state, a restart can now be confirmed
+  via version + uptime/`startedAt` when the Hub's own gitSha can't be read,
+  and untracked-file collisions during an update are named explicitly
+  instead of surfacing as a generic git error. The "Medusa update not
+  applied" chip no longer shows after a restart that actually happened but
+  could only be partially confirmed (#3600).
+
+### Internal
+- `release.yml`'s call to `test.yml` no longer fails outright on the medium
+  tier's already-tracked, already-excluded concurrency failures (#3563): an
+  explicit, default-false `allow-medium-failure` `workflow_call` input, set
+  only by the release caller, lets that one step continue without changing
+  any other job's pass/fail semantics (#3597).
+
 ## [6.8.6] - 2026-12-05
 
 ### Added
