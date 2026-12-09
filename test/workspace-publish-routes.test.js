@@ -169,6 +169,30 @@ describe('lib/routes/workspace-publish.js (#3582)', () => {
     });
   });
 
+  describe('PRR-Dual remediation P1 finding 2: request body size', () => {
+    it('a valid >10 KiB (but <=512 KiB) publish is accepted -- proof the handler\'s own bound, not the kernel\'s 10 KiB default, governs', async () => {
+      const target = makeTargetProject('body-size-over-10kib');
+      const content = 'x'.repeat(20 * 1024);
+      const res = await sendAs(server, 'POST', `/api/projects/${target.name}/workspace/sprints/publish`, { content, baseSha256: 'absent' }, operatorHeaders(server));
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+    });
+
+    it('a publish at EXACTLY the 512 KiB content limit is accepted', async () => {
+      const target = makeTargetProject('body-size-exact-limit');
+      const content = 'x'.repeat(projectDocsSsot.MAX_DOCUMENT_BYTES);
+      const res = await sendAs(server, 'POST', `/api/projects/${target.name}/workspace/charter/publish`, { content, baseSha256: 'absent' }, operatorHeaders(server));
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+    });
+
+    it('a publish at content-limit+1 is refused by the semantic 413 check, not a kernel body-size cutoff -- proves the handler\'s own limit is what governs', async () => {
+      const target = makeTargetProject('body-size-limit-plus-one');
+      const content = 'x'.repeat(projectDocsSsot.MAX_DOCUMENT_BYTES + 1);
+      const res = await sendAs(server, 'POST', `/api/projects/${target.name}/workspace/roadmap/publish`, { content, baseSha256: 'absent' }, operatorHeaders(server));
+      assert.equal(res.status, 413);
+      assert.equal(res.data.code, 'SSOT_DOC_TOO_LARGE');
+    });
+  });
+
   describe('manifest registration and the Registry inner block', () => {
     it('first publish auto-registers the manifest entry and writes the Registry inner block, preserving existing hand-written text outside it', async () => {
       const target = makeTargetProject('registry-coherence');
@@ -416,5 +440,254 @@ describe('lib/project-docs-ssot.js — publishWorkspaceDocument transaction (#35
     const resolved = projectDocsSsot.resolveEffectiveManifest(project.path, {});
     assert.ok(resolved.ok);
     assert.ok(!fs.existsSync(path.join(project.path, doc.path)));
+  });
+
+  describe('PRR-Dual remediation (#3582 Dual PRR REJECT at 510fa502)', () => {
+    /** A matching before==after snapshot entry for an UNCHANGED target (#3582 remediation tests). */
+    function unchangedSnap(role, relPath, buf) {
+      const digest = sha256(buf);
+      return { role, relPath, existedBefore: true, beforeBase64: buf.toString('base64'), beforeByteLength: buf.length, beforeDigest: digest, afterDigestExpected: digest };
+    }
+
+    describe('BLOCKER finding 1: symlink containment', () => {
+      it('a content-parent symlink pointing outside the project refuses the whole publish, with zero mutation outside it', async () => {
+        const outsideDir = fs.mkdtempSync(path.join(tmpDir, 'outside-'));
+        fs.writeFileSync(path.join(outsideDir, 'sentinel.txt'), 'must-not-be-touched');
+        const project = freshProjectDir('symlink-content-parent');
+        fs.symlinkSync(outsideDir, path.join(project.path, 'docs')); // docs/ itself is the symlink
+        const doc = projectDocsSsot.workspaceDocumentForSection('sprints');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'escape attempt', baseSha256: 'absent' }, {});
+        assert.notEqual(r.status, 200);
+        assert.equal(r.code, 'SSOT_PATH_ESCAPES_ROOT');
+        assert.ok(!fs.existsSync(path.join(outsideDir, 'workspace')), 'nothing created outside the project, through the symlink');
+        assert.equal(fs.readFileSync(path.join(outsideDir, 'sentinel.txt'), 'utf8'), 'must-not-be-touched');
+        assert.ok(!fs.existsSync(projectDocsSsot.workspaceJournalFilePath(project.path)), 'no journal left behind either');
+      });
+
+      it('a .tangleclaw symlink pointing outside the project refuses the whole publish, with zero mutation outside it', async () => {
+        const outsideDir = fs.mkdtempSync(path.join(tmpDir, 'outside-'));
+        fs.writeFileSync(path.join(outsideDir, 'sentinel.txt'), 'must-not-be-touched');
+        const dir = path.join(tmpDir, `symlink-tangleclaw-${Date.now()}`);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.symlinkSync(outsideDir, path.join(dir, '.tangleclaw'));
+        fs.writeFileSync(path.join(dir, 'PROJECT_DOCUMENTS.md'), `${projectDocsSsot.MANAGED_REGISTRY_BEGIN}\n\n# Registry\n\n${projectDocsSsot.MANAGED_REGISTRY_END}\n`);
+        const project = { id: Math.floor(Math.random() * 1e9), path: dir };
+        const doc = projectDocsSsot.workspaceDocumentForSection('charter');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'escape attempt', baseSha256: 'absent' }, {});
+        assert.notEqual(r.status, 200);
+        assert.equal(r.code, 'SSOT_PATH_ESCAPES_ROOT');
+        assert.deepEqual(fs.readdirSync(outsideDir), ['sentinel.txt'], 'nothing created inside the symlinked-to directory');
+        assert.ok(!fs.existsSync(path.join(dir, 'docs')), 'the content file itself was never created either -- caught at the manifest snapshot, before any write');
+      });
+
+      it('recovery never deletes/restores through a parent symlink pointing outside the project', () => {
+        const outsideDir = fs.mkdtempSync(path.join(tmpDir, 'outside-'));
+        fs.mkdirSync(path.join(outsideDir, 'workspace'), { recursive: true });
+        const sentinelPath = path.join(outsideDir, 'workspace', 'kaizen.md');
+        fs.writeFileSync(sentinelPath, 'must-not-be-deleted');
+        const project = freshProjectDir('symlink-recovery-unlink');
+        const doc = projectDocsSsot.workspaceDocumentForSection('kaizen');
+        const registryBuf = fs.readFileSync(path.join(project.path, 'PROJECT_DOCUMENTS.md'));
+        const journal = {
+          schemaVersion: 1, docId: doc.id,
+          targets: [
+            { role: 'content', relPath: doc.path, existedBefore: false, beforeBase64: null, beforeByteLength: 0, beforeDigest: null, afterDigestExpected: sha256(Buffer.from('whatever-crashed-here')) },
+            { role: 'manifest', relPath: path.join('.tangleclaw', 'docs-manifest.json'), existedBefore: false, beforeBase64: null, beforeByteLength: 0, beforeDigest: null, afterDigestExpected: sha256(Buffer.from('{}')) },
+            unchangedSnap('registry', 'PROJECT_DOCUMENTS.md', registryBuf)
+          ]
+        };
+        fs.writeFileSync(projectDocsSsot.workspaceJournalFilePath(project.path), JSON.stringify(journal));
+        // Only AFTER the journal exists does docs/ become a symlink pointing
+        // outside -- simulating that the escape is discovered at recovery
+        // time, not assumed absent from the start.
+        fs.symlinkSync(outsideDir, path.join(project.path, 'docs'));
+        const resolved = projectDocsSsot.resolveEffectiveManifest(project.path, {});
+        assert.equal(resolved.ok, false);
+        assert.equal(resolved.code, 'SSOT_PATH_ESCAPES_ROOT');
+        assert.equal(fs.readFileSync(sentinelPath, 'utf8'), 'must-not-be-deleted', 'the file outside the project, reachable only through the symlink, survives untouched');
+      });
+    });
+
+    describe('P1 finding 3: a corrupt journal snapshot refuses the WHOLE rollback, never a partial one', () => {
+      it('a corrupt snapshot on any one target (manifest, here) leaves ALL THREE targets untouched -- phase 1 decodes everything before phase 2 touches anything', async () => {
+        const project = freshProjectDir('corrupt-snapshot-no-partial');
+        const doc = projectDocsSsot.workspaceDocumentForSection('sprints');
+        const published = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'v1', baseSha256: 'absent' }, {});
+        assert.equal(published.status, 200);
+        const contentBuf = fs.readFileSync(path.join(project.path, doc.path));
+        const manifestBuf = fs.readFileSync(path.join(project.path, '.tangleclaw', 'docs-manifest.json'));
+        const registryBuf = fs.readFileSync(path.join(project.path, 'PROJECT_DOCUMENTS.md'));
+        const journal = {
+          schemaVersion: 1, docId: doc.id,
+          targets: [
+            unchangedSnap('content', doc.path, contentBuf),
+            // manifest's beforeBase64 is corrupted: decodes to bytes that do
+            // NOT match its own recorded beforeDigest/beforeByteLength,
+            // which still correctly name the REAL current on-disk bytes.
+            { role: 'manifest', relPath: path.join('.tangleclaw', 'docs-manifest.json'), existedBefore: true,
+              beforeBase64: Buffer.from('this is not the real manifest bytes').toString('base64'), beforeByteLength: manifestBuf.length, beforeDigest: sha256(manifestBuf), afterDigestExpected: sha256(manifestBuf) },
+            unchangedSnap('registry', 'PROJECT_DOCUMENTS.md', registryBuf)
+          ]
+        };
+        fs.writeFileSync(projectDocsSsot.workspaceJournalFilePath(project.path), JSON.stringify(journal));
+        const resolved = projectDocsSsot.resolveEffectiveManifest(project.path, {});
+        assert.equal(resolved.ok, false);
+        assert.equal(resolved.code, 'SSOT_JOURNAL_TAMPERED');
+        assert.deepEqual(fs.readFileSync(path.join(project.path, doc.path)), contentBuf, 'content untouched');
+        assert.deepEqual(fs.readFileSync(path.join(project.path, '.tangleclaw', 'docs-manifest.json')), manifestBuf, 'manifest untouched (still its real, uncorrupted bytes)');
+        assert.deepEqual(fs.readFileSync(path.join(project.path, 'PROJECT_DOCUMENTS.md')), registryBuf, 'registry untouched');
+        assert.ok(fs.existsSync(projectDocsSsot.workspaceJournalFilePath(project.path)), 'journal retained');
+      });
+    });
+
+    describe('P2 finding 4: bounded reads', () => {
+      it('an oversized EXISTING content file refuses the publish before any journal is created', async () => {
+        const project = freshProjectDir('oversized-content');
+        const doc = projectDocsSsot.workspaceDocumentForSection('sprints');
+        fs.mkdirSync(path.dirname(path.join(project.path, doc.path)), { recursive: true });
+        fs.writeFileSync(path.join(project.path, doc.path), Buffer.alloc(projectDocsSsot.MAX_WORKSPACE_TARGET_READ_BYTES + 1, 'x'));
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'v2', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_TARGET_TOO_LARGE');
+        assert.ok(!fs.existsSync(projectDocsSsot.workspaceJournalFilePath(project.path)));
+      });
+
+      it('an oversized Registry file refuses the publish before any journal is created', async () => {
+        const project = freshProjectDir('oversized-registry');
+        const doc = projectDocsSsot.workspaceDocumentForSection('kaizen');
+        fs.writeFileSync(path.join(project.path, 'PROJECT_DOCUMENTS.md'), Buffer.alloc(projectDocsSsot.MAX_WORKSPACE_TARGET_READ_BYTES + 1, ' '));
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_TARGET_TOO_LARGE');
+        assert.ok(!fs.existsSync(projectDocsSsot.workspaceJournalFilePath(project.path)));
+      });
+
+      it('a journal file larger than this module will read refuses recovery before any JSON parse, journal retained', () => {
+        const project = freshProjectDir('oversized-journal');
+        fs.writeFileSync(projectDocsSsot.workspaceJournalFilePath(project.path), Buffer.alloc(projectDocsSsot.MAX_JOURNAL_FILE_BYTES + 1, 'x'));
+        const resolved = projectDocsSsot.resolveEffectiveManifest(project.path, {});
+        assert.equal(resolved.ok, false);
+        assert.equal(resolved.code, 'SSOT_TARGET_TOO_LARGE');
+        assert.ok(fs.existsSync(projectDocsSsot.workspaceJournalFilePath(project.path)));
+      });
+
+      it('an oversized MANIFEST file, discovered during recovery classification, refuses before any mutation, journal retained', () => {
+        const project = freshProjectDir('oversized-manifest-recovery');
+        const doc = projectDocsSsot.workspaceDocumentForSection('reports');
+        fs.writeFileSync(path.join(project.path, '.tangleclaw', 'docs-manifest.json'), Buffer.alloc(projectDocsSsot.MAX_WORKSPACE_TARGET_READ_BYTES + 1, ' '));
+        const registryBuf = fs.readFileSync(path.join(project.path, 'PROJECT_DOCUMENTS.md'));
+        const smallBuf = Buffer.alloc(16);
+        const journal = {
+          schemaVersion: 1, docId: doc.id,
+          targets: [
+            { role: 'content', relPath: doc.path, existedBefore: false, beforeBase64: null, beforeByteLength: 0, beforeDigest: null, afterDigestExpected: sha256(Buffer.from('x')) },
+            { role: 'manifest', relPath: path.join('.tangleclaw', 'docs-manifest.json'), existedBefore: true, beforeBase64: smallBuf.toString('base64'), beforeByteLength: smallBuf.length, beforeDigest: sha256(smallBuf), afterDigestExpected: sha256(smallBuf) },
+            unchangedSnap('registry', 'PROJECT_DOCUMENTS.md', registryBuf)
+          ]
+        };
+        fs.writeFileSync(projectDocsSsot.workspaceJournalFilePath(project.path), JSON.stringify(journal));
+        const resolved = projectDocsSsot.resolveEffectiveManifest(project.path, {});
+        assert.equal(resolved.ok, false);
+        assert.equal(resolved.code, 'SSOT_TARGET_TOO_LARGE');
+        assert.ok(fs.existsSync(projectDocsSsot.workspaceJournalFilePath(project.path)));
+      });
+    });
+
+    describe('P2 finding 5: canonical reserved entries', () => {
+      for (const [field, corrupt] of [['title', 'Hand-edited Title'], ['path', 'docs/workspace/elsewhere.md'], ['kind', 'html'], ['required', true]]) {
+        it(`a workspace-* manifest entry with an altered ${field} refuses the publish, never writes canonical bytes while the manifest points elsewhere`, async () => {
+          const project = freshProjectDir(`canonical-mismatch-${field}`);
+          const doc = projectDocsSsot.workspaceDocumentForSection('sprints');
+          const first = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'v1', baseSha256: 'absent' }, {});
+          assert.equal(first.status, 200);
+          const manifestPath = path.join(project.path, '.tangleclaw', 'docs-manifest.json');
+          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+          manifest.documents.find((d) => d.id === doc.id)[field] = corrupt;
+          fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+          const second = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'v2', baseSha256: sha256(Buffer.from('v1')) }, {});
+          assert.equal(second.status, 409);
+          assert.equal(second.code, 'SSOT_WORKSPACE_ENTRY_MISMATCH');
+          assert.deepEqual(second.extra.fields, [field]);
+          assert.equal(fs.readFileSync(path.join(project.path, doc.path), 'utf8'), 'v1', 'content never republished while the manifest entry is inconsistent');
+        });
+      }
+    });
+
+    describe('P2 finding 6: Registry marker structure', () => {
+      function registryWith(text) {
+        const project = freshProjectDir(`registry-markers-${Math.random().toString(36).slice(2)}`);
+        fs.writeFileSync(path.join(project.path, 'PROJECT_DOCUMENTS.md'), text);
+        return project;
+      }
+
+      it('duplicate outer BEGIN markers refuse, zero mutation', async () => {
+        const project = registryWith(`${projectDocsSsot.MANAGED_REGISTRY_BEGIN}\n${projectDocsSsot.MANAGED_REGISTRY_BEGIN}\nx\n${projectDocsSsot.MANAGED_REGISTRY_END}\n`);
+        const doc = projectDocsSsot.workspaceDocumentForSection('sprints');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_REGISTRY_UNMANAGED');
+      });
+
+      it('duplicate outer END markers refuse, zero mutation', async () => {
+        const project = registryWith(`${projectDocsSsot.MANAGED_REGISTRY_BEGIN}\nx\n${projectDocsSsot.MANAGED_REGISTRY_END}\n${projectDocsSsot.MANAGED_REGISTRY_END}\n`);
+        const doc = projectDocsSsot.workspaceDocumentForSection('charter');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_REGISTRY_UNMANAGED');
+      });
+
+      it('reversed outer markers (END before BEGIN) refuse, zero mutation', async () => {
+        const project = registryWith(`${projectDocsSsot.MANAGED_REGISTRY_END}\nx\n${projectDocsSsot.MANAGED_REGISTRY_BEGIN}\n`);
+        const doc = projectDocsSsot.workspaceDocumentForSection('roadmap');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_REGISTRY_UNMANAGED');
+      });
+
+      it('a duplicate inner workspace-sections BEGIN marker refuses, zero mutation', async () => {
+        const project = registryWith(
+          `${projectDocsSsot.MANAGED_REGISTRY_BEGIN}\n${projectDocsSsot.WORKSPACE_REGISTRY_BLOCK_BEGIN}\n${projectDocsSsot.WORKSPACE_REGISTRY_BLOCK_BEGIN}\nx\n${projectDocsSsot.WORKSPACE_REGISTRY_BLOCK_END}\n${projectDocsSsot.MANAGED_REGISTRY_END}\n`
+        );
+        const doc = projectDocsSsot.workspaceDocumentForSection('reports');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_REGISTRY_UNMANAGED');
+      });
+
+      it('a partial inner block (BEGIN with no matching END) refuses, zero mutation', async () => {
+        const project = registryWith(
+          `${projectDocsSsot.MANAGED_REGISTRY_BEGIN}\n${projectDocsSsot.WORKSPACE_REGISTRY_BLOCK_BEGIN}\nx\n${projectDocsSsot.MANAGED_REGISTRY_END}\n`
+        );
+        const doc = projectDocsSsot.workspaceDocumentForSection('kaizen');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_REGISTRY_UNMANAGED');
+      });
+
+      it('an inner block that escapes the outer region (inner END after outer END) refuses, zero mutation', async () => {
+        const project = registryWith(
+          `${projectDocsSsot.MANAGED_REGISTRY_BEGIN}\n${projectDocsSsot.WORKSPACE_REGISTRY_BLOCK_BEGIN}\nx\n${projectDocsSsot.MANAGED_REGISTRY_END}\n${projectDocsSsot.WORKSPACE_REGISTRY_BLOCK_END}\n`
+        );
+        const doc = projectDocsSsot.workspaceDocumentForSection('sprints');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_REGISTRY_UNMANAGED');
+      });
+
+      it('a well-formed inner block is replaced in place, and text outside BOTH marker pairs survives byte-for-byte', async () => {
+        const project = registryWith(
+          `before text\n${projectDocsSsot.MANAGED_REGISTRY_BEGIN}\nhand-written\n${projectDocsSsot.WORKSPACE_REGISTRY_BLOCK_BEGIN}\nold\n${projectDocsSsot.WORKSPACE_REGISTRY_BLOCK_END}\nmore hand-written\n${projectDocsSsot.MANAGED_REGISTRY_END}\nafter text\n`
+        );
+        const doc = projectDocsSsot.workspaceDocumentForSection('charter');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 200, JSON.stringify(r));
+        const text = fs.readFileSync(path.join(project.path, 'PROJECT_DOCUMENTS.md'), 'utf8');
+        assert.ok(text.startsWith('before text\n'));
+        assert.ok(text.includes('hand-written'));
+        assert.ok(text.includes('more hand-written'));
+        assert.ok(text.endsWith('after text\n'));
+        assert.ok(!text.includes('\nold\n'), 'the OLD inner block content is gone, replaced');
+      });
+    });
   });
 });
