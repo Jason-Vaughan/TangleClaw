@@ -992,6 +992,7 @@ files = [
   "test/workload-guidance.test.js",
   "test/workload-nudge-settings.test.js",
   "test/workload-receipts.test.js",
+  "test/workspace-publish-routes.test.js",
   "test/wrap-changelog-coverage.test.js",
   "test/wrap-changelog-transaction.test.js",
   "test/wrap-consecutive-step-delivery.test.js",

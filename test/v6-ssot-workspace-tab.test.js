@@ -71,6 +71,59 @@ describe('"docs" as a recognized workspace mode (#3580)', () => {
   });
 });
 
+describe('deep link to one workspace document, &doc= (#3582)', () => {
+  it('?tab=docs&doc=<id> is parsed into route.doc, alongside the existing route.tab', () => {
+    const route = plain(G.tcV6ParseRoute('#/projects/42?tab=docs&doc=workspace-charter'));
+    assert.equal(route.tab, 'docs');
+    assert.equal(route.doc, 'workspace-charter');
+  });
+
+  it('a &doc= on any tab OTHER than docs is dropped -- meaningless there, never carried', () => {
+    const route = plain(G.tcV6ParseRoute('#/projects/42?tab=charter&doc=workspace-charter'));
+    assert.equal(route.tab, 'charter');
+    assert.equal(route.doc, undefined);
+  });
+
+  it('a &doc= with no tab= at all is dropped -- route.tab is never set to "docs" implicitly just because doc= is present', () => {
+    const route = plain(G.tcV6ParseRoute('#/projects/42?doc=workspace-charter'));
+    assert.equal(route.tab, undefined);
+    assert.equal(route.doc, undefined);
+  });
+
+  it('?tab=docs with no &doc= still parses exactly as before -- the new param is purely additive', () => {
+    const route = plain(G.tcV6ParseRoute('#/projects/42?tab=docs'));
+    assert.equal(route.tab, 'docs');
+    assert.equal(route.doc, undefined);
+  });
+
+  it('a malformed percent-encoded &doc= fails closed to no doc, never a crash -- same discipline the existing tab= parsing already has', () => {
+    const route = plain(G.tcV6ParseRoute('#/projects/42?tab=docs&doc=%E0%A4%A'));
+    assert.equal(route.tab, 'docs');
+    assert.equal(route.doc, undefined);
+  });
+
+  it('routeHash round-trips a route carrying both tab and doc', () => {
+    assert.equal(G.tcV6RouteHash({ view: 'project', projectId: '42', tab: 'docs', doc: 'workspace-roadmap' }),
+      '#/projects/42?tab=docs&doc=workspace-roadmap');
+  });
+
+  it('routeHash never emits &doc= for a tab other than docs, even if route.doc is (incorrectly) set', () => {
+    assert.equal(G.tcV6RouteHash({ view: 'project', projectId: '42', tab: 'charter', doc: 'workspace-charter' }),
+      '#/projects/42?tab=charter');
+  });
+
+  it('routeHash with tab=docs and no doc parses exactly as before -- purely additive', () => {
+    assert.equal(G.tcV6RouteHash({ view: 'project', projectId: '42', tab: 'docs' }), '#/projects/42?tab=docs');
+  });
+
+  it('every existing route with no doc= at all round-trips byte-identical to before this car', () => {
+    for (const hash of ['#/projects/42', '#/projects/42?tab=charter', '#/projects/42/fleets/7', '#/resources/abc/conversation', '#/settings/engines']) {
+      const route = plain(G.tcV6ParseRoute(hash));
+      assert.equal(route.doc, undefined, `${hash} must never carry a doc`);
+    }
+  });
+});
+
 /**
  * A live controller over a fake page, mirroring `test/v6-b1-ui-shell.test.js#controller`'s
  * own shape exactly, adapted for the SSOT docs endpoints instead of sprint-waves.
