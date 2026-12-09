@@ -16,6 +16,12 @@ All notable changes to TangleClaw are documented in this file.
   deep link into the Docs/SSOT tab (#3582).
 
 ### Fixed
+- The release-candidate soak's `attachProject` step no longer leaves
+  `CHARTER.md`, `PROJECT_DOCUMENTS.md`, and `ROADMAP.md` untracked after
+  attaching a seeded soak repository — those three default SSOT documents
+  are now seeded and committed alongside the existing `CHANGELOG.md`, so
+  the work tree is genuinely clean and the release soak job no longer
+  fails on it (#3615).
 - "Send Immediately (Alt+M)" in the v6 chat composer now actually works: it
   no longer posts to a `/keys` route the server never had, and no longer
   falls back to an unauthenticated, two-step `Escape`-then-`m` send that
