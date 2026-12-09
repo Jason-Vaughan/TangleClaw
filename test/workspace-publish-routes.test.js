@@ -271,6 +271,27 @@ describe('lib/routes/workspace-publish.js (#3582)', () => {
     });
   });
 
+  describe('PRR-Dual round 2 mandatory item 1 (continued): safe bounded manifest load via the existing GET/read route', () => {
+    it('a manifest file that is itself a symlink refuses through GET /api/v6/projects/:id/ssot-docs', async () => {
+      const target = makeTargetProject('manifest-leaf-symlink-get-route');
+      const outside = fs.mkdtempSync(path.join(tmpDir, 'outside-get-'));
+      fs.writeFileSync(path.join(outside, 'sentinel.json'), '{"must":"not-be-read"}');
+      fs.rmSync(path.join(target.path, '.tangleclaw', 'docs-manifest.json'), { force: true });
+      fs.symlinkSync(path.join(outside, 'sentinel.json'), path.join(target.path, '.tangleclaw', 'docs-manifest.json'));
+      const res = await sendAs(server, 'GET', `/api/v6/projects/${target.id}/ssot-docs`, undefined, operatorHeaders(server));
+      assert.equal(res.status, 409);
+      assert.equal(res.data.code, 'SSOT_PATH_ESCAPES_ROOT');
+    });
+
+    it('an oversized manifest file refuses through GET /api/v6/projects/:id/ssot-docs', async () => {
+      const target = makeTargetProject('manifest-oversized-get-route');
+      fs.writeFileSync(path.join(target.path, '.tangleclaw', 'docs-manifest.json'), Buffer.alloc(projectDocsSsot.MAX_WORKSPACE_TARGET_READ_BYTES + 1, ' '));
+      const res = await sendAs(server, 'GET', `/api/v6/projects/${target.id}/ssot-docs`, undefined, operatorHeaders(server));
+      assert.equal(res.status, 409);
+      assert.equal(res.data.code, 'SSOT_TARGET_TOO_LARGE');
+    });
+  });
+
   describe('no #3580 route change — module-shape check', () => {
     it('lib/routes/ssot-docs.js source is byte-for-byte what #3580 shipped (sentinel: its module still exports only {register})', () => {
       const ssotDocs = require('../lib/routes/ssot-docs');
@@ -687,6 +708,129 @@ describe('lib/project-docs-ssot.js — publishWorkspaceDocument transaction (#35
         assert.ok(text.includes('more hand-written'));
         assert.ok(text.endsWith('after text\n'));
         assert.ok(!text.includes('\nold\n'), 'the OLD inner block content is gone, replaced');
+      });
+    });
+
+    describe('round 2 mandatory item 1: safe bounded resolveEffectiveManifest manifest load (PM binding ruling, issue comment 7537460078)', () => {
+      it('a manifest file that is itself a symlink refuses via the direct resolver, zero read through it', () => {
+        const outsideDir = fs.mkdtempSync(path.join(tmpDir, 'outside-'));
+        fs.writeFileSync(path.join(outsideDir, 'sentinel.json'), '{"must":"not-be-read"}');
+        const project = freshProjectDir('manifest-leaf-symlink-resolver');
+        fs.symlinkSync(path.join(outsideDir, 'sentinel.json'), path.join(project.path, '.tangleclaw', 'docs-manifest.json'));
+        const resolved = projectDocsSsot.resolveEffectiveManifest(project.path, {});
+        assert.equal(resolved.ok, false);
+        assert.equal(resolved.code, 'SSOT_PATH_ESCAPES_ROOT');
+      });
+
+      it('a manifest file that is itself a symlink refuses via the publish preflight, zero mutation', async () => {
+        const outsideDir = fs.mkdtempSync(path.join(tmpDir, 'outside-'));
+        fs.writeFileSync(path.join(outsideDir, 'sentinel.json'), '{"must":"not-be-read"}');
+        const project = freshProjectDir('manifest-leaf-symlink-preflight');
+        fs.symlinkSync(path.join(outsideDir, 'sentinel.json'), path.join(project.path, '.tangleclaw', 'docs-manifest.json'));
+        const doc = projectDocsSsot.workspaceDocumentForSection('sprints');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_PATH_ESCAPES_ROOT');
+        assert.ok(!fs.existsSync(path.join(project.path, doc.path)), 'the publish never proceeded past preflight');
+      });
+
+      it('an oversized manifest file refuses via the direct resolver, before any JSON.parse', () => {
+        const project = freshProjectDir('manifest-oversized-resolver');
+        fs.writeFileSync(path.join(project.path, '.tangleclaw', 'docs-manifest.json'), Buffer.alloc(projectDocsSsot.MAX_WORKSPACE_TARGET_READ_BYTES + 1, ' '));
+        const resolved = projectDocsSsot.resolveEffectiveManifest(project.path, {});
+        assert.equal(resolved.ok, false);
+        assert.equal(resolved.code, 'SSOT_TARGET_TOO_LARGE');
+      });
+
+      it('an oversized manifest file refuses via the publish preflight, zero mutation', async () => {
+        const project = freshProjectDir('manifest-oversized-preflight');
+        fs.writeFileSync(path.join(project.path, '.tangleclaw', 'docs-manifest.json'), Buffer.alloc(projectDocsSsot.MAX_WORKSPACE_TARGET_READ_BYTES + 1, ' '));
+        const doc = projectDocsSsot.workspaceDocumentForSection('charter');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_TARGET_TOO_LARGE');
+        assert.ok(!fs.existsSync(path.join(project.path, doc.path)));
+      });
+    });
+
+    describe('round 2 mandatory item 2: base64/journal ceiling consistency at the largest accepted target size', () => {
+      it('a crash after a durable journal recording a before-state at exactly MAX_WORKSPACE_TARGET_READ_BYTES recovers cleanly via rollback -- proving the writer\'s largest admitted snapshot is always accepted by the reader\'s shape validation', async () => {
+        const project = freshProjectDir('max-size-roundtrip');
+        const doc = projectDocsSsot.workspaceDocumentForSection('sprints');
+        const first = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'v1', baseSha256: 'absent' }, {});
+        assert.equal(first.status, 200);
+        const manifestBuf = fs.readFileSync(path.join(project.path, '.tangleclaw', 'docs-manifest.json'));
+        const registryBuf = fs.readFileSync(path.join(project.path, 'PROJECT_DOCUMENTS.md'));
+        const maxBuf = Buffer.alloc(projectDocsSsot.MAX_WORKSPACE_TARGET_READ_BYTES, 'z');
+        // The base64 of a buffer at the real read ceiling is the single
+        // largest before-state the writer can ever durably journal. Before
+        // the round-2 fix this exceeded MAX_JOURNAL_TARGET_BASE64, so a
+        // crash recorded at exactly this size could never recover.
+        const crashedOnDisk = Buffer.from('crashed-mid-write');
+        fs.writeFileSync(path.join(project.path, doc.path), crashedOnDisk);
+        const journal = {
+          schemaVersion: 1, docId: doc.id,
+          targets: [
+            { role: 'content', relPath: doc.path, existedBefore: true, beforeBase64: maxBuf.toString('base64'), beforeByteLength: maxBuf.length, beforeDigest: sha256(maxBuf), afterDigestExpected: sha256(crashedOnDisk) },
+            unchangedSnap('manifest', path.join('.tangleclaw', 'docs-manifest.json'), manifestBuf),
+            unchangedSnap('registry', 'PROJECT_DOCUMENTS.md', registryBuf)
+          ]
+        };
+        assert.ok(journal.targets[0].beforeBase64.length > 703147, 'this before-state\'s base64 length genuinely exceeds the OLD (pre-fix) ceiling -- otherwise this test would not exercise the fix');
+        fs.writeFileSync(projectDocsSsot.workspaceJournalFilePath(project.path), JSON.stringify(journal));
+        const resolved = projectDocsSsot.resolveEffectiveManifest(project.path, {});
+        assert.equal(resolved.ok, true, JSON.stringify(resolved));
+        assert.deepEqual(fs.readFileSync(path.join(project.path, doc.path)), maxBuf, 'content restored byte-for-byte to the max-size before-state');
+        assert.ok(!fs.existsSync(projectDocsSsot.workspaceJournalFilePath(project.path)), 'journal removed after successful recovery');
+      });
+    });
+
+    describe('round 2 mandatory item 3: bounded descriptor read hardening (O_NOFOLLOW leaf open + fstat + bounded readSync)', () => {
+      it('a leaf target that is itself a symlink (parent directory real) refuses, zero mutation -- distinct from a symlinked PARENT (BLOCKER finding 1 above)', async () => {
+        const outsideDir = fs.mkdtempSync(path.join(tmpDir, 'outside-'));
+        fs.writeFileSync(path.join(outsideDir, 'sentinel.md'), 'must-not-be-read-or-replaced');
+        const project = freshProjectDir('leaf-symlink-content');
+        const doc = projectDocsSsot.workspaceDocumentForSection('sprints');
+        fs.mkdirSync(path.dirname(path.join(project.path, doc.path)), { recursive: true });
+        fs.symlinkSync(path.join(outsideDir, 'sentinel.md'), path.join(project.path, doc.path));
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_PATH_ESCAPES_ROOT');
+        assert.equal(fs.readFileSync(path.join(outsideDir, 'sentinel.md'), 'utf8'), 'must-not-be-read-or-replaced');
+        assert.ok(!fs.existsSync(projectDocsSsot.workspaceJournalFilePath(project.path)));
+      });
+
+      it('a leaf Registry target that is itself a symlink refuses via the direct resolver-adjacent read path (registry snapshot), zero mutation', async () => {
+        const outsideDir = fs.mkdtempSync(path.join(tmpDir, 'outside-'));
+        fs.writeFileSync(path.join(outsideDir, 'sentinel.md'), 'must-not-be-read-or-replaced');
+        const project = freshProjectDir('leaf-symlink-registry');
+        fs.rmSync(path.join(project.path, 'PROJECT_DOCUMENTS.md'));
+        fs.symlinkSync(path.join(outsideDir, 'sentinel.md'), path.join(project.path, 'PROJECT_DOCUMENTS.md'));
+        const doc = projectDocsSsot.workspaceDocumentForSection('charter');
+        const r = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'x', baseSha256: 'absent' }, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.code, 'SSOT_PATH_ESCAPES_ROOT');
+        assert.equal(fs.readFileSync(path.join(outsideDir, 'sentinel.md'), 'utf8'), 'must-not-be-read-or-replaced');
+      });
+
+      it('a file at exactly the byte ceiling is read in full; one byte over refuses -- proving the bound is enforced on the actual bytes read, not a cached stat', async () => {
+        const project = freshProjectDir('exact-ceiling-read');
+        const exact = Buffer.alloc(projectDocsSsot.MAX_WORKSPACE_TARGET_READ_BYTES, 'e');
+        fs.mkdirSync(path.join(project.path, '.tangleclaw'), { recursive: true });
+        const doc = projectDocsSsot.workspaceDocumentForSection('reports');
+        fs.mkdirSync(path.dirname(path.join(project.path, doc.path)), { recursive: true });
+        fs.writeFileSync(path.join(project.path, doc.path), exact);
+        const ok = await projectDocsSsot.publishWorkspaceDocument(project, doc, { content: 'new', baseSha256: sha256(exact) }, {});
+        assert.equal(ok.status, 200, JSON.stringify(ok));
+
+        const project2 = freshProjectDir('over-ceiling-read');
+        const over = Buffer.alloc(projectDocsSsot.MAX_WORKSPACE_TARGET_READ_BYTES + 1, 'e');
+        const doc2 = projectDocsSsot.workspaceDocumentForSection('reports');
+        fs.mkdirSync(path.dirname(path.join(project2.path, doc2.path)), { recursive: true });
+        fs.writeFileSync(path.join(project2.path, doc2.path), over);
+        const refused = await projectDocsSsot.publishWorkspaceDocument(project2, doc2, { content: 'new', baseSha256: sha256(over) }, {});
+        assert.equal(refused.status, 409);
+        assert.equal(refused.code, 'SSOT_TARGET_TOO_LARGE');
       });
     });
   });
