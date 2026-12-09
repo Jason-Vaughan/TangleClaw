@@ -6651,6 +6651,11 @@ require('./lib/routes/wrap').register({ controlRefused, controlJobSubject, coord
 // `controlRefused` is the one server.js helper its publish handler needs.
 require('./lib/routes/ssot-docs').register({ controlRefused });
 
+// #3582: a fleet delegate's publish surface for the five fixed workspace
+// artifacts, mount only (Pattern A, mirroring the ssot-docs call directly
+// above) -- lib/routes/ssot-docs.js itself stays untouched.
+require('./lib/routes/workspace-publish').register({ controlRefused });
+
 // ── CC-5: operator-facing cross-session continuity search ──
 // These read the per-project continuity store (changelog + wrap summaries +
 // cold transcripts), distinct from GET /api/sessions/:project/history (lib/routes/sessions.js), which
@@ -8599,6 +8604,19 @@ async function handleRequest(req, res) {
   // caller is signed in, and the route it posts to says why a code cannot help.
   if (dispatchMethod === 'GET' && pathname === '/recover') {
     return _serveAuthPage(res, 200, 'recover.html');
+  }
+  // #3582: GET /ssot/:project/:docId is a plain navigational redirect, not a
+  // JSON API call, so PM's own ruling puts it outside /api/ (mirroring how
+  // /login and /recover above are also reached before the /api/ block).
+  // Dispatched through the SAME matchRoute() registry
+  // lib/routes/workspace-publish.js's register() already added it to below
+  // -- no new route-matching logic here, mount only. req.tcSession/
+  // tcGateState/tcGateActive are already set above, so the route's own
+  // sharedDocsAccess-based authority check runs exactly as it would for any
+  // other request.
+  if (dispatchMethod === 'GET' && pathname.startsWith('/ssot/')) {
+    const matchedSsotRedirect = matchRoute('GET', pathname);
+    if (matchedSsotRedirect) return matchedSsotRedirect.handler(req, res, matchedSsotRedirect.params);
   }
 
   // External GitHub webhook ingress (#2990): handled before the generic

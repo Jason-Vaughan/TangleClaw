@@ -74,8 +74,21 @@
     } catch {
       tab = null;
     }
+    // #3582: an optional `&doc=<docId>` names the Docs tab's own document to
+    // open directly on (a deep link to one workspace-published artifact),
+    // kept only alongside `tab=docs` — a `doc=` on any other tab, or on none,
+    // is meaningless and dropped, so every route without one still reads
+    // exactly as before.
+    const docMatch = q === -1 ? null : /(?:^|&)doc=([^&]*)/.exec(raw.slice(q + 1));
+    let doc = null;
+    try {
+      doc = docMatch ? decodeURIComponent(docMatch[1]) : null;
+    } catch {
+      doc = null;
+    }
     const route = parseRoutePath(q === -1 ? raw : raw.slice(0, q));
     if (route.view && tab && tab !== 'chat' && WORKSPACE_MODES.some((m) => m.key === tab)) route.tab = tab;
+    if (route.view && route.tab === 'docs' && doc) route.doc = doc;
     return route;
   }
 
@@ -128,7 +141,10 @@
     const base = routePathHash(route);
     // #3465: a workspace tab other than Chat rides along as `?tab=`.
     const tab = route.tab && route.tab !== 'chat' && WORKSPACE_MODES.some((m) => m.key === route.tab) ? route.tab : null;
-    return tab && base !== '#/' ? `${base}?tab=${encodeURIComponent(tab)}` : base;
+    if (!tab || base === '#/') return base;
+    // #3582: a Docs-tab document id rides along as `&doc=`, only alongside `tab=docs`.
+    const doc = tab === 'docs' && route.doc ? route.doc : null;
+    return doc ? `${base}?tab=${encodeURIComponent(tab)}&doc=${encodeURIComponent(doc)}` : `${base}?tab=${encodeURIComponent(tab)}`;
   }
 
   /**
@@ -9453,7 +9469,7 @@
       // to it. Reuses this same gen/activeProject guard pair (set just
       // above) before ever touching the DOM.
       if (mode === 'docs') {
-        await loadSsotDocsPanel(activeProject, gen);
+        await loadSsotDocsPanel(activeProject, gen, route0 && route0.doc);
         return;
       }
       // #3465: the active fleet's real group id goes first -- the route's
@@ -9522,9 +9538,16 @@
      * load, or the operator having since switched projects) never paints.
      * @param {{id: number}|null} project
      * @param {number} gen
+     * @param {string|null} [requestedDocId] - A `#3582` deep link's `&doc=`,
+     *   if any — seeds the selection the FIRST time this project's panel
+     *   loads, same priority {@link ssotActiveDocIdByProject}'s own
+     *   remembered selection already has over the manifest's first entry.
+     *   Ignored once a document has already been selected in-memory, and
+     *   silently ignored if it names no document in the manifest just
+     *   fetched (stale link, wrong project) — never an error.
      * @returns {Promise<void>}
      */
-    async function loadSsotDocsPanel(project, gen) {
+    async function loadSsotDocsPanel(project, gen, requestedDocId) {
       const sh = getShell();
       if (!sh || typeof sh.setWorkspacePanel !== 'function') return;
       if (!project) {
@@ -9549,6 +9572,15 @@
       const manifest = manifestData.manifest;
       const canPublish = !!manifestData.canPublish;
       const documents = (manifest && Array.isArray(manifest.documents)) ? manifest.documents : [];
+      // #3582: a deep link's requested document seeds the FIRST selection
+      // for this project only (never overrides an already-remembered one —
+      // the operator may since have navigated elsewhere in the same tab),
+      // and only when it actually names a document in the manifest just
+      // fetched; otherwise this is a silent no-op, same as any other stale
+      // or wrong-project link this panel already tolerates.
+      if (requestedDocId && !ssotActiveDocIdByProject.has(project.id) && documents.some((d) => d.id === requestedDocId)) {
+        ssotActiveDocIdByProject.set(project.id, requestedDocId);
+      }
       const activeId = ssotActiveDocIdByProject.get(project.id) || (documents[0] && documents[0].id) || null;
       ssotActiveDocIdByProject.set(project.id, activeId);
       await renderSsotDocsPanel(project, gen, manifest, canPublish, activeId);

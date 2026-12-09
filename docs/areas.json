@@ -228,6 +228,7 @@
         "lib/projects-async-io.js",
         "lib/project-*.js",
         "lib/routes/ssot-docs.js",
+        "lib/routes/workspace-publish.js",
         "lib/tcc-folders.js",
         "lib/tcc-workspace-migration.js",
         "lib/git-hooks.js",

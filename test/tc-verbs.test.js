@@ -2312,3 +2312,100 @@ describe('_autoStageBestEffort (#3347 R2)', () => {
     assert.match(result.error, /disk full/);
   });
 });
+
+describe('tc docs workspace-publish (#3582)', () => {
+  const docsVerb = VERB_ROSTER.find((v) => v.id === 'docs');
+
+  function ctxFor(argv, { postJson, readFile } = {}) {
+    return {
+      env: {}, argv,
+      getJson: async () => { throw new Error('workspace-publish must never GET'); },
+      postJson: postJson || (async () => { throw new Error('unexpected POST'); }),
+      readFile: readFile || (() => { throw new Error('unexpected read'); })
+    };
+  }
+
+  it('requires <project> and <section>', async () => {
+    const res = await docsVerb.run(ctxFor(['workspace-publish']));
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /needs <project> and <section>/);
+  });
+
+  it('refuses an unrecognized section', async () => {
+    const res = await docsVerb.run(ctxFor(['workspace-publish', 'Acme-Sibling', 'not-a-real-section', '--file', 'x.md', '--base', 'absent']));
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /section must be one of/);
+  });
+
+  it('requires --file', async () => {
+    const res = await docsVerb.run(ctxFor(['workspace-publish', 'Acme-Sibling', 'sprints', '--base', 'absent']));
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /--file is required/);
+  });
+
+  it('requires --base to be "absent" or an exact 64-hex-char digest', async () => {
+    const res = await docsVerb.run(ctxFor(['workspace-publish', 'Acme-Sibling', 'sprints', '--file', 'x.md', '--base', 'not-a-digest']));
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /--base is required/);
+  });
+
+  it('reads --file (resolved against ctx.cwd when relative) and POSTs to the exact literal route for the named section', async () => {
+    const calls = [];
+    const ctx = ctxFor(
+      ['workspace-publish', 'Acme-Sibling', 'charter', '--file', 'notes/charter.md', '--base', 'absent'],
+      {
+        readFile: (p) => { calls.push(['read', p]); return 'charter body'; },
+        postJson: async (p, body) => { calls.push(['post', p, body]); return { sha256: 'abc123', ssot: { docId: 'workspace-charter', manifestRevision: 2, deepLink: '#/projects/5?tab=docs&doc=workspace-charter' } }; }
+      }
+    );
+    ctx.cwd = '/repo/pane';
+    const res = await docsVerb.run(ctx);
+    assert.equal(res.code, 0);
+    assert.deepEqual(calls[0], ['read', '/repo/pane/notes/charter.md']);
+    assert.deepEqual(calls[1], ['post', '/api/projects/Acme-Sibling/workspace/charter/publish', { content: 'charter body', baseSha256: 'absent' }]);
+    assert.match(res.stdout, /workspace-charter/);
+    assert.match(res.stdout, /manifest revision 2/);
+    assert.match(res.stdout, /abc123/);
+    assert.match(res.stdout, /#\/projects\/5\?tab=docs&doc=workspace-charter/);
+  });
+
+  it('an absolute --file path is used as-is, never joined onto cwd', async () => {
+    const calls = [];
+    const ctx = ctxFor(
+      ['workspace-publish', 'Acme-Sibling', 'roadmap', '--file', '/tmp/roadmap.md', '--base', 'absent'],
+      { readFile: (p) => { calls.push(p); return 'x'; }, postJson: async () => ({ sha256: 'x', ssot: { docId: 'workspace-roadmap', manifestRevision: 1, deepLink: '#/x' } }) }
+    );
+    ctx.cwd = '/repo/pane';
+    await docsVerb.run(ctx);
+    assert.deepEqual(calls, ['/tmp/roadmap.md']);
+  });
+
+  it('a real server refusal (403/404/409) surfaces through to a non-zero exit, never swallowed', async () => {
+    const ctx = ctxFor(
+      ['workspace-publish', 'Acme-Sibling', 'kaizen', '--file', 'x.md', '--base', 'absent'],
+      {
+        readFile: () => 'x',
+        postJson: async () => { const err = new Error('refused'); err.status = 404; err.body = { code: 'NOT_FOUND', error: 'Not found' }; throw err; }
+      }
+    );
+    const res = await docsVerb.run(ctx);
+    assert.equal(res.code, 3);
+    assert.match(res.stderr, /\[NOT_FOUND\]/);
+  });
+
+  it('tc help --json lists workspace-publish as a structured docs subverb, satisfying subverbManifestParity', () => {
+    const { renderHelpManifest } = require('../lib/tc-verbs');
+    const manifest = JSON.parse(renderHelpManifest());
+    const docsEntry = manifest.find((v) => v.id === 'docs');
+    const sub = docsEntry.subverbs.find((s) => s.id === 'workspace-publish');
+    assert.ok(sub, 'workspace-publish must appear in docs\' structured subverb list');
+    assert.match(sub.syntax, /tc docs workspace-publish <project>/);
+    assert.ok(sub.authority && sub.statePreconditions && sub.exitRefusal, 'every A2070 field must be present, not just syntax');
+
+    const { subverbManifestParity } = require('../lib/operating-primer');
+    const parity = subverbManifestParity();
+    assert.deepEqual(parity.missing, []);
+    assert.deepEqual(parity.stale, []);
+    assert.deepEqual(parity.subverbMismatches, {}, 'docs is not in IMPLEMENTATION_SUBVERBS, so this must stay empty regardless of the new entry');
+  });
+});
