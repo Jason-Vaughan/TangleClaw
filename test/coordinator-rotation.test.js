@@ -791,8 +791,8 @@ describe('coordinator context rotation (#2032)', () => {
       });
       assert.equal(due.due, true, 'test setup: must actually be due');
       const granted = rotation.recordGovernedDeferral({
-        projectId: project.id, idempotencyKey: 'resume-supersede-defer-01', actor: 'project:test',
-        authority: 'autonomous-within-lease', reason: 'mid-rotation test fixture'
+        caller: { kind: 'project', projectId: project.id, launchId, actor: { principal: `project:${project.id}`, launchId } },
+        body: { projectId: project.id, idempotencyKey: 'resume-supersede-defer-01', reason: 'mid-rotation test fixture' }
       });
       assert.equal(granted.status, 201, JSON.stringify(granted.body));
       const deferralId = granted.body.deferral.deferralId;
