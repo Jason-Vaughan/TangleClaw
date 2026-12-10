@@ -7087,10 +7087,32 @@
   function memberActionsTriggerMarkup(indicatorsHtml, info, ctx) {
     const triggerId = `v6MemberActionsTrigger-${ctx.idSuffix}`;
     const popoverId = `v6MemberActionsPopover-${ctx.idSuffix}`;
-    return `<button type="button" id="${triggerId}" class="v6-member-actions-trigger" data-member-actions-trigger="${escapeHtml(ctx.memberKey)}"
+    // #3606: every style here is inline, not a new CSS rule (this car's
+    // named style file, public/v6-shell.css, does not exist, and
+    // public/style.css is outside its frozen scope) -- both measured as
+    // necessary by an isolated scratch-server browser check, not guessed:
+    // (1) a bare <button> keeps the UA's own padding/border, wider than
+    // the plain indicators span it replaces, which on its own already
+    // pushed the row's flex-shrinking name link to a narrow, word-wrapped
+    // column (`.v6-shell-member` is a flex row with several `flex-shrink:
+    // 0` siblings already in it, e.g. the lifecycle-state pill and the
+    // rename/settings/start icons -- already tight before this feature);
+    // reset to an inline-flex wrapper the same size as the span it wraps.
+    // (2) far worse: the open POPOVER itself is a sibling of this button,
+    // in the SAME flex row, by construction (`memberIndicatorsMarkup`'s
+    // return is inserted as one more direct child of `<li class="v6-
+    // shell-member">`) -- in normal flow it consumed real width in that
+    // row too, squeezing the name link down to single-character wrapping.
+    // Takes itself out of that flow entirely with `position: absolute`,
+    // anchored off this wrapper span (`position: relative`), the ordinary
+    // way a popover overlays rather than reflowing its own row.
+    const resetStyle = 'all:unset;cursor:pointer;display:inline-flex;align-items:center;';
+    return `<span style="position:relative;display:inline-flex;">`
+      + `<button type="button" id="${triggerId}" class="v6-member-actions-trigger" style="${resetStyle}" data-member-actions-trigger="${escapeHtml(ctx.memberKey)}"
         aria-haspopup="true" aria-expanded="${ctx.open ? 'true' : 'false'}" aria-controls="${popoverId}"
         aria-label="${escapeHtml(`Quick actions for ${ctx.role}`)}">${indicatorsHtml}</button>`
-      + (ctx.open ? memberActionsPopoverMarkup(info, ctx, popoverId) : '');
+      + (ctx.open ? memberActionsPopoverMarkup(info, ctx, popoverId) : '')
+      + `</span>`;
   }
 
   /**
@@ -7133,8 +7155,19 @@
         status.kind === 'pending' ? v6EllipsisLoadingMarkup(status.message) : escapeHtml(status.message)
       }</p>`
       : '';
-    return `<div id="${popoverId}" class="v6-member-actions-popover" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
-      <div class="v6-member-actions-list">${actions}</div>
+    // #3606: position:absolute (inline -- see memberActionsTriggerMarkup's
+    // own docblock) takes this out of the sidebar row's flex flow entirely,
+    // anchored off that function's relatively-positioned wrapper span.
+    // flex-direction:column stacks the action list, engine select and
+    // status vertically, which the row's own flex-row context would not
+    // give it for free; a sane min/max-width keeps it from either
+    // collapsing to its narrowest child or overrunning the sidebar.
+    const popoverStyle = 'position:absolute;top:100%;left:0;z-index:20;display:flex;flex-direction:column;'
+      + 'gap:4px;min-width:160px;max-width:min(320px,90vw);margin-top:4px;padding:6px;'
+      + 'background:var(--card-bg,#0d0d0d);border:1px solid var(--border,#333);border-radius:6px;'
+      + 'box-shadow:0 6px 18px rgba(0,0,0,0.35);';
+    return `<div id="${popoverId}" class="v6-member-actions-popover" style="${popoverStyle}" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
+      <div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
       ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role }, `Switch engine for ${role}`)}
       ${statusMarkup}
     </div>`;
@@ -12212,6 +12245,25 @@
       if (memberActionsOpenKey !== memberKey) return;
       const popover = doc.getElementById(`v6MemberActionsPopover-${idSuffix}`);
       if (popover) {
+        // #3606: the static `position:absolute` the markup ships is only a
+        // fallback (and what a test harness with no real layout engine
+        // sees) -- the real sidebar nav (`.v6-shell-sidebar`) scrolls
+        // (`overflow-y: auto`), which clips an absolutely-positioned
+        // descendant to ITS OWN box the moment the popover would render
+        // past it, same as any scrolling ancestor would (measured empty/
+        // invisible in an isolated scratch-server browser check). Escaping
+        // that needs real viewport coordinates, which only exist once this
+        // is on a real page -- a test's mini-dom elements have no
+        // `getBoundingClientRect`, so this is skipped there entirely and
+        // the static fallback above stands.
+        if (trigger && typeof trigger.getBoundingClientRect === 'function') {
+          const rect = trigger.getBoundingClientRect();
+          popover.style.position = 'fixed';
+          popover.style.top = `${rect.bottom + 4}px`;
+          popover.style.left = `${rect.left}px`;
+          popover.style.right = 'auto';
+          popover.style.marginTop = '0';
+        }
         popover.addEventListener('click', stop);
         popover.addEventListener('keydown', (evt) => {
           if (!evt || (evt.key !== 'Escape' && evt.key !== 'Esc')) return;
