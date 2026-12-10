@@ -770,6 +770,7 @@
     "test/launch-kickoff.test.js",
     "test/launch-mode-settings.test.js",
     "test/launch-preflight-evaluation-failure.test.js",
+    "test/launch-preflight-fleet-health.test.js",
     "test/launch-ready.test.js",
     "test/launch-reconciliation-readback.test.js",
     "test/launch-recovery-batch-read.test.js",
