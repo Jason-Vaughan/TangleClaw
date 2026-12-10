@@ -860,6 +860,19 @@ describe('gate() — overdue-refresh dispatch fence (#3604, Ruling A3604-1/A3604
     const refusal = rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' });
     assert.equal(refusal.body.code, 'COORDINATOR_REFRESH_DUE', 'a stale, prior rotation must not be read as lifting a later due decision');
   });
+
+  it('isRefreshFenced agrees with gate(): true while due with no deferral, false once granted, and never throws', async () => {
+    await dueProject(Date.parse(START));
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), true);
+    rotation.recordGovernedDeferral({
+      projectId: PM_PROJECT, idempotencyKey: 'defer-key-isfenced01', actor: 'project:test', authority: 'autonomous-within-lease', reason: 'ok'
+    });
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), false);
+    assert.equal(rotation.isRefreshFenced(ARCHITECT_PROJECT), false, 'an unrelated, never-due project is never fenced');
+    store.close();
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), false, 'fails safe (not fenced), never throws, when the store is unavailable');
+    store.init();
+  });
 });
 
 describe('recordGovernedDeferral — the fence\'s one escape valve (#3604, Ruling A3604-1 #4, A3604-2)', () => {

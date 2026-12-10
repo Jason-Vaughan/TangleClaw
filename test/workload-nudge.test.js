@@ -349,6 +349,23 @@ describe('workload nudge monitor (#2262)', () => {
       assert.equal(verdict(l), 'nudged', 'and it is nudged once the hold is released');
     });
 
+    it('refresh-fenced: a lane whose project is fenced for an overdue governed refresh is not typed into (#3604)', () => {
+      const l = expiredLane();
+      const composed = nudge._internal.laneContext;
+      nudge._internal.laneContext = (...args) => {
+        const ctx = composed(...args);
+        return { ...ctx, lane: { ...ctx.lane, refreshFenced: true } };
+      };
+      try {
+        assert.equal(verdict(l), 'refresh-fenced');
+        assert.deepEqual(typed, []);
+        assert.deepEqual(facts(l), []);
+      } finally {
+        nudge._internal.laneContext = composed;
+      }
+      assert.equal(verdict(l), 'nudged', 'and it is nudged once the fence lifts');
+    });
+
     it('startup-dialog: the pane writer refused a pane showing a startup dialog, and nothing is recorded', () => {
       const l = expiredLane();
       injectResult = { ok: false, error: 'a startup dialog is up', startupDialog: { code: 'trust', label: 'Trust', meaning: 'm' } };
@@ -977,6 +994,24 @@ describe('workload nudge monitor (#2262)', () => {
           };
           assert.equal(verdict(l, T0 + 42 * MIN), 'lane-held', availability);
         }
+        await nudge.settled();
+        assert.deepEqual(sent, []);
+        assert.deepEqual(kinds(l), ['nudged/-']);
+        nudge._internal.laneContext = composed;
+        assert.equal(verdict(l, T0 + 43 * MIN), 'escalation-sending');
+        await nudge.settled();
+        assert.equal(sent.length, 1);
+      });
+
+      it('a lane nudged and then refresh-fenced is not escalated until the fence lifts (#3604)', async () => {
+        const { l } = coordinated();
+        verdict(l);
+        const composed = nudge._internal.laneContext;
+        nudge._internal.laneContext = (...args) => {
+          const ctx = composed(...args);
+          return { ...ctx, lane: { ...ctx.lane, refreshFenced: true } };
+        };
+        assert.equal(verdict(l, T0 + 42 * MIN), 'refresh-fenced');
         await nudge.settled();
         assert.deepEqual(sent, []);
         assert.deepEqual(kinds(l), ['nudged/-']);
