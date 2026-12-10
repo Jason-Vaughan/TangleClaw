@@ -1020,9 +1020,13 @@ describe('the folder hold, the settling hold and the pane refusals act in that o
     assert.deepEqual(out, { injected: 1, holds: [ASKING, 'engine-thread-settling', 'pane-turn-in-flight', 'engine-thread-busy', 'engine-thread-settling', 'pane-writing'] });
   });
 
-  it('an idle answer after an unknown one does not start it again: only a turn seen busy does', async () => {
+  // #3621 PRR-B BLOCKING: an `unknown` gap says nothing about whether a turn
+  // ran during it, so an idle answer right after one is a FRESH idle claim
+  // -- it starts the settling hold again, same as a busy-then-idle turn end,
+  // rather than silently extending whatever idle streak preceded the gap.
+  it('an idle answer after an unknown one starts the settling hold again, same as after a busy one', async () => {
     const out = await idleThenIdle({ channel: 'present', state: 'unknown', reasonCode: 'thread-ambiguous' });
-    assert.deepEqual(out, { injected: 1, holds: [ASKING, 'engine-thread-settling', 'pane-turn-in-flight', 'engine-thread-unknown', 'pane-writing'] });
+    assert.deepEqual(out, { injected: 1, holds: [ASKING, 'engine-thread-settling', 'pane-turn-in-flight', 'engine-thread-unknown', 'engine-thread-settling', 'pane-writing'] });
   });
 });
 
@@ -1158,6 +1162,34 @@ describe('the known-unsafe list is one opening screen with nothing to refuse it,
         const out = await timeline(pane.lines, answers, answers.length);
         assert.ok(out.holds.includes('pane-turn-in-flight'), `genuinely held as turn-in-flight first: ${out.holds}`);
         assert.equal(out.injected, 1, `the stale hold self-clears and nudges exactly once: ${out.holds}`);
+      });
+    });
+
+    // #3621 PRR-B BLOCKING, required regression: the measured hole's own
+    // fix (TURN_IN_FLIGHT_STALE_AFTER_MS) must not be defeated by a stale
+    // pre-gap `engineIdleSince` timestamp surviving an `unknown` gap longer
+    // than the stale-after threshold itself -- the escape needs a FULL,
+    // CONTINUOUS known-idle period measured from a fresh restart, never
+    // idle time that merely elapsed on the wall clock while the channel
+    // was ambiguous.
+    it(`codex-cli ${cliVersion}: #3621 PRR-B -- an unknown gap longer than TURN_IN_FLIGHT_STALE_AFTER_MS does not let the stale escape fire on the very next idle read`, async () => {
+      await withGate(async () => {
+        const gapTicks = Math.ceil(wake.TURN_IN_FLIGHT_STALE_AFTER_MS / INTERVAL_MS) + 2;
+        const answers = [
+          { ...IDLE, version: cliVersion },
+          ...Array(gapTicks).fill({ channel: 'present', state: 'unknown', reasonCode: 'thread-ambiguous' }),
+          { ...IDLE, version: cliVersion }
+        ];
+        const out = await timeline(pane.lines, answers, answers.length);
+        // The one idle read right after the long unknown gap must still be
+        // held (the restarted settling hold has not even elapsed yet, let
+        // alone a full 5-minute known-idle period) -- never excused by the
+        // gap's own elapsed wall-clock time.
+        assert.equal(out.injected, 0, `no nudge until a fresh, continuous settling + idle streak actually elapses: ${out.holds}`);
+        assert.ok(
+          out.holds.includes('pane-turn-in-flight') || out.holds.includes('engine-thread-settling'),
+          `held as turn-in-flight or settling, never excused on the gap's elapsed time alone: ${out.holds}`
+        );
       });
     });
   }
