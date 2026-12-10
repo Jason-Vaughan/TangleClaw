@@ -53,6 +53,43 @@ describe('buildOperatingPrimer — role parity against the live VERB_ROSTER', ()
     });
   }
 
+  // #3630, Arc Ruling R2.4 (Charter R2.4): a compact runtime string replaced
+  // the original 632-char draft, which grew lib/sessions.js's shared
+  // priority-0 budget tier enough to squeeze the ecosystem primer out under
+  // ordinary budgets (test/sessions-prime-prompt.test.js). This pins the
+  // 160-200 JS-character window the Charter sets and all four semantics the
+  // ruling requires the compacted text to still carry, independent of exact
+  // wording.
+  describe('NO_INTERACTIVE_MENU_NOTE (#3630, Arc Ruling R2.4) — compact, but carries every required semantic', () => {
+    it('falls within the Charter R2.4 160-200 JS-character window', () => {
+      assert.ok(
+        NO_INTERACTIVE_MENU_NOTE.length >= 160 && NO_INTERACTIVE_MENU_NOTE.length <= 200,
+        `NO_INTERACTIVE_MENU_NOTE is ${NO_INTERACTIVE_MENU_NOTE.length} chars, outside Charter R2.4's 160-200 window`
+      );
+    });
+
+    it('still prohibits an autonomous lane from opening an interactive menu, naming AskUserQuestion', () => {
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /autonomous/i);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /AskUserQuestion/);
+    });
+
+    it('still routes scope/sequencing questions to the Architect or PM via tc message send', () => {
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /Architect/);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /PM/);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /`tc message send`/);
+    });
+
+    it('still routes a genuine Operator-only blocker through tc decision ask', () => {
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /Operator-only/);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /`tc decision ask`/);
+    });
+
+    it('still forbids auto-answering or bypassing an Operator-only prompt', () => {
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /never auto-answer|auto-answered/i);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /bypass/i);
+    });
+  });
+
   it('refuses an unknown role rather than building a silently empty primer', () => {
     assert.throws(() => buildOperatingPrimer('not-a-role'), /unknown role/);
   });

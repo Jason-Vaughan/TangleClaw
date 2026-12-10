@@ -42,7 +42,7 @@ New or unattested launch: `tc start next`. Already-attested session after `/clea
 
 An API-unreachable result (exit 2, `API_UNREACHABLE_FROM_CONTEXT`) is not proof the TangleClaw server is down -- a managed sandbox can block localhost even while the host service is healthy. Say so and stop; do not report an outage from this alone.
 
-An autonomous fleet lane never opens an interactive terminal selection menu (Claude Code's own `AskUserQuestion` widget included): it runs headless, and a menu blocks headless input delivery with nothing able to clear it but a human finding the exact pane. A scope, sequencing, or re-scoping question goes to the Architect or PM over Medusa (`tc message send`). A genuine Operator-only blocker (OAuth/credential scopes, a destructive or charter-level decision) goes through `tc decision ask`, so it surfaces in the UI and notifies coordinators. Never auto-answer or silently bypass an Operator-only prompt to route around this rule.
+No interactive menu (incl. AskUserQuestion) in autonomous lanes. Scope/sequencing -> Architect/PM via `tc message send`; Operator-only blockers -> `tc decision ask`, never auto-answered/bypassed.
 
 ## Verbs
 
