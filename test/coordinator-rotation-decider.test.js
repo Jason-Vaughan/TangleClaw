@@ -39,11 +39,11 @@ let ARCHITECT_PROJECT = null;
  * @param {{receiptState?: string, receiptAgeMs?: number, nowMs: number}} opts
  * @returns {{session: object, launchId: string}}
  */
-function startDeciderSession(projectId, { receiptState = 'working', receiptAgeMs = MINUTE, nowMs }) {
+function startDeciderSession(projectId, { receiptState = 'working', receiptAgeMs = MINUTE, nowMs, engineId = 'codex' }) {
   const launchId = `launch-${projectId}-${Math.floor(Math.random() * 1e9)}`;
   const session = store.sessions.start({
     projectId,
-    engineId: 'codex',
+    engineId,
     tmuxSession: `test-tmux-${projectId}-${Math.floor(Math.random() * 1e9)}`,
     launchSequence: {
       launchId, pageBudget: 0, applicability: 'not-applicable',
@@ -57,6 +57,15 @@ function startDeciderSession(projectId, { receiptState = 'working', receiptAgeMs
     refs_json: '{"issues":[],"prs":[],"tasks":[]}', branch: null, head_sha: null, source: 'tc-cli', received_at: receivedAt
   }, { minIntervalMs: 0, nowMs });
   return { session, launchId };
+}
+
+/** Give a test session an explicit active startup-control adapter. */
+function bindCoordinatorAdapter(session, adapter) {
+  const sequence = store.launchSequences.getBySession(session.id);
+  assert.ok(sequence, 'test session has its launch sequence');
+  return store.startupControlChannels.open({
+    sessionId: session.id, sequenceId: sequence.id, engineId: session.engineId, adapter, adapterState: {}
+  });
 }
 
 /**
@@ -696,6 +705,40 @@ describe('checkGovernedRefreshDue — recovery', () => {
     assert.notEqual(renewed.request.decisionId, firstDecisionId, 'a fresh episode, not the superseded one');
     assert.equal(renewed.request.state, decisionRouting.STATES.WAITING_DECISION, 'the renewed alert is actually live');
   });
+
+  it('recovers a prior-launch no-audit row only for a non-rebindable adapter, with an explicit rationale', async () => {
+    const nowMs = Date.parse(START);
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    const old = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'antigravity' });
+    bindCoordinatorAdapter(old.session, 'antigravity');
+    const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => '| 8% left' }));
+    assert.equal(fired.due, true);
+
+    store.sessions.kill(old.session.id);
+    const current = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'antigravity' });
+    bindCoordinatorAdapter(current.session, 'antigravity');
+    const recovered = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => '| 50% left' }));
+    assert.equal(recovered.due, false);
+
+    const row = decisionRouting.getDecisionRequest(fired.request.decisionId);
+    assert.equal(row.state, decisionRouting.STATES.SUPERSEDED);
+    assert.match(row.auditRationale, /governed-refresh-recovered.*prior launch.*antigravity/i);
+  });
+
+  it('does not apply legacy fresh-session cleanup to Codex', async () => {
+    const nowMs = Date.parse(START);
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    const old = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+    store.sessions.kill(old.session.id);
+
+    const current = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 50% left' }));
+    const row = decisionRouting.getDecisionRequest(fired.request.decisionId);
+    assert.equal(row.state, decisionRouting.STATES.SUPERSEDED);
+    assert.equal(row.auditRationale, null, 'Codex stale-launch evidence stays fail-closed without a governed rotation');
+    assert.ok(current.session.id !== old.session.id);
+  });
 });
 
 describe('checkLifecycleDecisionOverdue — #3604 item 9, "do not rely only on child-to-coordinator nudges"', () => {
@@ -732,6 +775,41 @@ describe('checkLifecycleDecisionOverdue — #3604 item 9, "do not rely only on c
     assert.equal(result.fired, false);
     assert.equal(result.recovered, false);
     assert.equal(result.reason, 'not-due');
+  });
+
+  it('does not escalate a non-rebindable refresh advisory, and recovers an existing stale escalation with rationale', async () => {
+    const nowMs = Date.parse(START);
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    const advisorySession = startDeciderSession(PM_PROJECT, {
+      receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'antigravity'
+    });
+    bindCoordinatorAdapter(advisorySession.session, 'antigravity');
+    const advisory = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => '| 8% left' }));
+    const noEscalation = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(Date.parse(advisory.request.createdAt) + BOUND_MS + MINUTE).toISOString()
+    }));
+    assert.equal(noEscalation.fired, false);
+    assert.equal(noEscalation.reason, 'not-actionable');
+
+    store.sessions.kill(advisorySession.session.id);
+    const codex = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    const hardDue = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+    const escalated = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(Date.parse(hardDue.request.createdAt) + BOUND_MS + MINUTE).toISOString()
+    }));
+    assert.equal(escalated.fired, true);
+
+    store.sessions.kill(codex.session.id);
+    const replacement = startDeciderSession(PM_PROJECT, {
+      receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'antigravity'
+    });
+    bindCoordinatorAdapter(replacement.session, 'antigravity');
+    const recovered = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps());
+    assert.equal(recovered.fired, false);
+    assert.equal(recovered.recovered, true);
+    const escalation = decisionRouting.getDecisionRequest(escalated.request.decisionId);
+    assert.equal(escalation.state, decisionRouting.STATES.SUPERSEDED);
+    assert.match(escalation.auditRationale, /lifecycle-decision-recovered.*non-actionable hard-fence obligation/);
   });
 
   it('due, but still within the policy bound: not fired, "within-bound"', async () => {
@@ -902,12 +980,13 @@ describe('gate() — overdue-refresh dispatch fence (#3604, Ruling A3604-1/A3604
    * @param {number} nowMs
    * @returns {Promise<{session: object, launchId: string, decisionId: string, decisionCreatedAtMs: number}>}
    */
-  async function dueProject(nowMs) {
+  async function dueProject(nowMs, { engineId = 'codex', adapter = null } = {}) {
     store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
-    const { session, launchId } = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
-    const due = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+    const { session, launchId } = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId });
+    if (adapter) bindCoordinatorAdapter(session, adapter);
+    const due = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => (engineId === 'codex' ? 'Context 8% left' : '| 8% left') }));
     assert.equal(due.due, true, 'test setup: the project must actually be due');
-    return { session, launchId, decisionId: due.request.decisionId, decisionCreatedAtMs: Date.parse(due.request.createdAt) };
+    return { session, launchId, decisionId: due.request.decisionId, decisionCreatedAtMs: Date.parse(due.request.createdAt), request: due.request };
   }
 
   const access = (launchId) => ({ kind: 'project', projectId: PM_PROJECT, sessionId: 0, launchId });
@@ -918,6 +997,18 @@ describe('gate() — overdue-refresh dispatch fence (#3604, Ruling A3604-1/A3604
     const refusal = rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' });
     assert.equal(refusal.body.code, 'COORDINATOR_REFRESH_DUE');
     assert.equal(refusal.status, 409);
+  });
+
+  it('keeps a durable advisory for a non-rebindable adapter while admitting ordinary dispatch', async () => {
+    const { launchId, session } = await dueProject(Date.parse(START), { engineId: 'antigravity', adapter: 'antigravity' });
+    const refusal = rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' });
+    assert.equal(refusal, null);
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), false);
+    const visible = decisionRouting.listDecisionRequestsForProject(PM_PROJECT)
+      .find((r) => r.gate === 'governed-refresh-due');
+    assert.ok(visible, 'the durable refresh advisory remains visible');
+    assert.equal(visible.state, decisionRouting.STATES.WAITING_DECISION);
+    assert.equal(store.startupControlChannels.getOpenBySession(session.id).adapter, 'antigravity');
   });
 
   it('is a no-op (returns null) when the project is not due at all', () => {
@@ -985,6 +1076,30 @@ describe('gate() — overdue-refresh dispatch fence (#3604, Ruling A3604-1/A3604
     });
     assert.equal(granted.status, 201, JSON.stringify(granted.body));
     assert.equal(rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' }), null);
+  });
+
+  it('Dashboard Defer keeps the Codex fence and one episode until an observed not-due transition', async () => {
+    const { launchId, request } = await dueProject(Date.parse(START));
+    const answered = decisionRouting.answerDecisionRequest(request.decisionId, {
+      answer: 'Defer — not yet at a clean boundary', answeredBySurface: 'operator', answeredByActor: 'operator',
+      expectedPromptDigest: request.promptDigest
+    });
+    assert.equal(answered.ok, true);
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), true);
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' }).body.code,
+      'COORDINATOR_REFRESH_DUE', 'the answered choice is not a hard-fence lift');
+
+    const stillDue = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+    assert.equal(stillDue.request.decisionId, request.decisionId, 'the answered choice replays the same logical episode');
+    assert.equal(stillDue.request.idemKey.endsWith(':ep2'), false, 'due does not mint a second episode');
+
+    const recovered = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 50% left' }));
+    assert.equal(recovered.due, false);
+    assert.match(decisionRouting.getDecisionRequest(request.decisionId).auditRationale, /governed-refresh-recovered/);
+    const renewed = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+    assert.equal(renewed.due, true);
+    assert.match(renewed.request.idemKey, /:ep2$/);
+    assert.notEqual(renewed.request.decisionId, request.decisionId);
   });
 
   it('an auto-superseded due decision (coordinator exited, no governed rotation) keeps the fence CLOSED (PRR-B BLOCKING, #3604)', async () => {
