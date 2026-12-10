@@ -1281,6 +1281,31 @@ describe('POST /api/sessions/:project/finalize (#2027)', () => {
       assert.equal(ok.status, 200, JSON.stringify(ok.data));
     });
 
+    it('a sibling registered project sharing this clone is never attributed, even dirty (#3611)', async () => {
+      const lane = launched('wt-sibling');
+      await receipt(lane);
+      const siblingPath = fs.realpathSync(tmpDir) + `/${lane.project.name}-sibling-wt`;
+      git(lane.dir, ['worktree', 'add', '-q', '-b', 'feat/sibling', siblingPath]);
+      store.projects.create({ name: `${lane.project.name}-sibling`, path: siblingPath, engine: 'claude' });
+      // Dirty AFTER registration — this is the sibling lane's own work, made
+      // in its own checkout, not this clean lane's.
+      fs.writeFileSync(path.join(siblingPath, 'sibling-work.txt'), 'not mine\n');
+      const r = await finalize(lane, lane.headers);
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+    });
+
+    it('a linked worktree deleted without `git worktree remove` does not block finalize — a stale administrative record, not unknown target-owned work (#3611)', async () => {
+      const lane = launched('wt-stale');
+      await receipt(lane);
+      const wt = fs.realpathSync(tmpDir) + `/${lane.project.name}-stale-wt`;
+      git(lane.dir, ['worktree', 'add', '-q', '-b', 'feat/stale', wt]);
+      // Removed directly, the way a scratch worktree under /private/tmp can
+      // vanish without `git worktree remove` (the TA-Setup repro).
+      fs.rmSync(wt, { recursive: true, force: true });
+      const r = await finalize(lane, lane.headers);
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+    });
+
     /**
      * A launched lane with a pushed `origin/main` and a live pane, and a
      * detached linked worktree made from the fetched main: the clean worktree

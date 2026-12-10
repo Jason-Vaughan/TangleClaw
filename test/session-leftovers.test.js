@@ -473,6 +473,130 @@ describe('session leftovers (#1544)', () => {
     });
   });
 
+  describe('worktree attribution, strict mode (#3611)', () => {
+    const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+    /**
+     * A repository with one commit, no remote (strict mode's `fetch --all`
+     * and `--not --remotes` both tolerate having none).
+     * @returns {string} The repo's real path
+     */
+    function realRepo() {
+      const repo = fs.realpathSync(project.path);
+      initRepo(repo, ['-b', 'main']);
+      git(repo, 'config', 'user.email', 't@example.com');
+      git(repo, 'config', 'user.name', 'T');
+      git(repo, 'config', 'commit.gpgsign', 'false');
+      fs.writeFileSync(path.join(repo, 'tracked.txt'), 'one\n');
+      git(repo, 'add', '.');
+      // An explicit past commit date, not "now": `_workElsewhere`'s
+      // `--since-as-filter` compares against the session's `startedAt` at
+      // SECOND resolution, and a commit made in the same wall-clock second
+      // as the session start can land on either side of that boundary —
+      // which silently made this suite's whole worktree-attribution block
+      // read `unpushedOnBranches: 1` and `state: 'left-work'` regardless of
+      // the worktree logic under test.
+      execFileSync('git', ['commit', '-q', '-m', 'first'], {
+        cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z' }
+      });
+      return repo;
+    }
+
+    /**
+     * An active (not ended) session with a real launch baseline captured
+     * from `repo` right now.
+     * @param {string} repo
+     * @returns {object} The session
+     */
+    function liveSessionOn(repo) {
+      return sessionThat('active', launchBaseline.capture(repo));
+    }
+
+    it('a sibling project sharing this clone is reported separately and never attributed, even dirty', async () => {
+      const repo = realRepo();
+      const base = path.dirname(repo);
+      const siblingDir = path.join(base, 'sibling-b');
+      git(repo, 'worktree', 'add', '-q', '-b', 'sib-b', siblingDir);
+      const siblingPath = fs.realpathSync(siblingDir);
+      store.projects.create({ name: `leftovers-sib-${seq}`, path: siblingPath, engine: 'claude' });
+      const session = liveSessionOn(repo);
+      // Dirty AFTER the baseline capture — this is the sibling's own work,
+      // made in another lane's checkout, not this session's.
+      fs.writeFileSync(path.join(siblingPath, 'sibling-work.txt'), 'not mine\n');
+
+      const a = await leftovers.probe(project, session, null, { strict: true });
+      assert.equal(a.state, 'clean', JSON.stringify(a));
+      assert.deepEqual(a.changedWorktrees, []);
+      assert.deepEqual(a.siblingWorktrees, [siblingPath]);
+    });
+
+    it('two sibling worktrees, only one dirty: both are excluded from attribution, both reported', async () => {
+      const repo = realRepo();
+      const base = path.dirname(repo);
+      const mk = (name, branch) => { const d = path.join(base, name); git(repo, 'worktree', 'add', '-q', '-b', branch, d); return fs.realpathSync(d); };
+      const sibA = mk('sibling-a', 'sib-a');
+      const sibB = mk('sibling-b2', 'sib-b2');
+      store.projects.create({ name: `leftovers-siba-${seq}`, path: sibA, engine: 'claude' });
+      store.projects.create({ name: `leftovers-sibb-${seq}`, path: sibB, engine: 'claude' });
+      const session = liveSessionOn(repo);
+      fs.writeFileSync(path.join(sibA, 'dirty.txt'), 'x\n');
+      // sibB stays clean.
+
+      const a = await leftovers.probe(project, session, null, { strict: true });
+      assert.equal(a.state, 'clean', JSON.stringify(a));
+      assert.deepEqual(a.changedWorktrees, []);
+      assert.deepEqual(a.siblingWorktrees.sort(), [sibA, sibB].sort());
+    });
+
+    it('a linked worktree deleted without `git worktree remove` is a stale administrative record, not unknown target-owned work', async () => {
+      const repo = realRepo();
+      const base = path.dirname(repo);
+      const tempDir = path.join(base, 'temp-scratch');
+      git(repo, 'worktree', 'add', '-q', '-b', 'tmp-scratch', tempDir);
+      const session = liveSessionOn(repo);
+      // Removed the filesystem directory directly, the way a scratch worktree
+      // under /private/tmp can vanish without `git worktree remove` (#3611).
+      fs.rmSync(tempDir, { recursive: true, force: true });
+
+      const a = await leftovers.probe(project, session, null, { strict: true });
+      assert.equal(a.state, 'clean', JSON.stringify(a));
+      assert.deepEqual(a.changedWorktrees, []);
+      assert.deepEqual(a.staleWorktrees, [tempDir]);
+    });
+
+    it('TangleClaw-owned generated state inside an attributable worktree does not count as changed work', async () => {
+      const repo = realRepo();
+      const base = path.dirname(repo);
+      const ownWt = path.join(base, 'own-worktree');
+      git(repo, 'worktree', 'add', '-q', '-b', 'own-branch', ownWt);
+      const session = liveSessionOn(repo);
+      // Not a sibling project, not stale — attributable to this session — but
+      // the only thing that changed inside it is TangleClaw's own state.
+      fs.mkdirSync(path.join(ownWt, '.tangleclaw', 'continuity'), { recursive: true });
+      fs.writeFileSync(path.join(ownWt, '.tangleclaw', 'continuity', 'x.json'), '{}\n');
+
+      const a = await leftovers.probe(project, session, null, { strict: true });
+      assert.equal(a.state, 'clean', JSON.stringify(a));
+      assert.deepEqual(a.changedWorktrees, []);
+      assert.deepEqual(a.staleWorktrees, []);
+      assert.deepEqual(a.siblingWorktrees, []);
+    });
+
+    it('a real (non-TC-owned) change inside an attributable worktree still counts as this session\'s work', async () => {
+      const repo = realRepo();
+      const base = path.dirname(repo);
+      const ownWt = path.join(base, 'own-worktree-2');
+      git(repo, 'worktree', 'add', '-q', '-b', 'own-branch-2', ownWt);
+      const session = liveSessionOn(repo);
+      fs.writeFileSync(path.join(ownWt, 'real-work.txt'), 'this is mine\n');
+
+      const a = await leftovers.probe(project, session, null, { strict: true });
+      assert.equal(a.state, 'left-work', JSON.stringify(a));
+      assert.deepEqual(a.changedWorktrees, [fs.realpathSync(ownWt)]);
+    });
+  });
+
   describe('MAX_CONCURRENT_PROBES caps background refreshes across many projects (#2948)', () => {
     it('never runs more probes at once than the cap, across many killed-session projects', async () => {
       const projectCount = leftovers.MAX_CONCURRENT_PROBES + 3;
