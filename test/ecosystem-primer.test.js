@@ -162,7 +162,7 @@ describe('lib/ecosystem-primer (#1122)', () => {
       // needs primed.
       assert.deepEqual(
         verbsFor('unprimed', { switches: ['bridge-candidates'] }).map((v) => v.id),
-        ['help', 'queue', 'check', 'fleet', 'decision', 'merge-gate', 'roadmap', 'kaizen', 'usage', 'model', 'capture']
+        ['help', 'chunk-boundary', 'queue', 'check', 'fleet', 'decision', 'merge-gate', 'roadmap', 'kaizen', 'usage', 'model', 'capture']
       );
       assert.ok(!verbsFor('pane', { switches: ['bridge-candidates'] }).some((v) => v.id === 'queue'));
       // The line itself follows only the switches it is handed. With none it

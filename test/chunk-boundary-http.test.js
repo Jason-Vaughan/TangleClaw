@@ -119,6 +119,25 @@ describe('handleGetReceiptForChunk', () => {
   });
 });
 
+describe('handleReconcileLegacy', () => {
+  it('rejects narrative evidence fields and maps the refusal to a client error', () => {
+    const result = cbHttp.handleReconcileLegacy({
+      assignmentId: 'asg-1', train: 'v5.64.0', report: 'the wrap was complete'
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'CHUNK_BOUNDARY_NARRATIVE_EVIDENCE_REFUSED');
+    assert.equal(cbHttp.reconciliationStatus(result), 400);
+  });
+
+  it('maps missing target assignments to conflict after the verified caller context is supplied', () => {
+    const result = cbHttp.handleReconcileLegacy(
+      { assignmentId: 'asg-1', train: 'v5.64.0' }, { callerCoordinatorProjectId: project.id }
+    );
+    assert.equal(result.ok, false);
+    assert.equal(cbHttp.reconciliationStatus(result), 409);
+  });
+});
+
 describe('the transition handlers drive the real state machine', () => {
   it('handleMarkReadyToClear -> handleRecordClearIntent -> handleRecordClearOutcome -> handleAcknowledgeReadyAfterClear reaches ready_after_clear', () => {
     const created = cbHttp.handleCreateReceipt(validInput());
