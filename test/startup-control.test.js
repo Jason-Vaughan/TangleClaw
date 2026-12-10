@@ -377,45 +377,37 @@ describe('startupControl resolve', () => {
     }
   });
 
-  it('the codex profile is supported on its exact verified versions, or the fully-probed 0.174.0-0.175.0 span between them (#3583, PRR-A correction)', () => {
+  it('the codex profile is supported ONLY on its three exact, independently-probed versions (#3583, Architect Ruling A3583-1 OPTION A)', () => {
     const codex = require('../lib/startup-control-codex');
     const p = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
     assert.deepEqual(sc.blockErrors(p.capabilities.startupControl), []);
-    assert.deepEqual(p.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0']);
-    // No `excluding`: the span [0.174.0, 0.175.0] has nothing interior to carve
-    // out of — npm lists no non-prerelease release between its own endpoints,
-    // so every version this range covers was independently probed, not inferred.
-    assert.deepEqual(p.capabilities.startupControl.verifiedRange, { min: '0.174.0', max: '0.175.0' });
+    assert.deepEqual(p.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0']);
+    // No verifiedRange at all: for a pre-1.0 (0.y.z) package, a range is a
+    // standing claim that silently admits any future release numerically
+    // inside its bounds, probed or not — exactly the version-ordering
+    // inference this field exists to avoid. Exact-list-only, fail closed.
+    assert.equal('verifiedRange' in p.capabilities.startupControl, false);
     const saved = codex._internal._version.version;
     try {
       codex._internal._version.version = null;
       assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'no probe yet: unsupported, never assumed');
       codex._internal._version.version = '0.155.9';
-      assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'below every verified version and range');
+      assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'below every verified version');
       codex._internal._version.version = '0.176.0';
-      assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'above the verified range');
-      codex._internal._version.version = '0.156.1';
-      const exactOld = sc.resolve(p);
-      assert.equal(exactOld.supported, true);
-      assert.equal(exactOld.adapter, codex);
-      assert.match(exactOld.reason, /verified version 0\.156\.1/);
-      // 0.156.1 and 0.174.0 are both hand-verified exact entries, not range members.
-      codex._internal._version.version = '0.174.0';
-      const exactNew = sc.resolve(p);
-      assert.equal(exactNew.supported, true);
-      assert.match(exactNew.reason, /verified version 0\.174\.0/);
-      // 0.175.0 is covered by the range alone (its own full probe, not an inference).
-      codex._internal._version.version = '0.175.0';
-      const ranged = sc.resolve(p);
-      assert.equal(ranged.supported, true);
-      assert.equal(ranged.adapter, codex);
-      assert.match(ranged.reason, /within the verified range 0\.174\.0-0\.175\.0/);
-      // The whole middle stretch this car does NOT claim coverage for stays
-      // unverified, same as before #3583 — including the versions a wider,
-      // inference-based range would previously have swept in.
-      for (const stillUnverified of ['0.157.1', '0.159.0', '0.160.0', '0.161.0', '0.162.0', '0.170.0', '0.173.0']) {
-        codex._internal._version.version = stillUnverified;
-        assert.equal(sc.resolve(p).reasonCode, 'version_unverified', `${stillUnverified} is outside every verified claim`);
+      assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'above every verified version');
+      for (const exact of ['0.156.1', '0.174.0', '0.175.0']) {
+        codex._internal._version.version = exact;
+        const r = sc.resolve(p);
+        assert.equal(r.supported, true, exact);
+        assert.equal(r.adapter, codex, exact);
+        assert.match(r.reason, new RegExp(`verified version ${exact.replace(/\./g, '\\.')}`), exact);
+      }
+      // Nearby, plausible-looking releases that were never probed must refuse —
+      // including hypothetical future patch bumps numerically "between" two
+      // verified versions, which a range would have silently admitted.
+      for (const neverProbed of ['0.157.1', '0.159.0', '0.160.0', '0.161.0', '0.162.0', '0.170.0', '0.173.0', '0.174.1', '0.175.1']) {
+        codex._internal._version.version = neverProbed;
+        assert.equal(sc.resolve(p).reasonCode, 'version_unverified', `${neverProbed} was never probed`);
       }
     } finally {
       codex._internal._version.version = saved;

@@ -7,13 +7,23 @@
  * / `UPDATE_PROMPT_MEASURED_ON`, so every new Codex release needed its own
  * TangleClaw PR just to be let through the native-channel gate at all.
  *
- * `startupControl.verifiedRange` (`lib/startup-control.js`) replaces that for
- * the native app-server protocol gate specifically: an inclusive semver span,
- * anchored to a hand-verified floor, backed by a live `initialize` /
- * `config/read` / `account/read` capability probe at BOTH ends rather than a
- * guess from version ordering, with an `excluding` list for any version
- * numerically inside the span that has its OWN documented reason (elsewhere
- * in this profile, or in a sibling capability) to withhold the claim anyway.
+ * `data/engines/codex.json` fixes this with exact-list-only admission:
+ * `verifiedVersions` now names three independently, live-probed versions
+ * (`0.156.1`, `0.174.0`, `0.175.0`), each confirmed with the same
+ * `initialize`/`config/read`/`account/read` handshake against an isolated
+ * install. An earlier version of this car instead declared a
+ * `startupControl.verifiedRange` spanning `0.174.0`-`0.175.0`, reasoning
+ * that nothing non-prerelease sat between those two probed endpoints — true
+ * on the day it was written, but a range is a STANDING claim: it silently
+ * admits any future release numerically inside its bounds, probed or not.
+ * For a package still pre-1.0 (`0.y.z`), where SemVer 2.0 states the public
+ * API may change at any time, that is exactly the version-ordering
+ * inference `verifiedRange` exists to avoid (Architect Ruling A3583-1,
+ * OPTION A). `lib/startup-control.js`'s generic `verifiedRange`/`excluding`/
+ * canonical-SemVer machinery stays fully implemented and independently
+ * unit-tested in `test/startup-control.test.js` for a future profile that
+ * genuinely has a safe continuity story (e.g. a post-1.0 engine) — this
+ * profile simply does not use it.
  *
  * `NO_DAEMON_VERSIONS` is a DIFFERENT claim (does the legacy, non-`--remote`
  * launch command's `--no-daemon` flag actually isolate one pane's Codex
@@ -55,45 +65,32 @@ describe('codex.json\'s startupControl.verifiedRange is well-formed and matches 
     assert.deepEqual(sc.blockErrors(p.capabilities.startupControl), []);
   });
 
-  it('anchors the range to the hand-verified exact version, not a guess', () => {
+  it('declares no verifiedRange at all: exact-list-only admission for this pre-1.0 engine (#3583, Architect Ruling A3583-1 OPTION A)', () => {
     const p = readProfile();
     const block = p.capabilities.startupControl;
-    assert.ok(block.verifiedVersions.includes(block.verifiedRange.min), 'the range\'s floor must be a hand-verified version');
+    assert.equal('verifiedRange' in block, false, 'a range on a 0.y.z package is a standing claim over future, unprobed releases');
+    assert.deepEqual(block.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0']);
   });
 
-  it('claims zero unprobed interior versions: the range has nothing between its own endpoints (#3583, PRR-A correction)', () => {
-    const p = readProfile();
-    const block = p.capabilities.startupControl;
-    // An earlier version of this range spanned 0.156.1-0.175.0 with everything
-    // in between covered by "semver continuity alone" — rejected by PRR-A
-    // because Codex is pre-1.0 (`0.y.z`), where SemVer 2.0 makes no such
-    // promise. The corrected range is exactly as wide as what was actually
-    // probed: nothing published, non-prerelease sits strictly between its
-    // own min and max, so there is no interior to make a claim about at all.
-    assert.equal(block.verifiedRange.min, '0.174.0');
-    assert.equal(block.verifiedRange.max, '0.175.0');
-    assert.equal('excluding' in block.verifiedRange, false, 'nothing to exclude when nothing is interior');
-    // Both endpoints are independently hand-verified, not merely a floor/ceiling pair.
-    assert.deepEqual(block.verifiedVersions, ['0.156.1', '0.174.0']);
-  });
-
-  it('resolve() agrees with the declared, fully-probed range', () => {
+  it('resolve() admits only the three exact, independently-probed versions — a nearby unlisted release refuses', () => {
     const p = readProfile();
     const saved = codex._internal._version.version;
     try {
       for (const [version, expectSupported] of [
         ['0.156.1', true], // exact, hand-verified
-        ['0.157.1', false], // never claimed
-        ['0.159.0', false], // never claimed; Lane C's wake fixtures rely on this staying unverified
-        ['0.160.0', false], // never claimed (outside the narrowed range)
-        ['0.161.0', false], // never claimed
-        ['0.162.0', false], // never claimed
-        ['0.170.0', false], // never claimed (the issue's own cited version, still unverified)
-        ['0.173.0', false], // never claimed (just below the range's floor)
+        ['0.157.1', false], // never probed
+        ['0.159.0', false], // never probed; Lane C's wake fixtures rely on this staying unverified
+        ['0.160.0', false], // never probed
+        ['0.161.0', false], // never probed
+        ['0.162.0', false], // never probed
+        ['0.170.0', false], // never probed (the issue's own cited version, still unverified)
+        ['0.173.0', false], // never probed
         ['0.174.0', true], // exact, hand-verified
-        ['0.175.0', true], // the range's probed ceiling, no interior inference needed
-        ['0.176.0', false], // above the range
-        ['0.150.0', false] // below the range
+        ['0.174.1', false], // never probed — a range would have silently admitted this as "between" 0.174.0 and 0.175.0
+        ['0.175.0', true], // exact, hand-verified
+        ['0.175.1', false], // never probed, and does not exist as of this writing
+        ['0.176.0', false], // never probed
+        ['0.150.0', false] // never probed
       ]) {
         codex._internal._version.version = version;
         assert.equal(sc.resolve(p).supported, expectSupported, version);

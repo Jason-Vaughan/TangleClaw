@@ -4363,10 +4363,10 @@ describe('Codex startupControl adapter', () => {
         }
       });
 
-      it('declaring a version\'s rows around a turn admits nothing: the verified versions are still exactly 0.156.1 and 0.174.0', () => {
+      it('declaring a version\'s rows around a turn admits nothing: the verified versions are still exactly 0.156.1, 0.174.0, and 0.175.0', () => {
         // #2059's post-turn guard is what a later admission needs; it is not one.
         const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
-        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0']);
+        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0']);
       });
     });
   });
