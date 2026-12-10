@@ -223,7 +223,7 @@
         </div>
         <div class="form-group form-group-half">
           <label class="form-label" for="ocBridgeToken">Bridge Token</label>
-          <input type="password" class="form-input" id="ocBridgeToken" autocomplete="off" placeholder="ClawBridge BRIDGE_TOKEN">
+          <input type="password" class="form-input" id="ocBridgeToken" autocomplete="off" disabled data-tc-modal-password-guard placeholder="ClawBridge BRIDGE_TOKEN">
         </div>
       </div>
       <div class="form-group">
@@ -603,7 +603,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       </div>
       <div class="form-group hidden" id="deletePasswordGroup">
         <label class="form-label" for="deletePassword">Password</label>
-        <input type="password" class="password-input" id="deletePassword" autocomplete="off">
+        <input type="password" class="password-input" id="deletePassword" autocomplete="off" disabled data-tc-modal-password-guard>
       </div>
       <div id="deleteError" class="form-error hidden" role="alert"></div>
       <div class="modal-actions">
@@ -620,7 +620,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       <p class="modal-text" id="killText"></p>
       <div class="form-group hidden" id="killPasswordGroup">
         <label class="form-label" for="killPassword">Password</label>
-        <input type="password" class="password-input" id="killPassword" autocomplete="off">
+        <input type="password" class="password-input" id="killPassword" autocomplete="off" disabled data-tc-modal-password-guard>
       </div>
       <div id="killError" class="form-error hidden" role="alert"></div>
       <div class="modal-actions">
@@ -637,7 +637,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       <p class="modal-text" id="wrapText"></p>
       <div class="form-group hidden" id="wrapPasswordGroup">
         <label class="form-label" for="wrapPassword">Password</label>
-        <input type="password" class="password-input" id="wrapPassword" autocomplete="off">
+        <input type="password" class="password-input" id="wrapPassword" autocomplete="off" disabled data-tc-modal-password-guard>
       </div>
       <!-- #1558 — a finished wrap ends the session unless this is ticked.
            Unticked on every open. -->
@@ -926,6 +926,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
     </div>
   </div>
 
+  <script src="/password-field-guard.js"></script>
   <!-- Mounts only for ?tanglelens=presenter or ?tanglelens=audience (#3430). -->
   <script src="/tanglelens-stage.js"></script>
   <script src="/api-helper.js"></script>

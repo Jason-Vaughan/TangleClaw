@@ -4682,6 +4682,50 @@ body::-webkit-scrollbar-thumb:active,
   flex: 1;
   min-width: 0;
 }
+/* #3644: a fleet row's name gives way first, so the bulk Start button and
+   the ⚙ Fleet Settings button beside it never overlap or push each other
+   out of a 220-260px sidebar. */
+.v6-tree-row > .v6-shell-fleet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* EXCEPTION to the #823 44px floor, on a fine pointer only: these sit in a
+   sidebar tree row beside 22px toggles and member actions, where a 44px box
+   makes the fleet row twice its neighbours' height. The `(pointer: coarse)`
+   block below lifts them back to 44px wherever a finger is involved. The
+   Start button may shrink (ellipsis) only after the fleet name has; the
+   gear never does, so Fleet Settings stays reachable. */
+.v6-tree-row > .v6-tree-start-fleet-btn,
+.v6-tree-row > .v6-tree-fleet-settings-btn {
+  min-height: 26px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.v6-tree-row > .v6-tree-start-fleet-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  line-height: 20px;
+}
+.v6-tree-row > .v6-tree-fleet-settings-btn {
+  flex: none;
+  padding: 2px 6px;
+}
+@media (pointer: coarse) {
+  .v6-tree-row > .v6-tree-start-fleet-btn,
+  .v6-tree-row > .v6-tree-fleet-settings-btn {
+    min-height: 44px;
+  }
+  .v6-tree-row > .v6-tree-start-fleet-btn {
+    line-height: 40px;
+  }
+  .v6-tree-row > .v6-tree-fleet-settings-btn {
+    min-width: 44px;
+  }
+}
 .v6-tree-toggle {
   flex: none;
   width: 22px;

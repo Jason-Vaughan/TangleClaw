@@ -258,7 +258,7 @@
            reuse projects.checkDeletePassword server-side, so this must too. -->
       <div class="form-group hidden" id="engineFailoverPasswordGroup">
         <label class="form-label" for="engineFailoverPassword">Password</label>
-        <input type="password" class="password-input" id="engineFailoverPassword" autocomplete="off">
+        <input type="password" class="password-input" id="engineFailoverPassword" autocomplete="off" disabled data-tc-modal-password-guard>
       </div>
       <div class="modal-actions">
         <button class="btn" id="engineFailoverContinueBtn">Continue manually</button>
@@ -594,7 +594,7 @@
       <p class="modal-text" id="killText"></p>
       <div class="form-group hidden" id="killPasswordGroup">
         <label class="form-label" for="killPassword">Password</label>
-        <input type="password" class="password-input" id="killPassword" autocomplete="off">
+        <input type="password" class="password-input" id="killPassword" autocomplete="off" disabled data-tc-modal-password-guard>
       </div>
       <div id="killError" class="form-error hidden" role="alert"></div>
       <div class="modal-actions">
@@ -611,7 +611,7 @@
       <p class="modal-text" id="wrapText"></p>
       <div class="form-group hidden" id="wrapPasswordGroup">
         <label class="form-label" for="wrapPassword">Password</label>
-        <input type="password" class="password-input" id="wrapPassword" autocomplete="off">
+        <input type="password" class="password-input" id="wrapPassword" autocomplete="off" disabled data-tc-modal-password-guard>
       </div>
       <!-- #1492 — the operator's release decision, made before version-bump
            runs. Auto sends nothing and follows the project's release mode;
@@ -699,6 +699,7 @@
     </div>
   </aside>
 
+  <script src="/password-field-guard.js"></script>
   <script src="/api-helper.js"></script>
   <script src="/medusa-loops-ui.js"></script>
   <script src="/engine-failover-modal.js"></script>

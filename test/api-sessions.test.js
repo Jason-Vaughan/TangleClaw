@@ -345,6 +345,42 @@ describe('api-sessions', () => {
       assert.equal(res.body.code, 'INVALID_RAW_KEY');
     });
 
+    describe('CLI gate choice keys as raw keystrokes (#3626)', () => {
+      it('each single-key choice (1-5, y, n, p) reaches the pane as exactly one raw keystroke, never a typed command', async () => {
+        const tmux = require('../lib/tmux');
+        const realRaw = tmux.sendRawKey;
+        const realKeys = tmux.sendKeys;
+        const raw = [];
+        const typed = [];
+        tmux.sendRawKey = (ts, key) => { raw.push({ tmuxSession: ts, key }); };
+        tmux.sendKeys = (...args) => { typed.push(args); };
+        const project = store.projects.getByName('api-sess-test');
+        const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'api-sess-gate-keys' });
+        try {
+          for (const key of ['1', '2', '3', '4', '5', 'y', 'n', 'p']) {
+            const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: key });
+            assert.equal(res.status, 200, `${key}: ${JSON.stringify(res.body)}`);
+            assert.deepEqual(res.body, { ok: true, project: 'api-sess-test', rawKey: key });
+          }
+          assert.deepEqual(raw.map((c) => c.key), ['1', '2', '3', '4', '5', 'y', 'n', 'p']);
+          assert.ok(raw.every((c) => c.tmuxSession === 'api-sess-gate-keys'));
+          assert.deepEqual(typed, [], 'no choice went through the bracketed-paste + Enter path');
+        } finally {
+          tmux.sendRawKey = realRaw;
+          tmux.sendKeys = realKeys;
+          store.sessions.kill(session.id, 'test cleanup');
+        }
+      });
+
+      it('keys beside the choice set stay refused: 0, 6, Y, a multi-character string, and a tmux key-name macro', async () => {
+        for (const key of ['0', '6', 'Y', '12', 'yes', 'C-y']) {
+          const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: key });
+          assert.equal(res.status, 400, key);
+          assert.equal(res.body.code, 'INVALID_RAW_KEY', key);
+        }
+      });
+    });
+
     describe('rawKey "M-m" (Send Immediately / Alt+M) own-project-or-operator authorization (#3539, PRR-B/Ruling A3539-R5)', () => {
       /** @returns {Record<string, string>} The dashboard's full operator proof on this open install (genuine operator, not just same-origin). */
       const mmProofHeaders = () => ({ ...operatorHeaders(server), 'X-TC-Open-Token': require('../lib/open-install-token').mint() });

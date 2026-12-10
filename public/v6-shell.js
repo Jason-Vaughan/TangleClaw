@@ -51,6 +51,63 @@
   }
 
   /**
+   * Attributes that keep 1Password, LastPass and Bitwarden off a non-login
+   * text input (#3645). Browsers and iCloud Passwords read `autocomplete`;
+   * the extensions each read their own ignore attribute instead.
+   * @type {string}
+   */
+  const NO_AUTOFILL_ATTRS = 'autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore';
+
+  /**
+   * The manifest document a Docs deep link's `&doc=` names (#3646): its id
+   * exactly, else its id or title compared without case and with spaces,
+   * `_` and `-` treated alike, since a hand-typed or shared link rarely
+   * spells a slug such as `sprint-reports` exactly.
+   * @param {Array<{id: string, title?: string}>} documents - The manifest's documents.
+   * @param {string|null|undefined} requested - The route's `doc`.
+   * @returns {string|null} The matching document's id, or null for no match.
+   */
+  function resolveSsotDocId(documents, requested) {
+    if (!requested || !Array.isArray(documents)) return null;
+    if (documents.some((d) => d && d.id === requested)) return requested;
+    const key = (v) => String(v == null ? '' : v).trim().toLowerCase().replace(/[\s_-]+/g, '-');
+    const want = key(requested);
+    if (!want) return null;
+    const byId = documents.find((d) => d && key(d.id) === want);
+    if (byId) return byId.id;
+    const byTitle = documents.find((d) => d && d.title && key(d.title) === want);
+    return byTitle ? byTitle.id : null;
+  }
+
+  /**
+   * Where a member's quick-action popover goes (#3647): beside its trigger,
+   * not below it, because sidebar rows are packed close enough that a
+   * popover dropped below sits on the next row's engine badge, and a click
+   * aimed at that badge lands on a popover button instead. Right of the
+   * trigger first (over the main view), else left (over row labels, which
+   * have no badge), else below as a last resort; clamped into the viewport.
+   * @param {{top: number, bottom: number, left: number, right: number}} trigger - The trigger's client rect.
+   * @param {{width: number, height: number}} popover - The popover's rendered size.
+   * @param {{width: number, height: number}} viewport - The viewport size; 0 when unknown.
+   * @returns {{top: number, left: number, side: 'right'|'left'|'below'}} Fixed-position coordinates.
+   */
+  function memberPopoverPlacement(trigger, popover, viewport) {
+    const gap = 8;
+    const margin = 4;
+    const w = Number(popover && popover.width) || 0;
+    const h = Number(popover && popover.height) || 0;
+    const vw = Number(viewport && viewport.width) || 0;
+    const vh = Number(viewport && viewport.height) || 0;
+    const clamp = (v, lo, hi) => (hi < lo ? lo : Math.min(Math.max(v, lo), hi));
+    const sideTop = vh ? clamp(trigger.top, margin, vh - h - margin) : trigger.top;
+    if (!vw || trigger.right + gap + w <= vw - margin) return { top: sideTop, left: trigger.right + gap, side: 'right' };
+    if (trigger.left - gap - w >= margin) return { top: sideTop, left: trigger.left - gap - w, side: 'left' };
+    const below = trigger.bottom + gap;
+    const top = vh && below + h > vh - margin ? Math.max(margin, trigger.top - gap - h) : below;
+    return { top, left: clamp(trigger.left, margin, vw - w - margin), side: 'below' };
+  }
+
+  /**
    * Parse a location hash into a route. Recognizes exactly the four shapes
    * #2981 names; anything else (including an empty hash) is `{view: null}`
    * — the existing flat dashboard's own territory.
@@ -347,10 +404,10 @@
             data-rename-node="${escapeHtml(nodeKey)}" title="Rename even though the old folder's engine state stays behind">Rename anyway</button>`
         : '';
       return `<form id="v6TreeRenameForm-${idSuffix}" class="v6-sidebar-rename-form" data-action="sidebar-rename-form"
-          data-rename-node="${escapeHtml(nodeKey)}" aria-label="Rename ${n}">
+          data-rename-node="${escapeHtml(nodeKey)}" autocomplete="off" aria-label="Rename ${n}">
           <label class="sr-only" for="v6TreeRenameInput-${idSuffix}">New name for ${n}</label>
           <input id="v6TreeRenameInput-${idSuffix}" class="filter-input v6-sidebar-rename-input" name="name" value="${value}"
-            maxlength="64" autocomplete="off" spellcheck="false" title="Letters, digits, spaces, dashes and underscores">
+            maxlength="64" ${NO_AUTOFILL_ATTRS} spellcheck="false" title="Letters, digits, spaces, dashes and underscores">
           <button type="submit" id="v6TreeRenameSave-${idSuffix}" class="btn btn-primary btn-small v6-sidebar-rename-save">Save</button>
           <button type="button" id="v6TreeRenameCancel-${idSuffix}" class="btn btn-secondary btn-small v6-sidebar-rename-cancel"
             data-rename-node="${escapeHtml(nodeKey)}">Cancel</button>
@@ -435,7 +492,7 @@
    * @param {{activeProjectId?: string, activeFleetId?: string, activeResourceId?: string,
    *   collapsed?: Array<string>|Set<string>, memberInfo?: (seatId: string) => object|null,
    *   rename?: {key?: string|null, draft?: string|null, warning?: string|null},
-   *   memberActions?: {openKey?: string|null, killArmedKey?: string|null,
+   *   memberActions?: {openKey?: string|null, killArmedKey?: string|null, killRelaunchArmedKey?: string|null,
    *     status?: Map<string, {kind: string, message: string}>, engineIdOf?: (seatId: string) => string|null}}} [opts] -
    *   `memberInfo` gives a member's status indicators (#3053), or null to draw it plain. `rename`
    *   is the sidebar's own open inline-rename form (#3136), at most one at a time. `memberActions`
@@ -492,6 +549,7 @@
           memberKey,
           open: memberActionsOpt.openKey === memberKey,
           killArmed: memberActionsOpt.killArmedKey === memberKey,
+          killRelaunchArmed: memberActionsOpt.killRelaunchArmedKey === memberKey,
           status: (memberActionsOpt.status && memberActionsOpt.status.get(memberKey)) || null,
           engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null
         } : null;
@@ -1794,14 +1852,14 @@
     }).join('');
     const notes = (Array.isArray(data.notes) ? data.notes : []).map((n) => `<p class="v6-history-note">${escapeHtml(n)}</p>`).join('');
     return `<section id="v6HistoryPanel" class="v6-history" aria-label="Chat history and recents">
-      <form id="v6HistoryForm" class="v6-history-form" role="search" aria-label="Search chat history">
+      <form id="v6HistoryForm" class="v6-history-form" role="search" autocomplete="off" aria-label="Search chat history">
         <label class="sr-only" for="v6HistoryScope">Search in</label>
         <select id="v6HistoryScope" class="filter-input">${option('member', escapeHtml(member || 'This member'), form.scope !== 'fleet')}${
           option('fleet', `Whole fleet${fleet.name ? ` (${escapeHtml(fleet.name)})` : ''} · ${escapeHtml(fleet.count)}`, form.scope === 'fleet')}</select>
         <label class="sr-only" for="v6HistoryKind">Search</label>
         <select id="v6HistoryKind" class="filter-input">${option('summaries', 'Summaries', form.kind !== 'transcripts')}${option('transcripts', 'Transcripts', form.kind === 'transcripts')}</select>
         <input type="search" id="v6HistorySearch" class="filter-input" placeholder="Search history…" aria-label="Search chat history"
-          autocomplete="off" spellcheck="false" value="${escapeHtml(form.q)}">
+          ${NO_AUTOFILL_ATTRS} spellcheck="false" value="${escapeHtml(form.q)}">
         <button type="submit" id="v6HistorySearchBtn" class="btn btn-secondary btn-small">Search</button>
       </form>
       <p class="v6-history-status" role="status">${status}</p>${notes}
@@ -1903,7 +1961,7 @@
       </label>
       <div id="v6SidebarSearch" class="v6-sidebar-filters" role="search" aria-label="Filter the fleet tree"${view.searchOpen ? '' : ' hidden'}>
         <input type="search" id="v6FilterSearch" class="filter-input v6-filter-search" placeholder="Filter…"
-          aria-label="Filter projects by name" autocomplete="off" spellcheck="false" value="${escapeHtml(view.text)}">
+          aria-label="Filter projects by name" ${NO_AUTOFILL_ATTRS} spellcheck="false" value="${escapeHtml(view.text)}">
         <select id="v6FilterEngine" class="filter-input v6-filter-engine" aria-label="Filter by engine">${engineOptions}</select>
       </div>`;
   }
@@ -3125,10 +3183,10 @@
           <button type="button" id="v6ChatRenameConfirm" class="btn btn-primary btn-small"
             title="Rename even though the old folder's engine state stays behind">Rename anyway</button>`
         : '';
-      return `<form id="v6ChatRenameForm" class="v6-chat-rename" data-action="rename-project-form" aria-label="Rename ${n}">
+      return `<form id="v6ChatRenameForm" class="v6-chat-rename" data-action="rename-project-form" autocomplete="off" aria-label="Rename ${n}">
           <label class="sr-only" for="v6ChatRenameInput">New name for ${n}</label>
           <input id="v6ChatRenameInput" class="filter-input v6-chat-rename-input" name="name" value="${value}"
-            maxlength="64" autocomplete="off" spellcheck="false" title="Letters, digits, spaces, dashes and underscores">
+            maxlength="64" ${NO_AUTOFILL_ATTRS} spellcheck="false" title="Letters, digits, spaces, dashes and underscores">
           <button type="submit" id="v6ChatRenameSave" class="btn btn-primary btn-small">Save</button>
           <button type="button" id="v6ChatRenameCancel" class="btn btn-secondary btn-small">Cancel</button>
           ${confirm}
@@ -7057,7 +7115,7 @@
    * of that wording to avoid the collision, not a silent one.
    * @param {ReturnType<typeof memberIndicators>} info
    * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
-   *   killArmed: boolean, status: {kind: string, message: string}|null,
+   *   killArmed: boolean, killRelaunchArmed?: boolean, status: {kind: string, message: string}|null,
    *   engineId: string|null}} [actionsCtx]
    * @returns {string} HTML.
    */
@@ -7080,7 +7138,7 @@
    * @param {string} indicatorsHtml
    * @param {ReturnType<typeof memberIndicators>} info
    * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
-   *   killArmed: boolean, status: {kind: string, message: string}|null,
+   *   killArmed: boolean, killRelaunchArmed?: boolean, status: {kind: string, message: string}|null,
    *   engineId: string|null}} ctx
    * @returns {string} HTML.
    */
@@ -7117,13 +7175,13 @@
 
   /**
    * The quick-action popover itself (#3606): Start while offline; Wrap
-   * (Automated), Wrap & Relaunch, Kill & Relaunch, and a 2-step confirmed
-   * Kill while live; the preserved #3153 engine/model switch either way.
+   * (Automated), Wrap & Relaunch, and a 2-step confirmed Kill & Relaunch
+   * and Kill while live; the preserved #3153 engine/model switch either way.
    * Buttons carry only an id — {@link wireMemberActions} finds them by
    * `idSuffix` the same way every other sidebar row action already does
    * (`v6TreeMemberStart-${idSuffix}` etc.), rather than a `data-*` payload.
    * @param {ReturnType<typeof memberIndicators>} info
-   * @param {{idSuffix: string, role: string, killArmed: boolean,
+   * @param {{idSuffix: string, role: string, killArmed: boolean, killRelaunchArmed?: boolean,
    *   status: {kind: string, message: string}|null, engineId: string|null}} ctx
    * @param {string} popoverId
    * @returns {string} HTML.
@@ -7144,7 +7202,11 @@
     const actions = live
       ? `${btn(`v6MemberActionWrap-${idSuffix}`, 'Wrap (Automated)')}`
         + `${btn(`v6MemberActionWrapRelaunch-${idSuffix}`, 'Wrap & Relaunch')}`
-        + `${btn(`v6MemberActionKillRelaunch-${idSuffix}`, 'Kill & Relaunch')}`
+        // #3647: Kill & Relaunch ends a live session just as Kill does, so it
+        // takes the same two steps; a stray click only arms it.
+        + (ctx.killRelaunchArmed
+          ? `${btn(`v6MemberActionKillRelaunchConfirm-${idSuffix}`, 'Confirm Kill & Relaunch', true)}${btn(`v6MemberActionKillRelaunchCancel-${idSuffix}`, 'Cancel')}`
+          : btn(`v6MemberActionKillRelaunch-${idSuffix}`, 'Kill & Relaunch'))
         + (ctx.killArmed
           ? `${btn(`v6MemberActionKillConfirm-${idSuffix}`, 'Confirm Kill', true)}${btn(`v6MemberActionKillCancel-${idSuffix}`, 'Cancel')}`
           : btn(`v6MemberActionKill-${idSuffix}`, 'Kill', true))
@@ -9758,9 +9820,8 @@
       // document in the manifest just fetched; otherwise this is a silent
       // no-op, same as any other stale or wrong-project link this panel
       // already tolerates.
-      if (requestedDocId && documents.some((d) => d.id === requestedDocId)) {
-        ssotActiveDocIdByProject.set(project.id, requestedDocId);
-      }
+      const requested = resolveSsotDocId(documents, requestedDocId);
+      if (requested) ssotActiveDocIdByProject.set(project.id, requested);
       const activeId = ssotActiveDocIdByProject.get(project.id) || (documents[0] && documents[0].id) || null;
       ssotActiveDocIdByProject.set(project.id, activeId);
       await renderSsotDocsPanel(project, gen, manifest, canPublish, activeId);
@@ -11672,6 +11733,7 @@
     let memberActionsOpenKey = null;
     let memberActionsOpenIdSuffix = null;
     let memberActionsKillArmedKey = null;
+    let memberActionsKillRelaunchArmedKey = null;
     const memberActionsStatusByKey = new Map();
     let memberLifecycleActions = null;
     // #3606 round 2 (PRR-A + PRR-B BLOCKING): the open popover's own
@@ -12298,6 +12360,7 @@
       memberActionsOpenKey = null;
       memberActionsOpenIdSuffix = null;
       memberActionsKillArmedKey = null;
+      memberActionsKillRelaunchArmedKey = null;
       memberActionsStatusByKey.delete(openKey);
       detachMemberActionsDocListeners();
       render();
@@ -12389,6 +12452,7 @@
           memberActionsOpenKey = memberKey;
           memberActionsOpenIdSuffix = idSuffix;
           memberActionsKillArmedKey = null;
+          memberActionsKillRelaunchArmedKey = null;
           memberActionsStatusByKey.delete(memberKey);
           render();
           attachMemberActionsDocListeners();
@@ -12429,10 +12493,16 @@
         if (trigger && typeof trigger.getBoundingClientRect === 'function') {
           const rect = trigger.getBoundingClientRect();
           popover.style.position = 'fixed';
-          popover.style.top = `${rect.bottom + 4}px`;
-          popover.style.left = `${rect.left}px`;
           popover.style.right = 'auto';
           popover.style.marginTop = '0';
+          const size = typeof popover.getBoundingClientRect === 'function' ? popover.getBoundingClientRect() : { width: 0, height: 0 };
+          const viewport = {
+            width: (win && win.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 0,
+            height: (win && win.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 0
+          };
+          const place = memberPopoverPlacement(rect, size, viewport);
+          popover.style.top = `${place.top}px`;
+          popover.style.left = `${place.left}px`;
         }
         popover.addEventListener('click', stop);
       }
@@ -12461,7 +12531,25 @@
       if (killRelaunchBtn) {
         killRelaunchBtn.addEventListener('click', (evt) => {
           stop(evt);
+          memberActionsKillRelaunchArmedKey = memberKey;
+          memberActionsKillArmedKey = null;
+          render();
+        });
+      }
+      const killRelaunchConfirmBtn = doc.getElementById(`v6MemberActionKillRelaunchConfirm-${idSuffix}`);
+      if (killRelaunchConfirmBtn) {
+        killRelaunchConfirmBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          memberActionsKillRelaunchArmedKey = null;
           runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.killAndRelaunch(role), 'Killing and relaunching…');
+        });
+      }
+      const killRelaunchCancelBtn = doc.getElementById(`v6MemberActionKillRelaunchCancel-${idSuffix}`);
+      if (killRelaunchCancelBtn) {
+        killRelaunchCancelBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          memberActionsKillRelaunchArmedKey = null;
+          render();
         });
       }
       const killBtn = doc.getElementById(`v6MemberActionKill-${idSuffix}`);
@@ -12469,6 +12557,7 @@
         killBtn.addEventListener('click', (evt) => {
           stop(evt);
           memberActionsKillArmedKey = memberKey;
+          memberActionsKillRelaunchArmedKey = null;
           render();
         });
       }
@@ -13623,13 +13712,30 @@
      */
     function wireWaitingOn() {
       const openHood = () => setUnderHoodOpen(true); // #3328: also clears `hidden`.
-      const each = (sel, fn) => {
-        (typeof doc.querySelectorAll === 'function' ? doc.querySelectorAll(sel) : []).forEach(fn);
+      // Once per element (#3626): paintIfChanged leaves an unchanged slot's
+      // buttons in place, and this runs on every 4s poll, so without the
+      // marker each poll stacked one more listener and a click sent its
+      // reply once per poll since the card was drawn.
+      const once = (el) => {
+        if (!el || (el.dataset && el.dataset.waitingOnWired)) return false;
+        if (el.dataset) el.dataset.waitingOnWired = '1';
+        return true;
       };
+      const each = (sel, fn) => {
+        (typeof doc.querySelectorAll === 'function' ? doc.querySelectorAll(sel) : []).forEach((el) => {
+          if (once(el)) fn(el);
+        });
+      };
+      // A CLI gate is a modal TUI selector or y/n prompt (#3626): it ignores
+      // the bracketed paste a chat send makes, and that send's trailing Enter
+      // confirms whatever option is highlighted. The choice goes as one raw
+      // keystroke instead.
       each('.v6-chat-gate-action', (btn) => {
         btn.addEventListener('click', () => {
           const key = btn.getAttribute('data-gate-key');
-          if (key && typeof options.onSendChat === 'function') options.onSendChat(key);
+          const project = detail && detail.kind === 'conversation' && detail.view ? detail.view.project : null;
+          const name = project ? String(project.name || '') : '';
+          if (key && name) sendHoodCommand(name, { rawKey: key });
         });
       });
       each('.v6-chat-gate-hood', (btn) => btn.addEventListener('click', openHood));
@@ -13647,14 +13753,14 @@
         btn.addEventListener('click', () => dismissQueuedPrompt(btn.getAttribute('data-id')));
       });
       const clearYou = doc.getElementById('v6WaitingOnYouClear');
-      if (clearYou) clearYou.addEventListener('click', () => dismissQuestions(questionsNow()));
+      if (once(clearYou)) clearYou.addEventListener('click', () => dismissQuestions(questionsNow()));
       each('.v6-waiting-on-todo-dismiss', (btn) => {
         btn.addEventListener('click', () => dismissTodoItems([btn.getAttribute('data-text')]));
       });
       const clearTodo = doc.getElementById('v6WaitingOnTodoClear');
-      if (clearTodo) clearTodo.addEventListener('click', () => dismissTodoItems(todoNow()));
+      if (once(clearTodo)) clearTodo.addEventListener('click', () => dismissTodoItems(todoNow()));
       const clearAi = doc.getElementById('v6WaitingOnAiClear');
-      if (clearAi) {
+      if (once(clearAi)) {
         clearAi.addEventListener('click', () => {
           const key = chatTargetKey();
           if (key != null) chatQueues.set(key, []);
@@ -13665,7 +13771,7 @@
       // a no-op on an empty list, so this is safe regardless of which
       // sections currently hold anything.
       const clearAll = doc.getElementById('v6WaitingOnClearAll');
-      if (clearAll) {
+      if (once(clearAll)) {
         clearAll.addEventListener('click', () => {
           dismissQuestions(questionsNow());
           dismissTodoItems(todoNow());
@@ -14683,6 +14789,7 @@
             memberActions: {
               openKey: memberActionsOpenKey,
               killArmedKey: memberActionsKillArmedKey,
+              killRelaunchArmedKey: memberActionsKillRelaunchArmedKey,
               status: memberActionsStatusByKey,
               engineIdOf: (seatId) => {
                 const row = projectRows.get(String(seatId));
@@ -15551,6 +15658,8 @@
   }
 
   global.tcV6ParseRoute = parseRoute;
+  global.tcV6ResolveSsotDocId = resolveSsotDocId;
+  global.tcV6MemberPopoverPlacement = memberPopoverPlacement;
   global.tcV6RouteHash = routeHash;
   global.tcV6RouteTitle = routeTitle;
   global.tcV6BuildHierarchyTree = buildHierarchyTree;
