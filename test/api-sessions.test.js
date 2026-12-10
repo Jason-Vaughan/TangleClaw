@@ -1518,6 +1518,62 @@ describe('api-sessions', () => {
     });
   });
 
+  // #3282 Arc R-Gate BLOCKING 1: a present, non-boolean options.auto (e.g. the
+  // string "true") must be refused before any run is claimed, never silently
+  // read downstream as auto: false (lib/wrap-steps/session-files.js's own
+  // `opts.auto === true` check already treats anything but the literal
+  // boolean as "not auto" -- with no validation here that reads as success).
+  describe('POST /api/sessions/:project/wrap — options.auto validation (#3282 Arc R-Gate)', () => {
+    it('admits options.auto: true and echoes it back true', async () => {
+      const project = store.projects.getByName('api-sess-test');
+      store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'wrap-auto-valid-test' });
+      const wrapPipelineMod = require('../lib/wrap-pipeline');
+      const realRun = wrapPipelineMod.runWrapPipeline;
+      wrapPipelineMod.runWrapPipeline = async () => ({ ok: true, blockedAt: null, results: [], commitSha: null, summary: null, error: null });
+
+      try {
+        const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/wrap', { options: { auto: true } });
+        assert.equal(res.status, 202);
+        assert.equal(res.body.auto, true);
+        await settledWrapResult(server, res);
+      } finally {
+        wrapPipelineMod.runWrapPipeline = realRun;
+        const active = store.sessions.getActive(project.id);
+        if (active) store.sessions.kill(active.id, 'cleanup');
+      }
+    });
+
+    for (const bad of ['true', 1, null]) {
+      it(`refuses options.auto: ${JSON.stringify(bad)} with 400 BAD_REQUEST, before any run is claimed`, async () => {
+        const project = store.projects.getByName('api-sess-test');
+        store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: `wrap-auto-invalid-${JSON.stringify(bad)}-test` });
+        const wrapPipelineMod = require('../lib/wrap-pipeline');
+        const realRun = wrapPipelineMod.runWrapPipeline;
+        let ranPipeline = false;
+        wrapPipelineMod.runWrapPipeline = async () => {
+          ranPipeline = true;
+          return { ok: true, blockedAt: null, results: [], commitSha: null, summary: null, error: null };
+        };
+
+        try {
+          const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/wrap', { options: { auto: bad } });
+          assert.equal(res.status, 400);
+          assert.equal(res.body.code, 'BAD_REQUEST');
+          assert.equal(ranPipeline, false, 'the pipeline must never be claimed for a rejected request');
+          // The run was never claimed, so a now-valid retry is not blocked by
+          // a phantom WRAP_IN_PROGRESS from the refused attempt.
+          const retry = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/wrap', { options: { auto: true } });
+          assert.equal(retry.status, 202);
+          await settledWrapResult(server, retry);
+        } finally {
+          wrapPipelineMod.runWrapPipeline = realRun;
+          const active = store.sessions.getActive(project.id);
+          if (active) store.sessions.kill(active.id, 'cleanup');
+        }
+      });
+    }
+  });
+
   describe('POST /api/sessions/:project/wrap response', () => {
     it('includes wrapSteps and captureFields in the run\'s result', async () => {
       // Create an active session to wrap
