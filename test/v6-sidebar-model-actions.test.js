@@ -374,7 +374,9 @@ describe('popover focus, Escape and outside-click dismissal (#3606 round 2: PRR-
     assert.match(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'open before destroy()');
     shell.destroy();
     assert.doesNotThrow(() => doc._dispatch('keydown', { key: 'Escape' }));
-    assert.match(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'unchanged -- the detached listener never ran, so nothing re-rendered');
+    assert.match(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'unchanged -- the detached keydown listener never ran, so nothing re-rendered');
+    assert.doesNotThrow(() => doc._dispatch('click', { target: {} }));
+    assert.match(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'unchanged -- the detached click listener never ran either');
   });
 });
 
