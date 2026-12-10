@@ -63,8 +63,7 @@ function startDeciderSession(projectId, { receiptState = 'working', receiptAgeMs
 function bindCoordinatorAdapter(session, adapter) {
   const sequence = store.launchSequences.getBySession(session.id);
   assert.ok(sequence, 'test session has its launch sequence');
-  return store.startupControlChannels.open({ sessionId: session.id, sequenceId: sequence.id,
-    engineId: session.engineId, adapter, adapterState: {} });
+  return store.startupControlChannels.open({ sessionId: session.id, sequenceId: sequence.id, engineId: session.engineId, adapter, adapterState: {} });
 }
 
 /**
@@ -712,6 +711,7 @@ describe('checkGovernedRefreshDue — recovery', () => {
     store.sessions.kill(old.session.id);
     const current = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'antigravity' });
     bindCoordinatorAdapter(current.session, 'antigravity');
+    store.getDb().prepare('UPDATE decision_requests SET created_at = ? WHERE decision_id = ?').run(new Date(Date.parse(current.session.startedAt) - MINUTE).toISOString(), fired.request.decisionId);
     const recovered = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => '| 50% left' }));
     assert.equal(recovered.due, false);
     const row = decisionRouting.getDecisionRequest(fired.request.decisionId);
