@@ -300,20 +300,51 @@ jobs:
           git fetch --quiet origin main
           git checkout --quiet origin/main
           node scripts/release-doc-finalize.js --version "$VERSION"
-          if git diff --quiet -- "docs/releases/v$VERSION.md"; then
-            echo "docs/releases/v$VERSION.md already finalized — nothing to commit."
+          DOC_PATH="docs/releases/v$VERSION.md"
+          verify_release_doc() {
+            local ref="$1"
+            local changed_files="$2"
+            local source="$3"
+            if [ "$changed_files" != "$DOC_PATH" ]; then
+              echo "::error::$source changes files outside $DOC_PATH; refusing to treat it as an idempotent finalization."
+              return 1
+            fi
+            if ! git show "$ref:$DOC_PATH" | cmp -s - "$DOC_PATH"; then
+              echo "::error::$source has stale or modified $DOC_PATH; refusing to reuse it."
+              return 1
+            fi
+          }
+
+          if git diff --quiet -- "$DOC_PATH"; then
+            echo "$DOC_PATH already finalized — nothing to commit."
           else
             BRANCH="docs/finalize-v$VERSION-release"
-            EXISTING_PR="$(gh pr list --state open --head "$BRANCH" --json url --jq '.[0].url // empty')"
+            EXISTING_PR="$(gh pr list --state open --head "$BRANCH" --json number --jq '.[0].number // empty')"
             if [ -n "$EXISTING_PR" ]; then
-              echo "Release doc PR already exists for v$VERSION: $EXISTING_PR"
+              EXISTING_BASE="$(gh pr view "$EXISTING_PR" --json baseRefName --jq .baseRefName)"
+              if [ "$EXISTING_BASE" != main ]; then
+                echo "::error::existing release doc PR #$EXISTING_PR targets $EXISTING_BASE, not main."
+                exit 1
+              fi
+              EXISTING_HEAD_REPO="$(gh pr view "$EXISTING_PR" --json headRepository,headRepositoryOwner --jq '.headRepositoryOwner.login + "/" + .headRepository.name')"
+              REPOSITORY="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+              if [ "$EXISTING_HEAD_REPO" != "$REPOSITORY" ]; then
+                echo "::error::existing release doc PR #$EXISTING_PR is not from this repository; refusing to verify the wrong head."
+                exit 1
+              fi
+              EXISTING_HEAD="$(gh pr view "$EXISTING_PR" --json headRefName --jq .headRefName)"
+              EXISTING_FILES="$(gh pr diff "$EXISTING_PR" --name-only)"
+              git fetch --quiet origin "$EXISTING_HEAD"
+              if ! verify_release_doc FETCH_HEAD "$EXISTING_FILES" "existing PR #$EXISTING_PR"; then
+                exit 1
+              fi
+              echo "Release doc PR #$EXISTING_PR already exists and matches the generated v$VERSION doc."
               exit 0
             fi
             if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
               git fetch --quiet origin "$BRANCH"
-              CHANGED_FILES="$(git diff --name-only origin/main...FETCH_HEAD)"
-              if [ "$CHANGED_FILES" != "docs/releases/v$VERSION.md" ]; then
-                echo "::error::branch $BRANCH already exists with unexpected changes; refusing to open a PR."
+              EXISTING_FILES="$(git diff --name-only origin/main...FETCH_HEAD)"
+              if ! verify_release_doc FETCH_HEAD "$EXISTING_FILES" "existing branch $BRANCH"; then
                 exit 1
               fi
               gh pr create \

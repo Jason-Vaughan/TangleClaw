@@ -260,13 +260,42 @@ describe('release.yml finalizes the release doc after publish (#3533)', () => {
   it('runs the finalize script scoped to the released version, and only commits when it actually changed something', () => {
     const body = step(FINALIZE);
     assert.match(body, /node scripts\/release-doc-finalize\.js --version "\$VERSION"/);
-    assert.match(body, /git diff --quiet -- "docs\/releases\/v\$VERSION\.md"/);
+    assert.match(body, /DOC_PATH="docs\/releases\/v\$VERSION\.md"/);
+    assert.match(body, /git diff --quiet -- "\$DOC_PATH"/);
   });
 
-  it('creates an idempotent docs_only PR and refuses any direct push to main', () => {
+  it('validates an existing open PR before accepting it as idempotent', () => {
     const body = step(FINALIZE);
-    assert.match(body, /gh pr list --state open --head "\$BRANCH"/);
-    assert.match(body, /Release doc PR already exists/);
+    const start = body.indexOf('if [ -n "$EXISTING_PR" ]');
+    const end = body.indexOf('if git ls-remote', start);
+    const existingPr = body.slice(start, end);
+    assert.ok(start >= 0 && end > start, 'existing-PR validation block is present');
+    assert.match(body, /gh pr list --state open --head "\$BRANCH" --json number/);
+    assert.match(existingPr, /EXISTING_BASE=.*gh pr view "\$EXISTING_PR" --json baseRefName/);
+    assert.match(existingPr, /\[ "\$EXISTING_BASE" != main \]/);
+    assert.match(existingPr, /EXISTING_FILES=.*gh pr diff "\$EXISTING_PR" --name-only/);
+    assert.match(existingPr, /git fetch --quiet origin "\$EXISTING_HEAD"/);
+    assert.match(existingPr, /verify_release_doc FETCH_HEAD "\$EXISTING_FILES" "existing PR #\$EXISTING_PR"/);
+    assert.match(existingPr, /Release doc PR #\$EXISTING_PR already exists and matches/);
+    assert.match(body, /git show "\$ref:\$DOC_PATH" \| cmp -s - "\$DOC_PATH"/);
+    assert.match(body, /changes files outside \$DOC_PATH/);
+    assert.match(body, /has stale or modified \$DOC_PATH/);
+  });
+
+  it('validates the existing branch file set and generated content before opening its PR', () => {
+    const body = step(FINALIZE);
+    const start = body.indexOf('if git ls-remote');
+    const end = body.indexOf('git switch --quiet --create', start);
+    const existingBranch = body.slice(start, end);
+    assert.ok(start >= 0 && end > start, 'existing-branch recovery block is present');
+    assert.match(existingBranch, /git fetch --quiet origin "\$BRANCH"/);
+    assert.match(existingBranch, /EXISTING_FILES=.*git diff --name-only origin\/main\.\.\.FETCH_HEAD/);
+    assert.match(existingBranch, /verify_release_doc FETCH_HEAD "\$EXISTING_FILES" "existing branch \$BRANCH"/);
+    assert.match(existingBranch, /gh pr create/);
+  });
+
+  it('opens the docs_only PR and refuses any direct push to main', () => {
+    const body = step(FINALIZE);
     assert.match(body, /gh pr create \\/);
     assert.match(body, /--base main/);
     assert.match(body, /--head "\$BRANCH"/);
