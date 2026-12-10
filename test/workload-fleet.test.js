@@ -585,3 +585,62 @@ describe('a wrap of this session started after the receipt supersedes it (ADR 00
     }
   });
 });
+
+describe('evaluateFleetLifecycleGate (#3604 item 7 / AC7)', () => {
+  const workloadFleet = require('../lib/workload-fleet');
+  const workloadNudge = require('../lib/workload-nudge');
+
+  /** A minimal already-composed lane, as `laneFor` would shape one, with only the two fields this gate reads. */
+  const lane = ({ reconciliation = null, refreshFenced = false } = {}) => ({ reconciliation, refreshFenced });
+
+  it('passes on an empty fleet', () => {
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate([]), { passed: true, blocking: [] });
+  });
+
+  it('passes when every lane has no reconciliation disposition and no open fence', () => {
+    const lanes = [{ project: 'a', lane: lane() }, { project: 'b', lane: lane({ reconciliation: { code: workloadNudge.RECONCILIATION.FINALIZE_SAFELY } }) }];
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate(lanes), { passed: true, blocking: [] });
+  });
+
+  it('blocks on a lane reading blocked-with-owner, naming the project and its nextAction', () => {
+    const lanes = [{
+      project: 'stuck-lane',
+      lane: lane({ reconciliation: { code: workloadNudge.RECONCILIATION.BLOCKED_WITH_OWNER, owner: 'coord', nextAction: 'held or stopped by its control assignment; its owner must release or resolve the hold' } })
+    }];
+    const result = workloadFleet.evaluateFleetLifecycleGate(lanes);
+    assert.equal(result.passed, false);
+    assert.equal(result.blocking.length, 1);
+    assert.equal(result.blocking[0].project, 'stuck-lane');
+    assert.match(result.blocking[0].reason, /blocked-with-owner/);
+    assert.match(result.blocking[0].reason, /release or resolve the hold/);
+  });
+
+  it('blocks on an open governed-refresh fence with no reconciliation disposition at all', () => {
+    const lanes = [{ project: 'fenced-lane', lane: lane({ refreshFenced: true }) }];
+    const result = workloadFleet.evaluateFleetLifecycleGate(lanes);
+    assert.equal(result.passed, false);
+    assert.equal(result.blocking[0].project, 'fenced-lane');
+    assert.match(result.blocking[0].reason, /governed-refresh fence/);
+  });
+
+  it('does NOT block on preserve-and-replace -- AC6 only requires it preserved, not that completion wait for the replacement', () => {
+    const lanes = [{ project: 'replacing-lane', lane: lane({ reconciliation: { code: workloadNudge.RECONCILIATION.PRESERVE_AND_REPLACE, owner: 'coord', nextAction: 'route to governed continuity replacement' } }) }];
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate(lanes), { passed: true, blocking: [] });
+  });
+
+  it('collects every blocking lane across the whole fleet, not just the first', () => {
+    const lanes = [
+      { project: 'ok-lane', lane: lane() },
+      { project: 'blocked-1', lane: lane({ reconciliation: { code: workloadNudge.RECONCILIATION.BLOCKED_WITH_OWNER, nextAction: 'x' } }) },
+      { project: 'blocked-2', lane: lane({ refreshFenced: true }) }
+    ];
+    const result = workloadFleet.evaluateFleetLifecycleGate(lanes);
+    assert.equal(result.passed, false);
+    assert.deepEqual(result.blocking.map((b) => b.project).sort(), ['blocked-1', 'blocked-2']);
+  });
+
+  it('tolerates malformed input rather than throwing', () => {
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate(null), { passed: true, blocking: [] });
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate([null, {}, { project: 'x' }, { lane: lane() }]), { passed: true, blocking: [] });
+  });
+});
