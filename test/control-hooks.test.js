@@ -157,6 +157,37 @@ describe('control-hooks (#1861)', () => {
       hooks.install(dir, { assignmentId: 'asg_gone', api });
       assert.equal(tryCommit(dir).ok, false);
     });
+
+    it('a dropped connection on the first attempt is retried once and the commit proceeds (#3612)', async () => {
+      // A connection-level failure (the socket dropped, not an HTTP answer) is
+      // not distinguishable from TangleClaw being genuinely unreachable at the
+      // moment it happens — this proves a single transient drop is retried
+      // rather than failing the commit outright.
+      const flakySrc = `
+const http = require('http');
+let seen = 0;
+const srv = http.createServer((req, res) => {
+  seen += 1;
+  if (seen === 1) { req.socket.destroy(); return; }
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ assignmentId: 'asg_flaky', state: 'active', stateGeneration: 1, blocked: false, code: null }));
+});
+srv.listen(0, '127.0.0.1', () => process.stdout.write(String(srv.address().port) + '\\n'));
+`;
+      const flaky = spawn(process.execPath, ['-e', flakySrc], { stdio: ['ignore', 'pipe', 'inherit'] });
+      try {
+        const port = await new Promise((resolve, reject) => {
+          flaky.stdout.once('data', (d) => resolve(String(d).trim()));
+          flaky.once('error', reject);
+        });
+        const dir = repo('flaky');
+        hooks.install(dir, { assignmentId: 'asg_flaky', api: `http://127.0.0.1:${port}` });
+        const r = tryCommit(dir);
+        assert.equal(r.ok, true, r.stderr);
+      } finally {
+        flaky.kill();
+      }
+    });
   });
 
   describe('linked worktrees', () => {
