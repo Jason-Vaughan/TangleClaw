@@ -7174,6 +7174,28 @@
   }
 
   /**
+   * Whether a click `target` landed inside the open quick-action popover
+   * or its own trigger (#3606 round 2, PRR-A + PRR-B BLOCKING) -- a pure,
+   * directly-testable decision (exported as `tcV6MemberActionsClickIsInside`)
+   * because `test/_mini-dom.js` cannot represent a real DOM containment
+   * tree faithfully enough to drive this through a full render. The real
+   * wiring (`attachMemberActionsDocListeners`, inside `tcCreateV6Shell`)
+   * calls this with the live popover/trigger elements and the event's own
+   * target; both there and here, "outside" closes the popover, the
+   * popover's own content never reaches this check at all in practice
+   * (every click inside it already calls `stopPropagation` before
+   * bubbling this far) -- this is the belt to that suspenders.
+   * @param {*} target
+   * @param {{contains?: Function}|null} popover
+   * @param {{contains?: Function}|null} trigger
+   * @returns {boolean}
+   */
+  function memberActionsClickIsInside(target, popover, trigger) {
+    const inside = (el) => Boolean(el && typeof el.contains === 'function' && target && el.contains(target));
+    return inside(popover) || inside(trigger);
+  }
+
+  /**
    * One sidebar row's lifecycle status pill (#3205), in the sibling Car
    * V659-W1-C CSS's own `.v6-status-pill--starting/--failed/--offline`
    * scheme (`public/style.css`, PR #3226) — distinct from (and drawn
@@ -9923,7 +9945,7 @@
         if (typeof shell.setWorkspacePanelWireHook === 'function') shell.setWorkspacePanelWireHook(rewireSsotDocsListeners);
         if (typeof shell.setMemberLifecycleActions === 'function') {
           shell.setMemberLifecycleActions({
-            wrap: wrapMember, wrapAndRelaunch: wrapAndRelaunchMember, kill: killMember, killAndRelaunch: killAndRelaunchMember
+            start: startMemberSession, wrap: wrapMember, wrapAndRelaunch: wrapAndRelaunchMember, kill: killMember, killAndRelaunch: killAndRelaunchMember
           });
         }
       }
@@ -10691,6 +10713,37 @@
     }
 
     /**
+     * Start a fleet member from the quick-action popover (#3606 "Start"),
+     * with the operator-proof header the issue's own Technical & Safety
+     * Requirements ask for on every mutating lifecycle call this popover
+     * makes (PRR-A BLOCKING: the pre-existing `startSession`/`apiMutate`
+     * this popover's Start button called at first never sent one —
+     * `apiMutate`'s own default only adds proof for `/api/config`, not
+     * `POST /api/sessions/:project`). Distinct from `startSession` above,
+     * which the sidebar's plain Start button and the Overview card still
+     * use unchanged for their own, already-shipped POST; this never
+     * touches `launchState`/`showChat` the way that shared function does,
+     * since the popover shows its own inline pending/ok/error status
+     * instead (`runMemberAction`).
+     * @param {string} role
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function startMemberSession(role) {
+      const name = String(role || '');
+      if (!name) return { ok: false, message: 'No session named.' };
+      let res;
+      try {
+        const headers = await operatorHeaders();
+        res = await api(`/api/sessions/${encodeURIComponent(name)}`, { method: 'POST', headers, body: JSON.stringify({}) });
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a refused operator proof becomes this popover's own error line, never an uncaught rejection
+        return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
+      }
+      if (!res) return { ok: false, message: api.lastError || 'the server refused it' };
+      await refresh();
+      return { ok: true, message: `${name} started.` };
+    }
+
+    /**
      * Wrap a fleet member in place (#3606 "Wrap (Automated)"): the session
      * ends unless it is already configured to stay up.
      * @param {string} role
@@ -10708,8 +10761,10 @@
     /**
      * Wrap a fleet member and relaunch it fresh once the wrap settles
      * (#3606 "Wrap & Relaunch") — `keepSessionRunning: false` so the wrap
-     * itself ends the session, then the same `startSession` the sidebar's
-     * plain Start button already uses once the pipeline is done with it.
+     * itself ends the session, then the same operator-proof-carrying
+     * {@link startMemberSession} this popover's own Start button uses
+     * once the pipeline is done with it (PRR-A BLOCKING: relaunching via
+     * the plain `startSession` sent no operator-proof header either).
      * @param {string} role
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
@@ -10720,8 +10775,8 @@
       if (!started.ok) return started;
       const settled = await waitForMemberWrapSettled(name);
       if (!settled.ok) return { ok: false, message: `Wrapped, but ${settled.message || 'the relaunch could not be confirmed'}.` };
-      await startSession(name);
-      if (api.lastError) return { ok: false, message: `Wrapped, but not relaunched: ${api.lastError}` };
+      const relaunched = await startMemberSession(name);
+      if (!relaunched.ok) return { ok: false, message: `Wrapped, but not relaunched: ${relaunched.message || 'the server refused it'}` };
       return { ok: true, message: `${name} wrapped and relaunched.` };
     }
 
@@ -10753,7 +10808,9 @@
      * Kill a fleet member and immediately launch a fresh replacement
      * (#3606 "Kill & Relaunch") — no wrap, no continuity capsule; this is
      * the blunt option the issue itself asks for distinct from Wrap &
-     * Relaunch, for a session too wedged to wrap cleanly.
+     * Relaunch, for a session too wedged to wrap cleanly. Relaunches via
+     * {@link startMemberSession} (PRR-A BLOCKING: the plain `startSession`
+     * this used at first sent no operator-proof header either).
      * @param {string} role
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
@@ -10762,8 +10819,8 @@
       if (!name) return { ok: false, message: 'No session named.' };
       const killed = await killMember(name);
       if (!killed.ok) return killed;
-      await startSession(name);
-      if (api.lastError) return { ok: false, message: `Killed, but not relaunched: ${api.lastError}` };
+      const relaunched = await startMemberSession(name);
+      if (!relaunched.ok) return { ok: false, message: `Killed, but not relaunched: ${relaunched.message || 'the server refused it'}` };
       return { ok: true, message: `${name} killed and relaunched.` };
     }
 
@@ -11613,9 +11670,17 @@
     // callbacks (wrap/kill/etc.) this shell has no server access of its
     // own to perform.
     let memberActionsOpenKey = null;
+    let memberActionsOpenIdSuffix = null;
     let memberActionsKillArmedKey = null;
     const memberActionsStatusByKey = new Map();
     let memberLifecycleActions = null;
+    // #3606 round 2 (PRR-A + PRR-B BLOCKING): the open popover's own
+    // document-level Escape/outside-click dismissal listeners, attached
+    // exactly once per open (never per render -- `doc` itself is stable
+    // across the 4-second poll's repaints, so a listener on it survives
+    // them without reattaching) and removed on close by whichever path
+    // closed it. `null` while no popover is open.
+    let memberActionsDocListeners = null;
     // #3136: `options.onRenameProject`'s result always lands on
     // `renameResult` below, whoever asked — this says which state it
     // belongs to right now: the chat header's own form, the sidebar's
@@ -12213,6 +12278,80 @@
     }
 
     /**
+     * Close whichever member's quick-action popover is open (#3606 round
+     * 2: PRR-A + PRR-B BLOCKING), and detach the document-level dismissal
+     * listeners along with it. A no-op when nothing is open, so every
+     * dismissal path (trigger re-click, Escape, an outside click) can
+     * call this unconditionally.
+     * @param {{refocusTrigger?: boolean}} [opts] - Whether to return focus
+     *   to the trigger that opened it. Escape and the trigger's own
+     *   re-click want this (keyboard/assistive-tech users land back where
+     *   they started); an outside click does not -- the click's own
+     *   target takes focus naturally instead, and forcing it back to the
+     *   trigger would fight whatever the operator just clicked.
+     * @returns {void}
+     */
+    function closeMemberActions(opts) {
+      const openKey = memberActionsOpenKey;
+      const openIdSuffix = memberActionsOpenIdSuffix;
+      if (openKey == null) return;
+      memberActionsOpenKey = null;
+      memberActionsOpenIdSuffix = null;
+      memberActionsKillArmedKey = null;
+      memberActionsStatusByKey.delete(openKey);
+      detachMemberActionsDocListeners();
+      render();
+      if (opts && opts.refocusTrigger && openIdSuffix) {
+        const back = doc.getElementById(`v6MemberActionsTrigger-${openIdSuffix}`);
+        if (back && typeof back.focus === 'function') back.focus();
+      }
+    }
+
+    /**
+     * Attach the open popover's own document-level Escape and outside-click
+     * dismissal (#3606 round 2: PRR-A + PRR-B BLOCKING) exactly once per
+     * open -- `doc` itself is stable across the 4-second poll's repaints
+     * (only its children are replaced), so a listener on it survives them
+     * without reattaching; attaching again on every render would leak one
+     * more duplicate per poll tick instead. Reads `memberActionsOpenKey`/
+     * `memberActionsOpenIdSuffix` fresh on every event rather than closing
+     * over them, so it keeps working correctly if the operator switches
+     * which row's popover is open without ever closing to none in between.
+     * No-ops where `doc.addEventListener` does not exist (a test harness
+     * with no real event dispatch) rather than throwing.
+     * @returns {void}
+     */
+    function attachMemberActionsDocListeners() {
+      if (memberActionsDocListeners) return;
+      if (typeof doc.addEventListener !== 'function') return;
+      const onKeydown = (evt) => {
+        if (memberActionsOpenKey == null || !evt || (evt.key !== 'Escape' && evt.key !== 'Esc')) return;
+        closeMemberActions({ refocusTrigger: true });
+      };
+      const onDocClick = (evt) => {
+        if (memberActionsOpenKey == null) return;
+        const idSuffix = memberActionsOpenIdSuffix;
+        const popover = idSuffix ? doc.getElementById(`v6MemberActionsPopover-${idSuffix}`) : null;
+        const trigger = idSuffix ? doc.getElementById(`v6MemberActionsTrigger-${idSuffix}`) : null;
+        if (memberActionsClickIsInside(evt && evt.target, popover, trigger)) return;
+        closeMemberActions({ refocusTrigger: false });
+      };
+      doc.addEventListener('keydown', onKeydown);
+      doc.addEventListener('click', onDocClick);
+      memberActionsDocListeners = { keydown: onKeydown, click: onDocClick };
+    }
+
+    /** Remove {@link attachMemberActionsDocListeners}'s own listeners, if attached. @returns {void} */
+    function detachMemberActionsDocListeners() {
+      if (!memberActionsDocListeners) return;
+      if (typeof doc.removeEventListener === 'function') {
+        doc.removeEventListener('keydown', memberActionsDocListeners.keydown);
+        doc.removeEventListener('click', memberActionsDocListeners.click);
+      }
+      memberActionsDocListeners = null;
+    }
+
+    /**
      * Wire one member row's quick-action popover (#3606): the trigger that
      * opens/closes it, and — only while it is the one open — its own
      * action buttons, so a closed popover's (not currently in the DOM)
@@ -12235,11 +12374,34 @@
       if (trigger) {
         trigger.addEventListener('click', (evt) => {
           stop(evt);
-          const wasOpen = memberActionsOpenKey === memberKey;
-          memberActionsOpenKey = wasOpen ? null : memberKey;
+          if (memberActionsOpenKey === memberKey) {
+            closeMemberActions({ refocusTrigger: false }); // already on the trigger
+            return;
+          }
+          memberActionsOpenKey = memberKey;
+          memberActionsOpenIdSuffix = idSuffix;
           memberActionsKillArmedKey = null;
           memberActionsStatusByKey.delete(memberKey);
           render();
+          attachMemberActionsDocListeners();
+          // #3606 round 2 (PRR-A + PRR-B BLOCKING): move focus INTO the
+          // popover on open -- opening it used to leave focus on the
+          // trigger (outside the popover, a `role="menu"` div that is
+          // never itself focusable), which is why Escape and keyboard
+          // navigation read as "inoperable": nothing inside ever had focus
+          // for a keydown to land on in the first place. Skipped where no
+          // real focus model exists (a test harness).
+          // By known id, not `querySelector`: right when the popover has
+          // just opened, Kill is never armed yet (that only happens after
+          // a click inside it), so the first control is always Start
+          // (offline) or Wrap (live) -- and `test/_mini-dom.js`'s id
+          // scanner collapses every real tag to a generic placeholder
+          // (see this file's own top-of-file docblock), so a tag/attribute
+          // selector could never match there even when the real id is
+          // present and correct.
+          const firstControl = doc.getElementById(`v6MemberActionStart-${idSuffix}`)
+            || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
+          if (firstControl && typeof firstControl.focus === 'function') firstControl.focus();
         });
       }
       if (memberActionsOpenKey !== memberKey) return;
@@ -12265,19 +12427,13 @@
           popover.style.marginTop = '0';
         }
         popover.addEventListener('click', stop);
-        popover.addEventListener('keydown', (evt) => {
-          if (!evt || (evt.key !== 'Escape' && evt.key !== 'Esc')) return;
-          memberActionsOpenKey = null;
-          memberActionsKillArmedKey = null;
-          memberActionsStatusByKey.delete(memberKey);
-          render();
-          const back = doc.getElementById(`v6MemberActionsTrigger-${idSuffix}`);
-          if (back && typeof back.focus === 'function') back.focus();
-        });
       }
       const startBtn = doc.getElementById(`v6MemberActionStart-${idSuffix}`);
-      if (startBtn && typeof options.onStartSession === 'function') {
-        startBtn.addEventListener('click', (evt) => { stop(evt); options.onStartSession(role); });
+      if (startBtn) {
+        startBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.start(role), 'Starting…');
+        });
       }
       const wrapBtn = doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
       if (wrapBtn) {
@@ -15321,12 +15477,15 @@
       setWorkspaceActions(actions) { trainActions = actions && typeof actions === 'object' ? actions : null; },
       /**
        * Register the controller's member quick-action lifecycle callbacks
-       * (#3606): `wrap`, `wrapAndRelaunch`, `kill`, `killAndRelaunch`, each
-       * `(role: string) => Promise<{ok: boolean, message?: string}>`. Start
-       * and the engine switch reuse the existing `onStartSession`/
-       * `onChangeEngine` options already passed at construction — only
-       * these four have no prior hook to reuse.
-       * @param {{wrap?: Function, wrapAndRelaunch?: Function, kill?: Function, killAndRelaunch?: Function}} actions
+       * (#3606): `start`, `wrap`, `wrapAndRelaunch`, `kill`,
+       * `killAndRelaunch`, each `(role: string) => Promise<{ok: boolean,
+       * message?: string}>`. The engine switch alone reuses the existing
+       * `onChangeEngine` option already passed at construction (PRR-A
+       * BLOCKING, #3606 round 2: `start` first reused the pre-existing
+       * `onStartSession`/`startSession`, which — like every one of these —
+       * must carry an operator-proof header the shared, already-shipped
+       * version never sent).
+       * @param {{start?: Function, wrap?: Function, wrapAndRelaunch?: Function, kill?: Function, killAndRelaunch?: Function}} actions
        */
       setMemberLifecycleActions(actions) { memberLifecycleActions = actions && typeof actions === 'object' ? actions : null; },
       /**
@@ -15429,6 +15588,7 @@
   global.tcV6FilesFromEvent = filesFromEvent;
   global.tcV6MemberIndicators = memberIndicators;
   global.tcV6MemberIndicatorsMarkup = memberIndicatorsMarkup;
+  global.tcV6MemberActionsClickIsInside = memberActionsClickIsInside;
   global.tcV6ShownInChat = shownInChat;
   global.tcV6WorkspaceVisibility = workspaceVisibility;
   global.tcV6WorkspaceModeBarMarkup = workspaceModeBarMarkup;

@@ -49,6 +49,41 @@ async function flush() {
   await new Promise((r) => setImmediate(r));
 }
 
+/**
+ * Augments `mountShell`'s own `doc` with document-level `addEventListener`/
+ * `removeEventListener`/a `_dispatch` firer, and wraps `getElementById` so
+ * every element it returns gets a trivial self-only `.contains()` (#3606
+ * round 2) -- `test/_mini-dom.js` has neither (it is a flat id scanner, not
+ * a real DOM; see this file's own top-of-file docblock), so the shell's new
+ * `attachMemberActionsDocListeners` would otherwise silently no-op in
+ * every test here, same as `getBoundingClientRect` already does. A
+ * self-only `.contains` is a deliberately simplified stand-in for real
+ * containment — true for the exact element itself, false for anything
+ * else — enough to tell a genuine "outside" target (always a different
+ * object) from the popover/trigger themselves; it does not model a click
+ * on some descendant INSIDE the popover, which the real popover's own
+ * `stopPropagation` handles before this check is ever reached anyway (see
+ * `memberActionsClickIsInside`'s own docblock).
+ * @param {object} doc - `mountShell`'s own returned `doc`.
+ * @returns {object} The same `doc`, mutated in place.
+ */
+function makeDocEventCapable(doc) {
+  const listeners = {};
+  doc.addEventListener = (type, fn) => { (listeners[type] || (listeners[type] = [])).push(fn); };
+  doc.removeEventListener = (type, fn) => {
+    if (!listeners[type]) return;
+    listeners[type] = listeners[type].filter((f) => f !== fn);
+  };
+  doc._dispatch = (type, evt) => { (listeners[type] || []).slice().forEach((fn) => fn(evt)); };
+  const realGetElementById = doc.getElementById.bind(doc);
+  doc.getElementById = (id) => {
+    const el = realGetElementById(id);
+    if (el && !el.contains) el.contains = (node) => node === el;
+    return el;
+  };
+  return doc;
+}
+
 describe('the quick-action popover (#3606)', () => {
   // #3606: `test/_mini-dom.js`'s `withIdParsingInnerHTML` is a regex id
   // scanner, not a real parser (see this file's own top-of-file docblock)
@@ -117,13 +152,15 @@ describe('the quick-action popover (#3606)', () => {
     assert.doesNotMatch(root.innerHTML, /id="v6MemberActionKill-m1-0-0"/);
   });
 
-  it('Start calls the existing onStartSession option, by the member\'s own role name', () => {
+  it('Start calls the registered start lifecycle action, by the member\'s own role name -- PRR-A BLOCKING: not the plain onStartSession/apiMutate, which carries no operator-proof header', async () => {
     const started = [];
-    const { shell, doc } = mountShell({ tree: TWO_GROUP_TREE, onStartSession: (role) => started.push(role) });
+    const { shell, doc } = mountShell({ tree: TWO_GROUP_TREE });
+    shell.setMemberLifecycleActions({ start: async (role) => { started.push(role); return { ok: true, message: `${role} started.` }; } });
     shell.setProjects([OFFLINE_ROW]);
     shell.setEngineHealth({ claude: { status: 'operational' } });
     doc.getElementById('v6MemberActionsTrigger-m1-0-0').dispatch('click');
     doc.getElementById('v6MemberActionStart-m1-0-0').dispatch('click');
+    await flush();
     assert.deepEqual(started, ['Medusa-PM']);
   });
 
@@ -228,6 +265,98 @@ describe('the quick-action popover (#3606)', () => {
   });
 });
 
+describe('memberActionsClickIsInside -- the outside-click decision, directly (#3606 round 2)', () => {
+  it('a target that IS the popover, or IS the trigger, is "inside"', () => {
+    const G = loadV6Shell();
+    const target = { id: 'target' };
+    const popover = { contains: (n) => n === target };
+    const trigger = { contains: () => false };
+    assert.equal(G.tcV6MemberActionsClickIsInside(target, popover, trigger), true);
+    assert.equal(G.tcV6MemberActionsClickIsInside(target, { contains: () => false }, { contains: (n) => n === target }), true);
+  });
+
+  it('a target neither contains is "outside"', () => {
+    const G = loadV6Shell();
+    const target = { id: 'target' };
+    assert.equal(G.tcV6MemberActionsClickIsInside(target, { contains: () => false }, { contains: () => false }), false);
+  });
+
+  it('a null popover/trigger (nothing open) is never "inside"', () => {
+    const G = loadV6Shell();
+    assert.equal(G.tcV6MemberActionsClickIsInside({}, null, null), false);
+  });
+});
+
+describe('popover focus, Escape and outside-click dismissal (#3606 round 2: PRR-A + PRR-B BLOCKING)', () => {
+  it('opening the popover moves focus to its first button -- PRR-A BLOCKING: opening used to leave focus on the trigger, outside the non-focusable menu, so Escape and keyboard nav never had anywhere to land', () => {
+    const { shell, doc } = mountShell({ tree: TWO_GROUP_TREE });
+    makeDocEventCapable(doc);
+    shell.setProjects([LIVE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    assert.equal(doc.activeElement, doc.getElementById('v6MemberActionWrap-m0-0-0'), 'the first action button in the popover, not the trigger');
+  });
+
+  it('Escape closes the popover and returns focus to the trigger, from anywhere in the document', () => {
+    const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
+    makeDocEventCapable(doc);
+    shell.setProjects([LIVE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    assert.match(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'open before Escape');
+    doc._dispatch('keydown', { key: 'Escape' });
+    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'closed after Escape');
+    assert.equal(doc.activeElement, doc.getElementById('v6MemberActionsTrigger-m0-0-0'), 'focus returned to the trigger');
+  });
+
+  it('Escape is a no-op when no popover is open -- never throws, never touches focus', () => {
+    const { shell, doc } = mountShell({ tree: TWO_GROUP_TREE });
+    makeDocEventCapable(doc);
+    shell.setProjects([LIVE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    assert.doesNotThrow(() => doc._dispatch('keydown', { key: 'Escape' }));
+  });
+
+  it('a click outside the popover closes it, without forcing focus back to the trigger', () => {
+    const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
+    makeDocEventCapable(doc);
+    shell.setProjects([LIVE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    assert.match(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'open before the outside click');
+    const somewhereElse = {};
+    doc._dispatch('click', { target: somewhereElse });
+    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'closed after an outside click');
+  });
+
+  it('a click outside is a no-op when no popover is open -- never throws', () => {
+    const { shell, doc } = mountShell({ tree: TWO_GROUP_TREE });
+    makeDocEventCapable(doc);
+    shell.setProjects([LIVE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    assert.doesNotThrow(() => doc._dispatch('click', { target: {} }));
+  });
+
+  it('switching to a different row\'s popover keeps dismissal working for the NEW one, without leaking a duplicate document listener', () => {
+    const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
+    makeDocEventCapable(doc);
+    shell.setProjects([LIVE_ROW, OFFLINE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    doc.getElementById('v6MemberActionsTrigger-m1-0-0').dispatch('click'); // switch rows without closing first
+    assert.match(root.innerHTML, /id="v6MemberActionsPopover-m1-0-0"/);
+    doc._dispatch('keydown', { key: 'Escape' });
+    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionsPopover-m1-0-0"/, 'Escape closed the NEW row, not a stale reference to the first');
+  });
+
+  it('with no real addEventListener (an unaugmented test doc), opening the popover never throws -- it just has no Escape/outside-click dismissal', () => {
+    const { shell, doc } = mountShell({ tree: TWO_GROUP_TREE });
+    shell.setProjects([LIVE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    assert.doesNotThrow(() => doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click'));
+  });
+});
+
 /**
  * A fake `createLiveController` harness for the session-lifecycle action
  * functions themselves, mirroring `test/v6-ssot-workspace-tab.test.js#controller`'s
@@ -314,6 +443,19 @@ describe('member session lifecycle actions (#3606)', () => {
     assert.match(result.message, /stranded wraps/);
   });
 
+  it('start sends POST /api/sessions/:project with an operator-proof header -- PRR-A BLOCKING, #3606 round 2', async () => {
+    const c = await memberActionsController({
+      '/api/sessions/TC-Lane-A': { ok: true }
+    });
+    const result = await c.actions.start('TC-Lane-A');
+    assert.equal(result.ok, true);
+    assert.equal(c.calls.length, 1);
+    assert.equal(c.calls[0].url, '/api/sessions/TC-Lane-A');
+    assert.equal(c.calls[0].init.method, 'POST');
+    assert.equal(c.calls[0].init.headers['X-TC-Operator-Proof'], 'test-proof');
+    assert.equal(c.headersCalls, 1);
+  });
+
   it('kill sends DELETE with an operator-proof header and a reason', async () => {
     const c = await memberActionsController({
       '/api/sessions/TC-Lane-A': { ok: true }
@@ -325,16 +467,18 @@ describe('member session lifecycle actions (#3606)', () => {
     assert.match(JSON.parse(c.calls[0].init.body).reason, /#3606/);
   });
 
-  it('killAndRelaunch kills then starts a fresh session with the same role', async () => {
+  it('killAndRelaunch kills then starts a fresh session with the same role, both with an operator-proof header', async () => {
     const c = await memberActionsController({
-      '/api/sessions/TC-Lane-A': { ok: true },
-      '/api/projects': { projects: [] }
+      '/api/sessions/TC-Lane-A': { ok: true }
     });
     const result = await c.actions.killAndRelaunch('TC-Lane-A');
     assert.equal(result.ok, true);
-    const urls = c.calls.map((x) => x.url);
-    assert.ok(urls.includes('/api/sessions/TC-Lane-A'), 'killed first');
-    assert.ok(urls.includes('/api/sessions/TC-Lane-A') && urls.filter((u) => u === '/api/sessions/TC-Lane-A').length >= 1);
+    assert.equal(c.calls.length, 2, 'kill, then relaunch -- the same URL, two different methods');
+    assert.equal(c.calls[0].url, '/api/sessions/TC-Lane-A');
+    assert.equal(c.calls[0].init.method, 'DELETE', 'killed first');
+    assert.equal(c.calls[1].url, '/api/sessions/TC-Lane-A');
+    assert.equal(c.calls[1].init.method, 'POST', 'relaunched second -- PRR-A BLOCKING: this used to go through plain startSession/apiMutate with no operator-proof header at all');
+    assert.equal(c.calls[1].init.headers['X-TC-Operator-Proof'], 'test-proof');
   });
 
   it('wrapAndRelaunch waits for the wrap to settle before relaunching', async () => {
@@ -344,11 +488,15 @@ describe('member session lifecycle actions (#3606)', () => {
       '/api/sessions/TC-Lane-A/wrap/status': () => {
         statusCalls += 1;
         return statusCalls < 2 ? { running: true } : { running: false, result: { ok: true } };
-      }
+      },
+      '/api/sessions/TC-Lane-A': { ok: true }
     });
     const result = await c.actions.wrapAndRelaunch('TC-Lane-A');
     assert.equal(result.ok, true);
     assert.ok(statusCalls >= 2, 'polled more than once before treating the wrap as settled');
+    const relaunchCall = c.calls.find((x) => x.url === '/api/sessions/TC-Lane-A' && x.init.method === 'POST');
+    assert.ok(relaunchCall, 'relaunched via a POST to the plain session route once settled');
+    assert.equal(relaunchCall.init.headers['X-TC-Operator-Proof'], 'test-proof', 'PRR-A BLOCKING: the relaunch POST must carry an operator-proof header too');
   });
 
   it('wrapAndRelaunch reports a failed wrap without ever attempting to relaunch', async () => {
