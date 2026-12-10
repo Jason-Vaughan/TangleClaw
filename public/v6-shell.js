@@ -12884,6 +12884,39 @@
     }
 
     /**
+     * Answer a CLI gate with one raw key (#3626). The server takes a choice
+     * key only from the operator (it can approve a trust or permission
+     * prompt), so this carries the operator proof the page's own helpers
+     * build: the open-install token from `tcOperatorProofHeaders` and the
+     * session's CSRF token. Never thrown: an answer that does not land
+     * leaves the gate card showing, still waiting.
+     * @param {string} name - The chat target's project name.
+     * @param {string} key - The gate option's key.
+     * @returns {Promise<void>}
+     */
+    async function sendGateKey(name, key) {
+      const fetchImpl = typeof options.fetch === 'function' ? options.fetch
+        : (typeof fetch === 'function' ? fetch : null);
+      if (!fetchImpl) return;
+      let headers = { 'Content-Type': 'application/json' };
+      try {
+        if (typeof global.tcOperatorProofHeaders === 'function') {
+          headers = await global.tcOperatorProofHeaders(async (url) => {
+            const r = await fetchImpl(url, { method: 'GET', credentials: 'same-origin' });
+            return r && r.ok && typeof r.json === 'function' ? r.json() : null;
+          });
+        }
+        const csrf = typeof global.tcCsrfToken === 'function' ? global.tcCsrfToken() : null;
+        if (csrf) headers['X-CSRF-Token'] = csrf;
+        await fetchImpl(`/api/sessions/${encodeURIComponent(name)}/command`, {
+          method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ rawKey: key })
+        });
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a gate answer that fails to send leaves the gate card up, still waiting on the operator
+        if (typeof console !== 'undefined' && console.warn) console.warn('CLI gate answer not sent:', (err && err.message) || err);
+      }
+    }
+
+    /**
      * The chat target's rename control (#3071): the pencil opens the form,
      * Cancel or Escape closes it, and Save hands the new name to the page.
      */
@@ -13735,7 +13768,7 @@
           const key = btn.getAttribute('data-gate-key');
           const project = detail && detail.kind === 'conversation' && detail.view ? detail.view.project : null;
           const name = project ? String(project.name || '') : '';
-          if (key && name) sendHoodCommand(name, { rawKey: key });
+          if (key && name) sendGateKey(name, key);
         });
       });
       each('.v6-chat-gate-hood', (btn) => btn.addEventListener('click', openHood));

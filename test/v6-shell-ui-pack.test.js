@@ -14,10 +14,12 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const { makeDocument, makeElement, withIdParsingInnerHTML } = require('./_mini-dom');
 const { loadV6Shell, plain, makeFakeWindow, mountShell, TWO_GROUP_TREE } = require('./helpers/v6-shell');
 
+const API_HELPER = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 const LIVE_ROW = {
@@ -111,9 +113,18 @@ describe('CLI gate choices go to the pane as single raw keystrokes (#3626)', () 
     shell = G.tcCreateV6Shell(doc, { root, window: makeFakeWindow('#/resources/12/conversation'), storage: null,
       onRender: (r) => pending.push(live.handleRoute(r)),
       onSendChat: (t) => chatSends.push(t),
-      fetch: async (url, init) => { fetched.push({ url, method: init.method, body: JSON.parse(init.body) }); return { ok: true }; } });
+      fetch: async (url, init) => {
+        if (url === '/api/auth/me') return { ok: true, json: async () => ({ openInstallToken: 'open-tok' }) };
+        fetched.push({ url, method: init.method, headers: init.headers, body: JSON.parse(init.body) });
+        return { ok: true };
+      } });
     pending.push(live.handleRoute(shell.getRoute()));
     while (pending.length) await pending.shift();
+    // The page's real proof helpers, as index.html loads them, with a signed-in
+    // session's CSRF cookie. Set after the shell and controller are built, so
+    // their own document wiring is untouched.
+    vm.runInContext(API_HELPER, G);
+    G.document = { cookie: 'tc_csrf=csrf-tok' };
     // The mini DOM keeps no class index, so hand the wiring the gate buttons a
     // real page would find: the same elements on every poll, as paintIfChanged
     // leaves them when the card has not changed.
@@ -133,8 +144,20 @@ describe('CLI gate choices go to the pane as single raw keystrokes (#3626)', () 
     assert.match(m.root.innerHTML, /class="v6-chat-gate-action" data-gate-key="3">3 \/ No<\/button>/);
     m.buttons[2].dispatch('click');
     await flush();
-    assert.deepEqual(m.fetched, [{ url: '/api/sessions/TC-Lane-PM/command', method: 'POST', body: { rawKey: '3' } }]);
+    assert.deepEqual(m.fetched.map(({ url, method, body }) => ({ url, method, body })),
+      [{ url: '/api/sessions/TC-Lane-PM/command', method: 'POST', body: { rawKey: '3' } }]);
     assert.deepEqual(m.chatSends, [], 'no bracketed paste + Enter, which would confirm the highlighted option');
+  });
+
+  it('the answer carries the operator proof the server requires of a choice key: open-install token and CSRF token', async () => {
+    const m = await mountGate();
+    await m.poll();
+    m.buttons[0].dispatch('click');
+    await flush();
+    assert.equal(m.fetched.length, 1);
+    assert.equal(m.fetched[0].headers['X-TC-Open-Token'], 'open-tok');
+    assert.equal(m.fetched[0].headers['X-CSRF-Token'], 'csrf-tok');
+    assert.equal(m.fetched[0].headers['Content-Type'], 'application/json');
   });
 
   it('repeated 4s polls over an unchanged card leave one listener per button, so one click is one keystroke', async () => {
