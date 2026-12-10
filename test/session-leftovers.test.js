@@ -613,6 +613,36 @@ describe('session leftovers (#1544)', () => {
       assert.equal(a.state, 'left-work', JSON.stringify(a));
       assert.deepEqual(a.changedWorktrees, [fs.realpathSync(ownWt)]);
     });
+
+    it('a NEWLY created worktree whose only dirty content is TangleClaw-owned state is not counted as changed work (PRR-A, PR #3632)', async () => {
+      const repo = realRepo();
+      const session = liveSessionOn(repo);
+      const base = path.dirname(repo);
+      const newWt = path.join(base, 'new-worktree-tc-owned');
+      // Created AFTER the baseline capture — genuinely new, not in
+      // atLaunch.entries, which is the branch `raw status.length > 0`
+      // bypassed the TC-owned filter in (PRR-A).
+      git(repo, 'worktree', 'add', '-q', '-b', 'new-branch-tc-owned', newWt);
+      fs.mkdirSync(path.join(newWt, '.tangleclaw', 'continuity'), { recursive: true });
+      fs.writeFileSync(path.join(newWt, '.tangleclaw', 'continuity', 'x.json'), '{}\n');
+
+      const a = await leftovers.probe(project, session, null, { strict: true });
+      assert.equal(a.state, 'clean', JSON.stringify(a));
+      assert.deepEqual(a.changedWorktrees, []);
+    });
+
+    it('a NEWLY created worktree with a real (non-TC-owned) file is still counted as changed work', async () => {
+      const repo = realRepo();
+      const session = liveSessionOn(repo);
+      const base = path.dirname(repo);
+      const newWt = path.join(base, 'new-worktree-real');
+      git(repo, 'worktree', 'add', '-q', '-b', 'new-branch-real', newWt);
+      fs.writeFileSync(path.join(newWt, 'real-work.txt'), 'x\n');
+
+      const a = await leftovers.probe(project, session, null, { strict: true });
+      assert.equal(a.state, 'left-work', JSON.stringify(a));
+      assert.deepEqual(a.changedWorktrees, [fs.realpathSync(newWt)]);
+    });
   });
 
   describe('MAX_CONCURRENT_PROBES caps background refreshes across many projects (#2948)', () => {
