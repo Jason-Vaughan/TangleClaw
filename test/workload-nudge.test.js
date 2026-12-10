@@ -1128,4 +1128,77 @@ describe('workload nudge monitor (#2262)', () => {
       assert.equal(verdict(again), 'engine-unknown', 'after stop there is no observer');
     });
   });
+
+  describe('classifyReconciliation (#3604 item 4)', () => {
+    const receipt = (state, clearance) => ({ state, clearance });
+    const classify = (over) => nudge.classifyReconciliation({
+      receipt: receipt('working', 'do-not-clear'), sessionActive: true, escalated: false, held: false, hasOpenExchange: false, owner: null, ...over
+    });
+
+    it('is null with no receipt at all', () => {
+      assert.equal(nudge.classifyReconciliation({
+        receipt: null, sessionActive: true, escalated: false, held: false, hasOpenExchange: false, owner: null
+      }), null);
+    });
+
+    it('finalize-safely: complete, or safe-to-clear, with no open exchange -- and hands back no owner', () => {
+      for (const r of [receipt('complete', 'unknown'), receipt('waiting-external', 'safe-to-clear')]) {
+        const got = classify({ receipt: r, owner: 'some-coordinator' });
+        assert.equal(got.code, nudge.RECONCILIATION.FINALIZE_SAFELY, JSON.stringify(r));
+        assert.equal(got.owner, null, 'nothing to hand off once it is eligible to finalize');
+      }
+    });
+
+    it('eligible but still owing an open exchange is blocked-with-owner, never finalize-safely', () => {
+      const got = classify({ receipt: receipt('complete', 'safe-to-clear'), hasOpenExchange: true, owner: 'some-coordinator' });
+      assert.equal(got.code, nudge.RECONCILIATION.BLOCKED_WITH_OWNER);
+      assert.equal(got.owner, 'some-coordinator');
+    });
+
+    it('preserve-and-replace: working or do-not-clear, with the session no longer active', () => {
+      for (const r of [receipt('working', 'unknown'), receipt('blocked', 'do-not-clear')]) {
+        const got = classify({ receipt: r, sessionActive: false, owner: 'some-coordinator' });
+        assert.equal(got.code, nudge.RECONCILIATION.PRESERVE_AND_REPLACE, JSON.stringify(r));
+        assert.equal(got.owner, 'some-coordinator');
+      }
+    });
+
+    it('blocked-with-owner: unsafe, active, and held -- even with no escalation at all', () => {
+      const got = classify({ held: true });
+      assert.equal(got.code, nudge.RECONCILIATION.BLOCKED_WITH_OWNER);
+      assert.match(got.nextAction, /held or stopped/);
+    });
+
+    it('blocked-with-owner: unsafe, active, and already escalated -- even with no hold', () => {
+      const got = classify({ escalated: true });
+      assert.equal(got.code, nudge.RECONCILIATION.BLOCKED_WITH_OWNER);
+      assert.match(got.nextAction, /escalated with no answer/);
+    });
+
+    it('is null for an unsafe lane that is simply still active, unheld and unescalated -- the ordinary every-tick case', () => {
+      assert.equal(classify({}), null);
+    });
+
+    it('is null for a receipt that is neither eligible nor unsafe', () => {
+      assert.equal(classify({ receipt: receipt('blocked', 'unknown'), held: true, escalated: true }), null);
+    });
+
+    it('declares every disposition code as one of the three named in #3604 item 4', () => {
+      assert.deepEqual(new Set(Object.values(nudge.RECONCILIATION)), new Set(['finalize-safely', 'preserve-and-replace', 'blocked-with-owner']));
+    });
+  });
+
+  describe('resolveOwnerName (#3604 item 4)', () => {
+    it('prefers the project\'s own explicitly configured coordinator', () => {
+      const project = lane({ enabled: true, coordinatorProject: 'nudge-told' }).project;
+      const setting = nudge._internal.resolveSetting(nudge._internal.loadProjectConfig(project.path));
+      assert.equal(nudge.resolveOwnerName(project, setting), 'nudge-told');
+    });
+
+    it('is null when no coordinator is configured and the project is in no group', () => {
+      const project = lane(undefined).project;
+      const setting = nudge._internal.resolveSetting(nudge._internal.loadProjectConfig(project.path));
+      assert.equal(nudge.resolveOwnerName(project, setting), null);
+    });
+  });
 });
