@@ -786,7 +786,7 @@ describe('checkLifecycleDecisionOverdue — #3604 item 9, "do not rely only on c
     assert.equal(recovered.recovered, true);
     const escalation = decisionRouting.getDecisionRequest(escalated.request.decisionId);
     assert.equal(escalation.state, decisionRouting.STATES.SUPERSEDED);
-    assert.match(escalation.auditRationale, /lifecycle-decision-recovered.*non-actionable hard-fence obligation/);
+    assert.match(escalation.auditRationale, /lifecycle-decision-recovered.*no live actionable hard-fence obligation/);
   });
   it('due, but still within the policy bound: not fired, "within-bound"', async () => {
     const { decisionCreatedAtMs } = await dueProject(Date.parse(START));
