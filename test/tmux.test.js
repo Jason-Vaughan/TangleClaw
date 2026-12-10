@@ -761,6 +761,47 @@ describe('tmux', () => {
         tmux._async.execFile = saved;
       }
     });
+
+    // Arc R-Gate (#3628): the bounded-tail retry's own inner catch converted
+    // EVERY `tailErr` into a resolved `captureError` result, including a
+    // genuine `tcTimedOut` — breaking the contract (enforced by the outer
+    // catch's own `if (err && err.tcTimedOut) throw err;` a few lines above
+    // it) that an unanswered tmux read REJECTS, it never resolves as if it
+    // had answered with nothing.
+    it('rejects preserving tcTimedOut, not a resolved captureError, when the bounded-tail retry itself times out', async () => {
+      const saved = tmux._async.execFile;
+      const respond = (args) => {
+        if (args[0] === 'has-session') return '';
+        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
+        if (args[0] === 'capture-pane' && args.includes('-E')) {
+          // The full capture overflows, triggering the tail-fallback retry.
+          throw Object.assign(new Error('stdout maxBuffer length exceeded'),
+            { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+        }
+        if (args[0] === 'capture-pane') {
+          // The RETRY itself times out this time, not an overflow.
+          throw Object.assign(new Error('tmux command timed out after 5000ms'), { tcTimedOut: true });
+        }
+        throw new Error(`unexpected tmux args: ${JSON.stringify(args)}`);
+      };
+      tmux._async.execFile = (file, args, options, callback) => {
+        process.nextTick(() => {
+          try { callback(null, respond(args)); } catch (err) { callback(err); }
+        });
+      };
+      try {
+        await assert.rejects(
+          () => tmux.capturePaneAsync('fake-overflow-session-3', { full: true, timeout: 5000 }),
+          (err) => {
+            assert.equal(err.tcTimedOut, true, `expected a rejection carrying tcTimedOut, got: ${err.message}`);
+            return true;
+          }
+        );
+      } finally {
+        tmux._async.execFile = saved;
+      }
+    });
   });
 
   describe('cursorInfo - error cases (#1103)', () => {
