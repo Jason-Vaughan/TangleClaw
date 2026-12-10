@@ -98,6 +98,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -295,22 +296,47 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          # Fresh origin/main, not GITHUB_SHA: the finalize commit must land
-          # on main's CURRENT tip, which may have moved since this run's own
-          # checkout, same discipline as every other step here that writes
-          # to origin rather than trusting its starting checkout.
+          # Start the docs-only PR from fresh origin/main, not GITHUB_SHA.
           git fetch --quiet origin main
           git checkout --quiet origin/main
           node scripts/release-doc-finalize.js --version "$VERSION"
           if git diff --quiet -- "docs/releases/v$VERSION.md"; then
             echo "docs/releases/v$VERSION.md already finalized — nothing to commit."
           else
+            BRANCH="docs/finalize-v$VERSION-release"
+            EXISTING_PR="$(gh pr list --state open --head "$BRANCH" --json url --jq '.[0].url // empty')"
+            if [ -n "$EXISTING_PR" ]; then
+              echo "Release doc PR already exists for v$VERSION: $EXISTING_PR"
+              exit 0
+            fi
+            if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+              git fetch --quiet origin "$BRANCH"
+              CHANGED_FILES="$(git diff --name-only origin/main...FETCH_HEAD)"
+              if [ "$CHANGED_FILES" != "docs/releases/v$VERSION.md" ]; then
+                echo "::error::branch $BRANCH already exists with unexpected changes; refusing to open a PR."
+                exit 1
+              fi
+              gh pr create \
+                --base main \
+                --head "$BRANCH" \
+                --title "docs: finalize v$VERSION release state" \
+                --body "Automated release-doc finalization for v$VERSION. This docs_only PR updates only docs/releases/v$VERSION.md after the release is published."
+              echo "Opened docs_only release finalization PR for v$VERSION from existing branch $BRANCH."
+              exit 0
+            fi
+            git switch --quiet --create "$BRANCH"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add "docs/releases/v$VERSION.md"
             git commit -m "docs: finalize v$VERSION release state"
-            if ! git push origin HEAD:main; then
-              echo "::error::could not push the finalized docs/releases/v$VERSION.md to main -- main likely moved since the fetch above. Re-run this workflow (workflow_dispatch) once that settles; this step never force-pushes and never moves a tag."
+            if ! git push origin "HEAD:refs/heads/$BRANCH"; then
+              echo "::error::could not push $BRANCH; check whether another finalize run created it. No changes were pushed to main."
               exit 1
             fi
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "docs: finalize v$VERSION release state" \
+              --body "Automated release-doc finalization for v$VERSION. This docs_only PR updates only docs/releases/v$VERSION.md after the release is published."
+            echo "Opened docs_only release finalization PR for v$VERSION from $BRANCH."
           fi

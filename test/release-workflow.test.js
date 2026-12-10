@@ -189,6 +189,13 @@ describe('release.yml grants the write token only to the publishing job', () => 
       assert.equal(hasWrite, name === 'release', `job ${name} write grant`);
     }
   });
+
+  it('grants pull request write access only to the release job for its docs finalizer', () => {
+    for (const [name, text] of RELEASE_JOBS) {
+      const hasWrite = /pull-requests:\s*write/.test(code(text));
+      assert.equal(hasWrite, name === 'release', `job ${name} pull request write grant`);
+    }
+  });
 });
 
 describe('release.yml refuses unpublishable release notes before any tag, push or release (#2080)', () => {
@@ -239,10 +246,13 @@ describe('release.yml finalizes the release doc after publish (#3533)', () => {
     assert.doesNotMatch(body, /^\s+if:/m, 'must run whether this job just published or was healing an already-released state');
   });
 
-  it('fetches fresh origin/main before writing, and never force-pushes or touches a tag', () => {
+  it('fetches fresh origin/main, opens a version-specific branch, and never force-pushes or touches a tag', () => {
     const body = step(FINALIZE);
     assert.match(body, /git fetch --quiet origin main/);
     assert.match(body, /git checkout --quiet origin\/main/);
+    assert.match(body, /BRANCH="docs\/finalize-v\$VERSION-release"/);
+    assert.match(body, /git switch --quiet --create "\$BRANCH"/);
+    assert.match(body, /git push origin "HEAD:refs\/heads\/\$BRANCH"/);
     assert.doesNotMatch(body, /--force|-f\b/, 'never force-pushes');
     assert.doesNotMatch(body, /git tag|git push origin.*refs\/tags/, 'never creates or moves a tag');
   });
@@ -253,9 +263,17 @@ describe('release.yml finalizes the release doc after publish (#3533)', () => {
     assert.match(body, /git diff --quiet -- "docs\/releases\/v\$VERSION\.md"/);
   });
 
-  it('a push race fails the step loudly rather than retrying or forcing', () => {
+  it('creates an idempotent docs_only PR and refuses any direct push to main', () => {
     const body = step(FINALIZE);
-    assert.match(body, /if ! git push origin HEAD:main; then/);
+    assert.match(body, /gh pr list --state open --head "\$BRANCH"/);
+    assert.match(body, /Release doc PR already exists/);
+    assert.match(body, /gh pr create \\/);
+    assert.match(body, /--base main/);
+    assert.match(body, /--head "\$BRANCH"/);
+    assert.match(body, /docs_only PR/);
+    assert.doesNotMatch(body, /git push origin[^\n]*\bmain\b|git push[^\n]*HEAD:main/, 'finalizer never pushes directly to main');
+    assert.doesNotMatch(body, /git push[^\n]*--force|-f\b/, 'finalizer never force-pushes');
+    assert.match(body, /if ! git push origin "HEAD:refs\/heads\/\$BRANCH"; then/);
     assert.match(body, /::error::/);
     assert.match(body, /exit 1/);
   });
