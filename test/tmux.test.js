@@ -2803,29 +2803,59 @@ describe('solePaneId with expectedServer (#3506 R2.7)', () => {
     }
   });
 
-  it('pane-id reuse across servers does not fool the identity check: the server must match, not just the numeric id', () => {
-    const defaultName = uniqueSessionName('3506-reuse-default');
-    const tccName = uniqueSessionName('3506-reuse-tcc');
-    // A fresh TCC-authorized socket starts its own pane numbering at %0
-    // (#3506 R2.7's own beforeEach gives one per test), independent of
-    // whatever number the shared default-server sandbox has already reached
-    // from earlier tests in this file — so the two servers' pane ids CAN
-    // collide on the same number without either being contrived, and the
-    // check below must hold whether or not this run happens to hit one.
-    startDefault(defaultName);
-    startTcc(tccName);
+  it('pane-id reuse across servers does not fool the identity check: a numeric pane-id collision alone must never match (R2.7 PRR-A)', () => {
+    // The two servers `solePaneId`'s own `bySocket` actually examines are the
+    // default server and `module.exports.TCC_SOCKET` -- an arbitrary third
+    // socket proves nothing about the real code path. The default server is
+    // this whole describe's shared sandbox (its pane counter already
+    // advanced by earlier tests); `tccSocket` is fresh every test
+    // (`beforeEach` above) and starts at `%0`. To force a genuine numeric
+    // collision rather than hope for one, the TCC socket's counter is padded
+    // with disposable panes until it has created exactly as many panes as
+    // the default server has, so the NEXT pane either one creates gets the
+    // same number.
+    const probeName = uniqueSessionName('3506-reuse-probe');
+    startDefault(probeName);
+    const nextOnDefault = execFileSync('tmux', ['list-panes', '-s', '-t', `=${probeName}:`, '-F', '#{pane_id}'], { encoding: 'utf8' }).trim();
+    killDefault(probeName);
+    const nextOnDefaultIndex = Number(/^%(\d+)$/.exec(nextOnDefault)[1]);
+    // `probeName` itself consumed id `nextOnDefaultIndex` and was then
+    // killed, so the default server has now created `nextOnDefaultIndex + 1`
+    // panes in its lifetime; the TCC socket needs that many pads (ids
+    // `%0..%nextOnDefaultIndex`) so ITS next pane lands on the same number.
+    const padNames = [];
+    for (let i = 0; i <= nextOnDefaultIndex; i += 1) {
+      const padName = uniqueSessionName(`3506-reuse-pad-${i}`);
+      execFileSync('tmux', ['-L', tccSocket, 'new-session', '-d', '-s', padName, 'sleep 60']);
+      padNames.push(padName);
+    }
+
+    const name = uniqueSessionName('3506-reuse-same-name');
+    startDefault(name);
+    execFileSync('tmux', ['-L', tccSocket, 'new-session', '-d', '-s', name, 'sleep 60']);
     try {
       settle();
-      const tccServer = srv(['-L', tccSocket], tccName);
-      const tccPaneId = tmux.solePaneId(tccName, tccServer);
-      assert.match(tccPaneId, /^%\d+$/);
-      // Asking the DEFAULT session's name for a pane under the TCC server's
-      // identity must fail: no session of that name exists there, whatever
-      // numeric pane id would otherwise have been returned.
-      assert.throws(() => tmux.solePaneId(defaultName, tccServer), /is not exactly one pane on the server identified by/);
+      const serverA = srv([], name);
+      const serverB = srv(['-L', tccSocket], name);
+      assert.notEqual(serverA, serverB, 'two genuinely different tmux servers');
+      const paneIdA = execFileSync('tmux', ['list-panes', '-s', '-t', `=${name}:`, '-F', '#{pane_id}'], { encoding: 'utf8' }).trim();
+      const paneIdB = execFileSync('tmux', ['-L', tccSocket, 'list-panes', '-s', '-t', `=${name}:`, '-F', '#{pane_id}'], { encoding: 'utf8' }).trim();
+      assert.equal(paneIdA, paneIdB, 'same session name, same numeric pane id on both servers, by construction -- the collision this test forces rather than hopes for');
+      // The identity check must match ONLY the server actually asked for,
+      // on each side, even though the SAME-numbered pane genuinely exists
+      // on the other server too.
+      assert.equal(tmux.solePaneId(name, serverA), paneIdA);
+      assert.equal(tmux.solePaneId(name, serverB), paneIdB);
+      // And a server identity that matches NEITHER must refuse, even though
+      // a same-named, same-numbered pane exists on two real servers.
+      const [pidA, startedA] = serverA.split('.');
+      const neither = `${Number(pidA) + 99999}.${startedA}`;
+      assert.throws(() => tmux.solePaneId(name, neither), /is not exactly one pane on the server identified by/);
     } finally {
-      killDefault(defaultName);
-      killTcc(tccName);
+      killDefault(name);
+      for (const padName of padNames) {
+        try { execFileSync('tmux', ['-L', tccSocket, 'kill-session', '-t', `=${padName}:`]); } catch { /* already gone */ }
+      }
     }
   });
 });
