@@ -595,6 +595,24 @@ describe('session leftovers (#1544)', () => {
       assert.equal(a.state, 'left-work', JSON.stringify(a));
       assert.deepEqual(a.changedWorktrees, [fs.realpathSync(ownWt)]);
     });
+
+    it('staging an already-dirty file with no content change still counts as this session\'s work (PRR-B, PR #3632)', async () => {
+      const repo = realRepo();
+      const base = path.dirname(repo);
+      const ownWt = path.join(base, 'own-worktree-3');
+      git(repo, 'worktree', 'add', '-q', '-b', 'own-branch-3', ownWt);
+      // Dirty, unstaged (` M`), BEFORE the baseline is captured.
+      fs.writeFileSync(path.join(ownWt, 'tracked.txt'), 'two\n');
+      const session = liveSessionOn(repo);
+      // Same bytes as the baseline captured — only the index state changes
+      // (` M` -> `M `). `fingerprint()` reads working-tree content only, so
+      // this is invisible unless the digest also carries the status code.
+      git(ownWt, 'add', 'tracked.txt');
+
+      const a = await leftovers.probe(project, session, null, { strict: true });
+      assert.equal(a.state, 'left-work', JSON.stringify(a));
+      assert.deepEqual(a.changedWorktrees, [fs.realpathSync(ownWt)]);
+    });
   });
 
   describe('MAX_CONCURRENT_PROBES caps background refreshes across many projects (#2948)', () => {
