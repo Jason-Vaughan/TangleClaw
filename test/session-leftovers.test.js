@@ -565,15 +565,16 @@ describe('session leftovers (#1544)', () => {
       assert.deepEqual(a.staleWorktrees, [tempDir]);
     });
 
-    it('a linked worktree that cannot be stat\'d for a reason OTHER than missing fails closed, never reads clean (PRR-B, PR #3632)', async () => {
+    it('a linked worktree that is a self-referential symlink (ELOOP territory) fails closed, never reads clean (PRR-B, PR #3632)', async () => {
       const repo = realRepo();
       const base = path.dirname(repo);
       const loopDir = path.join(base, 'loop-worktree');
       git(repo, 'worktree', 'add', '-q', '-b', 'loop-branch', loopDir);
       const session = liveSessionOn(repo);
-      // A self-referential symlink throws ELOOP on stat, not ENOENT — the
-      // exact shape `fs.existsSync` could not tell apart from "genuinely
-      // gone" (it swallows every error into a bare `false`).
+      // A self-referential symlink: `lstat` succeeds on the symlink itself
+      // (not ENOENT, and not the ELOOP a FOLLOWING `stat` would throw), but
+      // it is not a directory either — caught by the non-directory check,
+      // not by an exception.
       fs.rmSync(loopDir, { recursive: true, force: true });
       fs.symlinkSync(loopDir, loopDir);
       try {
@@ -582,6 +583,27 @@ describe('session leftovers (#1544)', () => {
         assert.equal(a.state, 'unknown', JSON.stringify(a));
       } finally {
         fs.unlinkSync(loopDir);
+      }
+    });
+
+    it('a linked worktree that is a DANGLING symlink (target gone, the link itself still present) fails closed, never reads clean (PRR-B, PR #3632)', async () => {
+      const repo = realRepo();
+      const base = path.dirname(repo);
+      const danglingDir = path.join(base, 'dangling-worktree');
+      git(repo, 'worktree', 'add', '-q', '-b', 'dangling-branch', danglingDir);
+      const session = liveSessionOn(repo);
+      // Points at a path that does not exist — dangling, not a loop. A
+      // FOLLOWING `stat` would throw ENOENT here (indistinguishable from
+      // the worktree directory being genuinely deleted), which is exactly
+      // why this probe reads the entry with `lstat` instead.
+      fs.rmSync(danglingDir, { recursive: true, force: true });
+      fs.symlinkSync(path.join(base, 'nowhere'), danglingDir);
+      try {
+        const a = await leftovers.probe(project, session, null, { strict: true });
+        assert.notEqual(a.state, 'clean', JSON.stringify(a));
+        assert.equal(a.state, 'unknown', JSON.stringify(a));
+      } finally {
+        fs.unlinkSync(danglingDir);
       }
     });
 
