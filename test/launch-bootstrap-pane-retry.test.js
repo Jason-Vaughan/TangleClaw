@@ -254,6 +254,30 @@ describe('bounded native pane_not_ready retry (#3581)', () => {
       assert.ok(ticks <= launchBootstrap.RETRY_ATTEMPT_CAP + 1);
     });
 
+    it('exhausts BEFORE firing another attempt once the ceiling is already expired entering a tick (#3591 strict pre-attempt gate)', async () => {
+      // Simulate a single slow in-flight round trip: by the time its retry
+      // is scheduled, the clock has already jumped past RETRY_CEILING_MS.
+      // The post-attempt check alone (the pre-#3591 behavior) would still
+      // let this next tick fire one MORE attempt before noticing -- the
+      // pre-attempt gate must stop it from firing at all.
+      const realSetTimeout = launchBootstrap._internal.setTimeout;
+      launchBootstrap._internal.setTimeout = (fn, ms) => {
+        clockMs += launchBootstrap.RETRY_CEILING_MS;
+        return realSetTimeout(fn, ms);
+      };
+      const outcome = await launchBootstrap.bootstrap({ ...NATIVE });
+      assert.equal(outcome, 'retry-scheduled');
+      const final = await launchBootstrap._retryState.get(SEQUENCE_ID).done;
+      assert.equal(final, 'exhausted');
+      // Only bootstrap()'s own first attempt ever fired -- the retry loop's
+      // very first tick found the ceiling already expired and settled
+      // without calling fire() a second time.
+      assert.equal(fires.length, 1);
+      assert.equal(launchBootstrap._retryState.get(SEQUENCE_ID).attempts, 1);
+      const retryActivity = activity.find((a) => a.eventType === 'launch.bootstrap-retry');
+      assert.equal(retryActivity.detail.outcome, 'exhausted');
+    });
+
     it('aborts with lifecycle-abort when the sequence disappears mid-backoff', async () => {
       let reads = 0;
       launchBootstrap._internal.getSequence = (sid) => {
