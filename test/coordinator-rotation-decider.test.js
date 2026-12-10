@@ -570,6 +570,21 @@ describe('checkGovernedRefreshDue — fires a durable refresh-due alert, never a
     assert.equal(result.reason, 'low-context');
   });
 
+  it('cites the project\'s own configured threshold in the alert text, not the module default (PRR-B WARNING, #3604)', async () => {
+    const nowMs = Date.parse(START);
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    const pmDir = path.join(tmpDir, 'pm-project');
+    // A custom lowContextRemainingPct far from the module default (12): the
+    // alert must cite THIS value, since `due` itself is computed from it.
+    store.projectConfig.save(pmDir, { lifecyclePolicy: { lowContextRemainingPct: 25 } });
+    const result = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 20% left' }));
+    assert.equal(result.due, true);
+    assert.equal(result.reason, 'low-context');
+    assert.match(result.request.prompt, /25% governed-refresh threshold/);
+    assert.doesNotMatch(result.request.prompt, new RegExp(`${rotation.LOW_CONTEXT_REMAINING_PCT}% governed-refresh threshold`));
+  });
+
   it('never invents a context reading from session age — an unreadable pane stays "due" only via runtime, never via a fabricated low-context reason', async () => {
     const nowMs = Date.parse(START);
     store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
@@ -678,14 +693,14 @@ describe('checkLifecycleDecisionOverdue — #3604 item 9, "do not rely only on c
    * construction as the `gate()` describe block's own `dueProject`, local to
    * this block since JS closures do not share it across `describe` bodies.
    * @param {number} nowMs
-   * @returns {Promise<{decisionId: string, decisionCreatedAtMs: number}>}
+   * @returns {Promise<{decisionId: string, decisionCreatedAtMs: number, session: object}>}
    */
   async function dueProject(nowMs) {
     store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
-    startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    const { session } = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
     const due = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
     assert.equal(due.due, true, 'test setup: the project must actually be due');
-    return { decisionId: due.request.decisionId, decisionCreatedAtMs: Date.parse(due.request.createdAt) };
+    return { decisionId: due.request.decisionId, decisionCreatedAtMs: Date.parse(due.request.createdAt), session };
   }
 
   const projCfg = require('../lib/project-config');
@@ -730,6 +745,25 @@ describe('checkLifecycleDecisionOverdue — #3604 item 9, "do not rely only on c
     assert.match(result.request.prompt, /PM coordinator/);
     assert.match(result.request.prompt, /item 9/);
     assert.match(result.request.choices[1], /architect/);
+  });
+
+  it('still escalates when the coordinator has exited -- no active session or launch (PRR-B BLOCKING, #3604)', async () => {
+    const { decisionCreatedAtMs, session, decisionId } = await dueProject(Date.parse(START));
+    store.coordinatorRoles.grant({ roleId: 'role-arch', projectId: ARCHITECT_PROJECT, role: 'architect', note: null, now: START });
+    store.sessions.kill(session.id);
+    assert.equal(store.sessions.getActive(PM_PROJECT), null, 'test setup: the coordinator really has no active session');
+
+    const result = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS + MINUTE).toISOString()
+    }));
+    assert.equal(result.checked, true);
+    assert.equal(result.fired, true, 'item 9 escalates independent of whether the coordinator is otherwise reachable');
+    assert.equal(result.request.gate, rotation.LIFECYCLE_DECISION_UNSERVICED_GATE);
+    // No live session/launch to bind to -- falls back to the due decision's
+    // own recorded session/launch rather than failing a NOT NULL constraint.
+    const decisionRow = decisionRouting.getDecisionRequest(decisionId);
+    assert.equal(result.request.sessionId, decisionRow.sessionId);
+    assert.equal(result.request.launchId, decisionRow.launchId);
   });
 
   it('falls back to the Operator when no Architect is granted', async () => {
@@ -1126,7 +1160,13 @@ describe('refreshMonitorTick — the recurring caller both checks above need (#2
     const results = await rotation.refreshMonitorTick(refreshDeps());
     assert.equal(results[PM_PROJECT].reachability.reason, 'no active session');
     assert.equal(results[PM_PROJECT].refresh.reason, 'no active session');
-    assert.equal(results[PM_PROJECT].lifecycleUnserviced.reason, 'no active session');
+    // Unlike the other two, lifecycleUnserviced is deliberately NOT gated on
+    // an active session (#3604 item 9, PRR-B BLOCKING) -- with no session and
+    // no due decision ever recorded, it reads "not-due", not "no active
+    // session": `checked: true`, since the question "is anything overdue"
+    // was actually answered.
+    assert.equal(results[PM_PROJECT].lifecycleUnserviced.checked, true);
+    assert.equal(results[PM_PROJECT].lifecycleUnserviced.reason, 'not-due');
   });
 
   it('one project throwing does not stop the pass over the rest', async () => {
