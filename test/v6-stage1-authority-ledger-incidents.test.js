@@ -186,7 +186,8 @@ describe('lib/v6/authority-service.js (#1149, V6-02)', () => {
 
   it('KEYS matches the real, live project-authority-settings registry exactly', () => {
     assert.deepEqual(authorityService.KEYS, Object.keys(OPERATOR_AUTHORITY_SETTINGS));
-    assert.equal(authorityService.KEYS.length, 32);
+    // #3604 added `lifecyclePolicy` to the live registry (32 -> 33).
+    assert.equal(authorityService.KEYS.length, 33);
   });
 
   it('backfillProject imports every key from a project with no legacy file', () => {
