@@ -565,6 +565,26 @@ describe('session leftovers (#1544)', () => {
       assert.deepEqual(a.staleWorktrees, [tempDir]);
     });
 
+    it('a linked worktree that cannot be stat\'d for a reason OTHER than missing fails closed, never reads clean (PRR-B, PR #3632)', async () => {
+      const repo = realRepo();
+      const base = path.dirname(repo);
+      const loopDir = path.join(base, 'loop-worktree');
+      git(repo, 'worktree', 'add', '-q', '-b', 'loop-branch', loopDir);
+      const session = liveSessionOn(repo);
+      // A self-referential symlink throws ELOOP on stat, not ENOENT — the
+      // exact shape `fs.existsSync` could not tell apart from "genuinely
+      // gone" (it swallows every error into a bare `false`).
+      fs.rmSync(loopDir, { recursive: true, force: true });
+      fs.symlinkSync(loopDir, loopDir);
+      try {
+        const a = await leftovers.probe(project, session, null, { strict: true });
+        assert.notEqual(a.state, 'clean', JSON.stringify(a));
+        assert.equal(a.state, 'unknown', JSON.stringify(a));
+      } finally {
+        fs.unlinkSync(loopDir);
+      }
+    });
+
     it('TangleClaw-owned generated state inside an attributable worktree does not count as changed work', async () => {
       const repo = realRepo();
       const base = path.dirname(repo);
