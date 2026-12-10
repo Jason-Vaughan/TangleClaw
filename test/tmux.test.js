@@ -51,6 +51,39 @@ describe('tmux — a timed-out command says so (#894)', () => {
   });
 });
 
+describe('tmux — a maxBuffer overflow says so, not "timed out" (#3628)', () => {
+  it('raises tcBufferExceeded, not tcTimedOut, when output exceeds maxBuffer', () => {
+    // `execSync` kills the child with the SAME `SIGTERM` on a buffer overflow
+    // as it does on our own timeout — so without the ENOBUFS check ahead of
+    // `wasTimedOut`, this would misreport as "tmux command timed out", which
+    // is exactly what masked #3628's real cause (a long-lived session's
+    // `capture-pane -S - -E -` output overflowing the 1 MiB `execSync`
+    // default). Driven by a REAL command that overflows a REAL `execSync`
+    // maxBuffer — same rationale as the #894 test above: a stubbed error
+    // would assert the very model that was wrong.
+    const os = require('node:os');
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-bigout-tmux-'));
+    fs.writeFileSync(path.join(binDir, 'tmux'),
+      "#!/bin/sh\nhead -c 2097152 /dev/zero | tr '\\0' x\n", { mode: 0o755 });
+    const realPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${realPath}`;
+    try {
+      assert.throws(
+        () => tmux._exec('tmux capture-pane -p', { timeout: 5000, maxBuffer: 1024 * 1024 }),
+        (err) => {
+          assert.equal(err.tcBufferExceeded, true, `expected tcBufferExceeded, got: ${err.message}`);
+          assert.equal(err.tcTimedOut, undefined, 'a buffer overflow must not be misclassified as a timeout');
+          assert.match(err.message, /exceeded maxBuffer/);
+          return true;
+        }
+      );
+    } finally {
+      process.env.PATH = realPath;
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('tmux — _defaultChildEnv strips TMUX for default-socket calls (#3130, PRR-A R1 BLOCKING 2a)', () => {
   it('removes TMUX but leaves every other env var untouched', () => {
     const saved = process.env.TMUX;
@@ -396,6 +429,149 @@ describe('tmux', () => {
     });
   });
 
+  // #3628 — a long-lived session's full-history capture used to blow the
+  // 1 MiB `execSync` default and come back as an ordinary-looking empty
+  // capture, with no sign anything had gone wrong. Driven against a REAL
+  // tmux session's REAL scrollback (not a stub): the whole point under test
+  // is what a REAL `execSync` does when its output actually overflows.
+  describe('capturePane - full-history maxBuffer overflow (#3628)', () => {
+    // A fixed-width filler line (zero-padded to 100 chars) makes the pane's
+    // total byte size predictable from the line count alone, which is what
+    // lets each test below pick a `maxBuffer` that lands on a specific side
+    // of a specific size threshold.
+    function fillPane(session, lineCount) {
+      const { execSync } = require('node:child_process');
+      // `createSession` already sets history-limit 50000, but these tests
+      // need more margin than that default was sized for, and setting it
+      // again here — rather than trusting a value some OTHER code path
+      // configured — means a run on an unfamiliar machine fails on an
+      // explicit, checked mismatch instead of silently retaining less
+      // scrollback than the fixture below assumes.
+      execSync(`tmux set-option -t ${session} history-limit 100000`);
+      const confirmed = execSync(`tmux show-option -t ${session} history-limit`, { encoding: 'utf8' }).trim();
+      assert.match(confirmed, /\b100000\b/,
+        `history-limit did not take effect on this tmux (got "${confirmed}") — the fixture below assumes it did`);
+      // `man tmux`: "This setting applies only to new windows - existing
+      // window histories are not resized and retain the limit at the point
+      // they were created." `createSession`'s window was created with
+      // whatever history-limit was in effect before the `set-option` call
+      // above (tmux's own default of 2000 wherever nothing has raised it,
+      // e.g. a CI runner with no ~/.tmux.conf) — the readback above confirms
+      // the SESSION option changed, not that THIS window's own history
+      // buffer did. Recreate the window now that the option is raised, so
+      // the pane the fixture actually fills is new enough to inherit it.
+      execSync(`tmux new-window -t ${session}:0 -k 'exec bash'`);
+
+      tmux.sendKeys(session,
+        `awk 'BEGIN{for(i=1;i<=${lineCount};i++) printf "%0100d\\n", i; print "CAPTURE_MARKER_3628"}'`);
+      // Polled, not a fixed sleep: a fixed wait tuned on one machine is a
+      // guess about how fast a DIFFERENT machine's `awk` generates 45,000+
+      // lines, and a remote runner slower than this one would catch the
+      // fixture mid-generation — exactly the flake class this repo's own
+      // learnings warn about for timing-based waits. `{ lines: 1 }` is a
+      // cheap, non-`full` capture, so polling never itself exercises the
+      // maxBuffer behavior under test.
+      const deadline = Date.now() + 15000;
+      for (;;) {
+        const last = tmux.capturePane(session, { lines: 1 }).lines.join('\n');
+        if (last.includes('CAPTURE_MARKER_3628')) return;
+        if (Date.now() >= deadline) {
+          assert.fail(`timed out after 15s waiting for the fixture to finish generating ${lineCount} lines; last line: ${last}`);
+        }
+        execSync('sleep 0.1');
+      }
+    }
+
+    it('captures a real pane cleanly under the raised default — no truncation', (t) => {
+      // 15,000 lines requested. How much of that a given machine actually
+      // RETAINS is a separate question from whether the capture itself is
+      // clean: measured on three real environments while writing this test,
+      // a local dev machine honored `history-limit 100000` in full, but both
+      // the Testament pool's own runner and GitHub Actions' runner retained
+      // only ~2000 lines regardless — a property of that tmux/environment,
+      // confirmed via a verified `show-option` readback, not a config
+      // mistake this test can fix by asking harder. The claim this test
+      // actually proves (capturePane raises no false truncation on whatever
+      // a real environment legitimately retains) holds either way; the
+      // specific ">1 MiB" number from the issue is proven independently and
+      // deterministically by the `_exec`-level test above, which does not
+      // depend on tmux's own scrollback retention at all.
+      const testSession = uniqueSessionName('bigcap-clean');
+      try {
+        tmux.createSession(testSession, { command: 'exec bash' });
+        fillPane(testSession, 15000);
+        const result = tmux.capturePane(testSession, { full: true });
+        const text = result.lines.join('\n');
+        assert.equal(result.truncated, undefined, 'a capture under the default must not be marked truncated');
+        assert.ok(text.includes('CAPTURE_MARKER_3628'), 'the completion marker must survive a clean capture');
+        if (Buffer.byteLength(text) <= 1024 * 1024) {
+          t.diagnostic(`this environment retained only ${result.lines.length} lines / ${Buffer.byteLength(text)} bytes of real scrollback (requested 15,000 lines) — below the issue's 1 MiB figure, so this run cannot independently re-demonstrate that exact threshold`);
+        }
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+
+    it('degrades to a bounded tail (still containing the completion marker) when the full capture overflows maxBuffer', (t) => {
+      // 45,000 lines requested so the tail fallback's last-CAPTURE_TAIL_FALLBACK_LINES
+      // bound is a strictly smaller slice than the full capture, PROVIDED
+      // this environment actually retains more than that many lines. When it
+      // doesn't (see the note on the test above — real retention can be
+      // capped well under 20,000 regardless of `history-limit`), "the last
+      // 20,000 lines" and "the whole history" are the same command returning
+      // the same bytes, and no `maxBuffer` value can sit strictly between
+      // two equal sizes — the scenario this test exists to prove is simply
+      // not reachable via real tmux scrollback there. Skip rather than fail:
+      // the precondition genuinely cannot be met, which is a different
+      // thing from the mechanism being broken (the next test below proves
+      // the fallback's OTHER branch — the tail retry itself overflowing —
+      // with no such precondition).
+      const testSession = uniqueSessionName('bigcap-tail');
+      try {
+        tmux.createSession(testSession, { command: 'exec bash' });
+        fillPane(testSession, 45000);
+        // Measured, not guessed: a hardcoded byte threshold is one shell
+        // prompt's width away from landing on the wrong side of either
+        // boundary. `{ lines: tmux.CAPTURE_TAIL_FALLBACK_LINES }` runs the
+        // exact `-S -N` command the production tail fallback itself retries
+        // with, so its real size is the real tail size, not an estimate.
+        const fullBytes = Buffer.byteLength(tmux.capturePane(testSession, { full: true }).lines.join('\n'));
+        const tailBytes = Buffer.byteLength(tmux.capturePane(testSession, { lines: tmux.CAPTURE_TAIL_FALLBACK_LINES }).lines.join('\n'));
+        if (tailBytes >= fullBytes) {
+          t.skip(`this environment retains at most ${fullBytes} bytes of real scrollback, which is already within the last ${tmux.CAPTURE_TAIL_FALLBACK_LINES} lines — "tail" and "full" are identical here, so a tail-differs-from-full overflow cannot be demonstrated with real content on this machine`);
+          return;
+        }
+        const forcedMaxBuffer = Math.floor((tailBytes + fullBytes) / 2);
+
+        const result = tmux.capturePane(testSession, { full: true, maxBuffer: forcedMaxBuffer });
+        assert.equal(result.truncated, true, 'an overflowing full capture must be marked truncated');
+        assert.equal(result.captureError, undefined, 'the tail retry succeeded; there is no capture error to report');
+        assert.equal(result.alternateScreen, false);
+        assert.ok(result.lines.length > 0 && result.lines.length < 45000,
+          `expected a bounded tail, not empty or the full ${45000}+ lines; got ${result.lines.length}`);
+        assert.ok(result.lines.join('\n').includes('CAPTURE_MARKER_3628'),
+          'the completion marker (at the very end of the pane) must survive the tail fallback, never returning empty 0-char text');
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+
+    it('reports captureError (not a silent empty result) when even the bounded tail overflows maxBuffer', () => {
+      const testSession = uniqueSessionName('bigcap-fail');
+      try {
+        tmux.createSession(testSession, { command: 'exec bash' });
+        fillPane(testSession, 45000);
+        const result = tmux.capturePane(testSession, { full: true, maxBuffer: 500 });
+        assert.equal(result.truncated, true);
+        assert.deepEqual(result.lines, []);
+        assert.match(result.captureError, /exceeded maxBuffer/,
+          'an unrecoverable overflow must name itself, not just come back empty like an ordinary failure');
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+  });
+
   // #3369 — capturePaneAsync is capturePane's async sibling (execFile, not
   // execSync), preserving the same contract: existence check, min-width
   // restoration, TCC-proxy target resolution, and the survey auto-dismiss.
@@ -519,6 +695,109 @@ describe('tmux', () => {
         assert.deepEqual(result.lines, ['normal prompt restored']);
         assert.equal(captureCalls, 2, 'captured once, dismissed the survey, then re-captured once');
         assert.ok(sawDismissKey, 'sent the dismiss key ("0") before re-capturing');
+      } finally {
+        tmux._async.execFile = saved;
+      }
+    });
+
+    // #3628 — the async sibling must degrade the same way the sync
+    // `capturePane` does: a full-history overflow retries bounded to the
+    // tail instead of silently coming back empty. Stubbed at the same
+    // `_async.execFile` seam the two tests above use, since neither a real
+    // multi-MB tmux pane nor the real Node maxBuffer machinery is needed to
+    // prove `capturePaneAsync` itself reacts correctly to that error shape
+    // (the sync test above already proves the real-overflow mechanics).
+    it('degrades to a tail capture, not an empty result, when the full capture overflows maxBuffer', async () => {
+      const saved = tmux._async.execFile;
+      const respond = (args) => {
+        if (args[0] === 'has-session') return '';
+        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
+        if (args[0] === 'capture-pane' && args.includes('-E')) {
+          throw Object.assign(new Error('stdout maxBuffer length exceeded'),
+            { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+        }
+        if (args[0] === 'capture-pane') return 'tail-only-content\nCAPTURE_MARKER_3628';
+        throw new Error(`unexpected tmux args: ${JSON.stringify(args)}`);
+      };
+      tmux._async.execFile = (file, args, options, callback) => {
+        process.nextTick(() => {
+          try { callback(null, respond(args)); } catch (err) { callback(err); }
+        });
+      };
+      try {
+        const result = await tmux.capturePaneAsync('fake-overflow-session', { full: true, timeout: 5000 });
+        assert.equal(result.truncated, true);
+        assert.equal(result.alternateScreen, false);
+        assert.deepEqual(result.lines, ['tail-only-content', 'CAPTURE_MARKER_3628']);
+      } finally {
+        tmux._async.execFile = saved;
+      }
+    });
+
+    it('reports captureError (not an empty result read as an ordinary failure) when even the tail retry overflows maxBuffer', async () => {
+      const saved = tmux._async.execFile;
+      const respond = (args) => {
+        if (args[0] === 'has-session') return '';
+        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
+        if (args[0] === 'capture-pane') {
+          throw Object.assign(new Error('stdout maxBuffer length exceeded'),
+            { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+        }
+        throw new Error(`unexpected tmux args: ${JSON.stringify(args)}`);
+      };
+      tmux._async.execFile = (file, args, options, callback) => {
+        process.nextTick(() => {
+          try { callback(null, respond(args)); } catch (err) { callback(err); }
+        });
+      };
+      try {
+        const result = await tmux.capturePaneAsync('fake-overflow-session-2', { full: true, timeout: 5000 });
+        assert.equal(result.truncated, true);
+        assert.deepEqual(result.lines, []);
+        assert.match(result.captureError, /maxBuffer/);
+      } finally {
+        tmux._async.execFile = saved;
+      }
+    });
+
+    // Arc R-Gate (#3628): the bounded-tail retry's own inner catch converted
+    // EVERY `tailErr` into a resolved `captureError` result, including a
+    // genuine `tcTimedOut` — breaking the contract (enforced by the outer
+    // catch's own `if (err && err.tcTimedOut) throw err;` a few lines above
+    // it) that an unanswered tmux read REJECTS, it never resolves as if it
+    // had answered with nothing.
+    it('rejects preserving tcTimedOut, not a resolved captureError, when the bounded-tail retry itself times out', async () => {
+      const saved = tmux._async.execFile;
+      const respond = (args) => {
+        if (args[0] === 'has-session') return '';
+        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
+        if (args[0] === 'capture-pane' && args.includes('-E')) {
+          // The full capture overflows, triggering the tail-fallback retry.
+          throw Object.assign(new Error('stdout maxBuffer length exceeded'),
+            { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+        }
+        if (args[0] === 'capture-pane') {
+          // The RETRY itself times out this time, not an overflow.
+          throw Object.assign(new Error('tmux command timed out after 5000ms'), { tcTimedOut: true });
+        }
+        throw new Error(`unexpected tmux args: ${JSON.stringify(args)}`);
+      };
+      tmux._async.execFile = (file, args, options, callback) => {
+        process.nextTick(() => {
+          try { callback(null, respond(args)); } catch (err) { callback(err); }
+        });
+      };
+      try {
+        await assert.rejects(
+          () => tmux.capturePaneAsync('fake-overflow-session-3', { full: true, timeout: 5000 }),
+          (err) => {
+            assert.equal(err.tcTimedOut, true, `expected a rejection carrying tcTimedOut, got: ${err.message}`);
+            return true;
+          }
+        );
       } finally {
         tmux._async.execFile = saved;
       }
@@ -2063,7 +2342,16 @@ describe('tmux', () => {
       // server's pane answers for the recorded identity, not just which
       // server happens to have a same-named session. Goes through
       // `_target()` too.
-      assert.equal(targets.length, 41, `expected 41 -t sites in lib/tmux.js, found ${targets.length}`);
+      // 42 since #3628's bounded-tail fallback added one: `capturePane`'s own
+      // catch, on a full-history overflow, re-issues `capture-pane` bounded to
+      // the most recent `CAPTURE_TAIL_FALLBACK_LINES` lines rather than the
+      // whole scrollback — a second site reading the SAME session the first,
+      // already-wrapped call targeted, so it goes through `_target(session)`
+      // too. (`capturePaneAsync`'s own tail-fallback retry reuses that
+      // function's existing pre-built `target` variable via array-form
+      // `execFile` args, not a `-t ${...}` string, so it adds no new site for
+      // this regex to count.)
+      assert.equal(targets.length, 42, `expected 42 -t sites in lib/tmux.js, found ${targets.length}`);
       for (const expr of targets) {
         assert.match(
           expr,
