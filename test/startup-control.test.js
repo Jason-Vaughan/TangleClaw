@@ -157,6 +157,19 @@ describe('startupControl blockErrors', () => {
       }
     });
 
+    it('refuses a leading-zero numeric component in min, max, or excluding (#3583 PRR-B HOLD)', () => {
+      const v = block().verifiedVersions[0]; // '1.0.0'
+      for (const bad of [
+        { min: '01.0.0', max: '2.0.0' },
+        { min: v, max: '2.00.0' },
+        { min: v, max: '2.0.00' },
+        { min: v, max: '2.0.0', excluding: ['1.05.0'] }
+      ]) {
+        const errors = sc.blockErrors(withRange(bad));
+        assert.ok(errors.some((e) => e.includes('startupControl.verifiedRange must be')), JSON.stringify(bad));
+      }
+    });
+
     it('needs its own evidence, like every declared field', () => {
       const v = block().verifiedVersions[0];
       const b = withRange({ min: v, max: v });
@@ -217,6 +230,37 @@ describe('startupControl blockErrors', () => {
       assert.equal(sc.versionInRange('0.160.0', null), false);
       assert.equal(sc.versionInRange('0.160.0', undefined), false);
       assert.equal(sc.versionInRange('0.160.0', {}), false);
+    });
+
+    it('rejects a leading-zero numeric component outright, never as an in-range version (#3583 PRR-B HOLD)', () => {
+      // A looser parse would read '0.157.01' as numerically equal to
+      // '0.157.1' and pass it through the range check — correctly, since
+      // the VALUES are equal — but `excluding` is an array of exact
+      // strings, so a numeric-only check here would let an excluded
+      // version back in under an alias spelling nothing upstream would
+      // ever produce on purpose. The fix rejects the non-canonical form
+      // before it can reach either check.
+      const range = { min: '0.156.1', max: '0.175.0', excluding: ['0.157.1', '0.161.0'] };
+      for (const alias of ['0.157.01', '00.157.1', '0.0157.1', '0.161.00', '00.161.0', '0.0156.1', '00.175.0']) {
+        assert.equal(sc.versionInRange(alias, range), false, alias);
+      }
+      // The canonical spellings those aliases numerically match behave as documented.
+      assert.equal(sc.versionInRange('0.157.1', range), false, 'canonical excluded version');
+      assert.equal(sc.versionInRange('0.161.0', range), false, 'canonical excluded version');
+      assert.equal(sc.versionInRange('0.156.1', range), true, 'canonical floor');
+      assert.equal(sc.versionInRange('0.175.0', range), true, 'canonical ceiling');
+    });
+
+    it('excludes by canonical value, not raw string identity (defense in depth alongside the parser fix)', () => {
+      // Even if a future caller compared a value _parseSemver already
+      // accepted against `excluding` by string equality alone, the
+      // comparison inside versionInRange is parsed-tuple-to-parsed-tuple —
+      // asserted directly here so a future edit that reintroduces a bare
+      // `.includes(version)` string check regresses this test, not just
+      // the parser-tightening test above.
+      const range = { min: '0.156.1', max: '0.175.0', excluding: ['0.160.0'] };
+      assert.equal(sc.versionInRange('0.160.0', range), false);
+      assert.equal(sc.versionInRange('0.160.1', range), true, 'a neighbor of an excluded version is unaffected');
     });
   });
 
