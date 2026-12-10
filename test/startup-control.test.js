@@ -111,6 +111,159 @@ describe('startupControl blockErrors', () => {
     });
   });
 
+  describe('verifiedRange, a semver span backed by a live capability probe (#3583)', () => {
+    /**
+     * A valid block that also declares the fact.
+     * @param {*} value - The `verifiedRange` value.
+     * @returns {object}
+     */
+    const withRange = (value) => {
+      const b = block();
+      b.verifiedRange = value;
+      b.evidence.verifiedRange = { verifiedOn: '2026-12-09', source: 'a live initialize/config-read probe' };
+      return b;
+    };
+
+    it('is optional: a block without it is well-formed', () => {
+      assert.deepEqual(sc.blockErrors(block()), []);
+    });
+
+    it('accepts a range whose floor is a verified version', () => {
+      const b = withRange({ min: block().verifiedVersions[0], max: '2.0.0' });
+      assert.deepEqual(sc.blockErrors(b), []);
+    });
+
+    it('accepts a range collapsed to a single version (min === max)', () => {
+      const v = block().verifiedVersions[0];
+      assert.deepEqual(sc.blockErrors(withRange({ min: v, max: v })), []);
+    });
+
+    it('refuses a range whose floor is not a verified version', () => {
+      const errors = sc.blockErrors(withRange({ min: '9.9.9', max: '9.9.10' }));
+      assert.ok(errors.some((e) => e.includes('verifiedRange.min (9.9.9) must be one of verifiedVersions')), errors.join('; '));
+    });
+
+    it('refuses a range with max below min', () => {
+      const v = block().verifiedVersions[0];
+      const errors = sc.blockErrors(withRange({ min: v, max: '0.1.0' }));
+      assert.ok(errors.some((e) => e.includes('startupControl.verifiedRange must be')), errors.join('; '));
+    });
+
+    it('refuses anything that is not exactly {min, max} of exact versions', () => {
+      const v = block().verifiedVersions[0];
+      for (const bad of [null, [], 'all', { min: v }, { max: v }, { min: v, max: '0.175' }, { min: '^0.156.1', max: v }, { min: v, max: v, extra: true }, {}]) {
+        const errors = sc.blockErrors(withRange(bad));
+        assert.ok(errors.some((e) => e.includes('startupControl.verifiedRange must be')), JSON.stringify(bad));
+      }
+    });
+
+    it('refuses a leading-zero numeric component in min, max, or excluding (#3583 PRR-B HOLD)', () => {
+      const v = block().verifiedVersions[0]; // '1.0.0'
+      for (const bad of [
+        { min: '01.0.0', max: '2.0.0' },
+        { min: v, max: '2.00.0' },
+        { min: v, max: '2.0.00' },
+        { min: v, max: '2.0.0', excluding: ['1.05.0'] }
+      ]) {
+        const errors = sc.blockErrors(withRange(bad));
+        assert.ok(errors.some((e) => e.includes('startupControl.verifiedRange must be')), JSON.stringify(bad));
+      }
+    });
+
+    it('needs its own evidence, like every declared field', () => {
+      const v = block().verifiedVersions[0];
+      const b = withRange({ min: v, max: v });
+      delete b.evidence.verifiedRange;
+      assert.ok(sc.blockErrors(b).some((e) => e.includes('evidence.verifiedRange is missing')));
+    });
+
+    it('accepts an `excluding` list of exact versions strictly inside the range', () => {
+      const v = block().verifiedVersions[0];
+      const b = withRange({ min: v, max: '2.0.0', excluding: ['1.5.0', '1.6.0'] });
+      assert.deepEqual(sc.blockErrors(b), []);
+    });
+
+    it('refuses an `excluding` entry outside the range, equal to an endpoint, malformed, or duplicated', () => {
+      const v = block().verifiedVersions[0];
+      const base = { min: v, max: '2.0.0' };
+      for (const excluding of [['2.1.0'], ['0.9.0'], [v], ['2.0.0'], ['1.5'], [], ['1.5.0', '1.5.0']]) {
+        const errors = sc.blockErrors(withRange({ ...base, excluding }));
+        assert.ok(errors.some((e) => e.includes('startupControl.verifiedRange must be')), JSON.stringify(excluding));
+      }
+    });
+  });
+
+  describe('versionInRange, the semver helper behind verifiedRange (#3583)', () => {
+    it('is true at both inclusive endpoints and anywhere between', () => {
+      const range = { min: '0.156.1', max: '0.175.0' };
+      assert.equal(sc.versionInRange('0.156.1', range), true);
+      assert.equal(sc.versionInRange('0.175.0', range), true);
+      assert.equal(sc.versionInRange('0.160.3', range), true);
+    });
+
+    it('is false strictly outside the range', () => {
+      const range = { min: '0.156.1', max: '0.175.0' };
+      assert.equal(sc.versionInRange('0.156.0', range), false);
+      assert.equal(sc.versionInRange('0.175.1', range), false);
+      assert.equal(sc.versionInRange('1.0.0', range), false);
+    });
+
+    it('compares numerically, not lexicographically (0.9.0 < 0.10.0)', () => {
+      assert.equal(sc.versionInRange('0.10.0', { min: '0.9.0', max: '0.11.0' }), true);
+      assert.equal(sc.versionInRange('0.9.0', { min: '0.10.0', max: '0.11.0' }), false);
+    });
+
+    it('excludes a version by exact match even though it falls numerically inside the span', () => {
+      const range = { min: '0.156.1', max: '0.175.0', excluding: ['0.161.0', '0.162.0'] };
+      assert.equal(sc.versionInRange('0.161.0', range), false);
+      assert.equal(sc.versionInRange('0.162.0', range), false);
+      // Neighbors of an excluded version are unaffected: exclusion is a point, not a sub-range.
+      assert.equal(sc.versionInRange('0.160.9', range), true);
+      assert.equal(sc.versionInRange('0.161.1', range), true);
+    });
+
+    it('never infers compatibility when the range or the version is missing or malformed', () => {
+      const range = { min: '0.156.1', max: '0.175.0' };
+      assert.equal(sc.versionInRange(null, range), false);
+      assert.equal(sc.versionInRange('0.160', range), false);
+      assert.equal(sc.versionInRange('0.160.0-beta', range), false);
+      assert.equal(sc.versionInRange('0.160.0', null), false);
+      assert.equal(sc.versionInRange('0.160.0', undefined), false);
+      assert.equal(sc.versionInRange('0.160.0', {}), false);
+    });
+
+    it('rejects a leading-zero numeric component outright, never as an in-range version (#3583 PRR-B HOLD)', () => {
+      // A looser parse would read '0.157.01' as numerically equal to
+      // '0.157.1' and pass it through the range check — correctly, since
+      // the VALUES are equal — but `excluding` is an array of exact
+      // strings, so a numeric-only check here would let an excluded
+      // version back in under an alias spelling nothing upstream would
+      // ever produce on purpose. The fix rejects the non-canonical form
+      // before it can reach either check.
+      const range = { min: '0.156.1', max: '0.175.0', excluding: ['0.157.1', '0.161.0'] };
+      for (const alias of ['0.157.01', '00.157.1', '0.0157.1', '0.161.00', '00.161.0', '0.0156.1', '00.175.0']) {
+        assert.equal(sc.versionInRange(alias, range), false, alias);
+      }
+      // The canonical spellings those aliases numerically match behave as documented.
+      assert.equal(sc.versionInRange('0.157.1', range), false, 'canonical excluded version');
+      assert.equal(sc.versionInRange('0.161.0', range), false, 'canonical excluded version');
+      assert.equal(sc.versionInRange('0.156.1', range), true, 'canonical floor');
+      assert.equal(sc.versionInRange('0.175.0', range), true, 'canonical ceiling');
+    });
+
+    it('excludes by canonical value, not raw string identity (defense in depth alongside the parser fix)', () => {
+      // Even if a future caller compared a value _parseSemver already
+      // accepted against `excluding` by string equality alone, the
+      // comparison inside versionInRange is parsed-tuple-to-parsed-tuple —
+      // asserted directly here so a future edit that reintroduces a bare
+      // `.includes(version)` string check regresses this test, not just
+      // the parser-tightening test above.
+      const range = { min: '0.156.1', max: '0.175.0', excluding: ['0.160.0'] };
+      assert.equal(sc.versionInRange('0.160.0', range), false);
+      assert.equal(sc.versionInRange('0.160.1', range), true, 'a neighbor of an excluded version is unaffected');
+    });
+  });
+
   it('refuses an unknown field', () => {
     const b = block();
     b.socketPath = '/tmp/x';
@@ -224,21 +377,38 @@ describe('startupControl resolve', () => {
     }
   });
 
-  it('the codex profile is supported only on the exact version the adapter reports', () => {
+  it('the codex profile is supported ONLY on its three exact, independently-probed versions (#3583, Architect Ruling A3583-1 OPTION A)', () => {
     const codex = require('../lib/startup-control-codex');
     const p = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
     assert.deepEqual(sc.blockErrors(p.capabilities.startupControl), []);
-    assert.deepEqual(p.capabilities.startupControl.verifiedVersions, ['0.156.1']);
+    assert.deepEqual(p.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0']);
+    // No verifiedRange at all: for a pre-1.0 (0.y.z) package, a range is a
+    // standing claim that silently admits any future release numerically
+    // inside its bounds, probed or not — exactly the version-ordering
+    // inference this field exists to avoid. Exact-list-only, fail closed.
+    assert.equal('verifiedRange' in p.capabilities.startupControl, false);
     const saved = codex._internal._version.version;
     try {
       codex._internal._version.version = null;
       assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'no probe yet: unsupported, never assumed');
-      codex._internal._version.version = '0.157.0';
-      assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'an unlisted version is unsupported');
-      codex._internal._version.version = '0.156.1';
-      const r = sc.resolve(p);
-      assert.equal(r.supported, true);
-      assert.equal(r.adapter, codex);
+      codex._internal._version.version = '0.155.9';
+      assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'below every verified version');
+      codex._internal._version.version = '0.176.0';
+      assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'above every verified version');
+      for (const exact of ['0.156.1', '0.174.0', '0.175.0']) {
+        codex._internal._version.version = exact;
+        const r = sc.resolve(p);
+        assert.equal(r.supported, true, exact);
+        assert.equal(r.adapter, codex, exact);
+        assert.match(r.reason, new RegExp(`verified version ${exact.replace(/\./g, '\\.')}`), exact);
+      }
+      // Nearby, plausible-looking releases that were never probed must refuse —
+      // including hypothetical future patch bumps numerically "between" two
+      // verified versions, which a range would have silently admitted.
+      for (const neverProbed of ['0.157.1', '0.159.0', '0.160.0', '0.161.0', '0.162.0', '0.170.0', '0.173.0', '0.174.1', '0.175.1']) {
+        codex._internal._version.version = neverProbed;
+        assert.equal(sc.resolve(p).reasonCode, 'version_unverified', `${neverProbed} was never probed`);
+      }
     } finally {
       codex._internal._version.version = saved;
     }

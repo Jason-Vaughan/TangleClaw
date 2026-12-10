@@ -720,6 +720,7 @@ files = [
   "test/clean-stale-test-tmux-sockets.test.js",
   "test/cleanroom-compose.test.js",
   "test/codex-launch-modes.test.js",
+  "test/codex-modern-version-compat.test.js",
   "test/condition-log.test.js",
   "test/conflict-marker-scan.test.js",
   "test/contracts.test.js",

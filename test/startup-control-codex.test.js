@@ -2655,6 +2655,33 @@ describe('Codex startupControl adapter', () => {
         assert.ok(codex._internal.NO_DAEMON_VERSIONS.includes('0.157.1'));
       });
 
+      it('also allows the native attachment when the launch site found the server version within the profile\'s verified range (#3583)', () => {
+        const command = `${BIN} --remote unix:///private/tmp/fake-daemon/abc`;
+        // The range check is the launch site's own, computed once from `startup-control.js`'s
+        // semver machinery and handed in as a plain boolean — this adapter never parses a range itself.
+        const inRange = judge({ command, native: { ...native, engineVersion: '0.175.0' }, nativeVersionInRange: true });
+        assert.equal(inRange.allowed, true);
+        assert.equal(inRange.isolation, 'native-app-server');
+
+        // The boolean is trusted as given: a caller that says `true` for a version
+        // outside the actual exact list is allowed, because computing it correctly is
+        // the caller's job, not this adapter's to second-guess.
+        const trusted = judge({ command, native: { ...native, engineVersion: '9.9.9' }, nativeVersionInRange: true });
+        assert.equal(trusted.allowed, true);
+
+        // Anything short of exactly `true` is not an allowance.
+        for (const nativeVersionInRange of [false, undefined, null, 'true', 1]) {
+          const refused = judge({ command, native: { ...native, engineVersion: '0.175.0' }, nativeVersionInRange });
+          assert.equal(refused.allowed, false, JSON.stringify(nativeVersionInRange));
+          assert.equal(refused.reasonCode, 'native_version_unverified', JSON.stringify(nativeVersionInRange));
+        }
+
+        // The exact list and the range are independent paths to the same allowance:
+        // either one alone is enough.
+        const exactOnly = judge({ command, native: { ...native, engineVersion: '0.156.1' }, nativeVersionInRange: false });
+        assert.equal(exactOnly.allowed, true);
+      });
+
       it('refuses isolation flags that are repeated, combined, written with `=`, or contradicted', () => {
         const remote = '--remote unix:///private/tmp/fake-daemon/abc';
         for (const args of [
@@ -4336,10 +4363,10 @@ describe('Codex startupControl adapter', () => {
         }
       });
 
-      it('declaring a version\'s rows around a turn admits nothing: the verified versions are still exactly 0.156.1', () => {
+      it('declaring a version\'s rows around a turn admits nothing: the verified versions are still exactly 0.156.1, 0.174.0, and 0.175.0', () => {
         // #2059's post-turn guard is what a later admission needs; it is not one.
         const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
-        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1']);
+        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0']);
       });
     });
   });
