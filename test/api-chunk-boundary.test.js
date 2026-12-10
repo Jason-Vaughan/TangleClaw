@@ -96,6 +96,36 @@ describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sess
 
   });
 
+  it('new reconcile route refuses a caller without a verified launch binding', async () => {
+    const r = await sendAs(server, 'POST', '/api/tc/chunk-boundary/reconcile', {
+      assignmentId: 'asg-1', train: 'v5.67.0'
+    });
+    assert.equal(r.status, 403);
+    assert.equal(r.data.code, 'LAUNCH_BINDING_REQUIRED');
+  });
+
+  it('new reconcile route is refused while the coordinator rotation fence is active', async () => {
+    const now = new Date().toISOString();
+    store.coordinatorRotations.insert({
+      rotationId: 'rot_chunk_boundary_fence', attemptKey: 'chunk-boundary-fence-0001',
+      projectId: project.id, sessionId: binding.sessionId, launchId: binding.launchId,
+      engineId: 'claude', channelId: 1, sequenceId: 1, generation: 1, priorThreadId: 'old-thread',
+      checkpointSchema: 1, checkpointDigest: 'f'.repeat(64), checkpoint: {}, inboxIds: [],
+      roleId: 'role-chunk-boundary-api-test', authorityVersion: 1, checkout: {}, github: [], now
+    });
+    try {
+      const r = await sendAs(server, 'POST', '/api/tc/chunk-boundary/reconcile', {
+        assignmentId: 'asg-1', train: 'v5.67.0'
+      }, {
+        ...binding.headers, 'content-type': 'application/json', 'x-tangleclaw-engine-thread': 'old-thread'
+      });
+      assert.equal(r.status, 409, JSON.stringify(r.data));
+      assert.equal(r.data.code, 'COORDINATOR_FENCED');
+    } finally {
+      store.getDb().prepare("DELETE FROM coordinator_rotations WHERE rotation_id = 'rot_chunk_boundary_fence'").run();
+    }
+  });
+
   it('creates a receipt with projectId forced from the URL, ignoring a spoofed body value', async () => {
     const r = await sendAs(server, 'POST', `${base()}`, { ...body(), projectId: 999999 }, binding.headers);
     assert.equal(r.status, 201, JSON.stringify(r.data));
