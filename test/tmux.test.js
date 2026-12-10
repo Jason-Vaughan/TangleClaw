@@ -2240,7 +2240,16 @@ describe('tmux', () => {
       // server's pane answers for the recorded identity, not just which
       // server happens to have a same-named session. Goes through
       // `_target()` too.
-      assert.equal(targets.length, 41, `expected 41 -t sites in lib/tmux.js, found ${targets.length}`);
+      // 42 since #3628's bounded-tail fallback added one: `capturePane`'s own
+      // catch, on a full-history overflow, re-issues `capture-pane` bounded to
+      // the most recent `CAPTURE_TAIL_FALLBACK_LINES` lines rather than the
+      // whole scrollback — a second site reading the SAME session the first,
+      // already-wrapped call targeted, so it goes through `_target(session)`
+      // too. (`capturePaneAsync`'s own tail-fallback retry reuses that
+      // function's existing pre-built `target` variable via array-form
+      // `execFile` args, not a `-t ${...}` string, so it adds no new site for
+      // this regex to count.)
+      assert.equal(targets.length, 42, `expected 42 -t sites in lib/tmux.js, found ${targets.length}`);
       for (const expr of targets) {
         assert.match(
           expr,
