@@ -12375,7 +12375,15 @@
         trigger.addEventListener('click', (evt) => {
           stop(evt);
           if (memberActionsOpenKey === memberKey) {
-            closeMemberActions({ refocusTrigger: false }); // already on the trigger
+            // #3606 round 3 (Arc ARCHITECTURE HOLD): NOT already on the
+            // trigger by the time this runs -- `closeMemberActions` calls
+            // `render()`, which replaces the whole DOM via `innerHTML`,
+            // destroying the very trigger element the browser currently
+            // has focus on and minting a brand-new one in its place.
+            // Focus does not carry over across that replacement on its
+            // own, so this needs the same explicit refocus Escape and
+            // outside-click already get, not `false`.
+            closeMemberActions({ refocusTrigger: true });
             return;
           }
           memberActionsOpenKey = memberKey;
@@ -15533,6 +15541,11 @@
         if (doc && typeof doc.removeEventListener === 'function') doc.removeEventListener('selectionchange', handleSelectionChange);
         // #3206/#3209 R5: no controller may keep ticking past shell teardown.
         stopEllipsisLoaders();
+        // #3606 round 3 (Arc ARCHITECTURE HOLD): a popover left open at
+        // teardown must not leak its document-level Escape/outside-click
+        // listeners -- without this, they stay attached to `doc` forever,
+        // closing over this now-destroyed shell's state.
+        detachMemberActionsDocListeners();
       }
     };
   }

@@ -118,6 +118,15 @@ describe('the quick-action popover (#3606)', () => {
     assert.doesNotMatch(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'closed after a second click on the same trigger');
   });
 
+  it('closing by re-clicking the trigger returns focus to the newly rendered trigger -- Arc ARCHITECTURE HOLD: render() replaces the whole DOM, so the trigger the browser currently has focus on is destroyed and a fresh one takes its place; focus does not carry over on its own', () => {
+    const { shell, doc } = mountShell({ tree: TWO_GROUP_TREE });
+    shell.setProjects([LIVE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click'); // open
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click'); // close via re-click
+    assert.equal(doc.activeElement, doc.getElementById('v6MemberActionsTrigger-m0-0-0'), 'focus lands on the fresh, post-close trigger, not a stale or missing reference');
+  });
+
   it('opening a second row\'s popover closes the first -- at most one open at a time', () => {
     const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
     shell.setProjects([LIVE_ROW, OFFLINE_ROW]);
@@ -354,6 +363,18 @@ describe('popover focus, Escape and outside-click dismissal (#3606 round 2: PRR-
     shell.setProjects([LIVE_ROW]);
     shell.setEngineHealth({ claude: { status: 'operational' } });
     assert.doesNotThrow(() => doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click'));
+  });
+
+  it('destroy() detaches the popover\'s document-level listeners -- Arc ARCHITECTURE HOLD: left attached, they would keep closing over a torn-down shell forever', () => {
+    const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
+    makeDocEventCapable(doc);
+    shell.setProjects([LIVE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    assert.match(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'open before destroy()');
+    shell.destroy();
+    assert.doesNotThrow(() => doc._dispatch('keydown', { key: 'Escape' }));
+    assert.match(root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/, 'unchanged -- the detached listener never ran, so nothing re-rendered');
   });
 });
 
