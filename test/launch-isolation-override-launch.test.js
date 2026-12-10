@@ -32,9 +32,7 @@ const { createServer } = require('../server');
 const { operatorHeaders, sendAs } = require('./_shared-docs-callers');
 
 const CODEX_BIN = '/opt/fake/bin/codex';
-// Outside startupControl's verifiedRange (#3583, 0.156.1-0.175.0): a version
-// genuinely unverified by any claim, not merely absent from the exact list.
-const UNLISTED = '0.199.0';
+const UNLISTED = '0.170.0';
 
 describe('a launch under the operator\'s launch-isolation override (#2229)', () => {
   let tempDir;

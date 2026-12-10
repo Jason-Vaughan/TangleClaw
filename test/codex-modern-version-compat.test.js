@@ -61,35 +61,37 @@ describe('codex.json\'s startupControl.verifiedRange is well-formed and matches 
     assert.ok(block.verifiedVersions.includes(block.verifiedRange.min), 'the range\'s floor must be a hand-verified version');
   });
 
-  it('carves out every version this profile, or a sibling capability, has its own documented reason to withhold (#3583)', () => {
+  it('claims zero unprobed interior versions: the range has nothing between its own endpoints (#3583, PRR-A correction)', () => {
     const p = readProfile();
-    const excluding = p.capabilities.startupControl.verifiedRange.excluding || [];
-    // 0.157.1 / 0.159.0: no native-channel evidence anywhere in this profile —
-    // 0.157.1's only prior claim is the separate, narrower `--no-daemon`-
-    // acceptance evidence; 0.159.0 has none here at all (only a different
-    // capability's fixture, which `test/medusa-wake-codex-fixtures.test.js`
-    // (#2059, Lane C's run-only suite) relies on reading as unverified here).
-    assert.ok(excluding.includes('0.157.1') && excluding.includes('0.159.0'), 'a version with no native-channel evidence of its own must not be swept in');
-    // 0.161.0 / 0.162.0: this profile's OWN verifiedVersions evidence already
-    // measured and declined to list these, for a documented reason.
-    const measuredButDeclined = p.capabilities.startupControl.evidence.verifiedVersions.source;
-    assert.match(measuredButDeclined, /0\.161\.0/);
-    assert.match(measuredButDeclined, /0\.162\.0/);
-    assert.ok(excluding.includes('0.161.0') && excluding.includes('0.162.0'), 'a version this profile already declined to list must not be swept in by the range');
+    const block = p.capabilities.startupControl;
+    // An earlier version of this range spanned 0.156.1-0.175.0 with everything
+    // in between covered by "semver continuity alone" — rejected by PRR-A
+    // because Codex is pre-1.0 (`0.y.z`), where SemVer 2.0 makes no such
+    // promise. The corrected range is exactly as wide as what was actually
+    // probed: nothing published, non-prerelease sits strictly between its
+    // own min and max, so there is no interior to make a claim about at all.
+    assert.equal(block.verifiedRange.min, '0.174.0');
+    assert.equal(block.verifiedRange.max, '0.175.0');
+    assert.equal('excluding' in block.verifiedRange, false, 'nothing to exclude when nothing is interior');
+    // Both endpoints are independently hand-verified, not merely a floor/ceiling pair.
+    assert.deepEqual(block.verifiedVersions, ['0.156.1', '0.174.0']);
   });
 
-  it('resolve() agrees with the declared range and its exclusions', () => {
+  it('resolve() agrees with the declared, fully-probed range', () => {
     const p = readProfile();
     const saved = codex._internal._version.version;
     try {
       for (const [version, expectSupported] of [
         ['0.156.1', true], // exact, hand-verified
-        ['0.157.1', false], // excluded: no-daemon-only
-        ['0.159.0', false], // excluded: Lane C's wake fixtures rely on this staying unverified
-        ['0.160.0', true], // inside the range, not independently probed
-        ['0.161.0', false], // excluded: wake pane-gate carve-out
-        ['0.162.0', false], // excluded: wake pane-gate carve-out
-        ['0.175.0', true], // the range's probed ceiling
+        ['0.157.1', false], // never claimed
+        ['0.159.0', false], // never claimed; Lane C's wake fixtures rely on this staying unverified
+        ['0.160.0', false], // never claimed (outside the narrowed range)
+        ['0.161.0', false], // never claimed
+        ['0.162.0', false], // never claimed
+        ['0.170.0', false], // never claimed (the issue's own cited version, still unverified)
+        ['0.173.0', false], // never claimed (just below the range's floor)
+        ['0.174.0', true], // exact, hand-verified
+        ['0.175.0', true], // the range's probed ceiling, no interior inference needed
         ['0.176.0', false], // above the range
         ['0.150.0', false] // below the range
       ]) {
