@@ -183,6 +183,26 @@ describe('submitDecision', () => {
     assert.equal(d.code, 'GOVERNED_WRAP_INVALID');
   });
 
+  it('accepts options.auto as a decidable boolean key (#3282)', async () => {
+    const r = await gw.createPreflightRequest({ projectName: project.name, initiator: COORDINATOR });
+    const d = gw.submitDecision({
+      requestId: r.request.requestId, principal: 'project:9',
+      decision: decisionFor(r, { result: 'ready', options: { auto: true } })
+    });
+    assert.equal(d.ok, true);
+    assert.deepEqual(d.request.decision.options, { auto: true });
+  });
+
+  it('refuses options.auto when it is not a boolean (#3282)', async () => {
+    const r = await gw.createPreflightRequest({ projectName: project.name, initiator: COORDINATOR });
+    const d = gw.submitDecision({
+      requestId: r.request.requestId, principal: 'project:9',
+      decision: decisionFor(r, { result: 'ready', options: { auto: 'yes' } })
+    });
+    assert.equal(d.ok, false);
+    assert.equal(d.code, 'GOVERNED_WRAP_INVALID');
+  });
+
   it('refuses an unknown filePolicy', async () => {
     const r = await gw.createPreflightRequest({ projectName: project.name, initiator: COORDINATOR });
     const d = gw.submitDecision({
@@ -266,6 +286,21 @@ describe('executeReadyRequest', () => {
       });
       await gw.executeReadyRequest(r.request.requestId);
       assert.deepEqual(stub.calls[0].options, { skipTests: true, foreignPathDefault: 'leave' });
+    } finally {
+      stub.restore();
+    }
+  });
+
+  it('forwards options.auto straight through to the pipeline, alongside a filePolicy (#3282)', async () => {
+    const stub = stubStartWrap();
+    try {
+      const r = await gw.createPreflightRequest({ projectName: project.name, initiator: COORDINATOR });
+      gw.submitDecision({
+        requestId: r.request.requestId, principal: 'project:9',
+        decision: decisionFor(r, { result: 'ready', filePolicy: gw.FILE_POLICIES.LEAVE_ALL_PREEXISTING, options: { auto: true } })
+      });
+      await gw.executeReadyRequest(r.request.requestId);
+      assert.deepEqual(stub.calls[0].options, { auto: true, foreignPathDefault: 'leave' });
     } finally {
       stub.restore();
     }
