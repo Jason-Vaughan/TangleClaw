@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.8 — Governed fleet lifecycle, wake safety, and Admin Fleet refinements](v6.8.8.md)
+
 - [v6.8.7 — Workspace publishing, reliability fixes, and release test hardening](v6.8.7.md)
 
 - [v6.8.6 — Reliable release evidence, fleet safety, and CLI improvements](v6.8.6.md)

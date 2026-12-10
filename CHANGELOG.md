@@ -4,6 +4,43 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.8] - 2026-12-10
+
+### Added
+- Autonomous fleet lanes are now explicitly prohibited from opening an interactive terminal selection menu; a stuck Claude Code `AskUserQuestion` menu surfaces as an explicit `waiting-operator-prompt` state (`tc sessions`, Medusa wake status) instead of silent `no-prompt`/`not-at-rest` (#3568).
+- Server-side fleet lifecycle enforcement durably fences new dispatch when a coordinator refresh is overdue, classifies lanes as `finalize-safely`, `preserve-and-replace`, or `blocked-with-owner`, and escalates an unserviced refresh decision to its Architect/Operator fallback. Governed rotate/resume is the v6.8.8 live fence-lift path; CLI/UI/deferral-route surfacing is tracked under #3629 for v6.8.10 (#3604).
+- v6 sidebar: clicking a fleet member's status-indicator cluster opens a quick-action popover — Start while offline; Wrap (Automated), Wrap & Relaunch, Kill & Relaunch and a 2-step confirmed Kill while live; the existing engine/model switch either way (#3606).
+
+### Changed
+- Codex's native startup channel is no longer pinned to a single hardcoded
+  version. `data/engines/codex.json`'s `startupControl.verifiedVersions` now
+  names three independently, live-probed versions (`0.156.1`, `0.174.0`,
+  `0.175.0`), each confirmed with a real `initialize`/`config/read`/
+  `account/read` handshake against an isolated install. Any other installed
+  Codex version — including a hypothetical future patch release like
+  `0.174.1` — still refuses as unverified: Codex is pre-1.0 (`0.y.z`), where
+  no version-range inference is safe, so admission stays exact-list-only
+  (#3583).
+- Added a generic semver-range mechanism (`startupControl.verifiedRange`,
+  with an optional `excluding` list) to `lib/startup-control.js`, available
+  to any future engine profile whose versioning makes a range-based claim
+  safe to make. Not used by Codex's own profile.
+
+### Fixed
+- Fixed a coordinator-launched Codex session's startup prime never delivering, leaving it stuck at `startup-not-ready` indefinitely: `solePaneId` only ever queried the default tmux server, so a TCC-protected launch's pane witness compared against its unrelated default-server attach proxy instead of the real pane on the TCC-authorized server (#3506).
+- Fixed a gap in `lib/startup-control.js`'s generic semver-range mechanism
+  (#3583): a leading-zero version string (e.g. `0.157.01`) parsed to the
+  same numeric value as a canonical one while an `excluding` entry compared
+  raw strings, letting an excluded version back in under an alias spelling.
+  Version parsing is now canonical (no leading zeros, and each numeric
+  component must be a safe integer), and the exclusion check compares
+  parsed values rather than raw strings.
+- `tc finalize` no longer refuses a clean, pushed lane for a sibling project's own work in a worktree sharing the same clone, or for a linked worktree removed without `git worktree remove`; both are now reported separately (`siblingWorktrees`, `staleWorktrees`) instead of blocking finalization (#3611).
+- A coordinator-authorized outage-takeover snapshot commit no longer leaves a worktree's index staged and a stray wip branch behind when it fails; the governed pre-commit hook's control check also retries once on a transient connection failure before failing closed (#3612).
+- Reconcile completed legacy wraps into the durable chunk-boundary ledger so a READY successor can continue dispatch (#3613).
+- Fixed a false `pane-turn-in-flight` Medusa wake hold that could persist indefinitely on an idle Codex session once a stopped renderer left a stale turn row on screen (#3621).
+- v6 Docs tab: a repeat `&doc=` deep link to the same project is honored again instead of being silently ignored, and its view listeners now survive the 4-second live poll's repaint instead of going dead (#3625).
+
 ## [6.8.7] - 2026-12-08
 
 ### Added
