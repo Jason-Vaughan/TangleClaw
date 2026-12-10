@@ -112,6 +112,13 @@
       "why": "Types each pasted runbook block into an interactive zsh on a terminal, with `expect`, to see what a person's paste really does: history expansion, interactive parsing and aliases do not apply under `zsh -c`. The runner is Linux and has no macOS zsh to type into.",
       "runsWhere": "every macOS developer machine with `expect`, which ships with macOS \u2014 the platform the runbooks are written for. What holds everywhere is in the two tests beside it: every block's structure and guards run under `sh`, and every one-line command and the helper's page are read for what an interactive shell would take differently.",
       "requires": ["platform:darwin", "path:/bin/zsh", "command:expect"]
+    },
+    {
+      "id": "codex-modern-canary",
+      "match": "^a live, modern Codex, when one can be found on this host \\(#3583\\) > (the native app-server handshake this profile.s `readiness` depends on still holds|this host.s resolve\\(\\) verdict for the probed version is at least as permissive as before #3583 \\(never more restrictive\\))$",
+      "why": "Both live canaries need an installed Codex CLI whose `--version` is parseable, resolved via PATH or `TC_CODEX_MODERN_BIN`; the runner has no Codex executable.",
+      "runsWhere": "any machine with codex installed or TC_CODEX_MODERN_BIN set",
+      "requires": ["engine-cli:each"]
     }
   ]
 }
