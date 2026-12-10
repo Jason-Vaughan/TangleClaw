@@ -60,7 +60,7 @@ async function readyReceipt({ pr = PR, head = HEAD, branch = 'feat/3569-merge-qu
   const receipt = store.workloadReceipts.append({
     project_id: p.id, session_id: b.sessionId, launch_id: b.launchId, assignment_id: assignmentId,
     state: 'waiting-external', clearance: 'do-not-clear', summary: `Waiting for PR #${pr}`,
-    wait_kind: waitKind, wait_detail: `PR #${pr}`, refs_json: JSON.stringify({ issues: [PR], prs: [pr], tasks: [] }),
+    wait_kind: waitKind, wait_detail: `PR #${pr}`, refs_json: JSON.stringify({ issues: [PR], prs: [pr], tasks: [], assignmentGeneration: 1 }),
     branch, head_sha: head, source: 'tc-cli', received_at: new Date(releaseNowMs).toISOString()
   }, { minIntervalMs: 0, nowMs: releaseNowMs }).row;
   return { project: p, binding: b, receipt, assignmentId, releaseNowMs };
@@ -172,6 +172,43 @@ describe('merge queue releases the exact Builder merge-wait receipt (#3569)', ()
     assert.equal(store.workloadReceipts.latestForLaunch(b.launchId).state, 'waiting-external');
   });
 
+  it('rejects a stale generation receipt appended after the assignment generation changes', async () => {
+    const stale = await readyReceipt();
+    const { project: p, binding: b, assignmentId, receipt, releaseNowMs } = stale;
+    workload._mergeReleaseInternals.laneContext = contextFor();
+    const getAssignment = store.control.getAssignment;
+    const latestStateEvent = store.control.latestStateEvent;
+    store.control.getAssignment = (id) => id === assignmentId
+      ? { ...getAssignment.call(store.control, id), state_generation: 2 }
+      : getAssignment.call(store.control, id);
+    store.control.latestStateEvent = (id) => id === assignmentId
+      ? { ...latestStateEvent.call(store.control, id), state_generation: 2,
+        created_at: new Date(releaseNowMs).toISOString().replace('T', ' ').slice(0, 19) }
+      : latestStateEvent.call(store.control, id);
+
+    // Simulate a writer that resolved generation 1, then appended its stale
+    // PR wait after generation 2 became current.
+    const staleReceipt = store.workloadReceipts.append({
+      project_id: p.id, session_id: b.sessionId, launch_id: b.launchId, assignment_id: assignmentId,
+      state: 'waiting-external', clearance: 'do-not-clear', summary: 'stale PR wait',
+      wait_kind: 'merge', wait_detail: `PR #${PR}`,
+      refs_json: JSON.stringify({ issues: [PR], prs: [PR], tasks: [], assignmentGeneration: 1 }),
+      branch: receipt.branch, head_sha: receipt.head_sha, source: 'tc-cli',
+      received_at: new Date(releaseNowMs + 1000).toISOString()
+    }, { minIntervalMs: 0, nowMs: releaseNowMs + 1000 }).row;
+    const before = receiptCount(b.launchId);
+    const result = await workload.releaseMergedPrReceipt({
+      projectId: p.id, launchId: b.launchId, prNumber: PR, headSha: HEAD, landedSha: LANDED
+    }, { nowMs: releaseNowMs + 2000 });
+    store.control.getAssignment = getAssignment;
+    store.control.latestStateEvent = latestStateEvent;
+
+    assert.ok(staleReceipt.receipt_id);
+    assert.equal(result.released, false);
+    assert.equal(receiptCount(b.launchId), before);
+    assert.equal(store.workloadReceipts.latestForLaunch(b.launchId).state, 'waiting-external');
+  });
+
   it('refuses a different PR or non-at-rest Builder without changing the receipt', async () => {
     const { project: p, binding: b, releaseNowMs } = await readyReceipt();
     workload._mergeReleaseInternals.laneContext = contextFor();
@@ -204,7 +241,7 @@ describe('merge queue releases the exact Builder merge-wait receipt (#3569)', ()
       store.workloadReceipts.append({
         project_id: racing.project.id, session_id: racing.binding.sessionId, launch_id: racing.binding.launchId,
         assignment_id: racing.assignmentId, state: 'working', clearance: 'do-not-clear', summary: 'newer Builder work',
-        wait_kind: null, wait_detail: null, refs_json: JSON.stringify({ issues: [], prs: [], tasks: [] }),
+        wait_kind: null, wait_detail: null, refs_json: JSON.stringify({ issues: [], prs: [], tasks: [], assignmentGeneration: 1 }),
         branch: racing.receipt.branch, head_sha: racing.receipt.head_sha, source: 'tc-cli', received_at: new Date().toISOString()
       }, { minIntervalMs: 0, nowMs: Date.now() });
       return realLaunchTransaction(fn);
