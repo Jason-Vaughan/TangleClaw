@@ -140,6 +140,10 @@ describe('coordinator context rotation (#2032)', () => {
   beforeEach(() => {
     codex._internal._version.version = '0.156.1';
     for (const t of ['startup_control_channels', 'coordinator_rotations', 'coordinator_roles']) store.getDb().prepare(`DELETE FROM ${t}`).run();
+    const decisionRouting = require('../lib/decision-routing');
+    decisionRouting.ensureDecisionSchema(store.getDb());
+    store.getDb().prepare('DELETE FROM decision_request_events').run();
+    store.getDb().prepare('DELETE FROM decision_requests').run();
     grant();
     inbox = [];
     sessionInboxes = new Map();
