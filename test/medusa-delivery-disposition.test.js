@@ -72,6 +72,19 @@ describe('delivery disposition — every reason the monitor can give has a class
     for (const text of Object.values(d.NEXT_ACTIONS)) assert.ok(text.length > 10);
   });
 
+  // #3568, PRR-A WARNING (PR #3630): the generic test above only proves
+  // SOME class/nextAction is declared for this code -- it would pass just
+  // as well if this were wrongly classified `actionable`/`wait` like every
+  // other `pane-*` reason. Pin the actual values: waiting never clears an
+  // interactive menu, so this is `configuration` (not `actionable`), routed
+  // to a human/coordinator rather than retried.
+  it('pane-waiting-operator-prompt is configuration/notify-coordinator, never actionable/wait', () => {
+    const c = d.classifyReason('pane-waiting-operator-prompt');
+    assert.equal(c.class, 'configuration');
+    assert.equal(c.nextAction, 'notify-coordinator');
+    assert.match(c.nextActionMeaning, /Medusa|tc decision ask/);
+  });
+
   it('waiting fixes a busy pane; it does not fix a session that never opted in', () => {
     assert.deepEqual([d.classifyReason('pane-turn-in-flight').class, d.classifyReason('pane-turn-in-flight').nextAction], ['actionable', 'wait']);
     assert.deepEqual([d.classifyReason('wake-not-opted-in').class, d.classifyReason('wake-not-opted-in').nextAction], ['configuration', 'enable-wake']);
