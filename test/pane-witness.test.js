@@ -64,7 +64,7 @@ describe('the pane witness (#2186)', () => {
     }, {
       gapMs: 0,
       sleep: async () => { i += 1; },
-      pin: (name) => { pins.push(name); return PANE_ID; },
+      pin: (name, server) => { pins.push(`${name} ${server}`); return PANE_ID; },
       read: (name, paneId) => {
         reads.push(`${name} ${paneId}`);
         const f = frames[Math.min(i, frames.length - 1)];
@@ -104,9 +104,14 @@ describe('the pane witness (#2186)', () => {
       assert.equal(widened.shown, false);
     });
 
+    it('pins the session\'s pane with the launch\'s own recorded server identity, not just its name (#3506 R2.7)', async () => {
+      await ask([PANES.composer]);
+      assert.deepEqual(pins, [`tc-x ${PANE_SERVER}`]);
+    });
+
     it('pins the session\'s pane once, then reads THAT pane exactly twice, each read one call for rows and cursor together', async () => {
       await ask([PANES.composer]);
-      assert.deepEqual(pins, ['tc-x']);
+      assert.deepEqual(pins, [`tc-x ${PANE_SERVER}`]);
       assert.deepEqual(reads, ['tc-x %7', 'tc-x %7']);
     });
 
@@ -320,6 +325,7 @@ describe('the pane witness (#2186)', () => {
         const r = await ask([good()], { paneId: missing });
         assert.deepEqual(r, { shown: false, dialog: null, why: 'the pane this launch created is not on record', lasting: true });
         assert.deepEqual(reads, []);
+        assert.deepEqual(pins, [], 'checked before the pin is even attempted (#3506 R2.7): without a recorded server there is nothing to pin against');
       }
     });
 
@@ -328,6 +334,7 @@ describe('the pane witness (#2186)', () => {
         const r = await ask([good()], { paneServer: missing });
         assert.deepEqual(r, { shown: false, dialog: null, why: 'the pane this launch created is not on record', lasting: true });
         assert.deepEqual(reads, []);
+        assert.deepEqual(pins, [], 'checked before the pin is even attempted (#3506 R2.7): without a recorded server there is nothing to pin against');
       }
     });
 
@@ -414,7 +421,7 @@ describe('the pane witness (#2186)', () => {
       return paneWitness.composerShownOnce({
         tmuxName: 'tc-x', paneId: PANE_ID, paneServer: PANE_SERVER, engineProfile: codex, wakeProfile, headerRe: HEADER_RE, startingRe: STARTING_RE, statusRe: STATUS_RE, maxStatusRows: 1, keyHintRe: KEY_HINT_RE, ...over
       }, {
-        pin: (name) => { pins.push(name); return PANE_ID; },
+        pin: (name, server) => { pins.push(`${name} ${server}`); return PANE_ID; },
         read: (name, paneId) => {
           reads.push(`${name} ${paneId}`);
           const f = frames[Math.min(i, frames.length - 1)];
@@ -437,7 +444,7 @@ describe('the pane witness (#2186)', () => {
 
     it('pins the pane once and reads it exactly once', async () => {
       await askOnce([PANES.composer]);
-      assert.deepEqual(pins, ['tc-x']);
+      assert.deepEqual(pins, [`tc-x ${PANE_SERVER}`]);
       assert.deepEqual(reads, ['tc-x %7']);
     });
 
