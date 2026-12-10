@@ -356,6 +356,7 @@ files = [
   "test/v6-shell-composer-scroll-preservation.test.js",
   "test/v6-shell-release-hold-and-fleet-settings.test.js",
   "test/v6-shell-start-fleet-header-sync.test.js",
+  "test/v6-sidebar-model-actions.test.js",
   "test/v6-sprint-car-status-sync.test.js",
   "test/v6-sprint-report-validator-v3.test.js",
   "test/v6-ssot-charter-viewer.test.js",

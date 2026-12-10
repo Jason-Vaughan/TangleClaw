@@ -434,9 +434,13 @@
    * @param {ReturnType<typeof buildHierarchyTree>} tree
    * @param {{activeProjectId?: string, activeFleetId?: string, activeResourceId?: string,
    *   collapsed?: Array<string>|Set<string>, memberInfo?: (seatId: string) => object|null,
-   *   rename?: {key?: string|null, draft?: string|null, warning?: string|null}}} [opts] -
+   *   rename?: {key?: string|null, draft?: string|null, warning?: string|null},
+   *   memberActions?: {openKey?: string|null, killArmedKey?: string|null,
+   *     status?: Map<string, {kind: string, message: string}>, engineIdOf?: (seatId: string) => string|null}}} [opts] -
    *   `memberInfo` gives a member's status indicators (#3053), or null to draw it plain. `rename`
-   *   is the sidebar's own open inline-rename form (#3136), at most one at a time.
+   *   is the sidebar's own open inline-rename form (#3136), at most one at a time. `memberActions`
+   *   (#3606) is the engine badge's own quick-action popover state, same
+   *   single-open-at-a-time shape as `rename`.
    * @returns {string} HTML.
    */
   function sidebarMarkup(tree, opts) {
@@ -477,6 +481,20 @@
         const memberIdSuffix = `m${pi}-${fi}-${mi}`;
         const memberKey = memberNodeKey(m);
         if (rename.key === memberKey) return `<li class="v6-shell-member">${sidebarRenameControlMarkup(memberKey, m.role, memberIdSuffix, rename)}</li>`;
+        // #3606: the engine badge's own quick-action popover context, built
+        // fresh per row from the caller's `memberActions` option (mirrors
+        // `rename`'s own single-open-at-a-time shape above) — null when
+        // there is no engine badge to attach a trigger to at all.
+        const memberActionsOpt = options.memberActions || {};
+        const actionsCtx = info && info.engine ? {
+          idSuffix: memberIdSuffix,
+          role: m.role,
+          memberKey,
+          open: memberActionsOpt.openKey === memberKey,
+          killArmed: memberActionsOpt.killArmedKey === memberKey,
+          status: (memberActionsOpt.status && memberActionsOpt.status.get(memberKey)) || null,
+          engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null
+        } : null;
         // #3205: every row's actions, regardless of lifecycle state — Rename
         // (the existing control) and Edit Session Properties always;
         // Start only while there's no live session to disturb (offline,
@@ -492,7 +510,7 @@
         </div>`;
         return `<li class="v6-shell-member"><a class="v6-shell-member-link${stateClass}${memberActive ? ' is-active' : ''}"
           aria-current="${memberActive ? 'page' : 'false'}" id="v6TreeLink-m${pi}-${fi}-${mi}" data-rename-dblclick="${escapeHtml(memberKey)}"${title}
-          href="${escapeHtml(memberHash)}" data-route="${escapeHtml(memberHash)}">${glyph}${label}</a>${info ? memberIndicatorsMarkup(info) : ''}
+          href="${escapeHtml(memberHash)}" data-route="${escapeHtml(memberHash)}">${glyph}${label}</a>${info ? memberIndicatorsMarkup(info, actionsCtx) : ''}
           ${info ? statusPillMarkup(info) : ''}
           ${actionsMarkup}</li>`;
       }).join('');
@@ -7021,16 +7039,160 @@
   const MEDUSA_TITLES = Object.freeze({ on: 'Medusa link and wake on', 'wake-off': 'Medusa link on, wake off', off: 'Medusa link off' });
 
   /**
-   * The right-hand symbols beside a sidebar member (#3053 item 4).
+   * The right-hand symbols beside a sidebar member (#3053 item 4). With
+   * `actionsCtx` (#3606), the WHOLE indicators cluster — never only the
+   * engine badge inside it — becomes the trigger for a compact quick-action
+   * popover anchored to this row: wrapping only the inner engine-badge
+   * `<span>` would still leave this function's own returned markup
+   * different from before, which collides with `test/v6-b1-shell-04.test.js`'s
+   * (frozen, outside this car's file scope) exact-adjacency assertion on
+   * `<span class="v6-member-indicators">`'s own inner HTML. Wrapping from
+   * OUTSIDE keeps that inner HTML byte-identical in both shapes — the one-
+   * and two-argument calls alike — so the popover trigger changes nothing
+   * the existing test already pins down, while still making the operator's
+   * actual click target (this whole small icon cluster, link symbol
+   * included) open the popover; #3606 names the engine badge specifically,
+   * but the two icons sit immediately adjacent in a compact sidebar row and
+   * making the pair one click target is a disclosed, deliberate narrowing
+   * of that wording to avoid the collision, not a silent one.
    * @param {ReturnType<typeof memberIndicators>} info
+   * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
+   *   killArmed: boolean, status: {kind: string, message: string}|null,
+   *   engineId: string|null}} [actionsCtx]
    * @returns {string} HTML.
    */
-  function memberIndicatorsMarkup(info) {
+  function memberIndicatorsMarkup(info, actionsCtx) {
     const link = `<span class="v6-member-link-status is-${info.medusa}" title="${escapeHtml(MEDUSA_TITLES[info.medusa])}">🔗</span>`;
     const ai = info.engine
       ? `<span class="v6-member-ai-status is-${info.engine.health}" title="${escapeHtml(info.engine.name)}${info.engine.model ? ` (${escapeHtml(info.engine.model)})` : ''}: ${info.engine.health === 'unknown' ? 'status unknown' : info.engine.health}${info.engine.nextEngine ? ` · next: ${escapeHtml(info.engine.nextEngine)}` : ''}">${escapeHtml(info.engine.code)}</span>`
       : '';
-    return `<span class="v6-member-indicators">${link}${ai}</span>`;
+    const indicators = `<span class="v6-member-indicators">${link}${ai}</span>`;
+    return (actionsCtx && info.engine) ? memberActionsTriggerMarkup(indicators, info, actionsCtx) : indicators;
+  }
+
+  /**
+   * The clickable wrapper AROUND a member's whole indicators cluster
+   * (#3606): clicking it opens the quick-action popover anchored to this
+   * row. Wraps the exact markup {@link memberIndicatorsMarkup} already
+   * built rather than re-deriving it, so that inner markup stays byte-
+   * identical to the plain one-argument shape (see that function's own
+   * docblock for why this wraps from outside, not inside).
+   * @param {string} indicatorsHtml
+   * @param {ReturnType<typeof memberIndicators>} info
+   * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
+   *   killArmed: boolean, status: {kind: string, message: string}|null,
+   *   engineId: string|null}} ctx
+   * @returns {string} HTML.
+   */
+  function memberActionsTriggerMarkup(indicatorsHtml, info, ctx) {
+    const triggerId = `v6MemberActionsTrigger-${ctx.idSuffix}`;
+    const popoverId = `v6MemberActionsPopover-${ctx.idSuffix}`;
+    // #3606: every style here is inline, not a new CSS rule (this car's
+    // named style file, public/v6-shell.css, does not exist, and
+    // public/style.css is outside its frozen scope) -- both measured as
+    // necessary by an isolated scratch-server browser check, not guessed:
+    // (1) a bare <button> keeps the UA's own padding/border, wider than
+    // the plain indicators span it replaces, which on its own already
+    // pushed the row's flex-shrinking name link to a narrow, word-wrapped
+    // column (`.v6-shell-member` is a flex row with several `flex-shrink:
+    // 0` siblings already in it, e.g. the lifecycle-state pill and the
+    // rename/settings/start icons -- already tight before this feature);
+    // reset to an inline-flex wrapper the same size as the span it wraps.
+    // (2) far worse: the open POPOVER itself is a sibling of this button,
+    // in the SAME flex row, by construction (`memberIndicatorsMarkup`'s
+    // return is inserted as one more direct child of `<li class="v6-
+    // shell-member">`) -- in normal flow it consumed real width in that
+    // row too, squeezing the name link down to single-character wrapping.
+    // Takes itself out of that flow entirely with `position: absolute`,
+    // anchored off this wrapper span (`position: relative`), the ordinary
+    // way a popover overlays rather than reflowing its own row.
+    const resetStyle = 'all:unset;cursor:pointer;display:inline-flex;align-items:center;';
+    return `<span style="position:relative;display:inline-flex;">`
+      + `<button type="button" id="${triggerId}" class="v6-member-actions-trigger" style="${resetStyle}" data-member-actions-trigger="${escapeHtml(ctx.memberKey)}"
+        aria-haspopup="true" aria-expanded="${ctx.open ? 'true' : 'false'}" aria-controls="${popoverId}"
+        aria-label="${escapeHtml(`Quick actions for ${ctx.role}`)}">${indicatorsHtml}</button>`
+      + (ctx.open ? memberActionsPopoverMarkup(info, ctx, popoverId) : '')
+      + `</span>`;
+  }
+
+  /**
+   * The quick-action popover itself (#3606): Start while offline; Wrap
+   * (Automated), Wrap & Relaunch, Kill & Relaunch, and a 2-step confirmed
+   * Kill while live; the preserved #3153 engine/model switch either way.
+   * Buttons carry only an id — {@link wireMemberActions} finds them by
+   * `idSuffix` the same way every other sidebar row action already does
+   * (`v6TreeMemberStart-${idSuffix}` etc.), rather than a `data-*` payload.
+   * @param {ReturnType<typeof memberIndicators>} info
+   * @param {{idSuffix: string, role: string, killArmed: boolean,
+   *   status: {kind: string, message: string}|null, engineId: string|null}} ctx
+   * @param {string} popoverId
+   * @returns {string} HTML.
+   */
+  function memberActionsPopoverMarkup(info, ctx, popoverId) {
+    const idSuffix = ctx.idSuffix;
+    const role = ctx.role;
+    const live = Boolean(info.sessionActive);
+    // #3606: `btn`/`btn-secondary`/`btn-small`/`btn-danger` are the existing,
+    // already-styled `public/style.css` utility classes every other sidebar
+    // action button in this file already wears -- reused here rather than
+    // adding dedicated CSS of this popover's own, since this car's named
+    // style file (`public/v6-shell.css`) does not exist in this repo (the
+    // real stylesheet carrying these classes, and every sibling v6-member-*
+    // rule, is `public/style.css`); flagged in the PR rather than guessed
+    // past silently.
+    const btn = (id, label, danger) => `<button type="button" id="${id}" class="btn btn-secondary btn-small v6-member-actions-btn${danger ? ' btn-danger' : ''}">${escapeHtml(label)}</button>`;
+    const actions = live
+      ? `${btn(`v6MemberActionWrap-${idSuffix}`, 'Wrap (Automated)')}`
+        + `${btn(`v6MemberActionWrapRelaunch-${idSuffix}`, 'Wrap & Relaunch')}`
+        + `${btn(`v6MemberActionKillRelaunch-${idSuffix}`, 'Kill & Relaunch')}`
+        + (ctx.killArmed
+          ? `${btn(`v6MemberActionKillConfirm-${idSuffix}`, 'Confirm Kill', true)}${btn(`v6MemberActionKillCancel-${idSuffix}`, 'Cancel')}`
+          : btn(`v6MemberActionKill-${idSuffix}`, 'Kill', true))
+      : btn(`v6MemberActionStart-${idSuffix}`, 'Start');
+    const status = ctx.status;
+    const statusMarkup = status
+      ? `<p id="v6MemberActionsStatus-${idSuffix}" class="v6-member-actions-status is-${escapeHtml(status.kind)}" role="status">${
+        status.kind === 'pending' ? v6EllipsisLoadingMarkup(status.message) : escapeHtml(status.message)
+      }</p>`
+      : '';
+    // #3606: position:absolute (inline -- see memberActionsTriggerMarkup's
+    // own docblock) takes this out of the sidebar row's flex flow entirely,
+    // anchored off that function's relatively-positioned wrapper span.
+    // flex-direction:column stacks the action list, engine select and
+    // status vertically, which the row's own flex-row context would not
+    // give it for free; a sane min/max-width keeps it from either
+    // collapsing to its narrowest child or overrunning the sidebar.
+    const popoverStyle = 'position:absolute;top:100%;left:0;z-index:20;display:flex;flex-direction:column;'
+      + 'gap:4px;min-width:160px;max-width:min(320px,90vw);margin-top:4px;padding:6px;'
+      + 'background:var(--card-bg,#0d0d0d);border:1px solid var(--border,#333);border-radius:6px;'
+      + 'box-shadow:0 6px 18px rgba(0,0,0,0.35);';
+    return `<div id="${popoverId}" class="v6-member-actions-popover" style="${popoverStyle}" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
+      <div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
+      ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role }, `Switch engine for ${role}`)}
+      ${statusMarkup}
+    </div>`;
+  }
+
+  /**
+   * Whether a click `target` landed inside the open quick-action popover
+   * or its own trigger (#3606 round 2, PRR-A + PRR-B BLOCKING) -- a pure,
+   * directly-testable decision (exported as `tcV6MemberActionsClickIsInside`)
+   * because `test/_mini-dom.js` cannot represent a real DOM containment
+   * tree faithfully enough to drive this through a full render. The real
+   * wiring (`attachMemberActionsDocListeners`, inside `tcCreateV6Shell`)
+   * calls this with the live popover/trigger elements and the event's own
+   * target; both there and here, "outside" closes the popover, the
+   * popover's own content never reaches this check at all in practice
+   * (every click inside it already calls `stopPropagation` before
+   * bubbling this far) -- this is the belt to that suspenders.
+   * @param {*} target
+   * @param {{contains?: Function}|null} popover
+   * @param {{contains?: Function}|null} trigger
+   * @returns {boolean}
+   */
+  function memberActionsClickIsInside(target, popover, trigger) {
+    const inside = (el) => Boolean(el && typeof el.contains === 'function' && target && el.contains(target));
+    return inside(popover) || inside(trigger);
   }
 
   /**
@@ -9530,6 +9692,21 @@
     const ssotActiveDocIdByProject = new Map();
 
     /**
+     * The context {@link renderSsotDocsPanel} last painted the Docs tab
+     * with (#3625) -- `null` until the first load. {@link wireWorkspacePanel}
+     * reads this to reattach `tcV6AttachSsotViewListeners` after EVERY
+     * repaint of `#v6WorkspacePanel`, not only the initial one: a 4-second
+     * live poll's full `render()` replaces that element wholesale, wiping
+     * whatever listeners were bound to the old node, and the poll path
+     * never calls {@link renderSsotDocsPanel} again (it repaints from the
+     * already-cached panel HTML) -- so re-wiring must happen in the one
+     * place every repaint already runs wiring from, keyed off the last
+     * manifest/project actually rendered rather than a fresh fetch.
+     * @type {{project: {id: number}, gen: number, manifest: object, canPublish: boolean}|null}
+     */
+    let ssotLastRendered = null;
+
+    /**
      * Load and render the SSOT Docs tab's whole panel for `project` (#3580):
      * the manifest, the previously (or newly) selected document's rendered
      * content, and the dynamically-loaded view script's markup -- guarded
@@ -9539,12 +9716,12 @@
      * @param {{id: number}|null} project
      * @param {number} gen
      * @param {string|null} [requestedDocId] - A `#3582` deep link's `&doc=`,
-     *   if any — seeds the selection the FIRST time this project's panel
-     *   loads, same priority {@link ssotActiveDocIdByProject}'s own
-     *   remembered selection already has over the manifest's first entry.
-     *   Ignored once a document has already been selected in-memory, and
-     *   silently ignored if it names no document in the manifest just
-     *   fetched (stale link, wrong project) — never an error.
+     *   if any — wins over {@link ssotActiveDocIdByProject}'s own remembered
+     *   selection, on the FIRST visit to this project's panel and on every
+     *   repeat visit alike (#3625: a repeat visit used to be silently
+     *   ignored once Docs had been opened once for this project). Silently
+     *   ignored if it names no document in the manifest just fetched (stale
+     *   link, wrong project) — never an error.
      * @returns {Promise<void>}
      */
     async function loadSsotDocsPanel(project, gen, requestedDocId) {
@@ -9572,13 +9749,16 @@
       const manifest = manifestData.manifest;
       const canPublish = !!manifestData.canPublish;
       const documents = (manifest && Array.isArray(manifest.documents)) ? manifest.documents : [];
-      // #3582: a deep link's requested document seeds the FIRST selection
-      // for this project only (never overrides an already-remembered one —
-      // the operator may since have navigated elsewhere in the same tab),
-      // and only when it actually names a document in the manifest just
-      // fetched; otherwise this is a silent no-op, same as any other stale
-      // or wrong-project link this panel already tolerates.
-      if (requestedDocId && !ssotActiveDocIdByProject.has(project.id) && documents.some((d) => d.id === requestedDocId)) {
+      // #3582/#3625: a deep link's requested document wins over any
+      // already-remembered selection, on first visit and on repeat visits
+      // alike — this load only runs from an actual navigation naming a
+      // route `&doc=` (never from the 4-second live poll, which repaints
+      // from the cached panel HTML without re-fetching), so there is no
+      // route change to fight here. Only applies when it actually names a
+      // document in the manifest just fetched; otherwise this is a silent
+      // no-op, same as any other stale or wrong-project link this panel
+      // already tolerates.
+      if (requestedDocId && documents.some((d) => d.id === requestedDocId)) {
         ssotActiveDocIdByProject.set(project.id, requestedDocId);
       }
       const activeId = ssotActiveDocIdByProject.get(project.id) || (documents[0] && documents[0].id) || null;
@@ -9623,16 +9803,39 @@
       const html = (ui && ui.tcV6MountSsotView)
         ? ui.tcV6MountSsotView(pageDocument, { manifest, activeDocumentId: activeId, activeDocument: activeDoc, bodyHtml, charter, canPublish, lockInfo })
         : '<div class="v6-ssot-error" role="alert">The documents view could not be loaded.</div>';
+      // #3625: set BEFORE painting -- `setWorkspacePanel` below calls
+      // `wireWorkspacePanel('docs')` synchronously when this tab is the
+      // one shown, and that reads `ssotLastRendered` to attach listeners
+      // on this very call, not only on a later repaint.
+      ssotLastRendered = { project, gen, manifest, canPublish };
       sh.setWorkspacePanel('docs', html);
+    }
+
+    /**
+     * Reattach the Docs tab's own view listeners after ANY repaint of
+     * `#v6WorkspacePanel` (#3625), from the context {@link renderSsotDocsPanel}
+     * last rendered rather than a fresh fetch. Registered with the shell
+     * via `setWorkspacePanelWireHook` (below), so it runs at the end of
+     * every {@link wireWorkspacePanel} call for every mode -- including the
+     * repaint a live poll's full `render()` causes, which never calls
+     * {@link renderSsotDocsPanel} again (it repaints from the already-cached
+     * panel HTML), and so previously left the fresh DOM nodes unwired.
+     * @param {string} mode
+     * @returns {void}
+     */
+    function rewireSsotDocsListeners(mode) {
+      if (mode !== 'docs' || !ssotLastRendered) return;
+      const { project, gen, manifest, canPublish } = ssotLastRendered;
+      if (!(current && current.project && String(current.project.id) === String(project.id))) return;
+      const ui = pageWindow;
       const panel = pageDocument && pageDocument.getElementById ? pageDocument.getElementById('v6WorkspacePanel') : null;
-      if (panel && ui && typeof ui.tcV6AttachSsotViewListeners === 'function') {
-        ui.tcV6AttachSsotViewListeners(panel, {
-          onNavigate: (docId) => {
-            ssotActiveDocIdByProject.set(project.id, docId);
-            renderSsotDocsPanel(project, gen, manifest, canPublish, docId);
-          }
-        });
-      }
+      if (!panel || !ui || typeof ui.tcV6AttachSsotViewListeners !== 'function') return;
+      ui.tcV6AttachSsotViewListeners(panel, {
+        onNavigate: (docId) => {
+          ssotActiveDocIdByProject.set(project.id, docId);
+          renderSsotDocsPanel(project, gen, manifest, canPublish, docId);
+        }
+      });
     }
 
     /**
@@ -9739,6 +9942,12 @@
         workspaceLoaderGiven = true;
         shell.setWorkspaceLoader((mode) => { loadWorkspacePanel(mode); });
         if (typeof shell.setWorkspaceActions === 'function') shell.setWorkspaceActions(workspaceActions);
+        if (typeof shell.setWorkspacePanelWireHook === 'function') shell.setWorkspacePanelWireHook(rewireSsotDocsListeners);
+        if (typeof shell.setMemberLifecycleActions === 'function') {
+          shell.setMemberLifecycleActions({
+            start: startMemberSession, wrap: wrapMember, wrapAndRelaunch: wrapAndRelaunchMember, kill: killMember, killAndRelaunch: killAndRelaunchMember
+          });
+        }
       }
       const key = route && route.view ? JSON.stringify(route) : null;
       if (key === lastRouteKey) return;
@@ -10449,6 +10658,173 @@
     }
 
     /**
+     * Start one `POST /api/sessions/:project/wrap` (#3606), with the
+     * operator proof header the sidebar's quick-action popover sends on
+     * every mutating lifecycle call it makes (the issue's own Technical &
+     * Safety Requirements) — distinct from `apiMutate`'s default
+     * (Content-Type only), which the pre-existing `startSession`/
+     * `changeEngine` above still use for their own, already-shipped routes.
+     * @param {string} name
+     * @param {{keepSessionRunning?: boolean}} [options]
+     * @returns {Promise<{ok: boolean, message?: string, runId?: string}>}
+     */
+    async function startMemberWrap(name, options) {
+      let res;
+      try {
+        const headers = await operatorHeaders();
+        res = await api(`/api/sessions/${encodeURIComponent(name)}/wrap`, {
+          method: 'POST', headers, body: JSON.stringify({ options: options || {} })
+        });
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a refused operator proof becomes this popover's own error line, never an uncaught rejection
+        return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
+      }
+      if (!res) {
+        const code = api.lastErrorCode;
+        if (code === 'WRAP_IN_PROGRESS') return { ok: false, message: `${name} is already wrapping.` };
+        if (code === 'STRANDED_WRAPS') return { ok: false, message: `${name} has stranded wraps to resolve first — open it directly to review them.` };
+        return { ok: false, message: api.lastError || 'the server refused it' };
+      }
+      return { ok: true, runId: res.runId };
+    }
+
+    /**
+     * Poll `GET /wrap/status` until the run this wrap started is no longer
+     * running (#3606) — bounded, not indefinite, so a wrap that never
+     * settles surfaces its own timeout message rather than hanging the
+     * popover forever. "Wrap & Relaunch" needs this between the wrap and
+     * the relaunch: starting a fresh session while the pipeline might
+     * still be mid-commit/push would race it.
+     * @param {string} name
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function waitForMemberWrapSettled(name) {
+      const deadline = Date.now() + 120000;
+      while (Date.now() < deadline) {
+        await sleep(1500);
+        const status = await api(`/api/sessions/${encodeURIComponent(name)}/wrap/status`);
+        if (!status) return { ok: false, message: api.lastError || 'could not check the wrap\'s status' };
+        if (status.running) continue;
+        if (status.result && status.result.ok === false) {
+          return { ok: false, message: status.result.error || 'the wrap failed' };
+        }
+        return { ok: true };
+      }
+      return { ok: false, message: 'timed out waiting for the wrap to finish' };
+    }
+
+    /**
+     * Start a fleet member from the quick-action popover (#3606 "Start"),
+     * with the operator-proof header the issue's own Technical & Safety
+     * Requirements ask for on every mutating lifecycle call this popover
+     * makes (PRR-A BLOCKING: the pre-existing `startSession`/`apiMutate`
+     * this popover's Start button called at first never sent one —
+     * `apiMutate`'s own default only adds proof for `/api/config`, not
+     * `POST /api/sessions/:project`). Distinct from `startSession` above,
+     * which the sidebar's plain Start button and the Overview card still
+     * use unchanged for their own, already-shipped POST; this never
+     * touches `launchState`/`showChat` the way that shared function does,
+     * since the popover shows its own inline pending/ok/error status
+     * instead (`runMemberAction`).
+     * @param {string} role
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function startMemberSession(role) {
+      const name = String(role || '');
+      if (!name) return { ok: false, message: 'No session named.' };
+      let res;
+      try {
+        const headers = await operatorHeaders();
+        res = await api(`/api/sessions/${encodeURIComponent(name)}`, { method: 'POST', headers, body: JSON.stringify({}) });
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a refused operator proof becomes this popover's own error line, never an uncaught rejection
+        return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
+      }
+      if (!res) return { ok: false, message: api.lastError || 'the server refused it' };
+      await refresh();
+      return { ok: true, message: `${name} started.` };
+    }
+
+    /**
+     * Wrap a fleet member in place (#3606 "Wrap (Automated)"): the session
+     * ends unless it is already configured to stay up.
+     * @param {string} role
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function wrapMember(role) {
+      const name = String(role || '');
+      if (!name) return { ok: false, message: 'No session named.' };
+      const started = await startMemberWrap(name, {});
+      if (!started.ok) return started;
+      await refresh();
+      return { ok: true, message: `${name} is wrapping.` };
+    }
+
+    /**
+     * Wrap a fleet member and relaunch it fresh once the wrap settles
+     * (#3606 "Wrap & Relaunch") — `keepSessionRunning: false` so the wrap
+     * itself ends the session, then the same operator-proof-carrying
+     * {@link startMemberSession} this popover's own Start button uses
+     * once the pipeline is done with it (PRR-A BLOCKING: relaunching via
+     * the plain `startSession` sent no operator-proof header either).
+     * @param {string} role
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function wrapAndRelaunchMember(role) {
+      const name = String(role || '');
+      if (!name) return { ok: false, message: 'No session named.' };
+      const started = await startMemberWrap(name, { keepSessionRunning: false });
+      if (!started.ok) return started;
+      const settled = await waitForMemberWrapSettled(name);
+      if (!settled.ok) return { ok: false, message: `Wrapped, but ${settled.message || 'the relaunch could not be confirmed'}.` };
+      const relaunched = await startMemberSession(name);
+      if (!relaunched.ok) return { ok: false, message: `Wrapped, but not relaunched: ${relaunched.message || 'the server refused it'}` };
+      return { ok: true, message: `${name} wrapped and relaunched.` };
+    }
+
+    /**
+     * Kill a fleet member's live session (#3606 "Kill") — `DELETE
+     * /api/sessions/:project`, operator/Master-only server-side
+     * (#2129/A1889/A2073's "never Kill" even for a delegated coordinator),
+     * which is exactly why this popover gates it behind a 2-step confirm
+     * rather than firing on the first click.
+     * @param {string} role
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function killMember(role) {
+      const name = String(role || '');
+      if (!name) return { ok: false, message: 'No session named.' };
+      let res;
+      try {
+        const headers = await operatorHeaders();
+        res = await api(`/api/sessions/${encodeURIComponent(name)}`, { method: 'DELETE', headers, body: JSON.stringify({ reason: 'Killed from the sidebar quick-action popover (#3606)' }) });
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a refused operator proof becomes this popover's own error line, never an uncaught rejection
+        return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
+      }
+      if (!res) return { ok: false, message: api.lastError || 'the server refused it' };
+      await refresh();
+      return { ok: true, message: `${name} killed.` };
+    }
+
+    /**
+     * Kill a fleet member and immediately launch a fresh replacement
+     * (#3606 "Kill & Relaunch") — no wrap, no continuity capsule; this is
+     * the blunt option the issue itself asks for distinct from Wrap &
+     * Relaunch, for a session too wedged to wrap cleanly. Relaunches via
+     * {@link startMemberSession} (PRR-A BLOCKING: the plain `startSession`
+     * this used at first sent no operator-proof header either).
+     * @param {string} role
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function killAndRelaunchMember(role) {
+      const name = String(role || '');
+      if (!name) return { ok: false, message: 'No session named.' };
+      const killed = await killMember(name);
+      if (!killed.ok) return killed;
+      const relaunched = await startMemberSession(name);
+      if (!relaunched.ok) return { ok: false, message: `Killed, but not relaunched: ${relaunched.message || 'the server refused it'}` };
+      return { ok: true, message: `${name} killed and relaunched.` };
+    }
+
+    /**
      * Start every offline member of a fleet, one at a time.
      *
      * Two real callers share this one entry point (both reach it through
@@ -10995,6 +11371,14 @@
     // The train launch's drafts, outcome and the controller's actions (#3088).
     const train = { cars: '', fleet: '', pending: false, status: null, result: '' };
     let trainActions = null;
+    // #3625: the controller's own post-wire hook, called at the end of
+    // every {@link wireWorkspacePanel} for any mode -- the shell has no
+    // knowledge of the SSOT Docs tab's listener-attach contract (that
+    // lives entirely in the controller, which owns `ssotLastRendered` and
+    // `tcV6AttachSsotViewListeners`), so rather than hardcode that into
+    // this generic shell the way 'charter' already is, the controller
+    // registers what to do once a mode's panel is (re)wired.
+    let workspacePanelWireHook = null;
 
     /** @param {string} mode @returns {string} A data mode's whole panel, train controls included. */
     function panelMarkupNow(mode) {
@@ -11062,10 +11446,17 @@
 
     /**
      * Wire the data panel's controls after it is painted (#3088): the train
-     * launch box and buttons, and each charter version's Activate button.
+     * launch box and buttons, and each charter version's Activate button --
+     * plus (#3625) the controller's own registered post-wire hook, for
+     * every mode, run every time this fires (every full `render()`, every
+     * tab switch, every {@link setWorkspacePanel} repaint) so a mode whose
+     * listeners depend on controller-side state (the Docs tab's
+     * `tcV6AttachSsotViewListeners`) never goes unwired after a repaint
+     * this function itself did not originate.
      * @param {string} mode
      */
     function wireWorkspacePanel(mode) {
+      if (typeof workspacePanelWireHook === 'function') workspacePanelWireHook(mode);
       if (mode !== 'charter') return;
       const cars = doc.getElementById('v6TrainCars');
       if (cars) cars.addEventListener('input', () => { train.cars = String(cars.value || ''); });
@@ -11271,6 +11662,25 @@
     let sidebarRenameKey = null;
     let sidebarRenameDraft = null;
     let sidebarRenameWarning = null;
+    // #3606: the engine badge's own quick-action popover — at most one
+    // open at a time (same shape as `sidebarRenameKey` above), the member
+    // key currently armed for a 2-step Kill confirm (reset whenever the
+    // popover closes or a different one opens), each member's own last
+    // action status by key, and the controller-registered action
+    // callbacks (wrap/kill/etc.) this shell has no server access of its
+    // own to perform.
+    let memberActionsOpenKey = null;
+    let memberActionsOpenIdSuffix = null;
+    let memberActionsKillArmedKey = null;
+    const memberActionsStatusByKey = new Map();
+    let memberLifecycleActions = null;
+    // #3606 round 2 (PRR-A + PRR-B BLOCKING): the open popover's own
+    // document-level Escape/outside-click dismissal listeners, attached
+    // exactly once per open (never per render -- `doc` itself is stable
+    // across the 4-second poll's repaints, so a listener on it survives
+    // them without reattaching) and removed on close by whichever path
+    // closed it. `null` while no popover is open.
+    let memberActionsDocListeners = null;
     // #3136: `options.onRenameProject`'s result always lands on
     // `renameResult` below, whoever asked — this says which state it
     // belongs to right now: the chat header's own form, the sidebar's
@@ -11861,9 +12271,256 @@
             if (start && typeof options.onStartSession === 'function') {
               start.addEventListener('click', () => options.onStartSession(m.role));
             }
+            wireMemberActionsRow(idSuffix, memberKey, m.role);
           });
         });
       });
+    }
+
+    /**
+     * Close whichever member's quick-action popover is open (#3606 round
+     * 2: PRR-A + PRR-B BLOCKING), and detach the document-level dismissal
+     * listeners along with it. A no-op when nothing is open, so every
+     * dismissal path (trigger re-click, Escape, an outside click) can
+     * call this unconditionally.
+     * @param {{refocusTrigger?: boolean}} [opts] - Whether to return focus
+     *   to the trigger that opened it. Escape and the trigger's own
+     *   re-click want this (keyboard/assistive-tech users land back where
+     *   they started); an outside click does not -- the click's own
+     *   target takes focus naturally instead, and forcing it back to the
+     *   trigger would fight whatever the operator just clicked.
+     * @returns {void}
+     */
+    function closeMemberActions(opts) {
+      const openKey = memberActionsOpenKey;
+      const openIdSuffix = memberActionsOpenIdSuffix;
+      if (openKey == null) return;
+      memberActionsOpenKey = null;
+      memberActionsOpenIdSuffix = null;
+      memberActionsKillArmedKey = null;
+      memberActionsStatusByKey.delete(openKey);
+      detachMemberActionsDocListeners();
+      render();
+      if (opts && opts.refocusTrigger && openIdSuffix) {
+        const back = doc.getElementById(`v6MemberActionsTrigger-${openIdSuffix}`);
+        if (back && typeof back.focus === 'function') back.focus();
+      }
+    }
+
+    /**
+     * Attach the open popover's own document-level Escape and outside-click
+     * dismissal (#3606 round 2: PRR-A + PRR-B BLOCKING) exactly once per
+     * open -- `doc` itself is stable across the 4-second poll's repaints
+     * (only its children are replaced), so a listener on it survives them
+     * without reattaching; attaching again on every render would leak one
+     * more duplicate per poll tick instead. Reads `memberActionsOpenKey`/
+     * `memberActionsOpenIdSuffix` fresh on every event rather than closing
+     * over them, so it keeps working correctly if the operator switches
+     * which row's popover is open without ever closing to none in between.
+     * No-ops where `doc.addEventListener` does not exist (a test harness
+     * with no real event dispatch) rather than throwing.
+     * @returns {void}
+     */
+    function attachMemberActionsDocListeners() {
+      if (memberActionsDocListeners) return;
+      if (typeof doc.addEventListener !== 'function') return;
+      const onKeydown = (evt) => {
+        if (memberActionsOpenKey == null || !evt || (evt.key !== 'Escape' && evt.key !== 'Esc')) return;
+        closeMemberActions({ refocusTrigger: true });
+      };
+      const onDocClick = (evt) => {
+        if (memberActionsOpenKey == null) return;
+        const idSuffix = memberActionsOpenIdSuffix;
+        const popover = idSuffix ? doc.getElementById(`v6MemberActionsPopover-${idSuffix}`) : null;
+        const trigger = idSuffix ? doc.getElementById(`v6MemberActionsTrigger-${idSuffix}`) : null;
+        if (memberActionsClickIsInside(evt && evt.target, popover, trigger)) return;
+        closeMemberActions({ refocusTrigger: false });
+      };
+      doc.addEventListener('keydown', onKeydown);
+      doc.addEventListener('click', onDocClick);
+      memberActionsDocListeners = { keydown: onKeydown, click: onDocClick };
+    }
+
+    /** Remove {@link attachMemberActionsDocListeners}'s own listeners, if attached. @returns {void} */
+    function detachMemberActionsDocListeners() {
+      if (!memberActionsDocListeners) return;
+      if (typeof doc.removeEventListener === 'function') {
+        doc.removeEventListener('keydown', memberActionsDocListeners.keydown);
+        doc.removeEventListener('click', memberActionsDocListeners.click);
+      }
+      memberActionsDocListeners = null;
+    }
+
+    /**
+     * Wire one member row's quick-action popover (#3606): the trigger that
+     * opens/closes it, and — only while it is the one open — its own
+     * action buttons, so a closed popover's (not currently in the DOM)
+     * buttons are never looked up. `stopPropagation`/`preventDefault` on
+     * every click here keeps opening or acting in the popover from ever
+     * navigating the operator away from whatever they have open (#3606
+     * Technical & Safety Requirements) — the trigger sits inside the same
+     * `<a>` row that otherwise routes to the member's conversation.
+     * @param {string} idSuffix
+     * @param {string} memberKey
+     * @param {string} role
+     * @returns {void}
+     */
+    function wireMemberActionsRow(idSuffix, memberKey, role) {
+      const stop = (evt) => {
+        if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+        if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
+      };
+      const trigger = doc.getElementById(`v6MemberActionsTrigger-${idSuffix}`);
+      if (trigger) {
+        trigger.addEventListener('click', (evt) => {
+          stop(evt);
+          if (memberActionsOpenKey === memberKey) {
+            // #3606 round 3 (Arc ARCHITECTURE HOLD): NOT already on the
+            // trigger by the time this runs -- `closeMemberActions` calls
+            // `render()`, which replaces the whole DOM via `innerHTML`,
+            // destroying the very trigger element the browser currently
+            // has focus on and minting a brand-new one in its place.
+            // Focus does not carry over across that replacement on its
+            // own, so this needs the same explicit refocus Escape and
+            // outside-click already get, not `false`.
+            closeMemberActions({ refocusTrigger: true });
+            return;
+          }
+          memberActionsOpenKey = memberKey;
+          memberActionsOpenIdSuffix = idSuffix;
+          memberActionsKillArmedKey = null;
+          memberActionsStatusByKey.delete(memberKey);
+          render();
+          attachMemberActionsDocListeners();
+          // #3606 round 2 (PRR-A + PRR-B BLOCKING): move focus INTO the
+          // popover on open -- opening it used to leave focus on the
+          // trigger (outside the popover, a `role="menu"` div that is
+          // never itself focusable), which is why Escape and keyboard
+          // navigation read as "inoperable": nothing inside ever had focus
+          // for a keydown to land on in the first place. Skipped where no
+          // real focus model exists (a test harness).
+          // By known id, not `querySelector`: right when the popover has
+          // just opened, Kill is never armed yet (that only happens after
+          // a click inside it), so the first control is always Start
+          // (offline) or Wrap (live) -- and `test/_mini-dom.js`'s id
+          // scanner collapses every real tag to a generic placeholder
+          // (see this file's own top-of-file docblock), so a tag/attribute
+          // selector could never match there even when the real id is
+          // present and correct.
+          const firstControl = doc.getElementById(`v6MemberActionStart-${idSuffix}`)
+            || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
+          if (firstControl && typeof firstControl.focus === 'function') firstControl.focus();
+        });
+      }
+      if (memberActionsOpenKey !== memberKey) return;
+      const popover = doc.getElementById(`v6MemberActionsPopover-${idSuffix}`);
+      if (popover) {
+        // #3606: the static `position:absolute` the markup ships is only a
+        // fallback (and what a test harness with no real layout engine
+        // sees) -- the real sidebar nav (`.v6-shell-sidebar`) scrolls
+        // (`overflow-y: auto`), which clips an absolutely-positioned
+        // descendant to ITS OWN box the moment the popover would render
+        // past it, same as any scrolling ancestor would (measured empty/
+        // invisible in an isolated scratch-server browser check). Escaping
+        // that needs real viewport coordinates, which only exist once this
+        // is on a real page -- a test's mini-dom elements have no
+        // `getBoundingClientRect`, so this is skipped there entirely and
+        // the static fallback above stands.
+        if (trigger && typeof trigger.getBoundingClientRect === 'function') {
+          const rect = trigger.getBoundingClientRect();
+          popover.style.position = 'fixed';
+          popover.style.top = `${rect.bottom + 4}px`;
+          popover.style.left = `${rect.left}px`;
+          popover.style.right = 'auto';
+          popover.style.marginTop = '0';
+        }
+        popover.addEventListener('click', stop);
+      }
+      const startBtn = doc.getElementById(`v6MemberActionStart-${idSuffix}`);
+      if (startBtn) {
+        startBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.start(role), 'Starting…');
+        });
+      }
+      const wrapBtn = doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
+      if (wrapBtn) {
+        wrapBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.wrap(role), 'Wrapping…');
+        });
+      }
+      const wrapRelaunchBtn = doc.getElementById(`v6MemberActionWrapRelaunch-${idSuffix}`);
+      if (wrapRelaunchBtn) {
+        wrapRelaunchBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.wrapAndRelaunch(role), 'Wrapping and relaunching…');
+        });
+      }
+      const killRelaunchBtn = doc.getElementById(`v6MemberActionKillRelaunch-${idSuffix}`);
+      if (killRelaunchBtn) {
+        killRelaunchBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.killAndRelaunch(role), 'Killing and relaunching…');
+        });
+      }
+      const killBtn = doc.getElementById(`v6MemberActionKill-${idSuffix}`);
+      if (killBtn) {
+        killBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          memberActionsKillArmedKey = memberKey;
+          render();
+        });
+      }
+      const killConfirmBtn = doc.getElementById(`v6MemberActionKillConfirm-${idSuffix}`);
+      if (killConfirmBtn) {
+        killConfirmBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          memberActionsKillArmedKey = null;
+          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.kill(role), 'Killing…');
+        });
+      }
+      const killCancelBtn = doc.getElementById(`v6MemberActionKillCancel-${idSuffix}`);
+      if (killCancelBtn) {
+        killCancelBtn.addEventListener('click', (evt) => {
+          stop(evt);
+          memberActionsKillArmedKey = null;
+          render();
+        });
+      }
+      const engineSelect = doc.getElementById(`v6MemberActionsEngine-${idSuffix}`);
+      if (engineSelect && typeof options.onChangeEngine === 'function') {
+        engineSelect.addEventListener('change', (evt) => {
+          if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+          options.onChangeEngine(role, String((evt && evt.target && evt.target.value) || ''));
+        });
+      }
+    }
+
+    /**
+     * Run one quick-action popover action (#3606) and track its own
+     * pending/ok/error status for just that member — the same pending/
+     * done-message shape {@link runTrainAction} already manages for the
+     * train launch box, scoped per member key instead of one shared box.
+     * The controller-supplied action itself only ever resolves
+     * `{ok, message?}` (or throws); this never touches the API directly.
+     * @param {string} memberKey
+     * @param {() => (Promise<{ok: boolean, message?: string}>|undefined)} act
+     * @param {string} pendingMessage
+     * @returns {Promise<void>}
+     */
+    async function runMemberAction(memberKey, act, pendingMessage) {
+      memberActionsStatusByKey.set(memberKey, { kind: 'pending', message: pendingMessage });
+      render();
+      let out;
+      try {
+        out = typeof act === 'function' ? await act() : null;
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a thrown action must end as this member's own error line, never an uncaught rejection
+        out = { ok: false, message: (err && err.message) || 'it failed' };
+      }
+      const o = out || { ok: false, message: 'No action is registered for this.' };
+      memberActionsStatusByKey.set(memberKey, { kind: o.ok ? 'ok' : 'error', message: String(o.message || (o.ok ? 'Done.' : 'It failed.')) });
+      render();
     }
 
     /**
@@ -14023,6 +14680,15 @@
               const row = projectRows.get(String(seatId));
               return row ? memberIndicators(row, engineHealth) : null;
             },
+            memberActions: {
+              openKey: memberActionsOpenKey,
+              killArmedKey: memberActionsKillArmedKey,
+              status: memberActionsStatusByKey,
+              engineIdOf: (seatId) => {
+                const row = projectRows.get(String(seatId));
+                return (row && row.engine && row.engine.id) || null;
+              }
+            },
             fleetGroup: (fleet) => resolveFleetGroup(fleet, (id) => projectRows.get(String(id)))
           }) : '<p class="v6-sidebar-empty">No projects match these filters.</p>'}
           ${sidebarCollapsed ? '' : '<div id="v6SidebarResizeHandle" class="v6-sidebar-resize-handle" role="separator" aria-orientation="vertical" '
@@ -14818,6 +15484,29 @@
        */
       setWorkspaceActions(actions) { trainActions = actions && typeof actions === 'object' ? actions : null; },
       /**
+       * Register the controller's member quick-action lifecycle callbacks
+       * (#3606): `start`, `wrap`, `wrapAndRelaunch`, `kill`,
+       * `killAndRelaunch`, each `(role: string) => Promise<{ok: boolean,
+       * message?: string}>`. The engine switch alone reuses the existing
+       * `onChangeEngine` option already passed at construction (PRR-A
+       * BLOCKING, #3606 round 2: `start` first reused the pre-existing
+       * `onStartSession`/`startSession`, which — like every one of these —
+       * must carry an operator-proof header the shared, already-shipped
+       * version never sent).
+       * @param {{start?: Function, wrap?: Function, wrapAndRelaunch?: Function, kill?: Function, killAndRelaunch?: Function}} actions
+       */
+      setMemberLifecycleActions(actions) { memberLifecycleActions = actions && typeof actions === 'object' ? actions : null; },
+      /**
+       * Register the controller's post-wire hook (#3625), called with the
+       * mode at the end of every {@link wireWorkspacePanel} -- the shell's
+       * own generic post-paint wiring pass, for every mode, not only
+       * 'charter'. Lets a mode whose listeners need controller-side state
+       * (so far only the Docs tab's SSOT view) reattach them after any
+       * repaint, including one a live poll's full `render()` caused.
+       * @param {function(string): void} hook
+       */
+      setWorkspacePanelWireHook(hook) { workspacePanelWireHook = typeof hook === 'function' ? hook : null; },
+      /**
        * Keep a data mode's panel content (#3086), and paint it when that mode
        * is the one shown; a mode the operator has left keeps it for next time.
        * @param {string} mode
@@ -14852,6 +15541,11 @@
         if (doc && typeof doc.removeEventListener === 'function') doc.removeEventListener('selectionchange', handleSelectionChange);
         // #3206/#3209 R5: no controller may keep ticking past shell teardown.
         stopEllipsisLoaders();
+        // #3606 round 3 (Arc ARCHITECTURE HOLD): a popover left open at
+        // teardown must not leak its document-level Escape/outside-click
+        // listeners -- without this, they stay attached to `doc` forever,
+        // closing over this now-destroyed shell's state.
+        detachMemberActionsDocListeners();
       }
     };
   }
@@ -14907,6 +15601,7 @@
   global.tcV6FilesFromEvent = filesFromEvent;
   global.tcV6MemberIndicators = memberIndicators;
   global.tcV6MemberIndicatorsMarkup = memberIndicatorsMarkup;
+  global.tcV6MemberActionsClickIsInside = memberActionsClickIsInside;
   global.tcV6ShownInChat = shownInChat;
   global.tcV6WorkspaceVisibility = workspaceVisibility;
   global.tcV6WorkspaceModeBarMarkup = workspaceModeBarMarkup;

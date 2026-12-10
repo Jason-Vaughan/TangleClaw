@@ -146,10 +146,16 @@ function controller(o) {
         fire: (t) => (listeners[t] || []).forEach((fn) => fn())
       };
     },
-    getElementById: (id) => scripts.find((x) => x.id === id) || (opts.byId && id === 'tcSsotDocsUiScript' ? opts.byId : null),
+    getElementById: (id) => scripts.find((x) => x.id === id) || (opts.byId && id === 'tcSsotDocsUiScript' ? opts.byId
+      : id === 'v6WorkspacePanel' ? workspacePanelEl : null),
     querySelector: (sel) => (opts.existing && sel === 'script[src="/v6-ssot-charter-view.js"]' ? opts.existing
       : opts.marked && sel === 'script[data-tc-ssot-docs-ui="1"]' ? opts.marked : null)
   };
+  // #3625: a stub target for `rewireSsotDocsListeners`' own
+  // `pageDocument.getElementById('v6WorkspacePanel')` lookup -- the real
+  // shell always has this node; this fake page needs one too, or every
+  // rewire silently no-ops on a null panel.
+  const workspacePanelEl = { id: 'v6WorkspacePanel' };
   const win = {};
   const urls = [];
   const api = async (url) => {
@@ -159,6 +165,11 @@ function controller(o) {
     if (url.startsWith('/api/v6/projects/1/ssot-docs') && !url.includes('/ssot-docs/')) {
       return opts.manifestResponse || { manifest: { version: 1, revision: 0, documents: [{ id: 'roadmap', title: 'Roadmap', kind: 'markdown', path: 'ROADMAP.md' }] }, warnings: [], canPublish: true };
     }
+    // #3625: a second named document, for the repeat-visit deep-link test --
+    // keyed by id so the default single-doc shape above stays unchanged.
+    if (opts.docResponses && Object.prototype.hasOwnProperty.call(opts.docResponses, url.replace('/api/v6/projects/1/ssot-docs/', ''))) {
+      return opts.docResponses[url.replace('/api/v6/projects/1/ssot-docs/', '')];
+    }
     if (url === '/api/v6/projects/1/ssot-docs/roadmap') {
       return opts.docResponse || { doc: { id: 'roadmap', title: 'Roadmap', kind: 'markdown' }, sha256: 'a'.repeat(64), bodyHtml: '<h1>Roadmap</h1>' };
     }
@@ -166,9 +177,18 @@ function controller(o) {
   };
   const panels = [];
   let loader = null;
+  let wireHook = null;
   const shell = {
     setWorkspaceLoader: (fn) => { loader = fn; },
     setWorkspacePanel: (mode, html) => panels.push([mode, html]),
+    // #3625: captures the controller's post-wire hook, so a test can call
+    // it directly to simulate the shell's own re-wire after a repaint this
+    // harness never actually re-paints (it has no real `wireWorkspacePanel`).
+    setWorkspacePanelWireHook: (fn) => { wireHook = fn; },
+    // #3625: route.doc for a deep link, mutable per test via `opts.routeDoc`
+    // (a plain value, or a function read fresh each call to vary it across
+    // repeat loads within the same test).
+    getRoute: () => ({ doc: typeof opts.routeDoc === 'function' ? opts.routeDoc() : opts.routeDoc }),
     setTree: () => {},
     setTelemetry: () => {},
     setTemplates: () => {},
@@ -181,7 +201,13 @@ function controller(o) {
     window: win, document: page, setTimeout: (fn) => { timers.push(fn); },
     setInterval: () => 0, clearInterval: () => {}
   });
-  return { live, scripts, timers, win, urls, panels, page, load: (mode) => loader(mode) };
+  return {
+    live, scripts, timers, win, urls, panels, page, load: (mode) => loader(mode),
+    // #3625: fire the controller's registered post-wire hook directly --
+    // what the real shell's own `wireWorkspacePanel(mode)` would call on
+    // every repaint, including one this harness's fake shell never does.
+    rewire: (mode) => { if (typeof wireHook === 'function') wireHook(mode); }
+  };
 }
 
 describe('the Docs tab: no project open (#3580)', () => {
@@ -248,5 +274,134 @@ describe('the Docs tab: a real project open (#3580)', () => {
     // call's own result, never a first-call paint landing after it.
     const last = c.panels[c.panels.length - 1];
     assert.equal(last[0], 'docs');
+  });
+});
+
+describe('a repeat &doc= deep link still wins over a remembered selection (#3625)', () => {
+  it('a SECOND load with a different &doc= overrides the FIRST load\'s remembered selection for the same project', async () => {
+    const mountCalls = [];
+    const manifestResponse = {
+      manifest: {
+        version: 1, revision: 0, documents: [
+          { id: 'roadmap', title: 'Roadmap', kind: 'markdown', path: 'ROADMAP.md' },
+          { id: 'charter', title: 'Charter', kind: 'markdown', path: 'CHARTER.md' }
+        ]
+      }, warnings: [], canPublish: true
+    };
+    let routeDoc;
+    const c = controller({
+      manifestResponse,
+      docResponses: {
+        roadmap: { doc: { id: 'roadmap', title: 'Roadmap', kind: 'markdown' }, sha256: 'a'.repeat(64), bodyHtml: '<h1>Roadmap</h1>' },
+        charter: { doc: { id: 'charter', title: 'Charter', kind: 'markdown' }, sha256: 'b'.repeat(64), bodyHtml: '<h1>Charter</h1>' }
+      },
+      routeDoc: () => routeDoc
+    });
+    c.win.tcV6MountSsotView = (docu, mountOpts) => { mountCalls.push(mountOpts); return '<div></div>'; };
+
+    // First visit: no deep link -- falls back to the manifest's first entry.
+    routeDoc = undefined;
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(mountCalls[mountCalls.length - 1].activeDocumentId, 'roadmap');
+
+    // A repeat visit to the SAME project with a NEW &doc= must still win
+    // (#3625) -- the old `!ssotActiveDocIdByProject.has(project.id)` guard
+    // silently ignored this, because the project was already remembered
+    // from the first visit above.
+    routeDoc = 'charter';
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(mountCalls[mountCalls.length - 1].activeDocumentId, 'charter');
+  });
+
+  it('a repeat load with NO &doc= at all keeps the remembered selection -- only a real deep link overrides it', async () => {
+    const mountCalls = [];
+    const manifestResponse = {
+      manifest: {
+        version: 1, revision: 0, documents: [
+          { id: 'roadmap', title: 'Roadmap', kind: 'markdown', path: 'ROADMAP.md' },
+          { id: 'charter', title: 'Charter', kind: 'markdown', path: 'CHARTER.md' }
+        ]
+      }, warnings: [], canPublish: true
+    };
+    let routeDoc = 'charter';
+    const c = controller({
+      manifestResponse,
+      docResponses: {
+        roadmap: { doc: { id: 'roadmap', title: 'Roadmap', kind: 'markdown' }, sha256: 'a'.repeat(64), bodyHtml: '<h1>Roadmap</h1>' },
+        charter: { doc: { id: 'charter', title: 'Charter', kind: 'markdown' }, sha256: 'b'.repeat(64), bodyHtml: '<h1>Charter</h1>' }
+      },
+      routeDoc: () => routeDoc
+    });
+    c.win.tcV6MountSsotView = (docu, mountOpts) => { mountCalls.push(mountOpts); return '<div></div>'; };
+
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(mountCalls[mountCalls.length - 1].activeDocumentId, 'charter');
+
+    routeDoc = undefined;
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(mountCalls[mountCalls.length - 1].activeDocumentId, 'charter', 'no &doc= on this load means no override -- the in-tab selection stands');
+  });
+});
+
+describe('SSOT view listeners survive a repaint the Docs load itself did not cause (#3625)', () => {
+  it('the shell\'s own post-repaint wiring reattaches the listeners via the registered hook, without a fresh fetch', async () => {
+    const attachCalls = [];
+    const c = controller();
+    c.win.tcV6MountSsotView = () => '<div></div>';
+    c.win.tcV6AttachSsotViewListeners = (panel, listenerOpts) => { attachCalls.push({ panel, listenerOpts }); };
+
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    const urlsAfterLoad = c.urls.length;
+    assert.equal(attachCalls.length, 0, 'this fake shell\'s own setWorkspacePanel does not itself wire anything -- only the hook below does, same separation the real shell has');
+
+    // Simulate the live poll's full `render()` replacing #v6WorkspacePanel,
+    // which calls `wireWorkspacePanel('docs')` as the shell's own generic
+    // post-render wiring pass -- never `loadSsotDocsPanel` again.
+    c.rewire('docs');
+    c.rewire('docs'); // and again -- every repaint, not just the first
+
+    assert.equal(c.urls.length, urlsAfterLoad, 'the rewire fetched nothing -- it reused the already-rendered context');
+    assert.equal(attachCalls.length, 2, 'listeners were reattached on every repaint, never left wiped');
+    const last = attachCalls[attachCalls.length - 1];
+    assert.equal(last.panel, c.page.getElementById('v6WorkspacePanel'), 'attached to the real panel node');
+    assert.equal(typeof last.listenerOpts.onNavigate, 'function');
+  });
+
+  it('a mode other than \'docs\' reattaches nothing -- the hook only acts on its own mode', async () => {
+    const c = controller();
+    c.win.tcV6MountSsotView = () => '<div></div>';
+    const attachCalls = [];
+    c.win.tcV6AttachSsotViewListeners = (panel, listenerOpts) => { attachCalls.push({ panel, listenerOpts }); };
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    c.rewire('charter');
+    c.rewire('chat');
+    assert.equal(attachCalls.length, 0);
+  });
+
+  it('with no load having happened yet, the hook is a no-op rather than throwing', () => {
+    const c = controller();
+    assert.doesNotThrow(() => c.rewire('docs'));
   });
 });
