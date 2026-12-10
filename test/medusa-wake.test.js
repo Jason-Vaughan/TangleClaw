@@ -3626,6 +3626,46 @@ describe('medusa-wake — structured pane-not-at-rest diagnostic logging at the 
     assert.equal(lines.filter((l) => l.includes('pane-not-at-rest diagnostic')).length, 2, lines.join(''));
   });
 
+  it('logs again once the session genuinely recovers to at-rest and a later edge hits the identical not-at-rest cause (Arc A-V6811-3660-DIAG-1 R1)', () => {
+    const world = installWorld({ sessions: [antigravitySession(1)], pane: AG_DIALOG_PANE });
+    const lines = captureInfo(() => {
+      wake._internal.tick(); // first incident: logs once
+      world.pane = AG_IDLE_PANE;
+      // The pane CONTENT changing costs one tick as `pane-writing` (the
+      // transcript moved) before the idle streak can even start counting --
+      // tickThroughDebounce alone, right after a real content change, is one
+      // tick short of completing it.
+      wake._internal.tick();
+      tickThroughDebounce(); // now completes the streak fresh -- a genuine recovery, which nudges and must reset the sig
+      assert.equal(world.injected.length, 1, 'precondition: the recovery actually nudged');
+      // A fresh mail edge, same not-at-rest cause as the first incident --
+      // without the R1 fix, this would still read the stale signature from
+      // before the recovery and stay silently suppressed.
+      world.pane = AG_DIALOG_PANE;
+      world.inbox = world.inbox.concat([{ id: 'm2', from: 'peer', message: 'again' }]);
+      world.status = { ...world.status, unread: 1 };
+      wake._internal.tick();
+    });
+    assert.equal(lines.filter((l) => l.includes('pane-not-at-rest diagnostic')).length, 2, lines.join(''));
+  });
+
+  it('logs again once mail is cleared and new mail arrives before the identical not-at-rest cause recurs (Arc A-V6811-3660-DIAG-1 R2)', () => {
+    const world = installWorld({ sessions: [antigravitySession(1)], pane: AG_DIALOG_PANE });
+    const lines = captureInfo(() => {
+      wake._internal.tick(); // first incident: logs once
+      world.status = { ...world.status, unread: 0 }; // the no-mail boundary (#3536's own "read" case)
+      wake._internal.tick();
+      assert.equal(wake.verdictFor(1).reason, 'no-mail', 'precondition: this tick genuinely hit the no-mail path');
+      // New mail, same not-at-rest cause -- without the R2 fix, this would
+      // still read the signature from before the mail was cleared and stay
+      // silently suppressed, exactly #3536's own live "0 nudged" symptom.
+      world.inbox = world.inbox.concat([{ id: 'm2', from: 'peer', message: 'again' }]);
+      world.status = { ...world.status, unread: 1 };
+      wake._internal.tick();
+    });
+    assert.equal(lines.filter((l) => l.includes('pane-not-at-rest diagnostic')).length, 2, lines.join(''));
+  });
+
   it('reports isMaster: true for the Project Master session', () => {
     installWorld({
       sessions: [],
