@@ -504,6 +504,7 @@ files = [
   "test/medusa-watchdog.test.js",
   "test/merge-authority.test.js",
   "test/merge-queue-advance.test.js",
+  "test/merge-queue-builder-release.test.js",
   "test/merge-queue-store.test.js",
   "test/openclaw-direct-trailing-slash.test.js",
   "test/openclaw-html.test.js",
