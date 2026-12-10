@@ -440,6 +440,18 @@ describe('tmux', () => {
     // lets each test below pick a `maxBuffer` that lands on a specific side
     // of a specific size threshold.
     function fillPane(session, lineCount) {
+      const { execSync } = require('node:child_process');
+      // `createSession` already sets history-limit 50000, but these tests
+      // need more margin than that default was sized for, and setting it
+      // again here — rather than trusting a value some OTHER code path
+      // configured — means a run on an unfamiliar machine fails on an
+      // explicit, checked mismatch instead of silently retaining less
+      // scrollback than the fixture below assumes.
+      execSync(`tmux set-option -t ${session} history-limit 100000`);
+      const confirmed = execSync(`tmux show-option -t ${session} history-limit`, { encoding: 'utf8' }).trim();
+      assert.match(confirmed, /\b100000\b/,
+        `history-limit did not take effect on this tmux (got "${confirmed}") — the fixture below assumes it did`);
+
       tmux.sendKeys(session,
         `awk 'BEGIN{for(i=1;i<=${lineCount};i++) printf "%0100d\\n", i; print "CAPTURE_MARKER_3628"}'`);
       // Polled, not a fixed sleep: a fixed wait tuned on one machine is a
@@ -449,7 +461,6 @@ describe('tmux', () => {
       // learnings warn about for timing-based waits. `{ lines: 1 }` is a
       // cheap, non-`full` capture, so polling never itself exercises the
       // maxBuffer behavior under test.
-      const { execSync } = require('node:child_process');
       const deadline = Date.now() + 15000;
       for (;;) {
         const last = tmux.capturePane(session, { lines: 1 }).lines.join('\n');
@@ -470,6 +481,8 @@ describe('tmux', () => {
         fillPane(testSession, 15000);
         const result = tmux.capturePane(testSession, { full: true });
         const text = result.lines.join('\n');
+        assert.ok(result.lines.length >= 15000,
+          `tmux retained only ${result.lines.length} of the 15,000 generated lines — history-limit was not honored on this machine`);
         assert.ok(Buffer.byteLength(text) > 1024 * 1024,
           `fixture should exceed 1 MiB, got ${Buffer.byteLength(text)} bytes`);
         assert.equal(result.truncated, undefined, 'a capture that fits under the default must not be marked truncated');
@@ -486,6 +499,9 @@ describe('tmux', () => {
       try {
         tmux.createSession(testSession, { command: 'exec bash' });
         fillPane(testSession, 45000);
+        const retained = tmux.capturePane(testSession, { full: true }).lines.length;
+        assert.ok(retained >= 45000,
+          `tmux retained only ${retained} of the 45,000 generated lines — history-limit was not honored on this machine`);
         // Measured, not guessed: a hardcoded byte threshold is one shell
         // prompt's width away from landing on the wrong side of either
         // boundary. `{ lines: 20000 }` runs the exact `-S -20000` command the
