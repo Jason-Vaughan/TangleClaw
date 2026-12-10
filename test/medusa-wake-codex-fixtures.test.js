@@ -1140,6 +1140,26 @@ describe('the known-unsafe list is one opening screen with nothing to refuse it,
         assert.deepEqual(out, { injected: 0, holds: ['engine-thread-unknown', 'engine-thread-busy', 'engine-thread-settling', 'pane-turn-in-flight'] });
       });
     });
+
+    // #3621: the measured hole above had no escape at all -- continuing the
+    // IDENTICAL still frame for as long as the thread goes on answering idle
+    // reproduced the live report (TA-Release-Review, 45+ minutes, 6 Medusa
+    // messages stuck). Once the thread's own idle answer has held past
+    // TURN_IN_FLIGHT_STALE_AFTER_MS, the same frame is excused and nudged.
+    it(`codex-cli ${cliVersion}: #3621 -- the same still frame no longer holds forever once the thread has read idle this long; it is eventually nudged`, async () => {
+      await withGate(async () => {
+        // +IDLE_TICKS_REQUIRED+2, not +2: once engineIdleForMs crosses the
+        // threshold, the usual idle-streak gate still needs its own
+        // IDLE_TICKS_REQUIRED consecutive idle reads before it reports
+        // idle:true -- the stale-frame escape excuses _paneTurnInFlight, it
+        // does not bypass the streak.
+        const idleTicksPastStale = Math.ceil(wake.TURN_IN_FLIGHT_STALE_AFTER_MS / INTERVAL_MS) + wake.IDLE_TICKS_REQUIRED + 2;
+        const answers = [BUSY, BUSY, BUSY, ...Array(idleTicksPastStale).fill({ ...IDLE, version: cliVersion })];
+        const out = await timeline(pane.lines, answers, answers.length);
+        assert.ok(out.holds.includes('pane-turn-in-flight'), `genuinely held as turn-in-flight first: ${out.holds}`);
+        assert.equal(out.injected, 1, `the stale hold self-clears and nudges exactly once: ${out.holds}`);
+      });
+    });
   }
 
   it('no listed version is one the profile verifies, so no session of it has a channel to answer idle', () => {

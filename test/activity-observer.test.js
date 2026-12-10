@@ -459,6 +459,48 @@ describe('busy reasons are the wake assessment\'s own (ADR 0020 §5)', () => {
   });
 });
 
+// #3568: a fleet lane's own interactive `AskUserQuestion` selector left
+// `tc sessions` reading generic `not-at-rest (no-prompt)` with no alert
+// (Kaizen finding, v6.8.6) -- the real failure mode is the FULL get() path,
+// not just `_assessPane`'s own return value, so this drives the real
+// `assessSessionIdle` through `tick()`/`get()` exactly as production does.
+describe('waiting-operator-prompt is surfaced through get(), not silently read as no-prompt (#3568)', () => {
+  const medusaWake = require('../lib/medusa-wake');
+
+  it('a captured AskUserQuestion menu reads as NOT_AT_REST with the explicit reason, through the real assessment', async () => {
+    const profile = medusaWake.ENGINE_WAKE_PROFILES.claude;
+    const menuLines = [
+      ' Pick one:',
+      ' ❯ 1. Option A',
+      '   2. Option B',
+      '',
+      'Enter to select · navigate · Esc to cancel'
+    ];
+    const { obs } = harness({
+      sessions: [S(1)],
+      profile,
+      capture: async () => ({ lines: menuLines, cursor: null }),
+      verdict: (o) => medusaWake.assessSessionIdle({ lines: o.lines, profile: o.profile, mustBeTypeable: true })
+    });
+    await obs.tick();
+    const r = obs.get(1);
+    assert.equal(r.activity, ACTIVITY.NOT_AT_REST, 'not busy -- nothing is running, a human has to act');
+    assert.equal(r.reason, 'waiting-operator-prompt');
+  });
+
+  it('an ordinary dialog/scroll with no AskUserQuestion footer still reads generic no-prompt', async () => {
+    const profile = medusaWake.ENGINE_WAKE_PROFILES.claude;
+    const { obs } = harness({
+      sessions: [S(1)],
+      profile,
+      capture: async () => ({ lines: ['some unrelated dialog text'], cursor: null }),
+      verdict: (o) => medusaWake.assessSessionIdle({ lines: o.lines, profile: o.profile, mustBeTypeable: true })
+    });
+    await obs.tick();
+    assert.equal(obs.get(1).reason, 'no-prompt');
+  });
+});
+
 describe('activity observer scope (ADR 0020 §5, §8)', () => {
   // Code only: the module's comments explain what it deliberately does NOT do,
   // and naming those things there is not doing them.

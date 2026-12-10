@@ -14,8 +14,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { VERB_ROSTER } = require('../lib/tc-verbs');
 const {
-  ROLE_VERB_IDS, START_NEXT_VS_REVIEW_NOTE, SANDBOX_UNREACHABLE_NOTE, SINGLE_ACTION_OWNER_NOTE, buildOperatingPrimer,
-  SUBVERB_MANIFEST, IMPLEMENTATION_SUBVERBS, subverbsFor, subverbManifestParity
+  ROLE_VERB_IDS, START_NEXT_VS_REVIEW_NOTE, SANDBOX_UNREACHABLE_NOTE, SINGLE_ACTION_OWNER_NOTE, NO_INTERACTIVE_MENU_NOTE,
+  buildOperatingPrimer, SUBVERB_MANIFEST, IMPLEMENTATION_SUBVERBS, subverbsFor, subverbManifestParity
 } = require('../lib/operating-primer');
 
 const ROOT = path.join(__dirname, '..');
@@ -42,6 +42,14 @@ describe('buildOperatingPrimer — role parity against the live VERB_ROSTER', ()
       const text = buildOperatingPrimer(role);
       assert.ok(text.includes(START_NEXT_VS_REVIEW_NOTE));
       assert.ok(text.includes(SANDBOX_UNREACHABLE_NOTE));
+    });
+
+    // #3568, Arc Ruling R2.2: every launched role's primer states the
+    // autonomous-fleet interactive-prompt prohibition directly -- unlike
+    // SINGLE_ACTION_OWNER_NOTE (R2, #3155), which stays out of this
+    // golden-pinned body on purpose.
+    it(`"${role}" carries the autonomous-fleet interactive-prompt prohibition verbatim`, () => {
+      assert.ok(buildOperatingPrimer(role).includes(NO_INTERACTIVE_MENU_NOTE));
     });
   }
 
