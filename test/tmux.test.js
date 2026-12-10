@@ -1,6 +1,6 @@
 'use strict';
 
-const { describe, it, before, after } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -2056,7 +2056,14 @@ describe('tmux', () => {
       // thin attach-proxy the first (pre-existing) send already clears —
       // the real pane the operator actually types into never got this
       // clear before. Goes through `_target()` too, like the first send.
-      assert.equal(targets.length, 40, `expected 40 -t sites in lib/tmux.js, found ${targets.length}`);
+      // 41 since `solePaneId`'s `expectedServer` form (#3506 R2.7) added one:
+      // a `list-panes -s -t ${_target(session)}` inside its own `bySocket`
+      // helper, written once in source and run against each socket in turn
+      // (default, then `TCC_SOCKET`) so the pin itself can prove which real
+      // server's pane answers for the recorded identity, not just which
+      // server happens to have a same-named session. Goes through
+      // `_target()` too.
+      assert.equal(targets.length, 41, `expected 41 -t sites in lib/tmux.js, found ${targets.length}`);
       for (const expr of targets) {
         assert.match(
           expr,
@@ -2645,5 +2652,180 @@ describe('tmux — one pinned pane and its cursor, row for row (#2186)', () => {
         kill();
       }
     });
+  });
+});
+
+describe('solePaneId with expectedServer (#3506 R2.7)', () => {
+  const { execFileSync } = require('node:child_process');
+  // Private default-socket server for this describe (#3254), same as every
+  // other real-tmux file in this suite.
+  const sandbox = createTmuxSandbox();
+  before(() => sandbox.start());
+  after(() => sandbox.stop());
+
+  // Every test gets its OWN isolated TCC-authorized socket, never the real
+  // production one (`test/tmux-tcc.test.js`'s own pattern, PRR-B Round 7,
+  // #2625): this host can have a REAL `tangleclaw-tcc-authorized` server
+  // live right now, hosting the real fleet, and a careless `kill-server`
+  // against it in `afterEach` would destroy production work. Every
+  // `lib/tmux.js` call that reaches the TCC-authorized server (including
+  // `solePaneId`'s own `bySocket` helper) reads `module.exports.TCC_SOCKET`,
+  // not a closure-local constant, so overriding this property here is
+  // enough to retarget it at the isolated per-test socket.
+  const REAL_TCC_SOCKET = tmux.TCC_SOCKET;
+  let tccSocket;
+  beforeEach(() => {
+    tccSocket = uniqueSessionName('tcc_sock_3506');
+    tmux.TCC_SOCKET = tccSocket;
+  });
+  afterEach(() => {
+    try { execFileSync('tmux', ['-L', tccSocket, 'kill-server'], { stdio: 'ignore' }); } catch { /* already gone */ }
+    tmux.TCC_SOCKET = REAL_TCC_SOCKET;
+  });
+
+  const settle = () => execFileSync('sleep', ['0.4']);
+  /** The real tmux server identity (`pid.start_time`) of a session on the given socket args. */
+  const srv = (socketArgs, name) => execFileSync('tmux', [...socketArgs, 'display-message', '-p', '-t', `=${name}:`, '#{pid}.#{start_time}'], { encoding: 'utf8' }).trim();
+  const startDefault = (name) => execFileSync('tmux', ['new-session', '-d', '-s', name, 'sleep 60']);
+  const startTcc = (name) => execFileSync('tmux', ['-L', tccSocket, 'new-session', '-d', '-s', name, 'sleep 60']);
+  const killDefault = (name) => { try { execFileSync('tmux', ['kill-session', '-t', `=${name}`]); } catch { /* gone */ } };
+  const killTcc = (name) => { try { execFileSync('tmux', ['-L', tccSocket, 'kill-session', '-t', `=${name}`]); } catch { /* gone */ } };
+
+  it('legacy 1-argument form is unchanged: no expectedServer means no server check at all', () => {
+    const name = uniqueSessionName('3506-legacy');
+    startDefault(name);
+    try {
+      settle();
+      const paneId = tmux.solePaneId(name);
+      assert.match(paneId, /^%\d+$/);
+    } finally {
+      killDefault(name);
+    }
+  });
+
+  it('a plain default-server session resolves by expectedServer like any other read', () => {
+    const name = uniqueSessionName('3506-default');
+    startDefault(name);
+    try {
+      settle();
+      const server = srv([], name);
+      const paneId = tmux.solePaneId(name, server);
+      assert.match(paneId, /^%\d+$/);
+      assert.equal(paneId, tmux.solePaneId(name));
+    } finally {
+      killDefault(name);
+    }
+  });
+
+  it('TCC real pane with a same-named default-server proxy: the REAL pane on the TCC-authorized server is returned, never the proxy\'s', () => {
+    const name = uniqueSessionName('3506-tcc');
+    // Simulates `_createTccAttachProxy`: a same-named session on the
+    // default server, a thin stand-in, never the pane a launch created.
+    startDefault(name);
+    startTcc(name);
+    try {
+      settle();
+      const tccServer = srv(['-L', tccSocket], name);
+      const defaultServer = srv([], name);
+      assert.notEqual(tccServer, defaultServer, 'two genuinely different tmux servers');
+      const pinned = tmux.solePaneId(name, tccServer);
+      assert.match(pinned, /^%\d+$/);
+      assert.equal(pinned, tmux.solePaneId(name, tccServer), 'stable across repeated pins');
+      // The exact bug this fixes: the no-argument form (and a naive
+      // default-only probe) would have found the PROXY's own pane instead.
+      const proxyPaneId = execFileSync('tmux', ['list-panes', '-s', '-t', `=${name}:`, '-F', '#{pane_id}'], { encoding: 'utf8' }).trim();
+      assert.notEqual(pinned, proxyPaneId, 'the real TCC pane is never the default-server proxy\'s pane id, even though both panes can share a numbering scheme');
+    } finally {
+      killDefault(name);
+      killTcc(name);
+    }
+  });
+
+  it('mismatched or restarted server identity is refused, even though a same-named session answers on some socket', () => {
+    const name = uniqueSessionName('3506-mismatch');
+    startDefault(name);
+    try {
+      settle();
+      const real = srv([], name);
+      const [pid, started] = real.split('.');
+      for (const bogus of [`${Number(pid) + 1}.${started}`, `${pid}.${Number(started) - 1}`, '999999.1']) {
+        assert.throws(() => tmux.solePaneId(name, bogus), /is not exactly one pane on the server identified by/, bogus);
+      }
+    } finally {
+      killDefault(name);
+    }
+  });
+
+  it('a malformed expectedServer is refused before tmux is ever asked', () => {
+    const name = uniqueSessionName('3506-malformed');
+    startDefault(name);
+    try {
+      settle();
+      for (const bad of ['', 'abc', '123', '123.', `123.456; touch /tmp/tc-3506-should-not-exist`, 123, null]) {
+        assert.throws(() => tmux.solePaneId(name, bad), /not a tmux server identity/, String(bad));
+      }
+      assert.equal(fs.existsSync('/tmp/tc-3506-should-not-exist'), false);
+    } finally {
+      killDefault(name);
+    }
+  });
+
+  it('missing panes on the matching server never fall through to a DIFFERENT server\'s answer', () => {
+    const name = uniqueSessionName('3506-missing');
+    // Only the TCC server has this session; the default server has nothing
+    // by this name at all. Asking with the DEFAULT server's own identity
+    // (impossible to prove there) must not somehow succeed via the TCC
+    // server instead -- the identity named is the ONLY one that may answer.
+    startTcc(name);
+    try {
+      settle();
+      const tccServer = srv(['-L', tccSocket], name);
+      const fakeDefaultIdentity = '424242.1700000000';
+      assert.throws(() => tmux.solePaneId(name, fakeDefaultIdentity), /is not exactly one pane on the server identified by/);
+      // But the real identity, on the server that actually has it, still works.
+      assert.equal(tmux.solePaneId(name, tccServer), tmux.solePaneId(name, tccServer));
+    } finally {
+      killTcc(name);
+    }
+  });
+
+  it('multiple panes on the matching server are refused, not silently narrowed to one', () => {
+    const name = uniqueSessionName('3506-multi');
+    startDefault(name);
+    try {
+      settle();
+      const server = srv([], name);
+      execFileSync('tmux', ['split-window', '-t', `=${name}:`, 'sleep 60']);
+      settle();
+      assert.throws(() => tmux.solePaneId(name, server), /is not exactly one pane on the server identified by/);
+    } finally {
+      killDefault(name);
+    }
+  });
+
+  it('pane-id reuse across servers does not fool the identity check: the server must match, not just the numeric id', () => {
+    const defaultName = uniqueSessionName('3506-reuse-default');
+    const tccName = uniqueSessionName('3506-reuse-tcc');
+    // A fresh TCC-authorized socket starts its own pane numbering at %0
+    // (#3506 R2.7's own beforeEach gives one per test), independent of
+    // whatever number the shared default-server sandbox has already reached
+    // from earlier tests in this file — so the two servers' pane ids CAN
+    // collide on the same number without either being contrived, and the
+    // check below must hold whether or not this run happens to hit one.
+    startDefault(defaultName);
+    startTcc(tccName);
+    try {
+      settle();
+      const tccServer = srv(['-L', tccSocket], tccName);
+      const tccPaneId = tmux.solePaneId(tccName, tccServer);
+      assert.match(tccPaneId, /^%\d+$/);
+      // Asking the DEFAULT session's name for a pane under the TCC server's
+      // identity must fail: no session of that name exists there, whatever
+      // numeric pane id would otherwise have been returned.
+      assert.throws(() => tmux.solePaneId(defaultName, tccServer), /is not exactly one pane on the server identified by/);
+    } finally {
+      killDefault(defaultName);
+      killTcc(tccName);
+    }
   });
 });
