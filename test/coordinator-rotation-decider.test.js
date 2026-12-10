@@ -759,11 +759,12 @@ describe('checkLifecycleDecisionOverdue — #3604 item 9, "do not rely only on c
     assert.match(result.request.choices[1], /architect/);
   });
 
-  it('still escalates when the coordinator has exited -- no active session or launch (PRR-B BLOCKING, #3604)', async () => {
+  it('still escalates when the coordinator has exited -- no active session or launch (PRR-B BLOCKING, #3604), and the alert stays durably open on readback (A3604-6, Charter R2.13)', async () => {
     const { decisionCreatedAtMs, session, decisionId } = await dueProject(Date.parse(START));
     store.coordinatorRoles.grant({ roleId: 'role-arch', projectId: ARCHITECT_PROJECT, role: 'architect', note: null, now: START });
     store.sessions.kill(session.id);
     assert.equal(store.sessions.getActive(PM_PROJECT), null, 'test setup: the coordinator really has no active session');
+    assert.equal(store.sessions.getActive(ARCHITECT_PROJECT), null, 'test setup: the fallback has no active session either');
 
     const result = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
       now: () => new Date(decisionCreatedAtMs + BOUND_MS + MINUTE).toISOString()
@@ -776,6 +777,22 @@ describe('checkLifecycleDecisionOverdue — #3604 item 9, "do not rely only on c
     const decisionRow = decisionRouting.getDecisionRequest(decisionId);
     assert.equal(result.request.sessionId, decisionRow.sessionId);
     assert.equal(result.request.launchId, decisionRow.launchId);
+
+    // A3604-6/R2.13: the alert itself must stay WAITING_DECISION on readback
+    // -- both get() and listDecisionRequestsForProject() -- while BOTH the
+    // target and the fallback have zero active sessions. Before Charter
+    // R2.13's lib/decision-routing.js fix, this exact read would have
+    // silently flipped it to SUPERSEDED (decisionRouting._evaluate's own
+    // launch-currency check has no project this alert's own launchId could
+    // ever read as current, once PM_PROJECT has no active session at all).
+    const alertId = result.request.decisionId;
+    const readback1 = decisionRouting.getDecisionRequest(alertId);
+    assert.equal(readback1.state, decisionRouting.STATES.WAITING_DECISION);
+    const readback2 = decisionRouting.getDecisionRequest(alertId);
+    assert.equal(readback2.state, decisionRouting.STATES.WAITING_DECISION, 'repeated reads must not eventually flip it');
+    const listed = decisionRouting.listDecisionRequestsForProject(PM_PROJECT, { state: decisionRouting.STATES.WAITING_DECISION })
+      .filter((r) => r.decisionId === alertId);
+    assert.equal(listed.length, 1, 'still visible in the project\'s own open-decision list');
   });
 
   it('falls back to the Operator when no Architect is granted', async () => {
