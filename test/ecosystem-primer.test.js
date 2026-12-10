@@ -151,18 +151,21 @@ describe('lib/ecosystem-primer (#1122)', () => {
       // What is left unprimed with the switch on has no switch at all:
       // `queue` belongs to one project's group, and none of it, `check`,
       // `fleet`, `decision`, `merge-gate`, `roadmap`, `kaizen`, `usage`,
-      // `model` or `help` (#2599/#2598/#2937/#2037/#2070/#2878/#2877/#3324
-      // — kept out of the budget-constrained primed list every pane
-      // carries) is in the list every pane carries. `fleet` (#2937) is
-      // narrow for the same reason `decision` and `merge-gate` are: most
-      // panes run no Fleet Coordinator. `kaizen` (#3324) joins them for the
-      // same reason as `roadmap`: Observer/PM Gate 0/Gate 4 bookkeeping,
-      // not a session's own everyday work. `capture` (#1774) joins them: a
-      // coordinator's own diagnostic tool, not something every session
-      // needs primed.
+      // `model`, `wrap` or `help` (#2599/#2598/#2937/#2037/#2070/#2878/
+      // #2877/#3324/#3282 — kept out of the budget-constrained primed list
+      // every pane carries) is in the list every pane carries. `fleet`
+      // (#2937) is narrow for the same reason `decision` and `merge-gate`
+      // are: most panes run no Fleet Coordinator. `kaizen` (#3324) joins
+      // them for the same reason as `roadmap`: Observer/PM Gate 0/Gate 4
+      // bookkeeping, not a session's own everyday work. `capture` (#1774)
+      // joins them: a coordinator's own diagnostic tool, not something
+      // every session needs primed. `wrap` (#3282) joins them too: `tc
+      // --help`/`tc wrap --help` already surface it to a session that goes
+      // looking, and the budget below is a hard cap this verb's own usage
+      // text would otherwise compete for room in.
       assert.deepEqual(
         verbsFor('unprimed', { switches: ['bridge-candidates'] }).map((v) => v.id),
-        ['help', 'chunk-boundary', 'queue', 'check', 'fleet', 'decision', 'merge-gate', 'roadmap', 'kaizen', 'usage', 'model', 'capture']
+        ['help', 'chunk-boundary', 'queue', 'check', 'fleet', 'decision', 'merge-gate', 'roadmap', 'kaizen', 'usage', 'model', 'wrap', 'capture']
       );
       assert.ok(!verbsFor('pane', { switches: ['bridge-candidates'] }).some((v) => v.id === 'queue'));
       // The line itself follows only the switches it is handed. With none it

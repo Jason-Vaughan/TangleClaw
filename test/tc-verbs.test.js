@@ -451,6 +451,93 @@ describe('tc verb roster (lib/tc-verbs)', () => {
     });
   });
 
+  // #3282 — `tc wrap --auto-mode` / `tc wrap --self --auto-mode`: CLI parity for the
+  // one-click intelligent-defaults wrap. Same mock-ctx pattern as "tc model
+  // switch output" above: this verb's job is argument parsing and shaping the
+  // HTTP call/response, which a real server round trip adds nothing to prove.
+  describe('tc wrap (#3282)', () => {
+    const wrap = VERB_ROSTER.find((v) => v.id === 'wrap');
+    const noFetch = { getJson: async () => { throw new Error('unexpected GET'); }, postJson: async () => { throw new Error('unexpected POST'); } };
+    const started = (over = {}) => ({
+      ok: true, runId: 'run-9', sessionId: 1, project: 'TC-Lane-X', status: 'wrapping',
+      sessionOutcomePlanned: 'ended', keepSource: 'default', auto: true,
+      statusUrl: '/api/sessions/TC-Lane-X/wrap/status', cancelUrl: '/api/sessions/TC-Lane-X/wrap/cancel',
+      streamUrl: '/api/sessions/TC-Lane-X/wrap/stream/run-9', ...over
+    });
+
+    it('needs a project name or --self → exit 1, no network call', async () => {
+      const res = await wrap.run({ env: {}, argv: ['--auto-mode'], ...noFetch });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /needs a project name, or --self/);
+    });
+
+    it('needs --auto-mode → exit 1, no network call', async () => {
+      const res = await wrap.run({ env: {}, argv: ['TC-Lane-X'], ...noFetch });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /needs --auto-mode/);
+    });
+
+    it('rejects an unknown flag → exit 1, no network call', async () => {
+      const res = await wrap.run({ env: {}, argv: ['TC-Lane-X', '--auto-mode', '--bogus'], ...noFetch });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /unknown argument '--bogus'/);
+    });
+
+    it('posts the resolved options and renders the run — happy path', async () => {
+      const calls = [];
+      const res = await wrap.run({
+        env: {}, argv: ['TC-Lane-X', '--auto-mode', '--keep-running', '--skip-tests', '--pr', 'defer', '--password', 'pw'],
+        getJson: noFetch.getJson,
+        postJson: async (p, body) => { calls.push({ p, body }); return started(); }
+      });
+      assert.equal(res.code, 0);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].p, '/api/sessions/TC-Lane-X/wrap');
+      assert.deepEqual(calls[0].body, {
+        options: { auto: true, keepSessionRunning: true, skipTests: true, prHandling: 'defer' },
+        password: 'pw'
+      });
+      assert.match(res.stdout, /Wrap started for "TC-Lane-X" \(auto\): runId=run-9\./);
+      assert.match(res.stdout, /Session outcome planned: ended \(default\)/);
+      assert.match(res.stdout, /Status: \/api\/sessions\/TC-Lane-X\/wrap\/status/);
+      assert.match(res.stdout, /Stream: \/api\/sessions\/TC-Lane-X\/wrap\/stream\/run-9/);
+    });
+
+    it('--self resolves the project from whoami, with no positional project, and labels the run "self"', async () => {
+      const calls = [];
+      const res = await wrap.run({
+        env: {}, argv: ['--self', '--auto-mode'],
+        getJson: async (p) => {
+          calls.push(p);
+          return { project: { id: 1, name: 'TC-Lane-Self' } };
+        },
+        postJson: async (p, body) => { calls.push({ p, body }); return started({ project: 'TC-Lane-Self' }); }
+      });
+      assert.equal(res.code, 0);
+      assert.ok(calls[0].startsWith('/api/tc/whoami'));
+      assert.equal(calls[1].p, '/api/sessions/TC-Lane-Self/wrap');
+      assert.deepEqual(calls[1].body, { options: { auto: true } });
+      assert.match(res.stdout, /Wrap started for "TC-Lane-Self" \(auto, self\)/);
+    });
+
+    it('--self with no resolvable project from whoami → exit 2, no POST', async () => {
+      const res = await wrap.run({
+        env: {}, argv: ['--self', '--auto-mode'],
+        getJson: async () => ({ role: 'master' }),
+        postJson: async () => { throw new Error('must not POST'); }
+      });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /could not resolve this pane's own project/);
+    });
+
+    it('a refused wrap prints the code and, when given, the in-flight runId', async () => {
+      const err = Object.assign(new Error('409'), { body: { code: 'WRAP_IN_PROGRESS', error: 'already running', runId: 'run-8' } });
+      const res = await wrap.run({ env: {}, argv: ['TC-Lane-X', '--auto-mode'], getJson: noFetch.getJson, postJson: async () => { throw err; } });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /refused \[WRAP_IN_PROGRESS\] \(runId=run-8\) — already running/);
+    });
+  });
+
   describe('the message verb family fails loudly at every gate', () => {
     const noopCtx = { env: {}, argv: [], getJson: async () => { throw new Error('unexpected fetch'); }, postJson: async () => { throw new Error('unexpected fetch'); } };
     const message = VERB_ROSTER.find((v) => v.id === 'message');
