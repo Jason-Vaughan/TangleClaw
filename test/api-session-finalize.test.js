@@ -1281,6 +1281,11 @@ describe('POST /api/sessions/:project/finalize (#2027)', () => {
       assert.equal(ok.status, 200, JSON.stringify(ok.data));
     });
 
+    // Sibling-worktree exclusion and stale-worktree classification (#3611):
+    // covered at the `leftovers.probe()` level, `strict: true`, in
+    // test/session-leftovers.test.js — this endpoint has no logic of its
+    // own beyond passing that answer through.
+
     /**
      * A launched lane with a pushed `origin/main` and a live pane, and a
      * detached linked worktree made from the fetched main: the clean worktree

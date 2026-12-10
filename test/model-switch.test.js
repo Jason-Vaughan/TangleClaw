@@ -1209,6 +1209,101 @@ describe('lib/model-switch — switchSessionModel', () => {
     assert.match(committedLog, /Outage takeover snapshot/);
   });
 
+  it('outage-takeover: a commit failure (the governed pre-commit hook refusing) restores the worktree to its exact pre-attempt state — no stray wip branch, nothing left staged (#3612)', async () => {
+    initRepo(projectPath, ['-q']);
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectPath });
+    fs.writeFileSync(path.join(projectPath, 'committed.txt'), 'a\n');
+    execFileSync('git', ['add', '-A'], { cwd: projectPath });
+    execFileSync('git', ['commit', '-q', '-m', 'initial'], { cwd: projectPath });
+    const originalBranch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: projectPath, encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(projectPath, 'uncommitted.txt'), 'wip\n');
+
+    store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const wipBranch = `wip/${project.name}-outage-1234567890`;
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      branchTimestamp: () => 1234567890,
+      // Real git for every call except the snapshot commit itself, which
+      // fails the same way the governed pre-commit hook does (#3612): `add
+      // -A` has already staged the dirty file by the time this throws.
+      execGit: (args) => {
+        if (args[0] === 'commit') {
+          throw new Error("Command failed: git commit\nTangleClaw control: pre-commit refused: TangleClaw is unreachable, so this governed checkout fails closed\n");
+        }
+        return execFileSync('git', args, { cwd: projectPath, encoding: 'utf8' });
+      },
+      killSession: () => ({ error: null }),
+      launchSuccessor: () => ({ error: null })
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SNAPSHOT_FAILED');
+    assert.match(result.error, /TangleClaw is unreachable/);
+
+    const branchNow = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: projectPath, encoding: 'utf8' }).trim();
+    assert.equal(branchNow, originalBranch, 'must be back on the original branch, not stranded on the wip branch');
+
+    const branches = execFileSync('git', ['branch', '--list', wipBranch], { cwd: projectPath, encoding: 'utf8' });
+    assert.equal(branches.trim(), '', 'the wip branch that never got a snapshot commit must not be left behind');
+
+    const status = execFileSync('git', ['status', '--porcelain'], { cwd: projectPath, encoding: 'utf8' });
+    assert.match(status, /\?\? uncommitted\.txt/, 'the file must be back to untracked/unstaged, not still staged from the failed add -A');
+    assert.doesNotMatch(status, /^A\s+uncommitted\.txt/m, 'nothing may be left staged after the rollback');
+  });
+
+  it('outage-takeover: a commit failure preserves a pre-existing STAGED change exactly, alongside a separately unstaged one (PRR-A, #3612)', async () => {
+    initRepo(projectPath, ['-q']);
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectPath });
+    fs.writeFileSync(path.join(projectPath, 'tracked.txt'), 'one\n');
+    fs.writeFileSync(path.join(projectPath, 'other.txt'), 'one\n');
+    execFileSync('git', ['add', '-A'], { cwd: projectPath });
+    execFileSync('git', ['commit', '-q', '-m', 'initial'], { cwd: projectPath });
+    const originalBranch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: projectPath, encoding: 'utf8' }).trim();
+
+    // A change ALREADY staged before the outage-takeover begins at all — the
+    // operator's own `git add`, not this session's `add -A`.
+    fs.writeFileSync(path.join(projectPath, 'tracked.txt'), 'two\n');
+    execFileSync('git', ['add', 'tracked.txt'], { cwd: projectPath });
+    // A SEPARATE path, left unstaged.
+    fs.writeFileSync(path.join(projectPath, 'other.txt'), 'two\n');
+    const statusBefore = execFileSync('git', ['status', '--porcelain'], { cwd: projectPath, encoding: 'utf8' });
+
+    store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+    const wipBranch = `wip/${project.name}-outage-1234567891`;
+    const result = await modelSwitch.switchSessionModel(project.name, {
+      engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover', reason: 'test outage'
+    }, {
+      ...target(),
+      branchTimestamp: () => 1234567891,
+      execGit: (args) => {
+        if (args[0] === 'commit') {
+          throw new Error("Command failed: git commit\nTangleClaw control: pre-commit refused: TangleClaw is unreachable, so this governed checkout fails closed\n");
+        }
+        return execFileSync('git', args, { cwd: projectPath, encoding: 'utf8' });
+      },
+      killSession: () => ({ error: null }),
+      launchSuccessor: () => ({ error: null })
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'SNAPSHOT_FAILED');
+
+    const branchNow = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: projectPath, encoding: 'utf8' }).trim();
+    assert.equal(branchNow, originalBranch, 'must be back on the original branch');
+
+    const branches = execFileSync('git', ['branch', '--list', wipBranch], { cwd: projectPath, encoding: 'utf8' });
+    assert.equal(branches.trim(), '', 'the wip branch must not be left behind');
+
+    const statusAfter = execFileSync('git', ['status', '--porcelain'], { cwd: projectPath, encoding: 'utf8' });
+    assert.equal(statusAfter, statusBefore, 'index state (which path is staged vs unstaged) must be restored exactly, not just unstaged wholesale');
+    assert.match(statusAfter, /^M {2}tracked\.txt$/m, 'tracked.txt must still be STAGED');
+    assert.match(statusAfter, /^ M other\.txt$/m, 'other.txt must still be unstaged');
+  });
+
   it('outage-takeover: reports a successor-launch failure without treating it as an overall failure', async () => {
     initRepo(projectPath, ['-q']);
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });

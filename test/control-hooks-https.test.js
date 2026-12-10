@@ -212,13 +212,27 @@ describe('control hooks over direct-mode HTTPS (#1947)', () => {
       assert.equal(r.ok, true, r.stderr);
     });
 
-    it('with no trust anchor, the mkcert-style certificate is untrusted and the commit fails closed, saying so', () => {
+    it('with no trust anchor, the mkcert-style certificate is untrusted and the commit fails closed, saying so, without retrying (#3612)', () => {
       const dir = governed('untrusted', localApi, null);
       setState('asg_untrusted', 'active');
+      const certStart = Date.now();
       const r = tryCommit(dir);
+      const certMs = Date.now() - certStart;
       assert.equal(r.ok, false);
       assert.match(r.stderr, /certificate at localhost:\d+ is not trusted \([A-Z_]+\)/);
       assert.match(r.stderr, /fails closed/);
+
+      // A certificate problem is never retried: retrying cannot change a
+      // trust decision. Measured RELATIVE to a case that IS retried (an
+      // unreachable origin, same machine, same moment) rather than against a
+      // fixed wall-clock bound, so this does not flake under a loaded
+      // concurrent run — both measurements absorb the same ambient slowdown.
+      const retryDir = governed('untrusted-retrycheck', 'https://localhost:9', pki.ca.cert);
+      const retryStart = Date.now();
+      tryCommit(retryDir);
+      const retryMs = Date.now() - retryStart;
+      assert.ok(certMs < retryMs - 150,
+        `a certificate failure (${certMs}ms) must be meaningfully faster than a retried connection failure (${retryMs}ms)`);
     });
 
     it('a trust anchor that did not issue the certificate fails closed', () => {
@@ -229,11 +243,16 @@ describe('control hooks over direct-mode HTTPS (#1947)', () => {
       assert.match(r.stderr, /is not trusted/);
     });
 
-    it('an unreachable or refusing HTTPS origin fails closed as unreachable', () => {
+    it('an unreachable or refusing HTTPS origin fails closed as unreachable, after retrying once (#3612)', () => {
       const dir = governed('down', 'https://localhost:9', pki.ca.cert);
+      const started = Date.now();
       const r = tryCommit(dir);
       assert.equal(r.ok, false);
       assert.match(r.stderr, /TangleClaw is unreachable, so this governed checkout fails closed/);
+      // A connection-level failure IS retried once (400ms) before failing
+      // closed, unlike a certificate problem above — proves the retry delay
+      // actually ran rather than failing on the very first attempt.
+      assert.ok(Date.now() - started >= 380, 'a refusing origin must be retried once before failing closed');
     });
 
     it('refuses the trust anchor for any non-loopback origin before connecting — including names that resolve to loopback', () => {
