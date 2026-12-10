@@ -4,6 +4,11 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.9] - 2026-12-10
+
+### Fixed
+- Coordinator refresh handling now follows the active startup-control adapter. Non-rebindable engines retain the durable refresh advisory without being blocked from ordinary dispatch; Codex remains fenced until a governed rotation completes or a valid live deferral applies. Legacy prior-launch cleanup is limited to non-rebindable engines, overdue escalation requires an actionable hard fence, and answering Dashboard Defer no longer lifts the Codex fence or starts a second episode while refresh remains due (#3643).
+
 ## [6.8.8] - 2026-12-10
 
 ### Added
