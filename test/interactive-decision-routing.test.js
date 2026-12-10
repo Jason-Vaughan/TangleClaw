@@ -453,3 +453,42 @@ describe('evaluateAutonomousWithinLease', () => {
     assert.deepEqual(result, { allowed: false, reason: 'LEASE_SCOPE_MISMATCH' });
   });
 });
+
+// #3568: this module's own `'ask-user-question'` detection kind and
+// `lib/medusa-wake.js`'s pane-classification reason are two independent
+// detectors over the same real-world signal (Claude Code's own
+// `AskUserQuestion` footer). `ACTIVITY_OBSERVER_REASON_FOR_ASK_USER_QUESTION`
+// is the one declared correlation between them -- this pins it against the
+// OTHER module's actual exported vocabulary, so the two cannot drift apart
+// silently (one module renaming its reason string with no signal to the
+// other).
+describe('ACTIVITY_OBSERVER_REASON_FOR_ASK_USER_QUESTION (#3568) — declared correlation with the pane-classification layer', () => {
+  const wake = require('../lib/medusa-wake');
+
+  it('names the exact reason lib/medusa-wake.js declares a meaning for, prefixed `pane-`', () => {
+    assert.equal(
+      typeof wake.peerReasonMeaning(`pane-${idr.ACTIVITY_OBSERVER_REASON_FOR_ASK_USER_QUESTION}`),
+      'string'
+    );
+  });
+
+  it('is exactly the reason _assessPane returns for a captured AskUserQuestion menu', () => {
+    // A minimal synthetic profile, never `wake.ENGINE_WAKE_PROFILES` -- this
+    // file's own philosophy (top of file) is 100% injectable mocks, never
+    // the real store, and that getter resolves from the live engine-profiles
+    // store (`lib/medusa-wake.js#_resolveWakeProfiles`), empty until
+    // `store.init()` runs. `cursor: null` below means `_composerEmpty` never
+    // reads `promptGlyph`, so this profile needs nothing beyond `promptRe`
+    // and `busyMarker`.
+    const MINIMAL_PROFILE = { promptRe: /^\s*❯\s*$/, busyMarker: 'esc to interrupt' };
+    const lines = [
+      ' Pick one:',
+      ' ❯ 1. Option A',
+      '   2. Option B',
+      '',
+      'Enter to select · navigate · Esc to cancel'
+    ];
+    const verdict = wake._assessPane(lines, MINIMAL_PROFILE, null);
+    assert.deepEqual(verdict, { idle: false, reason: idr.ACTIVITY_OBSERVER_REASON_FOR_ASK_USER_QUESTION });
+  });
+});

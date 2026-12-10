@@ -42,6 +42,8 @@ New or unattested launch: `tc start next`. Already-attested session after `/clea
 
 An API-unreachable result (exit 2, `API_UNREACHABLE_FROM_CONTEXT`) is not proof the TangleClaw server is down -- a managed sandbox can block localhost even while the host service is healthy. Say so and stop; do not report an outage from this alone.
 
+No interactive menu (incl. AskUserQuestion) in autonomous lanes. Scope/sequencing -> Architect/PM via `tc message send`; Operator-only blockers -> `tc decision ask`, never auto-answered/bypassed.
+
 ## Verbs
 
 - `tc help --json` -- the whole verb roster as a stable, machine-readable manifest -- id, usage and summary per verb, for an agent to retrieve rather than parse prose

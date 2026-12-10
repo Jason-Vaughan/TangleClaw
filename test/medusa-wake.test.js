@@ -273,6 +273,32 @@ describe('medusa-wake — _composerEmpty (cursor-based input detection, #1103)',
     assert.deepEqual(verdict, { idle: false, reason: 'no-prompt' });
   });
 
+  // #3568: Claude Code's own mid-session `AskUserQuestion` selector is
+  // headless-blocked exactly as any other dialog, but was previously
+  // indistinguishable from the generic `no-prompt` reading (a dialog, a
+  // menu, or a scrolled pane) -- `tc sessions` reported `not-at-rest
+  // (no-prompt)` with no alert (Kaizen finding, v6.8.6).
+  it('reads an interactive AskUserQuestion-style menu as the explicit waiting-operator-prompt reason, not generic no-prompt (#3568)', () => {
+    const lines = [
+      ' Pick one:',
+      ' ❯ 1. Option A',
+      '   2. Option B',
+      '',
+      'Enter to select · navigate · Esc to cancel'
+    ];
+    assert.deepEqual(wake._assessPane(lines, CLAUDE, null), { idle: false, reason: 'waiting-operator-prompt' });
+  });
+
+  it('requires all three footer markers together -- a lone "navigate" substring stays generic no-prompt (#3568)', () => {
+    const verdict = wake._assessPane(['some text mentioning navigate only'], CLAUDE, undefined);
+    assert.deepEqual(verdict, { idle: false, reason: 'no-prompt' });
+  });
+
+  it('declares a peer-facing meaning for the pane-prefixed waiting-operator-prompt code (#3568)', () => {
+    assert.equal(typeof wake.peerReasonMeaning('pane-waiting-operator-prompt'), 'string');
+    assert.match(wake.peerReasonMeaning('pane-waiting-operator-prompt'), /AskUserQuestion/);
+  });
+
   it('carries faintness across an SGR reset and a specific un-faint', () => {
     // `ESC[22m` clears faint alone; `ESC[0m` and a bare `ESC[m` clear everything.
     const cells = wake._cells('[2mab[22mc[2md[me');
@@ -1538,6 +1564,65 @@ describe('medusa-wake — a Codex pane still drawing a turn under an idle thread
     assert.deepEqual(wake._assessPane(pane(STREAMING), CODEX, null, true), { idle: true, reason: 'at-prompt' });
     assert.deepEqual(wake._assessPane(pane(WORKED), CODEX, ON_EMPTY_COMPOSER, true, VERSION), { idle: true, reason: 'at-prompt' });
     assert.deepEqual(wake._assessPane(pane(PRE_TURN), CODEX, null, true, VERSION), { idle: true, reason: 'at-prompt' });
+  });
+
+  // #3621: a stopped renderer leaves this exact frame on screen forever once
+  // the thread has gone idle -- nothing in the heuristic above self-corrects.
+  // `engineIdleForMs` is the escape: once the engine's own protocol has read
+  // idle this long over the SAME frame, the turn row is read as a stale
+  // render, not a still-streaming answer.
+  describe('_paneTurnInFlight / _assessPane excuse a stale frame once the engine has read idle long enough (#3621)', () => {
+    it('_paneTurnInFlight: holds just under the threshold, excuses at and past it', () => {
+      const lines = pane(STREAMING);
+      assert.equal(wake._paneTurnInFlight(lines, CODEX, VERSION, wake.TURN_IN_FLIGHT_STALE_AFTER_MS - 1), true);
+      assert.equal(wake._paneTurnInFlight(lines, CODEX, VERSION, wake.TURN_IN_FLIGHT_STALE_AFTER_MS), false);
+      assert.equal(wake._paneTurnInFlight(lines, CODEX, VERSION, wake.TURN_IN_FLIGHT_STALE_AFTER_MS + 60000), false);
+    });
+
+    it('_paneTurnInFlight: null/undefined/non-finite engineIdleForMs never excuses -- unchanged default behavior', () => {
+      const lines = pane(STREAMING);
+      for (const v of [null, undefined, NaN, Infinity, -Infinity, 'soon']) {
+        assert.equal(wake._paneTurnInFlight(lines, CODEX, VERSION, v), true, String(v));
+      }
+    });
+
+    it('_paneTurnInFlight: a genuinely busy refusal is never excused by engineIdleForMs -- it never reaches this gate', () => {
+      // engineIdleForMs only ever reaches _paneTurnInFlight's own gate; the
+      // busy-marker refusal is `_assessActivity`'s own, checked and returned
+      // from BEFORE `_assessPane` ever calls `_paneTurnInFlight`, so it
+      // still wins regardless of engineIdleForMs. `_statusChromeFor` scopes
+      // `busyRows` to after the last prompt-glyph row, so the marker goes
+      // AFTER `pane()`'s own composer, not before it.
+      assert.deepEqual(
+        wake._assessPane([...pane(STREAMING), CODEX.busyMarker], CODEX, null, true, VERSION, wake.TURN_IN_FLIGHT_STALE_AFTER_MS + 60000),
+        { idle: false, reason: 'turn-in-flight' },
+        'the busy marker itself still holds, through _assessActivity, with no engineIdleForMs involvement at all'
+      );
+    });
+
+    it('_assessPane: excused once engineIdleForMs crosses the threshold, reading the same frame as at-prompt', () => {
+      assert.deepEqual(
+        wake._assessPane(pane(STREAMING), CODEX, null, true, VERSION, wake.TURN_IN_FLIGHT_STALE_AFTER_MS),
+        { idle: true, reason: 'at-prompt' }
+      );
+      assert.deepEqual(
+        wake._assessPane(pane(STREAMING), CODEX, ON_EMPTY_COMPOSER, true, VERSION, wake.TURN_IN_FLIGHT_STALE_AFTER_MS),
+        { idle: true, reason: 'at-prompt' }
+      );
+    });
+
+    it('assessSessionIdle: threads opts.engineIdleForMs through to the same excuse', () => {
+      const verdict = wake.assessSessionIdle({
+        lines: pane(STREAMING), profile: CODEX, cursor: null, engineIdle: true, engineVersion: VERSION,
+        engineIdleForMs: wake.TURN_IN_FLIGHT_STALE_AFTER_MS, mustBeTypeable: true
+      });
+      assert.equal(verdict.reason, 'at-prompt');
+      const stillHeld = wake.assessSessionIdle({
+        lines: pane(STREAMING), profile: CODEX, cursor: null, engineIdle: true, engineVersion: VERSION,
+        engineIdleForMs: wake.TURN_IN_FLIGHT_STALE_AFTER_MS - 1, mustBeTypeable: true
+      });
+      assert.deepEqual(stillHeld, { idle: false, reason: 'turn-in-flight', digest: stillHeld.digest, idleTicks: 0 });
+    });
   });
 
   it('the opening screen keeps its own refusal: no turn row is drawn on it', () => {

@@ -14,8 +14,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { VERB_ROSTER } = require('../lib/tc-verbs');
 const {
-  ROLE_VERB_IDS, START_NEXT_VS_REVIEW_NOTE, SANDBOX_UNREACHABLE_NOTE, SINGLE_ACTION_OWNER_NOTE, buildOperatingPrimer,
-  SUBVERB_MANIFEST, IMPLEMENTATION_SUBVERBS, subverbsFor, subverbManifestParity
+  ROLE_VERB_IDS, START_NEXT_VS_REVIEW_NOTE, SANDBOX_UNREACHABLE_NOTE, SINGLE_ACTION_OWNER_NOTE, NO_INTERACTIVE_MENU_NOTE,
+  buildOperatingPrimer, SUBVERB_MANIFEST, IMPLEMENTATION_SUBVERBS, subverbsFor, subverbManifestParity
 } = require('../lib/operating-primer');
 
 const ROOT = path.join(__dirname, '..');
@@ -43,7 +43,52 @@ describe('buildOperatingPrimer — role parity against the live VERB_ROSTER', ()
       assert.ok(text.includes(START_NEXT_VS_REVIEW_NOTE));
       assert.ok(text.includes(SANDBOX_UNREACHABLE_NOTE));
     });
+
+    // #3568, Arc Ruling R2.2: every launched role's primer states the
+    // autonomous-fleet interactive-prompt prohibition directly -- unlike
+    // SINGLE_ACTION_OWNER_NOTE (R2, #3155), which stays out of this
+    // golden-pinned body on purpose.
+    it(`"${role}" carries the autonomous-fleet interactive-prompt prohibition verbatim`, () => {
+      assert.ok(buildOperatingPrimer(role).includes(NO_INTERACTIVE_MENU_NOTE));
+    });
   }
+
+  // #3630, Arc Ruling R2.4 (Charter R2.4): a compact runtime string replaced
+  // the original 632-char draft, which grew lib/sessions.js's shared
+  // priority-0 budget tier enough to squeeze the ecosystem primer out under
+  // ordinary budgets (test/sessions-prime-prompt.test.js). This pins the
+  // 160-200 JS-character window the Charter sets and all four semantics the
+  // ruling requires the compacted text to still carry, independent of exact
+  // wording.
+  describe('NO_INTERACTIVE_MENU_NOTE (#3630, Arc Ruling R2.4) — compact, but carries every required semantic', () => {
+    it('falls within the Charter R2.4 160-200 JS-character window', () => {
+      assert.ok(
+        NO_INTERACTIVE_MENU_NOTE.length >= 160 && NO_INTERACTIVE_MENU_NOTE.length <= 200,
+        `NO_INTERACTIVE_MENU_NOTE is ${NO_INTERACTIVE_MENU_NOTE.length} chars, outside Charter R2.4's 160-200 window`
+      );
+    });
+
+    it('still prohibits an autonomous lane from opening an interactive menu, naming AskUserQuestion', () => {
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /autonomous/i);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /AskUserQuestion/);
+    });
+
+    it('still routes scope/sequencing questions to the Architect or PM via tc message send', () => {
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /Architect/);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /PM/);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /`tc message send`/);
+    });
+
+    it('still routes a genuine Operator-only blocker through tc decision ask', () => {
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /Operator-only/);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /`tc decision ask`/);
+    });
+
+    it('still forbids auto-answering or bypassing an Operator-only prompt', () => {
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /never auto-answer|auto-answered/i);
+      assert.match(NO_INTERACTIVE_MENU_NOTE, /bypass/i);
+    });
+  });
 
   it('refuses an unknown role rather than building a silently empty primer', () => {
     assert.throws(() => buildOperatingPrimer('not-a-role'), /unknown role/);
