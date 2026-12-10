@@ -16,6 +16,11 @@ setLevel('error');
 
 const store = require('../lib/store');
 const cb = require('../lib/chunk-boundary');
+const launchSequence = require('../lib/launch-sequence');
+const handoffPublication = require('../lib/handoff-publication');
+const handoffLockfile = require('../lib/handoff-lockfile');
+const { publishHandoff } = require('../lib/handoff-publish');
+const controlState = require('../lib/control-state');
 
 let tmpDir = null;
 let project = null;
@@ -135,6 +140,135 @@ describe('createChunkBoundaryReceipt — the one creation path, and what it refu
       assert.equal(r.code, 'CHUNK_BOUNDARY_NOT_ACKNOWLEDGED');
     }
     assert.equal(cb.getReceiptForChunk(project.id, 'asg-1', 1), null, 'no row was ever written without acknowledgment');
+  });
+});
+
+describe('reconcileLegacyChunkBoundary — durable legacy wrap bridge', () => {
+  it('reconciles a complete published final wrap consumed by a READY successor, idempotently', () => {
+    const coordinatorDir = path.join(tmpDir, 'coordinator-project');
+    fs.mkdirSync(coordinatorDir);
+    const coordinatorProject = store.projects.create({ name: 'coordinator', path: coordinatorDir, engine: 'codex' });
+    store.coordinatorRoles.grant({
+      roleId: 'role-legacy-wrap-coordinator', projectId: coordinatorProject.id,
+      role: 'project-manager', note: 'legacy reconciliation test', now: new Date().toISOString()
+    });
+    const assignment = controlState.create(
+      {
+        projectId: project.id, requestId: 'legacy-wrap-bridge',
+        authority: { lifecycle: [`project:${coordinatorProject.id}`] }
+      },
+      { principal: 'operator', operatorProof: 'verified-session' }
+    ).assignment;
+    const sourceLaunchId = launchSequence.mintLaunchId();
+    const sourceSnapshot = launchSequence.buildSnapshot({
+      launchId: sourceLaunchId, project, engineProfile: store.engines.get('codex'),
+      applicability: { applicable: false, reason: 'legacy fixture' }, rendered: null, rules: []
+    });
+    const source = store.sessions.start({ projectId: project.id, engineId: 'codex', launchSequence: sourceSnapshot });
+    let sourceSequence = store.launchSequences.getBySession(source.id);
+    const sourceReadyDigest = 'source-ready-digest';
+    store.launchSequences.markReady(sourceSequence.id, sourceSequence.revision, { schema: 'tc.ready/1' }, sourceReadyDigest);
+    store.launchReadinessReceipts.emit({
+      receiptId: 'legacy-source-ready', sequenceId: sourceSequence.id, launchId: sourceLaunchId,
+      sessionId: source.id, projectId: project.id, assignmentId: assignment.assignmentId,
+      revision: sourceSequence.revision, readyDigest: sourceReadyDigest
+    });
+
+    const publicationId = handoffPublication.newPublicationId();
+    const wrapRunId = 'legacy-wrap-run';
+    const now = new Date().toISOString();
+    const doc = handoffPublication.buildHandoffDocument({
+      publicationId, projectId: project.id, sessionId: source.id, wrapRunId, engineId: 'codex',
+      kind: 'final', stagedAt: now,
+      worktree: { path: project.path, toplevel: project.path, headSha: 'b'.repeat(40) },
+      wrapOutcome: 'complete', missingEvidence: []
+    });
+    const staged = handoffLockfile.writeStaged(project, doc);
+    store.handoffs.stage({
+      publicationId, projectId: project.id, sessionId: source.id, wrapRunId, kind: 'final',
+      fileDigest: staged.digest, stagedAt: now
+    });
+    store.handoffs.bindLifecycleEligibility(publicationId, source.id, wrapRunId, now);
+    // The reconciliation fixture's subject is the already-durable state, not
+    // the wrap pipeline. Set the terminal session fact directly, as if the
+    // supported lifecycle transaction had completed before this test begins.
+    store.getDb().prepare("UPDATE sessions SET status = 'wrapped' WHERE id = ?").run(source.id);
+    const published = publishHandoff(project, publicationId);
+    assert.equal(published.published, true, published.reason);
+
+    const successorLaunchId = launchSequence.mintLaunchId();
+    const successorSnapshot = launchSequence.buildSnapshot({
+      launchId: successorLaunchId, project, engineProfile: store.engines.get('codex'),
+      applicability: { applicable: false, reason: 'legacy fixture' }, rendered: null, rules: [],
+      renderContext: { handoffResume: { publicationId, digest: staged.digest } }
+    });
+    const successor = store.sessions.start({ projectId: project.id, engineId: 'codex', launchSequence: successorSnapshot });
+    controlState.rebind({ projectId: project.id, sessionId: successor.id, launchId: successorLaunchId });
+    const successorSequence = store.launchSequences.getBySession(successor.id);
+    const successorReadyDigest = 'successor-ready-digest';
+    store.launchSequences.markReady(successorSequence.id, successorSequence.revision, { schema: 'tc.ready/1' }, successorReadyDigest);
+    store.launchReadinessReceipts.emit({
+      receiptId: 'legacy-successor-ready', sequenceId: successorSequence.id, launchId: successorLaunchId,
+      sessionId: successor.id, projectId: project.id, assignmentId: assignment.assignmentId,
+      revision: successorSequence.revision, readyDigest: successorReadyDigest
+    });
+
+    const input = { assignmentId: assignment.assignmentId, train: 'v5.58.0' };
+    const context = { callerCoordinatorProjectId: coordinatorProject.id };
+    const first = cb.reconcileLegacyChunkBoundary(input, context);
+    assert.equal(first.ok, true, first.message);
+    assert.equal(first.receipt.state, cb.STATES.READY_AFTER_CLEAR);
+    assert.equal(first.receipt.chunkNumber, 1);
+    assert.equal(first.receipt.clearTargetSessionId, successor.id);
+    assert.equal(first.receipt.commitSha, 'b'.repeat(40));
+    assert.equal(first.receipt.verificationReceipt.legacyReconciliation.publicationId, publicationId);
+
+    const replay = cb.reconcileLegacyChunkBoundary(input, context);
+    assert.equal(replay.ok, true, replay.message);
+    assert.equal(replay.replay, true);
+    assert.equal(replay.receipt.receiptId, first.receipt.receiptId);
+  });
+
+  it('refuses narrative evidence and an incomplete successor boundary', () => {
+    assert.equal(
+      cb.reconcileLegacyChunkBoundary({ assignmentId: 'asg-1', train: 'v5.58.0', wrapSummary: 'complete' }).code,
+      'CHUNK_BOUNDARY_NARRATIVE_EVIDENCE_REFUSED'
+    );
+    assert.equal(
+      cb.reconcileLegacyChunkBoundary({ assignmentId: 'asg-missing', train: 'v5.58.0' }, { callerCoordinatorProjectId: project.id }).code,
+      'CHUNK_BOUNDARY_ASSIGNMENT_NOT_ACTIVE'
+    );
+    const incompleteCoordinatorDir = path.join(tmpDir, 'incomplete-coordinator');
+    fs.mkdirSync(incompleteCoordinatorDir);
+    const incompleteCoordinator = store.projects.create({ name: 'incomplete-coordinator', path: incompleteCoordinatorDir, engine: 'codex' });
+    const incompleteAssignment = controlState.create(
+      {
+        projectId: project.id, requestId: 'incomplete-target-check',
+        authority: { lifecycle: [`project:${incompleteCoordinator.id}`] }
+      },
+      { principal: 'operator', operatorProof: 'verified-session' }
+    ).assignment;
+    assert.equal(
+      cb.reconcileLegacyChunkBoundary(
+        { assignmentId: incompleteAssignment.assignmentId, train: 'v5.58.0' },
+        { callerCoordinatorProjectId: incompleteCoordinator.id }
+      ).code,
+      'CHUNK_BOUNDARY_SUCCESSOR_NOT_READY'
+    );
+    const unrelatedDir = path.join(tmpDir, 'unrelated-project');
+    fs.mkdirSync(unrelatedDir);
+    const unrelated = store.projects.create({ name: 'unrelated', path: unrelatedDir, engine: 'codex' });
+    const unrelatedAssignment = controlState.create(
+      { projectId: unrelated.id, requestId: 'unrelated-target-check', authority: {} },
+      { principal: 'operator', operatorProof: 'verified-session' }
+    ).assignment;
+    assert.equal(
+      cb.reconcileLegacyChunkBoundary(
+        { assignmentId: unrelatedAssignment.assignmentId, train: 'v5.58.0' },
+        { callerCoordinatorProjectId: project.id }
+      ).code,
+      'CHUNK_BOUNDARY_COORDINATOR_NOT_DELEGATED'
+    );
   });
 });
 

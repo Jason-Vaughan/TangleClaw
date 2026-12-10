@@ -69,6 +69,33 @@ describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sess
     assert.equal(r.status, 404);
   });
 
+  it('new reconcile route rejects a non-coordinator and then a missing or mismatched bound engine thread', async () => {
+    const route = '/api/tc/chunk-boundary/reconcile';
+    const headers = { ...binding.headers, 'content-type': 'application/json' };
+    const staleLaunch = await sendAs(server, 'POST', route, { assignmentId: 'asg-1', train: 'v5.67.0' }, {
+      ...headers, 'x-tangleclaw-launch-id': 'launch-spoofed'
+    });
+    assert.equal(staleLaunch.status, 403);
+    const noRole = await sendAs(server, 'POST', route, { assignmentId: 'asg-1', train: 'v5.67.0' }, headers);
+    assert.equal(noRole.status, 403);
+    assert.equal(noRole.data.code, 'CHUNK_BOUNDARY_COORDINATOR_REQUIRED');
+
+    store.coordinatorRoles.grant({
+      roleId: 'role-chunk-boundary-api-test', projectId: project.id,
+      role: 'project-manager', note: null, now: new Date().toISOString()
+    });
+    const missingThread = await sendAs(server, 'POST', route, { assignmentId: 'asg-1', train: 'v5.67.0' }, headers);
+    assert.equal(missingThread.status, 403);
+    assert.equal(missingThread.data.code, 'CHUNK_BOUNDARY_THREAD_MISMATCH');
+
+    const staleThread = await sendAs(server, 'POST', route, { assignmentId: 'asg-1', train: 'v5.67.0' }, {
+      ...headers, 'x-tangleclaw-engine-thread': 'thread-spoofed'
+    });
+    assert.equal(staleThread.status, 403);
+    assert.equal(staleThread.data.code, 'CHUNK_BOUNDARY_THREAD_MISMATCH');
+
+  });
+
   it('creates a receipt with projectId forced from the URL, ignoring a spoofed body value', async () => {
     const r = await sendAs(server, 'POST', `${base()}`, { ...body(), projectId: 999999 }, binding.headers);
     assert.equal(r.status, 201, JSON.stringify(r.data));

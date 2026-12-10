@@ -1293,6 +1293,40 @@ describe('the kaizen verb family (#3324)', () => {
   });
 });
 
+describe('the legacy chunk-boundary reconciliation verb', () => {
+  const noopCtx = { env: {}, argv: [], postJson: async () => { throw new Error('unexpected fetch'); } };
+  const verb = VERB_ROSTER.find((v) => v.id === 'chunk-boundary');
+
+  it('is declared and refuses malformed selectors before making a request', async () => {
+    assert.ok(verb);
+    assert.equal(verb.primed, false);
+    for (const argv of [[], ['nope'], ['reconcile'], ['reconcile', '--assignment', 'a'], ['reconcile', '--assignment', 'a', '--train', 'v1.2.3', '--evidence', 'story']]) {
+      const result = await verb.run({ ...noopCtx, argv });
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /usage: tc chunk-boundary reconcile/);
+    }
+  });
+
+  it('sends only assignment and train selectors, and reports a replay honestly', async () => {
+    const calls = [];
+    const result = await verb.run({
+      ...noopCtx,
+      argv: ['reconcile', '--train', 'v6.8.8', '--assignment', 'asg-3613'],
+      postJson: async (...args) => {
+        calls.push(args);
+        return {
+          replay: true, evidence: { publicationId: 'pub-1' },
+          receipt: { assignmentId: 'asg-3613', chunkNumber: 1, state: 'ready_after_clear', receiptId: 'cbr-1' }
+        };
+      }
+    });
+    assert.deepEqual(calls, [['/api/tc/chunk-boundary/reconcile', { assignmentId: 'asg-3613', train: 'v6.8.8' }]]);
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /already reconciled: ready_after_clear/);
+    assert.match(result.stdout, /pub-1/);
+  });
+});
+
 // #3533 — candidate submit already had --text-file; this adds --stdin
 // alongside it (never renamed, per the binding naming decision).
 describe('the candidate verb family: submit long-text ingestion (#3533)', () => {

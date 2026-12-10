@@ -26,6 +26,7 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 | `sessions`, `freshness` | Inspect the fleet and its checkout or launch-isolation state. |
 | `message` | Exchange and account for switchboard messages. |
 | `control` | Inspect or, with authority, change durable HOLD/STOP state. |
+| `chunk-boundary` | Reconcile a legacy completed wrap from durable handoff and successor READY evidence. |
 | `start` | Read and attest launch context; re-read it after a clear. |
 | `workload` | Report this session's work and clearance state. |
 | `decision` | Record, read and answer a durable interactive decision this lane is blocked on. |
@@ -230,6 +231,14 @@ Background: [control state](control-state.md).
 | `tc control release <assignment-id> <expected-generation> <reason-code> <hold-id...>` | With authority, releases named holds using the generation just observed. |
 | `tc control stop <assignment-id> <reason-code>` | With authority, permanently stops the assignment. A new assignment is required to work again. |
 
+## Chunk-boundary reconciliation
+
+Reconciles a legacy completed final wrap that predates chunk-boundary receipts. The server reads the target assignment, wrapped predecessor, published handoff and bound successor READY receipts from durable records. The caller must be an active coordinator with lifecycle authority delegated by the target assignment. Incomplete, unrelated or replay-conflicting evidence is refused.
+
+| Command | What it does |
+| --- | --- |
+| `tc chunk-boundary reconcile --assignment <assignment-id> --train <vX.Y.Z>` | Records the next completed chunk boundary when the target assignment's wrapped predecessor has a digest-matched complete final handoff consumed by its READY successor. Prints the receipt and publication IDs; API refusals are reported as failures. |
+
 ## Launch onboarding and re-entry
 
 | Command | What it does |
@@ -345,4 +354,3 @@ Never turn a refusal into permission by improvising around `tc`. Report the exac
 ## Keeping this page true
 
 The roster behind `tc --help` is the executable truth. A change that adds, removes or alters a `tc` verb or subcommand updates this page in the same change.
-
