@@ -451,6 +451,16 @@ describe('tmux', () => {
       const confirmed = execSync(`tmux show-option -t ${session} history-limit`, { encoding: 'utf8' }).trim();
       assert.match(confirmed, /\b100000\b/,
         `history-limit did not take effect on this tmux (got "${confirmed}") — the fixture below assumes it did`);
+      // `man tmux`: "This setting applies only to new windows - existing
+      // window histories are not resized and retain the limit at the point
+      // they were created." `createSession`'s window was created with
+      // whatever history-limit was in effect before the `set-option` call
+      // above (tmux's own default of 2000 wherever nothing has raised it,
+      // e.g. a CI runner with no ~/.tmux.conf) — the readback above confirms
+      // the SESSION option changed, not that THIS window's own history
+      // buffer did. Recreate the window now that the option is raised, so
+      // the pane the fixture actually fills is new enough to inherit it.
+      execSync(`tmux new-window -t ${session}:0 -k 'exec bash'`);
 
       tmux.sendKeys(session,
         `awk 'BEGIN{for(i=1;i<=${lineCount};i++) printf "%0100d\\n", i; print "CAPTURE_MARKER_3628"}'`);
