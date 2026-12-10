@@ -41,40 +41,6 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
-## 2026-12-10 — v6 sidebar quick-action popover, and a repeat SSOT Docs deep link honored again (v6.8.8 Wave 1, Lane E)
-
-<!-- prawduct: type=added | scope=v688-w1e-3606-3625 -->
-
-- Added #3606: clicking a fleet member's sidebar status-indicator cluster (the engine/model
-  badge, plus the adjacent Medusa link icon -- wrapped together rather than the badge alone, a
-  disclosed narrowing to avoid colliding with `test/v6-b1-shell-04.test.js`'s own frozen exact-
-  adjacency assertion on the indicators span) opens a compact quick-action popover anchored to
-  that row: Start while offline; Wrap (Automated), Wrap & Relaunch, Kill & Relaunch and a 2-step
-  confirmed Kill while live; the existing #3153 engine/model switch either way. Every mutating
-  lifecycle call (`POST .../wrap`, `DELETE`, the existing `POST .../switch-model`/`POST
-  /api/sessions/:project`) carries an operator-proof header; structured server refusals
-  (`WRAP_IN_PROGRESS`, `STRANDED_WRAPS`, a missing/refused action) surface inline in the popover
-  rather than failing silently. "Wrap & Relaunch" polls `GET .../wrap/status` client-side until
-  the pipeline settles before relaunching -- there is no server-side combined route, and this
-  car's file scope is UI-only (`public/v6-shell.js`/`public/v6-ssot-charter-view.js`/
-  `public/v6-shell.css`), so no server change was possible or made.
-- Fixed #3625 (v6.8.7 Gate 4 FAIL, Kaizen `21644a60`): the SSOT Docs tab's own
-  `tcV6AttachSsotViewListeners` wiring moved from `renderSsotDocsPanel` (called only on an
-  explicit load/navigate) into the shell's generic `wireWorkspacePanel('docs')` post-repaint pass
-  (via a new controller-registered `setWorkspacePanelWireHook`), so the 4-second live poll's full
-  `render()` replacing `#v6WorkspacePanel` no longer leaves `.v6-ssot-index-link`/
-  `.v6-ssot-publish-btn` dead. A repeat `&doc=<docId>` deep link to a project Docs was already
-  opened for in this tab now wins over the remembered selection again, on every visit, not only
-  the first (the `!ssotActiveDocIdByProject.has(project.id)` guard that silently dropped it is
-  gone) -- this load only ever runs from an actual route navigation naming `&doc=`, never from
-  the poll, so there is no route to fight.
-- New test file `test/v6-sidebar-model-actions.test.js` (registered in `test/tiers.json`/
-  `.testament.toml`, small tier); both `test/v6-ssot-workspace-tab.test.js`'s own harness and
-  `test/v6-b1-shell-04.test.js` (frozen, untouched, re-verified green) gained coverage for the
-  above. Known gap, left to this PR's required isolated browser check: `Escape` dismissing the
-  popover and real `stopPropagation` bubbling are both outside what `test/_mini-dom.js`'s
-  `dispatch(type)` can exercise honestly.
-
 ## 2026-12-05 — native SSOT document repository tab and publishing, Car V687-HF-B
 
 <!-- prawduct: type=added | scope=v687-hf-b -->
