@@ -442,8 +442,23 @@ describe('tmux', () => {
     function fillPane(session, lineCount) {
       tmux.sendKeys(session,
         `awk 'BEGIN{for(i=1;i<=${lineCount};i++) printf "%0100d\\n", i; print "CAPTURE_MARKER_3628"}'`);
+      // Polled, not a fixed sleep: a fixed wait tuned on one machine is a
+      // guess about how fast a DIFFERENT machine's `awk` generates 45,000+
+      // lines, and a remote runner slower than this one would catch the
+      // fixture mid-generation — exactly the flake class this repo's own
+      // learnings warn about for timing-based waits. `{ lines: 1 }` is a
+      // cheap, non-`full` capture, so polling never itself exercises the
+      // maxBuffer behavior under test.
       const { execSync } = require('node:child_process');
-      execSync('sleep 2');
+      const deadline = Date.now() + 15000;
+      for (;;) {
+        const last = tmux.capturePane(session, { lines: 1 }).lines.join('\n');
+        if (last.includes('CAPTURE_MARKER_3628')) return;
+        if (Date.now() >= deadline) {
+          assert.fail(`timed out after 15s waiting for the fixture to finish generating ${lineCount} lines; last line: ${last}`);
+        }
+        execSync('sleep 0.1');
+      }
     }
 
     it('captures a >1 MiB pane cleanly under the raised default — no truncation', () => {
