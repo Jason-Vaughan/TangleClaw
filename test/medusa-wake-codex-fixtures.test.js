@@ -1192,6 +1192,99 @@ describe('the known-unsafe list is one opening screen with nothing to refuse it,
         );
       });
     });
+
+    // #3630, PRR-A+B convergent BLOCKING: two more paths return a
+    // synthesized `unknown` to the CALLER without ever writing it into
+    // `st.engineActivity` itself -- the stored entry stays whatever it was
+    // (possibly `idle`) through the whole gap, so the next real `idle`
+    // resolution sees that stale `previous.state === 'idle'` and wrongly
+    // preserves `st.engineIdleSince` across it, same root cause as the
+    // `unknown`-answer case above, one layer lower.
+    it(`codex-cli ${cliVersion}: #3630 PRR-A/B -- a channel-lookup failure (openChannel/launchSequence throw) longer than TURN_IN_FLIGHT_STALE_AFTER_MS does not let the stale escape fire on recovery`, async () => {
+      await withGate(async () => {
+        const world = { clock: 1_000_000, injected: 0, holds: [], reads: 0 };
+        const s = installSeams(world, {
+          pane: () => pane.lines,
+          channelOpen: true,
+          observe: () => Promise.resolve({ ...IDLE, version: cliVersion }),
+          onDelivery: (entry) => {
+            if (entry.outcome !== 'skipped') return;
+            if (world.holds[world.holds.length - 1] !== entry.skipReason) world.holds.push(entry.skipReason);
+          },
+          onInject: () => { world.injected += 1; }
+        });
+        const realOpenChannel = s.openChannel;
+        const failTicks = Math.ceil(wake.TURN_IN_FLIGHT_STALE_AFTER_MS / INTERVAL_MS) + 2;
+        let tick = 0;
+        s.openChannel = (...args) => {
+          if (tick > 0 && tick <= failTicks) throw new Error('simulated channel lookup failure');
+          return realOpenChannel(...args);
+        };
+        const totalTicks = 1 + failTicks + 1 + SETTLED_TICKS;
+        for (let i = 0; i < totalTicks; i++) {
+          tick = i;
+          s.tick();
+          world.clock += ANSWER_LAG_MS;
+          await settle();
+          world.clock += INTERVAL_MS - ANSWER_LAG_MS;
+        }
+        // Recovery's first idle read must still be held -- the settling
+        // hold (and the full 5-minute known-idle streak the stale escape
+        // needs) restarts from the recovery, never from before the gap.
+        assert.equal(world.injected, 0, `no nudge until a fresh settling + idle streak elapses after recovery: ${world.holds}`);
+        assert.ok(
+          world.holds.includes('pane-turn-in-flight') || world.holds.includes('engine-thread-settling') || world.holds.includes('engine-thread-unknown'),
+          `held through the failure and on recovery, never excused on the gap's elapsed time alone: ${world.holds}`
+        );
+      });
+    });
+
+    it(`codex-cli ${cliVersion}: #3630 PRR-A -- an expired cached observation (observation-stale) longer than TURN_IN_FLIGHT_STALE_AFTER_MS does not let the stale escape fire on recovery`, async () => {
+      await withGate(async () => {
+        const world = { clock: 1_000_000, injected: 0, holds: [], reads: 0 };
+        let resolveHang;
+        const hang = new Promise((resolve) => { resolveHang = resolve; });
+        let reads = 0;
+        const s = installSeams(world, {
+          pane: () => pane.lines,
+          channelOpen: true,
+          observe: () => {
+            reads += 1;
+            // The first read settles idle immediately, establishing the
+            // baseline this test tries to wrongly preserve. Every read
+            // after that hangs -- `engineActivityInFlight` stays set, so
+            // no further read is even attempted until this one resolves,
+            // forcing every tick in between through the synchronous
+            // `observation-stale` staleness check this fix covers.
+            return reads === 1 ? Promise.resolve({ ...IDLE, version: cliVersion }) : hang;
+          },
+          onDelivery: (entry) => {
+            if (entry.outcome !== 'skipped') return;
+            if (world.holds[world.holds.length - 1] !== entry.skipReason) world.holds.push(entry.skipReason);
+          },
+          onInject: () => { world.injected += 1; }
+        });
+        const staleTicks = Math.ceil(wake.TURN_IN_FLIGHT_STALE_AFTER_MS / INTERVAL_MS) + 2;
+        for (let i = 0; i < staleTicks; i++) {
+          s.tick();
+          world.clock += ANSWER_LAG_MS;
+          await settle();
+          world.clock += INTERVAL_MS - ANSWER_LAG_MS;
+        }
+        resolveHang({ ...IDLE, version: cliVersion });
+        for (let i = 0; i < 1 + SETTLED_TICKS; i++) {
+          s.tick();
+          world.clock += ANSWER_LAG_MS;
+          await settle();
+          world.clock += INTERVAL_MS - ANSWER_LAG_MS;
+        }
+        assert.equal(world.injected, 0, `no nudge until a fresh settling + idle streak elapses after recovery: ${world.holds}`);
+        assert.ok(
+          world.holds.includes('pane-turn-in-flight') || world.holds.includes('engine-thread-settling') || world.holds.includes('engine-thread-unknown'),
+          `held through the stale gap and on recovery, never excused on the gap's elapsed time alone: ${world.holds}`
+        );
+      });
+    });
   }
 
   it('no listed version is one the profile verifies, so no session of it has a channel to answer idle', () => {
