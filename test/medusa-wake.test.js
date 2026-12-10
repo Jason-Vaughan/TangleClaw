@@ -3520,6 +3520,125 @@ describe('medusa-wake — verdictFor exposes per-session hold reason for the pro
   });
 });
 
+describe('medusa-wake — _notAtRestDiagnostic (#3536 item 2)', () => {
+  it('reports a non-empty idle region as declared-marker, non-blank, with real row counts', () => {
+    const d = wake._notAtRestDiagnostic(AG_DIALOG_PANE, { idleMarker: '? for shortcuts' }, false);
+    assert.deepEqual(d, {
+      idleMarkerDeclared: true, idleRowCount: 1, busyRowCount: 1, idleRegionBlank: false, engineIdle: false
+    });
+  });
+
+  it('reports idleRegionBlank when the chrome region came up structurally empty (a capture/geometry anomaly, not a real busy/idle verdict)', () => {
+    const noTrailingChrome = ['> something', '─────────────────────'];
+    const d = wake._notAtRestDiagnostic(noTrailingChrome, { idleMarker: '? for shortcuts' }, false);
+    assert.equal(d.idleRowCount, 0);
+    assert.equal(d.busyRowCount, 0);
+    assert.equal(d.idleRegionBlank, true);
+  });
+
+  it('reports idleMarkerDeclared false for a profile with no idleMarker (null or missing)', () => {
+    assert.equal(wake._notAtRestDiagnostic(AG_DIALOG_PANE, { idleMarker: null }, false).idleMarkerDeclared, false);
+    assert.equal(wake._notAtRestDiagnostic(AG_DIALOG_PANE, {}, false).idleMarkerDeclared, false);
+  });
+
+  it('carries engineIdle through unchanged, whatever its value', () => {
+    assert.equal(wake._notAtRestDiagnostic(AG_DIALOG_PANE, { idleMarker: '? for shortcuts' }, true).engineIdle, true);
+    assert.equal(wake._notAtRestDiagnostic(AG_DIALOG_PANE, { idleMarker: '? for shortcuts' }, false).engineIdle, false);
+  });
+
+  it('never includes the pane\'s own text -- only counts, booleans, and the engineIdle flag', () => {
+    const d = wake._notAtRestDiagnostic(AG_DIALOG_PANE, { idleMarker: '? for shortcuts' }, false);
+    const serialized = JSON.stringify(d);
+    for (const row of AG_DIALOG_PANE) {
+      if (row.trim()) assert.doesNotMatch(serialized, new RegExp(row.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    }
+  });
+});
+
+describe('medusa-wake — structured pane-not-at-rest diagnostic logging at the skip site (#3536 item 2)', () => {
+  afterEach(() => wake.stop());
+
+  /** Capture info-level (and above) log lines for the duration of `fn`. */
+  function captureInfo(fn) {
+    const logger = require('../lib/logger');
+    const lines = [];
+    logger.setLevel('info');
+    logger.setConsoleStream({ write: (line) => lines.push(line) });
+    try { fn(); } finally {
+      logger.setConsoleStream(null);
+      logger.setLevel('error');
+    }
+    return lines;
+  }
+
+  it('logs exactly one structured diagnostic line when an antigravity session skips as pane-not-at-rest', () => {
+    installWorld({ sessions: [antigravitySession(1)], pane: AG_DIALOG_PANE });
+    const lines = captureInfo(() => { wake._internal.tick(); });
+    const diag = lines.filter((l) => l.includes('pane-not-at-rest diagnostic'));
+    assert.equal(diag.length, 1, lines.join(''));
+    assert.match(diag[0], /idleMarkerDeclared.*true/);
+    assert.match(diag[0], /idleRowCount.*1/);
+    assert.match(diag[0], /engineId.*antigravity/);
+    assert.match(diag[0], /isMaster.*false/);
+    assert.doesNotMatch(diag[0], /Apply this change/, 'never logs the pane\'s own text');
+  });
+
+  it('does not log the diagnostic for a session that is at-rest, busy, or holds typed input', () => {
+    for (const pane of [AG_IDLE_PANE, AG_BUSY_PANE, AG_TYPING_PANE]) {
+      installWorld({ sessions: [antigravitySession(1)], pane });
+      const lines = captureInfo(() => { wake._internal.tick(); });
+      assert.equal(lines.filter((l) => l.includes('pane-not-at-rest diagnostic')).length, 0, `pane=${JSON.stringify(pane)}: ${lines.join('')}`);
+      wake.stop();
+    }
+  });
+
+  it('logs the diagnostic only once per distinct signature -- a long stall ticking repeatedly with the same cause does not spam the log', () => {
+    installWorld({ sessions: [antigravitySession(1)], pane: AG_DIALOG_PANE });
+    const lines = captureInfo(() => {
+      wake._internal.tick();
+      wake._internal.tick();
+      wake._internal.tick();
+    });
+    assert.equal(lines.filter((l) => l.includes('pane-not-at-rest diagnostic')).length, 1, lines.join(''));
+  });
+
+  it('logs again once the diagnostic signature actually changes', () => {
+    const world = installWorld({ sessions: [antigravitySession(1)], pane: AG_DIALOG_PANE });
+    const lines = captureInfo(() => {
+      wake._internal.tick();
+      // A structurally different not-at-rest cause: the chrome region comes
+      // up empty rather than present-but-mismatched -- a different signature.
+      world.pane = ['> something', '─────────────────────'];
+      wake._internal.tick();
+    });
+    assert.equal(lines.filter((l) => l.includes('pane-not-at-rest diagnostic')).length, 2, lines.join(''));
+  });
+
+  it('logs again once the session leaves and returns to pane-not-at-rest -- the dedup resets on any other reason in between', () => {
+    const world = installWorld({ sessions: [antigravitySession(1)], pane: AG_DIALOG_PANE });
+    const lines = captureInfo(() => {
+      wake._internal.tick();
+      world.pane = AG_BUSY_PANE; // a different reason (turn-in-flight) in between
+      wake._internal.tick();
+      world.pane = AG_DIALOG_PANE; // back to the identical not-at-rest cause
+      wake._internal.tick();
+    });
+    assert.equal(lines.filter((l) => l.includes('pane-not-at-rest diagnostic')).length, 2, lines.join(''));
+  });
+
+  it('reports isMaster: true for the Project Master session', () => {
+    installWorld({
+      sessions: [],
+      masterRecord: { id: 'master', isMaster: true, name: 'Project Master', tmuxSession: 'tangleclaw-master', engineId: 'antigravity', sessionMode: 'tmux', status: 'active', medusaWake: true, apiBase: '/api/master/medusa' },
+      pane: AG_DIALOG_PANE
+    });
+    const lines = captureInfo(() => { wake._internal.tick(); });
+    const diag = lines.filter((l) => l.includes('pane-not-at-rest diagnostic'));
+    assert.equal(diag.length, 1, lines.join(''));
+    assert.match(diag[0], /isMaster.*true/);
+  });
+});
+
 /*
  * `lib/medusa-send.js#sendTracked` (#1839, #3155) -- the one path a
  * switchboard send takes. Folded in here (R3, #3155/P46) rather than kept as
