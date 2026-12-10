@@ -231,7 +231,7 @@ Background: [control state](control-state.md).
 | `tc control release <assignment-id> <expected-generation> <reason-code> <hold-id...>` | With authority, releases named holds using the generation just observed. |
 | `tc control stop <assignment-id> <reason-code>` | With authority, permanently stops the assignment. A new assignment is required to work again. |
 
-## Chunk-boundary reconciliation
+### Chunk-boundary reconciliation
 
 Reconciles a legacy completed final wrap that predates chunk-boundary receipts. The server reads the target assignment, wrapped predecessor, published handoff and bound successor READY receipts from durable records. The caller must be an active coordinator with lifecycle authority delegated by the target assignment. Incomplete, unrelated or replay-conflicting evidence is refused.
 
