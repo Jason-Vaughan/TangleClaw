@@ -294,3 +294,96 @@ describe('project-config — Aider block consistency (#3436, PRR-A B1)', () => {
     assert.equal(projectConfig.aiderSettingsConsistencyProblem(both), null);
   });
 });
+
+describe('project-config — lifecyclePolicy (#3604, Charter R2.8, Architect Ruling A3604-1)', () => {
+  it('defaults to null, and carries no enabled key: the policy is default-enforced, never a per-project opt-out', () => {
+    assert.equal(projectConfig.DEFAULT_PROJECT_CONFIG.lifecyclePolicy, null);
+    assert.ok(!Object.prototype.hasOwnProperty.call(projectConfig.LIFECYCLE_POLICY_DEFAULTS, 'enabled'));
+  });
+
+  it('missing or null resolves to the enforced defaults with no warnings', () => {
+    const missing = projectConfig.resolveLifecyclePolicy({});
+    const nullBlock = projectConfig.resolveLifecyclePolicy({ lifecyclePolicy: null });
+    const noConfigAtAll = projectConfig.resolveLifecyclePolicy(null);
+    for (const out of [missing, nullBlock, noConfigAtAll]) {
+      assert.equal(out.roleRefreshIntervalMinutes, 480);
+      assert.equal(out.roleRefreshIntervalMs, 480 * 60_000);
+      assert.equal(out.lowContextRemainingPct, 12);
+      assert.equal(out.deferralMaxMinutes, 60);
+      assert.equal(out.deferralMaxMs, 60 * 60_000);
+      assert.deepEqual(out.warnings, []);
+      assert.deepEqual(out.sources, {
+        roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default'
+      });
+    }
+  });
+
+  it('accepts a valid override for every setting', () => {
+    const out = projectConfig.resolveLifecyclePolicy({
+      lifecyclePolicy: { roleRefreshIntervalMinutes: 120, lowContextRemainingPct: 20, deferralMaxMinutes: 30 }
+    });
+    assert.equal(out.roleRefreshIntervalMinutes, 120);
+    assert.equal(out.roleRefreshIntervalMs, 120 * 60_000);
+    assert.equal(out.lowContextRemainingPct, 20);
+    assert.equal(out.deferralMaxMinutes, 30);
+    assert.equal(out.deferralMaxMs, 30 * 60_000);
+    assert.deepEqual(out.warnings, []);
+    assert.deepEqual(out.sources, {
+      roleRefreshIntervalMinutes: 'lifecyclePolicy', lowContextRemainingPct: 'lifecyclePolicy', deferralMaxMinutes: 'lifecyclePolicy'
+    });
+  });
+
+  it('a block that is not a plain object is ignored whole, falling back to every default', () => {
+    for (const bad of ['nope', 42, true, ['array'], undefined]) {
+      if (bad === undefined) continue; // undefined already covered by the missing-key case
+      const out = projectConfig.resolveLifecyclePolicy({ lifecyclePolicy: bad });
+      assert.equal(out.roleRefreshIntervalMinutes, 480);
+      assert.equal(out.lowContextRemainingPct, 12);
+      assert.equal(out.deferralMaxMinutes, 60);
+      assert.equal(out.warnings.length, 1);
+      assert.match(out.warnings[0], /is not an object; using the enforced defaults/);
+    }
+  });
+
+  it('an out-of-range or wrong-type value for one setting falls back to that setting default only, never disabling the rest', () => {
+    const out = projectConfig.resolveLifecyclePolicy({
+      lifecyclePolicy: { roleRefreshIntervalMinutes: 999999, lowContextRemainingPct: 20, deferralMaxMinutes: 'soon' }
+    });
+    assert.equal(out.roleRefreshIntervalMinutes, 480, 'out of range falls back to default');
+    assert.equal(out.sources.roleRefreshIntervalMinutes, 'invalid');
+    assert.equal(out.lowContextRemainingPct, 20, 'the valid sibling setting is unaffected');
+    assert.equal(out.deferralMaxMinutes, 60, 'wrong type falls back to default');
+    assert.equal(out.sources.deferralMaxMinutes, 'invalid');
+    assert.equal(out.warnings.length, 2);
+    assert.match(out.warnings.join(' '), /999999/, 'a number is safe to show verbatim (no control characters)');
+    assert.doesNotMatch(out.warnings.join(' '), /soon/, 'a string value is described, never quoted verbatim, since it may carry control characters');
+  });
+
+  it('an unknown key is ignored and warned about, without affecting any recognized setting', () => {
+    const out = projectConfig.resolveLifecyclePolicy({
+      lifecyclePolicy: { roleRefreshIntervalMinutes: 90, notARealSetting: true }
+    });
+    assert.equal(out.roleRefreshIntervalMinutes, 90);
+    assert.ok(out.warnings.some((w) => /not a setting and is ignored/.test(w)));
+  });
+
+  it('a prototype-polluting shape resolves fail-safe to the enforced defaults and never touches Object.prototype', () => {
+    const hostile = JSON.parse('{"lifecyclePolicy": {"__proto__": {"polluted": true}, "constructor": {"prototype": {"polluted": true}}}}');
+    const out = projectConfig.resolveLifecyclePolicy(hostile);
+    assert.equal(out.roleRefreshIntervalMinutes, 480);
+    assert.equal(out.lowContextRemainingPct, 12);
+    assert.equal(out.deferralMaxMinutes, 60);
+    assert.equal(({}).polluted, undefined, 'Object.prototype must be untouched');
+    assert.equal(Object.getPrototypeOf({}), Object.prototype, 'the global prototype chain must be untouched');
+  });
+
+  it('lifecyclePolicyProblem names each setting individually', () => {
+    assert.equal(projectConfig.lifecyclePolicyProblem('roleRefreshIntervalMinutes', 480), null);
+    assert.match(projectConfig.lifecyclePolicyProblem('roleRefreshIntervalMinutes', 0), /between 30 and 10080/);
+    assert.equal(projectConfig.lifecyclePolicyProblem('lowContextRemainingPct', 12), null);
+    assert.match(projectConfig.lifecyclePolicyProblem('lowContextRemainingPct', 99), /between 1 and 50/);
+    assert.equal(projectConfig.lifecyclePolicyProblem('deferralMaxMinutes', 60), null);
+    assert.match(projectConfig.lifecyclePolicyProblem('deferralMaxMinutes', 2), /between 5 and 1440/);
+    assert.match(projectConfig.lifecyclePolicyProblem('somethingElse', 1), /is not a lifecyclePolicy setting/);
+  });
+});

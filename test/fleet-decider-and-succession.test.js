@@ -81,11 +81,10 @@ function detailOf(row) {
 }
 
 describe('fleet_governance table (schema v87)', () => {
-  it('a fresh store is at v87 with the table, and its CHECKs refuse a repeated decider and non-array rules', (t) => {
+  it('a fresh store is at the current schema version with the table, and its CHECKs refuse a repeated decider and non-array rules', (t) => {
     freshStore();
     t.after(cleanup);
-    assert.equal(store.CURRENT_SCHEMA_VERSION, 87);
-    assert.equal(store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 87);
+    assert.equal(store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v, store.CURRENT_SCHEMA_VERSION);
     const { groupId, ids } = fleet(2);
     const insert = (cols, vals) => store.getDb().prepare(
       `INSERT INTO fleet_governance (group_id, updated_by, ${cols.join(', ')}) VALUES (?, 'op', ${cols.map(() => '?').join(', ')})`
@@ -113,11 +112,11 @@ describe('fleet_governance table (schema v87)', () => {
   const TAMPERED = 'DROP TABLE fleet_governance; CREATE TABLE fleet_governance (group_id TEXT PRIMARY KEY, updated_by TEXT)';
 
   for (const path of ['upgrade', 'fresh']) {
-    it(`${path} path: the table is laid down with its constraints and the store is stamped v87`, (t) => {
+    it(`${path} path: the table is laid down with its constraints and the store is stamped at the current schema version`, (t) => {
       freshStore();
       t.after(cleanup);
       reopenAs(path, 'DROP TABLE fleet_governance');
-      assert.equal(store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 87);
+      assert.equal(store.getDb().prepare('SELECT MAX(version) AS v FROM schema_version').get().v, store.CURRENT_SCHEMA_VERSION);
       const { groupId, ids } = fleet(1);
       assert.throws(() => store.getDb().prepare(
         "INSERT INTO fleet_governance (group_id, updated_by, primary_decider_project_id, backup_1_project_id) VALUES (?, 'op', ?, ?)"

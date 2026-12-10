@@ -442,6 +442,112 @@ describe('composed workload on the routes (ADR 0020 §6, §7, §10)', () => {
       assert.equal((await lane(b.sessionId)).nudge, null);
     });
   });
+
+  describe('the reconciliation disposition (#3604 item 4)', () => {
+    const HOUR = 3_600_000;
+    const pastReceipt = (b, project, atMs, state = 'working', clearance = 'do-not-clear') => store.workloadReceipts.append({
+      project_id: project.id, session_id: b.sessionId, launch_id: b.launchId, assignment_id: null,
+      state, clearance, summary: 'old work', wait_kind: null, wait_detail: null,
+      refs_json: '{"issues":[],"prs":[],"tasks":[]}', branch: null, head_sha: null, source: 'tc-cli',
+      received_at: new Date(atMs).toISOString()
+    }, { minIntervalMs: 0, nowMs: atMs }).row;
+    const fact = (b, project, row, fields, atMs) => store.workloadNudgeFacts.record({
+      project_id: project.id, session_id: b.sessionId, launch_id: b.launchId, receipt_id: row.receipt_id,
+      created_at: new Date(atMs).toISOString(), ...fields
+    });
+    let exchangeSeq = 0;
+    const exchange = (x) => {
+      exchangeSeq += 1;
+      const id = `mx_recon_${exchangeSeq}`;
+      store.medusaExchanges.insert({
+        exchange_id: id, request_id: id, hub_id: `hub-${id}`, origin: 'send', tracking: 'tracked', priority: 'normal',
+        reply_required: false, created_at: new Date().toISOString(), state: 'delivered',
+        recipient_workspace_id: 'ws-elsewhere', ...x
+      });
+      return id;
+    };
+    const setCoordinator = (project, name) => {
+      const cfg = store.projectConfig.load(project.path);
+      cfg.workloadNudge = { ...(cfg.workloadNudge || {}), coordinatorProject: name };
+      store.projectConfig.save(project.path, cfg);
+    };
+
+    it('a clean complete/safe-to-clear lane with no open exchange is finalize-safely', async () => {
+      const b = bindProject(mkProject('recon-clean'));
+      await assertReceipt(b, { schema: 'tc.workload/1', state: 'complete', clearance: 'safe-to-clear', summary: 'done' });
+      engineBySession.set(b.sessionId, 'at-rest');
+      const l = await lane(b.sessionId);
+      assert.equal(l.reconciliation.code, 'finalize-safely');
+      assert.equal(l.reconciliation.owner, null);
+    });
+
+    it('complete/safe-to-clear still owing an open exchange is blocked-with-owner, not finalize-safely', async () => {
+      const project = mkProject('recon-owed');
+      const b = bindProject(project);
+      setCoordinator(project, 'recon-owed-coordinator');
+      await assertReceipt(b, { schema: 'tc.workload/1', state: 'complete', clearance: 'safe-to-clear', summary: 'done' });
+      exchange({ sender_project_id: project.id, sender_session_id: String(b.sessionId), reply_required: true });
+      engineBySession.set(b.sessionId, 'at-rest');
+      const l = await lane(b.sessionId);
+      assert.equal(l.reconciliation.code, 'blocked-with-owner');
+      assert.equal(l.reconciliation.owner, 'recon-owed-coordinator');
+    });
+
+    it('an active lane whose stale working/do-not-clear receipt was escalated is blocked-with-owner', async () => {
+      const coordinator = mkProject('recon-coordinator');
+      const project = mkProject('recon-escalated');
+      const b = bindProject(project);
+      const row = pastReceipt(b, project, Date.now() - 2 * HOUR);
+      fact(b, project, row, { kind: 'nudged', code: 'nudged' }, Date.now() - 14 * 60_000);
+      fact(b, project, row, { kind: 'escalated', route: 'coordinator', target_project_id: coordinator.id, code: 'escalated' }, Date.now() - 4 * 60_000);
+      engineBySession.set(b.sessionId, 'at-rest');
+      const l = await lane(b.sessionId);
+      assert.equal(l.reconciliation.code, 'blocked-with-owner');
+      assert.equal(l.reconciliation.owner, 'recon-coordinator');
+    });
+
+    it('a held working/do-not-clear lane is blocked-with-owner even with no escalation yet', async () => {
+      const proj = mkProject('recon-held');
+      const b = bindProject(proj);
+      await assertReceipt(b, { schema: 'tc.workload/1', state: 'working', clearance: 'do-not-clear', summary: 'mid-chunk' });
+      engineBySession.set(b.sessionId, 'at-rest');
+      store.control.insertAssignment({
+        assignment_id: 'asg-recon-held', project_id: proj.id, issue_ref: null, authority_json: '{}',
+        bound_session_id: b.sessionId, bound_launch_id: b.launchId, state: 'held', state_generation: 2,
+        created_by_kind: 'operator'
+      });
+      const l = await lane(b.sessionId);
+      assert.equal(l.reconciliation.code, 'blocked-with-owner');
+    });
+
+    it('a stopped session with a preserved working/do-not-clear receipt is preserve-and-replace, never cleared', () => {
+      const project = mkProject('recon-stopped');
+      const b = bindProject(project);
+      setCoordinator(project, 'recon-coordinator-2');
+      pastReceipt(b, project, Date.now() - 10 * 60_000);
+      store.sessions.kill(b.sessionId, 'test: simulate a stopped engine with preserved work');
+      const session = store.sessions.get(b.sessionId);
+      const { lane: composedLane } = require('../lib/workload-fleet')
+        .laneContext(session, { observer: { get: () => ({ activity: 'unknown', reason: 'ended', observedAt: null, ageSeconds: null }) }, projectName: project.name });
+      assert.equal(composedLane.reconciliation.code, 'preserve-and-replace');
+      assert.equal(composedLane.reconciliation.owner, 'recon-coordinator-2');
+    });
+
+    it('an active, unheld, unescalated working lane has no reconciliation disposition', async () => {
+      const b = bindProject(mkProject('recon-ordinary'));
+      await assertReceipt(b, { schema: 'tc.workload/1', state: 'working', clearance: 'do-not-clear', summary: 'mid-chunk' });
+      engineBySession.set(b.sessionId, 'busy');
+      const l = await lane(b.sessionId);
+      assert.equal(l.reconciliation, null);
+    });
+
+    it('a lane with no receipt has no reconciliation disposition', async () => {
+      const b = bindProject(mkProject('recon-none'));
+      engineBySession.set(b.sessionId, 'at-rest');
+      const l = await lane(b.sessionId);
+      assert.equal(l.reconciliation, null);
+    });
+  });
 });
 
 describe('a wrap of this session started after the receipt supersedes it (ADR 0020 §4)', () => {
@@ -477,5 +583,64 @@ describe('a wrap of this session started after the receipt supersedes it (ADR 00
       store.control.getOpenForProject = realOpen;
       store.workloadReceipts.activeNarrowing = realNarrow;
     }
+  });
+});
+
+describe('evaluateFleetLifecycleGate (#3604 item 7 / AC7)', () => {
+  const workloadFleet = require('../lib/workload-fleet');
+  const workloadNudge = require('../lib/workload-nudge');
+
+  /** A minimal already-composed lane, as `laneFor` would shape one, with only the two fields this gate reads. */
+  const lane = ({ reconciliation = null, refreshFenced = false } = {}) => ({ reconciliation, refreshFenced });
+
+  it('passes on an empty fleet', () => {
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate([]), { passed: true, blocking: [] });
+  });
+
+  it('passes when every lane has no reconciliation disposition and no open fence', () => {
+    const lanes = [{ project: 'a', lane: lane() }, { project: 'b', lane: lane({ reconciliation: { code: workloadNudge.RECONCILIATION.FINALIZE_SAFELY } }) }];
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate(lanes), { passed: true, blocking: [] });
+  });
+
+  it('blocks on a lane reading blocked-with-owner, naming the project and its nextAction', () => {
+    const lanes = [{
+      project: 'stuck-lane',
+      lane: lane({ reconciliation: { code: workloadNudge.RECONCILIATION.BLOCKED_WITH_OWNER, owner: 'coord', nextAction: 'held or stopped by its control assignment; its owner must release or resolve the hold' } })
+    }];
+    const result = workloadFleet.evaluateFleetLifecycleGate(lanes);
+    assert.equal(result.passed, false);
+    assert.equal(result.blocking.length, 1);
+    assert.equal(result.blocking[0].project, 'stuck-lane');
+    assert.match(result.blocking[0].reason, /blocked-with-owner/);
+    assert.match(result.blocking[0].reason, /release or resolve the hold/);
+  });
+
+  it('blocks on an open governed-refresh fence with no reconciliation disposition at all', () => {
+    const lanes = [{ project: 'fenced-lane', lane: lane({ refreshFenced: true }) }];
+    const result = workloadFleet.evaluateFleetLifecycleGate(lanes);
+    assert.equal(result.passed, false);
+    assert.equal(result.blocking[0].project, 'fenced-lane');
+    assert.match(result.blocking[0].reason, /governed-refresh fence/);
+  });
+
+  it('does NOT block on preserve-and-replace -- AC6 only requires it preserved, not that completion wait for the replacement', () => {
+    const lanes = [{ project: 'replacing-lane', lane: lane({ reconciliation: { code: workloadNudge.RECONCILIATION.PRESERVE_AND_REPLACE, owner: 'coord', nextAction: 'route to governed continuity replacement' } }) }];
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate(lanes), { passed: true, blocking: [] });
+  });
+
+  it('collects every blocking lane across the whole fleet, not just the first', () => {
+    const lanes = [
+      { project: 'ok-lane', lane: lane() },
+      { project: 'blocked-1', lane: lane({ reconciliation: { code: workloadNudge.RECONCILIATION.BLOCKED_WITH_OWNER, nextAction: 'x' } }) },
+      { project: 'blocked-2', lane: lane({ refreshFenced: true }) }
+    ];
+    const result = workloadFleet.evaluateFleetLifecycleGate(lanes);
+    assert.equal(result.passed, false);
+    assert.deepEqual(result.blocking.map((b) => b.project).sort(), ['blocked-1', 'blocked-2']);
+  });
+
+  it('tolerates malformed input rather than throwing', () => {
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate(null), { passed: true, blocking: [] });
+    assert.deepEqual(workloadFleet.evaluateFleetLifecycleGate([null, {}, { project: 'x' }, { lane: lane() }]), { passed: true, blocking: [] });
   });
 });

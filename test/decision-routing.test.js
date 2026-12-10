@@ -182,6 +182,84 @@ describe('expiry and supersession (lazy, on read)', () => {
     const read = decisionRouting.getDecisionRequest(result.request.decisionId);
     assert.equal(read.state, STATES.SUPERSEDED);
   });
+
+  describe('the one durable exception: a canonical lifecycle-decision-unserviced alert (#3604 item 9, Architect Ruling A3604-6, Charter R2.13)', () => {
+    it('a canonical alert survives repeated get() and listDecisionRequestsForProject() after its session dies', () => {
+      const { result, launchId } = create({
+        ttlMs: 60 * MINUTE, gate: 'lifecycle-decision-unserviced',
+        idemKey: `lifecycle-decision-unserviced:${PROJECT_A}:some-decision-id`
+      });
+      // Same session-replacement move as the ordinary-supersession test above
+      // -- this alert's own launch is no longer current either.
+      startSession(PROJECT_A, `${launchId}-replacement`);
+
+      const read1 = decisionRouting.getDecisionRequest(result.request.decisionId);
+      assert.equal(read1.state, STATES.WAITING_DECISION);
+      const read2 = decisionRouting.getDecisionRequest(result.request.decisionId);
+      assert.equal(read2.state, STATES.WAITING_DECISION, 'repeated reads must not eventually flip it');
+
+      const listed = decisionRouting.listDecisionRequestsForProject(PROJECT_A, { state: STATES.WAITING_DECISION })
+        .filter((r) => r.decisionId === result.request.decisionId);
+      assert.equal(listed.length, 1, 'still visible in the project\'s own open-decision list');
+    });
+
+    it('a reserved gate name with a NONCANONICAL (caller/public-shaped) idemKey still auto-supersedes', () => {
+      const { result, launchId } = create({
+        ttlMs: 60 * MINUTE, gate: 'lifecycle-decision-unserviced',
+        // Shaped like an ordinary caller-supplied idemKey, NOT the internal
+        // "lifecycle-decision-unserviced:<project_id>:" prefix -- the public
+        // project decision-create route accepts body.gate as plain input, so
+        // the gate string alone must never be trusted as proof of origin.
+        idemKey: 'some-ordinary-caller-idem-key-001'
+      });
+      startSession(PROJECT_A, `${launchId}-replacement`);
+      const read = decisionRouting.getDecisionRequest(result.request.decisionId);
+      assert.equal(read.state, STATES.SUPERSEDED);
+    });
+
+    it('an ordinary (non-reserved) gate still auto-supersedes on a stale launch', () => {
+      // Same coverage as the plain "supersedes once..." test above, restated
+      // here to pin the contrast explicitly against the two durable-alert
+      // tests this describe block adds.
+      const { result, launchId } = create({ ttlMs: 60 * MINUTE, gate: 'some-other-gate' });
+      startSession(PROJECT_A, `${launchId}-replacement`);
+      const read = decisionRouting.getDecisionRequest(result.request.decisionId);
+      assert.equal(read.state, STATES.SUPERSEDED);
+    });
+
+    it('the TTL (deadlineAt) still expires a canonical durable alert -- launch-currency exemption never overrides the deadline', () => {
+      const { result } = create({
+        ttlMs: 5 * MINUTE, gate: 'lifecycle-decision-unserviced',
+        idemKey: `lifecycle-decision-unserviced:${PROJECT_A}:some-other-decision-id`
+      });
+      clockAt(6 * MINUTE);
+      const read = decisionRouting.getDecisionRequest(result.request.decisionId);
+      assert.equal(read.state, STATES.EXPIRED);
+    });
+
+    it('an explicit answer still closes a canonical durable alert', () => {
+      const { result } = create({
+        ttlMs: 60 * MINUTE, gate: 'lifecycle-decision-unserviced',
+        idemKey: `lifecycle-decision-unserviced:${PROJECT_A}:answer-case`
+      });
+      const answered = decisionRouting.answerDecisionRequest(result.request.decisionId, {
+        answer: 'yes', answeredBySurface: 'operator', answeredByActor: 'operator',
+        expectedPromptDigest: result.request.promptDigest
+      });
+      assert.equal(answered.ok, true);
+      assert.equal(answered.request.state, STATES.ANSWERED);
+    });
+
+    it('an explicit supersede still closes a canonical durable alert', () => {
+      const { result } = create({
+        ttlMs: 60 * MINUTE, gate: 'lifecycle-decision-unserviced',
+        idemKey: `lifecycle-decision-unserviced:${PROJECT_A}:supersede-case`
+      });
+      const closed = decisionRouting.supersedeDecisionRequest(result.request.decisionId, { reason: 'the governed-refresh decision closed' });
+      assert.equal(closed.ok, true);
+      assert.equal(closed.request.state, STATES.SUPERSEDED);
+    });
+  });
 });
 
 describe('answerDecisionRequest', () => {

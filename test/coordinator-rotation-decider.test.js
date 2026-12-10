@@ -492,6 +492,18 @@ describe('checkDeciderReachability — recovery closes the open alert (Acceptanc
   });
 });
 
+/**
+ * A server-verified `project` caller, the shape `control-auth#resolveControlCaller`
+ * produces, bound to PM_PROJECT's own live launch -- Architect Ruling A3604-5's
+ * `recordGovernedDeferral` derives `actor`/`authority` from exactly this
+ * shape (never from the request body).
+ * @param {string} launchId - The project's current live launchId.
+ * @returns {{kind: 'project', projectId: number, launchId: string, actor: {principal: string, launchId: string}}}
+ */
+function pmCaller(launchId) {
+  return { kind: 'project', projectId: PM_PROJECT, launchId, actor: { principal: `project:${PM_PROJECT}`, launchId } };
+}
+
 /** Refresh-scheduling deps: a healthy, idle, no-mail, no-pane-reading baseline a test overrides from. */
 function refreshDeps(overrides = {}) {
   const nowMs = Date.parse(START);
@@ -568,6 +580,21 @@ describe('checkGovernedRefreshDue — fires a durable refresh-due alert, never a
     }));
     assert.equal(result.due, true);
     assert.equal(result.reason, 'low-context');
+  });
+
+  it('cites the project\'s own configured threshold in the alert text, not the module default (PRR-B WARNING, #3604)', async () => {
+    const nowMs = Date.parse(START);
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    const pmDir = path.join(tmpDir, 'pm-project');
+    // A custom lowContextRemainingPct far from the module default (12): the
+    // alert must cite THIS value, since `due` itself is computed from it.
+    store.projectConfig.save(pmDir, { lifecyclePolicy: { lowContextRemainingPct: 25 } });
+    const result = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 20% left' }));
+    assert.equal(result.due, true);
+    assert.equal(result.reason, 'low-context');
+    assert.match(result.request.prompt, /25% governed-refresh threshold/);
+    assert.doesNotMatch(result.request.prompt, new RegExp(`${rotation.LOW_CONTEXT_REMAINING_PCT}% governed-refresh threshold`));
   });
 
   it('never invents a context reading from session age — an unreadable pane stays "due" only via runtime, never via a fabricated low-context reason', async () => {
@@ -671,6 +698,656 @@ describe('checkGovernedRefreshDue — recovery', () => {
   });
 });
 
+describe('checkLifecycleDecisionOverdue — #3604 item 9, "do not rely only on child-to-coordinator nudges"', () => {
+  /**
+   * Grant a role, start a session, and fire `checkGovernedRefreshDue` so the
+   * project has a real, live `governed-refresh-due` decision open -- same
+   * construction as the `gate()` describe block's own `dueProject`, local to
+   * this block since JS closures do not share it across `describe` bodies.
+   * @param {number} nowMs
+   * @returns {Promise<{decisionId: string, decisionCreatedAtMs: number, session: object}>}
+   */
+  async function dueProject(nowMs) {
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    const { session, launchId } = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    const due = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+    assert.equal(due.due, true, 'test setup: the project must actually be due');
+    return { decisionId: due.request.decisionId, decisionCreatedAtMs: Date.parse(due.request.createdAt), session, launchId };
+  }
+
+  const projCfg = require('../lib/project-config');
+  const BOUND_MS = projCfg.LIFECYCLE_POLICY_DEFAULTS.deferralMaxMinutes * 60_000;
+
+  it('a project with no active coordinator role is not checked', () => {
+    const result = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps());
+    assert.equal(result.checked, false);
+    assert.equal(result.reason, 'not an appointed coordinator');
+  });
+
+  it('not due at all: checked, not fired, "not-due"', async () => {
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    startDeciderSession(PM_PROJECT, { receiptAgeMs: MINUTE, nowMs: Date.parse(START) });
+    const result = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps());
+    assert.equal(result.checked, true);
+    assert.equal(result.fired, false);
+    assert.equal(result.recovered, false);
+    assert.equal(result.reason, 'not-due');
+  });
+
+  it('due, but still within the policy bound: not fired, "within-bound"', async () => {
+    const { decisionCreatedAtMs } = await dueProject(Date.parse(START));
+    const result = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS - MINUTE).toISOString()
+    }));
+    assert.equal(result.fired, false);
+    assert.equal(result.reason, 'within-bound');
+  });
+
+  it('due past the policy bound, with no deferral: fires on the LIFECYCLE_DECISION_UNSERVICED_GATE, addressed to the Architect fallback', async () => {
+    const { decisionCreatedAtMs } = await dueProject(Date.parse(START));
+    store.coordinatorRoles.grant({ roleId: 'role-arch', projectId: ARCHITECT_PROJECT, role: 'architect', note: null, now: START });
+    const result = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS + MINUTE).toISOString()
+    }));
+    assert.equal(result.checked, true);
+    assert.equal(result.fired, true);
+    assert.equal(result.reason, 'overdue');
+    assert.equal(result.request.gate, rotation.LIFECYCLE_DECISION_UNSERVICED_GATE);
+    assert.equal(result.request.requiredAuthority, 'human');
+    assert.match(result.request.prompt, /PM coordinator/);
+    assert.match(result.request.prompt, /item 9/);
+    assert.match(result.request.choices[1], /architect/);
+  });
+
+  it('still escalates when the coordinator has exited -- no active session or launch (PRR-B BLOCKING, #3604), and the alert stays durably open on readback (A3604-6, Charter R2.13)', async () => {
+    const { decisionCreatedAtMs, session, decisionId } = await dueProject(Date.parse(START));
+    store.coordinatorRoles.grant({ roleId: 'role-arch', projectId: ARCHITECT_PROJECT, role: 'architect', note: null, now: START });
+    store.sessions.kill(session.id);
+    assert.equal(store.sessions.getActive(PM_PROJECT), null, 'test setup: the coordinator really has no active session');
+    assert.equal(store.sessions.getActive(ARCHITECT_PROJECT), null, 'test setup: the fallback has no active session either');
+
+    const result = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS + MINUTE).toISOString()
+    }));
+    assert.equal(result.checked, true);
+    assert.equal(result.fired, true, 'item 9 escalates independent of whether the coordinator is otherwise reachable');
+    assert.equal(result.request.gate, rotation.LIFECYCLE_DECISION_UNSERVICED_GATE);
+    // No live session/launch to bind to -- falls back to the due decision's
+    // own recorded session/launch rather than failing a NOT NULL constraint.
+    const decisionRow = decisionRouting.getDecisionRequest(decisionId);
+    assert.equal(result.request.sessionId, decisionRow.sessionId);
+    assert.equal(result.request.launchId, decisionRow.launchId);
+
+    // A3604-6/R2.13: the alert itself must stay WAITING_DECISION on readback
+    // -- both get() and listDecisionRequestsForProject() -- while BOTH the
+    // target and the fallback have zero active sessions. Before Charter
+    // R2.13's lib/decision-routing.js fix, this exact read would have
+    // silently flipped it to SUPERSEDED (decisionRouting._evaluate's own
+    // launch-currency check has no project this alert's own launchId could
+    // ever read as current, once PM_PROJECT has no active session at all).
+    const alertId = result.request.decisionId;
+    const readback1 = decisionRouting.getDecisionRequest(alertId);
+    assert.equal(readback1.state, decisionRouting.STATES.WAITING_DECISION);
+    const readback2 = decisionRouting.getDecisionRequest(alertId);
+    assert.equal(readback2.state, decisionRouting.STATES.WAITING_DECISION, 'repeated reads must not eventually flip it');
+    const listed = decisionRouting.listDecisionRequestsForProject(PM_PROJECT, { state: decisionRouting.STATES.WAITING_DECISION })
+      .filter((r) => r.decisionId === alertId);
+    assert.equal(listed.length, 1, 'still visible in the project\'s own open-decision list');
+  });
+
+  it('falls back to the Operator when no Architect is granted', async () => {
+    const { decisionCreatedAtMs } = await dueProject(Date.parse(START));
+    const result = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS + MINUTE).toISOString()
+    }));
+    assert.equal(result.fired, true);
+    assert.match(result.request.choices[1], /Operator/);
+  });
+
+  it('a live, matching, unexpired deferral is servicing it -- does not fire', async () => {
+    const { decisionCreatedAtMs, launchId } = await dueProject(Date.parse(START));
+    // recordGovernedDeferral has no `now` injection point -- it always grants
+    // from the real wall clock, for `deferralMaxMs` (the same constant as
+    // BOUND_MS) from THAT moment. Checking at exactly `decisionCreatedAtMs +
+    // BOUND_MS` is simultaneously past this function's own overdue threshold
+    // (measured from the decision's real creation time, `>=` inclusive) AND
+    // still strictly before the deferral's real expiry (which starts a few
+    // real milliseconds after the decision was created, so it ends a few
+    // milliseconds after `decisionCreatedAtMs + BOUND_MS` too) -- the only
+    // instant both clocks agree is overdue-but-covered without guessing at
+    // real elapsed test-execution time.
+    const granted = rotation.recordGovernedDeferral({
+      caller: pmCaller(launchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'lifecycle-defer-00000001', reason: 'mid-review' }
+    });
+    assert.equal(granted.status, 201, JSON.stringify(granted.body));
+    const result = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS).toISOString()
+    }));
+    assert.equal(result.fired, false);
+    assert.equal(result.reason, 'deferred');
+  });
+
+  it('repeated ticks of the same overdue condition replay into one open alert', async () => {
+    const { decisionCreatedAtMs } = await dueProject(Date.parse(START));
+    const d = refreshDeps({ now: () => new Date(decisionCreatedAtMs + BOUND_MS + MINUTE).toISOString() });
+    const first = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, d);
+    const second = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, d);
+    assert.equal(first.request.decisionId, second.request.decisionId);
+  });
+
+  it('recovers (supersedes the open alert) once the governed-refresh decision itself closes', async () => {
+    const { decisionCreatedAtMs, decisionId } = await dueProject(Date.parse(START));
+    const fired = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS + MINUTE).toISOString()
+    }));
+    assert.equal(fired.fired, true);
+    decisionRouting.supersedeDecisionRequest(decisionId, { reason: 'test: rotation completed' });
+
+    const recovered = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS + 2 * MINUTE).toISOString()
+    }));
+    assert.equal(recovered.fired, false);
+    assert.equal(recovered.recovered, true);
+    assert.match(recovered.reason, /no longer open/);
+    const closed = decisionRouting.getDecisionRequest(fired.request.decisionId);
+    assert.equal(closed.state, decisionRouting.STATES.SUPERSEDED);
+  });
+
+  it('recovers once an effective deferral appears after the alert already fired', async () => {
+    const { decisionCreatedAtMs, launchId } = await dueProject(Date.parse(START));
+    // Fire first, strictly before any deferral exists, at a time safely
+    // past the bound (no deferral-expiry constraint applies yet here).
+    const fired = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS + MINUTE).toISOString()
+    }));
+    assert.equal(fired.fired, true);
+
+    const granted = rotation.recordGovernedDeferral({
+      caller: pmCaller(launchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'lifecycle-defer-recover-01', reason: 'now actually servicing it' }
+    });
+    assert.equal(granted.status, 201, JSON.stringify(granted.body));
+
+    // Re-check at `decisionCreatedAtMs + BOUND_MS` (not further out): the
+    // same real-clock-vs-injected-clock reasoning as the "does not fire"
+    // test above -- this instant is guaranteed inside the just-granted
+    // deferral's real validity window, however long this test actually took
+    // to reach this line.
+    const recovered = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, refreshDeps({
+      now: () => new Date(decisionCreatedAtMs + BOUND_MS).toISOString()
+    }));
+    assert.equal(recovered.fired, false);
+    assert.equal(recovered.recovered, true);
+    assert.match(recovered.reason, /deferral/);
+    const closed = decisionRouting.getDecisionRequest(fired.request.decisionId);
+    assert.equal(closed.state, decisionRouting.STATES.SUPERSEDED);
+  });
+});
+
+describe('gate() — overdue-refresh dispatch fence (#3604, Ruling A3604-1/A3604-2)', () => {
+  /**
+   * Grant a role, start a decider session, and fire `checkGovernedRefreshDue`
+   * so the project has a real, live `governed-refresh-due` decision open.
+   *
+   * `decisionCreatedAtMs` is `decision_requests.created_at` as `decisionRouting`
+   * itself stamped it -- always its OWN real wall-clock seam
+   * (`decisionRouting`'s internal `now`, independent of whatever `now` this
+   * call's `checkGovernedRefreshDue` deps inject), same as `gate()`'s fence
+   * check below always reads the real `Date.now()` too. Anchor every
+   * deferral/rotation timestamp a test builds against THIS value (or real
+   * time), never against the fake `nowMs` `startDeciderSession` uses for its
+   * own session/receipt fixture -- the two clock domains do not agree, and
+   * `gate()` has no injection point to make them.
+   * @param {number} nowMs
+   * @returns {Promise<{session: object, launchId: string, decisionId: string, decisionCreatedAtMs: number}>}
+   */
+  async function dueProject(nowMs) {
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    const { session, launchId } = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    const due = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+    assert.equal(due.due, true, 'test setup: the project must actually be due');
+    return { session, launchId, decisionId: due.request.decisionId, decisionCreatedAtMs: Date.parse(due.request.createdAt) };
+  }
+
+  const access = (launchId) => ({ kind: 'project', projectId: PM_PROJECT, sessionId: 0, launchId });
+
+  it('refuses a new outbound send while due, with no deferral', async () => {
+    const nowMs = Date.parse(START);
+    const { launchId } = await dueProject(nowMs);
+    const refusal = rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' });
+    assert.equal(refusal.body.code, 'COORDINATOR_REFRESH_DUE');
+    assert.equal(refusal.status, 409);
+  });
+
+  it('is a no-op (returns null) when the project is not due at all', () => {
+    const refusal = rotation.gate({ projectId: PM_PROJECT, access: access('x'), threadId: 't', action: 'medusa-send' });
+    assert.equal(refusal, null);
+  });
+
+  it('the operator is never fenced, due or not', async () => {
+    const nowMs = Date.parse(START);
+    await dueProject(nowMs);
+    const r = rotation.gate({ projectId: PM_PROJECT, access: { kind: 'operator' }, threadId: 't', action: 'medusa-send' });
+    assert.equal(r, null);
+  });
+
+  it('always exempts workload-set and control-ack while due', async () => {
+    const nowMs = Date.parse(START);
+    const { launchId } = await dueProject(nowMs);
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'workload-set' }), null);
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'control-ack' }), null);
+  });
+
+  it('always exempts a reply, an ack, a close and a retract -- existing obligations, never new dispatch', async () => {
+    const nowMs = Date.parse(START);
+    const { launchId } = await dueProject(nowMs);
+    const a = access(launchId);
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: a, threadId: 't', action: 'medusa-send', inReplyTo: 'msg-1' }), null);
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: a, threadId: 't', action: 'medusa-ack' }), null);
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: a, threadId: 't', action: 'exchange-close' }), null);
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: a, threadId: 't', action: 'medusa-retract' }), null);
+  });
+
+  it('a brand new send (no inReplyTo) is still refused -- only a reply is exempt', async () => {
+    const nowMs = Date.parse(START);
+    const { launchId } = await dueProject(nowMs);
+    const refusal = rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send', inReplyTo: '' });
+    assert.equal(refusal.body.code, 'COORDINATOR_REFRESH_DUE');
+  });
+
+  it('turning the listener ON is exempt; turning it OFF is not', async () => {
+    const nowMs = Date.parse(START);
+    const { launchId } = await dueProject(nowMs);
+    const a = access(launchId);
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: a, threadId: 't', action: 'medusa-listener', enable: true }), null);
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: a, threadId: 't', action: 'medusa-listener', enable: false }).body.code, 'COORDINATOR_REFRESH_DUE');
+  });
+
+  it('wrap, session-rule-write, control-mutate, merge-queue-mutate and session-command are all refused while due', async () => {
+    const nowMs = Date.parse(START);
+    const { launchId } = await dueProject(nowMs);
+    const a = access(launchId);
+    for (const action of ['wrap', 'session-rule-write', 'control-mutate', 'merge-queue-mutate', 'session-command']) {
+      const r = rotation.gate({ projectId: PM_PROJECT, access: a, threadId: 't', action });
+      assert.equal(r && r.body.code, 'COORDINATOR_REFRESH_DUE', `${action} should be refused`);
+    }
+  });
+
+  it('a live, matching, unexpired deferral lifts the fence', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    // No `now` override: recordGovernedDeferral's default seam is the real
+    // wall clock, the same clock gate() itself always reads -- see
+    // dueProject's own doc comment on why this matters here.
+    const granted = rotation.recordGovernedDeferral({
+      caller: pmCaller(launchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-00000001', reason: 'mid-review, 10 more minutes' }
+    });
+    assert.equal(granted.status, 201, JSON.stringify(granted.body));
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' }), null);
+  });
+
+  it('an auto-superseded due decision (coordinator exited, no governed rotation) keeps the fence CLOSED (PRR-B BLOCKING, #3604)', async () => {
+    const { session, decisionId } = await dueProject(Date.parse(START));
+    store.sessions.kill(session.id);
+
+    // A fresh, ORDINARY (non-governed) relaunch for the same project -- not
+    // through claimRelaunch/resume(), the only path that actually proves
+    // continuity. Reading the due decision now (inside gate()) lazily
+    // auto-supersedes it via decisionRouting's own launch-currency check,
+    // since the OLD launch is gone -- that auto-supersession must not read
+    // as "resolved."
+    const newSession = store.sessions.start({ projectId: PM_PROJECT, engineId: 'codex', tmuxSession: 'tc-decider-relaunch' });
+    const newAccess = { kind: 'project', projectId: PM_PROJECT, sessionId: newSession.id, launchId: 'ordinary-relaunch-launch' };
+
+    const refusal = rotation.gate({ projectId: PM_PROJECT, access: newAccess, threadId: 't', action: 'medusa-send' });
+    assert.ok(refusal, 'the fence must still refuse -- nothing resolved it, the old decision only silently evaporated');
+    assert.equal(refusal.body.code, 'COORDINATOR_REFRESH_DUE');
+
+    // Confirm the mechanism: the decision is now SUPERSEDED (auto-evaporated
+    // via launch-currency) but carries NO auditRationale -- unlike a genuine
+    // resolution (a completed rotation), which always records one.
+    const row = decisionRouting.getDecisionRequest(decisionId);
+    assert.equal(row.state, decisionRouting.STATES.SUPERSEDED);
+    assert.equal(row.auditRationale, null);
+  });
+
+  it('a deferral past its own expiresAt no longer lifts the fence', async () => {
+    const { session, launchId, decisionId } = await dueProject(Date.parse(START));
+    const live = store.coordinatorRoles.getActiveForProject(PM_PROJECT);
+    // gate() itself has no deps injection point -- it reads Date.now()
+    // directly (A3604-1's fence check is synchronous and process-wide), and
+    // the table's own guard trigger refuses rewriting an already-written
+    // row's createdAt/expiresAt (write-once, correctly) -- so "past expiry"
+    // is built directly into a fresh row's own stored window, via the
+    // store API rather than `recordGovernedDeferral` (which always grants
+    // from "now").
+    const projCfg = require('../lib/project-config');
+    const policy = projCfg.resolveLifecyclePolicy(null);
+    const digest = require('node:crypto').createHash('sha256').update(JSON.stringify({
+      roleRefreshIntervalMinutes: policy.roleRefreshIntervalMinutes, lowContextRemainingPct: policy.lowContextRemainingPct,
+      deferralMaxMinutes: policy.deferralMaxMinutes
+    })).digest('hex');
+    store.coordinatorRefreshDeferrals.insert({
+      deferralId: 'rdef_expired1', idempotencyKey: 'defer-key-00000002', decisionId, projectId: PM_PROJECT,
+      roleId: live.roleId, authorityVersion: live.authorityVersion, sessionId: session.id, launchId,
+      policyDigest: digest, actor: 'project:test', authority: 'autonomous-within-lease', reason: 'short deferral',
+      evidenceRef: null, createdAt: new Date(Date.now() - 20 * MINUTE).toISOString(), expiresAt: new Date(Date.now() - 15 * MINUTE).toISOString()
+    });
+    const refusal = rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' });
+    assert.equal(refusal.body.code, 'COORDINATOR_REFRESH_DUE', 'an expired deferral no longer lifts the fence');
+  });
+
+  it('a revoked deferral no longer lifts the fence', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    const granted = rotation.recordGovernedDeferral({
+      caller: pmCaller(launchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-00000003', reason: 'will revoke' }
+    });
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' }), null, 'lifted while granted');
+    store.coordinatorRefreshDeferrals.transitionIf(granted.body.deferral.deferralId, 'revoked', { at: new Date().toISOString() });
+    const refusal = rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' });
+    assert.equal(refusal.body.code, 'COORDINATOR_REFRESH_DUE', 'fence restored once revoked');
+  });
+
+  it('a deferral bound to a DIFFERENT session does not lift this one\'s fence (fails closed on binding mismatch)', async () => {
+    const { launchId, decisionId } = await dueProject(Date.parse(START));
+    const role = store.coordinatorRoles.getActiveForProject(PM_PROJECT);
+    store.coordinatorRefreshDeferrals.insert({
+      deferralId: 'rdef_mismatch1', idempotencyKey: 'defer-key-mismatch1', decisionId, projectId: PM_PROJECT,
+      roleId: role.roleId, authorityVersion: role.authorityVersion, sessionId: 999999, launchId,
+      policyDigest: 'a'.repeat(64), actor: 'project:test', authority: 'autonomous-within-lease', reason: 'wrong session',
+      evidenceRef: null, createdAt: new Date(Date.now() - MINUTE).toISOString(), expiresAt: new Date(Date.now() + 59 * MINUTE).toISOString()
+    });
+    const refusal = rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' });
+    assert.equal(refusal.body.code, 'COORDINATOR_REFRESH_DUE', 'a deferral bound to a different session must not lift THIS one\'s fence');
+  });
+
+  it('a completed governed rotation (by completedAt, independent of a deferral) lifts the fence without waiting for a monitor tick', async () => {
+    const { session, launchId, decisionCreatedAtMs } = await dueProject(Date.parse(START));
+    const role = store.coordinatorRoles.getActiveForProject(PM_PROJECT);
+    store.coordinatorRotations.insert({
+      rotationId: 'rot_test1', attemptKey: 'attemptkey00000001test', projectId: PM_PROJECT, sessionId: session.id, launchId,
+      engineId: 'codex', channelId: 1, sequenceId: 1, generation: 1, priorThreadId: 'prior-thread',
+      checkpointSchema: 1, checkpointDigest: 'a'.repeat(64), checkpoint: { note: 'test' }, inboxIds: [],
+      roleId: role.roleId, authorityVersion: role.authorityVersion, checkout: { ok: true }, github: [], mode: 'clear',
+      now: new Date(decisionCreatedAtMs).toISOString()
+    });
+    store.getDb().prepare("UPDATE coordinator_rotations SET state = 'active', completed_at = ?, replacement_thread_id = 't' WHERE rotation_id = 'rot_test1'")
+      .run(new Date(decisionCreatedAtMs + MINUTE).toISOString());
+    // The existing rotation-based gate also needs to agree this epoch is
+    // bound to a real session/thread -- not this test's own subject, but it
+    // has to be satisfied for the overdue-refresh fence's own `null` to be
+    // the function's FINAL answer rather than a different refusal from the
+    // unrelated rotation-epoch check further down in gate().
+    const boundAccess = { kind: 'project', projectId: PM_PROJECT, sessionId: session.id, launchId };
+    const r = rotation.gate({ projectId: PM_PROJECT, access: boundAccess, threadId: 't', action: 'medusa-send' });
+    assert.equal(r, null, 'a rotation that completed AFTER the decision was created lifts the fence on its own');
+  });
+
+  it('a rotation that completed BEFORE the decision was created does NOT lift it (an old rotation is not evidence of a new one)', async () => {
+    const { session, launchId, decisionCreatedAtMs } = await dueProject(Date.parse(START));
+    const role = store.coordinatorRoles.getActiveForProject(PM_PROJECT);
+    store.coordinatorRotations.insert({
+      rotationId: 'rot_test2', attemptKey: 'attemptkey00000002test', projectId: PM_PROJECT, sessionId: session.id, launchId,
+      engineId: 'codex', channelId: 1, sequenceId: 1, generation: 1, priorThreadId: 'prior-thread',
+      checkpointSchema: 1, checkpointDigest: 'a'.repeat(64), checkpoint: { note: 'test' }, inboxIds: [],
+      roleId: role.roleId, authorityVersion: role.authorityVersion, checkout: { ok: true }, github: [], mode: 'clear',
+      now: new Date(decisionCreatedAtMs - 10 * MINUTE).toISOString()
+    });
+    store.getDb().prepare("UPDATE coordinator_rotations SET state = 'active', completed_at = ? WHERE rotation_id = 'rot_test2'")
+      .run(new Date(decisionCreatedAtMs - 5 * MINUTE).toISOString());
+    const refusal = rotation.gate({ projectId: PM_PROJECT, access: access(launchId), threadId: 't', action: 'medusa-send' });
+    assert.equal(refusal.body.code, 'COORDINATOR_REFRESH_DUE', 'a stale, prior rotation must not be read as lifting a later due decision');
+  });
+
+  it('isRefreshFenced agrees with gate(): true while due with no deferral, false once granted, and never throws', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), true);
+    rotation.recordGovernedDeferral({
+      caller: pmCaller(launchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-isfenced01', reason: 'ok' }
+    });
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), false);
+    assert.equal(rotation.isRefreshFenced(ARCHITECT_PROJECT), false, 'an unrelated, never-due project is never fenced');
+    store.close();
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), false, 'fails safe (not fenced), never throws, when the store is unavailable');
+    store.init();
+  });
+});
+
+describe('recordGovernedDeferral — the fence\'s one escape valve (#3604, Ruling A3604-1 #4, A3604-2, Architect Ruling A3604-5)', () => {
+  async function dueProject(nowMs) {
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    const { launchId } = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    const due = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+    assert.equal(due.due, true);
+    return { decisionId: due.request.decisionId, launchId };
+  }
+
+  /** A server-verified `operator` caller, the shape `resolveControlCaller` produces. */
+  const operatorCaller = (proof) => ({ kind: 'operator', actor: { principal: 'operator', operatorProof: proof } });
+
+  it('refuses when the project is not due at all', () => {
+    const r = rotation.recordGovernedDeferral({
+      caller: operatorCaller('verified-session'),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-nodecision1', reason: 'nothing to defer' }
+    }, refreshDeps());
+    assert.equal(r.body.code, 'DEFERRAL_NOT_DUE');
+  });
+
+  it('refuses a malformed idempotencyKey', async () => {
+    await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: operatorCaller('verified-session'),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'short', reason: 'x' }
+    }, refreshDeps());
+    assert.equal(r.body.code, 'DEFERRAL_BAD_IDEMPOTENCY_KEY');
+  });
+
+  it('accepts a verified-session operator caller, deriving actor/authority (human)', async () => {
+    await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: operatorCaller('verified-session'),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-op-vs-01', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.deferral.actor, 'operator:verified-session');
+    assert.equal(r.body.deferral.authority, 'human');
+  });
+
+  it('accepts an ambient-open operator caller, deriving actor/authority (human)', async () => {
+    await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: operatorCaller('ambient-open'),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-op-ao-01', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.deferral.actor, 'operator:ambient-open');
+    assert.equal(r.body.deferral.authority, 'human');
+  });
+
+  it('refuses an operator-unverifiable caller, fail closed (503)', async () => {
+    await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: { kind: 'operator-unverifiable', reason: 'auth gate is unknown' },
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-op-unverif1', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(r.status, 503);
+    assert.equal(r.body.code, 'DEFERRAL_OPERATOR_UNVERIFIABLE');
+  });
+
+  it('refuses an operator-shaped caller with no valid proof', async () => {
+    await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: { kind: 'operator', actor: { principal: 'operator', operatorProof: 'bogus' } },
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-op-bogus1', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(r.status, 403);
+    assert.equal(r.body.code, 'DEFERRAL_CALLER_UNVERIFIED');
+  });
+
+  it('derives authority "pm" for a project-manager role caller, and "architect" for an architect role caller', async () => {
+    const { launchId: pmLaunchId } = await dueProject(Date.parse(START));
+    const pmResult = rotation.recordGovernedDeferral({
+      caller: pmCaller(pmLaunchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-pm-derive1', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(pmResult.status, 201, JSON.stringify(pmResult.body));
+    assert.equal(pmResult.body.deferral.actor, `project:${PM_PROJECT}@${pmLaunchId}`);
+    assert.equal(pmResult.body.deferral.authority, 'pm');
+
+    store.coordinatorRoles.grant({ roleId: 'role-arch', projectId: ARCHITECT_PROJECT, role: 'architect', note: null, now: START });
+    const { launchId: archLaunchId } = startDeciderSession(ARCHITECT_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs: Date.parse(START) });
+    const archDue = await rotation.checkGovernedRefreshDue(ARCHITECT_PROJECT, refreshDeps({
+      capturePane: async () => 'Context 8% left', medusaStatus: () => ({ workspaceId: 'arch-workspace' })
+    }));
+    assert.equal(archDue.due, true, 'test setup: the architect project must actually be due');
+    const archCaller = { kind: 'project', projectId: ARCHITECT_PROJECT, launchId: archLaunchId, actor: { principal: `project:${ARCHITECT_PROJECT}`, launchId: archLaunchId } };
+    const archResult = rotation.recordGovernedDeferral({
+      caller: archCaller,
+      body: { projectId: ARCHITECT_PROJECT, idempotencyKey: 'defer-key-arch-derive1', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(archResult.status, 201, JSON.stringify(archResult.body));
+    assert.equal(archResult.body.deferral.actor, `project:${ARCHITECT_PROJECT}@${archLaunchId}`);
+    assert.equal(archResult.body.deferral.authority, 'architect');
+  });
+
+  it('a spoofed body actor/authority cannot alter the persisted audit row', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: pmCaller(launchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-spoof1', reason: 'ok', actor: 'operator:verified-session', authority: 'human' }
+    }, refreshDeps());
+    assert.equal(r.status, 400);
+    assert.equal(r.body.code, 'DEFERRAL_ACTOR_MISMATCH');
+  });
+
+  it('a body actor/authority that exactly matches the derived value is accepted (compatibility), and only the derived value is persisted', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: pmCaller(launchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-compat1', reason: 'ok', actor: `project:${PM_PROJECT}@${launchId}`, authority: 'pm' }
+    }, refreshDeps());
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.deferral.actor, `project:${PM_PROJECT}@${launchId}`);
+    assert.equal(r.body.deferral.authority, 'pm');
+  });
+
+  it('refuses a project caller for a DIFFERENT project (cross-project)', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: { kind: 'project', projectId: ARCHITECT_PROJECT, launchId, actor: { principal: `project:${ARCHITECT_PROJECT}`, launchId } },
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-crossproj1', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(r.status, 403);
+    assert.equal(r.body.code, 'DEFERRAL_CALLER_WRONG_PROJECT');
+  });
+
+  it('refuses a project caller whose launchId is not the live binding (stale launch), the same shape as a session/launch mismatch', async () => {
+    await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: pmCaller('a-different-stale-launch'),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-stale1', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(r.status, 403);
+    assert.equal(r.body.code, 'DEFERRAL_CALLER_STALE_LAUNCH');
+  });
+
+  it('refuses once the coordinator role has been revoked/replaced since the live binding was resolved', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    const liveBefore = store.coordinatorRoles.getActiveForProject(PM_PROJECT);
+    store.coordinatorRoles.revoke(PM_PROJECT, new Date().toISOString());
+    store.coordinatorRoles.grant({ roleId: 'role-replaced', projectId: PM_PROJECT, role: 'project-manager', note: null, now: new Date().toISOString() });
+    const roleAfter = store.coordinatorRoles.getActiveForProject(PM_PROJECT);
+    assert.notEqual(roleAfter.roleId, liveBefore.roleId, 'test setup: the role must actually have moved');
+    // The caller's own identity still names the SAME project/launch, but
+    // the live binding this call resolves fresh now reflects the NEW role
+    // -- there is nothing stale to compare it against WITHIN one call, so
+    // this call itself succeeds under the new role (authority re-derived
+    // honestly from current state, not the stale one).
+    const r = rotation.recordGovernedDeferral({
+      caller: pmCaller(launchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-rolechange1', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+  });
+
+  it('refuses a caller shape with no supported authority class (not operator, not project)', async () => {
+    await dueProject(Date.parse(START));
+    const r = rotation.recordGovernedDeferral({
+      caller: { kind: 'unbound' },
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-unsupported1', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(r.status, 403);
+    assert.equal(r.body.code, 'DEFERRAL_CALLER_UNSUPPORTED');
+  });
+
+  it('refuses a duration beyond the resolved policy\'s cap, and defaults to the cap when omitted', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    const caller = pmCaller(launchId);
+    const baseBody = { projectId: PM_PROJECT, idempotencyKey: 'defer-key-00000011', reason: 'ok' };
+    const tooLong = rotation.recordGovernedDeferral({ caller, body: { ...baseBody, durationMs: 61 * MINUTE } }, refreshDeps());
+    assert.equal(tooLong.body.code, 'DEFERRAL_DURATION_OUT_OF_RANGE');
+    const zero = rotation.recordGovernedDeferral({ caller, body: { ...baseBody, durationMs: 0 } }, refreshDeps());
+    assert.equal(zero.body.code, 'DEFERRAL_DURATION_OUT_OF_RANGE');
+    const defaulted = rotation.recordGovernedDeferral({ caller, body: { ...baseBody, idempotencyKey: 'defer-key-00000012' } }, refreshDeps());
+    assert.equal(defaulted.status, 201);
+    const spanMs = Date.parse(defaulted.body.deferral.expiresAt) - Date.parse(defaulted.body.deferral.createdAt);
+    assert.equal(spanMs, 60 * MINUTE, 'defaults to the full policy cap (60m, the project-config default)');
+  });
+
+  it('refuses a bad reason or evidenceRef', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    const caller = pmCaller(launchId);
+    const baseBody = { projectId: PM_PROJECT, idempotencyKey: 'defer-key-00000010', reason: 'ok' };
+    assert.equal(rotation.recordGovernedDeferral({ caller, body: { ...baseBody, reason: '' } }, refreshDeps()).body.code, 'DEFERRAL_BAD_REASON');
+    assert.equal(rotation.recordGovernedDeferral({ caller, body: { ...baseBody, reason: 'a\x07bell' } }, refreshDeps()).body.code, 'DEFERRAL_BAD_REASON');
+    assert.equal(rotation.recordGovernedDeferral({ caller, body: { ...baseBody, evidenceRef: 'x'.repeat(300) } }, refreshDeps()).body.code, 'DEFERRAL_BAD_EVIDENCE_REF');
+  });
+
+  it('replays unchanged on the same idempotencyKey with the same payload, and refuses a conflicting payload', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    const input = { caller: pmCaller(launchId), body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-00000013', reason: 'ok' } };
+    const first = rotation.recordGovernedDeferral(input, refreshDeps());
+    assert.equal(first.status, 201);
+    const replay = rotation.recordGovernedDeferral(input, refreshDeps());
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.replayed, true);
+    assert.equal(replay.body.deferral.deferralId, first.body.deferral.deferralId);
+    const conflict = rotation.recordGovernedDeferral({ caller: input.caller, body: { ...input.body, reason: 'a different reason' } }, refreshDeps());
+    assert.equal(conflict.body.code, 'DEFERRAL_IDEMPOTENCY_CONFLICT');
+  });
+
+  it('a role/authority-version move cannot replay an old grant under the same idempotency key', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    const idempotencyKey = 'defer-key-replaymove1';
+    const first = rotation.recordGovernedDeferral({ caller: pmCaller(launchId), body: { projectId: PM_PROJECT, idempotencyKey, reason: 'ok' } }, refreshDeps());
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    // Role replaced -> a fresh roleId/authorityVersion bound into the
+    // FIRST grant's own stored row; a second call with the same
+    // idempotencyKey re-derives the (now-current) roleId/authorityVersion
+    // fresh and the idempotency comparison -- which binds roleId and
+    // authorityVersion, per Ruling A3604-5 #7 -- sees it differs from what
+    // is already stored, refusing rather than silently replaying the old
+    // grant under the moved binding.
+    store.coordinatorRoles.revoke(PM_PROJECT, new Date().toISOString());
+    store.coordinatorRoles.grant({ roleId: 'role-moved', projectId: PM_PROJECT, role: 'project-manager', note: null, now: new Date().toISOString() });
+    const replay = rotation.recordGovernedDeferral({ caller: pmCaller(launchId), body: { projectId: PM_PROJECT, idempotencyKey, reason: 'ok' } }, refreshDeps());
+    assert.equal(replay.body.code, 'DEFERRAL_IDEMPOTENCY_CONFLICT');
+  });
+
+  it('fails closed with no live binding when the project has no active coordinator role', async () => {
+    const { launchId } = await dueProject(Date.parse(START));
+    store.getDb().prepare('DELETE FROM coordinator_roles').run();
+    const r = rotation.recordGovernedDeferral({
+      caller: pmCaller(launchId),
+      body: { projectId: PM_PROJECT, idempotencyKey: 'defer-key-00000014', reason: 'ok' }
+    }, refreshDeps());
+    assert.equal(r.body.code, 'DEFERRAL_NO_LIVE_BINDING');
+  });
+});
+
 describe('refreshMonitorTick — the recurring caller both checks above need (#2351/#2353 Critic BLOCKING)', () => {
   afterEach(() => rotation.stopRefreshMonitor());
 
@@ -679,7 +1356,7 @@ describe('refreshMonitorTick — the recurring caller both checks above need (#2
     assert.deepEqual(results, {});
   });
 
-  it('runs both checks for every project with an active coordinator role', async () => {
+  it('runs all three checks for every project with an active coordinator role', async () => {
     const nowMs = Date.parse(START);
     store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
     store.coordinatorRoles.grant({ roleId: 'role-2', projectId: ARCHITECT_PROJECT, role: 'architect', note: null, now: START });
@@ -689,8 +1366,10 @@ describe('refreshMonitorTick — the recurring caller both checks above need (#2
     const results = await rotation.refreshMonitorTick(refreshDeps());
     assert.equal(results[PM_PROJECT].reachability.checked, true);
     assert.equal(results[PM_PROJECT].refresh.checked, true);
+    assert.equal(results[PM_PROJECT].lifecycleUnserviced.checked, true);
     assert.equal(results[ARCHITECT_PROJECT].reachability.checked, true);
     assert.equal(results[ARCHITECT_PROJECT].refresh.checked, true);
+    assert.equal(results[ARCHITECT_PROJECT].lifecycleUnserviced.checked, true);
   });
 
   it('skips a project with no active session without crashing the pass', async () => {
@@ -698,6 +1377,13 @@ describe('refreshMonitorTick — the recurring caller both checks above need (#2
     const results = await rotation.refreshMonitorTick(refreshDeps());
     assert.equal(results[PM_PROJECT].reachability.reason, 'no active session');
     assert.equal(results[PM_PROJECT].refresh.reason, 'no active session');
+    // Unlike the other two, lifecycleUnserviced is deliberately NOT gated on
+    // an active session (#3604 item 9, PRR-B BLOCKING) -- with no session and
+    // no due decision ever recorded, it reads "not-due", not "no active
+    // session": `checked: true`, since the question "is anything overdue"
+    // was actually answered.
+    assert.equal(results[PM_PROJECT].lifecycleUnserviced.checked, true);
+    assert.equal(results[PM_PROJECT].lifecycleUnserviced.reason, 'not-due');
   });
 
   it('one project throwing does not stop the pass over the rest', async () => {

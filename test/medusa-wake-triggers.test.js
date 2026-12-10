@@ -579,7 +579,31 @@ describe('scan requests — who asks (#2086)', () => {
 
   it('a rotation that closes asks for a look at its session', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'coordinator-rotation.js'), 'utf8');
-    assert.match(src, /fence lifted'[^\n]*\n\s+if \(done\.rotation\.sessionId != null\) d\.wake\(done\.rotation\.sessionId, 'rotation-closed'\);/);
+    // Bound the search to resume()'s own body before matching, rather than
+    // an unbounded whole-file non-greedy regex: an unbounded search could
+    // silently start matching a DIFFERENT wake call if resume()'s own were
+    // ever removed, which would no longer be testing what this assertion
+    // claims to test. Sliced to the next top-level declaration rather than
+    // test/helpers/lift.js#liftBody -- that helper finds a function's body
+    // by the first `{` after the declaration, which for
+    // `resume({ access, body, threadId }, deps = {}) {` lands on the
+    // destructured first parameter's own braces, not the function body
+    // (the exact pitfall this repo's own learnings document for a `{}`
+    // default parameter).
+    const resumeStart = src.indexOf('async function resume(');
+    assert.notEqual(resumeStart, -1, 'resume() must exist');
+    const nextDeclStart = src.indexOf('\n/**', resumeStart);
+    assert.notEqual(nextDeclStart, -1, 'the next JSDoc block after resume() must exist');
+    const resumeBody = src.slice(resumeStart, nextDeclStart);
+    // Within resume()'s own body: the wake call must come after the "fence
+    // lifted" log line, but not necessarily on the immediate next line --
+    // #3604's governed-refresh-fence-lift block legitimately sits between
+    // them now (recovering/superseding a GOVERNED_REFRESH_GATE decision on
+    // a completed rotation).
+    assert.match(resumeBody, /fence lifted'[\s\S]*?\n\s+if \(done\.rotation\.sessionId != null\) d\.wake\(done\.rotation\.sessionId, 'rotation-closed'\);/);
+    // The separate abandon-path wake, unbounded (whole file) since it is
+    // not subject to the same ordering concern -- a single, self-contained
+    // literal match.
     assert.match(src, /if \(OPEN_STATES\.has\(rotation\.state\) && done\.rotation\.sessionId != null\) d\.wake\(done\.rotation\.sessionId, 'rotation-closed'\);/);
   });
 });

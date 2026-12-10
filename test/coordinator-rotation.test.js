@@ -771,6 +771,56 @@ describe('coordinator context rotation (#2032)', () => {
       assert.equal(changed.body.code, 'ROTATION_ALREADY_ACTIVE');
     });
 
+    it('resume() supersedes a granted deferral AND its due decision, and still wakes the session (#3604, PRR-A+PRR-B BLOCKING)', async () => {
+      // This fixture's shared `session` has no registered launch_sequences
+      // row (its `access()`/`deps()` never needed one -- `launchId` is a
+      // bare test literal) but `checkGovernedRefreshDue`/`recordGovernedDeferral`
+      // both require one. Insert the minimal row directly, bound to the
+      // SAME launchId every other call in this file already uses.
+      store.getDb().prepare(
+        `INSERT INTO launch_sequences (launch_id, session_id, project_id, engine_id, page_budget, applicability, not_applicable_reason, preflight, source_manifest)
+         VALUES (?, ?, ?, 'codex', 0, 'not-applicable', 'test fixture', '{}', '{}')`
+      ).run(launchId, session.id, project.id);
+
+      // An open governed-refresh-due decision and a granted deferral for
+      // THIS project/session, created before driving the rotation -- an
+      // in-place-clear rotation (this fixture's mode) keeps the same
+      // session row throughout, so the binding stays live.
+      const due = await rotation.checkGovernedRefreshDue(project.id, {
+        ...deps(), capturePane: async () => 'Context 8% left', medusaStatus: () => ({ workspaceId: null }), unreadExchanges: () => []
+      });
+      assert.equal(due.due, true, 'test setup: must actually be due');
+      const granted = rotation.recordGovernedDeferral({
+        caller: { kind: 'project', projectId: project.id, launchId, actor: { principal: `project:${project.id}`, launchId } },
+        body: { projectId: project.id, idempotencyKey: 'resume-supersede-defer-01', reason: 'mid-rotation test fixture' }
+      });
+      assert.equal(granted.status, 201, JSON.stringify(granted.body));
+      const deferralId = granted.body.deferral.deferralId;
+
+      const rot = await toReconciling();
+      workloadReceipt();
+      const woken = [];
+      const body = { rotationId: rot.rotationId, attemptKey: rot.attemptKey, generation: rot.generation, resumeNonce: nonce(), receipt: receipt(rot) };
+      const r = await rotation.resume({ access: access(), threadId: NEXT, body }, { ...deps(), wake: (sessionId, reason) => woken.push({ sessionId, reason }) });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+
+      // The bug this regression pins: `transitionIf(..., 'superseded', ...)`
+      // previously wrote `consumed_at` for a 'superseded' row, which the
+      // schema's own CHECK forbids -- the UPDATE threw, so resume() never
+      // reached the wake call below either.
+      const deferralRow = store.coordinatorRefreshDeferrals.get(deferralId);
+      assert.equal(deferralRow.status, 'superseded');
+      assert.ok(deferralRow.supersededAt, 'supersededAt must be set');
+      assert.equal(deferralRow.consumedAt, null, 'consumedAt must stay null for a superseded row');
+
+      const decisionRouting = require('../lib/decision-routing');
+      assert.equal(decisionRouting.getDecisionRequest(due.request.decisionId).state, decisionRouting.STATES.SUPERSEDED);
+
+      assert.equal(woken.length, 1);
+      assert.equal(woken[0].sessionId, session.id);
+      assert.equal(woken[0].reason, 'rotation-closed');
+    });
+
     it('missing evidence keeps the fence up and names each gap: undrained inbox, no ready workload receipt, wrong checkpoint', async () => {
       inbox = [{ id: 'left-behind' }];
       const rot = await toReconciling();
