@@ -238,4 +238,125 @@ describe('projects facts-cache / dir-scanner serialization (#3404)', () => {
       }
     });
   });
+
+  describe('(d) updateProject invalidates _factsCache immediately (#3517)', () => {
+    /**
+     * Stub `dirScanner.request('projectFacts', ...)` to read the project's
+     * REAL on-disk config at the moment it is called — the same shape
+     * `lib/dir-scanner-child.js`'s real handler returns, minus the git/
+     * governance detail this test does not need — so a cache entry built
+     * from it reflects whatever `project.json` actually held when the
+     * (fake) scan ran, exactly like the real scanner would.
+     * @returns {Function} The stub; restore `dirScanner.request` to its
+     *   original value in a `finally`.
+     */
+    function stubProjectFactsFromDisk() {
+      return async (op, args) => {
+        if (op !== 'projectFacts') return realRequest(op, args);
+        const config = store.projectConfig.load(args.dir);
+        return {
+          exists: true, governanceState: 'clean', git: null, config, version: null,
+          unreadable: null, unreadableHint: null, unreadableCode: null
+        };
+      };
+    }
+
+    let realRequest;
+    beforeEach(() => {
+      realRequest = dirScanner.request;
+    });
+
+    it('the immediate next listProjects() reflects a just-saved config field, no TTL wait', async () => {
+      const created = projects.createProject({ name: 'facts-cache-invalidate-3517' });
+      assert.ok(created.project);
+
+      dirScanner.request = stubProjectFactsFromDisk();
+      try {
+        const before = await projects.listProjects();
+        const row = before.find((p) => p.name === created.project.name);
+        assert.equal(row.featureIndexEnabled, true, 'precondition: #3342 default is true');
+
+        const updated = await projects.updateProject(created.project.name, { featureIndexEnabled: false });
+        assert.deepEqual(updated.errors, []);
+
+        // No sleep, no TTL wait: FACTS_CACHE_TTL_MS is 20s and this call runs
+        // immediately after the save. Before #3517's fix, the pre-save entry
+        // (`featureIndexEnabled: true`) would still be well within its TTL
+        // and would be served unchanged here.
+        const after = await projects.listProjects();
+        const row2 = after.find((p) => p.name === created.project.name);
+        assert.equal(row2.featureIndexEnabled, false,
+          'the facts cache must not serve the pre-save value immediately after an accepted update');
+      } finally {
+        dirScanner.request = realRequest;
+      }
+    });
+
+    it('a rejected update does not invalidate an already-cached entry', async () => {
+      const created = projects.createProject({ name: 'facts-cache-reject-3517' });
+      assert.ok(created.project);
+
+      // Keyed by directory, not a global total: `listProjects()` scans EVERY
+      // registered project in this shared-store test file (fixtures from
+      // other describe blocks included), so only this project's own call
+      // count says whether ITS entry was invalidated.
+      const callsByDir = new Map();
+      dirScanner.request = async (op, args) => {
+        if (op !== 'projectFacts') return realRequest(op, args);
+        callsByDir.set(args.dir, (callsByDir.get(args.dir) || 0) + 1);
+        const config = store.projectConfig.load(args.dir);
+        return {
+          exists: true, governanceState: 'clean', git: null, config, version: null,
+          unreadable: null, unreadableHint: null, unreadableCode: null
+        };
+      };
+      try {
+        await projects.listProjects();
+        assert.equal(callsByDir.get(created.project.path), 1, 'the first call is a cold miss');
+
+        const rejected = await projects.updateProject(created.project.name, { featureIndexEnabled: 'not-a-boolean' });
+        assert.equal(rejected.project, null, 'the bad-type update must be refused');
+        assert.equal(rejected.code, 'BAD_REQUEST');
+
+        // A rejection never reaches `_applyProjectUpdates`, so the cache entry
+        // from the first call must still be in place: a second listProjects()
+        // inside the same TTL window is a cache HIT for THIS project, not a
+        // second scan of it.
+        await projects.listProjects();
+        assert.equal(callsByDir.get(created.project.path), 1,
+          'a rejected update must not invalidate an already-fresh cache entry');
+      } finally {
+        dirScanner.request = realRequest;
+      }
+    });
+
+    it('invalidates by the stable project id across a rename, not the old name', async () => {
+      const created = projects.createProject({ name: 'facts-cache-rename-3517-old' });
+      assert.ok(created.project);
+      const projectId = created.project.id;
+
+      dirScanner.request = stubProjectFactsFromDisk();
+      try {
+        const before = await projects.listProjects();
+        assert.ok(before.find((p) => p.name === 'facts-cache-rename-3517-old'));
+
+        const updated = await projects.updateProject('facts-cache-rename-3517-old', {
+          name: 'facts-cache-rename-3517-new',
+          featureIndexEnabled: false
+        });
+        assert.deepEqual(updated.errors, []);
+        assert.equal(updated.project.name, 'facts-cache-rename-3517-new');
+        assert.equal(updated.project.id, projectId, 'the id survives a rename');
+
+        const after = await projects.listProjects();
+        const renamed = after.find((p) => p.id === projectId);
+        assert.ok(renamed, 'the renamed project is found by its stable id');
+        assert.equal(renamed.name, 'facts-cache-rename-3517-new');
+        assert.equal(renamed.featureIndexEnabled, false,
+          'the rename-and-save together must be visible immediately, with no stale reversion');
+      } finally {
+        dirScanner.request = realRequest;
+      }
+    });
+  });
 });

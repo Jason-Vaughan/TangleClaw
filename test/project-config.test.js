@@ -217,6 +217,7 @@ describe('project-config — Aider settings block (#3436)', () => {
     const cases = [
       ['apiBase', 'not a url'], ['apiBase', 'ftp://monad:11434'], ['apiBase', 'http://u:p@monad:11434'],
       ['apiBase', 'http://monad:11434\nx'], ['apiBase', ''],
+      ['apiBase', ' http://monad:11434'], ['apiBase', 'http://monad:11434 '], ['apiBase', ' http://monad:11434 '],
       ['model', 'has space'], ['model', ''], ['model', 'a'.repeat(257)], ['model', 42],
       ['editorModel', 'line\nbreak'],
       ['editorEditFormat', 'whole'], ['editorEditFormat', true],
@@ -251,6 +252,27 @@ describe('project-config — Aider settings block (#3436)', () => {
     assert.equal(projectConfig.resolveAiderSettings({ rules: { extensions: {} } }), null);
     assert.equal(projectConfig.resolveAiderSettings({ rules: { extensions: { aider: [] } } }), null);
     assert.equal(projectConfig.resolveAiderSettings(projectConfig.DEFAULT_PROJECT_CONFIG), null);
+  });
+
+  // #3525: `new URL()` trims before parsing, but a value saved exactly as
+  // sent must be the value that was validated — a whitespace-padded apiBase
+  // is refused, never silently normalized or stored.
+  it('refuses a whitespace-padded apiBase rather than storing it unnormalized (#3525)', () => {
+    for (const padded of [' http://monad:11434', 'http://monad:11434 ', ' http://monad:11434 ']) {
+      assert.match(
+        projectConfig.aiderSettingProblem('apiBase', padded),
+        /must not have leading or trailing whitespace/,
+        `apiBase=${JSON.stringify(padded)} must be refused`
+      );
+      assert.match(projectConfig.aiderSettingsProblem({ apiBase: padded }), /must not have leading or trailing whitespace/);
+    }
+    // The trimmed form is still a plain accepted URL.
+    assert.equal(projectConfig.aiderSettingProblem('apiBase', 'http://monad:11434'), null);
+  });
+
+  it('excludes a hand-edited, already-padded apiBase from the read-back rather than showing it as saved (#3525)', () => {
+    const config = { rules: { extensions: { aider: { apiBase: ' http://monad:11434 ' } } } };
+    assert.equal(projectConfig.resolveAiderSettings(config), null);
   });
 
   it('has no default entry, so a project that never configured Aider carries no block', () => {
