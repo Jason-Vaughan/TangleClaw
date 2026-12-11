@@ -131,6 +131,139 @@ describe('control-state (#1861)', () => {
     });
   });
 
+  describe('createForSelfProvisionedSibling (#3595, Arc Gate 0 Co-Sign A-V6812-G0-LA-R1)', () => {
+    const COORDINATOR_ID = 74;
+    const coordinatorActor = { principal: `project:${COORDINATOR_ID}` };
+
+    it('binds exactly hold/stop/lifecycle to the coordinator, with the #3461 self-release auto-add and nothing else', () => {
+      const res = control.createForSelfProvisionedSibling(
+        { coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor
+      );
+      assert.equal(res.replayed, false);
+      assert.equal(res.assignment.state, 'active');
+      assert.equal(res.assignment.projectId, target.id);
+      const row = store.control.getAssignment(res.assignment.assignmentId);
+      assert.equal(row.created_by_kind, 'coordinator-self-provisioned');
+      assert.deepEqual(JSON.parse(row.authority_json), {
+        hold: [`project:${COORDINATOR_ID}`], stop: [`project:${COORDINATOR_ID}`], lifecycle: [`project:${COORDINATOR_ID}`],
+        releaseDelegations: { [`project:${COORDINATOR_ID}`]: [`project:${target.id}`] }
+      });
+      const ev = control.status(res.assignment.assignmentId).events[0];
+      assert.equal(ev.kind, 'create');
+      assert.equal(ev.issuer, `project:${COORDINATOR_ID}`, 'never operator, even though this bypasses create()\'s own operator-only gate');
+      assert.equal(ev.operatorAuthority, null);
+    });
+
+    it('the resulting assignment actually grants the coordinator real lifecycle authority (closes the loop: a fresh sibling launch would be admitted)', () => {
+      const res = control.createForSelfProvisionedSibling(
+        { coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor
+      );
+      const row = store.control.getAssignment(res.assignment.assignmentId);
+      assert.equal(control.hasLifecycleAuthority(row, `project:${COORDINATOR_ID}`), true);
+      assert.equal(control.hasLifecycleAuthority(row, 'project:999'), false);
+    });
+
+    it('refuses a caller whose resolved principal does not match the coordinatorProjectId it claims', () => {
+      refuses(
+        () => control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, OUTSIDER),
+        'CONTROL_UNAUTHORIZED', 403
+      );
+      // Not even the operator: this primitive is coordinator-only by design,
+      // never a second door into operator-equivalent creation.
+      refuses(
+        () => control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, OPERATOR),
+        'CONTROL_UNAUTHORIZED', 403
+      );
+    });
+
+    it('refuses a target with ANY control_assignments history -- open, held, stopped, closed or superseded -- never supersedes or resumes', () => {
+      // Open (an ordinary operator-created assignment already governs it).
+      assign();
+      refuses(
+        () => control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor),
+        'ASSIGNMENT_HISTORY_EXISTS', 409
+      );
+    });
+
+    it('refuses a target whose only assignment is STOPPED (not merely "no OPEN one") -- the gap create()\'s own supersede path would otherwise reopen', () => {
+      const a = assign();
+      control.stop({ assignmentId: a.assignment.assignmentId, requestId: rid(), reasonCode: 'incident' }, OPERATOR);
+      // `getOpenForProject` would still find this row (STOPPED stays open) --
+      // the point of this test is that even a CLOSED one (no longer open at
+      // all) still refuses, proven by the next case; this one proves stopped.
+      refuses(
+        () => control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor),
+        'ASSIGNMENT_HISTORY_EXISTS', 409
+      );
+    });
+
+    it('refuses a target whose only assignment is fully CLOSED (no longer open at all)', () => {
+      const a = assign();
+      control.close({ assignmentId: a.assignment.assignmentId, requestId: rid(), reasonCode: 'completed' }, OPERATOR);
+      assert.equal(store.control.getOpenForProject(target.id), null, 'precondition: genuinely no open assignment left');
+      refuses(
+        () => control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor),
+        'ASSIGNMENT_HISTORY_EXISTS', 409
+      );
+    });
+
+    it('refuses a target whose only assignment was SUPERSEDED by a later operator create', () => {
+      const a = assign();
+      control.stop({ assignmentId: a.assignment.assignmentId, requestId: rid(), reasonCode: 'incident' }, OPERATOR);
+      control.create({ projectId: target.id, requestId: rid(), authority: { lifecycle: ['project:70'] } }, OPERATOR);
+      refuses(
+        () => control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor),
+        'ASSIGNMENT_HISTORY_EXISTS', 409
+      );
+    });
+
+    it('is idempotent: an exact replay of the same coordinator+target pair returns the original assignment, never a second one', () => {
+      const first = control.createForSelfProvisionedSibling(
+        { coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor
+      );
+      const second = control.createForSelfProvisionedSibling(
+        { coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor
+      );
+      assert.equal(second.replayed, true);
+      assert.equal(second.assignment.assignmentId, first.assignment.assignmentId);
+      assert.equal(store.control.listOpen().filter((r) => r.project_id === target.id).length, 1);
+    });
+
+    it('a different target under the SAME coordinator gets its own, independent assignment', () => {
+      const dir2 = fs.mkdtempSync(path.join(tmpDir, 'p-'));
+      const target2 = store.projects.create({ name: `target2-${path.basename(dir2)}`, path: dir2, engine: 'claude' });
+      const a = control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor);
+      const b = control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target2.id }, coordinatorActor);
+      assert.notEqual(a.assignment.assignmentId, b.assignment.assignmentId);
+    });
+
+    it('a coordinator cannot bind itself as its own sibling', () => {
+      refuses(
+        () => control.createForSelfProvisionedSibling(
+          { coordinatorProjectId: COORDINATOR_ID, targetProjectId: COORDINATOR_ID },
+          { principal: `project:${COORDINATOR_ID}` }
+        ),
+        'CONTROL_MALFORMED', 400
+      );
+    });
+
+    it('refuses rather than replaying a request id an ordinary operator create already used for a DIFFERENT project', () => {
+      const dir2 = fs.mkdtempSync(path.join(tmpDir, 'p-'));
+      const other = store.projects.create({ name: `other-${path.basename(dir2)}`, path: dir2, engine: 'claude' });
+      // An operator's own create happens to choose the exact string this
+      // function would derive for (COORDINATOR_ID, target.id) -- accidental
+      // collision or not, it must never be silently treated as this bind.
+      control.create({
+        projectId: other.id, requestId: `fleet-provision-bind:${COORDINATOR_ID}:${target.id}`
+      }, OPERATOR);
+      refuses(
+        () => control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor),
+        'CONTROL_REQUEST_ID_CONFLICT', 409
+      );
+      assert.equal(store.control.getOpenForProject(target.id), null, 'no assignment was created for the actual target either');
+    });
+  });
+
   describe('newest generation wins', () => {
     it('GO g1 → HOLD g2 → delayed RELEASE built on g1 is refused and the HOLD stands', () => {
       const a = assign().assignment;

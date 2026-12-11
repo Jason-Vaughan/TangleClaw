@@ -6,12 +6,14 @@
 // `test/fleet-provisioning.test.js` (#2825, a different module) already
 // uses for `lib/fleet-provisioner.js`'s sibling.
 //
-// Two pieces the issue's "How" section proposed are deliberately absent from
-// both the module and these tests, after verifying the real code rather
-// than the issue text (see `lib/fleet-provisioner.js`'s module doc):
-// binding `control_assignments` automatically, and authoring "TEAM COMMON
-// CORE + ROLE OVERLAY" rule content. Neither is testable here because
-// neither is built.
+// One piece the issue's "How" section proposed is still deliberately absent
+// from both the module and these tests, after verifying the real code
+// rather than the issue text (see `lib/fleet-provisioner.js`'s module doc):
+// authoring "TEAM COMMON CORE + ROLE OVERLAY" rule CONTENT — no such
+// reusable template exists anywhere in this repo, and this module never
+// invents one. Binding `control_assignments` automatically, and inheriting
+// the coordinator's `<Prefix>-Shared` group, are both now built (#3595,
+// Arc Gate 0 Co-Sign `A-V6812-G0-LA-R1`) and tested below.
 
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -63,11 +65,30 @@ function _initRepo(dir) {
  * @param {string} name - Must end `-PM` for a valid fleet prefix.
  * @returns {object} The created project row.
  */
-function makePmProject(name) {
+/**
+ * @param {string} name - Must end `-PM` for a valid fleet prefix.
+ * @param {object} [opts]
+ * @param {boolean} [opts.skipSharedGroup] - Omit the `<Prefix>-Shared` group
+ *   this coordinator would ordinarily already belong to, for the tests that
+ *   specifically exercise `_bindGroupAndControl`'s own missing-group refusal.
+ * @returns {object} The created project row.
+ */
+function makePmProject(name, { skipSharedGroup = false } = {}) {
   const dir = path.join(tmpDir, name);
   _initRepo(dir);
   execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', upstreamDir], { env: GIT_ENV, stdio: 'pipe' });
-  return store.projects.create({ name, path: dir });
+  const project = store.projects.create({ name, path: dir });
+  // #3595: `_bindGroupAndControl`'s shared-group preflight needs the
+  // coordinator already a member of the exact `<Prefix>-Shared` group —
+  // every real Fleet Coordinator this module provisions for has one, so
+  // every test fixture gets one too, unconditionally (unless the test is
+  // specifically about that precondition's own absence).
+  const prefix = fp.derivePrefix(name);
+  if (prefix && !skipSharedGroup) {
+    const group = store.projectGroups.create({ name: `${prefix}-Shared` });
+    store.projectGroups.addMember(group.id, project.id);
+  }
+  return project;
 }
 
 /** Make `project` a verified Fleet Coordinator: the flag on disk, the role in the DB. */
@@ -363,6 +384,100 @@ describe('provisionFleet', () => {
     });
   });
 
+  describe('#3595: shared-group inheritance and automatic control_assignments bind (Arc Gate 0 Co-Sign A-V6812-G0-LA-R1)', () => {
+    it('refuses with SHARED_GROUP_UNRESOLVED when the coordinator belongs to no group named "<Prefix>-Shared" -- never copies every group it belongs to', async () => {
+      const pm = makePmProject('Ariadne-PM', { skipSharedGroup: true });
+      makeCoordinator(pm);
+      // A DIFFERENTLY-named group the coordinator genuinely belongs to must
+      // never be mistaken for the exact one this preflight requires.
+      const unrelated = store.projectGroups.create({ name: 'Some-Other-Group' });
+      store.projectGroups.addMember(unrelated.id, pm.id);
+
+      await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]), { code: 'SHARED_GROUP_UNRESOLVED' });
+      // The clone/attach/seed steps already ran (the preflight is the LAST
+      // step, right before the marker is discharged) -- so the member is
+      // left mid-operation, not cleanly absent; the retry test below proves
+      // that state is safely resumable once the real precondition is fixed.
+      const stranded = store.projects.getByNameCaseInsensitive('Ariadne-Arc');
+      assert.ok(stranded, 'the clone itself already happened');
+      assert.equal(store.control.getOpenForProject(stranded.id), null,
+        'no half-authorized assignment was created for a member whose group preflight failed');
+    });
+
+    it('refuses with SHARED_GROUP_UNRESOLVED when more than one group shares the exact "<Prefix>-Shared" name', async () => {
+      const pm = makePmProject('Ariadne-PM');
+      makeCoordinator(pm);
+      // The real schema uniquely constrains a group's name, so two groups
+      // can never actually share one -- this proves the defensive
+      // ambiguity check itself, by injecting a second, synthetic match the
+      // same shape a future relaxation of that constraint could produce.
+      const real = store.projectGroups.getByProject;
+      store.projectGroups.getByProject = (projectId) => [...real(projectId), { id: 'fake-dup', name: 'Ariadne-Shared' }];
+      try {
+        await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]), { code: 'SHARED_GROUP_UNRESOLVED' });
+      } finally {
+        store.projectGroups.getByProject = real;
+      }
+    });
+
+    it('adds the fresh member to the coordinator\'s exact shared group and binds a real, open control_assignment -- never leaves a provisioned member ungoverned', async () => {
+      const pm = makePmProject('Ariadne-PM');
+      makeCoordinator(pm);
+      const result = await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]);
+      const childId = result.provisioned[0].projectId;
+
+      const childGroups = store.projectGroups.getByProject(childId);
+      assert.ok(childGroups.some((g) => g.name === 'Ariadne-Shared'));
+      // Adding the child must not transfer or claim any OTHER release
+      // authority this coordinator might hold elsewhere -- only membership.
+      const coordGroups = store.projectGroups.getByProject(pm.id);
+      assert.deepEqual(childGroups.map((g) => g.id).sort(), coordGroups.map((g) => g.id).sort(),
+        'the child inherits exactly the coordinator\'s own groups, nothing invented and nothing extra');
+
+      const assignment = store.control.getOpenForProject(childId);
+      assert.ok(assignment);
+      assert.equal(assignment.created_by_kind, 'coordinator-self-provisioned');
+    });
+
+    it('a bind that cannot complete refuses the WHOLE member cleanly -- never a provisioned-but-ungoverned result -- and is safely resumable once the precondition is fixed', async () => {
+      const pm = makePmProject('Ariadne-PM', { skipSharedGroup: true });
+      makeCoordinator(pm);
+
+      await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc', engine: 'claude' }]), { code: 'SHARED_GROUP_UNRESOLVED' });
+      const stranded = store.projects.getByNameCaseInsensitive('Ariadne-Arc');
+      assert.ok(stranded, 'the clone itself already happened -- this is a mid-operation failure, not a clean no-op');
+      assert.equal(fs.existsSync(path.join(stranded.path, '.tangleclaw', '.fleet-provisioner-marker.json')), true,
+        'the marker must still be present: the bind never completed, so the whole operation is not yet finished');
+      assert.equal(store.control.getOpenForProject(stranded.id), null, 'no partial, half-authorized assignment was left behind');
+
+      // The Operator (or an automated follow-up) fixes the real precondition...
+      const group = store.projectGroups.create({ name: 'Ariadne-Shared' });
+      store.projectGroups.addMember(group.id, pm.id);
+      // ...and the SAME provisioning call, retried, resumes cleanly: no
+      // re-clone (the marker+origin match is what proves it is the same
+      // operation), the bind now succeeds, and the marker is finally gone.
+      const result = await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc', engine: 'claude' }]);
+      assert.equal(result.provisioned[0].projectId, stranded.id);
+      assert.equal(result.provisioned[0].created, false, 'resumed, not re-cloned');
+      assert.ok(store.control.getOpenForProject(stranded.id), 'the retry actually bound it this time');
+      assert.equal(fs.existsSync(path.join(stranded.path, '.tangleclaw', '.fleet-provisioner-marker.json')), false);
+    });
+
+    it('an ordinary already-bound reuse never re-runs the bind or touches group membership again', async () => {
+      const pm = makePmProject('Ariadne-PM');
+      makeCoordinator(pm);
+      const first = await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]);
+      const childId = first.provisioned[0].projectId;
+      const assignmentBefore = store.control.getOpenForProject(childId);
+
+      const second = await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]);
+      assert.equal(second.provisioned[0].created, false);
+      const assignmentAfter = store.control.getOpenForProject(childId);
+      assert.equal(assignmentAfter.assignment_id, assignmentBefore.assignment_id,
+        'reusing an already-bound sibling must never create (or attempt to create) a second assignment');
+    });
+  });
+
   it('clones, registers and configures a new sibling from the PM\'s own origin', async () => {
     const pm = makePmProject('Ariadne-PM');
     makeCoordinator(pm);
@@ -373,13 +488,22 @@ describe('provisionFleet', () => {
     assert.equal(result.provisioned[0].name, 'Ariadne-Arc');
     assert.equal(result.provisioned[0].created, true);
     const childId = result.provisioned[0].projectId;
-    assert.deepEqual(result.pendingControlBinds, [{
-      projectId: childId, projectName: 'Ariadne-Arc', issueRef: null,
-      authority: {
-        hold: [`project:${pm.id}`], stop: [`project:${pm.id}`], lifecycle: [`project:${pm.id}`], releaseDelegations: {}
-      },
-      status: 'operator_bind_required'
-    }]);
+    // #3595: the bind now actually happens, so there is nothing left pending.
+    assert.deepEqual(result.pendingControlBinds, []);
+    const assignment = store.control.getOpenForProject(childId);
+    assert.ok(assignment, 'the child must have a real, open control_assignments row');
+    assert.equal(assignment.created_by_kind, 'coordinator-self-provisioned');
+    // #3461: normalizeAuthority auto-adds the target to releaseDelegations
+    // for every lifecycle-holding principal (releasing a self-hold is
+    // strictly narrower than the lifecycle control it already holds) —
+    // never caller-supplied, always this same shape for a bind granting
+    // only the coordinator lifecycle.
+    assert.deepEqual(JSON.parse(assignment.authority_json), {
+      hold: [`project:${pm.id}`], stop: [`project:${pm.id}`], lifecycle: [`project:${pm.id}`],
+      releaseDelegations: { [`project:${pm.id}`]: [`project:${childId}`] }
+    });
+    const groups = store.projectGroups.getByProject(childId);
+    assert.ok(groups.some((g) => g.name === 'Ariadne-Shared'), 'the child must inherit the coordinator\'s shared group');
 
     const child = store.projects.get(childId);
     assert.equal(child.name, 'Ariadne-Arc');
@@ -427,9 +551,8 @@ describe('provisionFleet', () => {
     assert.equal(rules[0].content, onboardingRules.TRUST_RULE_TEMPLATE);
     assert.equal(rules[0].createdBy, 'system');
 
-    // Re-running provisionFleet against the same (now-bound) child must not
-    // duplicate the trust rule.
-    makeBoundAssignment(result.provisioned[0].projectId, pm.id);
+    // Re-running provisionFleet against the same (now-bound, for real as of
+    // #3595) child must not duplicate the trust rule.
     await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]);
     assert.equal(store.sessionRules.listActiveForProject(result.provisioned[0].projectId).length, 1);
   });
