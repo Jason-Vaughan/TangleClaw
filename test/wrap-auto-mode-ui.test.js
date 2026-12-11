@@ -268,3 +268,140 @@ describe('uncommitted files: Include all / Leave all (#3282)', () => {
     assert.equal(root.querySelector('.wrap-decision-bulk'), null);
   });
 });
+
+describe('wrap dialog keyboard (#3282, Rule #495 QA: aria-modal must hold for the keyboard)', () => {
+  /**
+   * A focusable control: records focus on the shared document, and reports
+   * client rects only while rendered.
+   * @param {object} doc - Shared fake document (`activeElement`).
+   * @param {string} name - Label for assertion messages.
+   * @param {{disabled?: boolean, hidden?: boolean}} [opts]
+   * @returns {object}
+   */
+  function control(doc, name, opts = {}) {
+    return {
+      name, disabled: Boolean(opts.disabled), isConnected: true,
+      getClientRects: () => (opts.hidden ? [] : [{}]),
+      focus() { doc.activeElement = this; }
+    };
+  }
+
+  /**
+   * The real keyboard functions, lifted, against a dialog holding `controls`.
+   * @param {object[]} controls - In DOM order, as `querySelectorAll` returns them.
+   * @param {{starting?: boolean}} [opts]
+   * @returns {{doc: object, modal: object, dialog: object, press: Function, trigger: object}}
+   */
+  function dialog(controls, opts = {}) {
+    const doc = { activeElement: null };
+    const classes = new Set(['open']);
+    const dialogEl = { focus() { doc.activeElement = this; }, setAttribute() {} };
+    const modal = {
+      classList: { contains: (c) => classes.has(c), remove: (c) => classes.delete(c), add: (c) => classes.add(c) },
+      querySelector: () => dialogEl,
+      querySelectorAll: () => controls.map((c) => (typeof c === 'function' ? c(doc) : c))
+    };
+    doc.getElementById = (id) => (id === 'wrapModal' ? modal : null);
+    const trigger = control(doc, 'trigger');
+    const fns = new Function('document', 'wrapStartInFlight',
+      ['function closeWrapModal(', 'function wrapModalFocusables(', 'function onWrapModalKeydown(']
+        .map((d) => liftDeclaration(SESSION_SRC, d)).join('\n\n')
+      + '\nreturn { closeWrapModal, onWrapModalKeydown };'
+    )(doc, () => opts.starting === true);
+    modal.tcWrapReturnFocus = trigger;
+    doc.activeElement = dialogEl;
+    const press = (key, shiftKey = false) => {
+      const e = { key, shiftKey, prevented: false, preventDefault() { this.prevented = true; } };
+      fns.onWrapModalKeydown(e);
+      return e;
+    };
+    return { doc, modal, dialog: dialogEl, press, trigger, isOpen: () => classes.has('open') };
+  }
+
+  it('Tab moves from the dialog to its first control and wraps from the last back to the first', () => {
+    const d = dialog([]);
+    const a = control(d.doc, 'release'); const b = control(d.doc, 'keep'); const c = control(d.doc, 'wrap');
+    d.modal.querySelectorAll = () => [a, b, c];
+    assert.equal(d.press('Tab').prevented, true, 'the browser never moves focus behind the dialog');
+    assert.equal(d.doc.activeElement, a);
+    d.press('Tab'); d.press('Tab');
+    assert.equal(d.doc.activeElement, c);
+    d.press('Tab');
+    assert.equal(d.doc.activeElement, a, 'past the last control, back to the first');
+  });
+
+  it('Shift+Tab wraps from the first control, or from the dialog itself, to the last', () => {
+    const d = dialog([]);
+    const a = control(d.doc, 'release'); const c = control(d.doc, 'wrap');
+    d.modal.querySelectorAll = () => [a, c];
+    d.press('Tab', true);
+    assert.equal(d.doc.activeElement, c, 'from the dialog container');
+    d.press('Tab', true);
+    assert.equal(d.doc.activeElement, a);
+    d.press('Tab', true);
+    assert.equal(d.doc.activeElement, c, 'before the first control, round to the last');
+  });
+
+  it('skips disabled and hidden controls, and pulls focus back in from outside', () => {
+    const d = dialog([]);
+    const off = control(d.doc, 'disabled', { disabled: true });
+    const hidden = control(d.doc, 'bump (hidden)', { hidden: true });
+    const keep = control(d.doc, 'keep'); const wrap = control(d.doc, 'wrap');
+    d.modal.querySelectorAll = () => [off, hidden, keep, wrap];
+    d.doc.activeElement = control(d.doc, 'Kill button behind the dialog');
+    d.press('Tab');
+    assert.equal(d.doc.activeElement, keep);
+    d.press('Tab');
+    assert.equal(d.doc.activeElement, wrap);
+    d.press('Tab');
+    assert.equal(d.doc.activeElement, keep, 'never the disabled or hidden ones');
+  });
+
+  it('Escape closes the dialog and hands focus back to what opened it', () => {
+    const d = dialog([]);
+    const e = d.press('Escape');
+    assert.equal(e.prevented, true);
+    assert.equal(d.isOpen(), false);
+    assert.equal(d.doc.activeElement, d.trigger);
+    assert.equal(d.modal.tcWrapReturnFocus, null, 'the remembered trigger is let go');
+  });
+
+  it('Escape cannot dismiss a wrap that is starting', () => {
+    const d = dialog([], { starting: true });
+    d.press('Escape');
+    assert.equal(d.isOpen(), true, 'closeWrapModal still refuses while the POST is out');
+  });
+
+  it('a closed dialog answers no key', () => {
+    const d = dialog([]);
+    d.modal.classList.remove('open');
+    assert.equal(d.press('Tab').prevented, false);
+    assert.equal(d.press('Escape').prevented, false);
+  });
+
+  it('opening moves focus onto the dialog itself and remembers the trigger', () => {
+    const { doc, ids } = makeDocument([
+      'wrapText', 'wrapError', 'wrapPassword', 'wrapBumpLevel', 'wrapRelease', 'wrapKeepRunning',
+      'wrapReleaseGroup', 'wrapReleaseOff', 'wrapBumpGroup', 'wrapPasswordGroup', 'wrapConfirmBtn', 'wrapModal',
+      'wrapReviewFiles'
+    ]);
+    const attrs = {};
+    const dialogEl = { setAttribute: (k, v) => { attrs[k] = v; }, focus() { doc.activeElement = this; } };
+    ids.wrapModal.querySelector = (sel) => (sel === '.modal-content' ? dialogEl : null);
+    const trigger = { name: 'Wrap button' };
+    doc.activeElement = trigger;
+    new Function('document', 'sessionState', 'esc', 'projectName',
+      'showWrapModalStranded', 'syncWrapReleaseControls', 'refreshWrapReleaseMode',
+      `${liftDeclaration(SESSION_SRC, 'function openWrapModal(')}\nopenWrapModal();`
+    )(doc, { project: {}, config: {} }, (s) => s, 'proj-1', () => {}, () => {}, async () => false);
+    assert.equal(doc.activeElement, dialogEl, 'focus is inside the dialog, not on the page behind it');
+    assert.equal(attrs.tabindex, '-1', 'the dialog takes focus without joining the Tab order');
+    assert.equal(ids.wrapModal.tcWrapReturnFocus, trigger);
+    assert.ok(ids.wrapModal.classList.contains('open'));
+  });
+
+  it('is bound once at page start, on the document', () => {
+    assert.match(SESSION_SRC, /document\.addEventListener\('keydown', onWrapModalKeydown\)/);
+    assert.equal(SESSION_SRC.split("addEventListener('keydown', onWrapModalKeydown)").length - 1, 1);
+  });
+});

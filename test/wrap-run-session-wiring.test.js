@@ -666,6 +666,36 @@ describe('wrap-run wiring in session.js — executed', () => {
       assert.equal(h.count('apiMutate'), 1, 'a second click while the run is followed starts nothing');
     });
 
+    it('two activations in the same tick send one POST (Rule #495 QA: the isBusy check alone let both through)', async () => {
+      // One element per id, as a page has: the guard lives on the button's state.
+      const els = {};
+      h.sandbox.document.getElementById = (id) => (els[id] || (els[id] = {
+        disabled: false, value: '', textContent: '', checked: false,
+        classList: { add() {}, remove() {}, contains: () => true },
+        querySelector: () => null, querySelectorAll: () => []
+      }));
+      h.net.post = { ok: true, runId: RUN, status: 'wrapping' };
+      // Neither awaits before the other starts: both are past isBusy while the
+      // first is still re-reading the release mode.
+      await Promise.all([h.w.confirmWrap(), h.w.confirmWrap()]);
+      assert.equal(h.count('apiMutate'), 1, 'exactly one wrap POST');
+      assert.equal(h.last('apiMutate')[2].options.auto, true);
+    });
+
+    it('a confirm stopped by a changed release mode hands the button back', async () => {
+      const els = {};
+      h.sandbox.document.getElementById = (id) => (els[id] || (els[id] = {
+        disabled: false, value: '', textContent: '', checked: false,
+        classList: { add() {}, remove() {}, contains: () => true },
+        querySelector: () => null, querySelectorAll: () => []
+      }));
+      h.sandbox.sessionState.project = { releaseMode: 'operator' };
+      h.sandbox.refreshWrapReleaseMode = async () => true;
+      await h.w.confirmWrap();
+      assert.equal(h.count('apiMutate'), 0, 'nothing is sent while the operator re-checks Release');
+      assert.equal(els.wrapConfirmBtn.disabled, false, 'and Wrap can be pressed again');
+    });
+
     it('Advanced manual sends no auto key at all', async () => {
       modal(true);
       h.net.post = { ok: true, runId: RUN, status: 'wrapping' };

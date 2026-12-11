@@ -4330,7 +4330,18 @@ function openWrapModal() {
     const wrapBtn = document.getElementById('wrapConfirmBtn');
     if (wrapBtn) wrapBtn.textContent = 'Wrap (Automated)';
   }
-  document.getElementById('wrapModal').classList.add('open');
+  const modalEl = document.getElementById('wrapModal');
+  // #3282 (Rule #495 QA) — the dialog declares aria-modal, so the keyboard
+  // must find it modal too: remember what opened it (closeWrapModal hands
+  // focus back), then move focus onto the dialog itself, not a control, so a
+  // stray Enter cannot start a wrap. Tab and Escape: onWrapModalKeydown.
+  modalEl.tcWrapReturnFocus = document.activeElement || null;
+  modalEl.classList.add('open');
+  const dialogEl = typeof modalEl.querySelector === 'function' ? modalEl.querySelector('.modal-content') : null;
+  if (dialogEl && typeof dialogEl.focus === 'function') {
+    dialogEl.setAttribute('tabindex', '-1');
+    dialogEl.focus();
+  }
 }
 
 /**
@@ -4461,7 +4472,57 @@ function syncWrapModalConfirm() {
  */
 function closeWrapModal(force) {
   if (wrapStartInFlight() && force !== true) return;
-  document.getElementById('wrapModal').classList.remove('open');
+  const modalEl = document.getElementById('wrapModal');
+  modalEl.classList.remove('open');
+  // #3282 (Rule #495 QA) — focus goes back to what opened the dialog, when it
+  // is still on the page to take it.
+  const back = modalEl.tcWrapReturnFocus;
+  modalEl.tcWrapReturnFocus = null;
+  if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus();
+}
+
+/**
+ * The wrap dialog's controls the keyboard can reach right now, in order:
+ * enabled and rendered (a hidden group, such as Version bump while Release is
+ * not Cut, has no client rects). Read at each keypress, because the password
+ * guard enables its field only once the dialog is open.
+ *
+ * @param {HTMLElement} modalEl - `#wrapModal`.
+ * @returns {HTMLElement[]}
+ */
+function wrapModalFocusables(modalEl) {
+  const selector = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+  return Array.from(modalEl.querySelectorAll(selector))
+    .filter((el) => !el.disabled && el.getClientRects().length > 0);
+}
+
+/**
+ * Keyboard for the open wrap dialog (#3282, Rule #495 QA): Escape closes it,
+ * through `closeWrapModal`, which still refuses while a wrap is starting; Tab
+ * and Shift+Tab cycle through the dialog's own controls and never reach the
+ * page behind it, which `aria-modal` already tells assistive tech is inert.
+ * Bound on the document, so a key pressed while focus sits on the dialog
+ * itself, or has slipped outside it, is still answered.
+ *
+ * @param {KeyboardEvent} e
+ */
+function onWrapModalKeydown(e) {
+  const modalEl = document.getElementById('wrapModal');
+  if (!modalEl || !modalEl.classList.contains('open')) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeWrapModal();
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const controls = wrapModalFocusables(modalEl);
+  e.preventDefault();
+  if (controls.length === 0) return;
+  const at = controls.indexOf(document.activeElement);
+  const next = e.shiftKey
+    ? (at <= 0 ? controls.length - 1 : at - 1)
+    : (at === -1 || at === controls.length - 1 ? 0 : at + 1);
+  controls[next].focus();
 }
 
 /**
@@ -4476,6 +4537,14 @@ async function confirmWrap() {
   // single-flight would refuse the second, but the modal should never ask.
   if (window.tcWrapRunController.isBusy(wrapRunState())) return;
   if (wrapModalNeedsStrandedConfirm()) return;
+  // #3282 (Rule #495 QA) — isBusy cannot see a confirm still waiting on the
+  // release-mode re-read below: two activations in one tick both passed it
+  // and sent two POSTs. Claim the button before the first await; a button
+  // already disabled means a confirm is under way (or the stranded list is
+  // unconfirmed, refused just above), so this one stands down.
+  const confirmBtn = document.getElementById('wrapConfirmBtn');
+  if (confirmBtn.disabled === true) return;
+  confirmBtn.disabled = true;
 
   // Fresh wrap — drop any ai-content skips accumulated by a prior wrap's
   // retries (#328) so they don't leak into this run.
@@ -4486,6 +4555,7 @@ async function confirmWrap() {
     const errEl = document.getElementById('wrapError');
     errEl.textContent = `This project's release mode is now ${sessionState.project.releaseMode}. Check Release, then press Wrap again.`;
     errEl.classList.remove('hidden');
+    confirmBtn.disabled = false;
     return;
   }
 
@@ -4534,7 +4604,6 @@ async function confirmWrap() {
   // Lock the modal into a "Wrapping…" state while the POST is out. Restored in
   // `finally` so a refused wrap never leaves the modal stuck. No timers — the
   // state tracks the request lifecycle (feedback: no timer-driven UI lifecycle).
-  const confirmBtn = document.getElementById('wrapConfirmBtn');
   const cancelBtn = document.getElementById('wrapCancelBtn');
   const priorLabel = confirmBtn.textContent;
   confirmBtn.disabled = true;
@@ -8306,6 +8375,8 @@ function bindEvents() {
   $('wrapModal').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeWrapModal();
   });
+  // #3282 (Rule #495 QA) — Escape and the Tab trap while the dialog is open.
+  document.addEventListener('keydown', onWrapModalKeydown);
 
   // Wrap pipeline drawer (#139 Chunk 10)
   // × toggles the popover closed; Close/Cancel/Done finish with the run.
