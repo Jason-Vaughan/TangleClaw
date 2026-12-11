@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.10 — Automated wraps, reliable capture, and fleet fixes](v6.8.10.md)
+
 - [v6.8.9 — Coordinator refresh compatibility and legacy recovery](v6.8.9.md)
 
 - [v6.8.8 — Governed fleet lifecycle, wake safety, and Admin Fleet refinements](v6.8.8.md)
