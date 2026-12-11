@@ -254,7 +254,12 @@ describe('the quick-action popover (#3606)', () => {
     assert.deepEqual(calls.killAndRelaunch, []);
     doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click'); // close
     doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click'); // reopen, fresh
+    // #3647: the first click only arms Kill & Relaunch, as Kill's own does.
     doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
+    await flush();
+    assert.deepEqual(calls.killAndRelaunch, []);
+    assert.ok(doc.getElementById('v6MemberActionKillRelaunchConfirm-m0-0-0'), 'the armed confirm control is rendered');
+    doc.getElementById('v6MemberActionKillRelaunchConfirm-m0-0-0').dispatch('click');
     await flush();
     assert.deepEqual(calls.killAndRelaunch, ['TC-Lane-A']);
   });

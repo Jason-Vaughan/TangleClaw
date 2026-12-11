@@ -10,7 +10,7 @@
 // even after they hit Cmd+Shift+R. The network-first carve-out below
 // is the structural fix; this bump is the one-time unblock for
 // existing installs.
-const CACHE_NAME = 'tangleclaw-v3-85';
+const CACHE_NAME = 'tangleclaw-v3-86';
 const STATIC_ASSETS = [
   '/',
   '/style.css',
@@ -102,6 +102,12 @@ const STATIC_ASSETS = [
   // coherence of '/', network-first below so the shell never mounts
   // against a stale copy behind an active worker.
   '/v6-shell.js',
+  // password-field-guard.js (#3645) is a plain <script src> on index.html
+  // and session.html that lifts a modal's password fields out of their
+  // declared `disabled` while the modal is open. Dual-listed: precached here
+  // for offline coherence of both pages, network-first below so neither
+  // page runs a stale copy behind an active worker.
+  '/password-field-guard.js',
   '/manifest.json'
 ];
 
@@ -318,7 +324,10 @@ const NETWORK_FIRST_PATHS = new Set([
   '/tanglelens-stage.css',
   // Presenter Q&A console (#3432). v6-shell.js injects it, so a cache-first
   // copy would keep the first generation. Network-first, no CACHE_NAME bump.
-  '/tanglelens-presenter-qa.js'
+  '/tanglelens-presenter-qa.js',
+  // password-field-guard.js (#3645) -- see the matching comment in
+  // STATIC_ASSETS above.
+  '/password-field-guard.js'
 ]);
 
 self.addEventListener('install', (event) => {

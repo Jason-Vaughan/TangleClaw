@@ -345,6 +345,144 @@ describe('api-sessions', () => {
       assert.equal(res.body.code, 'INVALID_RAW_KEY');
     });
 
+    describe('CLI gate choice keys as raw keystrokes, operator only (#3626, PRR-B R1 C5)', () => {
+      const CHOICE_KEYS = ['1', '2', '3', '4', '5', 'y', 'n', 'p'];
+      /** @returns {Record<string, string>} The dashboard's full operator proof on this open install. */
+      const proofHeaders = () => ({ ...operatorHeaders(server), 'X-TC-Open-Token': require('../lib/open-install-token').mint() });
+
+      /**
+       * Stub tmux's two senders and stand up an active session for `api-sess-test`.
+       * @param {string} tmuxSession
+       * @returns {{raw: Array, typed: Array, cleanup: () => void}}
+       */
+      function primeGatePane(tmuxSession) {
+        const tmux = require('../lib/tmux');
+        const realRaw = tmux.sendRawKey;
+        const realKeys = tmux.sendKeys;
+        const raw = [];
+        const typed = [];
+        tmux.sendRawKey = (ts, key) => { raw.push({ tmuxSession: ts, key }); };
+        tmux.sendKeys = (...args) => { typed.push(args); };
+        const project = store.projects.getByName('api-sess-test');
+        const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession });
+        return {
+          raw, typed,
+          cleanup: () => { tmux.sendRawKey = realRaw; tmux.sendKeys = realKeys; store.sessions.kill(session.id, 'test cleanup'); }
+        };
+      }
+
+      it('a genuine operator (full proof) sends each choice key as exactly one raw keystroke, never a typed command', async () => {
+        const pane = primeGatePane('api-sess-gate-operator');
+        try {
+          for (const key of CHOICE_KEYS) {
+            const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: key }, proofHeaders());
+            assert.equal(res.status, 200, `${key}: ${JSON.stringify(res.body)}`);
+            assert.deepEqual(res.body, { ok: true, project: 'api-sess-test', rawKey: key });
+          }
+          assert.deepEqual(pane.raw.map((c) => c.key), CHOICE_KEYS);
+          assert.ok(pane.raw.every((c) => c.tmuxSession === 'api-sess-gate-operator'));
+          assert.deepEqual(pane.typed, [], 'no choice went through the bracketed-paste + Enter path');
+        } finally {
+          pane.cleanup();
+        }
+      });
+
+      it('same-origin alone (no open-install token) is refused for every choice key, with zero tmux calls', async () => {
+        const pane = primeGatePane('api-sess-gate-notoken');
+        try {
+          for (const key of CHOICE_KEYS) {
+            const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: key });
+            assert.equal(res.status, 403, `${key}: ${JSON.stringify(res.body)}`);
+            assert.equal(res.body.code, 'OPEN_INSTALL_TOKEN_INVALID', key);
+          }
+          assert.deepEqual(pane.raw, []);
+        } finally {
+          pane.cleanup();
+        }
+      });
+
+      it('a request with no proof at all cannot approve a trust prompt (y), with zero tmux calls', async () => {
+        const pane = primeGatePane('api-sess-gate-anon');
+        try {
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'y' });
+          assert.ok(res.status === 401 || res.status === 403, JSON.stringify(res.body));
+          assert.deepEqual(pane.raw, []);
+        } finally {
+          pane.cleanup();
+        }
+      });
+
+      it('a verified binding to ANOTHER project is refused RAW_KEY_OPERATOR_ONLY for every choice key, with zero tmux calls', async () => {
+        const callerProject = store.projects.create({ name: `gate-caller-${Math.random().toString(36).slice(2)}`,
+          path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-gate-caller-')), engine: 'claude' });
+        const bound = bindProject(callerProject);
+        const pane = primeGatePane('api-sess-gate-crossproj');
+        try {
+          for (const key of CHOICE_KEYS) {
+            const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: key }, bound.headers);
+            assert.equal(res.status, 403, `${key}: ${JSON.stringify(res.body)}`);
+            assert.equal(res.body.code, 'RAW_KEY_OPERATOR_ONLY', key);
+          }
+          assert.deepEqual(pane.raw, [], 'the recipient pane is never typed into');
+        } finally {
+          pane.cleanup();
+          store.sessions.kill(bound.sessionId, 'test cleanup');
+        }
+      });
+
+      it('a session may not answer its OWN pane\'s gate either -- that would approve its own request', async () => {
+        const project = store.projects.create({ name: `gate-self-${Math.random().toString(36).slice(2)}`,
+          path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-gate-self-')), engine: 'claude' });
+        const launchSequence = require('../lib/launch-sequence');
+        const launchId = launchSequence.mintLaunchId();
+        const snapshot = launchSequence.buildSnapshot({
+          launchId, project, engineProfile: store.engines.get('claude'),
+          applicability: { applicable: false, reason: 'test binding' }, rendered: null, rules: []
+        });
+        const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'gate-self-pane', launchSequence: snapshot });
+        const headers = { 'x-tangleclaw-project-id': String(project.id), 'x-tangleclaw-launch-id': launchId };
+        const tmux = require('../lib/tmux');
+        const real = tmux.sendRawKey;
+        const calls = [];
+        tmux.sendRawKey = (ts, key) => { calls.push({ tmuxSession: ts, key }); };
+        try {
+          for (const key of ['y', '2', 'p']) {
+            const res = await request(server, 'POST', `/api/sessions/${encodeURIComponent(project.name)}/command`, { rawKey: key }, headers);
+            assert.equal(res.status, 403, `${key}: ${JSON.stringify(res.body)}`);
+            assert.equal(res.body.code, 'RAW_KEY_OPERATOR_ONLY', key);
+          }
+          assert.deepEqual(calls, []);
+        } finally {
+          tmux.sendRawKey = real;
+          store.sessions.kill(session.id, 'test cleanup');
+        }
+      });
+
+      it('a project binding cannot elevate itself by also sending dashboard-shaped headers and a token -- still refused', async () => {
+        const callerProject = store.projects.create({ name: `gate-forged-${Math.random().toString(36).slice(2)}`,
+          path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-gate-forged-')), engine: 'claude' });
+        const bound = bindProject(callerProject);
+        const pane = primeGatePane('api-sess-gate-forged');
+        try {
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: 'y' }, { ...bound.headers, ...proofHeaders() });
+          assert.equal(res.status, 403, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'RAW_KEY_OPERATOR_ONLY');
+          assert.deepEqual(pane.raw, []);
+        } finally {
+          pane.cleanup();
+          store.sessions.kill(bound.sessionId, 'test cleanup');
+        }
+      });
+
+      it('keys beside the choice set stay refused: 0, 6, Y, a multi-character string, and a tmux key-name macro', async () => {
+        for (const key of ['0', '6', 'Y', '12', 'yes', 'C-y']) {
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { rawKey: key }, proofHeaders());
+          assert.equal(res.status, 400, key);
+          assert.equal(res.body.code, 'INVALID_RAW_KEY', key);
+        }
+      });
+    });
+
     describe('rawKey "M-m" (Send Immediately / Alt+M) own-project-or-operator authorization (#3539, PRR-B/Ruling A3539-R5)', () => {
       /** @returns {Record<string, string>} The dashboard's full operator proof on this open install (genuine operator, not just same-origin). */
       const mmProofHeaders = () => ({ ...operatorHeaders(server), 'X-TC-Open-Token': require('../lib/open-install-token').mint() });

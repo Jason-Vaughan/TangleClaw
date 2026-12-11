@@ -1,0 +1,460 @@
+'use strict';
+
+/**
+ * The v6 shell UI fix pack: CLI gate choices sent as raw keystrokes with one
+ * listener per button (#3626), the sidebar fleet row's Start and Fleet
+ * Settings buttons sharing the row (#3644), autofill suppression on
+ * non-login inputs (#3645), Docs deep links matching a hand-typed `&doc=`
+ * (#3646), and a two-step Kill & Relaunch with a popover placed beside its
+ * badge (#3647). Small tier: the real shipped `public/v6-shell.js` in a vm
+ * sandbox over the shared mini DOM, and `public/style.css` read as text.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const { makeDocument, makeElement, withIdParsingInnerHTML } = require('./_mini-dom');
+const { loadV6Shell, plain, makeFakeWindow, mountShell, TWO_GROUP_TREE } = require('./helpers/v6-shell');
+
+const API_HELPER = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
+const CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+
+const LIVE_ROW = {
+  id: 11, name: 'TC-Lane-A', engine: { id: 'claude', name: 'Claude Code' },
+  session: { active: true, status: 'active', wrapping: false, startupReadiness: { state: 'ready' } }
+};
+
+/** Let queued promise callbacks run. */
+async function flush() {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+}
+
+/**
+ * Every rule's selector list (whitespace collapsed) and declarations, in order.
+ * Media preludes are skipped; their inner rules still appear.
+ * @param {string} css - Comment-stripped stylesheet text (or a media block's body).
+ * @returns {Array<{selectors: string[], body: string}>}
+ */
+function rules(css) {
+  const out = [];
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(css)) !== null) {
+    const prelude = m[1].trim();
+    if (prelude.startsWith('@')) continue;
+    out.push({ selectors: prelude.split(',').map((x) => x.trim().replace(/\s+/g, ' ')), body: m[2] });
+  }
+  return out;
+}
+
+/**
+ * The declarations of the first rule whose selector list is exactly `selector`.
+ * @param {string} css - Comment-stripped stylesheet text (or a media block's body).
+ * @param {string} selector - A selector list, comma separated.
+ * @returns {string|null}
+ */
+function ruleBody(css, selector) {
+  const want = selector.split(',').map((x) => x.trim().replace(/\s+/g, ' ')).join(',');
+  const hit = rules(css).find((r) => r.selectors.join(',') === want);
+  return hit ? hit.body : null;
+}
+
+/**
+ * The body of every `@media (pointer: coarse)` block, joined.
+ * @param {string} css
+ * @returns {string}
+ */
+function coarseBlocks(css) {
+  const out = [];
+  const re = /@media \(pointer: coarse\)\s*\{/g;
+  let m;
+  while ((m = re.exec(css)) !== null) {
+    let depth = 1;
+    let i = re.lastIndex;
+    for (; i < css.length && depth; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}') depth--;
+    }
+    out.push(css.slice(re.lastIndex, i - 1));
+  }
+  return out.join('\n');
+}
+
+describe('CLI gate choices go to the pane as single raw keystrokes (#3626)', () => {
+  /**
+   * A live conversation whose pane tail shows a permission gate, with the
+   * shell's raw-key fetch and its chat send both recorded.
+   * @returns {Promise<object>}
+   */
+  async function mountGate() {
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const api = async (url) => {
+      if (url === '/api/projects') return { projects: [{ id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }] };
+      if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1592 };
+      if (/conversation\/events/.test(url)) return { events: [] };
+      if (/peek/.test(url)) return { lines: ['Do you want to proceed?'] };
+      return null;
+    };
+    api.lastError = null;
+    const fetched = [];
+    const chatSends = [];
+    const timers = [];
+    const pending = [];
+    let shell = null;
+    const live = G.tcV6CreateLiveController({ getShell: () => shell, api, apiMutate: async () => ({ ok: true }), storage: null,
+      setInterval: (fn) => { timers.push(fn); return timers.length - 1; }, clearInterval: () => {} });
+    shell = G.tcCreateV6Shell(doc, { root, window: makeFakeWindow('#/resources/12/conversation'), storage: null,
+      onRender: (r) => pending.push(live.handleRoute(r)),
+      onSendChat: (t) => chatSends.push(t),
+      fetch: async (url, init) => {
+        if (url === '/api/auth/me') return { ok: true, json: async () => ({ openInstallToken: 'open-tok' }) };
+        fetched.push({ url, method: init.method, headers: init.headers, body: JSON.parse(init.body) });
+        return { ok: true };
+      } });
+    pending.push(live.handleRoute(shell.getRoute()));
+    while (pending.length) await pending.shift();
+    // The page's real proof helpers, as index.html loads them, with a signed-in
+    // session's CSRF cookie. Set after the shell and controller are built, so
+    // their own document wiring is untouched.
+    vm.runInContext(API_HELPER, G);
+    G.document = { cookie: 'tc_csrf=csrf-tok' };
+    // The mini DOM keeps no class index, so hand the wiring the gate buttons a
+    // real page would find: the same elements on every poll, as paintIfChanged
+    // leaves them when the card has not changed.
+    const buttons = ['1', '2', '3'].map((key) => {
+      const btn = makeElement('button', doc);
+      btn.setAttribute('data-gate-key', key);
+      return btn;
+    });
+    doc.querySelectorAll = (sel) => (sel === '.v6-chat-gate-action' ? buttons : []);
+    const poll = async () => { await timers[timers.length - 1](); await flush(); };
+    return { root, fetched, chatSends, buttons, poll };
+  }
+
+  it('a click sends the chosen key once as { rawKey } to the session command route, and nothing through the chat send', async () => {
+    const m = await mountGate();
+    await m.poll();
+    assert.match(m.root.innerHTML, /class="v6-chat-gate-action" data-gate-key="3">3 \/ No<\/button>/);
+    m.buttons[2].dispatch('click');
+    await flush();
+    assert.deepEqual(m.fetched.map(({ url, method, body }) => ({ url, method, body })),
+      [{ url: '/api/sessions/TC-Lane-PM/command', method: 'POST', body: { rawKey: '3' } }]);
+    assert.deepEqual(m.chatSends, [], 'no bracketed paste + Enter, which would confirm the highlighted option');
+  });
+
+  it('the answer carries the operator proof the server requires of a choice key: open-install token and CSRF token', async () => {
+    const m = await mountGate();
+    await m.poll();
+    m.buttons[0].dispatch('click');
+    await flush();
+    assert.equal(m.fetched.length, 1);
+    assert.equal(m.fetched[0].headers['X-TC-Open-Token'], 'open-tok');
+    assert.equal(m.fetched[0].headers['X-CSRF-Token'], 'csrf-tok');
+    assert.equal(m.fetched[0].headers['Content-Type'], 'application/json');
+  });
+
+  it('repeated 4s polls over an unchanged card leave one listener per button, so one click is one keystroke', async () => {
+    const m = await mountGate();
+    await m.poll();
+    await m.poll();
+    await m.poll();
+    await m.poll();
+    m.buttons[1].dispatch('click');
+    await flush();
+    assert.deepEqual(m.fetched.map((f) => f.body), [{ rawKey: '2' }]);
+    m.buttons[0].dispatch('click');
+    await flush();
+    assert.deepEqual(m.fetched.map((f) => f.body), [{ rawKey: '2' }, { rawKey: '1' }]);
+  });
+});
+
+describe('the sidebar fleet row keeps Start and Fleet Settings side by side (#3644)', () => {
+  it('the fleet name truncates first, inside the row', () => {
+    const body = ruleBody(CSS, '.v6-tree-row > .v6-shell-fleet');
+    assert.ok(body, 'a rule for the fleet name inside a tree row');
+    assert.match(body, /overflow:\s*hidden/);
+    assert.match(body, /text-overflow:\s*ellipsis/);
+    assert.match(body, /white-space:\s*nowrap/);
+    assert.match(ruleBody(CSS, '.v6-tree-row > a'), /flex:\s*1;[\s\S]*min-width:\s*0/);
+  });
+
+  it('the gear never shrinks, and the Start button shrinks only by ellipsis, never by wrapping', () => {
+    assert.match(ruleBody(CSS, '.v6-tree-row > .v6-tree-fleet-settings-btn'), /flex:\s*none/);
+    const start = ruleBody(CSS, '.v6-tree-row > .v6-tree-start-fleet-btn');
+    assert.match(start, /flex:\s*0 1 auto/);
+    assert.match(start, /min-width:\s*0/);
+    assert.match(start, /text-overflow:\s*ellipsis/);
+    const both = ruleBody(CSS, '.v6-tree-row > .v6-tree-start-fleet-btn, .v6-tree-row > .v6-tree-fleet-settings-btn');
+    assert.match(both, /white-space:\s*nowrap/);
+  });
+
+  it('compact on a fine pointer, lifted back to the 44px floor wherever the pointer is coarse', () => {
+    const both = ruleBody(CSS, '.v6-tree-row > .v6-tree-start-fleet-btn, .v6-tree-row > .v6-tree-fleet-settings-btn');
+    assert.match(both, /min-height:\s*26px/);
+    const coarse = coarseBlocks(CSS);
+    assert.match(ruleBody(coarse, '.v6-tree-row > .v6-tree-start-fleet-btn, .v6-tree-row > .v6-tree-fleet-settings-btn'), /min-height:\s*44px/);
+    assert.match(ruleBody(coarse, '.v6-tree-row > .v6-tree-fleet-settings-btn'), /min-width:\s*44px/);
+  });
+
+  it('every new rule is scoped to the sidebar row, so the overview page\'s Start Fleet button keeps its size', () => {
+    const touching = rules(CSS).flatMap((r) => r.selectors).filter((sel) => /\.v6-tree-(start-fleet|fleet-settings)-btn/.test(sel));
+    assert.ok(touching.length > 0);
+    for (const sel of touching) assert.match(sel, /^\.v6-tree-row > \.v6-tree-(start-fleet|fleet-settings)-btn$/, sel);
+  });
+
+  it('the row still renders name, Start, then the gear, all inside one .v6-tree-row', () => {
+    const { shell, root } = mountShell({ tree: TWO_GROUP_TREE });
+    shell.setProjects([{ id: 11, name: 'TC-Lane-A', engine: { id: 'claude' }, session: null },
+      { id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' }, session: null }]);
+    const row = /<div class="v6-tree-row">[^]*?id="v6TreeLink-f0-0"[^]*?<\/div>/.exec(root.innerHTML);
+    assert.ok(row, 'the fleet row');
+    assert.match(row[0], /id="v6TreeLink-f0-0"[^]*id="v6TreeStartFleet-f0-0"/);
+  });
+});
+
+describe('non-login inputs opt out of password managers (#3645)', () => {
+  const ATTRS = /autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore/;
+
+  it('the sidebar inline rename input and its form', () => {
+    const G = loadV6Shell();
+    const tree = [{ id: '1', displayName: 'Alpha', fleets: [{ id: '10', displayName: 'Fleet', members: [{ seatId: '5', role: 'Alpha-PM' }] }] }];
+    const html = G.tcV6SidebarMarkup(tree, { rename: { key: 'm:5' } });
+    const input = /<input id="v6TreeRenameInput-[^"]+"[^>]*>/.exec(html);
+    assert.ok(input, 'the rename input renders');
+    assert.match(input[0], ATTRS);
+    assert.match(html, /<form id="v6TreeRenameForm-[^"]+"[^>]*autocomplete="off"/);
+  });
+
+  it('the sidebar filter search', () => {
+    const { root } = mountShell({ tree: TWO_GROUP_TREE });
+    const input = /<input type="search" id="v6FilterSearch"[^>]*>/.exec(root.innerHTML);
+    assert.ok(input);
+    assert.match(input[0], ATTRS);
+  });
+
+  it('the chat rename input and its form', () => {
+    const G = loadV6Shell();
+    const html = G.tcV6ConversationViewMarkup({ project: { id: 12, name: 'TC-Lane-A' }, sessionId: null, events: [],
+      chat: { mode: 'direct', status: 'offline', members: [], rename: { open: true } } });
+    const input = /<input id="v6ChatRenameInput"[^>]*>/.exec(html);
+    assert.ok(input, 'the open rename form renders its input');
+    assert.match(input[0], ATTRS);
+    assert.match(html, /<form id="v6ChatRenameForm"[^>]*autocomplete="off"/);
+  });
+});
+
+describe('a Docs deep link matches the document it names, however it is spelled (#3646)', () => {
+  const G = loadV6Shell();
+  const DOCS = [
+    { id: 'roadmap', title: 'Roadmap' },
+    { id: 'charter', title: 'Project Charter' },
+    { id: 'sprint-reports', title: 'Sprint Reports' }
+  ];
+
+  it('an exact id wins as before', () => {
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, 'charter'), 'charter');
+  });
+
+  it('case, underscores and spaces in place of hyphens still find the id', () => {
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, 'Charter'), 'charter');
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, 'CHARTER'), 'charter');
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, 'sprint_reports'), 'sprint-reports');
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, 'Sprint Reports'), 'sprint-reports');
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, ' SPRINT-reports '), 'sprint-reports');
+  });
+
+  it('a title names its document too', () => {
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, 'project_charter'), 'charter');
+  });
+
+  it('a name matching nothing, or no name, resolves to nothing and never throws', () => {
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, 'nope'), null);
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, ''), null);
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, '___'), null);
+    assert.equal(G.tcV6ResolveSsotDocId(DOCS, null), null);
+    assert.equal(G.tcV6ResolveSsotDocId(null, 'charter'), null);
+  });
+
+  /**
+   * The real shell and controller on a cold load of `hash`, the project list
+   * held back until after the first workspace load asks for it.
+   * @param {string} hash
+   * @returns {Promise<{mounts: string[], poll: () => Promise<void>}>}
+   */
+  async function coldLoad(hash) {
+    const S = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const mounts = [];
+    const pageWin = {
+      tcV6MountSsotView: (d, o) => { mounts.push(o.activeDocumentId); return '<div></div>'; },
+      tcV6AttachSsotViewListeners: () => {}
+    };
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const api = async (url) => {
+      if (url === '/api/projects') { await gate; return { projects: [{ id: 1, name: 'P1', engine: { id: 'claude' } }] }; }
+      if (url === '/api/sessions/P1/status') return { active: true, sessionId: 9 };
+      if (url === '/api/v6/projects/1/ssot-docs') return { manifest: { documents: DOCS.map((d) => Object.assign({ kind: 'markdown' }, d)) }, canPublish: false };
+      if (url.startsWith('/api/v6/projects/1/ssot-docs/')) return { bodyHtml: '<p>doc</p>' };
+      if (/conversation\/events/.test(url)) return { events: [] };
+      return null;
+    };
+    api.lastError = null;
+    const timers = [];
+    const pending = [];
+    let shell = null;
+    const live = S.tcV6CreateLiveController({ getShell: () => shell, api, apiMutate: async () => null, storage: null,
+      window: pageWin, document: { getElementById: () => null },
+      setInterval: (fn) => { timers.push(fn); return timers.length - 1; }, clearInterval: () => {}, setTimeout: () => 0 });
+    shell = S.tcCreateV6Shell(doc, { root, window: makeFakeWindow(hash), storage: null, onRender: (r) => pending.push(live.handleRoute(r)) });
+    pending.push(live.handleRoute(shell.getRoute()));
+    await flush();
+    release();
+    while (pending.length) await pending.shift();
+    await flush();
+    return {
+      mounts,
+      route: () => plain(shell.getRoute()),
+      poll: async () => { for (const t of timers) await t(); await flush(); }
+    };
+  }
+
+  for (const [label, hash, want] of [
+    ['the canonical id', '#/projects/1?tab=docs&doc=charter', 'charter'],
+    ['doc= ahead of tab=', '#/projects/1?doc=charter&tab=docs', 'charter'],
+    ['another case', '#/projects/1?tab=docs&doc=Charter', 'charter'],
+    ['an underscore for the hyphen', '#/projects/1?tab=docs&doc=sprint_reports', 'sprint-reports']
+  ]) {
+    it(`a cold load opens the named document, not the first one: ${label}`, async () => {
+      const c = await coldLoad(hash);
+      assert.ok(c.mounts.length > 0, 'the Docs panel painted');
+      assert.ok(c.mounts.every((id) => id === want), `every paint showed ${want}: ${JSON.stringify(c.mounts)}`);
+      await c.poll();
+      await c.poll();
+      assert.ok(c.mounts.every((id) => id === want), `still ${want} after two polls: ${JSON.stringify(c.mounts)}`);
+      assert.equal(c.route().tab, 'docs');
+    });
+  }
+});
+
+describe('Kill & Relaunch takes two steps, like Kill (#3647)', () => {
+  /**
+   * A mounted sidebar with TC-Lane-A live and its quick-action popover open.
+   * @returns {{doc: object, root: object, calls: object}}
+   */
+  function openPopover() {
+    const calls = { kill: [], killAndRelaunch: [] };
+    const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
+    shell.setMemberLifecycleActions({
+      kill: async (role) => { calls.kill.push(role); return { ok: true, message: 'killed' }; },
+      killAndRelaunch: async (role) => { calls.killAndRelaunch.push(role); return { ok: true, message: 'relaunched' }; }
+    });
+    shell.setProjects([LIVE_ROW]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    return { doc, root, calls };
+  }
+
+  it('the first click only arms it: nothing runs, and Confirm and Cancel replace it', async () => {
+    const { doc, root, calls } = openPopover();
+    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
+    await flush();
+    assert.deepEqual(calls.killAndRelaunch, []);
+    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunchConfirm-m0-0-0" class="btn btn-secondary btn-small v6-member-actions-btn btn-danger">Confirm Kill &amp; Relaunch<\/button>/);
+    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunchCancel-m0-0-0"/);
+    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionKillRelaunch-m0-0-0"/);
+  });
+
+  it('Confirm runs it once, by role', async () => {
+    const { doc, calls } = openPopover();
+    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
+    doc.getElementById('v6MemberActionKillRelaunchConfirm-m0-0-0').dispatch('click');
+    await flush();
+    assert.deepEqual(calls.killAndRelaunch, ['TC-Lane-A']);
+    assert.deepEqual(calls.kill, []);
+  });
+
+  it('Cancel disarms it without running anything', async () => {
+    const { doc, root, calls } = openPopover();
+    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
+    doc.getElementById('v6MemberActionKillRelaunchCancel-m0-0-0').dispatch('click');
+    await flush();
+    assert.deepEqual(calls.killAndRelaunch, []);
+    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunch-m0-0-0"/);
+  });
+
+  it('only one of Kill and Kill & Relaunch is armed at a time', () => {
+    const { doc, root } = openPopover();
+    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
+    doc.getElementById('v6MemberActionKill-m0-0-0').dispatch('click');
+    assert.match(root.innerHTML, /id="v6MemberActionKillConfirm-m0-0-0"/);
+    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunch-m0-0-0"/);
+    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionKillRelaunchConfirm-m0-0-0"/);
+    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
+    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunchConfirm-m0-0-0"/);
+    assert.match(root.innerHTML, /id="v6MemberActionKill-m0-0-0"/);
+    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionKillConfirm-m0-0-0"/);
+  });
+
+  it('closing and reopening the popover starts disarmed', () => {
+    const { doc, root } = openPopover();
+    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunch-m0-0-0"/);
+    assert.doesNotMatch(root.innerHTML, /KillRelaunchConfirm/);
+  });
+});
+
+describe('the quick-action popover sits beside its badge, not on the next row (#3647)', () => {
+  const G = loadV6Shell();
+  const place = (t, p, v) => plain(G.tcV6MemberPopoverPlacement(t, p, v));
+  const trigger = { top: 100, bottom: 122, left: 200, right: 230 };
+  const size = { width: 180, height: 160 };
+
+  it('to the right of the trigger when it fits, top-aligned with the row, clear of the row below', () => {
+    const p = place(trigger, size, { width: 1280, height: 800 });
+    assert.deepEqual(p, { top: 100, left: 238, side: 'right' });
+    assert.ok(p.left > trigger.right, 'starts past the badge column, so no sidebar badge is under it');
+  });
+
+  it('to the left when the right edge would overflow', () => {
+    const p = place({ top: 100, bottom: 122, left: 300, right: 330 }, size, { width: 400, height: 800 });
+    assert.equal(p.side, 'left');
+    assert.equal(p.left, 300 - 8 - 180);
+    assert.ok(p.left + size.width < 300, 'ends before the trigger');
+  });
+
+  it('below only as a last resort, clamped into a narrow viewport', () => {
+    const p = place({ top: 100, bottom: 122, left: 100, right: 130 }, size, { width: 320, height: 800 });
+    assert.equal(p.side, 'below');
+    assert.equal(p.top, 130);
+    assert.ok(p.left >= 4 && p.left + size.width <= 316);
+  });
+
+  it('flips above when there is no room below either', () => {
+    const p = place({ top: 700, bottom: 722, left: 100, right: 130 }, size, { width: 320, height: 760 });
+    assert.equal(p.side, 'below');
+    assert.equal(p.top, 700 - 8 - 160);
+  });
+
+  it('a side placement is pulled up to stay inside a short viewport', () => {
+    const p = place({ top: 700, bottom: 722, left: 200, right: 230 }, size, { width: 1280, height: 760 });
+    assert.equal(p.side, 'right');
+    assert.equal(p.top, 760 - 160 - 4);
+  });
+
+  it('an unknown viewport falls back to the right side, unclamped', () => {
+    assert.deepEqual(place(trigger, size, { width: 0, height: 0 }), { top: 100, left: 238, side: 'right' });
+  });
+});
