@@ -130,6 +130,7 @@ function buildBrowserSandbox(baseUrl, projectName) {
     wrapUntrackState: '',
     wrapProceedPastStranded: [],
     wrapKeepRunning: false,
+    wrapAutoMode: false,
     lastRefusedStrandedItems: null,
     wrapDrawerStrandedItems: null,
     tcStrandedKeys: (items) => items,

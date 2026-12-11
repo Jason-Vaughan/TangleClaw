@@ -382,6 +382,8 @@ describe('session page: wrap anyway, and Retry (#1540)', () => {
       'let wrapPathDecisions = {}; let wrapPathDecisionBasis = {}; let wrapSkippedAiSteps = {}; let wrapProceedPastStranded = [];',
       // The page's own initial value (#1708): no keep-running choice made yet.
       'let wrapKeepRunning = null;',
+      // #3282: the page's own initial value; nothing here starts a wrap from the modal.
+      'let wrapAutoMode = false;',
       'let lastRefusedStrandedItems = null; let wrapDrawerStrandedItems = null; let wrapModalStrandedItems = null;',
       liftDeclaration(SESSION_SRC, 'function wrapStartInFlight('),
       liftDeclaration(SESSION_SRC, 'function showWrapModalStranded('),

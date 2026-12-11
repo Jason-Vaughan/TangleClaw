@@ -439,7 +439,7 @@ async function memberActionsController(apiResponses) {
 }
 
 describe('member session lifecycle actions (#3606)', () => {
-  it('wrap sends POST .../wrap with an operator-proof header and keepSessionRunning left to the server default', async () => {
+  it('wrap sends POST .../wrap with an operator-proof header, auto: true (#3282), and keepSessionRunning left to the server default', async () => {
     const c = await memberActionsController({
       '/api/sessions/TC-Lane-A/wrap': { runId: 'run-1' }
     });
@@ -449,7 +449,8 @@ describe('member session lifecycle actions (#3606)', () => {
     assert.equal(c.calls[0].url, '/api/sessions/TC-Lane-A/wrap');
     assert.equal(c.calls[0].init.method, 'POST');
     assert.equal(c.calls[0].init.headers['X-TC-Operator-Proof'], 'test-proof');
-    assert.deepEqual(JSON.parse(c.calls[0].init.body), { options: {} });
+    // #3282: "Wrap (Automated)" asks for the one-click mode, and only that.
+    assert.deepEqual(JSON.parse(c.calls[0].init.body), { options: { auto: true } });
     assert.equal(c.headersCalls, 1);
   });
 
@@ -460,6 +461,8 @@ describe('member session lifecycle actions (#3606)', () => {
     const result = await c.actions.wrap('TC-Lane-A');
     assert.equal(result.ok, false);
     assert.match(result.message, /already wrapping/);
+    // #3282: the automated ask is refused like any other, and the refusal still reaches the popover.
+    assert.deepEqual(JSON.parse(c.calls[0].init.body), { options: { auto: true } });
   });
 
   it('wrap surfaces a 409 STRANDED_WRAPS as a plain, actionable message', async () => {

@@ -1,0 +1,264 @@
+'use strict';
+
+/*
+ * The session page's automated-wrap controls (#3282), EXECUTED.
+ *
+ * Two surfaces, both lifted out of the real `public/session.js` and run against
+ * the shared mini-DOM with the real drawer helpers:
+ * - The wrap modal's Advanced manual box: inserted once, reset to automated on
+ *   every open, and the Wrap button says which mode it will run.
+ * - Include all / Leave all under the uncommitted-file list: they answer only
+ *   the eligible files still unanswered, leave a credential match, an upstream
+ *   flag, a keep-local recommendation and a disabled row to the operator, say
+ *   which files they left and why, never retry on their own, and are real
+ *   buttons, so the keyboard reaches them.
+ *
+ * What the POST carries (`options.auto` once, replayed on Retry, adopted after
+ * a reload) is executed in `test/wrap-run-session-wiring.test.js`, and the pure
+ * planning helpers in `test/wrap-drawer.test.js`.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { liftDeclaration } = require('./helpers/lift');
+const { makeDocument } = require('./_mini-dom');
+
+const PUBLIC = path.join(__dirname, '..', 'public');
+const SESSION_SRC = fs.readFileSync(path.join(PUBLIC, 'session.js'), 'utf8');
+
+/**
+ * The real drawer helpers, evaluated in their own sandbox.
+ * @returns {object}
+ */
+function drawerHelpers() {
+  const sandbox = { window: {} };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(PUBLIC, 'wrap-drawer.js'), 'utf8'), sandbox);
+  return sandbox.window.tcWrapDrawerHelpers;
+}
+
+/**
+ * Give a mini-DOM element the one `insertAdjacentElement` position the modal
+ * uses, registering any ids it brings so `getElementById` finds them.
+ * @param {object} doc - Mini-DOM document.
+ * @param {object} el - Element to extend.
+ * @param {object[]} inserted - Records each inserted element.
+ */
+function allowInsertBefore(doc, el, inserted) {
+  el.insertAdjacentElement = (where, node) => {
+    assert.equal(where, 'beforebegin');
+    inserted.push(node);
+    const walk = (n) => { if (n && n.id) doc._register(n); (n.childNodes || []).forEach(walk); };
+    walk(node);
+    return node;
+  };
+}
+
+describe('wrap modal: Advanced manual (#3282)', () => {
+  /**
+   * A modal the size `openWrapModal` reads, with the Wrap button inside an actions row.
+   * @returns {{open: Function, ids: object, inserted: object[]}}
+   */
+  function modal() {
+    const { doc, ids } = makeDocument([
+      'wrapText', 'wrapError', 'wrapPassword', 'wrapBumpLevel', 'wrapRelease', 'wrapKeepRunning',
+      'wrapReleaseGroup', 'wrapReleaseOff', 'wrapBumpGroup', 'wrapPasswordGroup', 'wrapModal'
+    ]);
+    const actions = doc.createElement('div');
+    const confirmBtn = doc.createElement('button');
+    confirmBtn.id = 'wrapConfirmBtn';
+    confirmBtn.textContent = 'Wrap';
+    actions.appendChild(confirmBtn);
+    doc._register(confirmBtn);
+    const inserted = [];
+    allowInsertBefore(doc, confirmBtn, inserted);
+    allowInsertBefore(doc, actions, inserted);
+    const open = new Function('document', 'sessionState', 'esc', 'projectName',
+      'showWrapModalStranded', 'syncWrapReleaseControls', 'refreshWrapReleaseMode',
+      `${liftDeclaration(SESSION_SRC, 'function openWrapModal(')}\nreturn openWrapModal;`
+    )(doc, { project: {}, config: {} }, (s) => s, 'proj-1', () => {}, () => {}, async () => false);
+    return { open, ids: new Proxy({}, { get: (_t, id) => doc.getElementById(id) }), inserted, confirmBtn };
+  }
+
+  it('opens automated: the box is unticked, labelled, and the button says so', () => {
+    const m = modal();
+    m.open();
+    const box = m.ids.wrapAdvancedManual;
+    assert.ok(box, 'the Advanced manual box is on the dialog');
+    assert.equal(box.type, 'checkbox');
+    assert.equal(box.checked, false);
+    assert.match(box.parentNode.text, /Advanced manual/);
+    assert.equal(box.getAttribute('aria-describedby'), 'wrapModeHint');
+    assert.match(m.ids.wrapModeHint.textContent, /credential match/, 'the hint says what still asks');
+    assert.equal(m.confirmBtn.textContent, 'Wrap (Automated)');
+  });
+
+  it('ticking it relabels the button, and the next open resets it to automated', () => {
+    const m = modal();
+    m.open();
+    const box = m.ids.wrapAdvancedManual;
+    box.checked = true;
+    box.dispatch('change');
+    assert.equal(m.confirmBtn.textContent, 'Wrap (manual)');
+    box.checked = false;
+    box.dispatch('change');
+    assert.equal(m.confirmBtn.textContent, 'Wrap (Automated)');
+
+    box.checked = true;
+    box.dispatch('change');
+    m.open();
+    assert.equal(box.checked, false, 'a manual tick from a cancelled wrap does not carry into the next one');
+    assert.equal(m.confirmBtn.textContent, 'Wrap (Automated)');
+  });
+
+  it('is inserted once, however often the dialog opens', () => {
+    const m = modal();
+    m.open();
+    m.open();
+    m.open();
+    const modes = m.inserted.filter((n) => n.classList.contains('wrap-modal-mode'));
+    assert.equal(modes.length, 1);
+  });
+
+  it('does not relabel a button that is mid-wrap', () => {
+    const m = modal();
+    m.open();
+    m.confirmBtn.disabled = true;
+    m.confirmBtn.textContent = 'Wrapping…';
+    m.ids.wrapAdvancedManual.checked = true;
+    m.ids.wrapAdvancedManual.dispatch('change');
+    assert.equal(m.confirmBtn.textContent, 'Wrapping…');
+  });
+});
+
+describe('uncommitted files: Include all / Leave all (#3282)', () => {
+  const H = drawerHelpers();
+  const LIFTED = [
+    'function renderPathDecisionWidget(', 'function appendPathSafetyControls(', 'function buildPathBulkControls(',
+    'function pathRowControls(', 'function pathBulkPlan(', 'function syncPathBulkControls(',
+    'function refreshPathManifest(', 'function checkedPathDecisions(', 'function renderManifest(',
+    'function buildKeepLocalControls('
+  ];
+
+  /**
+   * Render the real widget for `paths` and hand back its controls.
+   * @param {Array<object>} paths - `widget.paths` entries.
+   * @returns {{root: object, row: Function, radio: Function, bulk: Function, status: object, retries: number}}
+   */
+  function render(paths) {
+    const { doc } = makeDocument([]);
+    const state = { retries: 0 };
+    const retryWrap = () => { state.retries += 1; return Promise.resolve(); };
+    const build = new Function('document', 'window', 'retryWrap',
+      `${LIFTED.map((d) => liftDeclaration(SESSION_SRC, d)).join('\n\n')}\nreturn renderPathDecisionWidget;`
+    )(doc, { tcWrapDrawerHelpers: H }, retryWrap);
+    const widget = {
+      kind: 'path-decisions', optionsKey: 'pathDecisions',
+      paths: paths.map((p) => ({ why: '', deleted: false, secret: false, recommendation: null, recommendationWhy: '', upstreamVerdict: 'none', provenanceChanged: false, ...p })),
+      splitRenames: [], manifest: null, protectedPaths: [], refusedIncludes: [], ignoreSuggestions: [],
+      provenanceHeadline: '', alreadyUpstream: []
+    };
+    const root = build(widget);
+    const rows = root.querySelectorAll('.wrap-decision-pathrow');
+    const row = (p) => rows.find((r) => r.querySelectorAll('input').some((i) => i.dataset.path === p));
+    return {
+      root,
+      row,
+      radio: (p, v) => row(p).querySelectorAll('input').find((i) => i.value === v),
+      answer: (p) => { const hit = row(p).querySelectorAll('input').find((i) => i.checked); return hit ? hit.value : null; },
+      bulk: (v) => root.querySelectorAll('.wrap-decision-bulk-btn').find((b) => b.dataset.bulk === v),
+      status: root.querySelector('.wrap-decision-bulk-status'),
+      get retries() { return state.retries; }
+    };
+  }
+
+  const MIXED = [
+    { path: 'plain.md' },
+    { path: 'creds.env', secret: true },
+    { path: 'theirs.md', upstreamVerdict: 'upstream-owns' },
+    { path: 'local.md', recommendation: 'leave' },
+    { path: 'mine.md' }
+  ];
+
+  it('offers two real, labelled buttons in a group, with a live status line', () => {
+    const w = render(MIXED);
+    const bar = w.root.querySelector('.wrap-decision-bulk');
+    assert.equal(bar.getAttribute('role'), 'group');
+    assert.match(bar.getAttribute('aria-label'), /every eligible file/);
+    for (const [v, label] of [['include', 'Include all'], ['leave', 'Leave all']]) {
+      const b = w.bulk(v);
+      assert.equal(b.tagName, 'BUTTON', 'a real button, so Tab and Enter reach it');
+      assert.equal(b.type, 'button');
+      assert.equal(b.textContent, label);
+      assert.equal(b.disabled, false);
+      assert.equal(b.getAttribute('aria-describedby'), w.status.id);
+    }
+    assert.equal(w.status.getAttribute('aria-live'), 'polite');
+  });
+
+  it('Include all answers only the eligible unanswered files, keeps a manual answer, and says what it left', () => {
+    const w = render(MIXED);
+    w.radio('mine.md', 'leave').checked = true;
+    const basis = w.radio('plain.md', 'include').dataset.basis;
+    w.bulk('include').dispatch('click');
+    assert.equal(w.answer('plain.md'), 'include');
+    assert.equal(w.answer('mine.md'), 'leave', 'the operator\'s own Leave stands');
+    for (const p of ['creds.env', 'theirs.md', 'local.md']) assert.equal(w.answer(p), null, `${p} is left for the operator`);
+    assert.equal(w.radio('plain.md', 'include').dataset.basis, basis, 'the upstream basis the answer echoes is untouched');
+    assert.match(w.status.textContent, /creds\.env \(matched a credential rule\)/);
+    assert.match(w.status.textContent, /theirs\.md/);
+    assert.match(w.status.textContent, /local\.md/);
+    assert.equal(w.retries, 0, 'a bulk answer never retries on its own');
+  });
+
+  it('Leave all then answers the rest, the credential match included, without overturning an Include', () => {
+    const w = render(MIXED);
+    w.bulk('include').dispatch('click');
+    w.bulk('leave').dispatch('click');
+    for (const p of ['plain.md', 'mine.md']) assert.equal(w.answer(p), 'include', `${p} keeps its Include`);
+    for (const p of ['creds.env', 'theirs.md', 'local.md']) assert.equal(w.answer(p), 'leave');
+    assert.equal(w.bulk('include').disabled, true, 'nothing left to answer');
+    assert.equal(w.bulk('leave').disabled, true);
+  });
+
+  it('never touches a row whose controls are disabled', () => {
+    const w = render(MIXED);
+    for (const i of w.row('plain.md').querySelectorAll('input')) i.disabled = true;
+    w.bulk('leave').dispatch('click');
+    assert.equal(w.answer('plain.md'), null);
+    assert.match(w.status.textContent, /plain\.md \(cannot be changed right now\)/);
+  });
+
+  it('keeps Include all focusable and explains when only ineligible files remain', () => {
+    const w = render([{ path: 'creds.env', secret: true }]);
+    assert.equal(w.bulk('include').disabled, false, 'a greyed-out button would hide the refusal');
+    w.bulk('include').dispatch('click');
+    assert.equal(w.answer('creds.env'), null);
+    assert.match(w.status.textContent, /^No file was set to Include\. Not set, choose yourself: creds\.env/);
+  });
+
+  it('re-syncs as the operator answers row by row', () => {
+    const w = render([{ path: 'a.md' }]);
+    assert.equal(w.bulk('leave').disabled, false);
+    w.radio('a.md', 'include').checked = true;
+    w.radio('a.md', 'include').dispatch('change');
+    assert.equal(w.bulk('leave').disabled, true);
+    assert.equal(w.bulk('include').disabled, true);
+  });
+
+  it('shows no bulk row when there is no file to answer', () => {
+    const { doc } = makeDocument([]);
+    const build = new Function('document', 'window', 'retryWrap',
+      `${LIFTED.map((d) => liftDeclaration(SESSION_SRC, d)).join('\n\n')}\nreturn renderPathDecisionWidget;`
+    )(doc, { tcWrapDrawerHelpers: H }, () => Promise.resolve());
+    const root = build({
+      kind: 'path-decisions', optionsKey: 'pathDecisions', paths: [],
+      splitRenames: [{ pair: 1, staged: ['new.md'], left: ['old.md'], reason: 'decision' }],
+      manifest: null, protectedPaths: [], refusedIncludes: [], ignoreSuggestions: [], provenanceHeadline: '', alreadyUpstream: []
+    });
+    assert.equal(root.querySelector('.wrap-decision-bulk'), null);
+  });
+});

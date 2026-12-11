@@ -2346,3 +2346,82 @@ describe('wrap-drawer helpers — #2156 keep-local for owned files', () => {
     assert.equal(plain(H.collectOptionsFromAccessors({})).reviewSessionFiles, undefined);
   });
 });
+
+describe('wrap-drawer helpers — automated wrap (#3282)', () => {
+  const H = loadHelpers();
+
+  it('collectOptionsFromAccessors sends auto only as the literal true', () => {
+    assert.equal(plain(H.collectOptionsFromAccessors({ auto: () => true })).auto, true);
+    for (const v of [false, 'true', 1, null, undefined]) {
+      assert.ok(!('auto' in plain(H.collectOptionsFromAccessors({ auto: () => v }))), `${String(v)} sends no auto key`);
+    }
+    assert.ok(!('auto' in plain(H.collectOptionsFromAccessors({}))), 'no accessor, no key');
+  });
+
+  it('collectOptionsFromAccessors keeps every other choice beside auto', () => {
+    const opts = plain(H.collectOptionsFromAccessors({
+      auto: () => true,
+      keepSessionRunning: () => false,
+      pathDecisions: () => ({ 'a.md': 'leave' }),
+      pathDecisionBasis: () => ({ 'a.md': 'upstream-owns' })
+    }));
+    assert.deepEqual(opts, {
+      auto: true, keepSessionRunning: false,
+      pathDecisions: { 'a.md': 'leave' }, pathDecisionBasis: { 'a.md': 'upstream-owns' }
+    });
+  });
+
+  const PATHS = [
+    { path: 'plain.md', secret: false, upstreamVerdict: 'none', recommendation: null },
+    { path: 'rec-include.md', secret: false, upstreamVerdict: 'none', recommendation: 'include' },
+    { path: 'secret.env', secret: true, upstreamVerdict: 'none', recommendation: 'leave' },
+    { path: 'owned-upstream.md', secret: false, upstreamVerdict: 'upstream-owns', recommendation: null },
+    { path: 'unverified.md', secret: false, upstreamVerdict: 'unverified', recommendation: null },
+    { path: 'rec-leave.md', secret: false, upstreamVerdict: 'none', recommendation: 'leave' },
+    { path: 'answered.md', secret: false, upstreamVerdict: 'none', recommendation: null },
+    { path: 'disabled.md', secret: false, upstreamVerdict: 'none', recommendation: null }
+  ];
+
+  it('Include all never reaches a secret, upstream-flagged, keep-local-recommended, answered or unavailable file', () => {
+    const plan = plain(H.bulkPathDecisions(PATHS, { 'answered.md': 'leave' }, 'include', ['disabled.md']));
+    assert.deepEqual(plan.fill, { 'plain.md': 'include', 'rec-include.md': 'include' });
+    assert.deepEqual(plan.kept, ['answered.md'], 'a manual answer is kept, not overwritten');
+    assert.deepEqual(plan.refused, [
+      { path: 'secret.env', reason: 'secret' },
+      { path: 'owned-upstream.md', reason: 'upstream' },
+      { path: 'unverified.md', reason: 'upstream' },
+      { path: 'rec-leave.md', reason: 'recommended-leave' },
+      { path: 'disabled.md', reason: 'unavailable' }
+    ]);
+  });
+
+  it('Leave all reaches every eligible unanswered file, a secret match included', () => {
+    const plan = plain(H.bulkPathDecisions(PATHS, { 'answered.md': 'include' }, 'leave', ['disabled.md']));
+    assert.deepEqual(Object.keys(plan.fill).sort(), [
+      'owned-upstream.md', 'plain.md', 'rec-include.md', 'rec-leave.md', 'secret.env', 'unverified.md'
+    ]);
+    assert.ok(Object.values(plan.fill).every((v) => v === 'leave'));
+    assert.deepEqual(plan.kept, ['answered.md'], 'an Include the operator chose stays an Include');
+    assert.deepEqual(plan.refused, [{ path: 'disabled.md', reason: 'unavailable' }]);
+  });
+
+  it('an empty, fully answered or malformed list fills nothing', () => {
+    assert.deepEqual(plain(H.bulkPathDecisions([], {}, 'include')), { fill: {}, kept: [], refused: [] });
+    assert.deepEqual(plain(H.bulkPathDecisions(null, null, 'leave')), { fill: {}, kept: [], refused: [] });
+    assert.deepEqual(plain(H.bulkPathDecisions(PATHS.slice(0, 1), { 'plain.md': 'include' }, 'leave')).fill, {});
+    assert.deepEqual(plain(H.bulkPathDecisions(PATHS, {}, 'commit')).fill, {}, 'an unknown action does nothing');
+    assert.deepEqual(plain(H.bulkPathDecisions([{ path: '' }, null, { secret: true }], {}, 'leave')).fill, {});
+  });
+
+  it('the summary names every file it would not answer, and why', () => {
+    const plan = H.bulkPathDecisions(PATHS, { 'answered.md': 'leave' }, 'include', ['disabled.md']);
+    const text = H.bulkPathDecisionSummary(plan, 'include');
+    assert.match(text, /^Set 2 files to Include\./);
+    assert.match(text, /secret\.env \(matched a credential rule\)/);
+    assert.match(text, /owned-upstream\.md, unverified\.md \(upstream has its own version or could not be checked\)/);
+    assert.match(text, /rec-leave\.md \(the wrap recommends keeping local\)/);
+    assert.match(text, /disabled\.md \(cannot be changed right now\)/);
+    assert.match(text, /Kept your answer for 1 file\./);
+    assert.equal(H.bulkPathDecisionSummary({ fill: {}, kept: [], refused: [] }, 'leave'), 'No file was set to Leave.');
+  });
+});

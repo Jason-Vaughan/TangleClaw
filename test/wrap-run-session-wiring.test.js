@@ -93,6 +93,7 @@ function harness() {
     wrapUntrackState: '',
     wrapProceedPastStranded: [],
     wrapKeepRunning: false,
+    wrapAutoMode: false,
     lastRefusedStrandedItems: null,
     wrapDrawerStrandedItems: null,
     tcStrandedKeys: (items) => items,
@@ -630,6 +631,93 @@ describe('wrap-run wiring in session.js — executed', () => {
       h.w.dispatchWrapRun({ type: 'dismiss' });
       await h.w.restoreWrapRunOnLoad();
       assert.equal(h.w.wrapRunState().phase, 'interrupted');
+    });
+  });
+
+  describe('#3282 — the automated wrap', () => {
+    /**
+     * Point `getElementById` at a modal whose Advanced manual box is ticked or not.
+     * @param {boolean} manual - Whether Advanced manual is ticked.
+     */
+    function modal(manual) {
+      h.sandbox.document.getElementById = (id) => ({
+        disabled: false, value: '', textContent: '',
+        checked: id === 'wrapAdvancedManual' ? manual : false,
+        classList: { add() {}, remove() {}, contains: () => true },
+        querySelector: () => null, querySelectorAll: () => []
+      });
+    }
+
+    /** Settle the run the last POST started as blocked, so Retry is offered. */
+    function blockLastRun() {
+      const es = h.streams()[h.streams().length - 1];
+      es.emit('run-done', { result: BLOCKED_RESULT });
+    }
+
+    it('a standard Wrap sends exactly one POST, with auto: true', async () => {
+      modal(false);
+      h.net.post = { ok: true, runId: RUN, status: 'wrapping' };
+      await h.w.confirmWrap();
+      assert.equal(h.count('apiMutate'), 1, 'one POST starts the wrap');
+      const body = h.last('apiMutate')[2];
+      assert.equal(body.options.auto, true);
+      assert.equal(typeof body.options.keepSessionRunning, 'boolean', 'the keep-running choice still rides with it');
+      await h.w.confirmWrap();
+      assert.equal(h.count('apiMutate'), 1, 'a second click while the run is followed starts nothing');
+    });
+
+    it('Advanced manual sends no auto key at all', async () => {
+      modal(true);
+      h.net.post = { ok: true, runId: RUN, status: 'wrapping' };
+      await h.w.confirmWrap();
+      assert.equal(h.count('apiMutate'), 1);
+      assert.ok(!('auto' in h.last('apiMutate')[2].options));
+    });
+
+    it('Retry replays auto: true, and a manual wrap\'s Retry still omits it', async () => {
+      modal(false);
+      h.net.post = { ok: true, runId: RUN, status: 'wrapping' };
+      await h.w.confirmWrap();
+      blockLastRun();
+      h.net.post = { ok: true, runId: RETRY_RUN, status: 'wrapping' };
+      await h.w.retryWrap();
+      assert.equal(h.last('apiMutate')[2].options.auto, true, 'the re-run from step 0 stays automated');
+
+      h = harness();
+      modal(true);
+      h.net.post = { ok: true, runId: RUN, status: 'wrapping' };
+      await h.w.confirmWrap();
+      blockLastRun();
+      h.net.post = { ok: true, runId: RETRY_RUN, status: 'wrapping' };
+      await h.w.retryWrap();
+      assert.ok(!('auto' in h.last('apiMutate')[2].options));
+    });
+
+    it('a new manual wrap does not inherit an earlier wrap\'s automated mode', async () => {
+      h.sandbox.wrapAutoMode = true; // left over from an earlier wrap on this page
+      modal(true);
+      h.net.post = { ok: true, runId: RUN, status: 'wrapping' };
+      await h.w.confirmWrap();
+      assert.ok(!('auto' in h.last('apiMutate')[2].options));
+      assert.equal(h.sandbox.wrapAutoMode, false);
+    });
+
+    it('after a reload, a Retry is automated only when the run recorded the literal true', async () => {
+      for (const [recorded, expected] of [[true, true], ['true', false], [undefined, false]]) {
+        h = harness();
+        h.storage.set('tc.wrap.followedRun.demo', RUN);
+        h.net.status = { runId: RUN, running: false, result: BLOCKED_RESULT, options: recorded === undefined ? {} : { auto: recorded } };
+        await h.w.restoreWrapRunOnLoad();
+        h.streams()[0].emit('run-done', { result: { ...BLOCKED_RESULT, runId: RUN } });
+        h.sandbox.document.getElementById = () => ({
+          disabled: false, classList: { add() {}, remove() {} }, querySelector: () => null, querySelectorAll: () => []
+        });
+        h.net.post = { ok: true, runId: RETRY_RUN, status: 'wrapping' };
+        await h.w.retryWrap();
+        const sent = h.last('apiMutate')[2].options;
+        assert.equal(sent.auto === true, expected, `recorded auto ${String(recorded)}`);
+        if (!expected) assert.ok(!('auto' in sent));
+      }
     });
   });
 });
