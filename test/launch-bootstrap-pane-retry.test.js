@@ -254,6 +254,78 @@ describe('bounded native pane_not_ready retry (#3581)', () => {
       assert.ok(ticks <= launchBootstrap.RETRY_ATTEMPT_CAP + 1);
     });
 
+    it('exhausts BEFORE firing another attempt once the ceiling is already expired entering a tick (#3591 strict pre-attempt gate)', async () => {
+      // Simulate a single slow in-flight round trip: by the time its retry
+      // is scheduled, the clock has already jumped past RETRY_CEILING_MS.
+      // The post-attempt check alone (the pre-#3591 behavior) would still
+      // let this next tick fire one MORE attempt before noticing -- the
+      // pre-attempt gate must stop it from firing at all.
+      const realSetTimeout = launchBootstrap._internal.setTimeout;
+      launchBootstrap._internal.setTimeout = (fn, ms) => {
+        clockMs += launchBootstrap.RETRY_CEILING_MS;
+        return realSetTimeout(fn, ms);
+      };
+      const outcome = await launchBootstrap.bootstrap({ ...NATIVE });
+      assert.equal(outcome, 'retry-scheduled');
+      const final = await launchBootstrap._retryState.get(SEQUENCE_ID).done;
+      assert.equal(final, 'exhausted');
+      // Only bootstrap()'s own first attempt ever fired -- the retry loop's
+      // very first tick found the ceiling already expired and settled
+      // without calling fire() a second time.
+      assert.equal(fires.length, 1);
+      assert.equal(launchBootstrap._retryState.get(SEQUENCE_ID).attempts, 1);
+      const retryActivity = activity.find((a) => a.eventType === 'launch.bootstrap-retry');
+      assert.equal(retryActivity.detail.outcome, 'exhausted');
+    });
+
+    it('exhausts BEFORE firing another attempt when controlCheck ITSELF is the slow step that pushes the clock past the ceiling (PRR-A, #3591 R2)', async () => {
+      // The pre-controlCheck ceiling check alone cannot see time controlCheck
+      // spends -- only a SECOND check placed after controlCheck (and still
+      // before _attempt fires) can catch a slow controlCheck specifically.
+      launchBootstrap._internal.controlCheck = (pid) => {
+        clockMs += launchBootstrap.RETRY_CEILING_MS;
+        return pid === 7 ? null : controlRefusal; // no refusal -- just slow
+      };
+      const outcome = await launchBootstrap.bootstrap({ ...NATIVE });
+      assert.equal(outcome, 'retry-scheduled');
+      const final = await launchBootstrap._retryState.get(SEQUENCE_ID).done;
+      assert.equal(final, 'exhausted');
+      // Only bootstrap()'s own first attempt ever fired -- the retry loop's
+      // first tick passed the pre-controlCheck gate (clock not yet advanced),
+      // called the now-slow controlCheck, and the post-controlCheck gate
+      // caught the now-expired ceiling before _attempt could fire again.
+      assert.equal(fires.length, 1);
+      const retryActivity = activity.find((a) => a.eventType === 'launch.bootstrap-retry');
+      assert.equal(retryActivity.detail.outcome, 'exhausted');
+    });
+
+    it('exhausts BEFORE firing another attempt when firesForSession (attempt-number derivation) is the slow step that pushes the clock past the ceiling (PRR-A, #3591 R3)', async () => {
+      // _nextAttemptNumber reads durable fire rows via firesForSession --
+      // real wall-clock time, same as controlCheck. Only a check placed
+      // AFTER that read (and still before _attempt fires) can catch it.
+      // firesForSession is also called earlier in the same tick by
+      // _hasMootingFire -- advance the clock only on the SECOND call (the
+      // one from _nextAttemptNumber), so this isolates that specific read
+      // rather than tripping an earlier, already-covered check instead.
+      let firesForSessionCalls = 0;
+      launchBootstrap._internal.firesForSession = () => {
+        firesForSessionCalls += 1;
+        if (firesForSessionCalls === 2) clockMs += launchBootstrap.RETRY_CEILING_MS;
+        return fireRows;
+      };
+      const outcome = await launchBootstrap.bootstrap({ ...NATIVE });
+      assert.equal(outcome, 'retry-scheduled');
+      const final = await launchBootstrap._retryState.get(SEQUENCE_ID).done;
+      assert.equal(final, 'exhausted');
+      // Only bootstrap()'s own first attempt ever fired -- the retry loop's
+      // first tick passed both earlier gates (clock not yet advanced),
+      // derived the attempt number via the now-slow firesForSession, and
+      // the final pre-_attempt gate caught the now-expired ceiling.
+      assert.equal(fires.length, 1);
+      const retryActivity = activity.find((a) => a.eventType === 'launch.bootstrap-retry');
+      assert.equal(retryActivity.detail.outcome, 'exhausted');
+    });
+
     it('aborts with lifecycle-abort when the sequence disappears mid-backoff', async () => {
       let reads = 0;
       launchBootstrap._internal.getSequence = (sid) => {
