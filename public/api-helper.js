@@ -6748,7 +6748,16 @@
      * @returns {void}
      */
     function paintAdvisorySettings(bridgeStatus) {
-      advisoryLoaded = Boolean(bridgeStatus);
+      // #3524 (Arc Gate 0 Co-Sign A-V6812-G0-LA-R1): `Boolean(bridgeStatus)`
+      // alone is not enough -- `gateway.allowlist()` answers `null` until the
+      // bridge's own author/space/channel allowlist is pinned, even when
+      // advisory values (channel, authors, caps, topics) are already stored.
+      // A read that SUCCEEDED but carries no allowlist object must be
+      // treated the same as a failed read for painting and saving purposes:
+      // `advisoryLoaded` only goes true when the allowlist is a real object.
+      const allow = bridgeStatus && bridgeStatus.allowlist;
+      const hasAllowlist = allow !== null && allow !== undefined && typeof allow === 'object';
+      advisoryLoaded = Boolean(bridgeStatus) && hasAllowlist;
       // A failed read paints NOTHING -- leaving the fields exactly as they
       // were (stale from an earlier successful load, or empty at first
       // mount) is safer than painting disabled/empty defaults that
@@ -6756,13 +6765,24 @@
       // change. `advisoryLoaded` is what actually gates that send; this
       // early return just keeps the strip from lying about what is stored.
       if (!bridgeStatus) return;
+      // Unlike a genuinely failed status read (silent here; surfaced only if
+      // Save is attempted, per the comment above), an `allowlist: null`
+      // read is reachable on every ordinary cold load before the bridge is
+      // fully paired -- not a transient failure -- so it is shown
+      // immediately rather than left for Save to discover. Preserves
+      // whatever the fields last showed; paints nothing new from this read.
+      if (!hasAllowlist) {
+        setError('The advisory settings cannot be read back until the bridge\'s own allowlist (operator, server '
+          + 'and channel) is set, so nothing shown here was changed and Save stays off.');
+        return;
+      }
+      setError('');
       const enabled = el('AdvisoryEnabled');
       const channelId = el('AdvisoryChannelId');
       const authorIds = el('AdvisoryAuthorIds');
       const requireMention = el('AdvisoryRequireMention');
       const maxTurns = el('AdvisoryMaxTurns');
       const resetBtn = el('ResetLoopPauseBtn');
-      const allow = bridgeStatus && bridgeStatus.allowlist;
       if (enabled) enabled.checked = Boolean(allow && allow.advisoryEnabled);
       if (channelId) channelId.value = (allow && allow.advisoryChannelId) || '';
       if (authorIds) authorIds.value = ((allow && allow.advisoryAuthorIds) || []).join(',');

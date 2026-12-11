@@ -259,7 +259,11 @@ describe('#2819 the bar behaves', () => {
       + 'advisory fields to /api/bridge/operator/advisory-allowlist (#2874)', async () => {
       const calls = [];
       const { doc, bar } = mounted('advisorPanel', {
-        api: async () => ({ engines: [] }),
+        // #3524: the status read must carry a real (non-null) `allowlist`
+        // object for `advisoryLoaded` to go true at all -- this test is
+        // about the Save flow, not the null-allowlist edge case covered
+        // separately below, so a minimal valid object is enough.
+        api: async (path) => (path === '/api/bridge/operator/status' ? { allowlist: {} } : { engines: [] }),
         apiMutate: async (p, m, b) => { calls.push([p, m, b]); return { engine: null, model: null, autoStart: false }; }
       });
       bar.mount();
@@ -354,7 +358,13 @@ describe('#2819 the bar behaves', () => {
         if (p === '/api/bridge/operator/advisory-allowlist') return null;
         return { engine: null, model: null, autoStart: false };
       };
-      const api = Object.assign(async () => ({ engines: [] }), { lastError: 'advisory write refused' });
+      // #3524: a real (non-null) `allowlist` on the status read, same reason
+      // as the sibling Save test above -- this test is about surfacing a
+      // write failure, not the null-allowlist edge case.
+      const api = Object.assign(
+        async (path) => (path === '/api/bridge/operator/status' ? { allowlist: {} } : { engines: [] }),
+        { lastError: 'advisory write refused' }
+      );
       const { doc, bar } = mounted('advisorPanel', { api, apiMutate });
       bar.mount();
       await bar.loadSettings();
@@ -396,6 +406,109 @@ describe('#2819 the bar behaves', () => {
       assert.equal(calls[0][0], '/api/advisor/settings');
       assert.equal(doc.getElementById('advisorPanelError').textContent,
         'Could not save the Discord advisory settings: the last status read failed, so nothing shown here is safe to re-send.');
+    });
+
+    describe('allowlist: null -- a successful read with no allowlist yet (#3524)', () => {
+      it('on cold load: paints nothing, shows a clear error immediately, and refuses Save', async () => {
+        const calls = [];
+        const api = async (path) => {
+          if (path === '/api/bridge/operator/status') return { allowlist: null, advisoryLoopPaused: false };
+          if (path === '/api/engines') return { engines: [] };
+          if (path === '/api/advisor/settings') return { engine: null, model: null, autoStart: false };
+          return null;
+        };
+        const apiMutate = async (p, m, b) => { calls.push([p, m, b]); return { engine: null, model: null, autoStart: false }; };
+        const { doc, bar } = mounted('advisorPanel', { api, apiMutate });
+        bar.mount();
+        await bar.loadSettings();
+        // Nothing painted from a null allowlist: the mention checkbox stays
+        // at whatever mount() left it, never forced to the default-true a
+        // valid load would paint.
+        assert.equal(doc.getElementById('advisorPanelAdvisoryRequireMention').checked, false);
+        // Unlike a FAILED read (silent until Save is attempted, the test
+        // above), a read that succeeded but carries no allowlist is shown
+        // immediately -- it is the ordinary pre-pairing state, not a
+        // transient failure.
+        assert.equal(doc.getElementById('advisorPanelError').hidden, false);
+        assert.match(doc.getElementById('advisorPanelError').textContent, /bridge's own allowlist/);
+
+        doc.getElementById('advisorPanelSaveSettingsBtn').dispatch('click');
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+        assert.equal(calls.length, 1, 'only the engine/model write runs -- no advisory write at all');
+        assert.equal(calls[0][0], '/api/advisor/settings');
+        assert.equal(doc.getElementById('advisorPanelError').textContent,
+          'Could not save the Discord advisory settings: the last status read failed, so nothing shown here is safe to re-send.');
+      });
+
+      it('after a prior valid load: preserves the last trustworthy paint rather than clobbering it with blanks, and refuses Save', async () => {
+        const status = {
+          allowlist: {
+            advisoryEnabled: true, advisoryChannelId: 'chan-9', advisoryAuthorIds: ['p1', 'p2'],
+            advisoryRequireMention: false, advisoryMaxConsecutiveTurns: 4
+          },
+          advisoryLoopPaused: false
+        };
+        const calls = [];
+        const api = async (path) => {
+          if (path === '/api/bridge/operator/status') return status;
+          if (path === '/api/engines') return { engines: [] };
+          if (path === '/api/advisor/settings') return { engine: null, model: null, autoStart: false };
+          return null;
+        };
+        const apiMutate = async (p, m, b) => { calls.push([p, m, b]); return { engine: null, model: null, autoStart: false }; };
+        const { doc, bar } = mounted('advisorPanel', { api, apiMutate });
+        bar.mount();
+        await bar.loadSettings();
+        assert.equal(doc.getElementById('advisorPanelAdvisoryChannelId').value, 'chan-9', 'precondition: the first, valid load painted');
+        assert.equal(doc.getElementById('advisorPanelError').hidden, true);
+
+        // The bridge's own allowlist is unpinned again (operator/server/
+        // channel reset) between loads -- the SAME scenario Reset/Reload
+        // must fail closed against.
+        status.allowlist = null;
+        await bar.loadSettings();
+        // The fields still show the LAST TRUSTWORTHY paint, not blanked.
+        assert.equal(doc.getElementById('advisorPanelAdvisoryChannelId').value, 'chan-9');
+        assert.equal(doc.getElementById('advisorPanelAdvisoryAuthorIds').value, 'p1,p2');
+        assert.equal(doc.getElementById('advisorPanelError').hidden, false);
+        assert.match(doc.getElementById('advisorPanelError').textContent, /bridge's own allowlist/);
+
+        doc.getElementById('advisorPanelSaveSettingsBtn').dispatch('click');
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+        assert.equal(calls.length, 1, 'no advisory write is attempted once the allowlist has gone null');
+        assert.equal(calls[0][0], '/api/advisor/settings');
+      });
+
+      it('Reset loop pause\'s own repaint applies the same fail-closed rule when the refreshed read carries no allowlist', async () => {
+        const status = {
+          allowlist: { advisoryEnabled: true, advisoryChannelId: 'c', advisoryAuthorIds: [], advisoryRequireMention: true, advisoryMaxConsecutiveTurns: 6 },
+          advisoryLoopPaused: true
+        };
+        const { doc, bar } = mounted('advisorPanel', {
+          api: async (path) => (path === '/api/bridge/operator/status' ? status : { engines: [] }),
+          apiMutate: async () => {
+            // The reset itself succeeds, but the bridge's allowlist has gone
+            // unpinned by the time the repaint re-reads status -- exactly
+            // the race the fail-closed rule exists to cover, not just a
+            // straightforward "reset succeeded, allowlist still there" path.
+            status.allowlist = null;
+            return { ok: true };
+          }
+        });
+        bar.mount();
+        await bar.loadSettings();
+        assert.equal(doc.getElementById('advisorPanelAdvisoryChannelId').value, 'c');
+        assert.equal(doc.getElementById('advisorPanelResetLoopPauseBtn').classList.contains('hidden'), false);
+
+        doc.getElementById('advisorPanelResetLoopPauseBtn').dispatch('click');
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+        // The last trustworthy paint survives the repaint; the Reset button
+        // itself is not force-hidden from a null-allowlist response (that
+        // reading is simply not painted), and the fail-closed error shows.
+        assert.equal(doc.getElementById('advisorPanelAdvisoryChannelId').value, 'c');
+        assert.equal(doc.getElementById('advisorPanelError').hidden, false);
+        assert.match(doc.getElementById('advisorPanelError').textContent, /bridge's own allowlist/);
+      });
     });
 
     it('Reset loop pause surfaces a failure instead of silently repainting (#2874)', async () => {
