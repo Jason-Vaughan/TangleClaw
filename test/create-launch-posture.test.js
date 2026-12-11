@@ -535,12 +535,25 @@ describe('#1304 — Create opens Settings instead of auto-launching, with a Save
  * medusaWake, featureIndexEnabled, projectMapEnabled, evalAuditMode.enabled,
  * subagentParallelizationEnabled, wrapKeepSessionRunning, acceptFolderTrust.
  *
+ * #3516 correction (A-V6812-3516-3517-3525-ENV-1): `evalAuditMode.enabled`
+ * is NOT an unconditional `true` default like the other 7 — it is derived
+ * from the (resolved or default) engine's actual Eval Audit disposition
+ * (`engines.resolveProfile` + `engines.settingDisposition('evalAuditMode',
+ * ...).applies`), the same gate the PATCH validator already used. No engine
+ * `createProject`/`attachProject` can ever be given feeds Eval Audit (only
+ * an `openclaw:<connId>` id does, and that is validated through a different
+ * resolver, refused here as "not found"), so for every fixture in this file
+ * the derived default is `false`. The other 7 toggles are unaffected.
+ *
  * This deliberately does NOT touch the + Create Project wizard's HTML/JS
  * (PM ruling, Option (a)): the wizard sends none of these 8 fields today,
- * so it inherits the new true default with zero UI changes. No wizard
- * markup is tested here for that reason.
+ * so it inherits whatever createProject defaults each one to with zero UI
+ * changes — the true default for the other 7 toggles, and (#3516) the
+ * engine-disposition-derived default for evalAuditMode.enabled, false for
+ * every engine the wizard can hand it. No wizard markup is tested here for
+ * that reason.
  */
-describe('#3342 — createProject defaults 8 feature toggles to true', () => {
+describe('#3342 — createProject defaults 7 feature toggles to true, and evalAuditMode per engine disposition (#3516)', () => {
   let tmpDir;
   let projectsDir;
   let projects;
@@ -567,7 +580,7 @@ describe('#3342 — createProject defaults 8 feature toggles to true', () => {
     return `v3342-defaults-${++seq}`;
   }
 
-  it('defaults all 8 toggles to true when the caller passes none of them', () => {
+  it('defaults the other 7 toggles to true, and evalAuditMode.enabled to false for this engine, when the caller passes none of them (#3516)', () => {
     const name = freshName();
     const result = projects.createProject({ name });
     assert.equal(result.errors.length, 0);
@@ -576,7 +589,10 @@ describe('#3342 — createProject defaults 8 feature toggles to true', () => {
     assert.equal(config.medusaWake, true);
     assert.equal(config.featureIndexEnabled, true);
     assert.equal(config.projectMapEnabled, true);
-    assert.equal(config.evalAuditMode.enabled, true);
+    // #3516: derived from the engine's Eval Audit disposition, not an
+    // unconditional true — this fixture's engine (the default, 'claude')
+    // cannot feed it.
+    assert.equal(config.evalAuditMode.enabled, false);
     assert.equal(config.subagentParallelizationEnabled, true);
     assert.equal(config.wrapKeepSessionRunning, true);
     assert.equal(config.acceptFolderTrust, true);
@@ -598,8 +614,11 @@ describe('#3342 — createProject defaults 8 feature toggles to true', () => {
       assert.equal(result.errors.length, 0, `creating ${name} should not error`);
       const config = store.projectConfig.load(result.project.path);
       assert.equal(config[configKey], false, `${configKey} should honor the explicit false override`);
-      // every OTHER field on the same project still defaults true
-      assert.equal(config.evalAuditMode.enabled, true);
+      // Every other TOGGLE on the same project still defaults true.
+      // evalAuditMode is the one exception (#3516): its default is derived
+      // from the engine's disposition, false for this fixture's engine,
+      // regardless of what else was passed in this same create.
+      assert.equal(config.evalAuditMode.enabled, false);
     }
   });
 
@@ -616,21 +635,24 @@ describe('#3342 — createProject defaults 8 feature toggles to true', () => {
     assert.equal(config.evalAuditMode.gateCascade, store.DEFAULT_PROJECT_CONFIG.evalAuditMode.gateCascade);
   });
 
-  it('an explicit empty evalAuditMode object (no enabled key) still defaults enabled to true', () => {
+  it('an explicit empty evalAuditMode object (no enabled key) still derives the engine-disposition default, false here (#3516)', () => {
     // `evalAuditMode`'s only API-settable sub-field is `enabled` (same
     // validator createProject and updateProject both use — passing e.g.
     // `judgeModel` here is rejected, scoring tunables are project.json-only),
     // so an object with no `enabled` key is the realistic "caller touched
     // evalAuditMode but didn't say enabled" case, not an object naming a
-    // disallowed key.
+    // disallowed key. #3516: this is the SAME "unspecified" case the bare
+    // `createProject({ name })` test above covers — an empty object carries
+    // no `enabled`, so it takes the identical derived default, not an
+    // unconditional `true`.
     const name = freshName();
     const result = projects.createProject({ name, evalAuditMode: {} });
     assert.equal(result.errors.length, 0);
     const config = store.projectConfig.load(result.project.path);
-    assert.equal(config.evalAuditMode.enabled, true);
+    assert.equal(config.evalAuditMode.enabled, false);
   });
 
-  it('an explicit true is a no-op against the new default (still true)', () => {
+  it('an explicit true for one of the unaffected (non-evalAuditMode) toggles is a no-op against their true default', () => {
     const name = freshName();
     const result = projects.createProject({ name, medusaEnabled: true, acceptFolderTrust: true });
     assert.equal(result.errors.length, 0);
