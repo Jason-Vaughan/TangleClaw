@@ -150,6 +150,40 @@ describe('the governed modal password fields ship disabled and opted in (#3645)'
   }
 });
 
+describe('every filter and search input on both pages opts out of password managers (#3645)', () => {
+  const SUPPRESSION = [/\sautocomplete="off"/, /\sdata-1p-ignore[\s>/]/, /\sdata-lpignore="true"/, /\sdata-bwignore[\s>/]/];
+  // The History panel's own query fields: a search box and its filters, named
+  // for what they filter rather than with "filter" or "search" in the id.
+  const HISTORY_FILTERS = new Set(['historySearchInput', 'historyTags', 'historyRefs', 'historyFile']);
+
+  /**
+   * Every `<input>` on a page that is a filter or a search box: `type="search"`,
+   * a filter/search id or class, or one of the History panel's filters.
+   * @param {string} html
+   * @returns {Array<{id: string, tag: string}>}
+   */
+  function filterInputs(html) {
+    return [...html.matchAll(/<input\b[^>]*>/g)].map((m) => m[0])
+      .filter((tag) => !/type="(?:password|checkbox|radio|hidden|file|range|color|date)"/.test(tag))
+      .map((tag) => ({ id: (/\bid="([^"]+)"/.exec(tag) || [])[1] || '', tag }))
+      .filter(({ id, tag }) => /type="search"/.test(tag) || /filter|search/i.test(id)
+        || /class="[^"]*(?:filter|search)[^"]*"/i.test(tag) || HISTORY_FILTERS.has(id));
+  }
+
+  for (const [page, named] of [
+    ['public/index.html', ['filterInput', 'gsSearchFilter', 'historySearchInput', 'historyTags', 'historyRefs', 'historyFile']],
+    ['public/session.html', ['peekSearchInput']]
+  ]) {
+    it(`${page}: ${named.join(', ')} -- and any other filter/search input -- carry the full suppression set`, () => {
+      const found = filterInputs(read(page));
+      for (const id of named) assert.ok(found.some((f) => f.id === id), `${id} is found as a filter/search input`);
+      for (const { id, tag } of found) {
+        for (const attr of SUPPRESSION) assert.match(tag, attr, `${page} #${id} is missing ${attr}`);
+      }
+    });
+  }
+});
+
 describe('the guard keeps each field in step with its own modal (#3645)', () => {
   for (const page of Object.keys(GOVERNED)) {
     it(`${page}: closed on load -> stays disabled; open -> enabled; close -> disabled again`, () => {

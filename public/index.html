@@ -456,7 +456,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
           <option value="">All Engines</option>
         </select>
         <input type="text" class="filter-input filter-input--inline" id="filterInput"
-               placeholder="Filter..." autocomplete="off"
+               placeholder="Filter..." autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore
                autocorrect="off" autocapitalize="off" spellcheck="false">
         <button class="filter-clear hidden" id="filterClear" aria-label="Clear filter">&times;</button>
       </div>
@@ -818,7 +818,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       <h3 class="modal-title gs-workspace-header">
         <span>Global Settings</span>
         <input type="search" class="form-input gs-workspace-search" id="gsSearchFilter"
-               placeholder="Search settings…" aria-label="Search Global Settings" autocomplete="off">
+               placeholder="Search settings…" aria-label="Search Global Settings" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore>
         <button type="button" class="btn btn-compact gs-workspace-close" id="globalSettingsCloseBtn"
                 aria-label="Close Global Settings" title="Close (Esc)">✕</button>
       </h3>
@@ -877,7 +877,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
         <input type="text" class="form-input" id="historySearchInput" style="flex:1"
                placeholder="Search the whole history (changelog + wrap summaries)…"
                onkeydown="if(event.key==='Enter')runHistorySearch()"
-               autocomplete="off" autocorrect="off" autocapitalize="off">
+               autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore autocorrect="off" autocapitalize="off">
         <button class="btn btn-compact btn-primary" onclick="runHistorySearch()">Search</button>
       </div>
       <div class="history-scope">
@@ -907,17 +907,17 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
         <div class="form-group">
           <label class="form-label" for="historyTags">Tags (comma-separated, all must match)</label>
           <input type="text" class="form-input" id="historyTags" placeholder="auth, redirect"
-                 autocomplete="off" autocorrect="off" autocapitalize="off">
+                 autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore autocorrect="off" autocapitalize="off">
         </div>
         <div class="form-group">
           <label class="form-label" for="historyRefs">Refs</label>
           <input type="text" class="form-input" id="historyRefs" placeholder="#344"
-                 autocomplete="off" autocorrect="off" autocapitalize="off">
+                 autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore autocorrect="off" autocapitalize="off">
         </div>
         <div class="form-group">
           <label class="form-label" for="historyFile">File touched (substring)</label>
           <input type="text" class="form-input" id="historyFile" placeholder="lib/auth.js"
-                 autocomplete="off" autocorrect="off" autocapitalize="off">
+                 autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore autocorrect="off" autocapitalize="off">
         </div>
         <button class="btn btn-compact" onclick="runHistorySearch()">Apply filters</button>
       </details>
