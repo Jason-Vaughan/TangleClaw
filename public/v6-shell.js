@@ -10726,7 +10726,7 @@
      * (Content-Type only), which the pre-existing `startSession`/
      * `changeEngine` above still use for their own, already-shipped routes.
      * @param {string} name
-     * @param {{keepSessionRunning?: boolean}} [options]
+     * @param {{keepSessionRunning?: boolean, auto?: boolean}} [options]
      * @returns {Promise<{ok: boolean, message?: string, runId?: string}>}
      */
     async function startMemberWrap(name, options) {
@@ -10806,14 +10806,16 @@
 
     /**
      * Wrap a fleet member in place (#3606 "Wrap (Automated)"): the session
-     * ends unless it is already configured to stay up.
+     * ends unless it is already configured to stay up. Sends `auto: true`
+     * (#3282), the one-click mode the label promises; a credential match or
+     * any other risky choice still stops the run and asks.
      * @param {string} role
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
     async function wrapMember(role) {
       const name = String(role || '');
       if (!name) return { ok: false, message: 'No session named.' };
-      const started = await startMemberWrap(name, {});
+      const started = await startMemberWrap(name, { auto: true });
       if (!started.ok) return started;
       await refresh();
       return { ok: true, message: `${name} is wrapping.` };

@@ -363,6 +363,7 @@
     "test/workflow-queue-trigger.test.js",
     "test/workload-compose.test.js",
     "test/workspace-rename-check.test.js",
+    "test/wrap-auto-mode-ui.test.js",
     "test/wrap-auto-mode.test.js",
     "test/wrap-bump-level-askmode.test.js",
     "test/wrap-confirm-calls-defined.test.js",

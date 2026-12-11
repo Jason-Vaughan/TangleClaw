@@ -1416,6 +1416,91 @@
   }
 
   /**
+   * Which unanswered files a bulk **Include all** or **Leave all** would answer
+   * (#3282). Advice the operator asked for in one click, so it is narrower than
+   * one row's radio:
+   * - An answer already checked is kept, never overwritten (`kept`).
+   * - A file whose controls are disabled or not on screen is never touched.
+   * - Include never reaches a file that matched a credential rule, one whose
+   *   upstream verdict is anything but `none` (unverified, upstream has its own
+   *   version, or already holds it), or one the step recommends keeping local.
+   *   Each such file stays unanswered and is named in `refused`, so the
+   *   operator decides it row by row.
+   * - Leave reaches every other eligible file, a secret match included: keeping
+   *   a file out of the commit is always the safe direction.
+   * Withheld databases never reach this: they are not in `paths`.
+   *
+   * @param {Array<{path: string, secret?: boolean, upstreamVerdict?: string, recommendation?: (string|null)}>} paths - `widget.paths`.
+   * @param {Object<string, string>} chosen - Answers already checked.
+   * @param {('include'|'leave')} action - The bulk action pressed.
+   * @param {string[]} [unavailable] - Paths whose controls are disabled or hidden.
+   * @returns {{fill: Object<string, string>, kept: string[], refused: Array<{path: string, reason: string}>}}
+   */
+  function bulkPathDecisions(paths, chosen, action, unavailable) {
+    const fill = {};
+    const kept = [];
+    const refused = [];
+    if (action !== 'include' && action !== 'leave') return { fill, kept, refused };
+    const off = new Set(Array.isArray(unavailable) ? unavailable : []);
+    for (const f of paths || []) {
+      if (!f || typeof f.path !== 'string' || !f.path) continue;
+      if (off.has(f.path)) {
+        refused.push({ path: f.path, reason: 'unavailable' });
+        continue;
+      }
+      if (chosen && (chosen[f.path] === 'include' || chosen[f.path] === 'leave')) {
+        kept.push(f.path);
+        continue;
+      }
+      if (action === 'include') {
+        if (f.secret === true) {
+          refused.push({ path: f.path, reason: 'secret' });
+          continue;
+        }
+        if (f.upstreamVerdict && f.upstreamVerdict !== 'none') {
+          refused.push({ path: f.path, reason: 'upstream' });
+          continue;
+        }
+        if (f.recommendation === 'leave') {
+          refused.push({ path: f.path, reason: 'recommended-leave' });
+          continue;
+        }
+      }
+      fill[f.path] = action;
+    }
+    return { fill, kept, refused };
+  }
+
+  /**
+   * One sentence on what a bulk Include all / Leave all did (#3282), naming
+   * every file it would not answer and why, so a refusal is never silent.
+   *
+   * @param {{fill: Object<string, string>, kept: string[], refused: Array<{path: string, reason: string}>}} plan - From {@link bulkPathDecisions}.
+   * @param {('include'|'leave')} action
+   * @returns {string}
+   */
+  function bulkPathDecisionSummary(plan, action) {
+    const n = Object.keys((plan && plan.fill) || {}).length;
+    const verb = action === 'include' ? 'Include' : 'Leave';
+    const files = (k) => `${k} file${k === 1 ? '' : 's'}`;
+    const parts = [n === 0 ? `No file was set to ${verb}.` : `Set ${files(n)} to ${verb}.`];
+    const why = {
+      secret: 'matched a credential rule',
+      upstream: 'upstream has its own version or could not be checked',
+      'recommended-leave': 'the wrap recommends keeping local',
+      unavailable: 'cannot be changed right now'
+    };
+    const refused = (plan && Array.isArray(plan.refused)) ? plan.refused : [];
+    for (const reason of Object.keys(why)) {
+      const hit = refused.filter((r) => r.reason === reason).map((r) => r.path);
+      if (hit.length > 0) parts.push(`Not set, choose yourself: ${hit.join(', ')} (${why[reason]}).`);
+    }
+    const kept = (plan && Array.isArray(plan.kept)) ? plan.kept.length : 0;
+    if (kept > 0) parts.push(`Kept your answer for ${files(kept)}.`);
+    return parts.join(' ');
+  }
+
+  /**
    * Drop answers for databases the wrap withholds (#1858). The server ignores
    * such an Include anyway; pruning stops a stale one from riding every later
    * Retry and being reported as ignored each time. Mutates `accumulated`.
@@ -1757,6 +1842,12 @@
     if (accessors.keepSessionRunning) {
       const keep = accessors.keepSessionRunning();
       if (typeof keep === 'boolean') options.keepSessionRunning = keep;
+    }
+    // #3282 — the one-click automated wrap (`options.auto`). Only a literal
+    // true is sent: the Advanced manual path sends no `auto` key at all, so the
+    // server's own default (manual) decides, never a false the page assumed.
+    if (accessors.auto && accessors.auto() === true) {
+      options.auto = true;
     }
     // #1540 — the stranded wraps the operator chose to wrap past. Sent as the
     // server listed them; an empty choice sends nothing, so the wrap is gated.
@@ -2503,6 +2594,8 @@
     normalizeManifest,
     projectManifest,
     recommendationsToApply,
+    bulkPathDecisions,
+    bulkPathDecisionSummary,
     pruneProtectedDecisions,
     pruneUpstreamDecisions,
     accumulatePathDecisionBasis,

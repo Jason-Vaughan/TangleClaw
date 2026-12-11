@@ -658,6 +658,7 @@ describe('session page wrap dialog: Keep the session running (#1558)', () => {
       'let wrapReleaseChoice = ""; let wrapBumpLevel = ""; let wrapUntrackState = ""; let wrapSkipPreflight = false;',
       'let wrapPathDecisions = {}; let wrapPathDecisionBasis = {}; let wrapSkippedAiSteps = {}; let wrapProceedPastStranded = [];',
       'let wrapKeepRunning = null;',
+      'let wrapAutoMode = false;',
       'let lastRefusedStrandedItems = null; let wrapDrawerStrandedItems = null; let wrapModalStrandedItems = null;',
       liftDeclaration(SESSION_SRC, 'function adoptWrapRunChoices('),
       liftDeclaration(SESSION_SRC, 'async function retryWrap('),
