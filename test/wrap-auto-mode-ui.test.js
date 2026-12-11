@@ -458,6 +458,7 @@ describe('dismissing the dialog while Wrap is pending (#3282, PRR-B M1)', () => 
       open: () => els.wrapModal.classList.contains('open'),
       pending: () => els.wrapModal.tcWrapConfirmPending,
       button: () => els.wrapConfirmBtn,
+      cancelButton: () => els.wrapCancelBtn,
       state
     };
   }
@@ -467,6 +468,8 @@ describe('dismissing the dialog while Wrap is pending (#3282, PRR-B M1)', () => 
       const h = harness();
       const run = h.confirm();
       assert.equal(h.inFlight(), true, 'the pending confirm counts as in flight before any await returns');
+      assert.equal(h.button().disabled, true, 'Wrap is taken');
+      assert.equal(h.cancelButton().disabled, true, 'Cancel does not look actionable while it would be refused');
       h[dismiss]();
       assert.equal(h.open(), true, `${how} cannot close a dialog whose Wrap may still POST`);
       assert.equal(h.state.posts.length, 0);
@@ -495,6 +498,8 @@ describe('dismissing the dialog while Wrap is pending (#3282, PRR-B M1)', () => 
     assert.equal(h.state.posts.length, 0);
     assert.equal(h.pending(), false);
     assert.equal(h.button().disabled, false);
+    assert.equal(h.cancelButton().disabled, false, 'Cancel is back too');
+    assert.equal(h.open(), true, 'the dialog stays up to show the new mode');
     assert.equal(h.inFlight(), false);
     h.escape();
     assert.equal(h.open(), false, 'with nothing in flight, Escape closes the dialog');
@@ -508,6 +513,8 @@ describe('dismissing the dialog while Wrap is pending (#3282, PRR-B M1)', () => 
     assert.equal(h.state.posts.length, 0);
     assert.equal(h.pending(), false);
     assert.equal(h.button().disabled, false);
+    assert.equal(h.cancelButton().disabled, false);
+    assert.equal(h.open(), true, 'nothing closed the dialog behind the operator');
     h.cancel();
     assert.equal(h.open(), false, 'Cancel works again');
   });

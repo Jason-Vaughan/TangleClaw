@@ -4563,6 +4563,10 @@ async function confirmWrap() {
   // can still go on to POST.
   const modalEl = document.getElementById('wrapModal');
   if (modalEl) modalEl.tcWrapConfirmPending = true;
+  // Cancel would be refused while pending (closeWrapModal), so it must not
+  // look actionable either.
+  const cancelBtn = document.getElementById('wrapCancelBtn');
+  if (cancelBtn) cancelBtn.disabled = true;
 
   // Until the start below is dispatched, this confirm holds the button and the
   // pending mark; any way out before then (mode changed, a run already
@@ -4629,7 +4633,6 @@ async function confirmWrap() {
     // Lock the modal into a "Wrapping…" state while the POST is out. Restored in
     // `finally` so a refused wrap never leaves the modal stuck. No timers — the
     // state tracks the request lifecycle (feedback: no timer-driven UI lifecycle).
-    const cancelBtn = document.getElementById('wrapCancelBtn');
     const priorLabel = confirmBtn.textContent;
     confirmBtn.disabled = true;
     cancelBtn.disabled = true;
@@ -4669,6 +4672,7 @@ async function confirmWrap() {
   } finally {
     if (!startDispatched) {
       confirmBtn.disabled = false;
+      if (cancelBtn) cancelBtn.disabled = false;
       if (modalEl) modalEl.tcWrapConfirmPending = false;
     }
   }
