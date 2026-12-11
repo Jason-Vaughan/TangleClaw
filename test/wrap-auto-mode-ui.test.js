@@ -386,7 +386,11 @@ describe('wrap dialog keyboard (#3282, Rule #495 QA: aria-modal must hold for th
       'wrapReviewFiles'
     ]);
     const attrs = {};
-    const dialogEl = { setAttribute: (k, v) => { attrs[k] = v; }, focus() { doc.activeElement = this; } };
+    const title = { id: '' };
+    const dialogEl = {
+      setAttribute: (k, v) => { attrs[k] = v; }, focus() { doc.activeElement = this; },
+      querySelector: (sel) => (sel === '.modal-title' ? title : null)
+    };
     ids.wrapModal.querySelector = (sel) => (sel === '.modal-content' ? dialogEl : null);
     const trigger = { name: 'Wrap button' };
     doc.activeElement = trigger;
@@ -396,6 +400,8 @@ describe('wrap dialog keyboard (#3282, Rule #495 QA: aria-modal must hold for th
     )(doc, { project: {}, config: {} }, (s) => s, 'proj-1', () => {}, () => {}, async () => false);
     assert.equal(doc.activeElement, dialogEl, 'focus is inside the dialog, not on the page behind it');
     assert.equal(attrs.tabindex, '-1', 'the dialog takes focus without joining the Tab order');
+    assert.equal(title.id, 'wrapModalTitle');
+    assert.equal(attrs['aria-labelledby'], 'wrapModalTitle', 'focus lands on a dialog named by its visible heading');
     assert.equal(ids.wrapModal.tcWrapReturnFocus, trigger);
     assert.ok(ids.wrapModal.classList.contains('open'));
   });

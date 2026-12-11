@@ -696,6 +696,38 @@ describe('wrap-run wiring in session.js — executed', () => {
       assert.equal(els.wrapConfirmBtn.disabled, false, 'and Wrap can be pressed again');
     });
 
+    it('a run that started during the mode re-read stops the confirm, and the button comes back', async () => {
+      const els = {};
+      h.sandbox.document.getElementById = (id) => (els[id] || (els[id] = {
+        disabled: false, value: '', textContent: '', checked: false,
+        classList: { add() {}, remove() {}, contains: () => true },
+        querySelector: () => null, querySelectorAll: () => []
+      }));
+      h.sandbox.refreshWrapReleaseMode = async () => {
+        // Meanwhile the page starts following a run from elsewhere.
+        h.w.dispatchWrapRun({ type: 'follow', runId: RUN });
+        return false;
+      };
+      await h.w.confirmWrap();
+      assert.equal(h.count('apiMutate'), 0, 'no second wrap is asked for');
+      assert.equal(els.wrapConfirmBtn.disabled, false);
+    });
+
+    it('a throw before the start hands the button back too', async () => {
+      const els = {};
+      h.sandbox.document.getElementById = (id) => (els[id] || (els[id] = id === 'wrapPassword'
+        ? { get value() { throw new Error('field gone'); } }
+        : {
+          disabled: false, value: '', textContent: '', checked: false,
+          classList: { add() {}, remove() {}, contains: () => true },
+          querySelector: () => null, querySelectorAll: () => []
+        }));
+      await assert.rejects(h.w.confirmWrap(), /field gone/);
+      assert.equal(h.count('apiMutate'), 0);
+      assert.equal(els.wrapConfirmBtn.disabled, false, 'never left stuck disabled');
+      assert.equal(h.w.wrapRunState().phase, 'idle', 'and no start was recorded');
+    });
+
     it('Advanced manual sends no auto key at all', async () => {
       modal(true);
       h.net.post = { ok: true, runId: RUN, status: 'wrapping' };

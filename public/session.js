@@ -4339,6 +4339,13 @@ function openWrapModal() {
   modalEl.classList.add('open');
   const dialogEl = typeof modalEl.querySelector === 'function' ? modalEl.querySelector('.modal-content') : null;
   if (dialogEl && typeof dialogEl.focus === 'function') {
+    // Named by its visible heading, so focus never lands on an unnamed box
+    // (session.html's aria-label stays as the fallback).
+    const titleEl = typeof dialogEl.querySelector === 'function' ? dialogEl.querySelector('.modal-title') : null;
+    if (titleEl) {
+      if (!titleEl.id) titleEl.id = 'wrapModalTitle';
+      dialogEl.setAttribute('aria-labelledby', titleEl.id);
+    }
     dialogEl.setAttribute('tabindex', '-1');
     dialogEl.focus();
   }
@@ -4546,98 +4553,108 @@ async function confirmWrap() {
   if (confirmBtn.disabled === true) return;
   confirmBtn.disabled = true;
 
-  // Fresh wrap — drop any ai-content skips accumulated by a prior wrap's
-  // retries (#328) so they don't leak into this run.
-  // #1492: the release control must show the mode the server will use. If it
-  // changed since the modal opened, stop here so the operator sees the right
-  // choices before anything is sent.
-  if (await refreshWrapReleaseMode()) {
-    const errEl = document.getElementById('wrapError');
-    errEl.textContent = `This project's release mode is now ${sessionState.project.releaseMode}. Check Release, then press Wrap again.`;
-    errEl.classList.remove('hidden');
-    confirmBtn.disabled = false;
-    return;
-  }
-
-  wrapSkippedAiSteps = {};
-  wrapPathDecisions = {};
-  wrapPathDecisionBasis = {};
-  wrapSkipPreflight = false;
-  wrapUntrackState = '';
-  // #1540: the stranded wraps confirmed in this modal, if any. Kept for every
-  // Retry of this wrap, like the choices above.
-  wrapProceedPastStranded = Array.isArray(wrapModalStrandedItems) ? tcStrandedKeys(wrapModalStrandedItems) : [];
-  // #1558: kept for every Retry of this wrap, like the choices above.
-  const keepEl = document.getElementById('wrapKeepRunning');
-  wrapKeepRunning = Boolean(keepEl && keepEl.checked);
-  // #3282 — automated unless Advanced manual is ticked; kept for every Retry.
-  const advancedEl = document.getElementById('wrapAdvancedManual');
-  wrapAutoMode = !(advancedEl && advancedEl.checked === true);
-  const pw = document.getElementById('wrapPassword').value;
-  // #540 ask-mode — capture the operator's bump-level choice up front, before
-  // version-bump runs. Empty string keeps the CHANGELOG heuristic. Threaded as
-  // `options.bumpLevel`, which version-bump honors (or skips-loudly on invalid).
-  // #1492 — the Release choice rides with it. Both are read only while their
-  // controls are shown, so a hidden control can't send a stale value.
-  const releaseGroup = document.getElementById('wrapReleaseGroup');
-  const releaseEl = document.getElementById('wrapRelease');
-  wrapReleaseChoice = releaseEl && releaseGroup && !releaseGroup.classList.contains('hidden') ? releaseEl.value : '';
-  const bumpEl = document.getElementById('wrapBumpLevel');
-  wrapBumpLevel = bumpEl && wrapReleaseChoice === 'cut' ? bumpEl.value : '';
-  const body = {};
-  if (pw) body.password = pw;
-  // Assembled through the SAME pure helper the retry path uses, so the initial
-  // wrap and every retry can't drift on how an option is shaped (notably: Auto
-  // must send no bumpLevel or release at all — version-bump treats an
-  // out-of-set value as a reason to skip rather than following the mode).
-  const initialOptions = window.tcWrapDrawerHelpers.collectOptionsFromAccessors({
-    release: () => wrapReleaseChoice,
-    bumpLevel: () => wrapBumpLevel,
-    proceedPastStranded: () => wrapProceedPastStranded,
-    keepSessionRunning: () => wrapKeepRunning,
-    auto: () => wrapAutoMode,
-    // #2156 (A461-R3) — initial POST only; retryWrap does not pass this, so the pause never loops.
-    reviewSessionFiles: () => { const el = document.getElementById('wrapReviewFiles'); return Boolean(el && el.checked); }
-  });
-  if (Object.keys(initialOptions).length > 0) body.options = initialOptions;
-
-  // Lock the modal into a "Wrapping…" state while the POST is out. Restored in
-  // `finally` so a refused wrap never leaves the modal stuck. No timers — the
-  // state tracks the request lifecycle (feedback: no timer-driven UI lifecycle).
-  const cancelBtn = document.getElementById('wrapCancelBtn');
-  const priorLabel = confirmBtn.textContent;
-  confirmBtn.disabled = true;
-  cancelBtn.disabled = true;
-  confirmBtn.textContent = 'Wrapping…';
-  document.getElementById('wrapError').classList.add('hidden');
-
-  // Replayed on every retry: the wrap endpoint enforces deleteProtected on each
-  // call (M1). Cleared when the controller returns to idle.
-  currentWrapPassword = pw;
-  dispatchWrapRun({ type: 'start', retry: false });
+  // Until the start below is dispatched, this confirm holds the button it
+  // claimed; any way out before then (mode changed, a run already followed,
+  // a throw) hands it back. From the start on, the POST's own finally does.
+  let startDispatched = false;
   try {
-    const following = await postWrap(body);
-    if (following) {
-      closeWrapModal(true);
+    // Fresh wrap — drop any ai-content skips accumulated by a prior wrap's
+    // retries (#328) so they don't leak into this run.
+    // #1492: the release control must show the mode the server will use. If it
+    // changed since the modal opened, stop here so the operator sees the right
+    // choices before anything is sent.
+    if (await refreshWrapReleaseMode()) {
+      const errEl = document.getElementById('wrapError');
+      errEl.textContent = `This project's release mode is now ${sessionState.project.releaseMode}. Check Release, then press Wrap again.`;
+      errEl.classList.remove('hidden');
       return;
     }
-    // #1540: stranded wraps hold the wrap. List them and wait for the
-    // operator's confirmation rather than showing a bare refusal.
-    if (lastRefusedStrandedItems) {
-      showWrapModalStranded(lastRefusedStrandedItems);
-      return;
+    // A run this page follows may have started while the mode was re-read.
+    if (window.tcWrapRunController.isBusy(wrapRunState())) return;
+
+    wrapSkippedAiSteps = {};
+    wrapPathDecisions = {};
+    wrapPathDecisionBasis = {};
+    wrapSkipPreflight = false;
+    wrapUntrackState = '';
+    // #1540: the stranded wraps confirmed in this modal, if any. Kept for every
+    // Retry of this wrap, like the choices above.
+    wrapProceedPastStranded = Array.isArray(wrapModalStrandedItems) ? tcStrandedKeys(wrapModalStrandedItems) : [];
+    // #1558: kept for every Retry of this wrap, like the choices above.
+    const keepEl = document.getElementById('wrapKeepRunning');
+    wrapKeepRunning = Boolean(keepEl && keepEl.checked);
+    // #3282 — automated unless Advanced manual is ticked; kept for every Retry.
+    const advancedEl = document.getElementById('wrapAdvancedManual');
+    wrapAutoMode = !(advancedEl && advancedEl.checked === true);
+    const pw = document.getElementById('wrapPassword').value;
+    // #540 ask-mode — capture the operator's bump-level choice up front, before
+    // version-bump runs. Empty string keeps the CHANGELOG heuristic. Threaded as
+    // `options.bumpLevel`, which version-bump honors (or skips-loudly on invalid).
+    // #1492 — the Release choice rides with it. Both are read only while their
+    // controls are shown, so a hidden control can't send a stale value.
+    const releaseGroup = document.getElementById('wrapReleaseGroup');
+    const releaseEl = document.getElementById('wrapRelease');
+    wrapReleaseChoice = releaseEl && releaseGroup && !releaseGroup.classList.contains('hidden') ? releaseEl.value : '';
+    const bumpEl = document.getElementById('wrapBumpLevel');
+    wrapBumpLevel = bumpEl && wrapReleaseChoice === 'cut' ? bumpEl.value : '';
+    const body = {};
+    if (pw) body.password = pw;
+    // Assembled through the SAME pure helper the retry path uses, so the initial
+    // wrap and every retry can't drift on how an option is shaped (notably: Auto
+    // must send no bumpLevel or release at all — version-bump treats an
+    // out-of-set value as a reason to skip rather than following the mode).
+    const initialOptions = window.tcWrapDrawerHelpers.collectOptionsFromAccessors({
+      release: () => wrapReleaseChoice,
+      bumpLevel: () => wrapBumpLevel,
+      proceedPastStranded: () => wrapProceedPastStranded,
+      keepSessionRunning: () => wrapKeepRunning,
+      auto: () => wrapAutoMode,
+      // #2156 (A461-R3) — initial POST only; retryWrap does not pass this, so the pause never loops.
+      reviewSessionFiles: () => { const el = document.getElementById('wrapReviewFiles'); return Boolean(el && el.checked); }
+    });
+    if (Object.keys(initialOptions).length > 0) body.options = initialOptions;
+
+    // Lock the modal into a "Wrapping…" state while the POST is out. Restored in
+    // `finally` so a refused wrap never leaves the modal stuck. No timers — the
+    // state tracks the request lifecycle (feedback: no timer-driven UI lifecycle).
+    const cancelBtn = document.getElementById('wrapCancelBtn');
+    const priorLabel = confirmBtn.textContent;
+    confirmBtn.disabled = true;
+    cancelBtn.disabled = true;
+    confirmBtn.textContent = 'Wrapping…';
+    document.getElementById('wrapError').classList.add('hidden');
+
+    // Replayed on every retry: the wrap endpoint enforces deleteProtected on each
+    // call (M1). Cleared when the controller returns to idle.
+    currentWrapPassword = pw;
+    dispatchWrapRun({ type: 'start', retry: false });
+    startDispatched = true;
+    try {
+      const following = await postWrap(body);
+      if (following) {
+        closeWrapModal(true);
+        return;
+      }
+      // #1540: stranded wraps hold the wrap. List them and wait for the
+      // operator's confirmation rather than showing a bare refusal.
+      if (lastRefusedStrandedItems) {
+        showWrapModalStranded(lastRefusedStrandedItems);
+        return;
+      }
+      // Refused before any run was claimed — surface the server's reason inline
+      // and let `finally` re-enable so the operator can fix and retry.
+      document.getElementById('wrapError').textContent = wrapRunState().error || 'Wrap failed.';
+      document.getElementById('wrapError').classList.remove('hidden');
+    } finally {
+      confirmBtn.disabled = false;
+      cancelBtn.disabled = false;
+      confirmBtn.textContent = priorLabel;
+      // A refused wrap re-enables Wrap, except while listed stranded wraps
+      // still wait for the operator's confirmation.
+      if (wrapModalNeedsStrandedConfirm()) confirmBtn.disabled = true;
     }
-    // Refused before any run was claimed — surface the server's reason inline
-    // and let `finally` re-enable so the operator can fix and retry.
-    document.getElementById('wrapError').textContent = wrapRunState().error || 'Wrap failed.';
-    document.getElementById('wrapError').classList.remove('hidden');
   } finally {
-    confirmBtn.disabled = false;
-    cancelBtn.disabled = false;
-    confirmBtn.textContent = priorLabel;
-    // A refused wrap re-enables Wrap, except while listed stranded wraps
-    // still wait for the operator's confirmation.
-    if (wrapModalNeedsStrandedConfirm()) confirmBtn.disabled = true;
+    if (!startDispatched) confirmBtn.disabled = false;
   }
 }
 
