@@ -952,6 +952,133 @@ describe('medusa-wake — a prolonged engine-thread-unknown alerts the operator 
   });
 });
 
+describe('medusa-wake — a prolonged nudged edge alerts the operator (#3586)', () => {
+  let saved;
+  beforeEach(() => {
+    saved = { ...wake._internal };
+    wake.stop();
+  });
+  afterEach(() => {
+    wake.stop();
+    Object.assign(wake._internal, saved);
+  });
+
+  /**
+   * Tick through `ms` of server time at the monitor's own cadence.
+   * @param {object} world - The world whose clock `ticks` advances.
+   * @param {number} ms - How long to run.
+   * @returns {Promise<void>}
+   */
+  async function runFor(world, ms) {
+    assert.equal(world, current, 'the clock that moves is the installed world\'s');
+    for (let t = 0; t < ms; t += INTERVAL_MS) await ticks(1);
+  }
+
+  /**
+   * A world nudged once for its one message, with the pane staying idle and
+   * no new mail arriving afterward — exactly #3586's own reproduction (the
+   * lane read the dispatch, was nudged, and then sat at its prompt with
+   * nothing further said about it).
+   * @returns {Promise<object>} The world.
+   */
+  async function nudgedAndLeftAlone() {
+    const world = installWorld({ pane: CX_IDLE_PANE });
+    await ticks(TICKS_TO_NUDGE);
+    assert.equal(world.injected.length, 1);
+    assert.equal(wake.verdictFor(1).reason, 'nudged');
+    return world;
+  }
+
+  it('says nothing before the threshold, then names the stalled session, its age, reason code and meaning', async () => {
+    const world = await nudgedAndLeftAlone();
+    await runFor(world, wake.NUDGE_STALL_ALERT_MS - 60 * 1000);
+    assert.equal(wake.wakeStallSummary(), null);
+    await runFor(world, 2 * 60 * 1000);
+    const summary = wake.wakeStallSummary();
+    assert.equal(summary.count, 1);
+    assert.equal(summary.oldest.sessionId, 1);
+    assert.equal(summary.oldest.project, 'proj-cx');
+    assert.equal(summary.oldest.reasonCode, 'nudged');
+    assert.ok(summary.oldest.ageMinutes >= wake.NUDGE_STALL_ALERT_MS / 60000);
+    assert.equal(summary.oldest.meaning, wake.peerReasonMeaning('nudged'));
+    assert.equal(world.injected.length, 1, 'the alert never re-types into the pane');
+  });
+
+  it('clears the moment fresh mail arrives — a later stall starts its own clock', async () => {
+    const world = await nudgedAndLeftAlone();
+    await runFor(world, wake.NUDGE_STALL_ALERT_MS + 60 * 1000);
+    assert.equal(wake.wakeStallSummary().count, 1);
+    world.inbox = [...world.inbox, { id: 'm2', from: 'peer', message: 'again' }];
+    world.status = { ...world.status, unread: 2 };
+    await runFor(world, 5000);
+    assert.equal(wake.wakeStallSummary(), null, 'a fresh edge is not yet nudged, let alone stalled');
+  });
+
+  it('warns once per stall episode, and again for the next episode', async () => {
+    const logger = require('../lib/logger');
+    const lines = [];
+    logger.setLevel('warn');
+    logger.setConsoleStream({ write: (line) => { lines.push(String(line)); return true; } });
+    try {
+      const stallWarnings = () => lines.filter((l) => l.includes('shown no further activity')).length;
+      const world = await nudgedAndLeftAlone();
+      await runFor(world, wake.NUDGE_STALL_ALERT_MS - 60 * 1000);
+      assert.equal(stallWarnings(), 0, 'nothing before the threshold');
+      await runFor(world, 2 * 60 * 1000);
+      assert.equal(stallWarnings(), 1, 'one warning, not one per tick');
+      await runFor(world, 2 * 60 * 1000);
+      assert.equal(stallWarnings(), 1, 'still one — the same unbroken episode');
+      world.inbox = [...world.inbox, { id: 'm2', from: 'peer', message: 'again' }];
+      world.status = { ...world.status, unread: 2 };
+      await runFor(world, TICKS_TO_NUDGE * INTERVAL_MS);
+      assert.equal(world.injected.length, 2, 'the fresh edge was nudged, starting a new episode');
+      await runFor(world, wake.NUDGE_STALL_ALERT_MS + 60 * 1000);
+      assert.equal(stallWarnings(), 2, 'a new episode is said again');
+    } finally {
+      logger.setConsoleStream(null);
+      logger.setLevel('error');
+    }
+  });
+
+  it('with several sessions stalled, counts them all and names the one stalled longest', async () => {
+    const world = await nudgedAndLeftAlone();
+    const second = { ...world.session, id: 2, projectId: 20, tmuxSession: 'tc-2' };
+    const projects = { 10: world.project, 20: { id: 20, name: 'proj-late', path: '/tmp/proj-late' } };
+    wake._internal.getProject = (id) => projects[id];
+    await runFor(world, 3 * 60 * 1000);
+    wake._internal.listLiveAll = () => [world.session, second];
+    await runFor(world, wake.NUDGE_STALL_ALERT_MS + 60 * 1000);
+    const summary = wake.wakeStallSummary();
+    assert.equal(summary.count, 2);
+    assert.equal(summary.oldest.sessionId, 1);
+    assert.equal(summary.oldest.project, 'proj-cx');
+  });
+
+  it('clears when the session ends', async () => {
+    const world = await nudgedAndLeftAlone();
+    await runFor(world, wake.NUDGE_STALL_ALERT_MS + 60 * 1000);
+    assert.equal(wake.wakeStallSummary().count, 1);
+    wake._internal.listLiveAll = () => [];
+    await runFor(world, 5000);
+    assert.equal(wake.wakeStallSummary(), null);
+  });
+
+  it('an engine-thread-unknown stall and a nudge stall never cross-contaminate each other\'s one-shot flag', async () => {
+    const world = await nudgedAndLeftAlone();
+    await runFor(world, wake.NUDGE_STALL_ALERT_MS + 60 * 1000);
+    assert.equal(wake.wakeStallSummary().oldest.reasonCode, 'nudged');
+    // A later, different episode for the SAME session (its channel goes
+    // ambiguous on fresh mail) must alert on its own schedule, not be
+    // silenced by the earlier nudge-stall's flag.
+    world.inbox = [...world.inbox, { id: 'm2', from: 'peer', message: 'again' }];
+    world.status = { ...world.status, unread: 2 };
+    world.activity = { channel: 'present', state: 'unknown', reasonCode: 'thread-ambiguous' };
+    await runFor(world, wake.WAKE_STALL_ALERT_MS + 60 * 1000);
+    const summary = wake.wakeStallSummary();
+    assert.equal(summary.oldest.reasonCode, 'engine-thread-unknown');
+  });
+});
+
 describe('medusa-wake — the engine version a channel names reaches the pane gate (#2059)', () => {
   // The rows Codex 0.161.0 and 0.162.0 open and resume with: an empty composer
   // and the footer alone. Their own whole captures are judged in
