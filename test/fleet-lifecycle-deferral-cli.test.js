@@ -73,9 +73,22 @@ describe('#3629 PR 1: fleet lifecycle HTTP routes', () => {
     roleId: rid(), projectId: project.id, role, note: null, now: new Date().toISOString()
   });
 
-  /** Push a project's bound session's `started_at` back `hours`, to make role-refresh due. */
+  /**
+   * Push a project's bound session's `started_at` back `hours`, to make
+   * role-refresh due. Written in the schema's own `datetime('now')` format
+   * (`YYYY-MM-DD HH:MM:SS`, space-separated, no `T`/`Z`/milliseconds), the
+   * same conversion `test/coordinator-rotation-decider.test.js`'s own
+   * backdating helper already applies — `store.sessions.getActive()`'s
+   * `ORDER BY started_at DESC` is a plain STRING comparison, and a raw
+   * `.toISOString()` value (`...T...Z`) sorts as "newer" than ANY row still
+   * carrying the column's native format, however far back it is backdated
+   * (`'T'` outranks a space at the same string position), which silently
+   * makes a backdated-and-therefore-meant-to-be-STALE session win
+   * `getActive()` over a genuinely later, non-backdated one.
+   */
   const backdateSession = (sessionId, hours) => {
-    const then = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+    const then = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString()
+      .replace('T', ' ').replace(/\.\d+Z$/, '');
     store.getDb().prepare('UPDATE sessions SET started_at = ? WHERE id = ?').run(then, sessionId);
   };
 
