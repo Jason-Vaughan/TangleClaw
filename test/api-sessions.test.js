@@ -1143,6 +1143,91 @@ describe('api-sessions', () => {
     });
   });
 
+  describe('POST /api/sessions/:project/switch-model & /recover-retired-model — coordinator 403 diagnostics (#3507)', () => {
+    /** Make `project` a verified Fleet Coordinator: the flag on disk, the role in the DB. */
+    function makeCoordinator(project) {
+      const config = store.projectConfig.load(project.path);
+      store.projectConfig.save(project.path, { ...config, fleetCoordinator: true });
+      store.coordinatorRoles.grant({
+        roleId: `role_${project.id}`, projectId: project.id, role: 'project-manager', note: null, now: new Date().toISOString()
+      });
+    }
+
+    function newProject(name) {
+      return store.projects.create({
+        name, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3507-coord-')), engine: 'claude'
+      });
+    }
+
+    for (const routeSuffix of ['switch-model', 'recover-retired-model']) {
+      const body = routeSuffix === 'switch-model' ? { model: 'claude-opus-5-5' } : undefined;
+
+      it(`POST .../${routeSuffix}: a caller that is not a Fleet Coordinator at all gets failedPredicate NOT_FLEET_COORDINATOR`, async () => {
+        const caller = newProject(`c3507a-${Math.random().toString(36).slice(2)}`);
+        const target = newProject(`t3507a-${Math.random().toString(36).slice(2)}`);
+        const callerBound = bindProject(caller);
+        const targetBound = bindProject(target);
+        try {
+          const res = await request(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/${routeSuffix}`, body, callerBound.headers);
+          assert.equal(res.status, 403, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'FORBIDDEN');
+          assert.equal(res.body.failedPredicate.code, 'NOT_FLEET_COORDINATOR', JSON.stringify(res.body));
+          assert.equal(typeof res.body.failedPredicate.reason, 'string');
+          assert.doesNotMatch(res.body.failedPredicate.reason, /\//, 'must disclose no filesystem path');
+        } finally {
+          store.sessions.kill(callerBound.sessionId, 'test cleanup');
+          store.sessions.kill(targetBound.sessionId, 'test cleanup');
+        }
+      });
+
+      it(`POST .../${routeSuffix}: a verified Fleet Coordinator acting OUTSIDE its own namespace gets failedPredicate OUTSIDE_FLEET_NAMESPACE`, async () => {
+        const suffix = Math.random().toString(36).slice(2);
+        const pm = newProject(`Fleet3507b-${suffix}-PM`);
+        makeCoordinator(pm);
+        const outsider = newProject(`unrelated3507b-${suffix}`);
+        const pmBound = bindProject(pm);
+        const outsiderBound = bindProject(outsider);
+        try {
+          const res = await request(server, 'POST', `/api/sessions/${encodeURIComponent(outsider.name)}/${routeSuffix}`, body, pmBound.headers);
+          assert.equal(res.status, 403, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'FORBIDDEN');
+          assert.equal(res.body.failedPredicate.code, 'OUTSIDE_FLEET_NAMESPACE', JSON.stringify(res.body));
+        } finally {
+          store.sessions.kill(pmBound.sessionId, 'test cleanup');
+          store.sessions.kill(outsiderBound.sessionId, 'test cleanup');
+        }
+      });
+
+      it(`POST .../${routeSuffix}: a failed coordinator predicate never blocks a separately-held delegated-lifecycle authority`, async () => {
+        const suffix = Math.random().toString(36).slice(2);
+        // Deliberately NOT a Fleet Coordinator at all (so the coordinator
+        // predicate fails with NOT_FLEET_COORDINATOR) — admission must still
+        // come through on delegated lifecycle authority alone.
+        const delegate = newProject(`delegate3507c-${suffix}`);
+        const target = newProject(`target3507c-${suffix}`);
+        const delegateBound = bindProject(delegate);
+        const targetBound = bindProject(target);
+        const grantRes = await operatorRequest(server, 'POST', '/api/control/assignments', {
+          projectId: target.id, requestId: crypto.randomUUID(), issueRef: '#3507',
+          authority: { lifecycle: [`project:${delegate.id}`] }
+        });
+        assert.equal(grantRes.status, 201, JSON.stringify(grantRes.body));
+        try {
+          const res = await request(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/${routeSuffix}`, body, delegateBound.headers);
+          // Admitted through delegated-lifecycle authority: never the 403 the
+          // failed coordinator predicate alone would produce. (The downstream
+          // call may still fail for an unrelated reason — e.g. no live
+          // session for `/recover-retired-model` — but it must not be 403
+          // FORBIDDEN with this caller blamed for lacking authority.)
+          assert.notEqual(res.status, 403, JSON.stringify(res.body));
+        } finally {
+          store.sessions.kill(delegateBound.sessionId, 'test cleanup');
+          store.sessions.kill(targetBound.sessionId, 'test cleanup');
+        }
+      });
+    }
+  });
+
   describe('POST /api/sessions/:project/command — startup admission gate (#1633)', () => {
     it('refuses ordinary task submission with 409 STARTUP_NOT_READY while the launch is starting', async () => {
       const project = store.projects.getByName('api-sess-test');
@@ -1984,6 +2069,91 @@ describe('api-sessions', () => {
           store2.sessions.kill(session.id, 'test cleanup');
         }
       }
+    });
+
+    describe('launchModeWarning (#3507)', () => {
+      const tmux = require('../lib/tmux');
+      const enginesModule = require('../lib/engines');
+      const launchBootstrap = require('../lib/launch-bootstrap');
+      const launchKickoff = require('../lib/launch-kickoff');
+      const store2 = require('../lib/store');
+      const real = {};
+
+      before(() => {
+        Object.assign(real, {
+          createSession: tmux.createSession, hasSession: tmux.hasSession,
+          killSession: tmux.killSession, sendKeys: tmux.sendKeys,
+          detectEngine: enginesModule.detectEngine,
+          bootstrap: launchBootstrap.bootstrap, kickoff: launchKickoff.kickoff
+        });
+        tmux.sendKeys = () => true;
+        tmux.hasSession = () => false;
+        tmux.killSession = () => true;
+        tmux.createSession = () => true;
+        enginesModule.detectEngine = () => ({ available: true, path: '/opt/fake/bin/claude' });
+        launchBootstrap.bootstrap = () => Promise.resolve('fired');
+        launchKickoff.kickoff = () => Promise.resolve('not-silent');
+      });
+
+      after(() => {
+        tmux.createSession = real.createSession;
+        tmux.hasSession = real.hasSession;
+        tmux.killSession = real.killSession;
+        tmux.sendKeys = real.sendKeys;
+        enginesModule.detectEngine = real.detectEngine;
+        launchBootstrap.bootstrap = real.bootstrap;
+        launchKickoff.kickoff = real.kickoff;
+      });
+
+      it('a configured defaultLaunchMode the engine does not honor surfaces a structured launchModeWarning on a real synchronous launch', async () => {
+        const project = store2.projects.getByName('api-sess-test');
+        const config = store2.projectConfig.load(project.path);
+        store2.projectConfig.save(project.path, { ...config, defaultLaunchMode: 'yesAlways' });
+        let res;
+        try {
+          res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test', {});
+          assert.equal(res.status, 201, JSON.stringify(res.body));
+          assert.ok(res.body.launchModeWarning, 'a non-default mode the engine does not honor must be reported');
+          assert.equal(res.body.launchModeWarning.engine, 'claude');
+          assert.equal(res.body.launchModeWarning.configuredMode, 'yesAlways');
+          assert.equal(res.body.launchModeWarning.appliedMode, 'default');
+        } finally {
+          store2.projectConfig.save(project.path, { ...config, defaultLaunchMode: 'default' });
+          const active = store2.sessions.getActive(project.id);
+          if (active) store2.sessions.kill(active.id, 'test cleanup');
+        }
+      });
+
+      it('an explicit body.launchMode always wins outright and emits no stale-default warning', async () => {
+        const project = store2.projects.getByName('api-sess-test');
+        const config = store2.projectConfig.load(project.path);
+        store2.projectConfig.save(project.path, { ...config, defaultLaunchMode: 'yesAlways' });
+        let res;
+        try {
+          res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test', { launchMode: 'default' });
+          assert.equal(res.status, 201, JSON.stringify(res.body));
+          assert.equal(res.body.launchModeWarning, null, 'an explicit launchMode must suppress the stale-default warning entirely');
+        } finally {
+          store2.projectConfig.save(project.path, { ...config, defaultLaunchMode: 'default' });
+          const active = store2.sessions.getActive(project.id);
+          if (active) store2.sessions.kill(active.id, 'test cleanup');
+        }
+      });
+
+      it('a configured mode the engine already honors reports no warning (nothing silently dropped)', async () => {
+        const project = store2.projects.getByName('api-sess-test');
+        const config = store2.projectConfig.load(project.path);
+        store2.projectConfig.save(project.path, { ...config, defaultLaunchMode: 'default' });
+        let res;
+        try {
+          res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test', {});
+          assert.equal(res.status, 201, JSON.stringify(res.body));
+          assert.equal(res.body.launchModeWarning, null);
+        } finally {
+          const active = store2.sessions.getActive(project.id);
+          if (active) store2.sessions.kill(active.id, 'test cleanup');
+        }
+      });
     });
   });
 

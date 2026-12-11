@@ -1788,6 +1788,106 @@ describe('lib/model-switch — switchSessionModel', () => {
     const nowOn = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: projectPath, encoding: 'utf8' }).trim();
     assert.equal(nowOn, originalBranch, 'worktree must be restored to the branch it started on, not left on the half-made recovery branch');
   });
+
+  // #3507: a real engine change never carries forward a non-default stored
+  // `defaultLaunchMode` — reset to `'default'` in persisted config, with a
+  // structured warning on the result, even when the new engine happens to
+  // define a mode of the same name (cross-engine mode semantics are never
+  // assumed equivalent). Preserve #2189: a same-engine (model-only) switch
+  // retains the configured mode untouched, with no warning.
+  describe('defaultLaunchMode cross-engine reset and warning (#3507)', () => {
+    it('cross-provider (boundary, relaunch): resets a stale defaultLaunchMode to "default" and returns a structured launchModeWarning', async () => {
+      store.projectConfig.save(projectPath, { defaultLaunchMode: 'yesAlways' });
+      const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+      const result = await modelSwitch.switchSessionModel(project.name, { engine: 'fake', model: 'claude-sonnet-5' }, {
+        ...target(),
+        checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+        triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+        killSession: () => ({ error: null }),
+        launchSession: () => ({ error: null })
+      });
+      assert.equal(result.ok, true, result.error);
+      assert.ok(result.launchModeWarning, 'a non-default stored mode dropped by a real engine change must be reported');
+      assert.equal(result.launchModeWarning.oldEngine, 'claude');
+      assert.equal(result.launchModeWarning.newEngine, 'fake');
+      assert.equal(result.launchModeWarning.configuredMode, 'yesAlways');
+      assert.equal(result.launchModeWarning.appliedMode, 'default');
+      assert.match(result.launchModeWarning.reason, /does not carry forward/);
+      // The reset is actually persisted, not just reported.
+      assert.equal(store.projectConfig.load(projectPath).defaultLaunchMode, 'default');
+    });
+
+    it('cross-provider (boundary, relaunch): still resets and warns even when the NEW engine defines a mode of the SAME name (never assumed equivalent)', async () => {
+      store.projectConfig.save(projectPath, { defaultLaunchMode: 'bypassPermissions' });
+      const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+      const result = await modelSwitch.switchSessionModel(project.name, { engine: 'fake', model: 'claude-sonnet-5' }, {
+        ...target(),
+        getEngineProfile: () => ({
+          id: 'fake', name: 'Fake',
+          models: { flag: '--model', offered: ['claude-sonnet-5'], roster: { source: 'codex-models-cache' } },
+          launchModes: { bypassPermissions: {} }
+        }),
+        checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+        triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+        killSession: () => ({ error: null }),
+        launchSession: () => ({ error: null })
+      });
+      assert.equal(result.ok, true, result.error);
+      assert.ok(result.launchModeWarning, 'the name matching on the new engine must not suppress the warning');
+      assert.equal(result.launchModeWarning.configuredMode, 'bypassPermissions');
+      assert.equal(result.launchModeWarning.appliedMode, 'default');
+      assert.match(result.launchModeWarning.evidence, /never assumed equivalent/);
+      assert.equal(store.projectConfig.load(projectPath).defaultLaunchMode, 'default');
+    });
+
+    it('same-engine (model-only) switch: retains the configured defaultLaunchMode untouched and reports no warning', async () => {
+      store.projectConfig.save(projectPath, { defaultLaunchMode: 'yesAlways' });
+      store.sessions.start({ projectId: project.id, engineId: 'fake', tmuxSession: 'x', primePrompt: null });
+      store.projects.update(project.id, { engine_id: 'fake' });
+      const result = await modelSwitch.switchSessionModel(project.name, { engine: 'fake', model: 'claude-sonnet-5' }, {
+        ...target(),
+        checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+        setDesiredProfile: () => {},
+        recordCheckpoint: () => {},
+        reconcile: async () => ({ ok: true })
+      });
+      assert.equal(result.ok, true, result.error);
+      assert.equal(result.launchModeWarning, null);
+      assert.equal(store.projectConfig.load(projectPath).defaultLaunchMode, 'yesAlways', 'a same-engine switch must never touch the configured mode');
+    });
+
+    it('a project with no configured defaultLaunchMode (or already "default") reports no warning on a real engine change', async () => {
+      const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+      const result = await modelSwitch.switchSessionModel(project.name, { engine: 'fake', model: 'claude-sonnet-5' }, {
+        ...target(),
+        checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+        triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+        killSession: () => ({ error: null }),
+        launchSession: () => ({ error: null })
+      });
+      assert.equal(result.ok, true, result.error);
+      assert.equal(result.launchModeWarning, null);
+    });
+
+    it('outage-takeover: a real engine change also resets a stale defaultLaunchMode and reports the warning on the takeover result', async () => {
+      initRepo(projectPath, ['-q']);
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectPath });
+      execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectPath });
+      fs.writeFileSync(path.join(projectPath, 'committed.txt'), 'a\n');
+      execFileSync('git', ['add', '-A'], { cwd: projectPath });
+      execFileSync('git', ['commit', '-q', '-m', 'initial'], { cwd: projectPath });
+      store.projectConfig.save(projectPath, { defaultLaunchMode: 'yesAlways' });
+      store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'x', primePrompt: null });
+      const result = await modelSwitch.switchSessionModel(project.name, {
+        engine: 'fake', model: 'claude-sonnet-5', mode: 'outage-takeover'
+      }, { ...target(), killSession: () => ({ error: null }), launchSuccessor: () => ({ error: null }) });
+      assert.equal(result.ok, true, result.error);
+      assert.ok(result.launchModeWarning, 'a real engine change via outage-takeover must also report the reset');
+      assert.equal(result.launchModeWarning.configuredMode, 'yesAlways');
+      assert.equal(result.launchModeWarning.appliedMode, 'default');
+      assert.equal(store.projectConfig.load(projectPath).defaultLaunchMode, 'default');
+    });
+  });
 });
 
 /*
