@@ -20,6 +20,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { initRepo } = require('./_temp-repo');
+const tmux = require('../lib/tmux');
+const engines = require('../lib/engines');
+const launchSequence = require('../lib/launch-sequence');
+const launchPage = require('../lib/launch-page');
+const sessions = require('../lib/sessions');
 
 const store = require('../lib/store.js');
 const {
@@ -150,6 +155,20 @@ describe('evaluateFleetHealth (pure)', () => {
       siblings: [{ name: 'X-Lane-A', projectId: 1, reached: true, lastSession: { id: 1, status: 'active' }, sessionHealth: { state: 'checking', reason: null, newPathCount: 0, unpushed: null }, worktree: { probed: true, dirty: false, ahead: null, behind: null, noUpstream: false, branch: 'main' }, liveActivity: null }]
     });
     assert.equal(result.fleetHealth, FLEET_HEALTH.UNKNOWN);
+  });
+
+  it('an active sibling with missing or stale live-activity evidence is UNKNOWN, never OK', () => {
+    for (const liveActivity of [null, { activity: 'unknown', reason: 'stale-observation' }]) {
+      const result = evaluateFleetHealth({
+        applicable: true,
+        siblings: [{ name: 'X-Lane-A', projectId: 1, reached: true,
+          lastSession: { id: 1, status: 'active' }, sessionHealth: null,
+          worktree: { probed: true, dirty: false, ahead: 0, behind: 0, noUpstream: false, branch: 'main' },
+          liveActivity }]
+      });
+      assert.equal(result.fleetHealth, FLEET_HEALTH.UNKNOWN);
+      assert.equal(result.siblings[0].unavailable, true);
+    }
   });
 
   it('ATTENTION outranks UNKNOWN: a confirmed issue on one sibling is reported even while another is unavailable', () => {
@@ -386,6 +405,45 @@ describe('gatherFleetHealthContext — bounded deadline (#3620 binding rule)', (
     assert.ok(seenTimeouts.length > 0);
     assert.ok(seenTimeouts.every((t) => t < 5000), `every sibling probe's timeout must be well under the single-project 5s default: ${seenTimeouts}`);
   });
+
+  it('rev-list failure and malformed branch output are UNKNOWN, while only an explicit no-upstream response is benign', () => {
+    const coordinator = makeCoordinator(makeProject('GitFailClosed-PM'));
+    const lane = makeProject('GitFailClosed-Lane-A', { git: true });
+    const baseExec = (bin, args) => {
+      if (args[0] === 'status') return '';
+      if (args[0] === 'rev-parse' && args.includes('--abbrev-ref') && args.includes('HEAD')) return 'main\n';
+      if (args[0] === 'rev-parse') return 'origin/main\n';
+      if (args[0] === 'check-ref-format') return '';
+      if (args[0] === 'rev-list') { const err = new Error('rev-list failed'); err.status = 1; throw err; }
+      throw new Error(`unexpected git ${args.join(' ')}`);
+    };
+    const revListFailure = gatherFleetHealthContext(coordinator, { exec: baseExec });
+    assert.equal(revListFailure.siblings[0].worktree.probed, false);
+    assert.equal(evaluateFleetHealth(revListFailure).fleetHealth, FLEET_HEALTH.UNKNOWN);
+
+    const malformedBranch = gatherFleetHealthContext(coordinator, { exec: (bin, args, options) => {
+      if (args[0] === 'status') return '';
+      if (args[0] === 'rev-parse' && args.includes('--abbrev-ref') && args.includes('HEAD')) return '(HEAD detached at abc)\n';
+      return baseExec(bin, args, options);
+    } });
+    assert.equal(malformedBranch.siblings[0].worktree.probed, false);
+    assert.match(malformedBranch.siblings[0].worktree.reason, /invalid current branch/);
+    assert.equal(evaluateFleetHealth(malformedBranch).fleetHealth, FLEET_HEALTH.UNKNOWN);
+
+    const noUpstream = gatherFleetHealthContext(coordinator, { exec: (bin, args, options) => {
+      if (args[0] === 'status') return '';
+      if (args[0] === 'rev-parse' && args.includes('--abbrev-ref') && args.includes('HEAD')) return 'main\n';
+      if (args[0] === 'check-ref-format') return '';
+      if (args[0] === 'rev-parse') {
+        const err = new Error('no upstream'); err.status = 128; err.stderr = Buffer.from("fatal: no upstream configured for branch 'main'\n"); throw err;
+      }
+      return baseExec(bin, args, options);
+    } });
+    assert.equal(noUpstream.siblings[0].worktree.probed, true);
+    assert.equal(noUpstream.siblings[0].worktree.noUpstream, true);
+    assert.equal(evaluateFleetHealth(noUpstream).fleetHealth, FLEET_HEALTH.OK);
+    assert.ok(fs.existsSync(lane.path));
+  });
 });
 
 describe('gatherFleetHealthContext — optional live-activity injection', () => {
@@ -419,5 +477,103 @@ describe('gatherFleetHealthContext — optional live-activity injection', () => 
     const withoutActivity = ctx.siblings.find((s) => s.name === 'Active-Lane-B');
     assert.deepEqual(withActivity.liveActivity, { activity: 'busy', reason: 'turn-in-flight' });
     assert.equal(withoutActivity.liveActivity, null);
+  });
+});
+
+describe('production tc start wiring', () => {
+  it('stores live per-lane evidence and withholds a degraded coordinator before task and READY', () => {
+    const coordinator = makeCoordinator(makeProject('FleetWire-PM'));
+    const lane = makeProject('FleetWire-Lane-A', { git: true });
+    const live = store.sessions.start({ projectId: lane.id, engineId: 'claude', tmuxSession: 'fleet-wire-live' });
+    const server = require('../server');
+    const real = {
+      create: tmux.createSession, has: tmux.hasSession, kill: tmux.killSession,
+      detect: engines.detectEngine, activityGet: server._activityObserver.get
+    };
+    tmux.createSession = () => true;
+    tmux.hasSession = () => false;
+    tmux.killSession = () => true;
+    engines.detectEngine = () => ({ available: true, path: '/usr/bin/fake-engine' });
+    server._activityObserver.get = (sessionId) => {
+      assert.equal(sessionId, live.id);
+      return { activity: 'not-at-rest', reason: 'permission-menu' };
+    };
+
+    let result;
+    try {
+      result = sessions.launchSession(coordinator.name);
+    } finally {
+      tmux.createSession = real.create;
+      tmux.hasSession = real.has;
+      tmux.killSession = real.kill;
+      engines.detectEngine = real.detect;
+      server._activityObserver.get = real.activityGet;
+    }
+
+    assert.equal(result.error, null);
+    const sequence = store.launchSequences.getBySession(result.session.id);
+    assert.equal(sequence.preflight.fleetHealth.fleetHealth, FLEET_HEALTH.ATTENTION);
+    assert.equal(sequence.preflight.fleetHealth.siblings[0].evidence.liveActivity.reason, 'permission-menu');
+    assert.equal(sequence.recovery, 'required');
+    assert.equal(sequence.recoveryMode, 'operator');
+    const state = store.launchSequences.listSteps(sequence.id, 1).find((step) => step.id === 'state');
+    assert.match(state.content, /Fleet Health Preflight: ATTENTION/);
+    assert.match(state.content, /FleetWire-Lane-A/);
+    assert.match(state.content, /permission-menu/);
+    assert.match(state.content, /HITL gate:.*Operator’s explicit clearance/s);
+
+    for (let i = 0; i < 3; i++) {
+      let envelope = launchSequence.next({ launchId: sequence.launchId, projectId: coordinator.id }).body;
+      while (envelope.next === 'page') envelope = launchSequence.next({ launchId: sequence.launchId, projectId: coordinator.id }).body;
+      assert.ok(envelope.ack);
+      if (envelope.step.id === 'state') {
+        const renderedPage = launchPage.renderPage(envelope);
+        assert.match(renderedPage, /Fleet Health Preflight: ATTENTION/);
+        assert.match(renderedPage, /FleetWire-Lane-A/);
+        assert.match(renderedPage, /permission-menu/);
+      }
+      launchSequence.next({ launchId: sequence.launchId, projectId: coordinator.id,
+        ack: { step: envelope.step.id, revision: envelope.revision, digest: envelope.ack.digest } });
+    }
+    const withheld = launchSequence.next({ launchId: sequence.launchId, projectId: coordinator.id });
+    assert.equal(withheld.body.withheld, true);
+    assert.match(withheld.body.content, /coordinator Fleet Health is `attention`/);
+    assert.match(withheld.body.content, /Operator must explicitly clear/);
+    const ready = launchSequence.ready({ launchId: sequence.launchId, projectId: coordinator.id, artifact: {
+      schema: launchSequence.READY_SCHEMA,
+      preflightVerdict: sequence.preflight.verdict,
+      proposedFirstAction: 'Review the coordinator fleet evidence before taking a first action.'
+    } });
+    assert.equal(ready.status, 409);
+    assert.equal(ready.body.code, 'RECOVERY_UNCLEARED');
+    assert.match(ready.body.error, /Coordinator Fleet Health is `attention`/);
+  });
+
+  it('keeps a fully checked clean fleet zero-friction on the real launch path', () => {
+    const coordinator = makeCoordinator(makeProject('FleetClean-PM'));
+    makeProject('FleetClean-Lane-A', { git: true });
+    const real = {
+      create: tmux.createSession, has: tmux.hasSession, kill: tmux.killSession, detect: engines.detectEngine
+    };
+    tmux.createSession = () => true;
+    tmux.hasSession = () => false;
+    tmux.killSession = () => true;
+    engines.detectEngine = () => ({ available: true, path: '/usr/bin/fake-engine' });
+    let result;
+    try { result = sessions.launchSession(coordinator.name); }
+    finally {
+      tmux.createSession = real.create;
+      tmux.hasSession = real.has;
+      tmux.killSession = real.kill;
+      engines.detectEngine = real.detect;
+    }
+    assert.equal(result.error, null);
+    const sequence = store.launchSequences.getBySession(result.session.id);
+    assert.equal(sequence.preflight.fleetHealth.fleetHealth, FLEET_HEALTH.OK);
+    assert.equal(sequence.recovery, 'none');
+    assert.equal(sequence.recoveryMode, 'operator');
+    assert.equal(launchSequence.status({ launchId: sequence.launchId, projectId: coordinator.id }).body.status.taskWithheld, false);
+    const state = store.launchSequences.listSteps(sequence.id, 1).find((step) => step.id === 'state');
+    assert.match(state.content, /Fleet Health Preflight: every sibling lane reads clean\. Proceeding\./);
   });
 });
