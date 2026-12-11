@@ -105,6 +105,17 @@ describe('#3629 PR 1: fleet lifecycle HTTP routes', () => {
   });
 
   after(async () => {
+    // `sendAs` sends plain `http.request` calls against Node's global
+    // agent, which defaults to `keepAlive: true` -- every one of this
+    // file's ~20 requests leaves its socket open, pooled, after its
+    // response. `server.close()` alone only resolves once every live
+    // connection ends, which for an idle keep-alive socket means waiting
+    // out the server's `keepAliveTimeout` (5s default); under real load
+    // (the Testament pool, not this machine) that stacked up into a
+    // double-digit-second, file-level `ERR_TEST_FAILURE` with every
+    // individual test already passed. `closeAllConnections()` forces them
+    // closed immediately, so `close()`'s callback fires right away.
+    server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
