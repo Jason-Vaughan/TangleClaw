@@ -10384,14 +10384,20 @@
       // this to see "starting" immediately, not just whichever chat is open.
       if (onThisChat) showChat(shell); else showProjects(shell);
       const ok = await apiMutate(`/api/sessions/${encodeURIComponent(name)}`, 'POST', {});
-      if (onThisChat && chat !== current) return;
+      // #3618: the operator may have switched chats while the launch was in
+      // flight. That only changes WHERE the outcome is shown (this chat's own
+      // banner and hero are gone, so it lands on the sidebar row, exactly as
+      // a sidebar-started launch's does) -- never WHETHER `launchState` is
+      // settled. Returning early here once left the row's "Starting…" pill
+      // set until a full page reload.
+      const stillOnChat = onThisChat && chat === current;
       if (!ok) {
         const message = `Not started: ${api.lastError || 'the server refused it'}`;
         const diagnostic = api.lastBody && typeof api.lastBody === 'object' && api.lastBody.diagnostic
           && typeof api.lastBody.diagnostic === 'object' ? api.lastBody.diagnostic : null;
-        if (onThisChat) showSend({ kind: 'error', message });
+        if (stillOnChat) showSend({ kind: 'error', message });
         launchState.set(name, { status: 'failed', message, diagnostic });
-        if (onThisChat) showChat(shell); else showProjects(shell);
+        if (stillOnChat) showChat(shell); else showProjects(shell);
         return;
       }
       launchState.delete(name);

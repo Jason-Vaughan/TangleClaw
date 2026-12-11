@@ -137,7 +137,8 @@ function mountChat(opts) {
   const mutateCalls = [];
   const apiMutate = async (url, method, body) => {
     mutateCalls.push({ url, method, body });
-    return { ok: true };
+    // #3618: a test may hold a launch POST in flight (or refuse it).
+    return o.apiMutate ? o.apiMutate(url, method, body, api) : { ok: true };
   };
   const timers = [];
   const storage = o.storage || makeStorage();
@@ -276,5 +277,58 @@ describe('a transient tmux status-check timeout (active: null) is never read as 
     await m.settle();
     const launches = m.mutateCalls.filter((c) => c.method === 'POST' && /^\/api\/sessions\//.test(c.url));
     assert.deepEqual(launches, [], 'nothing was launched at a member read as transiently unknown');
+  });
+});
+
+describe('switching chats while a launch is in flight never leaks a "Starting…" pill (#3618)', () => {
+  /**
+   * A launch POST held open until the test settles it.
+   * @returns {{promise: Promise, resolve: Function}}
+   */
+  function deferred() {
+    let resolve;
+    const promise = new Promise((r) => { resolve = r; });
+    return { promise, resolve };
+  }
+
+  /**
+   * Open TC-Lane-A's offline chat, click its hero Start, switch to TC-Lane-B's
+   * chat before the POST answers, then settle the POST with `outcome`.
+   * @param {'ok'|'refused'} outcome
+   * @returns {Promise<object>} The mounted harness.
+   */
+  async function startThenSwitch(outcome) {
+    const launch = deferred();
+    const m = mountChat({
+      initialHash: '#/resources/10/conversation',
+      apiMutate: (url, method, body, api) => (method === 'POST' && url === '/api/sessions/TC-Lane-A' ? launch.promise.then(() => {
+        if (outcome === 'ok') return { ok: true };
+        api.lastError = 'Stranded wraps need acknowledging';
+        api.lastBody = { error: api.lastError };
+        return null;
+      }) : { ok: true })
+    });
+    await m.settle();
+    const started = m.live.startSession('TC-Lane-A');
+    assert.match(m.root.innerHTML, /class="v6-chat-offline-hero is-starting"/, 'the launch shows Starting… while its POST is in flight');
+    m.win.location.hash = '#/resources/14/conversation';
+    await m.settle();
+    assert.match(m.root.innerHTML, /v6-status-pill--starting/, 'once switched away, TC-Lane-A\'s sidebar row reads Starting… while the POST is still in flight');
+    launch.resolve();
+    await started;
+    await m.settle();
+    return m;
+  }
+
+  it('a launch that SUCCEEDS after the switch clears the sidebar row\'s Starting… pill', async () => {
+    const m = await startThenSwitch('ok');
+    assert.doesNotMatch(m.root.innerHTML, /v6-status-pill--starting/, 'no Starting… pill survives the settled launch');
+  });
+
+  it('a launch REFUSED after the switch turns the row failed with the server\'s reason, never stuck Starting…', async () => {
+    const m = await startThenSwitch('refused');
+    assert.doesNotMatch(m.root.innerHTML, /v6-status-pill--starting/);
+    assert.match(m.root.innerHTML, /v6-status-pill--failed" title="Not started: Stranded wraps need acknowledging"/);
+    assert.doesNotMatch(m.root.innerHTML, /v6ChatSendStatus[^>]*>[^<]*Stranded wraps/, 'the refusal is not banner-posted on the chat the operator switched to');
   });
 });
