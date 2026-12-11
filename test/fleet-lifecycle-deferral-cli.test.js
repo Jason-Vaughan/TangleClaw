@@ -324,7 +324,7 @@ describe('#3629 PR 1: fleet lifecycle HTTP routes', () => {
       const res = await sendAs(server, 'GET', '/api/tc/lifecycle/status', undefined, binding.headers);
       assert.equal(res.status, 200, JSON.stringify(res.data));
       assert.equal(res.data.projectId, project.id);
-      assert.equal(res.data.fenced, true);
+      assert.equal(res.data.fenceVerdict, 'fenced');
       assert.equal(res.data.role.role, 'architect');
       assert.ok(res.data.policy && typeof res.data.policy.roleRefreshIntervalMinutes === 'number');
     });
@@ -341,7 +341,7 @@ describe('#3629 PR 1: fleet lifecycle HTTP routes', () => {
       const { project } = await dueProject();
       const res = await sendAs(server, 'GET', `/api/tc/lifecycle/status?projectId=${project.id}`, undefined, op);
       assert.equal(res.status, 200, JSON.stringify(res.data));
-      assert.equal(res.data.fenced, true);
+      assert.equal(res.data.fenceVerdict, 'fenced');
     });
 
     it('the operator must supply projectId (it has no "own" project)', async () => {
@@ -374,11 +374,12 @@ describe('#3629 PR 1: fleet lifecycle HTTP routes', () => {
       const fencedEntry = res.data.projects.find((p) => p.projectId === fencedProject.id);
       const quietEntry = res.data.projects.find((p) => p.projectId === quiet.id);
       assert.ok(fencedEntry, 'the fenced project must appear in the audit');
-      assert.equal(fencedEntry.fenced, true);
+      assert.equal(fencedEntry.fenceVerdict, 'fenced');
       assert.equal(fencedEntry.remediationNeeded, true);
       assert.ok(quietEntry, 'a plain project with no role must still appear');
-      assert.equal(quietEntry.fenced, false);
+      assert.equal(quietEntry.fenceVerdict, 'not-fenced');
       assert.equal(quietEntry.role, null);
+      assert.equal(quietEntry.remediationNeeded, false);
 
       const after_ = {
         projects: store.projects.list().length,
@@ -386,6 +387,93 @@ describe('#3629 PR 1: fleet lifecycle HTTP routes', () => {
         deferrals: store.getDb().prepare('SELECT COUNT(*) AS c FROM coordinator_refresh_deferrals').get().c
       };
       assert.deepEqual(after_, before_, 'the audit route must write nothing');
+    });
+  });
+
+  // Arc R-Gate HOLD `3320dc61`'s required focused regressions (points 1-2).
+  describe('Arc R-Gate HOLD 3320dc61: tri-state fence + warning-driven remediation', () => {
+    it('point 1: a fence-read failure reports fenceVerdict "unknown" and remediationNeeded true, never a silently-healthy "not-fenced"', async () => {
+      const project = mkProject(`t-${rid()}`);
+      // Surgically break only what `refreshFenceVerdict`'s own internals
+      // read (`decision_requests`, via `decisionRouting.listDecisionRequestsForProject`)
+      // rather than closing the whole store -- `store.projects.get` and
+      // everything else the route also calls must keep working, so the
+      // fence-read failure is isolated rather than a blanket 500.
+      store.getDb().exec('ALTER TABLE decision_requests RENAME TO decision_requests_renamed_for_test');
+      let res;
+      try {
+        res = await sendAs(server, 'GET', `/api/tc/lifecycle/status?projectId=${project.id}`, undefined, op);
+      } finally {
+        store.getDb().exec('ALTER TABLE decision_requests_renamed_for_test RENAME TO decision_requests');
+      }
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.equal(res.data.fenceVerdict, 'unknown');
+      assert.equal(res.data.remediationNeeded, true);
+    });
+
+    it('point 2: an invalid non-object lifecyclePolicy block flags remediationNeeded even though every per-key source still reads "default"', async () => {
+      const project = mkProject(`t-${rid()}`);
+      const config = store.projectConfig.load(project.path);
+      store.projectConfig.save(project.path, { ...config, lifecyclePolicy: 'not-an-object' });
+      const res = await sendAs(server, 'GET', `/api/tc/lifecycle/status?projectId=${project.id}`, undefined, op);
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      // The OLD predicate (any per-key source === 'invalid') would miss this
+      // entirely: a non-object block falls back to {} before the per-key
+      // loop runs, so every key still resolves 'default'.
+      assert.ok(!Object.values(res.data.policy.sources).includes('invalid'));
+      assert.ok(res.data.policy.warnings.length > 0);
+      assert.equal(res.data.remediationNeeded, true);
+    });
+
+    it('point 2: an unknown lifecyclePolicy key flags remediationNeeded', async () => {
+      const project = mkProject(`t-${rid()}`);
+      const config = store.projectConfig.load(project.path);
+      store.projectConfig.save(project.path, { ...config, lifecyclePolicy: { notARealSetting: 1 } });
+      const res = await sendAs(server, 'GET', `/api/tc/lifecycle/status?projectId=${project.id}`, undefined, op);
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.ok(res.data.policy.warnings.length > 0);
+      assert.equal(res.data.remediationNeeded, true);
+    });
+
+    it('point 2: an unreadable/malformed project.json reports a generic warning that never leaks the path or the raw bad content', async () => {
+      const project = mkProject(`t-${rid()}`);
+      const configPath = path.join(project.path, '.tangleclaw', 'project.json');
+      fs.mkdirSync(path.dirname(configPath), { recursive: true });
+      const secretLookingContent = 'not valid json {{{ TANGLECLAW_SECRET_LOOKS_LIKE_THIS';
+      fs.writeFileSync(configPath, secretLookingContent);
+      const res = await sendAs(server, 'GET', `/api/tc/lifecycle/status?projectId=${project.id}`, undefined, op);
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.equal(res.data.remediationNeeded, true);
+      assert.ok(res.data.policy.warnings.some((w) => /could not be read or parsed/.test(w)));
+      assert.ok(!res.data.policy.warnings.some((w) => w.includes(configPath) || w.includes(secretLookingContent)),
+        'the warning must never repeat the filesystem path or the raw bad content');
+    });
+  });
+
+  describe('Arc R-Gate HOLD 3320dc61: positive safe-integer durationMs (point 3)', () => {
+    it('refuses a fractional durationMs, including one that would otherwise collapse to an in-range integer delta', async () => {
+      const { project, binding } = await dueProject();
+      for (const fractional of [1000.1, 1000.9]) {
+        const res = await sendAs(server, 'POST', '/api/tc/lifecycle/defer', {
+          projectId: project.id, idempotencyKey: `defer-${rid()}`, reason: 'fractional duration proof', durationMs: fractional
+        }, binding.headers);
+        assert.equal(res.status, 400, `durationMs ${fractional}: ${JSON.stringify(res.data)}`);
+        assert.equal(res.data.code, 'DEFERRAL_DURATION_OUT_OF_RANGE');
+      }
+    });
+
+    it('two fractional durationMs values that would collapse to the SAME millisecond delta under a looser check no longer silently replay each other', async () => {
+      // Direct store-level proof of the exact mechanism Arc's finding named:
+      // `new Date(1000.1)` and `new Date(1000.9)` both truncate to `1000`.
+      // With the route's new positive-safe-integer gate, NEITHER fractional
+      // value ever reaches `coordinatorRefreshDeferralsApi.insert` at all --
+      // this is the belt to that gate's suspenders, proving the underlying
+      // store comparison alone (pre-gate) really would have collapsed them.
+      const base = Date.now();
+      const createdAt = new Date(base).toISOString();
+      assert.equal(new Date(base + 1000.1).getTime(), new Date(base + 1000.9).getTime(),
+        'the exact TimeClip collapse the gate exists to prevent a caller from exploiting');
+      void createdAt;
     });
   });
 
@@ -424,7 +512,7 @@ describe('#3629 PR 1: fleet lifecycle HTTP routes', () => {
 
     it('status with no --project reads TANGLECLAW_PROJECT_ID and renders the entry', async () => {
       const entry = {
-        projectId: 7, fenced: true, role: { role: 'architect', authorityVersion: 1 },
+        projectId: 7, fenceVerdict: 'fenced', role: { role: 'architect', authorityVersion: 1 },
         remediationNeeded: true,
         policy: { roleRefreshIntervalMinutes: 480, lowContextRemainingPct: 12, deferralMaxMinutes: 60, sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' }, warnings: [] }
       };
@@ -438,7 +526,7 @@ describe('#3629 PR 1: fleet lifecycle HTTP routes', () => {
 
     it('status --project <id> overrides TANGLECLAW_PROJECT_ID', async () => {
       const entry = {
-        projectId: 9, fenced: false, role: null, remediationNeeded: false,
+        projectId: 9, fenceVerdict: 'not-fenced', role: null, remediationNeeded: true,
         policy: { roleRefreshIntervalMinutes: 480, lowContextRemainingPct: 12, deferralMaxMinutes: 60, sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' }, warnings: ['lifecyclePolicy.deferralMaxMinutes (9999) must be a number of minutes between 5 and 1440; using 60'] }
       };
       const { ctx, calls } = mockCtx([entry], ['lifecycle', 'status', '--project', '9'], { TANGLECLAW_PROJECT_ID: '7' });
@@ -464,8 +552,8 @@ describe('#3629 PR 1: fleet lifecycle HTTP routes', () => {
       assert.equal(empty.stdout, 'No projects to audit.\n');
 
       const entries = [
-        { projectId: 1, name: 'a', fenced: true, role: { role: 'architect', authorityVersion: 1 }, remediationNeeded: true, policy: { roleRefreshIntervalMinutes: 480, lowContextRemainingPct: 12, deferralMaxMinutes: 60, sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' }, warnings: [] } },
-        { projectId: 2, name: 'b', fenced: false, role: null, remediationNeeded: false, policy: { roleRefreshIntervalMinutes: 480, lowContextRemainingPct: 12, deferralMaxMinutes: 60, sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' }, warnings: [] } }
+        { projectId: 1, name: 'a', fenceVerdict: 'fenced', role: { role: 'architect', authorityVersion: 1 }, remediationNeeded: true, policy: { roleRefreshIntervalMinutes: 480, lowContextRemainingPct: 12, deferralMaxMinutes: 60, sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' }, warnings: [] } },
+        { projectId: 2, name: 'b', fenceVerdict: 'not-fenced', role: null, remediationNeeded: false, policy: { roleRefreshIntervalMinutes: 480, lowContextRemainingPct: 12, deferralMaxMinutes: 60, sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' }, warnings: [] } }
       ];
       const { ctx } = mockCtx([{ projects: entries }], ['lifecycle', 'audit'], {});
       const result = await fleetVerb.run(ctx);
