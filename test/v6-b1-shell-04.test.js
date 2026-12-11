@@ -114,6 +114,97 @@ describe('Above-the-Hood chat view (#3052)', () => {
     });
   });
 
+  // #3680: the status poll's affirmative at-rest reading (`idle: true` with
+  // an at-rest reason) outranks every pane-text heuristic, since a stale
+  // spinner line, a background task tray row, or an unsubmitted composer
+  // line can each outlive the turn that drew it.
+  describe('tcV6IsSessionStatusAtRest (#3680)', () => {
+    it('is at rest only for idle: true with an at-rest reason', () => {
+      assert.equal(G.tcV6IsSessionStatusAtRest({ idle: true, idleReason: 'at-rest' }), true);
+      assert.equal(G.tcV6IsSessionStatusAtRest({ idle: true, idleReason: 'at-prompt' }), true);
+    });
+
+    it('is NOT at rest while settling, unprobed, staleness-only, busy, or unknown', () => {
+      assert.equal(G.tcV6IsSessionStatusAtRest({ idle: false, idleReason: 'at-rest' }), false, 'at rest but still settling');
+      assert.equal(G.tcV6IsSessionStatusAtRest({ idle: true, idleReason: 'staleness:no-wake-profile:aider' }), false, 'output quiet only');
+      assert.equal(G.tcV6IsSessionStatusAtRest({ idle: true, idleReason: null }), false);
+      assert.equal(G.tcV6IsSessionStatusAtRest({ idle: null, idleReason: 'at-rest' }), false, 'unreachable probe');
+      assert.equal(G.tcV6IsSessionStatusAtRest({ idle: false, idleReason: 'turn-in-flight' }), false);
+      assert.equal(G.tcV6IsSessionStatusAtRest(null), false);
+    });
+  });
+
+  describe('an at-rest status clears Working whatever the pane text says (#3680)', () => {
+    const idleMarkup = /<p id="v6ChatActivity" class="v6-chat-activity"[^>]*><\/p>/;
+    const busyMarkup = /<p id="v6ChatActivity" class="v6-chat-activity is-busy"/;
+
+    it('a stale spinner activity is not shown once the status reads at rest', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ live: { turns: [], question: null, activity: 'Gitifying…' }, statusAtRest: true }));
+      assert.match(html, idleMarkup);
+      assert.match(html, /<span id="v6UthStatus" class="v6-uth-status" aria-hidden="true"><\/span>/);
+    });
+
+    it('a trailing unanswered user line is not shown as Working once the status reads at rest', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ live: { turns: [{ role: 'user', text: 'run the tests' }], question: null, activity: null }, statusAtRest: true }));
+      assert.match(html, idleMarkup);
+    });
+
+    it('a send still on its way stays Working even against an at-rest status', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ live: { turns: [], question: null, activity: null }, statusAtRest: true, send: { kind: 'pending', message: 'Sending…' } }));
+      assert.match(html, busyMarkup);
+    });
+
+    it('without an at-rest status, a genuine turn still shows its own activity', () => {
+      const html = G.tcV6ConversationViewMarkup(view({ live: { turns: [], question: null, activity: 'Gitifying…' }, statusAtRest: false }));
+      assert.match(html, /<p id="v6ChatActivity" class="v6-chat-activity is-busy"[^>]*><span class="v6-chat-activity-label">Gitifying/);
+    });
+  });
+
+  // #3680: pane-text reads of idle engines (shapes captured from live panes)
+  // and of genuine turns, across claude, codex, antigravity and grok.
+  describe('pane activity: idle footers and background tasks never read as Working (#3680)', () => {
+    const RULE = '─'.repeat(60);
+    const activity = (lines, engine) => G.tcV6ExtractLiveTurns(lines, engine, []).activity;
+
+    it('claude: an idle composer under a done recap and its mode footer', () => {
+      assert.equal(activity(['⏺ Standing by.', '', '✻ Cooked for 15s · done 2:53 PM', '', RULE, '❯ ', RULE,
+        '  TC-Lane-QA (main*) | Sonnet 5 | 55% left', '  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 4 agents'], 'claude'), null);
+    });
+
+    it('codex: an idle prompt with a background terminal and its status bar', () => {
+      assert.equal(activity(['• All set.', '', '  Worked for 9m 0s · 14:28', '', '  1 background terminal running · /ps to view · /stop to close',
+        '', '› Ask Codex to do anything', '', '  GPT-5.6-Sol medium · Ready · never · Context 74% left · weekly 76% left'], 'codex'), null);
+    });
+
+    it('antigravity: a background timer in the footer does not pin an idle session on Working', () => {
+      assert.equal(activity(['  All clear.', '', RULE, '>', RULE, '  ● [14:52:25] 15m timer running', RULE,
+        '  ? for shortcuts                                    auto · Gemini 4 Neon · high'], 'antigravity'), null);
+    });
+
+    it('antigravity: a footer timer with no at-rest hint under it still does not read as Working', () => {
+      assert.equal(activity(['  All clear.', '', RULE, '>', RULE, '  ● [14:52:25] 15m timer running', RULE,
+        '                                                     auto · Gemini 4 Neon · high'], 'antigravity'), null);
+    });
+
+    it('antigravity: during a genuine turn the spinner, not the footer timer, is the activity', () => {
+      assert.equal(activity(['● Ran 2 commands (ctrl+o to expand)', '⣯  Running command... 4s', '└ Tip: Use /diff to view uncommitted changes.',
+        RULE, '>', RULE, '  ● [14:52:25] 15m timer running', RULE,
+        '  Press up to edit queued messages                   auto · Gemini 4 Neon · high'], 'antigravity'), 'Running command... 4s');
+    });
+
+    it('grok: a running task in the Tasks tray does not read as a turn in flight', () => {
+      assert.equal(activity(['Hello from the assistant.', '▾ Tasks 1', '⠋ Run npm test   2m35s'], 'grok'), null);
+    });
+
+    it('grok: its own turn spinner still reads as busy', () => {
+      assert.equal(activity(['⠋ Running the suite'], 'grok'), 'Running the suite');
+    });
+
+    it('a stale scrollback spinner is superseded by the reply that follows it', () => {
+      assert.equal(activity(['✶ Thinking… (esc to interrupt)', '⏺ Done — the build is green.', '', RULE, '❯ ', RULE], 'claude'), null);
+    });
+  });
+
   it('puts the raw output in a collapsed Under the Hood drawer, open only when asked', () => {
     const closed = G.tcV6ConversationViewMarkup(view({ peek: { lines: ['$ ok'] } }));
     // Restated by #3076: the switchboard's traffic list sits above the raw output, inside the drawer.
@@ -156,7 +247,7 @@ describe('Above-the-Hood chat view (#3052)', () => {
 });
 
 describe('Above-the-Hood chat, live in the shell (#3052)', () => {
-  function mountLiveChat(peeks) {
+  function mountLiveChat(peeks, statusRef) {
     const G = loadV6Shell();
     const { doc } = makeDocument([]);
     const root = doc.createElement('div');
@@ -167,7 +258,10 @@ describe('Above-the-Hood chat, live in the shell (#3052)', () => {
     const rows = [{ id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }, { id: 10, name: 'TC-Lane-A', engine: { id: 'claude' } }];
     const api = async (url) => {
       if (url === '/api/projects') return { projects: rows };
-      if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1592 };
+      if (url === '/api/sessions/TC-Lane-PM/status') {
+        // #3680: an optional status reading the test can change between polls.
+        return Object.assign({ active: true, sessionId: 1592 }, statusRef ? statusRef.value : {});
+      }
       if (url === '/api/v6/projects/12/sessions/1592/conversation/events') return { events: [{ seq: 1, role: 'user', content: 'ship the release' }] };
       if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000') return { lines: peeks[Math.min(n++, peeks.length - 1)] };
       return null;
@@ -203,6 +297,18 @@ describe('Above-the-Hood chat, live in the shell (#3052)', () => {
     assert.equal(m.doc.getElementById('v6ChatQuestion').innerHTML, '');
     assert.match(m.doc.getElementById('v6ChatActivity').innerHTML, /Thinking/);
     assert.equal(m.doc.getElementById('v6ChatInput'), input);
+  });
+
+  it('a poll whose status reads at rest clears a Working the pane\'s stale spinner line would keep (#3680)', async () => {
+    const stale = ['> ship the release', '✶ Thinking… (esc to interrupt)'];
+    const status = { value: { idle: false, idleReason: 'turn-in-flight' } };
+    const m = mountLiveChat([stale], status);
+    await m.settle();
+    await m.timers[0]();
+    assert.match(m.doc.getElementById('v6ChatActivity').innerHTML, /Thinking/, 'a genuine turn shows its spinner');
+    status.value = { idle: true, idleReason: 'at-rest' };
+    await m.timers[0]();
+    assert.equal(m.doc.getElementById('v6ChatActivity').innerHTML, '', 'the at-rest poll clears it, though the pane text is unchanged');
   });
 
   it('the Under the Hood drawer stays open across re-renders once the operator opens it', async () => {

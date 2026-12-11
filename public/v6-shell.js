@@ -3901,6 +3901,26 @@
    */
   const LIVE_QUEUED_INPUT_RE = /^Press up to edit queued messages\b|\(alt\+m to send immediately\)/i;
 
+  /**
+   * #3680: a background task's tray row (`● [14:52:25] 15m timer running`),
+   * the same shape `LIVE_BUSY`'s own `● [HH:MM:SS] … running` branch reads.
+   * Antigravity draws its tray in the footer, below the composer, for as
+   * long as the task lives, so a turn that has ended, or a turn still
+   * running with a spinner of its own, both have it under them. Below a
+   * verified composer it is footer chrome: it never sets the activity, and
+   * a timer that outlives every turn can never pin the chat on Working.
+   */
+  const LIVE_BACKGROUND_TASK_ROW = /^\u25CF\s*\[\d{1,2}:\d{2}:\d{2}\].*\brunning\b/i;
+
+  /**
+   * #3680: a row of Grok's Tasks tray (`⠋ Run npm test   2m35s`, `⸬ Run …`),
+   * which `LIVE_NOISE` already names as chrome (#3421). A braille frame on a
+   * running task row also starts `LIVE_BUSY`'s spinner test, which runs
+   * first, so a background task left in the tray kept the chat on Working.
+   * Grok's own turn spinner reads `⠋ Running …`, never `Run` as a whole word.
+   */
+  const LIVE_TRAY_TASK_ROW = /^[\u2800-\u28FF:\u22C5\u2E2C]\s+Run\b/;
+
   /** A prompt line: `> text`, `❯ text` or `› text`, possibly inside a box border. */
   const LIVE_PROMPT = /^(?:│\s*)?(?:>|❯|›)\s?(.*?)\s*│?$/;
 
@@ -4407,7 +4427,7 @@
     let lastPromptIdx = -1;
     for (let i = linesArr.length - 1; i >= 0; i--) {
       const t = plainAt(i);
-      if (!t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t)
+      if (!t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t) || LIVE_BACKGROUND_TASK_ROW.test(t)
         || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t))) continue;
       const m = LIVE_PROMPT.exec(t);
       const body = m ? m[1].trim() : null;
@@ -4652,6 +4672,12 @@
         // #3417: the CLI is holding the operator's next prompt.
         queuedInputPending = true;
         activity = activity || 'Working…';
+        return;
+      }
+      // #3680: a background task's tray row under the composer, or a row of
+      // Grok's Tasks tray anywhere, is chrome, never what this turn is doing.
+      if ((lastPromptIdx >= 0 && idx > lastPromptIdx && LIVE_BACKGROUND_TASK_ROW.test(text)) || LIVE_TRAY_TASK_ROW.test(text)) {
+        block = null;
         return;
       }
       if (LIVE_BUSY.test(text) && !/Thought for/i.test(text)) {
@@ -6605,9 +6631,36 @@
    */
   const STATUS_BUSY_REASONS = new Set(['turn-in-flight', 'agents-running']);
 
+  /**
+   * #3680: the `idleReason` values that, with `idle: true`, mean the engine's
+   * own wake profile found it at rest: `at-rest` (the status route's
+   * notifier reading, `mustBeTypeable: false`) and `at-prompt` (the
+   * typeable reading, which names the same state).
+   */
+  const STATUS_AT_REST_REASONS = new Set(['at-rest', 'at-prompt']);
+
   /** @param {{idle?: boolean, idleReason?: string|null}|null} s @returns {boolean} */
   function isSessionStatusBusy(s) {
     return Boolean(s && s.idle === false && STATUS_BUSY_REASONS.has(s.idleReason));
+  }
+
+  /**
+   * #3680: whether `GET /api/sessions/:name/status` affirmatively reports the
+   * engine AT REST: `idle: true` with an at-rest reason. The route only says
+   * so once `lib/sessions.js#detectAtPrompt` has read the pane through the
+   * engine's own wake profile (`lib/medusa-wake.js#assessSessionIdle`: no
+   * turn in flight, no subagents running) AND the pane has held still for
+   * its tick streak and wall-clock floor. Every engine the v6 chat names
+   * (claude, codex, antigravity, grok) has such a profile. `idle: false`
+   * with the same reason is a pane still settling, so `idle` must be true
+   * too. A `staleness:*` reason (an unprofiled engine, a failed capture) is
+   * output quietness only and never reads as at rest here, and neither does
+   * an unreachable probe (`idle: null`).
+   * @param {{idle?: boolean, idleReason?: string|null}|null} s
+   * @returns {boolean}
+   */
+  function isSessionStatusAtRest(s) {
+    return Boolean(s && s.idle === true && STATUS_AT_REST_REASONS.has(s.idleReason));
   }
 
   /**
@@ -6622,12 +6675,22 @@
    * without this fallback the busy bar could clear between the pane's own
    * spinner lines even though the conversation still has an unanswered
    * prompt sitting at its tail.
+   *
+   * #3680: every pane-text reading above is a heuristic over scrollback — a
+   * stale spinner line, a background task's tray row, or an unsubmitted
+   * line in the composer can each outlive the turn that drew it. When the
+   * status poll affirmatively reports the engine at rest
+   * (`chat.statusAtRest`), none of them is trusted: nothing is working,
+   * unless a send from this chat is itself still on its way.
    * @param {object} chat - A conversation view's `chat`; `chat.statusBusy`
-   *   is `isSessionStatusBusy(status)` from the session status poll (#3167).
+   *   is `isSessionStatusBusy(status)` and `chat.statusAtRest` is
+   *   `isSessionStatusAtRest(status)`, both from the session status poll.
    * @returns {string|null}
    */
   function chatBusyLabel(chat) {
     const live = chat && chat.live;
+    const sendPending = Boolean(chat && chat.send && chat.send.kind === 'pending');
+    if (chat && chat.statusAtRest && !sendPending) return null;
     if (live && live.activity) return live.activity;
     if (chat && chat.statusBusy) {
       // #3181: the status poll's own `turn-in-flight`/`agents-running`
@@ -8692,6 +8755,8 @@
         // #3167: the universal, engine-agnostic busy signal, read alongside
         // LIVE_BUSY's own pane-text detection in chatBusyLabel.
         statusBusy: isSessionStatusBusy(status),
+        // #3680: the status poll's own affirmative at-rest reading.
+        statusAtRest: isSessionStatusAtRest(status),
         send: sendOutcome || null,
         inFlight: (sendsInFlight.get(String(project.id)) || 0) > 0
       });
@@ -8842,6 +8907,7 @@
             const lastSent = lastSentFor(current.project);
             const thumbs = thumbsFor(current.project, current.view.events, nextLive);
             const statusBusy = isSessionStatusBusy(nextSessionStatus);
+            const statusAtRest = isSessionStatusAtRest(nextSessionStatus);
             // #3390 R2: keep this chat's own project's `session.startupReadiness`
             // fresh on every poll tick, not just at load — the field
             // `memberIndicators` already reads for the sidebar's own
@@ -8866,9 +8932,9 @@
             // the composer-rebuilding path `showChat`/`setDetail` use.
             const clearSendWarning = Boolean(current.view.chat.send && current.view.chat.send.autoClearOnPoll);
             const nextSend = clearSendWarning ? null : current.view.chat.send;
-            current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, send: nextSend }) });
+            current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, send: nextSend }) });
             const sh = getShell();
-            if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, clearSendWarning });
+            if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, clearSendWarning });
             else if (sh && typeof sh.setPeek === 'function') sh.setPeek(next);
           } finally {
             polling = false;
@@ -15319,9 +15385,10 @@
        * replaced too; `medusa`, when the update carries it, is the latest
        * status.
        * @param {{peek: object|null, live: {turns: Array, question: string|null, activity: string|null}|null,
-       *   medusa?: object|null, statusBusy?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
+       *   medusa?: object|null, statusBusy?: boolean, statusAtRest?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
        *   session status poll's own idle===false signal, read by chatBusyLabel alongside
        *   live.activity; omitted (not merely falsy) keeps whatever is already on screen.
+       *   `statusAtRest` (#3680) is that poll's affirmative at-rest reading, kept the same way.
        *   `clearSendWarning` (#3360) is the one exception to "never the
        *   composer" — true clears a `chat.send` marked `autoClearOnPoll`.
        */
@@ -15333,6 +15400,7 @@
         const medusa = update && 'medusa' in update ? update.medusa : detail.view.chat && detail.view.chat.medusa;
         const thumbs = update && update.thumbs ? update.thumbs : (detail.view.chat && detail.view.chat.thumbs);
         const statusBusy = update && 'statusBusy' in update ? update.statusBusy : (detail.view.chat && detail.view.chat.statusBusy);
+        const statusAtRest = update && 'statusAtRest' in update ? update.statusAtRest : (detail.view.chat && detail.view.chat.statusAtRest);
         // #3360: the one narrow, explicit exception to this method's own
         // "never the composer" rule — a recordUserEvent-failure warning
         // marked `autoClearOnPoll` clears itself once a poll succeeds,
@@ -15342,7 +15410,7 @@
         const priorSend = detail.view.chat && detail.view.chat.send;
         const send = update && update.clearSendWarning ? null : priorSend;
         detail = Object.assign({}, detail, {
-          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, send }) })
+          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, statusAtRest, send }) })
         });
         if (update && update.clearSendWarning) {
           const statusEl = doc.getElementById('v6ChatStatus');
@@ -15737,6 +15805,7 @@
   global.tcV6IsOperatorEcho = isOperatorEcho;
   global.tcV6CreateChatScrollCoordinator = createChatScrollCoordinator;
   global.tcV6IsSessionStatusBusy = isSessionStatusBusy;
+  global.tcV6IsSessionStatusAtRest = isSessionStatusAtRest;
   global.tcV6ChatBusyLabel = chatBusyLabel;
   global.tcV6MessageMarkup = messageMarkup;
   global.tcV6UsageMeterModel = usageMeterModel;
