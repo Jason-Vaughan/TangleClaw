@@ -4413,13 +4413,19 @@ async function refreshWrapReleaseMode() {
 }
 
 /**
- * True while a wrap POST is in flight — the controller's `starting` phase.
- * Guards against dismissing the modal mid-request; the controller itself
- * refuses a second start.
+ * True while a wrap is starting: the controller's `starting` phase, or (#3282,
+ * PRR-B M1) a confirm that has claimed Wrap and is still re-reading the release
+ * mode before it dispatches the start. Guards against dismissing the modal
+ * mid-request: Escape, Cancel and the backdrop all close through
+ * `closeWrapModal`, which refuses while this holds, so a dismissed dialog can
+ * never be followed by its wrap's POST. The controller itself refuses a second
+ * start.
  * @returns {boolean}
  */
 function wrapStartInFlight() {
-  return wrapRunState().phase === 'starting';
+  if (wrapRunState().phase === 'starting') return true;
+  const modalEl = document.getElementById('wrapModal');
+  return Boolean(modalEl && modalEl.tcWrapConfirmPending === true);
 }
 
 /**
@@ -4552,10 +4558,16 @@ async function confirmWrap() {
   const confirmBtn = document.getElementById('wrapConfirmBtn');
   if (confirmBtn.disabled === true) return;
   confirmBtn.disabled = true;
+  // PRR-B M1 — and mark the start pending, which wrapStartInFlight reports, so
+  // Escape, Cancel or the backdrop cannot close the dialog while this confirm
+  // can still go on to POST.
+  const modalEl = document.getElementById('wrapModal');
+  if (modalEl) modalEl.tcWrapConfirmPending = true;
 
-  // Until the start below is dispatched, this confirm holds the button it
-  // claimed; any way out before then (mode changed, a run already followed,
-  // a throw) hands it back. From the start on, the POST's own finally does.
+  // Until the start below is dispatched, this confirm holds the button and the
+  // pending mark; any way out before then (mode changed, a run already
+  // followed, a throw) hands both back. From the start on, the controller's
+  // `starting` phase holds the dialog and the POST's own finally the button.
   let startDispatched = false;
   try {
     // Fresh wrap — drop any ai-content skips accumulated by a prior wrap's
@@ -4629,6 +4641,7 @@ async function confirmWrap() {
     currentWrapPassword = pw;
     dispatchWrapRun({ type: 'start', retry: false });
     startDispatched = true;
+    if (modalEl) modalEl.tcWrapConfirmPending = false;
     try {
       const following = await postWrap(body);
       if (following) {
@@ -4654,7 +4667,10 @@ async function confirmWrap() {
       if (wrapModalNeedsStrandedConfirm()) confirmBtn.disabled = true;
     }
   } finally {
-    if (!startDispatched) confirmBtn.disabled = false;
+    if (!startDispatched) {
+      confirmBtn.disabled = false;
+      if (modalEl) modalEl.tcWrapConfirmPending = false;
+    }
   }
 }
 

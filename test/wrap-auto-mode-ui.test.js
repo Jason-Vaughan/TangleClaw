@@ -411,3 +411,104 @@ describe('wrap dialog keyboard (#3282, Rule #495 QA: aria-modal must hold for th
     assert.equal(SESSION_SRC.split("addEventListener('keydown', onWrapModalKeydown)").length - 1, 1);
   });
 });
+
+describe('dismissing the dialog while Wrap is pending (#3282, PRR-B M1)', () => {
+  /**
+   * The real confirm, in-flight test, close and keyboard paths, with the
+   * release-mode re-read held open until the test resolves it.
+   * @param {{throwOnPassword?: boolean}} [opts]
+   * @returns {object} Handles: `confirm()`, `resolveRefresh(changed)`, `escape()`, `cancel()`, `backdrop()`, state readers
+   */
+  function harness(opts = {}) {
+    const els = {};
+    const el = (id) => (els[id] || (els[id] = {
+      disabled: false, value: '', checked: false, textContent: 'Wrap (Automated)',
+      classList: (() => { const c = new Set(); return { add: (x) => c.add(x), remove: (x) => c.delete(x), contains: (x) => c.has(x) }; })(),
+      querySelector: () => null, querySelectorAll: () => []
+    }));
+    if (opts.throwOnPassword) els.wrapPassword = { get value() { throw new Error('field gone'); } };
+    el('wrapModal').classList.add('open');
+    el('wrapReleaseGroup').classList.add('hidden');
+    const doc = { getElementById: el, activeElement: null };
+    const state = { phase: 'idle', posts: [] };
+    let releaseRefresh;
+    const fns = new Function('document', 'window', 'wrapRunState', 'dispatchWrapRun', 'wrapModalNeedsStrandedConfirm',
+      'refreshWrapReleaseMode', 'sessionState', 'tcStrandedKeys', 'wrapModalStrandedItems', 'postWrap',
+      'showWrapModalStranded', 'lastRefusedStrandedItems',
+      ['function wrapStartInFlight(', 'function closeWrapModal(', 'function wrapModalFocusables(',
+        'function onWrapModalKeydown(', 'async function confirmWrap(']
+        .map((d) => liftDeclaration(SESSION_SRC, d)).join('\n\n')
+      + '\nreturn { wrapStartInFlight, closeWrapModal, onWrapModalKeydown, confirmWrap };'
+    )(doc, { tcWrapRunController: { isBusy: (s) => s.phase !== 'idle' }, tcWrapDrawerHelpers: drawerHelpers() },
+      () => ({ phase: state.phase }),
+      (signal) => { if (signal.type === 'start') state.phase = 'starting'; },
+      () => false,
+      () => new Promise((resolve) => { releaseRefresh = resolve; }),
+      { project: { releaseMode: 'operator' } }, () => [], null,
+      async (body) => { state.posts.push(body); return true; },
+      () => {}, null);
+    const key = (k) => fns.onWrapModalKeydown({ key: k, shiftKey: false, preventDefault() {} });
+    return {
+      confirm: () => fns.confirmWrap(),
+      resolveRefresh: async (changed) => { releaseRefresh(changed); await new Promise((r) => setImmediate(r)); },
+      escape: () => key('Escape'),
+      cancel: () => fns.closeWrapModal({ type: 'click' }),
+      backdrop: () => fns.closeWrapModal(),
+      inFlight: () => fns.wrapStartInFlight(),
+      open: () => els.wrapModal.classList.contains('open'),
+      pending: () => els.wrapModal.tcWrapConfirmPending,
+      button: () => els.wrapConfirmBtn,
+      state
+    };
+  }
+
+  for (const [how, dismiss] of [['Escape', 'escape'], ['Cancel', 'cancel'], ['the backdrop', 'backdrop']]) {
+    it(`${how} during the release-mode re-read leaves the dialog open, and the one POST follows the operator's Wrap`, async () => {
+      const h = harness();
+      const run = h.confirm();
+      assert.equal(h.inFlight(), true, 'the pending confirm counts as in flight before any await returns');
+      h[dismiss]();
+      assert.equal(h.open(), true, `${how} cannot close a dialog whose Wrap may still POST`);
+      assert.equal(h.state.posts.length, 0);
+      await h.resolveRefresh(false);
+      await run;
+      assert.equal(h.state.posts.length, 1, 'exactly one POST, which the operator saw coming');
+      assert.equal(h.pending(), false, 'pending handed to the controller at the start');
+    });
+  }
+
+  it('the start hands the dialog to the controller: still in flight, no longer pending', async () => {
+    const h = harness();
+    const run = h.confirm();
+    await h.resolveRefresh(false);
+    await run;
+    assert.equal(h.state.phase, 'starting');
+    assert.equal(h.inFlight(), true);
+    assert.equal(h.pending(), false);
+  });
+
+  it('a changed release mode ends the confirm: nothing pending, button back, and Escape closes again', async () => {
+    const h = harness();
+    const run = h.confirm();
+    await h.resolveRefresh(true);
+    await run;
+    assert.equal(h.state.posts.length, 0);
+    assert.equal(h.pending(), false);
+    assert.equal(h.button().disabled, false);
+    assert.equal(h.inFlight(), false);
+    h.escape();
+    assert.equal(h.open(), false, 'with nothing in flight, Escape closes the dialog');
+  });
+
+  it('a throw before the start clears the pending mark and releases the button', async () => {
+    const h = harness({ throwOnPassword: true });
+    const rejected = assert.rejects(h.confirm(), /field gone/);
+    await h.resolveRefresh(false);
+    await rejected;
+    assert.equal(h.state.posts.length, 0);
+    assert.equal(h.pending(), false);
+    assert.equal(h.button().disabled, false);
+    h.cancel();
+    assert.equal(h.open(), false, 'Cancel works again');
+  });
+});
