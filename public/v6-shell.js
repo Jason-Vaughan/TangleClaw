@@ -493,11 +493,13 @@
    *   collapsed?: Array<string>|Set<string>, memberInfo?: (seatId: string) => object|null,
    *   rename?: {key?: string|null, draft?: string|null, warning?: string|null},
    *   memberActions?: {openKey?: string|null, killArmedKey?: string|null, killRelaunchArmedKey?: string|null,
-   *     status?: Map<string, {kind: string, message: string}>, engineIdOf?: (seatId: string) => string|null}}} [opts] -
+   *     status?: Map<string, {kind: string, message: string}>, engineIdOf?: (seatId: string) => string|null,
+   *     portal?: (html: string) => void}}} [opts] -
    *   `memberInfo` gives a member's status indicators (#3053), or null to draw it plain. `rename`
    *   is the sidebar's own open inline-rename form (#3136), at most one at a time. `memberActions`
    *   (#3606) is the engine badge's own quick-action popover state, same
-   *   single-open-at-a-time shape as `rename`.
+   *   single-open-at-a-time shape as `rename`; its `portal` (#3684), when
+   *   given, receives the open popover's markup instead of the row.
    * @returns {string} HTML.
    */
   function sidebarMarkup(tree, opts) {
@@ -551,7 +553,8 @@
           killArmed: memberActionsOpt.killArmedKey === memberKey,
           killRelaunchArmed: memberActionsOpt.killRelaunchArmedKey === memberKey,
           status: (memberActionsOpt.status && memberActionsOpt.status.get(memberKey)) || null,
-          engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null
+          engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null,
+          portal: typeof memberActionsOpt.portal === 'function' ? memberActionsOpt.portal : null
         } : null;
         // #3205: every row's actions, regardless of lifecycle state — Rename
         // (the existing control) and Edit Session Properties always;
@@ -7235,9 +7238,16 @@
    * docblock for why this wraps from outside, not inside).
    * @param {string} indicatorsHtml
    * @param {ReturnType<typeof memberIndicators>} info
+   *
+   * #3684: with `ctx.portal`, the open popover is handed to it rather than
+   * drawn here. The sidebar is `position: sticky`, which always makes it a
+   * stacking context of its own, so nothing drawn inside it, whatever its
+   * z-index, can paint over the main pane after it: the chat composer and
+   * the status bar covered the popover. The shell draws what the portal
+   * receives at its own top level, outside the sidebar.
    * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
    *   killArmed: boolean, killRelaunchArmed?: boolean, status: {kind: string, message: string}|null,
-   *   engineId: string|null}} ctx
+   *   engineId: string|null, portal?: ((html: string) => void)|null}} ctx
    * @returns {string} HTML.
    */
   function memberActionsTriggerMarkup(indicatorsHtml, info, ctx) {
@@ -7267,8 +7277,21 @@
       + `<button type="button" id="${triggerId}" class="v6-member-actions-trigger" style="${resetStyle}" data-member-actions-trigger="${escapeHtml(ctx.memberKey)}"
         aria-haspopup="true" aria-expanded="${ctx.open ? 'true' : 'false'}" aria-controls="${popoverId}"
         aria-label="${escapeHtml(`Quick actions for ${ctx.role}`)}">${indicatorsHtml}</button>`
-      + (ctx.open ? memberActionsPopoverMarkup(info, ctx, popoverId) : '')
+      + (ctx.open ? portalMemberActionsPopover(memberActionsPopoverMarkup(info, ctx, popoverId), ctx) : '')
       + `</span>`;
+  }
+
+  /**
+   * Hand an open popover's markup to `ctx.portal` (#3684) and draw nothing in
+   * the row, or, with no portal, draw it in the row as before.
+   * @param {string} html
+   * @param {{portal?: ((html: string) => void)|null}} ctx
+   * @returns {string} HTML for the row.
+   */
+  function portalMemberActionsPopover(html, ctx) {
+    if (!ctx || typeof ctx.portal !== 'function') return html;
+    ctx.portal(html);
+    return '';
   }
 
   /**
@@ -7322,8 +7345,15 @@
     // status vertically, which the row's own flex-row context would not
     // give it for free; a sane min/max-width keeps it from either
     // collapsing to its narrowest child or overrunning the sidebar.
-    const popoverStyle = 'position:absolute;top:100%;left:0;z-index:20;display:flex;flex-direction:column;'
-      + 'gap:4px;min-width:160px;max-width:min(320px,90vw);margin-top:4px;padding:6px;'
+    // #3684: portaled, it is a fixed overlay on the drawer's own layer (the
+    // same token the mobile drawer uses, drawn later so it paints over the
+    // drawer too, and still under every modal), placed beside its trigger by
+    // wireMemberActionsRow, and never taller than the viewport.
+    const popoverStyle = (ctx.portal
+      ? 'position:fixed;top:0;left:0;z-index:var(--z-drawer,300);max-height:calc(100vh - 8px);overflow-y:auto;box-sizing:border-box;'
+      : 'position:absolute;top:100%;left:0;z-index:20;margin-top:4px;')
+      + 'display:flex;flex-direction:column;'
+      + 'gap:4px;min-width:160px;max-width:min(320px,90vw);padding:6px;'
       + 'background:var(--card-bg,#0d0d0d);border:1px solid var(--border,#333);border-radius:6px;'
       + 'box-shadow:0 6px 18px rgba(0,0,0,0.35);';
     return `<div id="${popoverId}" class="v6-member-actions-popover" style="${popoverStyle}" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
@@ -12511,9 +12541,18 @@
         if (memberActionsClickIsInside(evt && evt.target, popover, trigger)) return;
         closeMemberActions({ refocusTrigger: false });
       };
+      // #3684: a scroll anywhere (the sidebar's own, captured) or a resize
+      // moves the trigger; the fixed popover follows it.
+      const onReposition = () => {
+        const idSuffix = memberActionsOpenIdSuffix;
+        if (!idSuffix) return;
+        placeMemberActionsPopover(doc.getElementById(`v6MemberActionsPopover-${idSuffix}`), doc.getElementById(`v6MemberActionsTrigger-${idSuffix}`));
+      };
       doc.addEventListener('keydown', onKeydown);
       doc.addEventListener('click', onDocClick);
-      memberActionsDocListeners = { keydown: onKeydown, click: onDocClick };
+      doc.addEventListener('scroll', onReposition, true);
+      if (win && typeof win.addEventListener === 'function') win.addEventListener('resize', onReposition);
+      memberActionsDocListeners = { keydown: onKeydown, click: onDocClick, reposition: onReposition };
     }
 
     /** Remove {@link attachMemberActionsDocListeners}'s own listeners, if attached. @returns {void} */
@@ -12522,8 +12561,39 @@
       if (typeof doc.removeEventListener === 'function') {
         doc.removeEventListener('keydown', memberActionsDocListeners.keydown);
         doc.removeEventListener('click', memberActionsDocListeners.click);
+        doc.removeEventListener('scroll', memberActionsDocListeners.reposition, true);
       }
+      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('resize', memberActionsDocListeners.reposition);
       memberActionsDocListeners = null;
+    }
+
+    /**
+     * Place the open quick-action popover beside its trigger, in viewport
+     * coordinates (#3606), clamped inside the viewport by
+     * {@link memberPopoverPlacement}. The static position the markup ships is
+     * only a fallback, and what a test harness with no layout engine sees:
+     * mini-dom elements have no `getBoundingClientRect`, so nothing moves
+     * there. #3684: the popover is drawn at the shell's top level, outside
+     * the sidebar, so these coordinates are the only thing tying it to its
+     * row; a scroll or a resize re-runs this rather than leaving it behind.
+     * @param {object|null} popover
+     * @param {object|null} trigger
+     * @returns {void}
+     */
+    function placeMemberActionsPopover(popover, trigger) {
+      if (!popover || !trigger || typeof trigger.getBoundingClientRect !== 'function') return;
+      const rect = trigger.getBoundingClientRect();
+      popover.style.position = 'fixed';
+      popover.style.right = 'auto';
+      popover.style.marginTop = '0';
+      const size = typeof popover.getBoundingClientRect === 'function' ? popover.getBoundingClientRect() : { width: 0, height: 0 };
+      const viewport = {
+        width: (win && win.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 0,
+        height: (win && win.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 0
+      };
+      const place = memberPopoverPlacement(rect, size, viewport);
+      popover.style.top = `${place.top}px`;
+      popover.style.left = `${place.left}px`;
     }
 
     /**
@@ -12602,20 +12672,7 @@
         // is on a real page -- a test's mini-dom elements have no
         // `getBoundingClientRect`, so this is skipped there entirely and
         // the static fallback above stands.
-        if (trigger && typeof trigger.getBoundingClientRect === 'function') {
-          const rect = trigger.getBoundingClientRect();
-          popover.style.position = 'fixed';
-          popover.style.right = 'auto';
-          popover.style.marginTop = '0';
-          const size = typeof popover.getBoundingClientRect === 'function' ? popover.getBoundingClientRect() : { width: 0, height: 0 };
-          const viewport = {
-            width: (win && win.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 0,
-            height: (win && win.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 0
-          };
-          const place = memberPopoverPlacement(rect, size, viewport);
-          popover.style.top = `${place.top}px`;
-          popover.style.left = `${place.left}px`;
-        }
+        placeMemberActionsPopover(popover, trigger);
         popover.addEventListener('click', stop);
       }
       const startBtn = doc.getElementById(`v6MemberActionStart-${idSuffix}`);
@@ -14906,6 +14963,9 @@
         root.classList.toggle('v6-shell-root--chat', inChat);
       }
       applySidebarWidthStyle();
+      // #3684: the open quick-action popover, drawn at this shell's top level
+      // (after everything else) rather than inside the sticky sidebar.
+      const memberActionsLayer = [];
       root.innerHTML = `
         <a id="v6ShellSkipLink" class="v6-shell-skip-link" href="#v6ShellMain">Skip to main content</a>
         <button type="button" id="v6ShellDrawerToggle" class="btn btn-secondary btn-small v6-shell-drawer-toggle"
@@ -14939,7 +14999,8 @@
               engineIdOf: (seatId) => {
                 const row = projectRows.get(String(seatId));
                 return (row && row.engine && row.engine.id) || null;
-              }
+              },
+              portal: (html) => memberActionsLayer.push(html)
             },
             fleetGroup: (fleet) => resolveFleetGroup(fleet, (id) => projectRows.get(String(id)))
           }) : '<p class="v6-sidebar-empty">No projects match these filters.</p>'}
@@ -14982,6 +15043,7 @@
             aria-labelledby="v6WorkspaceMode-${shown.panel ? workspaceMode : 'sprint'}"${shown.panel ? '' : ' hidden'}>${shown.panel ? panelMarkupNow(workspaceMode) : ''}</section>
         </main>
         ${watermarkFooterMarkup(showWatermark, telemetry, usageMarkupNow())}
+        ${memberActionsLayer.join('')}
       `;
       const shownChat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
       paintedQuestions = chatQuestionInner(questionsNow());

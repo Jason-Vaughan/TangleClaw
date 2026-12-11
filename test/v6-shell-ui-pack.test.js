@@ -458,3 +458,131 @@ describe('the quick-action popover sits beside its badge, not on the next row (#
     assert.deepEqual(place(trigger, size, { width: 0, height: 0 }), { top: 100, left: 238, side: 'right' });
   });
 });
+
+describe('the quick-action popover paints over the composer and status bar, from any row (#3684)', () => {
+  const MEDUSA_LIVE = { id: 21, name: 'Medusa-PM', engine: { id: 'claude', name: 'Claude Code' },
+    session: { active: true, status: 'active', wrapping: false, startupReadiness: { state: 'ready' } } };
+
+  /**
+   * A mounted sidebar with both live rows, the document given real
+   * listeners (mini-dom's has none), and the BOTTOM row's popover open.
+   * @returns {{doc: object, root: object, win: object, shell: object, fire: Function, calls: object}}
+   */
+  function openBottomRow() {
+    const calls = { killAndRelaunch: [] };
+    const { shell, doc, root, win } = mountShell({ tree: TWO_GROUP_TREE });
+    const docListeners = {};
+    doc.addEventListener = (type, fn) => { (docListeners[type] || (docListeners[type] = [])).push(fn); };
+    doc.removeEventListener = (type, fn) => { docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn); };
+    const fire = (type, evt) => (docListeners[type] || []).slice().forEach((fn) => fn(evt || { type }));
+    shell.setMemberLifecycleActions({
+      killAndRelaunch: async (role) => { calls.killAndRelaunch.push(role); return { ok: true, message: 'relaunched' }; }
+    });
+    shell.setProjects([LIVE_ROW, MEDUSA_LIVE]);
+    shell.setEngineHealth({ claude: { status: 'operational' } });
+    doc.getElementById('v6MemberActionsTrigger-m1-0-0').dispatch('click');
+    return { doc, root, win, shell, fire, calls };
+  }
+
+  /**
+   * Give the open popover and its trigger a layout, as a browser would.
+   * @param {object} doc
+   * @param {{top: number, bottom: number, left: number, right: number}} triggerRect
+   * @returns {object} The popover element.
+   */
+  function layout(doc, triggerRect) {
+    const popover = doc.getElementById('v6MemberActionsPopover-m1-0-0');
+    popover.style = popover.style || {};
+    popover.getBoundingClientRect = () => ({ width: 180, height: 160 });
+    doc.getElementById('v6MemberActionsTrigger-m1-0-0').getBoundingClientRect = () => triggerRect;
+    return popover;
+  }
+
+  it('is drawn at the shell\'s top level, after the sidebar, the main pane and the status bar, never inside the sticky sidebar', () => {
+    const { root } = openBottomRow();
+    const html = root.innerHTML;
+    const at = html.indexOf('id="v6MemberActionsPopover-m1-0-0"');
+    assert.ok(at > 0, 'the popover is open');
+    assert.ok(at > html.indexOf('</nav>'), 'after the sidebar closes');
+    assert.ok(at > html.indexOf('</main>'), 'after the main pane (the chat composer)');
+    assert.ok(at > html.lastIndexOf('</footer>'), 'after the status bar footer');
+    const nav = html.slice(html.indexOf('<nav id="v6ShellSidebar"'), html.indexOf('</nav>'));
+    assert.doesNotMatch(nav, /id="v6MemberActionsPopover/);
+    assert.match(nav, /id="v6MemberActionsTrigger-m1-0-0"[^>]*aria-expanded="true"[^>]*aria-controls="v6MemberActionsPopover-m1-0-0"/);
+  });
+
+  it('is a fixed overlay on the drawer\'s own layer token, no taller than the viewport', () => {
+    const { root } = openBottomRow();
+    const style = /id="v6MemberActionsPopover-m1-0-0" class="v6-member-actions-popover" style="([^"]*)"/.exec(root.innerHTML)[1];
+    assert.match(style, /position:fixed;/);
+    assert.match(style, /z-index:var\(--z-drawer,300\);/);
+    assert.match(style, /max-height:calc\(100vh - 8px\);overflow-y:auto;/);
+    assert.match(CSS, /--z-drawer: 300;/, 'the token exists, so this is the scale\'s own layer, not a guess');
+  });
+
+  it('a bottom row near the viewport\'s foot is placed beside its badge and pulled up inside the viewport', () => {
+    const { doc, win, fire } = openBottomRow();
+    win.innerWidth = 1280;
+    win.innerHeight = 768;
+    const popover = layout(doc, { top: 740, bottom: 762, left: 200, right: 230 });
+    fire('scroll');
+    assert.equal(popover.style.position, 'fixed');
+    assert.equal(popover.style.top, `${768 - 160 - 4}px`);
+    assert.equal(popover.style.left, '238px');
+  });
+
+  it('follows its badge when the sidebar scrolls or the window resizes', () => {
+    const { doc, win, fire } = openBottomRow();
+    win.innerWidth = 1280;
+    win.innerHeight = 768;
+    const popover = layout(doc, { top: 740, bottom: 762, left: 200, right: 230 });
+    fire('scroll');
+    doc.getElementById('v6MemberActionsTrigger-m1-0-0').getBoundingClientRect = () => ({ top: 300, bottom: 322, left: 200, right: 230 });
+    fire('scroll');
+    assert.equal(popover.style.top, '300px');
+    win.innerWidth = 360;
+    win.dispatch('resize');
+    assert.equal(popover.style.left, '12px', 'a narrow window puts it on the left of the badge, clamped');
+  });
+
+  it('once closed, it is gone and nothing repositions on scroll or resize', () => {
+    const { doc, root, win, fire } = openBottomRow();
+    const popover = layout(doc, { top: 100, bottom: 122, left: 200, right: 230 });
+    fire('keydown', { key: 'Escape' });
+    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionsPopover/);
+    fire('scroll');
+    win.dispatch('resize');
+    assert.equal(popover.style.top, undefined, 'the detached listeners never placed it');
+  });
+
+  it('keeps #3647\'s two-step Kill & Relaunch: armed in the overlay, confirmed once, by role', async () => {
+    const { doc, root, calls } = openBottomRow();
+    doc.getElementById('v6MemberActionKillRelaunch-m1-0-0').dispatch('click');
+    await flush();
+    assert.deepEqual(calls.killAndRelaunch, [], 'the first click only arms it');
+    const html = root.innerHTML;
+    assert.ok(html.indexOf('id="v6MemberActionKillRelaunchConfirm-m1-0-0"') > html.indexOf('</nav>'), 'Confirm is in the overlay');
+    doc.getElementById('v6MemberActionKillRelaunchConfirm-m1-0-0').dispatch('click');
+    await flush();
+    assert.deepEqual(calls.killAndRelaunch, ['Medusa-PM']);
+  });
+
+  it('inside the open mobile drawer, it is drawn after the drawer, so it paints over it on the same layer', () => {
+    const { doc, root } = openBottomRow();
+    doc.getElementById('v6ShellDrawerToggle').dispatch('click');
+    doc.getElementById('v6MemberActionsTrigger-m1-0-0').dispatch('click');
+    doc.getElementById('v6MemberActionsTrigger-m1-0-0').dispatch('click');
+    const html = root.innerHTML;
+    assert.match(html, /class="v6-shell-sidebar is-open"/);
+    assert.ok(html.indexOf('id="v6MemberActionsPopover-m1-0-0"') > html.indexOf('</nav>'));
+  });
+
+  it('a caller of the pure sidebar markup with no portal still gets the popover in the row', () => {
+    const G = loadV6Shell();
+    const html = G.tcV6SidebarMarkup(TWO_GROUP_TREE, {
+      memberInfo: () => ({ engine: 'claude', sessionActive: true }),
+      memberActions: { openKey: 'm:21' }
+    });
+    assert.match(html, /v6-member-actions-popover" style="position:absolute;/);
+  });
+});
