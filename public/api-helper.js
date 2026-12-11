@@ -6754,9 +6754,12 @@
       // advisory values (channel, authors, caps, topics) are already stored.
       // A read that SUCCEEDED but carries no allowlist object must be
       // treated the same as a failed read for painting and saving purposes:
-      // `advisoryLoaded` only goes true when the allowlist is a real object.
+      // `advisoryLoaded` only goes true when the allowlist is a real,
+      // non-array object -- `typeof [] === 'object'` is true in JS, so
+      // `Array.isArray` must be excluded explicitly (PRR-A Round 1 HOLD) or
+      // a malformed `allowlist: []` response would pass as loaded.
       const allow = bridgeStatus && bridgeStatus.allowlist;
-      const hasAllowlist = allow !== null && allow !== undefined && typeof allow === 'object';
+      const hasAllowlist = allow !== null && allow !== undefined && typeof allow === 'object' && !Array.isArray(allow);
       advisoryLoaded = Boolean(bridgeStatus) && hasAllowlist;
       // A failed read paints NOTHING -- leaving the fields exactly as they
       // were (stale from an earlier successful load, or empty at first

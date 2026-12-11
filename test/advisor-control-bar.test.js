@@ -511,6 +511,70 @@ describe('#2819 the bar behaves', () => {
       });
     });
 
+    describe('allowlist: [] -- a malformed, non-object-shaped response (#3524, PRR-A Round 1 HOLD 11e0f45e)', () => {
+      // `typeof [] === 'object'` is true in JS, so the plain object check
+      // alone would accept an array -- PRR-A's own catch, not something the
+      // implementation anticipated. Same two shapes as the null-allowlist
+      // suite above: cold load, and after a prior valid load.
+      it('on cold load: paints nothing, shows a clear error immediately, and refuses Save', async () => {
+        const calls = [];
+        const api = async (path) => {
+          if (path === '/api/bridge/operator/status') return { allowlist: [], advisoryLoopPaused: false };
+          if (path === '/api/engines') return { engines: [] };
+          if (path === '/api/advisor/settings') return { engine: null, model: null, autoStart: false };
+          return null;
+        };
+        const apiMutate = async (p, m, b) => { calls.push([p, m, b]); return { engine: null, model: null, autoStart: false }; };
+        const { doc, bar } = mounted('advisorPanel', { api, apiMutate });
+        bar.mount();
+        await bar.loadSettings();
+        assert.equal(doc.getElementById('advisorPanelAdvisoryRequireMention').checked, false,
+          'nothing painted from an array allowlist');
+        assert.equal(doc.getElementById('advisorPanelError').hidden, false);
+        assert.match(doc.getElementById('advisorPanelError').textContent, /bridge's own allowlist/);
+
+        doc.getElementById('advisorPanelSaveSettingsBtn').dispatch('click');
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+        assert.equal(calls.length, 1, 'only the engine/model write runs -- no advisory write at all');
+        assert.equal(calls[0][0], '/api/advisor/settings');
+      });
+
+      it('after a prior valid load: preserves the last trustworthy paint rather than clobbering it with blanks, and refuses Save', async () => {
+        const status = {
+          allowlist: {
+            advisoryEnabled: true, advisoryChannelId: 'chan-9', advisoryAuthorIds: ['p1', 'p2'],
+            advisoryRequireMention: false, advisoryMaxConsecutiveTurns: 4
+          },
+          advisoryLoopPaused: false
+        };
+        const calls = [];
+        const api = async (path) => {
+          if (path === '/api/bridge/operator/status') return status;
+          if (path === '/api/engines') return { engines: [] };
+          if (path === '/api/advisor/settings') return { engine: null, model: null, autoStart: false };
+          return null;
+        };
+        const apiMutate = async (p, m, b) => { calls.push([p, m, b]); return { engine: null, model: null, autoStart: false }; };
+        const { doc, bar } = mounted('advisorPanel', { api, apiMutate });
+        bar.mount();
+        await bar.loadSettings();
+        assert.equal(doc.getElementById('advisorPanelAdvisoryChannelId').value, 'chan-9', 'precondition: the first, valid load painted');
+        assert.equal(doc.getElementById('advisorPanelError').hidden, true);
+
+        status.allowlist = [];
+        await bar.loadSettings();
+        assert.equal(doc.getElementById('advisorPanelAdvisoryChannelId').value, 'chan-9', 'last trustworthy paint survives');
+        assert.equal(doc.getElementById('advisorPanelAdvisoryAuthorIds').value, 'p1,p2');
+        assert.equal(doc.getElementById('advisorPanelError').hidden, false);
+        assert.match(doc.getElementById('advisorPanelError').textContent, /bridge's own allowlist/);
+
+        doc.getElementById('advisorPanelSaveSettingsBtn').dispatch('click');
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+        assert.equal(calls.length, 1, 'no advisory write is attempted once the allowlist is an array');
+        assert.equal(calls[0][0], '/api/advisor/settings');
+      });
+    });
+
     it('Reset loop pause surfaces a failure instead of silently repainting (#2874)', async () => {
       const calls = [];
       const api = Object.assign(
