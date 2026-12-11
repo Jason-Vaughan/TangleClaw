@@ -4,6 +4,55 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.10] - 2026-12-11
+
+### Added
+- `options.auto` on a wrap (`POST /api/sessions/:project/wrap`, `tc wrap --auto-mode` /
+  `tc wrap --self --auto-mode`, and as a governed-wrap decision option): a one-click
+  intelligent-defaults mode that auto-leaves dirty-at-launch foreign files and
+  otherwise changes nothing — a secret match or the TangleClaw-state untrack
+  offer still asks, exactly as a manual wrap does (#3282).
+- One-click automated wrap in the UI. The session page's Wrap dialog now runs
+  automated by default (`options.auto`, kept for every Retry and after a
+  reload). Its labelled **Advanced manual** box runs the step-by-step wrap
+  instead and sends no `auto`. The fleet sidebar's **Wrap (Automated)** sends
+  `auto` too. A credential match, a password or proof prompt, and every other
+  risky choice still stop and ask. The uncommitted-file list gains **Include
+  all** and **Leave all**. They answer only the files still unanswered.
+  Include all never picks a credential match, a file upstream already has or
+  could not check, or one the wrap recommends keeping local, and it names
+  each file it left for you. The Wrap dialog now works from the keyboard:
+  focus moves into it on open, Tab stays inside it, Escape closes it (never
+  while a wrap is starting), and focus returns to the Wrap button. A fast
+  double-click on Wrap now sends one request, not two (#3282).
+
+### Fixed
+- A CLI gate's choice buttons in Chat (`1 / Allow`, `2 / Always Allow`, `3 / No`, `y`, `n`) now send the chosen key
+  to the pane as one raw keystroke. They used to go as a pasted message plus Enter, which a modal selector ignores,
+  and the Enter could confirm the highlighted option instead of the one clicked. Only the signed-in operator can
+  answer a gate this way: a project session, its own pane included, is refused. One click is also one keystroke
+  again: the Waiting-on panel no longer adds a click listener to its buttons on every 4-second poll (#3626).
+- The release workflow now opens an idempotent docs-only pull request for finalized release notes instead of pushing directly to protected `main`, and verifies existing PRs and branches match the generated document before reusing them.
+- Fixed a long-lived session's full-history pane capture silently coming back
+  empty (and, separately, being misreported as a timeout) when its real
+  scrollback exceeded the 1 MiB `execSync` default: `tmux._exec`/`_execAsync`
+  now raise `maxBuffer` to 20 MiB, correctly classify a buffer overflow instead
+  of folding it into the timeout path, and `capturePane`/`capturePaneAsync`
+  degrade to a bounded tail capture (surfaced to the wrap pipeline as
+  `truncated`) rather than an indistinguishable empty result when even that
+  overflows (#3628).
+- A sidebar fleet row's `▶ Start Offline (N)` / `▶ Start Fleet (N)` button and its ⚙ Fleet Settings button now sit
+  side by side without overlapping, at desktop sidebar widths and in the mobile drawer. The fleet name truncates
+  first, and the gear always stays reachable (#3644).
+- iCloud Passwords and browser autofill no longer pop up over the Fleet UI's rename, filter and search inputs. The
+  hidden password fields in the Kill, Wrap, Delete, OpenClaw and engine-failover dialogs stay disabled until their
+  dialog opens, and non-login inputs carry the password managers' ignore attributes (#3645).
+- A Docs deep link (`?tab=docs&doc=…`) opens the named document even when the name differs from its id in case, or
+  uses underscores or spaces for hyphens, or is the document's title. It used to fall back to Roadmap (#3646).
+- Kill & Relaunch in a sidebar member's quick-action popover now takes two steps, as Kill does: the first click only
+  arms it, so a stray click can no longer end a live session. The popover also opens beside the member's engine
+  badge instead of on top of the next row's badge (#3647).
+
 ## [6.8.9] - 2026-12-10
 
 ### Fixed
