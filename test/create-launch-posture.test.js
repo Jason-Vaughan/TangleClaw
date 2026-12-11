@@ -547,8 +547,11 @@ describe('#1304 — Create opens Settings instead of auto-launching, with a Save
  *
  * This deliberately does NOT touch the + Create Project wizard's HTML/JS
  * (PM ruling, Option (a)): the wizard sends none of these 8 fields today,
- * so it inherits the new true default with zero UI changes. No wizard
- * markup is tested here for that reason.
+ * so it inherits whatever createProject defaults each one to with zero UI
+ * changes — the true default for the other 7 toggles, and (#3516) the
+ * engine-disposition-derived default for evalAuditMode.enabled, false for
+ * every engine the wizard can hand it. No wizard markup is tested here for
+ * that reason.
  */
 describe('#3342 — createProject defaults 7 feature toggles to true, and evalAuditMode per engine disposition (#3516)', () => {
   let tmpDir;
@@ -649,7 +652,7 @@ describe('#3342 — createProject defaults 7 feature toggles to true, and evalAu
     assert.equal(config.evalAuditMode.enabled, false);
   });
 
-  it('an explicit true is a no-op against the new default (still true)', () => {
+  it('an explicit true for one of the unaffected (non-evalAuditMode) toggles is a no-op against their true default', () => {
     const name = freshName();
     const result = projects.createProject({ name, medusaEnabled: true, acceptFolderTrust: true });
     assert.equal(result.errors.length, 0);
