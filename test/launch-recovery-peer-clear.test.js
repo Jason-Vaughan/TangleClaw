@@ -29,9 +29,10 @@ setLevel('error');
 
 const store = require('../lib/store');
 const launchRecoveryClear = require('../lib/launch-recovery-clear');
+const launchSequence = require('../lib/launch-sequence');
 const fixture = require('./_recovery-fixture');
-const { bindProject, sendAs, operatorOf } = require('./_shared-docs-callers');
-const { createServer } = require('../server');
+const { bindProject, sendAs, operatorOf, operatorHeaders } = require('./_shared-docs-callers');
+const { createServer, handleRequest } = require('../server');
 
 const tmpDirs = [];
 
@@ -425,6 +426,70 @@ describe('POST /api/sessions/:project/launch/recovery-clear-peer (#1713)', () =>
     const res = await sendAs(server, 'POST', URL_FOR(held.project.name), { ...held.binding }, { ...FRESH, ...operatorHeaders });
     assert.equal(res.status, 403);
     assert.equal(res.data.code, 'PEER_CLEARANCE_CALLER_UNVERIFIED');
+  });
+
+  it('keeps degraded fleet-health recovery Operator-only, then still requires READY reconciliation', async () => {
+    const held = fixture.launchInRecovery(env);
+    const preflight = {
+      ...held.sequence.preflight,
+      requiresRecovery: true,
+      requiresReconciliation: true,
+      fleetHealth: { fleetHealth: 'attention', requiresReconciliation: true, siblings: [] }
+    };
+    store.getDb().prepare('UPDATE launch_sequences SET preflight = ? WHERE id = ?')
+      .run(JSON.stringify(preflight), held.sequence.id);
+    const persisted = store.launchSequences.getBySession(held.binding.sessionId);
+    assert.equal(persisted.preflight.fleetHealth.requiresReconciliation, true);
+
+    const coordinator = coordinatorProject('project-manager');
+    const peer = await sendAs(server, 'POST', URL_FOR(held.project.name),
+      { ...held.binding }, { ...FRESH, ...coordinator.binding.headers });
+    assert.equal(peer.status, 403, JSON.stringify(peer.data));
+    assert.equal(peer.data.code, 'FLEET_HEALTH_OPERATOR_CLEARANCE_REQUIRED');
+    assert.equal(store.launchSequences.getBySession(held.binding.sessionId).recovery, 'required');
+
+    // The same frozen requirement keeps the task withheld until the Operator
+    // takes the separate recovery-clear route.
+    let withheld;
+    for (let i = 0; i < 10; i++) {
+      let envelope = launchSequence.next({ launchId: persisted.launchId, projectId: held.project.id }).body;
+      while (envelope.next === 'page') {
+        envelope = launchSequence.next({ launchId: persisted.launchId, projectId: held.project.id }).body;
+      }
+      if (envelope.withheld) { withheld = envelope; break; }
+      assert.ok(envelope.ack, `expected a readable launch step, got ${JSON.stringify(envelope)}`);
+      launchSequence.next({ launchId: persisted.launchId, projectId: held.project.id,
+        ack: { step: envelope.step.id, revision: envelope.revision, digest: envelope.ack.digest } });
+    }
+    assert.ok(withheld, 'degraded fleet health must withhold the task before Operator clearance');
+    assert.match(withheld.content, /Operator must explicitly clear/);
+
+    const token = await fixture.makeClient(handleRequest).pageToken();
+    const cleared = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(held.project.name)}/launch/recovery-clear`,
+      { ...held.binding }, { ...FRESH, ...operatorHeaders(server), 'x-tc-open-token': token });
+    assert.equal(cleared.status, 200, JSON.stringify(cleared.data));
+    assert.equal(cleared.data.recovery, 'cleared');
+
+    // Once the Operator opens the task door, all steps can be acknowledged,
+    // but READY still owes the launch's separately stored reconciliation.
+    for (let i = 0; i < 10; i++) {
+      let envelope = launchSequence.next({ launchId: persisted.launchId, projectId: held.project.id }).body;
+      while (envelope.next === 'page') {
+        envelope = launchSequence.next({ launchId: persisted.launchId, projectId: held.project.id }).body;
+      }
+      if (envelope.withheld) assert.fail('task remained withheld after Operator clearance');
+      if (!envelope.ack) break;
+      launchSequence.next({ launchId: persisted.launchId, projectId: held.project.id,
+        ack: { step: envelope.step.id, revision: envelope.revision, digest: envelope.ack.digest } });
+    }
+    const current = store.launchSequences.getBySession(held.binding.sessionId);
+    const ready = launchSequence.ready({ launchId: current.launchId, projectId: held.project.id, artifact: {
+      schema: launchSequence.READY_SCHEMA,
+      preflightVerdict: current.preflight.verdict,
+      proposedFirstAction: 'Review the frozen fleet-health evidence before starting work.'
+    } });
+    assert.equal(ready.status, 409);
+    assert.equal(ready.body.code, 'RECONCILIATION_REQUIRED');
   });
 
   it('refuses a project trying to clear its own launch through this door (PEER_CLEARANCE_SELF)', async () => {
