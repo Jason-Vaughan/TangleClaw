@@ -4300,13 +4300,18 @@ function openWrapModal() {
     modeCb.setAttribute('aria-describedby', 'wrapModeHint');
     modeLabel.appendChild(modeCb);
     const modeText = document.createElement('span');
-    modeText.textContent = 'Advanced manual: decide every routine choice yourself';
+    modeText.textContent = 'Advanced manual: use the step-by-step wrap, without the automated mode';
     modeLabel.appendChild(modeText);
     modeGroup.appendChild(modeLabel);
     const modeHint = document.createElement('div');
     modeHint.className = 'form-hint wrap-keep-running-hint';
     modeHint.id = 'wrapModeHint';
-    modeHint.textContent = 'Automated (the default) keeps files that were already uncommitted when the session started out of the commit. A credential match or any other risky choice still stops and asks you.';
+    // #3282 Arc C1: say what manual really changes. It drops only the
+    // automated mode; the other options keep their own defaults, and Keep the
+    // session running already keeps those files local (#2076).
+    modeHint.textContent = 'Automated (the default) keeps files that were already uncommitted when the session started out of the commit. '
+      + 'Advanced manual runs the existing step-by-step wrap instead. Your other choices keep their usual behavior: with Keep the session running ticked, those files are still kept local. '
+      + 'A credential match or any other risky choice stops and asks you either way.';
     modeGroup.appendChild(modeHint);
     modeCb.addEventListener('change', () => {
       const btn = document.getElementById('wrapConfirmBtn');

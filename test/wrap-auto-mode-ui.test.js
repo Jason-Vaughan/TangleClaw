@@ -90,9 +90,15 @@ describe('wrap modal: Advanced manual (#3282)', () => {
     assert.ok(box, 'the Advanced manual box is on the dialog');
     assert.equal(box.type, 'checkbox');
     assert.equal(box.checked, false);
-    assert.match(box.parentNode.text, /Advanced manual/);
+    assert.match(box.parentNode.text, /Advanced manual: use the step-by-step wrap/);
     assert.equal(box.getAttribute('aria-describedby'), 'wrapModeHint');
-    assert.match(m.ids.wrapModeHint.textContent, /credential match/, 'the hint says what still asks');
+    const hint = m.ids.wrapModeHint.textContent;
+    assert.match(hint, /credential match/, 'the hint says what still asks');
+    // Arc C1: manual drops only the automated mode. Keep the session running
+    // still keeps already-uncommitted files local (#2076), and the dialog must
+    // say so rather than promise every choice becomes the operator's.
+    assert.match(hint, /Keep the session running ticked, those files are still kept local/);
+    assert.doesNotMatch(`${box.parentNode.text} ${hint}`, /every routine choice/);
     assert.equal(m.confirmBtn.textContent, 'Wrap (Automated)');
   });
 
