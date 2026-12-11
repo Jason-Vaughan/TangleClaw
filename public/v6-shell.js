@@ -4175,6 +4175,12 @@
    * @param {Array<string>|null} lines - The pane's lines (`GET .../peek`).
    * @param {string} engine - `claude`, `codex`, `antigravity`, `aider` or `grok`; anything else uses every engine's markers.
    * @param {Array<string>} knownUserTexts - User messages already recorded, not to repeat.
+   * @param {{state: string, text: string}|null} [composer] - #3661: the server's
+   *   reading of the composer (`GET .../peek?composer=1`): `empty`, `draft` or
+   *   `not-located`. Given, the boxed composer line at the bottom of the read is
+   *   never a turn: `empty` makes it the CLI's suggestion, a `draft` whose text
+   *   matches is kept as `composerDraft` (unsent), and anything else is dropped.
+   *   Omitted, that line reads as it always has.
    * The switchboard's own traffic is kept apart (#3076): its wakes and every
    * `tc message send` the pane shows, in order, for Under the Hood. The
    * questions are every line the session has said since the operator last
@@ -4183,7 +4189,7 @@
    * @returns {{turns: Array<{role: 'user'|'assistant', text: string}>, question: string|null,
    *   questions: string[], activity: string|null, switchboard: Array<{dir: 'in'|'out', text: string}>}}
    */
-  function extractLiveTurns(lines, engine, knownUserTexts) {
+  function extractLiveTurns(lines, engine, knownUserTexts, composer) {
     const engineRules = LIVE_ENGINE_NOISE[engine]
       || Object.keys(LIVE_ENGINE_NOISE).reduce((all, k) => all.concat(LIVE_ENGINE_NOISE[k]), []);
     const tools = LIVE_TOOL.concat(engineRules);
@@ -4236,6 +4242,9 @@
     // but chrome under it. The composer box is followed by its bottom rule,
     // status bar and mode footer, so it is never the last raw line.
     let placeholderTrailing = false;
+    // #3661: the composer's own reading, and the unsent draft it vouches for.
+    const composerReading = composer && typeof composer === 'object' && typeof composer.state === 'string' ? composer : null;
+    let composerDraft = null;
     /**
      * Whether the line at `idx` sits inside a drawn composer box: the
      * nearest non-blank lines above and below it are the box's own rules.
@@ -4532,6 +4541,29 @@
         // Only a typed wake wraps like a prompt; what is indented under a
         // bare notice line is still the reply's (#3052).
         block = promptText ? 'wake' : null;
+        return;
+      }
+      // #3661: the boxed composer at the bottom of the read holds unsent input
+      // at most -- Claude Code draws its suggested next prompt there in dim
+      // (SGR 2) text the captured lines have lost. With the server's own
+      // reading of the composer, that line is never a turn and never answers
+      // a question: an empty composer makes it the CLI's suggestion, a draft
+      // whose text matches is kept apart as unsent, and anything else (not
+      // located, or a draft that does not match) is dropped.
+      if (prompt && !promptBlockedByIndent && composerReading && idx === lastPromptIdx && promptText
+        && insideComposerBox(idx) && !/^Ask Codex to do anything$/i.test(promptText)) {
+        flush();
+        block = null;
+        if (composerReading.state === 'empty') {
+          const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(promptText);
+          suggestedPrompt = (tryMatch ? tryMatch[1] : promptText).trim() || suggestedPrompt;
+        } else if (composerReading.state === 'draft' && typeof composerReading.text === 'string' && squash(composerReading.text)) {
+          // The line can show more than was typed (a dim completion after the
+          // typed text) or less (a draft wrapped onto further rows).
+          const typed = squash(composerReading.text);
+          const shown = squash(promptText);
+          if (shown.startsWith(typed) || typed.startsWith(shown)) composerDraft = composerReading.text;
+        }
         return;
       }
       if (prompt && !promptBlockedByIndent) {
@@ -4880,6 +4912,9 @@
     // #3417: non-enumerable for the same reason as suggestedPrompt — existing
     // deepStrictEqual fixtures must not see a new field.
     Object.defineProperty(result, 'queuedInputPending', { value: Boolean(queuedInputPending), enumerable: false, configurable: true });
+    // #3661: non-enumerable for the same reason -- the composer's unsent draft,
+    // when the server's composer reading vouched for one.
+    Object.defineProperty(result, 'composerDraft', { value: composerDraft, enumerable: false, configurable: true });
     return result;
   }
 
@@ -8433,7 +8468,8 @@
           said.push(...sh.getPendingSends().filter((p) => p && p.key === key).map((p) => p.text));
         }
         if (sent && sent.full) said.push(sent.full);
-        live = extractLiveTurns(res.lines, engine, said);
+        // #3661: the server's composer reading, when it sent one (`composer=1`).
+        live = extractLiveTurns(res.lines, engine, said, res.composer && typeof res.composer === 'object' ? res.composer : null);
         // #3105: the raw pane tail, for extractCliGates — the CLI gate text
         // itself is chrome extractLiveTurns throws away, so it needs the
         // lines as the pane actually sent them.
@@ -8730,7 +8766,9 @@
       // (#3135), which silently truncated #v6ChatStream itself since
       // extractLiveTurns parses chat turns from this same read, not just
       // what the drawer's own raw panel shows.
-      const peekUrl = () => `/api/sessions/${name}/peek?lines=${PEEK_LINES_DEEP}`;
+      // #3661: `composer=1` adds the composer's own reading, which sees the
+      // dim suggested prompt the uncoloured lines cannot.
+      const peekUrl = () => `/api/sessions/${name}/peek?lines=${PEEK_LINES_DEEP}&composer=1`;
       // #3076: the listener's state and unread count. Unlike opening the
       // inbox, this read marks nothing read and leaves the unread count
       // alone; while listening, the route also asks the Bridge for loops.

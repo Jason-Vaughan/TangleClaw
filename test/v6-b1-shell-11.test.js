@@ -267,7 +267,7 @@ describe('#3407: tab saturation + poll yielding', () => {
         '/api/v6/projects/12/sessions/1592/conversation/events': { events: [{ seq: 1, role: 'user', content: 'earlier' }] },
         '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': { events: [{ seq: 1 }] },
         '/api/v6/projects/12/sessions/1592/attestations': { attestations: [] },
-        '/api/sessions/TC-Lane-PM/peek?lines=2000': { lines: ['pm line 1'] }
+        '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1': { lines: ['pm line 1'] }
       };
       const api = async (url) => { calls.push(url); const v = map[url]; return typeof v === 'function' ? v(url) : (v === undefined ? null : v); };
       const apiMutate = async () => ({ ok: true });
@@ -425,7 +425,7 @@ describe('#3407: tab saturation + poll yielding', () => {
         '/api/v6/projects/12/sessions/1592/conversation/events': { events: [{ seq: 1, role: 'user', content: 'earlier' }] },
         '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': { events: [{ seq: 1 }] },
         '/api/v6/projects/12/sessions/1592/attestations': { attestations: [] },
-        '/api/sessions/TC-Lane-PM/peek?lines=2000': () => ((!afterLoad || tick >= failTicks) ? { lines: ['pm line 1'] } : null)
+        '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1': () => ((!afterLoad || tick >= failTicks) ? { lines: ['pm line 1'] } : null)
       };
       const api = async (url) => { const v = map[url]; return typeof v === 'function' ? v(url) : (v === undefined ? null : v); };
       const apiMutate = async () => ({ ok: true });
@@ -715,6 +715,79 @@ describe('#3413 D2: ghost-text suggested-prompt autocomplete (V6-004, PM Ruling 
       assert.doesNotMatch(html, /data-suggested-prompt/);
       assert.match(html, /placeholder="Message P… \(Enter to send, Shift\+Enter for newline\)"/);
     });
+  });
+});
+
+describe('#3661: the boxed composer line is classified by the server\'s composer reading, never shown as user input', () => {
+  const G = loadV6Shell();
+  const RULE = '─'.repeat(60);
+  // A Claude Code pane at rest: a submitted prompt and its reply in the
+  // scrollback, then the drawn composer box holding `box`, then the footer.
+  const pane = (box) => ['❯ fix the button', '⏺ Fixed it. Should I push?', '', RULE, `❯ ${box}`, RULE,
+    '  P (main) | Sonnet 5 | 55% left', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
+  const extract = (box, composer) => G.tcV6ExtractLiveTurns(pane(box), 'claude', [], composer);
+  const userTexts = (out) => Array.from(out.turns.filter((t) => t.role === 'user'), (t) => t.text);
+
+  it('without a composer reading, the line reads as it always has (the shape #3661 reported)', () => {
+    const out = extract('run the tests');
+    assert.deepEqual(userTexts(out), ['fix the button', 'run the tests']);
+    assert.equal(out.question, null, 'and it cleared the open question');
+  });
+
+  it('empty: the dim suggestion is the CLI\'s suggestion, never a user turn, and the question stays open', () => {
+    const out = extract('run the tests', { state: 'empty', text: '' });
+    assert.deepEqual(userTexts(out), ['fix the button'], 'the submitted prompt in the scrollback is kept');
+    assert.equal(out.suggestedPrompt, 'run the tests');
+    assert.equal(out.composerDraft, null);
+    assert.equal(out.question, 'Fixed it. Should I push?');
+  });
+
+  it('empty: Claude Code\'s own `Try "…"` placeholder is unquoted the same way', () => {
+    const out = extract('Try "refactor the parser"', { state: 'empty', text: '' });
+    assert.equal(out.suggestedPrompt, 'refactor the parser');
+    assert.deepEqual(userTexts(out), ['fix the button']);
+  });
+
+  it('draft: typed, unsent text is kept as the composer\'s draft, not as a submitted turn, and answers nothing', () => {
+    const out = extract('run the tests', { state: 'draft', text: 'run the tests' });
+    assert.deepEqual(userTexts(out), ['fix the button']);
+    assert.equal(out.composerDraft, 'run the tests');
+    assert.equal(out.suggestedPrompt, null);
+    assert.equal(out.question, 'Fixed it. Should I push?');
+  });
+
+  it('draft: a dim completion shown after the typed text keeps only what was typed', () => {
+    const out = extract('run the tests', { state: 'draft', text: 'run' });
+    assert.equal(out.composerDraft, 'run');
+    assert.deepEqual(userTexts(out), ['fix the button']);
+  });
+
+  it('fails closed: not-located, a draft that does not match, or an unknown state is no turn and answers nothing', () => {
+    for (const composer of [{ state: 'not-located', text: '' }, { state: 'draft', text: 'something else' },
+      { state: 'draft', text: '' }, { state: 'mystery', text: 'run the tests' }]) {
+      const out = extract('run the tests', composer);
+      assert.deepEqual(userTexts(out), ['fix the button'], JSON.stringify(composer));
+      assert.equal(out.composerDraft, null, JSON.stringify(composer));
+      assert.equal(out.suggestedPrompt, null, JSON.stringify(composer));
+      assert.equal(out.question, 'Fixed it. Should I push?', JSON.stringify(composer));
+    }
+  });
+
+  it('an empty composer box is untouched, and composerDraft stays non-enumerable', () => {
+    const out = extract(' ', { state: 'empty', text: '' });
+    assert.deepEqual(userTexts(out), ['fix the button']);
+    assert.equal(out.suggestedPrompt, null);
+    assert.equal(Object.prototype.propertyIsEnumerable.call(out, 'composerDraft'), false);
+  });
+
+  it('the chat neither draws the ghost as a user bubble nor reads it as Working', () => {
+    const live = extract('run the tests', { state: 'empty', text: '' });
+    const html = G.tcV6ConversationViewMarkup({ project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], draft: '', live } });
+    const stream = html.slice(html.indexOf('id="v6ChatLive"'), html.indexOf('</ol>', html.indexOf('id="v6ChatLive"')));
+    assert.doesNotMatch(stream, /run the tests/, 'no bubble for the ghost');
+    assert.doesNotMatch(html, /class="v6-chat-activity is-busy"/);
+    assert.match(html, /data-suggested-prompt="run the tests"/, 'it is offered as the distinct ghost suggestion instead');
   });
 });
 

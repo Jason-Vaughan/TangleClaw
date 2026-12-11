@@ -263,7 +263,11 @@ describe('Above-the-Hood chat, live in the shell (#3052)', () => {
         return Object.assign({ active: true, sessionId: 1592 }, statusRef ? statusRef.value : {});
       }
       if (url === '/api/v6/projects/12/sessions/1592/conversation/events') return { events: [{ seq: 1, role: 'user', content: 'ship the release' }] };
-      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000') return { lines: peeks[Math.min(n++, peeks.length - 1)] };
+      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1') {
+        // #3661: an entry is a pane's lines, or a whole peek response.
+        const p = peeks[Math.min(n++, peeks.length - 1)];
+        return Array.isArray(p) ? { lines: p } : p;
+      }
       return null;
     };
     const timers = [];
@@ -309,6 +313,18 @@ describe('Above-the-Hood chat, live in the shell (#3052)', () => {
     status.value = { idle: true, idleReason: 'at-rest' };
     await m.timers[0]();
     assert.equal(m.doc.getElementById('v6ChatActivity').innerHTML, '', 'the at-rest poll clears it, though the pane text is unchanged');
+  });
+
+  it('a peek\'s composer reading reaches the chat: a dim suggestion in the box is never drawn as the operator\'s words (#3661)', async () => {
+    const RULE = '─'.repeat(60);
+    const ghost = { lines: ['> ship the release', '⏺ Shipped.', '', RULE, '❯ run the tests', RULE, '  ⏵⏵ auto mode on (shift+tab to cycle)'],
+      composer: { state: 'empty', text: '' } };
+    const m = mountLiveChat([ghost]);
+    await m.settle();
+    await m.timers[0]();
+    assert.doesNotMatch(m.doc.getElementById('v6ChatLive').innerHTML, /run the tests/);
+    assert.match(m.doc.getElementById('v6ChatLive').innerHTML, /Shipped\./);
+    assert.equal(m.doc.getElementById('v6ChatActivity').innerHTML, '', 'nor read as a prompt still being worked on');
   });
 
   it('the Under the Hood drawer stays open across re-renders once the operator opens it', async () => {
@@ -1458,7 +1474,7 @@ describe('live turns from the pane are HTML-escaped, on first render and on ever
       if (url === '/api/projects') return { projects: [{ id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }] };
       if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1 };
       if (/conversation\/events$/.test(url)) return { events: [] };
-      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000') return { lines: peeks[Math.min(n++, 1)] };
+      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1') return { lines: peeks[Math.min(n++, 1)] };
       return null;
     };
     const timers = [];

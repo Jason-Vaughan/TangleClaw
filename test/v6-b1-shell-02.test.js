@@ -179,7 +179,7 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
   it('an optimistic in-flight send (pendingSends) runs the whole liveView pipeline end to end without misreading its own wrapped second line as a fresh assistant turn', async () => {
     const map = baseMap({
       '/api/v6/projects/11/sessions/501/conversation/events': { events: [] },
-      '/api/sessions/TC-Lane-B/peek?lines=2000': { lines: [`❯ ${WRAPPED_SENT_FIRST}`, WRAPPED_SENT_SECOND] }
+      '/api/sessions/TC-Lane-B/peek?lines=2000&composer=1': { lines: [`❯ ${WRAPPED_SENT_FIRST}`, WRAPPED_SENT_SECOND] }
     });
     const { win, root, shell, settle } = mountLive(map);
     // The send is in flight — drawn at the bottom of the chat, not yet a
@@ -207,7 +207,7 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     const map = baseMap({
       '/api/v6/projects/11/sessions/501/conversation/events': { events: [] },
       '/api/v6/projects/11/sessions/501/conversation/events?includeDeleted=1': { events: [] },
-      '/api/sessions/TC-Lane-B/peek?lines=2000': { lines: [`❯ ${WRAPPED_SENT_FIRST}`, WRAPPED_SENT_SECOND] }
+      '/api/sessions/TC-Lane-B/peek?lines=2000&composer=1': { lines: [`❯ ${WRAPPED_SENT_FIRST}`, WRAPPED_SENT_SECOND] }
     });
     const { api } = makeApi(map);
     const mutateCalls = [];
@@ -374,7 +374,7 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     const status = new Promise((resolve) => { releaseStatus = resolve; });
     const map = baseMap({
       '/api/sessions/TC-Lane-B/status': () => status.then(() => ({ active: true, sessionId: 501 })),
-      '/api/sessions/TC-Lane-B/peek?lines=2000': { lines: [] },
+      '/api/sessions/TC-Lane-B/peek?lines=2000&composer=1': { lines: [] },
       '/api/sessions/TC-Lane-B/medusa/status': { listening: false, unread: 0 }
     });
     const { win, calls, settle, pending } = mountLive(map);
@@ -384,7 +384,7 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     // peek/medusa must already have been FIRED even though status is
     // still stuck, deliberately unreleased — a sequential
     // status-then-Promise.all implementation could not have reached them yet.
-    assert.ok(calls.includes('/api/sessions/TC-Lane-B/peek?lines=2000'), JSON.stringify(calls));
+    assert.ok(calls.includes('/api/sessions/TC-Lane-B/peek?lines=2000&composer=1'), JSON.stringify(calls));
     assert.ok(calls.includes('/api/sessions/TC-Lane-B/medusa/status'), JSON.stringify(calls));
     releaseStatus();
     await settle();
@@ -401,7 +401,7 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     let releasePeekMedusa;
     const peekMedusa = new Promise((resolve) => { releasePeekMedusa = resolve; });
     const map = baseMap({
-      '/api/sessions/TC-Lane-B/peek?lines=2000': () => peekMedusa.then(() => ({ lines: [] })),
+      '/api/sessions/TC-Lane-B/peek?lines=2000&composer=1': () => peekMedusa.then(() => ({ lines: [] })),
       '/api/sessions/TC-Lane-B/medusa/status': () => peekMedusa.then(() => ({ listening: false, unread: 0 }))
     });
     const { win, calls, settle, pending } = mountLive(map);
@@ -534,7 +534,7 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
       const timer = fakePollTimer();
       const map = baseMap({
         '/api/v6/projects/11/sessions/501/conversation/events': { events: [] },
-        '/api/sessions/TC-Lane-B/peek?lines=2000': { lines: [] },
+        '/api/sessions/TC-Lane-B/peek?lines=2000&composer=1': { lines: [] },
         '/api/sessions/TC-Lane-B/medusa/status': { listening: false, unread: 0 },
         '/api/sessions/TC-Lane-B/status': { active: true, sessionId: 501 },
         '/api/projects': () => {
@@ -564,7 +564,7 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
         // The SAME tick's own peek/medusa/status reads must already have
         // been fired too -- not stuck behind the sidebar's own still-pending
         // /api/projects call.
-        assert.ok(calls.filter((u) => u === '/api/sessions/TC-Lane-B/peek?lines=2000').length >= 2,
+        assert.ok(calls.filter((u) => u === '/api/sessions/TC-Lane-B/peek?lines=2000&composer=1').length >= 2,
           JSON.stringify(calls));
         assert.ok(calls.filter((u) => u === '/api/sessions/TC-Lane-B/medusa/status').length >= 2, JSON.stringify(calls));
       } finally {

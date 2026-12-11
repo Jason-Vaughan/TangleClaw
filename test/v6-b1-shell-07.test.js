@@ -366,7 +366,7 @@ describe('the Medusa indicator, live through the controller (#3076)', () => {
       if (url === '/api/projects') return { projects: [{ id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }] };
       if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1592 };
       if (url === '/api/v6/projects/12/sessions/1592/conversation/events') return { events: [] };
-      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000') return { lines: peeks[Math.min(p++, peeks.length - 1)] };
+      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1') return { lines: peeks[Math.min(p++, peeks.length - 1)] };
       if (url === '/api/sessions/TC-Lane-PM/medusa/status') return statuses[Math.min(s++, statuses.length - 1)];
       return null;
     };
@@ -635,7 +635,7 @@ describe('a message longer than the command route takes (#3079 item 5)', () => {
       if (url === '/api/projects') return { projects: [{ id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }] };
       if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1592 };
       if (/conversation\/events/.test(url)) return { events: events.map((e, i) => ({ seq: i + 1, role: e.role, content: e.content })) };
-      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000' && o.peek) return { lines: o.peek() };
+      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1' && o.peek) return { lines: o.peek() };
       if (url === '/api/sessions/TC-Lane-PM/secure-clipboard' && init && init.method === 'GET') {
         listings.push(init.headers);
         api.lastError = o.listing === null ? 'listing refused' : null;
@@ -987,7 +987,7 @@ describe('sending, through the controller (#3079 item 6)', () => {
       if (url === '/api/projects') return { projects: [{ id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }] };
       if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1592 };
       if (/conversation\/events/.test(url)) return { events: events.map((e, i) => ({ seq: i + 1, role: e.role, content: e.content })) };
-      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000') return { lines: ['⏺ Earlier reply.'] };
+      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1') return { lines: ['⏺ Earlier reply.'] };
       return null;
     };
     api.lastError = null;
@@ -1079,7 +1079,7 @@ describe('a long message recorded only in part is not read back as a reply (thir
       if (url === '/api/projects') return { projects: [{ id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }] };
       if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1592 };
       if (/conversation\/events/.test(url)) return { events: events.map((e, i) => ({ seq: i + 1, role: e.role, content: e.content })) };
-      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000') return { lines: pane };
+      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1') return { lines: pane };
       if (/secure-clipboard$/.test(url) && init && init.method === 'GET') return { files: [] };
       if (/secure-clipboard$/.test(url)) return { relPath: `secrets/${JSON.parse(init.body).filename}` };
       return null;
