@@ -301,7 +301,9 @@ describe('a Docs deep link matches the document it names, however it is spelled 
     };
     let release;
     const gate = new Promise((r) => { release = r; });
+    const calls = [];
     const api = async (url) => {
+      calls.push(url);
       if (url === '/api/projects') { await gate; return { projects: [{ id: 1, name: 'P1', engine: { id: 'claude' } }] }; }
       if (url === '/api/sessions/P1/status') return { active: true, sessionId: 9 };
       if (url === '/api/v6/projects/1/ssot-docs') return { manifest: { documents: DOCS.map((d) => Object.assign({ kind: 'markdown' }, d)) }, canPublish: false };
@@ -324,8 +326,11 @@ describe('a Docs deep link matches the document it names, however it is spelled 
     await flush();
     return {
       mounts,
+      calls,
+      doc,
       route: () => plain(shell.getRoute()),
-      poll: async () => { for (const t of timers) await t(); await flush(); }
+      poll: async () => { for (const t of timers) await t(); await flush(); },
+      settle: async () => { await flush(); while (pending.length) await pending.shift(); await flush(); }
     };
   }
 
@@ -345,6 +350,57 @@ describe('a Docs deep link matches the document it names, however it is spelled 
       assert.equal(c.route().tab, 'docs');
     });
   }
+
+  // #3646 (Arc A-V6811-G0-W2-R1.2): live Gate 4 QA found `#/projects/<name>
+  // ?tab=docs` stuck on its loading line with no request at all, by deep link
+  // and by a click on the Docs tab alike. A route naming its project resolved
+  // to no project, so nothing behind it ever loaded.
+  const manifestReads = (c) => c.calls.filter((u) => u === '/api/v6/projects/1/ssot-docs').length;
+
+  for (const [label, hash, want] of [
+    ['by name', '#/projects/P1?tab=docs&doc=charter', 'charter'],
+    ['by name in another case', '#/projects/p1?tab=docs&doc=Sprint%20Reports', 'sprint-reports']
+  ]) {
+    it(`a cold load of a project named in the route opens Docs on the named document: ${label}`, async () => {
+      const c = await coldLoad(hash);
+      assert.equal(manifestReads(c), 1, 'the manifest is read once, not stuck and not twice');
+      assert.ok(c.mounts.length > 0, 'the Docs panel painted');
+      assert.ok(c.mounts.every((id) => id === want), `every paint showed ${want}: ${JSON.stringify(c.mounts)}`);
+    });
+  }
+
+  it('a cold load of a Docs deep link reads the manifest once, and polls never read it again', async () => {
+    const c = await coldLoad('#/projects/1?tab=docs');
+    assert.equal(manifestReads(c), 1);
+    await c.poll();
+    await c.poll();
+    assert.equal(manifestReads(c), 1);
+  });
+
+  it('clicking the Docs tab on a project named in the route loads it once; leaving and coming back loads it once more', async () => {
+    const c = await coldLoad('#/projects/P1');
+    assert.equal(manifestReads(c), 0, 'Chat is the default tab, so Docs is not read');
+    c.doc.getElementById('v6WorkspaceMode-docs').dispatch('click');
+    await c.settle();
+    assert.equal(manifestReads(c), 1, 'the click loads Docs, not a loading line forever');
+    assert.ok(c.mounts.length > 0);
+    c.doc.getElementById('v6WorkspaceMode-chat').dispatch('click');
+    await c.settle();
+    c.doc.getElementById('v6WorkspaceMode-docs').dispatch('click');
+    await c.settle();
+    assert.equal(manifestReads(c), 2, 'one read per visit, never two');
+  });
+
+  it('chat routing is unchanged: a project route with no tab opens its chat by id or name, and an unknown name resolves to nothing', async () => {
+    for (const hash of ['#/projects/1', '#/projects/P1']) {
+      const c = await coldLoad(hash);
+      assert.ok(c.calls.includes('/api/sessions/P1/status'), `${hash} opened P1's chat`);
+      assert.equal(c.calls.filter((u) => /ssot-docs/.test(u)).length, 0, `${hash} read no Docs`);
+      assert.equal(c.route().tab, undefined);
+    }
+    const none = await coldLoad('#/projects/nope?tab=docs');
+    assert.equal(none.calls.filter((u) => /\/api\/sessions\/|ssot-docs/.test(u)).length, 0, 'no project, so no chat and no Docs read');
+  });
 });
 
 describe('Kill & Relaunch takes two steps, like Kill (#3647)', () => {

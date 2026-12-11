@@ -8057,6 +8057,14 @@
    * (`#/projects/tc-lane/fleets/tc-lane`) resolves to that project's (or
    * fleet's) Designated Delegate (#3047) — so every route the sidebar or the
    * toggle produces has a project behind it.
+   *
+   * #3646: a project route can also NAME its project (`#/projects/TC-Lane-PM`,
+   * the shape a hand-typed or shared deep link takes, `?tab=docs` included).
+   * The sidebar never draws one, so it resolved to nothing: neither the chat
+   * nor a workspace tab ever loaded, and the Docs tab sat on its loading line
+   * with no request made. After an id and a Logical Project, the route's
+   * segment is matched against project names, exactly and then ignoring case,
+   * and last against Logical Project ids ignoring case (`#/projects/TC-Lane`).
    * @param {{view: string|null, projectId?: string, fleetId?: string, resourceId?: string}|null} route
    * @param {Array<{id: *, name?: string, session?: {active?: *}|null}>|null} projects - `GET /api/projects`' `projects`.
    * @param {Object<string, string>} [delegates] - Configured delegates, logical project id -> project id.
@@ -8072,7 +8080,15 @@
       const direct = byId(route.projectId);
       if (direct) return direct;
     }
-    const node = synthesizeTreeFromProjects(rows).find((lp) => String(lp.id) === String(route.projectId));
+    const logical = synthesizeTreeFromProjects(rows);
+    const want = String(route.projectId);
+    let node = logical.find((lp) => String(lp.id) === want);
+    if (!node && route.view === 'project') {
+      const named = rows.find((p) => p && p.name === want)
+        || rows.find((p) => p && typeof p.name === 'string' && p.name.toLowerCase() === want.toLowerCase());
+      if (named) return named;
+      node = logical.find((lp) => String(lp.id).toLowerCase() === want.toLowerCase());
+    }
     if (!node) return null;
     return resolveDelegateProject(node, {
       projects: rows, delegates, fleetId: route.view === 'fleet' ? route.fleetId : null
