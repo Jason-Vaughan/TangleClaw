@@ -4336,6 +4336,9 @@ function openWrapModal() {
   // focus back), then move focus onto the dialog itself, not a control, so a
   // stray Enter cannot start a wrap. Tab and Escape: onWrapModalKeydown.
   modalEl.tcWrapReturnFocus = document.activeElement || null;
+  // #3282 (BROWSER-4 M1) — live for the keyboard and assistive tech only
+  // while open; closeWrapModal and page start make it inert again.
+  modalEl.inert = false;
   modalEl.classList.add('open');
   const dialogEl = typeof modalEl.querySelector === 'function' ? modalEl.querySelector('.modal-content') : null;
   if (dialogEl && typeof dialogEl.focus === 'function') {
@@ -4487,6 +4490,12 @@ function closeWrapModal(force) {
   if (wrapStartInFlight() && force !== true) return;
   const modalEl = document.getElementById('wrapModal');
   modalEl.classList.remove('open');
+  // #3282 (BROWSER-4 M1) — a closed dialog is only transparent
+  // (session.css hides .modal-backdrop with opacity and pointer-events, not
+  // display), so without inert its controls stayed in the Tab order and Tab
+  // from the non-modal wrap drawer landed in an invisible Release select.
+  // Reached only past the in-flight refusal above, so a refused close stays live.
+  modalEl.inert = true;
   // #3282 (Rule #495 QA) — focus goes back to what opened the dialog, when it
   // is still on the page to take it.
   const back = modalEl.tcWrapReturnFocus;
@@ -8412,6 +8421,9 @@ function bindEvents() {
   $('wrapModal').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeWrapModal();
   });
+  // #3282 (BROWSER-4 M1) — the dialog starts closed, so it starts inert:
+  // its transparent controls must not sit in the page's Tab order.
+  $('wrapModal').inert = true;
   // #3282 (Rule #495 QA) — Escape and the Tab trap while the dialog is open.
   document.addEventListener('keydown', onWrapModalKeydown);
 

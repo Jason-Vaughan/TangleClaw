@@ -297,6 +297,7 @@ describe('wrap dialog keyboard (#3282, Rule #495 QA: aria-modal must hold for th
     const classes = new Set(['open']);
     const dialogEl = { focus() { doc.activeElement = this; }, setAttribute() {} };
     const modal = {
+      inert: false,
       classList: { contains: (c) => classes.has(c), remove: (c) => classes.delete(c), add: (c) => classes.add(c) },
       querySelector: () => dialogEl,
       querySelectorAll: () => controls.map((c) => (typeof c === 'function' ? c(doc) : c))
@@ -362,6 +363,7 @@ describe('wrap dialog keyboard (#3282, Rule #495 QA: aria-modal must hold for th
     const e = d.press('Escape');
     assert.equal(e.prevented, true);
     assert.equal(d.isOpen(), false);
+    assert.equal(d.modal.inert, true, 'closed means inert: its controls leave the Tab order (BROWSER-4 M1)');
     assert.equal(d.doc.activeElement, d.trigger);
     assert.equal(d.modal.tcWrapReturnFocus, null, 'the remembered trigger is let go');
   });
@@ -370,6 +372,7 @@ describe('wrap dialog keyboard (#3282, Rule #495 QA: aria-modal must hold for th
     const d = dialog([], { starting: true });
     d.press('Escape');
     assert.equal(d.isOpen(), true, 'closeWrapModal still refuses while the POST is out');
+    assert.equal(d.modal.inert, false, 'a refused close leaves the dialog live');
   });
 
   it('a closed dialog answers no key', () => {
@@ -404,6 +407,7 @@ describe('wrap dialog keyboard (#3282, Rule #495 QA: aria-modal must hold for th
     assert.equal(attrs['aria-labelledby'], 'wrapModalTitle', 'focus lands on a dialog named by its visible heading');
     assert.equal(ids.wrapModal.tcWrapReturnFocus, trigger);
     assert.ok(ids.wrapModal.classList.contains('open'));
+    assert.equal(ids.wrapModal.inert, false, 'opening makes the dialog live before focus moves into it');
   });
 
   it('is bound once at page start, on the document', () => {
@@ -428,6 +432,7 @@ describe('dismissing the dialog while Wrap is pending (#3282, PRR-B M1)', () => 
     }));
     if (opts.throwOnPassword) els.wrapPassword = { get value() { throw new Error('field gone'); } };
     el('wrapModal').classList.add('open');
+    els.wrapModal.inert = false;
     el('wrapReleaseGroup').classList.add('hidden');
     const doc = { getElementById: el, activeElement: null };
     const state = { phase: 'idle', posts: [] };
@@ -457,6 +462,7 @@ describe('dismissing the dialog while Wrap is pending (#3282, PRR-B M1)', () => 
       inFlight: () => fns.wrapStartInFlight(),
       open: () => els.wrapModal.classList.contains('open'),
       pending: () => els.wrapModal.tcWrapConfirmPending,
+      inert: () => els.wrapModal.inert,
       button: () => els.wrapConfirmBtn,
       cancelButton: () => els.wrapCancelBtn,
       state
@@ -472,11 +478,14 @@ describe('dismissing the dialog while Wrap is pending (#3282, PRR-B M1)', () => 
       assert.equal(h.cancelButton().disabled, true, 'Cancel does not look actionable while it would be refused');
       h[dismiss]();
       assert.equal(h.open(), true, `${how} cannot close a dialog whose Wrap may still POST`);
+      assert.equal(h.inert(), false, 'and the refused close leaves it live');
       assert.equal(h.state.posts.length, 0);
       await h.resolveRefresh(false);
       await run;
       assert.equal(h.state.posts.length, 1, 'exactly one POST, which the operator saw coming');
       assert.equal(h.pending(), false, 'pending handed to the controller at the start');
+      assert.equal(h.open(), false, 'the POST closes the dialog (closeWrapModal(true))');
+      assert.equal(h.inert(), true, 'and the forced close leaves it inert, out of the Tab order (BROWSER-4 M1)');
     });
   }
 
@@ -517,5 +526,68 @@ describe('dismissing the dialog while Wrap is pending (#3282, PRR-B M1)', () => 
     assert.equal(h.open(), true, 'nothing closed the dialog behind the operator');
     h.cancel();
     assert.equal(h.open(), false, 'Cancel works again');
+  });
+});
+
+describe('closed wrap dialog leaves the Tab order (#3282, BROWSER-4 M1)', () => {
+  const SESSION_HTML = fs.readFileSync(path.join(PUBLIC, 'session.html'), 'utf8');
+
+  /**
+   * Sequential focus order the way HTML defines it for what this test needs:
+   * document order, enabled focusable elements only, skipping any element
+   * with an inert ancestor (or that is inert itself).
+   * @param {object} root - A mini-DOM subtree.
+   * @returns {object[]}
+   */
+  function tabOrder(root) {
+    const out = [];
+    const walk = (node, inInert) => {
+      const inert = inInert || node.inert === true;
+      if (!inert && ['BUTTON', 'SELECT', 'INPUT'].includes(node.tagName) && !node.disabled) out.push(node);
+      (node.childNodes || []).forEach((c) => walk(c, inert));
+    };
+    walk(root, false);
+    return out;
+  }
+
+  it('the dialog\'s controls, the Release select included, live inside #wrapModal', () => {
+    const start = SESSION_HTML.indexOf('id="wrapModal"');
+    const end = SESSION_HTML.indexOf('Wrap Pipeline Drawer', start);
+    assert.ok(start !== -1 && end > start);
+    const markup = SESSION_HTML.slice(start, end);
+    for (const id of ['wrapRelease', 'wrapBumpLevel', 'wrapKeepRunning', 'wrapPassword', 'wrapCancelBtn', 'wrapConfirmBtn']) {
+      assert.ok(markup.includes(`id="${id}"`), `${id} is a #wrapModal descendant`);
+    }
+  });
+
+  it('Tab from the drawer skips a closed dialog and reaches it again once it opens', () => {
+    const { doc } = makeDocument([]);
+    const mk = (tag, name) => { const e = doc.createElement(tag); e.name = name; return e; };
+    const drawer = mk('aside', 'wrapDrawer');
+    const retry = drawer.appendChild(mk('button', 'drawer Retry'));
+    const modal = mk('div', 'wrapModal');
+    modal.inert = false;
+    modal.classList.add('open');
+    const release = modal.appendChild(mk('select', 'wrapRelease'));
+    modal.appendChild(mk('button', 'wrapConfirmBtn'));
+    const terminal = mk('button', 'terminal toolbar');
+    doc.body.appendChild(drawer); doc.body.appendChild(modal); doc.body.appendChild(terminal);
+    doc.getElementById = (id) => (id === 'wrapModal' ? modal : null);
+
+    const close = new Function('document', 'wrapStartInFlight',
+      `${liftDeclaration(SESSION_SRC, 'function closeWrapModal(')}\nreturn closeWrapModal;`
+    )(doc, () => false);
+    close(true);                                  // the POST's own close, as in the tested transition
+    const order = tabOrder(doc.body);
+    const next = order[order.indexOf(retry) + 1];
+    assert.equal(next, terminal, 'from the drawer, Tab goes on to the page, never into the transparent dialog');
+    assert.ok(!order.includes(release), 'the closed dialog\'s Release select is not focusable');
+
+    modal.inert = false;                          // what openWrapModal does before adding .open
+    assert.ok(tabOrder(doc.body).includes(release), 'an open dialog is reachable again');
+  });
+
+  it('page start makes the closed dialog inert, once', () => {
+    assert.equal(SESSION_SRC.split("$('wrapModal').inert = true;").length - 1, 1);
   });
 });
