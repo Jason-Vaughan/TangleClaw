@@ -115,6 +115,33 @@ function makeBoundAssignment(projectId, pmId) {
   });
 }
 
+/**
+ * Simulate exactly what a real interrupted `_provisionOne` leaves behind:
+ * a real `git clone` (so `.git` is real content, not a test shortcut)
+ * registered in SQLite (the one step `attachProject` completes before
+ * the point this bug describes it being cut off), with no
+ * `.tangleclaw/project.json` and no trust rule — because nothing after
+ * `store.projects.create()` ever ran — and, unless `markerPmId` is
+ * omitted, the same provisioning marker `_writeProvisioningMarker` would
+ * have written right after a real `_cloneSibling` succeeded.
+ * @param {string} name
+ * @param {object} [opts]
+ * @param {string} [opts.engine]
+ * @param {string} [opts.fromUpstream] - Defaults to the shared upstream.
+ * @param {number} [opts.markerPmId] - Omit to simulate no marker at all.
+ */
+function makeInterruptedAttach(name, { engine, fromUpstream = upstreamDir, markerPmId } = {}) {
+  const destPath = path.join(projectsDir, name);
+  _tcCloneRepo(fromUpstream, destPath, [], { env: GIT_ENV });
+  if (markerPmId !== undefined) {
+    const markerDir = path.join(destPath, '.tangleclaw');
+    fs.mkdirSync(markerDir, { recursive: true });
+    fs.writeFileSync(path.join(markerDir, '.fleet-provisioner-marker.json'),
+      JSON.stringify({ pmProjectId: markerPmId, createdAt: new Date().toISOString() }) + '\n');
+  }
+  return store.projects.create({ name, path: destPath, engine });
+}
+
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-provisioner-'));
   projectsDir = path.join(tmpDir, 'projects');
@@ -256,33 +283,6 @@ describe('provisionFleet', () => {
   });
 
   describe('#3322: resuming a member whose attach was interrupted mid-provision', () => {
-    /**
-     * Simulate exactly what a real interrupted `_provisionOne` leaves behind:
-     * a real `git clone` (so `.git` is real content, not a test shortcut)
-     * registered in SQLite (the one step `attachProject` completes before
-     * the point this bug describes it being cut off), with no
-     * `.tangleclaw/project.json` and no trust rule — because nothing after
-     * `store.projects.create()` ever ran — and, unless `markerPmId` is
-     * omitted, the same provisioning marker `_writeProvisioningMarker` would
-     * have written right after a real `_cloneSibling` succeeded.
-     * @param {string} name
-     * @param {object} [opts]
-     * @param {string} [opts.engine]
-     * @param {string} [opts.fromUpstream] - Defaults to the shared upstream.
-     * @param {number} [opts.markerPmId] - Omit to simulate no marker at all.
-     */
-    function makeInterruptedAttach(name, { engine, fromUpstream = upstreamDir, markerPmId } = {}) {
-      const destPath = path.join(projectsDir, name);
-      _tcCloneRepo(fromUpstream, destPath, [], { env: GIT_ENV });
-      if (markerPmId !== undefined) {
-        const markerDir = path.join(destPath, '.tangleclaw');
-        fs.mkdirSync(markerDir, { recursive: true });
-        fs.writeFileSync(path.join(markerDir, '.fleet-provisioner-marker.json'),
-          JSON.stringify({ pmProjectId: markerPmId, createdAt: new Date().toISOString() }) + '\n');
-      }
-      return store.projects.create({ name, path: destPath, engine });
-    }
-
     it('reconciles it instead of refusing 409 NAME_COLLISION, and discharges the marker', async () => {
       const pm = makePmProject('Ariadne-PM');
       makeCoordinator(pm);
@@ -461,6 +461,27 @@ describe('provisionFleet', () => {
       assert.equal(result.provisioned[0].created, false, 'resumed, not re-cloned');
       assert.ok(store.control.getOpenForProject(stranded.id), 'the retry actually bound it this time');
       assert.equal(fs.existsSync(path.join(stranded.path, '.tangleclaw', '.fleet-provisioner-marker.json')), false);
+    });
+
+    it('a control-bind refusal (group preflight already passed) leaves ZERO shared-group membership on the target (Round 2 M2)', async () => {
+      // The shared-group preflight succeeds here -- the coordinator really
+      // does belong to Ariadne-Shared -- so this specifically exercises the
+      // ORDER fix: control bind must run and fail BEFORE any group
+      // membership is granted, never the reverse.
+      const pm = makePmProject('Ariadne-PM');
+      makeCoordinator(pm);
+      const interrupted = makeInterruptedAttach('Ariadne-Arc', { engine: 'claude', markerPmId: pm.id });
+      // Simulate a target that somehow already has control_assignments
+      // history despite the marker still being present -- the one way to
+      // make the control bind itself (not the group preflight) refuse.
+      makeBoundAssignment(interrupted.id, pm.id);
+
+      await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]), { code: 'CONTROL_BIND_FAILED' });
+
+      const groups = store.projectGroups.getByProject(interrupted.id);
+      assert.equal(groups.length, 0, 'no group membership was granted for a bind that never actually succeeded');
+      assert.equal(fs.existsSync(path.join(interrupted.path, '.tangleclaw', '.fleet-provisioner-marker.json')), true,
+        'still resumable -- the marker was never discharged either');
     });
 
     it('an ordinary already-bound reuse never re-runs the bind or touches group membership again', async () => {

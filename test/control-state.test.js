@@ -262,6 +262,55 @@ describe('control-state (#1861)', () => {
       );
       assert.equal(store.control.getOpenForProject(target.id), null, 'no assignment was created for the actual target either');
     });
+
+    it('refuses rather than replaying a request id an ordinary operator create used for the SAME target, with different authority/provenance (Round 2 M1)', () => {
+      // Deliberately the SAME target, same request id string, but via the
+      // operator-only path with a DIFFERENT authority matrix -- checking
+      // only project_id would have accepted this as "the same bind replayed"
+      // and handed back an assignment this function never actually created,
+      // with authority the coordinator never actually has.
+      control.create({
+        projectId: target.id, requestId: `fleet-provision-bind:${COORDINATOR_ID}:${target.id}`,
+        authority: { lifecycle: ['project:70'] }
+      }, OPERATOR);
+      refuses(
+        () => control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor),
+        'CONTROL_REQUEST_ID_CONFLICT', 409
+      );
+      const row = store.control.getOpenForProject(target.id);
+      assert.ok(row, 'the real operator-created assignment is untouched');
+      assert.equal(row.created_by_kind, 'operator', 'never silently relabeled or replaced');
+      assert.equal(control.hasLifecycleAuthority(row, `project:${COORDINATOR_ID}`), false,
+        'the coordinator must NOT appear to have authority it was never actually granted');
+    });
+
+    it('refuses a prior row with the right target/issuer/created_by_kind but different stored authority (defense in depth; not reachable through today\'s own authority computation, which never varies)', () => {
+      // Constructed directly against the store, matching project_id,
+      // created_by_kind and issuer_principal exactly, but with authority
+      // this function would NOT have computed -- proving the authority
+      // comparison itself, independent of the created_by_kind/issuer checks
+      // the two tests above already exercise.
+      const requestId = `fleet-provision-bind:${COORDINATOR_ID}:${target.id}`;
+      const assignmentId = 'asg_test_authority_mismatch';
+      store.control.insertAssignment({
+        assignment_id: assignmentId, project_id: target.id, issue_ref: null,
+        authority_json: JSON.stringify({
+          hold: [`project:${COORDINATOR_ID}`], stop: [`project:${COORDINATOR_ID}`], lifecycle: [`project:${COORDINATOR_ID}`, 'project:999'],
+          releaseDelegations: { [`project:${COORDINATOR_ID}`]: [`project:${target.id}`] }
+        }),
+        bound_session_id: null, bound_launch_id: null, state: 'active', state_generation: 1,
+        created_by_kind: 'coordinator-self-provisioned'
+      });
+      store.control.insertEvent({
+        event_id: 'evt_test_authority_mismatch', assignment_id: assignmentId, kind: 'create', state_generation: 1,
+        issuer_principal: `project:${COORDINATOR_ID}`, operator_proof: null, reason_code: 'assigned', request_id: requestId
+      });
+      refuses(
+        () => control.createForSelfProvisionedSibling({ coordinatorProjectId: COORDINATOR_ID, targetProjectId: target.id }, coordinatorActor),
+        'CONTROL_REQUEST_ID_CONFLICT', 409
+      );
+    });
+
   });
 
   describe('newest generation wins', () => {
