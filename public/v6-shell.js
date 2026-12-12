@@ -7835,38 +7835,46 @@
 
   /**
    * Whether one `GET /api/tc/lifecycle/audit` project row is well-formed
-   * enough to trust its numbers and overall shape (#3629 PR 2, Arc R-Gate
-   * M2 on PR #3706). Deliberately does NOT check `fenceVerdict` or
-   * `policy.sources` values against their own enums — an unrecognized but
-   * well-shaped enum value fails closed per-field at render time
-   * ({@link lifecycleFenceVerdictText}, {@link lifecycleSourceLabel}), not
-   * by rejecting the whole audit over one drifted label. This instead
-   * guards what a rendering fallback cannot safely paper over: a missing
-   * `policy` object, a non-numeric threshold, or a `warnings`/`role` field
-   * present but the wrong shape. The caller fails the ENTIRE response
-   * closed to `unavailable` when any row fails this check — never a
-   * fabricated number, never a silently dropped row.
+   * enough to trust its numbers and overall shape (#3629 PR 2, Arc +
+   * PRR-B R-Gate M1 on PR #3706, Round 3). Deliberately does NOT check
+   * `fenceVerdict` or `policy.sources` values against their own enums —
+   * an unrecognized but well-shaped enum value fails closed per-field at
+   * render time ({@link lifecycleFenceVerdictText}, {@link lifecycleSourceLabel}),
+   * not by rejecting the whole audit over one drifted label. Every OTHER
+   * field in the row contract is required, not optional: an *absent*
+   * `name`/`policy.warnings`/`role` is exactly as malformed as a
+   * wrong-typed one — Round 2 treated `undefined` as "not provided,
+   * fine," which let an omitted `role` render as the affirmative "No
+   * active coordinator role" and an omitted `warnings` render as a
+   * healthy empty warning set, neither of which the server's own
+   * contract (which always returns both) can actually produce. Only an
+   * explicit server `null` means "no role"; `undefined` means the
+   * response is malformed. `projectId` and `role.authorityVersion` must
+   * be positive safe integers, not just finite numbers (a fractional id
+   * is not a real one). The caller fails the ENTIRE response closed to
+   * `unavailable` when any row fails this check — never a fabricated
+   * number, never a silently dropped row, never an absent field read as
+   * a benign default.
    * @param {*} entry
    * @returns {boolean}
    */
   function lifecycleAuditRowWellFormed(entry) {
     if (!entry || typeof entry !== 'object') return false;
-    if (typeof entry.projectId !== 'number' || !Number.isFinite(entry.projectId)) return false;
-    if (entry.name !== undefined && typeof entry.name !== 'string') return false;
+    if (!Number.isSafeInteger(entry.projectId) || entry.projectId < 1) return false;
+    if (typeof entry.name !== 'string' || entry.name.trim().length === 0) return false;
     const policy = entry.policy;
     if (!policy || typeof policy !== 'object') return false;
     if (!['roleRefreshIntervalMinutes', 'lowContextRemainingPct', 'deferralMaxMinutes']
       .every((key) => typeof policy[key] === 'number' && Number.isFinite(policy[key]))) return false;
-    if (policy.warnings !== undefined
-      && !(Array.isArray(policy.warnings) && policy.warnings.every((w) => typeof w === 'string'))) return false;
+    if (!(Array.isArray(policy.warnings) && policy.warnings.every((w) => typeof w === 'string'))) return false;
     if (typeof entry.fenceVerdict !== 'string') return false;
     if (typeof entry.remediationNeeded !== 'boolean') return false;
-    if (entry.role !== null && entry.role !== undefined) {
+    if (entry.role !== null) {
       const role = entry.role;
       if (!role || typeof role !== 'object'
-        || typeof role.roleId !== 'string' || role.roleId === ''
-        || typeof role.role !== 'string' || role.role === ''
-        || typeof role.authorityVersion !== 'number' || !Number.isFinite(role.authorityVersion)) return false;
+        || typeof role.roleId !== 'string' || role.roleId.trim().length === 0
+        || typeof role.role !== 'string' || role.role.trim().length === 0
+        || !Number.isSafeInteger(role.authorityVersion) || role.authorityVersion < 1) return false;
     }
     return true;
   }

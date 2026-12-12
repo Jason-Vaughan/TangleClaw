@@ -239,6 +239,15 @@ describe('Fleet lifecycle audit — source-label and row validator (Arc R-Gate M
     assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ projectId: '10' })), false);
     assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ projectId: NaN })), false);
     assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ name: 42 })), false);
+    // Round 3 (Arc + PRR-B): name is REQUIRED (an absent/empty name is
+    // malformed, never "no name to show"), and projectId must be a
+    // positive safe INTEGER, not merely a finite number.
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ name: undefined })), false, 'absent name');
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ name: '' })), false, 'empty name');
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ name: '   ' })), false, 'whitespace-only name');
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ projectId: 10.5 })), false, 'fractional projectId');
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ projectId: 0 })), false, 'projectId below 1');
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ projectId: -1 })), false, 'negative projectId');
   });
 
   it('rejects a missing policy object entirely, or a policy that is not an object', () => {
@@ -265,12 +274,16 @@ describe('Fleet lifecycle audit — source-label and row validator (Arc R-Gate M
     assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { sources: {} }) })), true);
   });
 
-  it('rejects malformed warnings: present but not an array, or an array containing a non-string', () => {
+  it('rejects malformed warnings: not an array, an array containing a non-string, or (Round 3) absent entirely', () => {
     const policy = auditEntry().policy;
     assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { warnings: 'nope' }) })), false);
     assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { warnings: [42] }) })), false);
-    // Absent entirely is fine -- the render path treats it as [].
-    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { warnings: undefined }) })), true);
+    // Round 3 (Arc + PRR-B): the server's own contract always returns
+    // `warnings`, even when empty -- an ABSENT field is exactly as
+    // malformed as a wrong-typed one, never read as "treat it as []."
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { warnings: undefined }) })), false);
+    // An explicit empty array is the genuinely healthy "no warnings" case.
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { warnings: [] }) })), true);
   });
 
   it('rejects a non-string fenceVerdict or a non-boolean remediationNeeded', () => {
@@ -287,6 +300,17 @@ describe('Fleet lifecycle audit — source-label and row validator (Arc R-Gate M
     assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: 'r-1', role: '', authorityVersion: 1 } })), false);
     assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: 'r-1', role: 'pm', authorityVersion: '1' } })), false);
     assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: 'r-1', role: 'pm' } })), false);
+  });
+
+  it('(Round 3, Arc + PRR-B) rejects role: undefined -- only an explicit null means "no role," never an absent field', () => {
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: undefined })), false);
+    // Explicit null remains the one genuinely healthy "no role" case.
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: null })), true);
+  });
+
+  it('(Round 3, Arc + PRR-B) rejects a fractional role.authorityVersion or one below 1', () => {
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: 'r-1', role: 'pm', authorityVersion: 1.5 } })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: 'r-1', role: 'pm', authorityVersion: 0 } })), false);
   });
 });
 
@@ -526,5 +550,45 @@ describe('Fleet lifecycle audit — controller behavior (#3629 PR 2)', () => {
     const { root } = mount(fetchImpl);
     await flush();
     assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+  });
+
+  it('(Round 3, Arc + PRR-B) an omitted project name fails the whole response closed -- never a blank/healthy row', async () => {
+    const fetchImpl = async () => ({ ok: true, json: async () => ({ projects: [auditEntry({ name: undefined })] }) });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+  });
+
+  it('(Round 3, Arc + PRR-B) omitted policy.warnings fails the whole response closed -- never rendered as an empty, healthy warning set', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({ projects: [auditEntry({ policy: Object.assign({}, auditEntry().policy, { warnings: undefined }) })] })
+    });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+  });
+
+  it('(Round 3, Arc + PRR-B) role: undefined fails the whole response closed -- never rendered as "No active coordinator role"', async () => {
+    const fetchImpl = async () => ({ ok: true, json: async () => ({ projects: [auditEntry({ role: undefined })] }) });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+    assert.doesNotMatch(root.innerHTML, /No active coordinator role/);
+  });
+
+  it('(Round 3, Arc + PRR-B) a fractional projectId, or a fractional role.authorityVersion, each fails the whole response closed', async () => {
+    const fetchImplA = async () => ({ ok: true, json: async () => ({ projects: [auditEntry({ projectId: 10.5 })] }) });
+    const { root: rootA } = mount(fetchImplA);
+    await flush();
+    assert.match(rootA.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+
+    const fetchImplB = async () => ({
+      ok: true,
+      json: async () => ({ projects: [auditEntry({ role: { roleId: 'r-1', role: 'pm', authorityVersion: 1.5 } })] })
+    });
+    const { root: rootB } = mount(fetchImplB);
+    await flush();
+    assert.match(rootB.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
   });
 });
