@@ -780,6 +780,53 @@ describe('#3661: the boxed composer line is classified by the server\'s composer
     assert.equal(Object.prototype.propertyIsEnumerable.call(out, 'composerDraft'), false);
   });
 
+  // PRR-B M1 (Round 2): a suggestion or draft too long for one row wraps onto
+  // further rows inside the box; every row is the composer's.
+  const wrapped = (rows) => ['❯ fix the button', '⏺ Fixed it. Should I push?', '', RULE, ...rows, RULE,
+    '  P (main) | Sonnet 5 | 55% left', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
+  const extractWrapped = (rows, composer) => G.tcV6ExtractLiveTurns(wrapped(rows), 'claude', [], composer);
+  const TWO_ROWS = ['❯ run the full integration', '  test suite now'];
+  const allText = (out) => JSON.stringify(Array.from(out.turns, (t) => t.text));
+
+  it('a wrapped empty-composer suggestion is one suggestion: no turn, no footer in a reply, the question still open', () => {
+    const out = extractWrapped(TWO_ROWS, { state: 'empty', text: '' });
+    assert.deepEqual(userTexts(out), ['fix the button']);
+    assert.equal(out.suggestedPrompt, 'run the full integration test suite now');
+    assert.doesNotMatch(allText(out), /test suite now|Sonnet 5|bypass permissions/, 'neither the wrapped row nor the footer becomes a reply');
+    assert.equal(out.question, 'Fixed it. Should I push?');
+  });
+
+  it('a wrapped draft is kept whole as the unsent draft, and answers nothing', () => {
+    const out = extractWrapped(TWO_ROWS, { state: 'draft', text: 'run the full integration test suite now' });
+    assert.deepEqual(userTexts(out), ['fix the button']);
+    assert.equal(out.composerDraft, 'run the full integration test suite now');
+    assert.equal(out.suggestedPrompt, null);
+    assert.equal(out.question, 'Fixed it. Should I push?');
+  });
+
+  it('a draft wrapped mid-word still matches what was typed', () => {
+    const out = extractWrapped(['❯ run the full integra', '  tion test suite now'], { state: 'draft', text: 'run the full integration test suite now' });
+    assert.equal(out.composerDraft, 'run the full integration test suite now');
+  });
+
+  it('a wrapped box fails closed on not-located, a mismatched draft, or an unknown state: no row becomes a turn', () => {
+    for (const composer of [{ state: 'not-located', text: '' }, { state: 'draft', text: 'deploy to prod' }, { state: 'mystery', text: '' }]) {
+      const out = extractWrapped(['❯ run the full integration', '  test suite now', '  and then report back'], composer);
+      assert.deepEqual(userTexts(out), ['fix the button'], JSON.stringify(composer));
+      assert.doesNotMatch(allText(out), /test suite now|report back|Sonnet 5/, JSON.stringify(composer));
+      assert.equal(out.suggestedPrompt, null, JSON.stringify(composer));
+      assert.equal(out.composerDraft, null, JSON.stringify(composer));
+      assert.equal(out.question, 'Fixed it. Should I push?', JSON.stringify(composer));
+    }
+  });
+
+  it('a box with real content under it is not the composer: the reading never swallows a reply', () => {
+    const lines = ['⏺ Fixed it.', RULE, '❯ go on', RULE, '⏺ On it, continuing now.'];
+    const out = G.tcV6ExtractLiveTurns(lines, 'claude', [], { state: 'empty', text: '' });
+    assert.deepEqual(userTexts(out), ['go on']);
+    assert.match(allText(out), /On it, continuing now/);
+  });
+
   it('the chat neither draws the ghost as a user bubble nor reads it as Working', () => {
     const live = extract('run the tests', { state: 'empty', text: '' });
     const html = G.tcV6ConversationViewMarkup({ project: { id: 1, name: 'P' }, sessionId: 2, events: [],

@@ -4436,6 +4436,43 @@
     // means there is no composer there, and LIVE_FOOTER_NOISE applies nowhere.
     const plainAt = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
     const COMPOSER_RULE = /^[╭╮╰╯│─━┌┐└┘├┤═║╔╗╚╝\s]+$|^[─━═]{3,}/;
+    // Chrome that may sit under a composer: blank lines, rules, status bars,
+    // background task rows, footer hints.
+    const isChromeAt = (i) => {
+      const t = plainAt(i);
+      return !t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t) || LIVE_BACKGROUND_TASK_ROW.test(t)
+        || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t));
+    };
+    /**
+     * #3661: the drawn composer box at the bottom of the read, prompt row and
+     * wrapped rows alike: the LAST prompt-glyph row whose nearest line above is
+     * a rule, followed by at most `MAX_COMPOSER_ROWS - 1` further rows down to
+     * the next rule, with only chrome from there to the end of the read.
+     * @returns {{start: number, end: number, text: string}|null} The rows'
+     *   indexes and their text joined into one line; null when there is none.
+     */
+    const MAX_COMPOSER_ROWS = 12;
+    const locateComposerBox = () => {
+      for (let i = linesArr.length - 1; i >= 0; i--) {
+        const m = LIVE_PROMPT.exec(plainAt(i));
+        if (!m) continue;
+        let up = i - 1;
+        while (up >= 0 && !plainAt(up)) up--;
+        if (up < 0 || !COMPOSER_RULE.test(plainAt(up))) return null;
+        const parts = [m[1].trim()];
+        let end = i;
+        let r = i + 1;
+        for (; r < linesArr.length && !COMPOSER_RULE.test(plainAt(r)); r++) {
+          if (r - i >= MAX_COMPOSER_ROWS) return null;
+          const t = plainAt(r).replace(/^│\s*|\s*│$/g, '').trim();
+          if (t) { parts.push(t); end = r; }
+        }
+        if (r >= linesArr.length) return null;
+        for (let k = r; k < linesArr.length; k++) if (!isChromeAt(k)) return null;
+        return { start: i, end, text: parts.filter(Boolean).join(' ') };
+      }
+      return null;
+    };
     let lastPromptIdx = -1;
     for (let i = linesArr.length - 1; i >= 0; i--) {
       const t = plainAt(i);
@@ -4452,6 +4489,14 @@
       if (composer) lastPromptIdx = i;
       break;
     }
+    // #3661 (PRR-B M1): with the server's composer reading, the WHOLE drawn
+    // composer box at the bottom of the read: its prompt row and every row a
+    // long suggestion or draft wraps onto, down to the box's lower rule, with
+    // nothing but chrome under that. The scan above stops at a wrapped row (it
+    // carries no prompt glyph), so a two-row suggestion was read as a user
+    // turn and its second row, with the footer, as the assistant's reply.
+    const composerBox = composerReading ? locateComposerBox() : null;
+    if (composerBox && lastPromptIdx < 0) lastPromptIdx = composerBox.start;
     // The usage notice's one place: the nearest line above the composer's
     // top rule.
     let usageNoticeIdx = -1;
@@ -4553,19 +4598,25 @@
       // a question: an empty composer makes it the CLI's suggestion, a draft
       // whose text matches is kept apart as unsent, and anything else (not
       // located, or a draft that does not match) is dropped.
-      if (prompt && !promptBlockedByIndent && composerReading && idx === lastPromptIdx && promptText
-        && insideComposerBox(idx) && !/^Ask Codex to do anything$/i.test(promptText)) {
+      // PRR-B M1: every row of the box, wrapped rows included, is the
+      // composer's; it is classified once, on its prompt row, from the text of
+      // all its rows together.
+      if (composerBox && composerBox.text && !/^Ask Codex to do anything$/i.test(composerBox.text)
+        && idx >= composerBox.start && idx <= composerBox.end) {
+        if (idx !== composerBox.start) return;
         flush();
         block = null;
+        const shown = composerBox.text;
         if (composerReading.state === 'empty') {
-          const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(promptText);
-          suggestedPrompt = (tryMatch ? tryMatch[1] : promptText).trim() || suggestedPrompt;
+          const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(shown);
+          suggestedPrompt = (tryMatch ? tryMatch[1] : shown).trim() || suggestedPrompt;
         } else if (composerReading.state === 'draft' && typeof composerReading.text === 'string' && squash(composerReading.text)) {
-          // The line can show more than was typed (a dim completion after the
-          // typed text) or less (a draft wrapped onto further rows).
-          const typed = squash(composerReading.text);
-          const shown = squash(promptText);
-          if (shown.startsWith(typed) || typed.startsWith(shown)) composerDraft = composerReading.text;
+          // The box can show more than was typed (a dim completion after the
+          // typed text), never other text. Compared without whitespace, since
+          // a row can wrap mid-word.
+          const flat = (t) => String(t).replace(/\s+/g, '');
+          const typed = flat(composerReading.text);
+          if (flat(shown).startsWith(typed) || typed.startsWith(flat(shown))) composerDraft = composerReading.text;
         }
         return;
       }
