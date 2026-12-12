@@ -845,6 +845,12 @@ describe('#3661: the boxed composer line is classified by the server\'s composer
     assert.equal(extractWrapped(['❯ commit and push  (Tab to accept)'], { state: 'empty', text: '' }).suggestedPrompt, 'commit and push');
   });
 
+  it('a quoted explicit suggestion followed by the accept hint loses both, quotes included (PRR-B R3 m1)', () => {
+    for (const box of ['❯ Suggested prompt: "deploy now" (Tab to accept)', '❯ Suggested prompt: “deploy now” (Tab to accept)', '❯ Next prompt: \'deploy now\'  ↵ send']) {
+      assert.equal(extractWrapped([box], { state: 'empty', text: '' }).suggestedPrompt, 'deploy now', box);
+    }
+  });
+
   it('a submitted wake in the scrollback never extends into the composer box under it', () => {
     const lines = ['❯ [TangleClaw Switchboard] You have 1 unread Medusa message(s): tc message read', '⏺ Read it. Should I reply?', '', RULE,
       '❯ [TangleClaw Switchboard] reply sent', '  and acked', RULE, '  P (main) | Sonnet 5 | 55% left'];

@@ -4553,9 +4553,12 @@
         const shown = composerBox.text;
         if (composerReading.state === 'empty') {
           // The CLI's own suggestion markers, if the box carries one, are
-          // not part of it.
-          const explicit = LIVE_SUGGESTION_PREFIX_RE.exec(shown);
-          const bare = (explicit ? explicit[1] : shown).replace(LIVE_SUGGESTION_HINT_RE, '').trim();
+          // not part of it. The trailing accept hint comes off first: the
+          // prefix pattern's optional closing quote must meet the end of the
+          // line, or a quoted suggestion keeps its closing quote.
+          const unhinted = shown.replace(LIVE_SUGGESTION_HINT_RE, '').trim();
+          const explicit = LIVE_SUGGESTION_PREFIX_RE.exec(unhinted);
+          const bare = (explicit ? explicit[1] : unhinted).trim();
           const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(bare);
           suggestedPrompt = (tryMatch ? tryMatch[1] : bare).trim() || suggestedPrompt;
         } else if (composerReading.state === 'draft' && typeof composerReading.text === 'string' && squash(composerReading.text)) {
