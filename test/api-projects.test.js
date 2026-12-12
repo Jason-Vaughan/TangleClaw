@@ -274,6 +274,7 @@ describe('api-projects', () => {
           { aider: { weakModel: 'x' } },
           { aider: JSON.parse('{"__proto__": {"polluted": true}}') },
           { aider: { apiBase: 'http://user:secret@monad:11434' } },
+          { aider: { apiBase: ' http://monad:11434 ' } },
           { aider: { numCtx: '65536' } },
           { aider: { editorEditFormat: 'whole' } },
           { aider: [] },
@@ -288,6 +289,21 @@ describe('api-projects', () => {
         }
         assert.deepEqual((await savedConfig()).rules.extensions.aider, before);
         assert.equal({}.polluted, undefined);
+      });
+
+      it('refuses a whitespace-padded apiBase with 400 and leaves the stored config unchanged (#3525)', async () => {
+        assert.equal((await request('PATCH', '/api/projects/api-test-project', {
+          rules: { extensions: { aider: AIDER } }
+        }, asOperator())).status, 200);
+        const before = await savedConfig();
+        for (const padded of [' http://monad:11434', 'http://monad:11434 ', ' http://monad:11434 ']) {
+          const { status, data } = await request('PATCH', '/api/projects/api-test-project', {
+            rules: { extensions: { aider: { apiBase: padded } } }
+          }, asOperator());
+          assert.equal(status, 400, JSON.stringify(padded));
+          assert.match(data.error, /must not have leading or trailing whitespace/);
+        }
+        assert.deepEqual(await savedConfig(), before);
       });
 
       it('refuses an edit format with no editor model before writing anything (PRR-A B1)', async () => {

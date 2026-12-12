@@ -361,6 +361,64 @@ describe('projects — create/read/update/delete', () => {
         }
       });
     });
+
+    describe('evalAuditMode default derivation (#3516)', () => {
+      // The default (and every engine `store.engines.get` can resolve, which
+      // is every engine createProject/attachProject can ever be given — an
+      // `openclaw:<connId>` id is validated through a DIFFERENT resolver and
+      // is refused here as "not found") cannot feed Eval Audit, so an
+      // unspecified `enabled` must now default to `false` rather than the
+      // old, always-`true` default that left such a project "stranded".
+      it('an unspecified evalAuditMode.enabled defaults to false for the (default) engine', async () => {
+        const result = projects.createProject({ name: 'eval-audit-default-create' });
+        assert.ok(result.project);
+        const cfg = projectConfigModule.load(result.project.path);
+        assert.equal(cfg.evalAuditMode.enabled, false);
+      });
+
+      it('an explicit evalAuditMode.enabled: false is still honored (unchanged from before)', async () => {
+        const result = projects.createProject({
+          name: 'eval-audit-explicit-false-create', evalAuditMode: { enabled: false }
+        });
+        assert.ok(result.project);
+        const cfg = projectConfigModule.load(result.project.path);
+        assert.equal(cfg.evalAuditMode.enabled, false);
+      });
+
+      it('an explicit evalAuditMode.enabled: true is still refused for an engine that cannot feed it (unchanged from before)', async () => {
+        const result = projects.createProject({
+          name: 'eval-audit-explicit-true-create', evalAuditMode: { enabled: true }
+        });
+        assert.equal(result.project, null);
+        assert.match(result.errors[0], /Cannot enable Eval Audit/);
+        assert.equal(store.projects.getByName('eval-audit-explicit-true-create'), null,
+          'the refused create never reached storage');
+      });
+
+      it('attachProject writing a brand-new project.json also defaults enabled to false', async () => {
+        const dirName = 'eval-audit-default-attach';
+        fs.mkdirSync(path.join(projectsDir, dirName));
+        const result = await projects.attachProject(dirName);
+        assert.ok(result.project);
+        const cfg = projectConfigModule.load(result.project.path);
+        assert.equal(cfg.evalAuditMode.enabled, false);
+      });
+
+      it('attachProject never touches an existing project.json\'s evalAuditMode, however it reads', async () => {
+        const dirName = 'eval-audit-preexisting-attach';
+        const dir = path.join(projectsDir, dirName);
+        fs.mkdirSync(path.join(dir, '.tangleclaw'), { recursive: true });
+        // A hand-edited file that already names `enabled: true` — attach must
+        // leave it exactly as it was, whatever this chunk's new default is.
+        fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'),
+          JSON.stringify({ engine: 'claude', evalAuditMode: { enabled: true, judgeModel: 'kept' } }));
+        const result = await projects.attachProject(dirName);
+        assert.ok(result.project);
+        const cfg = projectConfigModule.load(result.project.path);
+        assert.equal(cfg.evalAuditMode.enabled, true, 'the pre-existing value survives attach untouched');
+        assert.equal(cfg.evalAuditMode.judgeModel, 'kept');
+      });
+    });
   });
 
 
