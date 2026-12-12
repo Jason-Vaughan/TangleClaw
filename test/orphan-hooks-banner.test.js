@@ -88,7 +88,12 @@ describe('Dashboard orphan-hooks banner (#145, chunk 2)', () => {
       return { fns, state, ids, toasts, alerts, consoleErrors, loadProjectsCalls, confirmCalls };
     }
 
-    const DECLS = ['async function loadOrphanHooksInventory(', 'function renderOrphanHooksBanner(',
+    const DECLS = [
+      // #3655: loadOrphanHooksInventory now coalesces same-tab in-flight
+      // callers — a free function/variable reference this lift must
+      // supply too.
+      'const _inFlightByUrl', 'function coalesceInFlight(',
+      'async function loadOrphanHooksInventory(', 'function renderOrphanHooksBanner(',
       'async function repairAllOrphanHooks(', 'function showOrphanHooksDetails(', 'function wireOrphanHooksBanner('];
 
     it('renderOrphanHooksBanner hides on the null initial state (first-render does not throw)', () => {
@@ -235,7 +240,8 @@ describe('Dashboard orphan-hooks banner (#145, chunk 2)', () => {
     });
 
     it('loadProjects triggers loadOrphanHooksInventory (non-blocking on failure)', () => {
-      assert.match(js, /loadOrphanHooksInventory\(\)\.catch\(/);
+      // #3655: now threaded with the poll flag, not a bare call.
+      assert.match(js, /loadOrphanHooksInventory\(\{ poll \}\)\.catch\(/);
     });
   });
 });
