@@ -7850,30 +7850,53 @@
   };
 
   /**
+   * The exact default value `resolveLifecyclePolicy` (`lib/project-config.js`)
+   * substitutes for a threshold whenever that threshold's own
+   * `lifecyclePolicyProblem` check fails, OR the project's config never set
+   * it at all — in BOTH cases `sources[key]` reads `'invalid'`/`'default'`
+   * and the VALUE is always exactly this constant, never the caller-supplied
+   * one (the real server code: `out[key] = LIFECYCLE_POLICY_DEFAULTS[key]`
+   * on both the missing-key and the invalid-value branches). A row claiming
+   * `source: 'default'` or `source: 'invalid'` with any OTHER value is a
+   * combination the server itself cannot produce (#3629 PR 2, PRR-B R-Gate
+   * M1 on PR #3706, Round 5).
+   * @type {Object<string, number>}
+   */
+  const LIFECYCLE_POLICY_DEFAULTS = {
+    roleRefreshIntervalMinutes: 480,
+    lowContextRemainingPct: 12,
+    deferralMaxMinutes: 60
+  };
+
+  /**
    * Whether one `GET /api/tc/lifecycle/audit` project row is well-formed
    * enough to trust its numbers and overall shape (#3629 PR 2, Arc +
-   * PRR-B R-Gate M1 on PR #3706, Rounds 3-4). Deliberately does NOT check
-   * `fenceVerdict` or `policy.sources` values against their own enums —
-   * an unrecognized but well-shaped enum value fails closed per-field at
-   * render time ({@link lifecycleFenceVerdictText}, {@link lifecycleSourceLabel}),
-   * not by rejecting the whole audit over one drifted label. Every OTHER
-   * field in the row contract is required, not optional: an *absent*
-   * `name`/`policy.warnings`/`role` is exactly as malformed as a
-   * wrong-typed one — Round 2 treated `undefined` as "not provided,
-   * fine," which let an omitted `role` render as the affirmative "No
-   * active coordinator role" and an omitted `warnings` render as a
-   * healthy empty warning set, neither of which the server's own
-   * contract (which always returns both) can actually produce. Only an
-   * explicit server `null` means "no role"; `undefined` means the
+   * PRR-B R-Gate M1 on PR #3706, Rounds 3-5). Deliberately does NOT check
+   * `fenceVerdict` values against its own enum, or a `policy.sources` value
+   * OTHER than `'default'`/`'invalid'` — an unrecognized but well-shaped
+   * enum value fails closed per-field at render time ({@link lifecycleFenceVerdictText},
+   * {@link lifecycleSourceLabel}), not by rejecting the whole audit over
+   * one drifted label. Every OTHER field in the row contract is required,
+   * not optional: an *absent* `name`/`policy.warnings`/`role` is exactly
+   * as malformed as a wrong-typed one — Round 2 treated `undefined` as
+   * "not provided, fine," which let an omitted `role` render as the
+   * affirmative "No active coordinator role" and an omitted `warnings`
+   * render as a healthy empty warning set, neither of which the server's
+   * own contract (which always returns both) can actually produce. Only
+   * an explicit server `null` means "no role"; `undefined` means the
    * response is malformed. `projectId` and `role.authorityVersion` must
    * be positive safe integers, not just finite numbers (a fractional id
-   * is not a real one). Round 4: each threshold must also fall inside
-   * its own {@link LIFECYCLE_THRESHOLD_RANGES} — a value the server's own
+   * is not a real one). Round 4: each threshold must also fall inside its
+   * own {@link LIFECYCLE_THRESHOLD_RANGES} — a value the server's own
    * policy resolver could never have produced (e.g. `roleRefreshIntervalMinutes:
-   * 0`) is malformed regardless of what its `source` label claims. The
-   * caller fails the ENTIRE response closed to `unavailable` when any row
-   * fails this check — never a fabricated number, never a silently
-   * dropped row, never an absent field read as a benign default.
+   * 0`) is malformed regardless of what its `source` label claims. Round
+   * 5: when `sources[key]` is specifically `'default'` or `'invalid'`,
+   * the value must equal {@link LIFECYCLE_POLICY_DEFAULTS}`[key]` exactly
+   * — any other value paired with either of those two labels is a
+   * combination the server itself cannot produce. The caller fails the
+   * ENTIRE response closed to `unavailable` when any row fails this check
+   * — never a fabricated number, never a silently dropped row, never an
+   * absent field read as a benign default.
    * @param {*} entry
    * @returns {boolean}
    */
@@ -7888,6 +7911,17 @@
       return typeof policy[key] === 'number' && Number.isFinite(policy[key])
         && policy[key] >= range.min && policy[key] <= range.max;
     })) return false;
+    // Round 5 (PRR-B): `source: 'default'` or `source: 'invalid'` is only
+    // ever paired with the exact LIFECYCLE_POLICY_DEFAULTS value on the
+    // real server — a `sources` object other than a plain object is left
+    // to the per-field "unknown" render path, not rejected here.
+    const sources = policy.sources;
+    if (sources && typeof sources === 'object') {
+      if (!Object.keys(LIFECYCLE_THRESHOLD_RANGES).every((key) => {
+        const src = sources[key];
+        return (src !== 'default' && src !== 'invalid') || policy[key] === LIFECYCLE_POLICY_DEFAULTS[key];
+      })) return false;
+    }
     if (!(Array.isArray(policy.warnings) && policy.warnings.every((w) => typeof w === 'string'))) return false;
     if (typeof entry.fenceVerdict !== 'string') return false;
     if (typeof entry.remediationNeeded !== 'boolean') return false;
@@ -7907,16 +7941,17 @@
    * verdict, remediation flag and warnings, and active coordinator role
    * — or an explicit "no active coordinator role" when there is none.
    * Every server-originated string is escaped. An unrecognized
-   * `fenceVerdict` or policy-threshold source, a non-empty `warnings`
-   * list, or a fenced/unresolved verdict all fail closed to a forced
-   * remediation-needed display, regardless of what the server's own
-   * `remediationNeeded` flag said (PRR-B R-Gate M1 on PR #3706, Round 4:
-   * a row with real warnings but `remediationNeeded: false` must still
-   * visibly need remediation — the two are never allowed to disagree in
-   * the direction that reads as healthy). Callers only ever reach this
-   * with a row {@link lifecycleAuditRowWellFormed} has already passed —
-   * this function still never trusts enum VALUES, only the shape the
-   * caller already checked.
+   * `fenceVerdict`, an `'unknown'`/`'invalid'` policy-threshold source, a
+   * non-empty `warnings` list, or a fenced/unresolved verdict all fail
+   * closed to a forced remediation-needed display, regardless of what
+   * the server's own `remediationNeeded` flag said (PRR-B R-Gate M1 on
+   * PR #3706, Rounds 4-5: a row with real warnings, or any threshold the
+   * server itself could not apply, must still visibly need remediation
+   * — the two are never allowed to disagree in the direction that reads
+   * as healthy). Callers only ever reach this with a row
+   * {@link lifecycleAuditRowWellFormed} has already passed — this
+   * function still never trusts enum VALUES, only the shape the caller
+   * already checked.
    * @param {{projectId: number, name?: string, policy: object,
    *   fenceVerdict: ('fenced'|'not-fenced'|'unknown'), role: (object|null), remediationNeeded: boolean}} entry
    * @returns {string} HTML.
@@ -7927,9 +7962,12 @@
     const sources = policy.sources && typeof policy.sources === 'object' ? policy.sources : {};
     const verdict = e.fenceVerdict === 'fenced' || e.fenceVerdict === 'not-fenced' ? e.fenceVerdict : 'unknown';
     const thresholdKeys = ['roleRefreshIntervalMinutes', 'lowContextRemainingPct', 'deferralMaxMinutes'];
-    const hasUnknownSource = thresholdKeys.some((key) => lifecycleSourceLabel(sources[key]) === 'unknown');
+    const hasInvalidOrUnknownSource = thresholdKeys.some((key) => {
+      const label = lifecycleSourceLabel(sources[key]);
+      return label === 'unknown' || label === 'invalid';
+    });
     const warnings = Array.isArray(policy.warnings) ? policy.warnings : [];
-    const remediationNeeded = Boolean(e.remediationNeeded) || verdict !== 'not-fenced' || hasUnknownSource || warnings.length > 0;
+    const remediationNeeded = Boolean(e.remediationNeeded) || verdict !== 'not-fenced' || hasInvalidOrUnknownSource || warnings.length > 0;
     const roleLine = e.role && typeof e.role === 'object'
       ? `Coordinator role: ${String(e.role.role)} (roleId ${String(e.role.roleId)}, authorityVersion ${String(e.role.authorityVersion)})`
       : 'No active coordinator role';

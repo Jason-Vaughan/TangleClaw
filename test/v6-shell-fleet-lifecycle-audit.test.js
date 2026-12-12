@@ -17,17 +17,25 @@ const assert = require('node:assert/strict');
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { loadV6Shell, makeFakeWindow, mountShell } = require('./helpers/v6-shell');
 
+/**
+ * The server's own authoritative defaults (`lib/project-config.js`'s
+ * `LIFECYCLE_POLICY_DEFAULTS`) -- a `source: 'default'` row MUST carry
+ * exactly these values (Round 5, PRR-B), so the fixture below uses them
+ * verbatim rather than readable-but-impossible numbers.
+ */
+const REAL_DEFAULTS = { roleRefreshIntervalMinutes: 480, lowContextRemainingPct: 12, deferralMaxMinutes: 60 };
+
 /** @returns {{policy: object, fenceVerdict: string, role: null, remediationNeeded: boolean}} A well-formed audit entry. */
 function auditEntry(overrides) {
   return Object.assign({
     projectId: 10,
     name: 'TC-Lane-A',
     policy: {
-      roleRefreshIntervalMinutes: 60,
-      roleRefreshIntervalMs: 3600000,
-      lowContextRemainingPct: 15,
-      deferralMaxMinutes: 120,
-      deferralMaxMs: 7200000,
+      roleRefreshIntervalMinutes: REAL_DEFAULTS.roleRefreshIntervalMinutes,
+      roleRefreshIntervalMs: REAL_DEFAULTS.roleRefreshIntervalMinutes * 60000,
+      lowContextRemainingPct: REAL_DEFAULTS.lowContextRemainingPct,
+      deferralMaxMinutes: REAL_DEFAULTS.deferralMaxMinutes,
+      deferralMaxMs: REAL_DEFAULTS.deferralMaxMinutes * 60000,
       sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
       warnings: []
     },
@@ -85,9 +93,9 @@ describe('Fleet lifecycle audit — pure rendering (#3629 PR 2)', () => {
 
   it('a default-sourced row shows every threshold with its "default" source, no remediation banner', () => {
     const html = G.tcV6LifecycleAuditRowMarkup(auditEntry());
-    assert.match(html, /Role refresh interval: 60 min \(default\)/);
-    assert.match(html, /Low-context threshold: 15% \(default\)/);
-    assert.match(html, /Deferral max: 120 min \(default\)/);
+    assert.match(html, /Role refresh interval: 480 min \(default\)/);
+    assert.match(html, /Low-context threshold: 12% \(default\)/);
+    assert.match(html, /Deferral max: 60 min \(default\)/);
     assert.match(html, /Not fenced \(active policy; no current fence\)/);
     assert.doesNotMatch(html, /remediation needed/);
     assert.match(html, /No active coordinator role/);
@@ -293,12 +301,41 @@ describe('Fleet lifecycle audit — source-label and row validator (Arc R-Gate M
         const broken = Object.assign({}, policy, { [key]: bad });
         assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: broken })), false, `${key} = ${bad}`);
       }
-      // The exact boundary values are the genuinely healthy edge cases.
-      const atMin = Object.assign({}, policy, { [key]: min });
+      // The exact boundary values are the genuinely healthy edge cases --
+      // labeled 'lifecyclePolicy' (Round 5: a non-default value can only
+      // legitimately carry 'default'/'invalid' when it equals the real
+      // default exactly; min/max here is a project-configured value).
+      const sources = Object.assign({}, policy.sources, { [key]: 'lifecyclePolicy' });
+      const atMin = Object.assign({}, policy, { [key]: min, sources });
       assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: atMin })), true, `${key} at min (${min})`);
-      const atMax = Object.assign({}, policy, { [key]: max });
+      const atMax = Object.assign({}, policy, { [key]: max, sources });
       assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: atMax })), true, `${key} at max (${max})`);
     }
+  });
+
+  it('(Round 5, PRR-B) a "default" or "invalid" source paired with any value other than the exact real default fails closed', () => {
+    for (const src of ['default', 'invalid']) {
+      for (const [key, realDefault] of Object.entries(REAL_DEFAULTS)) {
+        const policy = auditEntry().policy;
+        // A non-default value (still in-range) claiming 'default'/'invalid' is impossible.
+        const wrongValue = Object.assign({}, policy, { [key]: realDefault === 480 ? 500 : realDefault + 1, sources: Object.assign({}, policy.sources, { [key]: src }) });
+        assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: wrongValue })), false, `${key} source=${src} wrong value`);
+        // The exact real default, correctly labeled, is the one genuinely healthy case.
+        const rightValue = Object.assign({}, policy, { [key]: realDefault, sources: Object.assign({}, policy.sources, { [key]: src }) });
+        assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: rightValue })), true, `${key} source=${src} exact default`);
+      }
+    }
+  });
+
+  it('(Round 5, PRR-B) "invalid" source forces "remediation needed" even with warnings: [] and remediationNeeded: false', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({
+      policy: Object.assign({}, auditEntry().policy, {
+        sources: { roleRefreshIntervalMinutes: 'invalid', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+        warnings: []
+      }),
+      remediationNeeded: false
+    }));
+    assert.match(html, /remediation needed/);
   });
 
   it('a missing or empty policy.sources object is still well-formed (the per-field fail-closed render handles it)', () => {
@@ -546,7 +583,7 @@ describe('Fleet lifecycle audit — controller behavior (#3629 PR 2)', () => {
       json: async () => ({
         projects: [auditEntry({
           policy: {
-            roleRefreshIntervalMinutes: 60, lowContextRemainingPct: 15, deferralMaxMinutes: 120,
+            roleRefreshIntervalMinutes: 60, lowContextRemainingPct: 12, deferralMaxMinutes: 60,
             sources: { roleRefreshIntervalMinutes: 'future-source', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
             warnings: []
           },
@@ -676,5 +713,34 @@ describe('Fleet lifecycle audit — controller behavior (#3629 PR 2)', () => {
     await flush();
     assert.match(root.innerHTML, /v6-lifecycle-audit-list/);
     assert.match(root.innerHTML, /remediation needed/);
+  });
+
+  it('(Round 5, PRR-B) a non-default value labeled source "default" fails the whole response closed', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({
+        projects: [auditEntry({ policy: Object.assign({}, auditEntry().policy, { roleRefreshIntervalMinutes: 30 }) })]
+      })
+    });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+  });
+
+  it('(Round 5, PRR-B) a non-default value labeled source "invalid" fails the whole response closed', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({
+        projects: [auditEntry({
+          policy: Object.assign({}, auditEntry().policy, {
+            deferralMaxMinutes: 90,
+            sources: Object.assign({}, auditEntry().policy.sources, { deferralMaxMinutes: 'invalid' })
+          })
+        })]
+      })
+    });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
   });
 });
