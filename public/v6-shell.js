@@ -7834,9 +7834,25 @@
   }
 
   /**
+   * The exact min/max a `lifecyclePolicy` threshold may hold, mirrored
+   * from the server's own authoritative validator (`lifecyclePolicyProblem`
+   * in `lib/project-config.js` — NOT `lib/coordinator-rotation.js`, which
+   * only reads the DEFAULT values, never the bounds). The server's own
+   * check is range-only (`Number.isFinite` + min/max), with no integer
+   * requirement, so this mirrors that exactly rather than inventing a
+   * stricter one (#3629 PR 2, PRR-B R-Gate M1 on PR #3706, Round 4).
+   * @type {Object<string, {min: number, max: number}>}
+   */
+  const LIFECYCLE_THRESHOLD_RANGES = {
+    roleRefreshIntervalMinutes: { min: 30, max: 10080 },
+    lowContextRemainingPct: { min: 1, max: 50 },
+    deferralMaxMinutes: { min: 5, max: 1440 }
+  };
+
+  /**
    * Whether one `GET /api/tc/lifecycle/audit` project row is well-formed
    * enough to trust its numbers and overall shape (#3629 PR 2, Arc +
-   * PRR-B R-Gate M1 on PR #3706, Round 3). Deliberately does NOT check
+   * PRR-B R-Gate M1 on PR #3706, Rounds 3-4). Deliberately does NOT check
    * `fenceVerdict` or `policy.sources` values against their own enums —
    * an unrecognized but well-shaped enum value fails closed per-field at
    * render time ({@link lifecycleFenceVerdictText}, {@link lifecycleSourceLabel}),
@@ -7851,10 +7867,13 @@
    * explicit server `null` means "no role"; `undefined` means the
    * response is malformed. `projectId` and `role.authorityVersion` must
    * be positive safe integers, not just finite numbers (a fractional id
-   * is not a real one). The caller fails the ENTIRE response closed to
-   * `unavailable` when any row fails this check — never a fabricated
-   * number, never a silently dropped row, never an absent field read as
-   * a benign default.
+   * is not a real one). Round 4: each threshold must also fall inside
+   * its own {@link LIFECYCLE_THRESHOLD_RANGES} — a value the server's own
+   * policy resolver could never have produced (e.g. `roleRefreshIntervalMinutes:
+   * 0`) is malformed regardless of what its `source` label claims. The
+   * caller fails the ENTIRE response closed to `unavailable` when any row
+   * fails this check — never a fabricated number, never a silently
+   * dropped row, never an absent field read as a benign default.
    * @param {*} entry
    * @returns {boolean}
    */
@@ -7864,8 +7883,11 @@
     if (typeof entry.name !== 'string' || entry.name.trim().length === 0) return false;
     const policy = entry.policy;
     if (!policy || typeof policy !== 'object') return false;
-    if (!['roleRefreshIntervalMinutes', 'lowContextRemainingPct', 'deferralMaxMinutes']
-      .every((key) => typeof policy[key] === 'number' && Number.isFinite(policy[key]))) return false;
+    if (!Object.keys(LIFECYCLE_THRESHOLD_RANGES).every((key) => {
+      const range = LIFECYCLE_THRESHOLD_RANGES[key];
+      return typeof policy[key] === 'number' && Number.isFinite(policy[key])
+        && policy[key] >= range.min && policy[key] <= range.max;
+    })) return false;
     if (!(Array.isArray(policy.warnings) && policy.warnings.every((w) => typeof w === 'string'))) return false;
     if (typeof entry.fenceVerdict !== 'string') return false;
     if (typeof entry.remediationNeeded !== 'boolean') return false;
@@ -7885,14 +7907,16 @@
    * verdict, remediation flag and warnings, and active coordinator role
    * — or an explicit "no active coordinator role" when there is none.
    * Every server-originated string is escaped. An unrecognized
-   * `fenceVerdict` or policy-threshold source fails closed to the
-   * "unknown" reading (never silently treated as healthy, and never a
-   * raw unvetted string rendered verbatim), and either fail-closed
-   * reading also forces remediation-needed, regardless of what the
-   * server's own `remediationNeeded` flag said. Callers only ever reach
-   * this with a row {@link lifecycleAuditRowWellFormed} has already
-   * passed — this function still never trusts enum VALUES, only the
-   * shape the caller already checked.
+   * `fenceVerdict` or policy-threshold source, a non-empty `warnings`
+   * list, or a fenced/unresolved verdict all fail closed to a forced
+   * remediation-needed display, regardless of what the server's own
+   * `remediationNeeded` flag said (PRR-B R-Gate M1 on PR #3706, Round 4:
+   * a row with real warnings but `remediationNeeded: false` must still
+   * visibly need remediation — the two are never allowed to disagree in
+   * the direction that reads as healthy). Callers only ever reach this
+   * with a row {@link lifecycleAuditRowWellFormed} has already passed —
+   * this function still never trusts enum VALUES, only the shape the
+   * caller already checked.
    * @param {{projectId: number, name?: string, policy: object,
    *   fenceVerdict: ('fenced'|'not-fenced'|'unknown'), role: (object|null), remediationNeeded: boolean}} entry
    * @returns {string} HTML.
@@ -7904,8 +7928,8 @@
     const verdict = e.fenceVerdict === 'fenced' || e.fenceVerdict === 'not-fenced' ? e.fenceVerdict : 'unknown';
     const thresholdKeys = ['roleRefreshIntervalMinutes', 'lowContextRemainingPct', 'deferralMaxMinutes'];
     const hasUnknownSource = thresholdKeys.some((key) => lifecycleSourceLabel(sources[key]) === 'unknown');
-    const remediationNeeded = Boolean(e.remediationNeeded) || verdict !== 'not-fenced' || hasUnknownSource;
     const warnings = Array.isArray(policy.warnings) ? policy.warnings : [];
+    const remediationNeeded = Boolean(e.remediationNeeded) || verdict !== 'not-fenced' || hasUnknownSource || warnings.length > 0;
     const roleLine = e.role && typeof e.role === 'object'
       ? `Coordinator role: ${String(e.role.role)} (roleId ${String(e.role.roleId)}, authorityVersion ${String(e.role.authorityVersion)})`
       : 'No active coordinator role';

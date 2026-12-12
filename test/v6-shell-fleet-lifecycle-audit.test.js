@@ -156,6 +156,19 @@ describe('Fleet lifecycle audit — pure rendering (#3629 PR 2)', () => {
     assert.match(html, /remediation needed/);
   });
 
+  it('(Round 4, PRR-B) non-empty warnings force "remediation needed" even when the server said remediationNeeded: false', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({
+      policy: {
+        roleRefreshIntervalMinutes: 60, lowContextRemainingPct: 15, deferralMaxMinutes: 120,
+        sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+        warnings: ['policy warning']
+      },
+      fenceVerdict: 'not-fenced',
+      remediationNeeded: false
+    }));
+    assert.match(html, /remediation needed/);
+  });
+
   it('fenced verdict renders "remediation needed" even when the server did not set the flag', () => {
     const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({ fenceVerdict: 'fenced', remediationNeeded: false }));
     assert.match(html, /Fenced \(blocking dispatch now\)/);
@@ -265,6 +278,26 @@ describe('Fleet lifecycle audit — source-label and row validator (Arc R-Gate M
       assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: asString })), false, `${key} as a string`);
       const infinite = Object.assign({}, policy, { [key]: Infinity });
       assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: infinite })), false, `${key} as Infinity`);
+    }
+  });
+
+  it('(Round 4, PRR-B) rejects a threshold outside its own authoritative range, even one labeled "default"', () => {
+    const ranges = {
+      roleRefreshIntervalMinutes: { min: 30, max: 10080 },
+      lowContextRemainingPct: { min: 1, max: 50 },
+      deferralMaxMinutes: { min: 5, max: 1440 }
+    };
+    for (const [key, { min, max }] of Object.entries(ranges)) {
+      const policy = auditEntry().policy;
+      for (const bad of [0, min - 1, max + 1, -1]) {
+        const broken = Object.assign({}, policy, { [key]: bad });
+        assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: broken })), false, `${key} = ${bad}`);
+      }
+      // The exact boundary values are the genuinely healthy edge cases.
+      const atMin = Object.assign({}, policy, { [key]: min });
+      assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: atMin })), true, `${key} at min (${min})`);
+      const atMax = Object.assign({}, policy, { [key]: max });
+      assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: atMax })), true, `${key} at max (${max})`);
     }
   });
 
@@ -590,5 +623,58 @@ describe('Fleet lifecycle audit — controller behavior (#3629 PR 2)', () => {
     const { root: rootB } = mount(fetchImplB);
     await flush();
     assert.match(rootB.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+  });
+
+  it('(Round 4, PRR-B) an out-of-range threshold (e.g. roleRefreshIntervalMinutes: 0 with source "default") fails the whole response closed', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({
+        projects: [auditEntry({
+          policy: {
+            roleRefreshIntervalMinutes: 0, lowContextRemainingPct: 15, deferralMaxMinutes: 120,
+            sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+            warnings: []
+          }
+        })]
+      })
+    });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+    assert.doesNotMatch(root.innerHTML, /0 min \(default\)/);
+  });
+
+  it('(Round 4, PRR-B) a threshold above its max, or below its min, each fails the whole response closed', async () => {
+    const fetchImplHigh = async () => ({
+      ok: true,
+      json: async () => ({ projects: [auditEntry({ policy: Object.assign({}, auditEntry().policy, { deferralMaxMinutes: 1441 }) })] })
+    });
+    const { root: rootHigh } = mount(fetchImplHigh);
+    await flush();
+    assert.match(rootHigh.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+
+    const fetchImplLow = async () => ({
+      ok: true,
+      json: async () => ({ projects: [auditEntry({ policy: Object.assign({}, auditEntry().policy, { lowContextRemainingPct: 0 }) })] })
+    });
+    const { root: rootLow } = mount(fetchImplLow);
+    await flush();
+    assert.match(rootLow.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+  });
+
+  it('(Round 4, PRR-B) non-empty warnings with remediationNeeded: false still render "remediation needed" live, through the full response path', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({
+        projects: [auditEntry({
+          policy: Object.assign({}, auditEntry().policy, { warnings: ['policy warning'] }),
+          remediationNeeded: false
+        })]
+      })
+    });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /v6-lifecycle-audit-list/);
+    assert.match(root.innerHTML, /remediation needed/);
   });
 });
