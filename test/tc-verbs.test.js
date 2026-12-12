@@ -341,6 +341,31 @@ describe('tc verb roster (lib/tc-verbs)', () => {
         assert.equal(auditLine, '  [m1] from ws-2: REDbelllink');
       });
 
+      it('with --audit, 8-bit C1 CSI/OSC sequences (U+009B, U+009D) and other bare C1 bytes are stripped too, not just 7-bit ESC-introduced ones', () => {
+        // Refs #3602 PRR-B Round 2 M2: a 7-bit-escape-only stripper lets a
+        // C1-introduced sequence (the single-byte alternative to `ESC [`/
+        // `ESC ]` some terminals also honor) survive verbatim. Mutation-
+        // verified against the Round 1 regex, which had no C1 branch at all.
+        const hostileCsi = `A\u009b31mRED\u009b0mZ`;
+        const outCsi = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'legacy', codecEnvelope: { humanAuditText: hostileCsi } }] }, { audit: true });
+        const csiLine = outCsi.split('\n').find((l) => l.startsWith('  [m1]'));
+        assert.equal(csiLine, '  [m1] from ws-2: AREDZ');
+
+        const hostileOsc = `A\u009d8;;http://evil\u0007linkZ`;
+        const outOsc = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'legacy', codecEnvelope: { humanAuditText: hostileOsc } }] }, { audit: true });
+        const oscLine = outOsc.split('\n').find((l) => l.startsWith('  [m1]'));
+        assert.equal(oscLine, '  [m1] from ws-2: AlinkZ');
+
+        // A bare, otherwise-unrecognized C1 byte on its own is still stripped.
+        const bareC1 = `before\u0085after`;
+        const outBare = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'legacy', codecEnvelope: { humanAuditText: bareC1 } }] }, { audit: true });
+        const bareLine = outBare.split('\n').find((l) => l.startsWith('  [m1]'));
+        assert.equal(bareLine, '  [m1] from ws-2: beforeafter');
+        for (const line of [csiLine, oscLine, bareLine]) {
+          for (const ch of line) assert.ok(ch.codePointAt(0) < 0x80 || ch.codePointAt(0) > 0x9f, `no C1 byte (U+0080-U+009F) may survive: ${line}`);
+        }
+      });
+
       it('end-to-end: tc message read --audit threads the flag through to renderInbox', async () => {
         const messageVerb = VERB_ROSTER.find((v) => v.id === 'message');
         const res = await messageVerb.run({
@@ -775,12 +800,39 @@ describe('tc verb roster (lib/tc-verbs)', () => {
         assert.match(res.stderr, /mutually exclusive/);
       });
 
-      it('invalid JSON in --canonical-json is refused before any network call, and the error never echoes the raw payload', async () => {
-        const secret = 'TOTALLY-NOT-VALID-JSON-but-should-never-appear-in-the-error';
+      it('invalid JSON in --canonical-json is refused before any network call, and the error never echoes the raw payload or a leading substring of it', async () => {
+        // Refs #3602 PRR-A/PRR-B/Arc Round 2 convergent M1: Node's own
+        // `JSON.parse` SyntaxError quotes a PREFIX of the invalid input
+        // (e.g. `Unexpected token 'S', "SUPERSECRE"... is not valid JSON`),
+        // not the whole string -- a test that only checks the FULL secret
+        // is absent passes even when that prefix leaked, which is exactly
+        // what let this ship on Round 1. Checked against a short leading
+        // substring too, mutation-verified against the prior `err.message`
+        // relay.
+        const secret = 'TOTALLY-SECRET-TOKEN-must-never-leak-anywhere-in-stderr';
         const res = await message.run({ ...noopCtx, argv: ['send', '--canonical-json', secret, 'ws-1', 'hi'] });
         assert.equal(res.code, 1);
         assert.match(res.stderr, /could not be parsed as JSON/);
-        assert.doesNotMatch(res.stderr, new RegExp(secret), 'the raw invalid text must never appear in the refusal');
+        assert.doesNotMatch(res.stderr, new RegExp(secret), 'the full raw invalid text must never appear in the refusal');
+        assert.doesNotMatch(res.stderr, /TOTALLY-SECRET/, 'not even a short leading prefix of the raw text may appear');
+      });
+
+      it('invalid JSON in --canonical-file is refused before any network call, and the error never echoes the file content or a leading substring of it', async () => {
+        const fsMod = require('node:fs');
+        const osMod = require('node:os');
+        const pathMod = require('node:path');
+        const secret = 'TOTALLY-SECRET-FILE-CONTENT-must-never-leak';
+        const file = pathMod.join(osMod.tmpdir(), `tc-canonical-bad-${Date.now()}.json`);
+        fsMod.writeFileSync(file, secret);
+        try {
+          const res = await message.run({ ...noopCtx, argv: ['send', '--canonical-file', file, 'ws-1', 'hi'] });
+          assert.equal(res.code, 1);
+          assert.match(res.stderr, /could not be parsed as JSON/);
+          assert.doesNotMatch(res.stderr, new RegExp(secret));
+          assert.doesNotMatch(res.stderr, /TOTALLY-SECRET/, 'not even a short leading prefix of the file content may appear');
+        } finally {
+          fsMod.rmSync(file, { force: true });
+        }
       });
 
       it('an oversized --canonical-json is refused locally before any network call', async () => {

@@ -300,6 +300,68 @@ describe('lib/medusa — send / roster (MED-2K9P Chunk 03)', () => {
       assert.deepEqual(bridge.received[0], bridge.received[1]);
     });
 
+    it('idempotency is payload-complete AT THE HUB BOUNDARY (Arc Round 2 m1): an identical structured retry replays, but the SAME key with a DIFFERENT codec/canonicalMessage conflicts', async () => {
+      // The shared `makeFakeBridge()` harness (test/helpers/medusa-test-harness.js,
+      // out of this car's frozen file scope) only fingerprints {to, message}
+      // for its own idempotency simulation -- it was never asked to model
+      // codec/profile/canonicalMessage, so it cannot prove this invariant on
+      // its own. A local `fetchImpl` here fingerprints the FULL structured
+      // payload instead, entirely within this test file's own scope, to
+      // prove TangleClaw's sendMessage path carries every structured field
+      // into what a real Hub's idempotency comparison would see -- not just
+      // the two legacy fields the shared harness checks.
+      const committed = new Map();
+      let nextId = 0;
+      const fetchImpl = async (url, opts) => {
+        const body = JSON.parse(opts.body);
+        const fingerprint = JSON.stringify({ to: body.to, message: body.message, codec: body.codec, profile: body.profile, canonicalMessage: body.canonicalMessage });
+        if (body.idempotencyKey) {
+          const prior = committed.get(body.idempotencyKey);
+          if (prior && prior.fingerprint !== fingerprint) {
+            return { ok: false, status: 409, json: async () => ({ error: 'idempotencyKey reused with different structured content', code: 'IDEMPOTENCY_KEY_CONFLICT' }) };
+          }
+          if (prior) return { ok: true, status: 200, json: async () => ({ success: true, status: 'received', id: prior.id, to: body.to }) };
+          const id = `fake-${++nextId}`;
+          committed.set(body.idempotencyKey, { fingerprint, id });
+          return { ok: true, status: 200, json: async () => ({ success: true, status: 'received', id, to: body.to }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ success: true, status: 'received', id: `fake-${++nextId}`, to: body.to }) };
+      };
+
+      const canonicalMessage = { kind: 'task.assign', issue: 3602 };
+      const first = await medusa.sendMessage({
+        sessionId: sid, to: 'live-ws', message: 'structured', codec: 'typed-cmd-v1', canonicalMessage,
+        idempotencyKey: 'ck-hub-full-1', codecsEnabled: true, fetchImpl
+      });
+      const replay = await medusa.sendMessage({
+        sessionId: sid, to: 'live-ws', message: 'structured', codec: 'typed-cmd-v1', canonicalMessage,
+        idempotencyKey: 'ck-hub-full-1', codecsEnabled: true, fetchImpl
+      });
+      assert.equal(replay.id, first.id, 'an identical structured retry replays the SAME id, never a second one');
+
+      await assert.rejects(
+        () => medusa.sendMessage({
+          sessionId: sid, to: 'live-ws', message: 'structured', codec: 'compact-json-v1', canonicalMessage,
+          idempotencyKey: 'ck-hub-full-1', codecsEnabled: true, fetchImpl
+        }),
+        (err) => {
+          assert.equal(err.code, 'IDEMPOTENCY_KEY_CONFLICT');
+          assert.equal(err.httpStatus, 409);
+          assert.equal(err.hubOutcome, 'conflict');
+          return true;
+        }
+      );
+
+      await assert.rejects(
+        () => medusa.sendMessage({
+          sessionId: sid, to: 'live-ws', message: 'structured', codec: 'typed-cmd-v1', canonicalMessage: { kind: 'task.assign', issue: 9999 },
+          idempotencyKey: 'ck-hub-full-1', codecsEnabled: true, fetchImpl
+        }),
+        (err) => { assert.equal(err.code, 'IDEMPOTENCY_KEY_CONFLICT'); return true; },
+        'a changed canonicalMessage under the same key conflicts too, not just a changed codec'
+      );
+    });
+
     it('no fallback resend: codec fields survive the EXISTING stale-handle retry unchanged, and a refusal never silently retries plaintext (Invariant 4)', async () => {
       // Reuses the real #1023 retarget mechanism (not a new one this car
       // added) as the one case where `sendMessage` legitimately attempts
