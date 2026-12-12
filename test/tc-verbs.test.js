@@ -366,6 +366,22 @@ describe('tc verb roster (lib/tc-verbs)', () => {
         }
       });
 
+      it('with --audit, a C1 OSC terminated by the 7-bit ST (ESC \\) does not lose its trailing text to a stripping-order bug (PRR-B Round 3 m1)', () => {
+        // Refs #3602 PRR-B Round 3 m1: applying the 7-bit ANSI regex BEFORE
+        // the C1 regex let it strip the `ESC \` terminator first, leaving
+        // the C1 regex's OSC alternative with no ESC left to stop at -- it
+        // then greedily consumed every character after it, including
+        // legitimate trailing text ("LINKZ"). Mutation-verified: this
+        // exact input reproduced "A" (not "ALINKZ") against Round 2's
+        // ANSI-before-C1 ordering (commit 11eecb3a33).
+        const hostile = `A\u009d8;;https://evil\x1b\\LINKZ`;
+        const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'legacy', codecEnvelope: { humanAuditText: hostile } }] }, { audit: true });
+        const line = out.split('\n').find((l) => l.startsWith('  [m1]'));
+        assert.equal(line, '  [m1] from ws-2: ALINKZ');
+        assert.doesNotMatch(line, /\x1b/);
+        for (const ch of line) assert.ok(ch.codePointAt(0) < 0x80 || ch.codePointAt(0) > 0x9f, `no C1 byte may survive: ${line}`);
+      });
+
       it('end-to-end: tc message read --audit threads the flag through to renderInbox', async () => {
         const messageVerb = VERB_ROSTER.find((v) => v.id === 'message');
         const res = await messageVerb.run({
