@@ -1367,6 +1367,23 @@ describe('sprint-wave-routes: createSprintWaveRouter', () => {
       assert.equal(report.staleReason, null);
     });
 
+    it('a malformed getPlatformVersion dep answer never reaches the serialized response -- dropped to null, never echoed verbatim (#3654 Round 3, Arc Gate 0 A-V6812-G0-LA-R4.1 M1)', async () => {
+      for (const malformed of ['unknown', 'not-a-version', '6.8', 'v6.8.6.1', '']) {
+        const router = createSprintWaveRouter({
+          getSprintDataForVersion: async () => ({ version: 'v6.8.6', cars: [], pullRequests: [] }),
+          getPlatformVersion: async () => malformed
+        });
+        const { req } = fakeReq('GET', '/api/sprint-reports/current');
+        const { res, status, json } = fakeRes();
+        await router.handle(req, res);
+        assert.equal(status(), 200);
+        const { report } = json();
+        assert.equal(report.platformVersion, null, `malformed value "${malformed}" leaked into the response`);
+        assert.equal(report.stale, false, malformed);
+        assert.equal(report.staleReason, null, malformed);
+      }
+    });
+
     it('an explicit version request never falls back to another version, even when it disagrees with the live platform (#3654 invariant 8)', async () => {
       const seen = [];
       const router = createSprintWaveRouter({
