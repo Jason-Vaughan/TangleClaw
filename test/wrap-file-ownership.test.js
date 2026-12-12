@@ -1584,3 +1584,193 @@ describe('#2076 session-files integration — auto-Leave for unattended wraps', 
       'split-rename blocks even when foreignPathDefault:leave is set');
   });
 });
+
+describe('#3688 commit.js integration — the SAME auto-leave rule applies at the commit step itself', () => {
+  // `commit.js` re-checks file ownership at its own post-flush classification
+  // (the comment right above `const decisions = ownership.sanitizeDecisions(...)`
+  // in `commit.js#run` explains why: "a file can turn up in between"). Before
+  // #3688, that re-check never applied the SAME auto-leave rule
+  // `session-files` already runs — a dirty-at-launch foreign path auto-left
+  // at `session-files` could still turn up foreign-undecided here and block
+  // an unattended wrap anyway, the real-world repro #3688 is filed on.
+
+  /**
+   * A repo where `shared.js` is dirty at launch and the session has since
+   * written `mine.js` — the minimal #3688 repro shape, same fixture file
+   * names `makeRepo()` above already seeds.
+   * @returns {Promise<{repo: string, scope: object}>}
+   */
+  async function dirtyAtLaunchScenario() {
+    const repo = makeRepo();
+    fs.writeFileSync(path.join(repo, 'shared.js'), 'operator wip\n');
+    const baseline = launchBaseline.capture(repo);
+    fs.writeFileSync(path.join(repo, 'mine.js'), 'session work\n');
+    return { repo, scope: await scopeFor(repo, baseline) };
+  }
+
+  it('auto:true auto-leaves a dirty-at-launch path at commit and leaves it uncommitted (#3688 repro)', async () => {
+    const { repo, scope } = await dirtyAtLaunchScenario();
+    const r = await runStep(commitStep, repo, scope, { auto: true });
+    assert.equal(r.status, 'done', `expected done, got ${r.status}: ${JSON.stringify(r.output && r.output.remediation)}`);
+    assert.deepEqual(r.output.autoLeft, ['shared.js']);
+    assert.deepEqual(git(repo, 'show', '--name-only', '--format=', 'HEAD').split('\n'), ['mine.js'],
+      'only the session\'s own file was committed');
+    assert.equal(fs.readFileSync(path.join(repo, 'shared.js'), 'utf8'), 'operator wip\n', 'untouched on disk');
+    assert.match(porcelain(repo), /^ M shared\.js$/m, 'still uncommitted, left out, not swept in');
+  });
+
+  it('keepSessionRunning:true and foreignPathDefault:"leave" reach the same auto-leave at commit', async () => {
+    for (const options of [{ keepSessionRunning: true }, { foreignPathDefault: 'leave' }]) {
+      const { repo, scope } = await dirtyAtLaunchScenario();
+      const r = await runStep(commitStep, repo, scope, options);
+      assert.equal(r.status, 'done', `${JSON.stringify(options)}: expected done`);
+      assert.deepEqual(r.output.autoLeft, ['shared.js'], JSON.stringify(options));
+    }
+  });
+
+  it('mixed dirty-at-launch + untracked-new blocks ONLY on the untracked-new path, and auto-leaves the launch-dirty one', async () => {
+    const repo = makeRepo();
+    fs.writeFileSync(path.join(repo, 'shared.js'), 'operator wip\n');
+    const baseline = launchBaseline.capture(repo);
+    fs.writeFileSync(path.join(repo, 'mine.js'), 'session work\n');
+    // A file that did not exist at launch and is not this session's own
+    // write — genuinely ambiguous, never eligible for auto-leave.
+    fs.writeFileSync(path.join(repo, 'surprise.js'), 'came from somewhere else\n');
+    const scope = await scopeFor(repo, baseline);
+    const r = await runStep(commitStep, repo, scope, { auto: true });
+    assert.equal(r.status, 'blocked', 'the genuinely ambiguous path still blocks');
+    assert.deepEqual(r.output.foreignPaths.map((f) => f.path), ['surprise.js'],
+      'only the untracked-new path is reported as blocking');
+    assert.deepEqual(r.output.autoLeft, ['shared.js'],
+      'the launch-dirty path is reported as auto-left even though the step as a whole blocked');
+    assert.equal(git(repo, 'status', '--porcelain', '--', 'shared.js', 'mine.js', 'surprise.js').split('\n').length, 3,
+      'nothing was committed yet -- the block happened before any git add/commit');
+  });
+
+  it('a dirty-at-launch SECRET match still blocks under auto, never auto-left', async () => {
+    const repo = makeRepo();
+    fs.writeFileSync(path.join(repo, '.env'), 'AWS_SECRET_ACCESS_KEY=abcd1234EXAMPLEKEYSECRETVALUEHERE\n');
+    const baseline = launchBaseline.capture(repo);
+    fs.writeFileSync(path.join(repo, 'mine.js'), 'session work\n');
+    const scope = await scopeFor(repo, baseline);
+    const r = await runStep(commitStep, repo, scope, { auto: true });
+    assert.equal(r.status, 'blocked', 'a secret match must still block under auto');
+    assert.equal(r.output.autoLeft, undefined, 'a secret-flagged path is never auto-left');
+    assert.ok(r.output.foreignPaths.some((f) => f.path === '.env'), 'the secret path is named in what is blocking');
+  });
+
+  it('auto:false does not auto-leave at commit (no regression)', async () => {
+    const { repo, scope } = await dirtyAtLaunchScenario();
+    const r = await runStep(commitStep, repo, scope, { auto: false });
+    assert.equal(r.status, 'blocked');
+    assert.equal(r.output.autoLeft, undefined);
+    assert.deepEqual(r.output.foreignPaths.map((f) => f.path), ['shared.js']);
+  });
+
+  it('reviewSessionFiles:true vetoes auto-leave at commit too (A466-G1, no regression)', async () => {
+    const { repo, scope } = await dirtyAtLaunchScenario();
+    const r = await runStep(commitStep, repo, scope, { auto: true, reviewSessionFiles: true });
+    assert.equal(r.status, 'blocked', 'reviewSessionFiles is an unconditional veto, even under auto');
+    assert.equal(r.output.autoLeft, undefined);
+  });
+
+  it('an explicit pathDecisions Include for a dirty-at-launch path wins over auto (no regression)', async () => {
+    const { repo, scope } = await dirtyAtLaunchScenario();
+    const r = await runStep(commitStep, repo, scope, { auto: true, pathDecisions: { 'shared.js': 'include' } });
+    assert.equal(r.status, 'done');
+    assert.equal(r.output.autoLeft, undefined, 'explicitly decided, not auto-left');
+    assert.deepEqual(git(repo, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['mine.js', 'shared.js']);
+  });
+
+  it('a split rename still blocks under auto at commit (A466-G3 invariant, no regression)', async () => {
+    const repo = makeRepo();
+    const baseline = launchBaseline.capture(repo);
+    git(repo, 'mv', 'shared.js', 'moved.js');
+    const scope = await scopeFor(repo, baseline);
+    const r = await runStep(commitStep, repo, scope, { auto: true, pathDecisions: { 'moved.js': 'leave' } });
+    assert.equal(r.status, 'blocked');
+    assert.ok(r.output.splitRenames && r.output.splitRenames.length > 0,
+      'a split rename blocks even when auto:true would otherwise auto-leave');
+  });
+
+  it('a merge in progress still blocks under auto, before any classification (repo-operation invariant, no regression)', async () => {
+    const repo = makeRepo();
+    git(repo, 'checkout', '-q', 'main');
+    fs.writeFileSync(path.join(repo, 'shared.js'), 'main side\n');
+    git(repo, 'commit', '-q', '-am', 'main change');
+    git(repo, 'checkout', '-q', 'feat/session');
+    fs.writeFileSync(path.join(repo, 'shared.js'), 'branch side\n');
+    git(repo, 'commit', '-q', '-am', 'branch change');
+    const scope = await scopeFor(repo, launchBaseline.capture(repo));
+    try { git(repo, 'merge', 'main'); } catch { /* conflict expected */ }
+    const head = git(repo, 'rev-parse', 'HEAD');
+    const r = await runStep(commitStep, repo, scope, { auto: true });
+    assert.equal(r.status, 'blocked');
+    assert.match(r.blockers[0], /merge is in progress/);
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), head, 'nothing committed');
+  });
+
+  it('a Retry after a mixed block proceeds cleanly, without sweeping the already auto-left path into the commit', async () => {
+    const repo = makeRepo();
+    fs.writeFileSync(path.join(repo, 'shared.js'), 'operator wip\n');
+    const baseline = launchBaseline.capture(repo);
+    fs.writeFileSync(path.join(repo, 'mine.js'), 'session work\n');
+    fs.writeFileSync(path.join(repo, 'surprise.js'), 'came from somewhere else\n');
+    const scope = await scopeFor(repo, baseline);
+    // The real pipeline carries ONE options object across the whole wrap and
+    // a Retry: the first call's auto-leave write-back and the operator's own
+    // decision from the first attempt must both still apply here.
+    const options = { auto: true };
+    const first = await runStep(commitStep, repo, scope, options);
+    assert.equal(first.status, 'blocked');
+    assert.deepEqual(first.output.autoLeft, ['shared.js']);
+    assert.equal(options.pathDecisions && options.pathDecisions['shared.js'], 'leave',
+      'auto-leave must have written back to options.pathDecisions for the retry to see');
+
+    // Retry: the operator answers the one genuinely ambiguous path.
+    options.pathDecisions = { ...options.pathDecisions, 'surprise.js': 'leave' };
+    const retry = await runStep(commitStep, repo, scope, options);
+    assert.equal(retry.status, 'done', `expected done on retry, got ${retry.status}: ${JSON.stringify(retry.output && retry.output.remediation)}`);
+    assert.deepEqual(git(repo, 'show', '--name-only', '--format=', 'HEAD').split('\n'), ['mine.js'],
+      'the retry commits only the session\'s own file -- neither the auto-left nor the newly-left path was swept in');
+    assert.equal(fs.readFileSync(path.join(repo, 'shared.js'), 'utf8'), 'operator wip\n');
+    assert.equal(fs.readFileSync(path.join(repo, 'surprise.js'), 'utf8'), 'came from somewhere else\n');
+    assert.match(porcelain(repo), /shared\.js/, 'auto-left path still uncommitted after the retry');
+    assert.match(porcelain(repo), /surprise\.js/, 'explicitly-left path still uncommitted after the retry');
+  });
+
+  it('a mixed dirty-at-launch + split-rename block still reports autoLeft (#3688, PRR-B Round 2 m1)', async () => {
+    const repo = makeRepo();
+    fs.writeFileSync(path.join(repo, 'shared.js'), 'operator wip\n');
+    const baseline = launchBaseline.capture(repo);
+    // A split rename: feature.js -> moved.js, with one half explicitly
+    // decided 'leave' -- the OTHER halt branch (splitRenames), which runs
+    // AFTER the auto-leave classification and the now-cleared undecided
+    // check, must still carry whatever auto-leave already applied.
+    git(repo, 'mv', 'feature.js', 'moved.js');
+    const scope = await scopeFor(repo, baseline);
+    const r = await runStep(commitStep, repo, scope, { auto: true, pathDecisions: { 'moved.js': 'leave' } });
+    assert.equal(r.status, 'blocked');
+    assert.ok(r.output.splitRenames && r.output.splitRenames.length > 0, 'the split rename itself still blocks');
+    assert.deepEqual(r.output.autoLeft, ['shared.js'],
+      'the split-rename block must still report the dirty-at-launch path auto mode already resolved');
+  });
+
+  it('the auto-left-only skipped return (nothing else to commit) still reports autoLeft (#3688, PRR-B Round 2 m1)', async () => {
+    const repo = makeRepo();
+    fs.writeFileSync(path.join(repo, 'shared.js'), 'operator wip\n');
+    const baseline = launchBaseline.capture(repo);
+    // No session write at all -- shared.js, auto-left, is the ONLY
+    // uncommitted path, so once it's left there is nothing to stage: the
+    // plain 'skipped' return (not `halt`-routed) that this exact finding
+    // named.
+    const scope = await scopeFor(repo, baseline);
+    const head = git(repo, 'rev-parse', 'HEAD');
+    const r = await runStep(commitStep, repo, scope, { auto: true });
+    assert.equal(r.status, 'skipped', `expected skipped, got ${r.status}`);
+    assert.deepEqual(r.output.autoLeft, ['shared.js'],
+      'the skip exists BECAUSE auto-leave resolved the only uncommitted file -- the audit trail must say so');
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), head, 'nothing committed');
+    assert.match(porcelain(repo), /^ M shared\.js$/m, 'still uncommitted, left out');
+  });
+});
