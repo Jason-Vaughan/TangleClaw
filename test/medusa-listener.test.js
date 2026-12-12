@@ -625,6 +625,106 @@ describe('MedusaListener', () => {
     l.stop();
   });
 
+  // Refs #3602 Phase 1, Arc Gate 0 A-V6812-G0-LA-R5 Invariant 6 — inbound
+  // compatibility: legacy `message` is always preserved; an optional
+  // `codecEnvelope` is sanitized, bounded, cloned/read-only, and kept
+  // nested, never merged into this envelope's own top-level fields; ack/
+  // unread/dedup identity stays the Hub's own `messageId`.
+  describe('inbound codecEnvelope (Refs #3602 Phase 1)', () => {
+    it('a valid, bounded codecEnvelope survives nested, alongside the untouched legacy message text', () => {
+      const { factory, sockets } = makeFactory();
+      const l = new MedusaListener({ workspaceId: 'ws-1', wsFactory: factory });
+      l.start();
+      sockets[0]._open();
+      sockets[0]._message({ type: 'registered', workspaceId: 'ws-1' });
+      const msg = {
+        id: 'm1', from: 'ws-2', to: 'ws-1', message: 'legacy text, unaffected',
+        codecEnvelope: { codec: 'typed-cmd-v1', schemaVersion: '1.0.0', wireText: '!v1 task.assign', humanAuditText: 'audit line' }
+      };
+      sockets[0]._message({ type: 'new_message', messageId: 'm1', message: msg });
+      const entry = l.inbox[0];
+      assert.equal(entry.message, 'legacy text, unaffected', 'the legacy message field is always preserved verbatim');
+      assert.deepEqual(entry.codecEnvelope, msg.codecEnvelope);
+      l.stop();
+    });
+
+    it('an oversized codecEnvelope is dropped entirely, but the legacy message still arrives and nothing crashes', () => {
+      const { factory, sockets } = makeFactory();
+      const l = new MedusaListener({ workspaceId: 'ws-1', wsFactory: factory });
+      l.start();
+      sockets[0]._open();
+      sockets[0]._message({ type: 'registered', workspaceId: 'ws-1' });
+      const msg = { id: 'm1', from: 'ws-2', to: 'ws-1', message: 'still arrives', codecEnvelope: { blob: 'x'.repeat(20000) } };
+      sockets[0]._message({ type: 'new_message', messageId: 'm1', message: msg });
+      const entry = l.inbox[0];
+      assert.equal(entry.message, 'still arrives');
+      assert.equal('codecEnvelope' in entry, false, 'an invalid envelope is dropped, not kept malformed');
+      l.stop();
+    });
+
+    it('a codecEnvelope with a real prototype-pollution key (via JSON.parse, not an object literal) is dropped', () => {
+      const { factory, sockets } = makeFactory();
+      const l = new MedusaListener({ workspaceId: 'ws-1', wsFactory: factory });
+      l.start();
+      sockets[0]._open();
+      sockets[0]._message({ type: 'registered', workspaceId: 'ws-1' });
+      const malicious = JSON.parse('{"__proto__": {"polluted": true}}');
+      const msg = { id: 'm1', from: 'ws-2', to: 'ws-1', message: 'legacy survives', codecEnvelope: malicious };
+      sockets[0]._message({ type: 'new_message', messageId: 'm1', message: msg });
+      const entry = l.inbox[0];
+      assert.equal(entry.message, 'legacy survives');
+      assert.equal('codecEnvelope' in entry, false);
+      assert.equal({}.polluted, undefined, 'Object.prototype itself must come out unpolluted');
+      l.stop();
+    });
+
+    it('the stored codecEnvelope is a frozen, read-only clone — mutation has no effect', () => {
+      const { factory, sockets } = makeFactory();
+      const l = new MedusaListener({ workspaceId: 'ws-1', wsFactory: factory });
+      l.start();
+      sockets[0]._open();
+      sockets[0]._message({ type: 'registered', workspaceId: 'ws-1' });
+      const original = { codec: 'typed-cmd-v1' };
+      const msg = { id: 'm1', from: 'ws-2', to: 'ws-1', message: 'x', codecEnvelope: original };
+      sockets[0]._message({ type: 'new_message', messageId: 'm1', message: msg });
+      const stored = l.inbox[0].codecEnvelope;
+      assert.notEqual(stored, original, 'stored as a clone, never the same reference the frame carried');
+      assert.ok(Object.isFrozen(stored));
+      assert.throws(() => { 'use strict'; stored.codec = 'tampered'; }, /read only|frozen|Cannot assign/);
+      assert.equal(stored.codec, 'typed-cmd-v1');
+      l.stop();
+    });
+
+    it('never merged into top-level fields: a codecEnvelope key never appears as a sibling of message/from/to', () => {
+      const { factory, sockets } = makeFactory();
+      const l = new MedusaListener({ workspaceId: 'ws-1', wsFactory: factory });
+      l.start();
+      sockets[0]._open();
+      sockets[0]._message({ type: 'registered', workspaceId: 'ws-1' });
+      const msg = { id: 'm1', from: 'ws-2', to: 'ws-1', message: 'x', codecEnvelope: { onlyInsideEnvelope: 'should-not-leak' } };
+      sockets[0]._message({ type: 'new_message', messageId: 'm1', message: msg });
+      const entry = l.inbox[0];
+      assert.equal('onlyInsideEnvelope' in entry, false, 'a codecEnvelope key must never be hoisted to the top level');
+      assert.equal(entry.codecEnvelope.onlyInsideEnvelope, 'should-not-leak', 'it still exists, just nested where it belongs');
+      l.stop();
+    });
+
+    it('ack/unread/dedup identity stays the Hub messageId regardless of codecEnvelope content: a duplicate messageId is still dropped', () => {
+      const { factory, sockets } = makeFactory();
+      const l = new MedusaListener({ workspaceId: 'ws-1', wsFactory: factory });
+      l.start();
+      sockets[0]._open();
+      sockets[0]._message({ type: 'registered', workspaceId: 'ws-1' });
+      sockets[0]._message({ type: 'new_message', messageId: 'dup', message: { id: 'dup', from: 'ws-2', to: 'ws-1', message: 'first', codecEnvelope: { codec: 'typed-cmd-v1' } } });
+      // Same messageId, a COMPLETELY DIFFERENT codecEnvelope -- dedup must
+      // still key on the envelope id, never on the codec content.
+      sockets[0]._message({ type: 'new_message', messageId: 'dup', message: { id: 'dup', from: 'ws-2', to: 'ws-1', message: 'second', codecEnvelope: { codec: 'compact-json-v1' } } });
+      assert.equal(l.inbox.length, 1, 'the second delivery under the same messageId is a dropped duplicate');
+      assert.equal(l.inbox[0].message, 'first');
+      l.stop();
+    });
+  });
+
   it('preserves FIFO order of a drained backlog', () => {
     const { factory, sockets } = makeFactory();
     const l = new MedusaListener({ workspaceId: 'ws-1', wsFactory: factory });

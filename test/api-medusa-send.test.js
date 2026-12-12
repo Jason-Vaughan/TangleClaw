@@ -188,6 +188,207 @@ describe('lib/medusa — send / roster (MED-2K9P Chunk 03)', () => {
     });
   });
 
+  // Refs #3602 Phase 1, Arc Gate 0 A-V6812-G0-LA-R5 — opt-in Medusa wire
+  // codecs: default off and core-enforced (Invariant 1), validated and
+  // bounded (Invariant 3), never silently stripped or retried without
+  // (Invariant 4), idempotency-payload-complete (Invariant 5), and legacy
+  // sends byte-for-byte unchanged (Invariant 8 — mutation-verified below:
+  // the flag-off and legacy-parity tests in this block are exactly what
+  // caught a first draft that defaulted the gate open).
+  describe('codec / profile / canonicalMessage (Refs #3602 Phase 1)', () => {
+    it('named while disabled fails closed BEFORE the Hub is ever reached — never silently stripped', async () => {
+      await assert.rejects(
+        () => medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'hi', codec: 'typed-cmd-v1' }),
+        (err) => { assert.equal(err.code, 'MEDUSA_CODECS_DISABLED'); assert.equal(err.httpStatus, 400); return true; }
+      );
+      assert.equal(bridge.received.length, 0, 'disabled: the Hub must never see this request at all');
+    });
+
+    it('profile named while disabled fails closed the same way as codec', async () => {
+      await assert.rejects(
+        () => medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'hi', profile: 'stateless-cli' }),
+        (err) => { assert.equal(err.code, 'MEDUSA_CODECS_DISABLED'); return true; }
+      );
+      assert.equal(bridge.received.length, 0);
+    });
+
+    it('canonicalMessage named while disabled fails closed the same way', async () => {
+      await assert.rejects(
+        () => medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'hi', canonicalMessage: { kind: 'task.assign' } }),
+        (err) => { assert.equal(err.code, 'MEDUSA_CODECS_DISABLED'); return true; }
+      );
+      assert.equal(bridge.received.length, 0);
+    });
+
+    it('naming none of the three is a no-op regardless of the opt-in flag — legacy body unchanged, mutation-verified', async () => {
+      // `codecsEnabled: true` with NOTHING named must produce the EXACT same
+      // body a plain legacy send does (line ~58 above): opting in, alone,
+      // must never add fields nobody asked for.
+      await medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'still plain', codecsEnabled: true });
+      assert.deepEqual(bridge.received[0], { to: 'live-ws', from: workspaceId, message: 'still plain' });
+    });
+
+    it('an unknown codec is refused with the exact allowlist, never reaching the Hub', async () => {
+      await assert.rejects(
+        () => medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'hi', codec: 'evil-codec-v9', codecsEnabled: true }),
+        (err) => { assert.equal(err.code, 'MEDUSA_CODEC_INVALID'); assert.equal(err.httpStatus, 400); return true; }
+      );
+      assert.equal(bridge.received.length, 0);
+    });
+
+    it('an unknown profile is refused the same way', async () => {
+      await assert.rejects(
+        () => medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'hi', profile: 'made-up-profile', codecsEnabled: true }),
+        (err) => { assert.equal(err.code, 'MEDUSA_PROFILE_INVALID'); return true; }
+      );
+      assert.equal(bridge.received.length, 0);
+    });
+
+    it('canonicalMessage over the byte ceiling is refused', async () => {
+      await assert.rejects(
+        () => medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'hi', canonicalMessage: { blob: 'x'.repeat(20000) }, codecsEnabled: true }),
+        (err) => { assert.equal(err.code, 'MEDUSA_CANONICAL_MESSAGE_INVALID'); return true; }
+      );
+      assert.equal(bridge.received.length, 0);
+    });
+
+    it('canonicalMessage nested deeper than the depth ceiling is refused', async () => {
+      let deep = { leaf: true };
+      for (let i = 0; i < 10; i++) deep = { nested: deep };
+      await assert.rejects(
+        () => medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'hi', canonicalMessage: deep, codecsEnabled: true }),
+        (err) => { assert.equal(err.code, 'MEDUSA_CANONICAL_MESSAGE_INVALID'); return true; }
+      );
+    });
+
+    it('canonicalMessage with a prototype-pollution-shaped key is refused, even via a real JSON.parse (not an object literal, which sets the prototype instead of a key)', async () => {
+      const malicious = JSON.parse('{"__proto__": {"polluted": true}}');
+      await assert.rejects(
+        () => medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'hi', canonicalMessage: malicious, codecsEnabled: true }),
+        (err) => { assert.equal(err.code, 'MEDUSA_CANONICAL_MESSAGE_INVALID'); assert.match(err.message, /forbidden key/); return true; }
+      );
+    });
+
+    it('a valid opt-in send carries codec/profile/canonicalMessage to the Hub verbatim, alongside the legacy fields', async () => {
+      const canonicalMessage = { kind: 'task.assign', issue: 3602, allowedFiles: ['lib/medusa.js'] };
+      const result = await medusa.sendMessage({
+        sessionId: sid, to: 'live-ws', message: 'structured send', codec: 'typed-cmd-v1', profile: 'stateless-cli', canonicalMessage, codecsEnabled: true
+      });
+      assert.equal(result.status, 'received');
+      assert.deepEqual(bridge.received[0], {
+        to: 'live-ws', from: workspaceId, message: 'structured send',
+        codec: 'typed-cmd-v1', profile: 'stateless-cli', canonicalMessage
+      });
+    });
+
+    it('the "auto" codec sentinel is accepted and forwarded verbatim — never resolved or downgraded locally (Invariant 4)', async () => {
+      await medusa.sendMessage({ sessionId: sid, to: 'live-ws', message: 'hi', codec: 'auto', codecsEnabled: true });
+      assert.equal(bridge.received[0].codec, 'auto');
+    });
+
+    it('idempotency is payload-complete: a resend under the SAME key carries the SAME codec fields, never stripped (Invariant 5)', async () => {
+      const canonicalMessage = { kind: 'chunk.receipt', pr: 3693 };
+      await medusa.sendMessage({
+        sessionId: sid, to: 'live-ws', message: 'receipt', codec: 'compact-json-v1', canonicalMessage,
+        idempotencyKey: 'ck-codec-1', codecsEnabled: true
+      });
+      await medusa.sendMessage({
+        sessionId: sid, to: 'live-ws', message: 'receipt', codec: 'compact-json-v1', canonicalMessage,
+        idempotencyKey: 'ck-codec-1', codecsEnabled: true
+      });
+      assert.equal(bridge.received.length, 2, 'the Hub\'s own idempotency comparison decides replay vs conflict; TC always resends the identical payload');
+      assert.deepEqual(bridge.received[0], bridge.received[1]);
+    });
+
+    it('idempotency is payload-complete AT THE HUB BOUNDARY (Arc Round 2 m1): an identical structured retry replays, but the SAME key with a DIFFERENT codec/canonicalMessage conflicts', async () => {
+      // The shared `makeFakeBridge()` harness (test/helpers/medusa-test-harness.js,
+      // out of this car's frozen file scope) only fingerprints {to, message}
+      // for its own idempotency simulation -- it was never asked to model
+      // codec/profile/canonicalMessage, so it cannot prove this invariant on
+      // its own. A local `fetchImpl` here fingerprints the FULL structured
+      // payload instead, entirely within this test file's own scope, to
+      // prove TangleClaw's sendMessage path carries every structured field
+      // into what a real Hub's idempotency comparison would see -- not just
+      // the two legacy fields the shared harness checks.
+      const committed = new Map();
+      let nextId = 0;
+      const fetchImpl = async (url, opts) => {
+        const body = JSON.parse(opts.body);
+        const fingerprint = JSON.stringify({ to: body.to, message: body.message, codec: body.codec, profile: body.profile, canonicalMessage: body.canonicalMessage });
+        if (body.idempotencyKey) {
+          const prior = committed.get(body.idempotencyKey);
+          if (prior && prior.fingerprint !== fingerprint) {
+            return { ok: false, status: 409, json: async () => ({ error: 'idempotencyKey reused with different structured content', code: 'IDEMPOTENCY_KEY_CONFLICT' }) };
+          }
+          if (prior) return { ok: true, status: 200, json: async () => ({ success: true, status: 'received', id: prior.id, to: body.to }) };
+          const id = `fake-${++nextId}`;
+          committed.set(body.idempotencyKey, { fingerprint, id });
+          return { ok: true, status: 200, json: async () => ({ success: true, status: 'received', id, to: body.to }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ success: true, status: 'received', id: `fake-${++nextId}`, to: body.to }) };
+      };
+
+      const canonicalMessage = { kind: 'task.assign', issue: 3602 };
+      const first = await medusa.sendMessage({
+        sessionId: sid, to: 'live-ws', message: 'structured', codec: 'typed-cmd-v1', canonicalMessage,
+        idempotencyKey: 'ck-hub-full-1', codecsEnabled: true, fetchImpl
+      });
+      const replay = await medusa.sendMessage({
+        sessionId: sid, to: 'live-ws', message: 'structured', codec: 'typed-cmd-v1', canonicalMessage,
+        idempotencyKey: 'ck-hub-full-1', codecsEnabled: true, fetchImpl
+      });
+      assert.equal(replay.id, first.id, 'an identical structured retry replays the SAME id, never a second one');
+
+      await assert.rejects(
+        () => medusa.sendMessage({
+          sessionId: sid, to: 'live-ws', message: 'structured', codec: 'compact-json-v1', canonicalMessage,
+          idempotencyKey: 'ck-hub-full-1', codecsEnabled: true, fetchImpl
+        }),
+        (err) => {
+          assert.equal(err.code, 'IDEMPOTENCY_KEY_CONFLICT');
+          assert.equal(err.httpStatus, 409);
+          assert.equal(err.hubOutcome, 'conflict');
+          return true;
+        }
+      );
+
+      await assert.rejects(
+        () => medusa.sendMessage({
+          sessionId: sid, to: 'live-ws', message: 'structured', codec: 'typed-cmd-v1', canonicalMessage: { kind: 'task.assign', issue: 9999 },
+          idempotencyKey: 'ck-hub-full-1', codecsEnabled: true, fetchImpl
+        }),
+        (err) => { assert.equal(err.code, 'IDEMPOTENCY_KEY_CONFLICT'); return true; },
+        'a changed canonicalMessage under the same key conflicts too, not just a changed codec'
+      );
+    });
+
+    it('no fallback resend: codec fields survive the EXISTING stale-handle retry unchanged, and a refusal never silently retries plaintext (Invariant 4)', async () => {
+      // Reuses the real #1023 retarget mechanism (not a new one this car
+      // added) as the one case where `sendMessage` legitimately attempts
+      // twice -- proving codec fields ride along on BOTH attempts, rather
+      // than being dropped on any retry path.
+      bridge.setRoster([{ id: 'tilt-v2-83811af0', name: 'TiLT v2', listener: { active: true }, connected: true }]);
+      const result = await medusa.sendMessage({
+        sessionId: sid, to: 'tilt-v2-ad17fc67', message: 'still here?', codec: 'typed-cmd-v1', codecsEnabled: true
+      });
+      assert.equal(result.status, 'received');
+      assert.deepEqual(bridge.received.map((r) => ({ to: r.to, codec: r.codec })), [
+        { to: 'tilt-v2-ad17fc67', codec: 'typed-cmd-v1' },
+        { to: 'tilt-v2-83811af0', codec: 'typed-cmd-v1' }
+      ]);
+    });
+
+    it('a plain refusal with codec fields named stays a refusal — no transparent retry stripping them to plain text', async () => {
+      await assert.rejects(
+        () => medusa.sendMessage({ sessionId: sid, to: 'ghost-ws', message: 'anyone?', codec: 'typed-cmd-v1', codecsEnabled: true }),
+        (err) => { assert.equal(err.code, 'SEND_REJECTED'); return true; }
+      );
+      // Every attempt the Bridge actually saw still named the codec -- none
+      // of them silently dropped to a plain/legacy body.
+      assert.ok(bridge.received.every((r) => r.codec === 'typed-cmd-v1'));
+    });
+  });
+
   it('roster returns other workspaces and excludes the calling session', async () => {
     bridge.setRoster([
       { id: 'live-ws', name: 'Live' },
