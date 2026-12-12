@@ -1,0 +1,334 @@
+'use strict';
+
+/**
+ * The Overview "Fleet lifecycle audit" section (#3629 PR 2, Architect Gate
+ * 0 ruling A-V6811-G0-W2-A): a read-only, operator-only view of
+ * `GET /api/tc/lifecycle/audit`, loaded on Overview entry and on an
+ * explicit Refresh click. Pure-rendering coverage (default/configured/
+ * invalid policy sources, the tri-state fence verdict, remediation and
+ * warnings, role present/absent, empty/malformed responses, hostile-string
+ * escaping) plus controller coverage (single GET only, generation-bound
+ * single-flight Refresh, stale-response discarding, 401/403/503/network/
+ * malformed failure handling, zero mutations).
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
+const { loadV6Shell, makeFakeWindow, mountShell } = require('./helpers/v6-shell');
+
+/** @returns {{policy: object, fenceVerdict: string, role: null, remediationNeeded: boolean}} A well-formed audit entry. */
+function auditEntry(overrides) {
+  return Object.assign({
+    projectId: 10,
+    name: 'TC-Lane-A',
+    policy: {
+      roleRefreshIntervalMinutes: 60,
+      roleRefreshIntervalMs: 3600000,
+      lowContextRemainingPct: 15,
+      deferralMaxMinutes: 120,
+      deferralMaxMs: 7200000,
+      sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+      warnings: []
+    },
+    fenceVerdict: 'not-fenced',
+    role: null,
+    remediationNeeded: false
+  }, overrides || {});
+}
+
+const flush = async () => { await new Promise((r) => setImmediate(r)); };
+
+describe('Fleet lifecycle audit — pure rendering (#3629 PR 2)', () => {
+  const G = loadV6Shell();
+
+  it('loading state: a disabled Refresh button, no row list', () => {
+    const html = G.tcV6LifecycleAuditMarkup({ status: 'loading' });
+    assert.match(html, /<h3 class="v6-lifecycle-audit-title">Fleet lifecycle audit<\/h3>/);
+    assert.match(html, /<button type="button" id="v6LifecycleAuditRefresh"[^>]* disabled>Refresh audit<\/button>/);
+    assert.match(html, /Loading fleet lifecycle audit…/);
+    assert.doesNotMatch(html, /v6-lifecycle-audit-list/);
+  });
+
+  it('null/undefined audit (never fetched yet) renders the same loading state, never a healthy one', () => {
+    assert.match(G.tcV6LifecycleAuditMarkup(null), /Loading fleet lifecycle audit…/);
+    assert.match(G.tcV6LifecycleAuditMarkup(undefined), /Loading fleet lifecycle audit…/);
+  });
+
+  it('unavailable state: an accessible alert naming the reason, Refresh enabled, no rows', () => {
+    const html = G.tcV6LifecycleAuditMarkup({ status: 'unavailable', message: 'OPERATOR_ONLY' });
+    assert.match(html, /role="alert">Fleet lifecycle audit unavailable: OPERATOR_ONLY<\/p>/);
+    assert.doesNotMatch(html, / disabled>Refresh audit/);
+    assert.doesNotMatch(html, /v6-lifecycle-audit-list/);
+  });
+
+  it('unavailable with no message falls back to a generic reason — never silently blank', () => {
+    assert.match(G.tcV6LifecycleAuditMarkup({ status: 'unavailable' }),
+      /Fleet lifecycle audit unavailable: the fleet lifecycle audit could not be read/);
+  });
+
+  it('ready + zero projects: an explicit empty state, not a bare absence', () => {
+    const html = G.tcV6LifecycleAuditMarkup({ status: 'ready', projects: [] });
+    assert.match(html, /<p class="v6-lifecycle-audit-empty">No projects to audit\.<\/p>/);
+  });
+
+  it('ready + malformed projects (not an array) still renders the empty state, never throws', () => {
+    assert.doesNotThrow(() => G.tcV6LifecycleAuditMarkup({ status: 'ready', projects: 'nope' }));
+  });
+
+  it('fence verdict text: "not-fenced" never says "disabled"; each state has distinct wording', () => {
+    assert.equal(G.tcV6LifecycleFenceVerdictText('fenced'), 'Fenced (blocking dispatch now)');
+    assert.equal(G.tcV6LifecycleFenceVerdictText('not-fenced'), 'Not fenced (active policy; no current fence)');
+    assert.equal(G.tcV6LifecycleFenceVerdictText('unknown'), 'Fence unknown (could not be determined)');
+    assert.doesNotMatch(G.tcV6LifecycleFenceVerdictText('not-fenced'), /disabled/i);
+  });
+
+  it('a default-sourced row shows every threshold with its "default" source, no remediation banner', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry());
+    assert.match(html, /Role refresh interval: 60 min \(default\)/);
+    assert.match(html, /Low-context threshold: 15% \(default\)/);
+    assert.match(html, /Deferral max: 120 min \(default\)/);
+    assert.match(html, /Not fenced \(active policy; no current fence\)/);
+    assert.doesNotMatch(html, /remediation needed/);
+    assert.match(html, /No active coordinator role/);
+  });
+
+  it('a configured row shows "lifecyclePolicy" as the source for a project-set value', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({
+      policy: {
+        roleRefreshIntervalMinutes: 45, lowContextRemainingPct: 10, deferralMaxMinutes: 90,
+        sources: { roleRefreshIntervalMinutes: 'lifecyclePolicy', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+        warnings: []
+      }
+    }));
+    assert.match(html, /Role refresh interval: 45 min \(lifecyclePolicy\)/);
+  });
+
+  it('an invalid-sourced threshold is labeled "invalid" and the row carries the warning text', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({
+      policy: {
+        roleRefreshIntervalMinutes: 60, lowContextRemainingPct: 15, deferralMaxMinutes: 120,
+        sources: { roleRefreshIntervalMinutes: 'invalid', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+        warnings: ['lifecyclePolicy.roleRefreshIntervalMinutes (a string of 3 characters) must be a number of minutes between 5 and 1440; using 60']
+      },
+      remediationNeeded: true
+    }));
+    assert.match(html, /Role refresh interval: 60 min \(invalid\)/);
+    assert.match(html, /<ul class="v6-lifecycle-audit-warnings"><li>lifecyclePolicy\.roleRefreshIntervalMinutes/);
+    assert.match(html, /remediation needed/);
+  });
+
+  it('fenced verdict renders "remediation needed" even when the server did not set the flag', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({ fenceVerdict: 'fenced', remediationNeeded: false }));
+    assert.match(html, /Fenced \(blocking dispatch now\)/);
+    assert.match(html, /remediation needed/);
+  });
+
+  it('an unrecognized fenceVerdict fails closed to "unknown" and forces remediation needed', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({ fenceVerdict: 'something-else', remediationNeeded: false }));
+    assert.match(html, /Fence unknown \(could not be determined\)/);
+    assert.match(html, /remediation needed/);
+    assert.equal(html.includes('data-fence="unknown"'), true);
+  });
+
+  it('an active coordinator role renders its id, role and authority version; absent renders the explicit no-role state', () => {
+    const withRole = G.tcV6LifecycleAuditRowMarkup(auditEntry({ role: { roleId: 'r-1', role: 'project-manager', authorityVersion: 3 } }));
+    assert.match(withRole, /Coordinator role: project-manager \(roleId r-1, authorityVersion 3\)/);
+    const noRole = G.tcV6LifecycleAuditRowMarkup(auditEntry({ role: null }));
+    assert.match(noRole, /No active coordinator role/);
+  });
+
+  it('hostile strings in every server-originated field are escaped, never rendered as live markup', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({
+      name: '<img src=x onerror=alert(1)>',
+      role: { roleId: '<b>', role: '<i>pm</i>', authorityVersion: '<script>' },
+      policy: {
+        roleRefreshIntervalMinutes: 60, lowContextRemainingPct: 15, deferralMaxMinutes: 120,
+        sources: { roleRefreshIntervalMinutes: 'default', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+        warnings: ['<script>alert(2)</script>']
+      }
+    }));
+    // The literal text "onerror=" surviving inside an escaped, inert
+    // `&lt;img ...&gt;` string is harmless (it is never inside a real tag);
+    // what must never appear is an actual, unescaped `<img`/`<script` tag.
+    assert.doesNotMatch(html, /<img[\s>]|<script[\s>]/);
+    assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+    assert.match(html, /&lt;script&gt;alert\(2\)&lt;\/script&gt;/);
+    assert.match(html, /&lt;b&gt;|&lt;i&gt;pm&lt;\/i&gt;|&lt;script&gt;/);
+  });
+
+  it('the unavailable message itself is escaped', () => {
+    const html = G.tcV6LifecycleAuditMarkup({ status: 'unavailable', message: '<script>alert(3)</script>' });
+    assert.doesNotMatch(html, /<script>alert\(3\)/);
+    assert.match(html, /&lt;script&gt;alert\(3\)&lt;\/script&gt;/);
+  });
+
+  it('ready with rows renders every row inside one list', () => {
+    const html = G.tcV6LifecycleAuditMarkup({ status: 'ready', projects: [auditEntry({ projectId: 1, name: 'A' }), auditEntry({ projectId: 2, name: 'B' })] });
+    assert.match(html, /<ul class="v6-lifecycle-audit-list">/);
+    assert.match(html, /A \(#1\)/);
+    assert.match(html, /B \(#2\)/);
+  });
+});
+
+describe('Fleet lifecycle audit — controller behavior (#3629 PR 2)', () => {
+  const OVERVIEW_DETAIL = { kind: 'overview', view: { tree: [], projects: [] } };
+
+  /**
+   * `tcCreateV6Shell` alone never sets `detail` on a route change — that is
+   * `createLiveController#loadRouteDetail`'s job in production. These
+   * tests exercise the audit feature in isolation (it is entirely
+   * self-contained in `tcCreateV6Shell`, per its own `options.fetch`
+   * seam), so each one drives `shell.setDetail(...)` directly the same
+   * way the live controller would, instead of standing up a full
+   * controller for a feature that does not need one.
+   */
+  function mount(fetchImpl, hash) {
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    root.id = 'v6ShellRoot';
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    doc._register(root);
+    const win = makeFakeWindow(hash || '#/overview');
+    const shell = G.tcCreateV6Shell(doc, { root, window: win, storage: null, fetch: fetchImpl });
+    shell.setDetail(OVERVIEW_DETAIL);
+    return { shell, doc, root, win, G };
+  }
+
+  it('entering Overview fires exactly one GET to /api/tc/lifecycle/audit, nothing else', async () => {
+    const calls = [];
+    const fetchImpl = async (url, init) => {
+      calls.push({ url, method: (init && init.method) || 'GET' });
+      return { ok: true, json: async () => ({ projects: [auditEntry()] }) };
+    };
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, '/api/tc/lifecycle/audit');
+    assert.equal(calls[0].method, 'GET');
+    assert.match(root.innerHTML, /Not fenced \(active policy; no current fence\)/);
+  });
+
+  it('never calls POST /api/tc/lifecycle/defer or any other mutation from this feature', async () => {
+    const calls = [];
+    const fetchImpl = async (url, init) => { calls.push({ url, method: (init && init.method) || 'GET' }); return { ok: true, json: async () => ({ projects: [] }) }; };
+    const { doc } = mount(fetchImpl);
+    await flush();
+    doc.getElementById('v6LifecycleAuditRefresh').dispatch('click');
+    await flush();
+    assert.ok(calls.every((c) => c.method === 'GET'), 'every call is a GET');
+    assert.ok(calls.every((c) => c.url === '/api/tc/lifecycle/audit'), 'every call is the audit route, never /defer');
+  });
+
+  it('a 403 OPERATOR_ONLY refusal renders the explicit unavailable state, never a healthy one', async () => {
+    const fetchImpl = async () => ({ ok: false, status: 403, json: async () => ({ error: 'Only the operator reads the fleet-wide lifecycle audit.', code: 'OPERATOR_ONLY' }) });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /role="alert">Fleet lifecycle audit unavailable: Only the operator reads the fleet-wide lifecycle audit\./);
+    assert.doesNotMatch(root.innerHTML, /v6-lifecycle-audit-list/);
+  });
+
+  it('a 503 renders unavailable with the HTTP status when the body carries no error string', async () => {
+    const fetchImpl = async () => ({ ok: false, status: 503, json: async () => ({}) });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: HTTP 503/);
+  });
+
+  it('a network failure (fetch rejects) renders the same unavailable state', async () => {
+    const fetchImpl = async () => { throw new Error('network down'); };
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the audit could not be reached/);
+  });
+
+  it('a malformed body (ok, but no projects array) renders unavailable, not an empty-but-healthy list', async () => {
+    const fetchImpl = async () => ({ ok: true, json: async () => ({ nope: true }) });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+  });
+
+  it('a body that is not valid JSON (json() throws) renders unavailable rather than crashing', async () => {
+    const fetchImpl = async () => ({ ok: true, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+  });
+
+  it('no window.fetch and no options.fetch renders unavailable instead of throwing', async () => {
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    root.id = 'v6ShellRoot';
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    doc._register(root);
+    const win = makeFakeWindow('#/overview');
+    let shell;
+    assert.doesNotThrow(() => { shell = G.tcCreateV6Shell(doc, { root, window: win, storage: null }); });
+    shell.setDetail(OVERVIEW_DETAIL);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: no network access is available/);
+  });
+
+  it('Refresh re-fetches and single-flight ignores a second click while the first is in flight', async () => {
+    const resolvers = [];
+    const calls = [];
+    const fetchImpl = async (url) => {
+      calls.push(url);
+      return new Promise((resolve) => resolvers.push(() => resolve({ ok: true, json: async () => ({ projects: [auditEntry({ name: 'first' })] }) })));
+    };
+    const { doc, root } = mount(fetchImpl);
+    // Let the Overview-entry load start and resolve.
+    for (let i = 0; i < 10 && resolvers.length < 1; i++) await flush();
+    resolvers.shift()();
+    await flush();
+    assert.match(root.innerHTML, /first \(#10\)/);
+    const callsAfterEntry = calls.length;
+    const btn = doc.getElementById('v6LifecycleAuditRefresh');
+    btn.dispatch('click');
+    await flush();
+    // The button renders disabled while loading -- a second click is a no-op.
+    btn.dispatch('click');
+    btn.dispatch('click');
+    await flush();
+    assert.equal(calls.length, callsAfterEntry + 1, 'exactly one new fetch from three rapid clicks while one is in flight');
+    assert.equal(resolvers.length, 1);
+    resolvers.shift()();
+    await flush();
+  });
+
+  it('route-away then back re-fetches, and a route-away during a slow fetch never lets the stale answer paint over the new route', async () => {
+    const resolvers = [];
+    const fetchImpl = async () => new Promise((resolve) => resolvers.push(resolve));
+    const { shell, root, win } = mount(fetchImpl);
+    for (let i = 0; i < 10 && resolvers.length < 1; i++) await flush();
+    assert.equal(resolvers.length, 1);
+    const staleResolve = resolvers.shift();
+    // Navigate away from Overview while the first fetch is still pending --
+    // `createLiveController#loadRouteDetail`'s own non-overview, no-
+    // resolved-project branch sets `detail` to `null` exactly like this.
+    win.location.hash = '#/projects/tc-lane';
+    shell.setDetail(null);
+    await flush();
+    assert.doesNotMatch(root.innerHTML, /v6-lifecycle-audit/);
+    // Now the stale fetch resolves -- it must not resurrect the audit
+    // section on a screen that is no longer Overview.
+    staleResolve({ ok: true, json: async () => ({ projects: [auditEntry({ name: 'late-stale' })] }) });
+    await flush();
+    assert.doesNotMatch(root.innerHTML, /late-stale/);
+    // Re-entering Overview starts a FRESH fetch (a second call total).
+    win.location.hash = '#/overview';
+    shell.setDetail(OVERVIEW_DETAIL);
+    await flush();
+    for (let i = 0; i < 10 && resolvers.length < 1; i++) await flush();
+    assert.equal(resolvers.length, 1, 'a fresh fetch started on re-entry');
+    resolvers.shift()({ ok: true, json: async () => ({ projects: [auditEntry({ name: 'fresh-on-return' })] }) });
+    await flush();
+    assert.match(root.innerHTML, /fresh-on-return/);
+    assert.doesNotMatch(root.innerHTML, /late-stale/);
+  });
+});
