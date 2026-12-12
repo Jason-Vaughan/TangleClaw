@@ -118,6 +118,44 @@ describe('Fleet lifecycle audit — pure rendering (#3629 PR 2)', () => {
     assert.match(html, /remediation needed/);
   });
 
+  it('an unrecognized source string (e.g. a future server value) fails closed to "unknown" and forces remediation, never passed through verbatim (Arc R-Gate M2)', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({
+      policy: {
+        roleRefreshIntervalMinutes: 60, lowContextRemainingPct: 15, deferralMaxMinutes: 120,
+        sources: { roleRefreshIntervalMinutes: 'future-source', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+        warnings: []
+      },
+      remediationNeeded: false
+    }));
+    assert.match(html, /Role refresh interval: 60 min \(unknown\)/);
+    assert.doesNotMatch(html, /future-source/);
+    assert.match(html, /remediation needed/);
+  });
+
+  it('a missing source for one threshold fails closed to "unknown" (never mislabeled "default") and forces remediation (Arc R-Gate M2)', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({
+      policy: {
+        roleRefreshIntervalMinutes: 60, lowContextRemainingPct: 15, deferralMaxMinutes: 120,
+        sources: { lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+        warnings: []
+      },
+      remediationNeeded: false
+    }));
+    assert.match(html, /Role refresh interval: 60 min \(unknown\)/);
+    assert.match(html, /remediation needed/);
+  });
+
+  it('a completely missing sources object fails every threshold closed to "unknown" and forces remediation (Arc R-Gate M2)', () => {
+    const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({
+      policy: { roleRefreshIntervalMinutes: 60, lowContextRemainingPct: 15, deferralMaxMinutes: 120, warnings: [] },
+      remediationNeeded: false
+    }));
+    assert.match(html, /Role refresh interval: 60 min \(unknown\)/);
+    assert.match(html, /Low-context threshold: 15% \(unknown\)/);
+    assert.match(html, /Deferral max: 120 min \(unknown\)/);
+    assert.match(html, /remediation needed/);
+  });
+
   it('fenced verdict renders "remediation needed" even when the server did not set the flag', () => {
     const html = G.tcV6LifecycleAuditRowMarkup(auditEntry({ fenceVerdict: 'fenced', remediationNeeded: false }));
     assert.match(html, /Fenced \(blocking dispatch now\)/);
@@ -168,6 +206,87 @@ describe('Fleet lifecycle audit — pure rendering (#3629 PR 2)', () => {
     assert.match(html, /<ul class="v6-lifecycle-audit-list">/);
     assert.match(html, /A \(#1\)/);
     assert.match(html, /B \(#2\)/);
+  });
+});
+
+describe('Fleet lifecycle audit — source-label and row validator (Arc R-Gate M2, #3629 PR 2)', () => {
+  const G = loadV6Shell();
+
+  it('lifecycleSourceLabel passes through exactly the 3 known values, fails closed to "unknown" for anything else', () => {
+    assert.equal(G.tcV6LifecycleSourceLabel('default'), 'default');
+    assert.equal(G.tcV6LifecycleSourceLabel('lifecyclePolicy'), 'lifecyclePolicy');
+    assert.equal(G.tcV6LifecycleSourceLabel('invalid'), 'invalid');
+    assert.equal(G.tcV6LifecycleSourceLabel('future-source'), 'unknown');
+    assert.equal(G.tcV6LifecycleSourceLabel(undefined), 'unknown');
+    assert.equal(G.tcV6LifecycleSourceLabel(null), 'unknown');
+    assert.equal(G.tcV6LifecycleSourceLabel(''), 'unknown');
+    assert.equal(G.tcV6LifecycleSourceLabel(42), 'unknown');
+  });
+
+  it('lifecycleAuditRowWellFormed accepts a fully well-shaped row, with or without a role', () => {
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry()), true);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: 'r-1', role: 'project-manager', authorityVersion: 3 } })), true);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: null })), true);
+    // An unrecognized fenceVerdict/source VALUE is still well-formed shape-wise
+    // -- those fail closed per-field at render time, not by rejecting the row.
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ fenceVerdict: 'something-else' })), true);
+  });
+
+  it('rejects a non-object entry, or one missing/mistyped projectId or name', () => {
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(null), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed('nope'), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ projectId: undefined })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ projectId: '10' })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ projectId: NaN })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ name: 42 })), false);
+  });
+
+  it('rejects a missing policy object entirely, or a policy that is not an object', () => {
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: undefined })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: 'nope' })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: null })), false);
+  });
+
+  it('rejects a policy missing any one of the 3 numeric thresholds, or carrying a non-finite one', () => {
+    for (const key of ['roleRefreshIntervalMinutes', 'lowContextRemainingPct', 'deferralMaxMinutes']) {
+      const policy = auditEntry().policy;
+      const broken = Object.assign({}, policy, { [key]: undefined });
+      assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: broken })), false, `missing ${key}`);
+      const asString = Object.assign({}, policy, { [key]: '60' });
+      assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: asString })), false, `${key} as a string`);
+      const infinite = Object.assign({}, policy, { [key]: Infinity });
+      assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: infinite })), false, `${key} as Infinity`);
+    }
+  });
+
+  it('a missing or empty policy.sources object is still well-formed (the per-field fail-closed render handles it)', () => {
+    const policy = auditEntry().policy;
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { sources: undefined }) })), true);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { sources: {} }) })), true);
+  });
+
+  it('rejects malformed warnings: present but not an array, or an array containing a non-string', () => {
+    const policy = auditEntry().policy;
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { warnings: 'nope' }) })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { warnings: [42] }) })), false);
+    // Absent entirely is fine -- the render path treats it as [].
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ policy: Object.assign({}, policy, { warnings: undefined }) })), true);
+  });
+
+  it('rejects a non-string fenceVerdict or a non-boolean remediationNeeded', () => {
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ fenceVerdict: 42 })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ fenceVerdict: null })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ remediationNeeded: 'true' })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ remediationNeeded: undefined })), false);
+  });
+
+  it('rejects a malformed role receipt: wrong shape, empty strings, or a non-numeric authorityVersion', () => {
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: 'nope' })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: {} })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: '', role: 'pm', authorityVersion: 1 } })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: 'r-1', role: '', authorityVersion: 1 } })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: 'r-1', role: 'pm', authorityVersion: '1' } })), false);
+    assert.equal(G.tcV6LifecycleAuditRowWellFormed(auditEntry({ role: { roleId: 'r-1', role: 'pm' } })), false);
   });
 });
 
@@ -330,5 +449,82 @@ describe('Fleet lifecycle audit — controller behavior (#3629 PR 2)', () => {
     await flush();
     assert.match(root.innerHTML, /fresh-on-return/);
     assert.doesNotMatch(root.innerHTML, /late-stale/);
+  });
+
+  it('(Arc R-Gate M1) a route change through the REAL hashchange path -- with no manual shell.setDetail(null) masking it -- still discards a stale in-flight response', async () => {
+    // Unlike the test above, `detail` is NEVER touched here: it stays
+    // whatever `mount()` set it to (Overview). This is the exact
+    // production race Arc's review named -- `render()` runs synchronously
+    // on the hashchange, ahead of the live controller's own async
+    // `setDetail(...)` call, so proving the discard holds even while
+    // `detail.kind` is STILL 'overview' is the real boundary to prove, not
+    // a weaker one where the test does the live controller's job for it.
+    const resolvers = [];
+    const fetchImpl = async () => new Promise((resolve) => resolvers.push(resolve));
+    const { root, win } = mount(fetchImpl);
+    for (let i = 0; i < 10 && resolvers.length < 1; i++) await flush();
+    assert.equal(resolvers.length, 1);
+    const staleResolve = resolvers.shift();
+    win.location.hash = '#/projects/tc-lane'; // no shell.setDetail(...) call at all
+    await flush();
+    staleResolve({ ok: true, json: async () => ({ projects: [auditEntry({ name: 'race-stale' })] }) });
+    await flush();
+    assert.doesNotMatch(root.innerHTML, /race-stale/, 'the stale response must never paint, even though detail.kind is still overview');
+  });
+
+  it('(Arc R-Gate M2) a row that fails structural validation (missing policy) fails the WHOLE response closed to unavailable, not just that row', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({ projects: [auditEntry(), { projectId: 2, fenceVerdict: 'not-fenced', remediationNeeded: false }] })
+    });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+    assert.doesNotMatch(root.innerHTML, /v6-lifecycle-audit-list/);
+  });
+
+  it('(Arc R-Gate M2) an otherwise well-formed row with an unknown source string renders READY, with that one row flagged -- not rejected wholesale', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({
+        projects: [auditEntry({
+          policy: {
+            roleRefreshIntervalMinutes: 60, lowContextRemainingPct: 15, deferralMaxMinutes: 120,
+            sources: { roleRefreshIntervalMinutes: 'future-source', lowContextRemainingPct: 'default', deferralMaxMinutes: 'default' },
+            warnings: []
+          },
+          remediationNeeded: false
+        })]
+      })
+    });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /v6-lifecycle-audit-list/);
+    assert.match(root.innerHTML, /Role refresh interval: 60 min \(unknown\)/);
+    assert.match(root.innerHTML, /remediation needed/);
+    // Scoped to the audit section specifically -- the shell's unrelated
+    // telemetry chip also contains the substring "unavailable" when no
+    // telemetry has been set, which a bare /unavailable/ would wrongly catch.
+    assert.doesNotMatch(root.innerHTML, /v6-lifecycle-audit-unavailable/);
+  });
+
+  it('(Arc R-Gate M2) a malformed role receipt on one row fails the whole response closed, never silently dropping just the role', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({ projects: [auditEntry({ role: { roleId: 'r-1', role: 'pm' } })] })
+    });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
+  });
+
+  it('(Arc R-Gate M2) malformed warnings (not an array) on one row fails the whole response closed', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      json: async () => ({ projects: [auditEntry({ policy: Object.assign({}, auditEntry().policy, { warnings: 'not-an-array' }) })] })
+    });
+    const { root } = mount(fetchImpl);
+    await flush();
+    assert.match(root.innerHTML, /Fleet lifecycle audit unavailable: the server returned a malformed audit response/);
   });
 });
