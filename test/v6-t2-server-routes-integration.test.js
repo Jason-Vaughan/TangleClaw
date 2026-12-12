@@ -9,6 +9,8 @@ const { DatabaseSync } = require('node:sqlite');
 const store = require('../lib/store');
 const { handleRequest, _v6PinnedLookup } = require('../server');
 const { bindProject } = require('./_shared-docs-callers');
+const { _reportFreshness } = require('../lib/native-sprint-tracker');
+const serverInfo = require('../lib/server-info');
 
 // v6 Train 2 (BRIDGE-2b, Car V60-T2-W2-ROUTES): live HTTP wiring for
 // lib/v6/b2-conversation-layer.js (#2982), lib/v6/b4-telemetry-header.js
@@ -1030,6 +1032,50 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       const res = await get('/api/sprint-reports/v0.0.1', { operator: false });
       assert.equal(res.statusCode, 404, res.body);
       assert.equal(json(res).code, 'NOT_FOUND');
+    });
+
+    // #3654 (Arc Gate 0 A-V6812-G0-LA-R4.1, M1): the ONLY way to prove
+    // server.js's live `sprintWaveDeps` actually wires `getPlatformVersion`
+    // into the router is to drive a real request through the real handler
+    // and read the real response -- a source-text/regex check of server.js
+    // could pass on code that never actually ran. Compares against
+    // `version.json`'s own real content, the same authoritative fallback
+    // `server.js#_getVersion()` reads when no live startup capture exists
+    // (true in this test process, which never calls `captureStartup()`).
+    it('GET /api/sprint-reports/current carries a real, non-fabricated platformVersion from the live server.js wiring (#3654)', async () => {
+      const diskVersion = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'version.json'), 'utf8')).version;
+      const res = await get('/api/sprint-reports/current', { operator: false });
+      assert.equal(res.statusCode, 200, res.body);
+      const { report } = json(res);
+      assert.equal(report.platformVersion, diskVersion);
+      // #3654 Round 3 (Arc m1 / PRR-B): (a) reportVersion is exactly report.version,
+      // never relabeled; (b) stale/staleReason match the pure comparator given
+      // the SAME two real inputs this request actually resolved -- computed
+      // from the live response's own report.version, not a hardcoded literal,
+      // since this repo's real sprint data (what report.version resolves to)
+      // moves forward over time and a hardcoded expectation would go stale
+      // exactly the way a hardcoded timestamp fixture does.
+      assert.equal(report.reportVersion, report.version);
+      const expected = _reportFreshness(report.version, diskVersion);
+      assert.equal(report.stale, expected.stale);
+      assert.equal(report.staleReason, expected.staleReason);
+    });
+
+    it('GET /api/sprint-reports/current: the captured process-running version wins over an ahead version.json on disk (#3654 Round 3, Arc m1)', async () => {
+      const original = serverInfo.getRunningVersion;
+      serverInfo.getRunningVersion = () => 'v99.99.99';
+      try {
+        const res = await get('/api/sprint-reports/current', { operator: false });
+        assert.equal(res.statusCode, 200, res.body);
+        const { report } = json(res);
+        // `_getVersion()` checks `serverInfo.getRunningVersion()` FIRST and
+        // returns immediately when it is truthy -- version.json on disk (a
+        // real, much older `6.8.10`) is never even read in this path, so the
+        // response must reflect the captured value, not the disk one.
+        assert.equal(report.platformVersion, 'v99.99.99');
+      } finally {
+        serverInfo.getRunningVersion = original;
+      }
     });
 
     it('GET /api/sprint-reports/:version refuses a malformed version 400 (#3087)', async () => {
