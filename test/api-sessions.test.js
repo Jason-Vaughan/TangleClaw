@@ -1059,7 +1059,10 @@ describe('api-sessions', () => {
       }
     });
 
-    it('a delegated coordinator is still refused a /clear while the target lane is NOT safe-to-clear (busy)', async () => {
+    // #3687: an AUTHORIZED coordinator whose target is busy is told the lane
+    // is not ready yet (a retryable 409 naming its state), not refused as if
+    // it had no permission.
+    it('a delegated coordinator gets a retryable 409 TARGET_NOT_SAFE_TO_CLEAR while the target lane is busy', async () => {
       const pm = newProject('pm-2824b');
       const target = newProject('target-2824b');
       const pmBound = bindProject(pm);
@@ -1070,8 +1073,12 @@ describe('api-sessions', () => {
       try {
         const res = await request(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/command`,
           { command: '/clear', startupIntervention: true }, pmBound.headers);
-        assert.equal(res.status, 403);
-        assert.equal(res.body.code, 'SLASH_COMMAND_OPERATOR_ONLY');
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'TARGET_NOT_SAFE_TO_CLEAR');
+        assert.equal(res.body.workloadState, 'WORKING');
+        assert.equal(res.body.clearance, 'do-not-clear');
+        assert.equal(res.body.engineState, 'busy');
+        assert.equal(res.body.retryable, true);
       } finally {
         serverModule._activityObserver.get = real;
         store.sessions.kill(pmBound.sessionId, 'test cleanup');
@@ -1140,6 +1147,304 @@ describe('api-sessions', () => {
         store.sessions.kill(pmBound.sessionId, 'test cleanup');
         store.sessions.kill(targetBound.sessionId, 'test cleanup');
       }
+    });
+
+    // #3687 + #3707 item 1: WHO may clear is decided before, and apart from,
+    // whether the target is ready. An authorized caller with a target not
+    // ready yet gets a retryable 409 naming the lane's composed state; anyone
+    // without the authority, and any slash command but an exact `/clear`,
+    // gets the same 403 whatever the target's state, so it is no oracle.
+    describe('authority before readiness: retryable 409 TARGET_NOT_SAFE_TO_CLEAR (#3687) and Project Master /clear (#3707)', () => {
+      const master = require('../lib/master');
+      const masterAuthority = require('../lib/master-authority');
+      const sessionsMod = require('../lib/sessions');
+      const MASTER_LAUNCH = 'master-3707-launch';
+      const MASTER_TOKEN = 'tok-3707-master-secret';
+
+      /**
+       * Post a workload receipt for `bound` and stub the activity observer.
+       * @param {object} bound - From `bindProject`
+       * @param {{state: string, clearance: string, wait?: string}} receipt
+       * @param {string} activity - The observer's engine activity
+       * @returns {Promise<Function>} Restores the observer
+       */
+      async function setLane(bound, receipt, activity) {
+        const res = await request(server, 'POST', '/api/tc/workload',
+          Object.assign({ schema: 'tc.workload/1', summary: 'test lane' }, receipt),
+          { ...bound.headers, 'x-tangleclaw-cli': 'tc', 'x-tangleclaw-verb': 'workload.set' });
+        assert.equal(res.status, 201, JSON.stringify(res.body));
+        const real = serverModule._activityObserver.get;
+        serverModule._activityObserver.get = () => ({ activity, reason: 'test', observedAt: null, ageSeconds: 0 });
+        return () => { serverModule._activityObserver.get = real; };
+      }
+
+      /**
+       * Capture what the route would type into the target pane.
+       * @returns {{injected: object[], restore: Function}}
+       */
+      function captureInject() {
+        const real = sessionsMod.injectCommand;
+        const injected = [];
+        sessionsMod.injectCommand = (name, command, options) => { injected.push({ name, command, options }); return { ok: true, error: null }; };
+        return { injected, restore: () => { sessionsMod.injectCommand = real; } };
+      }
+
+      /**
+       * Give the install a live, read-write Project Master: an enabled API
+       * token and an operator-recorded write grant, through the real
+       * `masterAuthority` (nothing about its verdict is stubbed), and a live
+       * Master launch id for `resolveAccess` to bind.
+       * @param {string} [accessLevel] - `write` (default) or `read-only`
+       * @returns {{generation: number, headers: Function, restore: Function}}
+       */
+      function liveMaster(accessLevel = 'write') {
+        const saved = JSON.parse(JSON.stringify(store.config.load()));
+        const cfg = store.config.load();
+        cfg.master = Object.assign({}, cfg.master, { apiTokenEnabled: true, apiToken: MASTER_TOKEN });
+        const next = masterAuthority.applyOperatorAuthorityChange(cfg, { accessLevel, actor: 'test-operator-3707' });
+        store.config.save(cfg);
+        const realLaunch = master.liveMasterLaunchId;
+        master.liveMasterLaunchId = () => ({ launchId: MASTER_LAUNCH, answered: true, cause: null });
+        const headers = (over = {}) => {
+          const h = {
+            'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_LAUNCH,
+            authorization: `Bearer ${MASTER_TOKEN}`, 'x-tangleclaw-authority-generation': String(next.generation)
+          };
+          for (const [k, v] of Object.entries(over)) { if (v === undefined) delete h[k]; else h[k] = v; }
+          return h;
+        };
+        return {
+          generation: next.generation,
+          headers,
+          restore: () => { master.liveMasterLaunchId = realLaunch; store.config.save(saved); }
+        };
+      }
+
+      /**
+       * POST a command to `target` as `headers`.
+       * @param {object} target - Project row
+       * @param {string} command
+       * @param {object} headers
+       * @returns {Promise<{status: number, body: object}>}
+       */
+      const send = (target, command, headers) => request(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/command`,
+        { command, startupIntervention: true }, headers);
+
+      // ── delegated coordinator ──
+
+      for (const [label, receipt, activity, want] of [
+        ['still settling (complete/safe-to-clear, engine not at rest)', { state: 'complete', clearance: 'safe-to-clear' }, 'not-at-rest',
+          { workloadState: 'COMPLETE_NOT_CLEAR', engineState: 'not-at-rest' }],
+        ['working', { state: 'working', clearance: 'do-not-clear' }, 'at-rest', { workloadState: 'WORKING', clearance: 'do-not-clear' }],
+        ['do-not-clear', { state: 'complete', clearance: 'do-not-clear' }, 'at-rest', { workloadState: 'COMPLETE_NOT_CLEAR', clearance: 'do-not-clear' }],
+        ['WAITING + safe-to-clear (a coordinator still needs AVAILABLE)', { state: 'waiting-external', clearance: 'safe-to-clear', wait: 'review' }, 'at-rest',
+          { workloadState: 'WAITING', clearance: 'safe-to-clear' }]
+      ]) {
+        it(`a delegated coordinator gets 409 TARGET_NOT_SAFE_TO_CLEAR with the composed state when the target is ${label}`, async () => {
+          const pm = newProject('pm-3687');
+          const target = newProject('target-3687');
+          const pmBound = bindProject(pm);
+          const targetBound = bindProject(target);
+          await grantLifecycleAuthority(target, pm);
+          const restore = await setLane(targetBound, receipt, activity);
+          const cap = captureInject();
+          try {
+            const res = await send(target, '/clear', pmBound.headers);
+            assert.equal(res.status, 409, JSON.stringify(res.body));
+            assert.equal(res.body.code, 'TARGET_NOT_SAFE_TO_CLEAR');
+            for (const [k, v] of Object.entries(want)) assert.equal(res.body[k], v, k);
+            assert.equal(res.body.retryable, true);
+            assert.ok(Array.isArray(res.body.reasons));
+            assert.equal(cap.injected.length, 0, 'nothing is typed onto a lane that is not ready');
+          } finally {
+            cap.restore();
+            restore();
+            store.sessions.kill(pmBound.sessionId, 'test cleanup');
+            store.sessions.kill(targetBound.sessionId, 'test cleanup');
+          }
+        });
+      }
+
+      it('a delegated coordinator /clear on an AVAILABLE/safe-to-clear target is typed, unstamped, and answers 200', async () => {
+        const pm = newProject('pm-3687ok');
+        const target = newProject('target-3687ok');
+        const pmBound = bindProject(pm);
+        const targetBound = bindProject(target);
+        await grantLifecycleAuthority(target, pm);
+        const restore = await setLane(targetBound, { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest');
+        const cap = captureInject();
+        try {
+          const res = await send(target, '/clear', pmBound.headers);
+          assert.equal(res.status, 200, JSON.stringify(res.body));
+          assert.deepEqual(cap.injected.map((i) => [i.command, i.options.serverPrefix]), [['/clear', null]]);
+        } finally {
+          cap.restore();
+          restore();
+          store.sessions.kill(pmBound.sessionId, 'test cleanup');
+          store.sessions.kill(targetBound.sessionId, 'test cleanup');
+        }
+      });
+
+      for (const [laneLabel, receipt, activity] of [
+        ['busy', { state: 'working', clearance: 'do-not-clear' }, 'busy'],
+        ['safe-to-clear', { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest']
+      ]) {
+        it(`an unprivileged sibling, and an authorized coordinator's non-/clear slash command, both get 403 on a ${laneLabel} target (no readiness oracle)`, async () => {
+          const pm = newProject('pm-3687n');
+          const sibling = newProject('sib-3687n');
+          const target = newProject('target-3687n');
+          const pmBound = bindProject(pm);
+          const sibBound = bindProject(sibling);
+          const targetBound = bindProject(target);
+          await grantLifecycleAuthority(target, pm);
+          const restore = await setLane(targetBound, receipt, activity);
+          const cap = captureInject();
+          try {
+            const sib = await send(target, '/clear', sibBound.headers);
+            assert.equal(sib.status, 403, JSON.stringify(sib.body));
+            assert.equal(sib.body.code, 'SLASH_COMMAND_OPERATOR_ONLY');
+            assert.equal(sib.body.workloadState, undefined, 'a refused caller learns nothing of the lane');
+            for (const cmd of ['/compact', '/exit', '/clear extra', '/clearx']) {
+              const r = await send(target, cmd, pmBound.headers);
+              assert.equal(r.status, 403, `${cmd}: ${JSON.stringify(r.body)}`);
+              assert.equal(r.body.code, 'SLASH_COMMAND_OPERATOR_ONLY', cmd);
+            }
+            assert.equal(cap.injected.length, 0);
+          } finally {
+            cap.restore();
+            restore();
+            for (const b of [pmBound, sibBound, targetBound]) store.sessions.kill(b.sessionId, 'test cleanup');
+          }
+        });
+      }
+
+      it('a coordinator delegated over ANOTHER lane (cross-fleet) gets 403 here, busy target or not', async () => {
+        const pm = newProject('pm-3687x');
+        const theirs = newProject('theirs-3687x');
+        const target = newProject('target-3687x');
+        const pmBound = bindProject(pm);
+        const theirsBound = bindProject(theirs);
+        const targetBound = bindProject(target);
+        await grantLifecycleAuthority(theirs, pm);
+        const restore = await setLane(targetBound, { state: 'working', clearance: 'do-not-clear' }, 'busy');
+        try {
+          const res = await send(target, '/clear', pmBound.headers);
+          assert.equal(res.status, 403, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'SLASH_COMMAND_OPERATOR_ONLY');
+        } finally {
+          restore();
+          for (const b of [pmBound, theirsBound, targetBound]) store.sessions.kill(b.sessionId, 'test cleanup');
+        }
+      });
+
+      // ── Project Master (#3707 item 1) ──
+
+      for (const [label, receipt] of [
+        ['AVAILABLE (complete/safe-to-clear)', { state: 'complete', clearance: 'safe-to-clear' }],
+        ['WAITING + safe-to-clear', { state: 'waiting-external', clearance: 'safe-to-clear', wait: 'review' }]
+      ]) {
+        it(`the Project Master with live read-write authority may /clear a target that is ${label} and at rest`, async () => {
+          const target = newProject('target-3707');
+          const targetBound = bindProject(target);
+          const restore = await setLane(targetBound, receipt, 'at-rest');
+          const m = liveMaster();
+          const cap = captureInject();
+          try {
+            const res = await send(target, '/clear', m.headers());
+            assert.equal(res.status, 200, JSON.stringify(res.body));
+            assert.deepEqual(cap.injected.map((i) => [i.command, i.options.serverPrefix]), [['/clear', null]]);
+          } finally {
+            cap.restore();
+            m.restore();
+            restore();
+            store.sessions.kill(targetBound.sessionId, 'test cleanup');
+          }
+        });
+      }
+
+      for (const [label, receipt, activity, want] of [
+        ['settling (complete/safe-to-clear, engine not at rest)', { state: 'complete', clearance: 'safe-to-clear' }, 'not-at-rest', { engineState: 'not-at-rest' }],
+        ['WAITING + safe-to-clear with an engine not known to be at rest', { state: 'waiting-external', clearance: 'safe-to-clear', wait: 'review' }, 'unknown',
+          { workloadState: 'WAITING', engineState: 'unknown' }],
+        ['do-not-clear', { state: 'complete', clearance: 'do-not-clear' }, 'at-rest', { clearance: 'do-not-clear' }],
+        ['busy', { state: 'working', clearance: 'do-not-clear' }, 'busy', { workloadState: 'WORKING', engineState: 'busy' }]
+      ]) {
+        it(`the Project Master gets 409 TARGET_NOT_SAFE_TO_CLEAR when the target is ${label}`, async () => {
+          const target = newProject('target-3707n');
+          const targetBound = bindProject(target);
+          const restore = await setLane(targetBound, receipt, activity);
+          const m = liveMaster();
+          const cap = captureInject();
+          try {
+            const res = await send(target, '/clear', m.headers());
+            assert.equal(res.status, 409, JSON.stringify(res.body));
+            assert.equal(res.body.code, 'TARGET_NOT_SAFE_TO_CLEAR');
+            for (const [k, v] of Object.entries(want)) assert.equal(res.body[k], v, k);
+            assert.equal(res.body.retryable, true);
+            assert.equal(cap.injected.length, 0);
+          } finally {
+            cap.restore();
+            m.restore();
+            restore();
+            store.sessions.kill(targetBound.sessionId, 'test cleanup');
+          }
+        });
+      }
+
+      for (const [laneLabel, receipt, activity] of [
+        ['safe-to-clear', { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest'],
+        ['busy', { state: 'working', clearance: 'do-not-clear' }, 'busy']
+      ]) {
+        it(`a Project Master call without live read-write authority gets 403 on a ${laneLabel} target, never the lane's state`, async () => {
+          const target = newProject('target-3707f');
+          const targetBound = bindProject(target);
+          const restore = await setLane(targetBound, receipt, activity);
+          const m = liveMaster();
+          const cap = captureInject();
+          try {
+            for (const [why, headers] of [
+              ['stale generation', m.headers({ 'x-tangleclaw-authority-generation': String(m.generation - 1) })],
+              ['future generation', m.headers({ 'x-tangleclaw-authority-generation': String(m.generation + 1) })],
+              ['missing generation header', m.headers({ 'x-tangleclaw-authority-generation': undefined })],
+              ['malformed generation header', m.headers({ 'x-tangleclaw-authority-generation': '2abc' })],
+              ['wrong token', m.headers({ authorization: 'Bearer not-the-token' })],
+              ['missing token', m.headers({ authorization: undefined })]
+            ]) {
+              const res = await send(target, '/clear', headers);
+              assert.equal(res.status, 403, `${why}: ${JSON.stringify(res.body)}`);
+              assert.equal(res.body.code, 'SLASH_COMMAND_OPERATOR_ONLY', why);
+              assert.equal(res.body.workloadState, undefined, why);
+            }
+            const compact = await send(target, '/compact', m.headers());
+            assert.equal(compact.status, 403, 'only an exact /clear, never another slash command');
+            assert.equal(cap.injected.length, 0);
+          } finally {
+            cap.restore();
+            m.restore();
+            restore();
+            store.sessions.kill(targetBound.sessionId, 'test cleanup');
+          }
+        });
+      }
+
+      it('a read-only (revoked) Project Master gets 403 on a safe-to-clear target', async () => {
+        const target = newProject('target-3707ro');
+        const targetBound = bindProject(target);
+        const restore = await setLane(targetBound, { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest');
+        const m = liveMaster('read-only');
+        const cap = captureInject();
+        try {
+          const res = await send(target, '/clear', m.headers());
+          assert.equal(res.status, 403, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'SLASH_COMMAND_OPERATOR_ONLY');
+          assert.equal(cap.injected.length, 0);
+        } finally {
+          cap.restore();
+          m.restore();
+          restore();
+          store.sessions.kill(targetBound.sessionId, 'test cleanup');
+        }
+      });
     });
   });
 
