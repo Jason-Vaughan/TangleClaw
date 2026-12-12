@@ -879,7 +879,9 @@ describe('#1578 session hierarchy', () => {
         }
       });
 
-      it('is still refused while the target lane is NOT safe-to-clear (busy)', async () => {
+      // #3687: the superior IS authorized, so a busy lane is a retryable
+      // conflict naming its state, not a permission refusal.
+      it('gets a retryable 409 TARGET_NOT_SAFE_TO_CLEAR while the target lane is busy', async () => {
         sessionHierarchy.setConfig(subordinate, { reportsTo: 'Superior', delegatedScope: ['clear'] });
         const superiorBound = bindProject(superior);
         const subordinateBound = bindProject(subordinate);
@@ -888,8 +890,10 @@ describe('#1578 session hierarchy', () => {
         try {
           const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(subordinate.name)}/command`,
             { command: '/clear', startupIntervention: true }, superiorBound.headers);
-          assert.equal(res.status, 403);
-          assert.equal(res.data.code, 'SLASH_COMMAND_OPERATOR_ONLY');
+          assert.equal(res.status, 409, JSON.stringify(res.data));
+          assert.equal(res.data.code, 'TARGET_NOT_SAFE_TO_CLEAR');
+          assert.equal(res.data.engineState, 'busy');
+          assert.equal(res.data.retryable, true);
         } finally {
           serverModule._activityObserver.get = real;
           store.sessions.kill(superiorBound.sessionId, 'test cleanup');
