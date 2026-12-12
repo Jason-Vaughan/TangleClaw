@@ -2,7 +2,7 @@
 
 ## Current release
 
-- [v6.8.10 — Automated wraps, reliable capture, and fleet fixes](v6.8.10.md)
+- [v6.8.11 — Fleet lifecycle, launch reliability, and chat refinements](v6.8.11.md)
 
 - [v6.8.9 — Coordinator refresh compatibility and legacy recovery](v6.8.9.md)
 
@@ -32,6 +32,8 @@
 - [v6.6.6 — Fleet-isolated sprint data, provisioning hardening, and closed-loop Kaizen](v6.6.6.md)
 
 ## Recent releases
+
+- [v6.8.10 — Automated wraps, reliable capture, and fleet fixes](v6.8.10.md)
 
 - [v6.6.5 — Sprint reporting, intake traceability, and the V6 feature showcase](v6.6.5.md)
 
