@@ -1738,4 +1738,39 @@ describe('#3688 commit.js integration — the SAME auto-leave rule applies at th
     assert.match(porcelain(repo), /shared\.js/, 'auto-left path still uncommitted after the retry');
     assert.match(porcelain(repo), /surprise\.js/, 'explicitly-left path still uncommitted after the retry');
   });
+
+  it('a mixed dirty-at-launch + split-rename block still reports autoLeft (#3688, PRR-B Round 2 m1)', async () => {
+    const repo = makeRepo();
+    fs.writeFileSync(path.join(repo, 'shared.js'), 'operator wip\n');
+    const baseline = launchBaseline.capture(repo);
+    // A split rename: feature.js -> moved.js, with one half explicitly
+    // decided 'leave' -- the OTHER halt branch (splitRenames), which runs
+    // AFTER the auto-leave classification and the now-cleared undecided
+    // check, must still carry whatever auto-leave already applied.
+    git(repo, 'mv', 'feature.js', 'moved.js');
+    const scope = await scopeFor(repo, baseline);
+    const r = await runStep(commitStep, repo, scope, { auto: true, pathDecisions: { 'moved.js': 'leave' } });
+    assert.equal(r.status, 'blocked');
+    assert.ok(r.output.splitRenames && r.output.splitRenames.length > 0, 'the split rename itself still blocks');
+    assert.deepEqual(r.output.autoLeft, ['shared.js'],
+      'the split-rename block must still report the dirty-at-launch path auto mode already resolved');
+  });
+
+  it('the auto-left-only skipped return (nothing else to commit) still reports autoLeft (#3688, PRR-B Round 2 m1)', async () => {
+    const repo = makeRepo();
+    fs.writeFileSync(path.join(repo, 'shared.js'), 'operator wip\n');
+    const baseline = launchBaseline.capture(repo);
+    // No session write at all -- shared.js, auto-left, is the ONLY
+    // uncommitted path, so once it's left there is nothing to stage: the
+    // plain 'skipped' return (not `halt`-routed) that this exact finding
+    // named.
+    const scope = await scopeFor(repo, baseline);
+    const head = git(repo, 'rev-parse', 'HEAD');
+    const r = await runStep(commitStep, repo, scope, { auto: true });
+    assert.equal(r.status, 'skipped', `expected skipped, got ${r.status}`);
+    assert.deepEqual(r.output.autoLeft, ['shared.js'],
+      'the skip exists BECAUSE auto-leave resolved the only uncommitted file -- the audit trail must say so');
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), head, 'nothing committed');
+    assert.match(porcelain(repo), /^ M shared\.js$/m, 'still uncommitted, left out');
+  });
 });
