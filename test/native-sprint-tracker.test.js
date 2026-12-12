@@ -513,6 +513,43 @@ describe('native-sprint-tracker: buildNativeSprintReportSummary', () => {
   });
 });
 
+describe('native-sprint-tracker: _reportFreshness (#3654, Arc Gate 0 A-V6812-G0-LA-R4)', () => {
+  it('a report whose version matches the platform version is fresh', () => {
+    assert.deepEqual(tracker._reportFreshness('v6.8.9', 'v6.8.9'), { stale: false, staleReason: null });
+  });
+
+  it('matches bare and v-prefixed forms interchangeably', () => {
+    assert.deepEqual(tracker._reportFreshness('6.8.9', 'v6.8.9'), { stale: false, staleReason: null });
+    assert.deepEqual(tracker._reportFreshness('v6.8.9', '6.8.9'), { stale: false, staleReason: null });
+  });
+
+  it('a report older than the live platform is stale, with an explicit reason naming both versions', () => {
+    const result = tracker._reportFreshness('v6.8.6', 'v6.8.9');
+    assert.equal(result.stale, true);
+    assert.match(result.staleReason, /v6\.8\.9/);
+    assert.match(result.staleReason, /v6\.8\.6/);
+  });
+
+  it('no real report (null version -- the empty-sprint case) is never marked stale: nothing to call stale', () => {
+    assert.deepEqual(tracker._reportFreshness(null, 'v6.8.9'), { stale: false, staleReason: null });
+  });
+
+  it('unknown platform authority (null platformVersion) fails closed to not-stale, never fabricated', () => {
+    assert.deepEqual(tracker._reportFreshness('v6.8.6', null), { stale: false, staleReason: null });
+  });
+
+  it('both unknown answers not-stale', () => {
+    assert.deepEqual(tracker._reportFreshness(null, null), { stale: false, staleReason: null });
+  });
+
+  it('a non-string, non-empty-string malformed input is treated the same as unknown, never thrown', () => {
+    for (const bad of [undefined, 42, {}, '']) {
+      assert.deepEqual(tracker._reportFreshness(bad, 'v6.8.9'), { stale: false, staleReason: null }, JSON.stringify(bad));
+      assert.deepEqual(tracker._reportFreshness('v6.8.9', bad), { stale: false, staleReason: null }, JSON.stringify(bad));
+    }
+  });
+});
+
 describe('native-sprint-tracker: sixStagePill (#3112)', () => {
   it('maps unassigned and claimed to the same open/"Not started" pill', () => {
     assert.deepEqual(tracker.sixStagePill('unassigned'), { code: 'open', label: 'Not started' });
@@ -1242,6 +1279,98 @@ describe('sprint-wave-routes: createSprintWaveRouter', () => {
     assert.equal(status(), 400);
     assert.equal(json().code, 'BAD_REQUEST');
     assert.equal(asked, 0);
+  });
+
+  describe('GET /api/sprint-reports/current: platformVersion/reportVersion/stale (#3654, Arc Gate 0 A-V6812-G0-LA-R4)', () => {
+    it('a fresh current report: the resolved version matches the live platform, stale is false', async () => {
+      const router = createSprintWaveRouter({
+        getSprintDataForVersion: async () => ({ version: 'v6.8.9', cars: [], pullRequests: [] }),
+        getPlatformVersion: async () => 'v6.8.9'
+      });
+      const { req } = fakeReq('GET', '/api/sprint-reports/current');
+      const { res, status, json } = fakeRes();
+      await router.handle(req, res);
+      assert.equal(status(), 200);
+      const { report } = json();
+      assert.equal(report.version, 'v6.8.9', 'report.version is preserved, never relabeled');
+      assert.equal(report.reportVersion, 'v6.8.9');
+      assert.equal(report.platformVersion, 'v6.8.9');
+      assert.equal(report.stale, false);
+      assert.equal(report.staleReason, null);
+    });
+
+    it('a stale historical report: the newest persisted run predates the live platform (#3654 repro)', async () => {
+      const router = createSprintWaveRouter({
+        // The real-world repro: the newest run on file is v6.8.6, the live
+        // platform has since shipped v6.8.7/v6.8.8/v6.8.9.
+        getSprintDataForVersion: async () => ({ version: 'v6.8.6', cars: [], pullRequests: [] }),
+        getPlatformVersion: async () => 'v6.8.9'
+      });
+      const { req } = fakeReq('GET', '/api/sprint-reports/current');
+      const { res, status, json } = fakeRes();
+      await router.handle(req, res);
+      assert.equal(status(), 200);
+      const { report } = json();
+      // Never relabeled as the newer platform version, and never zero-filled --
+      // this is still the real v6.8.6 data, just marked stale.
+      assert.equal(report.version, 'v6.8.6');
+      assert.equal(report.reportVersion, 'v6.8.6');
+      assert.equal(report.platformVersion, 'v6.8.9');
+      assert.equal(report.stale, true);
+      assert.match(report.staleReason, /v6\.8\.9/);
+      assert.match(report.staleReason, /v6\.8\.6/);
+    });
+
+    it('missing report (no persisted run at all): the empty sprint is returned, never fabricated, and is not marked stale', async () => {
+      const router = createSprintWaveRouter({
+        getSprintDataForVersion: async () => ({ version: null, cars: [], pullRequests: [] }),
+        getPlatformVersion: async () => 'v6.8.9'
+      });
+      const { req } = fakeReq('GET', '/api/sprint-reports/current');
+      const { res, status, json } = fakeRes();
+      await router.handle(req, res);
+      assert.equal(status(), 200);
+      const { report } = json();
+      assert.equal(report.version, null, 'no fabricated version for a release with no generated report');
+      assert.equal(report.reportVersion, null);
+      assert.equal(report.heroKpis.builderPRs, 0, 'no fabricated metrics either');
+      assert.equal(report.stale, false, 'nothing real to call stale');
+      assert.equal(report.staleReason, null);
+    });
+
+    it('unknown platform authority: getPlatformVersion omitted, stale stays false rather than guessed', async () => {
+      const router = createSprintWaveRouter({
+        getSprintDataForVersion: async () => ({ version: 'v6.8.6', cars: [], pullRequests: [] })
+        // No getPlatformVersion dep at all -- an install that cannot name
+        // its own authoritative version, same as before #3654.
+      });
+      const { req } = fakeReq('GET', '/api/sprint-reports/current');
+      const { res, status, json } = fakeRes();
+      await router.handle(req, res);
+      assert.equal(status(), 200);
+      const { report } = json();
+      assert.equal(report.version, 'v6.8.6');
+      assert.equal(report.platformVersion, null);
+      assert.equal(report.stale, false);
+      assert.equal(report.staleReason, null);
+    });
+
+    it('an explicit version request never falls back to another version, even when it disagrees with the live platform (#3654 invariant 8)', async () => {
+      const seen = [];
+      const router = createSprintWaveRouter({
+        getSprintDataForVersion: async (version) => { seen.push(version); return version === 'v6.5.0' ? { version, cars: [], pullRequests: [] } : null; },
+        getPlatformVersion: async () => 'v6.8.9'
+      });
+      const { req } = fakeReq('GET', '/api/sprint-reports/v6.5.0');
+      const { res, status, json } = fakeRes();
+      await router.handle(req, res);
+      assert.equal(status(), 200);
+      assert.deepEqual(seen, ['v6.5.0'], 'the lookup was asked for exactly the requested version, never substituted');
+      const { report } = json();
+      assert.equal(report.version, 'v6.5.0', 'the real v6.5.0 data, not a fallback to any other version');
+      assert.equal(report.reportVersion, 'v6.5.0');
+      assert.equal(report.stale, true, 'explicitly requesting an old version is correctly reported as stale too');
+    });
   });
 
   it('POST /api/sprint-waves/sync runs the backoff helper and saves the snapshot', async () => {
