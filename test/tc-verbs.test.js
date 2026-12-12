@@ -294,6 +294,68 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.match(out, /tc message ack/);
     });
 
+    // Refs #3602 Invariant 7: default `tc message read` output is unchanged;
+    // `--audit` shows a bounded, terminal-safe humanAuditText where present.
+    describe('inbox --audit (Refs #3602 Phase 1)', () => {
+      it('without --audit, a message carrying codecEnvelope.humanAuditText still renders the legacy message field — default output is unchanged', () => {
+        const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'legacy text', codecEnvelope: { humanAuditText: 'AUDIT TEXT' } }] });
+        assert.match(out, /\[m1\] from ws-2: legacy text/);
+        assert.doesNotMatch(out, /AUDIT TEXT/);
+      });
+
+      it('with --audit, a message carrying humanAuditText shows that instead of the legacy text', () => {
+        const out = renderInbox(
+          { messages: [{ id: 'm1', from: 'ws-2', message: 'legacy text', codecEnvelope: { humanAuditText: 'AUDIT TEXT' } }] },
+          { audit: true }
+        );
+        assert.match(out, /\[m1\] from ws-2: AUDIT TEXT/);
+        assert.doesNotMatch(out, /legacy text/);
+      });
+
+      it('with --audit, a message with NO codecEnvelope falls back to the legacy message field', () => {
+        const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'plain peer, no codec' }] }, { audit: true });
+        assert.match(out, /\[m1\] from ws-2: plain peer, no codec/);
+      });
+
+      it('with --audit, an empty-string humanAuditText falls back to the legacy text rather than rendering blank', () => {
+        const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'fallback text', codecEnvelope: { humanAuditText: '' } }] }, { audit: true });
+        assert.match(out, /\[m1\] from ws-2: fallback text/);
+      });
+
+      it('with --audit, ANSI escapes (CSI and OSC) and control characters in humanAuditText are stripped before reaching the terminal', () => {
+        // Includes an OSC 8 hyperlink sequence (ESC ] 8 ; ; <url> BEL), the
+        // shape a CSI-only stripper would leave a `8;;http://evil` remnant
+        // of -- a real terminal-hyperlink/clipboard injection vector, not a
+        // hypothetical one.
+        const hostile = '\x1b[31mRED\x1b[0m\x07bell\x1b]8;;http://evil\x07link';
+        const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'legacy', codecEnvelope: { humanAuditText: hostile } }] }, { audit: true });
+        // Checked against the ONE rendered line the audit text lands in, not
+        // the whole multi-line output -- renderInbox's own template joins
+        // lines with a legitimate '\n', which is not an attacker-controlled
+        // character and must not be mistaken for one.
+        const auditLine = out.split('\n').find((l) => l.startsWith('  [m1]'));
+        assert.ok(auditLine, 'the message line must be present');
+        assert.doesNotMatch(auditLine, /\x1b/);
+        // eslint-disable-next-line no-control-regex -- asserting control chars are ABSENT from this one line
+        assert.doesNotMatch(auditLine, /[\x00-\x1f\x7f]/);
+        assert.equal(auditLine, '  [m1] from ws-2: REDbelllink');
+      });
+
+      it('end-to-end: tc message read --audit threads the flag through to renderInbox', async () => {
+        const messageVerb = VERB_ROSTER.find((v) => v.id === 'message');
+        const res = await messageVerb.run({
+          env: {}, argv: ['read', '--audit'],
+          getJson: async (p) => (p.startsWith('/api/tc/whoami')
+            ? { project: { id: 1, name: 'p' } }
+            : p.includes('/status')
+              ? { state: 'listening' }
+              : { messages: [{ id: 'm1', from: 'ws-2', message: 'legacy', codecEnvelope: { humanAuditText: 'FULL AUDIT' } }] })
+        });
+        assert.equal(res.code, 0);
+        assert.match(res.stdout, /FULL AUDIT/);
+      });
+    });
+
     it('capabilities: an empty server roster is stated as the server\'s answer', () => {
       assert.match(renderCapabilities({ capabilities: [] }), /NO capabilities/);
     });
@@ -660,6 +722,88 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.doesNotMatch(res.stdout, /ack the reply/, 'acking a reply does not close a reply-required exchange, so it is not suggested');
     });
 
+    // Refs #3602 Phase 1, Arc Gate 0 A-V6812-G0-LA-R5 — opt-in Medusa wire
+    // codecs, CLI half. Server-side validation is `test/api-medusa-send.test.js`'s
+    // job; everything here is about what happens BEFORE any network call.
+    describe('--codec / --profile / --canonical-json / --canonical-file (Refs #3602 Phase 1)', () => {
+      it('--codec and --profile ride straight through to the send body, alongside the legacy fields', async () => {
+        const calls = [];
+        const res = await message.run({
+          env: {}, argv: ['send', '--codec', 'typed-cmd-v1', '--profile', 'stateless-cli', 'ws-2', 'hello'],
+          getJson: async () => ({ project: { id: 1, name: 'p' } }),
+          postJson: async (p, body) => { calls.push({ p, body }); return { status: 'received' }; }
+        });
+        assert.equal(res.code, 0);
+        assert.deepEqual(calls[0].body, { to: 'ws-2', message: 'hello', codec: 'typed-cmd-v1', profile: 'stateless-cli' });
+      });
+
+      it('--canonical-json is parsed locally and sent as canonicalMessage, not as its raw text', async () => {
+        const calls = [];
+        const res = await message.run({
+          env: {}, argv: ['send', '--canonical-json', '{"kind":"task.assign","issue":3602}', 'ws-2', 'hi'],
+          getJson: async () => ({ project: { id: 1, name: 'p' } }),
+          postJson: async (p, body) => { calls.push({ p, body }); return { status: 'received' }; }
+        });
+        assert.equal(res.code, 0);
+        assert.deepEqual(calls[0].body.canonicalMessage, { kind: 'task.assign', issue: 3602 });
+        assert.equal('canonicalJson' in calls[0].body, false, 'the CLI-only raw flag never rides in the request body');
+      });
+
+      it('--canonical-file reads a regular UTF-8 file and parses it the same way', async () => {
+        const fsMod = require('node:fs');
+        const osMod = require('node:os');
+        const pathMod = require('node:path');
+        const file = pathMod.join(osMod.tmpdir(), `tc-canonical-${Date.now()}.json`);
+        fsMod.writeFileSync(file, JSON.stringify({ kind: 'chunk.receipt', pr: 3693 }));
+        try {
+          const calls = [];
+          const res = await message.run({
+            env: {}, argv: ['send', '--canonical-file', file, 'ws-2', 'hi'],
+            getJson: async () => ({ project: { id: 1, name: 'p' } }),
+            postJson: async (p, body) => { calls.push({ p, body }); return { status: 'received' }; }
+          });
+          assert.equal(res.code, 0);
+          assert.deepEqual(calls[0].body.canonicalMessage, { kind: 'chunk.receipt', pr: 3693 });
+        } finally {
+          fsMod.rmSync(file, { force: true });
+        }
+      });
+
+      it('--canonical-json and --canonical-file together are mutually exclusive, refused before any network call', async () => {
+        const res = await message.run({ ...noopCtx, argv: ['send', '--canonical-json', '{}', '--canonical-file', '/tmp/x', 'ws-1', 'hi'] });
+        assert.equal(res.code, 1);
+        assert.match(res.stderr, /mutually exclusive/);
+      });
+
+      it('invalid JSON in --canonical-json is refused before any network call, and the error never echoes the raw payload', async () => {
+        const secret = 'TOTALLY-NOT-VALID-JSON-but-should-never-appear-in-the-error';
+        const res = await message.run({ ...noopCtx, argv: ['send', '--canonical-json', secret, 'ws-1', 'hi'] });
+        assert.equal(res.code, 1);
+        assert.match(res.stderr, /could not be parsed as JSON/);
+        assert.doesNotMatch(res.stderr, new RegExp(secret), 'the raw invalid text must never appear in the refusal');
+      });
+
+      it('an oversized --canonical-json is refused locally before any network call', async () => {
+        const huge = JSON.stringify({ blob: 'x'.repeat(20000) });
+        const res = await message.run({ ...noopCtx, argv: ['send', '--canonical-json', huge, 'ws-1', 'hi'] });
+        assert.equal(res.code, 1);
+        assert.match(res.stderr, /byte canonicalMessage limit/);
+      });
+
+      it('--canonical-file naming a path that does not exist is refused before any network call', async () => {
+        const res = await message.run({ ...noopCtx, argv: ['send', '--canonical-file', '/no/such/path/canonical.json', 'ws-1', 'hi'] });
+        assert.equal(res.code, 1);
+        assert.match(res.stderr, /could not read/);
+      });
+
+      it('--canonical-file naming a directory (not a regular file) is refused before any network call', async () => {
+        const osMod = require('node:os');
+        const res = await message.run({ ...noopCtx, argv: ['send', '--canonical-file', osMod.tmpdir(), 'ws-1', 'hi'] });
+        assert.equal(res.code, 1);
+        assert.match(res.stderr, /not a regular file/);
+      });
+    });
+
     it('send refuses an unknown or incomplete flag before any network call', async () => {
       for (const argv of [['send', '--urgent', 'ws', 'x'], ['send', '--priority']]) {
         const res = await message.run({ ...noopCtx, argv });
@@ -1017,7 +1161,15 @@ describe('tc verb roster (lib/tc-verbs)', () => {
 
     it('usage text places --stdin/--body-file before <workspace-id>, matching what the parser actually accepts', async () => {
       const res = await message.run({ ...noopCtx, argv: [] });
-      assert.match(res.stdout || res.stderr, /\[--stdin \| --body-file <path>\] <workspace-id>/);
+      const text = res.stdout || res.stderr;
+      // Refs #3602: other leading flags (--codec/--profile/--canonical-*,
+      // the latter itself containing a `|` alternation) may now sit between
+      // --body-file and <workspace-id> -- checked by position rather than a
+      // single regex, since a nested `|` would otherwise break a `[^|]*` gap.
+      const bodyFileIdx = text.indexOf('--body-file <path>]');
+      const workspaceIdx = text.indexOf('<workspace-id>');
+      assert.ok(bodyFileIdx !== -1 && workspaceIdx !== -1 && bodyFileIdx < workspaceIdx,
+        'usage text must place --body-file before <workspace-id>');
     });
 
     it('an empty --stdin payload is a usage error, not a sent empty message', async () => {
