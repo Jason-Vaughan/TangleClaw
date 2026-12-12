@@ -332,7 +332,13 @@ describe('#2268 the launch identity banner: the poll and the page', () => {
       hideStaleServerBanner: noop,
       renderLaunchIdentityBanner: (...args) => { calls.push(args); }
     });
-    await vm.runInContext(`${liftDeclaration(LANDING_SRC, 'async function loadServerInfo(')}\nloadServerInfo();`, ctx);
+    // #3655: loadServerInfo now coalesces same-tab in-flight callers — a
+    // free function/variable reference this lift must supply too.
+    const coalesceSrc = [
+      liftDeclaration(LANDING_SRC, 'const _inFlightByUrl'),
+      liftDeclaration(LANDING_SRC, 'function coalesceInFlight(')
+    ].join('\n');
+    await vm.runInContext(`${coalesceSrc}\n${liftDeclaration(LANDING_SRC, 'async function loadServerInfo(')}\nloadServerInfo();`, ctx);
     return calls;
   }
 

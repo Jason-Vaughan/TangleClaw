@@ -81,6 +81,57 @@ window.tcPagePollCoalescer = pollCoalescer;
  */
 const ARCHIVED_REFRESH_EVERY_POLLS = 6;
 
+// #3655 — same-TAB in-flight request coalescing, the gap `pollCoalescer`
+// above doesn't cover (it only shares an answer ACROSS tabs, never within
+// one). `/api/awareness`, `/api/projects/orphan-hooks-scan`, and
+// `/api/server-info` are each reachable from more than one call path in
+// this tab (a scheduled poll, a post-mutation refresh, a restart check) —
+// two of those landing within the same moment fired two redundant
+// requests for the identical answer, which is what a bursty network trace
+// on an ordinary tab load actually shows.
+/**
+ * Requests in flight right now, keyed by URL — a bound no bigger than the
+ * number of distinct URLs actually outstanding, never a growing cache: an
+ * entry exists only between a fetch starting and it settling. A plain
+ * object, not a `Map` — `test/helpers/lift.js`'s balanced-brace matcher
+ * finds a declaration's body at its first open-brace character, and
+ * `new Map()` has none, so the lift would silently scan into the next
+ * unrelated declaration instead (same reasoning as `public/ui.js`'s own
+ * `modelEffortRenderGeneration`, #3518).
+ * @type {Object<string, Promise<*>>}
+ */
+const _inFlightByUrl = {};
+
+/**
+ * Coalesce concurrent same-tab callers of `url`: the first caller's
+ * `fetchFn` runs; any other caller arriving while it is still outstanding
+ * gets that exact same settlement (success or failure) instead of firing
+ * a second request. The entry is removed the instant it settles, in a
+ * `finally` that runs whichever way it settles — so a failure is never
+ * kept around to answer a later caller as if it were current, and the
+ * very next call (even the next tick) always starts a genuinely fresh
+ * request. This never holds an answer PAST the request that produced it
+ * (that is `pollCoalescer`'s job, across tabs, opted into separately below
+ * by whichever caller is a background poll) — it only ever merges two
+ * requests that are both waiting on the network at the same instant.
+ *
+ * `fetchFn` runs synchronously, in the same tick as this call — never
+ * deferred a microtask out, which would make a caller that fires two
+ * different URLs back to back (`loadProjects`'s own project list and
+ * awareness fetch) look sequential to anything checking "has it started
+ * yet" immediately afterward, even though nothing here actually waited.
+ * @param {string} url - Coalescing key; a different URL never shares.
+ * @param {() => Promise<*>} fetchFn
+ * @returns {Promise<*>}
+ */
+function coalesceInFlight(url, fetchFn) {
+  const existing = _inFlightByUrl[url];
+  if (existing) return existing;
+  const pending = fetchFn().finally(() => { delete _inFlightByUrl[url]; });
+  _inFlightByUrl[url] = pending;
+  return pending;
+}
+
 // The one restart implementation this page has. Both the #235 stale-server
 // restart and the beacon's apply-and-restart drive it, and both share
 // `state.restartInFlight` so neither can fire while the other is running.
@@ -218,9 +269,27 @@ async function loadVersion() {
  * fire — the global settings modal Diagnostics section reads it
  * independently. Older servers without #235 return undefined here,
  * which falls through to `null` and hides the button cleanly.
+ *
+ * @param {{poll?: boolean}} [opts] - `poll` (#3655) routes the fetch
+ *   through the cross-tab coalescer, same convention as `loadPorts`;
+ *   any other caller (a post-mutation refresh, a restart check) always
+ *   fetches fresh. `coalesceInFlight` wraps only the REAL network call,
+ *   never a `pollCoalescer` cache hit (PRR-A M1, Round 2): a follower
+ *   tab's cross-tab answer can be up to its `maxAgeMs` old, and nothing
+ *   outstanding is actually in flight when it resolves — a concurrent
+ *   mutation/non-poll caller joining THAT promise would silently get the
+ *   stale shared answer instead of the fresh network read it requires.
+ *   Wrapping only `api(...)` means `_inFlightByUrl` only ever holds a
+ *   genuine outstanding request, so a mutation caller either starts its
+ *   own fresh fetch or (correctly, harmlessly) shares another caller's
+ *   already-outstanding real one.
+ * @returns {Promise<void>}
  */
-async function loadServerInfo() {
-  const data = await api('/api/server-info');
+async function loadServerInfo(opts) {
+  const data = (opts && opts.poll && pollCoalescer)
+    // 1.5x the 60s server-info poll, same reasoning as loadPorts's own.
+    ? await pollCoalescer.run('/api/server-info', () => coalesceInFlight('/api/server-info', () => api('/api/server-info')), { maxAgeMs: 90000 })
+    : await coalesceInFlight('/api/server-info', () => api('/api/server-info'));
   if (!data) return;
   state.restartMechanism = (typeof data.restartMechanism === 'string' && data.restartMechanism.length > 0)
     ? data.restartMechanism
@@ -2134,7 +2203,21 @@ async function loadProjects() {
   const projectsPromise = (poll && pollCoalescer)
     ? pollCoalescer.run(projectsUrl, () => api(projectsUrl))
     : api(projectsUrl);
-  const awarenessPromise = api('/api/awareness');
+  // #3655: same cross-tab sharing as the project list just above while
+  // polling. NOT also wrapped in `coalesceInFlight` — unlike server-info
+  // and orphan-hooks-scan below, this fetch already has its own two
+  // deliberate, tested timing contracts (`_awarenessGeneration` ordering
+  // two genuinely-overlapping polls' answers; the `renderedOnce` early-vs-
+  // late render split just below) that a same-tab in-flight share would
+  // either defeat (sharing one poll's in-flight fetch with the next poll's
+  // request is exactly the stale-overlap case `_awarenessGeneration` exists
+  // to handle, and handles by ordering answers, not by merging requests) or
+  // skew (adding a promise hop shifts whether an answer reads as "early" or
+  // "late" relative to the render it was never meant to race against).
+  const awarenessPromise = (poll && pollCoalescer)
+    // 1.5x the 10s projects poll, same reasoning as loadPorts's own.
+    ? pollCoalescer.run('/api/awareness', () => api('/api/awareness'), { maxAgeMs: 15000 })
+    : api('/api/awareness');
   let renderedOnce = false;
   awarenessPromise.then((aw) => {
     if (myAwarenessGeneration !== state._awarenessGeneration) return;
@@ -2207,7 +2290,7 @@ async function loadProjects() {
   // (Critic N3). Console-log on failure rather than silently swallow so a
   // permanent failure is visible without breaking the dashboard.
   if (!state.orphanHooksRepairInFlight) {
-    loadOrphanHooksInventory().catch((err) => {
+    loadOrphanHooksInventory({ poll }).catch((err) => {
       // eslint-disable-next-line no-console
       console.error('orphan-hooks scan failed', err);
     });
@@ -2220,8 +2303,20 @@ async function loadProjects() {
 // never installed. The banner gives users a one-click escape hatch
 // without waiting for each project's next session-launch sync to self-heal.
 
-async function loadOrphanHooksInventory() {
-  const data = await api('/api/projects/orphan-hooks-scan');
+/**
+ * @param {{poll?: boolean}} [opts] - `poll` (#3655), threaded from
+ *   `loadProjects`'s own flag, routes the fetch through the cross-tab
+ *   coalescer; a post-repair refresh (no `poll`) always fetches fresh.
+ *   `coalesceInFlight` wraps only the REAL network call, never a
+ *   `pollCoalescer` cache hit — see `loadServerInfo`'s own doc comment
+ *   (PRR-A M1, Round 2) for why.
+ * @returns {Promise<void>}
+ */
+async function loadOrphanHooksInventory(opts) {
+  const data = (opts && opts.poll && pollCoalescer)
+    // 1.5x the 10s projects poll, same reasoning as loadPorts's own.
+    ? await pollCoalescer.run('/api/projects/orphan-hooks-scan', () => coalesceInFlight('/api/projects/orphan-hooks-scan', () => api('/api/projects/orphan-hooks-scan')), { maxAgeMs: 15000 })
+    : await coalesceInFlight('/api/projects/orphan-hooks-scan', () => api('/api/projects/orphan-hooks-scan'));
   state.orphanHooks = data || { projectsWithOrphans: [] };
   renderOrphanHooksBanner();
 }
@@ -3440,7 +3535,7 @@ function startPolling() {
   // Stale-server detection (#199) — polls so the banner surfaces mid-session
   // when the operator merges/pulls while a tab is open. Slower cadence than
   // the others because it shells out to git on the server every tick.
-  loop(loadServerInfo, 60000);
+  loop(() => loadServerInfo({ poll: true }), 60000);
   // System health (#345) — same cadence as server-info: the ttyd reading
   // shells out on the server and the Full Disk Access probe reads a directory
   // in the scanner child, so a faster poll buys nothing.

@@ -2605,6 +2605,60 @@ function renderGeneratedConfigNotice(engineId, projectEngine) {
 const ENGINES_API_BASE = '/api/engines';
 
 /**
+ * Per-container render generation for the Model/Effort picker family
+ * (#3518) — `renderModelEffortPicker`/`renderEffortPicker` (Settings/Launch
+ * modal) and `_renderModelEffortPicker`/`_renderEffortSelect` (Global/Admin/
+ * Advisor default cards). Keyed by the container/body id each render pass
+ * actually paints into, the same `peekGeneration`/`groupsRenderGeneration`
+ * shape above, widened to a map because several of these containers can be
+ * live at once (a project's Settings modal and a Global Settings card are
+ * different containers, each with its own independent in-flight sequence).
+ * An older in-flight call for the SAME container must never win over a
+ * newer one, even when the container is still attached to the document —
+ * a captured-node check alone passes on an engine-change-then-change-back,
+ * since the container itself never moved. A plain object, not a `Map`, on
+ * purpose: `test/helpers/lift.js`'s balanced-brace matcher finds a
+ * declaration's body at its first open-brace character, and `new Map()`
+ * has none — the lift would silently scan into the next unrelated
+ * declaration instead.
+ * @type {Object<string, number>}
+ */
+const modelEffortRenderGeneration = {};
+
+/**
+ * Claim a fresh generation for `key` (#3518). Call once, synchronously,
+ * before the first await in a render pass; after every later await, pass
+ * the returned number back to {@link _modelEffortStillCurrent}.
+ * @param {string} key - The container/body id this pass renders into.
+ * @returns {number}
+ */
+function _claimModelEffortGeneration(key) {
+  const next = (modelEffortRenderGeneration[key] || 0) + 1;
+  modelEffortRenderGeneration[key] = next;
+  return next;
+}
+
+/**
+ * Whether a render pass may still paint, read a value from, or attach a
+ * listener to `capturedNode` (#3518 invariants 1–2): its generation for
+ * `key` must still be current (no newer call for the same container has
+ * started since), AND `document.getElementById(id)` must still resolve to
+ * the EXACT node this pass captured before its await — not merely
+ * truthy, and not merely "still in the document": a modal close/reopen or
+ * a body re-render can detach the old node, or replace it with a new one
+ * sharing the same id, and either way the old node is no longer the live
+ * answer for that id.
+ * @param {string} key - The container/body id passed to {@link _claimModelEffortGeneration}.
+ * @param {number} myGeneration - What that call returned.
+ * @param {string} id - The DOM id to re-resolve.
+ * @param {Node} capturedNode - The node captured before the await.
+ * @returns {boolean}
+ */
+function _modelEffortStillCurrent(key, myGeneration, id, capturedNode) {
+  return modelEffortRenderGeneration[key] === myGeneration && document.getElementById(id) === capturedNode;
+}
+
+/**
  * Render the Model + Effort pickers (#2188) for whichever engine the
  * dropdown now shows — nothing for an engine that offers neither.
  *
@@ -2630,15 +2684,33 @@ const ENGINES_API_BASE = '/api/engines';
  *   `containerId`, `effortContainerId`, `modelSelectId`, `effortSelectId`.
  * @returns {Promise<void>}
  */
-async function renderModelEffortPicker(engineId, selectedModel = null, selectedEffort = null, ids = {}) {
+async function renderModelEffortPicker(engineId, selectedModel, selectedEffort, ids) {
+  // Defaults written inside the body, not as an object-literal default on
+  // the signature: `test/helpers/lift.js`'s balanced-brace matcher finds a
+  // function's body at its first open-brace character, and a `{}` default
+  // parameter value is indistinguishable from that — any test that lifts
+  // this declaration would get the bare signature back, not the real body
+  // (#3518).
+  if (selectedModel === undefined) selectedModel = null;
+  if (selectedEffort === undefined) selectedEffort = null;
+  ids = ids || {};
   const containerId = ids.containerId || 'settingsModelEffortContainer';
   const effortContainerId = ids.effortContainerId || 'settingsEffortContainer';
   const modelSelectId = ids.modelSelectId || 'settingsModel';
   const effortSelectId = ids.effortSelectId || 'settingsEffort';
   const container = document.getElementById(containerId);
   if (!container) return;
+  const myGeneration = _claimModelEffortGeneration(containerId);
   if (!engineId) { container.innerHTML = ''; return; }
   const modelsResp = await api(`${ENGINES_API_BASE}/${encodeURIComponent(engineId)}/models`);
+  // #3518: the Settings modal may have closed, or its body re-rendered,
+  // while that fetch was in flight — the container captured above can now
+  // be detached, or a NEW container sharing this id may have taken its
+  // place. Either way, painting, reading a value from, or attaching a
+  // listener to the OLD node would be wrong (a stale write nobody sees,
+  // or — the bug this fixes — a `null` from a later `getElementById` that
+  // only finds the live tree). Return quietly; nothing to paint for.
+  if (!_modelEffortStillCurrent(containerId, myGeneration, containerId, container)) return;
   const modelsData = modelsResp && modelsResp.state === 'ok' ? modelsResp : { models: [] };
 
   const optionsHtml = (items, selected) => {
@@ -2691,7 +2763,15 @@ async function renderModelEffortPicker(engineId, selectedModel = null, selectedE
     <div id="${esc(effortContainerId)}"></div>`;
 
   const modelEl = document.getElementById(modelSelectId);
+  // #3518: just painted by this same (still-current) call, so `modelEl`
+  // is expected to exist — but a floor, never a crash, is cheap to keep
+  // honest against a markup change or an unexpected synchronous listener
+  // reacting to the innerHTML write just above.
+  if (!modelEl) return;
   await renderEffortPicker(engineId, modelEl.value || null, selectedEffort, ids);
+  // #3518: re-checked after this inner await too — the effort fetch can
+  // take long enough for the modal to close before control returns here.
+  if (!_modelEffortStillCurrent(containerId, myGeneration, modelSelectId, modelEl)) return;
   modelEl.addEventListener('change', (e) => {
     renderEffortPicker(engineId, e.target.value || null, null, ids);
   });
@@ -2707,13 +2787,20 @@ async function renderModelEffortPicker(engineId, selectedModel = null, selectedE
  * @param {object} [ids] - See `renderModelEffortPicker`'s own doc — `effortContainerId`, `effortSelectId`.
  * @returns {Promise<void>}
  */
-async function renderEffortPicker(engineId, modelId, selectedEffort, ids = {}) {
+async function renderEffortPicker(engineId, modelId, selectedEffort, ids) {
+  // Same reasoning as `renderModelEffortPicker`'s own default just above.
+  ids = ids || {};
   const effortContainerId = ids.effortContainerId || 'settingsEffortContainer';
   const effortSelectId = ids.effortSelectId || 'settingsEffort';
   const container = document.getElementById(effortContainerId);
   if (!container) return;
+  const myGeneration = _claimModelEffortGeneration(effortContainerId);
   const query = modelId ? `?model=${encodeURIComponent(modelId)}` : '';
   const effortResp = await api(`${ENGINES_API_BASE}/${encodeURIComponent(engineId)}/effort${query}`);
+  // #3518: same hazard as `renderModelEffortPicker` — the modal can close,
+  // or a faster model-change can supersede this exact container, while
+  // this fetch is in flight.
+  if (!_modelEffortStillCurrent(effortContainerId, myGeneration, effortContainerId, container)) return;
   const effortData = effortResp && effortResp.state === 'ok' ? effortResp : { levels: [], perModel: false };
   if (effortData.levels.length === 0) {
     container.innerHTML = effortData.perModel && !modelId
@@ -6651,6 +6738,7 @@ function _loadGlobalDefaultsCard() {
 async function _renderModelEffortPicker(bodyId, idPrefix, engineId, currentModel, currentEffort) {
   const body = document.getElementById(bodyId);
   if (!body) return;
+  const myGeneration = _claimModelEffortGeneration(bodyId);
   if (!engineId) {
     body.innerHTML = '<div class="form-hint">Choose an engine to see its model/effort roster.</div>';
     return;
@@ -6664,6 +6752,10 @@ async function _renderModelEffortPicker(bodyId, idPrefix, engineId, currentModel
   // the new engine with the OLD engine's model/effort.
   body.innerHTML = '<div class="form-hint">Loading…</div>';
   const models = await api(`/api/engines/${encodeURIComponent(engineId)}/models`);
+  // #3518: the owning settings surface (Global/Admin/Advisor card) may have
+  // closed, or `bodyId` been re-rendered under a newer call, while that
+  // fetch was in flight.
+  if (!_modelEffortStillCurrent(bodyId, myGeneration, bodyId, body)) return;
   const rows = models && Array.isArray(models.models) ? models.models : [];
   const modelOptions = '<option value="">(engine default)</option>'
     + rows.map((m) => `<option value="${esc(m.id)}"${m.id === currentModel ? ' selected' : ''}${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
@@ -6672,6 +6764,7 @@ async function _renderModelEffortPicker(bodyId, idPrefix, engineId, currentModel
     <select class="form-select" id="${idPrefix}Model">${modelOptions}</select>
     <div id="${idPrefix}EffortBody"></div>`;
   const modelSelect = document.getElementById(`${idPrefix}Model`);
+  if (!modelSelect) return;
   const loadEffort = (keepCurrent) => _renderEffortSelect(idPrefix, engineId, modelSelect.value, keepCurrent ? currentEffort : null);
   modelSelect.addEventListener('change', () => loadEffort(false));
   await loadEffort(true);
@@ -6688,9 +6781,15 @@ async function _renderModelEffortPicker(bodyId, idPrefix, engineId, currentModel
  * @returns {Promise<void>}
  */
 async function _renderEffortSelect(idPrefix, engineId, modelId, currentEffort) {
-  const body = document.getElementById(`${idPrefix}EffortBody`);
+  const effortBodyId = `${idPrefix}EffortBody`;
+  const body = document.getElementById(effortBodyId);
   if (!body) return;
+  const myGeneration = _claimModelEffortGeneration(effortBodyId);
   const effort = await api(`/api/engines/${encodeURIComponent(engineId)}/effort?model=${encodeURIComponent(modelId || '')}`);
+  // #3518: same hazard — the model select's own 'change' handler can fire
+  // again (a rapid model switch) before this fetch resolves, or the whole
+  // card can close in the meantime.
+  if (!_modelEffortStillCurrent(effortBodyId, myGeneration, effortBodyId, body)) return;
   const levels = effort && Array.isArray(effort.levels) ? effort.levels : [];
   if (!levels.length) {
     body.innerHTML = '';
