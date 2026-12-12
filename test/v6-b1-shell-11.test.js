@@ -820,6 +820,39 @@ describe('#3661: the boxed composer line is classified by the server\'s composer
     }
   });
 
+  // PRR-B Round 2: the box is the composer's before it is anything else, so
+  // unsent text that merely reads like a CLI suggestion marker or a
+  // switchboard notice is never taken for one when the reading fails closed.
+  for (const [label, rows] of [
+    ['an explicit "Suggested prompt:" marker', ['❯ Suggested prompt: deploy to production']],
+    ['a switchboard notice', ['❯ [TangleClaw Switchboard] You have 2 unread Medusa', '  message(s): tc message read']]
+  ]) {
+    for (const composer of [{ state: 'not-located', text: '' }, { state: 'draft', text: 'something else entirely' }]) {
+      it(`fails closed on ${label} in the box when the reading is ${composer.state}${composer.text ? ' (mismatched)' : ''}`, () => {
+        const out = extractWrapped(rows, composer);
+        assert.deepEqual(userTexts(out), ['fix the button']);
+        assert.equal(out.suggestedPrompt, null, 'no suggestion from unsent text');
+        assert.equal(out.composerDraft, null);
+        assert.deepEqual(Array.from(out.switchboard, (e) => e.text), [], 'no switchboard traffic from unsent text');
+        assert.doesNotMatch(allText(out), /deploy to production|Medusa|tc message read|Sonnet 5/);
+        assert.equal(out.question, 'Fixed it. Should I push?');
+      });
+    }
+  }
+
+  it('an empty reading strips an explicit suggestion marker and its accept hint from the box\'s suggestion', () => {
+    assert.equal(extractWrapped(['❯ Suggested prompt: deploy to production'], { state: 'empty', text: '' }).suggestedPrompt, 'deploy to production');
+    assert.equal(extractWrapped(['❯ commit and push  (Tab to accept)'], { state: 'empty', text: '' }).suggestedPrompt, 'commit and push');
+  });
+
+  it('a submitted wake in the scrollback never extends into the composer box under it', () => {
+    const lines = ['❯ [TangleClaw Switchboard] You have 1 unread Medusa message(s): tc message read', '⏺ Read it. Should I reply?', '', RULE,
+      '❯ [TangleClaw Switchboard] reply sent', '  and acked', RULE, '  P (main) | Sonnet 5 | 55% left'];
+    const out = G.tcV6ExtractLiveTurns(lines, 'claude', [], { state: 'not-located', text: '' });
+    assert.deepEqual(Array.from(out.switchboard, (e) => e.text), ['[TangleClaw Switchboard] You have 1 unread Medusa message(s): tc message read']);
+    assert.equal(out.question, 'Read it. Should I reply?');
+  });
+
   it('a box with real content under it is not the composer: the reading never swallows a reply', () => {
     const lines = ['⏺ Fixed it.', RULE, '❯ go on', RULE, '⏺ On it, continuing now.'];
     const out = G.tcV6ExtractLiveTurns(lines, 'claude', [], { state: 'empty', text: '' });

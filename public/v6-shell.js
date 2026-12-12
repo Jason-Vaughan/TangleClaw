@@ -4532,6 +4532,42 @@
         if (block === 'prompt') block = null;
         return;
       }
+      // #3661: the boxed composer at the bottom of the read holds unsent input
+      // at most -- Claude Code draws its suggested next prompt there in dim
+      // (SGR 2) text the captured lines have lost. With the server's own
+      // reading of the composer, that line is never a turn and never answers
+      // a question: an empty composer makes it the CLI's suggestion, a draft
+      // whose text matches is kept apart as unsent, and anything else (not
+      // located, or a draft that does not match) is dropped.
+      // PRR-B M1: every row of the box, wrapped rows included, is the
+      // composer's; it is classified once, on its prompt row, from the text of
+      // all its rows together. PRR-B Round 2: checked before every semantic
+      // reading of a line (an explicit "Suggested prompt:", a switchboard
+      // notice, a wake's continuation), so unsent text that merely reads like
+      // one of those is never taken for it.
+      if (composerBox && composerBox.text && !/^Ask Codex to do anything$/i.test(composerBox.text)
+        && idx >= composerBox.start && idx <= composerBox.end) {
+        if (idx !== composerBox.start) return;
+        flush();
+        block = null;
+        const shown = composerBox.text;
+        if (composerReading.state === 'empty') {
+          // The CLI's own suggestion markers, if the box carries one, are
+          // not part of it.
+          const explicit = LIVE_SUGGESTION_PREFIX_RE.exec(shown);
+          const bare = (explicit ? explicit[1] : shown).replace(LIVE_SUGGESTION_HINT_RE, '').trim();
+          const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(bare);
+          suggestedPrompt = (tryMatch ? tryMatch[1] : bare).trim() || suggestedPrompt;
+        } else if (composerReading.state === 'draft' && typeof composerReading.text === 'string' && squash(composerReading.text)) {
+          // The box can show more than was typed (a dim completion after the
+          // typed text), never other text. Compared without whitespace, since
+          // a row can wrap mid-word.
+          const flat = (t) => String(t).replace(/\s+/g, '');
+          const typed = flat(composerReading.text);
+          if (flat(shown).startsWith(typed) || typed.startsWith(flat(shown))) composerDraft = composerReading.text;
+        }
+        return;
+      }
       // #3413 D2 (PM Ruling V674-R2): an EXPLICIT "Suggested prompt:" /
       // "Next prompt:" marker, checked against the raw line directly since
       // it need not carry a prompt glyph at all (PM's own regex makes the
@@ -4589,35 +4625,6 @@
         // Only a typed wake wraps like a prompt; what is indented under a
         // bare notice line is still the reply's (#3052).
         block = promptText ? 'wake' : null;
-        return;
-      }
-      // #3661: the boxed composer at the bottom of the read holds unsent input
-      // at most -- Claude Code draws its suggested next prompt there in dim
-      // (SGR 2) text the captured lines have lost. With the server's own
-      // reading of the composer, that line is never a turn and never answers
-      // a question: an empty composer makes it the CLI's suggestion, a draft
-      // whose text matches is kept apart as unsent, and anything else (not
-      // located, or a draft that does not match) is dropped.
-      // PRR-B M1: every row of the box, wrapped rows included, is the
-      // composer's; it is classified once, on its prompt row, from the text of
-      // all its rows together.
-      if (composerBox && composerBox.text && !/^Ask Codex to do anything$/i.test(composerBox.text)
-        && idx >= composerBox.start && idx <= composerBox.end) {
-        if (idx !== composerBox.start) return;
-        flush();
-        block = null;
-        const shown = composerBox.text;
-        if (composerReading.state === 'empty') {
-          const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(shown);
-          suggestedPrompt = (tryMatch ? tryMatch[1] : shown).trim() || suggestedPrompt;
-        } else if (composerReading.state === 'draft' && typeof composerReading.text === 'string' && squash(composerReading.text)) {
-          // The box can show more than was typed (a dim completion after the
-          // typed text), never other text. Compared without whitespace, since
-          // a row can wrap mid-word.
-          const flat = (t) => String(t).replace(/\s+/g, '');
-          const typed = flat(composerReading.text);
-          if (flat(shown).startsWith(typed) || typed.startsWith(flat(shown))) composerDraft = composerReading.text;
-        }
         return;
       }
       if (prompt && !promptBlockedByIndent) {
