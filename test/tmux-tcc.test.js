@@ -278,7 +278,7 @@ describe('probeTccReadable (#2625, #2929)', () => {
     // elapsed time, independent of host load. Matches the `run-shell
     // '/bin/ls ...'` probe (#2929), not the old `new-session`/`kill-session`
     // pair this shim pattern targeted before that fix.
-    withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+    withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
       assert.equal(tmux.probeTccReadable(os.tmpdir(), { timeoutMs: 300 }), false);
     });
   });
@@ -319,7 +319,7 @@ describe('probeReadableDiagnostic (#3663 Phase 1: mid-session TCC/FDA EPERM dete
   });
 
   it('reports reason: "timeout" when the server never answers (a real stalling tmux)', () => {
-    withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+    withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
       const result = tmux.probeReadableDiagnostic(os.tmpdir(), { timeoutMs: 300 });
       assert.deepEqual(result, { readable: false, reason: 'timeout' });
     });
@@ -346,6 +346,37 @@ describe('probeReadableDiagnostic (#3663 Phase 1: mid-session TCC/FDA EPERM dete
     const fakeEpermExecFn = () => { throw Object.assign(new Error('simulated'), { status: 90 }); };
     assert.equal(tmux.probeTccReadable('/tmp', { execFn: fakeEpermExecFn }), false);
   });
+
+  it('forces LC_ALL=C on the wrapped ls, so a localized strerror diagnostic never falls through to "other" (#3663 Round 2, PRR-A m1)', () => {
+    // Without this, a real EPERM's OWN message text is whatever locale the
+    // server process happens to run under -- on a non-English macOS
+    // locale, "Operation not permitted" is localized and the classification
+    // below would never match it, silently reading a real revocation as
+    // 'other' instead of 'eperm'. Asserting the literal command string is
+    // the only way to prove the FIX exists, independent of whatever locale
+    // this CI/dev machine happens to run under right now.
+    const calls = [];
+    const fakeExecFn = (command) => { calls.push(command); return ''; };
+    tmux.probeReadableDiagnostic('/tmp', { execFn: fakeExecFn });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /LC_ALL=C \/bin\/ls/, `expected LC_ALL=C immediately before /bin/ls, got: ${calls[0]}`);
+  });
+
+  it('classifies via a pure POSIX `case` glob match, never an external `grep` process (#3663 Round 2, PRR-A m1)', () => {
+    const calls = [];
+    const fakeExecFn = (command) => { calls.push(command); return ''; };
+    tmux.probeReadableDiagnostic('/tmp', { execFn: fakeExecFn });
+    assert.equal(calls.length, 1);
+    assert.doesNotMatch(calls[0], /\bgrep\b/, `expected zero grep invocations in the probe command, got: ${calls[0]}`);
+    assert.match(calls[0], /case "\$err" in/, 'expected the classification to use a shell case statement');
+  });
+
+  it('the stabilized case classifier still correctly distinguishes eperm from enoent (regression for the grep -> case rewrite)', () => {
+    const epermExecFn = () => { throw Object.assign(new Error('simulated'), { status: 90 }); };
+    const enoentExecFn = () => { throw Object.assign(new Error('simulated'), { status: 91 }); };
+    assert.deepEqual(tmux.probeReadableDiagnostic('/tmp', { execFn: epermExecFn }), { readable: false, reason: 'eperm' });
+    assert.deepEqual(tmux.probeReadableDiagnostic('/tmp', { execFn: enoentExecFn }), { readable: false, reason: 'enoent' });
+  });
 });
 
 describe('sessionSocketFlags (#2929)', () => {
@@ -371,7 +402,7 @@ describe('sessionSocketFlags (#2929)', () => {
       const name = uniqueSessionName('sockflags_tcc');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
       });
       // The default server DOES have a same-named session (the attach
@@ -442,7 +473,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
       // bootstrapTccAuthorizedServer, proven by making it throw if it did.
       startAuthorizedAnchor();
       tmux.bootstrapTccAuthorizedServer = () => { throw new Error('must not bootstrap when the authorized server is already running and can read cwd'); };
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         const created = tmux.createSessionWithTccBootstrap(name, { cwd });
         assert.equal(created, true);
       });
@@ -478,7 +509,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
       const name = uniqueSessionName('tcc_protected_blocked_repeat');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), false, 'the proxy already exists on the default server');
       });
@@ -503,7 +534,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
       // does — starts the anchor session for real — without ever opening a
       // real Terminal.app window from this test.
       tmux.bootstrapTccAuthorizedServer = () => { bootstrapCalls++; startAuthorizedAnchor(); };
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         const created = tmux.createSessionWithTccBootstrap(name, { cwd });
         assert.equal(created, true);
       });
@@ -521,7 +552,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
     // etc). The authorized server stays absent.
     let bootstrapCalls = 0;
     tmux.bootstrapTccAuthorizedServer = () => { bootstrapCalls++; };
-    withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+    withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
       assert.throws(
         () => tmux.createSessionWithTccBootstrap(name, { cwd }),
         /still absent or cannot read/
@@ -542,7 +573,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
       const name = uniqueSessionName('tcc_utf8_attach');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
       });
       // #3130 — see the sibling test above: this must target the TRUE
@@ -575,7 +606,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
       fs.writeFileSync(path.join(binDir, 'tmux'), [
         '#!/bin/sh',
         'case "$*" in',
-        `  "run-shell err=\\$(/bin/ls -- "*) touch ${markerFile} ;;`,
+        `  "run-shell err=\\$(LC_ALL=C /bin/ls -- "*) touch ${markerFile} ;;`,
         'esac',
         `exec ${REAL_TMUX} "$@"`
       ].join('\n'), { mode: 0o755 });
@@ -725,7 +756,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
       createdDefault.push(name);
       startAuthorizedAnchor();
       const born = { paneId: 'sentinel', server: 'sentinel' };
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         const created = tmux.createSessionWithTccBootstrap(name, { cwd, born });
         assert.equal(created, true);
       });
@@ -791,7 +822,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
       const name = uniqueSessionName('tcc_env_proxy');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(
           tmux.createSessionWithTccBootstrap(name, { cwd, env: { TC_TEST_PROXY_ENV: 'carried' } }),
           true
@@ -817,7 +848,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
       execFileSync('tmux', ['-L', tmux.TCC_SOCKET, ['new', 'session'].join('-'), '-d', '-s', name, '-c', '/tmp'], { stdio: 'ignore' });
       assert.equal(tmux.hasSession(name), false, 'no default-server session exists yet — only the orphan');
 
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.doesNotThrow(() => {
           assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
         }, 'must not crash with tmux\'s own "duplicate session" error');
@@ -831,7 +862,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
     withContentionRetry(() => {
       const name = uniqueSessionName('tcc_kill_both');
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
       });
       waitForHasSession(name);
@@ -868,7 +899,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
     withContentionRetry(() => {
       const name = uniqueSessionName('tcc_kill_genuine_fail');
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
       });
 
@@ -912,7 +943,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
       const name = uniqueSessionName('tcc_kill_probe_timeout');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
       });
       waitForHasSession(name);
@@ -947,7 +978,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
       const name = uniqueSessionName('tcc_kill_probe_permission');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
       });
       waitForHasSession(name);
@@ -991,7 +1022,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
       const name = uniqueSessionName('tcc_pane_path');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
       });
       // Realpath: macOS routinely symlinks tmpdir-rooted paths (e.g. `/tmp`
@@ -1028,7 +1059,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
       const name = uniqueSessionName('tcc_pane_path_probe_timeout');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
       });
       let result;
@@ -1113,7 +1144,7 @@ describe('_tccSafeWrapperDir / _stageTccSafeWrapperModules (#3108 secondary bug)
         createdDefault.push(name);
         startAuthorizedAnchor();
         const env = { TC_TEST_MARKER: 'yes' };
-        withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+        withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
           assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd, env }), true);
         });
         assert.equal(stagedWithEnv, env, 'staging ran with the exact options.env this call was given');
@@ -1729,7 +1760,7 @@ describe('scrubSessionLaunchSecrets (#3212 Phase 1.2 — ephemeral launch-secret
       const name = uniqueSessionName('tcc_scrub_tcc');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(
           tmux.createSessionWithTccBootstrap(name, { cwd, env: { TANGLECLAW_LAUNCH_SECRET: 'shh' } }),
           true
@@ -1800,7 +1831,7 @@ describe('scrubSessionLaunchSecrets (#3212 Phase 1.2 — ephemeral launch-secret
       const name = uniqueSessionName('tcc_auto_scrub_tcc');
       createdDefault.push(name);
       startAuthorizedAnchor();
-      withSelectivelySlowTmux('"run-shell err=\\$(/bin/ls -- "*', () => {
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
         assert.equal(
           tmux.createSessionWithTccBootstrap(name, { cwd, env: { TANGLECLAW_LAUNCH_SECRET: 'shh' } }),
           true
