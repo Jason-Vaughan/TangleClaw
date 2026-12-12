@@ -153,6 +153,20 @@ describe('sprint-wave-routes: #3325 scope threading', () => {
     assert.equal(resolved, false);
   });
 
+  it('GET /api/sprint-reports/:version calls getPlatformVersion (no scope argument -- the live version is installation-wide) once a report is found (#3654)', async () => {
+    let calls = 0;
+    const router = createSprintWaveRouter({
+      getSprintDataForVersion: async (version) => ({ version, cars: [], pullRequests: [] }),
+      getPlatformVersion: async (...args) => { calls += 1; assert.equal(args.length, 0, 'no scope or version argument'); return 'v6.6.6'; }
+    });
+    const { res, status, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-reports/v6.6.6'), res);
+    assert.equal(status(), 200);
+    assert.equal(calls, 1);
+    assert.equal(json().report.platformVersion, 'v6.6.6');
+    assert.equal(json().report.stale, false);
+  });
+
   it('GET /api/sprint-waves/github-activity resolves scope once and threads it into getGithubActivity', async () => {
     const scope = { projectId: 9, fleetId: 'TiLT-Fleet', groupId: null, projectPath: null, sharedDir: null };
     let seenScope = null;
@@ -203,7 +217,10 @@ describe('sprint-wave-routes: a named scope that resolves to nothing fails close
       getReports: boom('getReports'),
       getSyncStatus: boom('getSyncStatus'),
       getReportsHubHtml: boom('getReportsHubHtml'),
-      getSprintReportHtml: boom('getSprintReportHtml')
+      getSprintReportHtml: boom('getSprintReportHtml'),
+      // #3654: the new platform-version dep must fail closed the same way
+      // every other scoped/report dep already does.
+      getPlatformVersion: boom('getPlatformVersion')
     }, extra);
   }
 

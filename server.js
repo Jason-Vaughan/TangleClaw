@@ -12539,6 +12539,19 @@ async function _v6SprintGithubActivity(scope = {}) {
     getShippedVersions: (scope) => _v6ShippedVersions(scope),
     getReports: (scope) => _v6ReportsCatalog(scope),
     getReleaseCommit: (version, scope) => _v6ReleaseCommitFor(version, scope),
+    // #3654 (Arc Gate 0 A-V6812-G0-LA-R4.1, M1 Round 3): the authoritative,
+    // process-running version -- normalized to `null` at the source against
+    // the SAME bare-semver shape `lib/routes/sprint-wave-routes.js` and
+    // `_reportFreshness` validate against (`nativeSprintTracker` is already
+    // required just above, for `sprintDataFromWaveRuns`), not just the one
+    // known `'unknown'` sentinel `_getVersion()` happens to fall back to --
+    // any other malformed value this authority could someday answer fails
+    // closed the same way. Belt and suspenders with the route's own
+    // validation before serializing, not a substitute for it.
+    getPlatformVersion: () => {
+      const v = _getVersion();
+      return typeof v === 'string' && nativeSprintTracker._BARE_VERSION_RE.test(v) ? v : null;
+    },
     authorizeSync: (req, res) => {
       if (resolveControlCaller(req).kind === 'master') return true;
       return Boolean(_requireOperatorWrite(req, res, {
