@@ -273,15 +273,23 @@ async function loadVersion() {
  * @param {{poll?: boolean}} [opts] - `poll` (#3655) routes the fetch
  *   through the cross-tab coalescer, same convention as `loadPorts`;
  *   any other caller (a post-mutation refresh, a restart check) always
- *   fetches fresh. Every caller, poll or not, coalesces with another
- *   same-tab caller already waiting on this exact URL (`coalesceInFlight`).
+ *   fetches fresh. `coalesceInFlight` wraps only the REAL network call,
+ *   never a `pollCoalescer` cache hit (PRR-A M1, Round 2): a follower
+ *   tab's cross-tab answer can be up to its `maxAgeMs` old, and nothing
+ *   outstanding is actually in flight when it resolves — a concurrent
+ *   mutation/non-poll caller joining THAT promise would silently get the
+ *   stale shared answer instead of the fresh network read it requires.
+ *   Wrapping only `api(...)` means `_inFlightByUrl` only ever holds a
+ *   genuine outstanding request, so a mutation caller either starts its
+ *   own fresh fetch or (correctly, harmlessly) shares another caller's
+ *   already-outstanding real one.
  * @returns {Promise<void>}
  */
 async function loadServerInfo(opts) {
-  const data = await coalesceInFlight('/api/server-info', () => (opts && opts.poll && pollCoalescer)
+  const data = (opts && opts.poll && pollCoalescer)
     // 1.5x the 60s server-info poll, same reasoning as loadPorts's own.
-    ? pollCoalescer.run('/api/server-info', () => api('/api/server-info'), { maxAgeMs: 90000 })
-    : api('/api/server-info'));
+    ? await pollCoalescer.run('/api/server-info', () => coalesceInFlight('/api/server-info', () => api('/api/server-info')), { maxAgeMs: 90000 })
+    : await coalesceInFlight('/api/server-info', () => api('/api/server-info'));
   if (!data) return;
   state.restartMechanism = (typeof data.restartMechanism === 'string' && data.restartMechanism.length > 0)
     ? data.restartMechanism
@@ -2299,15 +2307,16 @@ async function loadProjects() {
  * @param {{poll?: boolean}} [opts] - `poll` (#3655), threaded from
  *   `loadProjects`'s own flag, routes the fetch through the cross-tab
  *   coalescer; a post-repair refresh (no `poll`) always fetches fresh.
- *   Every caller, poll or not, coalesces with another same-tab caller
- *   already waiting on this exact URL.
+ *   `coalesceInFlight` wraps only the REAL network call, never a
+ *   `pollCoalescer` cache hit — see `loadServerInfo`'s own doc comment
+ *   (PRR-A M1, Round 2) for why.
  * @returns {Promise<void>}
  */
 async function loadOrphanHooksInventory(opts) {
-  const data = await coalesceInFlight('/api/projects/orphan-hooks-scan', () => (opts && opts.poll && pollCoalescer)
+  const data = (opts && opts.poll && pollCoalescer)
     // 1.5x the 10s projects poll, same reasoning as loadPorts's own.
-    ? pollCoalescer.run('/api/projects/orphan-hooks-scan', () => api('/api/projects/orphan-hooks-scan'), { maxAgeMs: 15000 })
-    : api('/api/projects/orphan-hooks-scan'));
+    ? await pollCoalescer.run('/api/projects/orphan-hooks-scan', () => coalesceInFlight('/api/projects/orphan-hooks-scan', () => api('/api/projects/orphan-hooks-scan')), { maxAgeMs: 15000 })
+    : await coalesceInFlight('/api/projects/orphan-hooks-scan', () => api('/api/projects/orphan-hooks-scan'));
   state.orphanHooks = data || { projectsWithOrphans: [] };
   renderOrphanHooksBanner();
 }

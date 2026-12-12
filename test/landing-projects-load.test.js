@@ -1045,7 +1045,7 @@ describe('loadServerInfo / loadOrphanHooksInventory -- same-tab coalescing + cro
       renderCaddyDriftBanner: noop, renderLaunchIdentityBanner: noop, renderRecoveryNotice: noop,
       renderRunningVersion: noop, renderBehindOriginBanner: noop, renderMedusaEscalationBanner: noop,
       renderLiveCheckoutBanner: noop, renderStaleServerBanner: noop, renderStaleUnknownBanner: noop,
-      hideStaleServerBanner: noop
+      hideStaleServerBanner: noop, loadUpdateStatus: async () => {}
     });
     vm.runInContext(
       `${liftDeclaration(LANDING_SRC, 'const _inFlightByUrl')}\n`
@@ -1123,5 +1123,40 @@ describe('loadServerInfo / loadOrphanHooksInventory -- same-tab coalescing + cro
     await run({ poll: true });
     assert.deepEqual(keys, ['/api/projects/orphan-hooks-scan']);
     assert.ok(scanOpts && scanOpts.maxAgeMs > 10000, 'a shared answer must outlive the 10s projects-poll interval, or a follower always refetches');
+  });
+
+  // PRR-A M1 (Round 2): on a follower tab, `pollCoalescer.run` can resolve
+  // from its OWN cross-tab cache without ever calling the `fetchFn` it was
+  // given — nothing is actually in flight when that happens. A concurrent
+  // non-poll/mutation caller must still get a genuine fresh network read,
+  // never that cached (possibly stale) answer, even though both calls
+  // share the same URL. Mutation-verified to fail on Round 1 (`b4f6741836`),
+  // where `coalesceInFlight` wrapped the OUTER poll-vs-direct choice and so
+  // stored the cache-hit promise itself in `_inFlightByUrl`.
+  it('loadServerInfo: a follower-tab cross-tab cache hit never answers a concurrent non-poll/mutation caller — that caller always gets its own fresh fetch', async () => {
+    let realFetches = 0;
+    const cachedAnswer = { startedAt: 'CACHED-FROM-LEADER' };
+    const freshAnswer = { startedAt: 'FRESH' };
+    // A follower-tab pollCoalescer: resolves from its own cache WITHOUT
+    // ever invoking the fetchFn it was handed.
+    const coalescer = { run: () => Promise.resolve(cachedAnswer) };
+    const { run } = liftLoadServerInfo(() => { realFetches += 1; return Promise.resolve(freshAnswer); }, coalescer);
+    const pollCall = run({ poll: true });
+    const mutationCall = run(); // concurrent, same tick, no poll flag
+    await Promise.all([pollCall, mutationCall]);
+    assert.equal(realFetches, 1, 'the mutation caller must have issued its own real network fetch, not reused the follower\'s cached answer');
+  });
+
+  it('loadOrphanHooksInventory: a follower-tab cross-tab cache hit never answers a concurrent non-poll/mutation caller — that caller always gets its own fresh fetch', async () => {
+    let realFetches = 0;
+    const cachedAnswer = { projectsWithOrphans: [{ name: 'cached-stale' }] };
+    const freshAnswer = { projectsWithOrphans: [] };
+    const coalescer = { run: () => Promise.resolve(cachedAnswer) };
+    const { run, state } = liftLoadOrphanHooksInventory(() => { realFetches += 1; return Promise.resolve(freshAnswer); }, coalescer);
+    const pollCall = run({ poll: true });
+    const mutationCall = run();
+    await Promise.all([pollCall, mutationCall]);
+    assert.equal(realFetches, 1, 'the mutation caller must have issued its own real network fetch, not reused the follower\'s cached answer');
+    assert.deepEqual(state.orphanHooks, freshAnswer, 'the mutation call (which runs after the poll call in this harness) must land the genuinely fresh answer');
   });
 });
