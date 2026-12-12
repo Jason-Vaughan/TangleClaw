@@ -548,6 +548,18 @@ describe('native-sprint-tracker: _reportFreshness (#3654, Arc Gate 0 A-V6812-G0-
       assert.deepEqual(tracker._reportFreshness('v6.8.9', bad), { stale: false, staleReason: null }, JSON.stringify(bad));
     }
   });
+
+  it('the "unknown" sentinel (server.js#_getVersion\'s own unavailable fallback) fails closed rather than fabricating stale: true / "vunknown" (Arc M2, A-V6812-G0-LA-R4.1)', () => {
+    assert.deepEqual(tracker._reportFreshness('v6.8.6', 'unknown'), { stale: false, staleReason: null });
+    assert.deepEqual(tracker._reportFreshness('unknown', 'v6.8.6'), { stale: false, staleReason: null });
+  });
+
+  it('a non-empty string that is not a version (malformed) fails closed the same way, never fabricating "stale: true"', () => {
+    for (const bad of ['v6.8', '6.8', 'v6.8.6.1', 'not-a-version', 'v6.8.x', '  ', 'v6.8.6 ', '6.8.6-beta']) {
+      assert.deepEqual(tracker._reportFreshness(bad, 'v6.8.9'), { stale: false, staleReason: null }, bad);
+      assert.deepEqual(tracker._reportFreshness('v6.8.9', bad), { stale: false, staleReason: null }, bad);
+    }
+  });
 });
 
 describe('native-sprint-tracker: sixStagePill (#3112)', () => {

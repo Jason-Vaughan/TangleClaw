@@ -12539,6 +12539,16 @@ async function _v6SprintGithubActivity(scope = {}) {
     getShippedVersions: (scope) => _v6ShippedVersions(scope),
     getReports: (scope) => _v6ReportsCatalog(scope),
     getReleaseCommit: (version, scope) => _v6ReleaseCommitFor(version, scope),
+    // #3654 (Arc Gate 0 A-V6812-G0-LA-R4.1, M1): the authoritative, process-
+    // running version -- `_getVersion()`'s OWN `'unknown'` sentinel (no
+    // startup capture, no readable version.json) is normalized to `null`
+    // here, at the source, so it is never fed into `_reportFreshness` as a
+    // string it would otherwise have to defend against on its own (belt and
+    // suspenders with that function's own validation, not a substitute for it).
+    getPlatformVersion: () => {
+      const v = _getVersion();
+      return v === 'unknown' ? null : v;
+    },
     authorizeSync: (req, res) => {
       if (resolveControlCaller(req).kind === 'master') return true;
       return Boolean(_requireOperatorWrite(req, res, {

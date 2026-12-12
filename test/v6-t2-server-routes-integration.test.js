@@ -1032,6 +1032,23 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.equal(json(res).code, 'NOT_FOUND');
     });
 
+    // #3654 (Arc Gate 0 A-V6812-G0-LA-R4.1, M1): the ONLY way to prove
+    // server.js's live `sprintWaveDeps` actually wires `getPlatformVersion`
+    // into the router is to drive a real request through the real handler
+    // and read the real response -- a source-text/regex check of server.js
+    // could pass on code that never actually ran. Compares against
+    // `version.json`'s own real content, the same authoritative fallback
+    // `server.js#_getVersion()` reads when no live startup capture exists
+    // (true in this test process, which never calls `captureStartup()`).
+    it('GET /api/sprint-reports/current carries a real, non-fabricated platformVersion from the live server.js wiring (#3654)', async () => {
+      const diskVersion = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'version.json'), 'utf8')).version;
+      const res = await get('/api/sprint-reports/current', { operator: false });
+      assert.equal(res.statusCode, 200, res.body);
+      const { report } = json(res);
+      assert.equal(report.platformVersion, diskVersion);
+      assert.equal(typeof report.stale, 'boolean');
+    });
+
     it('GET /api/sprint-reports/:version refuses a malformed version 400 (#3087)', async () => {
       const res = await get('/api/sprint-reports/not-a-version', { operator: false });
       assert.equal(res.statusCode, 400, res.body);
