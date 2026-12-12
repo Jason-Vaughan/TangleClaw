@@ -344,6 +344,7 @@
     "test/v6-mobile-responsive-layout.test.js",
     "test/v6-providers-contract.test.js",
     "test/v6-shell-composer-scroll-preservation.test.js",
+    "test/v6-shell-fleet-lifecycle-audit.test.js",
     "test/v6-shell-password-field-guard.test.js",
     "test/v6-shell-release-hold-and-fleet-settings.test.js",
     "test/v6-shell-start-fleet-header-sync.test.js",

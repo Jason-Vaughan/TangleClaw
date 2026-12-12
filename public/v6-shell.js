@@ -7800,19 +7800,248 @@
   }
 
   /**
+   * Fence-verdict text for the Fleet lifecycle audit (#3629 PR 2,
+   * Architect Gate 0 A-V6811-G0-W2-A): the text alone carries the
+   * meaning (status must never rely on color alone, and no CSS is in
+   * this car's file scope regardless). "Not fenced" never reads as
+   * "policy disabled" — the policy is default-enforced with no on/off
+   * switch; it reads as "active policy, no current fence."
+   * @param {('fenced'|'not-fenced'|'unknown')} verdict
+   * @returns {string} Plain text, escaped by the caller.
+   */
+  function lifecycleFenceVerdictText(verdict) {
+    if (verdict === 'fenced') return 'Fenced (blocking dispatch now)';
+    if (verdict === 'unknown') return 'Fence unknown (could not be determined)';
+    return 'Not fenced (active policy; no current fence)';
+  }
+
+  /** The server's own exact three-value enum for a policy threshold's source (#3629 PR 2). */
+  const LIFECYCLE_SOURCE_VALUES = ['default', 'lifecyclePolicy', 'invalid'];
+
+  /**
+   * A policy threshold's source label for display (#3629 PR 2, Arc R-Gate
+   * M2 on PR #3706): any value outside the server's own exact three-value
+   * enum — missing, the wrong type, or an unrecognized string such as
+   * `'future-source'` — fails closed to `'unknown'`. Never `'default'`
+   * (that reads as healthy and a missing source is not evidence of a
+   * default) and never the raw value displayed verbatim (that would
+   * render an arbitrary, unvetted string as if it were a real source).
+   * @param {unknown} value
+   * @returns {('default'|'lifecyclePolicy'|'invalid'|'unknown')}
+   */
+  function lifecycleSourceLabel(value) {
+    return LIFECYCLE_SOURCE_VALUES.includes(value) ? value : 'unknown';
+  }
+
+  /**
+   * The exact min/max a `lifecyclePolicy` threshold may hold, mirrored
+   * from the server's own authoritative validator (`lifecyclePolicyProblem`
+   * in `lib/project-config.js` — NOT `lib/coordinator-rotation.js`, which
+   * only reads the DEFAULT values, never the bounds). The server's own
+   * check is range-only (`Number.isFinite` + min/max), with no integer
+   * requirement, so this mirrors that exactly rather than inventing a
+   * stricter one (#3629 PR 2, PRR-B R-Gate M1 on PR #3706, Round 4).
+   * @type {Object<string, {min: number, max: number}>}
+   */
+  const LIFECYCLE_THRESHOLD_RANGES = {
+    roleRefreshIntervalMinutes: { min: 30, max: 10080 },
+    lowContextRemainingPct: { min: 1, max: 50 },
+    deferralMaxMinutes: { min: 5, max: 1440 }
+  };
+
+  /**
+   * The exact default value `resolveLifecyclePolicy` (`lib/project-config.js`)
+   * substitutes for a threshold whenever that threshold's own
+   * `lifecyclePolicyProblem` check fails, OR the project's config never set
+   * it at all — in BOTH cases `sources[key]` reads `'invalid'`/`'default'`
+   * and the VALUE is always exactly this constant, never the caller-supplied
+   * one (the real server code: `out[key] = LIFECYCLE_POLICY_DEFAULTS[key]`
+   * on both the missing-key and the invalid-value branches). A row claiming
+   * `source: 'default'` or `source: 'invalid'` with any OTHER value is a
+   * combination the server itself cannot produce (#3629 PR 2, PRR-B R-Gate
+   * M1 on PR #3706, Round 5).
+   * @type {Object<string, number>}
+   */
+  const LIFECYCLE_POLICY_DEFAULTS = {
+    roleRefreshIntervalMinutes: 480,
+    lowContextRemainingPct: 12,
+    deferralMaxMinutes: 60
+  };
+
+  /**
+   * Whether one `GET /api/tc/lifecycle/audit` project row is well-formed
+   * enough to trust its numbers and overall shape (#3629 PR 2, Arc +
+   * PRR-B R-Gate M1 on PR #3706, Rounds 3-5). Deliberately does NOT check
+   * `fenceVerdict` values against its own enum, or a `policy.sources` value
+   * OTHER than `'default'`/`'invalid'` — an unrecognized but well-shaped
+   * enum value fails closed per-field at render time ({@link lifecycleFenceVerdictText},
+   * {@link lifecycleSourceLabel}), not by rejecting the whole audit over
+   * one drifted label. Every OTHER field in the row contract is required,
+   * not optional: an *absent* `name`/`policy.warnings`/`role` is exactly
+   * as malformed as a wrong-typed one — Round 2 treated `undefined` as
+   * "not provided, fine," which let an omitted `role` render as the
+   * affirmative "No active coordinator role" and an omitted `warnings`
+   * render as a healthy empty warning set, neither of which the server's
+   * own contract (which always returns both) can actually produce. Only
+   * an explicit server `null` means "no role"; `undefined` means the
+   * response is malformed. `projectId` and `role.authorityVersion` must
+   * be positive safe integers, not just finite numbers (a fractional id
+   * is not a real one). Round 4: each threshold must also fall inside its
+   * own {@link LIFECYCLE_THRESHOLD_RANGES} — a value the server's own
+   * policy resolver could never have produced (e.g. `roleRefreshIntervalMinutes:
+   * 0`) is malformed regardless of what its `source` label claims. Round
+   * 5: when `sources[key]` is specifically `'default'` or `'invalid'`,
+   * the value must equal {@link LIFECYCLE_POLICY_DEFAULTS}`[key]` exactly
+   * — any other value paired with either of those two labels is a
+   * combination the server itself cannot produce. The caller fails the
+   * ENTIRE response closed to `unavailable` when any row fails this check
+   * — never a fabricated number, never a silently dropped row, never an
+   * absent field read as a benign default.
+   * @param {*} entry
+   * @returns {boolean}
+   */
+  function lifecycleAuditRowWellFormed(entry) {
+    if (!entry || typeof entry !== 'object') return false;
+    if (!Number.isSafeInteger(entry.projectId) || entry.projectId < 1) return false;
+    if (typeof entry.name !== 'string' || entry.name.trim().length === 0) return false;
+    const policy = entry.policy;
+    if (!policy || typeof policy !== 'object') return false;
+    if (!Object.keys(LIFECYCLE_THRESHOLD_RANGES).every((key) => {
+      const range = LIFECYCLE_THRESHOLD_RANGES[key];
+      return typeof policy[key] === 'number' && Number.isFinite(policy[key])
+        && policy[key] >= range.min && policy[key] <= range.max;
+    })) return false;
+    // Round 5 (PRR-B): `source: 'default'` or `source: 'invalid'` is only
+    // ever paired with the exact LIFECYCLE_POLICY_DEFAULTS value on the
+    // real server — a `sources` object other than a plain object is left
+    // to the per-field "unknown" render path, not rejected here.
+    const sources = policy.sources;
+    if (sources && typeof sources === 'object') {
+      if (!Object.keys(LIFECYCLE_THRESHOLD_RANGES).every((key) => {
+        const src = sources[key];
+        return (src !== 'default' && src !== 'invalid') || policy[key] === LIFECYCLE_POLICY_DEFAULTS[key];
+      })) return false;
+    }
+    if (!(Array.isArray(policy.warnings) && policy.warnings.every((w) => typeof w === 'string'))) return false;
+    if (typeof entry.fenceVerdict !== 'string') return false;
+    if (typeof entry.remediationNeeded !== 'boolean') return false;
+    if (entry.role !== null) {
+      const role = entry.role;
+      if (!role || typeof role !== 'object'
+        || typeof role.roleId !== 'string' || role.roleId.trim().length === 0
+        || typeof role.role !== 'string' || role.role.trim().length === 0
+        || !Number.isSafeInteger(role.authorityVersion) || role.authorityVersion < 1) return false;
+    }
+    return true;
+  }
+
+  /**
+   * One project's row in the Fleet lifecycle audit (#3629 PR 2): its
+   * policy thresholds and each threshold's source, tri-state fence
+   * verdict, remediation flag and warnings, and active coordinator role
+   * — or an explicit "no active coordinator role" when there is none.
+   * Every server-originated string is escaped. An unrecognized
+   * `fenceVerdict`, an `'unknown'`/`'invalid'` policy-threshold source, a
+   * non-empty `warnings` list, or a fenced/unresolved verdict all fail
+   * closed to a forced remediation-needed display, regardless of what
+   * the server's own `remediationNeeded` flag said (PRR-B R-Gate M1 on
+   * PR #3706, Rounds 4-5: a row with real warnings, or any threshold the
+   * server itself could not apply, must still visibly need remediation
+   * — the two are never allowed to disagree in the direction that reads
+   * as healthy). Callers only ever reach this with a row
+   * {@link lifecycleAuditRowWellFormed} has already passed — this
+   * function still never trusts enum VALUES, only the shape the caller
+   * already checked.
+   * @param {{projectId: number, name?: string, policy: object,
+   *   fenceVerdict: ('fenced'|'not-fenced'|'unknown'), role: (object|null), remediationNeeded: boolean}} entry
+   * @returns {string} HTML.
+   */
+  function lifecycleAuditRowMarkup(entry) {
+    const e = entry && typeof entry === 'object' ? entry : {};
+    const policy = e.policy && typeof e.policy === 'object' ? e.policy : {};
+    const sources = policy.sources && typeof policy.sources === 'object' ? policy.sources : {};
+    const verdict = e.fenceVerdict === 'fenced' || e.fenceVerdict === 'not-fenced' ? e.fenceVerdict : 'unknown';
+    const thresholdKeys = ['roleRefreshIntervalMinutes', 'lowContextRemainingPct', 'deferralMaxMinutes'];
+    const hasInvalidOrUnknownSource = thresholdKeys.some((key) => {
+      const label = lifecycleSourceLabel(sources[key]);
+      return label === 'unknown' || label === 'invalid';
+    });
+    const warnings = Array.isArray(policy.warnings) ? policy.warnings : [];
+    const remediationNeeded = Boolean(e.remediationNeeded) || verdict !== 'not-fenced' || hasInvalidOrUnknownSource || warnings.length > 0;
+    const roleLine = e.role && typeof e.role === 'object'
+      ? `Coordinator role: ${String(e.role.role)} (roleId ${String(e.role.roleId)}, authorityVersion ${String(e.role.authorityVersion)})`
+      : 'No active coordinator role';
+    // Only `policy[key]`/`sources[key]` are server-derived; `label`/`unit`
+    // are this function's own literal strings, so only the former are
+    // escaped — escaping the whole `<li>...</li>` string would turn the
+    // tags themselves into literal, visible text.
+    const thresholdItem = (key, label, unit) => `<li>${label}: ${escapeHtml(String(policy[key]))}${unit} (${escapeHtml(lifecycleSourceLabel(sources[key]))})</li>`;
+    const title = e.name ? `${e.name} (#${e.projectId})` : `Project #${e.projectId}`;
+    return `<li class="v6-lifecycle-audit-row" data-fence="${escapeHtml(verdict)}">
+      <h4 class="v6-lifecycle-audit-row-title">${escapeHtml(title)}</h4>
+      <p class="v6-lifecycle-audit-fence">${escapeHtml(lifecycleFenceVerdictText(verdict))}${remediationNeeded ? ' — <strong>remediation needed</strong>' : ''}</p>
+      <ul class="v6-lifecycle-audit-thresholds">
+        ${thresholdItem('roleRefreshIntervalMinutes', 'Role refresh interval', ' min')}
+        ${thresholdItem('lowContextRemainingPct', 'Low-context threshold', '%')}
+        ${thresholdItem('deferralMaxMinutes', 'Deferral max', ' min')}
+      </ul>
+      <p class="v6-lifecycle-audit-role">${escapeHtml(roleLine)}</p>
+      ${warnings.length ? `<ul class="v6-lifecycle-audit-warnings">${warnings.map((w) => `<li>${escapeHtml(String(w))}</li>`).join('')}</ul>` : ''}
+    </li>`;
+  }
+
+  /**
+   * The Overview "Fleet lifecycle audit" section (#3629 PR 2, Architect
+   * Gate 0 A-V6811-G0-W2-A): a read-only, operator-only view of
+   * `GET /api/tc/lifecycle/audit`, loaded on Overview entry and on an
+   * explicit Refresh click (never mutates: no lifecycle POST, no
+   * project/config write, no client-side fence recomputation). An
+   * unreadable, forbidden or malformed response renders an explicit
+   * unavailable state — never a healthy one — while the rest of
+   * Overview stays usable regardless of this section's own state.
+   * @param {{status: ('loading'|'ready'|'unavailable'), projects?: Array<object>, message?: string}|null} audit
+   * @returns {string} HTML.
+   */
+  function lifecycleAuditMarkup(audit) {
+    const state = audit && audit.status ? audit.status : 'loading';
+    const refreshBtn = `<button type="button" id="v6LifecycleAuditRefresh" class="btn btn-secondary btn-small"${state === 'loading' ? ' disabled' : ''}>Refresh audit</button>`;
+    const header = `<h3 class="v6-lifecycle-audit-title">Fleet lifecycle audit</h3>${refreshBtn}`;
+    if (state === 'loading') {
+      return `<section class="v6-lifecycle-audit" aria-label="Fleet lifecycle audit">${header}
+        <p class="v6-lifecycle-audit-loading" role="status">Loading fleet lifecycle audit…</p>
+      </section>`;
+    }
+    if (state !== 'ready') {
+      const message = (audit && typeof audit.message === 'string' && audit.message) || 'the fleet lifecycle audit could not be read';
+      return `<section class="v6-lifecycle-audit" aria-label="Fleet lifecycle audit">${header}
+        <p class="v6-lifecycle-audit-unavailable" role="alert">Fleet lifecycle audit unavailable: ${escapeHtml(message)}</p>
+      </section>`;
+    }
+    const rows = Array.isArray(audit.projects) ? audit.projects : [];
+    const body = rows.length
+      ? `<ul class="v6-lifecycle-audit-list">${rows.map(lifecycleAuditRowMarkup).join('')}</ul>`
+      : '<p class="v6-lifecycle-audit-empty">No projects to audit.</p>';
+    return `<section class="v6-lifecycle-audit" aria-label="Fleet lifecycle audit">${header}
+      ${body}
+    </section>`;
+  }
+
+  /**
    * The generic, non-session-specific V6 landing screen (#3154): every
    * fleet and workspace project, grouped the same way the sidebar tree is,
    * each a card an operator can act on directly — start it, switch its
    * engine, edit it, or open its chat — with no session needing to be
    * open first. Shown whenever `route.view === 'overview'` resolves no
-   * project (every time: Overview never has one).
+   * project (every time: Overview never has one). Also carries the
+   * read-only Fleet lifecycle audit section (#3629 PR 2).
    * @param {Array<{id: string, displayName: string, fleets: Array<{members: Array<object>}>}>} tree -
    *   `synthesizeTreeFromProjects`'s own shape.
    * @param {Array<object>|null} projects - `GET /api/projects`'s flat rows, looked up by each
    *   member's `seatId` for its live session/engine state.
+   * @param {{status: ('loading'|'ready'|'unavailable'), projects?: Array<object>, message?: string}|null} [lifecycleAudit]
    * @returns {string} HTML.
    */
-  function overviewMarkup(tree, projects) {
+  function overviewMarkup(tree, projects, lifecycleAudit) {
     const rows = Array.isArray(projects) ? projects : [];
     const byId = (id) => rows.find((p) => p && String(p.id) === String(id)) || null;
     const groups = Array.isArray(tree) ? tree : [];
@@ -7836,6 +8065,7 @@
     return `<section class="v6-overview" aria-label="Fleet and Workspace Overview">
       <h2 class="v6-detail-title">Fleet &amp; Workspace Overview</h2>
       ${cards || '<p class="v6-detail-empty">No projects yet — use + New Project / Fleet Wizard in the sidebar.</p>'}
+      ${lifecycleAuditMarkup(lifecycleAudit)}
     </section>`;
   }
 
@@ -7847,7 +8077,7 @@
    */
   function detailMarkup(detail, extras) {
     if (!detail) return '';
-    if (detail.kind === 'overview') return overviewMarkup(detail.view.tree, detail.view.projects);
+    if (detail.kind === 'overview') return overviewMarkup(detail.view.tree, detail.view.projects, extras && extras.lifecycleAudit);
     if (detail.kind === 'plan') return fleetPlanMarkup(detail.plan);
     if (detail.kind === 'conversation') {
       // The composer's unsent text lives in the shell, not the controller's
@@ -11556,6 +11786,17 @@
     let wizardFleetSpecExport = null;
     let attestation = options.attestation || null;
     let detail = options.detail || null;
+    // #3629 PR 2 (Architect Gate 0 A-V6811-G0-W2-A): Overview's read-only
+    // Fleet lifecycle audit section. Owned entirely here rather than by
+    // `createLiveController` -- a plain operator-only GET with no mutation
+    // and no state any other view shares -- the same `options.fetch`
+    // fallback seam {@link sendGateKey}/{@link sendHoodCommand} already use
+    // for a feature `public/ui.js` has not wired a dedicated callback for.
+    // `lifecycleAuditGen` is bumped on every fresh Overview entry and every
+    // Refresh click; a response whose generation has been superseded by a
+    // newer one is dropped, never painted over it.
+    let lifecycleAudit = null;
+    let lifecycleAuditGen = 0;
     const showWatermark = options.showWatermark !== false;
     let currentRoute = { view: null };
     let drawerOpen = false;
@@ -13163,6 +13404,51 @@
     }
 
     /**
+     * `GET /api/tc/lifecycle/audit` for Overview's read-only "Fleet
+     * lifecycle audit" section (#3629 PR 2, Architect Gate 0 ruling
+     * A-V6811-G0-W2-A). Never calls `POST /api/tc/lifecycle/defer`, never
+     * writes project configuration, and never recomputes a fence
+     * client-side -- display-only, straight from the server's own
+     * tri-state verdict. Any non-2xx response (401/403/503/...), a network
+     * failure, or a malformed body -- missing/non-array `projects`, or any
+     * row that fails {@link lifecycleAuditRowWellFormed} (Arc R-Gate M2 on
+     * PR #3706) -- resolves to an explicit `unavailable` state, never
+     * rendered as healthy and never with a fabricated number. Dropped
+     * entirely if `mine` is no longer the current audit generation, OR the
+     * shell has navigated away from Overview in the meantime (Arc R-Gate
+     * M1): a superseded Overview entry, a superseded Refresh click, or a
+     * route change the generation bump in `render()` raced.
+     * @param {number} mine - The audit generation this load belongs to.
+     * @returns {Promise<void>}
+     */
+    async function loadLifecycleAudit(mine) {
+      const fetchImpl = typeof options.fetch === 'function' ? options.fetch
+        : (typeof fetch === 'function' ? fetch : null);
+      let outcome;
+      if (!fetchImpl) {
+        outcome = { status: 'unavailable', message: 'no network access is available' };
+      } else {
+        try {
+          const res = await fetchImpl('/api/tc/lifecycle/audit', { credentials: 'same-origin' });
+          let body = null;
+          try { body = await res.json(); } catch (parseErr) { body = null; } // prawduct:allow prawduct/broad-except -- a malformed/non-JSON body is one more "unavailable" cause, not a crash
+          if (!res.ok) {
+            outcome = { status: 'unavailable', message: (body && typeof body.error === 'string' && body.error) || `HTTP ${res.status}` };
+          } else if (!body || !Array.isArray(body.projects) || !body.projects.every(lifecycleAuditRowWellFormed)) {
+            outcome = { status: 'unavailable', message: 'the server returned a malformed audit response' };
+          } else {
+            outcome = { status: 'ready', projects: body.projects };
+          }
+        } catch (err) { // prawduct:allow prawduct/broad-except -- any network failure renders the same explicit unavailable state a server refusal does, never a healthy one
+          outcome = { status: 'unavailable', message: 'the audit could not be reached' };
+        }
+      }
+      if (mine !== lifecycleAuditGen || !currentRoute || currentRoute.view !== 'overview') return;
+      lifecycleAudit = outcome;
+      renderUnlessSelectionActive();
+    }
+
+    /**
      * The chat target's rename control (#3071): the pencil opens the form,
      * Cancel or Escape closes it, and Save hands the new name to the page.
      */
@@ -13245,6 +13531,20 @@
      */
     function wireOverview() {
       if (!detail || detail.kind !== 'overview') return;
+      // #3629 PR 2: single-flight -- a click while a load is already in
+      // flight is ignored (the button is also rendered `disabled` for the
+      // same state, see `lifecycleAuditMarkup`), so at most one fetch is
+      // ever in flight from this control.
+      const auditRefresh = doc.getElementById('v6LifecycleAuditRefresh');
+      if (auditRefresh) {
+        auditRefresh.addEventListener('click', () => {
+          if (lifecycleAudit && lifecycleAudit.status === 'loading') return;
+          const mine = ++lifecycleAuditGen;
+          lifecycleAudit = { status: 'loading' };
+          renderUnlessSelectionActive();
+          loadLifecycleAudit(mine);
+        });
+      }
       const rows = Array.isArray(detail.view && detail.view.projects) ? detail.view.projects : [];
       const byId = (id) => rows.find((p) => p && String(p.id) === String(id)) || null;
       const tree = Array.isArray(detail.view && detail.view.tree) ? detail.view.tree : [];
@@ -14988,6 +15288,36 @@
         selectedGroups = new Set();
         tabPrefs.set('tc_v6_selected_groups', []);
       }
+      // #3629 PR 2: load the Fleet lifecycle audit on every fresh Overview
+      // entry (never on a same-route redraw -- `enteringOverview` is only
+      // true the one render that transitions INTO Overview). The loading
+      // state paints in THIS render (set synchronously, before the markup
+      // below is built); the actual fetch is deferred to a microtask via
+      // `Promise.resolve().then` so it starts only after this render() call
+      // has fully returned -- calling it inline here would recurse into
+      // render() from inside render() itself the instant a synchronous
+      // mock `fetch` resolves.
+      if (enteringOverview) {
+        const auditMine = ++lifecycleAuditGen;
+        lifecycleAudit = { status: 'loading' };
+        Promise.resolve().then(() => loadLifecycleAudit(auditMine));
+      }
+      // Arc R-Gate M1 (#3629 PR 2, PR #3706): leaving Overview must
+      // synchronously invalidate any in-flight audit load -- `render()`
+      // itself runs synchronously on every hashchange, ahead of the live
+      // controller's own (async) `setDetail(...)` call that actually
+      // replaces `detail`. Without this, a late audit response could still
+      // find `mine === lifecycleAuditGen` true and paint stale data for a
+      // moment against whatever `detail` the NEWER route has not yet
+      // overwritten. Bumping the generation here closes that window at its
+      // source; `loadLifecycleAudit`'s own route check (below) is the
+      // second, independent guard for the same race.
+      const leavingOverview = currentRoute && currentRoute.view !== 'overview'
+        && previousRoute && previousRoute.view === 'overview';
+      if (leavingOverview) {
+        lifecycleAuditGen += 1;
+        lifecycleAudit = null;
+      }
       // #3191: a direct navigation (a link, a reload landing mid-route) can
       // leave the filter narrowed to a fleet other than the one actually on
       // screen. Reconcile before the narrowed set ever reaches filterTree
@@ -15108,7 +15438,8 @@
             queuedPrompts: chatQueues.get(chatTargetKey()) || [],
             pending: pendingSends.filter((p) => p.key === chatTargetKey()),
             verbosity, autoPreview, hideHoodTraffic,
-            usageSessions: (usage && usage.sessions && Array.isArray(usage.sessions.sessions)) ? usage.sessions.sessions : []
+            usageSessions: (usage && usage.sessions && Array.isArray(usage.sessions.sessions)) ? usage.sessions.sessions : [],
+            lifecycleAudit
           })}</div>
           <div id="v6ShellWizard" role="tabpanel" aria-labelledby="v6WorkspaceMode-wizard"${shown.wizard ? '' : ' hidden'}>${wizardMarkup(templates, standaloneProjectsNow(), {
             tab: wizardTab, form: wizardForm, templateId: wizardTemplateId, plan: wizardPlan, status: wizardStatus,
@@ -16044,6 +16375,11 @@
   global.tcV6ConnectionSaturationBannerMarkup = connectionSaturationBannerMarkup;
   global.tcV6ContextPillState = contextPillState;
   global.tcV6ContextPillMarkup = contextPillMarkup;
+  global.tcV6LifecycleFenceVerdictText = lifecycleFenceVerdictText;
+  global.tcV6LifecycleSourceLabel = lifecycleSourceLabel;
+  global.tcV6LifecycleAuditRowWellFormed = lifecycleAuditRowWellFormed;
+  global.tcV6LifecycleAuditRowMarkup = lifecycleAuditRowMarkup;
+  global.tcV6LifecycleAuditMarkup = lifecycleAuditMarkup;
 
   /**
    * The operator token for a presenter write. A missing helper is an ungated install.
