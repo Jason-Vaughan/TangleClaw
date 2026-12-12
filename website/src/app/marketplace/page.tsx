@@ -46,7 +46,7 @@ export default function MarketplacePage() {
             configurations with custom roles, starter rules, and workflows for the TangleClaw
             ecosystem.
           </p>
-          <p className="text-base md:text-lg text-zinc-500 leading-relaxed">
+          <p className="text-base md:text-lg text-zinc-400 leading-relaxed">
             We&apos;re building a marketplace where you&apos;ll be able to buy and sell commercial
             Fleet Packs, and share or trade free and community Fleet Packs, with other operators.
             It isn&apos;t available yet — no listings, transactions, or downloads happen here
@@ -73,14 +73,14 @@ export default function MarketplacePage() {
       </main>
 
       <footer className="w-full py-10 border-t border-white/10 text-center flex flex-col items-center space-y-4">
-        <p className="text-sm text-zinc-500">
+        <p className="text-sm text-zinc-400">
           &copy; {new Date().getFullYear()} TangleClaw.
         </p>
         <a
           href="https://github.com/Jason-Vaughan/TangleClaw/blob/main/LICENSE"
           target="_blank"
           rel="noopener noreferrer"
-          className={`text-sm text-zinc-500 hover:text-white transition-colors underline decoration-white/20 underline-offset-4 ${FOCUS_RING}`}
+          className={`text-sm text-zinc-400 hover:text-white transition-colors underline decoration-white/20 underline-offset-4 ${FOCUS_RING}`}
         >
           View License on GitHub
         </a>
