@@ -1445,6 +1445,186 @@ describe('api-sessions', () => {
           store.sessions.kill(targetBound.sessionId, 'test cleanup');
         }
       });
+
+      // ── Round 1 M1: authority before EVERY target-scoped gate ──
+
+      const controlGate = require('../lib/control-gate');
+      const coordinatorRotation = require('../lib/coordinator-rotation');
+      const GENERIC_403 = {
+        error: 'A command beginning with "/" runs a slash command in the recipient session and is refused from anyone but the operator.',
+        code: 'SLASH_COMMAND_OPERATOR_ONLY'
+      };
+
+      /**
+       * Put `target` behind one target-scoped gate, the way the route meets
+       * it: a durable HOLD or STOP (`controlGate.checkMutation`), or a
+       * coordinator rotation/refresh fence (`coordinatorRotation.gate`). Each
+       * refusal carries target-specific fields an oracle would leak.
+       * @param {'HOLD'|'STOP'|'FENCED'} kind
+       * @param {object} target - Project row
+       * @returns {Function} Restores the gate
+       */
+      function gateTarget(kind, target) {
+        if (kind === 'FENCED') {
+          const real = coordinatorRotation.gate;
+          coordinatorRotation.gate = (args) => (args.projectId === target.id
+            ? { status: 409, body: { error: 'fenced for an overdue refresh', code: 'COORDINATOR_REFRESH_FENCED', rotationId: 'rot-3687', projectId: target.id } }
+            : real(args));
+          return () => { coordinatorRotation.gate = real; };
+        }
+        const real = controlGate.checkMutation;
+        const code = kind === 'HOLD' ? 'CONTROL_HELD' : 'CONTROL_STOPPED';
+        controlGate.checkMutation = (args) => (args.subject && args.subject.kind === 'target' && args.subject.projectId === target.id
+          ? { status: 423, message: `held: ${code}`, code, details: { projectId: target.id, assignmentId: 'asg-3687', generation: 7 } }
+          : real(args));
+        return () => { controlGate.checkMutation = real; };
+      }
+
+      for (const kind of ['HOLD', 'STOP', 'FENCED']) {
+        it(`a ${kind} target: every unauthorized shape gets the identical generic 403 with no target fields, and nothing is typed`, async () => {
+          const pm = newProject('pm-3687g');
+          const sibling = newProject('sib-3687g');
+          const theirs = newProject('theirs-3687g');
+          const target = newProject('target-3687g');
+          const pmBound = bindProject(pm);
+          const sibBound = bindProject(sibling);
+          const theirsBound = bindProject(theirs);
+          const targetBound = bindProject(target);
+          await grantLifecycleAuthority(target, pm);
+          const crossPm = newProject('xpm-3687g');
+          const crossBound = bindProject(crossPm);
+          await grantLifecycleAuthority(theirs, crossPm);
+          const restoreLane = await setLane(targetBound, { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest');
+          const m = liveMaster();
+          const restoreGate = gateTarget(kind, target);
+          const cap = captureInject();
+          try {
+            for (const [who, command, headers] of [
+              ['unprivileged sibling /clear', '/clear', sibBound.headers],
+              ['cross-fleet coordinator /clear', '/clear', crossBound.headers],
+              ['Master at a stale generation /clear', '/clear', m.headers({ 'x-tangleclaw-authority-generation': String(m.generation - 1) })],
+              ['Master with no generation /clear', '/clear', m.headers({ 'x-tangleclaw-authority-generation': undefined })],
+              ['Master with a wrong token /clear', '/clear', m.headers({ authorization: 'Bearer nope' })],
+              ['authorized coordinator /compact', '/compact', pmBound.headers],
+              ['authorized coordinator /clear extra', '/clear extra', pmBound.headers],
+              ['valid Master /compact', '/compact', m.headers()]
+            ]) {
+              const res = await send(target, command, headers);
+              assert.equal(res.status, 403, `${who}: ${JSON.stringify(res.body)}`);
+              assert.deepEqual(res.body, GENERIC_403, `${who}: the body is the generic refusal and nothing else`);
+            }
+            assert.equal(cap.injected.length, 0);
+          } finally {
+            cap.restore();
+            restoreGate();
+            m.restore();
+            restoreLane();
+            for (const b of [pmBound, sibBound, theirsBound, targetBound, crossBound]) store.sessions.kill(b.sessionId, 'test cleanup');
+          }
+        });
+
+        it(`a ${kind} target: an AUTHORIZED /clear (coordinator or Master) still meets that gate, never bypasses it`, async () => {
+          const pm = newProject('pm-3687h');
+          const target = newProject('target-3687h');
+          const pmBound = bindProject(pm);
+          const targetBound = bindProject(target);
+          await grantLifecycleAuthority(target, pm);
+          const restoreLane = await setLane(targetBound, { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest');
+          const m = liveMaster();
+          const restoreGate = gateTarget(kind, target);
+          const cap = captureInject();
+          try {
+            const wantCode = { HOLD: 'CONTROL_HELD', STOP: 'CONTROL_STOPPED', FENCED: 'COORDINATOR_REFRESH_FENCED' }[kind];
+            for (const [who, headers] of [['coordinator', pmBound.headers], ['Master', m.headers()]]) {
+              const res = await send(target, '/clear', headers);
+              assert.equal(res.body.code, wantCode, `${who}: ${JSON.stringify(res.body)}`);
+            }
+            assert.equal(cap.injected.length, 0, 'a gated lane is never typed into');
+          } finally {
+            cap.restore();
+            restoreGate();
+            m.restore();
+            restoreLane();
+            store.sessions.kill(pmBound.sessionId, 'test cleanup');
+            store.sessions.kill(targetBound.sessionId, 'test cleanup');
+          }
+        });
+      }
+
+      it('an ordinary (non-slash) command keeps its order: a HOLD still answers it first', async () => {
+        const sibling = newProject('sib-3687o');
+        const target = newProject('target-3687o');
+        const sibBound = bindProject(sibling);
+        const targetBound = bindProject(target);
+        const restoreGate = gateTarget('HOLD', target);
+        try {
+          const res = await send(target, 'ls -la', sibBound.headers);
+          assert.equal(res.body.code, 'CONTROL_HELD', JSON.stringify(res.body));
+        } finally {
+          restoreGate();
+          store.sessions.kill(sibBound.sessionId, 'test cleanup');
+          store.sessions.kill(targetBound.sessionId, 'test cleanup');
+        }
+      });
+
+      // ── Round 1 M2: every Master /clear attempt writes exactly one authority receipt ──
+
+      /**
+       * The Master's `clear` authority decisions, newest (highest row id)
+       * first: rows written within the same second come back in no fixed
+       * order, so the id, not the timestamp, says which is new.
+       * @returns {object[]}
+       */
+      const clearDecisions = () => store.activity.query({ eventType: 'master.lifecycle-authority-decision', limit: 100000 })
+        .map((e) => Object.assign({ id: e.id }, typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail))
+        .filter((d) => d && d.action === 'clear')
+        .sort((a, b) => b.id - a.id);
+
+      it('every Project Master /clear attempt, admitted or refused, writes exactly one authority receipt', async () => {
+        const target = newProject('target-3707a');
+        const targetBound = bindProject(target);
+        const restoreLane = await setLane(targetBound, { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest');
+        const cap = captureInject();
+        try {
+          let m = liveMaster();
+          const cases = [
+            ['admitted', m.headers(), 200, 'allow', 'ok'],
+            ['missing generation', m.headers({ 'x-tangleclaw-authority-generation': undefined }), 403, 'refuse', 'generation-stale'],
+            ['malformed generation', m.headers({ 'x-tangleclaw-authority-generation': '2abc' }), 403, 'refuse', 'generation-stale'],
+            ['stale generation', m.headers({ 'x-tangleclaw-authority-generation': String(m.generation - 1) }), 403, 'refuse', 'generation-stale'],
+            ['future generation', m.headers({ 'x-tangleclaw-authority-generation': String(m.generation + 1) }), 403, 'refuse', 'generation-stale'],
+            ['wrong token', m.headers({ authorization: 'Bearer nope' }), 403, 'refuse', null],
+            ['missing token', m.headers({ authorization: undefined }), 403, 'refuse', null]
+          ];
+          for (const [why, headers, status, decision, reason] of cases) {
+            const before = clearDecisions().length;
+            const res = await send(target, '/clear', headers);
+            assert.equal(res.status, status, `${why}: ${JSON.stringify(res.body)}`);
+            const after = clearDecisions();
+            assert.equal(after.length - before, 1, `${why}: exactly one authority receipt`);
+            assert.equal(after[0].decision, decision, why);
+            if (reason) assert.equal(after[0].reason, reason, why);
+          }
+          m.restore();
+          m = liveMaster('read-only');
+          const before = clearDecisions().length;
+          const ro = await send(target, '/clear', m.headers());
+          assert.equal(ro.status, 403);
+          const after = clearDecisions();
+          assert.equal(after.length - before, 1, 'read-only: exactly one authority receipt');
+          assert.deepEqual([after[0].decision, after[0].reason], ['refuse', 'read-only']);
+          m.restore();
+          const notClear = clearDecisions().length;
+          m = liveMaster();
+          await send(target, '/compact', m.headers());
+          assert.equal(clearDecisions().length, notClear, 'a non-/clear slash command is no clear attempt and writes no clear receipt');
+          m.restore();
+        } finally {
+          cap.restore();
+          restoreLane();
+          store.sessions.kill(targetBound.sessionId, 'test cleanup');
+        }
+      });
     });
   });
 
