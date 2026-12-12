@@ -98,7 +98,7 @@ function mountChat(opts) {
     '/api/v6/projects/1/sessions/500/conversation/events': { events: [] },
     '/api/v6/projects/1/sessions/500/conversation/events?includeDeleted=1': { events: [] },
     '/api/v6/projects/1/sessions/500/attestations': { attestations: [] },
-    '/api/sessions/Solo/peek?lines=2000': { lines: [] },
+    '/api/sessions/Solo/peek?lines=2000&composer=1': { lines: [] },
     '/api/sessions/Solo/medusa/status': { enabled: false }
   }, o.map || {});
   const api = async (url) => {

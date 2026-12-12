@@ -267,7 +267,7 @@ describe('#3407: tab saturation + poll yielding', () => {
         '/api/v6/projects/12/sessions/1592/conversation/events': { events: [{ seq: 1, role: 'user', content: 'earlier' }] },
         '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': { events: [{ seq: 1 }] },
         '/api/v6/projects/12/sessions/1592/attestations': { attestations: [] },
-        '/api/sessions/TC-Lane-PM/peek?lines=2000': { lines: ['pm line 1'] }
+        '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1': { lines: ['pm line 1'] }
       };
       const api = async (url) => { calls.push(url); const v = map[url]; return typeof v === 'function' ? v(url) : (v === undefined ? null : v); };
       const apiMutate = async () => ({ ok: true });
@@ -425,7 +425,7 @@ describe('#3407: tab saturation + poll yielding', () => {
         '/api/v6/projects/12/sessions/1592/conversation/events': { events: [{ seq: 1, role: 'user', content: 'earlier' }] },
         '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': { events: [{ seq: 1 }] },
         '/api/v6/projects/12/sessions/1592/attestations': { attestations: [] },
-        '/api/sessions/TC-Lane-PM/peek?lines=2000': () => ((!afterLoad || tick >= failTicks) ? { lines: ['pm line 1'] } : null)
+        '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1': () => ((!afterLoad || tick >= failTicks) ? { lines: ['pm line 1'] } : null)
       };
       const api = async (url) => { const v = map[url]; return typeof v === 'function' ? v(url) : (v === undefined ? null : v); };
       const apiMutate = async () => ({ ok: true });
@@ -715,6 +715,165 @@ describe('#3413 D2: ghost-text suggested-prompt autocomplete (V6-004, PM Ruling 
       assert.doesNotMatch(html, /data-suggested-prompt/);
       assert.match(html, /placeholder="Message P… \(Enter to send, Shift\+Enter for newline\)"/);
     });
+  });
+});
+
+describe('#3661: the boxed composer line is classified by the server\'s composer reading, never shown as user input', () => {
+  const G = loadV6Shell();
+  const RULE = '─'.repeat(60);
+  // A Claude Code pane at rest: a submitted prompt and its reply in the
+  // scrollback, then the drawn composer box holding `box`, then the footer.
+  const pane = (box) => ['❯ fix the button', '⏺ Fixed it. Should I push?', '', RULE, `❯ ${box}`, RULE,
+    '  P (main) | Sonnet 5 | 55% left', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
+  const extract = (box, composer) => G.tcV6ExtractLiveTurns(pane(box), 'claude', [], composer);
+  const userTexts = (out) => Array.from(out.turns.filter((t) => t.role === 'user'), (t) => t.text);
+
+  it('without a composer reading, the line reads as it always has (the shape #3661 reported)', () => {
+    const out = extract('run the tests');
+    assert.deepEqual(userTexts(out), ['fix the button', 'run the tests']);
+    assert.equal(out.question, null, 'and it cleared the open question');
+  });
+
+  it('empty: the dim suggestion is the CLI\'s suggestion, never a user turn, and the question stays open', () => {
+    const out = extract('run the tests', { state: 'empty', text: '' });
+    assert.deepEqual(userTexts(out), ['fix the button'], 'the submitted prompt in the scrollback is kept');
+    assert.equal(out.suggestedPrompt, 'run the tests');
+    assert.equal(out.composerDraft, null);
+    assert.equal(out.question, 'Fixed it. Should I push?');
+  });
+
+  it('empty: Claude Code\'s own `Try "…"` placeholder is unquoted the same way', () => {
+    const out = extract('Try "refactor the parser"', { state: 'empty', text: '' });
+    assert.equal(out.suggestedPrompt, 'refactor the parser');
+    assert.deepEqual(userTexts(out), ['fix the button']);
+  });
+
+  it('draft: typed, unsent text is kept as the composer\'s draft, not as a submitted turn, and answers nothing', () => {
+    const out = extract('run the tests', { state: 'draft', text: 'run the tests' });
+    assert.deepEqual(userTexts(out), ['fix the button']);
+    assert.equal(out.composerDraft, 'run the tests');
+    assert.equal(out.suggestedPrompt, null);
+    assert.equal(out.question, 'Fixed it. Should I push?');
+  });
+
+  it('draft: a dim completion shown after the typed text keeps only what was typed', () => {
+    const out = extract('run the tests', { state: 'draft', text: 'run' });
+    assert.equal(out.composerDraft, 'run');
+    assert.deepEqual(userTexts(out), ['fix the button']);
+  });
+
+  it('fails closed: not-located, a draft that does not match, or an unknown state is no turn and answers nothing', () => {
+    for (const composer of [{ state: 'not-located', text: '' }, { state: 'draft', text: 'something else' },
+      { state: 'draft', text: '' }, { state: 'mystery', text: 'run the tests' }]) {
+      const out = extract('run the tests', composer);
+      assert.deepEqual(userTexts(out), ['fix the button'], JSON.stringify(composer));
+      assert.equal(out.composerDraft, null, JSON.stringify(composer));
+      assert.equal(out.suggestedPrompt, null, JSON.stringify(composer));
+      assert.equal(out.question, 'Fixed it. Should I push?', JSON.stringify(composer));
+    }
+  });
+
+  it('an empty composer box is untouched, and composerDraft stays non-enumerable', () => {
+    const out = extract(' ', { state: 'empty', text: '' });
+    assert.deepEqual(userTexts(out), ['fix the button']);
+    assert.equal(out.suggestedPrompt, null);
+    assert.equal(Object.prototype.propertyIsEnumerable.call(out, 'composerDraft'), false);
+  });
+
+  // PRR-B M1 (Round 2): a suggestion or draft too long for one row wraps onto
+  // further rows inside the box; every row is the composer's.
+  const wrapped = (rows) => ['❯ fix the button', '⏺ Fixed it. Should I push?', '', RULE, ...rows, RULE,
+    '  P (main) | Sonnet 5 | 55% left', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
+  const extractWrapped = (rows, composer) => G.tcV6ExtractLiveTurns(wrapped(rows), 'claude', [], composer);
+  const TWO_ROWS = ['❯ run the full integration', '  test suite now'];
+  const allText = (out) => JSON.stringify(Array.from(out.turns, (t) => t.text));
+
+  it('a wrapped empty-composer suggestion is one suggestion: no turn, no footer in a reply, the question still open', () => {
+    const out = extractWrapped(TWO_ROWS, { state: 'empty', text: '' });
+    assert.deepEqual(userTexts(out), ['fix the button']);
+    assert.equal(out.suggestedPrompt, 'run the full integration test suite now');
+    assert.doesNotMatch(allText(out), /test suite now|Sonnet 5|bypass permissions/, 'neither the wrapped row nor the footer becomes a reply');
+    assert.equal(out.question, 'Fixed it. Should I push?');
+  });
+
+  it('a wrapped draft is kept whole as the unsent draft, and answers nothing', () => {
+    const out = extractWrapped(TWO_ROWS, { state: 'draft', text: 'run the full integration test suite now' });
+    assert.deepEqual(userTexts(out), ['fix the button']);
+    assert.equal(out.composerDraft, 'run the full integration test suite now');
+    assert.equal(out.suggestedPrompt, null);
+    assert.equal(out.question, 'Fixed it. Should I push?');
+  });
+
+  it('a draft wrapped mid-word still matches what was typed', () => {
+    const out = extractWrapped(['❯ run the full integra', '  tion test suite now'], { state: 'draft', text: 'run the full integration test suite now' });
+    assert.equal(out.composerDraft, 'run the full integration test suite now');
+  });
+
+  it('a wrapped box fails closed on not-located, a mismatched draft, or an unknown state: no row becomes a turn', () => {
+    for (const composer of [{ state: 'not-located', text: '' }, { state: 'draft', text: 'deploy to prod' }, { state: 'mystery', text: '' }]) {
+      const out = extractWrapped(['❯ run the full integration', '  test suite now', '  and then report back'], composer);
+      assert.deepEqual(userTexts(out), ['fix the button'], JSON.stringify(composer));
+      assert.doesNotMatch(allText(out), /test suite now|report back|Sonnet 5/, JSON.stringify(composer));
+      assert.equal(out.suggestedPrompt, null, JSON.stringify(composer));
+      assert.equal(out.composerDraft, null, JSON.stringify(composer));
+      assert.equal(out.question, 'Fixed it. Should I push?', JSON.stringify(composer));
+    }
+  });
+
+  // PRR-B Round 2: the box is the composer's before it is anything else, so
+  // unsent text that merely reads like a CLI suggestion marker or a
+  // switchboard notice is never taken for one when the reading fails closed.
+  for (const [label, rows] of [
+    ['an explicit "Suggested prompt:" marker', ['❯ Suggested prompt: deploy to production']],
+    ['a switchboard notice', ['❯ [TangleClaw Switchboard] You have 2 unread Medusa', '  message(s): tc message read']]
+  ]) {
+    for (const composer of [{ state: 'not-located', text: '' }, { state: 'draft', text: 'something else entirely' }]) {
+      it(`fails closed on ${label} in the box when the reading is ${composer.state}${composer.text ? ' (mismatched)' : ''}`, () => {
+        const out = extractWrapped(rows, composer);
+        assert.deepEqual(userTexts(out), ['fix the button']);
+        assert.equal(out.suggestedPrompt, null, 'no suggestion from unsent text');
+        assert.equal(out.composerDraft, null);
+        assert.deepEqual(Array.from(out.switchboard, (e) => e.text), [], 'no switchboard traffic from unsent text');
+        assert.doesNotMatch(allText(out), /deploy to production|Medusa|tc message read|Sonnet 5/);
+        assert.equal(out.question, 'Fixed it. Should I push?');
+      });
+    }
+  }
+
+  it('an empty reading strips an explicit suggestion marker and its accept hint from the box\'s suggestion', () => {
+    assert.equal(extractWrapped(['❯ Suggested prompt: deploy to production'], { state: 'empty', text: '' }).suggestedPrompt, 'deploy to production');
+    assert.equal(extractWrapped(['❯ commit and push  (Tab to accept)'], { state: 'empty', text: '' }).suggestedPrompt, 'commit and push');
+  });
+
+  it('a quoted explicit suggestion followed by the accept hint loses both, quotes included (PRR-B R3 m1)', () => {
+    for (const box of ['❯ Suggested prompt: "deploy now" (Tab to accept)', '❯ Suggested prompt: “deploy now” (Tab to accept)', '❯ Next prompt: \'deploy now\'  ↵ send']) {
+      assert.equal(extractWrapped([box], { state: 'empty', text: '' }).suggestedPrompt, 'deploy now', box);
+    }
+  });
+
+  it('a submitted wake in the scrollback never extends into the composer box under it', () => {
+    const lines = ['❯ [TangleClaw Switchboard] You have 1 unread Medusa message(s): tc message read', '⏺ Read it. Should I reply?', '', RULE,
+      '❯ [TangleClaw Switchboard] reply sent', '  and acked', RULE, '  P (main) | Sonnet 5 | 55% left'];
+    const out = G.tcV6ExtractLiveTurns(lines, 'claude', [], { state: 'not-located', text: '' });
+    assert.deepEqual(Array.from(out.switchboard, (e) => e.text), ['[TangleClaw Switchboard] You have 1 unread Medusa message(s): tc message read']);
+    assert.equal(out.question, 'Read it. Should I reply?');
+  });
+
+  it('a box with real content under it is not the composer: the reading never swallows a reply', () => {
+    const lines = ['⏺ Fixed it.', RULE, '❯ go on', RULE, '⏺ On it, continuing now.'];
+    const out = G.tcV6ExtractLiveTurns(lines, 'claude', [], { state: 'empty', text: '' });
+    assert.deepEqual(userTexts(out), ['go on']);
+    assert.match(allText(out), /On it, continuing now/);
+  });
+
+  it('the chat neither draws the ghost as a user bubble nor reads it as Working', () => {
+    const live = extract('run the tests', { state: 'empty', text: '' });
+    const html = G.tcV6ConversationViewMarkup({ project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], draft: '', live } });
+    const stream = html.slice(html.indexOf('id="v6ChatLive"'), html.indexOf('</ol>', html.indexOf('id="v6ChatLive"')));
+    assert.doesNotMatch(stream, /run the tests/, 'no bubble for the ghost');
+    assert.doesNotMatch(html, /class="v6-chat-activity is-busy"/);
+    assert.match(html, /data-suggested-prompt="run the tests"/, 'it is offered as the distinct ghost suggestion instead');
   });
 });
 

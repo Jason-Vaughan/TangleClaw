@@ -285,7 +285,7 @@ describe('the busy clock in the mounted shell and live controller (#3057)', () =
       if (url === '/api/projects') return { projects: rows };
       if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1592 };
       if (/conversation\/events/.test(url)) return { events: [] };
-      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000') return { lines: peeks[Math.min(n++, peeks.length - 1)] };
+      if (url === '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1') return { lines: peeks[Math.min(n++, peeks.length - 1)] };
       return null;
     };
     const polls = [];

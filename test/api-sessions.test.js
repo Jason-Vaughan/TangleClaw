@@ -1928,6 +1928,95 @@ describe('api-sessions', () => {
       const res = await request(server, 'GET', '/api/sessions/api-sess-test/peek');
       assert.equal(res.status, 404);
     });
+
+    // #3661: `composer=1` opts in to the composer's own reading, which sees
+    // Claude Code's dim (SGR 2) suggested prompt that the uncoloured captured
+    // lines cannot. Each case runs against a real active session row with
+    // tmux's pane reads stubbed.
+    describe('the opt-in composer reading (#3661)', () => {
+      /**
+       * Run `fn` with an active session of `engineId` (the project's own
+       * engine is claude) and tmux's pane reads stubbed: the capture answers
+       * one line, and the composer read answers `draft` (or throws).
+       * @param {string} engineId
+       * @param {object|Error} draft - What `tmux._readDraft` returns, or throws.
+       * @param {Function} fn - Receives the composer reads recorded.
+       * @returns {Promise<void>}
+       */
+      async function withPane(engineId, draft, fn) {
+        const tmux = require('../lib/tmux');
+        const project = store.projects.getByName('api-sess-test');
+        const session = store.sessions.start({ projectId: project.id, engineId, tmuxSession: 'peek-composer-3661' });
+        const real = { has: tmux.hasSession, capture: tmux.capturePane, read: tmux._readDraft };
+        const reads = [];
+        tmux.hasSession = () => true;
+        tmux.capturePane = () => ({ lines: ['❯ run the tests'], alternateScreen: false });
+        tmux._readDraft = (tmuxSession, engine) => {
+          reads.push({ tmuxSession, engine });
+          if (draft instanceof Error) throw draft;
+          return draft;
+        };
+        try {
+          await fn(reads);
+        } finally {
+          tmux.hasSession = real.has;
+          tmux.capturePane = real.capture;
+          tmux._readDraft = real.read;
+          store.sessions.kill(session.id, 'test cleanup');
+        }
+      }
+
+      it('without composer=1 the response keeps its legacy shape and the composer is never read', async () => {
+        await withPane('claude', { state: 'empty', text: '' }, async (reads) => {
+          const res = await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40');
+          assert.equal(res.status, 200);
+          assert.deepEqual(Object.keys(res.body).sort(), ['alternateScreen', 'lines', 'project', 'tmuxSession']);
+          assert.equal(reads.length, 0);
+          const other = await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40&composer=true');
+          assert.equal(Object.hasOwn(other.body, 'composer'), false, 'only the exact composer=1 opts in');
+        });
+        await withPane('claude', { state: 'empty', text: '' }, async () => {
+          const result = require('../lib/sessions').peek('api-sess-test', { lines: 40 });
+          assert.equal(Object.hasOwn(result, 'composer'), false, 'the lib result has no composer key either');
+        });
+      });
+
+      it('empty: a dim suggestion reads as an empty composer, with no text', async () => {
+        await withPane('claude', { state: 'empty', text: '', reason: null, rows: 1 }, async () => {
+          const res = await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40&composer=1');
+          assert.equal(res.status, 200);
+          assert.deepEqual(res.body.composer, { state: 'empty', text: '' });
+          assert.deepEqual(res.body.lines, ['❯ run the tests'], 'the captured lines are unchanged');
+        });
+      });
+
+      it('draft: typed text comes back, and nothing but state and text leaves', async () => {
+        await withPane('claude', { state: 'draft', text: 'run the tests', reason: 'internal', draftPresent: true, rows: 1, complete: true }, async () => {
+          const res = await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40&composer=1');
+          assert.deepEqual(res.body.composer, { state: 'draft', text: 'run the tests' });
+        });
+      });
+
+      it('not-located: the reader\'s diagnostic reason is not disclosed, and a throw reads the same', async () => {
+        await withPane('claude', { state: 'not-located', text: 'x', reason: 'engine "claude" declares no composer profile at /secret/path' }, async () => {
+          const res = await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40&composer=1');
+          assert.deepEqual(res.body.composer, { state: 'not-located', text: '' });
+          assert.doesNotMatch(JSON.stringify(res.body), /secret|declares no composer/);
+        });
+        await withPane('claude', new Error('tmux went away'), async () => {
+          const res = await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40&composer=1');
+          assert.equal(res.status, 200);
+          assert.deepEqual(res.body.composer, { state: 'not-located', text: '' });
+        });
+      });
+
+      it('reads the composer with the ACTIVE session\'s engine, not the project\'s', async () => {
+        await withPane('codex', { state: 'empty', text: '' }, async (reads) => {
+          await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40&composer=1');
+          assert.deepEqual(reads, [{ tmuxSession: 'peek-composer-3661', engine: 'codex' }]);
+        });
+      });
+    });
   });
 
   describe('DELETE /api/sessions/:project', () => {

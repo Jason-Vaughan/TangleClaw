@@ -493,11 +493,13 @@
    *   collapsed?: Array<string>|Set<string>, memberInfo?: (seatId: string) => object|null,
    *   rename?: {key?: string|null, draft?: string|null, warning?: string|null},
    *   memberActions?: {openKey?: string|null, killArmedKey?: string|null, killRelaunchArmedKey?: string|null,
-   *     status?: Map<string, {kind: string, message: string}>, engineIdOf?: (seatId: string) => string|null}}} [opts] -
+   *     status?: Map<string, {kind: string, message: string}>, engineIdOf?: (seatId: string) => string|null,
+   *     portal?: (html: string) => void}}} [opts] -
    *   `memberInfo` gives a member's status indicators (#3053), or null to draw it plain. `rename`
    *   is the sidebar's own open inline-rename form (#3136), at most one at a time. `memberActions`
    *   (#3606) is the engine badge's own quick-action popover state, same
-   *   single-open-at-a-time shape as `rename`.
+   *   single-open-at-a-time shape as `rename`; its `portal` (#3684), when
+   *   given, receives the open popover's markup instead of the row.
    * @returns {string} HTML.
    */
   function sidebarMarkup(tree, opts) {
@@ -551,7 +553,8 @@
           killArmed: memberActionsOpt.killArmedKey === memberKey,
           killRelaunchArmed: memberActionsOpt.killRelaunchArmedKey === memberKey,
           status: (memberActionsOpt.status && memberActionsOpt.status.get(memberKey)) || null,
-          engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null
+          engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null,
+          portal: typeof memberActionsOpt.portal === 'function' ? memberActionsOpt.portal : null
         } : null;
         // #3205: every row's actions, regardless of lifecycle state — Rename
         // (the existing control) and Edit Session Properties always;
@@ -3901,6 +3904,26 @@
    */
   const LIVE_QUEUED_INPUT_RE = /^Press up to edit queued messages\b|\(alt\+m to send immediately\)/i;
 
+  /**
+   * #3680: a background task's tray row (`● [14:52:25] 15m timer running`),
+   * the same shape `LIVE_BUSY`'s own `● [HH:MM:SS] … running` branch reads.
+   * Antigravity draws its tray in the footer, below the composer, for as
+   * long as the task lives, so a turn that has ended, or a turn still
+   * running with a spinner of its own, both have it under them. Below a
+   * verified composer it is footer chrome: it never sets the activity, and
+   * a timer that outlives every turn can never pin the chat on Working.
+   */
+  const LIVE_BACKGROUND_TASK_ROW = /^\u25CF\s*\[\d{1,2}:\d{2}:\d{2}\].*\brunning\b/i;
+
+  /**
+   * #3680: a row of Grok's Tasks tray (`⠋ Run npm test   2m35s`, `⸬ Run …`),
+   * which `LIVE_NOISE` already names as chrome (#3421). A braille frame on a
+   * running task row also starts `LIVE_BUSY`'s spinner test, which runs
+   * first, so a background task left in the tray kept the chat on Working.
+   * Grok's own turn spinner reads `⠋ Running …`, never `Run` as a whole word.
+   */
+  const LIVE_TRAY_TASK_ROW = /^[\u2800-\u28FF:\u22C5\u2E2C]\s+Run\b/;
+
   /** A prompt line: `> text`, `❯ text` or `› text`, possibly inside a box border. */
   const LIVE_PROMPT = /^(?:│\s*)?(?:>|❯|›)\s?(.*?)\s*│?$/;
 
@@ -4155,6 +4178,12 @@
    * @param {Array<string>|null} lines - The pane's lines (`GET .../peek`).
    * @param {string} engine - `claude`, `codex`, `antigravity`, `aider` or `grok`; anything else uses every engine's markers.
    * @param {Array<string>} knownUserTexts - User messages already recorded, not to repeat.
+   * @param {{state: string, text: string}|null} [composer] - #3661: the server's
+   *   reading of the composer (`GET .../peek?composer=1`): `empty`, `draft` or
+   *   `not-located`. Given, the boxed composer line at the bottom of the read is
+   *   never a turn: `empty` makes it the CLI's suggestion, a `draft` whose text
+   *   matches is kept as `composerDraft` (unsent), and anything else is dropped.
+   *   Omitted, that line reads as it always has.
    * The switchboard's own traffic is kept apart (#3076): its wakes and every
    * `tc message send` the pane shows, in order, for Under the Hood. The
    * questions are every line the session has said since the operator last
@@ -4163,7 +4192,7 @@
    * @returns {{turns: Array<{role: 'user'|'assistant', text: string}>, question: string|null,
    *   questions: string[], activity: string|null, switchboard: Array<{dir: 'in'|'out', text: string}>}}
    */
-  function extractLiveTurns(lines, engine, knownUserTexts) {
+  function extractLiveTurns(lines, engine, knownUserTexts, composer) {
     const engineRules = LIVE_ENGINE_NOISE[engine]
       || Object.keys(LIVE_ENGINE_NOISE).reduce((all, k) => all.concat(LIVE_ENGINE_NOISE[k]), []);
     const tools = LIVE_TOOL.concat(engineRules);
@@ -4216,6 +4245,9 @@
     // but chrome under it. The composer box is followed by its bottom rule,
     // status bar and mode footer, so it is never the last raw line.
     let placeholderTrailing = false;
+    // #3661: the composer's own reading, and the unsent draft it vouches for.
+    const composerReading = composer && typeof composer === 'object' && typeof composer.state === 'string' ? composer : null;
+    let composerDraft = null;
     /**
      * Whether the line at `idx` sits inside a drawn composer box: the
      * nearest non-blank lines above and below it are the box's own rules.
@@ -4404,10 +4436,47 @@
     // means there is no composer there, and LIVE_FOOTER_NOISE applies nowhere.
     const plainAt = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
     const COMPOSER_RULE = /^[╭╮╰╯│─━┌┐└┘├┤═║╔╗╚╝\s]+$|^[─━═]{3,}/;
+    // Chrome that may sit under a composer: blank lines, rules, status bars,
+    // background task rows, footer hints.
+    const isChromeAt = (i) => {
+      const t = plainAt(i);
+      return !t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t) || LIVE_BACKGROUND_TASK_ROW.test(t)
+        || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t));
+    };
+    /**
+     * #3661: the drawn composer box at the bottom of the read, prompt row and
+     * wrapped rows alike: the LAST prompt-glyph row whose nearest line above is
+     * a rule, followed by at most `MAX_COMPOSER_ROWS - 1` further rows down to
+     * the next rule, with only chrome from there to the end of the read.
+     * @returns {{start: number, end: number, text: string}|null} The rows'
+     *   indexes and their text joined into one line; null when there is none.
+     */
+    const MAX_COMPOSER_ROWS = 12;
+    const locateComposerBox = () => {
+      for (let i = linesArr.length - 1; i >= 0; i--) {
+        const m = LIVE_PROMPT.exec(plainAt(i));
+        if (!m) continue;
+        let up = i - 1;
+        while (up >= 0 && !plainAt(up)) up--;
+        if (up < 0 || !COMPOSER_RULE.test(plainAt(up))) return null;
+        const parts = [m[1].trim()];
+        let end = i;
+        let r = i + 1;
+        for (; r < linesArr.length && !COMPOSER_RULE.test(plainAt(r)); r++) {
+          if (r - i >= MAX_COMPOSER_ROWS) return null;
+          const t = plainAt(r).replace(/^│\s*|\s*│$/g, '').trim();
+          if (t) { parts.push(t); end = r; }
+        }
+        if (r >= linesArr.length) return null;
+        for (let k = r; k < linesArr.length; k++) if (!isChromeAt(k)) return null;
+        return { start: i, end, text: parts.filter(Boolean).join(' ') };
+      }
+      return null;
+    };
     let lastPromptIdx = -1;
     for (let i = linesArr.length - 1; i >= 0; i--) {
       const t = plainAt(i);
-      if (!t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t)
+      if (!t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t) || LIVE_BACKGROUND_TASK_ROW.test(t)
         || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t))) continue;
       const m = LIVE_PROMPT.exec(t);
       const body = m ? m[1].trim() : null;
@@ -4420,6 +4489,14 @@
       if (composer) lastPromptIdx = i;
       break;
     }
+    // #3661 (PRR-B M1): with the server's composer reading, the WHOLE drawn
+    // composer box at the bottom of the read: its prompt row and every row a
+    // long suggestion or draft wraps onto, down to the box's lower rule, with
+    // nothing but chrome under that. The scan above stops at a wrapped row (it
+    // carries no prompt glyph), so a two-row suggestion was read as a user
+    // turn and its second row, with the footer, as the assistant's reply.
+    const composerBox = composerReading ? locateComposerBox() : null;
+    if (composerBox && lastPromptIdx < 0) lastPromptIdx = composerBox.start;
     // The usage notice's one place: the nearest line above the composer's
     // top rule.
     let usageNoticeIdx = -1;
@@ -4453,6 +4530,45 @@
         // `echo`/`isOperatorEcho` machinery below, which neither reads nor
         // sets `block`.
         if (block === 'prompt') block = null;
+        return;
+      }
+      // #3661: the boxed composer at the bottom of the read holds unsent input
+      // at most -- Claude Code draws its suggested next prompt there in dim
+      // (SGR 2) text the captured lines have lost. With the server's own
+      // reading of the composer, that line is never a turn and never answers
+      // a question: an empty composer makes it the CLI's suggestion, a draft
+      // whose text matches is kept apart as unsent, and anything else (not
+      // located, or a draft that does not match) is dropped.
+      // PRR-B M1: every row of the box, wrapped rows included, is the
+      // composer's; it is classified once, on its prompt row, from the text of
+      // all its rows together. PRR-B Round 2: checked before every semantic
+      // reading of a line (an explicit "Suggested prompt:", a switchboard
+      // notice, a wake's continuation), so unsent text that merely reads like
+      // one of those is never taken for it.
+      if (composerBox && composerBox.text && !/^Ask Codex to do anything$/i.test(composerBox.text)
+        && idx >= composerBox.start && idx <= composerBox.end) {
+        if (idx !== composerBox.start) return;
+        flush();
+        block = null;
+        const shown = composerBox.text;
+        if (composerReading.state === 'empty') {
+          // The CLI's own suggestion markers, if the box carries one, are
+          // not part of it. The trailing accept hint comes off first: the
+          // prefix pattern's optional closing quote must meet the end of the
+          // line, or a quoted suggestion keeps its closing quote.
+          const unhinted = shown.replace(LIVE_SUGGESTION_HINT_RE, '').trim();
+          const explicit = LIVE_SUGGESTION_PREFIX_RE.exec(unhinted);
+          const bare = (explicit ? explicit[1] : unhinted).trim();
+          const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(bare);
+          suggestedPrompt = (tryMatch ? tryMatch[1] : bare).trim() || suggestedPrompt;
+        } else if (composerReading.state === 'draft' && typeof composerReading.text === 'string' && squash(composerReading.text)) {
+          // The box can show more than was typed (a dim completion after the
+          // typed text), never other text. Compared without whitespace, since
+          // a row can wrap mid-word.
+          const flat = (t) => String(t).replace(/\s+/g, '');
+          const typed = flat(composerReading.text);
+          if (flat(shown).startsWith(typed) || typed.startsWith(flat(shown))) composerDraft = composerReading.text;
+        }
         return;
       }
       // #3413 D2 (PM Ruling V674-R2): an EXPLICIT "Suggested prompt:" /
@@ -4652,6 +4768,12 @@
         // #3417: the CLI is holding the operator's next prompt.
         queuedInputPending = true;
         activity = activity || 'Working…';
+        return;
+      }
+      // #3680: a background task's tray row under the composer, or a row of
+      // Grok's Tasks tray anywhere, is chrome, never what this turn is doing.
+      if ((lastPromptIdx >= 0 && idx > lastPromptIdx && LIVE_BACKGROUND_TASK_ROW.test(text)) || LIVE_TRAY_TASK_ROW.test(text)) {
+        block = null;
         return;
       }
       if (LIVE_BUSY.test(text) && !/Thought for/i.test(text)) {
@@ -4854,6 +4976,9 @@
     // #3417: non-enumerable for the same reason as suggestedPrompt — existing
     // deepStrictEqual fixtures must not see a new field.
     Object.defineProperty(result, 'queuedInputPending', { value: Boolean(queuedInputPending), enumerable: false, configurable: true });
+    // #3661: non-enumerable for the same reason -- the composer's unsent draft,
+    // when the server's composer reading vouched for one.
+    Object.defineProperty(result, 'composerDraft', { value: composerDraft, enumerable: false, configurable: true });
     return result;
   }
 
@@ -6605,9 +6730,36 @@
    */
   const STATUS_BUSY_REASONS = new Set(['turn-in-flight', 'agents-running']);
 
+  /**
+   * #3680: the `idleReason` values that, with `idle: true`, mean the engine's
+   * own wake profile found it at rest: `at-rest` (the status route's
+   * notifier reading, `mustBeTypeable: false`) and `at-prompt` (the
+   * typeable reading, which names the same state).
+   */
+  const STATUS_AT_REST_REASONS = new Set(['at-rest', 'at-prompt']);
+
   /** @param {{idle?: boolean, idleReason?: string|null}|null} s @returns {boolean} */
   function isSessionStatusBusy(s) {
     return Boolean(s && s.idle === false && STATUS_BUSY_REASONS.has(s.idleReason));
+  }
+
+  /**
+   * #3680: whether `GET /api/sessions/:name/status` affirmatively reports the
+   * engine AT REST: `idle: true` with an at-rest reason. The route only says
+   * so once `lib/sessions.js#detectAtPrompt` has read the pane through the
+   * engine's own wake profile (`lib/medusa-wake.js#assessSessionIdle`: no
+   * turn in flight, no subagents running) AND the pane has held still for
+   * its tick streak and wall-clock floor. Every engine the v6 chat names
+   * (claude, codex, antigravity, grok) has such a profile. `idle: false`
+   * with the same reason is a pane still settling, so `idle` must be true
+   * too. A `staleness:*` reason (an unprofiled engine, a failed capture) is
+   * output quietness only and never reads as at rest here, and neither does
+   * an unreachable probe (`idle: null`).
+   * @param {{idle?: boolean, idleReason?: string|null}|null} s
+   * @returns {boolean}
+   */
+  function isSessionStatusAtRest(s) {
+    return Boolean(s && s.idle === true && STATUS_AT_REST_REASONS.has(s.idleReason));
   }
 
   /**
@@ -6622,12 +6774,22 @@
    * without this fallback the busy bar could clear between the pane's own
    * spinner lines even though the conversation still has an unanswered
    * prompt sitting at its tail.
+   *
+   * #3680: every pane-text reading above is a heuristic over scrollback — a
+   * stale spinner line, a background task's tray row, or an unsubmitted
+   * line in the composer can each outlive the turn that drew it. When the
+   * status poll affirmatively reports the engine at rest
+   * (`chat.statusAtRest`), none of them is trusted: nothing is working,
+   * unless a send from this chat is itself still on its way.
    * @param {object} chat - A conversation view's `chat`; `chat.statusBusy`
-   *   is `isSessionStatusBusy(status)` from the session status poll (#3167).
+   *   is `isSessionStatusBusy(status)` and `chat.statusAtRest` is
+   *   `isSessionStatusAtRest(status)`, both from the session status poll.
    * @returns {string|null}
    */
   function chatBusyLabel(chat) {
     const live = chat && chat.live;
+    const sendPending = Boolean(chat && chat.send && chat.send.kind === 'pending');
+    if (chat && chat.statusAtRest && !sendPending) return null;
     if (live && live.activity) return live.activity;
     if (chat && chat.statusBusy) {
       // #3181: the status poll's own `turn-in-flight`/`agents-running`
@@ -7137,9 +7299,16 @@
    * docblock for why this wraps from outside, not inside).
    * @param {string} indicatorsHtml
    * @param {ReturnType<typeof memberIndicators>} info
+   *
+   * #3684: with `ctx.portal`, the open popover is handed to it rather than
+   * drawn here. The sidebar is `position: sticky`, which always makes it a
+   * stacking context of its own, so nothing drawn inside it, whatever its
+   * z-index, can paint over the main pane after it: the chat composer and
+   * the status bar covered the popover. The shell draws what the portal
+   * receives at its own top level, outside the sidebar.
    * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
    *   killArmed: boolean, killRelaunchArmed?: boolean, status: {kind: string, message: string}|null,
-   *   engineId: string|null}} ctx
+   *   engineId: string|null, portal?: ((html: string) => void)|null}} ctx
    * @returns {string} HTML.
    */
   function memberActionsTriggerMarkup(indicatorsHtml, info, ctx) {
@@ -7169,8 +7338,21 @@
       + `<button type="button" id="${triggerId}" class="v6-member-actions-trigger" style="${resetStyle}" data-member-actions-trigger="${escapeHtml(ctx.memberKey)}"
         aria-haspopup="true" aria-expanded="${ctx.open ? 'true' : 'false'}" aria-controls="${popoverId}"
         aria-label="${escapeHtml(`Quick actions for ${ctx.role}`)}">${indicatorsHtml}</button>`
-      + (ctx.open ? memberActionsPopoverMarkup(info, ctx, popoverId) : '')
+      + (ctx.open ? portalMemberActionsPopover(memberActionsPopoverMarkup(info, ctx, popoverId), ctx) : '')
       + `</span>`;
+  }
+
+  /**
+   * Hand an open popover's markup to `ctx.portal` (#3684) and draw nothing in
+   * the row, or, with no portal, draw it in the row as before.
+   * @param {string} html
+   * @param {{portal?: ((html: string) => void)|null}} ctx
+   * @returns {string} HTML for the row.
+   */
+  function portalMemberActionsPopover(html, ctx) {
+    if (!ctx || typeof ctx.portal !== 'function') return html;
+    ctx.portal(html);
+    return '';
   }
 
   /**
@@ -7224,8 +7406,15 @@
     // status vertically, which the row's own flex-row context would not
     // give it for free; a sane min/max-width keeps it from either
     // collapsing to its narrowest child or overrunning the sidebar.
-    const popoverStyle = 'position:absolute;top:100%;left:0;z-index:20;display:flex;flex-direction:column;'
-      + 'gap:4px;min-width:160px;max-width:min(320px,90vw);margin-top:4px;padding:6px;'
+    // #3684: portaled, it is a fixed overlay on the drawer's own layer (the
+    // same token the mobile drawer uses, drawn later so it paints over the
+    // drawer too, and still under every modal), placed beside its trigger by
+    // wireMemberActionsRow, and never taller than the viewport.
+    const popoverStyle = (ctx.portal
+      ? 'position:fixed;top:0;left:0;z-index:var(--z-drawer,300);max-height:calc(100vh - 8px);overflow-y:auto;box-sizing:border-box;'
+      : 'position:absolute;top:100%;left:0;z-index:20;margin-top:4px;')
+      + 'display:flex;flex-direction:column;'
+      + 'gap:4px;min-width:160px;max-width:min(320px,90vw);padding:6px;'
       + 'background:var(--card-bg,#0d0d0d);border:1px solid var(--border,#333);border-radius:6px;'
       + 'box-shadow:0 6px 18px rgba(0,0,0,0.35);';
     return `<div id="${popoverId}" class="v6-member-actions-popover" style="${popoverStyle}" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
@@ -7929,6 +8118,14 @@
    * (`#/projects/tc-lane/fleets/tc-lane`) resolves to that project's (or
    * fleet's) Designated Delegate (#3047) — so every route the sidebar or the
    * toggle produces has a project behind it.
+   *
+   * #3646: a project route can also NAME its project (`#/projects/TC-Lane-PM`,
+   * the shape a hand-typed or shared deep link takes, `?tab=docs` included).
+   * The sidebar never draws one, so it resolved to nothing: neither the chat
+   * nor a workspace tab ever loaded, and the Docs tab sat on its loading line
+   * with no request made. After an id and a Logical Project, the route's
+   * segment is matched against project names, exactly and then ignoring case,
+   * and last against Logical Project ids ignoring case (`#/projects/TC-Lane`).
    * @param {{view: string|null, projectId?: string, fleetId?: string, resourceId?: string}|null} route
    * @param {Array<{id: *, name?: string, session?: {active?: *}|null}>|null} projects - `GET /api/projects`' `projects`.
    * @param {Object<string, string>} [delegates] - Configured delegates, logical project id -> project id.
@@ -7944,7 +8141,15 @@
       const direct = byId(route.projectId);
       if (direct) return direct;
     }
-    const node = synthesizeTreeFromProjects(rows).find((lp) => String(lp.id) === String(route.projectId));
+    const logical = synthesizeTreeFromProjects(rows);
+    const want = String(route.projectId);
+    let node = logical.find((lp) => String(lp.id) === want);
+    if (!node && route.view === 'project') {
+      const named = rows.find((p) => p && p.name === want)
+        || rows.find((p) => p && typeof p.name === 'string' && p.name.toLowerCase() === want.toLowerCase());
+      if (named) return named;
+      node = logical.find((lp) => String(lp.id).toLowerCase() === want.toLowerCase());
+    }
     if (!node) return null;
     return resolveDelegateProject(node, {
       projects: rows, delegates, fleetId: route.view === 'fleet' ? route.fleetId : null
@@ -8370,7 +8575,8 @@
           said.push(...sh.getPendingSends().filter((p) => p && p.key === key).map((p) => p.text));
         }
         if (sent && sent.full) said.push(sent.full);
-        live = extractLiveTurns(res.lines, engine, said);
+        // #3661: the server's composer reading, when it sent one (`composer=1`).
+        live = extractLiveTurns(res.lines, engine, said, res.composer && typeof res.composer === 'object' ? res.composer : null);
         // #3105: the raw pane tail, for extractCliGates — the CLI gate text
         // itself is chrome extractLiveTurns throws away, so it needs the
         // lines as the pane actually sent them.
@@ -8667,7 +8873,9 @@
       // (#3135), which silently truncated #v6ChatStream itself since
       // extractLiveTurns parses chat turns from this same read, not just
       // what the drawer's own raw panel shows.
-      const peekUrl = () => `/api/sessions/${name}/peek?lines=${PEEK_LINES_DEEP}`;
+      // #3661: `composer=1` adds the composer's own reading, which sees the
+      // dim suggested prompt the uncoloured lines cannot.
+      const peekUrl = () => `/api/sessions/${name}/peek?lines=${PEEK_LINES_DEEP}&composer=1`;
       // #3076: the listener's state and unread count. Unlike opening the
       // inbox, this read marks nothing read and leaves the unread count
       // alone; while listening, the route also asks the Bridge for loops.
@@ -8692,6 +8900,8 @@
         // #3167: the universal, engine-agnostic busy signal, read alongside
         // LIVE_BUSY's own pane-text detection in chatBusyLabel.
         statusBusy: isSessionStatusBusy(status),
+        // #3680: the status poll's own affirmative at-rest reading.
+        statusAtRest: isSessionStatusAtRest(status),
         send: sendOutcome || null,
         inFlight: (sendsInFlight.get(String(project.id)) || 0) > 0
       });
@@ -8842,6 +9052,7 @@
             const lastSent = lastSentFor(current.project);
             const thumbs = thumbsFor(current.project, current.view.events, nextLive);
             const statusBusy = isSessionStatusBusy(nextSessionStatus);
+            const statusAtRest = isSessionStatusAtRest(nextSessionStatus);
             // #3390 R2: keep this chat's own project's `session.startupReadiness`
             // fresh on every poll tick, not just at load — the field
             // `memberIndicators` already reads for the sidebar's own
@@ -8866,9 +9077,9 @@
             // the composer-rebuilding path `showChat`/`setDetail` use.
             const clearSendWarning = Boolean(current.view.chat.send && current.view.chat.send.autoClearOnPoll);
             const nextSend = clearSendWarning ? null : current.view.chat.send;
-            current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, send: nextSend }) });
+            current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, send: nextSend }) });
             const sh = getShell();
-            if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, clearSendWarning });
+            if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, clearSendWarning });
             else if (sh && typeof sh.setPeek === 'function') sh.setPeek(next);
           } finally {
             polling = false;
@@ -10384,14 +10595,20 @@
       // this to see "starting" immediately, not just whichever chat is open.
       if (onThisChat) showChat(shell); else showProjects(shell);
       const ok = await apiMutate(`/api/sessions/${encodeURIComponent(name)}`, 'POST', {});
-      if (onThisChat && chat !== current) return;
+      // #3618: the operator may have switched chats while the launch was in
+      // flight. That only changes WHERE the outcome is shown (this chat's own
+      // banner and hero are gone, so it lands on the sidebar row, exactly as
+      // a sidebar-started launch's does) -- never WHETHER `launchState` is
+      // settled. Returning early here once left the row's "Starting…" pill
+      // set until a full page reload.
+      const stillOnChat = onThisChat && chat === current;
       if (!ok) {
         const message = `Not started: ${api.lastError || 'the server refused it'}`;
         const diagnostic = api.lastBody && typeof api.lastBody === 'object' && api.lastBody.diagnostic
           && typeof api.lastBody.diagnostic === 'object' ? api.lastBody.diagnostic : null;
-        if (onThisChat) showSend({ kind: 'error', message });
+        if (stillOnChat) showSend({ kind: 'error', message });
         launchState.set(name, { status: 'failed', message, diagnostic });
-        if (onThisChat) showChat(shell); else showProjects(shell);
+        if (stillOnChat) showChat(shell); else showProjects(shell);
         return;
       }
       launchState.delete(name);
@@ -12401,9 +12618,18 @@
         if (memberActionsClickIsInside(evt && evt.target, popover, trigger)) return;
         closeMemberActions({ refocusTrigger: false });
       };
+      // #3684: a scroll anywhere (the sidebar's own, captured) or a resize
+      // moves the trigger; the fixed popover follows it.
+      const onReposition = () => {
+        const idSuffix = memberActionsOpenIdSuffix;
+        if (!idSuffix) return;
+        placeMemberActionsPopover(doc.getElementById(`v6MemberActionsPopover-${idSuffix}`), doc.getElementById(`v6MemberActionsTrigger-${idSuffix}`));
+      };
       doc.addEventListener('keydown', onKeydown);
       doc.addEventListener('click', onDocClick);
-      memberActionsDocListeners = { keydown: onKeydown, click: onDocClick };
+      doc.addEventListener('scroll', onReposition, true);
+      if (win && typeof win.addEventListener === 'function') win.addEventListener('resize', onReposition);
+      memberActionsDocListeners = { keydown: onKeydown, click: onDocClick, reposition: onReposition };
     }
 
     /** Remove {@link attachMemberActionsDocListeners}'s own listeners, if attached. @returns {void} */
@@ -12412,8 +12638,39 @@
       if (typeof doc.removeEventListener === 'function') {
         doc.removeEventListener('keydown', memberActionsDocListeners.keydown);
         doc.removeEventListener('click', memberActionsDocListeners.click);
+        doc.removeEventListener('scroll', memberActionsDocListeners.reposition, true);
       }
+      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('resize', memberActionsDocListeners.reposition);
       memberActionsDocListeners = null;
+    }
+
+    /**
+     * Place the open quick-action popover beside its trigger, in viewport
+     * coordinates (#3606), clamped inside the viewport by
+     * {@link memberPopoverPlacement}. The static position the markup ships is
+     * only a fallback, and what a test harness with no layout engine sees:
+     * mini-dom elements have no `getBoundingClientRect`, so nothing moves
+     * there. #3684: the popover is drawn at the shell's top level, outside
+     * the sidebar, so these coordinates are the only thing tying it to its
+     * row; a scroll or a resize re-runs this rather than leaving it behind.
+     * @param {object|null} popover
+     * @param {object|null} trigger
+     * @returns {void}
+     */
+    function placeMemberActionsPopover(popover, trigger) {
+      if (!popover || !trigger || typeof trigger.getBoundingClientRect !== 'function') return;
+      const rect = trigger.getBoundingClientRect();
+      popover.style.position = 'fixed';
+      popover.style.right = 'auto';
+      popover.style.marginTop = '0';
+      const size = typeof popover.getBoundingClientRect === 'function' ? popover.getBoundingClientRect() : { width: 0, height: 0 };
+      const viewport = {
+        width: (win && win.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 0,
+        height: (win && win.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 0
+      };
+      const place = memberPopoverPlacement(rect, size, viewport);
+      popover.style.top = `${place.top}px`;
+      popover.style.left = `${place.left}px`;
     }
 
     /**
@@ -12492,20 +12749,7 @@
         // is on a real page -- a test's mini-dom elements have no
         // `getBoundingClientRect`, so this is skipped there entirely and
         // the static fallback above stands.
-        if (trigger && typeof trigger.getBoundingClientRect === 'function') {
-          const rect = trigger.getBoundingClientRect();
-          popover.style.position = 'fixed';
-          popover.style.right = 'auto';
-          popover.style.marginTop = '0';
-          const size = typeof popover.getBoundingClientRect === 'function' ? popover.getBoundingClientRect() : { width: 0, height: 0 };
-          const viewport = {
-            width: (win && win.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 0,
-            height: (win && win.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 0
-          };
-          const place = memberPopoverPlacement(rect, size, viewport);
-          popover.style.top = `${place.top}px`;
-          popover.style.left = `${place.left}px`;
-        }
+        placeMemberActionsPopover(popover, trigger);
         popover.addEventListener('click', stop);
       }
       const startBtn = doc.getElementById(`v6MemberActionStart-${idSuffix}`);
@@ -14796,6 +15040,9 @@
         root.classList.toggle('v6-shell-root--chat', inChat);
       }
       applySidebarWidthStyle();
+      // #3684: the open quick-action popover, drawn at this shell's top level
+      // (after everything else) rather than inside the sticky sidebar.
+      const memberActionsLayer = [];
       root.innerHTML = `
         <a id="v6ShellSkipLink" class="v6-shell-skip-link" href="#v6ShellMain">Skip to main content</a>
         <button type="button" id="v6ShellDrawerToggle" class="btn btn-secondary btn-small v6-shell-drawer-toggle"
@@ -14829,7 +15076,8 @@
               engineIdOf: (seatId) => {
                 const row = projectRows.get(String(seatId));
                 return (row && row.engine && row.engine.id) || null;
-              }
+              },
+              portal: (html) => memberActionsLayer.push(html)
             },
             fleetGroup: (fleet) => resolveFleetGroup(fleet, (id) => projectRows.get(String(id)))
           }) : '<p class="v6-sidebar-empty">No projects match these filters.</p>'}
@@ -14872,6 +15120,7 @@
             aria-labelledby="v6WorkspaceMode-${shown.panel ? workspaceMode : 'sprint'}"${shown.panel ? '' : ' hidden'}>${shown.panel ? panelMarkupNow(workspaceMode) : ''}</section>
         </main>
         ${watermarkFooterMarkup(showWatermark, telemetry, usageMarkupNow())}
+        ${memberActionsLayer.join('')}
       `;
       const shownChat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
       paintedQuestions = chatQuestionInner(questionsNow());
@@ -15313,9 +15562,10 @@
        * replaced too; `medusa`, when the update carries it, is the latest
        * status.
        * @param {{peek: object|null, live: {turns: Array, question: string|null, activity: string|null}|null,
-       *   medusa?: object|null, statusBusy?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
+       *   medusa?: object|null, statusBusy?: boolean, statusAtRest?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
        *   session status poll's own idle===false signal, read by chatBusyLabel alongside
        *   live.activity; omitted (not merely falsy) keeps whatever is already on screen.
+       *   `statusAtRest` (#3680) is that poll's affirmative at-rest reading, kept the same way.
        *   `clearSendWarning` (#3360) is the one exception to "never the
        *   composer" — true clears a `chat.send` marked `autoClearOnPoll`.
        */
@@ -15327,6 +15577,7 @@
         const medusa = update && 'medusa' in update ? update.medusa : detail.view.chat && detail.view.chat.medusa;
         const thumbs = update && update.thumbs ? update.thumbs : (detail.view.chat && detail.view.chat.thumbs);
         const statusBusy = update && 'statusBusy' in update ? update.statusBusy : (detail.view.chat && detail.view.chat.statusBusy);
+        const statusAtRest = update && 'statusAtRest' in update ? update.statusAtRest : (detail.view.chat && detail.view.chat.statusAtRest);
         // #3360: the one narrow, explicit exception to this method's own
         // "never the composer" rule — a recordUserEvent-failure warning
         // marked `autoClearOnPoll` clears itself once a poll succeeds,
@@ -15336,7 +15587,7 @@
         const priorSend = detail.view.chat && detail.view.chat.send;
         const send = update && update.clearSendWarning ? null : priorSend;
         detail = Object.assign({}, detail, {
-          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, send }) })
+          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, statusAtRest, send }) })
         });
         if (update && update.clearSendWarning) {
           const statusEl = doc.getElementById('v6ChatStatus');
@@ -15731,6 +15982,7 @@
   global.tcV6IsOperatorEcho = isOperatorEcho;
   global.tcV6CreateChatScrollCoordinator = createChatScrollCoordinator;
   global.tcV6IsSessionStatusBusy = isSessionStatusBusy;
+  global.tcV6IsSessionStatusAtRest = isSessionStatusAtRest;
   global.tcV6ChatBusyLabel = chatBusyLabel;
   global.tcV6MessageMarkup = messageMarkup;
   global.tcV6UsageMeterModel = usageMeterModel;

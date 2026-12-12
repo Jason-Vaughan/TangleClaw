@@ -197,8 +197,8 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
       '/api/v6/projects/12/sessions/1592/conversation/events': { events: [{ seq: 1, role: 'user', content: 'earlier' }] },
       '/api/v6/projects/12/sessions/1592/conversation/events?includeDeleted=1': { events: [{ seq: 1 }, { seq: 4, deleted_at: 'x' }] },
       '/api/v6/projects/12/sessions/1592/attestations': { attestations: [] },
-      '/api/sessions/TC-Lane-PM/peek?lines=2000': { lines: ['pm line 1'] },
-      '/api/sessions/TC-Lane-A/peek?lines=2000': { lines: ['a line'] }
+      '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1': { lines: ['pm line 1'] },
+      '/api/sessions/TC-Lane-A/peek?lines=2000&composer=1': { lines: ['a line'] }
     }, o.map || {});
     const api = async (url) => {
       calls.push(url);
@@ -247,7 +247,7 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     const m = mountChat();
     await m.settle();
     assert.ok(m.calls.includes('/api/sessions/TC-Lane-PM/status'));
-    assert.ok(m.calls.includes('/api/sessions/TC-Lane-PM/peek?lines=2000'));
+    assert.ok(m.calls.includes('/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1'));
     assert.match(m.root.innerHTML, /Talking to: <\/span><strong>TC-Lane-PM<\/strong> \(#1592\)/);
     assert.match(m.root.innerHTML, /pm line 1/);
     assert.match(m.root.innerHTML, /earlier/);
@@ -258,15 +258,15 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     // #v6ChatStream itself, since extractLiveTurns parses chat turns from this
     // same read, not just what Under the Hood's own raw panel shows. The deep
     // depth is now unconditional.
-    const m = mountChat({ map: { '/api/sessions/TC-Lane-PM/peek?lines=2000': () => ({ lines: ['deep history'] }) } });
+    const m = mountChat({ map: { '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1': () => ({ lines: ['deep history'] }) } });
     await m.settle();
-    assert.ok(m.calls.includes('/api/sessions/TC-Lane-PM/peek?lines=2000'), 'deep depth from the very first poll, drawer closed');
+    assert.ok(m.calls.includes('/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1'), 'deep depth from the very first poll, drawer closed');
     assert.ok(!m.calls.some((c) => /peek\?lines=80$/.test(c)), 'the shallow depth is never requested at all');
     const hood = m.doc.getElementById('v6ChatUnderHood');
     hood.open = true;
     hood.dispatch('toggle');
     await m.timers[0].fn(); // the very next poll, with no separate "refresh now" trip
-    assert.ok(m.calls.includes('/api/sessions/TC-Lane-PM/peek?lines=2000'), 'still the deep depth once opened too');
+    assert.ok(m.calls.includes('/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1'), 'still the deep depth once opened too');
   });
 
   it('a remembered delegate is used', async () => {
@@ -584,7 +584,7 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
 
   it('polls the live output every 4 s without re-rendering the composer, and stops when the route changes', async () => {
     let n = 0;
-    const m = mountChat({ map: { '/api/sessions/TC-Lane-PM/peek?lines=2000': () => ({ lines: [`tick ${n++}`] }) } });
+    const m = mountChat({ map: { '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1': () => ({ lines: [`tick ${n++}`] }) } });
     await m.settle();
     assert.equal(m.timers.length, 1);
     assert.equal(m.timers[0].ms, 4000);

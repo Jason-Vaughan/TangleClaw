@@ -394,7 +394,7 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       // a closed drawer used to read only the shallow 80-line depth, which silently
       // truncated #v6ChatStream itself since extractLiveTurns parses chat turns from
       // this same read, not just what the drawer's own raw panel shows.
-      assert.ok(calls.includes('GET /api/sessions/e2echat-PM/peek?lines=2000'));
+      assert.ok(calls.includes('GET /api/sessions/e2echat-PM/peek?lines=2000&composer=1'));
       // Restated by #3059: the lead-in and the mode are screen-reader text in the compact toolbar.
       assert.match(root.innerHTML, /Talking to: <\/span><strong>e2echat-PM<\/strong> \(#\d+\)<span class="sr-only"> · Designated Project Delegate<\/span>/);
       assert.match(root.innerHTML, /<option value="\d+" selected>e2echat-PM<\/option>/);
