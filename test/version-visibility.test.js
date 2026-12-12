@@ -357,7 +357,12 @@ describe('#744 the dashboard stops advertising a version it is not running', () 
       renderStaleUnknownBanner: () => { unknownBanners++; dom.els.staleServerBanner.classList.remove('hidden'); },
       esc: (s) => String(s)
     });
-    const src = [liftDeclaration(SRC, 'async function loadServerInfo('),
+    const src = [
+      // #3655: loadServerInfo now coalesces same-tab in-flight callers —
+      // a free function/variable reference this lift must supply too.
+      liftDeclaration(SRC, 'const _inFlightByUrl'),
+      liftDeclaration(SRC, 'function coalesceInFlight('),
+      liftDeclaration(SRC, 'async function loadServerInfo('),
       liftDeclaration(SRC, 'function renderRunningVersion('),
       liftDeclaration(SRC, 'function hideStaleServerBanner('), 'loadServerInfo();'].join('\n');
     await vm.runInContext(src, ctx);

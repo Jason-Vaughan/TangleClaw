@@ -838,3 +838,114 @@ describe('#3214 Ruling A921 — Claude Code variant normalization in public/ui.j
     });
   });
 });
+
+// #3518 — renderModelEffortPicker threw a TypeError when the Settings modal
+// closed (or re-rendered) while its model catalog fetch was still in flight:
+// `document.getElementById(modelSelectId)` only finds a node in the LIVE
+// document, so a container written to while detached (or since replaced by
+// a new node sharing its id) leaves that lookup returning `null`, and the
+// very next line reads `.value` off it. Lifted and RUN against a fake
+// document/api so the race is driven directly, not inferred from source text.
+describe('renderModelEffortPicker / renderEffortPicker survive a detached, replaced, or superseded container (#3518)', () => {
+  const uiSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
+  const esc = loadEsc();
+
+  /**
+   * The picker pair plus its generation-guard dependencies, concatenated
+   * for a single `new Function` sandbox — the same "grep every isolated
+   * lift" discipline this repo's own learnings require for a free
+   * function/variable reference, applied to `renderModelEffortPicker`'s
+   * own new (#3518) dependencies. `ENGINES_API_BASE` is a bare string
+   * const with no braces in its initializer, which `liftDeclaration`'s
+   * balanced-brace matcher cannot lift at all (it would scan past EOF
+   * looking for a `{` to balance) — restated literally instead, since its
+   * value is a fixed string, not logic under test.
+   * @returns {string}
+   */
+  function liftPicker() {
+    const { liftDeclaration } = require('./helpers/lift');
+    return [
+      "const ENGINES_API_BASE = '/api/engines';",
+      liftDeclaration(uiSrc, 'const modelEffortRenderGeneration'),
+      liftDeclaration(uiSrc, 'function _claimModelEffortGeneration('),
+      liftDeclaration(uiSrc, 'function _modelEffortStillCurrent('),
+      liftDeclaration(uiSrc, 'async function renderModelEffortPicker('),
+      liftDeclaration(uiSrc, 'async function renderEffortPicker(')
+    ].join('\n');
+  }
+
+  /** A non-parsing stand-in DOM node, matching this file's other fakes. */
+  function makeNode(id) {
+    return { id, innerHTML: '', value: '', _listeners: {}, addEventListener(type, fn) { this._listeners[type] = fn; } };
+  }
+
+  /** Build `{ renderModelEffortPicker }` against the given document/api stubs. */
+  function build(docStub, apiImpl) {
+    return new Function('document', 'api', 'esc', `${liftPicker()}\nreturn { renderModelEffortPicker };`)(docStub, apiImpl, esc);
+  }
+
+  it('returns quietly, with no throw, when the container is detached before the models fetch resolves', async () => {
+    const nodes = { settingsModelEffortContainer: makeNode('settingsModelEffortContainer') };
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    let resolveFetch;
+    const gate = new Promise((resolve) => { resolveFetch = resolve; });
+    const apiImpl = async () => { await gate; return { state: 'ok', models: [{ id: 'sonnet', label: 'Sonnet', available: true }] }; };
+    const { renderModelEffortPicker } = build(docStub, apiImpl);
+    const pending = renderModelEffortPicker('claude', null, null, {});
+    // Simulate the Settings modal closing mid-fetch: the container is gone
+    // from the live document — `getElementById` now answers `null` for it.
+    delete nodes.settingsModelEffortContainer;
+    resolveFetch();
+    await assert.doesNotReject(pending);
+  });
+
+  it('paints neither the stale node nor its replacement when the container id resolves to a DIFFERENT node (a body re-render) before the models fetch resolves', async () => {
+    const original = makeNode('settingsModelEffortContainer');
+    const nodes = { settingsModelEffortContainer: original };
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    let resolveFetch;
+    const gate = new Promise((resolve) => { resolveFetch = resolve; });
+    const apiImpl = async () => { await gate; return { state: 'ok', models: [{ id: 'sonnet', label: 'Sonnet', available: true }] }; };
+    const { renderModelEffortPicker } = build(docStub, apiImpl);
+    const pending = renderModelEffortPicker('claude', null, null, {});
+    const replacement = makeNode('settingsModelEffortContainer');
+    nodes.settingsModelEffortContainer = replacement;
+    resolveFetch();
+    await pending;
+    assert.equal(original.innerHTML, '', 'the stale, replaced container must never be painted into');
+    assert.equal(replacement.innerHTML, '', 'the new container is not painted either — this call was superseded, not redirected to it');
+  });
+
+  it('an older, slower engine fetch never overwrites a newer one\'s render for the same container (out-of-order rapid engine change)', async () => {
+    const nodes = {
+      settingsModelEffortContainer: makeNode('settingsModelEffortContainer'),
+      settingsModel: makeNode('settingsModel'),
+      settingsEffortContainer: makeNode('settingsEffortContainer')
+    };
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    let resolveSlow, resolveFast;
+    const slowGate = new Promise((resolve) => { resolveSlow = resolve; });
+    const fastGate = new Promise((resolve) => { resolveFast = resolve; });
+    const apiImpl = async (url) => {
+      if (url === '/api/engines/claude-slow/models') { await slowGate; return { state: 'ok', models: [{ id: 'slow-model', label: 'Slow', available: true }] }; }
+      if (url === '/api/engines/claude-fast/models') { await fastGate; return { state: 'ok', models: [{ id: 'fast-model', label: 'Fast', available: true }] }; }
+      return { state: 'ok', levels: [] };
+    };
+    const { renderModelEffortPicker } = build(docStub, apiImpl);
+    // Two rapid engine-dropdown changes into the SAME container: the first
+    // (slow) request is still in flight when the second (fast) one starts.
+    const slowCall = renderModelEffortPicker('claude-slow', null, null, {});
+    const fastCall = renderModelEffortPicker('claude-fast', null, null, {});
+    // The newer (fast) call's fetch resolves first, same as a real browser
+    // would order these.
+    resolveFast();
+    await fastCall;
+    assert.match(nodes.settingsModelEffortContainer.innerHTML, /fast-model/);
+    // The OLDER (slow) call's fetch finally resolves after the fact — it
+    // must not clobber the fast call's already-painted, newer result.
+    resolveSlow();
+    await slowCall;
+    assert.match(nodes.settingsModelEffortContainer.innerHTML, /fast-model/);
+    assert.doesNotMatch(nodes.settingsModelEffortContainer.innerHTML, /slow-model/);
+  });
+});

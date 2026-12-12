@@ -800,7 +800,11 @@ function liftLoadProjectsForPoll(apiImpl, coalescer) {
     updateUnregisteredToggle: noop, sendBootBeacon: noop, showToast: noop, hideToast: noop,
     loadOrphanHooksInventory: () => Promise.resolve(), document: { getElementById: () => null }
   });
-  vm.runInContext(`${liftDeclaration(LANDING_SRC, 'async function loadProjects(')}\nthis.__run = loadProjects;`, ctx);
+  vm.runInContext(
+    `${liftDeclaration(LANDING_SRC, 'async function loadProjects(')}\n`
+    + 'this.__run = loadProjects;',
+    ctx
+  );
   ctx.__opts = undefined;
   return { run: (opts) => { ctx.__opts = opts; return vm.runInContext('__run(__opts)', ctx); }, state };
 }
@@ -874,7 +878,10 @@ describe('loadProjects -- the background poll (#3515)', () => {
     const { run } = liftLoadProjectsForPoll(fakeProjectsApi([]), coalescer);
     await run({ poll: true });
     await run({ poll: true });
-    assert.deepEqual(keys, ['/api/projects?archived=true', '/api/projects']);
+    // #3655: the awareness fetch now goes through the same cross-tab
+    // coalescer while polling, keyed by its own URL, right alongside the
+    // project list's.
+    assert.deepEqual(keys, ['/api/projects?archived=true', '/api/awareness', '/api/projects', '/api/awareness']);
   });
 
   it('a follower tab renders the leader\'s shared answer without fetching at all', async () => {
@@ -939,5 +946,217 @@ describe('landing.js exports its one page-wide poll coalescer (#3515)', () => {
     const win = {};
     runSetup(win);
     assert.equal(win.tcPagePollCoalescer, null);
+  });
+});
+
+// #3655 — a bursty network trace showed /api/awareness,
+// /api/projects/orphan-hooks-scan, and /api/server-info each firing more
+// than once within a few seconds: more than one caller in the SAME tab
+// reaching the same endpoint while an earlier call was still outstanding.
+// `pollCoalescer` (#3515) only shares an answer ACROSS tabs; `coalesceInFlight`
+// is the same-tab half.
+
+/** Lift `coalesceInFlight` (and its backing map) in isolation. */
+function liftCoalesceInFlight() {
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    `${liftDeclaration(LANDING_SRC, 'const _inFlightByUrl')}\n`
+    + `${liftDeclaration(LANDING_SRC, 'function coalesceInFlight(')}\n`
+    + 'this.__coalesceInFlight = coalesceInFlight;',
+    ctx
+  );
+  return (url, fetchFn) => vm.runInContext('__coalesceInFlight', ctx)(url, fetchFn);
+}
+
+describe('coalesceInFlight -- same-tab in-flight request coalescing (#3655)', () => {
+  it('a second caller for the SAME url while the first is still outstanding shares its exact answer, never firing a second fetch', async () => {
+    const coalesceInFlight = liftCoalesceInFlight();
+    let fetches = 0;
+    let resolveFetch;
+    const fetchFn = () => { fetches += 1; return new Promise((resolve) => { resolveFetch = resolve; }); };
+    const first = coalesceInFlight('/api/awareness', fetchFn);
+    const second = coalesceInFlight('/api/awareness', fetchFn);
+    assert.equal(fetches, 1, 'only the first caller actually fetched');
+    resolveFetch({ ok: true });
+    assert.deepEqual(await Promise.all([first, second]), [{ ok: true }, { ok: true }], 'both callers get the identical settlement');
+  });
+
+  it('a different url is never coalesced with an unrelated one in flight', async () => {
+    const coalesceInFlight = liftCoalesceInFlight();
+    const calls = [];
+    const fetchFn = (tag) => { calls.push(tag); return Promise.resolve(tag); };
+    await Promise.all([
+      coalesceInFlight('/api/server-info', () => fetchFn('server-info')),
+      coalesceInFlight('/api/projects/orphan-hooks-scan', () => fetchFn('orphan-hooks-scan'))
+    ]);
+    assert.deepEqual(calls.sort(), ['orphan-hooks-scan', 'server-info'], 'each url fetched for itself');
+  });
+
+  it('bounded: once the in-flight request settles, the entry is removed, so the very next call starts genuinely fresh', async () => {
+    const coalesceInFlight = liftCoalesceInFlight();
+    let fetches = 0;
+    const fetchFn = () => { fetches += 1; return Promise.resolve(fetches); };
+    const firstAnswer = await coalesceInFlight('/api/server-info', fetchFn);
+    const secondAnswer = await coalesceInFlight('/api/server-info', fetchFn);
+    assert.equal(fetches, 2, 'the second call, after the first settled, is a real second fetch');
+    assert.equal(firstAnswer, 1);
+    assert.equal(secondAnswer, 2, 'never the first call\'s stale cached answer');
+  });
+
+  it('no caching of failures: a rejected in-flight request is cleaned up, so the next caller gets a fresh attempt rather than the same rejection', async () => {
+    const coalesceInFlight = liftCoalesceInFlight();
+    let attempt = 0;
+    const fetchFn = () => {
+      attempt += 1;
+      return attempt === 1 ? Promise.reject(new Error('transient')) : Promise.resolve('recovered');
+    };
+    await assert.rejects(coalesceInFlight('/api/server-info', fetchFn), /transient/);
+    assert.equal(await coalesceInFlight('/api/server-info', fetchFn), 'recovered', 'the failure was never cached as the answer');
+    assert.equal(attempt, 2);
+  });
+
+  it('a SECOND caller arriving while the first is still outstanding also sees the eventual rejection, not a silently different outcome', async () => {
+    const coalesceInFlight = liftCoalesceInFlight();
+    let rejectFetch;
+    const fetchFn = () => new Promise((_resolve, reject) => { rejectFetch = reject; });
+    const first = coalesceInFlight('/api/server-info', fetchFn);
+    const second = coalesceInFlight('/api/server-info', fetchFn);
+    rejectFetch(new Error('network down'));
+    await assert.rejects(first, /network down/);
+    await assert.rejects(second, /network down/);
+  });
+
+  it('fetchFn runs synchronously, in the same tick -- never deferred a microtask out (a caller firing two different urls back to back must see both as already started)', () => {
+    const coalesceInFlight = liftCoalesceInFlight();
+    let started = false;
+    coalesceInFlight('/api/awareness', () => { started = true; return Promise.resolve(null); });
+    assert.equal(started, true, 'the fetch must have started before this synchronous check, not on a later microtask');
+  });
+});
+
+describe('loadServerInfo / loadOrphanHooksInventory -- same-tab coalescing + cross-tab poll sharing (#3655)', () => {
+  /** Lift loadServerInfo against a stub api/coalescer/renderers. */
+  function liftLoadServerInfo(apiImpl, coalescer) {
+    const state = { restartMechanism: null };
+    const noop = () => {};
+    const ctx = vm.createContext({
+      state, api: apiImpl, pollCoalescer: coalescer,
+      renderAuthUser: noop, renderAuthStatus: noop, renderBindNotice: noop,
+      renderCaddyDriftBanner: noop, renderLaunchIdentityBanner: noop, renderRecoveryNotice: noop,
+      renderRunningVersion: noop, renderBehindOriginBanner: noop, renderMedusaEscalationBanner: noop,
+      renderLiveCheckoutBanner: noop, renderStaleServerBanner: noop, renderStaleUnknownBanner: noop,
+      hideStaleServerBanner: noop, loadUpdateStatus: async () => {}
+    });
+    vm.runInContext(
+      `${liftDeclaration(LANDING_SRC, 'const _inFlightByUrl')}\n`
+      + `${liftDeclaration(LANDING_SRC, 'function coalesceInFlight(')}\n`
+      + `${liftDeclaration(LANDING_SRC, 'async function loadServerInfo(')}\n`
+      + 'this.__run = loadServerInfo;',
+      ctx
+    );
+    return { run: (opts) => vm.runInContext('__run(__opts)', Object.assign(ctx, { __opts: opts })), state };
+  }
+
+  /** Lift loadOrphanHooksInventory against a stub api/coalescer/DOM. */
+  function liftLoadOrphanHooksInventory(apiImpl, coalescer) {
+    const state = { orphanHooks: null };
+    const ids = { orphanHooksBanner: { classList: { add() {}, remove() {} } }, orphanHooksBannerText: { textContent: '' } };
+    const ctx = vm.createContext({
+      state, api: apiImpl, pollCoalescer: coalescer,
+      document: { getElementById: (id) => ids[id] || null }
+    });
+    vm.runInContext(
+      `${liftDeclaration(LANDING_SRC, 'const _inFlightByUrl')}\n`
+      + `${liftDeclaration(LANDING_SRC, 'function coalesceInFlight(')}\n`
+      + `${liftDeclaration(LANDING_SRC, 'async function loadOrphanHooksInventory(')}\n`
+      + `${liftDeclaration(LANDING_SRC, 'function renderOrphanHooksBanner(')}\n`
+      + 'this.__run = loadOrphanHooksInventory;',
+      ctx
+    );
+    return { run: (opts) => vm.runInContext('__run(__opts)', Object.assign(ctx, { __opts: opts })), state };
+  }
+
+  it('loadServerInfo: a call with NO argument always fetches fresh, never through the coalescer (mutation-bypass)', async () => {
+    let coalesced = 0;
+    const coalescer = { run: (key, fn) => { coalesced += 1; return fn(); } };
+    let fetches = 0;
+    const { run } = liftLoadServerInfo(() => { fetches += 1; return Promise.resolve({ startedAt: 'T1' }); }, coalescer);
+    await run();
+    assert.equal(coalesced, 0, 'a post-mutation/restart-check caller must never route through the cross-tab coalescer');
+    assert.equal(fetches, 1);
+  });
+
+  it('loadServerInfo: the poll goes through the coalescer, keyed by the exact URL, with a window wider than its own 60s interval', async () => {
+    const keys = [];
+    let infoOpts = null;
+    const coalescer = { run: (key, fn, opts) => { keys.push(key); infoOpts = opts; return fn(); } };
+    const { run } = liftLoadServerInfo(() => Promise.resolve({ startedAt: 'T1' }), coalescer);
+    await run({ poll: true });
+    assert.deepEqual(keys, ['/api/server-info']);
+    assert.ok(infoOpts && infoOpts.maxAgeMs > 60000, 'a shared answer must outlive the 60s server-info interval, or a follower always refetches');
+  });
+
+  it('loadServerInfo: two same-tab callers overlapping in time (a scheduled poll and a mutation-triggered refresh) share one real request', async () => {
+    let fetches = 0;
+    let resolveFetch;
+    const { run } = liftLoadServerInfo(() => { fetches += 1; return new Promise((resolve) => { resolveFetch = resolve; }); }, null);
+    const pollCall = run({ poll: true });
+    const mutationCall = run();
+    assert.equal(fetches, 1, 'the second, overlapping caller reuses the first\'s still-outstanding request');
+    resolveFetch({ startedAt: 'T1' });
+    await Promise.all([pollCall, mutationCall]);
+  });
+
+  it('loadOrphanHooksInventory: a post-repair refresh (no argument) always fetches fresh, never through the coalescer (mutation-bypass)', async () => {
+    let coalesced = 0;
+    const coalescer = { run: (key, fn) => { coalesced += 1; return fn(); } };
+    const { run } = liftLoadOrphanHooksInventory(() => Promise.resolve({ projectsWithOrphans: [] }), coalescer);
+    await run();
+    assert.equal(coalesced, 0);
+  });
+
+  it('loadOrphanHooksInventory: the poll goes through the coalescer, keyed by the exact URL, with a window wider than the 10s projects poll', async () => {
+    const keys = [];
+    let scanOpts = null;
+    const coalescer = { run: (key, fn, opts) => { keys.push(key); scanOpts = opts; return fn(); } };
+    const { run } = liftLoadOrphanHooksInventory(() => Promise.resolve({ projectsWithOrphans: [] }), coalescer);
+    await run({ poll: true });
+    assert.deepEqual(keys, ['/api/projects/orphan-hooks-scan']);
+    assert.ok(scanOpts && scanOpts.maxAgeMs > 10000, 'a shared answer must outlive the 10s projects-poll interval, or a follower always refetches');
+  });
+
+  // PRR-A M1 (Round 2): on a follower tab, `pollCoalescer.run` can resolve
+  // from its OWN cross-tab cache without ever calling the `fetchFn` it was
+  // given — nothing is actually in flight when that happens. A concurrent
+  // non-poll/mutation caller must still get a genuine fresh network read,
+  // never that cached (possibly stale) answer, even though both calls
+  // share the same URL. Mutation-verified to fail on Round 1 (`b4f6741836`),
+  // where `coalesceInFlight` wrapped the OUTER poll-vs-direct choice and so
+  // stored the cache-hit promise itself in `_inFlightByUrl`.
+  it('loadServerInfo: a follower-tab cross-tab cache hit never answers a concurrent non-poll/mutation caller — that caller always gets its own fresh fetch', async () => {
+    let realFetches = 0;
+    const cachedAnswer = { startedAt: 'CACHED-FROM-LEADER' };
+    const freshAnswer = { startedAt: 'FRESH' };
+    // A follower-tab pollCoalescer: resolves from its own cache WITHOUT
+    // ever invoking the fetchFn it was handed.
+    const coalescer = { run: () => Promise.resolve(cachedAnswer) };
+    const { run } = liftLoadServerInfo(() => { realFetches += 1; return Promise.resolve(freshAnswer); }, coalescer);
+    const pollCall = run({ poll: true });
+    const mutationCall = run(); // concurrent, same tick, no poll flag
+    await Promise.all([pollCall, mutationCall]);
+    assert.equal(realFetches, 1, 'the mutation caller must have issued its own real network fetch, not reused the follower\'s cached answer');
+  });
+
+  it('loadOrphanHooksInventory: a follower-tab cross-tab cache hit never answers a concurrent non-poll/mutation caller — that caller always gets its own fresh fetch', async () => {
+    let realFetches = 0;
+    const cachedAnswer = { projectsWithOrphans: [{ name: 'cached-stale' }] };
+    const freshAnswer = { projectsWithOrphans: [] };
+    const coalescer = { run: () => Promise.resolve(cachedAnswer) };
+    const { run, state } = liftLoadOrphanHooksInventory(() => { realFetches += 1; return Promise.resolve(freshAnswer); }, coalescer);
+    const pollCall = run({ poll: true });
+    const mutationCall = run();
+    await Promise.all([pollCall, mutationCall]);
+    assert.equal(realFetches, 1, 'the mutation caller must have issued its own real network fetch, not reused the follower\'s cached answer');
+    assert.deepEqual(state.orphanHooks, freshAnswer, 'the mutation call (which runs after the poll call in this harness) must land the genuinely fresh answer');
   });
 });

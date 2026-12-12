@@ -353,6 +353,14 @@ describe('saveGlobalSettings() does not erase defaultModel/defaultEffort before 
 describe('_renderModelEffortPicker clears stale selects before its async catalog fetch resolves (#3441 PRR-A R-Gate re-review W2)', () => {
   it('replaces the previous engine\'s Model/Effort selects with a loading placeholder before awaiting the new catalog', async () => {
     const src = fs.readFileSync(UI_PATH, 'utf8');
+    // #3518: `_renderModelEffortPicker`/`_renderEffortSelect` now close over
+    // a module-level generation map and two helper functions -- free
+    // FUNCTION/variable references this lift must supply too (same
+    // discipline as the Advisor-card lift in
+    // test/admin-fleet-and-advisor-ui.test.js).
+    const genMapSrc = liftDeclaration(src, 'const modelEffortRenderGeneration');
+    const claimGenSrc = liftDeclaration(src, 'function _claimModelEffortGeneration(');
+    const stillCurrentSrc = liftDeclaration(src, 'function _modelEffortStillCurrent(');
     const fn = liftDeclaration(src, 'async function _renderModelEffortPicker(');
     const effortSrc = liftDeclaration(src, 'async function _renderEffortSelect(');
     const body = { innerHTML: '<select id="gsDefaultModel"><option value="codex-old-model" selected>Old</option></select>' };
@@ -362,7 +370,7 @@ describe('_renderModelEffortPicker clears stale selects before its async catalog
     const fetchGate = new Promise((resolve) => { resolveFetch = resolve; });
     const docStub = { getElementById: (id) => nodes[id] || null };
     const apiImpl = async (url) => { await fetchGate; return { models: [] }; };
-    const fn2 = new Function('document', 'api', 'esc', `${effortSrc}\n${fn}\nreturn _renderModelEffortPicker;`)(docStub, apiImpl, (s) => s);
+    const fn2 = new Function('document', 'api', 'esc', `${genMapSrc}\n${claimGenSrc}\n${stillCurrentSrc}\n${effortSrc}\n${fn}\nreturn _renderModelEffortPicker;`)(docStub, apiImpl, (s) => s);
     const pending = fn2('gsDefaultModelEffortBody', 'gsDefault', 'claude', null, null);
     // The synchronous portion of the async function (everything up to its
     // first `await`) has already run by the time `fn2(...)` returns a

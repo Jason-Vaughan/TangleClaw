@@ -1570,6 +1570,13 @@ describe('Advisor quick-config card (#3419, picker rebuilt live by #3441)', () =
   // learnings require for a free FUNCTION reference, not just a free
   // variable.
   const liftAdvisorCard = () => [
+    // #3518: `_renderModelEffortPicker`/`_renderEffortSelect` now close over
+    // a module-level generation map and two helper functions -- free
+    // FUNCTION/variable references this lift must supply too, the same
+    // discipline this describe block's own comment already names above.
+    liftDeclaration(UI_SRC, 'const modelEffortRenderGeneration'),
+    liftDeclaration(UI_SRC, 'function _claimModelEffortGeneration('),
+    liftDeclaration(UI_SRC, 'function _modelEffortStillCurrent('),
     liftDeclaration(UI_SRC, 'async function _loadAdvisorQuickConfigCard('),
     liftDeclaration(UI_SRC, 'async function _renderModelEffortPicker('),
     liftDeclaration(UI_SRC, 'async function _renderEffortSelect(')
