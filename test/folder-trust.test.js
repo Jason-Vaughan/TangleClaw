@@ -158,24 +158,46 @@ describe('ensureClaudeFolderTrust', () => {
     assert.equal(fs.readFileSync(b, 'utf8'), before.b, 'the new target never receives content validated from the old one');
   });
 
-  it('keeps TangleClaw\'s own writers apart with a lockfile beside the store, released after every outcome', () => {
+  it('keeps TangleClaw\'s own writers apart with a token-owned lockfile beside the store, released after every outcome', () => {
     write({ projects: {} });
     const lock = `${file()}.tangleclaw-lock`;
-    fs.writeFileSync(lock, 'held by another launch');
-    const before = fs.readFileSync(file(), 'utf8');
-    assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).reason, 'locked');
-    assert.equal(fs.readFileSync(file(), 'utf8'), before);
-    assert.equal(fs.existsSync(lock), true, 'another writer\'s lock is never removed while it is fresh');
-
-    // A lock older than STALE_LOCK_MS was left by a writer that died: it is cleared and the update goes ahead.
-    const old = (Date.now() - folderTrust.STALE_LOCK_MS - 5000) / 1000;
-    fs.utimesSync(lock, old, old);
-    assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).written, true);
+    let seenToken = null;
+    const peek = deps({ readFile: (f) => { if (f === file() && fs.existsSync(lock)) seenToken = fs.readFileSync(lock, 'utf8'); return fs.readFileSync(f, 'utf8'); } });
+    assert.equal(folderTrust.ensureClaudeFolderTrust(project, peek).written, true);
+    assert.match(seenToken, new RegExp(`^${process.pid}-[0-9a-f]{16}$`), 'the lock holds this attempt\'s own pid-and-random token while held');
     assert.equal(fs.existsSync(lock), false, 'released after a write');
 
     write({ projects: { [project]: { hasTrustDialogAccepted: false } } });
     folderTrust.ensureClaudeFolderTrust(project, deps());
     assert.equal(fs.existsSync(lock), false, 'released after a refusal');
+  });
+
+  it('never removes another writer\'s lock, fresh or stale: an existing lock fails closed (PRR-B R2)', () => {
+    write({ projects: {} });
+    const lock = `${file()}.tangleclaw-lock`;
+    fs.writeFileSync(lock, '4242-feedfacecafebeef');
+    const before = fs.readFileSync(file(), 'utf8');
+    assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).reason, 'locked');
+    // Older than STALE_LOCK_MS: reported, but still not removed -- deleting it races a writer that takes a fresh one.
+    const old = (Date.now() - folderTrust.STALE_LOCK_MS - 5000) / 1000;
+    fs.utimesSync(lock, old, old);
+    assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).reason, 'stale-lock');
+    assert.equal(fs.readFileSync(lock, 'utf8'), '4242-feedfacecafebeef', 'the other writer\'s lock is untouched');
+    assert.equal(fs.readFileSync(file(), 'utf8'), before, 'nothing was written');
+  });
+
+  it('releases only a lock that still holds its own token: a lock replaced mid-update is left alone', () => {
+    write({ projects: {} });
+    const lock = `${file()}.tangleclaw-lock`;
+    const swapping = deps({
+      readFile: (f) => {
+        // While this writer holds the lock, something replaces it with another writer's token.
+        if (f === file() && fs.existsSync(lock) && !fs.readFileSync(lock, 'utf8').startsWith('other-')) fs.writeFileSync(lock, 'other-writer-token');
+        return fs.readFileSync(f, 'utf8');
+      }
+    });
+    folderTrust.ensureClaudeFolderTrust(project, swapping);
+    assert.equal(fs.readFileSync(lock, 'utf8'), 'other-writer-token', 'the release never deletes a lock it no longer owns');
   });
 
   it('two writers at once: the second finds the lock held and writes nothing', () => {
@@ -301,6 +323,21 @@ describe('ensureCodexFolderTrust', () => {
       write(text);
       assert.equal(folderTrust.ensureCodexFolderTrust(project, deps()).written, true, label);
       assert.ok(fs.readFileSync(file(), 'utf8').endsWith(`[projects."${project}"]\ntrust_level = "trusted"\n`), label);
+    }
+  });
+
+  it('writes nothing to a date or time that cannot exist, or to a key that is "projects" spelled with escapes (PRR-B R2)', () => {
+    for (const text of ['when = 2026-99-99\n', 'when = 2026-13-01\n', 'when = 2026-02-29\n', 'when = 2026-04-31\n', 'when = 2026-01-00\n',
+      'when = 2026-01-01T24:00:00Z\n', 'when = 2026-01-01T23:60:00Z\n', 'when = 2026-01-01T23:59:61Z\n', 't = 25:00:00\n',
+      'when = 2026-01-01T00:00:00+24:00\n', '"projec\\u0074s" = {}\n', '"projec\\U00000074s" = {}\n', '"\\u0070rojects".x = 1\n']) {
+      write(text);
+      const r = folderTrust.ensureCodexFolderTrust(project, deps());
+      assert.deepEqual({ written: r.written, reason: r.reason }, { written: false, reason: 'unexpected-shape' }, JSON.stringify(text));
+      assert.equal(fs.readFileSync(file(), 'utf8'), text);
+    }
+    for (const text of ['when = 2024-02-29\n', 'when = 2000-02-29T12:00:00-07:00\n', 'when = 2026-12-31T23:59:60Z\n', 't = 23:59:59.999\n']) {
+      write(text);
+      assert.equal(folderTrust.ensureCodexFolderTrust(project, deps()).written, true, JSON.stringify(text));
     }
   });
 
