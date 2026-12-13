@@ -13221,6 +13221,37 @@ route('POST', '/api/v6/sandboxing/plan', (req, res, _params, body) => {
 const _v6UnfurlCache = new Map();
 const V6_UNFURL_CACHE_TTL_MS = 10 * 60 * 1000;
 const V6_UNFURL_CACHE_MAX = 500;
+/**
+ * `GET /api/v6/unfurl` FAILED fetches, by exact URL (#3657): a link that
+ * just failed answers its cached failure until this expires, instead of
+ * being fetched again on every chat poll. Same bound and restart semantics
+ * as {@link _v6UnfurlCache}.
+ */
+const _v6UnfurlFailureCache = new Map();
+const V6_UNFURL_FAILURE_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * Why a link is not worth unfurling at all, or `null` (#3657).
+ * `public/v6-shell.js#unfurlSkipReason` is the client copy: the shell draws
+ * no Preview button for these, and this refuses them for any other caller.
+ * - `INTERNAL_PATH`: a `/plans/` or `/api/` path. On this server's own host
+ *   these sit behind the dashboard's auth gate, which a server-side fetch
+ *   cannot pass, and anywhere else `/api/` is an endpoint, not a page.
+ * - `API_ENDPOINT`: an API host (`api.*`, `oauth2.*`, `*.googleapis.com`) or
+ *   an RPC-style path segment (`v1internal:streamGenerateContent`) -- an
+ *   address quoted in conversation text, never a page with a preview.
+ * @param {string} url
+ * @returns {('INTERNAL_PATH'|'API_ENDPOINT'|null)}
+ */
+function _v6UnfurlSkipReason(url) {
+  let parsed;
+  try { parsed = new URL(url); } catch { return null; }
+  if (/^\/(?:plans|api)(?:\/|$)/i.test(parsed.pathname)) return 'INTERNAL_PATH';
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  if (/^(?:api|oauth2?)\./.test(host) || host === 'googleapis.com' || host.endsWith('.googleapis.com')) return 'API_ENDPOINT';
+  if (parsed.pathname.split('/').some((seg) => seg.includes(':'))) return 'API_ENDPOINT';
+  return null;
+}
 
 /**
  * A `http.request`/`https.request` custom `lookup` option that always
@@ -13277,8 +13308,15 @@ route('GET', '/api/v6/unfurl', async (req, res) => {
   const inlineMimeType = b2.VIDEO_MIME_TYPES[urlExt];
   if (inlineMimeType) return jsonResponse(res, 200, { ok: true, preview: { kind: 'video', url, mimeType: inlineMimeType, finalUrl: url } });
 
+  const skip = _v6UnfurlSkipReason(url);
+  if (skip) return errorResponse(res, 400, `Not unfurled: ${skip}`, 'UNFURL_TARGET_SKIPPED');
+
   const cached = _v6UnfurlCache.get(url);
   if (cached && cached.expiresAt > Date.now()) return jsonResponse(res, 200, { ok: true, preview: cached.preview, cached: true });
+  const failed = _v6UnfurlFailureCache.get(url);
+  if (failed && failed.expiresAt > Date.now()) {
+    return errorResponse(res, 502, `Could not unfurl this link: ${failed.reason}`, 'UNFURL_FETCH_FAILED', { cached: true });
+  }
 
   // #3139: delegate to `b2.safeUnfurlFetch` — this route used to reimplement
   // its own single-hop, no-video-awareness fetch (`_v6PinnedLookup`'s old
@@ -13286,7 +13324,17 @@ route('GET', '/api/v6/unfurl', async (req, res) => {
   // at the same 512KB, and classifies a video Content-Type response as
   // `{kind: 'video'}` instead of buffering it as HTML and failing to parse it.
   const fetched = await b2.safeUnfurlFetch(url);
-  if (!fetched.ok) return errorResponse(res, 502, `Could not unfurl this link: ${fetched.reason}`, 'UNFURL_FETCH_FAILED');
+  if (!fetched.ok) {
+    // #3657: remember the failure, except a `RESOLVED_*` safety refusal --
+    // that made no outbound connection, and rests on a DNS answer that can
+    // change, so it is checked fresh every time.
+    if (!/^RESOLVED_/.test(String(fetched.reason))) {
+      if (_v6UnfurlFailureCache.size >= V6_UNFURL_CACHE_MAX) _v6UnfurlFailureCache.delete(_v6UnfurlFailureCache.keys().next().value);
+      _v6UnfurlFailureCache.set(url, { expiresAt: Date.now() + V6_UNFURL_FAILURE_TTL_MS, reason: fetched.reason });
+    }
+    return errorResponse(res, 502, `Could not unfurl this link: ${fetched.reason}`, 'UNFURL_FETCH_FAILED');
+  }
+  _v6UnfurlFailureCache.delete(url);
 
   let preview;
   if (fetched.kind === 'video') {

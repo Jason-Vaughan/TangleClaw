@@ -1677,7 +1677,9 @@
     if (builder && ui && typeof ui[builder] === 'function') {
       try {
         const html = ui[builder](data.report || data);
-        if (typeof html === 'string') return html;
+        // #3654: the ledger draws the same report's KPIs, so it carries the
+        // same historical/live-platform line the Reports tab does.
+        if (typeof html === 'string') return (data.report ? reportFreshnessMarkup(data.report) : '') + html;
       } catch (err) { // prawduct:allow prawduct/broad-except -- a builder from another car that throws must not blank the panel; the built-in drawing stands in
         // Fall through to the built-in drawing.
       }
@@ -1714,12 +1716,35 @@
     if (!report || typeof report !== 'object') return '<p class="v6-workspace-empty">No report for the current sprint yet.</p>';
     const kpis = report.heroKpis && typeof report.heroKpis === 'object' ? report.heroKpis : {};
     const triggered = (Array.isArray(report.guardrailLedger) ? report.guardrailLedger : []).filter((g) => g && g.triggered);
-    return `<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version || 'unknown')}</p>
+    return `${reportFreshnessMarkup(report)}<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version || 'unknown')}</p>
         <dl class="v6-workspace-kpis">${WORKSPACE_KPI_LABELS.map(([key, label]) => {
           const v = kpis[key];
           return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(v === null || v === undefined ? '—' : v)}</dd></div>`;
         }).join('')}</dl>
         ${triggered.length ? `<ul class="v6-workspace-list">${triggered.map((g) => `<li class="v6-workspace-item">Guardrail ${escapeHtml(g.guardrail)}: ${escapeHtml(g.count)}</li>`).join('')}</ul>` : ''}`;
+  }
+
+  /**
+   * Whether the sprint report shown is the live platform's own, from the
+   * `platformVersion`/`stale`/`staleReason` fields `GET
+   * /api/sprint-reports/current` adds (#3654). A stale report is labelled
+   * historical with the server's own reason, never presented as current;
+   * a current one names the live platform's version. The server fails `stale`
+   * closed and drops a malformed `platformVersion` to `null`, so with
+   * neither field this draws nothing rather than guess.
+   * @param {object} report - The report object of that route's body.
+   * @returns {string} HTML.
+   */
+  function reportFreshnessMarkup(report) {
+    const raw = report && typeof report.platformVersion === 'string' ? report.platformVersion.trim() : '';
+    const platform = raw ? `v${raw.replace(/^v/, '')}` : null;
+    if (report && report.stale === true) {
+      const given = typeof report.staleReason === 'string' ? report.staleReason.trim() : '';
+      const reason = given || (platform ? `the live platform is running ${platform}` : 'a newer release has shipped since this report');
+      const sentence = reason.charAt(0).toUpperCase() + reason.slice(1) + (/[.!?]$/.test(reason) ? '' : '.');
+      return `<p class="v6-workspace-item-stage v6-report-stale" role="status"><strong>Historical report.</strong> ${escapeHtml(sentence)}</p>`;
+    }
+    return platform ? `<p class="v6-workspace-item-stage v6-report-platform">Live platform ${escapeHtml(platform)}</p>` : '';
   }
 
   /**
@@ -5081,6 +5106,9 @@
     const safe = escapeHtml(href);
     const entry = unfurls && Object.prototype.hasOwnProperty.call(unfurls, href) ? unfurls[href] : null;
     const plainLink = `<a class="v6-chat-link" href="${safe}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${escapeHtml(label || href)}</a>`;
+    // #3657: a link that is never unfurled is just a link -- no Preview
+    // button for a click or "Show preview by default" to fetch.
+    if (!entry && unfurlSkipReason(href)) return plainLink;
     if (!entry) {
       return `<span class="v6-chat-unfurl" data-unfurl-url="${safe}">${plainLink} `
         + `<button type="button" class="btn btn-compact v6-chat-unfurl-btn" data-unfurl-url="${safe}">👁 Preview</button></span>`;
@@ -5169,6 +5197,31 @@
     if (isAllowlistedUnfurlHost(m[1])) return true;
     const host = m[1].toLowerCase();
     return (host === 'localhost' || host === '127.0.0.1') && SELF_PUBLISHED_PREVIEW_PORTS.has(m[2] || '');
+  }
+
+  /**
+   * Why a link is not worth unfurling at all, or `null` (#3657) -- client
+   * copy of `server.js#_v6UnfurlSkipReason`, which refuses the same links.
+   * Such a link is drawn as a plain link with no Preview button, so neither
+   * a click nor "Show preview by default" ever asks the server for it.
+   * `INTERNAL_PATH` is a `/plans/` or `/api/` path (this server's own
+   * auth-gated pages, or an endpoint elsewhere); `API_ENDPOINT` is an API
+   * host (`api.*`, `oauth2.*`, `*.googleapis.com`) or an RPC-style path
+   * segment such as `v1internal:streamGenerateContent`. Regex, not `URL`,
+   * for the same reason as {@link HREF_HOST_PORT}.
+   * @param {string} href
+   * @returns {('INTERNAL_PATH'|'API_ENDPOINT'|null)}
+   */
+  function unfurlSkipReason(href) {
+    if (typeof href !== 'string') return null;
+    const m = /^https?:\/\/([^/:?#]+)(?::\d+)?([^?#]*)/i.exec(href);
+    if (!m) return null;
+    const pathname = m[2] || '/';
+    if (/^\/(?:plans|api)(?:\/|$)/i.test(pathname)) return 'INTERNAL_PATH';
+    const host = m[1].toLowerCase().replace(/\.+$/, '');
+    if (/^(?:api|oauth2?)\./.test(host) || host === 'googleapis.com' || host.endsWith('.googleapis.com')) return 'API_ENDPOINT';
+    if (pathname.split('/').some((seg) => seg.includes(':'))) return 'API_ENDPOINT';
+    return null;
   }
 
   /**
@@ -10234,7 +10287,9 @@
         // No dynamic-load dependency here on purpose: a caller with no
         // project context yet should not have to wait on (or trigger) the
         // SSOT view script just to be told to open a project first.
-        sh.setWorkspacePanel('docs', '<div class="v6-ssot-error" role="alert">Open a project to see its documents.</div>');
+        // #3656: guidance, not a failure -- the same neutral empty state the
+        // Charter tab shows with no chat open, never the red error/alert.
+        sh.setWorkspacePanel('docs', '<p class="v6-workspace-empty">Open a project to see its documents.</p>');
         return;
       }
       sh.setWorkspacePanel('docs', (pageWindow && pageWindow.tcV6RenderSsotLoadingMarkup && pageWindow.tcV6RenderSsotLoadingMarkup()) || 'Loading…');
@@ -11880,6 +11935,14 @@
     // the floor) — whether a chat link auto-unfurls instead of waiting for
     // its own "👁 Preview" click.
     let autoPreview = prefs.get('tc_v6_auto_preview_links', false, isBoolean);
+    // #3657: links whose unfurl just failed, by URL -- `{count, until}`.
+    // Kept here, not in `detail.view.chat.unfurls`: a chat reload replaces
+    // that state, and without this every poll would fetch a failing link
+    // again. "Show preview by default" skips a link until `until`, which
+    // doubles with each failure (1 min, capped at 30); a click still asks.
+    const unfurlFailures = new Map();
+    const UNFURL_RETRY_BASE_MS = 60 * 1000;
+    const UNFURL_RETRY_MAX_MS = 30 * 60 * 1000;
     // The workspace mode (#3086): Chat on each route, until the operator picks another.
     let workspaceMode = 'chat';
     // The route the mode was last reset on; a different one resets it to Chat.
@@ -12070,6 +12133,13 @@
         panel.setAttribute('aria-labelledby', `v6WorkspaceMode-${mode}`);
         wireWorkspacePanel(mode);
         loadWorkspacePanel(mode);
+      } else if (panel) {
+        // #3667: a hidden panel holds no content, the same as render() draws
+        // it. `hidden` alone did not hide Sprint & Cars: at 1200px and wider,
+        // `#v6WorkspacePanel:has(> .sprint-wave-board) { display: grid }`
+        // (style.css) outranks the attribute's UA `display: none`, so the
+        // board stayed painted over Chat until another tab replaced it.
+        panel.innerHTML = '';
       }
       // #3114 (PRR-A R1 C2a): the Wizard has no #v6WorkspacePanel of its own
       // (shown.panel is false for it), so the generic load-above never runs
@@ -13642,6 +13712,8 @@
         if (!url || !(autoPreview || isAlwaysPreviewLink(url))) return;
         const unfurls = unfurlsNow();
         if (unfurls && Object.prototype.hasOwnProperty.call(unfurls, url)) return;
+        const failure = unfurlFailures.get(url);
+        if (failure && failure.until > now()) return;
         setUnfurl(url, { state: 'loading' });
         if (typeof options.onUnfurlLink === 'function') options.onUnfurlLink(url);
       });
@@ -14538,12 +14610,20 @@
      * chat's scroll position, draft and focus are untouched. A plain
      * function (not only a shell method) so {@link wireRichPreviews}' click
      * handler can call it directly, the same split {@link setWorkspaceMode}
-     * already uses.
+     * already uses. An `'error'` also backs the link off in
+     * `unfurlFailures` (#3657), and a `'done'` clears that.
      * @param {string} url
      * @param {{state: ('loading'|'done'|'error'), preview?: object}} entry
      */
     function setUnfurl(url, entry) {
-      if (!detail || detail.kind !== 'conversation' || !detail.view || typeof url !== 'string') return;
+      if (typeof url !== 'string') return;
+      // Recorded before the chat check below: an answer that lands while the
+      // chat is reloading still backs the link off (#3657).
+      if (entry && entry.state === 'error') {
+        const count = ((unfurlFailures.get(url) || {}).count || 0) + 1;
+        unfurlFailures.set(url, { count, until: now() + Math.min(UNFURL_RETRY_BASE_MS * (2 ** (count - 1)), UNFURL_RETRY_MAX_MS) });
+      } else if (entry && entry.state === 'done') unfurlFailures.delete(url);
+      if (!detail || detail.kind !== 'conversation' || !detail.view) return;
       const unfurls = Object.assign({}, detail.view.chat.unfurls, { [url]: entry });
       detail = Object.assign({}, detail, { view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { unfurls }) }) });
       const view = detail.view;

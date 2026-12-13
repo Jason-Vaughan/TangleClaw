@@ -221,6 +221,24 @@ describe('the Docs tab: no project open (#3580)', () => {
     assert.match(c.panels[0][1], /Open a project/);
     assert.deepEqual(c.urls, [], 'nothing was fetched for a mode with no project context');
   });
+
+  it('draws that message as neutral guidance, the same empty state the Charter tab uses, never a red alert (#3656)', async () => {
+    const c = controller();
+    await c.live.handleRoute(null);
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(c.panels[0][1], '<p class="v6-workspace-empty">Open a project to see its documents.</p>');
+    assert.doesNotMatch(c.panels[0][1], /v6-ssot-error|role="alert"/);
+    assert.match(G.tcV6CharterPanelContent(null), /<p class="v6-workspace-empty">Open a project's chat to see its charter\.<\/p>/,
+      'the Charter tab\'s own no-project state uses the same class');
+  });
+});
+
+describe('the v6 shell arms no unsaved-changes guard of its own (#3656)', () => {
+  it('registers no beforeunload listener and sets no onbeforeunload, so no read-only tab render can arm one', () => {
+    assert.doesNotMatch(SRC, /addEventListener\(\s*['"]beforeunload['"]/);
+    assert.doesNotMatch(SRC, /\.onbeforeunload\s*=/);
+  });
 });
 
 describe('the Docs tab: a real project open (#3580)', () => {

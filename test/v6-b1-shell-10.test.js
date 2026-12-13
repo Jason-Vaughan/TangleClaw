@@ -337,6 +337,71 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
     doc.getElementById('v6ChatAutoPreview').dispatch('click');
     assert.deepEqual(calls, ['https://blog.example/post']);
   });
+
+  it('#3657: draws internal /plans and /api links and API endpoints as plain links with no Preview button, so nothing ever asks to unfurl them', () => {
+    const G = loadV6Shell();
+    const skipped = [
+      'https://cursatory.tail123678.ts.net:8443/plans/74/v6810-v6812-train-charter-r4.md',
+      'https://cursatory.tail123678.ts.net:8443/api/sessions/x/medusa',
+      'https://oauth2.googleapis.com/token',
+      'https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse',
+      'https://api.example.com/v2/things'
+    ];
+    for (const url of skipped) {
+      const html = G.tcV6MessageMarkup(`see ${url}`, {}, {});
+      assert.doesNotMatch(html, /v6-chat-unfurl-btn/, url);
+      assert.match(html, /<a class="v6-chat-link" href="https:\/\/[^"]+"/, `${url} is still a working link`);
+    }
+    for (const url of ['https://blog.example/post', 'https://cursatory.tail123678.ts.net:8443/', 'https://example.com/docs/plans/x']) {
+      assert.match(G.tcV6MessageMarkup(`see ${url}`, {}, {}), /<button type="button" class="btn btn-compact v6-chat-unfurl-btn" data-unfurl-url="/, `${url} keeps its Preview button`);
+    }
+  });
+
+  it('#3657: a link whose unfurl failed is not auto-fetched again on the next poll, even after a chat reload drops its state, until its backoff runs out', () => {
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    root.id = 'v6ShellRoot';
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const url = 'https://blog.example/post';
+    const calls = [];
+    let buttons = [];
+    const realQSA = doc.body.querySelectorAll.bind(doc.body);
+    doc.querySelectorAll = (sel) => (sel === '.v6-chat-unfurl-btn' ? buttons : realQSA(sel));
+    doc.querySelector = (sel) => doc.body.querySelector(sel);
+    let t = 1000000;
+    const shell = G.tcCreateV6Shell(doc, { root, window: makeFakeWindow('#/projects/x'), storage: makeStorage({ tc_v6_auto_preview_links: 'true' }),
+      onUnfurlLink: (u) => calls.push(u), now: () => t });
+    buttons = [{ getAttribute: (n) => (n === 'data-unfurl-url' ? url : null), addEventListener() {} }];
+    // Unfurl state lives on the chat on screen, and setDetail keeps it only for the same project's chat;
+    // a different chat each time stands in for every way it is dropped (a reload through a loading view).
+    let pid = 1;
+    const reload = () => shell.setDetail({ kind: 'conversation', view: { project: { id: ++pid, name: `Q${pid}` }, sessionId: 3, events: [],
+      chat: { status: 'active', members: [], live: { turns: [] } } } });
+    shell.setDetail({ kind: 'conversation', view: { project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], live: { turns: [] } } } });
+    assert.deepEqual(calls, [url], 'auto-fetched once');
+    shell.setUnfurl(url, { state: 'error' });
+    reload();
+    shell.setLive({ live: { turns: [] } });
+    assert.deepEqual(calls, [url], 'the reload dropped the error, but the backoff still holds it');
+    t += 61 * 1000;
+    shell.setLive({ live: { turns: [] } });
+    assert.deepEqual(calls, [url, url], 'retried once the first minute passed');
+    shell.setUnfurl(url, { state: 'error' });
+    reload();
+    t += 61 * 1000;
+    assert.deepEqual(calls, [url, url], 'a second failure doubles the wait');
+    shell.setLive({ live: { turns: [] } });
+    assert.deepEqual(calls, [url, url], 'still inside the doubled wait');
+    t += 60 * 1000;
+    shell.setLive({ live: { turns: [] } });
+    assert.deepEqual(calls, [url, url, url]);
+    shell.setUnfurl(url, { state: 'done', preview: { kind: 'link-unfurl', url } });
+    reload();
+    assert.deepEqual(calls, [url, url, url, url], 'a success clears the backoff, so a later reload fetches as normal');
+  });
 });
 
 describe('the car progress matrix and its six gates (#3088, Rulings A782 and PM a79f9e44)', () => {
