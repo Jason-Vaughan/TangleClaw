@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.14 — Governed Fleet, Launch Reliability, and UI Refinements](v6.8.14.md)
+
 - [v6.8.13 — Core Tabs, Admin Fleet, and Launch Reliability](v6.8.13.md)
 
 - [v6.8.12 — Fleet provisioning, Medusa codecs, and reliability fixes](v6.8.12.md)
