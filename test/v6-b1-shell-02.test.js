@@ -695,31 +695,9 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
       assert.deepEqual(mutateCalls, []);
     });
 
-    it('Workflow B renames the source project and creates lettered seats for a multi-count role', async () => {
-      const { win, doc, root, mutateCalls, settle } = mountWizard();
-      win.location.hash = '#/projects/tc-lane';
-      await settle();
-      doc.getElementById('v6WorkspaceMode-wizard').dispatch('click');
-      await settle();
-      doc.getElementById('v6WizardTab-convert').dispatch('click');
-      await settle();
-      doc.getElementById('v6WizardConvertSource').value = '30'; // TangleClaw, the standalone project
-      doc.getElementById('v6WizardConvertSource').dispatch('change');
-      doc.getElementById('v6WizardConvertFleetName').value = 'Monad';
-      doc.getElementById('v6WizardConvertFleetName').dispatch('input');
-      doc.getElementById('v6WizardConvertRole-Builder').value = '2';
-      doc.getElementById('v6WizardConvertRole-Builder').dispatch('change');
-      doc.getElementById('v6WizardConvertForm').dispatch('submit');
-      await settle();
-      assert.deepEqual(mutateCalls.map((c) => [c.url, c.method, c.body && c.body.name]), [
-        ['/api/projects/TangleClaw', 'PATCH', 'Monad-PM'],
-        ['/api/projects', 'POST', 'Monad-Builder-a'],
-        ['/api/projects', 'POST', 'Monad-Builder-b']
-      ]);
-      assert.match(win.location.hash, /#\/resources\/30\/conversation/, 'navigated to the renamed source project');
-      assert.match(root.innerHTML, /Monad-PM|Monad/);
-    });
-
+    // #3683: the rest of Workflow B (opt-in rename, custom roles, inline
+    // seat names, rule seeding, coordinator and groups) is covered in
+    // test/v6-convert-to-fleet.test.js.
     it('Workflow B refuses 0 additional seats — that would rename the source but never group it as a fleet (PRR-A R1 C2b, #3114)', async () => {
       const { win, doc, root, mutateCalls, settle } = mountWizard();
       win.location.hash = '#/projects/tc-lane';

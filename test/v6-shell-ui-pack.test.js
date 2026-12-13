@@ -724,3 +724,182 @@ describe('Active Fleets filter, live fleet names and their hover summary (#3704)
     return { data, getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); }, removeItem: (k) => { delete data[k]; } };
   }
 });
+
+describe('v6 Settings: the Medusa Hub readout (#3610 Part 2)', () => {
+  const BEACON_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'update-beacon.js'), 'utf8');
+  /** A v6 sandbox with Classic's own shared formatter loaded beside it, as the page loads both. */
+  function withBeacon() {
+    const G = loadV6Shell();
+    vm.runInContext(BEACON_SRC, G);
+    return G;
+  }
+  const ready = (data) => ({ status: 'ready', data });
+  const DRIFT = (over) => Object.assign({
+    local: { installed: true, gitSha: 'aaaa1111', packageVersion: '1.4.0', commitsBehind: 0 },
+    hub: { version: '1.4.1', gitSha: 'bbbb2222', reachable: true },
+    updateAvailable: false, hubRestartNeeded: false
+  }, over || {});
+
+  it('shows the running version, short SHA and each sync state through the shared formatter', () => {
+    const G = withBeacon();
+    const html = (hub) => G.tcV6MedusaHubSettingsMarkup(hub);
+    assert.match(html(ready(DRIFT())), /class="v6-medusa-hub-status is-synced" role="status"><strong>Synced<\/strong> — [^<]*v1\.4\.1 \(bbbb2222\)/);
+    assert.match(html(ready(DRIFT({ hubRestartNeeded: true }))), /is-hubRestartNeeded[^>]*><strong>Restart needed<\/strong> — Running v1\.4\.1 \(bbbb2222\)/);
+    assert.match(html(ready(DRIFT({ updateAvailable: true, local: { installed: true, commitsBehind: 3 } }))),
+      /is-updateAvailable[^>]*><strong>Update available<\/strong> — Running v1\.4\.1 \(bbbb2222\) — 3 commits behind origin\/main/);
+    assert.match(html(ready(DRIFT({ hub: { reachable: false } }))), /is-unreachable[^>]*><strong>Unreachable<\/strong> — Last known v1\.4\.0 \(aaaa1111\) on disk/);
+    assert.match(html(ready(DRIFT({ local: { installed: false } }))), /is-uninstalled[^>]*><strong>Not installed<\/strong>/);
+    assert.match(html(ready(null)), /is-unavailable[^>]*><strong>Status unavailable<\/strong>/, 'a failed read');
+  });
+
+  it('escapes every dynamic piece — no raw HTML from the drift payload reaches the page', () => {
+    const G = withBeacon();
+    const out = G.tcV6MedusaHubSettingsMarkup(ready(DRIFT({ hub: { version: '<img src=x onerror=alert(1)>', gitSha: '"><b>', reachable: true } })));
+    assert.doesNotMatch(out, /<img|<b>/);
+    assert.match(out, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  });
+
+  it('while checking or refreshing it says so and the Refresh button is disabled; ready re-enables it', () => {
+    const G = withBeacon();
+    assert.match(G.tcV6MedusaHubSettingsMarkup({ status: 'loading' }), /Checking the Medusa Hub…/);
+    assert.match(G.tcV6MedusaHubSettingsMarkup({ status: 'refreshing' }), /Refreshing…/);
+    assert.match(G.tcV6MedusaHubSettingsMarkup({ status: 'loading' }), /id="v6SettingsMedusaHubRefresh"[^>]* disabled/);
+    assert.doesNotMatch(G.tcV6MedusaHubSettingsMarkup(ready(DRIFT())), /id="v6SettingsMedusaHubRefresh"[^>]* disabled/);
+  });
+
+  it('without the shared formatter on the page it degrades to "Status unavailable", never a throw', () => {
+    const G = loadV6Shell();
+    assert.match(G.tcV6MedusaHubSettingsMarkup(ready(DRIFT())), /<strong>Status unavailable<\/strong>/);
+  });
+
+  it('the Settings view carries the section, under Operating profiles', () => {
+    const G = withBeacon();
+    const html = G.tcV6SettingsViewMarkup({ medusaHub: ready(DRIFT()) });
+    assert.match(html, /Operating profiles<\/h2>[^]*id="v6SettingsMedusaHub"[^]*>Settings<\/h2>/);
+  });
+
+  it('the controller shows Settings first, then the Hub status; Refresh forces ?refresh=1; a late answer after leaving is dropped', async () => {
+    const G = withBeacon();
+    const details = [];
+    let refresher = null;
+    let releaseDrift = null;
+    const urls = [];
+    const api = async (url) => {
+      urls.push(url);
+      if (url === '/api/projects') return { projects: [] };
+      if (url.startsWith('/api/system/medusa-drift')) {
+        if (url.includes('refresh=1')) return DRIFT({ updateAvailable: true });
+        return new Promise((resolve) => { releaseDrift = () => resolve(DRIFT()); });
+      }
+      return null;
+    };
+    const known = {
+      setDetail: (d) => details.push(d),
+      setMedusaHubRefresher: (fn) => { refresher = fn; }
+    };
+    const shell = new Proxy(known, { get: (t, k) => (k in t ? t[k] : () => {}) });
+    const live = G.tcV6CreateLiveController({
+      getShell: () => shell, api, apiMutate: async () => null, storage: null, window: {}, document: null,
+      setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {}
+    });
+    const routing = live.handleRoute({ view: 'settings', settingsPath: '' });
+    await new Promise((r) => setImmediate(r));
+    const settingsNow = () => details.filter((d) => d && d.kind === 'settings').map((d) => d.view.medusaHub.status);
+    assert.deepEqual(settingsNow(), ['loading'], 'Settings paints before the Hub answers');
+    releaseDrift();
+    await routing;
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(settingsNow(), ['loading', 'ready']);
+    assert.ok(typeof refresher === 'function', 'the shell was handed the refresher');
+    refresher();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(settingsNow(), ['loading', 'ready', 'refreshing', 'ready']);
+    assert.ok(urls.includes('/api/system/medusa-drift?refresh=1'));
+    assert.equal(plain(details[details.length - 1].view.medusaHub.data).updateAvailable, true);
+
+    // Leave Settings while a read is in flight: its answer must not repaint.
+    let releaseLate = null;
+    const lateApi = async (url) => {
+      if (url.startsWith('/api/system/medusa-drift')) return new Promise((resolve) => { releaseLate = () => resolve(DRIFT()); });
+      return url === '/api/projects' ? { projects: [] } : null;
+    };
+    const details2 = [];
+    const shell2 = new Proxy({ setDetail: (d) => details2.push(d) }, { get: (t, k) => (k in t ? t[k] : () => {}) });
+    const live2 = G.tcV6CreateLiveController({
+      getShell: () => shell2, api: lateApi, apiMutate: async () => null, storage: null, window: {}, document: null,
+      setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {}
+    });
+    await live2.handleRoute({ view: 'settings', settingsPath: '' });
+    await live2.handleRoute({ view: 'overview' });
+    const before = details2.length;
+    releaseLate();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(details2.slice(before).filter((d) => d && d.kind === 'settings').length, 0, 'no stale repaint after leaving');
+  });
+});
+
+describe('Convert to Fleet: custom roles, seat names and the live preview (#3683)', () => {
+  const G = loadV6Shell();
+  const plan = (form, existing, source) => plain(G.tcV6ConvertSeatPlan(form, existing || [], source || null));
+
+  it('presets stay lettered; custom roles are numbered, or bare for a single seat, with their own engine and description', () => {
+    const p = plan({ fleetName: 'WhitePapers', engine: 'claude', roles: { Builder: 2 },
+      customRoles: [{ name: 'RA', count: 2, description: 'Finds sources.', engine: 'codex' }, { name: 'Editor', count: 1 }] });
+    assert.deepEqual(p.seats.map((s) => [s.name, s.role, s.custom, s.engine]), [
+      ['WhitePapers-Builder-a', 'Builder', false, 'claude'],
+      ['WhitePapers-Builder-b', 'Builder', false, 'claude'],
+      ['WhitePapers-RA-1', 'RA', true, 'codex'],
+      ['WhitePapers-RA-2', 'RA', true, 'codex'],
+      ['WhitePapers-Editor', 'Editor', true, 'claude']
+    ]);
+    assert.equal(p.seats[2].description, 'Finds sources.');
+    assert.deepEqual(p.errors, []);
+  });
+
+  it('an inline override replaces a suggested name; outside the namespace, duplicated, or already taken, it is refused with a reason', () => {
+    const base = { fleetName: 'WP', customRoles: [{ name: 'RA', count: 2 }] };
+    assert.equal(plan(Object.assign({ seatNames: { 'WP-RA-1': 'WP-Research' } }, base)).seats[0].name, 'WP-Research');
+    assert.match(plan(Object.assign({ seatNames: { 'WP-RA-1': 'Other-RA' } }, base)).seats[0].error, /Must start with "WP-"/);
+    assert.match(plan(Object.assign({ seatNames: { 'WP-RA-2': 'WP-RA-1' } }, base)).seats[1].error, /Another seat in this plan/);
+    assert.match(plan(base, ['wp-ra-1']).seats[0].error, /already exists/, 'case-insensitive against existing projects');
+    assert.match(plan(Object.assign({ seatNames: { 'WP-RA-1': 'WP-<b>' } }, base)).seats[0].error, /Only letters/);
+  });
+
+  it('a custom role needs a plain name; an unnamed row with seats is called out rather than dropped silently', () => {
+    const p = plan({ fleetName: 'WP', customRoles: [{ name: '', count: 1 }, { name: 'R A', count: 1 }] });
+    assert.deepEqual(p.seats, []);
+    assert.equal(p.roleErrors.length, 2);
+  });
+
+  it('renaming the source is opt-in; when on, its new name is checked like a seat (the source may keep a name it already holds)', () => {
+    assert.equal(plan({ fleetName: 'WP', roles: { PRR: 1 } }).sourceNewName, null);
+    const on = plan({ fleetName: 'WP', roleForSource: 'PM', renameSource: true, roles: { PRR: 1 } }, ['WhitePapers'], 'WhitePapers');
+    assert.equal(on.sourceNewName, 'WP-PM');
+    assert.equal(on.sourceError, null);
+    assert.match(plan({ fleetName: 'WP', renameSource: true, sourceNewName: 'Nope', roles: { PRR: 1 } }).sourceError, /Must start with "WP-"/);
+  });
+
+  it('the seeded startup rule states the role, the fleet and the operator\'s description, as a starting point', () => {
+    const rule = G.tcV6CustomRoleRuleContent('WhitePapers', 'RA', 'Finds and summarizes sources.');
+    assert.match(rule, /^ROLE OVERLAY — RA \(fleet WhitePapers\)\n\nFinds and summarizes sources\.\n\n/);
+    assert.match(rule, /Fleet Coordinator or the Operator may refine/);
+  });
+
+  it('the form draws custom role rows, an editable live preview with inline errors, the opt-in rename, coordinator and group choices — all escaped', () => {
+    const html = G.tcV6WizardConvertMarkup({
+      sourceId: '30', fleetName: 'WP', customRoles: [{ name: 'RA', count: 2, description: '<script>x</script>' }],
+      seatNames: { 'WP-RA-2': 'Elsewhere' }
+    }, [{ seatId: '30', role: 'WhitePapers' }], ['WhitePapers']);
+    assert.match(html, /id="v6WizardCustomRoleName-0"[^>]*value="RA"/);
+    assert.match(html, /<textarea id="v6WizardCustomRoleDesc-0"[^>]*>&lt;script&gt;x&lt;\/script&gt;<\/textarea>/);
+    assert.match(html, /id="v6WizardCustomRoleAdd"[^>]*>\+ Add custom role</);
+    assert.match(html, /id="v6WizardConvertSeat-0"[^>]*data-seat-key="WP-RA-1"[^>]*value="WP-RA-1"/);
+    assert.match(html, /id="v6WizardConvertSeat-1"[^>]*value="Elsewhere"[^>]*aria-invalid="true"/);
+    assert.match(html, /id="v6WizardConvertSeatError-1" class="v6-wizard-seat-error">Must start with &quot;WP-&quot;/);
+    assert.match(html, /<input type="checkbox" id="v6WizardConvertRenameSource">/, 'rename is off by default');
+    assert.match(html, /WhitePapers keeps its name and directory/);
+    assert.match(html, /<input type="checkbox" id="v6WizardConvertCoordinator" checked>/);
+    assert.match(html, /<option value="inherit" selected>Join WhitePapers(?:'|&#39;|&#x27;)s shared groups<\/option>/);
+    assert.doesNotMatch(html, /<script>/);
+  });
+});

@@ -1,0 +1,246 @@
+'use strict';
+
+/**
+ * The Wizard's Convert to Fleet workflow end to end (#3114, extended by
+ * #3683): a real v6 shell and live controller over the shared mini DOM,
+ * wired the way public/ui.js wires them (`onConvertToFleet` hands the form
+ * straight to `convertToFleet`). Covers the opt-in source rename, preset
+ * and custom-role seats with their own engines, inline seat-name overrides
+ * and their refusal, the startup Role Overlay rule seeded per custom-role
+ * seat, the coordinator grant, and the dedicated shared group. Small tier:
+ * no network, no processes — every server answer is a fake.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
+const { loadV6Shell, plain, makeFakeWindow } = require('./helpers/v6-shell');
+
+const PROJECTS = [
+  { id: 10, name: 'TC-Lane-A', model: null, engine: { id: 'claude', name: 'Claude Code' } },
+  { id: 11, name: 'TC-Lane-B', model: null, engine: { id: 'claude', name: 'Claude Code' } },
+  { id: 30, name: 'TangleClaw', model: null, engine: { id: 'codex', name: 'Codex' } }
+];
+
+/**
+ * Mount a shell and live controller whose `/api/projects` reflects the
+ * projects the conversion creates and renames. `api()` records every write
+ * it carries (the operator-proof path: rules, the coordinator grant,
+ * groups); `apiMutate` records project creates and renames.
+ * @param {Object<string, *>} [extraMap] - More url -> answer entries (a function gets `(url, opts)`).
+ * @returns {object}
+ */
+function mountWizard(extraMap) {
+  const live = { projects: PROJECTS.map((p) => Object.assign({}, p)) };
+  const map = Object.assign({
+    '/api/projects': () => ({ projects: live.projects }),
+    '/api/v6/fleet-templates': { templates: [] }
+  }, extraMap || {});
+  const writes = [];
+  const api = async (url, opts) => {
+    if (opts && opts.method && opts.method !== 'GET') {
+      writes.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : null });
+    }
+    const v = map[url];
+    return typeof v === 'function' ? v(url, opts) : (v === undefined ? null : v);
+  };
+  let nextId = 100;
+  const mutateCalls = [];
+  const apiMutate = async (url, method, body) => {
+    mutateCalls.push({ url, method, body });
+    if (url === '/api/projects' && method === 'POST') {
+      const created = { id: nextId++, name: body.name, engine: body.engine || null };
+      live.projects.push(created);
+      return created;
+    }
+    if (/^\/api\/projects\/[^/]+$/.test(url) && method === 'PATCH') {
+      const name = decodeURIComponent(url.split('/').pop());
+      const idx = live.projects.findIndex((p) => p.name === name);
+      if (idx === -1) return null;
+      if (body.name !== undefined) live.projects[idx] = Object.assign({}, live.projects[idx], { name: body.name });
+      return { id: live.projects[idx].id, name: live.projects[idx].name };
+    }
+    return null;
+  };
+  const G = loadV6Shell();
+  const { doc } = makeDocument([]);
+  const root = doc.createElement('div');
+  withIdParsingInnerHTML(root, doc);
+  doc.body.appendChild(root);
+  const win = makeFakeWindow('');
+  let shell = null;
+  const pending = [];
+  const ctl = G.tcV6CreateLiveController({ getShell: () => shell, api, apiMutate });
+  shell = G.tcCreateV6Shell(doc, {
+    root, window: win,
+    onConvertToFleet: (form) => pending.push(ctl.convertToFleet(form)),
+    onRender: (route) => pending.push(ctl.handleRoute(route))
+  });
+  pending.push(ctl.handleRoute(shell.getRoute()));
+  const settle = async () => { while (pending.length) await pending.shift(); };
+  return { doc, root, win, writes, mutateCalls, settle };
+}
+
+/**
+ * Open Workflow B on the standalone TangleClaw (#30) with fleet name Monad.
+ * @param {object} m - From {@link mountWizard}.
+ */
+async function openConvert(m) {
+  m.win.location.hash = '#/projects/tc-lane';
+  await m.settle();
+  m.doc.getElementById('v6WorkspaceMode-wizard').dispatch('click');
+  await m.settle();
+  m.doc.getElementById('v6WizardTab-convert').dispatch('click');
+  await m.settle();
+  m.doc.getElementById('v6WizardConvertSource').value = '30';
+  m.doc.getElementById('v6WizardConvertSource').dispatch('change');
+  m.doc.getElementById('v6WizardConvertFleetName').value = 'Monad';
+  m.doc.getElementById('v6WizardConvertFleetName').dispatch('input');
+}
+
+/**
+ * Set a field's value and fire its `change`, reading the element fresh (a
+ * redraw replaces it).
+ * @param {object} m
+ * @param {string} id
+ * @param {string} value
+ */
+function set(m, id, value) {
+  const el = m.doc.getElementById(id);
+  el.value = value;
+  el.dispatch('change');
+}
+
+const COORDINATOR_OK = { '/api/tc/fleet/coordinator': { projectId: 30, fleetCoordinator: true } };
+
+describe('Convert to Fleet (#3114, #3683)', () => {
+  it('renaming opted into: renames the source, creates lettered preset seats, and makes the source the coordinator with Medusa on', async () => {
+    const m = mountWizard(COORDINATOR_OK);
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-Builder', '2');
+    const rename = m.doc.getElementById('v6WizardConvertRenameSource');
+    rename.checked = true;
+    rename.dispatch('change');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.deepEqual(m.mutateCalls.map((c) => [c.url, c.method, c.body && (c.body.name || (c.body.medusaEnabled && 'medusa'))]), [
+      ['/api/projects/TangleClaw', 'PATCH', 'Monad-PM'],
+      ['/api/projects', 'POST', 'Monad-Builder-a'],
+      ['/api/projects', 'POST', 'Monad-Builder-b'],
+      ['/api/projects/Monad-PM', 'PATCH', 'medusa']
+    ]);
+    assert.deepEqual(plain(m.writes.filter((w) => w.url === '/api/tc/fleet/coordinator').map((w) => w.body)), [{ projectId: 30, enabled: true }]);
+    assert.match(m.win.location.hash, /#\/resources\/30\/conversation/, 'navigated to the renamed source project');
+  });
+
+  it('never renames the source unless asked — a rename moves its directory on disk', async () => {
+    const m = mountWizard(COORDINATOR_OK);
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-Builder', '1');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.ok(!m.mutateCalls.some((c) => c.method === 'PATCH' && c.body && c.body.name), 'no rename');
+    assert.deepEqual(m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name), ['Monad-Builder']);
+    assert.match(m.win.location.hash, /#\/resources\/30\/conversation/, 'navigated to the source under its own name');
+  });
+
+  it('leaves the coordinator grant out when its box is cleared', async () => {
+    const m = mountWizard(COORDINATOR_OK);
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-PRR', '1');
+    const box = m.doc.getElementById('v6WizardConvertCoordinator');
+    box.checked = false;
+    box.dispatch('change');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.equal(m.writes.filter((w) => w.url === '/api/tc/fleet/coordinator').length, 0);
+    assert.ok(!m.mutateCalls.some((c) => c.body && c.body.medusaEnabled), 'Medusa left as it was');
+  });
+
+  it('custom roles get numbered seats, their own engine, and a startup Role Overlay rule seeded from the description', async () => {
+    let ruleId = 900;
+    const m = mountWizard(Object.assign({ '/api/session-rules': () => ({ id: ruleId++ }) }, COORDINATOR_OK));
+    await openConvert(m);
+    m.doc.getElementById('v6WizardCustomRoleAdd').dispatch('click');
+    await m.settle();
+    set(m, 'v6WizardCustomRoleName-0', 'RA');
+    set(m, 'v6WizardCustomRoleCount-0', '2');
+    set(m, 'v6WizardCustomRoleEngine-0', 'codex');
+    set(m, 'v6WizardCustomRoleDesc-0', 'Researches sources for white papers; never edits the papers themselves.');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    const posts = m.mutateCalls.filter((c) => c.url === '/api/projects' && c.method === 'POST').map((c) => [c.body.name, c.body.engine]);
+    assert.deepEqual(posts, [['Monad-RA-1', 'codex'], ['Monad-RA-2', 'codex']]);
+    const rules = m.writes.filter((w) => w.url === '/api/session-rules');
+    assert.equal(rules.length, 2, 'one seeded rule per custom-role seat');
+    assert.equal(rules[0].body.kind, 'startup');
+    assert.match(rules[0].body.content, /^ROLE OVERLAY — RA \(fleet Monad\)/);
+    assert.match(rules[0].body.content, /Researches sources for white papers; never edits the papers themselves\./);
+    assert.deepEqual(rules.map((r) => r.body.projectId), [100, 101], 'each rule on its own new seat');
+  });
+
+  it('an inline seat-name override is used as typed; one outside the fleet namespace refuses the whole plan before anything is created', async () => {
+    const m = mountWizard(COORDINATOR_OK);
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-Builder', '1');
+    await m.settle();
+    const override = (value) => {
+      const seat = m.doc.getElementById('v6WizardConvertSeat-0');
+      seat.value = value;
+      // The mini DOM keeps ids only; the real input carries this attribute in its markup.
+      seat.setAttribute('data-seat-key', 'Monad-Builder');
+      seat.dispatch('change');
+    };
+    override('Elsewhere-Builder');
+    await m.settle();
+    assert.match(m.root.innerHTML, /Must start with &quot;Monad-&quot; to stay in the fleet\./);
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.deepEqual(m.mutateCalls, [], 'nothing created or renamed');
+    assert.match(m.root.innerHTML, /Fix the seat plan first/);
+    override('Monad-Builder-Main');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.deepEqual(m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name), ['Monad-Builder-Main']);
+  });
+
+  it('a dedicated <Fleet>-Shared group is created and given the source and every new seat', async () => {
+    const m = mountWizard(Object.assign({
+      '/api/groups': (url, opts) => (opts && opts.method === 'POST' ? { id: 'g-monad', name: 'Monad-Shared' } : { groups: [] }),
+      '/api/groups/g-monad/members': () => ({ ok: true })
+    }, COORDINATOR_OK));
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-PRR', '1');
+    set(m, 'v6WizardConvertGroupMode', 'dedicated');
+    await m.settle();
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.deepEqual(plain(m.writes.filter((w) => w.url === '/api/groups').map((w) => w.body.name)), ['Monad-Shared']);
+    assert.deepEqual(m.writes.filter((w) => w.url === '/api/groups/g-monad/members').map((w) => w.body.projectId), [30, 100],
+      'the source, then the one new seat');
+  });
+
+  it('joining the source\'s shared groups (the default) adds every new seat to each of them', async () => {
+    const m = mountWizard(Object.assign({
+      '/api/groups': { groups: [{ id: 'g-shared', name: 'JVCOM-SHARED' }, { id: 'g-other', name: 'Other' }] },
+      '/api/groups/g-shared/members': (url, opts) => (opts && opts.method === 'POST' ? { ok: true } : { members: [{ id: 30, name: 'TangleClaw' }] }),
+      '/api/groups/g-other/members': { members: [{ id: 10, name: 'TC-Lane-A' }] }
+    }, COORDINATOR_OK));
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-Builder', '2');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    const joins = m.writes.filter((w) => /\/api\/groups\/[^/]+\/members$/.test(w.url)).map((w) => [w.url, w.body.projectId]);
+    assert.deepEqual(joins, [['/api/groups/g-shared/members', 100], ['/api/groups/g-shared/members', 101]],
+      'only the group the source is in; never the one it is not');
+  });
+
+  it('a refused step after the seats is reported, never thrown, and the seats stay created', async () => {
+    const m = mountWizard({}); // no coordinator answer: the grant is refused
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-PRR', '1');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.deepEqual(m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name), ['Monad-PRR']);
+  });
+});

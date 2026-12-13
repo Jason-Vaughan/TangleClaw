@@ -4331,6 +4331,50 @@ body::-webkit-scrollbar-thumb:active,
 .v6-shell-root--chat .v6-telemetry-chip.is-unavailable {
   display: none;
 }
+/* #3683: Convert to Fleet's custom role rows, live seat preview and its
+   inline errors. Each custom role is one wrapping row of compact fields with
+   the description given the full width; an invalid seat name is outlined and
+   explained right under it. */
+.v6-wizard-custom-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--v6-outline, #3d444d);
+}
+.v6-wizard-custom-role .v6-wizard-field--wide {
+  flex: 1 1 100%;
+}
+.v6-wizard-custom-role textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.v6-wizard-check {
+  display: block;
+  margin: 4px 0;
+}
+.v6-wizard-seat-list {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+.v6-wizard-seat {
+  margin: 4px 0;
+}
+.v6-wizard-seat-role {
+  display: inline-block;
+  min-width: 120px;
+  margin-right: 6px;
+  opacity: 0.8;
+}
+.v6-wizard-seat.is-invalid input {
+  outline: 2px solid var(--danger, #f85149);
+}
+.v6-wizard-seat-error {
+  display: block;
+  color: var(--danger, #f85149);
+  font-size: 0.85em;
+}
 .v6-wizard-list {
   list-style: none;
   padding-left: 0;
@@ -5209,6 +5253,17 @@ p.v6-history-secret {
   height: 100%;
   border: 0;
 }
+/* #3610: v6 Settings' Medusa Hub readout. Only a healthy Hub reads green and
+   only one needing action reads amber; every other state stays neutral. */
+.v6-settings-medusa-hub {
+  margin-bottom: 12px;
+}
+.v6-medusa-hub-status {
+  margin: 4px 0 8px;
+}
+.v6-medusa-hub-status.is-synced strong { color: #56d364; }
+.v6-medusa-hub-status.is-hubRestartNeeded strong,
+.v6-medusa-hub-status.is-updateAvailable strong { color: #d4a72c; }
 .v6-chat-offline {
   display: flex;
   flex-wrap: wrap;

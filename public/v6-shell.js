@@ -2641,18 +2641,123 @@
     </form>`;
   }
 
+  /** `a`, `b`, ..., `z` — the suffix a multi-seat PRESET role's Nth seat gets (#3114). */
+  function wizardSeatLetter(index) {
+    const letters = 'abcdefghijklmnopqrstuvwxyz';
+    return letters[index] || String(index + 1);
+  }
+
+  /** Workflow B's group handling choices (#3683): inherit the source's groups, a dedicated one, or none. */
+  const CONVERT_GROUP_MODES = Object.freeze(['inherit', 'dedicated', 'none']);
+
+  /**
+   * Workflow B's seat plan (#3114, extended by #3683): every new seat the
+   * conversion would create, in order — preset roles first (lettered when a
+   * role has more than one seat, `-a`, `-b`), then custom roles (numbered,
+   * `-1`, `-2`, or bare for a single seat) — each with its suggested name,
+   * the operator's inline override if any, and the problems that would make
+   * the conversion fail. Every final name must stay in the fleet's
+   * namespace (`<Fleet>-…`), use only project-name characters, and be
+   * unique: within the plan, and against every existing project. Pure.
+   * @param {{fleetName?: string, roleForSource?: string, engine?: string, roles?: Record<string, number>,
+   *   customRoles?: Array<{name?: string, count?: number, description?: string, engine?: string}>,
+   *   seatNames?: Record<string, string>, renameSource?: boolean, sourceNewName?: string}} form
+   * @param {Iterable<string>} existingNames - Every current project name.
+   * @param {string|null} [sourceName] - The source project's current name (it may keep or take any free name).
+   * @returns {{seats: Array<{key: string, role: string, defaultName: string, name: string, custom: boolean,
+   *   engine: string, description: string, error: string|null}>, sourceNewName: string|null,
+   *   sourceError: string|null, roleErrors: string[], errors: string[]}}
+   */
+  function convertSeatPlan(form, existingNames, sourceName) {
+    const f = form || {};
+    const fleet = String(f.fleetName || '').trim();
+    const prefix = `${fleet}-`;
+    const taken = new Set([...(existingNames || [])].map((n) => String(n).toLowerCase()));
+    if (sourceName) taken.delete(String(sourceName).toLowerCase());
+    const overrides = f.seatNames && typeof f.seatNames === 'object' ? f.seatNames : {};
+    const defaultEngine = f.engine || 'claude';
+    const seats = [];
+    const roles = f.roles && typeof f.roles === 'object' ? f.roles : {};
+    WIZARD_FLEET_ROLES.forEach((role) => {
+      const count = Math.max(0, Math.min(9, Number(roles[role]) || 0));
+      for (let i = 0; i < count; i++) {
+        const defaultName = count > 1 ? `${prefix}${role}-${wizardSeatLetter(i)}` : `${prefix}${role}`;
+        seats.push({ key: defaultName, role, defaultName, custom: false, engine: defaultEngine, description: '' });
+      }
+    });
+    const roleErrors = [];
+    (Array.isArray(f.customRoles) ? f.customRoles : []).forEach((cr, idx) => {
+      const name = String((cr && cr.name) || '').trim();
+      const count = Math.max(0, Math.min(9, Number(cr && cr.count) || 0));
+      if (!name) { if (count) roleErrors.push(`Custom role ${idx + 1} needs a name.`); return; }
+      if (!/^[a-zA-Z0-9_-]+$/.test(name)) { roleErrors.push(`Custom role "${name}" may only use letters, digits, dashes and underscores.`); return; }
+      for (let i = 0; i < count; i++) {
+        const defaultName = count > 1 ? `${prefix}${name}-${i + 1}` : `${prefix}${name}`;
+        seats.push({
+          key: defaultName, role: name, defaultName, custom: true,
+          engine: (cr && cr.engine) || defaultEngine, description: String((cr && cr.description) || '').trim()
+        });
+      }
+    });
+    const seen = new Set();
+    const check = (name) => {
+      if (!name) return 'A seat name is required.';
+      if (!PROJECT_NAME_CHARS.test(name)) return 'Only letters, digits, spaces, dashes and underscores.';
+      if (!fleet || !name.startsWith(prefix) || name.length === prefix.length) return `Must start with "${prefix}" to stay in the fleet.`;
+      const lower = name.toLowerCase();
+      if (seen.has(lower)) return 'Another seat in this plan already has this name.';
+      if (taken.has(lower)) return 'A project with this name already exists.';
+      seen.add(lower);
+      return null;
+    };
+    let sourceNewName = null;
+    let sourceError = null;
+    if (f.renameSource) {
+      const role = String(f.roleForSource || 'PM').trim() || 'PM';
+      sourceNewName = String(f.sourceNewName || '').trim() || `${prefix}${role}`;
+      sourceError = check(sourceNewName);
+    }
+    const planned = seats.map((seat) => {
+      const override = typeof overrides[seat.key] === 'string' ? overrides[seat.key].trim() : '';
+      const name = override || seat.defaultName;
+      return Object.assign({}, seat, { name, error: check(name) });
+    });
+    const errors = roleErrors.concat(sourceError ? [`Source: ${sourceError}`] : [],
+      planned.filter((st) => st.error).map((st) => `${st.name || st.defaultName}: ${st.error}`));
+    return { seats: planned, sourceNewName, sourceError, roleErrors, errors };
+  }
+
+  /**
+   * The basic startup Role Overlay rule a custom role's seat is seeded with
+   * (#3683): the role and the operator's own brief description, stated as a
+   * starting point the Fleet Coordinator or the Operator refines later.
+   * @param {string} fleetName
+   * @param {string} role
+   * @param {string} description
+   * @returns {string}
+   */
+  function customRoleRuleContent(fleetName, role, description) {
+    return `ROLE OVERLAY — ${role} (fleet ${fleetName})\n\n${description}\n\n`
+      + 'A starting point written at Convert to Fleet: the Fleet Coordinator or the Operator may refine or extend it.';
+  }
+
   /**
    * Workflow B's form (#3114): upgrade an existing standalone project into
    * a fleet by giving it a role alongside newly provisioned role seats,
    * all sharing one dash-prefixed name so {@link synthesizeTreeFromProjects}
-   * groups them together.
-   * @param {{sourceId?: string, roleForSource?: string, fleetName?: string,
-   *   engine?: string, roles?: Record<string, number>}} [form]
+   * groups them together. #3683 adds custom roles (name, seat count, brief
+   * description, engine), a live seat preview whose names can be edited
+   * inline, an opt-in rename of the source (renaming moves its directory on
+   * disk, so it is never forced), making the source the fleet's coordinator,
+   * and how the new seats join shared groups.
+   * @param {object} [form] - `wizardForm.convert`; see {@link convertSeatPlan}, plus `sourceId`,
+   *   `coordinator` (default on), `groupMode` and `keepSourceGroups`.
    * @param {Array<{seatId: string, role: string}>} standaloneProjects - the
    *   "Workspace Projects" catch-all fleet's own members (#3117).
+   * @param {Iterable<string>} [existingNames] - Every current project name, for the preview's checks.
    * @returns {string} HTML.
    */
-  function wizardConvertMarkup(form, standaloneProjects) {
+  function wizardConvertMarkup(form, standaloneProjects, existingNames) {
     const f = form || {};
     const list = Array.isArray(standaloneProjects) ? standaloneProjects : [];
     const sourceOptions = list.map((p) => (
@@ -2666,6 +2771,34 @@
     if (!list.length) {
       return '<p class="v6-workspace-empty">No standalone workspace projects to convert yet — create one first.</p>';
     }
+    const source = list.find((p) => String(p.seatId) === String(f.sourceId || '')) || null;
+    const customRoles = Array.isArray(f.customRoles) ? f.customRoles : [];
+    const customRows = customRoles.map((cr, i) => {
+      const c = cr || {};
+      const crEngine = WIZARD_ENGINES.map((e) => `<option value="${e}"${c.engine === e ? ' selected' : ''}>${e}</option>`).join('');
+      return `<div class="v6-wizard-custom-role" role="group" aria-label="Custom role ${i + 1}">
+          <label class="v6-wizard-field">Role name<input type="text" id="v6WizardCustomRoleName-${i}" class="filter-input" value="${escapeHtml(c.name || '')}" maxlength="32" placeholder="e.g. RA" ${NO_AUTOFILL_ATTRS}></label>
+          <label class="v6-wizard-field">Seats<input type="number" min="1" max="9" step="1" id="v6WizardCustomRoleCount-${i}" class="filter-input v6-wizard-role-count" value="${Number(c.count) || 1}"></label>
+          <label class="v6-wizard-field">Engine<select id="v6WizardCustomRoleEngine-${i}" class="filter-input"><option value=""${c.engine ? '' : ' selected'}>Fleet default</option>${crEngine}</select></label>
+          <label class="v6-wizard-field v6-wizard-field--wide">Brief role description <span class="v6-wizard-hint">(what this role owns and its boundaries — seeds its startup rule)</span>
+            <textarea id="v6WizardCustomRoleDesc-${i}" class="filter-input" rows="2" maxlength="1200">${escapeHtml(c.description || '')}</textarea></label>
+          <button type="button" id="v6WizardCustomRoleRemove-${i}" class="btn btn-secondary btn-small" aria-label="Remove custom role ${i + 1}">Remove</button>
+        </div>`;
+    }).join('');
+    const plan = convertSeatPlan(f, existingNames || [], source ? source.role : null);
+    const fleet = String(f.fleetName || '').trim();
+    const previewRows = plan.seats.map((seat, i) => (
+      `<li class="v6-wizard-seat${seat.error ? ' is-invalid' : ''}">
+          <label><span class="v6-wizard-seat-role">${escapeHtml(seat.role)}${seat.custom ? ' (custom)' : ''}</span>
+          <input type="text" id="v6WizardConvertSeat-${i}" class="filter-input" data-seat-key="${escapeHtml(seat.key)}" value="${escapeHtml(seat.name)}"
+            aria-label="Seat name for ${escapeHtml(seat.role)} ${i + 1}"${seat.error ? ` aria-invalid="true" aria-describedby="v6WizardConvertSeatError-${i}"` : ''} ${NO_AUTOFILL_ATTRS}></label>
+          ${seat.error ? `<span id="v6WizardConvertSeatError-${i}" class="v6-wizard-seat-error">${escapeHtml(seat.error)}</span>` : ''}
+        </li>`
+    )).join('');
+    const renameOn = Boolean(f.renameSource);
+    const groupMode = CONVERT_GROUP_MODES.includes(f.groupMode) ? f.groupMode : 'inherit';
+    const groupOption = (value, label) => `<option value="${value}"${groupMode === value ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+    const sourceLabel = source ? source.role : 'the source';
     return `<form id="v6WizardConvertForm" class="v6-wizard-form" aria-label="Convert a standalone workspace project to a fleet">
       <label class="v6-wizard-field">Source workspace<select id="v6WizardConvertSource" class="filter-input" required>
         <option value="">Choose a project…</option>${sourceOptions}</select></label>
@@ -2673,7 +2806,24 @@
       <label class="v6-wizard-field">Fleet name<input type="text" id="v6WizardConvertFleetName" class="filter-input" value="${escapeHtml(f.fleetName || '')}" maxlength="48" required></label>
       <label class="v6-wizard-field">Default engine for new seats<select id="v6WizardConvertEngine" class="filter-input">${engineOptions}</select></label>
       <fieldset class="v6-wizard-roles"><legend>Additional role seats</legend>${roleRows}</fieldset>
-      <p class="v6-wizard-hint">Live plan preview: the source project becomes <strong>&lt;Fleet name&gt;-&lt;its role&gt;</strong>; each additional seat becomes <strong>&lt;Fleet name&gt;-&lt;role&gt;</strong> (lettered when there is more than one of a role).</p>
+      <fieldset class="v6-wizard-custom-roles"><legend>Custom roles</legend>${customRows}
+        <button type="button" id="v6WizardCustomRoleAdd" class="btn btn-secondary btn-small">+ Add custom role</button></fieldset>
+      <fieldset class="v6-wizard-source-options"><legend>The source workspace</legend>
+        <label class="v6-wizard-check"><input type="checkbox" id="v6WizardConvertRenameSource"${renameOn ? ' checked' : ''}> Rename ${escapeHtml(sourceLabel)} into the fleet</label>
+        ${renameOn ? `<label class="v6-wizard-field">Its new name<input type="text" id="v6WizardConvertSourceNewName" class="filter-input" value="${escapeHtml(plan.sourceNewName || '')}" maxlength="64"${plan.sourceError ? ' aria-invalid="true" aria-describedby="v6WizardConvertSourceError"' : ''} ${NO_AUTOFILL_ATTRS}></label>
+        ${plan.sourceError ? `<span id="v6WizardConvertSourceError" class="v6-wizard-seat-error">${escapeHtml(plan.sourceError)}</span>` : ''}
+        <p class="v6-wizard-hint">Renaming moves its directory on disk — check any hard-coded paths in its prompts or plans first.</p>`
+          : `<p class="v6-wizard-hint">${escapeHtml(sourceLabel)} keeps its name and directory. Without a <strong>${fleet ? escapeHtml(fleet) : '&lt;Fleet&gt;'}-</strong> name the sidebar lists it beside the fleet rather than inside it.</p>`}
+        <label class="v6-wizard-check"><input type="checkbox" id="v6WizardConvertCoordinator"${f.coordinator === false ? '' : ' checked'}> Make ${escapeHtml(sourceLabel)} the fleet's coordinator (Fleet Coordinator / Decider authority, Medusa on)</label>
+      </fieldset>
+      <label class="v6-wizard-field">Shared groups for the new seats<select id="v6WizardConvertGroupMode" class="filter-input">
+        ${groupOption('inherit', `Join ${sourceLabel}'s shared groups`)}${groupOption('dedicated', `Create a dedicated ${fleet || '<Fleet>'}-Shared group`)}${groupOption('none', 'No shared group')}</select></label>
+      ${groupMode === 'dedicated' ? `<label class="v6-wizard-check"><input type="checkbox" id="v6WizardConvertKeepSourceGroups"${f.keepSourceGroups ? ' checked' : ''}> Also keep the seats in ${escapeHtml(sourceLabel)}'s current groups</label>` : ''}
+      <section class="v6-wizard-preview" aria-labelledby="v6WizardConvertPreviewTitle">
+        <h3 id="v6WizardConvertPreviewTitle" class="v6-wizard-subtitle">Live seat preview — edit any name before converting</h3>
+        ${plan.seats.length ? `<ol id="v6WizardConvertPreview" class="v6-wizard-seat-list">${previewRows}</ol>` : '<p class="v6-wizard-hint">Add role seats above to see them here.</p>'}
+        ${plan.roleErrors.map((e) => `<p class="v6-wizard-seat-error" role="alert">${escapeHtml(e)}</p>`).join('')}
+      </section>
       <button type="submit" id="v6WizardConvertSubmit" class="btn btn-primary btn-small">Convert to Fleet</button>
     </form>`;
   }
@@ -2775,7 +2925,8 @@
    * @param {Array<object>} templates - `/api/v6/fleet-templates`'s list.
    * @param {Array<{seatId: string, role: string}>} standaloneProjects
    * @param {{tab?: string, form?: object, templateId?: string|null,
-   *   plan?: object|null, status?: {kind: string, message: string}|null}} [wizard]
+   *   plan?: object|null, status?: {kind: string, message: string}|null,
+   *   existingNames?: Iterable<string>}} [wizard] - `existingNames` (#3683): every project name, for the Convert preview's checks.
    * @returns {string} HTML.
    */
   function wizardMarkup(templates, standaloneProjects, wizard) {
@@ -2792,7 +2943,7 @@
     const form = w.form || {};
     let body;
     if (tab === 'standalone') body = wizardStandaloneMarkup(form.standalone);
-    else if (tab === 'convert') body = wizardConvertMarkup(form.convert, standaloneProjects);
+    else if (tab === 'convert') body = wizardConvertMarkup(form.convert, standaloneProjects, w.existingNames);
     else if (tab === 'fleetSpec') {
       body = wizardFleetSpecMarkup(form.fleetSpec, w.bundledFleetSpecs, w.ecosystemDirectory, w.fleetSpecPreview, w.fleetSpecExport, w.exportableFleets);
     } else body = wizardTemplatesMarkup(templates, w.templateId, w.plan, form.templates);
@@ -7719,13 +7870,55 @@
         <div id="v6ChatHoodTerminalSlot" class="v6-chat-hood-terminal"></div>`;
   }
 
+  /** Shown when no Medusa Hub status could be classified at all (no shared formatter, or no answer). */
+  const MEDUSA_HUB_UNAVAILABLE = Object.freeze({
+    state: 'unavailable', headline: 'Status unavailable', detail: 'Could not read this machine’s Medusa Hub status.'
+  });
+
+  /**
+   * The v6 Settings view's Medusa Hub readout (#3610 Part 2): the running
+   * Hub's version, short commit SHA and sync state, through the SAME
+   * formatter Classic Settings uses (`public/update-beacon.js#
+   * tcMedusaHubStatus`, #3610 Part 1), handed this file's own `escapeHtml`,
+   * so both surfaces read identically. The formatter returns `detail`
+   * already escaped (every dynamic piece goes through the escaper it is
+   * given); `headline` and `state` are escaped here. A missing formatter or
+   * a failed read falls back to "Status unavailable" — never a throw, never
+   * a blocked Settings page.
+   * @param {{status: ('loading'|'refreshing'|'ready'), data?: object|null}|null|undefined} hub
+   * @returns {string} HTML.
+   */
+  function medusaHubSettingsMarkup(hub) {
+    const h = hub || { status: 'loading' };
+    const busy = h.status !== 'ready';
+    let body;
+    if (busy) {
+      body = `<p id="v6SettingsMedusaHubStatus" class="v6-medusa-hub-status is-checking" role="status">${
+        h.status === 'refreshing' ? 'Refreshing…' : 'Checking the Medusa Hub…'}</p>`;
+    } else {
+      const status = typeof global.tcMedusaHubStatus === 'function' && h.data
+        ? global.tcMedusaHubStatus(h.data, escapeHtml)
+        : MEDUSA_HUB_UNAVAILABLE;
+      body = `<p id="v6SettingsMedusaHubStatus" class="v6-medusa-hub-status is-${escapeHtml(status.state)}" role="status"><strong>${
+        escapeHtml(status.headline)}</strong> — ${status.detail}</p>`;
+    }
+    return `<section id="v6SettingsMedusaHub" class="v6-settings-medusa-hub" aria-labelledby="v6SettingsMedusaHubTitle">
+        <h2 id="v6SettingsMedusaHubTitle" class="v6-detail-title">Medusa Hub</h2>
+        ${body}
+        <button type="button" id="v6SettingsMedusaHubRefresh" class="btn btn-secondary btn-small"${busy ? ' disabled' : ''}
+          aria-label="Refresh the Medusa Hub status">Refresh</button>
+      </section>`;
+  }
+
   /**
    * The Settings & Profiles view (v6.1.0, Car V61-W2-ROUTES): the three
    * operating profiles with their shared safety floor (#2992), the
    * settings catalog (#2995), the walkthroughs (#3000), and links into the
    * contextual-help and per-project recovery-console sub-views.
    * @param {{profiles?: object|null, catalog?: object|null, walkthroughs?: object|null,
-   *   projects?: Array<{id: *, name?: string}>}} view
+   *   projects?: Array<{id: *, name?: string}>,
+   *   medusaHub?: {status: string, data?: object|null}|null}} view - `medusaHub` (#3610): see
+   *   {@link medusaHubSettingsMarkup}.
    * @returns {string} HTML.
    */
   function settingsViewMarkup(view) {
@@ -7755,6 +7948,7 @@
     return `<section class="v6-settings" aria-label="Settings and profiles">
       <h2 class="v6-detail-title">Operating profiles</h2>
       ${profilesHtml}
+      ${medusaHubSettingsMarkup(v.medusaHub)}
       <h2 class="v6-detail-title">Settings</h2>
       ${catalogHtml}
       <h2 class="v6-detail-title">Walkthroughs</h2>
@@ -8587,6 +8781,10 @@
     let templatesLoaded = false;
     let lastRouteKey = null;
     let seq = 0;
+    // #3610: the Settings view as last drawn (so the Medusa Hub readout can
+    // repaint it), and a counter that lets only the newest Hub read paint.
+    let settingsView = null;
+    let medusaHubReadSeq = 0;
     // #3407: lives for this controller's whole lifetime, not per-route --
     // tracked here (not the shell) since the shell has no idea what a poll
     // timeout is. `createTabTracker` is injectable so a test never touches a
@@ -8829,6 +9027,27 @@
       if (csrf) headers['X-CSRF-Token'] = csrf;
       return headers;
     });
+
+    /**
+     * A write that needs the operator's proof (#3683's rule seeding,
+     * coordinator grant and group membership): the same proof headers the
+     * secure-clipboard and train-launch writes carry, through `api()` so its
+     * `lastError` side channel still reports a refusal.
+     * @param {string} url
+     * @param {string} method
+     * @param {object} body
+     * @returns {Promise<object|null>}
+     */
+    async function operatorMutate(url, method, body) {
+      let headers;
+      try {
+        headers = await operatorHeaders();
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a proof that cannot be made is reported as this write's refusal, never thrown
+        api.lastError = (err && err.message) || 'the operator proof could not be made';
+        return null;
+      }
+      return api(url, { method, headers, body: JSON.stringify(body) });
+    }
 
     /** @returns {Object<string, string>} Configured delegates, logical project id -> project id. */
     function delegates() {
@@ -9994,6 +10213,7 @@
      */
     async function loadSettings(route, mine) {
       const shell = getShell();
+      settingsView = null;
       const sub = route.settingsPath || '';
       if (sub === 'help') {
         const help = await api('/api/v6/kb/contextual-help?surface=' + encodeURIComponent('public/v6-shell.js'));
@@ -10028,7 +10248,39 @@
         api('/api/v6/walkthroughs?includeUnverified=1')
       ]);
       if (mine !== seq) return;
-      shell.setDetail({ kind: 'settings', view: { profiles, catalog, walkthroughs, projects: projects || [] } });
+      settingsView = { profiles, catalog, walkthroughs, projects: projects || [], medusaHub: { status: 'loading' } };
+      shell.setDetail({ kind: 'settings', view: settingsView });
+      // #3610: the Hub's status is read AFTER the page shows, so a slow or
+      // offline Medusa never holds Settings up.
+      loadMedusaHub(mine, false);
+    }
+
+    /**
+     * Read `GET /api/system/medusa-drift` (`?refresh=1` from the Refresh
+     * button) and repaint the Settings view's Medusa Hub readout with it
+     * (#3610 Part 2). A failed read paints "Status unavailable"; a read
+     * that lands after the operator left Settings, or after a newer read
+     * started, is dropped.
+     * @param {number} mine - The route sequence Settings was loaded under.
+     * @param {boolean} refresh - Force a fresh check rather than the cached one.
+     * @returns {Promise<void>}
+     */
+    async function loadMedusaHub(mine, refresh) {
+      const myRead = ++medusaHubReadSeq;
+      const data = await api(refresh ? '/api/system/medusa-drift?refresh=1' : '/api/system/medusa-drift');
+      if (mine !== seq || myRead !== medusaHubReadSeq || !settingsView) return;
+      settingsView = Object.assign({}, settingsView, { medusaHub: { status: 'ready', data: data || null } });
+      const sh = getShell();
+      if (sh) sh.setDetail({ kind: 'settings', view: settingsView });
+    }
+
+    /** The Settings view's Refresh (#3610): show "Refreshing…", then a forced fresh read. */
+    function refreshMedusaHub() {
+      const sh = getShell();
+      if (!settingsView || !sh) return;
+      settingsView = Object.assign({}, settingsView, { medusaHub: { status: 'refreshing' } });
+      sh.setDetail({ kind: 'settings', view: settingsView });
+      loadMedusaHub(seq, true);
     }
 
     // The sprint UI script (Rulings A760, A761): public/index.html does not
@@ -10590,6 +10842,7 @@
         shell.setWorkspaceLoader((mode) => { loadWorkspacePanel(mode); });
         if (typeof shell.setWorkspaceActions === 'function') shell.setWorkspaceActions(workspaceActions);
         if (typeof shell.setWorkspacePanelWireHook === 'function') shell.setWorkspacePanelWireHook(rewireSsotDocsListeners);
+        if (typeof shell.setMedusaHubRefresher === 'function') shell.setMedusaHubRefresher(refreshMedusaHub);
         if (typeof shell.setMemberLifecycleActions === 'function') {
           shell.setMemberLifecycleActions({
             start: startMemberSession, wrap: wrapMember, wrapAndRelaunch: wrapAndRelaunchMember, kill: killMember, killAndRelaunch: killAndRelaunchMember
@@ -11591,10 +11844,9 @@
       else if (typeof shell.setWizardStatus === 'function') shell.setWizardStatus({ kind: 'error', message: `Could not plan template “${templateId}”.` });
     }
 
-    /** `a`, `b`, ..., `z` — the suffix a multi-seat role's Nth seat gets (#3114). */
+    /** `a`, `b`, ..., `z` — the suffix a multi-seat role's Nth seat gets (#3114); see {@link wizardSeatLetter}. */
     function wizardLetterSuffix(index) {
-      const letters = 'abcdefghijklmnopqrstuvwxyz';
-      return letters[index] || String(index + 1);
+      return wizardSeatLetter(index);
     }
 
     /**
@@ -11639,51 +11891,137 @@
     }
 
     /**
-     * Workflow B (#3114): rename the existing standalone project to
-     * `<FleetName>-<its role>` and provision one new project per
-     * additional role seat, named `<FleetName>-<Role>` (lettered when more
-     * than one of a role), so every seat shares one dash-prefix and
-     * {@link synthesizeTreeFromProjects} groups them as a fleet.
-     * @param {{sourceId: string, roleForSource: string, fleetName: string,
-     *   engine: string, roles: Record<string, number>}} form
+     * Workflow B (#3114, extended by #3683): turn a standalone project into
+     * a fleet. Creates exactly the seats the form's live preview planned
+     * (`form.seats`, names already checked), then:
+     * - seeds each custom-role seat that has a description with a basic
+     *   active startup Role Overlay rule (`POST /api/session-rules`),
+     * - when `coordinator` is on, grants the source Fleet Coordinator /
+     *   Decider authority (`POST /api/tc/fleet/coordinator`) and turns its
+     *   Medusa on,
+     * - and applies the group choice: join the source's shared groups, or a
+     *   dedicated `<Fleet>-Shared` group (optionally keeping the source's
+     *   groups too), or none.
+     * The source is renamed only when `renameSource` is on (it moves the
+     * directory on disk). A form without `seats` (an older caller) keeps the
+     * original shape: preset roles only, and the source always renamed.
+     * Every step after the seats is best-effort: a refusal becomes a named
+     * warning, never an abandoned half-conversion.
+     * @param {{sourceId: string, roleForSource: string, fleetName: string, engine: string,
+     *   roles?: Record<string, number>, seats?: Array<{name: string, role: string, engine?: string,
+     *   description?: string, custom?: boolean}>, renameSource?: boolean, sourceNewName?: string|null,
+     *   coordinator?: boolean, groupMode?: string, keepSourceGroups?: boolean}} form
      */
     async function convertToFleet(form) {
       const shell = getShell();
       if (!shell) return;
       const fleetName = String(form.fleetName || '').trim();
       const sourceProject = (projects || []).find((p) => String(p.id) === String(form.sourceId));
+      const fail = (message) => { if (typeof shell.setWizardStatus === 'function') shell.setWizardStatus({ kind: 'error', message }); };
       if (!sourceProject) {
-        if (typeof shell.setWizardStatus === 'function') {
-          shell.setWizardStatus({ kind: 'error', message: 'Not converted: that source workspace is no longer on the list.' });
-        }
+        fail('Not converted: that source workspace is no longer on the list.');
         return;
       }
+      const planned = Array.isArray(form.seats);
       const sourceRole = String(form.roleForSource || 'PM').trim() || 'PM';
-      const sourceNewName = `${fleetName}-${sourceRole}`;
-      const renamed = await apiMutate(`/api/projects/${encodeURIComponent(sourceProject.name)}`, 'PATCH', { name: sourceNewName });
-      if (!renamed) {
-        if (typeof shell.setWizardStatus === 'function') {
-          shell.setWizardStatus({ kind: 'error', message: `Not converted: ${api.lastError || 'the rename was refused'}` });
+      const rename = planned ? Boolean(form.renameSource) : true;
+      let sourceName = sourceProject.name;
+      if (rename) {
+        const target = (planned && form.sourceNewName) || `${fleetName}-${sourceRole}`;
+        const renamed = await apiMutate(`/api/projects/${encodeURIComponent(sourceProject.name)}`, 'PATCH', { name: target });
+        if (!renamed) {
+          fail(`Not converted: ${api.lastError || 'the rename was refused'}`);
+          return;
         }
-        return;
+        sourceName = target;
       }
       const engine = form.engine || 'claude';
-      const roles = form.roles && typeof form.roles === 'object' ? form.roles : {};
+      const seats = planned ? form.seats : convertSeatPlan({ fleetName, engine, roles: form.roles }, []).seats;
       const warnings = [];
-      for (const role of Object.keys(roles)) {
-        const count = Number(roles[role]) || 0;
-        for (let i = 0; i < count; i++) {
-          const seatName = count > 1 ? `${fleetName}-${role}-${wizardLetterSuffix(i)}` : `${fleetName}-${role}`;
-          // Sequential on purpose: a batch of sibling POSTs would race the
-          // same projects-dir scaffold and each other's directory creation.
-          const created = await apiMutate('/api/projects', 'POST', { name: seatName, engine }); // eslint-disable-line no-await-in-loop
-          if (!created) warnings.push(`${seatName}: ${api.lastError || 'the server refused it'}`);
+      const created = [];
+      for (const seat of seats) {
+        // Sequential on purpose: a batch of sibling POSTs would race the
+        // same projects-dir scaffold and each other's directory creation.
+        const res = await apiMutate('/api/projects', 'POST', { name: seat.name, engine: seat.engine || engine }); // eslint-disable-line no-await-in-loop
+        if (!res) { warnings.push(`${seat.name}: ${api.lastError || 'the server refused it'}`); continue; }
+        created.push({ id: res.id, name: seat.name, seat });
+      }
+      if (planned) {
+        for (const c of created) {
+          if (!c.seat.custom || !c.seat.description || !Number.isInteger(c.id)) continue;
+          const rule = await operatorMutate('/api/session-rules', 'POST', { // eslint-disable-line no-await-in-loop
+            projectId: c.id, kind: 'startup', content: customRoleRuleContent(fleetName, c.seat.role, c.seat.description)
+          });
+          if (!rule) warnings.push(`${c.name}'s role rule: ${api.lastError || 'refused'}`);
         }
+        if (form.coordinator !== false) {
+          const sourceId = Number(sourceProject.id);
+          const granted = await operatorMutate('/api/tc/fleet/coordinator', 'POST', { projectId: sourceId, enabled: true });
+          if (!granted) warnings.push(`coordinator authority for ${sourceName}: ${api.lastError || 'refused'}`);
+          const medusa = await apiMutate(`/api/projects/${encodeURIComponent(sourceName)}`, 'PATCH', { medusaEnabled: true });
+          if (!medusa) warnings.push(`Medusa for ${sourceName}: ${api.lastError || 'refused'}`);
+        }
+        await joinConvertGroups(form, sourceProject, fleetName, created, warnings);
       }
       if (warnings.length && typeof shell.setWizardStatus === 'function') {
-        shell.setWizardStatus({ kind: 'warning', message: `Converted, but some seats failed: ${warnings.join('; ')}` });
+        shell.setWizardStatus({ kind: 'warning', message: `Converted, but some steps failed: ${warnings.join('; ')}` });
       }
-      await afterWizardAction(shell, sourceNewName);
+      await afterWizardAction(shell, sourceName);
+    }
+
+    /**
+     * The source project's shared groups (#3683): from its own row's `groups`
+     * when the project list carries them, else by asking each group for its
+     * members. Empty when neither can tell.
+     * @param {object} sourceProject
+     * @returns {Promise<Array<{id: *, name?: string}>>}
+     */
+    async function sourceGroupsOf(sourceProject) {
+      if (Array.isArray(sourceProject.groups)) return sourceProject.groups.filter((g) => g && g.id != null);
+      const listed = await api('/api/groups');
+      const groups = listed && Array.isArray(listed.groups) ? listed.groups : [];
+      const found = [];
+      for (const g of groups) {
+        const members = await api(`/api/groups/${encodeURIComponent(g.id)}/members`); // eslint-disable-line no-await-in-loop
+        const list = members && Array.isArray(members.members) ? members.members : (Array.isArray(members) ? members : []);
+        if (list.some((m) => String(m && m.id) === String(sourceProject.id))) found.push({ id: g.id, name: g.name });
+      }
+      return found;
+    }
+
+    /**
+     * Apply Convert to Fleet's group choice to the seats just created
+     * (#3683). `inherit` adds them to every shared group the source is in;
+     * `dedicated` creates `<Fleet>-Shared`, adds the source and the seats,
+     * and with `keepSourceGroups` also adds the seats to the source's
+     * groups; `none` does nothing. Refusals become warnings.
+     * @param {{groupMode?: string, keepSourceGroups?: boolean}} form
+     * @param {object} sourceProject
+     * @param {string} fleetName
+     * @param {Array<{id: number, name: string}>} created
+     * @param {string[]} warnings - Appended to.
+     * @returns {Promise<void>}
+     */
+    async function joinConvertGroups(form, sourceProject, fleetName, created, warnings) {
+      const mode = CONVERT_GROUP_MODES.includes(form.groupMode) ? form.groupMode : 'inherit';
+      if (mode === 'none' || !created.length) return;
+      const addAll = async (groupId, groupName, projectIds) => {
+        for (const projectId of projectIds) {
+          if (!Number.isInteger(projectId)) continue;
+          const ok = await operatorMutate(`/api/groups/${encodeURIComponent(groupId)}/members`, 'POST', { projectId }); // eslint-disable-line no-await-in-loop
+          if (!ok) warnings.push(`joining ${groupName || groupId}: ${api.lastError || 'refused'}`);
+        }
+      };
+      const seatIds = created.map((c) => c.id);
+      if (mode === 'inherit' || form.keepSourceGroups) {
+        for (const g of await sourceGroupsOf(sourceProject)) await addAll(g.id, g.name, seatIds); // eslint-disable-line no-await-in-loop
+      }
+      if (mode === 'dedicated') {
+        const name = `${fleetName}-Shared`;
+        const group = await operatorMutate('/api/groups', 'POST', { name, description: `Shared group for the ${fleetName} fleet` });
+        if (!group || group.id == null) { warnings.push(`creating ${name}: ${api.lastError || 'refused'}`); return; }
+        await addAll(group.id, name, [Number(sourceProject.id)].concat(seatIds));
+      }
     }
 
     /**
@@ -12017,6 +12355,8 @@
     let hoodInteractive = false;
     /** @type {{frame: object, session: string}|null} */
     let hoodTerminal = null;
+    // #3610: the live controller's Medusa Hub refresher (setMedusaHubRefresher).
+    let medusaHubRefresher = null;
     // #3082: which switchboard-triggered replies the chat shows, kept
     // across visits. #3361: VERBOSITY_DEFAULT first, then the stored
     // value on top — a pre-#3361 stored object has no `thoughts` key at
@@ -13597,6 +13937,85 @@
     }
 
     /**
+     * Redraw the Convert to Fleet form so its live seat preview follows an
+     * edit (#3683). Deferred a tick, so a field left by Tab or a click has
+     * already handed focus to the next one, which the redraw then restores.
+     */
+    function redrawConvertPreview() {
+      if (win && typeof win.setTimeout === 'function') win.setTimeout(render, 0);
+      else render();
+    }
+
+    /**
+     * Wire Convert to Fleet's #3683 controls: custom role rows (add, remove,
+     * name, seat count, description, engine), the preview's inline seat-name
+     * overrides, the opt-in source rename and its new name, the coordinator
+     * choice, and the shared-group choice. Every edit updates
+     * `wizardForm.convert` and redraws the preview.
+     */
+    function wireConvertExtras() {
+      const setConvert = (patch) => { wizardForm.convert = Object.assign({}, wizardForm.convert, patch); };
+      const customRoles = () => (Array.isArray(wizardForm.convert.customRoles) ? wizardForm.convert.customRoles.slice() : []);
+      ['v6WizardConvertSource', 'v6WizardConvertSourceRole', 'v6WizardConvertFleetName', 'v6WizardConvertEngine'].forEach((id) => {
+        const el = doc.getElementById(id);
+        if (el) el.addEventListener('change', redrawConvertPreview);
+      });
+      const add = doc.getElementById('v6WizardCustomRoleAdd');
+      if (add) {
+        add.addEventListener('click', () => {
+          setConvert({ customRoles: customRoles().concat([{ name: '', count: 1, description: '', engine: '' }]) });
+          render();
+        });
+      }
+      customRoles().forEach((_, i) => {
+        const field = (suffix, key, read) => {
+          const el = doc.getElementById(`v6WizardCustomRole${suffix}-${i}`);
+          if (!el) return;
+          el.addEventListener('change', () => {
+            const list = customRoles();
+            list[i] = Object.assign({}, list[i], { [key]: read(el.value) });
+            setConvert({ customRoles: list });
+            redrawConvertPreview();
+          });
+        };
+        field('Name', 'name', (v) => String(v || '').trim());
+        field('Count', 'count', (v) => Math.max(1, Math.min(9, Number(v) || 1)));
+        field('Desc', 'description', (v) => String(v || ''));
+        field('Engine', 'engine', (v) => String(v || ''));
+        const remove = doc.getElementById(`v6WizardCustomRoleRemove-${i}`);
+        if (remove) {
+          remove.addEventListener('click', () => {
+            const list = customRoles();
+            list.splice(i, 1);
+            setConvert({ customRoles: list });
+            render();
+          });
+        }
+      });
+      for (let i = 0; ; i++) {
+        const el = doc.getElementById(`v6WizardConvertSeat-${i}`);
+        if (!el) break;
+        el.addEventListener('change', () => {
+          const key = typeof el.getAttribute === 'function' ? el.getAttribute('data-seat-key') : null;
+          if (!key) return;
+          setConvert({ seatNames: Object.assign({}, wizardForm.convert.seatNames, { [key]: String(el.value || '') }) });
+          redrawConvertPreview();
+        });
+      }
+      const check = (id, key) => {
+        const el = doc.getElementById(id);
+        if (el) el.addEventListener('change', () => { setConvert({ [key]: Boolean(el.checked) }); render(); });
+      };
+      check('v6WizardConvertRenameSource', 'renameSource');
+      check('v6WizardConvertCoordinator', 'coordinator');
+      check('v6WizardConvertKeepSourceGroups', 'keepSourceGroups');
+      const newName = doc.getElementById('v6WizardConvertSourceNewName');
+      if (newName) newName.addEventListener('change', () => { setConvert({ sourceNewName: String(newName.value || '') }); redrawConvertPreview(); });
+      const groupMode = doc.getElementById('v6WizardConvertGroupMode');
+      if (groupMode) groupMode.addEventListener('change', () => { setConvert({ groupMode: String(groupMode.value || 'inherit') }); render(); });
+    }
+
+    /**
      * Enter or leave Interactive CLI Mode (#3699), redraw, and on entering
      * put keyboard focus straight into the live terminal.
      * @param {boolean} on
@@ -13937,8 +14356,10 @@
         el.addEventListener('change', () => {
           const roles = Object.assign({}, wizardForm.convert.roles, { [role]: Number(el.value) || 0 });
           wizardForm.convert = Object.assign({}, wizardForm.convert, { roles });
+          redrawConvertPreview();
         });
       });
+      wireConvertExtras();
       const standaloneForm = doc.getElementById('v6WizardStandaloneForm');
       if (standaloneForm) {
         standaloneForm.addEventListener('submit', (evt) => {
@@ -13972,9 +14393,18 @@
           // members sharing a dash prefix to group as a fleet — 0 additional
           // seats would just rename the source and leave it standalone,
           // satisfying the letter of "convert" while missing the point.
-          const seatTotal = Object.values(f.roles || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
-          if (seatTotal < 1) {
+          const source = standaloneProjectsNow().find((p) => String(p.seatId) === String(f.sourceId));
+          const plan = convertSeatPlan(f, [...projectRows.values()].map((r) => r && r.name).filter(Boolean), source ? source.role : null);
+          if (plan.seats.length < 1) {
             wizardStatus = { kind: 'error', message: 'Add at least one more seat — a fleet needs 2 or more members.' };
+            render();
+            return;
+          }
+          // #3683: every seat name, and the source's new name when renaming,
+          // checked here first — nothing is created or renamed on a plan
+          // the preview already shows as broken.
+          if (plan.errors.length) {
+            wizardStatus = { kind: 'error', message: `Fix the seat plan first: ${plan.errors.join(' ')}` };
             render();
             return;
           }
@@ -13983,7 +14413,14 @@
           if (typeof options.onConvertToFleet === 'function') {
             options.onConvertToFleet({
               sourceId: f.sourceId, roleForSource: String(f.roleForSource || 'PM').trim() || 'PM',
-              fleetName, engine: f.engine || 'claude', roles: f.roles || {}
+              fleetName, engine: f.engine || 'claude', roles: f.roles || {},
+              // #3683: the exact plan the preview showed, so the controller
+              // creates precisely those seats, plus the source/group choices.
+              seats: plan.seats.map((st) => ({ name: st.name, role: st.role, engine: st.engine, description: st.description, custom: st.custom })),
+              renameSource: Boolean(f.renameSource), sourceNewName: plan.sourceNewName,
+              coordinator: f.coordinator !== false,
+              groupMode: CONVERT_GROUP_MODES.includes(f.groupMode) ? f.groupMode : 'inherit',
+              keepSourceGroups: Boolean(f.keepSourceGroups)
             });
           }
         });
@@ -14205,6 +14642,9 @@
       // and returns to the ordinary Under the Hood view.
       const hoodExit = doc.getElementById('v6ChatHoodExit');
       if (hoodExit) hoodExit.addEventListener('click', () => setHoodInteractive(false));
+      // #3610: the Settings view's Medusa Hub Refresh.
+      const medusaHubRefresh = doc.getElementById('v6SettingsMedusaHubRefresh');
+      if (medusaHubRefresh) medusaHubRefresh.addEventListener('click', () => { if (medusaHubRefresher) medusaHubRefresher(); });
       const peek = doc.getElementById('v6ChatPeek');
       if (peek) {
         // #3135: double-click activates it (the ✎-style "click to edit" a
@@ -15673,7 +16113,8 @@
           <div id="v6ShellWizard" role="tabpanel" aria-labelledby="v6WorkspaceMode-wizard"${shown.wizard ? '' : ' hidden'}>${wizardMarkup(templates, standaloneProjectsNow(), {
             tab: wizardTab, form: wizardForm, templateId: wizardTemplateId, plan: wizardPlan, status: wizardStatus,
             bundledFleetSpecs: bundledFleetSpecs && bundledFleetSpecs.specs, ecosystemDirectory: bundledFleetSpecs && bundledFleetSpecs.ecosystemDirectory,
-            fleetSpecPreview: wizardFleetSpecPreview, fleetSpecExport: wizardFleetSpecExport, exportableFleets: exportableFleetsNow()
+            fleetSpecPreview: wizardFleetSpecPreview, fleetSpecExport: wizardFleetSpecExport, exportableFleets: exportableFleetsNow(),
+            existingNames: [...projectRows.values()].map((r) => r && r.name).filter(Boolean)
           })}</div>
           <div id="v6ShellAttestation"${shown.attestation ? '' : ' hidden'}>${modelAttestationMarkup(attestation)}</div>
           <section id="v6WorkspacePanel" class="v6-workspace-panel" role="tabpanel"
@@ -16469,6 +16910,13 @@
        */
       setWorkspacePanelWireHook(hook) { workspacePanelWireHook = typeof hook === 'function' ? hook : null; },
       /**
+       * Register the controller's Medusa Hub status refresher (#3610), called
+       * by the Settings view's own Refresh button. Registered rather than a
+       * mount option, so the v6 page wires it with no `public/ui.js` change.
+       * @param {function(): void} fn
+       */
+      setMedusaHubRefresher(fn) { medusaHubRefresher = typeof fn === 'function' ? fn : null; },
+      /**
        * Keep a data mode's panel content (#3086), and paint it when that mode
        * is the one shown; a mode the operator has left keeps it for next time.
        * @param {string} mode
@@ -16528,6 +16976,9 @@
   global.tcV6WorkspaceNoProjectMarkup = workspaceNoProjectMarkup;
   global.tcV6TelemetryHeaderMarkup = telemetryHeaderMarkup;
   global.tcV6FleetWizardMarkup = fleetWizardMarkup;
+  global.tcV6ConvertSeatPlan = convertSeatPlan;
+  global.tcV6CustomRoleRuleContent = customRoleRuleContent;
+  global.tcV6WizardConvertMarkup = wizardConvertMarkup;
   global.tcV6WizardMarkup = wizardMarkup;
   global.tcV6WizardStandaloneMarkup = wizardStandaloneMarkup;
   global.tcV6WizardConvertMarkup = wizardConvertMarkup;
@@ -16538,6 +16989,7 @@
   global.tcV6FleetPlanMarkup = fleetPlanMarkup;
   global.tcV6ConversationViewMarkup = conversationViewMarkup;
   global.tcV6SettingsViewMarkup = settingsViewMarkup;
+  global.tcV6MedusaHubSettingsMarkup = medusaHubSettingsMarkup;
   global.tcV6WalkthroughsMarkup = walkthroughsMarkup;
   global.tcV6RecoveryConsoleMarkup = recoveryConsoleMarkup;
   global.tcV6KnowledgeBaseMarkup = knowledgeBaseMarkup;
