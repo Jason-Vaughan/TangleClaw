@@ -370,6 +370,20 @@ describe('ensureCodexFolderTrust', () => {
     }
   });
 
+  it('writes nothing where a line-ending backslash\'s trailing whitespace holds a bare carriage return (Arc R-Gate B1)', () => {
+    for (const [label, text] of [['LF then a bare CR', 'm = """a \\\n\rb"""\n'], ['CRLF then a bare CR', 'm = """a \\\r\n\rb"""\n'],
+      ['blank lines then a bare CR', 'm = """a \\\n  \n\r  b"""\n']]) {
+      write(text);
+      const r = folderTrust.ensureCodexFolderTrust(project, deps());
+      assert.deepEqual({ written: r.written, reason: r.reason }, { written: false, reason: 'unexpected-shape' }, label);
+      assert.equal(fs.readFileSync(file(), 'utf8'), text, `${label}: untouched`);
+    }
+    for (const [label, text] of [['CRLF continuation over CRLF blank lines', 'm = """a \\\r\n\r\n  b"""\r\n'], ['LF continuation over blank lines', 'm = """a \\\n\n \t\n b"""\n']]) {
+      write(text);
+      assert.equal(folderTrust.ensureCodexFolderTrust(project, deps()).written, true, label);
+    }
+  });
+
   it('accepts the TOML Codex writes: comments, headers, every string kind, numbers, dates, multi-line arrays and inline tables', () => {
     const text = [
       '# Codex config', 'model = "gpt-5.6-sol"  # trailing comment', "approval = 'on-request'", 'n = 1_000', 'f = -3.5e2', 'h = 0xff', 'ok = true',
