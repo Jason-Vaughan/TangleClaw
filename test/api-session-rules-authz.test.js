@@ -822,7 +822,12 @@ describe('api/session-rules caller gate (#2013)', () => {
       // mutation routes below go through it.
       const OPERATOR_ONLY_GATED = new Set([
         'POST /api/master/rules/restore-defaults', 'PUT /api/rules/global', 'POST /api/rules/global/reset',
-        'PUT /api/learnings/:id/tier'
+        'PUT /api/learnings/:id/tier',
+        // #3558 — gated by `operatorProjectCaller`, the same as the three
+        // routes above, not `sessionRuleCaller`'s own-project branch: bulk
+        // deciding several proposals across potentially different projects
+        // in one call does not fit the single-project self-decline model.
+        'POST /api/session-rules/bulk-decide'
       ]);
       const MASTER_ID = 'api-session-rules-master-launch';
       const MASTER = { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_ID };

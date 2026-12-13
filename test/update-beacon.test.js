@@ -1208,6 +1208,11 @@ describe('tcRenderMedusaDriftNotice (#2956)', () => {
   });
 });
 
+// tcMedusaHubStatus (#3610 Part 1) now lives in its own
+// test/medusa-hub-status.test.js — split out to stay under the
+// test-size guard's cap (#3490); it is a standalone formatter with no
+// DOM/timer surface or fixtures shared with this file.
+
 describe('tcWireMedusaDriftAction (#2956)', () => {
   /**
    * A fake interactive chip: everything `fakeChip()` above has, plus

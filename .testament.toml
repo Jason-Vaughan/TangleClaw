@@ -495,6 +495,7 @@ files = [
   "test/medusa-delivery-disposition.test.js",
   "test/medusa-escalation.test.js",
   "test/medusa-exchanges.test.js",
+  "test/medusa-hub-status.test.js",
   "test/medusa-send-pruned-exchange.test.js",
   "test/medusa-startup-announce.test.js",
   "test/medusa-startup-blockers-and-carried-mail.test.js",

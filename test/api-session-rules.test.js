@@ -948,6 +948,140 @@ describe('api/session-rules (#347/D1a)', () => {
       });
     });
   });
+
+  describe('POST /api/session-rules/bulk-decide (#3558) — the delegated/bulk approve/reject pathway, wired to a route for the first time', () => {
+    /**
+     * A pending ('proposed', createdBy 'ai') rule for a real project.
+     * @param {string} content
+     * @returns {{project: object, rule: object}}
+     */
+    function pendingProposal(content = 'Proposed by the wrap.') {
+      const dir = fs.mkdtempSync(path.join(tmpDir, 'bulk-decide-'));
+      const project = store.projects.create({ name: path.basename(dir), path: dir, engine: 'claude' });
+      const rule = store.sessionRules.create({ content, projectId: project.id, createdBy: 'ai' });
+      assert.equal(rule.status, 'proposed', 'fixture precondition');
+      return { project, rule };
+    }
+
+    it('approves several pending proposals in one call', async () => {
+      const a = pendingProposal('Proposal A.');
+      const b = pendingProposal('Proposal B.');
+      const res = await request('POST', '/api/session-rules/bulk-decide', { decision: 'approve', ruleIds: [a.rule.id, b.rule.id] });
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.equal(res.data.approved.length, 2);
+      assert.deepEqual(res.data.rejected, []);
+      assert.deepEqual(res.data.errors, []);
+      assert.equal(store.sessionRules.get(a.rule.id).status, 'active');
+      assert.equal(store.sessionRules.get(b.rule.id).status, 'active');
+    });
+
+    it('rejects several pending proposals in one call, with no password needed', async () => {
+      const a = pendingProposal('Proposal C.');
+      const b = pendingProposal('Proposal D.');
+      const res = await request('POST', '/api/session-rules/bulk-decide', { decision: 'reject', ruleIds: [a.rule.id, b.rule.id] });
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.equal(res.data.rejected.length, 2);
+      assert.equal(store.sessionRules.get(a.rule.id).status, 'rejected');
+      assert.equal(store.sessionRules.get(b.rule.id).status, 'rejected');
+    });
+
+    it('a mixed batch reports each outcome independently — one missing id does not fail the others', async () => {
+      const a = pendingProposal('Proposal E.');
+      const res = await request('POST', '/api/session-rules/bulk-decide', { decision: 'approve', ruleIds: [a.rule.id, 999999] });
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      assert.equal(res.data.approved.length, 1);
+      assert.equal(res.data.errors.length, 1);
+      assert.equal(res.data.errors[0].code, 'NOT_FOUND');
+      assert.equal(store.sessionRules.get(a.rule.id).status, 'active');
+    });
+
+    it('a rule that is not pending is reported as an error, not silently skipped or applied', async () => {
+      const { rule } = pendingProposal('Proposal F.');
+      store.sessionRules.setStatus(rule.id, 'active', { expectedContent: rule.content });
+      const res = await request('POST', '/api/session-rules/bulk-decide', { decision: 'reject', ruleIds: [rule.id] });
+      assert.equal(res.status, 200);
+      assert.equal(res.data.errors.length, 1);
+      assert.equal(res.data.errors[0].code, 'NOT_PENDING');
+      assert.equal(store.sessionRules.get(rule.id).status, 'active', 'unchanged');
+    });
+
+    it('approves against whatever text is currently stored, read fresh at decision time — never a stale snapshot', async () => {
+      const { rule } = pendingProposal('Original text.');
+      store.sessionRules.update(rule.id, { content: 'Changed text.' });
+      // Unlike the single-rule door (which takes `expectedContent` from the
+      // CALLER, so a caller holding stale text is refused with
+      // RULE_CONTENT_CHANGED), this route reads the current content itself
+      // immediately before deciding — there is no earlier-fetched snapshot
+      // that could go stale, so content drift can never refuse a bulk
+      // decision the way it can refuse the single-rule one.
+      const res = await request('POST', '/api/session-rules/bulk-decide', { decision: 'approve', ruleIds: [rule.id] });
+      assert.equal(res.status, 200);
+      assert.equal(res.data.approved.length, 1);
+      assert.equal(res.data.approved[0].content, 'Changed text.');
+    });
+
+    it('400 on a malformed body', async () => {
+      assert.equal((await request('POST', '/api/session-rules/bulk-decide', { decision: 'approve', ruleIds: [] })).status, 400);
+      assert.equal((await request('POST', '/api/session-rules/bulk-decide', { decision: 'approve' })).status, 400);
+      assert.equal((await request('POST', '/api/session-rules/bulk-decide', { ruleIds: [1] })).status, 400);
+      assert.equal((await request('POST', '/api/session-rules/bulk-decide', { decision: 'maybe', ruleIds: [1] })).status, 400);
+    });
+
+    it('an approval is refused with the delete password set and none supplied, just like the single-rule door', async () => {
+      const config = store.config.load();
+      const previous = config.deletePassword;
+      config.deletePassword = 'secret123';
+      store.config.save(config);
+      try {
+        const { rule } = pendingProposal('Proposal G.');
+        const res = await request('POST', '/api/session-rules/bulk-decide', { decision: 'approve', ruleIds: [rule.id] });
+        assert.equal(res.status, 403);
+        assert.equal(store.sessionRules.get(rule.id).status, 'proposed', 'unchanged');
+      } finally {
+        const restore = store.config.load();
+        restore.deletePassword = previous;
+        store.config.save(restore);
+      }
+    });
+
+    it('a rejection needs no password, even with one configured', async () => {
+      const config = store.config.load();
+      const previous = config.deletePassword;
+      config.deletePassword = 'secret123';
+      store.config.save(config);
+      try {
+        const { rule } = pendingProposal('Proposal H.');
+        const res = await request('POST', '/api/session-rules/bulk-decide', { decision: 'reject', ruleIds: [rule.id] });
+        assert.equal(res.status, 200, JSON.stringify(res.data));
+        assert.equal(store.sessionRules.get(rule.id).status, 'rejected');
+      } finally {
+        const restore = store.config.load();
+        restore.deletePassword = previous;
+        store.config.save(restore);
+      }
+    });
+
+    it('an approval that moves a rule into force refreshes the project\'s delivered files, same as the single-rule door', async () => {
+      const { project, rule } = pendingProposal('Delivered via bulk approval.');
+      const res = await request('POST', '/api/session-rules/bulk-decide', { decision: 'approve', ruleIds: [rule.id] });
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      const printed = execFileSync('bash', [path.join(__dirname, '..', 'data', 'hooks', 'sessionstart-rules-claude.sh'), '1'], {
+        env: { ...process.env, CLAUDE_PROJECT_DIR: project.path },
+        input: '{"source":"clear"}',
+        encoding: 'utf8'
+      });
+      const context = JSON.parse(printed).hookSpecificOutput.additionalContext;
+      assert.ok(context.includes('Delivered via bulk approval.'), 'the approved rule must be in the files a cleared session reads');
+    });
+
+    it('a non-operator caller (a bound project session) is refused — this door is operator-only, unlike the single-rule one', async () => {
+      const { project, rule } = pendingProposal('Proposal I.');
+      const bound = bindProject(project).headers;
+      const res = await sendAs(server, 'POST', '/api/session-rules/bulk-decide', { decision: 'reject', ruleIds: [rule.id] }, bound);
+      assert.equal(res.status, 403);
+      assert.equal(store.sessionRules.get(rule.id).status, 'proposed', 'unchanged');
+    });
+  });
 });
 
 describe('api/session-rules self-improvement (D1b)', () => {

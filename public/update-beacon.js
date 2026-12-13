@@ -728,6 +728,73 @@
   }
 
   /**
+   * Classify a `GET /api/system/medusa-drift` payload into the one status a
+   * Settings readout shows (#3610 Part 1) — synced, a restart pending, an
+   * update pending, unreachable, or not installed — with the running Hub's
+   * version and short commit SHA formatted once, here, so Classic Settings
+   * (`public/ui.js`) and, once Lane E's Car E2 merges, v6 `#/settings`
+   * read the identical wording from one place rather than drifting apart.
+   *
+   * Every dynamic piece (`hub.version`, `hub.gitSha`) is passed through the
+   * caller's own escaper before it reaches `detail`/`headline` — this
+   * module renders nothing itself, so it cannot choose its own escaping
+   * convention; it takes the caller's.
+   *
+   * @param {object|null} data - A medusa-drift payload (`GET
+   *   /api/system/medusa-drift`'s own shape: `hub.version`, `hub.gitSha`,
+   *   `hub.reachable`, `local.commitsBehind`, `updateAvailable`,
+   *   `hubRestartNeeded`), or null/undefined when the request itself did
+   *   not complete or the Hub was never configured.
+   * @param {(s: string) => string} esc - The caller's HTML-escaping function.
+   * @returns {{state: ('synced'|'hubRestartNeeded'|'updateAvailable'|'unreachable'|'uninstalled'),
+   *   headline: string, detail: string}}
+   */
+  function tcMedusaHubStatus(data, esc) {
+    const e = typeof esc === 'function' ? esc : (s) => String(s);
+    if (!data || !data.hub) {
+      return {
+        state: 'uninstalled',
+        headline: 'Not installed',
+        detail: 'No Medusa Hub checkout was found on this machine.'
+      };
+    }
+    const hub = data.hub;
+    const version = hub.version ? e(String(hub.version)) : 'unknown version';
+    const sha = hub.gitSha ? e(String(hub.gitSha)) : null;
+    const versionLabel = sha ? `v${version} (${sha})` : `v${version}`;
+    if (!hub.reachable) {
+      return {
+        state: 'unreachable',
+        headline: 'Unreachable',
+        detail: `Last known ${versionLabel} — the Hub did not answer.`
+      };
+    }
+    if (data.hubRestartNeeded) {
+      return {
+        state: 'hubRestartNeeded',
+        headline: 'Restart needed',
+        detail: `Running ${versionLabel} — has not restarted onto the checkout already on disk.`
+      };
+    }
+    if (data.updateAvailable) {
+      const behind = data.local && typeof data.local.commitsBehind === 'number' ? data.local.commitsBehind : null;
+      const behindText = behind !== null
+        ? `${behind} commit${behind === 1 ? '' : 's'} behind origin/main`
+        : 'behind origin/main';
+      return {
+        state: 'updateAvailable',
+        headline: 'Update available',
+        detail: `Running ${versionLabel} — ${behindText}.`
+      };
+    }
+    return {
+      state: 'synced',
+      headline: 'Synced',
+      detail: `Running ${versionLabel}.`
+    };
+  }
+
+  /**
    * Render a Medusa drift notice (#2956) into a warning chip — the same
    * shape as the auth/bind-notice chips elsewhere on this page (amber,
    * hidden until there is something to say, no dismiss control and no
@@ -918,4 +985,5 @@
   global.tcUpdateAnswerState = tcUpdateAnswerState;
   global.tcRenderMedusaDriftNotice = tcRenderMedusaDriftNotice;
   global.tcWireMedusaDriftAction = tcWireMedusaDriftAction;
+  global.tcMedusaHubStatus = tcMedusaHubStatus;
 })(typeof window !== 'undefined' ? window : globalThis);
