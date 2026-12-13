@@ -165,6 +165,19 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
       assert.ok(html.includes('older items may be missing'));
     });
 
+    it('shows the truncation notice even when every release was filtered out (#3732 PRR-A Round 2)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      const emptyTruncatedFeed = { schema: 'tc.roadmap-feed/v1', generatedAt: 1, legend: FEED_DOC.legend, truncated: { issues: true, pulls: false }, releases: [] };
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: emptyTruncatedFeed }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      assert.ok(html.includes('older items may be missing'));
+      assert.ok(html.includes('No roadmap for this fleet yet'));
+    });
+
     it('repaints an already-attached live-feed section in place once the fetch resolves (#3732 PRR-A BLOCKING 1)', async () => {
       // eslint-disable-next-line global-require
       const ui = require('../public/sprint-wave-ui.js');

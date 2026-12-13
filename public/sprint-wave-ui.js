@@ -236,9 +236,14 @@
   function _roadmapFeedBodyMarkup(feed) {
     const f = feed || {};
     const releases = Array.isArray(f.releases) ? f.releases : [];
-    if (!releases.length) return '<p class="v6-workspace-empty">No roadmap for this fleet yet.</p>';
-    const legend = _roadmapLegendMarkup(f.legend);
+    // #3732 PRR-A Round 2 (R6): the truncation notice renders even when
+    // every release got filtered out (every issue the fetch returned was
+    // cut off, or simply milestoned to nothing version-shaped) -- an
+    // operator seeing "No roadmap" must still learn the underlying fetch
+    // hit its cap, not just when SOME releases happened to survive it.
     const notice = _roadmapTruncationNoticeMarkup(f.truncated);
+    if (!releases.length) return `${notice}<p class="v6-workspace-empty">No roadmap for this fleet yet.</p>`;
+    const legend = _roadmapLegendMarkup(f.legend);
     const body = releases.map(_roadmapReleaseMarkup).join('');
     return `<div class="v6-roadmap-feed-view">${legend}${notice}${body}</div>`;
   }
