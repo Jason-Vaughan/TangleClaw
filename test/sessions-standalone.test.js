@@ -1661,7 +1661,7 @@ describe('_preseedFolderTrust (#3702)', () => {
 
   it('touches no trust store unless the project says exactly acceptFolderTrust: true', () => {
     for (const cfg of [null, {}, { acceptFolderTrust: false }, { acceptFolderTrust: 'true' }, { acceptFolderTrust: 1 }]) {
-      for (const engine of ['claude', 'codex', 'grok']) {
+      for (const engine of ['antigravity', 'claude', 'codex', 'grok']) {
         const { calls, deps } = seams({ written: true, reason: 'seeded', store: '/s' });
         assert.equal(sessions._preseedFolderTrust(project, cfg, engine, deps).reason, 'not-opted-in', `${JSON.stringify(cfg)} ${engine}`);
         assert.deepEqual(calls, { ensure: [], grok: [], audit: [] });
@@ -1669,9 +1669,10 @@ describe('_preseedFolderTrust (#3702)', () => {
     }
   });
 
-  it('seeds Claude and Codex through lib/folder-trust and records each write as launch.folder_trust_preseeded', () => {
-    for (const engine of ['claude', 'codex']) {
+  it('seeds every engine-native writer through lib/folder-trust and records each write as launch.folder_trust_preseeded', () => {
+    for (const engine of ['antigravity', 'claude', 'codex', 'grok']) {
       const { calls, deps } = seams({ written: true, reason: 'seeded', store: `/home/${engine}-store` });
+      if (engine === 'grok') delete deps.grok;
       const r = sessions._preseedFolderTrust(project, { acceptFolderTrust: true }, engine, deps);
       assert.equal(r.written, true);
       assert.deepEqual(calls.ensure, [[engine, '/repo/trust-proj']]);
@@ -1684,7 +1685,7 @@ describe('_preseedFolderTrust (#3702)', () => {
     }
   });
 
-  it('uses Grok\'s own writer, now only on the opt-in, and records a write the same way', () => {
+  it('keeps the legacy Grok boolean seam for isolated callers and records a write the same way', () => {
     const { calls, deps } = seams({ written: true });
     assert.equal(sessions._preseedFolderTrust(project, { acceptFolderTrust: true }, 'grok', deps).written, true);
     assert.deepEqual(calls.grok, ['/repo/trust-proj']);
@@ -1696,7 +1697,7 @@ describe('_preseedFolderTrust (#3702)', () => {
   it('records nothing when nothing was written (already trusted, no store, no writer for the engine)', () => {
     for (const reason of ['already-trusted', 'no-store', 'no-writer', 'entry-exists']) {
       const { calls, deps } = seams({ written: false, reason, store: null });
-      assert.equal(sessions._preseedFolderTrust(project, { acceptFolderTrust: true }, 'antigravity', deps).reason, reason);
+      assert.equal(sessions._preseedFolderTrust(project, { acceptFolderTrust: true }, 'aider', deps).reason, reason);
       assert.deepEqual(calls.audit, []);
     }
   });

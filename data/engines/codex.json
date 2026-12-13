@@ -104,12 +104,12 @@
     }
   },
   "defaults": {
-    "standard": "gpt-6-luna",
+    "standard": "gpt-5.6-sol",
     "lightweight": "gpt-5.6-sol",
     "minimum": "gpt-5.6-sol",
     "evidence": {
       "verifiedOn": null,
-      "source": "#3440: a judgment call, not a measurement — `gpt-6-luna` is this profile's newer-named offered model, `gpt-5.6-sol` the older one, with no live relative-cost/capability comparison behind the ordering. Both ids are already confirmed real and selectable (see `models.evidence.offered` above)."
+      "source": "#3672: operator-selected cost/quota default. Standard, lightweight and minimum all use `gpt-5.6-sol`; `gpt-6-luna` remains offered for explicit opt-in. Both ids are already confirmed real and selectable (see `models.evidence.offered` above)."
     }
   },
   "migrations": {},

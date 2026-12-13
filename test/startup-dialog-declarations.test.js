@@ -10,6 +10,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const startupDialog = require('../lib/startup-dialog');
+const medusaWake = require('../lib/medusa-wake');
 const store = require('../lib/store');
 const fixtures = require('./_startup-dialog-fixtures');
 const { CLAUDE, TRUST_DIALOG, at, cursorOf, served, COMPOSER, QUOTING_SESSION, DIALOGS, GLYPH, WAKE, REAL_SEAMS } = fixtures;
@@ -23,6 +24,47 @@ describe('what an engine declares (#2128)', () => {
     const entry = CLAUDE.capabilities.startupDialogs[0];
     assert.match(entry.evidence.verifiedOn, /^\d{4}-\d{2}-\d{2}$/);
     assert.match(entry.evidence.source, /2\.1\.283/, 'the evidence names the version it was captured on');
+  });
+
+  it('Grok and Antigravity declare their measured trust prompts and exact opt-in acceptance keys (#3702)', () => {
+    const dir = path.join(__dirname, '..', 'data', 'engines');
+    const cases = [
+      {
+        id: 'grok', keys: ['y'],
+        lines: ['Do you trust the contents of this directory?', 'y Yes, proceed', 'n No, quit', 'Enter or y to trust · n or Esc to quit']
+      },
+      {
+        id: 'antigravity', keys: ['Enter'],
+        lines: ['Do you trust the contents of this project?', '> Yes, I trust this folder', '  No, exit', '↑/↓ Navigate · enter Confirm']
+      }
+    ];
+    for (const c of cases) {
+      const profile = JSON.parse(fs.readFileSync(path.join(dir, `${c.id}.json`), 'utf8'));
+      const dialogs = startupDialog.declared(profile);
+      assert.equal(dialogs.length, 1, c.id);
+      assert.equal(dialogs[0].code, 'trust_required', c.id);
+      assert.deepEqual(dialogs[0].acceptKeys, c.keys, c.id);
+      assert.equal(startupDialog.classify(c.lines, dialogs, medusaWake.ENGINE_WAKE_PROFILES[c.id], null).state, 'dialog', c.id);
+      assert.equal(require('../lib/sessions')._acceptsFolderTrust(dialogs[0], { acceptFolderTrust: true }), true, c.id);
+      assert.equal(require('../lib/sessions')._acceptsFolderTrust(dialogs[0], { acceptFolderTrust: false }), false, c.id);
+    }
+  });
+
+  it('Antigravity reads its measured idle-marker row beneath the bare composer as clear (#3702)', () => {
+    const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'antigravity.json'), 'utf8'));
+    const dialogs = startupDialog.declared(profile);
+    const declaredWake = profile.capabilities.wake;
+    const wake = { ...declaredWake, promptRe: new RegExp(declaredWake.promptPattern) };
+    assert.equal(
+      startupDialog.classify(['transcript', '> ', '? for shortcuts'], dialogs, wake, null).state,
+      'clear',
+      'the measured at-rest status row is part of Antigravity\'s positive composer signature'
+    );
+    assert.notEqual(
+      startupDialog.classify(['transcript', '> ', 'an arbitrary row'], dialogs, wake, null).state,
+      'clear',
+      'text beneath a bare glyph remains unsafe unless it carries the engine\'s own measured idle marker'
+    );
   });
 
   it('an engine that declares nothing has no dialogs', () => {
