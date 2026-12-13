@@ -595,3 +595,22 @@ describe('resolveBinding — what the launch binding is worth, whoever else the 
     }
   });
 });
+
+describe('parseAuthorityGeneration (#3697) — the x-tangleclaw-authority-generation header', () => {
+  it('parses a well-formed non-negative integer string', () => {
+    assert.equal(access.parseAuthorityGeneration({ headers: { [access.AUTHORITY_GENERATION_HEADER]: '0' } }), 0);
+    assert.equal(access.parseAuthorityGeneration({ headers: { [access.AUTHORITY_GENERATION_HEADER]: '7' } }), 7);
+  });
+
+  it('returns undefined — not 0 — when the header is absent, so callers never silently compare against a wrong default', () => {
+    assert.equal(access.parseAuthorityGeneration({ headers: {} }), undefined);
+    assert.equal(access.parseAuthorityGeneration({}), undefined);
+    assert.equal(access.parseAuthorityGeneration(null), undefined);
+  });
+
+  it('refuses to parse a malformed value rather than coercing it', () => {
+    for (const raw of ['', '  ', 'seven', '-1', '1.5', '7e3', '07x']) {
+      assert.equal(access.parseAuthorityGeneration({ headers: { [access.AUTHORITY_GENERATION_HEADER]: raw } }), undefined, `raw: ${JSON.stringify(raw)}`);
+    }
+  });
+});

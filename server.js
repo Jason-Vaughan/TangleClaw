@@ -112,6 +112,7 @@ const recoveryDefault = require('./lib/recovery-default');
 const master = require('./lib/master');
 const advisor = require('./lib/advisor');
 const masterAuthority = require('./lib/master-authority');
+const tccWorkspaceMigration = require('./lib/tcc-workspace-migration');
 const sharedDocsAccess = require('./lib/shared-docs-access');
 const sharedDocRecord = require('./lib/shared-docs');
 const launchBindingGuard = require('./lib/launch-binding-guard');
@@ -1585,6 +1586,108 @@ route('POST', '/api/master/authority', (req, res, _params, body) => {
   // launched, but still touches disk and can throw when it has.
   if (next.accessLevel !== previousAccessLevel) master.applyMasterAccessLevel(next.accessLevel);
   jsonResponse(res, 200, next);
+});
+
+// GET /api/master/fleet-provisioning — Admin-PM's additive
+// fleet-provisioning capability state (#3697): whether it is enabled, and
+// the shared authority generation it is bound to (the SAME one
+// `/api/master/authority` reports — see `masterAuthority.getAuthorityState`).
+route('GET', '/api/master/fleet-provisioning', (_req, res) => {
+  jsonResponse(res, 200, masterAuthority.getAuthorityState(store.config.load()));
+});
+
+// POST /api/master/fleet-provisioning — Operator-only toggle (#3697). Body:
+// { enabled: boolean }. Scoped additive: it grants Admin-PM ONLY the narrow
+// project/relocation actions `masterAuthority.FLEET_PROVISIONING_ACTIONS`
+// lists, never the standing lifecycle authority `/api/master/authority`
+// governs, and never blanket operator mode — the Master cannot grant this
+// to itself, same as the lifecycle gate (#2132 acceptance criterion 2).
+route('POST', '/api/master/fleet-provisioning', (req, res, _params, body) => {
+  const proof = _requireOperatorWriteExcludingLaunchBinding(req, res,
+    _masterAuthorityProofOptions('change Admin-PM\'s fleet-provisioning grant'));
+  if (!proof) return;
+  if (!body || typeof body.enabled !== 'boolean') {
+    return errorResponse(res, 400, 'enabled (boolean) is required', 'BAD_REQUEST');
+  }
+  const config = store.config.load();
+  // Same reference-break reasoning as `/api/master/authority` above: avoid
+  // mutating a shared `DEFAULT_CONFIG.master` object in place.
+  if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+  let next;
+  try {
+    next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
+      enabled: body.enabled,
+      actor: proof.actor || 'operator'
+    });
+  } catch (err) {
+    if (err.code === 'AUTHORITY_BAD_REQUEST') {
+      return errorResponse(res, 400, err.message, err.code);
+    }
+    throw err;
+  }
+  store.config.save(config);
+  jsonResponse(res, 200, next);
+});
+
+// POST /api/master/workspace-relocation/plan — dry-run plan for moving one
+// or more projects' checkouts out of a TCC-protected folder (#2626, #3697
+// comment). Read-only: never touches disk, the database or config —
+// `tccWorkspaceMigration.planWorkspaceMigration` only reads. Admits the
+// operator, or Admin-PM under its fleet-provisioning grant
+// (`workspace-relocate`): planning alone is non-destructive, so it is gated
+// the same additive way as the project routes above.
+route('POST', '/api/master/workspace-relocation/plan', (req, res, _params, body) => {
+  const admission = masterProvisioningOrOperatorCaller(req, res, 'plan a workspace relocation', 'workspace-relocate');
+  if (!admission.admitted) return;
+  const home = process.env.HOME || os.homedir();
+  const plan = tccWorkspaceMigration.planWorkspaceMigration({
+    home,
+    sourceRoot: body && typeof body.sourceRoot === 'string' ? body.sourceRoot : undefined,
+    targetRoot: body && typeof body.targetRoot === 'string' ? body.targetRoot : undefined,
+    projects: store.projects.list(),
+    // `listLiveAll` is the fleet-wide "every live session across all
+    // projects" view (#347) — `{projectId}[]` is exactly the shape
+    // `planWorkspaceMigration`'s own `activeSessions` param expects.
+    activeSessions: store.sessions.listLiveAll(),
+    config: store.config.load()
+  });
+  if (admission.actor === 'master') {
+    _auditMasterProvisioningMutation('workspace-relocate-plan', admission, {
+      moves: plan.moves.length, blockers: plan.blockers.length
+    });
+  }
+  jsonResponse(res, plan.ok ? 200 : 400, plan);
+});
+
+// POST /api/master/workspace-relocation/execute — actually moves project
+// directories on disk (#2626, #3697 comment). Destructive: Operator-confirm
+// ONLY, even under Admin-PM's fleet-provisioning grant — the issue's own
+// comment names this the one action to keep Operator-only despite the rest
+// of the grant being additive ("a reasonable candidate for operator-confirm
+// ... unlike the additive project routes above"). Admin-PM may PLAN a
+// relocation through the route above; it may never EXECUTE one, so
+// `workspace-relocate-execute` is deliberately absent from
+// `masterAuthority.FLEET_PROVISIONING_ACTIONS`.
+route('POST', '/api/master/workspace-relocation/execute', (req, res, _params, body) => {
+  const proof = _requireOperatorWriteExcludingLaunchBinding(req, res,
+    _masterAuthorityProofOptions('execute a workspace relocation'));
+  if (!proof) return;
+  if (!body || !body.plan || typeof body.plan !== 'object') {
+    return errorResponse(res, 400,
+      'plan is required — call POST /api/master/workspace-relocation/plan first and pass its result back verbatim',
+      'BAD_REQUEST');
+  }
+  const result = tccWorkspaceMigration.executeWorkspaceMigration(body.plan, {
+    store, configPath: store.config.file()
+  });
+  if (!result.ok) {
+    return errorResponse(res, 409, result.error, result.rolledBack ? 'MIGRATION_ROLLED_BACK' : 'MIGRATION_FAILED');
+  }
+  store.activity.log({
+    eventType: 'workspace-relocation',
+    detail: { migrated: result.migrated, configUpdated: result.configUpdated, worktreesRepaired: result.worktreesRepaired }
+  });
+  jsonResponse(res, 200, result);
 });
 
 // POST /api/master/rules/restore-defaults — replace every master Hard rule
@@ -4717,6 +4820,81 @@ function operatorProjectCaller(req, res, action) {
 }
 
 /**
+ * The refusal message for a Master fleet-provisioning call that did not
+ * pass {@link module:lib/master-authority.evaluateFleetProvisioningCall}
+ * (#3697) — distinct from the generic operator-only message, since it names
+ * the actual reason (not enabled, bad token, stale generation) rather than
+ * telling Admin-PM it is categorically excluded, the way a plain
+ * `OPERATOR_ONLY` refusal would.
+ * @param {string} action - Completes "Only the operator can …".
+ * @param {{code: string}} verdict - From `evaluateFleetProvisioningCall`.
+ * @returns {string}
+ */
+function _masterProvisioningRefusalMessage(action, verdict) {
+  if (verdict.code === 'FLEET_PROVISIONING_DISABLED') {
+    return `Only the operator can ${action}; Admin-PM's fleet-provisioning grant is not enabled for this `
+      + 'install. Ask the operator to enable it (POST /api/master/fleet-provisioning), or make this change '
+      + 'from the dashboard.';
+  }
+  return `Only the operator can ${action}; Admin-PM's fleet-provisioning call was refused (${verdict.code}).`;
+}
+
+/**
+ * Admit the operator OR — for the narrow additive actions Admin-PM's
+ * fleet-provisioning grant covers (#3697) — a verified Master call, to a
+ * project route that would otherwise be operator-only. A Master caller
+ * whose token, generation, or capability check fails falls through to
+ * exactly the refusal `operatorProjectCaller` would give anyone else —
+ * never a looser one — with the specific reason named instead of a bare
+ * "operator only."
+ * @param {http.IncomingMessage} req - The request
+ * @param {http.ServerResponse} res - The response, written only on refusal
+ * @param {string} action - What the route does, completing "Only the operator can …"
+ * @param {string} fleetProvisioningAction - One of `masterAuthority.FLEET_PROVISIONING_ACTIONS`.
+ * @returns {{admitted: boolean, actor?: ('operator'|'master'), generation?: (number|null)}}
+ */
+function masterProvisioningOrOperatorCaller(req, res, action, fleetProvisioningAction) {
+  const access = sharedDocsAccess.resolveAccess(req);
+  if (access.kind === sharedDocsAccess.KINDS.MASTER) {
+    const config = store.config.load();
+    const verdict = masterAuthority.evaluateFleetProvisioningCall(config, {
+      headers: req.headers,
+      action: fleetProvisioningAction,
+      expectedGeneration: sharedDocsAccess.parseAuthorityGeneration(req)
+    });
+    if (verdict.allowed) {
+      return { admitted: true, actor: 'master', generation: verdict.generation };
+    }
+    log.warn('Admin-PM fleet-provisioning call refused', { action: fleetProvisioningAction, code: verdict.code, status: verdict.status });
+    errorResponse(res, verdict.status, _masterProvisioningRefusalMessage(action, verdict), verdict.code);
+    return { admitted: false };
+  }
+  const refusal = sharedDocsAccess.projectRefusalFor(access, sharedDocsAccess.NEEDS.OPERATOR, action);
+  if (!refusal) return { admitted: true, actor: 'operator', generation: null };
+  _refuseProjectWrite(req, res, refusal, _callerLogFields(req, access));
+  return { admitted: false };
+}
+
+/**
+ * Audit a Master fleet-provisioning mutation that actually succeeded
+ * (#3697's "Log every Master-token admin mutation in `activity` with
+ * `actor: 'master'` and `authorityGeneration`") — called only when
+ * {@link masterProvisioningOrOperatorCaller} admitted the call AS Master
+ * (`admission.actor === 'master'`); a no-op for an operator-admitted call,
+ * since that is not a new authority this grant creates.
+ * @param {string} action - The fleet-provisioning action, matching `evaluateFleetProvisioningCall`'s own.
+ * @param {{generation: (number|null)}} admission - From `masterProvisioningOrOperatorCaller`.
+ * @param {object} [detail] - Extra fields to log (e.g. the project name).
+ * @returns {void}
+ */
+function _auditMasterProvisioningMutation(action, admission, detail = {}) {
+  store.activity.log({
+    eventType: 'master.fleet-provisioning-mutation',
+    detail: { action, actor: 'master', authorityGeneration: admission.generation, ...detail }
+  });
+}
+
+/**
  * Admit the operator, or a session bound to the named project, to a route
  * that changes one project (#1752). The whole check is one call so no route
  * can do half of it: a binding refusal before any lookup; then the lookup,
@@ -5115,8 +5293,11 @@ route('POST', '/api/projects/:project/stranded-wraps/open-pr', async (req, res, 
 
 // POST /api/projects
 route('POST', '/api/projects', (req, res, _params, body) => {
-  // Creating a project scaffolds a directory and registers it: the operator's (#1752).
-  if (!operatorProjectCaller(req, res, 'create a project')) return;
+  // Creating a project scaffolds a directory and registers it: the operator's
+  // (#1752), or — additively (#3697) — Admin-PM under its scoped
+  // fleet-provisioning grant.
+  const admission = masterProvisioningOrOperatorCaller(req, res, 'create a project', 'project-create');
+  if (!admission.admitted) return;
   if (!body || !body.name) {
     return errorResponse(res, 400, 'name is required', 'BAD_REQUEST');
   }
@@ -5125,6 +5306,10 @@ route('POST', '/api/projects', (req, res, _params, body) => {
   if (!result.project) {
     const code = result.errors[0] && result.errors[0].includes('already exists') ? 'CONFLICT' : 'BAD_REQUEST';
     return errorResponse(res, code === 'CONFLICT' ? 409 : 400, result.errors[0], code);
+  }
+
+  if (admission.actor === 'master') {
+    _auditMasterProvisioningMutation('project-create', admission, { project: result.project.name });
   }
 
   const response = {
@@ -5146,7 +5331,9 @@ route('POST', '/api/projects', (req, res, _params, body) => {
 
 // POST /api/projects/import — Register existing project directories
 route('POST', '/api/projects/import', (req, res, _params, body) => {
-  if (!operatorProjectCaller(req, res, 'import projects')) return;
+  // Additive #3697: Admin-PM may import under its fleet-provisioning grant.
+  const importAdmission = masterProvisioningOrOperatorCaller(req, res, 'import projects', 'project-import');
+  if (!importAdmission.admitted) return;
   if (!body || !Array.isArray(body.names) || body.names.length === 0) {
     return errorResponse(res, 400, 'names array is required', 'BAD_REQUEST');
   }
@@ -5242,6 +5429,9 @@ route('POST', '/api/projects/import', (req, res, _params, body) => {
   if (warnings.length > 0) {
     log.warn('Project import completed with skips', { imported: imported.length, count: warnings.length, warnings });
   }
+  if (importAdmission.actor === 'master') {
+    _auditMasterProvisioningMutation('project-import', importAdmission, { imported });
+  }
   jsonResponse(res, 200, { imported, warnings });
 });
 
@@ -5250,7 +5440,14 @@ route('DELETE', '/api/projects/:name', async (req, res, params, body) => {
   // Operator identity first, whatever the password says: an install that never
   // set one used to answer every caller here, `rm -rf` included (#1746). A set
   // password stays a second key on top.
-  if (!operatorProjectCaller(req, res, 'delete a project')) return;
+  const deleteFiles = body && body.deleteFiles === true;
+  // #3697 Hard Exclusion: a true `rm -rf` on disk (`deleteFiles: true`) stays
+  // strictly Operator-only, whatever Admin-PM's fleet-provisioning grant
+  // says — only a non-destructive UNREGISTER is additive here.
+  const deleteAdmission = deleteFiles
+    ? (operatorProjectCaller(req, res, 'delete a project and its files') ? { admitted: true, actor: 'operator' } : { admitted: false })
+    : masterProvisioningOrOperatorCaller(req, res, 'unregister a project', 'project-unregister');
+  if (!deleteAdmission.admitted) return;
   const passwordCheck = projects.checkDeletePassword(body ? body.password : undefined);
   if (!passwordCheck.allowed) {
     return errorResponse(res, 403, passwordCheck.error, 'FORBIDDEN');
@@ -5261,11 +5458,14 @@ route('DELETE', '/api/projects/:name', async (req, res, params, body) => {
     return errorResponse(res, 404, `Project "${params.name}" not found`, 'NOT_FOUND');
   }
 
-  const deleteFiles = body && body.deleteFiles === true;
   const result = projects.deleteProject(params.name, { deleteFiles });
 
   if (!result.success) {
     return errorResponse(res, 500, result.errors[0] || 'Delete failed', 'INTERNAL_ERROR');
+  }
+
+  if (deleteAdmission.actor === 'master') {
+    _auditMasterProvisioningMutation('project-unregister', deleteAdmission, { project: params.name });
   }
 
   jsonResponse(res, 200, {
@@ -5277,12 +5477,17 @@ route('DELETE', '/api/projects/:name', async (req, res, params, body) => {
 
 // POST /api/projects/:name/archive — Archive (deactivate) a project
 route('POST', '/api/projects/:name/archive', (req, res, params) => {
-  if (!operatorProjectCaller(req, res, 'archive a project')) return;
+  // Additive #3697: Admin-PM may archive under its fleet-provisioning grant.
+  const archiveAdmission = masterProvisioningOrOperatorCaller(req, res, 'archive a project', 'project-archive');
+  if (!archiveAdmission.admitted) return;
   const result = projects.archiveProject(params.name);
   if (!result.success) {
     const firstError = result.errors[0];
     const status = firstError.includes('not found') ? 404 : 400;
     return errorResponse(res, status, firstError, firstError.includes('not found') ? 'NOT_FOUND' : 'BAD_REQUEST');
+  }
+  if (archiveAdmission.actor === 'master') {
+    _auditMasterProvisioningMutation('project-archive', archiveAdmission, { project: params.name });
   }
   jsonResponse(res, 200, { ok: true, name: params.name });
 });
@@ -5346,6 +5551,21 @@ route('POST', '/api/projects/:name/migrate-to-plugin', async (req, res, params) 
 // its own delegated lane).
 const COORDINATOR_RECONFIGURE_ALLOWLIST = Object.freeze(['engine', 'model', 'effort', 'defaultLaunchMode']);
 
+/**
+ * The exact fields Admin-PM's additive fleet-provisioning grant (#3697) may
+ * PATCH on a project it does not own — "engine, Medusa toggles, tags,
+ * launchMode" per the issue's own wording, never a field that moves
+ * identity (`name`) or a session's own launch-recovery gate. A route-local
+ * allowlist, same shape and same reasoning as
+ * `COORDINATOR_RECONFIGURE_ALLOWLIST` above, enforced the same way:
+ * ATOMICALLY, the whole request refused the moment even one field outside
+ * it is present.
+ * @type {ReadonlyArray<string>}
+ */
+const MASTER_PROVISIONING_PATCH_ALLOWLIST = Object.freeze([
+  'engine', 'medusaEnabled', 'medusaWake', 'tags', 'defaultLaunchMode', 'showLaunchModePicker'
+]);
+
 route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   // A project's own session may change its settings; only the operator may
   // change another project's, rename one (#1752), or choose its launch recovery
@@ -5365,6 +5585,10 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   let admitted;
   let coordinatorReconfigure = false;
   let auditCoordinatorProjectId = null;
+  // #3697 — set only when Admin-PM's fleet-provisioning grant admitted this
+  // call; drives the audit log below, same pattern as `coordinatorReconfigure`.
+  let masterProvisioning = false;
+  let masterProvisioningGeneration = null;
   if (renaming) {
     admitted = operatorProjectCaller(req, res, 'rename a project');
   } else if (choosingRecoveryMode) {
@@ -5403,6 +5627,18 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
       }
       coordinatorOrDelegate = fleetCoordinator || delegatedLifecycle;
     }
+    // #3697 — computed alongside `coordinatorOrDelegate` above, same
+    // reasoning: only treat this as a fleet-provisioning PATCH attempt at
+    // all when the body is actually within the safe allowlist, checked
+    // BEFORE evaluating the capability below — a field #3697 was never
+    // going to cover falls straight through to `ownProjectCaller`'s plain
+    // PROJECT_READ_ONLY refusal, rather than a confusing
+    // capability-specific code for a request that could never have
+    // qualified in the first place.
+    const masterPatchBodyKeys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : [];
+    const masterPatchWithinAllowlist = access.kind === sharedDocsAccess.KINDS.MASTER && targetProject
+      && masterPatchBodyKeys.length > 0
+      && masterPatchBodyKeys.every((k) => MASTER_PROVISIONING_PATCH_ALLOWLIST.includes(k));
     if (coordinatorOrDelegate) {
       const bodyKeys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : [];
       const withinCoordinatorAllowlist = bodyKeys.length > 0
@@ -5416,6 +5652,20 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
       admitted = targetProject;
       coordinatorReconfigure = true;
       auditCoordinatorProjectId = access.projectId;
+    } else if (masterPatchWithinAllowlist) {
+      const masterConfig = store.config.load();
+      const verdict = masterAuthority.evaluateFleetProvisioningCall(masterConfig, {
+        headers: req.headers,
+        action: 'project-patch-safe',
+        expectedGeneration: sharedDocsAccess.parseAuthorityGeneration(req)
+      });
+      if (!verdict.allowed) {
+        log.warn('Admin-PM fleet-provisioning PATCH refused', { project: params.name, code: verdict.code, status: verdict.status });
+        return errorResponse(res, verdict.status, _masterProvisioningRefusalMessage('change a project\'s settings', verdict), verdict.code);
+      }
+      admitted = targetProject;
+      masterProvisioning = true;
+      masterProvisioningGeneration = verdict.generation;
     } else {
       admitted = ownProjectCaller(req, res, params.name, projects.getProjectRow);
     }
@@ -5580,6 +5830,12 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
         to: result.project.defaultLaunchMode
       }
     });
+  }
+  // #3697 — same reasoning, for an Admin-PM-admitted safe-field PATCH.
+  if (masterProvisioning) {
+    _auditMasterProvisioningMutation('project-patch-safe',
+      { actor: 'master', generation: masterProvisioningGeneration },
+      { project: result.project.name, fields: Object.keys(body || {}) });
   }
 
   jsonResponse(res, 200, response);
