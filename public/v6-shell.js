@@ -511,6 +511,25 @@
     const rename = options.rename || {};
     // #3464: a fleet's real group, or null; no gear without the resolver.
     const fleetGroupOf = (fleet) => (typeof options.fleetGroup === 'function' ? options.fleetGroup(fleet) : null);
+    // #3704: a fleet (or project) with a running member draws its name in
+    // live green, with a hover summary of who is running — readable even
+    // with every row folded. Same "running" reading as the member rows'
+    // own live state (`memberIndicators#sessionActive`).
+    const liveNameAttrs = (members) => {
+      const seated = members.filter((m) => m.seatId);
+      const running = seated.filter((m) => {
+        const info = typeof options.memberInfo === 'function' ? options.memberInfo(m.seatId) : null;
+        return Boolean(info && info.sessionActive);
+      });
+      const summary = fleetLiveSummary(running.map((m) => m.role), seated.length);
+      // The green and the hover title are visual only; `sr` says it in the
+      // link's own accessible name, for a screen reader or no pointer.
+      return summary ? {
+        cls: ' is-live',
+        title: ` title="${escapeHtml(summary)}"`,
+        sr: `<span class="sr-only"> (${escapeHtml(`${running.length} of ${seated.length} running`)})</span>`
+      } : { cls: '', title: '', sr: '' };
+    };
     const list = Array.isArray(tree) ? tree : [];
     const items = list.map((project, pi) => {
       const projectActive = activeProjectId === String(project.id);
@@ -582,6 +601,8 @@
       // it shows its own Start action (`info.state !== 'live'`) — a
       // member with no known info (no matching project row yet) counts as
       // offline, same default `memberItemsFor` already uses for `canStart`.
+      // #3705: drawn AFTER the ⚙ gear in every row, so it is the one item a
+      // narrow row wraps onto its own line (public/style.css).
       const fleetStartButtonMarkup = (fleet, fleetKey, btnIdSuffix) => {
         const seated = fleet.members.filter((m) => m.seatId);
         if (!seated.length) return '';
@@ -604,10 +625,11 @@
           const fleetToggle = fleet.members.length
             ? treeToggleMarkup(`v6TreeToggle-f${pi}-${fi}`, fleetNodeKey(project, fleet), fleet.displayName, fleetFolded)
             : '';
+          const fleetLive = liveNameAttrs(fleet.members);
           return `<li>
-            <div class="v6-tree-row">${fleetToggle}<a class="v6-shell-fleet${fleetActive ? ' is-active' : ''}" id="v6TreeLink-f${pi}-${fi}"
+            <div class="v6-tree-row">${fleetToggle}<a class="v6-shell-fleet${fleetActive ? ' is-active' : ''}${fleetLive.cls}" id="v6TreeLink-f${pi}-${fi}"${fleetLive.title}
                aria-current="${fleetActive ? 'page' : 'false'}"
-               href="${escapeHtml(fleetHash)}" data-route="${escapeHtml(fleetHash)}">${escapeHtml(fleet.displayName)}</a>${fleetStartButtonMarkup(fleet, fleetNodeKey(project, fleet), `f${pi}-${fi}`)}${fleetSettingsButtonMarkup(fleetGroupOf(fleet), `f${pi}-${fi}`)}</div>
+               href="${escapeHtml(fleetHash)}" data-route="${escapeHtml(fleetHash)}">${escapeHtml(fleet.displayName)}${fleetLive.sr}</a>${fleetSettingsButtonMarkup(fleetGroupOf(fleet), `f${pi}-${fi}`)}${fleetStartButtonMarkup(fleet, fleetNodeKey(project, fleet), `f${pi}-${fi}`)}</div>
             ${memberItems ? `<ul class="v6-shell-members">${memberItems}</ul>` : ''}
           </li>`;
         }).join(''));
@@ -632,11 +654,13 @@
         : '';
       // #3464: the same flattened case has nowhere else for the fleet's ⚙ either.
       const flattenedSettingsButton = isFleet && flattenFleet ? fleetSettingsButtonMarkup(fleetGroupOf(project.fleets[0]), `p${pi}`) : '';
+      // #3704: the catch-all Workspace Projects bucket is not a fleet, so it never goes green.
+      const projectLive = isFleet ? liveNameAttrs(project.fleets.flatMap((f) => f.members)) : { cls: '', title: '', sr: '' };
       const projectRow = rename.key === projectKey
         ? sidebarRenameControlMarkup(projectKey, project.displayName, `p${pi}`, rename)
-        : `${projectToggle}<a class="v6-shell-project${projectActive ? ' is-active' : ''}" id="v6TreeLink-p${pi}" data-rename-dblclick="${isFleet ? escapeHtml(projectKey) : ''}"
+        : `${projectToggle}<a class="v6-shell-project${projectActive ? ' is-active' : ''}${projectLive.cls}" id="v6TreeLink-p${pi}"${projectLive.title} data-rename-dblclick="${isFleet ? escapeHtml(projectKey) : ''}"
            aria-current="${projectActive ? 'page' : 'false'}"
-           href="${escapeHtml(projectHash)}" data-route="${escapeHtml(projectHash)}">${escapeHtml(project.displayName)}</a>${isFleet ? sidebarRenameControlMarkup(projectKey, project.displayName, `p${pi}`, rename) : ''}${flattenedStartButton}${flattenedSettingsButton}`;
+           href="${escapeHtml(projectHash)}" data-route="${escapeHtml(projectHash)}">${escapeHtml(project.displayName)}${projectLive.sr}</a>${isFleet ? sidebarRenameControlMarkup(projectKey, project.displayName, `p${pi}`, rename) : ''}${flattenedSettingsButton}${flattenedStartButton}`;
       return `<li>
         <div class="v6-tree-row">${projectRow}</div>
         ${fleetItems ? `<ul class="${flattenFleet ? 'v6-shell-members' : 'v6-shell-fleets'}">${fleetItems}</ul>` : ''}
@@ -796,15 +820,52 @@
   }
 
   /**
+   * Whether a project row has a live session (#3704) — the one reading
+   * `memberIndicators` and the sidebar's Active Fleets filter share. #3405:
+   * `session.active === null` is a single timed-out tmux poll, not evidence
+   * the session stopped, so it counts as live.
+   * @param {{session?: {active?: *}|null}|null|undefined} row
+   * @returns {boolean}
+   */
+  function rowSessionLive(row) {
+    const s = row && row.session;
+    return Boolean(s && (s.active === true || s.active === null));
+  }
+
+  /** The fleet picker's value for "Active Fleets (1+ running)" (#3704); never a logical project id. */
+  const ACTIVE_FLEETS_VALUE = '__active__';
+
+  /** How many running members a fleet's hover summary names before "+N more" (#3704). */
+  const FLEET_LIVE_SUMMARY_NAMES = 8;
+
+  /**
+   * A fleet's live-activity summary for its sidebar name's hover title
+   * (#3704), e.g. "2 of 7 running: TC-Lane-PM, TC-Lane-Arc".
+   * @param {string[]} runningNames - The running members' names, in tree order.
+   * @param {number} seatedCount - How many members have a seat.
+   * @returns {string} '' when nothing is running.
+   */
+  function fleetLiveSummary(runningNames, seatedCount) {
+    const names = Array.isArray(runningNames) ? runningNames : [];
+    if (!names.length) return '';
+    const shown = names.slice(0, FLEET_LIVE_SUMMARY_NAMES).join(', ');
+    const more = names.length > FLEET_LIVE_SUMMARY_NAMES ? `, +${names.length - FLEET_LIVE_SUMMARY_NAMES} more` : '';
+    return `${names.length} of ${seatedCount} running: ${shown}${more}`;
+  }
+
+  /**
    * The sidebar tree as the operator's filters leave it (#3046). Text
    * matching a project or fleet name keeps all of its members; otherwise it
    * keeps the members whose name matches. An engine keeps the members whose
    * project row runs it (a member with no row cannot be shown to run it). A
-   * non-empty group set keeps only those logical projects. A fleet or
-   * project left with no members is dropped. Pure.
+   * non-empty group set keeps only those logical projects. `activeOnly`
+   * (#3704, the picker's "Active Fleets (1+ running)") keeps only the
+   * logical projects with at least one member whose row has a live session
+   * — every member of such a fleet, running or not. A fleet or project left
+   * with no members is dropped. Pure.
    * @param {ReturnType<typeof buildHierarchyTree>} tree
-   * @param {{text?: string, engine?: string, groups?: Iterable<string>}} filters
-   * @param {Map<string, {engine?: {id?: string}|null}>} projectsById - Project rows keyed by id.
+   * @param {{text?: string, engine?: string, groups?: Iterable<string>, activeOnly?: boolean}} filters
+   * @param {Map<string, {engine?: {id?: string}|null, session?: object|null}>} projectsById - Project rows keyed by id.
    * @returns {ReturnType<typeof buildHierarchyTree>}
    */
   function filterTree(tree, filters, projectsById) {
@@ -818,8 +879,11 @@
       const row = rows.get(String(m.seatId));
       return Boolean(row && row.engine && row.engine.id === engine);
     };
+    const anyRunning = (project) => project.fleets.some((fleet) => fleet.members.some((m) => (
+      m.seatId && rowSessionLive(rows.get(String(m.seatId))))));
     return (Array.isArray(tree) ? tree : [])
       .filter((project) => !groups.size || groups.has(String(project.id)))
+      .filter((project) => !f.activeOnly || anyRunning(project))
       .map((project) => {
         const projectHit = !text || has(project.displayName);
         const fleets = project.fleets.map((fleet) => {
@@ -830,6 +894,19 @@
         return Object.assign({}, project, { fleets });
       })
       .filter((project) => project.fleets.length);
+  }
+
+  /**
+   * A data tab's neutral state on a route that names a project none of the
+   * loaded projects resolves to (#3730): guidance, the same empty-state
+   * class the Docs and Charter tabs use, never an error.
+   * @param {string} mode - A workspace mode key.
+   * @returns {string} HTML.
+   */
+  function workspaceNoProjectMarkup(mode) {
+    const entry = WORKSPACE_MODES.find((m) => m.key === mode);
+    const label = entry ? entry.label : 'workspace';
+    return `<p class="v6-workspace-empty">Open a project to see its ${escapeHtml(label)}.</p>`;
   }
 
   /** The workspace modes (#3086): the main view's tabs, in order. */
@@ -1961,8 +2038,11 @@
    * of several fleets (the old Multi mode, or the additive API) shows as
    * such rather than as "All Fleets", and so does one that names a fleet no
    * longer there.
+   * #3704: "Active Fleets (1+ running)" sits right under All Fleets (and any
+   * placeholder), above the fleets themselves, and is
+   * the selected option while `activeOnly` is on and no fleet is picked.
    * @param {{tree: ReturnType<typeof buildHierarchyTree>, engines: string[], text: string,
-   *   engine: string, groups: Set<string>, searchOpen: boolean}} view
+   *   engine: string, groups: Set<string>, searchOpen: boolean, activeOnly?: boolean}} view
    * @returns {string} HTML.
    */
   function filterControlsMarkup(view) {
@@ -1979,8 +2059,10 @@
       placeholder = known.length > 1 ? `Several fleets (${known.length})`
         : (view.tree.length ? 'Fleet not found' : 'Loading fleets…');
     }
-    const fleetOptions = [`<option value=""${view.groups.size ? '' : ' selected'}>All Fleets</option>`]
+    const activeOnly = Boolean(view.activeOnly) && !view.groups.size;
+    const fleetOptions = [`<option value=""${view.groups.size || activeOnly ? '' : ' selected'}>All Fleets</option>`]
       .concat(placeholder ? [`<option value="" disabled selected>${placeholder}</option>`] : [])
+      .concat([`<option value="${ACTIVE_FLEETS_VALUE}"${activeOnly ? ' selected' : ''}>Active Fleets (1+ running)</option>`])
       .concat(view.tree.map((project) => (
         `<option value="${escapeHtml(project.id)}"${String(project.id) === one ? ' selected' : ''}>${escapeHtml(project.displayName)}</option>`
       ))).join('');
@@ -3650,9 +3732,8 @@
           <h3 class="v6-chat-switchboard-title">Switchboard &amp; Medusa traffic</h3>
           <ol id="v6ChatSwitchboard" class="v6-chat-switchboard-list" tabindex="-1">${switchboardMarkup(switchboardItems(v.events, live))}</ol>
         </section>
-        <pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0"${chat.hoodInteractive ? ' style="border:2px solid #9CF732;"' : ''}>${
-          chat.hoodInteractive ? '<span id="v6ChatHoodLiveIndicator" style="color:#9CF732;display:block;">LIVE CLI — Type directly into pane</span>' : ''
-        }${chatPeekMarkup(chat.peek, { hideTraffic: chat.hideHoodTraffic !== false })}</pre>
+        ${chat.hoodInteractive ? hoodLiveTerminalMarkup(name) : ''}
+        <pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0"${chat.hoodInteractive ? ' hidden' : ''}>${chatPeekMarkup(chat.peek, { hideTraffic: chat.hideHoodTraffic !== false })}</pre>
         ${chatPaneResizerMarkup('v6ChatHoodResizeBottom', 'hood-bottom', 'bottom', 'Resize Under the Hood (bottom)')}
       </details>
       ${centralFullScreen ? '' : waitingOnMarkup(waitingModel, chat.collapsedWaitingOn)}
@@ -7224,7 +7305,7 @@
     // live (with its own flagged attention reason below) keeps a fleet row
     // from flashing offline, or showing "▶ Start Fleet" on a session that
     // is really still running, over one slow poll.
-    const live = Boolean(s && (s.active === true || s.active === null));
+    const live = rowSessionLive(r);
     const sh = r.sessionHealth || null;
     // The session's status column only ever says 'active' while it is live;
     // starting and wrapping are their own fields (lib/projects.js
@@ -7610,38 +7691,32 @@
   }
 
   /**
-   * The exact raw tmux key names Under the Hood's Interactive CLI Mode
-   * sends straight to the pane (#3135) — the backend's own
-   * `POST .../command` route (`{ rawKey }`, Car V651-W1-B) accepts only
-   * these, each delegated to `tmux.sendRawKey`.
+   * The ttyd terminal URL for one session's tmux pane — the same stable
+   * per-project URL Classic's session terminal loads (`public/session.js`).
+   * @param {string} sessionName - The project/session name.
+   * @returns {string}
    */
-  const HOOD_NAV_RAW_KEYS = Object.freeze({
-    ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Tab: 'Tab', Escape: 'Escape'
-  });
+  function hoodTerminalUrl(sessionName) {
+    return `/terminal/?arg=${encodeURIComponent(String(sessionName || ''))}`;
+  }
 
   /**
-   * What one keystroke does in Under the Hood's Interactive CLI Mode
-   * (#3135): a navigation or control key sends a raw tmux key straight to
-   * the pane; a plain printable character is held until Enter sends it,
-   * AS LITERAL TEXT, with Enter — the one-paste shape the chat composer's
-   * own send already uses, since the backend's text route pastes a whole
-   * buffer at once, never one keystroke at a time.
-   * @param {{key?: string, ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean}|null} evt
-   * @param {string} buffered - What Interactive Mode has typed but not sent yet.
-   * @returns {{type: 'rawKey', value: string}|{type: 'send', text: string}|
-   *   {type: 'buffer', text: string}|null} `null` for a key this mode leaves alone
-   *   (so the browser's own default — e.g. a real modifier chord it does not name — still runs).
+   * Under the Hood's Interactive CLI bar and terminal slot (#3699): a clear
+   * LIVE indicator, an unmistakable Exit control, and the empty slot the
+   * shell mounts a real ttyd terminal into. The slot is drawn empty on
+   * purpose — the terminal iframe is kept OUT of this markup and carried
+   * across redraws by the shell (see `syncHoodTerminal`), so a redraw never
+   * reloads it, drops its websocket or steals its focus.
+   * @param {string} name - The chat target's project name.
+   * @returns {string} HTML.
    */
-  function hoodKeyAction(evt, buffered) {
-    if (!evt || typeof evt.key !== 'string') return null;
-    const held = typeof buffered === 'string' ? buffered : '';
-    if ((evt.ctrlKey || evt.metaKey) && evt.key.length === 1 && evt.key.toLowerCase() === 'c') return { type: 'rawKey', value: 'C-c' };
-    if (evt.ctrlKey || evt.metaKey || evt.altKey) return null;
-    if (evt.key === 'Backspace') return held ? { type: 'buffer', text: held.slice(0, -1) } : { type: 'rawKey', value: 'BSpace' };
-    if (evt.key === 'Enter') return held ? { type: 'send', text: held } : { type: 'rawKey', value: 'Enter' };
-    if (Object.prototype.hasOwnProperty.call(HOOD_NAV_RAW_KEYS, evt.key)) return { type: 'rawKey', value: HOOD_NAV_RAW_KEYS[evt.key] };
-    if (evt.key.length === 1) return { type: 'buffer', text: `${held}${evt.key}` };
-    return null;
+  function hoodLiveTerminalMarkup(name) {
+    return `<div id="v6ChatHoodLiveBar" class="v6-chat-hood-live-bar" role="group" aria-label="Interactive CLI">
+          <span id="v6ChatHoodLiveIndicator" class="v6-chat-hood-live-indicator">LIVE CLI — typing goes straight to ${escapeHtml(name)}'s terminal</span>
+          <button type="button" id="v6ChatHoodExit" class="btn btn-secondary btn-small v6-chat-hood-exit"
+            aria-label="Exit Interactive CLI and return to Under the Hood">✕ Exit Interactive CLI</button>
+        </div>
+        <div id="v6ChatHoodTerminalSlot" class="v6-chat-hood-terminal"></div>`;
   }
 
   /**
@@ -10177,7 +10252,22 @@
       // Projects have not loaded yet for a route that names one: wait for
       // `refreshOpenWorkspacePanel` (fired once `loadConversation`/
       // `loadRouteDetail` resolves) rather than firing an unscoped read now.
-      if (!activeProject && route0 && (route0.view === 'project' || route0.view === 'fleet' || route0.view === 'conversation')) return;
+      // #3730: once they HAVE loaded, a route that still resolves to no
+      // project (a fleet root with no delegate) never will, so every tab
+      // ends in a neutral "open a project" state instead of "Loading…"
+      // forever: the Docs tab through its own, every other tab here —
+      // never an unscoped read, which would show TangleClaw's own sprint
+      // data (#3345).
+      const routeNamesProject = Boolean(route0
+        && (route0.view === 'project' || route0.view === 'fleet' || route0.view === 'conversation'));
+      if (!activeProject && routeNamesProject) {
+        if (!projects) return;
+        if (mode !== 'docs') {
+          workspacePanelGenByMode.set(mode, (workspacePanelGenByMode.get(mode) || 0) + 1);
+          if (sh0 && typeof sh0.setWorkspacePanel === 'function') sh0.setWorkspacePanel(mode, workspaceNoProjectMarkup(mode));
+          return;
+        }
+      }
       const gen = (workspacePanelGenByMode.get(mode) || 0) + 1;
       workspacePanelGenByMode.set(mode, gen);
       // #3580: the SSOT Docs tab has its own, entirely different read (the
@@ -10603,6 +10693,10 @@
         shell.setDetail(route.view === 'conversation'
           ? { kind: 'conversation', view: { project: null } }
           : null);
+        // #3730: no conversation will load to refresh a data tab the route
+        // opened on (a cold `?tab=docs` deep link waited for exactly that,
+        // forever) — refresh it here, now that projects have loaded.
+        refreshOpenWorkspacePanel(mine);
         return;
       }
       shell.setDetail({ kind: 'loading', label: 'Loading chat' });
@@ -11776,15 +11870,11 @@
    *   onHistoryOpenSession?: (pick: {member: string, sid: string, q: string, kind: string}) => void,
    *   onViewOfflineHistory?: (projectName: string) => void,
    *   onReturnToStartCard?: (projectName: string) => void,
-   *   onHoodCommand?: (name: string, body: {command: string, enter: true}|{rawKey: string}) => void,
    *   now?: () => number, setInterval?: (fn: Function, ms: number) => *, clearInterval?: (id: *) => void,
-   *   requestAnimationFrame?: (fn: Function) => *, fetch?: Function}} opts - `onHoodCommand` is
-   *   Under the Hood's Interactive CLI Mode (#3135): literal typed text (with Enter) or one of the
-   *   named raw tmux keys, POSTed to `/api/sessions/:project/command` the same shape either way —
-   *   the page wires it directly, same as `onRenameProject` above, not through `onSendChat` (which
-   *   records a conversation message; typing into the live pane is not that). Until the page wires
-   *   it (planned for Wave 2), its fallback reuses `onSendChat` for literal text and a direct
-   *   `fetch` (this option, or the page's own) for a raw key — see `sendHoodCommand`. `storage`
+   *   requestAnimationFrame?: (fn: Function) => *, fetch?: Function}} opts - Under the Hood's
+   *   Interactive CLI (#3699) needs no callback: it mounts the session's own ttyd terminal, which
+   *   talks to the pane over ttyd's websocket, so every keystroke, TUI menu and Ctrl+C reaches it
+   *   exactly as in Classic's session terminal. `storage`
    *   remembers the sidebar layout (#3046); defaults to the page's `localStorage`,
    *   and `null` keeps it for this page only. `sessionStorage` is the #3204 tab-scoped
    *   equivalent, for the fleet filter specifically; defaults to the page's own
@@ -11845,7 +11935,7 @@
     // Fleet lifecycle audit section. Owned entirely here rather than by
     // `createLiveController` -- a plain operator-only GET with no mutation
     // and no state any other view shares -- the same `options.fetch`
-    // fallback seam {@link sendGateKey}/{@link sendHoodCommand} already use
+    // fallback seam {@link sendGateKey} already uses
     // for a feature `public/ui.js` has not wired a dedicated callback for.
     // `lifecycleAuditGen` is bumped on every fresh Overview entry and every
     // Refresh click; a response whose generation has been superseded by a
@@ -11899,6 +11989,9 @@
     let filterText = '';
     let filterEngine = '';
     let selectedGroups = new Set(tabPrefs.get('tc_v6_selected_groups', [], isStringArray));
+    // #3704: the picker's "Active Fleets (1+ running)" — tab-scoped like the
+    // fleet selection it stands in for, and off whenever a fleet is picked.
+    let activeFleetsOnly = tabPrefs.get('tc_v6_active_fleets_only', false, (x) => typeof x === 'boolean');
     // #3068: whether the search and engine filters show. They can only be
     // set while it is open, and closing clears them, so a filter in force is
     // never out of sight.
@@ -11917,12 +12010,13 @@
     let chatHoodOpen = prefs.get('tc_v6_chat_under_hood_open', false, isBoolean);
     // #3135: Under the Hood's own Full-Screen toggle and Interactive CLI
     // Mode — view-only state, never persisted, so a reload always starts
-    // with neither; what the operator typed into Interactive Mode but has
-    // not yet sent (Enter flushes it, as literal text, same shape as the
-    // composer's own send).
+    // with neither. #3699: while Interactive, `hoodTerminal` holds the live
+    // ttyd iframe and the session it is attached to; it lives outside any
+    // markup string, so a redraw carries it instead of rebuilding it.
     let hoodFullScreen = false;
     let hoodInteractive = false;
-    let hoodBuffer = '';
+    /** @type {{frame: object, session: string}|null} */
+    let hoodTerminal = null;
     // #3082: which switchboard-triggered replies the chat shows, kept
     // across visits. #3361: VERBOSITY_DEFAULT first, then the stored
     // value on top — a pre-#3361 stored object has no `thoughts` key at
@@ -12471,12 +12565,15 @@
       const fleetPicker = doc.getElementById('v6FilterFleet');
       if (fleetPicker) {
         fleetPicker.addEventListener('change', (evt) => {
-          const value = String((evt && evt.target && evt.target.value) || '');
+          const raw = String((evt && evt.target && evt.target.value) || '');
+          // #3704: Active Fleets is a filter over All Fleets, not a fleet.
+          const value = raw === ACTIVE_FLEETS_VALUE ? '' : raw;
+          setActiveFleetsOnlyQuietly(raw === ACTIVE_FLEETS_VALUE);
           setSelectedGroups(value ? [value] : []);
-          // #3154: the main view follows the picker — All Fleets goes to
-          // the generic Overview, a specific fleet navigates straight to
-          // it, so the main pane never stays stuck on whatever it showed
-          // before (Ariadne, or anything else).
+          // #3154: the main view follows the picker — All Fleets (and Active
+          // Fleets) go to the generic Overview, a specific fleet navigates
+          // straight to it, so the main pane never stays stuck on whatever
+          // it showed before (Ariadne, or anything else).
           navigate(value ? routeHash({ view: 'project', projectId: value }) : routeHash({ view: 'overview' }));
         });
       }
@@ -13411,33 +13508,104 @@
     }
 
     /**
-     * Dispatch Under the Hood's Interactive CLI Mode (#3135): the page's
-     * own `options.onHoodCommand`, when it wires one, is the one true
-     * path. Until Wave 2 adds that 1-line callback to `public/ui.js` (PM
-     * ruling on #3135 req 4), this falls back to what is already wired —
-     * `options.onSendChat` for literal text (the same send the composer
-     * uses, since `sendChat` always POSTs `{ command, enter: true }`
-     * itself) — and, for a raw key, a direct `fetch` straight to the same
-     * route, the one case nothing existing already reaches. Never thrown
-     * on a failed fallback fetch: the pane just stays as it was, same as
-     * any other send that did not land.
-     * @param {string} name - The chat target's project name.
-     * @param {{command: string, enter: true}|{rawKey: string}} body
+     * The session Under the Hood's Interactive CLI attaches to: the open
+     * conversation's own project, or '' when no conversation is open.
+     * @returns {string}
      */
-    function sendHoodCommand(name, body) {
-      if (typeof options.onHoodCommand === 'function') { options.onHoodCommand(name, body); return; }
-      if (body && typeof body.command === 'string') {
-        if (typeof options.onSendChat === 'function') options.onSendChat(body.command);
-        return;
+    function hoodSessionName() {
+      const project = detail && detail.kind === 'conversation' && detail.view ? detail.view.project : null;
+      return project ? String(project.name || '') : '';
+    }
+
+    /**
+     * Unmount and forget the live terminal (#3699). Navigating the frame to
+     * `about:blank` first closes ttyd's websocket cleanly instead of leaving
+     * it to time out after the element is gone.
+     */
+    function disposeHoodTerminal() {
+      if (!hoodTerminal) return;
+      const { frame } = hoodTerminal;
+      hoodTerminal = null;
+      try { frame.src = 'about:blank'; } catch (_) { /* a torn-down frame has nothing left to close */ }
+      if (typeof frame.remove === 'function') frame.remove();
+    }
+
+    /**
+     * Move a node to a new parent, keeping a live iframe's document,
+     * websocket and focus intact where the browser can (`moveBefore`,
+     * Chrome 133+); elsewhere a plain move, which reloads the frame — ttyd
+     * then simply reattaches to the same tmux pane.
+     * @param {object} parent
+     * @param {object} node
+     */
+    function moveNodeInto(parent, node) {
+      if (!parent || !node || node.parentNode === parent) return;
+      if (typeof parent.moveBefore === 'function' && node.isConnected && parent.isConnected !== false) {
+        try { parent.moveBefore(node, null); return; } catch (_) { /* not movable state-preservingly here — fall through to a plain move */ }
       }
-      const fetchImpl = typeof options.fetch === 'function' ? options.fetch
-        : (typeof fetch === 'function' ? fetch : null);
-      if (!fetchImpl || !body || typeof body.rawKey !== 'string') return;
-      fetchImpl(`/api/sessions/${encodeURIComponent(name)}/command`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
-      }).catch(() => {
-        // prawduct:allow prawduct/broad-except -- a fallback raw-key send that fails leaves the live pane exactly as it was; nothing downstream depends on this outcome
-      });
+      parent.appendChild(node);
+    }
+
+    /**
+     * Take the live terminal out of `root` just before a full redraw
+     * replaces everything inside it (#3699), parking it on `<body>` so the
+     * redraw cannot destroy it; {@link syncHoodTerminal} moves it back into
+     * the fresh slot right after, in the same task, before anything paints.
+     */
+    function parkHoodTerminal() {
+      if (!hoodTerminal || !doc.body) return;
+      moveNodeInto(doc.body, hoodTerminal.frame);
+    }
+
+    /**
+     * Keep the live terminal in step with Interactive Mode (#3699): mount a
+     * real ttyd iframe for the open session into `#v6ChatHoodTerminalSlot`,
+     * carry the SAME iframe into each fresh slot a redraw draws, remount it
+     * when the conversation moves to another session, and dispose of it
+     * once Interactive Mode is off or no conversation is open. Every
+     * terminal is wired through the shared `tcWireTerminalFrame` pipeline
+     * (theme, copy/paste, touch scroll, and the #3729 leave-alert guard).
+     * @returns {object|null} The mounted iframe, or null.
+     */
+    function syncHoodTerminal() {
+      const session = hoodSessionName();
+      if (!hoodInteractive || !session) { disposeHoodTerminal(); return null; }
+      const slot = doc.getElementById('v6ChatHoodTerminalSlot');
+      if (!slot) return hoodTerminal ? hoodTerminal.frame : null;
+      if (hoodTerminal && hoodTerminal.session !== session) disposeHoodTerminal();
+      if (!hoodTerminal) {
+        if (typeof doc.createElement !== 'function') return null;
+        const frame = doc.createElement('iframe');
+        frame.id = 'v6ChatHoodTerminal';
+        frame.className = 'v6-chat-hood-terminal-frame';
+        frame.title = `Live terminal for ${session}`;
+        if (typeof frame.setAttribute === 'function') frame.setAttribute('allow', 'clipboard-read; clipboard-write');
+        if (typeof global.tcWireTerminalFrame === 'function') {
+          global.tcWireTerminalFrame(win || global, frame, () => {
+            const el = doc.documentElement;
+            const theme = el && typeof el.getAttribute === 'function' ? el.getAttribute('data-theme') : null;
+            return theme || 'dark';
+          });
+        }
+        hoodTerminal = { frame, session };
+        slot.appendChild(frame);
+        frame.src = hoodTerminalUrl(session);
+        return frame;
+      }
+      moveNodeInto(slot, hoodTerminal.frame);
+      return hoodTerminal.frame;
+    }
+
+    /**
+     * Enter or leave Interactive CLI Mode (#3699), redraw, and on entering
+     * put keyboard focus straight into the live terminal.
+     * @param {boolean} on
+     */
+    function setHoodInteractive(on) {
+      hoodInteractive = Boolean(on);
+      if (!hoodInteractive) disposeHoodTerminal();
+      render();
+      if (hoodInteractive && hoodTerminal && typeof hoodTerminal.frame.focus === 'function') hoodTerminal.frame.focus();
     }
 
     /**
@@ -14030,40 +14198,20 @@
         hoodInteractiveBtn.addEventListener('click', (evt) => {
           if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
           if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
-          hoodInteractive = !hoodInteractive;
-          hoodBuffer = '';
-          render();
-          if (hoodInteractive) focusById('v6ChatPeek');
+          setHoodInteractive(!hoodInteractive);
         });
       }
+      // #3699: the Interactive bar's own Exit — unmounts the live terminal
+      // and returns to the ordinary Under the Hood view.
+      const hoodExit = doc.getElementById('v6ChatHoodExit');
+      if (hoodExit) hoodExit.addEventListener('click', () => setHoodInteractive(false));
       const peek = doc.getElementById('v6ChatPeek');
       if (peek) {
         // #3135: double-click activates it (the ✎-style "click to edit" a
-        // button also offers); a SECOND double-click does nothing new —
-        // there is no reason to leave it from the same gesture that enters it.
+        // button also offers). The raw pane is hidden while Interactive, so
+        // leaving goes through the Exit control or the ⌨ toggle instead.
         peek.addEventListener('dblclick', () => {
-          if (hoodInteractive) return;
-          hoodInteractive = true;
-          hoodBuffer = '';
-          render();
-          focusById('v6ChatPeek');
-        });
-        peek.addEventListener('keydown', (evt) => {
-          if (!hoodInteractive) return;
-          const project = detail && detail.kind === 'conversation' && detail.view ? detail.view.project : null;
-          const name = project ? String(project.name || '') : '';
-          const action = hoodKeyAction(evt, hoodBuffer);
-          if (!action) return;
-          if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
-          if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
-          if (action.type === 'buffer') { hoodBuffer = action.text; return; }
-          if (!name) return;
-          if (action.type === 'send') {
-            hoodBuffer = '';
-            sendHoodCommand(name, { command: action.text, enter: true });
-            return;
-          }
-          sendHoodCommand(name, { rawKey: action.value });
+          if (!hoodInteractive) setHoodInteractive(true);
         });
       }
       const chat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
@@ -14719,9 +14867,7 @@
       const peekEl = doc.getElementById('v6ChatPeek');
       const view = detail && detail.kind === 'conversation' ? detail.view : null;
       if (peekEl && view) {
-        peekEl.innerHTML = (hoodInteractive
-          ? '<span id="v6ChatHoodLiveIndicator" style="color:#9CF732;display:block;">LIVE CLI — Type directly into pane</span>'
-          : '') + chatPeekMarkup(view.chat ? view.chat.peek : null, { hideTraffic: hideHoodTraffic });
+        peekEl.innerHTML = chatPeekMarkup(view.chat ? view.chat.peek : null, { hideTraffic: hideHoodTraffic });
       }
       rearmPeekPin();
     }
@@ -15409,7 +15555,7 @@
         selectedGroups = new Set([activeLP]);
         tabPrefs.set('tc_v6_selected_groups', [...selectedGroups]);
       }
-      shownTree = filterTree(tree, { text: filterText, engine: filterEngine, groups: selectedGroups }, projectRows);
+      shownTree = filterTree(tree, { text: filterText, engine: filterEngine, groups: selectedGroups, activeOnly: activeFleetsOnly }, projectRows);
       // #3053: the template wizard and attestation pills are not chat
       // content; they stay in the page (and wired) but out of sight.
       const inChat = Boolean(detail && detail.kind === 'conversation');
@@ -15453,6 +15599,8 @@
       // #3684: the open quick-action popover, drawn at this shell's top level
       // (after everything else) rather than inside the sticky sidebar.
       const memberActionsLayer = [];
+      // #3699: the live Interactive CLI terminal must survive this redraw.
+      parkHoodTerminal();
       root.innerHTML = `
         <a id="v6ShellSkipLink" class="v6-shell-skip-link" href="#v6ShellMain">Skip to main content</a>
         <button type="button" id="v6ShellDrawerToggle" class="btn btn-secondary btn-small v6-shell-drawer-toggle"
@@ -15464,7 +15612,8 @@
           <button type="button" id="v6ShellWizardOpenBtn" class="btn btn-secondary v6-wizard-open" data-workspace-mode="wizard"><span aria-hidden="true">＋</span> New Project / Fleet Wizard</button>
           ${historyOpen ? historyPanelMarkup({ form: historyForm, chatOpen: chatTargetKey() != null, data: historyData }) : ''}
           ${filterControlsMarkup({
-            tree, engines: engineIds(), text: filterText, engine: filterEngine, groups: selectedGroups, searchOpen: searchOpen()
+            tree, engines: engineIds(), text: filterText, engine: filterEngine, groups: selectedGroups, searchOpen: searchOpen(),
+            activeOnly: activeFleetsOnly
           })}
           ${shownTree.length ? sidebarMarkup(shownTree, {
             activeProjectId: currentRoute.projectId,
@@ -15537,6 +15686,7 @@
       paintedQuestions = chatQuestionInner(questionsNow());
       paintedMedusa = medusaIndicatorMarkup(shownChat && shownChat.medusa);
       wireControls();
+      syncHoodTerminal();
       restoreViewState(saved);
       if (typeof options.onRender === 'function') options.onRender(currentRoute);
       syncDockedHeader();
@@ -15607,7 +15757,18 @@
       selectedGroups = new Set(ids);
       // #3204: sessionStorage (tab-scoped), not the shared `prefs`.
       tabPrefs.set('tc_v6_selected_groups', [...selectedGroups]);
+      if (selectedGroups.size) setActiveFleetsOnlyQuietly(false);
       render();
+    }
+
+    /**
+     * Turn the picker's "Active Fleets (1+ running)" on or off (#3704),
+     * remembered for this tab, without redrawing (the caller does).
+     * @param {boolean} on
+     */
+    function setActiveFleetsOnlyQuietly(on) {
+      activeFleetsOnly = Boolean(on);
+      tabPrefs.set('tc_v6_active_fleets_only', activeFleetsOnly);
     }
 
     /** @returns {boolean} Whether the search and engine filters show (#3068). */
@@ -16008,13 +16169,10 @@
         // selection inside the switchboard list on every 4s live poll.
         paintIfChanged(doc.getElementById('v6ChatSwitchboard'), switchboardMarkup(switchboardItems(detail.view.events, live)));
         paintMedusa(medusa);
-        // #3135 (PRR-B R1 blocking 2a): a plain innerHTML replace here
-        // dropped the live-CLI indicator every 4s poll while Interactive
-        // Mode was on — it is not part of `chatPeekMarkup`'s own markup,
-        // the same way the full render draws it, so it is restored here too.
-        paintIfChanged(doc.getElementById('v6ChatPeek'), (hoodInteractive
-          ? '<span id="v6ChatHoodLiveIndicator" style="color:#9CF732;display:block;">LIVE CLI — Type directly into pane</span>'
-          : '') + chatPeekMarkup(peek, { hideTraffic: hideHoodTraffic }));
+        // #3699: the raw pane only — the Interactive CLI's LIVE bar and its
+        // terminal sit outside `#v6ChatPeek`, so this 4s repaint never
+        // touches them (or the terminal's focus).
+        paintIfChanged(doc.getElementById('v6ChatPeek'), chatPeekMarkup(peek, { hideTraffic: hideHoodTraffic }));
         paintIfChanged(doc.getElementById('v6ChatLive'), liveTurnsMarkup(live ? live.turns : [], name, verbosity, thumbsNow(), unfurlsNow()));
         wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): setLive runs on every live poll — the bug this finding is actually about.
         paintTucked(live);
@@ -16350,6 +16508,10 @@
         // listeners -- without this, they stay attached to `doc` forever,
         // closing over this now-destroyed shell's state.
         detachMemberActionsDocListeners();
+        // #3699: a live Interactive CLI terminal (in its slot, or parked on
+        // <body> mid-redraw) must not outlive the shell, nor its websocket.
+        hoodInteractive = false;
+        disposeHoodTerminal();
       }
     };
   }
@@ -16362,6 +16524,8 @@
   global.tcV6BuildHierarchyTree = buildHierarchyTree;
   global.tcV6SidebarMarkup = sidebarMarkup;
   global.tcV6FilterTree = filterTree;
+  global.tcV6FleetLiveSummary = fleetLiveSummary;
+  global.tcV6WorkspaceNoProjectMarkup = workspaceNoProjectMarkup;
   global.tcV6TelemetryHeaderMarkup = telemetryHeaderMarkup;
   global.tcV6FleetWizardMarkup = fleetWizardMarkup;
   global.tcV6WizardMarkup = wizardMarkup;
@@ -16385,7 +16549,8 @@
   global.tcV6ResolveRouteProject = resolveRouteProject;
   global.tcV6ResolveDelegateProject = resolveDelegateProject;
   global.tcV6ChatKeyAction = chatKeyAction;
-  global.tcV6HoodKeyAction = hoodKeyAction;
+  global.tcV6HoodTerminalUrl = hoodTerminalUrl;
+  global.tcV6HoodLiveTerminalMarkup = hoodLiveTerminalMarkup;
   global.tcV6FormatElapsed = formatElapsed;
   global.tcV6ExtractLiveTurns = extractLiveTurns;
   global.tcV6CreateChatStream = createChatStream;

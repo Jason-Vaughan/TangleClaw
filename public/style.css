@@ -4678,29 +4678,45 @@ body::-webkit-scrollbar-thumb:active,
   width: 100%;
   box-sizing: border-box;
 }
+/* #3705: a sidebar tree row never lets its actions crowd each other or the
+   name. The name keeps a readable 48px floor and ellipsizes; the fold
+   toggle, the rename pencil and the ⚙ Fleet Settings gear never shrink and
+   sit right beside the name; and the bulk Start button comes last (the
+   markup draws it after the gear), so a row too narrow for everything
+   wraps it alone onto a second line, right-aligned, rather than squeezing
+   the name to nothing. Every control keeps its own box, so each one is the
+   element under its own centre at every sidebar width. */
 .v6-tree-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-}
-.v6-tree-row > a {
-  flex: 1;
   min-width: 0;
 }
-/* #3644: a fleet row's name gives way first, so the bulk Start button and
-   the ⚙ Fleet Settings button beside it never overlap or push each other
-   out of a 220-260px sidebar. */
+.v6-tree-row > a {
+  flex: 1 1 48px;
+  min-width: 48px;
+}
+.v6-tree-row > .v6-shell-project {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .v6-tree-row > .v6-shell-fleet {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.v6-tree-row > .v6-sidebar-rename-btn {
+  flex: none;
+}
 /* EXCEPTION to the #823 44px floor, on a fine pointer only: these sit in a
    sidebar tree row beside 22px toggles and member actions, where a 44px box
    makes the fleet row twice its neighbours' height. The `(pointer: coarse)`
    block below lifts them back to 44px wherever a finger is involved. The
-   Start button may shrink (ellipsis) only after the fleet name has; the
-   gear never does, so Fleet Settings stays reachable. */
+   gear never shrinks, so Fleet Settings stays reachable; Start wraps to its
+   own line before it would crowd anything, and ellipsizes only when even
+   that line is too narrow for its label. */
 .v6-tree-row > .v6-tree-start-fleet-btn,
 .v6-tree-row > .v6-tree-fleet-settings-btn {
   min-height: 26px;
@@ -4710,6 +4726,8 @@ body::-webkit-scrollbar-thumb:active,
 .v6-tree-row > .v6-tree-start-fleet-btn {
   flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   display: inline-block;
@@ -4881,6 +4899,11 @@ p.v6-history-secret {
   margin-right: 4px;
 }
 .v6-shell-member-link.is-live { color: #56d364; }
+/* #3704: a fleet (or Logical Project) with a running member — the same live
+   green, so a folded sidebar still shows which fleets are active. Its hover
+   title names who is running. */
+.v6-shell-project.is-live,
+.v6-shell-fleet.is-live { color: #56d364; }
 .v6-shell-member-link.is-offline { opacity: 0.6; }
 .v6-shell-member-link.is-starting,
 .v6-shell-member-link.is-wrapping { color: #d4a72c; }
@@ -5147,23 +5170,44 @@ p.v6-history-secret {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* #3133/#3135: Interactive CLI Mode's live border and indicator — today
-   `public/v6-shell.js` sets both as an inline `style="border:2px solid
-   #9CF732"` / `style="color:#9CF732"` directly (its own comment: "in lieu
-   of a style.css rule... reserved for Wave 2's own Car"), which still
-   wins over this rule via normal inline-vs-stylesheet precedence. This is
-   the reserved rule, written against the real ids and the actual brand
-   token rather than the literal hex, and against `#v6ChatPeek` (the pane
-   the inline border is actually on — no element in the shell is id
-   `v6ChatHood`) with an `.is-interactive` hook for the inline style to be
-   replaced with eventually, so no further style.css change is needed
-   once that JS change lands. */
-#v6ChatPeek.is-interactive {
-  border: 2px solid var(--tc-venom-green);
+/* #3699: Interactive CLI Mode — a LIVE bar with its Exit control, then the
+   session's own ttyd terminal, mounted by public/v6-shell.js into
+   `#v6ChatHoodTerminalSlot` (the raw `#v6ChatPeek` pane is hidden while it
+   shows). The slot gives the iframe a real height, since an iframe has
+   no content height of its own; `resize: vertical` matches the raw pane. */
+.v6-chat-hood-live-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin: 4px 0;
 }
 #v6ChatHoodLiveIndicator {
   display: block;
+  min-width: 0;
   color: var(--tc-venom-green);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.v6-chat-hood-exit {
+  flex: none;
+}
+.v6-chat-hood-terminal {
+  height: 50vh;
+  min-height: 240px;
+  max-height: 80vh;
+  resize: vertical;
+  overflow: hidden;
+  border: 2px solid var(--tc-venom-green);
+  border-radius: 4px;
+  background: #000;
+}
+.v6-chat-hood-terminal-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
 }
 .v6-chat-offline {
   display: flex;

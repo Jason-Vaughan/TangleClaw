@@ -161,7 +161,12 @@ function controller(o) {
   const api = async (url) => {
     urls.push(url);
     if (opts.notFound) { api.lastError = 'not found'; api.lastErrorCode = 'NOT_FOUND'; return null; }
-    if (url === '/api/projects') return { projects: [{ id: 1, name: 'ssot-ui-test', path: '/tmp/ssot-ui-test' }] };
+    if (url === '/api/projects') {
+      // #3730: `opts.projectsPending` models a project list that has not
+      // arrived yet (the read has not succeeded), so `projects` stays unset.
+      if (opts.projectsPending) return null;
+      return { projects: [{ id: 1, name: 'ssot-ui-test', path: '/tmp/ssot-ui-test' }] };
+    }
     if (url.startsWith('/api/v6/projects/1/ssot-docs') && !url.includes('/ssot-docs/')) {
       return opts.manifestResponse || { manifest: { version: 1, revision: 0, documents: [{ id: 'roadmap', title: 'Roadmap', kind: 'markdown', path: 'ROADMAP.md' }] }, warnings: [], canPublish: true };
     }
@@ -188,7 +193,11 @@ function controller(o) {
     // #3625: route.doc for a deep link, mutable per test via `opts.routeDoc`
     // (a plain value, or a function read fresh each call to vary it across
     // repeat loads within the same test).
-    getRoute: () => ({ doc: typeof opts.routeDoc === 'function' ? opts.routeDoc() : opts.routeDoc }),
+    // #3730: `opts.route` supplies the rest of the route (view/projectId/
+    // fleetId), for the tests that need one the project list cannot resolve.
+    getRoute: () => Object.assign({}, opts.route || {}, { doc: typeof opts.routeDoc === 'function' ? opts.routeDoc() : opts.routeDoc }),
+    // #3730: the tab the page is on, for `refreshOpenWorkspacePanel`.
+    getWorkspaceMode: () => (opts.mode || null),
     setTree: () => {},
     setTelemetry: () => {},
     setTemplates: () => {},
@@ -232,6 +241,61 @@ describe('the Docs tab: no project open (#3580)', () => {
     assert.match(G.tcV6CharterPanelContent(null), /<p class="v6-workspace-empty">Open a project's chat to see its charter\.<\/p>/,
       'the Charter tab\'s own no-project state uses the same class');
   });
+});
+
+describe('the Docs tab on a route no loaded project resolves (#3730)', () => {
+  const FLEET_ROOT = { view: 'fleet', projectId: 'no-such-fleet', fleetId: 'no-such-fleet' };
+
+  it('a fleet root with no delegate shows the neutral "open a project" state once projects have loaded, never "Loading…" forever', async () => {
+    const c = controller({ route: FLEET_ROOT });
+    await c.live.handleRoute(FLEET_ROOT);
+    assert.ok(c.urls.includes('/api/projects'), 'the project list loaded first');
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(plain(c.panels), [['docs', '<p class="v6-workspace-empty">Open a project to see its documents.</p>']]);
+    assert.ok(!c.urls.some((u) => u.includes('/ssot-docs')), 'no manifest read without a project');
+  });
+
+  it('still waits while the project list has not loaded yet — the route may resolve once it does', async () => {
+    const c = controller({ route: FLEET_ROOT, projectsPending: true });
+    await c.live.handleRoute(FLEET_ROOT);
+    c.load('docs');
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(c.panels, [], 'nothing painted before projects load');
+  });
+
+  it('every other tab ends in its own neutral state on that route, never an unscoped read of TangleClaw\'s sprint data (#3345)', async () => {
+    const c = controller({ route: FLEET_ROOT });
+    await c.live.handleRoute(FLEET_ROOT);
+    const before = c.urls.length;
+    c.load('roadmap');
+    c.load('sprint');
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(c.urls.slice(before), [], 'no read fired for either tab');
+    assert.deepEqual(plain(c.panels), [
+      ['roadmap', '<p class="v6-workspace-empty">Open a project to see its Roadmap.</p>'],
+      ['sprint', '<p class="v6-workspace-empty">Open a project to see its Sprint &amp; Cars.</p>']
+    ]);
+  });
+
+  for (const [mode, expected] of [
+    ['docs', '<p class="v6-workspace-empty">Open a project to see its documents.</p>'],
+    ['roadmap', '<p class="v6-workspace-empty">Open a project to see its Roadmap.</p>']
+  ]) {
+    it(`a COLD ?tab=${mode} deep link to that route settles once projects load, instead of "Loading…" forever`, async () => {
+      // The page asks for the tab before the cold-start project list has
+      // arrived (the shell's first render), then the route resolves to no
+      // project — no conversation ever loads to refresh the tab for it.
+      const c = controller({ route: Object.assign({ tab: mode }, FLEET_ROOT), mode });
+      const routing = c.live.handleRoute(FLEET_ROOT);
+      c.load(mode); // returns before its first await: projects are still loading
+      assert.deepEqual(c.panels, [], 'nothing painted yet');
+      await routing;
+      await new Promise((r) => setImmediate(r));
+      assert.deepEqual(plain(c.panels), [[mode, expected]]);
+      assert.ok(!c.urls.some((u) => u.includes('/ssot-docs') || u.includes('/api/sprint-waves')), 'never an unscoped read');
+    });
+  }
 });
 
 describe('the v6 shell arms no unsaved-changes guard of its own (#3656)', () => {

@@ -108,13 +108,12 @@ function wiredUiCallbacks(optionsSrc) {
   return wired;
 }
 
-// `onHoodCommand` is a real callback public/v6-shell.js consumes
-// (Under the Hood's Interactive CLI Mode, #3135) that this file does NOT
-// yet wire — deliberately, per its own doc comment on the mount opts
-// typedef ("planned for Wave 2"), with a documented fallback
-// (onSendChat / a direct fetch) in the meantime. The one allowed gap in
-// the otherwise-exhaustive audit below.
-const INTENTIONALLY_DEFERRED = new Set(['onHoodCommand']);
+// Callbacks public/v6-shell.js consumes that public/ui.js deliberately does
+// not wire yet, each with a documented fallback — the only allowed gaps in
+// the otherwise-exhaustive audit below. Empty since #3699 retired
+// `onHoodCommand`: Under the Hood's Interactive CLI now mounts the session's
+// own ttyd terminal and needs no page callback at all.
+const INTENTIONALLY_DEFERRED = new Set();
 
 describe('#3258 (V6-001): public/ui.js wires every tcCreateV6Shell callback public/v6-shell.js consumes', () => {
   const optionsSrc = extractMountOptionsSource();

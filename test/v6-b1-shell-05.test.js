@@ -1132,81 +1132,104 @@ describe('Under the Hood: Full Screen and Interactive CLI Mode (#3135)', () => {
     assert.doesNotMatch(root.innerHTML, /style="position:fixed/);
   });
 
-  it('a click, or a double-click on the pane, activates Interactive Mode — the live-CLI border and indicator', () => {
+  it('a click, or a double-click on the pane, activates Interactive Mode — the LIVE bar, its Exit, the terminal slot (#3699)', () => {
     const { doc, root } = mountLiveHood();
     assert.doesNotMatch(root.innerHTML, /v6ChatHoodLiveIndicator/);
     doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    assert.match(root.innerHTML, /<pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0" style="border:2px solid #9CF732;">/);
-    assert.match(root.innerHTML, /id="v6ChatHoodLiveIndicator"[^>]*>LIVE CLI — Type directly into pane/);
+    assert.match(root.innerHTML, /id="v6ChatHoodLiveIndicator"[^>]*>LIVE CLI — typing goes straight to TC-Lane-A's terminal/);
+    assert.match(root.innerHTML, /id="v6ChatHoodExit"[^>]*>✕ Exit Interactive CLI</);
+    assert.match(root.innerHTML, /<div id="v6ChatHoodTerminalSlot" class="v6-chat-hood-terminal"><\/div>/);
+    assert.match(root.innerHTML, /<pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0" hidden>/, 'the blind raw pane steps aside');
     doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    assert.doesNotMatch(root.innerHTML, /v6ChatHoodLiveIndicator/);
+    assert.doesNotMatch(root.innerHTML, /v6ChatHoodLiveIndicator|v6ChatHoodTerminalSlot/);
+    assert.match(root.innerHTML, /<pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0">/);
     doc.getElementById('v6ChatPeek').dispatch('dblclick');
-    assert.match(root.innerHTML, /v6ChatHoodLiveIndicator/);
+    assert.match(root.innerHTML, /v6ChatHoodTerminalSlot/);
   });
 
-  it('dispatches a named key as { rawKey }, and typed text — flushed on Enter — as { command, enter: true } (#3135)', () => {
-    const calls = [];
-    const { doc, keydowns } = mountLiveHood({ onHoodCommand: (name, body) => calls.push([name, body]) });
+  it('mounts a real ttyd terminal for the session into the slot, wired through the shared terminal pipeline (#3699/#3729)', () => {
+    const { doc, G } = mountLiveHood();
+    const wired = [];
+    G.tcWireTerminalFrame = (w, frame, getTheme) => { wired.push({ frame, theme: getTheme() }); return true; };
     doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    const peekKeydown = keydowns.get('v6ChatPeek');
-    peekKeydown({ key: 'ArrowDown' });
-    assert.deepEqual(plain(calls), [['TC-Lane-A', { rawKey: 'Down' }]]);
-    peekKeydown({ key: 'y' });
-    peekKeydown({ key: 'e' });
-    peekKeydown({ key: 's' });
-    assert.deepEqual(plain(calls), [['TC-Lane-A', { rawKey: 'Down' }]], 'typed characters are held, not sent one at a time');
-    peekKeydown({ key: 'Enter' });
-    assert.deepEqual(plain(calls), [['TC-Lane-A', { rawKey: 'Down' }], ['TC-Lane-A', { command: 'yes', enter: true }]]);
+    const slot = doc.getElementById('v6ChatHoodTerminalSlot');
+    const frame = slot.childNodes.find((n) => n.tagName === 'IFRAME' || n.id === 'v6ChatHoodTerminal');
+    assert.ok(frame, 'an iframe in the slot');
+    assert.equal(frame.src, '/terminal/?arg=TC-Lane-A');
+    assert.equal(frame.title, 'Live terminal for TC-Lane-A');
+    assert.equal(wired.length, 1);
+    assert.equal(wired[0].frame, frame, 'wired BEFORE its src loads, through tcWireTerminalFrame (theme, copy, leave-alert guard)');
+    assert.equal(wired[0].theme, 'dark');
+    assert.equal(doc.activeElement, frame, 'focus goes straight into the terminal');
   });
 
-  it('never dispatches anything while Interactive Mode is off', () => {
-    const calls = [];
-    const { keydowns } = mountLiveHood({ onHoodCommand: (name, body) => calls.push([name, body]) });
-    keydowns.get('v6ChatPeek')({ key: 'ArrowDown' });
-    keydowns.get('v6ChatPeek')({ key: 'y' });
-    assert.deepEqual(calls, []);
-  });
-
-  it('with no onHoodCommand wired yet, literal text falls back to the existing onSendChat (#3135)', () => {
-    const sent = [];
-    const { doc, keydowns } = mountLiveHood({ onSendChat: (text) => sent.push(text) });
+  it('a full redraw carries the SAME live terminal into the fresh slot — never a reload or a second one', () => {
+    const { doc, shell, G } = mountLiveHood();
+    let wiredCount = 0;
+    G.tcWireTerminalFrame = () => { wiredCount += 1; return true; };
     doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    const peekKeydown = keydowns.get('v6ChatPeek');
-    peekKeydown({ key: 'y' });
-    peekKeydown({ key: 'e' });
-    peekKeydown({ key: 's' });
-    assert.deepEqual(sent, [], 'held, not sent, until Enter');
-    peekKeydown({ key: 'Enter' });
-    assert.deepEqual(sent, ['yes']);
+    const frame = doc.getElementById('v6ChatHoodTerminalSlot').childNodes[0];
+    shell.setDetail({ kind: 'conversation', view: liveChatView }); // a full render()
+    const freshSlot = doc.getElementById('v6ChatHoodTerminalSlot');
+    assert.equal(frame.parentNode, freshSlot, 'moved into the new slot');
+    assert.equal(frame.src, '/terminal/?arg=TC-Lane-A', 'never re-navigated');
+    assert.equal(wiredCount, 1, 'never rebuilt');
   });
 
-  it('with no onHoodCommand wired yet, a raw key falls back to a direct fetch of the same route (#3135)', () => {
-    const fetchCalls = [];
-    const fakeFetch = (url, init) => { fetchCalls.push([url, init]); return Promise.resolve({ ok: true }); };
-    const { doc, keydowns } = mountLiveHood({ fetch: fakeFetch });
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    keydowns.get('v6ChatPeek')({ key: 'Tab' });
-    assert.equal(fetchCalls.length, 1);
-    assert.equal(fetchCalls[0][0], '/api/sessions/TC-Lane-A/command');
-    assert.equal(fetchCalls[0][1].method, 'POST');
-    assert.deepEqual(JSON.parse(fetchCalls[0][1].body), { rawKey: 'Tab' });
-  });
-
-  it('a poll preserves the live-CLI indicator while Interactive Mode is on (PRR-B R1 blocking 2a)', () => {
+  it('the 4s poll repaints only the raw pane: the LIVE bar and the terminal are untouched', () => {
     const { doc, root, shell } = mountLiveHood();
     doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    assert.match(root.innerHTML, /v6ChatHoodLiveIndicator/);
-    // The 4s poll path (#3047) — a targeted repaint, never a full render.
+    const frame = doc.getElementById('v6ChatHoodTerminalSlot').childNodes[0];
+    const slot = doc.getElementById('v6ChatHoodTerminalSlot');
     shell.setLive({ peek: { lines: ['new output'] }, live: null });
-    const peekHtml = doc.getElementById('v6ChatPeek').innerHTML;
-    assert.match(peekHtml, /v6ChatHoodLiveIndicator/, 'the poll must not wipe it');
-    assert.match(peekHtml, /new output/);
+    assert.match(doc.getElementById('v6ChatPeek').innerHTML, /new output/);
+    assert.doesNotMatch(doc.getElementById('v6ChatPeek').innerHTML, /v6ChatHoodLiveIndicator/, 'the indicator lives in the bar, not the pane');
+    assert.match(root.innerHTML, /v6ChatHoodLiveIndicator/);
+    assert.equal(frame.parentNode, slot);
   });
 
-  it('a poll leaves the indicator out once Interactive Mode is off', () => {
+  it('✕ Exit Interactive CLI unmounts the terminal, closes its socket, and returns to the raw pane', () => {
+    const { doc, root } = mountLiveHood();
+    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
+    const slot = doc.getElementById('v6ChatHoodTerminalSlot');
+    const frame = slot.childNodes[0];
+    doc.getElementById('v6ChatHoodExit').dispatch('click');
+    assert.equal(frame.src, 'about:blank', 'navigated away first, so ttyd\'s websocket closes cleanly');
+    assert.equal(frame.parentNode, null, 'removed from the page');
+    assert.doesNotMatch(root.innerHTML, /v6ChatHoodTerminalSlot|v6ChatHoodLiveIndicator/);
+    assert.match(root.innerHTML, /<pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0">/);
+  });
+
+  it('a conversation that moves to another session remounts the terminal on that session', () => {
     const { doc, shell } = mountLiveHood();
-    shell.setLive({ peek: { lines: ['new output'] }, live: null });
-    assert.doesNotMatch(doc.getElementById('v6ChatPeek').innerHTML, /v6ChatHoodLiveIndicator/);
+    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
+    const first = doc.getElementById('v6ChatHoodTerminalSlot').childNodes[0];
+    shell.setDetail({ kind: 'conversation', view: Object.assign({}, liveChatView, { project: { id: 13, name: 'TC-Lane-B' } }) });
+    const second = doc.getElementById('v6ChatHoodTerminalSlot').childNodes.find((n) => n !== first);
+    assert.equal(first.src, 'about:blank');
+    assert.ok(second, 'a fresh terminal');
+    assert.equal(second.src, '/terminal/?arg=TC-Lane-B');
+  });
+
+  it('shell teardown disposes a live terminal, even one parked on <body> mid-redraw, so neither it nor its socket outlives the shell', () => {
+    const { doc, shell } = mountLiveHood();
+    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
+    const frame = doc.getElementById('v6ChatHoodTerminalSlot').childNodes[0];
+    doc.body.appendChild(frame); // as parkHoodTerminal leaves it mid-render
+    frame.parentNode = doc.body;
+    shell.destroy();
+    assert.equal(frame.src, 'about:blank', 'socket closed');
+    assert.equal(frame.parentNode, null, 'removed from the page');
+  });
+
+  it('the page itself sends no keystrokes: no blind key buffer, no raw-key POST, no chat send (#3699 root causes 1 and 3)', () => {
+    const sent = [];
+    const fetchCalls = [];
+    const { doc, keydowns } = mountLiveHood({ onSendChat: (t) => sent.push(t), fetch: (u, i) => { fetchCalls.push([u, i]); return Promise.resolve({ ok: true }); } });
+    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
+    assert.equal(keydowns.has('v6ChatPeek'), false, 'the raw pane listens for no keys');
+    assert.deepEqual(sent, []);
+    assert.deepEqual(fetchCalls, []);
   });
 
   it('a poll keeps the stream pinned via the live streamPinned state, not a one-shot isAtBottom read (PRR-B R1 blocking 2b)', () => {

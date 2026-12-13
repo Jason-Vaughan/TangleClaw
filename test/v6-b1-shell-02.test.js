@@ -1305,9 +1305,9 @@ describe('tcCreateV6Shell — filter controls (#3046)', () => {
   }
 
   // Restated by #3068: the pills, All and Multi became one fleet picker; search and engine sit behind the search toggle.
-  it('renders a fleet picker (All Fleets, then one option per logical project) and, once opened, search and engine', () => {
+  it('renders a fleet picker (All Fleets, Active Fleets (#3704), then one option per logical project) and, once opened, search and engine', () => {
     const { root, doc } = mountWithProjects();
-    assert.match(root.innerHTML, /<select id="v6FilterFleet"[^>]*aria-label="Show fleet"[^>]*><option value="" selected>All Fleets<\/option><option value="tc-lane">TC-Lane<\/option><option value="medusa">Medusa<\/option><\/select>/);
+    assert.match(root.innerHTML, /<select id="v6FilterFleet"[^>]*aria-label="Show fleet"[^>]*><option value="" selected>All Fleets<\/option><option value="__active__">Active Fleets \(1\+ running\)<\/option><option value="tc-lane">TC-Lane<\/option><option value="medusa">Medusa<\/option><\/select>/);
     assert.doesNotMatch(root.innerHTML, /v6GroupPill|v6FilterMulti|v6FilterAll/);
     assert.match(root.innerHTML, /<div id="v6SidebarSearch"[^>]*hidden>/, 'search and engine start hidden');
     doc.getElementById('v6SidebarSearchToggle').dispatch('click');
