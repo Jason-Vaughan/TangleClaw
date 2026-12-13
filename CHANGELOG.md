@@ -14,9 +14,9 @@ All notable changes to TangleClaw are documented in this file.
   whenever two or more proposals are pending (`#3558`).
 - Settings → Bridge & Notifications now shows the running Medusa Hub's
   version, short commit SHA, and sync status (Synced, Restart needed,
-  Update available, Unreachable, or Not installed) with a Refresh control,
-  reusing the same escaped status formatter the v6 `#/settings` surface
-  will share once it lands (`#3610` Part 1 — Classic Settings half).
+  Update available, Unreachable, or Not installed) with a Refresh control.
+  Its shared escaped formatter also powers the v6 `#/settings` surface shipping
+  in this release (`#3610`, Classic and v6 Settings).
 - v6 Settings shows the running Medusa Hub's version, short commit SHA and sync
   state (Synced, Restart needed, Update available, Unreachable, Not installed),
   with a Refresh control. It uses the same formatter as Classic Settings and
