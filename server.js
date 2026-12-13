@@ -113,6 +113,7 @@ const master = require('./lib/master');
 const advisor = require('./lib/advisor');
 const masterAuthority = require('./lib/master-authority');
 const tccWorkspaceMigration = require('./lib/tcc-workspace-migration');
+const settingsRulesRoutes = require('./lib/settings-rules-routes');
 const sharedDocsAccess = require('./lib/shared-docs-access');
 const sharedDocRecord = require('./lib/shared-docs');
 const launchBindingGuard = require('./lib/launch-binding-guard');
@@ -4116,6 +4117,99 @@ route('PUT', '/api/session-rules/:id/status', (req, res, params, body) => {
     throw err;
   }
 }, { maxBodySize: 256 * 1024, signedInOperator: { action: 'change a session rule\'s status' }, gatedAction: 'session-rule-write' });
+
+// POST /api/session-rules/bulk-decide — wires #2852's delegated/bulk
+// rule-proposal decision pathway (`lib/session-rules-bulk.js`,
+// `lib/settings-rules-routes.js`) to a live route for the first time
+// (#3558): decide several pending proposals with one call, rather than the
+// one-at-a-time door above. Operator-only for now — `decideRuleProposal`
+// supports delegated-architect/delegated-pm/custom-delegate approval
+// modes, but those need their own caller-identity resolution this car does
+// not build; called here with `approvalMode: 'operator-only'` so its own
+// authorization and self-approval checks (A2016) still run for real on
+// every item, never bypassed. Body: { decision: 'approve'|'reject',
+// items: [{id, expectedContent?}], password? } — `password` is required,
+// and checked once up front, only when deciding `'approve'` (the same gate
+// the single-rule door above applies; #1053/#1709). An approve item's
+// `expectedContent` must be the EXACT text the operator was shown (the
+// same contract the single-rule door enforces via `body.expectedContent`)
+// — this route never substitutes its own fresh DB read for it, which
+// would make the #1053 content-drift check compare a rule against itself
+// and always pass.
+route('POST', '/api/session-rules/bulk-decide', (req, res, _params, body) => {
+  if (coordinatorGateRefused(req, res, _callerProjectId(req), 'session-rule-write')) return;
+  if (!operatorProjectCaller(req, res, 'decide pending rule proposals in bulk')) return;
+  if (!body || !Array.isArray(body.items) || body.items.length === 0) {
+    return errorResponse(res, 400, 'items (a non-empty array of {id, expectedContent?}) is required', 'BAD_REQUEST');
+  }
+  if (body.decision !== 'approve' && body.decision !== 'reject') {
+    return errorResponse(res, 400, 'decision must be "approve" or "reject"', 'BAD_REQUEST');
+  }
+  if (body.decision === 'approve') {
+    for (const item of body.items) {
+      if (!item || typeof item.expectedContent !== 'string') {
+        return errorResponse(res, 400, 'every item needs expectedContent (the exact text the operator was shown) to approve', 'BAD_REQUEST');
+      }
+    }
+    const check = projects.checkDeletePassword(body.password);
+    if (!check.allowed) return errorResponse(res, 403, check.error, 'FORBIDDEN');
+  }
+
+  const approved = [];
+  const rejected = [];
+  const errors = [];
+  for (const item of body.items) {
+    const rawId = item && item.id;
+    const id = Number(rawId);
+    const rule = Number.isInteger(id) ? store.sessionRules.get(id) : null;
+    if (!rule) {
+      errors.push({ ruleId: rawId, code: 'NOT_FOUND', message: `Session rule ${rawId} not found` });
+      continue;
+    }
+    if (rule.status !== 'proposed') {
+      errors.push({ ruleId: rule.id, code: 'NOT_PENDING', message: `Session rule ${rule.id} is "${rule.status}", not a pending proposal` });
+      continue;
+    }
+    // `decideRuleProposal` is authorization-only — it decides WHETHER this
+    // caller may act, but writes nothing. The actual state transition is
+    // `store.sessionRules.setStatus`, the same door the single-rule route
+    // above uses (#1053's content-drift check included, via
+    // `expectedContent` on an approval).
+    const decided = settingsRulesRoutes.decideRuleProposal({
+      approvalMode: 'operator-only',
+      caller: { principal: 'operator', id: 'operator' },
+      decision: body.decision,
+      proposal: { id: String(rule.id), authoredBy: rule.createdBy }
+    });
+    if (!decided.ok) {
+      errors.push({ ruleId: rule.id, code: decided.code, message: decided.message });
+      continue;
+    }
+    try {
+      const updated = store.sessionRules.setStatus(rule.id, body.decision === 'approve' ? 'active' : 'rejected', {
+        changedBy: 'operator',
+        expectedContent: body.decision === 'approve' ? item.expectedContent : undefined
+      });
+      // Same as the single-rule door above: an approval can move a rule
+      // into force (or, via a replacement, retire the one it replaces out
+      // of force) — a cleared session must read the new text on its next
+      // start, not the pre-decision files. Merged the same way that route
+      // merges it into its own response (a `deliveryWarning` on failure).
+      const refreshResult = refreshDeliveredRules(rule, updated);
+      (body.decision === 'approve' ? approved : rejected).push({ ...updated, ...refreshResult });
+    } catch (err) {
+      // Mirrors the single-rule door's own CONTENT_CHANGED -> 409
+      // RULE_CONTENT_CHANGED mapping, just folded into this item's slot in
+      // the aggregate response instead of a whole-request HTTP error.
+      const code = err.code === 'CONTENT_CHANGED' ? 'RULE_CONTENT_CHANGED' : (err.code || 'INTERNAL_ERROR');
+      const entry = { ruleId: rule.id, code, message: err.message };
+      if (err.currentContent !== undefined) entry.currentContent = err.currentContent;
+      errors.push(entry);
+    }
+  }
+
+  jsonResponse(res, 200, { approved, rejected, errors });
+}, { maxBodySize: 256 * 1024, signedInOperator: { action: 'decide pending rule proposals in bulk' }, gatedAction: 'session-rule-write' });
 
 // ── Learnings (#569) ──
 // Until now there were no learnings routes at all, so the tier a learning sits

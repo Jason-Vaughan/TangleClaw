@@ -171,7 +171,9 @@ describe('#1054 — a failed Project Rules read renders as unknown', () => {
     // #1709 added retireProjectRule/restoreProjectRule as two more mutation
     // handlers, both re-reading through the same three-state refresh. #2325
     // added an eighth: saveProjectRuleEdit's in-place edit Save handler.
-    assert.equal(handlers.length, 8,
-      'declared once and called by the seven mutation handlers');
+    // #3558 added a ninth: resolveBulkProjectRuleProposals, the bulk
+    // approve-all/reject-all handler, re-reading through the same refresh.
+    assert.equal(handlers.length, 9,
+      'declared once and called by the eight mutation handlers');
   });
 });

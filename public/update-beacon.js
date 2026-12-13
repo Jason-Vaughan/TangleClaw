@@ -728,6 +728,113 @@
   }
 
   /**
+   * A real HTML escaper (`&`, `<`, `>`, `"`, `'`), used only as
+   * `tcMedusaHubStatus`'s own default when its caller omits `esc` — never
+   * identity. `hub.version`/`local.packageVersion` are only type-checked by
+   * the backend, so a consumer (a future Car E2 integration mistake) that
+   * forgets to pass its own escaper must not get raw HTML back.
+   * @param {string} s
+   * @returns {string}
+   */
+  function _defaultHubStatusEscape(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  /**
+   * Classify a `GET /api/system/medusa-drift` payload into the one status a
+   * Settings readout shows (#3610 Part 1) — synced, a restart pending, an
+   * update pending, unreachable, not installed, or unavailable (the request
+   * itself failed) — with the running Hub's version and short commit SHA
+   * formatted once, here, so Classic Settings (`public/ui.js`) and, once
+   * Lane E's Car E2 merges, v6 `#/settings` read the identical wording from
+   * one place rather than drifting apart.
+   *
+   * "Not installed" reads `local.installed`, the real endpoint's own
+   * checkout-presence signal (`lib/medusa-drift.js#getDrift` always returns
+   * both `local` and `hub` objects — `hub` missing is not a real shape this
+   * endpoint produces) — never a missing/null `data`, which instead means
+   * the request itself failed and is reported as its own `unavailable`
+   * state rather than conflated with a confirmed absent checkout.
+   *
+   * Every dynamic piece (`hub.version`, `hub.gitSha`, `local.packageVersion`,
+   * `local.gitSha`) is passed through the caller's own escaper before it
+   * reaches `detail`/`headline` — this module renders nothing itself, so it
+   * cannot choose its own escaping convention; it takes the caller's, or a
+   * real built-in one when none is supplied.
+   *
+   * @param {object|null} data - A medusa-drift payload (`GET
+   *   /api/system/medusa-drift`'s own shape: `local.installed`,
+   *   `local.gitSha`, `local.packageVersion`, `local.commitsBehind`,
+   *   `hub.version`, `hub.gitSha`, `hub.reachable`, `updateAvailable`,
+   *   `hubRestartNeeded`), or null/undefined when the request itself did
+   *   not complete.
+   * @param {(s: string) => string} [esc] - The caller's HTML-escaping
+   *   function; defaults to a real escaper, never identity, when omitted.
+   * @returns {{state: ('synced'|'hubRestartNeeded'|'updateAvailable'|'unreachable'|'uninstalled'|'unavailable'),
+   *   headline: string, detail: string}}
+   */
+  function tcMedusaHubStatus(data, esc) {
+    const e = typeof esc === 'function' ? esc : _defaultHubStatusEscape;
+    if (!data) {
+      return {
+        state: 'unavailable',
+        headline: 'Status unavailable',
+        detail: 'Could not read this machine’s Medusa Hub status.'
+      };
+    }
+    const local = data.local || {};
+    const hub = data.hub || {};
+    if (local.installed === false) {
+      return {
+        state: 'uninstalled',
+        headline: 'Not installed',
+        detail: 'No Medusa Hub checkout was found on this machine.'
+      };
+    }
+    const liveVersion = hub.version ? e(String(hub.version)) : null;
+    const liveSha = hub.gitSha ? e(String(hub.gitSha)) : null;
+    const liveLabel = liveSha ? `v${liveVersion || 'unknown'} (${liveSha})` : (liveVersion ? `v${liveVersion}` : 'unknown version');
+    if (!hub.reachable) {
+      const lastVersion = local.packageVersion ? e(String(local.packageVersion)) : null;
+      const lastSha = local.gitSha ? e(String(local.gitSha)) : null;
+      const lastLabel = lastSha ? `v${lastVersion || 'unknown'} (${lastSha})` : (lastVersion ? `v${lastVersion}` : 'unknown version');
+      return {
+        state: 'unreachable',
+        headline: 'Unreachable',
+        detail: `Last known ${lastLabel} on disk — the Hub did not answer.`
+      };
+    }
+    if (data.hubRestartNeeded) {
+      return {
+        state: 'hubRestartNeeded',
+        headline: 'Restart needed',
+        detail: `Running ${liveLabel} — has not restarted onto the checkout already on disk.`
+      };
+    }
+    if (data.updateAvailable) {
+      const behind = typeof local.commitsBehind === 'number' ? local.commitsBehind : null;
+      const behindText = behind !== null
+        ? `${behind} commit${behind === 1 ? '' : 's'} behind origin/main`
+        : 'behind origin/main';
+      return {
+        state: 'updateAvailable',
+        headline: 'Update available',
+        detail: `Running ${liveLabel} — ${behindText}.`
+      };
+    }
+    return {
+      state: 'synced',
+      headline: 'Synced',
+      detail: `Running ${liveLabel}.`
+    };
+  }
+
+  /**
    * Render a Medusa drift notice (#2956) into a warning chip — the same
    * shape as the auth/bind-notice chips elsewhere on this page (amber,
    * hidden until there is something to say, no dismiss control and no
@@ -918,4 +1025,5 @@
   global.tcUpdateAnswerState = tcUpdateAnswerState;
   global.tcRenderMedusaDriftNotice = tcRenderMedusaDriftNotice;
   global.tcWireMedusaDriftAction = tcWireMedusaDriftAction;
+  global.tcMedusaHubStatus = tcMedusaHubStatus;
 })(typeof window !== 'undefined' ? window : globalThis);

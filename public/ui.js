@@ -5830,9 +5830,23 @@ function renderProjectRulesList(kind, rules) {
   const byId = new Map(rules.map((r) => [r.id, r]));
   const live = rules.filter((r) => r.status !== 'retired');
   const retired = rules.filter((r) => r.status === 'retired');
+  // #3558 — a bulk decide bar, shown only once there is something to bulk
+  // decide: a single pending proposal already has its own Approve/Reject
+  // buttons right on its row. Attempts every currently pending proposal of
+  // this kind; a stale one (already superseded, its target gone) reports
+  // its own per-item error from the server rather than failing the batch —
+  // the same partial-success shape the route itself returns.
+  const pendingIds = live.filter((r) => r.status === 'proposed').map((r) => r.id);
+  // Inline styling only — public/style.css is outside this car's file scope.
+  const bulkBarHtml = pendingIds.length < 2 ? '' : `
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+        <span>${pendingIds.length} proposals pending —</span>
+        <button class="btn btn-small btn-primary" data-action="bulk-approve-rules" aria-label="Approve all ${pendingIds.length} pending proposals" title="Approve all pending proposals">Approve all</button>
+        <button class="btn btn-small" data-action="bulk-reject-rules" aria-label="Reject all ${pendingIds.length} pending proposals" title="Reject all pending proposals">Reject all</button>
+      </div>`;
   const liveHtml = live.length === 0
     ? '<p class="session-rules-empty">No rules yet.</p>'
-    : live.map((rule) => {
+    : bulkBarHtml + live.map((rule) => {
       // #569: a proposed rule is in the review queue — it governs nothing yet,
       // so its enabled-toggle is inert and disabled (checking it would read as
       // "this is live"). The decision affordances here are Approve/Reject, NOT
@@ -6190,7 +6204,65 @@ function handleProjectRulesEvent(e) {
     cancelProjectRuleEdit(Number(target.getAttribute('data-rule-id')), kind);
   } else if (action === 'save-rule-edit' && e.type === 'click') {
     saveProjectRuleEdit(Number(target.getAttribute('data-rule-id')), kind);
+  } else if (action === 'bulk-approve-rules' && e.type === 'click') {
+    resolveBulkProjectRuleProposals('approve', kind);
+  } else if (action === 'bulk-reject-rules' && e.type === 'click') {
+    resolveBulkProjectRuleProposals('reject', kind);
   }
+}
+
+/**
+ * Approve or reject every currently pending proposal of one kind in one
+ * call (#3558), via the bulk decide route — the delegated/bulk pathway
+ * #2852 built but never wired to anything live until now. Approve is
+ * password-gated server-side, exactly like the single-rule door
+ * ({@link resolveProjectRuleProposal}); the hidden password field is
+ * revealed on a 403 the same way.
+ * @param {'approve'|'reject'} decision
+ * @param {string} kind - Rule kind (for the targeted re-render)
+ */
+async function resolveBulkProjectRuleProposals(decision, kind) {
+  const list = document.getElementById(`projRulesList-${kind}`);
+  const ids = list
+    ? [...list.querySelectorAll('[data-action="approve-rule"], [data-action="reject-rule"]')]
+      .map((btn) => Number(btn.getAttribute('data-rule-id')))
+    : [];
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return;
+  // Same #1053 contract as the single-rule door: an approval names the
+  // text the row showed (`projectRuleShownContent`), never leaving the
+  // server to re-read and compare a rule against its own current content
+  // (which would always "match"). Rejection carries no content at all.
+  const items = unique.map((id) => (
+    decision === 'approve' ? { id, expectedContent: projectRuleShownContent.get(id) } : { id }
+  ));
+  const body = { decision, items };
+  const pwInput = document.getElementById('projRulesPw');
+  if (decision === 'approve' && pwInput && pwInput.value) body.password = pwInput.value;
+  const data = await apiMutate('/api/session-rules/bulk-decide', 'POST', body);
+  if (!data) {
+    const pwGroup = document.getElementById('projRulesPwGroup');
+    if (api.lastErrorCode === 'FORBIDDEN' && pwGroup) {
+      pwGroup.classList.remove('hidden');
+      _setProjectRulesStatus(`Approving all pending proposals needs the delete password — enter it above and tap Approve all again`, false);
+      if (pwInput) pwInput.focus();
+    } else {
+      _setProjectRulesStatus(`${decision === 'approve' ? 'Approve all' : 'Reject all'} failed`, false);
+    }
+    return;
+  }
+  const decided = decision === 'approve' ? data.approved : data.rejected;
+  const n = decided.length;
+  const errN = data.errors.length;
+  const changedN = data.errors.filter((e) => e.code === 'RULE_CONTENT_CHANGED').length;
+  const verb = decision === 'approve' ? 'Approved' : 'Rejected';
+  _setProjectRulesStatus(
+    errN === 0
+      ? `${verb} ${n} proposal${n === 1 ? '' : 's'}`
+      : `${verb} ${n} proposal${n === 1 ? '' : 's'}; ${errN} could not be decided` +
+        (changedN > 0 ? ` (${changedN} changed since shown — review the refreshed text)` : ' (no longer pending)'),
+    errN === 0);
+  await refreshAfterProjectRuleMutation(verb, kind);
 }
 
 /**
@@ -6891,6 +6963,38 @@ async function _loadSunsetAlertsBanner() {
 }
 
 /**
+ * The Medusa Hub version & status readout in Settings → Bridge &
+ * Notifications (#3610 Part 1): until now the running Hub's version was
+ * only visible indirectly (the Medusa heads hover tooltip, or the
+ * `update-beacon.js` warning chip, and only while drift/restart-needed —
+ * never when the Hub is healthy and synced). Reads the SAME
+ * `GET /api/system/medusa-drift` payload the beacon chip already polls,
+ * and formats it through the ONE shared formatter (#3610 Part 1,
+ * `public/update-beacon.js#tcMedusaHubStatus`) the v6 `#/settings` surface
+ * will also use once Lane E's Car E2 merges, so neither surface can drift
+ * from the other's wording. A `refresh` fetch failing, or the Hub being
+ * unreachable, renders a graceful readout rather than throwing or leaving
+ * Settings blocked — matching every other async card on this page.
+ * @param {boolean} [forceRefresh] - Pass `?refresh=1` (the Refresh button).
+ * @returns {Promise<void>}
+ */
+async function _loadMedusaHubStatusCard(forceRefresh) {
+  const card = document.getElementById('gsMedusaHubSection');
+  if (!card) return;
+  if (typeof window.tcMedusaHubStatus !== 'function') return;
+  if (forceRefresh) card.innerHTML = '<div class="form-hint">Refreshing…</div>';
+  const data = await api(forceRefresh ? '/api/system/medusa-drift?refresh=1' : '/api/system/medusa-drift');
+  const status = window.tcMedusaHubStatus(data, esc);
+  card.innerHTML = `
+    <div class="form-hint">
+      <strong>${esc(status.headline)}</strong> — ${status.detail}
+      <button type="button" class="btn btn-small" id="gsMedusaHubRefreshBtn">Refresh</button>
+    </div>`;
+  const refreshBtn = document.getElementById('gsMedusaHubRefreshBtn');
+  if (refreshBtn) refreshBtn.addEventListener('click', () => _loadMedusaHubStatusCard(true));
+}
+
+/**
  * The Advisor (Morpheus 🕶️ / Discord AI) quick-config card, right inside
  * Engines & Quotas (#3441, replacing #3419's hardcoded `ADVISOR_MODEL_
  * PRESETS` array): a live Model+Effort picker fed from the Advisor's own
@@ -7540,6 +7644,11 @@ function openGlobalSettings() {
     <div class="form-group" id="gsBridgeSettingsSection">
       <div class="form-hint">Checking bridge reach, notifications and channels…</div>
     </div>
+
+    <div class="gs-section-label">Medusa Hub</div>
+    <div class="form-group" id="gsMedusaHubSection">
+      <div class="form-hint">Checking the Medusa Hub…</div>
+    </div>
     </section>
 
     <section class="gs-category-section" data-gs-category="security" aria-label="Security &amp; Auth" hidden>
@@ -7715,6 +7824,9 @@ function openGlobalSettings() {
       bridgeSettingsPanel.loadChannels();
     }
   }
+  // #3610 Part 1 — the Medusa Hub version & status readout, same section as
+  // the bridge panels above.
+  _loadMedusaHubStatusCard();
 
   // #2229: the install-wide launch-isolation override. A change's outcome
   // belongs to the sitting it was made in, as in Project Settings.

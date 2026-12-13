@@ -404,6 +404,139 @@ describe('_renderModelEffortPicker clears stale selects before its async catalog
     resolveFetch();
     await pending;
   });
+
+  // #3501: PRR-A identified this exact overlap on PR #3498 — when multiple
+  // catalog requests for the same body are in flight, an older response
+  // arriving after a newer one must never overwrite the newer picker
+  // state. #3518 (b4f674183) already gives `_renderModelEffortPicker` the
+  // generation guard this needs — `test/engine-model-picker.test.js`
+  // already proves the mechanism for the non-underscored, Launch-modal
+  // `renderModelEffortPicker` — but nothing proved it for THIS
+  // underscore-prefixed Global Settings function specifically, which is
+  // the exact one #3501's own "Suggested implementation" names. This is
+  // that missing regression, not a new fix: the production code already
+  // does the right thing, verified directly here for the first time.
+  it('an older, slower catalog fetch never overwrites a newer one\'s render for the same body (#3501 overlap regression)', async () => {
+    const src = fs.readFileSync(UI_PATH, 'utf8');
+    const genMapSrc = liftDeclaration(src, 'const modelEffortRenderGeneration');
+    const claimGenSrc = liftDeclaration(src, 'function _claimModelEffortGeneration(');
+    const stillCurrentSrc = liftDeclaration(src, 'function _modelEffortStillCurrent(');
+    const fn = liftDeclaration(src, 'async function _renderModelEffortPicker(');
+    const effortSrc = liftDeclaration(src, 'async function _renderEffortSelect(');
+    const makeNode = (id) => ({ id, innerHTML: '', value: '', _listeners: {}, addEventListener(type, handler) { this._listeners[type] = handler; } });
+    const nodes = {
+      gsDefaultModelEffortBody: makeNode('gsDefaultModelEffortBody'),
+      gsDefaultModel: makeNode('gsDefaultModel'),
+      gsDefaultEffortBody: makeNode('gsDefaultEffortBody')
+    };
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    let resolveSlow, resolveFast;
+    const slowGate = new Promise((resolve) => { resolveSlow = resolve; });
+    const fastGate = new Promise((resolve) => { resolveFast = resolve; });
+    const apiImpl = async (url) => {
+      if (url === '/api/engines/engine-slow/models') { await slowGate; return { models: [{ id: 'slow-model', label: 'Slow', available: true }] }; }
+      if (url === '/api/engines/engine-fast/models') { await fastGate; return { models: [{ id: 'fast-model', label: 'Fast', available: true }] }; }
+      // The effort half of each call: resolved immediately, so the models
+      // fetch above is the only contested resource this test is about.
+      return { levels: [] };
+    };
+    const esc = (s) => s;
+    const fn2 = new Function('document', 'api', 'esc',
+      `${genMapSrc}\n${claimGenSrc}\n${stillCurrentSrc}\n${effortSrc}\n${fn}\nreturn _renderModelEffortPicker;`)(docStub, apiImpl, esc);
+    // Two rapid selections into the SAME body: the first (slow) call's
+    // models fetch is still in flight when the second (fast) one starts.
+    const slowCall = fn2('gsDefaultModelEffortBody', 'gsDefault', 'engine-slow', null, null);
+    const fastCall = fn2('gsDefaultModelEffortBody', 'gsDefault', 'engine-fast', null, null);
+    // The newer (fast) call's fetch resolves first, same order a real
+    // browser would deliver these in.
+    resolveFast();
+    await fastCall;
+    assert.match(nodes.gsDefaultModelEffortBody.innerHTML, /fast-model/);
+    // The OLDER (slow) call's fetch finally resolves after the fact — it
+    // must not clobber the fast call's already-painted, newer result.
+    resolveSlow();
+    await slowCall;
+    assert.match(nodes.gsDefaultModelEffortBody.innerHTML, /fast-model/);
+    assert.doesNotMatch(nodes.gsDefaultModelEffortBody.innerHTML, /slow-model/);
+  });
+});
+
+describe('_loadMedusaHubStatusCard (#3610 Part 1) — Medusa Hub version & status in Settings', () => {
+  /**
+   * Run the real function against a fake document/window/api.
+   * @param {object|null} apiResponse - What the fake `api()` resolves to.
+   * @param {object} [opts]
+   * @param {boolean} [opts.missingCard] - Omit gsMedusaHubSection entirely.
+   * @param {boolean} [opts.noFormatter] - Omit window.tcMedusaHubStatus.
+   * @returns {Promise<{card: object, apiCalls: string[]}>}
+   */
+  async function run(apiResponse, opts = {}) {
+    const fn = liftDeclaration(UI_SRC, 'async function _loadMedusaHubStatusCard(');
+    const card = { id: 'gsMedusaHubSection', innerHTML: '' };
+    // The real function re-resolves its Refresh button by id AFTER setting
+    // card.innerHTML — the fake DOM has no parser, so a minimal stand-in is
+    // always present, letting the wiring call `.addEventListener` without
+    // throwing even though nothing actually produced this node from HTML.
+    const refreshBtn = { _listeners: {}, addEventListener(type, handler) { this._listeners[type] = handler; } };
+    const nodes = opts.missingCard ? {} : { gsMedusaHubSection: card, gsMedusaHubRefreshBtn: refreshBtn };
+    const docStub = { getElementById: (id) => nodes[id] || null };
+    const apiCalls = [];
+    const apiImpl = async (url) => { apiCalls.push(url); return apiResponse; };
+    const win = opts.noFormatter ? {} : {
+      tcMedusaHubStatus: (data, esc) => {
+        if (!data || !data.hub) return { headline: 'Not installed', detail: 'No Medusa Hub checkout was found on this machine.' };
+        return { headline: data.hub.reachable ? 'Synced' : 'Unreachable', detail: `Running v${esc(String(data.hub.version))}.` };
+      }
+    };
+    const fn2 = new Function('document', 'api', 'esc', 'window', `${fn}\nreturn _loadMedusaHubStatusCard;`)(docStub, apiImpl, (s) => s, win);
+    await fn2();
+    return { card, apiCalls, fn2, refreshBtn };
+  }
+
+  it('renders "Not installed" when the Hub has never been configured', async () => {
+    const { card, apiCalls } = await run(null);
+    assert.ok(apiCalls.includes('/api/system/medusa-drift'));
+    assert.match(card.innerHTML, /Not installed/);
+  });
+
+  it('renders Synced when the Hub is reachable with no drift', async () => {
+    const { card } = await run({ hub: { reachable: true, version: '1.4.1', gitSha: 'abcd1234' }, updateAvailable: false, hubRestartNeeded: false });
+    assert.match(card.innerHTML, /Synced/);
+    assert.match(card.innerHTML, /v1\.4\.1/);
+  });
+
+  it('renders Unreachable when the Hub does not answer', async () => {
+    const { card } = await run({ hub: { reachable: false, version: '1.4.1' } });
+    assert.match(card.innerHTML, /Unreachable/);
+  });
+
+  it('always includes a Refresh control', async () => {
+    const { card } = await run({ hub: { reachable: true, version: '1.0.0' }, updateAvailable: false, hubRestartNeeded: false });
+    assert.match(card.innerHTML, /id="gsMedusaHubRefreshBtn"/);
+    assert.match(card.innerHTML, />Refresh</);
+  });
+
+  it('a missing section element is a quiet no-op, never a throw', async () => {
+    await assert.doesNotReject(run(null, { missingCard: true }));
+  });
+
+  it('the formatter not being loaded yet is a quiet no-op too', async () => {
+    const { card, apiCalls } = await run({ hub: { reachable: true, version: '1.0.0' } }, { noFormatter: true });
+    assert.equal(apiCalls.length, 0, 'never fetches when it cannot render the result anyway');
+    assert.equal(card.innerHTML, '', 'never touches the card at all in this case');
+  });
+
+  it('forceRefresh (the Refresh button) calls the refresh-forcing URL', async () => {
+    const fn = liftDeclaration(UI_SRC, 'async function _loadMedusaHubStatusCard(');
+    const card = { id: 'gsMedusaHubSection', innerHTML: '' };
+    const docStub = { getElementById: (id) => (id === 'gsMedusaHubSection' ? card : null) };
+    const apiCalls = [];
+    const apiImpl = async (url) => { apiCalls.push(url); return { hub: { reachable: true, version: '1.0.0' }, updateAvailable: false, hubRestartNeeded: false }; };
+    const win = { tcMedusaHubStatus: () => ({ headline: 'Synced', detail: 'Running v1.0.0.' }) };
+    const fn2 = new Function('document', 'api', 'esc', 'window', `${fn}\nreturn _loadMedusaHubStatusCard;`)(docStub, apiImpl, (s) => s, win);
+    await fn2(true);
+    assert.deepEqual(apiCalls, ['/api/system/medusa-drift?refresh=1']);
+  });
 });
 
 describe('closeGlobalSettings() drops the deep-link hash on close (#3319)', () => {
