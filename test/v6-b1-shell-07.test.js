@@ -1297,10 +1297,14 @@ describe('links in messages open in a new tab, and only http(s) is ever a link (
     // #3107: any other external link now gets a click-to-preview affordance
     // (Ruling A752 — never auto-fetched) alongside the plain link; the link
     // itself is still exactly the new-tab anchor this test's name promises.
-    const html = f('Plan: https://cursatory.tail123678.ts.net:8443/plans/111/p.md, read it.');
-    assert.equal(html, 'Plan: <span class="v6-chat-unfurl" data-unfurl-url="https://cursatory.tail123678.ts.net:8443/plans/111/p.md">'
-      + '<a class="v6-chat-link" href="https://cursatory.tail123678.ts.net:8443/plans/111/p.md" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">https://cursatory.tail123678.ts.net:8443/plans/111/p.md</a> '
-      + '<button type="button" class="btn btn-compact v6-chat-unfurl-btn" data-unfurl-url="https://cursatory.tail123678.ts.net:8443/plans/111/p.md">👁 Preview</button></span>, read it.');
+    const html = f('See https://cursatory.tail123678.ts.net:8443/sprint-reports/v6.8.12/, read it.');
+    assert.equal(html, 'See <span class="v6-chat-unfurl" data-unfurl-url="https://cursatory.tail123678.ts.net:8443/sprint-reports/v6.8.12/">'
+      + '<a class="v6-chat-link" href="https://cursatory.tail123678.ts.net:8443/sprint-reports/v6.8.12/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">https://cursatory.tail123678.ts.net:8443/sprint-reports/v6.8.12/</a> '
+      + '<button type="button" class="btn btn-compact v6-chat-unfurl-btn" data-unfurl-url="https://cursatory.tail123678.ts.net:8443/sprint-reports/v6.8.12/">👁 Preview</button></span>, read it.');
+    // #3657: this server's own `/plans/` page sits behind its auth gate, which
+    // the unfurl fetch cannot pass, so it is the bare new-tab anchor alone.
+    assert.equal(f('Plan: https://cursatory.tail123678.ts.net:8443/plans/111/p.md, read it.'),
+      'Plan: <a class="v6-chat-link" href="https://cursatory.tail123678.ts.net:8443/plans/111/p.md" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">https://cursatory.tail123678.ts.net:8443/plans/111/p.md</a>, read it.');
     assert.match(f('(see https://x.example/a)'), /href="https:\/\/x\.example\/a"[^>]*>https:\/\/x\.example\/a<\/a>[\s\S]*\)$/);
     assert.match(f('https://x.example/wiki/A_(b)'), /href="https:\/\/x\.example\/wiki\/A_\(b\)"/);
   });
