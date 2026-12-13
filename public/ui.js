@@ -11005,14 +11005,14 @@ async function _dispatchNextQueuedMasterSend(term) {
     return;
   }
   _masterActiveBaseline = readMasterTerminalSnapshot(term);
-  // Marked busy SYNCHRONOUSLY, before the delivery await below — Critic
-  // cumulative BLOCKING: pushing this only after the await let a second
-  // call made while the first was still in flight (a fast double Enter/
-  // Send) see _masterActiveTurns still empty, shift the next queued text,
-  // and fire a second concurrent request into the same live pane, which is
-  // exactly the single-in-flight invariant #3218 R-Gate R6 BLOCKING 1
-  // established `_masterSendQueue` to prevent. Popped back off below if
-  // delivery turns out to have failed, since no turn actually started.
+  // Marked busy SYNCHRONOUSLY, before the delivery await below: pushing
+  // this only after the await let a second call made while the first was
+  // still in flight (a fast double Enter/Send) see _masterActiveTurns
+  // still empty, shift the next queued text, and fire a second concurrent
+  // request into the same live pane, which is exactly the single-in-flight
+  // invariant #3218 R-Gate R6 BLOCKING 1 established `_masterSendQueue` to
+  // prevent. Popped back off below if delivery turns out to have failed,
+  // since no turn actually started.
   const turn = { sentText: text, assistantTurnEl: null, _lastContent: '', _sawBusy: false };
   _masterActiveTurns.push(turn);
   let delivered = false;
