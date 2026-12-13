@@ -1021,6 +1021,64 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
     });
   });
 
+  // #3716 Round 7 (PRR-B BLOCKING 1): the post-warmup re-evaluation added in
+  // Round 6 correctly re-checks that AUTHORITY still exists, but ignored
+  // which BASIS it now rests on -- a caller can hold BOTH #2824 delegated-
+  // lifecycle and #1578 hierarchy launch authority over the same target at
+  // once; if #2824 is revoked mid-warmup while #1578 remains, the
+  // re-evaluation correctly still admits (now on `session-hierarchy`), but
+  // every receipt from Round 6 kept naming the STALE pre-warmup basis
+  // (`delegated-lifecycle`) instead of the one actually current.
+  describe('post-warmup basis transition is carried forward into every later receipt (#3716 Round 7, PRR-B BLOCKING 1)', () => {
+    async function grantLifecycleAuthority(target, lifecycle) {
+      const res = await operatorRequest(server, 'POST', '/api/control/assignments', {
+        projectId: target.id, requestId: require('node:crypto').randomUUID(), issueRef: '#2824', authority: { lifecycle }
+      });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.assignment.assignmentId;
+    }
+    function closeAssignment(assignmentId) {
+      const row = store.control.getAssignment(assignmentId);
+      store.control.setAssignmentState(assignmentId, { state: 'closed', state_generation: row.state_generation + 1 });
+    }
+
+    it('revoking the ORIGINAL (#2824) basis mid-warmup while #1578 hierarchy authority independently remains still admits, and the receipt names the LIVE basis ("session-hierarchy"), not the stale one', async () => {
+      const superior = newProject(`BasisSwitch3716-sup-${Math.random().toString(36).slice(2, 8)}`);
+      const subordinate = newProject(`BasisSwitch3716-sub-${Math.random().toString(36).slice(2, 8)}`);
+      // Both bases are live when the request arrives: #2824 (checked FIRST
+      // by evaluateDelegatedLaunchAuthority, so this is what admits
+      // pre-warmup) AND #1578, independently.
+      const assignmentId = await grantLifecycleAuthority(subordinate, [`project:${superior.id}`]);
+      require('../lib/session-hierarchy').setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      const bound = bindProject(superior);
+      const launchWarmup = require('../lib/launch-warmup');
+      const originalWarm = launchWarmup.warmForLaunch;
+      launchWarmup.warmForLaunch = async (warmProject) => {
+        // #2824 was genuinely live for the pre-warmup check (confirmed by
+        // reaching this stub at all) -- revoked here, mid-warmup, leaving
+        // ONLY #1578 live for the post-warmup re-evaluation to find.
+        closeAssignment(assignmentId);
+        return originalWarm(warmProject);
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.notEqual(res.status, 403, JSON.stringify(res.body));
+        assert.notEqual(res.body && res.body.code, 'DELEGATED_LAUNCH_AUTHORITY_REVOKED',
+          'this must still admit on the surviving #1578 basis, not refuse as if ALL authority were gone');
+        const rows = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const last = rows[rows.length - 1];
+        assert.ok(last, JSON.stringify(rows));
+        assert.equal(last.detail.basis, 'session-hierarchy',
+          `the receipt must name the LIVE basis, not the stale pre-warmup one: ${JSON.stringify(last.detail)}`);
+      } finally {
+        launchWarmup.warmForLaunch = originalWarm;
+        const active = store.sessions.getActive(subordinate.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+  });
+
   // #3716 Round 2 (PRR-B BLOCKING 4): launch-check must disclose enough
   // identity evidence for a caller to reconcile an ambiguous prior attempt.
   describe('launch-check discloses active-session identity for reconciliation (#3716 Round 2, Gate 0 condition 5c)', () => {
@@ -1232,6 +1290,49 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         releaseFirst();
         const active = store.sessions.getActive(target.id);
         if (active) store.sessions.kill(active.id, 'test cleanup');
+      }
+    });
+  });
+
+  // #3716 Round 7 (PRR-A BLOCKING 1): Round 6 only protected the WebUI
+  // continuation and `launchSessionAsync` against each other -- an ORDINARY
+  // synchronous `launchSession` call never checked the shared claim at all,
+  // so while a WebUI launch's own awaited tunnel/health work is pending (no
+  // session row yet), a concurrent plain launch for the SAME project could
+  // walk straight past "nothing active" and race it. Tested directly at the
+  // `lib/sessions.js` level (where PRR-A's finding points), not through the
+  // HTTP route: the check runs before any engine/tmux work at all, so a
+  // lightweight test project with no real engine binary is enough to prove
+  // it fires, deterministically, with no need to orchestrate real concurrency.
+  describe('ordinary synchronous launchSession honors the shared per-project in-flight claim (#3716 Round 7, PRR-A BLOCKING 1)', () => {
+    it('refuses (LAUNCH_IN_FLIGHT) while the shared claim is held by another launch path, and proceeds past that check once released', () => {
+      const target = newProject(`SyncClaim3716-${Math.random().toString(36).slice(2, 8)}`);
+      const sessionsLib = require('../lib/sessions');
+      assert.equal(sessionsLib.claimLaunchInFlight(target.name), true, 'claiming a free slot must succeed');
+      try {
+        const blocked = sessionsLib.launchSession(target.name, {});
+        assert.equal(blocked.code, 'LAUNCH_IN_FLIGHT', JSON.stringify(blocked));
+        assert.equal(blocked.session, null);
+        assert.equal(store.sessions.getActive(target.id), null, 'a refused launch must never create a session row');
+      } finally {
+        sessionsLib.releaseLaunchInFlight(target.name);
+      }
+      const afterRelease = sessionsLib.launchSession(target.name, {});
+      assert.notEqual(afterRelease.code, 'LAUNCH_IN_FLIGHT', JSON.stringify(afterRelease));
+      const active = store.sessions.getActive(target.id);
+      if (active) store.sessions.kill(active.id, 'test cleanup');
+    });
+
+    it('the claim is honored regardless of who holds it: claiming it directly refuses a plain launchSession call the same way the WebUI continuation\'s own claim does', () => {
+      const target = newProject(`SyncClaim3716b-${Math.random().toString(36).slice(2, 8)}`);
+      const sessionsLib = require('../lib/sessions');
+      assert.equal(sessionsLib.claimLaunchInFlight(target.name), true);
+      assert.equal(sessionsLib.claimLaunchInFlight(target.name), false, 'a second claim on an already-held slot must fail');
+      try {
+        const blocked = sessionsLib.launchSession(target.name, {});
+        assert.equal(blocked.code, 'LAUNCH_IN_FLIGHT', JSON.stringify(blocked));
+      } finally {
+        sessionsLib.releaseLaunchInFlight(target.name);
       }
     });
   });
