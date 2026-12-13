@@ -468,13 +468,21 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
 
   it('refuses when the Master is not running, when tmux is silent, and over the length cap', () => {
     const absent = fakeTmux({ alive: false });
-    assert.equal(master.injectMasterCommand('x', { tmuxLib: absent }).ok, false);
+    const notRunning = master.injectMasterCommand('x', { tmuxLib: absent });
+    assert.equal(notRunning.ok, false);
+    assert.equal(notRunning.code, 'MASTER_NOT_RUNNING', 'tmux answered, and said no such session');
     assert.equal(absent.typed.length, 0);
+
     const silent = fakeTmux({ answered: false });
-    assert.equal(master.injectMasterCommand('x', { tmuxLib: silent }).ok, false);
+    const unknown = master.injectMasterCommand('x', { tmuxLib: silent });
+    assert.equal(unknown.ok, false);
+    assert.equal(unknown.code, 'MASTER_LIVENESS_UNKNOWN', 'tmux never answered the probe at all — a different claim than "not running"');
     assert.equal(silent.typed.length, 0);
+
     const live = fakeTmux({ alive: true });
-    assert.match(master.injectMasterCommand('x'.repeat(4097), { tmuxLib: live }).error, /4096/);
+    const tooLong = master.injectMasterCommand('x'.repeat(4097), { tmuxLib: live });
+    assert.equal(tooLong.code, 'BAD_REQUEST');
+    assert.match(tooLong.error, /4096/);
     assert.equal(live.typed.length, 0);
   });
 

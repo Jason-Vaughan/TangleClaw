@@ -714,7 +714,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         return term;
       }
 
-      function mountChatWorkspace(frameTerm) {
+      function mountChatWorkspace(frameTerm, apiOverride) {
         const { doc, ids } = makeDocument(['masterPanel', 'masterFrame', 'masterUtilitySeatsRow', 'masterAttachmentStrip']);
         withStyleAndInsertBeforeStub(doc, ids);
         ids.masterFrame.contentWindow = frameTerm ? { term: frameTerm } : {};
@@ -724,13 +724,13 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         // assertions below already use, since the server's tmux send-keys +
         // separate Enter is functionally the same "text, then Enter"
         // delivery those assertions describe.
-        const api = async (url, opts) => {
+        const api = apiOverride || (async (url, opts) => {
           if (url !== '/api/master/command') return null;
           const body = JSON.parse(opts.body);
           if (frameTerm) frameTerm.pasted.push(`${body.command}\r`);
           return { ok: true };
-        };
-        api.lastError = null;
+        });
+        if (!('lastError' in api)) api.lastError = null;
         const sandbox = new Function('document', 'api', `
           ${liftDeclaration(js, 'function appendMasterChatTurn(')}
           ${liftDeclaration(js, 'function readMasterTerminalSnapshot(')}
@@ -813,6 +813,28 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         assert.match(assistantTurns[0].querySelector('.v6-conversation-content').text, /Could not deliver/);
       });
 
+      // #3696: a genuinely new failure mode once delivery is server-mediated
+      // -- a real terminal IS attached, but the server itself refuses the
+      // command (the real api() helper resolves null and sets its own
+      // lastError side-channel on any such refusal, same contract every
+      // other api() caller in this file relies on).
+      it('c2) a real server rejection renders the delivery-failure notice with the server\'s own reason', async () => {
+        const term = makeFakeTerm(['$ ']);
+        const api = async () => {
+          api.lastError = 'The Project Master is not running';
+          return null;
+        };
+        api.lastError = null;
+        const { doc, sandbox } = mountChatWorkspace(term, api);
+        doc.getElementById('masterChatInput').value = 'hello?';
+        await sandbox.sendMasterChatMessage();
+        const stream = doc.getElementById('masterChatStream');
+        const assistantTurns = stream.childNodes.filter((li) => li.classList.contains('is-assistant'));
+        assert.equal(assistantTurns.length, 1);
+        assert.equal(assistantTurns[0].querySelector('.v6-conversation-content').text,
+          'Could not deliver that to Admin-PM (The Project Master is not running) — open Under the Hood and type it there directly.');
+      });
+
       // #3218 R-Gate R4 BLOCKING 3 — a Set-based diff drops a genuinely new
       // reply line the moment an identical string had EVER appeared earlier
       // in scrollback. The multiset delta must not have that blind spot.
@@ -871,6 +893,49 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         assert.equal(assistantTurns.length, 2, 'two separate assistant bubbles, one per send, never one shared bubble');
         assert.equal(assistantTurns[0].querySelector('.v6-conversation-content').text, 'first-reply');
         assert.equal(assistantTurns[1].querySelector('.v6-conversation-content').text, 'second-reply');
+      });
+
+      // #3696: the single-in-flight invariant #3218 R-Gate R6 BLOCKING 1
+      // established must hold even though delivery is now an awaited
+      // server call rather than a synchronous term.paste -- a second
+      // sendMasterChatMessage() fired before the FIRST one's delivery
+      // request has resolved (never awaited by its own caller in the real
+      // click/Enter-key handler) must not reach the server until the first
+      // one's own request has settled, or two concurrent requests land in
+      // the same live pane at once.
+      it('a second send fired before the first delivery request resolves never starts a second concurrent request', async () => {
+        const term = makeFakeTerm(['$ ']);
+        const inFlight = [];
+        let resolveFirst;
+        const api = async (url, opts) => {
+          const body = JSON.parse(opts.body);
+          inFlight.push(body.command);
+          if (body.command === 'first') {
+            await new Promise((r) => { resolveFirst = r; });
+          }
+          term.pasted.push(`${body.command}\r`);
+          return { ok: true };
+        };
+        const { doc, sandbox } = mountChatWorkspace(term, api);
+        const input = doc.getElementById('masterChatInput');
+
+        input.value = 'first';
+        const firstSendPromise = sandbox.sendMasterChatMessage(); // not awaited — matches the real click/Enter handler
+        await new Promise((r) => setTimeout(r, 0)); // let the first request actually start
+        assert.deepEqual(inFlight, ['first'], 'the first request has started');
+
+        input.value = 'second';
+        sandbox.sendMasterChatMessage(); // fired while "first" is still in flight — must queue, not dispatch
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(inFlight, ['first'],
+          'the second request must NOT have started — "first" has not retired yet, so "second" stays queued rather than racing it');
+        assert.deepEqual(term.pasted, [], 'nothing has been delivered yet');
+
+        resolveFirst();
+        await firstSendPromise;
+        assert.deepEqual(inFlight, ['first'],
+          '"first" resolving delivery is not the same as "first" retiring — "second" dispatches only once the turn actually retires (see test g/h below), not merely once delivered');
+        assert.deepEqual(term.pasted, ['first\r']);
       });
 
       // #3218 R-Gate R6 BLOCKING 1 — the delayed-overlapping-sends repro,
