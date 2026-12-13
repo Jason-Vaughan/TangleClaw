@@ -657,7 +657,7 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
      * @param {string} replacementThreadId
      * @returns {string} The bound launch id this project's active session must present.
      */
-    function bindRotation(pmProject, replacementThreadId) {
+    function bindRotation(pmProject, replacementThreadId, state = 'active') {
       const launchId = `rot-launch-${pmProject.id}`;
       const priorActive = store.sessions.getActive(pmProject.id);
       if (priorActive) store.sessions.kill(priorActive.id, 'rebinding for rotation fixture');
@@ -672,7 +672,8 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         checkpointSchema: 1, checkpointDigest: 'd'.repeat(64), checkpoint: { exchanges: [] }, inboxIds: [], roleId: 'role_x', authorityVersion: 1,
         checkout: {}, github: [], now
       });
-      const updated = store.coordinatorRotations.updateIf(rotation.rotationId, 'fenced', { state: 'active', replacementThreadId }, { now });
+      const updated = state === 'fenced' ? { written: true, rotation }
+        : store.coordinatorRotations.updateIf(rotation.rotationId, 'fenced', { state, replacementThreadId }, { now });
       assert.equal(updated.written, true, 'rotation fixture must bind active');
       return { launchId, sessionId: sess.id };
     }
@@ -787,6 +788,30 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         store.sessions.kill(boundCaller.sessionId, 'test cleanup');
       }
     });
+
+    for (const state of ['fenced', 'rebinding', 'reconciling']) {
+      it(`blocks both companion launch surfaces while the target rotation is ${state} (#3725)`, async () => {
+        const caller = newProject(`CrossFence3716-PM-${state}-${Math.random().toString(36).slice(2, 8)}`, 'antigravity');
+        const target = newProject(`CrossFence3716-Arc-${state}-${Math.random().toString(36).slice(2, 8)}`);
+        require('../lib/session-hierarchy').setConfig(target, { reportsTo: caller.name, delegatedScope: ['launch'] });
+        const targetRotation = bindRotation(target, 'target-unsettled-thread', state);
+        store.sessions.kill(targetRotation.sessionId, 'prove the rotation fence, not active-session readiness, refuses launch');
+        const boundCaller = bindProject(caller);
+        try {
+          for (const [method, suffix, body] of [
+            ['GET', '/launch-check', undefined],
+            ['POST', '', { continuityMode: 'continue' }]
+          ]) {
+            const res = await request(server, method, `/api/sessions/${target.name}${suffix}`, body, boundCaller.headers);
+            assert.equal(res.status, 409, `${method} ${state}: ${JSON.stringify(res.body)}`);
+            assert.equal(res.body.code, 'COORDINATOR_FENCED');
+            assert.equal(res.body.state, state);
+          }
+        } finally {
+          store.sessions.kill(boundCaller.sessionId, 'test cleanup');
+        }
+      });
+    }
   });
 
   // #3716 Round 2 (PRR-B BLOCKING 2): the server-side authority boundary, not
