@@ -57,10 +57,21 @@ describe('ensureClaudeFolderTrust', () => {
     });
   });
 
-  it('turns an existing entry\'s false into true and keeps its other keys', () => {
-    write({ projects: { [project]: { allowedTools: ['Bash'], hasTrustDialogAccepted: false, history: [1] } } });
-    assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).written, true);
-    assert.deepEqual(read().projects[project], { allowedTools: ['Bash'], hasTrustDialogAccepted: true, history: [1] });
+  it('never overrides an explicit untrusted decision: an entry saying false is left byte for byte (PRR-A/PRR-B R1 BLOCKING 1)', () => {
+    write({ projects: { [project]: { allowedTools: ['Bash'], hasTrustDialogAccepted: false, note: 'operator denied' } } });
+    const before = fs.readFileSync(file(), 'utf8');
+    const r = folderTrust.ensureClaudeFolderTrust(project, deps());
+    assert.deepEqual({ written: r.written, reason: r.reason }, { written: false, reason: 'entry-exists' });
+    assert.equal(fs.readFileSync(file(), 'utf8'), before);
+  });
+
+  it('leaves any other existing entry for the folder alone too, whatever it holds', () => {
+    for (const entry of [{ allowedTools: [] }, { hasTrustDialogAccepted: 'yes' }, 'yes', null]) {
+      write({ projects: { [project]: entry } });
+      const before = fs.readFileSync(file(), 'utf8');
+      assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).reason, 'entry-exists', JSON.stringify(entry));
+      assert.equal(fs.readFileSync(file(), 'utf8'), before);
+    }
   });
 
   it('writes two-space JSON, with a trailing newline only when the original had one, and keeps the file\'s permission bits', () => {
@@ -90,8 +101,7 @@ describe('ensureClaudeFolderTrust', () => {
   });
 
   it('writes nothing to a file it cannot parse, or whose shape it does not recognise', () => {
-    for (const [text, reason] of [['{ not json', 'unparseable'], ['[1,2]', 'unexpected-shape'], ['{"projects": []}', 'unexpected-shape'],
-      [JSON.stringify({ projects: { [project]: 'yes' } }), 'unexpected-shape']]) {
+    for (const [text, reason] of [['{ not json', 'unparseable'], ['[1,2]', 'unexpected-shape'], ['{"projects": []}', 'unexpected-shape']]) {
       fs.writeFileSync(file(), text);
       assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).reason, reason, text);
       assert.equal(fs.readFileSync(file(), 'utf8'), text, `${text} is untouched`);
@@ -115,25 +125,71 @@ describe('ensureClaudeFolderTrust', () => {
     assert.equal(JSON.parse(fs.readFileSync(real, 'utf8')).projects[project].hasTrustDialogAccepted, true);
   });
 
-  it('redoes the merge once on what a concurrent writer left, and gives up if it changes again', () => {
+  it('writes nothing when the file changes after it was read, up to the last check before the rename (PRR-A WARNING / PRR-B R1 BLOCKING 4)', () => {
     write({ projects: {} });
-    let reads = 0;
     const racing = deps({
+      // Claude Code rewrites its file while this writer's temporary file is being written: after the read, before the check.
+      writeFile: (f, text, opts) => { fs.writeFileSync(f, text, opts); fs.writeFileSync(file(), JSON.stringify({ projects: {}, written: 'by claude' }, null, 2)); }
+    });
+    const r = folderTrust.ensureClaudeFolderTrust(project, racing);
+    assert.deepEqual({ written: r.written, reason: r.reason }, { written: false, reason: 'changed-during-write' });
+    assert.deepEqual(read(), { projects: {}, written: 'by claude' }, 'the concurrent write stands, untouched');
+    assert.deepEqual(fs.readdirSync(home).filter((n) => n.endsWith('.tmp') || n.endsWith('.tangleclaw-lock')), [], 'no temporary file or lock is left');
+  });
+
+  it('pins the symlink target it read: a link retargeted mid-update writes neither the old target nor the new one (PRR-B R1 BLOCKING 4)', () => {
+    const a = path.join(home, 'target-a.json');
+    const b = path.join(home, 'target-b.json');
+    fs.writeFileSync(a, JSON.stringify({ projects: {}, which: 'a' }));
+    fs.writeFileSync(b, JSON.stringify({ projects: {}, which: 'b' }));
+    fs.symlinkSync(a, file());
+    const before = { a: fs.readFileSync(a, 'utf8'), b: fs.readFileSync(b, 'utf8') };
+    let swapped = false;
+    const retargeting = deps({
       readFile: (f) => {
-        reads += 1;
-        // Claude Code rewrites the file between this writer's read and its check, once.
-        if (reads === 2) fs.writeFileSync(f, JSON.stringify({ projects: {}, written: 'by claude' }, null, 2));
+        const text = fs.readFileSync(f, 'utf8');
+        if (!swapped) { swapped = true; fs.unlinkSync(file()); fs.symlinkSync(b, file()); }
+        return text;
+      }
+    });
+    const r = folderTrust.ensureClaudeFolderTrust(project, retargeting);
+    assert.equal(r.reason, 'changed-during-write');
+    assert.equal(fs.readFileSync(a, 'utf8'), before.a, 'the target that was read is unchanged');
+    assert.equal(fs.readFileSync(b, 'utf8'), before.b, 'the new target never receives content validated from the old one');
+  });
+
+  it('keeps TangleClaw\'s own writers apart with a lockfile beside the store, released after every outcome', () => {
+    write({ projects: {} });
+    const lock = `${file()}.tangleclaw-lock`;
+    fs.writeFileSync(lock, 'held by another launch');
+    const before = fs.readFileSync(file(), 'utf8');
+    assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).reason, 'locked');
+    assert.equal(fs.readFileSync(file(), 'utf8'), before);
+    assert.equal(fs.existsSync(lock), true, 'another writer\'s lock is never removed while it is fresh');
+
+    // A lock older than STALE_LOCK_MS was left by a writer that died: it is cleared and the update goes ahead.
+    const old = (Date.now() - folderTrust.STALE_LOCK_MS - 5000) / 1000;
+    fs.utimesSync(lock, old, old);
+    assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).written, true);
+    assert.equal(fs.existsSync(lock), false, 'released after a write');
+
+    write({ projects: { [project]: { hasTrustDialogAccepted: false } } });
+    folderTrust.ensureClaudeFolderTrust(project, deps());
+    assert.equal(fs.existsSync(lock), false, 'released after a refusal');
+  });
+
+  it('two writers at once: the second finds the lock held and writes nothing', () => {
+    write({ projects: {} });
+    let inner = null;
+    const first = deps({
+      readFile: (f) => {
+        if (inner === null) inner = folderTrust.ensureClaudeFolderTrust(path.join(project, 'nested-not-real'), deps());
         return fs.readFileSync(f, 'utf8');
       }
     });
-    assert.equal(folderTrust.ensureClaudeFolderTrust(project, racing).written, true);
-    assert.equal(read().written, 'by claude', 'the concurrent write was kept');
-    assert.equal(read().projects[project].hasTrustDialogAccepted, true);
-
-    write({ projects: {} });
-    let n = 0;
-    const alwaysRacing = deps({ readFile: (f) => { n += 1; if (n % 2 === 0) fs.writeFileSync(f, JSON.stringify({ projects: {}, n })); return fs.readFileSync(f, 'utf8'); } });
-    assert.equal(folderTrust.ensureClaudeFolderTrust(project, alwaysRacing).reason, 'changed-during-write');
+    assert.equal(folderTrust.ensureClaudeFolderTrust(project, first).written, true);
+    assert.equal(inner.reason, 'locked');
+    assert.deepEqual(Object.keys(read().projects), [project]);
   });
 
   it('leaves no temporary file behind when the rename fails, and reports it', () => {
@@ -196,6 +252,39 @@ describe('ensureCodexFolderTrust', () => {
     }
   });
 
+  it('writes nothing to TOML it cannot vouch for: unclosed brackets, strings, headers, or a broken line (PRR-B R1 BLOCKING 3)', () => {
+    for (const text of ['broken = [\n', 'broken = [1, 2\n', 'a = "unterminated\n', "a = 'unterminated\n", '[unclosed\n', '[[unclosed]\n',
+      'just words\n', 'a = \n', 'a = 1 2\n', 'a = { b = 1\n', 'a = 01\n', '= 1\n', 'a = "bad \\q escape"\n']) {
+      write(text);
+      const r = folderTrust.ensureCodexFolderTrust(project, deps());
+      assert.deepEqual({ written: r.written, reason: r.reason }, { written: false, reason: 'unexpected-shape' }, JSON.stringify(text));
+      assert.equal(fs.readFileSync(file(), 'utf8'), text);
+    }
+  });
+
+  it('accepts the TOML Codex writes: comments, headers, every string kind, numbers, dates, multi-line arrays and inline tables', () => {
+    const text = [
+      '# Codex config', 'model = "gpt-5.6-sol"  # trailing comment', "approval = 'on-request'", 'n = 1_000', 'f = -3.5e2', 'h = 0xff', 'ok = true',
+      'when = 1979-05-27 07:32:00Z', 'at = 07:32:00', 'notes = """', 'two', 'lines"""', "raw = '''", "x'''",
+      'list = [', '  "a", # one', '  "b",', ']', 'inline = { a = 1, "b c" = [1, 2] }', '',
+      '[mcp_servers.docs]', 'command = "npx"', 'args = ["-y", "server"]', '', '[[profiles]]', 'name = "x"', '',
+      '[projects."/Users/someone"]', 'trust_level = "trusted"', ''
+    ].join('\n');
+    write(text);
+    assert.equal(folderTrust.ensureCodexFolderTrust(project, deps()).written, true);
+    assert.equal(fs.readFileSync(file(), 'utf8'), `${text}\n[projects."${project}"]\ntrust_level = "trusted"\n`);
+  });
+
+  it('refuses a folder whose path holds a control character, which a TOML key cannot carry as written', () => {
+    write('');
+    for (const name of ['new\nline', 'tab\there']) {
+      const odd = path.join(project, name);
+      fs.mkdirSync(odd);
+      assert.equal(folderTrust.ensureCodexFolderTrust(odd, deps()).reason, 'unsupported-path', JSON.stringify(name));
+    }
+    assert.equal(fs.readFileSync(file(), 'utf8'), '');
+  });
+
   it('never creates the file, and honours CODEX_HOME', () => {
     assert.equal(folderTrust.ensureCodexFolderTrust(project, deps()).reason, 'no-store');
     assert.equal(fs.existsSync(file()), false);
@@ -223,22 +312,45 @@ describe('ensureCodexFolderTrust', () => {
   });
 });
 
-describe('test isolation: no test can write the real stores of the machine running it', () => {
-  it('refuses under the test runner unless the caller pointed the writer at a home or env of its own', () => {
-    assert.equal(folderTrust.refusesHostStoreUnderTest({}, { NODE_TEST_CONTEXT: 'child-v8' }), true);
-    assert.equal(folderTrust.refusesHostStoreUnderTest({ homedir: () => '/t' }, { NODE_TEST_CONTEXT: 'child-v8' }), false);
-    assert.equal(folderTrust.refusesHostStoreUnderTest({ env: {} }, { NODE_TEST_CONTEXT: 'child-v8' }), false);
-    assert.equal(folderTrust.refusesHostStoreUnderTest({}, {}), false, 'a real launch, outside the test runner, is never refused');
+describe('test isolation: no test can write the real stores of the machine running it (PRR-A/PRR-B R1 BLOCKING 2)', () => {
+  const underTest = { NODE_TEST_CONTEXT: 'child-v8' };
+
+  it('is decided on where the store resolves, not on which seams were passed', () => {
+    const fakeHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-folder-trust-realhome-')));
+    try {
+      const seams = { testEnv: underTest, realHome: () => fakeHome };
+      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(fakeHome, '.claude.json'), seams), true, 'a store inside the real home');
+      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(fakeHome, '.codex', 'config.toml'), seams), true, 'nested inside it');
+      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(home, '.claude.json'), seams), false, 'a private test home');
+      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(fakeHome, '.claude.json'), { testEnv: {}, realHome: () => fakeHome }), false,
+        'a real launch, outside the test runner, is never refused');
+      // A store outside the home that is a symlink into it, or sits in a directory that is one, resolves into it.
+      fs.writeFileSync(path.join(fakeHome, 'real.json'), '{}');
+      fs.symlinkSync(path.join(fakeHome, 'real.json'), path.join(home, '.claude.json'));
+      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(home, '.claude.json'), seams), true, 'a file symlinked into the home');
+      fs.mkdirSync(path.join(fakeHome, 'cfgdir'));
+      fs.symlinkSync(path.join(fakeHome, 'cfgdir'), path.join(home, 'linkdir'));
+      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(home, 'linkdir', '.claude.json'), seams), true, 'a directory symlinked into the home');
+    } finally {
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+    }
   });
 
-  it('a writer called with no seams under the test runner answers test-isolation and reads nothing', (t) => {
+  it('refuses an env seam that still resolves to the default home, and the default home itself, without reading anything', (t) => {
     if (!process.env.NODE_TEST_CONTEXT) return t.skip('only meaningful under `node --test`; run bare, this would reach the real home');
     let touched = false;
-    const spy = { readFile: () => { touched = true; return '{}'; }, writeFile: () => { touched = true; }, rename: () => { touched = true; } };
-    // Seams that are NOT a home or an env: the guard still applies, and proves nothing was read or written.
-    assert.equal(folderTrust.ensureClaudeFolderTrust(project, spy).reason, 'test-isolation');
-    assert.equal(folderTrust.ensureCodexFolderTrust(project, spy).reason, 'test-isolation');
-    assert.equal(touched, false);
+    const spy = { readFile: () => { touched = true; return '{}'; }, writeFile: () => { touched = true; }, rename: () => { touched = true; },
+      openExclusive: () => { touched = true; } };
+    for (const extra of [{ env: {} }, {}, { env: { CLAUDE_CONFIG_DIR: os.homedir(), CODEX_HOME: path.join(os.homedir(), '.codex') } }]) {
+      assert.equal(folderTrust.ensureClaudeFolderTrust(project, { ...spy, ...extra }).reason, 'test-isolation', JSON.stringify(extra));
+      assert.equal(folderTrust.ensureCodexFolderTrust(project, { ...spy, ...extra }).reason, 'test-isolation', JSON.stringify(extra));
+    }
+    assert.equal(touched, false, 'nothing was read, locked or written');
+  });
+
+  it('lets a store under a private home through, so the writers above are tested for real', () => {
+    fs.writeFileSync(path.join(home, '.claude.json'), '{}');
+    assert.equal(folderTrust.ensureClaudeFolderTrust(project, deps()).written, true);
   });
 });
 
