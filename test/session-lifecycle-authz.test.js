@@ -383,11 +383,12 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
    * `projectB`'s own shared-state reuse — these tests need specific NAMES
    * (`<Prefix>-PM`, `<Prefix>-member`) the shared fixtures don't carry.
    * @param {string} name
+   * @param {string} [engine='claude']
    * @returns {object} Project row
    */
-  function newProject(name) {
+  function newProject(name, engine = 'claude') {
     return store.projects.create({
-      name, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3716-')), engine: 'claude'
+      name, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3716-')), engine
     });
   }
 
@@ -656,7 +657,7 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
      * @param {string} replacementThreadId
      * @returns {string} The bound launch id this project's active session must present.
      */
-    function bindRotation(pmProject, replacementThreadId) {
+    function bindRotation(pmProject, replacementThreadId, state = 'active') {
       const launchId = `rot-launch-${pmProject.id}`;
       const priorActive = store.sessions.getActive(pmProject.id);
       if (priorActive) store.sessions.kill(priorActive.id, 'rebinding for rotation fixture');
@@ -671,7 +672,8 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         checkpointSchema: 1, checkpointDigest: 'd'.repeat(64), checkpoint: { exchanges: [] }, inboxIds: [], roleId: 'role_x', authorityVersion: 1,
         checkout: {}, github: [], now
       });
-      const updated = store.coordinatorRotations.updateIf(rotation.rotationId, 'fenced', { state: 'active', replacementThreadId }, { now });
+      const updated = state === 'fenced' ? { written: true, rotation }
+        : store.coordinatorRotations.updateIf(rotation.rotationId, 'fenced', { state, replacementThreadId }, { now });
       assert.equal(updated.written, true, 'rotation fixture must bind active');
       return { launchId, sessionId: sess.id };
     }
@@ -749,6 +751,121 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         if (active) store.sessions.kill(active.id, 'test cleanup');
       }
     });
+
+    it('a companion without the target thread may check and relaunch an ended target whose epoch is already active (#3725)', async () => {
+      const caller = newProject(`CrossEpoch3716-PM-${Math.random().toString(36).slice(2, 8)}`, 'antigravity');
+      const target = newProject(`CrossEpoch3716-Arc-${Math.random().toString(36).slice(2, 8)}`);
+      require('../lib/session-hierarchy').setConfig(target, { reportsTo: caller.name, delegatedScope: ['launch'] });
+      const targetRotation = bindRotation(target, 'target-bound-thread');
+      store.sessions.kill(targetRotation.sessionId, 'target wrapped before companion relaunch');
+      const callerLaunchId = require('../lib/launch-sequence').mintLaunchId();
+      const callerSnapshot = require('../lib/launch-sequence').buildSnapshot({
+        launchId: callerLaunchId, project: caller, engineProfile: store.engines.get('antigravity'),
+        applicability: { applicable: false, reason: 'test binding' }, rendered: null, rules: []
+      });
+      const callerSession = store.sessions.start({ projectId: caller.id, engineId: 'antigravity', launchSequence: callerSnapshot });
+      const boundCaller = {
+        launchId: callerLaunchId,
+        sessionId: callerSession.id,
+        headers: { 'x-tangleclaw-project-id': String(caller.id), 'x-tangleclaw-launch-id': callerLaunchId }
+      };
+      // Antigravity supplies no Codex thread id. The caller's own project has
+      // no rotation, so its launch binding is sufficient; it must never be
+      // compared with the TARGET's bound Codex thread.
+      const headers = { ...boundCaller.headers };
+      delete headers['x-tangleclaw-engine-thread'];
+      try {
+        const check = await request(server, 'GET', `/api/sessions/${target.name}/launch-check`, undefined, headers);
+        assert.equal(check.status, 200, JSON.stringify(check.body));
+        assert.equal(check.body.authorized, true);
+        assert.equal(check.body.ready, true);
+        const launched = await request(server, 'POST', `/api/sessions/${target.name}`, { continuityMode: 'continue' }, headers);
+        assert.notEqual(launched.body && launched.body.code, 'COORDINATOR_EPOCH_MISMATCH', JSON.stringify(launched.body));
+        if (launched.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${target.name}`, {});
+      } finally {
+        const activeTarget = store.sessions.getActive(target.id);
+        if (activeTarget) store.sessions.kill(activeTarget.id, 'test cleanup');
+        store.sessions.kill(boundCaller.sessionId, 'test cleanup');
+      }
+    });
+
+    for (const state of ['fenced', 'rebinding', 'reconciling']) {
+      it(`blocks delegated, operator, and Master launch surfaces while the target rotation is ${state} (#3725)`, async () => {
+        const caller = newProject(`CrossFence3716-PM-${state}-${Math.random().toString(36).slice(2, 8)}`, 'antigravity');
+        const target = newProject(`CrossFence3716-Arc-${state}-${Math.random().toString(36).slice(2, 8)}`);
+        require('../lib/session-hierarchy').setConfig(target, { reportsTo: caller.name, delegatedScope: ['launch'] });
+        const targetRotation = bindRotation(target, 'target-unsettled-thread', state);
+        store.sessions.kill(targetRotation.sessionId, 'prove the rotation fence, not active-session readiness, refuses launch');
+        const boundCaller = bindProject(caller);
+        const masterLaunchId = `master-unsettled-${state}`;
+        master.liveMasterLaunchId = () => ({ launchId: masterLaunchId, answered: true, cause: null });
+        const config = store.config.load();
+        config.master = { apiTokenEnabled: true };
+        masterAuthority.ensureApiTokenWhenEnabled(config);
+        masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'test-operator' });
+        store.config.save(config);
+        const authorities = [
+          ['delegated project', boundCaller.headers],
+          ['operator', operatorHeaders(server)],
+          ['Master', { ...masterHeaders(masterLaunchId), Authorization: `Bearer ${config.master.apiToken}` }]
+        ];
+        try {
+          for (const [authority, headers] of authorities) {
+            for (const [method, suffix, body] of [
+              ['GET', '/launch-check', undefined],
+              ['POST', '', { continuityMode: 'continue' }]
+            ]) {
+              const res = await request(server, method, `/api/sessions/${target.name}${suffix}`, body, headers);
+              assert.equal(res.status, 409, `${authority} ${method} ${state}: ${JSON.stringify(res.body)}`);
+              assert.equal(res.body.code, 'COORDINATOR_FENCED');
+              assert.equal(res.body.state, state);
+            }
+          }
+        } finally {
+          store.sessions.kill(boundCaller.sessionId, 'test cleanup');
+        }
+      });
+    }
+
+    for (const state of ['fenced', 'rebinding', 'reconciling']) {
+      for (const authority of ['operator', 'Master']) {
+        it(`rechecks the target fence after warmup when the ${authority} target becomes ${state} mid-flight (#3725 R4)`, async () => {
+          const target = newProject(`WarmFence3716-${authority}-${state}-${Math.random().toString(36).slice(2, 8)}`);
+          const targetRotation = bindRotation(target, 'target-active-at-request-time');
+          store.sessions.kill(targetRotation.sessionId, 'leave target free while its settled rotation remains active');
+
+          let headers = operatorHeaders(server);
+          if (authority === 'Master') {
+            const masterLaunchId = `master-warm-${state}`;
+            master.liveMasterLaunchId = () => ({ launchId: masterLaunchId, answered: true, cause: null });
+            const config = store.config.load();
+            config.master = { apiTokenEnabled: true };
+            masterAuthority.ensureApiTokenWhenEnabled(config);
+            masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'test-operator' });
+            store.config.save(config);
+            headers = { ...masterHeaders(masterLaunchId), Authorization: `Bearer ${config.master.apiToken}` };
+          }
+
+          const launchWarmup = require('../lib/launch-warmup');
+          const originalWarm = launchWarmup.warmForLaunch;
+          launchWarmup.warmForLaunch = async () => {
+            const moved = store.coordinatorRotations.updateIf(
+              `rot_${target.id}`, 'active', { state }, { now: new Date().toISOString() }
+            );
+            assert.equal(moved.written, true, 'the target must become unsettled during warmup');
+          };
+          try {
+            const res = await request(server, 'POST', `/api/sessions/${target.name}`, {}, headers);
+            assert.equal(res.status, 409, JSON.stringify(res.body));
+            assert.equal(res.body.code, 'COORDINATOR_FENCED');
+            assert.equal(res.body.state, state);
+            assert.equal(store.sessions.getActive(target.id), null, 'the post-warmup fence must prevent launch execution');
+          } finally {
+            launchWarmup.warmForLaunch = originalWarm;
+          }
+        });
+      }
+    }
   });
 
   // #3716 Round 2 (PRR-B BLOCKING 2): the server-side authority boundary, not
@@ -1070,6 +1187,49 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         assert.ok(last, JSON.stringify(rows));
         assert.equal(last.detail.basis, 'session-hierarchy',
           `the receipt must name the LIVE basis, not the stale pre-warmup one: ${JSON.stringify(last.detail)}`);
+      } finally {
+        launchWarmup.warmForLaunch = originalWarm;
+        const active = store.sessions.getActive(subordinate.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('records the LIVE switched basis when the target also becomes fenced during warmup (#3725 R5)', async () => {
+      const superior = newProject(`BasisFence3716-sup-${Math.random().toString(36).slice(2, 8)}`);
+      const subordinate = newProject(`BasisFence3716-sub-${Math.random().toString(36).slice(2, 8)}`);
+      const assignmentId = await grantLifecycleAuthority(subordinate, [`project:${superior.id}`]);
+      require('../lib/session-hierarchy').setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      const bound = bindProject(superior);
+      const launchWarmup = require('../lib/launch-warmup');
+      const originalWarm = launchWarmup.warmForLaunch;
+      launchWarmup.warmForLaunch = async (warmProject) => {
+        // The preferred #2824 basis disappears while #1578 survives; after real warmup,
+        // begin a target rotation in the same async window so its receipt needs the live basis.
+        closeAssignment(assignmentId);
+        const warmed = await originalWarm(warmProject);
+        const launchId = `basis-fence-${subordinate.id}`;
+        const targetSession = store.sessions.start({
+          projectId: subordinate.id, engineId: 'claude', tmuxSession: `tc-basis-fence-${subordinate.id}`, primePrompt: '',
+          launchSequence: { launchId, pageBudget: 10000, applicability: 'not-applicable', notApplicableReason: 'test', preflight: {}, sourceManifest: {}, steps: [] }
+        });
+        const now = new Date().toISOString();
+        store.coordinatorRotations.insert({
+          rotationId: `rot_basis_fence_${subordinate.id}`, attemptKey: `basis-fence-${subordinate.id}`, projectId: subordinate.id,
+          sessionId: targetSession.id, launchId, engineId: 'claude', channelId: 1, sequenceId: 1, generation: 1, priorThreadId: 'prior-thread',
+          checkpointSchema: 1, checkpointDigest: 'd'.repeat(64), checkpoint: { exchanges: [] }, inboxIds: [], roleId: 'role_basis_fence', authorityVersion: 1, checkout: {}, github: [], now
+        });
+        store.sessions.kill(targetSession.id, 'target rotation began during warmup');
+        return warmed;
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'COORDINATOR_FENCED');
+        const rows = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const refused = rows.find((row) => row.detail && row.detail.outcome === 'refused' && row.detail.code === 'COORDINATOR_FENCED');
+        assert.ok(refused, JSON.stringify(rows));
+        assert.equal(refused.detail.basis, 'session-hierarchy', `target-fence receipt must name live basis: ${JSON.stringify(refused.detail)}`);
       } finally {
         launchWarmup.warmForLaunch = originalWarm;
         const active = store.sessions.getActive(subordinate.id);

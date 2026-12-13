@@ -330,7 +330,7 @@ describe('the default recovery mode a launch freezes (#1937)', () => {
       ackThroughState(o.id);
       const held = launchSequence.next(o.id).body;
       assert.equal(held.withheld, true, 'an operator-held launch is still held');
-      assert.match(held.status.recoveryHint, /^This launch started in operator-cleared recovery and keeps it; the project's next launch lets a session reconcile its own recovery\. Ask the operator to sign in/,
+      assert.match(held.status.recoveryHint, /^This launch froze operator-cleared recovery even though the project now uses advisory recovery; this launch keeps its frozen gate until an operator clears it\. Ask the operator to sign in/,
         'and is told the login is now what clears it, not what it was at launch');
     });
   });

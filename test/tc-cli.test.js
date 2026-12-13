@@ -375,7 +375,10 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
   });
 
   describe('how long a request waits (#2322)', () => {
-    const { requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS, QUEUE_CALL_TIMEOUT_MS } = require('../lib/tc-verbs');
+    const {
+      requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS, QUEUE_CALL_TIMEOUT_MS,
+      LAUNCH_CALL_TIMEOUT_MS, LAUNCH_RECONCILE_TIMEOUT_MS
+    } = require('../lib/tc-verbs');
 
     it('waits ten seconds unless the call names a usable limit of its own', () => {
       assert.equal(DEFAULT_REQUEST_TIMEOUT_MS, 10000);
@@ -396,14 +399,20 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
       assert.match(source, /postJson: \(apiPath, body, opts\) => requestJson\('POST', apiPath, body, opts\)/);
     });
 
-    it('only `tc queue submit`, `tc queue withdraw` and `tc queue advance` pass a limit, of every call a verb makes', () => {
+    it('only queue mutations and continuity launch/reconciliation pass explicit limits, of every call a verb makes', () => {
       // Read from the source of the one file every verb lives in, so a verb
       // added later is covered without being listed here.
       const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'tc-verbs.js'), 'utf8');
       const passed = [...source.matchAll(/timeoutMs\s*:\s*([^,}\n]*)/g)].map((m) => m[1].trim());
-      assert.deepEqual(passed.sort(), ['QUEUE_CALL_TIMEOUT_MS.advance', 'QUEUE_CALL_TIMEOUT_MS.submit', 'QUEUE_CALL_TIMEOUT_MS.withdraw']);
+      assert.deepEqual(passed.sort(), [
+        'Number.isSafeInteger(ctx.launchReconcileTimeoutMs) && ctx.launchReconcileTimeoutMs > 0',
+        'Number.isSafeInteger(ctx.launchTimeoutMs) && ctx.launchTimeoutMs > 0 ? ctx.launchTimeoutMs : LAUNCH_CALL_TIMEOUT_MS',
+        'QUEUE_CALL_TIMEOUT_MS.advance', 'QUEUE_CALL_TIMEOUT_MS.submit', 'QUEUE_CALL_TIMEOUT_MS.withdraw'
+      ]);
       assert.deepEqual(QUEUE_CALL_TIMEOUT_MS, { submit: 60000, withdraw: 60000, advance: 180000 });
       assert.ok(Object.isFrozen(QUEUE_CALL_TIMEOUT_MS));
+      assert.equal(LAUNCH_CALL_TIMEOUT_MS, 120000);
+      assert.equal(LAUNCH_RECONCILE_TIMEOUT_MS, 30000);
       const other = fs.readdirSync(path.join(__dirname, '..', 'lib')).filter((f) => f.endsWith('.js') && f !== 'tc-verbs.js')
         .filter((f) => /\b(getJson|postJson)\b/.test(fs.readFileSync(path.join(__dirname, '..', 'lib', f), 'utf8')));
       assert.deepEqual(other, [], 'no verb\'s requests are made from another file');

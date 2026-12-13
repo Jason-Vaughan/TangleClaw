@@ -151,7 +151,9 @@ async function main() {
    *   project name mid-verb): drops the verb header and marks itself so the
    *   server records ONE receipt per invocation, on the primary request only
    * @param {number} [opts.timeoutMs] - How long to wait for the answer; ten
-   *   seconds when not given. For a call the server is known to take longer over
+   *   seconds when not given. Long-running verbs set an explicit larger bound.
+   * @param {boolean} [opts.freshConnection] - Ask the server to close this
+   *   response's connection; used by a reconciliation after an ambiguous POST
    * @returns {Promise<object>} Parsed JSON body
    */
   async function requestJson(method, apiPath, body, opts = {}) {
@@ -169,7 +171,11 @@ async function main() {
       res = await fetch(url, {
         method,
         signal: AbortSignal.timeout(requestTimeoutMs(opts)),
-        headers: body ? { ...reqHeaders, 'content-type': 'application/json' } : reqHeaders,
+        headers: {
+          ...reqHeaders,
+          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(opts.freshConnection ? { connection: 'close' } : {})
+        },
         body: body ? JSON.stringify(body) : undefined
       });
     } catch (err) {

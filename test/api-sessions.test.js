@@ -2087,6 +2087,34 @@ describe('api-sessions', () => {
       }
     });
 
+    it('a launch-owned first turn clears only an UNOBSERVED hold and remains fail-closed on a mismatch (#3727)', () => {
+      const sessions = require('../lib/sessions');
+      const reconciler = require('../lib/profile-reconciler');
+      const { session, typed, cleanup } = readySession();
+      const project = store.projects.getByName('api-sess-test');
+      store.activity.log({
+        projectId: project.id, sessionId: session.id, eventType: 'session.model-launch-verified',
+        detail: { model: 'gpt-5.6-sol', effort: null, engine: 'codex', ok: false, state: 'hold', observed: null }
+      });
+      const realRecheck = reconciler.recheckUnobservedModel;
+      let observed = null;
+      reconciler.recheckUnobservedModel = () => ({ ok: false, observed });
+      try {
+        assert.equal(sessions.injectCommand('api-sess-test', 'tc start next', { launchSend: true }).ok, true,
+          'the server-owned startup turn can create Codex rollout evidence');
+        assert.equal(typed(), 1);
+        const audit = store.activity.query({ sessionId: session.id, eventType: sessions.MODEL_ADMISSION_LAUNCH_FIRST_TURN_EVENT });
+        assert.equal(audit.length, 1);
+        observed = { engine: 'codex', model: 'gpt-6-luna' };
+        const refused = sessions.injectCommand('api-sess-test', 'tc start next', { launchSend: true });
+        assert.equal(refused.code, 'MODEL_ADMISSION_HELD');
+        assert.equal(typed(), 1, 'an observed mismatch never receives a second launch-owned turn');
+      } finally {
+        reconciler.recheckUnobservedModel = realRecheck;
+        cleanup();
+      }
+    });
+
     it('proceeds once the wrap has finished', () => {
       const sessions = require('../lib/sessions');
       const wrapRunRegistry = require('../lib/wrap-run-registry');

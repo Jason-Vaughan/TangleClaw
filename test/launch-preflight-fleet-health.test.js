@@ -478,6 +478,18 @@ describe('gatherFleetHealthContext — optional live-activity injection', () => 
     assert.deepEqual(withActivity.liveActivity, { activity: 'busy', reason: 'turn-in-flight' });
     assert.equal(withoutActivity.liveActivity, null);
   });
+
+  it('does not count the delegated launching companion\'s own turn-in-flight as fleet attention (#3731)', () => {
+    const coordinator = makeCoordinator(makeProject('Companion-PM'));
+    const lane = makeProject('Companion-Lane-Arc', { git: true });
+    store.sessions.start({ projectId: lane.id, engineId: 'codex', tmuxSession: 'companion-launch-turn' });
+    const ctx = gatherFleetHealthContext(coordinator, {
+      launchingProjectId: lane.id,
+      activityObserverGet: () => ({ activity: 'not-at-rest', reason: 'turn-in-flight' })
+    });
+    assert.deepEqual(ctx.siblings[0].liveActivity, { activity: 'at-rest', reason: 'launching-companion-turn-in-flight' });
+    assert.equal(evaluateFleetHealth(ctx).fleetHealth, FLEET_HEALTH.OK);
+  });
 });
 
 describe('production tc start wiring', () => {
@@ -575,5 +587,58 @@ describe('production tc start wiring', () => {
     assert.equal(launchSequence.status({ launchId: sequence.launchId, projectId: coordinator.id }).body.status.taskWithheld, false);
     const state = store.launchSequences.listSteps(sequence.id, 1).find((step) => step.id === 'state');
     assert.match(state.content, /Fleet Health Preflight: every sibling lane reads clean\. Proceeding\./);
+  });
+
+  it('honors advisory mode for degraded Fleet Health and requires written READY reconciliation (#3731)', () => {
+    const coordinator = makeCoordinator(makeProject('FleetAdvisory-PM'));
+    const config = store.projectConfig.load(coordinator.path);
+    store.projectConfig.save(coordinator.path, { ...config, launchSequence: { ...(config.launchSequence || {}), recoveryMode: 'advisory' } });
+    store.projectRecoveryState.recordDecision(coordinator.id, 'advisory', 'operator');
+    const lane = makeProject('FleetAdvisory-Lane-A', { git: true });
+    const live = store.sessions.start({ projectId: lane.id, engineId: 'claude', tmuxSession: 'fleet-advisory-live' });
+    const server = require('../server');
+    const real = {
+      create: tmux.createSession, has: tmux.hasSession, kill: tmux.killSession,
+      detect: engines.detectEngine, activityGet: server._activityObserver.get
+    };
+    tmux.createSession = () => true;
+    tmux.hasSession = () => false;
+    tmux.killSession = () => true;
+    engines.detectEngine = () => ({ available: true, path: '/usr/bin/fake-engine' });
+    server._activityObserver.get = (sessionId) => {
+      assert.equal(sessionId, live.id);
+      return { activity: 'not-at-rest', reason: 'permission-menu' };
+    };
+    let result;
+    try { result = sessions.launchSession(coordinator.name); }
+    finally {
+      tmux.createSession = real.create;
+      tmux.hasSession = real.has;
+      tmux.killSession = real.kill;
+      engines.detectEngine = real.detect;
+      server._activityObserver.get = real.activityGet;
+    }
+    assert.equal(result.error, null);
+    const sequence = store.launchSequences.getBySession(result.session.id);
+    assert.equal(sequence.preflight.fleetHealth.fleetHealth, FLEET_HEALTH.ATTENTION);
+    assert.equal(sequence.recoveryMode, 'advisory');
+    const id = { launchId: sequence.launchId, projectId: coordinator.id };
+    for (let i = 0; i < 4; i++) {
+      let envelope = launchSequence.next(id).body;
+      while (!envelope.ack) envelope = launchSequence.next({ ...id, page: envelope.page.index + 1 }).body;
+      assert.notEqual(envelope.withheld, true, 'advisory Fleet Health serves every step');
+      launchSequence.next({ ...id, ack: { step: envelope.step.id, revision: envelope.revision, digest: envelope.ack.digest } });
+    }
+    const without = launchSequence.ready({ ...id, artifact: {
+      schema: launchSequence.READY_SCHEMA, preflightVerdict: sequence.preflight.verdict,
+      proposedFirstAction: 'Reconcile the frozen Fleet Health evidence.'
+    } });
+    assert.equal(without.body.code, 'RECONCILIATION_REQUIRED');
+    const withWritten = launchSequence.ready({ ...id, artifact: {
+      schema: launchSequence.READY_SCHEMA, preflightVerdict: sequence.preflight.verdict,
+      proposedFirstAction: 'Reconcile the frozen Fleet Health evidence.',
+      reconciliation: 'The frozen sibling evidence shows a permission menu; I will not dispatch work there until the lane is at rest.'
+    } });
+    assert.equal(withWritten.status, 200, JSON.stringify(withWritten.body));
   });
 });
