@@ -215,6 +215,22 @@ describe('lib/roadmap-feed (#3665)', () => {
       assert.equal(roadmapFeed.readRoadmapFeedCache(file).status, roadmapFeed.STATUS.OK);
     });
 
+    it('falls back at timeoutMs without waiting for a still-pending dependency (#3732 PRR-B BLOCKING 2)', async (t) => {
+      // Mock timers (not a real wall-clock wait, per this repo's own small/medium
+      // test-tier rule): the injected dependency's own `setTimeout` never fires
+      // within this test at all, proving `getRoadmapFeed`'s fallback does not
+      // depend on it ever resolving -- only on its OWN deadline timer, advanced
+      // here deterministically.
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const neverResolves = () => new Promise(() => { /* deliberately never settles within this test */ });
+      const stuckDeps = { listMilestones: neverResolves, listIssues: neverResolves, listPulls: neverResolves };
+      const resultPromise = roadmapFeed.getRoadmapFeed({ cacheFile: file, deps: stuckDeps, timeoutMs: 30 });
+      t.mock.timers.tick(30);
+      const result = await resultPromise;
+      assert.equal(result.stale, true);
+      assert.ok(/timed out/.test(result.error || ''));
+    });
+
     it('falls back to the last-good cache, marked stale, when the live fetch fails', async () => {
       const failingDeps = {
         listMilestones: () => { throw new Error('rate limited'); },

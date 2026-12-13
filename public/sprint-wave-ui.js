@@ -36,64 +36,28 @@
   const PUBLIC_SSOT_URL = 'https://jason-vaughan.github.io/TangleClaw/';
 
   /**
-   * #3665/#3631: the unified, GitHub-direct roadmap feed route, and the
-   * dynamically-loaded view script (`public/v6-roadmap-view.js`) that
-   * renders it. Both are fetched lazily, at most once per {@link
-   * ROADMAP_FEED_REFRESH_MS}, from inside {@link renderReleaseRoadmap} —
-   * never awaited, never blocking that function's own synchronous return,
-   * so a cold cache simply renders without the live-feed section this time
-   * and picks it up the NEXT time this function runs (the operator
-   * reopening/revisiting the Roadmap tab) once the background fetch has
-   * resolved. In a non-browser environment (`require()`d directly, as every
-   * existing test here already does) `global.fetch` does not exist, so this
-   * is a deliberate no-op and every existing caller's behavior is unchanged.
+   * #3665/#3631: the unified, GitHub-direct roadmap feed route. Fetched
+   * lazily, at most once per {@link ROADMAP_FEED_REFRESH_MS}, from inside
+   * {@link renderReleaseRoadmap}/{@link renderSprintWaveBoard} — never
+   * awaited, never blocking either function's own synchronous return, so a
+   * cold cache simply renders without the live-feed section this time and
+   * picks it up the NEXT time one of them runs (the operator reopening/
+   * revisiting the tab) once the background fetch has resolved. In a non-
+   * browser environment (`require()`d directly, as every existing test here
+   * already does) `global.fetch` does not exist, so this is a deliberate
+   * no-op and every existing caller's behavior is unchanged.
+   *
+   * Rendered inline by this same file, not a separately dynamically-loaded
+   * script (PRR-B Round 1 BLOCKING 1, #3732): a standalone `public/v6-
+   * roadmap-view.js` failed `scripts/cache-bump-guard.js` (not in `public/
+   * sw.js`'s `NETWORK_FIRST_PATHS`, which Lane C has no edit access to this
+   * wave) — folding the renderer into THIS file costs nothing, since
+   * `/sprint-wave-ui.js` is already network-first there.
    */
   const ROADMAP_FEED_URL = '/api/roadmap-feed';
   const ROADMAP_FEED_REFRESH_MS = 60000;
-  const ROADMAP_VIEW_SRC = '/v6-roadmap-view.js';
-  let _roadmapFeedCache = null; // {doc, fetchedAt}
+  let _roadmapFeedCache = null; // {doc, stale, fetchedAt}
   let _roadmapFeedInflight = false;
-  let _roadmapViewLoading = false;
-
-  /**
-   * The loaded `public/v6-roadmap-view.js` module, however it got here: the
-   * real browser global once the dynamic `<script>` below has loaded, or a
-   * direct `require()` under plain Node (same directory, so a relative path
-   * resolves correctly whether this file itself was `require()`d or loaded
-   * as a browser `<script>` -- `require` is simply undefined in the latter).
-   * @returns {object|null}
-   */
-  function _roadmapViewModule() {
-    if (global && global.TangleClawRoadmapView) return global.TangleClawRoadmapView;
-    if (typeof require === 'function') {
-      try {
-        return require('./v6-roadmap-view');
-      } catch { // prawduct:allow prawduct/broad-except -- a missing/unloadable module just means no live-feed section renders this time
-        return null;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * Browser-only: load `/v6-roadmap-view.js` once, the same minimal load-
-   * once pattern `public/v6-shell.js` already uses for its own dynamically-
-   * loaded view scripts (`sprintWaveUi()`/`ssotDocsUi()`) -- mirrored here,
-   * not re-derived, so the shape stays identical. This file never calls
-   * `public/v6-shell.js` and `public/v6-shell.js` never calls this loader.
-   * @returns {void}
-   */
-  function _ensureRoadmapViewScriptLoaded() {
-    if (!global || typeof global.document === 'undefined') return;
-    if (global.TangleClawRoadmapView || _roadmapViewLoading) return;
-    const doc = global.document;
-    if (typeof doc.createElement !== 'function') return;
-    _roadmapViewLoading = true;
-    const script = doc.createElement('script');
-    script.src = ROADMAP_VIEW_SRC;
-    if (typeof script.setAttribute === 'function') script.setAttribute('data-tc-roadmap-view', '1');
-    (doc.head || doc.body).appendChild(script);
-  }
 
   /**
    * Refresh the cached live roadmap feed in the background (#3665), at most
@@ -107,13 +71,15 @@
     if (_roadmapFeedInflight) return;
     const now = Date.now();
     if (_roadmapFeedCache && now - _roadmapFeedCache.fetchedAt < ROADMAP_FEED_REFRESH_MS) return;
-    _ensureRoadmapViewScriptLoaded();
     _roadmapFeedInflight = true;
     Promise.resolve()
       .then(() => global.fetch(ROADMAP_FEED_URL))
       .then((r) => (r && r.ok ? r.json() : null))
       .then((body) => {
-        if (body && body.ok && body.feed) _roadmapFeedCache = { doc: body.feed, fetchedAt: Date.now() };
+        // #3732 PRR-B Round 1 WARNING 1: carries `stale` through to the
+        // client cache -- a rate-limited/offline response is marked
+        // Cached, not Live, by {@link _roadmapRenderLiveFeedSection} below.
+        if (body && body.ok && body.feed) _roadmapFeedCache = { doc: body.feed, stale: Boolean(body.stale), fetchedAt: Date.now() };
       })
       .catch(() => { /* prawduct:allow prawduct/broad-except -- a failed background refresh leaves whatever is already cached (or nothing) untouched */ })
       .then(() => { _roadmapFeedInflight = false; });
@@ -130,6 +96,131 @@
   function _escapeHtml(value) {
     if (value === null || value === undefined) return '';
     return String(value).replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+  }
+
+  /**
+   * One issue's own live pill (#3631): a colored label naming its state in
+   * words, never color alone -- `data-pill-state` carries the raw state key
+   * for a test or a stylesheet to key off.
+   * @param {string} state - One of `lib/roadmap-feed.js#LEGEND`'s `key`s.
+   * @param {string} label - That state's display label.
+   * @returns {string} HTML.
+   */
+  function _roadmapPillMarkup(state, label) {
+    const safeState = _escapeHtml(state);
+    return `<span class="v6-roadmap-pill v6-roadmap-pill-${safeState}" data-pill-state="${safeState}">${_escapeHtml(label)}</span>`;
+  }
+
+  /**
+   * The legend every release's own pills are drawn against (#3631): the
+   * same 7 states, in the same order, as the public roadmap board's own
+   * legend -- rendered once per board, not once per release.
+   * @param {Array<{key: string, label: string}>} [legend]
+   * @returns {string} HTML, `''` for an empty/missing legend.
+   */
+  function _roadmapLegendMarkup(legend) {
+    const entries = Array.isArray(legend) ? legend : [];
+    if (!entries.length) return '';
+    const items = entries.map((e) => `<li>${_roadmapPillMarkup(e && e.key, e && e.label)}</li>`).join('');
+    return `<ul class="v6-roadmap-legend" aria-label="Status pill legend">${items}</ul>`;
+  }
+
+  /**
+   * One release's own issue list, each carrying its live pill.
+   * @param {Array<{number: number, title: string, url?: string, state: string, label: string}>} [issues]
+   * @returns {string} HTML, a "nothing scheduled" empty state for an empty list.
+   */
+  function _roadmapIssueListMarkup(issues) {
+    const list = Array.isArray(issues) ? issues : [];
+    if (!list.length) return '<p class="v6-workspace-empty">Nothing is scheduled into this release yet.</p>';
+    const rows = list.map((issue) => {
+      const number = issue && issue.number;
+      const title = _escapeHtml(issue && issue.title);
+      const href = issue && typeof issue.url === 'string' && /^https?:\/\//i.test(issue.url) ? issue.url : null;
+      const titleMarkup = href ? `<a href="${_escapeHtml(href)}" class="v6-roadmap-issue-link">${title}</a>` : title;
+      return `<li class="v6-roadmap-issue" data-roadmap-issue="${_escapeHtml(number)}">`
+        + `<span class="v6-roadmap-issue-number">#${_escapeHtml(number)}</span> `
+        + `<span class="v6-roadmap-issue-title">${titleMarkup}</span> `
+        + _roadmapPillMarkup(issue && issue.state, issue && issue.label)
+        + '</li>';
+    }).join('');
+    return `<ul class="v6-roadmap-issue-list">${rows}</ul>`;
+  }
+
+  /**
+   * One release block: its version/title heading, due date when known, and
+   * its own issue list (each issue carrying its live pill).
+   * @param {{version: string, title?: string, dueOn?: (string|null), url?: (string|null),
+   *   issues?: Array<object>}} release
+   * @returns {string} HTML.
+   */
+  function _roadmapReleaseMarkup(release) {
+    const r = release || {};
+    const heading = _escapeHtml(r.title || r.version);
+    const headingMarkup = (typeof r.url === 'string' && /^https?:\/\//i.test(r.url))
+      ? `<a href="${_escapeHtml(r.url)}" class="v6-roadmap-release-link">${heading}</a>`
+      : heading;
+    const due = r.dueOn ? `<span class="v6-roadmap-release-due">Due ${_escapeHtml(String(r.dueOn).slice(0, 10))}</span>` : '';
+    return `<section class="v6-roadmap-release" data-roadmap-release="${_escapeHtml(r.version)}">`
+      + `<h3 class="v6-workspace-panel-subtitle">${headingMarkup}</h3>${due}`
+      + _roadmapIssueListMarkup(r.issues)
+      + '</section>';
+  }
+
+  /**
+   * #3732 PRR-B Round 1 WARNING 2: a visible notice when `lib/roadmap-
+   * feed.js`'s own 300-item fetch cap means older issues/PRs may be
+   * missing from the feed, rather than silently rendering an incomplete
+   * roadmap with no sign anything was cut off.
+   * @param {{issues?: boolean, pulls?: boolean}|null} [truncated]
+   * @returns {string} HTML, `''` when nothing was truncated.
+   */
+  function _roadmapTruncationNoticeMarkup(truncated) {
+    const t = truncated || {};
+    if (!t.issues && !t.pulls) return '';
+    return '<p class="v6-workspace-empty is-error" role="status">Showing only the most recently updated '
+      + 'issues/PRs — older items may be missing from this roadmap.</p>';
+  }
+
+  /**
+   * The whole unified roadmap view (#3665, #3631): the legend once, the
+   * truncation notice when the feed hit its fetch cap, then every release
+   * in the feed's own order.
+   * @param {{legend?: Array<object>, releases?: Array<object>,
+   *   truncated?: {issues?: boolean, pulls?: boolean}}|null} feed -
+   *   `lib/roadmap-feed.js`'s `tc.roadmap-feed/v1` document.
+   * @returns {string} HTML, a neutral empty state for a missing/empty feed.
+   */
+  function _roadmapFeedBodyMarkup(feed) {
+    const f = feed || {};
+    const releases = Array.isArray(f.releases) ? f.releases : [];
+    if (!releases.length) return '<p class="v6-workspace-empty">No roadmap for this fleet yet.</p>';
+    const legend = _roadmapLegendMarkup(f.legend);
+    const notice = _roadmapTruncationNoticeMarkup(f.truncated);
+    const body = releases.map(_roadmapReleaseMarkup).join('');
+    return `<div class="v6-roadmap-feed-view">${legend}${notice}${body}</div>`;
+  }
+
+  /**
+   * The live-feed section both {@link renderReleaseRoadmap} and {@link
+   * renderSprintWaveBoard} append (#3665/#3631), built from whatever is in
+   * {@link _roadmapFeedCache} right now -- `''` until a background fetch
+   * has resolved at least once. #3732 PRR-B Round 1 WARNING 1: the heading
+   * says Cached, with the generation time, rather than Live, whenever the
+   * cached document came from a stale server-side fallback (a failed or
+   * rate-limited live GitHub fetch) -- never silently presented as current.
+   * @returns {string} HTML, `''` when nothing is cached yet.
+   */
+  function _roadmapRenderLiveFeedSection() {
+    if (!_roadmapFeedCache) return '';
+    const heading = _roadmapFeedCache.stale
+      ? `Cached status (GitHub) — as of ${_escapeHtml(new Date(_roadmapFeedCache.fetchedAt).toISOString())}`
+      : 'Live status (GitHub)';
+    return '<section class="sprint-roadmap-live-feed" aria-label="GitHub roadmap status" data-roadmap-stale='
+      + `"${_roadmapFeedCache.stale ? 'true' : 'false'}">`
+      + `<h3 class="sprint-roadmap-group-title">${heading}</h3>`
+      + _roadmapFeedBodyMarkup(_roadmapFeedCache.doc)
+      + '</section>';
   }
 
   /**
@@ -220,14 +311,7 @@
     // on (#3667) is untouched. Fire-and-forget, same as that function; see
     // {@link _refreshRoadmapFeedInBackground}.
     _refreshRoadmapFeedInBackground();
-    const liveFeedModule = _roadmapFeedCache ? _roadmapViewModule() : null;
-    const liveFeedHtml = (liveFeedModule && typeof liveFeedModule.tcV6RenderRoadmapFeedMarkup === 'function')
-      ? '<section class="sprint-roadmap-live-feed" aria-label="Live GitHub roadmap status">'
-        + '<h3 class="sprint-roadmap-group-title">Live status (GitHub)</h3>'
-        + liveFeedModule.tcV6RenderRoadmapFeedMarkup(_roadmapFeedCache.doc)
-        + '</section>'
-      : '';
-    const html = `<div class="sprint-wave-board">${columns}</div>${_gateMatrix(data)}${liveFeedHtml}`;
+    const html = `<div class="sprint-wave-board">${columns}</div>${_gateMatrix(data)}${_roadmapRenderLiveFeedSection()}`;
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;
   }
@@ -752,14 +836,6 @@
     // issue's live PR-derived state). Renders only once a background fetch
     // has actually resolved (see {@link _refreshRoadmapFeedInBackground});
     // absent that, this section is simply empty, exactly as before #3665.
-    const liveFeedModule = _roadmapFeedCache ? _roadmapViewModule() : null;
-    const liveFeedHtml = (liveFeedModule && typeof liveFeedModule.tcV6RenderRoadmapFeedMarkup === 'function')
-      ? '<section class="sprint-roadmap-live-feed" aria-label="Live GitHub roadmap status">'
-        + '<h3 class="sprint-roadmap-group-title">Live status (GitHub)</h3>'
-        + liveFeedModule.tcV6RenderRoadmapFeedMarkup(_roadmapFeedCache.doc)
-        + '</section>'
-      : '';
-
     const html = '<section class="sprint-roadmap-panel" aria-label="Release-First Roadmap">'
       + `<h2 class="sprint-roadmap-title">Release-First Roadmap${scopeLabel ? ` — ${_escapeHtml(scopeLabel)}` : ''}</h2>`
       + (roadmapUrl
@@ -767,7 +843,7 @@
         : '')
       + metricsBar
       + (groupsHtml || '<p class="sprint-panel-empty">No releases to show yet.</p>')
-      + liveFeedHtml
+      + _roadmapRenderLiveFeedSection()
       + '</section>';
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;

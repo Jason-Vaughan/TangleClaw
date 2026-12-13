@@ -16,11 +16,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const MODULE_PATH = path.join(__dirname, '..', 'public', 'sprint-wave-ui.js');
-const VIEW_PATH = path.join(__dirname, '..', 'public', 'v6-roadmap-view.js');
 
 function clearModuleCache() {
   delete require.cache[require.resolve(MODULE_PATH)];
-  delete require.cache[require.resolve(VIEW_PATH)];
 }
 
 /**
@@ -118,6 +116,31 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
       assert.ok(html.includes('sprint-roadmap-live-feed'), 'expected the live-feed section to render');
       assert.ok(html.includes('data-pill-state="open"'));
       assert.ok(html.includes('#5'));
+    });
+
+    it('labels a stale/cached fallback response as Cached, never Live (#3732 PRR-B WARNING 1)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, stale: true, feed: FEED_DOC }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      assert.ok(html.includes('data-roadmap-stale="true"'));
+      assert.ok(html.includes('Cached status'));
+      assert.ok(!html.includes('Live status'));
+    });
+
+    it('shows a truncation notice when the feed reports a hit cap (#3732 PRR-B WARNING 2)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      const truncatedFeed = { ...FEED_DOC, truncated: { issues: true, pulls: false } };
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: truncatedFeed }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      assert.ok(html.includes('older items may be missing'));
     });
 
     it('appends the same live-feed section to the Sprint & Cars board once resolved', async () => {
