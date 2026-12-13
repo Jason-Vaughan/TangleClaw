@@ -896,6 +896,19 @@
       .filter((project) => project.fleets.length);
   }
 
+  /**
+   * A data tab's neutral state on a route that names a project none of the
+   * loaded projects resolves to (#3730): guidance, the same empty-state
+   * class the Docs and Charter tabs use, never an error.
+   * @param {string} mode - A workspace mode key.
+   * @returns {string} HTML.
+   */
+  function workspaceNoProjectMarkup(mode) {
+    const entry = WORKSPACE_MODES.find((m) => m.key === mode);
+    const label = entry ? entry.label : 'workspace';
+    return `<p class="v6-workspace-empty">Open a project to see its ${escapeHtml(label)}.</p>`;
+  }
+
   /** The workspace modes (#3086): the main view's tabs, in order. */
   const WORKSPACE_MODES = Object.freeze([
     Object.freeze({ key: 'chat', glyph: '💬', label: 'Chat' }),
@@ -10240,13 +10253,21 @@
       // `refreshOpenWorkspacePanel` (fired once `loadConversation`/
       // `loadRouteDetail` resolves) rather than firing an unscoped read now.
       // #3730: once they HAVE loaded, a route that still resolves to no
-      // project (a fleet root with no delegate) never will — the Docs tab
-      // then goes on to its own neutral "open a project" state instead of
-      // waiting forever on "Loading…". Every other tab keeps waiting: run
-      // unscoped, it would read TangleClaw's own sprint data (#3345).
+      // project (a fleet root with no delegate) never will, so every tab
+      // ends in a neutral "open a project" state instead of "Loading…"
+      // forever: the Docs tab through its own, every other tab here —
+      // never an unscoped read, which would show TangleClaw's own sprint
+      // data (#3345).
       const routeNamesProject = Boolean(route0
         && (route0.view === 'project' || route0.view === 'fleet' || route0.view === 'conversation'));
-      if (!activeProject && routeNamesProject && (!projects || mode !== 'docs')) return;
+      if (!activeProject && routeNamesProject) {
+        if (!projects) return;
+        if (mode !== 'docs') {
+          workspacePanelGenByMode.set(mode, (workspacePanelGenByMode.get(mode) || 0) + 1);
+          if (sh0 && typeof sh0.setWorkspacePanel === 'function') sh0.setWorkspacePanel(mode, workspaceNoProjectMarkup(mode));
+          return;
+        }
+      }
       const gen = (workspacePanelGenByMode.get(mode) || 0) + 1;
       workspacePanelGenByMode.set(mode, gen);
       // #3580: the SSOT Docs tab has its own, entirely different read (the
@@ -10672,6 +10693,10 @@
         shell.setDetail(route.view === 'conversation'
           ? { kind: 'conversation', view: { project: null } }
           : null);
+        // #3730: no conversation will load to refresh a data tab the route
+        // opened on (a cold `?tab=docs` deep link waited for exactly that,
+        // forever) — refresh it here, now that projects have loaded.
+        refreshOpenWorkspacePanel(mine);
         return;
       }
       shell.setDetail({ kind: 'loading', label: 'Loading chat' });
@@ -16500,6 +16525,7 @@
   global.tcV6SidebarMarkup = sidebarMarkup;
   global.tcV6FilterTree = filterTree;
   global.tcV6FleetLiveSummary = fleetLiveSummary;
+  global.tcV6WorkspaceNoProjectMarkup = workspaceNoProjectMarkup;
   global.tcV6TelemetryHeaderMarkup = telemetryHeaderMarkup;
   global.tcV6FleetWizardMarkup = fleetWizardMarkup;
   global.tcV6WizardMarkup = wizardMarkup;

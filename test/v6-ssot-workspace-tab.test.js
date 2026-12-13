@@ -196,6 +196,8 @@ function controller(o) {
     // #3730: `opts.route` supplies the rest of the route (view/projectId/
     // fleetId), for the tests that need one the project list cannot resolve.
     getRoute: () => Object.assign({}, opts.route || {}, { doc: typeof opts.routeDoc === 'function' ? opts.routeDoc() : opts.routeDoc }),
+    // #3730: the tab the page is on, for `refreshOpenWorkspacePanel`.
+    getWorkspaceMode: () => (opts.mode || null),
     setTree: () => {},
     setTelemetry: () => {},
     setTemplates: () => {},
@@ -262,15 +264,38 @@ describe('the Docs tab on a route no loaded project resolves (#3730)', () => {
     assert.deepEqual(c.panels, [], 'nothing painted before projects load');
   });
 
-  it('every other tab keeps waiting on that route: an unscoped read would show TangleClaw\'s own sprint data (#3345)', async () => {
+  it('every other tab ends in its own neutral state on that route, never an unscoped read of TangleClaw\'s sprint data (#3345)', async () => {
     const c = controller({ route: FLEET_ROOT });
     await c.live.handleRoute(FLEET_ROOT);
     const before = c.urls.length;
+    c.load('roadmap');
     c.load('sprint');
     await new Promise((r) => setImmediate(r));
-    assert.deepEqual(c.urls.slice(before), [], 'no read fired for the sprint tab');
-    assert.deepEqual(c.panels, []);
+    assert.deepEqual(c.urls.slice(before), [], 'no read fired for either tab');
+    assert.deepEqual(plain(c.panels), [
+      ['roadmap', '<p class="v6-workspace-empty">Open a project to see its Roadmap.</p>'],
+      ['sprint', '<p class="v6-workspace-empty">Open a project to see its Sprint &amp; Cars.</p>']
+    ]);
   });
+
+  for (const [mode, expected] of [
+    ['docs', '<p class="v6-workspace-empty">Open a project to see its documents.</p>'],
+    ['roadmap', '<p class="v6-workspace-empty">Open a project to see its Roadmap.</p>']
+  ]) {
+    it(`a COLD ?tab=${mode} deep link to that route settles once projects load, instead of "Loading…" forever`, async () => {
+      // The page asks for the tab before the cold-start project list has
+      // arrived (the shell's first render), then the route resolves to no
+      // project — no conversation ever loads to refresh the tab for it.
+      const c = controller({ route: Object.assign({ tab: mode }, FLEET_ROOT), mode });
+      const routing = c.live.handleRoute(FLEET_ROOT);
+      c.load(mode); // returns before its first await: projects are still loading
+      assert.deepEqual(c.panels, [], 'nothing painted yet');
+      await routing;
+      await new Promise((r) => setImmediate(r));
+      assert.deepEqual(plain(c.panels), [[mode, expected]]);
+      assert.ok(!c.urls.some((u) => u.includes('/ssot-docs') || u.includes('/api/sprint-waves')), 'never an unscoped read');
+    });
+  }
 });
 
 describe('the v6 shell arms no unsaved-changes guard of its own (#3656)', () => {

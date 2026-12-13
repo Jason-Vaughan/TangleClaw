@@ -766,10 +766,10 @@ describe('#3345 (#3325 fast-follow): project/fleet-scoped workspace panel reads'
     const fn = SRC.slice(SRC.indexOf('async function loadWorkspacePanel('), SRC.indexOf('\n    }\n\n    /**\n     * POST to a train launch'));
     assert.match(fn, /const route0 = sh0 && typeof sh0\.getRoute === 'function' \? sh0\.getRoute\(\) : null;/);
     assert.match(fn, /const routeNamesProject = Boolean\(route0\s*&& \(route0\.view === 'project' \|\| route0\.view === 'fleet' \|\| route0\.view === 'conversation'\)\);/);
-    // #3730: the Docs tab alone stops waiting once projects have loaded
-    // (it has a neutral empty state of its own); every other tab still
-    // defers rather than read unscoped. Behaviour: test/v6-ssot-workspace-tab.test.js.
-    assert.match(fn, /if \(!activeProject && routeNamesProject && \(!projects \|\| mode !== 'docs'\)\) return;/);
+    // #3730: still waits while projects have not loaded; once they have, an
+    // unresolvable route ends in a neutral state on every tab, never an
+    // unscoped read. Behaviour: test/v6-ssot-workspace-tab.test.js.
+    assert.match(fn, /if \(!activeProject && routeNamesProject\) \{\s*if \(!projects\) return;/);
   });
 
   it('loadWorkspacePanel (#3355) stamps and checks a PER-MODE generation counter so a stale response from a superseded call for the SAME mode is dropped, without one mode (e.g. charter) superseding an unrelated in-flight call for another (e.g. sprint)', () => {
