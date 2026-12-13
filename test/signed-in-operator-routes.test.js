@@ -129,6 +129,12 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       r('POST', '/api/session-rules/promote', '/api/session-rules/promote', { learningId: learning.id, projectId: alpha.id }),
       r('PUT', '/api/session-rules/:id/status', `/api/session-rules/${proposal.id}/status`, { status: 'active', expectedContent: proposal.content }),
       r('POST', '/api/session-rules/:id/restore', `/api/session-rules/${proposal.id}/restore`, { versionNo: 1 }),
+      // #3558: reject needs no password/expectedContent, so it is the
+      // least fragile decision to exercise here — other classA() entries
+      // above already approve/restore this same `proposal` row, and this
+      // file's check only needs "not refused by LOGIN_GATE_REQUIRED/
+      // GATE_FALLBACK", never that every entry succeeds on every pass.
+      r('POST', '/api/session-rules/bulk-decide', '/api/session-rules/bulk-decide', { decision: 'reject', items: [{ id: proposal.id }] }),
       r('PUT', '/api/rules/global', '/api/rules/global', { content: '# Changed global rules\n' }),
       r('POST', '/api/rules/global/reset', '/api/rules/global/reset'),
       r('POST', '/api/master/rules/restore-defaults', '/api/master/rules/restore-defaults'),
@@ -236,7 +242,7 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       .sort();
     const tested = classA().map((r) => `${r.method} ${r.pattern}`).filter((k) => k !== 'PATCH /api/projects/:name').sort();
     assert.deepEqual(tested, registered);
-    assert.equal(classA().length, 25);
+    assert.equal(classA().length, 26);
   });
 
   describe('with no login in force (open)', () => {
