@@ -4128,19 +4128,29 @@ route('PUT', '/api/session-rules/:id/status', (req, res, params, body) => {
 // not build; called here with `approvalMode: 'operator-only'` so its own
 // authorization and self-approval checks (A2016) still run for real on
 // every item, never bypassed. Body: { decision: 'approve'|'reject',
-// ruleIds: number[], password? } — `password` is required, and checked
-// once up front, only when deciding `'approve'` (the same gate the
-// single-rule door above applies; #1053/#1709).
+// items: [{id, expectedContent?}], password? } — `password` is required,
+// and checked once up front, only when deciding `'approve'` (the same gate
+// the single-rule door above applies; #1053/#1709). An approve item's
+// `expectedContent` must be the EXACT text the operator was shown (the
+// same contract the single-rule door enforces via `body.expectedContent`)
+// — this route never substitutes its own fresh DB read for it, which
+// would make the #1053 content-drift check compare a rule against itself
+// and always pass.
 route('POST', '/api/session-rules/bulk-decide', (req, res, _params, body) => {
   if (coordinatorGateRefused(req, res, _callerProjectId(req), 'session-rule-write')) return;
   if (!operatorProjectCaller(req, res, 'decide pending rule proposals in bulk')) return;
-  if (!body || !Array.isArray(body.ruleIds) || body.ruleIds.length === 0) {
-    return errorResponse(res, 400, 'ruleIds (a non-empty array) is required', 'BAD_REQUEST');
+  if (!body || !Array.isArray(body.items) || body.items.length === 0) {
+    return errorResponse(res, 400, 'items (a non-empty array of {id, expectedContent?}) is required', 'BAD_REQUEST');
   }
   if (body.decision !== 'approve' && body.decision !== 'reject') {
     return errorResponse(res, 400, 'decision must be "approve" or "reject"', 'BAD_REQUEST');
   }
   if (body.decision === 'approve') {
+    for (const item of body.items) {
+      if (!item || typeof item.expectedContent !== 'string') {
+        return errorResponse(res, 400, 'every item needs expectedContent (the exact text the operator was shown) to approve', 'BAD_REQUEST');
+      }
+    }
     const check = projects.checkDeletePassword(body.password);
     if (!check.allowed) return errorResponse(res, 403, check.error, 'FORBIDDEN');
   }
@@ -4148,7 +4158,8 @@ route('POST', '/api/session-rules/bulk-decide', (req, res, _params, body) => {
   const approved = [];
   const rejected = [];
   const errors = [];
-  for (const rawId of body.ruleIds) {
+  for (const item of body.items) {
+    const rawId = item && item.id;
     const id = Number(rawId);
     const rule = Number.isInteger(id) ? store.sessionRules.get(id) : null;
     if (!rule) {
@@ -4177,7 +4188,7 @@ route('POST', '/api/session-rules/bulk-decide', (req, res, _params, body) => {
     try {
       const updated = store.sessionRules.setStatus(rule.id, body.decision === 'approve' ? 'active' : 'rejected', {
         changedBy: 'operator',
-        expectedContent: body.decision === 'approve' ? rule.content : undefined
+        expectedContent: body.decision === 'approve' ? item.expectedContent : undefined
       });
       // Same as the single-rule door above: an approval can move a rule
       // into force (or, via a replacement, retire the one it replaces out
@@ -4187,7 +4198,13 @@ route('POST', '/api/session-rules/bulk-decide', (req, res, _params, body) => {
       const refreshResult = refreshDeliveredRules(rule, updated);
       (body.decision === 'approve' ? approved : rejected).push({ ...updated, ...refreshResult });
     } catch (err) {
-      errors.push({ ruleId: rule.id, code: err.code || 'INTERNAL_ERROR', message: err.message });
+      // Mirrors the single-rule door's own CONTENT_CHANGED -> 409
+      // RULE_CONTENT_CHANGED mapping, just folded into this item's slot in
+      // the aggregate response instead of a whole-request HTTP error.
+      const code = err.code === 'CONTENT_CHANGED' ? 'RULE_CONTENT_CHANGED' : (err.code || 'INTERNAL_ERROR');
+      const entry = { ruleId: rule.id, code, message: err.message };
+      if (err.currentContent !== undefined) entry.currentContent = err.currentContent;
+      errors.push(entry);
     }
   }
 

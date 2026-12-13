@@ -6223,13 +6223,20 @@ function handleProjectRulesEvent(e) {
  */
 async function resolveBulkProjectRuleProposals(decision, kind) {
   const list = document.getElementById(`projRulesList-${kind}`);
-  const ruleIds = list
+  const ids = list
     ? [...list.querySelectorAll('[data-action="approve-rule"], [data-action="reject-rule"]')]
       .map((btn) => Number(btn.getAttribute('data-rule-id')))
     : [];
-  const unique = [...new Set(ruleIds)];
+  const unique = [...new Set(ids)];
   if (unique.length === 0) return;
-  const body = { decision, ruleIds: unique };
+  // Same #1053 contract as the single-rule door: an approval names the
+  // text the row showed (`projectRuleShownContent`), never leaving the
+  // server to re-read and compare a rule against its own current content
+  // (which would always "match"). Rejection carries no content at all.
+  const items = unique.map((id) => (
+    decision === 'approve' ? { id, expectedContent: projectRuleShownContent.get(id) } : { id }
+  ));
+  const body = { decision, items };
   const pwInput = document.getElementById('projRulesPw');
   if (decision === 'approve' && pwInput && pwInput.value) body.password = pwInput.value;
   const data = await apiMutate('/api/session-rules/bulk-decide', 'POST', body);
@@ -6247,11 +6254,13 @@ async function resolveBulkProjectRuleProposals(decision, kind) {
   const decided = decision === 'approve' ? data.approved : data.rejected;
   const n = decided.length;
   const errN = data.errors.length;
+  const changedN = data.errors.filter((e) => e.code === 'RULE_CONTENT_CHANGED').length;
   const verb = decision === 'approve' ? 'Approved' : 'Rejected';
   _setProjectRulesStatus(
     errN === 0
       ? `${verb} ${n} proposal${n === 1 ? '' : 's'}`
-      : `${verb} ${n} proposal${n === 1 ? '' : 's'}; ${errN} could not be decided (already changed or no longer pending)`,
+      : `${verb} ${n} proposal${n === 1 ? '' : 's'}; ${errN} could not be decided` +
+        (changedN > 0 ? ` (${changedN} changed since shown — review the refreshed text)` : ' (no longer pending)'),
     errN === 0);
   await refreshAfterProjectRuleMutation(verb, kind);
 }
