@@ -603,12 +603,54 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.match(res.stderr, /refused \[CONFLICT\] — Session already active/);
     });
 
-    it('a timed-out launch tells the caller to check status first, never to retry blindly', async () => {
+    // #3716 Round 2 (PRR-B BLOCKING 4): a timed-out/ambiguous POST must
+    // ACTUALLY call launch-check to reconcile, never just suggest it.
+    it('a timed-out launch that reconciles to an active session reports it landed, exit 0, never retry', async () => {
       const err = Object.assign(new Error('timeout'), { timedOut: true });
-      const res = await launch.run({ ...noFetch, argv: ['TC-Lane-X', '--continue'], postJson: async () => { throw err; } });
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async (p) => { assert.equal(p, '/api/sessions/TC-Lane-X/launch-check'); return { activeSession: { sessionId: 9, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' }; }
+      });
+      assert.equal(res.code, 0);
+      assert.match(res.stdout, /the attempt landed/);
+      assert.match(res.stdout, /id 9/);
+    });
+
+    it('a timed-out launch that reconciles to no active session says it is safe to retry', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => ({ activeSession: null, ready: true, readyReason: null })
+      });
       assert.equal(res.code, 2);
-      assert.match(res.stderr, /NOT proof it failed OR succeeded/);
-      assert.match(res.stderr, /tc launch check TC-Lane-X/);
+      assert.match(res.stderr, /did not land/);
+      assert.match(res.stderr, /Safe to retry/);
+    });
+
+    it('a timed-out launch whose reconciling check is itself unreachable says so plainly, never guesses', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => { throw new Error('also unreachable'); }
+      });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /inconclusive/);
+      assert.match(res.stderr, /was itself unreachable/);
+    });
+
+    it('a non-timeout, bodyless (ambiguous transport) failure reconciles the same way a timeout does', async () => {
+      const err = new Error('socket hang up'); // no .timedOut, no .body -- the other ambiguous shape
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => ({ activeSession: { sessionId: 3, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' })
+      });
+      assert.equal(res.code, 0);
+      assert.match(res.stdout, /was ambiguous \(socket hang up\)/);
+      assert.match(res.stdout, /the attempt landed/);
     });
 
     it('check GETs the launch-check route and prints authorized/ready', async () => {

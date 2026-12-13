@@ -373,7 +373,6 @@ describe('API — every gated route answers the epoch gate (#2032)', () => {
   ];
   const KNOWN_UNGATED = {
     'POST /api/session-rules/conflicts': 'a read: it checks text for conflicts and writes nothing',
-    'POST /api/sessions/:project': 'launching a session: during a relaunch rotation an unclaimed launch stays fenced by the gate itself; only the claim binds',
     'DELETE /api/sessions/:project': 'ending a session is how a relaunch rotation begins; it dispatches nothing',
     'POST /api/sessions/:project/launch/recovery-clear': 'the operator clears a launch-recovery requirement; no coordinator authority is exercised',
     'POST /api/sessions/:project/launch/reconciliation': 'a read, sent as a POST only so the operator proof applies whole: it writes nothing, and it serves a signed-in operator only',

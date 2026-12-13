@@ -286,7 +286,11 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
       const pmBound = bindProject(projectA);
       const assignmentId = await grantLifecycleAuthority(projectB, [`project:${projectA.id}`]);
       try {
-        const res = await request(server, 'POST', '/api/sessions/authz-b', {}, pmBound.headers);
+        // #3716 Round 2: a delegated launch requires {continuityMode: "continue"}
+        // exactly -- an empty body is now correctly refused on its own terms
+        // (DELEGATED_LAUNCH_SAVED_SETTINGS_ONLY), which is a DIFFERENT thing
+        // than the caller-identity refusal this test exists to rule out.
+        const res = await request(server, 'POST', '/api/sessions/authz-b', { continuityMode: 'continue' }, pmBound.headers);
         assert.notEqual(res.status, 403, JSON.stringify(res.body));
         assert.notEqual(res.body && res.body.code, 'SESSION_LIFECYCLE_FORBIDDEN');
         if (res.status === 201) await operatorRequest(server, 'DELETE', '/api/sessions/authz-b', {});
@@ -401,7 +405,7 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
       sessionHierarchy.setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
       const bound = bindProject(superior);
       try {
-        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, {}, bound.headers);
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
         assertNotCallerIdentityRefusal(res);
         if (res.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${subordinate.name}`, {});
       } finally {
@@ -455,7 +459,7 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
       const member = newProject(`${prefix}-member`);
       const bound = bindProject(pm);
       try {
-        const res = await request(server, 'POST', `/api/sessions/${member.name}`, {}, bound.headers);
+        const res = await request(server, 'POST', `/api/sessions/${member.name}`, { continuityMode: 'continue' }, bound.headers);
         assertNotCallerIdentityRefusal(res);
         if (res.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${member.name}`, {});
       } finally {
@@ -579,7 +583,7 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         assert.equal(checkRes.body.authorized, true);
         assert.equal(checkRes.body.basis, 'session-hierarchy');
 
-        const launchRes = await request(server, 'POST', `/api/sessions/${subordinate.name}`, {}, bound.headers);
+        const launchRes = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
         assertNotCallerIdentityRefusal(launchRes);
         if (launchRes.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${subordinate.name}`, {});
       } finally {
@@ -625,6 +629,295 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
       if (res.status === 201) {
         assert.equal(res.body.engine, target.engineId, 'the saved engine was used, not an override');
         await operatorRequest(server, 'DELETE', `/api/sessions/${target.name}`, {});
+      }
+    });
+  });
+
+  // #3716 Round 2 (PRR-A BLOCKING 1, PRR-B BLOCKING 1): the coordinator
+  // epoch gate (lib/coordinator-rotation.js, 'launch' now in GATED_ACTIONS)
+  // applies to delegated launch admission -- a Fleet Coordinator/hierarchy/
+  // #2824 caller whose OWN project has rotated binds to the exact
+  // replacement thread, same as `wrap`/`session-command` already require.
+  describe('coordinator epoch gate applies to delegated launch admission (#3716 Round 2, Gate 0 condition 4)', () => {
+    function makeCoordinator(project) {
+      const config = store.projectConfig.load(project.path);
+      store.projectConfig.save(project.path, { ...config, fleetCoordinator: true });
+      store.coordinatorRoles.grant({
+        roleId: `role_${project.id}`, projectId: project.id, role: 'project-manager', note: null, now: new Date().toISOString()
+      });
+    }
+
+    /**
+     * Bind `pmProject`'s OWN rotation to `replacementThreadId`, active, so the
+     * epoch gate judges every coordinator-authority mutation `pmProject`
+     * makes against it -- the same mechanism `test/api-coordinator-rotation.test.js`'s
+     * fixture builds, reused here specifically WITH a delegated-launch caller.
+     * @param {object} pmProject
+     * @param {string} replacementThreadId
+     * @returns {string} The bound launch id this project's active session must present.
+     */
+    function bindRotation(pmProject, replacementThreadId) {
+      const launchId = `rot-launch-${pmProject.id}`;
+      const priorActive = store.sessions.getActive(pmProject.id);
+      if (priorActive) store.sessions.kill(priorActive.id, 'rebinding for rotation fixture');
+      const sess = store.sessions.start({
+        projectId: pmProject.id, engineId: 'claude', tmuxSession: `tc-rot-${pmProject.id}`, primePrompt: '',
+        launchSequence: { launchId, pageBudget: 10000, applicability: 'not-applicable', notApplicableReason: 'test', preflight: {}, sourceManifest: {}, steps: [] }
+      });
+      const now = new Date().toISOString();
+      const rotation = store.coordinatorRotations.insert({
+        rotationId: `rot_${pmProject.id}`, attemptKey: `rot-attempt-${pmProject.id}`, projectId: pmProject.id, sessionId: sess.id,
+        launchId, engineId: 'claude', channelId: 1, sequenceId: 1, generation: 1, priorThreadId: 'prior-thread',
+        checkpointSchema: 1, checkpointDigest: 'd'.repeat(64), checkpoint: { exchanges: [] }, inboxIds: [], roleId: 'role_x', authorityVersion: 1,
+        checkout: {}, github: [], now
+      });
+      const updated = store.coordinatorRotations.updateIf(rotation.rotationId, 'fenced', { state: 'active', replacementThreadId }, { now });
+      assert.equal(updated.written, true, 'rotation fixture must bind active');
+      return { launchId, sessionId: sess.id };
+    }
+
+    it('a missing engine-thread header is refused (409 COORDINATOR_EPOCH_MISMATCH), even though project/launch/session are all genuinely current', async () => {
+      const prefix = `RotGate3716-${Math.random().toString(36).slice(2, 8)}`;
+      const pm = newProject(`${prefix}-PM`);
+      makeCoordinator(pm);
+      const member = newProject(`${prefix}-member`);
+      const { launchId } = bindRotation(pm, 'the-real-bound-thread');
+      const headers = { 'x-tangleclaw-project-id': String(pm.id), 'x-tangleclaw-launch-id': launchId }; // no engine-thread at all
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${member.name}`, { continuityMode: 'continue' }, headers);
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'COORDINATOR_EPOCH_MISMATCH');
+      } finally {
+        const active = store.sessions.getActive(pm.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
+      }
+    });
+
+    it('a mismatched (stale/forged) engine-thread header is refused identically (409 COORDINATOR_EPOCH_MISMATCH) -- the gate treats any non-matching thread the same way', async () => {
+      const prefix = `RotGate3716-${Math.random().toString(36).slice(2, 8)}`;
+      const pm = newProject(`${prefix}-PM`);
+      makeCoordinator(pm);
+      const member = newProject(`${prefix}-member`);
+      const { launchId } = bindRotation(pm, 'the-real-bound-thread');
+      const headers = {
+        'x-tangleclaw-project-id': String(pm.id), 'x-tangleclaw-launch-id': launchId,
+        'x-tangleclaw-engine-thread': 'a-different-thread-entirely'
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${member.name}`, { continuityMode: 'continue' }, headers);
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'COORDINATOR_EPOCH_MISMATCH');
+      } finally {
+        const active = store.sessions.getActive(pm.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
+      }
+    });
+
+    it('the exact bound thread is admitted (never COORDINATOR_EPOCH_MISMATCH) -- the gate is not merely fail-closed always', async () => {
+      const prefix = `RotGate3716-${Math.random().toString(36).slice(2, 8)}`;
+      const pm = newProject(`${prefix}-PM`);
+      makeCoordinator(pm);
+      const member = newProject(`${prefix}-member`);
+      const { launchId } = bindRotation(pm, 'the-real-bound-thread');
+      const headers = {
+        'x-tangleclaw-project-id': String(pm.id), 'x-tangleclaw-launch-id': launchId,
+        'x-tangleclaw-engine-thread': 'the-real-bound-thread'
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${member.name}`, { continuityMode: 'continue' }, headers);
+        assert.notEqual(res.body && res.body.code, 'COORDINATOR_EPOCH_MISMATCH', JSON.stringify(res.body));
+        if (res.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${member.name}`, {});
+      } finally {
+        const active = store.sessions.getActive(pm.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
+      }
+    });
+
+    it('the SAME gate applies to the read-only launch-check route', async () => {
+      const prefix = `RotGate3716-${Math.random().toString(36).slice(2, 8)}`;
+      const pm = newProject(`${prefix}-PM`);
+      makeCoordinator(pm);
+      const member = newProject(`${prefix}-member`);
+      const { launchId } = bindRotation(pm, 'the-real-bound-thread');
+      const headers = { 'x-tangleclaw-project-id': String(pm.id), 'x-tangleclaw-launch-id': launchId };
+      try {
+        const res = await request(server, 'GET', `/api/sessions/${member.name}/launch-check`, undefined, headers);
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'COORDINATOR_EPOCH_MISMATCH');
+      } finally {
+        const active = store.sessions.getActive(pm.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
+      }
+    });
+  });
+
+  // #3716 Round 2 (PRR-B BLOCKING 2): the server-side authority boundary, not
+  // just CLI syntax, enforces the canonical continuation shape for a
+  // DELEGATED caller.
+  describe('server-side saved-settings-only enforcement for delegated launch (#3716 Round 2, Gate 0 condition 5a)', () => {
+    function setup() {
+      const superior = newProject(`SettingsOnly3716-sup-${Math.random().toString(36).slice(2, 8)}`);
+      const subordinate = newProject(`SettingsOnly3716-sub-${Math.random().toString(36).slice(2, 8)}`);
+      require('../lib/session-hierarchy').setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      return { superior, subordinate, bound: bindProject(superior) };
+    }
+
+    for (const [label, body] of [
+      ['an engineOverride', { continuityMode: 'continue', engineOverride: 'codex' }],
+      ['a model override', { continuityMode: 'continue', model: 'claude-opus-5-5' }],
+      ['a launchMode override', { continuityMode: 'continue', launchMode: 'yesAlways' }],
+      ['a non-continue continuityMode', { continuityMode: 'fresh' }],
+      ['no continuityMode at all', {}]
+    ]) {
+      it(`refuses (403 DELEGATED_LAUNCH_SAVED_SETTINGS_ONLY) a delegated launch body carrying ${label}`, async () => {
+        const { subordinate, bound } = setup();
+        try {
+          const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, body, bound.headers);
+          assert.equal(res.status, 403, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'DELEGATED_LAUNCH_SAVED_SETTINGS_ONLY');
+        } finally {
+          store.sessions.kill(bound.sessionId, 'test cleanup');
+        }
+      });
+    }
+
+    it('refuses the identical ?async=true QUERY STRING form too, not just the body key', async () => {
+      const { subordinate, bound } = setup();
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}?async=true`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'DELEGATED_LAUNCH_SAVED_SETTINGS_ONLY');
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('the operator keeps every existing override on the SAME route -- this restriction never applies outside a delegated caller', async () => {
+      const target = newProject(`SettingsOnly3716-op-${Math.random().toString(36).slice(2, 8)}`);
+      const res = await operatorRequest(server, 'POST', `/api/sessions/${target.name}`, { continuityMode: 'continue', model: 'claude-opus-5-5' });
+      assert.notEqual(res.body && res.body.code, 'DELEGATED_LAUNCH_SAVED_SETTINGS_ONLY', JSON.stringify(res.body));
+      if (res.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${target.name}`, {});
+    });
+  });
+
+  // #3716 Round 2 (PRR-B BLOCKING 3): a delegated launch must prove the
+  // target's final lifecycle state is actually settled, not merely that no
+  // session row is currently active.
+  describe('settled final lifecycle state required for delegated launch (#3716 Round 2, Gate 0 condition 5b)', () => {
+    function setup() {
+      const superior = newProject(`Settled3716-sup-${Math.random().toString(36).slice(2, 8)}`);
+      const subordinate = newProject(`Settled3716-sub-${Math.random().toString(36).slice(2, 8)}`);
+      require('../lib/session-hierarchy').setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      return { superior, subordinate, bound: bindProject(superior) };
+    }
+
+    it('refuses (409 LIFECYCLE_HANDOFF_OPEN) while a governed lifecycle handoff is open for the target, so the generic route can never race the governed replacement', async () => {
+      const { subordinate, bound } = setup();
+      const lifecycleHandoff = require('../lib/lifecycle-handoff');
+      // The real race window: a source session opened the handoff, then
+      // ended (terminal confirmation is a LATER step this test never
+      // reaches) -- the handoff stays open with no active session, which is
+      // exactly the state a generic delegated launch must not be able to
+      // fill in behind the governed replacement's back.
+      const sourceBound = bindProject(subordinate);
+      const h = lifecycleHandoff.createHandoff({
+        projectName: subordinate.name, sourceSessionId: sourceBound.sessionId, transitionType: 'wrap', delegatePrincipal: 'operator', checkpoint: {}
+      });
+      assert.equal(h.ok, true, JSON.stringify(h));
+      store.sessions.kill(sourceBound.sessionId, 'source ended before terminal-confirmed');
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'LIFECYCLE_HANDOFF_OPEN');
+
+        const checkRes = await request(server, 'GET', `/api/sessions/${subordinate.name}/launch-check`, undefined, bound.headers);
+        assert.equal(checkRes.status, 200, JSON.stringify(checkRes.body));
+        assert.equal(checkRes.body.ready, false, 'the check must report the same unreadiness, for any caller');
+        assert.match(checkRes.body.readyReason, /open governed lifecycle handoff/);
+      } finally {
+        lifecycleHandoff.cancelHandoff(h.handoff.handoffId, 'test cleanup');
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('refuses (409 WRAP_RUNNING) while the wrap-run registry shows a wrap in progress for the target', async () => {
+      const { subordinate, bound } = setup();
+      const wrapRunRegistry = require('../lib/wrap-run-registry');
+      const begun = wrapRunRegistry.begin(subordinate.name, 999999, {});
+      assert.equal(begun.ok, true, JSON.stringify(begun));
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'WRAP_RUNNING');
+
+        const checkRes = await request(server, 'GET', `/api/sessions/${subordinate.name}/launch-check`, undefined, bound.headers);
+        assert.equal(checkRes.body.ready, false);
+        assert.match(checkRes.body.readyReason, /wrap is running/);
+      } finally {
+        wrapRunRegistry.finish(subordinate.name, begun.runId, { ok: true });
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+  });
+
+  // #3716 Round 2 (PRR-B BLOCKING 4): launch-check must disclose enough
+  // identity evidence for a caller to reconcile an ambiguous prior attempt.
+  describe('launch-check discloses active-session identity for reconciliation (#3716 Round 2, Gate 0 condition 5c)', () => {
+    it('reports activeSession {sessionId, startedAt} when the target is active, and null when it is not', async () => {
+      const targetBound = bindProject(projectB);
+      try {
+        const res = await operatorRequest(server, 'GET', '/api/sessions/authz-b/launch-check');
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.equal(res.body.activeSession.sessionId, targetBound.sessionId);
+        assert.ok(res.body.activeSession.startedAt);
+      } finally {
+        store.sessions.kill(targetBound.sessionId, 'test cleanup');
+      }
+      const after = await operatorRequest(server, 'GET', '/api/sessions/authz-b/launch-check');
+      assert.equal(after.body.activeSession, null);
+    });
+  });
+
+  // #3716 Round 2 (PRR-B BLOCKING 5): a durable, test-covered audit receipt,
+  // never just an application log line, ties the verified caller, the
+  // basis, the target, and the resulting session identity together.
+  describe('durable audit receipt for delegated launch admission/refusal (#3716 Round 2, Gate 0 condition 6)', () => {
+    function setup() {
+      const superior = newProject(`Receipt3716-sup-${Math.random().toString(36).slice(2, 8)}`);
+      const subordinate = newProject(`Receipt3716-sub-${Math.random().toString(36).slice(2, 8)}`);
+      require('../lib/session-hierarchy').setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      return { superior, subordinate, bound: bindProject(superior) };
+    }
+
+    it('records an "admitted" receipt naming caller, basis, target, and the resulting session id on a successful delegated launch', async () => {
+      const { superior, subordinate, bound } = setup();
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        if (res.status !== 201) return; // environment-dependent (no real engine binary here); the refusal-side receipt test below covers the mechanism directly
+        const rows = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const admitted = rows.find((r) => r.detail && r.detail.outcome === 'admitted' && r.detail.sessionId === res.body.sessionId);
+        assert.ok(admitted, JSON.stringify(rows));
+        assert.equal(admitted.detail.basis, 'session-hierarchy');
+        assert.equal(admitted.detail.callerProjectId, superior.id);
+        assert.equal(admitted.detail.targetProjectName, subordinate.name);
+        await operatorRequest(server, 'DELETE', `/api/sessions/${subordinate.name}`, {});
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('records a "refused" receipt, with its code, for a delegated launch the saved-settings-only boundary rejects', async () => {
+      const { superior, subordinate, bound } = setup();
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue', model: 'x' }, bound.headers);
+        assert.equal(res.status, 403);
+        const rows = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const refused = rows.find((r) => r.detail && r.detail.outcome === 'refused' && r.detail.code === 'DELEGATED_LAUNCH_SAVED_SETTINGS_ONLY');
+        assert.ok(refused, JSON.stringify(rows));
+        assert.equal(refused.detail.callerProjectId, superior.id);
+        assert.equal(refused.detail.basis, 'session-hierarchy');
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
       }
     });
   });
