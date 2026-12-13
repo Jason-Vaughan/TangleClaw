@@ -1194,6 +1194,49 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         store.sessions.kill(bound.sessionId, 'test cleanup');
       }
     });
+
+    it('records the LIVE switched basis when the target also becomes fenced during warmup (#3725 R5)', async () => {
+      const superior = newProject(`BasisFence3716-sup-${Math.random().toString(36).slice(2, 8)}`);
+      const subordinate = newProject(`BasisFence3716-sub-${Math.random().toString(36).slice(2, 8)}`);
+      const assignmentId = await grantLifecycleAuthority(subordinate, [`project:${superior.id}`]);
+      require('../lib/session-hierarchy').setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      const bound = bindProject(superior);
+      const launchWarmup = require('../lib/launch-warmup');
+      const originalWarm = launchWarmup.warmForLaunch;
+      launchWarmup.warmForLaunch = async (warmProject) => {
+        // The preferred #2824 basis disappears while #1578 survives; after real warmup,
+        // begin a target rotation in the same async window so its receipt needs the live basis.
+        closeAssignment(assignmentId);
+        const warmed = await originalWarm(warmProject);
+        const launchId = `basis-fence-${subordinate.id}`;
+        const targetSession = store.sessions.start({
+          projectId: subordinate.id, engineId: 'claude', tmuxSession: `tc-basis-fence-${subordinate.id}`, primePrompt: '',
+          launchSequence: { launchId, pageBudget: 10000, applicability: 'not-applicable', notApplicableReason: 'test', preflight: {}, sourceManifest: {}, steps: [] }
+        });
+        const now = new Date().toISOString();
+        store.coordinatorRotations.insert({
+          rotationId: `rot_basis_fence_${subordinate.id}`, attemptKey: `basis-fence-${subordinate.id}`, projectId: subordinate.id,
+          sessionId: targetSession.id, launchId, engineId: 'claude', channelId: 1, sequenceId: 1, generation: 1, priorThreadId: 'prior-thread',
+          checkpointSchema: 1, checkpointDigest: 'd'.repeat(64), checkpoint: { exchanges: [] }, inboxIds: [], roleId: 'role_basis_fence', authorityVersion: 1, checkout: {}, github: [], now
+        });
+        store.sessions.kill(targetSession.id, 'target rotation began during warmup');
+        return warmed;
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'COORDINATOR_FENCED');
+        const rows = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const refused = rows.find((row) => row.detail && row.detail.outcome === 'refused' && row.detail.code === 'COORDINATOR_FENCED');
+        assert.ok(refused, JSON.stringify(rows));
+        assert.equal(refused.detail.basis, 'session-hierarchy', `target-fence receipt must name live basis: ${JSON.stringify(refused.detail)}`);
+      } finally {
+        launchWarmup.warmForLaunch = originalWarm;
+        const active = store.sessions.getActive(subordinate.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
   });
 
   // #3716 Round 2 (PRR-B BLOCKING 4): launch-check must disclose enough
