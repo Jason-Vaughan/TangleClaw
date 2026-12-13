@@ -865,6 +865,24 @@ describe('Convert to Fleet: custom roles, seat names and the live preview (#3683
     assert.match(plan(Object.assign({ seatNames: { 'WP-RA-1': 'WP-<b>' } }, base)).seats[0].error, /Only letters/);
   });
 
+  it('a source that keeps its name still holds it: no seat may take it (case-insensitive); renamed away, the name is free', () => {
+    const form = (renameSource) => ({ fleetName: 'Monad', renameSource, roleForSource: 'PM', customRoles: [{ name: 'RA', count: 2 }],
+      seatNames: { 'Monad-RA-1': 'Monad-old' } });
+    const kept = plan(form(false), ['Monad-Old', 'Other'], 'Monad-Old');
+    assert.match(kept.seats[0].error, /already exists/, 'the kept source name is taken');
+    const renamed = plan(form(true), ['Monad-Old', 'Other'], 'Monad-Old');
+    assert.equal(renamed.seats[0].error, null, 'renamed away, its old name is free');
+  });
+
+  it('refuses a plan the sidebar could not draw as a fleet: fewer than two <Fleet>- members', () => {
+    const one = plan({ fleetName: 'Monad', roles: { Builder: 1 } });
+    assert.match(one.fleetError, /A fleet needs 2 or more Monad- members/);
+    assert.ok(one.errors.includes(one.fleetError));
+    assert.equal(plan({ fleetName: 'Monad', roles: { Builder: 2 } }).fleetError, null, 'two seats are a fleet');
+    assert.equal(plan({ fleetName: 'Monad', renameSource: true, roles: { Builder: 1 } }).fleetError, null, 'one seat plus the renamed source is a fleet');
+    assert.equal(plan({ fleetName: 'Monad' }).fleetError, null, 'an empty plan is left to the "add a seat" message');
+  });
+
   it('a custom role needs a plain name; an unnamed row with seats is called out rather than dropped silently', () => {
     const p = plan({ fleetName: 'WP', customRoles: [{ name: '', count: 1 }, { name: 'R A', count: 1 }] });
     assert.deepEqual(p.seats, []);

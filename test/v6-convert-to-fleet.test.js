@@ -30,7 +30,8 @@ const PROJECTS = [
  * @param {Object<string, *>} [extraMap] - More url -> answer entries (a function gets `(url, opts)`).
  * @returns {object}
  */
-function mountWizard(extraMap) {
+function mountWizard(extraMap, opts) {
+  const o = opts || {};
   const live = { projects: PROJECTS.map((p) => Object.assign({}, p)) };
   const map = Object.assign({
     '/api/projects': () => ({ projects: live.projects }),
@@ -49,6 +50,7 @@ function mountWizard(extraMap) {
   const apiMutate = async (url, method, body) => {
     mutateCalls.push({ url, method, body });
     if (url === '/api/projects' && method === 'POST') {
+      if (o.failCreate) return null;
       const created = { id: nextId++, name: body.name, engine: body.engine || null };
       live.projects.push(created);
       return created;
@@ -78,7 +80,18 @@ function mountWizard(extraMap) {
   });
   pending.push(ctl.handleRoute(shell.getRoute()));
   const settle = async () => { while (pending.length) await pending.shift(); };
-  return { doc, root, win, writes, mutateCalls, settle };
+  return { G, live, doc, root, win, writes, mutateCalls, settle };
+}
+
+/**
+ * The fleets the sidebar would draw from the projects as they now stand.
+ * @param {object} m - From {@link mountWizard}.
+ * @returns {Array<{name: string, members: string[]}>}
+ */
+function fleetsNow(m) {
+  return plain(m.G.tcV6SynthesizeTreeFromProjects(m.live.projects))
+    .filter((p) => p.id !== 'workspace')
+    .map((p) => ({ name: p.displayName, members: p.fleets[0].members.map((x) => x.role) }));
 }
 
 /**
@@ -133,21 +146,48 @@ describe('Convert to Fleet (#3114, #3683)', () => {
     assert.match(m.win.location.hash, /#\/resources\/30\/conversation/, 'navigated to the renamed source project');
   });
 
-  it('never renames the source unless asked — a rename moves its directory on disk', async () => {
+  it('never renames the source unless asked — a rename moves its directory on disk — and two seats still make a real fleet', async () => {
     const m = mountWizard(COORDINATOR_OK);
     await openConvert(m);
-    set(m, 'v6WizardConvertRole-Builder', '1');
+    set(m, 'v6WizardConvertRole-Builder', '2');
     m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
     await m.settle();
     assert.ok(!m.mutateCalls.some((c) => c.method === 'PATCH' && c.body && c.body.name), 'no rename');
-    assert.deepEqual(m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name), ['Monad-Builder']);
+    assert.deepEqual(m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name), ['Monad-Builder-a', 'Monad-Builder-b']);
+    // The sidebar names a fleet by its members' common dash prefix.
+    assert.deepEqual(fleetsNow(m).find((f) => f.members.includes('Monad-Builder-a')),
+      { name: 'Monad-Builder', members: ['Monad-Builder-a', 'Monad-Builder-b'] }, 'the sidebar draws the new seats as one fleet');
     assert.match(m.win.location.hash, /#\/resources\/30\/conversation/, 'navigated to the source under its own name');
+  });
+
+  it('refuses one seat beside a source that keeps its name — the sidebar would draw no fleet at all', async () => {
+    const m = mountWizard(COORDINATOR_OK);
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-Builder', '1');
+    await m.settle();
+    assert.match(m.root.innerHTML, /A fleet needs 2 or more Monad- members: add another seat, or rename the source into the fleet\./);
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.deepEqual(m.mutateCalls, [], 'nothing created');
+    assert.equal(fleetsNow(m).some((f) => f.members.some((n) => n.startsWith('Monad-'))), false);
+  });
+
+  it('one seat IS a fleet once the source is renamed into it', async () => {
+    const m = mountWizard(COORDINATOR_OK);
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-Builder', '1');
+    const rename = m.doc.getElementById('v6WizardConvertRenameSource');
+    rename.checked = true;
+    rename.dispatch('change');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.deepEqual(fleetsNow(m).find((f) => f.name === 'Monad'), { name: 'Monad', members: ['Monad-Builder', 'Monad-PM'] });
   });
 
   it('leaves the coordinator grant out when its box is cleared', async () => {
     const m = mountWizard(COORDINATOR_OK);
     await openConvert(m);
-    set(m, 'v6WizardConvertRole-PRR', '1');
+    set(m, 'v6WizardConvertRole-PRR', '2');
     const box = m.doc.getElementById('v6WizardConvertCoordinator');
     box.checked = false;
     box.dispatch('change');
@@ -182,13 +222,13 @@ describe('Convert to Fleet (#3114, #3683)', () => {
   it('an inline seat-name override is used as typed; one outside the fleet namespace refuses the whole plan before anything is created', async () => {
     const m = mountWizard(COORDINATOR_OK);
     await openConvert(m);
-    set(m, 'v6WizardConvertRole-Builder', '1');
+    set(m, 'v6WizardConvertRole-Builder', '2');
     await m.settle();
     const override = (value) => {
       const seat = m.doc.getElementById('v6WizardConvertSeat-0');
       seat.value = value;
       // The mini DOM keeps ids only; the real input carries this attribute in its markup.
-      seat.setAttribute('data-seat-key', 'Monad-Builder');
+      seat.setAttribute('data-seat-key', 'Monad-Builder-a');
       seat.dispatch('change');
     };
     override('Elsewhere-Builder');
@@ -201,7 +241,7 @@ describe('Convert to Fleet (#3114, #3683)', () => {
     override('Monad-Builder-Main');
     m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
     await m.settle();
-    assert.deepEqual(m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name), ['Monad-Builder-Main']);
+    assert.deepEqual(m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name), ['Monad-Builder-Main', 'Monad-Builder-b']);
   });
 
   it('a dedicated <Fleet>-Shared group is created and given the source and every new seat', async () => {
@@ -210,14 +250,14 @@ describe('Convert to Fleet (#3114, #3683)', () => {
       '/api/groups/g-monad/members': () => ({ ok: true })
     }, COORDINATOR_OK));
     await openConvert(m);
-    set(m, 'v6WizardConvertRole-PRR', '1');
+    set(m, 'v6WizardConvertRole-PRR', '2');
     set(m, 'v6WizardConvertGroupMode', 'dedicated');
     await m.settle();
     m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
     await m.settle();
     assert.deepEqual(plain(m.writes.filter((w) => w.url === '/api/groups').map((w) => w.body.name)), ['Monad-Shared']);
-    assert.deepEqual(m.writes.filter((w) => w.url === '/api/groups/g-monad/members').map((w) => w.body.projectId), [30, 100],
-      'the source, then the one new seat');
+    assert.deepEqual(m.writes.filter((w) => w.url === '/api/groups/g-monad/members').map((w) => w.body.projectId), [30, 100, 101],
+      'the source, then each new seat');
   });
 
   it('joining the source\'s shared groups (the default) adds every new seat to each of them', async () => {
@@ -235,12 +275,27 @@ describe('Convert to Fleet (#3114, #3683)', () => {
       'only the group the source is in; never the one it is not');
   });
 
-  it('a refused step after the seats is reported, never thrown, and the seats stay created', async () => {
+  it('a refused step after the seats stays on screen: the Wizard keeps the warning, the seats stay created, nothing navigates it away', async () => {
     const m = mountWizard({}); // no coordinator answer: the grant is refused
     await openConvert(m);
-    set(m, 'v6WizardConvertRole-PRR', '1');
+    set(m, 'v6WizardConvertRole-PRR', '2');
+    const before = m.win.location.hash;
     m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
     await m.settle();
-    assert.deepEqual(m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name), ['Monad-PRR']);
+    assert.deepEqual(m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name), ['Monad-PRR-a', 'Monad-PRR-b']);
+    assert.match(m.root.innerHTML, /class="v6-wizard-status is-warning" role="status">Converted, but some steps failed: coordinator authority for TangleClaw/);
+    assert.match(m.root.innerHTML, /What was created is in the sidebar\./);
+    assert.match(m.root.innerHTML, /id="v6WizardTab-convert"/, 'still in the Wizard');
+    assert.equal(m.win.location.hash, before, 'no navigation wiped it');
+  });
+
+  it('when no seat can be created it says "Not converted", and stays in the Wizard', async () => {
+    const m = mountWizard(COORDINATOR_OK, { failCreate: true });
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-PRR', '2');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.match(m.root.innerHTML, /class="v6-wizard-status is-error" role="status">Not converted: none of the seats could be created/);
+    assert.equal(m.writes.filter((w) => w.url === '/api/tc/fleet/coordinator').length, 0, 'no coordinator grant for a fleet that does not exist');
   });
 });

@@ -2666,14 +2666,16 @@
    * @param {string|null} [sourceName] - The source project's current name (it may keep or take any free name).
    * @returns {{seats: Array<{key: string, role: string, defaultName: string, name: string, custom: boolean,
    *   engine: string, description: string, error: string|null}>, sourceNewName: string|null,
-   *   sourceError: string|null, roleErrors: string[], errors: string[]}}
+   *   sourceError: string|null, roleErrors: string[], fleetError: string|null, errors: string[]}}
    */
   function convertSeatPlan(form, existingNames, sourceName) {
     const f = form || {};
     const fleet = String(f.fleetName || '').trim();
     const prefix = `${fleet}-`;
     const taken = new Set([...(existingNames || [])].map((n) => String(n).toLowerCase()));
-    if (sourceName) taken.delete(String(sourceName).toLowerCase());
+    // The source frees its current name only when it is renamed away; kept,
+    // that name is still taken and no seat may claim it.
+    if (sourceName && f.renameSource) taken.delete(String(sourceName).toLowerCase());
     const overrides = f.seatNames && typeof f.seatNames === 'object' ? f.seatNames : {};
     const defaultEngine = f.engine || 'claude';
     const seats = [];
@@ -2722,9 +2724,14 @@
       const name = override || seat.defaultName;
       return Object.assign({}, seat, { name, error: check(name) });
     });
-    const errors = roleErrors.concat(sourceError ? [`Source: ${sourceError}`] : [],
+    // The sidebar only groups a fleet from two or more `<Fleet>-` names
+    // (synthesizeTreeFromProjects): one seat beside a source that keeps
+    // its own name would convert nothing anyone could see as a fleet.
+    const fleetError = planned.length && planned.length + (f.renameSource ? 1 : 0) < 2
+      ? `A fleet needs 2 or more ${prefix} members: add another seat, or rename the source into the fleet.` : null;
+    const errors = roleErrors.concat(fleetError ? [fleetError] : [], sourceError ? [`Source: ${sourceError}`] : [],
       planned.filter((st) => st.error).map((st) => `${st.name || st.defaultName}: ${st.error}`));
-    return { seats: planned, sourceNewName, sourceError, roleErrors, errors };
+    return { seats: planned, sourceNewName, sourceError, roleErrors, fleetError, errors };
   }
 
   /**
@@ -2822,7 +2829,7 @@
       <section class="v6-wizard-preview" aria-labelledby="v6WizardConvertPreviewTitle">
         <h3 id="v6WizardConvertPreviewTitle" class="v6-wizard-subtitle">Live seat preview — edit any name before converting</h3>
         ${plan.seats.length ? `<ol id="v6WizardConvertPreview" class="v6-wizard-seat-list">${previewRows}</ol>` : '<p class="v6-wizard-hint">Add role seats above to see them here.</p>'}
-        ${plan.roleErrors.map((e) => `<p class="v6-wizard-seat-error" role="alert">${escapeHtml(e)}</p>`).join('')}
+        ${plan.roleErrors.concat(plan.fleetError ? [plan.fleetError] : []).map((e) => `<p class="v6-wizard-seat-error" role="alert">${escapeHtml(e)}</p>`).join('')}
       </section>
       <button type="submit" id="v6WizardConvertSubmit" class="btn btn-primary btn-small">Convert to Fleet</button>
     </form>`;
@@ -11853,14 +11860,25 @@
      * After any Wizard workflow provisions/converts a project (#3114):
      * refresh the sidebar tree, land back in Chat, reset the Wizard's own
      * state, and navigate to the project/seat the operator should now see.
+     *
+     * With a `notice` (a step failed: a seat, a rule, the coordinator grant,
+     * a group), the sidebar still refreshes and the Wizard still resets,
+     * but the operator STAYS in the Wizard with the notice showing — a
+     * partial result is never followed by a navigation that wipes the only
+     * account of what did not happen. What was created is in the sidebar.
      * @param {object} shell
      * @param {string|null} firstName - The newly-created/renamed project's
-     *   name to navigate to, once `loadProjects` has it, or null to skip.
+     *   name to navigate to, once `loadProjects` has it, or null.
+     * @param {{kind: ('warning'|'error'), message: string}|null} [notice]
      */
-    async function afterWizardAction(shell, firstName) {
+    async function afterWizardAction(shell, firstName, notice) {
       await loadProjects();
       showProjects(shell);
       if (typeof shell.resetWizard === 'function') shell.resetWizard();
+      if (notice) {
+        if (typeof shell.setWizardStatus === 'function') shell.setWizardStatus(notice);
+        return;
+      }
       if (typeof shell.setWorkspaceMode === 'function') shell.setWorkspaceMode('chat');
       const found = firstName ? (projects || []).find((p) => p.name === firstName) : null;
       if (found) shell.navigate(routeHash({ view: 'conversation', resourceId: found.id }));
@@ -11946,7 +11964,7 @@
         if (!res) { warnings.push(`${seat.name}: ${api.lastError || 'the server refused it'}`); continue; }
         created.push({ id: res.id, name: seat.name, seat });
       }
-      if (planned) {
+      if (planned && created.length) {
         for (const c of created) {
           if (!c.seat.custom || !c.seat.description || !Number.isInteger(c.id)) continue;
           const rule = await operatorMutate('/api/session-rules', 'POST', { // eslint-disable-line no-await-in-loop
@@ -11963,10 +11981,14 @@
         }
         await joinConvertGroups(form, sourceProject, fleetName, created, warnings);
       }
-      if (warnings.length && typeof shell.setWizardStatus === 'function') {
-        shell.setWizardStatus({ kind: 'warning', message: `Converted, but some steps failed: ${warnings.join('; ')}` });
+      let notice = null;
+      if (seats.length && !created.length) {
+        notice = { kind: 'error', message: `Not converted: none of the seats could be created (${warnings.join('; ')})`
+          + (rename ? `. ${sourceProject.name} was renamed to ${sourceName}.` : '.') };
+      } else if (warnings.length) {
+        notice = { kind: 'warning', message: `Converted, but some steps failed: ${warnings.join('; ')}. What was created is in the sidebar.` };
       }
-      await afterWizardAction(shell, sourceName);
+      await afterWizardAction(shell, sourceName, notice);
     }
 
     /**
@@ -12055,10 +12077,8 @@
         const created = await apiMutate('/api/projects', 'POST', { name: seatName, engine }); // eslint-disable-line no-await-in-loop
         if (!created) warnings.push(`${seatName}: ${api.lastError || 'the server refused it'}`);
       }
-      if (warnings.length && typeof shell.setWizardStatus === 'function') {
-        shell.setWizardStatus({ kind: 'warning', message: `Provisioned, but some seats failed: ${warnings.join('; ')}` });
-      }
-      await afterWizardAction(shell, firstName);
+      await afterWizardAction(shell, firstName, warnings.length
+        ? { kind: 'warning', message: `Provisioned, but some seats failed: ${warnings.join('; ')}` } : null);
     }
 
     /**
@@ -12139,10 +12159,8 @@
         }
         return;
       }
-      if (res.failed && res.failed.length && typeof shell.setWizardStatus === 'function') {
-        shell.setWizardStatus({ kind: 'warning', message: `Provisioned, but some seats failed: ${res.failed.map((f) => f.name).join(', ')}` });
-      }
-      await afterWizardAction(shell, res.created && res.created[0] && res.created[0].name);
+      await afterWizardAction(shell, res.created && res.created[0] && res.created[0].name,
+        res.failed && res.failed.length ? { kind: 'warning', message: `Provisioned, but some seats failed: ${res.failed.map((f) => f.name).join(', ')}` } : null);
     }
 
     /**
