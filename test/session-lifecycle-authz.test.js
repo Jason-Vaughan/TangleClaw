@@ -950,6 +950,69 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
       }
     });
 
+    // #3716 Round 4 (PRR-B WARNING 1): the test above is environment-
+    // dependent (no real engine binary here means it usually returns early
+    // without ever reaching the WebUI branch at all) -- this test forces
+    // that branch deterministically by stubbing `lib/sessions.js`'s own
+    // `launchSession`/`launchWebuiSession` directly (this codebase's
+    // established stubbing convention: direct property reassignment on the
+    // required module), covering BOTH the admitted and refused WebUI
+    // outcomes the Round 3 fix added receipts for but never pinned with a
+    // branch-specific test.
+    it('records admitted AND refused receipts for the WebUI delegated-launch branch specifically, forced deterministically', async () => {
+      const { superior, subordinate, bound } = setup();
+      const sessionsLib = require('../lib/sessions');
+      const originalLaunchSession = sessionsLib.launchSession;
+      const originalLaunchWebuiSession = sessionsLib.launchWebuiSession;
+      let webuiShouldFail = false;
+      let realWebuiSessionId;
+      sessionsLib.launchSession = () => ({
+        webui: true, session: null, _conn: 'fake-conn', _engineId: 'openclaw', _engineProfile: {}, _project: subordinate,
+        strandedUnchecked: null
+      });
+      sessionsLib.launchWebuiSession = async () => {
+        if (webuiShouldFail) return { error: 'deliberate webui failure for test', staleTunnel: false };
+        // A REAL session row -- `activity_log.session_id` is a foreign key,
+        // so a purely fabricated id would silently fail the receipt insert
+        // (store.activity.log never throws) rather than failing this test
+        // loudly; a real row is what the production WebUI path would create too.
+        const real = store.sessions.start({
+          projectId: subordinate.id, engineId: 'openclaw', tmuxSession: null, primePrompt: '',
+          launchSequence: { launchId: `webui-test-${Date.now()}`, pageBudget: 1, applicability: 'not-applicable', notApplicableReason: 'test', preflight: {}, sourceManifest: {}, steps: [] }
+        });
+        realWebuiSessionId = real.id;
+        return { session: real, iframeUrl: 'http://x.example/' };
+      };
+      try {
+        const admitRes = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(admitRes.status, 201, JSON.stringify(admitRes.body));
+        assert.equal(admitRes.body.sessionMode, 'webui');
+        assert.equal(admitRes.body.sessionId, realWebuiSessionId);
+        const rowsAdmit = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const admitted = rowsAdmit.find((r) => r.detail && r.detail.outcome === 'admitted' && r.detail.sessionId === realWebuiSessionId);
+        assert.ok(admitted, JSON.stringify(rowsAdmit));
+        assert.equal(admitted.detail.basis, 'session-hierarchy');
+        assert.equal(admitted.detail.callerProjectId, superior.id);
+
+        // The admitted call above created a REAL active session for
+        // subordinate -- end it first, or the settlement check (correctly)
+        // refuses the second call as CONFLICT before ever reaching the
+        // WebUI branch this test exists to force.
+        store.sessions.kill(realWebuiSessionId, 'ending the admitted WebUI session before the refused-path call');
+        webuiShouldFail = true;
+        const refuseRes = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(refuseRes.status, 500, JSON.stringify(refuseRes.body));
+        const rowsRefuse = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const refused = rowsRefuse.find((r) => r.detail && r.detail.outcome === 'refused' && r.detail.code === 'INTERNAL_ERROR');
+        assert.ok(refused, JSON.stringify(rowsRefuse));
+        assert.equal(refused.detail.basis, 'session-hierarchy');
+      } finally {
+        sessionsLib.launchSession = originalLaunchSession;
+        sessionsLib.launchWebuiSession = originalLaunchWebuiSession;
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
     it('records a "refused" receipt, with its code, for a delegated launch the saved-settings-only boundary rejects', async () => {
       const { superior, subordinate, bound } = setup();
       try {

@@ -609,18 +609,24 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.match(res.stderr, /refused \[CONFLICT\] — Session already active/);
     });
 
-    // #3716 Round 2/3 (PRR-B BLOCKING 4, then Round 3 BLOCKING 2): a timed-
-    // out/ambiguous POST must ACTUALLY call launch-check to reconcile, AND
-    // correlate against a BASELINE captured before the POST -- an active
-    // session that already existed beforehand is never credited to this
-    // attempt. Every test here provides two `getJson` answers in call
-    // order: the first is the pre-POST baseline, the second the post-error
-    // reconciliation.
-    it('a timed-out launch with NO prior session that reconciles to a new active session reports it landed, exit 0, never retry', async () => {
+    // #3716 Round 2/3/4 (PRR-B BLOCKING 4, then Round 3 BLOCKING 2, then
+    // Round 4 BLOCKING 1): a timed-out/ambiguous POST must ACTUALLY call
+    // launch-check to reconcile, correlated against a BASELINE captured
+    // before the POST. Round 4: a session absent from the baseline and
+    // present afterward is STILL not proof this attempt created it -- a
+    // DIFFERENT concurrent delegated launch could have won the server's own
+    // single-flight claim and created that exact session while this
+    // request's response was the one lost. With no server-persisted
+    // request/idempotency id to correlate against, this fails closed
+    // (non-zero, inconclusive) rather than ever claiming success from a
+    // mere baseline difference. Every test here provides two `getJson`
+    // answers in call order: the first is the pre-POST baseline, the
+    // second the post-error reconciliation.
+    it('a timed-out launch with NO prior session that reconciles to a new active session is INCONCLUSIVE, not a claimed success -- a concurrent launch could have created it', async () => {
       const err = Object.assign(new Error('timeout'), { timedOut: true });
       const calls = [
         { activeSession: null, ready: true, readyReason: null }, // baseline: nothing active yet
-        { activeSession: { sessionId: 9, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' } // after: a NEW session
+        { activeSession: { sessionId: 9, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' } // after: a NEW session -- could be ours, could be a concurrent launch's
       ];
       let i = 0;
       const res = await launch.run({
@@ -628,10 +634,13 @@ describe('tc verb roster (lib/tc-verbs)', () => {
         postJson: async () => { throw err; },
         getJson: async (p) => { assert.equal(p, '/api/sessions/TC-Lane-X/launch-check'); return calls[i++]; }
       });
-      assert.equal(res.code, 0);
-      assert.match(res.stdout, /NEW active session/);
-      assert.match(res.stdout, /id 9/);
-      assert.match(res.stdout, /no active session beforehand/);
+      assert.equal(res.code, 2, 'never exit 0 from a mere baseline difference -- that is not proof of causation');
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
+      assert.match(res.stderr, /id 9/);
+      assert.match(res.stderr, /not active beforehand/);
+      assert.match(res.stderr, /concurrent delegated launch could have won/);
+      assert.match(res.stderr, /do not retry/);
+      assert.doesNotMatch(res.stderr, /— the attempt landed\./);
     });
 
     it('a timed-out launch where the SAME session was already active beforehand is inconclusive, never credited to this attempt', async () => {
@@ -647,9 +656,28 @@ describe('tc verb roster (lib/tc-verbs)', () => {
         getJson: async () => calls[i++]
       });
       assert.equal(res.code, 2);
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
       assert.match(res.stderr, /already active BEFORE this attempt/);
       assert.match(res.stderr, /cannot be attributed/);
-      assert.doesNotMatch(res.stderr, /the attempt landed/);
+      assert.doesNotMatch(res.stderr, /— the attempt landed\./);
+    });
+
+    it('a timed-out launch with NO baseline at all (unreadable) that reconciles to an active session is also inconclusive, not a claimed success', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      let callCount = 0;
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => {
+          callCount++;
+          if (callCount === 1) throw new Error('baseline unreachable'); // the pre-POST baseline fetch itself fails
+          return { activeSession: { sessionId: 11, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' };
+        }
+      });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
+      assert.match(res.stderr, /unknown beforehand \(no baseline\)/);
+      assert.doesNotMatch(res.stderr, /— the attempt landed\./);
     });
 
     it('a timed-out launch that reconciles to no active session, with a clean baseline, says it is safe to retry', async () => {
@@ -681,7 +709,7 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.match(res.stderr, /was itself unreachable/);
     });
 
-    it('a non-timeout, bodyless (ambiguous transport) failure correlates against the baseline the same way a timeout does', async () => {
+    it('a non-timeout, bodyless (ambiguous transport) failure correlates against the baseline, and fails closed, the same way a timeout does', async () => {
       const err = new Error('socket hang up'); // no .timedOut, no .body -- the other ambiguous shape
       const calls = [
         { activeSession: null, ready: true, readyReason: null },
@@ -693,9 +721,10 @@ describe('tc verb roster (lib/tc-verbs)', () => {
         postJson: async () => { throw err; },
         getJson: async () => calls[i++]
       });
-      assert.equal(res.code, 0);
-      assert.match(res.stdout, /was ambiguous \(socket hang up\)/);
-      assert.match(res.stdout, /the attempt landed/);
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /was ambiguous \(socket hang up\)/);
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
+      assert.doesNotMatch(res.stderr, /— the attempt landed\./);
     });
 
     it('check GETs the launch-check route and prints authorized/ready', async () => {
