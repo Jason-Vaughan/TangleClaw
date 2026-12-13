@@ -790,22 +790,36 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
     });
 
     for (const state of ['fenced', 'rebinding', 'reconciling']) {
-      it(`blocks both companion launch surfaces while the target rotation is ${state} (#3725)`, async () => {
+      it(`blocks delegated, operator, and Master launch surfaces while the target rotation is ${state} (#3725)`, async () => {
         const caller = newProject(`CrossFence3716-PM-${state}-${Math.random().toString(36).slice(2, 8)}`, 'antigravity');
         const target = newProject(`CrossFence3716-Arc-${state}-${Math.random().toString(36).slice(2, 8)}`);
         require('../lib/session-hierarchy').setConfig(target, { reportsTo: caller.name, delegatedScope: ['launch'] });
         const targetRotation = bindRotation(target, 'target-unsettled-thread', state);
         store.sessions.kill(targetRotation.sessionId, 'prove the rotation fence, not active-session readiness, refuses launch');
         const boundCaller = bindProject(caller);
+        const masterLaunchId = `master-unsettled-${state}`;
+        master.liveMasterLaunchId = () => ({ launchId: masterLaunchId, answered: true, cause: null });
+        const config = store.config.load();
+        config.master = { apiTokenEnabled: true };
+        masterAuthority.ensureApiTokenWhenEnabled(config);
+        masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'test-operator' });
+        store.config.save(config);
+        const authorities = [
+          ['delegated project', boundCaller.headers],
+          ['operator', operatorHeaders(server)],
+          ['Master', { ...masterHeaders(masterLaunchId), Authorization: `Bearer ${config.master.apiToken}` }]
+        ];
         try {
-          for (const [method, suffix, body] of [
-            ['GET', '/launch-check', undefined],
-            ['POST', '', { continuityMode: 'continue' }]
-          ]) {
-            const res = await request(server, method, `/api/sessions/${target.name}${suffix}`, body, boundCaller.headers);
-            assert.equal(res.status, 409, `${method} ${state}: ${JSON.stringify(res.body)}`);
-            assert.equal(res.body.code, 'COORDINATOR_FENCED');
-            assert.equal(res.body.state, state);
+          for (const [authority, headers] of authorities) {
+            for (const [method, suffix, body] of [
+              ['GET', '/launch-check', undefined],
+              ['POST', '', { continuityMode: 'continue' }]
+            ]) {
+              const res = await request(server, method, `/api/sessions/${target.name}${suffix}`, body, headers);
+              assert.equal(res.status, 409, `${authority} ${method} ${state}: ${JSON.stringify(res.body)}`);
+              assert.equal(res.body.code, 'COORDINATOR_FENCED');
+              assert.equal(res.body.state, state);
+            }
           }
         } finally {
           store.sessions.kill(boundCaller.sessionId, 'test cleanup');
