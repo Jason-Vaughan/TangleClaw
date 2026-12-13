@@ -904,6 +904,123 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
     });
   });
 
+  // #3716 Round 6 (Architect R-Gate BLOCKING 1): the pre-warmup checks prove
+  // caller identity, central authority, and both coordinator epochs are
+  // valid when the request ARRIVES -- but `await launchWarmup.warmForLaunch`
+  // is a real window where a grant can be revoked, a caller's own session
+  // can end, or a coordinator can rotate. These tests stub `warmForLaunch`
+  // to break each one of those facts mid-flight, proving the POST-warmup
+  // revalidation (not just the pre-warmup check) is what catches it.
+  describe('post-warmup caller authority + dual epoch revalidation (#3716 Round 6, Architect R-Gate BLOCKING 1)', () => {
+    function setup() {
+      const superior = newProject(`PostWarmup3716-sup-${Math.random().toString(36).slice(2, 8)}`);
+      const subordinate = newProject(`PostWarmup3716-sub-${Math.random().toString(36).slice(2, 8)}`);
+      require('../lib/session-hierarchy').setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      return { superior, subordinate, bound: bindProject(superior) };
+    }
+
+    it('a hierarchy "launch" grant revoked DURING warmForLaunch\'s own await is caught, fails closed (403 DELEGATED_LAUNCH_AUTHORITY_REVOKED), and records a refused receipt', async () => {
+      const { superior, subordinate, bound } = setup();
+      const launchWarmup = require('../lib/launch-warmup');
+      const sessionHierarchy = require('../lib/session-hierarchy');
+      const originalWarm = launchWarmup.warmForLaunch;
+      launchWarmup.warmForLaunch = async (warmProject) => {
+        // The grant was live when the request arrived (confirmed by setup
+        // reaching this stub at all) -- revoked here, mid-warmup, exactly
+        // the window the pre-warmup check cannot see.
+        sessionHierarchy.setConfig(subordinate, { reportsTo: superior.name, delegatedScope: [] });
+        return originalWarm(warmProject);
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'DELEGATED_LAUNCH_AUTHORITY_REVOKED');
+        const rows = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const refused = rows.find((r) => r.detail && r.detail.outcome === 'refused' && r.detail.code === 'DELEGATED_LAUNCH_AUTHORITY_REVOKED');
+        assert.ok(refused, JSON.stringify(rows));
+        assert.equal(refused.detail.callerProjectId, superior.id);
+      } finally {
+        launchWarmup.warmForLaunch = originalWarm;
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('the caller\'s own session ending DURING warmForLaunch\'s own await is caught, fails closed (403 LAUNCH_BINDING_INVALID), and records a refused receipt', async () => {
+      const { superior, subordinate, bound } = setup();
+      const launchWarmup = require('../lib/launch-warmup');
+      const originalWarm = launchWarmup.warmForLaunch;
+      launchWarmup.warmForLaunch = async (warmProject) => {
+        // The caller's own session was genuinely current when the request
+        // arrived -- ended here, mid-warmup, simulating a rotation/relaunch
+        // that superseded it before the launch this session started could
+        // actually execute.
+        store.sessions.kill(bound.sessionId, 'caller session ended mid-warmup for test');
+        return originalWarm(warmProject);
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'LAUNCH_BINDING_INVALID');
+        const rows = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const refused = rows.find((r) => r.detail && r.detail.outcome === 'refused' && r.detail.code === 'LAUNCH_BINDING_INVALID');
+        assert.ok(refused, JSON.stringify(rows));
+        assert.equal(refused.detail.callerProjectId, superior.id);
+      } finally {
+        launchWarmup.warmForLaunch = originalWarm;
+        // Already ended by the stub above; nothing left to kill.
+      }
+    });
+
+    it('a Fleet Coordinator caller\'s own rotation epoch superseding its bound thread DURING warmForLaunch\'s own await is caught, fails closed (409 COORDINATOR_EPOCH_MISMATCH), and records a refused receipt', async () => {
+      const prefix = `PostWarmupRot3716-${Math.random().toString(36).slice(2, 8)}`;
+      const pm = newProject(`${prefix}-PM`);
+      const config = store.projectConfig.load(pm.path);
+      store.projectConfig.save(pm.path, { ...config, fleetCoordinator: true });
+      store.coordinatorRoles.grant({ roleId: `role_${pm.id}`, projectId: pm.id, role: 'project-manager', note: null, now: new Date().toISOString() });
+      const member = newProject(`${prefix}-member`);
+      const launchId = `rot-launch-${pm.id}`;
+      const sess = store.sessions.start({
+        projectId: pm.id, engineId: 'claude', tmuxSession: `tc-rot-${pm.id}`, primePrompt: '',
+        launchSequence: { launchId, pageBudget: 10000, applicability: 'not-applicable', notApplicableReason: 'test', preflight: {}, sourceManifest: {}, steps: [] }
+      });
+      const now = new Date().toISOString();
+      const rotation = store.coordinatorRotations.insert({
+        rotationId: `rot_${pm.id}`, attemptKey: `rot-attempt-${pm.id}`, projectId: pm.id, sessionId: sess.id,
+        launchId, engineId: 'claude', channelId: 1, sequenceId: 1, generation: 1, priorThreadId: 'prior-thread',
+        checkpointSchema: 1, checkpointDigest: 'd'.repeat(64), checkpoint: { exchanges: [] }, inboxIds: [], roleId: 'role_x', authorityVersion: 1,
+        checkout: {}, github: [], now
+      });
+      const bound1 = store.coordinatorRotations.updateIf(rotation.rotationId, 'fenced', { state: 'active', replacementThreadId: 'thread-at-request-time' }, { now });
+      assert.equal(bound1.written, true, 'rotation fixture must bind active');
+      const headers = {
+        'x-tangleclaw-project-id': String(pm.id), 'x-tangleclaw-launch-id': launchId,
+        'x-tangleclaw-engine-thread': 'thread-at-request-time'
+      };
+      const launchWarmup = require('../lib/launch-warmup');
+      const originalWarm = launchWarmup.warmForLaunch;
+      launchWarmup.warmForLaunch = async (warmProject) => {
+        // The bound thread was genuinely current when the request arrived --
+        // superseded here, mid-warmup, by a new rotation generation binding a
+        // DIFFERENT thread, exactly what a real coordinator rotation during a
+        // pending launch would do.
+        store.coordinatorRotations.updateIf(rotation.rotationId, 'active', { replacementThreadId: 'a-newer-superseding-thread' }, { now: new Date().toISOString() });
+        return originalWarm(warmProject);
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${member.name}`, { continuityMode: 'continue' }, headers);
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'COORDINATOR_EPOCH_MISMATCH');
+        const rows = store.activity.query({ projectId: member.id, eventType: 'session.delegated_launch', limit: 10 });
+        const refused = rows.find((r) => r.detail && r.detail.outcome === 'refused' && r.detail.code === 'COORDINATOR_EPOCH_MISMATCH');
+        assert.ok(refused, JSON.stringify(rows));
+      } finally {
+        launchWarmup.warmForLaunch = originalWarm;
+        const active = store.sessions.getActive(pm.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
+      }
+    });
+  });
+
   // #3716 Round 2 (PRR-B BLOCKING 4): launch-check must disclose enough
   // identity evidence for a caller to reconcile an ambiguous prior attempt.
   describe('launch-check discloses active-session identity for reconciliation (#3716 Round 2, Gate 0 condition 5c)', () => {
@@ -1054,6 +1171,67 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         assert.equal(refused.detail.basis, 'session-hierarchy');
       } finally {
         store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+  });
+
+  // #3716 Round 6 (Architect R-Gate BLOCKING 2): `launchWebuiSession`
+  // creates its session row only after its own awaits settle --
+  // `_asyncLaunchesInFlight` already closes this gap for the async launch
+  // path; `claimLaunchInFlight`/`releaseLaunchInFlight` share that SAME
+  // claim for this synchronous continuation too. Forced deterministically
+  // by holding the first call open (never racing real concurrency, which
+  // cannot guarantee which request would actually claim first) and firing
+  // the second only once the first has definitely claimed the slot.
+  describe('per-project in-flight claim for the synchronous WebUI launch continuation (#3716 Round 6, Architect R-Gate BLOCKING 2)', () => {
+    it('a second WebUI-mode launch for the same project while the first is still in flight is refused (409 LAUNCH_IN_FLIGHT), never entering tunnel/session creation', async () => {
+      const target = newProject(`WebuiFlight3716-${Math.random().toString(36).slice(2, 8)}`);
+      const sessionsLib = require('../lib/sessions');
+      const originalLaunchSession = sessionsLib.launchSession;
+      const originalLaunchWebuiSession = sessionsLib.launchWebuiSession;
+      let entryCount = 0;
+      let releaseFirst;
+      const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+      sessionsLib.launchSession = () => ({
+        webui: true, session: null, _conn: 'fake-conn', _engineId: 'openclaw', _engineProfile: {}, _project: target,
+        strandedUnchecked: null
+      });
+      sessionsLib.launchWebuiSession = async () => {
+        entryCount++;
+        await firstGate; // held open until the test explicitly releases it
+        const real = store.sessions.start({
+          projectId: target.id, engineId: 'openclaw', tmuxSession: null, primePrompt: '',
+          launchSequence: { launchId: `webui-flight-test-${Date.now()}`, pageBudget: 1, applicability: 'not-applicable', notApplicableReason: 'test', preflight: {}, sourceManifest: {}, steps: [] }
+        });
+        return { session: real, iframeUrl: 'http://x.example/' };
+      };
+      try {
+        const firstPromise = operatorRequest(server, 'POST', `/api/sessions/${target.name}`, {});
+        // Poll (real wall-clock, not just event-loop ticks -- the first
+        // request's own `await launchWarmup.warmForLaunch` does real async
+        // work before it ever reaches the claim) until the first request
+        // has definitely entered launchWebuiSession, and therefore
+        // definitely already holds the claim, taken synchronously BEFORE
+        // this call -- deterministic, not a race: the second request is
+        // fired only once this is true.
+        for (let i = 0; i < 300 && entryCount < 1; i++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.equal(entryCount, 1, 'the first request must have reached launchWebuiSession before the second is fired');
+        const secondRes = await operatorRequest(server, 'POST', `/api/sessions/${target.name}`, {});
+        assert.equal(secondRes.status, 409, JSON.stringify(secondRes.body));
+        assert.equal(secondRes.body.code, 'LAUNCH_IN_FLIGHT');
+        assert.equal(entryCount, 1, 'the second request must never have entered launchWebuiSession while the first was still in flight');
+        releaseFirst();
+        const firstRes = await firstPromise;
+        assert.equal(firstRes.status, 201, JSON.stringify(firstRes.body));
+        await operatorRequest(server, 'DELETE', `/api/sessions/${target.name}`, {});
+      } finally {
+        sessionsLib.launchSession = originalLaunchSession;
+        sessionsLib.launchWebuiSession = originalLaunchWebuiSession;
+        releaseFirst();
+        const active = store.sessions.getActive(target.id);
+        if (active) store.sessions.kill(active.id, 'test cleanup');
       }
     });
   });
