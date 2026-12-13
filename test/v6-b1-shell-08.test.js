@@ -965,6 +965,23 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     assert.match(m.root.innerHTML, /id="v6WorkspaceMode-chat" class="v6-workspace-mode is-active"/);
   });
 
+  it('goes straight back to Chat from Sprint & Cars on the first click, leaving no board in the hidden panel (#3667)', () => {
+    const m = mount();
+    const panel = () => m.doc.getElementById('v6WorkspacePanel');
+    m.doc.getElementById('v6WorkspaceMode-sprint').dispatch('click');
+    m.shell.setWorkspacePanel('sprint', '<div class="sprint-wave-board">board</div><table class="sprint-gate-matrix"></table>');
+    assert.match(panel().innerHTML, /<div class="sprint-wave-board">board<\/div>/, 'the board is drawn in Sprint & Cars');
+    m.doc.getElementById('v6WorkspaceMode-chat').dispatch('click');
+    assert.deepEqual(m.selected(), ['chat']);
+    assert.equal(m.doc.getElementById('v6ShellDetail').hidden, false);
+    assert.equal(panel().hidden, true);
+    // At 1200px and wider, style.css's `#v6WorkspacePanel:has(> .sprint-wave-board) { display: grid }`
+    // outranks [hidden], so a hidden panel still holding the board stayed painted over Chat.
+    assert.equal(panel().innerHTML, '', 'the hidden panel holds nothing, exactly as render() draws it');
+    m.doc.getElementById('v6WorkspaceMode-sprint').dispatch('click');
+    assert.match(panel().innerHTML, /<div class="sprint-wave-board">board<\/div>/, 'returning to Sprint & Cars draws its kept content again');
+  });
+
   it('hides the chat header docked in the top bar while the mode hides the chat (chunk review W-2)', () => {
     // render() takes the docked header out before each redraw and ui.js docks a fresh, visible one; this stand-in
     // plays both, so a redraw that forgets to hide the new header shows.
@@ -1058,6 +1075,48 @@ describe('the workspace data panels (#3086, Rulings A760, A761, A774)', () => {
     assert.match(html, /<li class="v6-workspace-item">Guardrail G1: 2<\/li>/);
     assert.doesNotMatch(html, /Guardrail G2/);
     assert.equal(content('kaizen', { ok: true, data: {} }, null), '<p class="v6-workspace-empty">No report for the current sprint yet.</p>');
+  });
+
+  describe('the report\'s freshness against the live platform (#3654)', () => {
+    const withFreshness = (fields) => ({ report: Object.assign({}, report.report, { version: '6.8.6' }, fields) });
+    const staleReason = 'the live platform is running v6.8.9, but this is the latest available sprint report, for v6.8.6';
+
+    it('labels a stale report historical with the server\'s own reason, ahead of its version line, on the Reports tab', () => {
+      const html = content('reports', { ok: true, data: withFreshness({ platformVersion: '6.8.9', reportVersion: '6.8.6', stale: true, staleReason }) }, null);
+      assert.match(html, /^<p class="v6-workspace-item-stage v6-report-stale" role="status"><strong>Historical report\.<\/strong> The live platform is running v6\.8\.9, but this is the latest available sprint report, for v6\.8\.6\.<\/p><p class="v6-workspace-item-stage">Version 6\.8\.6<\/p>/);
+      assert.doesNotMatch(html, /Live platform/, 'a stale report never also reads as the live platform\'s own');
+    });
+
+    it('names the live platform for a report that is current, and draws no historical label', () => {
+      const html = content('reports', { ok: true, data: withFreshness({ version: '6.8.9', platformVersion: '6.8.9', reportVersion: '6.8.9', stale: false, staleReason: null }) }, null);
+      assert.match(html, /^<p class="v6-workspace-item-stage v6-report-platform">Live platform v6\.8\.9<\/p><p class="v6-workspace-item-stage">Version 6\.8\.9<\/p>/);
+      assert.doesNotMatch(html, /Historical report/);
+    });
+
+    it('draws nothing extra when the server could not read the platform version (stale fails closed, platformVersion null)', () => {
+      for (const fields of [{ platformVersion: null, stale: false, staleReason: null }, {}]) {
+        const html = content('reports', { ok: true, data: withFreshness(fields) }, null);
+        assert.match(html, /^<p class="v6-workspace-item-stage">Version 6\.8\.6<\/p>/);
+        assert.doesNotMatch(html, /v6-report-stale|v6-report-platform/);
+      }
+    });
+
+    it('still labels a stale report historical when no reason came with it, and escapes what the server sent', () => {
+      assert.match(content('reports', { ok: true, data: withFreshness({ platformVersion: 'v6.8.9', stale: true, staleReason: '' }) }, null),
+        /<strong>Historical report\.<\/strong> The live platform is running v6\.8\.9\.<\/p>/);
+      assert.match(content('reports', { ok: true, data: withFreshness({ platformVersion: null, stale: true }) }, null),
+        /<strong>Historical report\.<\/strong> A newer release has shipped since this report\.<\/p>/);
+      assert.match(content('reports', { ok: true, data: withFreshness({ stale: true, staleReason: '<b>x</b>' }) }, null),
+        /<strong>Historical report\.<\/strong> &lt;b&gt;x&lt;\/b&gt;\.<\/p>/);
+    });
+
+    it('carries the same label on the Kaizen tab, through the sprint UI\'s ledger and the built-in drawing alike', () => {
+      const data = withFreshness({ platformVersion: '6.8.9', stale: true, staleReason });
+      const ui = { renderKaizenLedgerPanel: () => '<div>kaizen</div>' };
+      assert.match(content('kaizen', { ok: true, data }, ui), /^<p class="v6-workspace-item-stage v6-report-stale" role="status"><strong>Historical report\.<\/strong> [^<]+<\/p><div>kaizen<\/div>$/);
+      assert.match(content('kaizen', { ok: true, data }, null), /^<p class="v6-workspace-item-stage v6-report-stale" role="status">/);
+      assert.equal(content('kaizen', { ok: true, data: { report: report.report } }, ui), '<div>kaizen</div>', 'no freshness fields, no label');
+    });
   });
 
   describe('the active milestone/sprint summary strip above Sprint & Cars (#3210 Deliverable 2)', () => {

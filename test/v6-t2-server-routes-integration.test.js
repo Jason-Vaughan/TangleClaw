@@ -733,6 +733,58 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.equal(res.statusCode, 502, res.body);
       assert.equal(json(res).code, 'UNFURL_FETCH_FAILED');
     });
+
+    it('#3657: skips internal /plans and /api links and API endpoints with no DNS lookup or fetch at all', async () => {
+      let lookupCalled = false;
+      dns.promises.lookup = async () => { lookupCalled = true; return [{ address: '93.184.216.34', family: 4 }]; };
+      const cases = [
+        ['https://cursatory.tail123678.ts.net:8443/plans/222/v689-smoke-qa-sweep2.md', 'INTERNAL_PATH'],
+        ['https://cursatory.tail123678.ts.net:8443/api/projects', 'INTERNAL_PATH'],
+        ['https://oauth2.googleapis.com/token', 'API_ENDPOINT'],
+        ['https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse', 'API_ENDPOINT'],
+        ['https://api.example.com/v2/things', 'API_ENDPOINT']
+      ];
+      for (const [url, reason] of cases) {
+        const res = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+        assert.equal(res.statusCode, 400, `${url}: ${res.body}`);
+        assert.equal(json(res).code, 'UNFURL_TARGET_SKIPPED', url);
+        assert.match(json(res).error, new RegExp(reason), url);
+      }
+      assert.equal(lookupCalled, false);
+    });
+
+    it('#3657: answers a failed fetch from its failure cache on the next request, instead of fetching the same failing link again', async () => {
+      dns.promises.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+      let requestCalls = 0;
+      https.request = (_opts, _cb) => {
+        requestCalls += 1;
+        return { on(event, fn) { if (event === 'error') fn(new Error('boom')); }, end() {}, destroy() {} };
+      };
+      const url = 'https://failing-host-3657.example/page';
+      const first = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+      assert.equal(first.statusCode, 502, first.body);
+      assert.match(json(first).error, /FETCH_ERROR/);
+      assert.equal(json(first).cached, undefined);
+      const second = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+      assert.equal(second.statusCode, 502, second.body);
+      assert.equal(json(second).code, 'UNFURL_FETCH_FAILED');
+      assert.match(json(second).error, /FETCH_ERROR/);
+      assert.equal(json(second).cached, true);
+      assert.equal(requestCalls, 1, 'the second request never reached the network');
+    });
+
+    it('#3657: never caches a RESOLVED_* safety refusal -- it made no connection, and the DNS answer it rests on can change', async () => {
+      let lookups = 0;
+      dns.promises.lookup = async () => { lookups += 1; return [{ address: '127.0.0.1', family: 4 }]; };
+      const url = 'https://rebinding-host-3657.example/page';
+      for (let i = 0; i < 2; i += 1) {
+        const res = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+        assert.equal(res.statusCode, 502, res.body);
+        assert.match(json(res).error, /RESOLVED_LOOPBACK/);
+        assert.equal(json(res).cached, undefined);
+      }
+      assert.equal(lookups, 2, 'checked fresh both times');
+    });
   });
 
   describe('Portable Fleet Template Spec routes (#3115)', () => {
