@@ -174,6 +174,9 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   'POST /api/service-token/rotate',
   'POST /api/session-rules',
   'POST /api/session-rules/:id/restore',
+  // #3558: the delegated/bulk approve/reject door — operator-only,
+  // reviewed the same way the single-rule approval door above is.
+  'POST /api/session-rules/bulk-decide',
   'POST /api/session-rules/promote',
   // #2956: fast-forwards the local Medusa checkout and/or restarts
   // com.medusa.hub — a mutation against a real git checkout and a real
