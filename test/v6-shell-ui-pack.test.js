@@ -175,22 +175,29 @@ describe('CLI gate choices go to the pane as single raw keystrokes (#3626)', () 
   });
 });
 
-describe('the sidebar fleet row keeps Start and Fleet Settings side by side (#3644)', () => {
-  it('the fleet name truncates first, inside the row', () => {
-    const body = ruleBody(CSS, '.v6-tree-row > .v6-shell-fleet');
-    assert.ok(body, 'a rule for the fleet name inside a tree row');
-    assert.match(body, /overflow:\s*hidden/);
-    assert.match(body, /text-overflow:\s*ellipsis/);
-    assert.match(body, /white-space:\s*nowrap/);
-    assert.match(ruleBody(CSS, '.v6-tree-row > a'), /flex:\s*1;[\s\S]*min-width:\s*0/);
+describe('the sidebar fleet row keeps Start and Fleet Settings side by side (#3644, reworked by #3705)', () => {
+  it('the project and fleet names ellipsize inside the row, above a readable floor', () => {
+    for (const sel of ['.v6-tree-row > .v6-shell-fleet', '.v6-tree-row > .v6-shell-project']) {
+      const body = ruleBody(CSS, sel);
+      assert.ok(body, `a rule for ${sel}`);
+      assert.match(body, /overflow:\s*hidden/);
+      assert.match(body, /text-overflow:\s*ellipsis/);
+      assert.match(body, /white-space:\s*nowrap/);
+    }
+    // #3705: `flex: 1` (basis 0) let the Start label squeeze the name to a
+    // few pixels; the name now has a basis and a floor of its own.
+    assert.match(ruleBody(CSS, '.v6-tree-row > a'), /flex:\s*1 1 48px;[\s\S]*min-width:\s*48px/);
   });
 
-  it('the gear never shrinks, and the Start button shrinks only by ellipsis, never by wrapping', () => {
+  it('the gear and the pencil never shrink; a row too narrow for Start wraps it, right-aligned, onto its own line', () => {
     assert.match(ruleBody(CSS, '.v6-tree-row > .v6-tree-fleet-settings-btn'), /flex:\s*none/);
+    assert.match(ruleBody(CSS, '.v6-tree-row > .v6-sidebar-rename-btn'), /flex:\s*none/);
+    assert.match(ruleBody(CSS, '.v6-tree-row'), /flex-wrap:\s*wrap/);
     const start = ruleBody(CSS, '.v6-tree-row > .v6-tree-start-fleet-btn');
     assert.match(start, /flex:\s*0 1 auto/);
     assert.match(start, /min-width:\s*0/);
-    assert.match(start, /text-overflow:\s*ellipsis/);
+    assert.match(start, /margin-left:\s*auto/);
+    assert.match(start, /text-overflow:\s*ellipsis/, 'ellipsis only once even its own line is too narrow');
     const both = ruleBody(CSS, '.v6-tree-row > .v6-tree-start-fleet-btn, .v6-tree-row > .v6-tree-fleet-settings-btn');
     assert.match(both, /white-space:\s*nowrap/);
   });
@@ -209,13 +216,13 @@ describe('the sidebar fleet row keeps Start and Fleet Settings side by side (#36
     for (const sel of touching) assert.match(sel, /^\.v6-tree-row > \.v6-tree-(start-fleet|fleet-settings)-btn$/, sel);
   });
 
-  it('the row still renders name, Start, then the gear, all inside one .v6-tree-row', () => {
+  it('the row renders the name, then Start (last, after any gear — #3705), all inside one .v6-tree-row', () => {
     const { shell, root } = mountShell({ tree: TWO_GROUP_TREE });
     shell.setProjects([{ id: 11, name: 'TC-Lane-A', engine: { id: 'claude' }, session: null },
       { id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' }, session: null }]);
     const row = /<div class="v6-tree-row">[^]*?id="v6TreeLink-f0-0"[^]*?<\/div>/.exec(root.innerHTML);
     assert.ok(row, 'the fleet row');
-    assert.match(row[0], /id="v6TreeLink-f0-0"[^]*id="v6TreeStartFleet-f0-0"/);
+    assert.match(row[0], /id="v6TreeLink-f0-0"[^]*id="v6TreeStartFleet-f0-0"[^]*<\/button><\/div>$/, 'Start is the row\'s last control');
   });
 });
 
@@ -641,4 +648,76 @@ describe('the quick-action popover paints over the composer and status bar, from
     });
     assert.match(html, /v6-member-actions-popover" style="position:absolute;/);
   });
+});
+
+describe('Active Fleets filter, live fleet names and their hover summary (#3704)', () => {
+  const G = loadV6Shell();
+  const TREE = [
+    { id: 'tc-lane', displayName: 'TC-Lane', fleets: [{ id: 'tc-lane', displayName: 'TC-Lane Fleet',
+      members: [{ seatId: '11', role: 'TC-Lane-A' }, { seatId: '12', role: 'TC-Lane-PM' }, { seatId: '13', role: 'TC-Lane-B' }] }] },
+    { id: 'medusa', displayName: 'Medusa', fleets: [{ id: 'medusa', displayName: 'Medusa Fleet',
+      members: [{ seatId: '21', role: 'Medusa-PM' }] }] }
+  ];
+  const ROWS = [
+    { id: 11, name: 'TC-Lane-A', engine: { id: 'claude' }, session: { active: true } },
+    { id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' }, session: { active: null } },
+    { id: 13, name: 'TC-Lane-B', engine: { id: 'claude' }, session: null },
+    { id: 21, name: 'Medusa-PM', engine: { id: 'claude' }, session: { active: false } }
+  ];
+  const byId = new Map(ROWS.map((r) => [String(r.id), r]));
+
+  it('filterTree activeOnly keeps only fleets with a running member — all of their members — and counts a timed-out poll as running', () => {
+    const shown = plain(G.tcV6FilterTree(TREE, { activeOnly: true }, byId));
+    assert.deepEqual(shown.map((p) => p.id), ['tc-lane']);
+    assert.deepEqual(shown[0].fleets[0].members.map((m) => m.role), ['TC-Lane-A', 'TC-Lane-PM', 'TC-Lane-B'], 'offline members of an active fleet stay');
+    const onlyNull = new Map([['21', { id: 21, session: { active: null } }]]);
+    assert.deepEqual(plain(G.tcV6FilterTree(TREE, { activeOnly: true }, onlyNull)).map((p) => p.id), ['medusa'], '#3405: active === null is live');
+    assert.equal(G.tcV6FilterTree(TREE, {}, byId).length, 2, 'off by default');
+  });
+
+  it('fleetLiveSummary names who is running, caps the list, and is empty when nothing runs', () => {
+    assert.equal(G.tcV6FleetLiveSummary(['TC-Lane-PM', 'TC-Lane-Arc'], 7), '2 of 7 running: TC-Lane-PM, TC-Lane-Arc');
+    const ten = Array.from({ length: 10 }, (_, i) => `L${i}`);
+    assert.equal(G.tcV6FleetLiveSummary(ten, 12), '10 of 12 running: L0, L1, L2, L3, L4, L5, L6, L7, +2 more');
+    assert.equal(G.tcV6FleetLiveSummary([], 3), '');
+  });
+
+  it('a fleet and its project with a running member draw their names live green with the summary as the hover title; an idle one stays plain', () => {
+    const memberInfo = (seat) => G.tcV6MemberIndicators(byId.get(String(seat)), {});
+    const html = G.tcV6SidebarMarkup(TREE, { memberInfo });
+    assert.match(html, /<a class="v6-shell-project is-live" id="v6TreeLink-p0" title="2 of 3 running: TC-Lane-A, TC-Lane-PM"/);
+    assert.match(html, /<a class="v6-shell-fleet is-live" id="v6TreeLink-f0-0" title="2 of 3 running: TC-Lane-A, TC-Lane-PM"/);
+    assert.match(html, /<a class="v6-shell-project" id="v6TreeLink-p1" data-rename-dblclick/, 'Medusa has nobody running');
+    assert.doesNotMatch(html, /id="v6TreeLink-p1" title=/);
+  });
+
+  it('the catch-all Workspace Projects bucket never goes green — it is not a fleet', () => {
+    const tree = [{ id: 'workspace', displayName: 'Workspace Projects', fleets: [{ id: 'workspace', displayName: 'Workspace Projects',
+      members: [{ seatId: '11', role: 'TC-Lane-A' }] }] }];
+    const html = G.tcV6SidebarMarkup(tree, { memberInfo: (seat) => G.tcV6MemberIndicators(byId.get(String(seat)), {}) });
+    assert.doesNotMatch(html, /v6-shell-project is-live/);
+  });
+
+  it('choosing Active Fleets narrows the sidebar, is remembered for the tab, goes to Overview, and picking a fleet turns it off', () => {
+    const storage = makeStorageLocal();
+    const m = mountShell({ tree: TREE, storage });
+    m.shell.setProjects(ROWS);
+    const pick = (value) => { const el = m.doc.getElementById('v6FilterFleet'); el.value = value; el.dispatch('change'); };
+    pick('__active__');
+    assert.match(m.root.innerHTML, /<option value="__active__" selected>Active Fleets \(1\+ running\)<\/option>/);
+    assert.match(m.root.innerHTML, /<option value="">All Fleets<\/option>/, 'All Fleets no longer selected');
+    assert.match(m.root.innerHTML, /TC-Lane Fleet|id="v6TreeLink-p0"/);
+    assert.doesNotMatch(m.root.innerHTML, /Medusa Fleet/);
+    assert.equal(storage.data.tc_v6_active_fleets_only, 'true');
+    assert.equal(m.win.location.hash, '#/overview');
+    pick('medusa');
+    assert.equal(storage.data.tc_v6_active_fleets_only, 'false');
+    assert.doesNotMatch(m.root.innerHTML, /<option value="__active__" selected>/);
+  });
+
+  /** A string-valued storage stand-in, like `localStorage`. */
+  function makeStorageLocal() {
+    const data = Object.create(null);
+    return { data, getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); }, removeItem: (k) => { delete data[k]; } };
+  }
 });

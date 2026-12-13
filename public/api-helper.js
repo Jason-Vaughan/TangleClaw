@@ -1921,21 +1921,14 @@
    * frames (OpenClaw webui sessions) throw on `contentWindow` access — the
    * loop swallows that and gives up after its retry budget.
    *
-   * #3712: ttyd's own bundle sets `window.onbeforeunload` on its terminal
-   * page to warn against losing a live session on an ordinary browser tab
-   * close — reasonable for ttyd used standalone, wrong here, where the
-   * "page" is really this SPA and the iframe just stays mounted (collapsed
-   * under "Under the Hood", or behind Settings/the Wizard) for as long as
+   * #3712/#3729: ttyd's terminal page arms a leave-site warning, reasonable
+   * for ttyd used standalone and wrong here, where the iframe stays mounted
+   * (under "Under the Hood", or behind Settings/the Wizard) for as long as
    * the dashboard tab is open. A same-origin iframe's own `beforeunload`
-   * still fires on ANY top-level navigation of the page that embeds it —
-   * not just on an action taken inside the iframe — which is why the
-   * dialog showed up while the operator was looking at Settings or the
-   * Wizard with zero input there: the trigger was the backgrounded
-   * terminal, not the view on screen. Cleared on every poll tick (never
-   * known which tick ttyd's own script sets it on) and once more at the
-   * confirmed-ready point, by overwriting the single-slot IDL property —
-   * never `removeEventListener`, which needs a reference to ttyd's own
-   * listener this page never has.
+   * fires on ANY top-level navigation or tab close of the embedding page,
+   * so the backgrounded terminal blocked closing the tab. Every load of the
+   * frame is guarded by {@link tcSuppressFrameLeaveAlert} (see there for
+   * why clearing `onbeforeunload` alone never stopped it).
    *
    * @param {Window} win - The PARENT window (touch/platform detection + timers).
    * @param {HTMLIFrameElement} frame - The terminal iframe (same-origin ttyd).
@@ -1952,7 +1945,7 @@
         let iframeWin;
         try {
           iframeWin = frame.contentWindow;
-          if (iframeWin) iframeWin.onbeforeunload = null; // #3712, every tick — see docblock
+          tcSuppressFrameLeaveAlert(iframeWin); // every tick: idempotent, and the earliest tick wins
           const term = iframeWin && (iframeWin.term || iframeWin.terminal);
           if (term && term.options) {
             tcApplyTerminalTheme(term, getTheme ? getTheme() : 'dark');
@@ -1963,7 +1956,7 @@
               tcWireTerminalDragCopy(win, term, doc);
               tcWireWindowsTerminalPaste(win, term, doc);
             }
-            iframeWin.onbeforeunload = null; // #3712, once more at the confirmed-ready point
+            tcSuppressFrameLeaveAlert(iframeWin); // once more at the confirmed-ready point
             return;
           }
         } catch (_) { /* not ready or cross-origin (webui) — retry below */ }
@@ -1971,6 +1964,100 @@
       };
       tryApply();
     }, { once: true });
+    // #3729: the readiness wiring above runs for the first load only, but
+    // the frame can load again (a reattach re-navigates it), and each load
+    // is a fresh window with ttyd's warning armed anew. Registered once per
+    // frame however many times a surface re-wires it.
+    if (!frame._tcLeaveAlertGuarded) {
+      frame._tcLeaveAlertGuarded = true;
+      frame.addEventListener('load', () => {
+        try { tcSuppressFrameLeaveAlert(frame.contentWindow); } catch (_) { /* cross-origin (webui): not ttyd, nothing to suppress */ }
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Stop a same-origin terminal frame (ttyd) from ever arming the browser's
+   * native "Leave site?" confirmation for the page that embeds it (#3729).
+   *
+   * ttyd 1.7 registers its warning with `addEventListener('beforeunload')`
+   * — not the `onbeforeunload` property — and the listener calls
+   * `preventDefault()` unconditionally (which alone arms Chrome's dialog)
+   * and sets `returnValue`. It registers it on every websocket (re)connect,
+   * often BEFORE this guard first runs. Nulling `onbeforeunload` never
+   * touched it, nothing here holds a reference to remove it by, and an
+   * earlier-registered listener cannot be outrun: on a Window target the
+   * browser runs listeners in registration order, capture or not. So the
+   * guard disarms what the listener DOES, in the frame's own realm, which
+   * holds whenever and however often ttyd registers it:
+   *
+   * 1. `Event.prototype.preventDefault` ignores a `beforeunload` event (every
+   *    other event cancels exactly as before — ttyd's keyboard handling
+   *    depends on that), and so does the legacy `returnValue = false` form.
+   * 2. `BeforeUnloadEvent.prototype.returnValue` ignores writes.
+   * 3. `onbeforeunload` is pinned to null on the frame's window.
+   * 4. Later `beforeunload` registrations are dropped, so they never pile up.
+   *
+   * Idempotent per window (a fresh load is a fresh window and realm, guarded
+   * anew). Never thrown: a cross-origin or torn-down frame is left alone.
+   *
+   * @param {Window|null|undefined} frameWin - The terminal frame's contentWindow.
+   * @returns {boolean} true when the guard was installed by this call.
+   */
+  function tcSuppressFrameLeaveAlert(frameWin) {
+    if (!frameWin) return false;
+    try {
+      frameWin.onbeforeunload = null; // every call, in case the slot below could not be pinned
+      if (frameWin._tcLeaveAlertSuppressed) return false;
+      frameWin._tcLeaveAlertSuppressed = true;
+      const isLeave = (evt) => Boolean(evt) && evt.type === 'beforeunload';
+      const eventProto = frameWin.Event && frameWin.Event.prototype;
+      if (eventProto && typeof eventProto.preventDefault === 'function') {
+        const nativePreventDefault = eventProto.preventDefault;
+        eventProto.preventDefault = function tcPreventDefault() {
+          if (isLeave(this)) return undefined;
+          return nativePreventDefault.call(this);
+        };
+        tcWrapSetter(eventProto, 'returnValue', isLeave);
+      }
+      const leaveProto = frameWin.BeforeUnloadEvent && frameWin.BeforeUnloadEvent.prototype;
+      if (leaveProto) tcWrapSetter(leaveProto, 'returnValue', () => true);
+      try {
+        Object.defineProperty(frameWin, 'onbeforeunload', {
+          configurable: true, get: () => null, set: () => {}
+        });
+      } catch (_) { /* a non-configurable handler slot: the per-tick null above still applies */ }
+      if (typeof frameWin.addEventListener === 'function') {
+        const nativeAdd = frameWin.addEventListener;
+        frameWin.addEventListener = function tcFilteredAddEventListener(type, ...rest) {
+          if (type === 'beforeunload') return undefined;
+          return nativeAdd.call(this, type, ...rest);
+        };
+      }
+      return true;
+    } catch (_) {
+      // prawduct:allow prawduct/broad-except -- a cross-origin or torn-down frame throws on any property access; it is not ttyd and has no warning to suppress
+      return false;
+    }
+  }
+
+  /**
+   * Make an accessor property's setter ignore writes for which `skip`
+   * returns true (the getter is untouched). A no-op when the property is
+   * missing, not an accessor, or not configurable.
+   * @param {object} proto - The prototype that owns the accessor.
+   * @param {string} name - The property name.
+   * @param {(target: object) => boolean} skip - Called with the receiver.
+   * @returns {boolean} true when the setter was wrapped.
+   */
+  function tcWrapSetter(proto, name, skip) {
+    const desc = Object.getOwnPropertyDescriptor(proto, name);
+    if (!desc || !desc.configurable || typeof desc.set !== 'function') return false;
+    const nativeSet = desc.set;
+    Object.defineProperty(proto, name, Object.assign({}, desc, {
+      set(value) { if (!skip(this)) nativeSet.call(this, value); }
+    }));
     return true;
   }
 
@@ -3891,6 +3978,7 @@
   global.tcWireTerminalDragCopy = tcWireTerminalDragCopy;
   global.tcWireWindowsTerminalPaste = tcWireWindowsTerminalPaste;
   global.tcWireTerminalFrame = tcWireTerminalFrame;
+  global.tcSuppressFrameLeaveAlert = tcSuppressFrameLeaveAlert;
   global.tcWireVisualViewport = tcWireVisualViewport;
   /*
    * ── The Master control bar (#768 chunk 2) ────────────────────────────────

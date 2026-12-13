@@ -107,44 +107,28 @@ describe('tcV6ChatKeyAction (#3047)', () => {
   });
 });
 
-describe('tcV6HoodKeyAction — Interactive CLI Mode\'s keystroke mapping (#3135)', () => {
+describe('Under the Hood\'s live terminal markup (#3699, replacing #3135\'s blind key buffer)', () => {
   const G = loadV6Shell();
-  const act = (evt, buffered) => plain(G.tcV6HoodKeyAction(evt, buffered));
 
-  it('sends every named navigation/control key straight to the pane, unbuffered', () => {
-    assert.deepEqual(act({ key: 'ArrowUp' }, ''), { type: 'rawKey', value: 'Up' });
-    assert.deepEqual(act({ key: 'ArrowDown' }, ''), { type: 'rawKey', value: 'Down' });
-    assert.deepEqual(act({ key: 'ArrowLeft' }, ''), { type: 'rawKey', value: 'Left' });
-    assert.deepEqual(act({ key: 'ArrowRight' }, ''), { type: 'rawKey', value: 'Right' });
-    assert.deepEqual(act({ key: 'Tab' }, ''), { type: 'rawKey', value: 'Tab' });
-    assert.deepEqual(act({ key: 'Escape' }, ''), { type: 'rawKey', value: 'Escape' });
+  it('points at the session\'s own ttyd terminal, the same URL Classic\'s session terminal loads', () => {
+    assert.equal(G.tcV6HoodTerminalUrl('TC-Lane-A'), '/terminal/?arg=TC-Lane-A');
+    assert.equal(G.tcV6HoodTerminalUrl('My Lane & co'), '/terminal/?arg=My%20Lane%20%26%20co');
   });
 
-  it('Ctrl+C (or Cmd+C) always sends C-c, even with text held, and clears nothing itself', () => {
-    assert.deepEqual(act({ key: 'c', ctrlKey: true }, 'partial'), { type: 'rawKey', value: 'C-c' });
-    assert.deepEqual(act({ key: 'c', metaKey: true }, ''), { type: 'rawKey', value: 'C-c' });
+  it('draws a LIVE bar with an explicit Exit control and an EMPTY slot for the shell to mount the terminal into', () => {
+    const html = G.tcV6HoodLiveTerminalMarkup('TC-Lane-A');
+    assert.match(html, /id="v6ChatHoodLiveIndicator"[^>]*>LIVE CLI — typing goes straight to TC-Lane-A's terminal</);
+    assert.match(html, /<button type="button" id="v6ChatHoodExit"[^>]*>✕ Exit Interactive CLI<\/button>/);
+    assert.match(html, /<div id="v6ChatHoodTerminalSlot" class="v6-chat-hood-terminal"><\/div>/, 'no iframe in the markup itself');
+    assert.doesNotMatch(html, /<iframe/);
   });
 
-  it('a plain printable character is buffered, never sent on its own', () => {
-    assert.deepEqual(act({ key: 'y' }, ''), { type: 'buffer', text: 'y' });
-    assert.deepEqual(act({ key: '2' }, 'y'), { type: 'buffer', text: 'y2' });
+  it('escapes the session name', () => {
+    assert.match(G.tcV6HoodLiveTerminalMarkup('<b>x</b>'), /&lt;b&gt;x&lt;\/b&gt;'s terminal/);
   });
 
-  it('Backspace edits the held buffer locally; with nothing held, it sends BSpace to the pane', () => {
-    assert.deepEqual(act({ key: 'Backspace' }, 'yes'), { type: 'buffer', text: 'ye' });
-    assert.deepEqual(act({ key: 'Backspace' }, ''), { type: 'rawKey', value: 'BSpace' });
-  });
-
-  it('Enter with text held sends it as literal text; with nothing held, it sends raw Enter', () => {
-    assert.deepEqual(act({ key: 'Enter' }, 'yes'), { type: 'send', text: 'yes' });
-    assert.deepEqual(act({ key: 'Enter' }, ''), { type: 'rawKey', value: 'Enter' });
-  });
-
-  it('a real modifier chord this mode does not name, and a malformed event, are left alone', () => {
-    assert.equal(act({ key: 'v', ctrlKey: true }, ''), null);
-    assert.equal(act({ key: 'Shift' }, ''), null);
-    assert.equal(G.tcV6HoodKeyAction(null, ''), null);
-    assert.equal(G.tcV6HoodKeyAction({}, ''), null);
+  it('the old keystroke mapping is gone: nothing buffers keys blind or POSTs raw keys from the page any more', () => {
+    assert.equal(G.tcV6HoodKeyAction, undefined);
   });
 });
 

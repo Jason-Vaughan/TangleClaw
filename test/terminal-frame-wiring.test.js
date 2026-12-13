@@ -94,6 +94,116 @@ function makeFrame(term, doc) {
   return frame;
 }
 
+/**
+ * A fake terminal-frame window modelling what was measured in Chrome 159:
+ * the frame's own realm (`Event`/`BeforeUnloadEvent` with their prototypes,
+ * so a guard can reach what a listener calls), and a Window target running
+ * its `beforeunload` listeners in REGISTRATION order, capture or not.
+ * `dispatchBeforeUnload()` reports whether the browser would arm its
+ * leave-site dialog: the event was canceled, or `returnValue` was set.
+ * ttyd's listener is modelled on ttyd 1.7.7's bundle.
+ * @returns {object} fake Window
+ */
+function makeLeaveAlertWindow() {
+  class Event {
+    constructor(type) { this.type = type; this.defaultPrevented = false; }
+    preventDefault() { this.defaultPrevented = true; }
+  }
+  class BeforeUnloadEvent extends Event {}
+  Object.defineProperty(BeforeUnloadEvent.prototype, 'returnValue', {
+    configurable: true, enumerable: true,
+    get() { return this._rv || ''; },
+    set(v) { this._rv = String(v); }
+  });
+  const listeners = [];
+  const w = {
+    Event,
+    BeforeUnloadEvent,
+    term: null,
+    onbeforeunload: null,
+    addEventListener(type, fn) { listeners.push({ type, fn }); },
+    /** ttyd's own registration: preventDefault unconditionally, then returnValue. */
+    armTtyd() {
+      w.addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'Close terminal?'; return 'Close terminal?'; });
+    },
+    dispatchBeforeUnload() {
+      const evt = new BeforeUnloadEvent('beforeunload');
+      for (const l of listeners) if (l.type === 'beforeunload') l.fn(evt);
+      if (typeof w.onbeforeunload === 'function') {
+        const r = w.onbeforeunload(evt);
+        if (typeof r === 'string') evt.returnValue = r;
+      }
+      return evt.defaultPrevented || Boolean(evt.returnValue);
+    },
+    listenerCount: (type) => listeners.filter((l) => l.type === type).length
+  };
+  return w;
+}
+
+describe('tcSuppressFrameLeaveAlert (#3729)', () => {
+  const { tcSuppressFrameLeaveAlert } = globalThis;
+
+  it('the fake reproduces the bug: ttyd\'s addEventListener warning survives nulling onbeforeunload', () => {
+    const w = makeLeaveAlertWindow();
+    w.armTtyd();
+    w.onbeforeunload = null; // the #3712 fix, alone
+    assert.equal(w.dispatchBeforeUnload(), true, 'the leave dialog still arms');
+  });
+
+  it('disarms a warning ttyd registered BEFORE the guard — the order no listener of ours can outrun', () => {
+    const w = makeLeaveAlertWindow();
+    w.armTtyd();
+    assert.equal(tcSuppressFrameLeaveAlert(w), true);
+    assert.equal(w.dispatchBeforeUnload(), false, 'no leave dialog');
+  });
+
+  it('refuses a warning ttyd re-registers AFTER the guard (every websocket reconnect), and passes other events through', () => {
+    const w = makeLeaveAlertWindow();
+    tcSuppressFrameLeaveAlert(w);
+    w.armTtyd();
+    w.armTtyd();
+    assert.equal(w.listenerCount('beforeunload'), 0, 'never registered at all');
+    assert.equal(w.dispatchBeforeUnload(), false);
+    w.addEventListener('resize', () => {});
+    assert.equal(w.listenerCount('resize'), 1, 'every other event registers normally');
+  });
+
+  it('every other event still cancels: only beforeunload loses preventDefault', () => {
+    const w = makeLeaveAlertWindow();
+    tcSuppressFrameLeaveAlert(w);
+    const key = new w.Event('keydown');
+    key.preventDefault();
+    assert.equal(key.defaultPrevented, true, 'ttyd\'s keyboard handling depends on this');
+  });
+
+  it('pins onbeforeunload to null, and installs once per window', () => {
+    const w = makeLeaveAlertWindow();
+    assert.equal(tcSuppressFrameLeaveAlert(w), true);
+    w.onbeforeunload = () => 'Unsaved changes';
+    assert.equal(w.onbeforeunload, null);
+    assert.equal(tcSuppressFrameLeaveAlert(w), false, 'already guarded');
+    assert.equal(w.dispatchBeforeUnload(), false);
+  });
+
+  it('is a no-op, never a throw, for a missing or cross-origin window', () => {
+    assert.equal(tcSuppressFrameLeaveAlert(null), false);
+    const crossOrigin = {};
+    Object.defineProperty(crossOrigin, 'onbeforeunload', { set() { throw new Error('SecurityError: cross-origin'); } });
+    assert.doesNotThrow(() => tcSuppressFrameLeaveAlert(crossOrigin));
+    assert.equal(tcSuppressFrameLeaveAlert(crossOrigin), false);
+  });
+
+  it('tcWireTerminalFrame guards the frame on its first load, before xterm is even ready', () => {
+    const w = makeLeaveAlertWindow();
+    w.armTtyd();
+    const frame = makeFrame(null, makeDoc());
+    frame.contentWindow = w;
+    tcWireTerminalFrame(makeWin(), frame, () => 'dark');
+    frame.listeners.load[0]();
+    assert.equal(w.dispatchBeforeUnload(), false);
+  });
+});
+
 describe('TC_XTERM_THEMES (shared palette)', () => {
   it('exposes all three operator themes with full color specs', () => {
     for (const key of ['dark', 'light', 'high-contrast']) {
@@ -218,6 +328,18 @@ describe('tcWireTerminalFrame (shared readiness pipeline)', () => {
     frame.contentWindow.term = makeTerm();
     win.timeouts[0].cb();
     assert.equal(frame.contentWindow.onbeforeunload, null, 'cleared again once term is confirmed ready');
+  });
+
+  it('guards every LATER load of the same frame too, once per frame however often it is re-wired (#3729)', () => {
+    const frame = makeFrame(makeTerm(), makeDoc());
+    tcWireTerminalFrame(win, frame, () => 'dark');
+    tcWireTerminalFrame(win, frame, () => 'dark'); // a surface re-wiring before a reattach
+    assert.equal(frame.listeners.load.length, 3, 'two one-shot readiness listeners, ONE persistent leave-alert guard');
+    // A reattach re-navigates the frame: a fresh window with ttyd's warning armed anew.
+    const fresh = makeLeaveAlertWindow();
+    frame.contentWindow = fresh;
+    frame.listeners.load[1]();
+    assert.equal(fresh._tcLeaveAlertSuppressed, true, 'the fresh window is guarded by the persistent listener');
   });
 
   it('retries on the parent window timer until ttyd initializes the term', () => {
