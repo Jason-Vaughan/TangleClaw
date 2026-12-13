@@ -4,6 +4,24 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.13] - 2026-12-13
+
+### Added
+- `tc launch <project> --continue` and `tc launch check <project>` (#3716): a thread-bound CLI verb for a continuity companion to relaunch a different project's ended session with its saved settings only, and a read-only check of launch authorization/readiness before issuing an `ARMED` receipt. `POST /api/sessions/:project` now also admits a verified `#1578` session-hierarchy `launch` delegate and a verified Fleet Coordinator over a member lane, unifying launch authorization with `#2824` delegated lifecycle authority behind one evaluator the check and the mutating route both use; `kill` remains operator/Master-only.
+
+### Fixed
+- The Reports and Kaizen tabs now say when the sprint report shown is older than the platform that is running. A stale report is marked **Historical report.** with the server's reason, for example "the live platform is running v6.8.9, but this is the latest available sprint report, for v6.8.6". A current report shows "Live platform vX.Y.Z" (#3654).
+- The Docs tab's "Open a project to see its documents." message is now plain guidance, styled like the Charter tab's, instead of a red error alert (#3656).
+- Chat link previews no longer re-fetch failing links on every poll. Same-server `/plans/` and `/api/` links and API-endpoint addresses (such as `oauth2.googleapis.com/token`) are shown as plain links with no Preview button. A link whose preview failed waits before it is tried again: 1 minute, doubling to at most 30 minutes in the browser, and 5 minutes on the server. That ends the repeated `UNFURL_FETCH_FAILED` console errors (#3657).
+- Global Settings search now matches a category's own name exactly (so "backup" goes to Backups & Maintenance, not an unrelated hit elsewhere) and shows "No matching settings" when nothing matches, instead of rendering blank either way (#3664).
+- `scripts/with-scratch-server.js` now seeds `bindAllInterfaces: false` explicitly instead of relying on the legacy-install bind migration to infer it, and sanitizes the child's environment (dropping every inherited `TANGLECLAW_*` variable and `TMUX`, and giving it an isolated `HOME`/`TMUX_TMPDIR`) so an isolated QA scratch server can never bind wide, touch the live tmux server, or inherit the caller's launch identity or credentials (#3666).
+- Clicking **Chat** from **Sprint & Cars** now opens Chat on the first click. On screens 1200px or wider, the Sprint & Cars board used to stay drawn over the chat until another tab was chosen first (#3667).
+- A Codex session held as `model-unverified`, because it had taken no turn before the model check gave up, no longer locks out the operator. While nothing has been observed, a message the operator sends from the dashboard (with the same operator proof a priority send needs) goes through as the first turn. It is recorded as `session.model-admission-operator-first-turn`. A session seen running a different model is still refused. Sends refused by this hold now answer `409 MODEL_ADMISSION_HELD` instead of `500` (#3673).
+- Admin Fleet chat now delivers through a real server route (`POST /api/master/command`) instead of a terminal paste hack that silently dropped some messages; Wrap & Relaunch no longer leaves the Admin-PM terminal stuck on "Hit return to reconnect" (#3696).
+- **Trust this folder** (`acceptFolderTrust`) now works for Claude Code and Codex. On an opted-in launch, TangleClaw writes the engine's own trust record before the engine starts, so a folder or worktree it has never seen opens without a trust dialog. It writes `projects["<folder>"].hasTrustDialogAccepted` in `~/.claude.json`, or a `[projects."<folder>"]` table with `trust_level = "trusted"` in Codex's `config.toml`. The file is replaced atomically and is never created. An existing entry is never changed, so a folder marked untrusted stays untrusted, and a file that can't be read or parsed is never written. Each write is recorded as `launch.folder_trust_preseeded`. Grok's existing pre-seed now also runs only on this opt-in (#3702).
+- Navigating the Master terminal or Admin Fleet no longer triggers a sticky "unsaved changes" browser dialog with zero input — the embedded terminal's own close-confirmation is suppressed, since it stays mounted for the life of the tab (#3712).
+- The release workflow's finalize-doc step now names the real cause when `gh pr create` is refused by the repo's "Allow GitHub Actions to create and approve pull requests" setting, instead of surfacing only the raw GraphQL error — pointing at the exact repo setting and confirming the release itself (tag + GitHub Release) still published successfully (#3714).
+
 ## [6.8.12] - 2026-12-12
 
 ### Added

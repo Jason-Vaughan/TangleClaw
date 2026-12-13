@@ -17,6 +17,11 @@ fold them into the sections above promptly — test/features-index.test.js
 fails any auto-stub section older than 14 days.
 -->
 
+## v6.8.13 — Core tabs, Admin Fleet, and launch reliability
+
+- **Thread-bound continuity launch (#3716)** — `tc launch <project> --continue` resumes an ended session with its saved settings, while `tc launch check <project>` reads launch readiness and authorization without starting a session; verified hierarchy and Fleet Coordinator delegates share the launch authorization evaluator.
+- **Core UI and launch reliability (#3654, #3656, #3657, #3664, #3666, #3667, #3673, #3696, #3702, #3712, #3714)** — report freshness, Docs and Settings states, preview backoff, isolated scratch servers, first-click Chat navigation, operator-first Codex turns, Admin Fleet chat delivery, native folder trust pre-seeding, terminal navigation, and release-finalizer diagnostics.
+
 ## V6.0–V6.6 at a glance
 
 A navigational summary only — every claim here is detailed, with its real `file.js#symbol` anchor,
