@@ -766,6 +766,26 @@ describe('#1512: the one-time offer to stop tracking TangleClaw state', () => {
     assert.deepEqual(again.output.untrackOffer.paths, ['.tangleclaw/critic-runs.json']);
   });
 
+  it('auto Keep-tracking (#3692) writes NO declined-path state, unlike a real explicit decline — a later interactive wrap still asks', async () => {
+    const { repo, scope } = await trackedStateProject();
+    const auto = await runStep(sessionFiles, repo, scope, { pathDecisions: { 'shared.js': 'leave' }, auto: true });
+    assert.equal(auto.status, 'done', `expected done under auto, got ${auto.status}: ${JSON.stringify(auto.output && auto.output.remediation)}`);
+    // The direct persistence proof: nothing was written to the real,
+    // on-disk declined-path state that a genuine explicit decline writes.
+    assert.deepEqual(wrapState.readUntrackDeclined(repo), [],
+      'auto Keep-tracking must never be recorded as though the operator explicitly declined');
+    assert.deepEqual(auto.output.untrackDeclined, [],
+      'the summary must not report an operator decline that never happened');
+
+    // A fresh, fully interactive wrap (no auto, no explicit untrackState)
+    // against the SAME still-tracked paths must still ask -- proving the
+    // auto run did not silently suppress the one-time offer for real humans.
+    const interactive = await runStep(sessionFiles, repo, scope, { pathDecisions: { 'shared.js': 'leave' } });
+    assert.equal(interactive.status, 'needs-operator', 'the offer must still be live after an auto Keep run');
+    assert.deepEqual(interactive.output.untrackOffer.paths.sort(),
+      ['.tangleclaw/medusa/registry.json', '.tangleclaw/session-prime.md']);
+  });
+
   it('commit removes nothing without an approval, even when state is tracked', async () => {
     const { repo, scope } = await trackedStateProject();
     const r = await runStep(commitStep, repo, scope, { pathDecisions: { 'shared.js': 'leave' } });

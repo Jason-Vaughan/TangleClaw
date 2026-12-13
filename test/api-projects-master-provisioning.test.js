@@ -223,6 +223,46 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
     });
   });
 
+  describe('a downgrade to read-only/suggest revokes fleet-provisioning at the real route, not just at the evaluator (#3697)', () => {
+    it('a downgrade to read-only refuses the real route even with the brand-new current generation', async () => {
+      const { headers } = provisioningMaster('m-downgrade-route-1');
+      const config = store.config.load();
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'read-only', actor: 'test-operator' });
+      store.config.save(config);
+      const newGeneration = masterAuthority.getAuthorityState(config).generation;
+      const res = await request(server, 'POST', '/api/projects', { name: 'should-not-exist-downgrade' },
+        { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(newGeneration) });
+      assert.equal(res.status, 403);
+      assert.equal(res.body.code, 'FLEET_PROVISIONING_DISABLED');
+      assert.equal(store.projects.getByName('should-not-exist-downgrade'), null);
+    });
+
+    it('a downgrade to suggest refuses the safe-PATCH branch too', async () => {
+      await operatorRequest(server, 'POST', '/api/projects', { name: 'downgrade-patch-target' });
+      const { headers } = provisioningMaster('m-downgrade-route-2');
+      const config = store.config.load();
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'suggest', actor: 'test-operator' });
+      store.config.save(config);
+      const newGeneration = masterAuthority.getAuthorityState(config).generation;
+      const res = await request(server, 'PATCH', '/api/projects/downgrade-patch-target', { tags: ['x'] },
+        { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(newGeneration) });
+      assert.notEqual(res.status, 200);
+      assert.equal(res.body.code, 'FLEET_PROVISIONING_DISABLED');
+    });
+
+    it('explicit re-enable after a downgrade restores the real route', async () => {
+      const { headers } = provisioningMaster('m-downgrade-route-3');
+      const config = store.config.load();
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'read-only', actor: 'test-operator' });
+      store.config.save(config);
+      const reEnabled = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'test-operator' });
+      store.config.save(config);
+      const res = await request(server, 'POST', '/api/projects', { name: 're-enabled-after-downgrade' },
+        { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(reEnabled.generation) });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+    });
+  });
+
   describe('POST /api/master/fleet-provisioning — operator-only toggle', () => {
     it('GET reports disabled by default', async () => {
       const res = await operatorRequest(server, 'GET', '/api/master/fleet-provisioning');

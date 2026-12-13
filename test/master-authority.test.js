@@ -652,4 +652,100 @@ describe('lib/master-authority.js', () => {
       assert.equal(staleResult.code, 'AUTHORITY_GENERATION_STALE');
     });
   });
+
+  describe('fleet-provisioning is revoked by a downgrade to read-only/suggest, not just by a generation bump (#3697 Audit & Revocation)', () => {
+    function bearer(config) {
+      return { authorization: `Bearer ${config.master.apiToken}` };
+    }
+
+    it('enabled plus the exact current generation succeeds (baseline)', () => {
+      const config = store.config.load();
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
+      config.master.apiTokenEnabled = true;
+      masterAuthority.ensureApiTokenWhenEnabled(config);
+      const generation = masterAuthority.getAuthorityState(config).generation;
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: generation });
+      assert.equal(result.allowed, true);
+    });
+
+    for (const downgradeLevel of ['read-only', 'suggest']) {
+      it(`a transition to ${downgradeLevel} clears fleetProvisioningEnabled, and the NEW current generation is refused too, not just the old one`, () => {
+        const config = store.config.load();
+        masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
+        config.master.apiTokenEnabled = true;
+        masterAuthority.ensureApiTokenWhenEnabled(config);
+
+        const next = masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: downgradeLevel, actor: 'operator:jason' });
+        assert.equal(next.fleetProvisioningEnabled, false, 'the downgrade itself must clear the flag');
+        assert.equal(masterAuthority.getAuthorityState(config).fleetProvisioningEnabled, false);
+
+        // The exact point #3697's contract names: fetching the NEW current
+        // generation after the downgrade must NOT be enough on its own —
+        // generation freshness and the capability flag are independent
+        // checks, and clearing the flag is what makes "downgrade" an
+        // actual revocation rather than merely a staleness event.
+        const newGeneration = masterAuthority.getAuthorityState(config).generation;
+        const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: newGeneration });
+        assert.equal(result.allowed, false);
+        assert.equal(result.code, 'FLEET_PROVISIONING_DISABLED');
+      });
+    }
+
+    it('a caller holding the stale PRE-downgrade generation is refused for staleness, before even reaching the disabled check', () => {
+      const config = store.config.load();
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
+      config.master.apiTokenEnabled = true;
+      masterAuthority.ensureApiTokenWhenEnabled(config);
+      const beforeDowngrade = masterAuthority.getAuthorityState(config).generation;
+
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'read-only', actor: 'operator:jason' });
+
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: beforeDowngrade });
+      assert.equal(result.allowed, false);
+      assert.equal(result.code, 'AUTHORITY_GENERATION_STALE');
+    });
+
+    it('a later upgrade back to write does NOT auto-restore the capability — explicit re-enable is the only way', () => {
+      const config = store.config.load();
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
+      config.master.apiTokenEnabled = true;
+      masterAuthority.ensureApiTokenWhenEnabled(config);
+
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'read-only', actor: 'operator:jason' });
+      assert.equal(masterAuthority.getAuthorityState(config).fleetProvisioningEnabled, false);
+
+      const backToWrite = masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'operator:jason' });
+      assert.equal(backToWrite.fleetProvisioningEnabled, false, 'an upgrade back to write must not silently restore the dedicated grant');
+
+      const currentGeneration = masterAuthority.getAuthorityState(config).generation;
+      const stillDenied = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: currentGeneration });
+      assert.equal(stillDenied.allowed, false);
+      assert.equal(stillDenied.code, 'FLEET_PROVISIONING_DISABLED');
+
+      // The ONLY way back: an explicit, separate re-enable.
+      const reEnabled = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'operator:jason' });
+      assert.equal(reEnabled.fleetProvisioningEnabled, true);
+      const restoredGeneration = masterAuthority.getAuthorityState(config).generation;
+      const nowAllowed = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: restoredGeneration });
+      assert.equal(nowAllowed.allowed, true);
+    });
+
+    it('a transition to write is never affected — fleetProvisioningEnabled is untouched by an upgrade', () => {
+      const config = store.config.load();
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
+      const next = masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'operator:jason' });
+      assert.equal(next.fleetProvisioningEnabled, true, 'an upgrade to write must never clear a capability that was never granted by it in the first place');
+    });
+
+    it('the SAME clearing fires through reconcileMasterAccessConfigPatch (the PATCH /api/config path), not only the direct POST /api/master/authority path', () => {
+      const config = store.config.load();
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
+      config.master.apiTokenEnabled = true;
+      masterAuthority.ensureApiTokenWhenEnabled(config);
+
+      const reconciled = masterAuthority.reconcileMasterAccessConfigPatch(config.master, { accessLevel: 'suggest' }, { actor: 'operator:jason' });
+      assert.equal(reconciled.fleetProvisioningEnabled, false,
+        'PATCH /api/config\'s own reconciliation path delegates to applyOperatorAuthorityChange, so it must clear the flag the same way');
+    });
+  });
 });
