@@ -554,6 +554,92 @@ describe('tc verb roster (lib/tc-verbs)', () => {
     });
   });
 
+  // #3716 — `tc launch <project> --continue` and `tc launch check <project>`.
+  // Same mock-ctx pattern as "tc model switch output" above: this verb's own
+  // job is argument parsing, calling the exact right route with the exact
+  // right body, and shaping the response -- a real server round trip adds
+  // nothing a unit test over `run()` does not already prove.
+  describe('tc launch (#3716)', () => {
+    const launch = VERB_ROSTER.find((v) => v.id === 'launch');
+    const noFetch = { getJson: async () => { throw new Error('unexpected GET'); }, postJson: async () => { throw new Error('unexpected POST'); } };
+
+    it('--continue POSTs {continuityMode: "continue"} to the project route, nothing else', async () => {
+      let seenPath, seenBody;
+      const res = await launch.run({
+        ...noFetch, argv: ['TC-Lane-X', '--continue'],
+        postJson: async (p, b) => { seenPath = p; seenBody = b; return { sessionId: 7, project: 'TC-Lane-X', engine: 'claude', ttydUrl: 'http://x' }; }
+      });
+      assert.equal(seenPath, '/api/sessions/TC-Lane-X');
+      assert.deepEqual(seenBody, { continuityMode: 'continue' }, 'no engine/model/effort/launchMode override -- saved settings only (Gate 0 condition 5)');
+      assert.equal(res.code, 0);
+      assert.match(res.stdout, /Launched "TC-Lane-X" \(continuityMode: continue\): session 7, engine=claude, http:\/\/x\./);
+    });
+
+    it('a project name containing characters needing escaping is still sent as one path segment', async () => {
+      let seenPath;
+      await launch.run({
+        ...noFetch, argv: ['TC-Lane X', '--continue'],
+        postJson: async (p) => { seenPath = p; return { sessionId: 1, project: 'TC-Lane X', engine: 'claude' }; }
+      });
+      assert.equal(seenPath, '/api/sessions/TC-Lane%20X');
+    });
+
+    it('refuses with usage when no project is given', async () => {
+      const res = await launch.run({ ...noFetch, argv: [] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /needs a project name/);
+    });
+
+    it('refuses when --continue is missing -- there is no override-launch form today', async () => {
+      const res = await launch.run({ ...noFetch, argv: ['TC-Lane-X'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /currently supports only --continue/);
+    });
+
+    it('a refused launch prints the server\'s code and message, exit 2', async () => {
+      const err = Object.assign(new Error('409'), { body: { code: 'CONFLICT', error: 'Session already active for "TC-Lane-X"' } });
+      const res = await launch.run({ ...noFetch, argv: ['TC-Lane-X', '--continue'], postJson: async () => { throw err; } });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /refused \[CONFLICT\] — Session already active/);
+    });
+
+    it('a timed-out launch tells the caller to check status first, never to retry blindly', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const res = await launch.run({ ...noFetch, argv: ['TC-Lane-X', '--continue'], postJson: async () => { throw err; } });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /NOT proof it failed OR succeeded/);
+      assert.match(res.stderr, /tc launch check TC-Lane-X/);
+    });
+
+    it('check GETs the launch-check route and prints authorized/ready', async () => {
+      let seenPath;
+      const res = await launch.run({
+        ...noFetch, argv: ['check', 'TC-Lane-X'],
+        getJson: async (p) => { seenPath = p; return { authorized: true, basis: 'fleet-coordinator', ready: false, readyReason: 'already active', failedPredicate: null }; }
+      });
+      assert.equal(seenPath, '/api/sessions/TC-Lane-X/launch-check');
+      assert.equal(res.code, 0, 'an answered check is a successful read, authorized or not');
+      assert.match(res.stdout, /authorized to launch \(fleet-coordinator\)/);
+      assert.match(res.stdout, /NOT ready — already active/);
+    });
+
+    it('check prints the Fleet Coordinator failedPredicate when present', async () => {
+      const res = await launch.run({
+        ...noFetch, argv: ['check', 'TC-Lane-X'],
+        getJson: async () => ({ authorized: false, basis: null, ready: true, readyReason: null, failedPredicate: { code: 'OUTSIDE_FLEET_NAMESPACE', reason: 'not inside the namespace' } })
+      });
+      assert.equal(res.code, 0);
+      assert.match(res.stdout, /NOT authorized to launch/);
+      assert.match(res.stdout, /Fleet Coordinator path: not inside the namespace \[OUTSIDE_FLEET_NAMESPACE\]/);
+    });
+
+    it('check needs exactly one project name', async () => {
+      const res = await launch.run({ ...noFetch, argv: ['check'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /needs a project name/);
+    });
+  });
+
   // #3282 — `tc wrap --auto-mode` / `tc wrap --self --auto-mode`: CLI parity for the
   // one-click intelligent-defaults wrap. Same mock-ctx pattern as "tc model
   // switch output" above: this verb's job is argument parsing and shaping the

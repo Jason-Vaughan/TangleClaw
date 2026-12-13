@@ -28,6 +28,7 @@ setLevel('error');
 const store = require('../lib/store');
 const master = require('../lib/master');
 const masterAuthority = require('../lib/master-authority');
+const advisor = require('../lib/advisor');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 
@@ -369,6 +370,261 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         store.sessions.kill(pmBound.sessionId, 'test cleanup');
         store.sessions.kill(targetBound.sessionId, 'test cleanup');
         await closeAssignment(assignmentId);
+      }
+    });
+  });
+
+  /**
+   * A disposable project for a hierarchy/fleet fixture, outside `projectA`/
+   * `projectB`'s own shared-state reuse — these tests need specific NAMES
+   * (`<Prefix>-PM`, `<Prefix>-member`) the shared fixtures don't carry.
+   * @param {string} name
+   * @returns {object} Project row
+   */
+  function newProject(name) {
+    return store.projects.create({
+      name, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3716-')), engine: 'claude'
+    });
+  }
+
+  function assertNotCallerIdentityRefusal(res) {
+    assert.notEqual(res.status, 403, JSON.stringify(res.body));
+    assert.notEqual(res.body && res.body.code, 'SESSION_LIFECYCLE_FORBIDDEN');
+  }
+
+  describe('#1578 session-hierarchy "launch" delegation (#3716, Architect Gate 0 condition 1)', () => {
+    const sessionHierarchy = require('../lib/session-hierarchy');
+
+    it('a configured superior with "launch" delegated may launch its subordinate (never SESSION_LIFECYCLE_FORBIDDEN)', async () => {
+      const superior = newProject(`hier-sup-${Math.random().toString(36).slice(2)}`);
+      const subordinate = newProject(`hier-sub-${Math.random().toString(36).slice(2)}`);
+      sessionHierarchy.setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      const bound = bindProject(superior);
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, {}, bound.headers);
+        assertNotCallerIdentityRefusal(res);
+        if (res.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${subordinate.name}`, {});
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('"wrap" delegated alone never implies "launch" — a superior with only "wrap" is refused launching (403 SESSION_LIFECYCLE_FORBIDDEN)', async () => {
+      const superior = newProject(`hier-sup-${Math.random().toString(36).slice(2)}`);
+      const subordinate = newProject(`hier-sub-${Math.random().toString(36).slice(2)}`);
+      sessionHierarchy.setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['wrap'] });
+      const bound = bindProject(superior);
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, {}, bound.headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'SESSION_LIFECYCLE_FORBIDDEN');
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('admission is ONLY the exact configured superior — a caller the subordinate does not name is refused even if it holds hierarchy authority elsewhere', async () => {
+      const superior = newProject(`hier-sup-${Math.random().toString(36).slice(2)}`);
+      const impostor = newProject(`hier-imp-${Math.random().toString(36).slice(2)}`);
+      const subordinate = newProject(`hier-sub-${Math.random().toString(36).slice(2)}`);
+      sessionHierarchy.setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      const bound = bindProject(impostor);
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, {}, bound.headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'SESSION_LIFECYCLE_FORBIDDEN');
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+  });
+
+  describe('verified Fleet Coordinator launch admission (#3507/#2937, #3716)', () => {
+    function makeCoordinator(project) {
+      const config = store.projectConfig.load(project.path);
+      store.projectConfig.save(project.path, { ...config, fleetCoordinator: true });
+      store.coordinatorRoles.grant({
+        roleId: `role_${project.id}`, projectId: project.id, role: 'project-manager', note: null, now: new Date().toISOString()
+      });
+    }
+
+    it('a verified Fleet Coordinator may launch a member lane inside its own fleet namespace', async () => {
+      const prefix = `Fleet3716-${Math.random().toString(36).slice(2, 8)}`;
+      const pm = newProject(`${prefix}-PM`);
+      makeCoordinator(pm);
+      const member = newProject(`${prefix}-member`);
+      const bound = bindProject(pm);
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${member.name}`, {}, bound.headers);
+        assertNotCallerIdentityRefusal(res);
+        if (res.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${member.name}`, {});
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('a verified Fleet Coordinator is refused launching a project OUTSIDE its own namespace (403 SESSION_LIFECYCLE_FORBIDDEN)', async () => {
+      const prefix = `Fleet3716-${Math.random().toString(36).slice(2, 8)}`;
+      const pm = newProject(`${prefix}-PM`);
+      makeCoordinator(pm);
+      const outsider = newProject(`NotInFleet-${Math.random().toString(36).slice(2, 8)}`);
+      const bound = bindProject(pm);
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${outsider.name}`, {}, bound.headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'SESSION_LIFECYCLE_FORBIDDEN');
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('a caller with no Fleet Coordinator role at all is refused launching another project (403)', async () => {
+      const caller = newProject(`NoCoord-${Math.random().toString(36).slice(2, 8)}`);
+      const target = newProject(`NoCoordTarget-${Math.random().toString(36).slice(2, 8)}`);
+      const bound = bindProject(caller);
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${target.name}`, {}, bound.headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'SESSION_LIFECYCLE_FORBIDDEN');
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+  });
+
+  describe('GET /api/sessions/:project/launch-check — read-only (#3716, Architect Gate 0 condition 3)', () => {
+    it('the operator is always authorized', async () => {
+      const res = await operatorRequest(server, 'GET', '/api/sessions/authz-a/launch-check');
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.authorized, true);
+      assert.equal(res.body.basis, 'operator');
+    });
+
+    it('a caller with no authority over the target reports authorized:false and basis:null, never a 403 (it is a successful read)', async () => {
+      const caller = newProject(`CheckNone-${Math.random().toString(36).slice(2, 8)}`);
+      const target = newProject(`CheckTarget-${Math.random().toString(36).slice(2, 8)}`);
+      const bound = bindProject(caller);
+      try {
+        const res = await request(server, 'GET', `/api/sessions/${target.name}/launch-check`, undefined, bound.headers);
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.equal(res.body.authorized, false);
+        assert.equal(res.body.basis, null);
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('a project checking ITSELF is never authorized (matches allowOwnProject: false on the real launch route)', async () => {
+      const bound = bindProject(projectA);
+      try {
+        const res = await request(server, 'GET', '/api/sessions/authz-a/launch-check', undefined, bound.headers);
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.equal(res.body.authorized, false);
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('reports ready:false with a reason when the target already has an active session, independent of authorization', async () => {
+      const targetBound = bindProject(projectB);
+      try {
+        const res = await operatorRequest(server, 'GET', '/api/sessions/authz-b/launch-check');
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.equal(res.body.authorized, true, 'the operator is authorized...');
+        assert.equal(res.body.ready, false, '...but not ready, because authz-b already has a live session');
+        assert.match(res.body.readyReason, /already has an active session/);
+      } finally {
+        store.sessions.kill(targetBound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('the Advisor is refused outright, same as the mutating launch route', async () => {
+      // `isAdvisorRequest` proves itself against a real tmux Advisor pane
+      // (the role header alone is not load-bearing, per #2819) -- stubbed
+      // here the same way test/advisor.test.js itself stubs it to exercise
+      // a caller downstream of the real check.
+      const original = advisor.isAdvisorRequest;
+      advisor.isAdvisorRequest = () => true;
+      const bound = bindProject(projectA);
+      try {
+        const res = await request(server, 'GET', '/api/sessions/authz-a/launch-check', undefined, bound.headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'ADVISOR_SCOPE_VIOLATION');
+      } finally {
+        advisor.isAdvisorRequest = original;
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('an unbound (headerless) caller is refused, never silently answered', async () => {
+      const res = await request(server, 'GET', '/api/sessions/authz-a/launch-check');
+      assert.equal(res.status, 403, JSON.stringify(res.body));
+      assert.equal(res.body.code, 'LAUNCH_BINDING_REQUIRED');
+    });
+
+    it('a 404 for a project that does not exist', async () => {
+      const res = await operatorRequest(server, 'GET', '/api/sessions/does-not-exist-3716/launch-check');
+      assert.equal(res.status, 404);
+    });
+
+    it('agrees with the real mutating launch route: whatever the check calls authorized, an actual launch attempt is never refused as a caller-identity problem (the ONE evaluator property)', async () => {
+      const sessionHierarchy = require('../lib/session-hierarchy');
+      const superior = newProject(`agree-sup-${Math.random().toString(36).slice(2, 8)}`);
+      const subordinate = newProject(`agree-sub-${Math.random().toString(36).slice(2, 8)}`);
+      sessionHierarchy.setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      const bound = bindProject(superior);
+      try {
+        const checkRes = await request(server, 'GET', `/api/sessions/${subordinate.name}/launch-check`, undefined, bound.headers);
+        assert.equal(checkRes.status, 200, JSON.stringify(checkRes.body));
+        assert.equal(checkRes.body.authorized, true);
+        assert.equal(checkRes.body.basis, 'session-hierarchy');
+
+        const launchRes = await request(server, 'POST', `/api/sessions/${subordinate.name}`, {}, bound.headers);
+        assertNotCallerIdentityRefusal(launchRes);
+        if (launchRes.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${subordinate.name}`, {});
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+  });
+
+  describe('single-flight launch admission — concurrent/ambiguous retries never create two replacements (#3716, Architect Gate 0 condition 5)', () => {
+    it('two concurrent launch requests for the same project: exactly one is admitted, the other refused as already-active, never two sessions', async () => {
+      const target = newProject(`Dup3716-${Math.random().toString(36).slice(2, 8)}`);
+      const [first, second] = await Promise.all([
+        operatorRequest(server, 'POST', `/api/sessions/${target.name}`, {}),
+        operatorRequest(server, 'POST', `/api/sessions/${target.name}`, {})
+      ]);
+      const statuses = [first.status, second.status].sort();
+      // Node's run-to-completion semantics make `launchSession` itself
+      // race-free for two requests arriving in the SAME process (confirmed
+      // by reading lib/sessions.js#launchSession: no `await` exists between
+      // its own `getActive` check and creating the session row) -- this
+      // proves the observable outcome, not just the mechanism. Either both
+      // could legitimately fail for an environment reason (no `claude`
+      // binary here), but they can never BOTH read as "succeeded" or
+      // disagree in a way that implies two sessions got created.
+      assert.ok(
+        (statuses[0] === 201 && statuses[1] === 409)
+        || (statuses[0] === statuses[1] && statuses[0] !== 201),
+        `expected exactly one 201 and one 409 (or both failed identically for an environment reason), got ${JSON.stringify(statuses)}`
+      );
+      const active = store.sessions.getActive(target.id);
+      if (active) {
+        store.sessions.kill(active.id, 'test cleanup');
+        if (first.status === 201 || second.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${target.name}`, {});
+      }
+    });
+  });
+
+  describe('--continue sends ONLY continuityMode — saved project settings, no override (#3716, Architect Gate 0 condition 5)', () => {
+    it('a launch with only {continuityMode: "continue"} inherits the project\'s own saved engine, never a default or a guessed override', async () => {
+      const target = newProject(`Continue3716-${Math.random().toString(36).slice(2, 8)}`);
+      const res = await operatorRequest(server, 'POST', `/api/sessions/${target.name}`, { continuityMode: 'continue' });
+      assertNotCallerIdentityRefusal(res);
+      if (res.status === 201) {
+        assert.equal(res.body.engine, target.engineId, 'the saved engine was used, not an override');
+        await operatorRequest(server, 'DELETE', `/api/sessions/${target.name}`, {});
       }
     });
   });
