@@ -383,11 +383,12 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
    * `projectB`'s own shared-state reuse — these tests need specific NAMES
    * (`<Prefix>-PM`, `<Prefix>-member`) the shared fixtures don't carry.
    * @param {string} name
+   * @param {string} [engine='claude']
    * @returns {object} Project row
    */
-  function newProject(name) {
+  function newProject(name, engine = 'claude') {
     return store.projects.create({
-      name, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3716-')), engine: 'claude'
+      name, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3716-')), engine
     });
   }
 
@@ -747,6 +748,43 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
       } finally {
         const active = store.sessions.getActive(pm.id);
         if (active) store.sessions.kill(active.id, 'test cleanup');
+      }
+    });
+
+    it('a companion without the target thread may check and relaunch an ended target whose epoch is already active (#3725)', async () => {
+      const caller = newProject(`CrossEpoch3716-PM-${Math.random().toString(36).slice(2, 8)}`, 'antigravity');
+      const target = newProject(`CrossEpoch3716-Arc-${Math.random().toString(36).slice(2, 8)}`);
+      require('../lib/session-hierarchy').setConfig(target, { reportsTo: caller.name, delegatedScope: ['launch'] });
+      const targetRotation = bindRotation(target, 'target-bound-thread');
+      store.sessions.kill(targetRotation.sessionId, 'target wrapped before companion relaunch');
+      const callerLaunchId = require('../lib/launch-sequence').mintLaunchId();
+      const callerSnapshot = require('../lib/launch-sequence').buildSnapshot({
+        launchId: callerLaunchId, project: caller, engineProfile: store.engines.get('antigravity'),
+        applicability: { applicable: false, reason: 'test binding' }, rendered: null, rules: []
+      });
+      const callerSession = store.sessions.start({ projectId: caller.id, engineId: 'antigravity', launchSequence: callerSnapshot });
+      const boundCaller = {
+        launchId: callerLaunchId,
+        sessionId: callerSession.id,
+        headers: { 'x-tangleclaw-project-id': String(caller.id), 'x-tangleclaw-launch-id': callerLaunchId }
+      };
+      // Antigravity supplies no Codex thread id. The caller's own project has
+      // no rotation, so its launch binding is sufficient; it must never be
+      // compared with the TARGET's bound Codex thread.
+      const headers = { ...boundCaller.headers };
+      delete headers['x-tangleclaw-engine-thread'];
+      try {
+        const check = await request(server, 'GET', `/api/sessions/${target.name}/launch-check`, undefined, headers);
+        assert.equal(check.status, 200, JSON.stringify(check.body));
+        assert.equal(check.body.authorized, true);
+        assert.equal(check.body.ready, true);
+        const launched = await request(server, 'POST', `/api/sessions/${target.name}`, { continuityMode: 'continue' }, headers);
+        assert.notEqual(launched.body && launched.body.code, 'COORDINATOR_EPOCH_MISMATCH', JSON.stringify(launched.body));
+        if (launched.status === 201) await operatorRequest(server, 'DELETE', `/api/sessions/${target.name}`, {});
+      } finally {
+        const activeTarget = store.sessions.getActive(target.id);
+        if (activeTarget) store.sessions.kill(activeTarget.id, 'test cleanup');
+        store.sessions.kill(boundCaller.sessionId, 'test cleanup');
       }
     });
   });

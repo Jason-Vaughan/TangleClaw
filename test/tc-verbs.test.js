@@ -41,7 +41,9 @@ const {
   renderLearnings,
   renderInbox,
   renderPeerStatus,
-  redactCaptureText
+  redactCaptureText,
+  LAUNCH_CALL_TIMEOUT_MS,
+  LAUNCH_RECONCILE_TIMEOUT_MS
 } = require('../lib/tc-verbs');
 
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
@@ -570,13 +572,15 @@ describe('tc verb roster (lib/tc-verbs)', () => {
     const baselineFetch = { getJson: async () => ({ activeSession: null, ready: true, readyReason: null }), postJson: async () => { throw new Error('unexpected POST'); } };
 
     it('--continue POSTs {continuityMode: "continue"} to the project route, nothing else', async () => {
-      let seenPath, seenBody;
+      let seenPath, seenBody, seenOptions;
       const res = await launch.run({
         ...baselineFetch, argv: ['TC-Lane-X', '--continue'],
-        postJson: async (p, b) => { seenPath = p; seenBody = b; return { sessionId: 7, project: 'TC-Lane-X', engine: 'claude', ttydUrl: 'http://x' }; }
+        postJson: async (p, b, options) => { seenPath = p; seenBody = b; seenOptions = options; return { sessionId: 7, project: 'TC-Lane-X', engine: 'claude', ttydUrl: 'http://x' }; }
       });
       assert.equal(seenPath, '/api/sessions/TC-Lane-X');
       assert.deepEqual(seenBody, { continuityMode: 'continue' }, 'no engine/model/effort/launchMode override -- saved settings only (Gate 0 condition 5)');
+      assert.deepEqual(seenOptions, { timeoutMs: LAUNCH_CALL_TIMEOUT_MS });
+      assert.equal(seenOptions.timeoutMs, 120_000, 'engine warmup is not cut off by the generic 30s-era launch wait (#3726)');
       assert.equal(res.code, 0);
       assert.match(res.stdout, /Launched "TC-Lane-X" \(continuityMode: continue\): session 7, engine=claude, http:\/\/x\./);
     });
@@ -715,6 +719,24 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.equal(res.code, 2);
       assert.match(res.stderr, /inconclusive/);
       assert.match(res.stderr, /was itself unreachable/);
+    });
+
+    it('a timed-out launch reconciles with its own timeout on a fresh connection (#3726)', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      let calls = 0;
+      let reconcileOptions = null;
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async (_path, options) => {
+          calls += 1;
+          if (calls === 1) return { activeSession: null, ready: true };
+          reconcileOptions = options;
+          return { activeSession: null, ready: true };
+        }
+      });
+      assert.equal(res.code, 2, 'the result remains fail-closed and inconclusive');
+      assert.deepEqual(reconcileOptions, { timeoutMs: LAUNCH_RECONCILE_TIMEOUT_MS, freshConnection: true });
     });
 
     it('a non-timeout, bodyless (ambiguous transport) failure correlates against the baseline, and fails closed, the same way a timeout does', async () => {
