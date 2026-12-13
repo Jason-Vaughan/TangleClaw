@@ -554,9 +554,10 @@ describe('lib/master-authority.js', () => {
       return { authorization: `Bearer ${config.master.apiToken}` };
     }
 
-    it('allows a gated action when the capability is enabled and the token is valid', () => {
+    it('allows a gated action when the capability is enabled, the token is valid, and the generation matches', () => {
       const config = provisioningEnabledConfig();
-      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' });
+      const generation = masterAuthority.getAuthorityState(config).generation;
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: generation });
       assert.equal(result.allowed, true);
       assert.equal(result.status, 200);
     });
@@ -564,30 +565,58 @@ describe('lib/master-authority.js', () => {
     it('works even when the lifecycle accessLevel is read-only — the two capabilities are independent', () => {
       const config = provisioningEnabledConfig();
       assert.equal(masterAuthority.getAuthorityState(config).toggleState, 'read-only');
-      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' });
+      const generation = masterAuthority.getAuthorityState(config).generation;
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: generation });
       assert.equal(result.allowed, true);
     });
 
     it('refuses an action outside the fleet-provisioning allowlist, including a real lifecycle action', () => {
       const config = provisioningEnabledConfig();
-      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'launch' });
+      const generation = masterAuthority.getAuthorityState(config).generation;
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'launch', expectedGeneration: generation });
       assert.equal(result.allowed, false);
       assert.equal(result.code, 'AUTHORITY_ACTION_NOT_ALLOWLISTED');
     });
 
-    it('refuses an invalid token even for an allowlisted action', () => {
+    it('refuses an invalid token even for an allowlisted action, before even checking the generation', () => {
       const config = provisioningEnabledConfig();
       const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: { authorization: 'Bearer wrong' }, action: 'project-create' });
       assert.equal(result.allowed, false);
       assert.equal(result.code, 'INVALID_MASTER_API_TOKEN');
     });
 
-    it('fails closed when the capability was never enabled, even with a valid token (write accessLevel alone is not enough)', () => {
+    // #3697's own contract names the generation as part of the required
+    // proof and generation-bump as the revocation mechanism, so it is
+    // REQUIRED, not an optional staleness cross-check — omitting it must
+    // never be read as "skip the check, trust the fresh state."
+    it('fails closed with AUTHORITY_GENERATION_REQUIRED when expectedGeneration is omitted entirely, even with capability enabled and token valid', () => {
+      const config = provisioningEnabledConfig();
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' });
+      assert.equal(result.allowed, false);
+      assert.equal(result.code, 'AUTHORITY_GENERATION_REQUIRED');
+    });
+
+    it('fails closed (never allowed) when expectedGeneration is present but not a valid matching integer', () => {
+      // `sharedDocsAccess.parseAuthorityGeneration` never actually produces
+      // one of these at the real HTTP layer (a malformed header collapses
+      // to `undefined`, i.e. AUTHORITY_GENERATION_REQUIRED above) — this
+      // asserts the evaluator itself still fails closed defensively if it
+      // is ever called directly with a non-integer, non-undefined value.
+      const config = provisioningEnabledConfig();
+      for (const bad of ['3', null, NaN, 1.5]) {
+        const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: bad });
+        assert.equal(result.allowed, false, `expectedGeneration: ${JSON.stringify(bad)}`);
+        assert.equal(result.code, 'AUTHORITY_GENERATION_STALE', `expectedGeneration: ${JSON.stringify(bad)}`);
+      }
+    });
+
+    it('fails closed when the capability was never enabled, even with a valid token and the exact current generation', () => {
       const config = store.config.load();
       masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'x' });
       config.master.apiTokenEnabled = true;
       masterAuthority.ensureApiTokenWhenEnabled(config);
-      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' });
+      const generation = masterAuthority.getAuthorityState(config).generation;
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: generation });
       assert.equal(result.allowed, false);
       assert.equal(result.code, 'FLEET_PROVISIONING_DISABLED');
     });
@@ -600,11 +629,27 @@ describe('lib/master-authority.js', () => {
       assert.equal(result.code, 'AUTHORITY_GENERATION_STALE');
     });
 
-    it('a revoke takes effect on the very next call', () => {
+    it('refuses a FUTURE expectedGeneration that does not exist yet', () => {
       const config = provisioningEnabledConfig();
-      assert.equal(masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' }).allowed, true);
+      const current = masterAuthority.getAuthorityState(config).generation;
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: current + 1000 });
+      assert.equal(result.allowed, false);
+      assert.equal(result.code, 'AUTHORITY_GENERATION_STALE');
+    });
+
+    it('a revoke takes effect on the very next call, and a stale-held generation after the revoking bump is also refused', () => {
+      const config = provisioningEnabledConfig();
+      const beforeRevoke = masterAuthority.getAuthorityState(config).generation;
+      assert.equal(masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: beforeRevoke }).allowed, true);
       masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: false, actor: 'operator:jason' });
-      assert.equal(masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' }).allowed, false);
+      const afterRevoke = masterAuthority.getAuthorityState(config).generation;
+      assert.notEqual(afterRevoke, beforeRevoke, 'the revoke itself must have bumped the shared generation');
+      // The capability is disabled: refused with the CURRENT generation too, not just a stale one.
+      assert.equal(masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: afterRevoke }).allowed, false);
+      // A caller still presenting the PRE-revoke generation is doubly refused — stale, not just disabled.
+      const staleResult = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: beforeRevoke });
+      assert.equal(staleResult.allowed, false);
+      assert.equal(staleResult.code, 'AUTHORITY_GENERATION_STALE');
     });
   });
 });

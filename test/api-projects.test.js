@@ -12,6 +12,7 @@ const { createServer } = require('../server');
 const { operatorHeaders, bindProject, signInOperator } = require('./_shared-docs-callers');
 const master = require('../lib/master');
 const masterAuthority = require('../lib/master-authority');
+const sharedDocsAccess = require('../lib/shared-docs-access');
 const strandedCheck = require('../lib/stranded-check');
 
 describe('api-projects', () => {
@@ -1145,11 +1146,25 @@ describe('api-projects', () => {
        */
       function masterHeadersWithToken() {
         const config = store.config.load();
-        if (typeof config.master !== 'object' || config.master === null) config.master = {};
+        // Break the reference before mutating: `load()` can hand back the
+        // literal shared `DEFAULT_CONFIG.master` object when the saved file
+        // has no `master` key of its own, and mutating that in place would
+        // corrupt every other test's defaults for the rest of this process.
+        config.master = (config.master && typeof config.master === 'object') ? { ...config.master } : {};
         config.master.apiTokenEnabled = true;
         masterAuthority.ensureApiTokenWhenEnabled(config);
         store.config.save(config);
-        return { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_ID, Authorization: `Bearer ${config.master.apiToken}` };
+        // #3697 requires the generation header on every fleet-provisioning
+        // call, not optional — sent here with the CURRENT live generation
+        // so these tests reach the refusal they are actually about
+        // (PROJECT_READ_ONLY / OPERATOR_ONLY / FLEET_PROVISIONING_DISABLED),
+        // rather than being preempted by AUTHORITY_GENERATION_REQUIRED.
+        const generation = masterAuthority.getAuthorityState(config).generation;
+        return {
+          'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_ID,
+          Authorization: `Bearer ${config.master.apiToken}`,
+          [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(generation)
+        };
       }
 
       it('an own-project route refuses it with PROJECT_READ_ONLY and points at #966', async () => {

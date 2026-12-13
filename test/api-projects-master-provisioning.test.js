@@ -26,6 +26,7 @@ setLevel('error');
 const store = require('../lib/store');
 const master = require('../lib/master');
 const masterAuthority = require('../lib/master-authority');
+const sharedDocsAccess = require('../lib/shared-docs-access');
 const { createServer } = require('../server');
 const { operatorHeaders, sendAs } = require('./_shared-docs-callers');
 
@@ -109,16 +110,118 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
     store.config.save(config);
   });
 
-  /** Enable fleet-provisioning, mint a token, and return {config, headers}. */
+  /**
+   * Enable fleet-provisioning, mint a token, and return {config, generation,
+   * headers} — `headers` carries the CURRENT, exact live generation: #3697
+   * requires it on every call, not optional, so every "this succeeds" test
+   * below needs the real one.
+   */
   function provisioningMaster(launchId) {
     master.liveMasterLaunchId = () => ({ launchId, answered: true, cause: null });
     const config = store.config.load();
-    masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'test-operator' });
+    // `load()` can hand back the literal shared `DEFAULT_CONFIG.master`
+    // object when the saved file has no `master` key of its own (the same
+    // hazard `server.js`'s own `/api/master/authority` and
+    // `/api/master/fleet-provisioning` routes already guard against) —
+    // mutating it in place here would corrupt every other test's "disabled
+    // by default" assumption for the rest of this process.
+    if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+    const next = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'test-operator' });
     config.master.apiTokenEnabled = true;
     masterAuthority.ensureApiTokenWhenEnabled(config);
     store.config.save(config);
-    return { config, headers: { ...masterHeaders(launchId), Authorization: `Bearer ${config.master.apiToken}` } };
+    return {
+      config,
+      generation: next.generation,
+      headers: {
+        ...masterHeaders(launchId),
+        Authorization: `Bearer ${config.master.apiToken}`,
+        [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(next.generation)
+      }
+    };
   }
+
+  describe('the authority generation header is REQUIRED, not optional (#3697)', () => {
+    it('succeeds with the exact current generation', async () => {
+      const { headers } = provisioningMaster('m-gen-current');
+      const res = await request(server, 'POST', '/api/projects', { name: 'gen-current' }, headers);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+    });
+
+    it('fails closed when the generation header is MISSING entirely', async () => {
+      const { headers } = provisioningMaster('m-gen-missing');
+      const noGen = { ...headers };
+      delete noGen[sharedDocsAccess.AUTHORITY_GENERATION_HEADER];
+      const res = await request(server, 'POST', '/api/projects', { name: 'gen-missing' }, noGen);
+      assert.equal(res.status, 400);
+      assert.equal(res.body.code, 'AUTHORITY_GENERATION_REQUIRED');
+    });
+
+    it('fails closed when the generation header is MALFORMED (non-numeric)', async () => {
+      const { headers } = provisioningMaster('m-gen-malformed');
+      const badGen = { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: 'not-a-number' };
+      const res = await request(server, 'POST', '/api/projects', { name: 'gen-malformed' }, badGen);
+      assert.equal(res.status, 400);
+      assert.equal(res.body.code, 'AUTHORITY_GENERATION_REQUIRED');
+    });
+
+    it('fails closed when the generation header is STALE (a real but outdated integer)', async () => {
+      const { headers, generation } = provisioningMaster('m-gen-stale');
+      // Bump the shared generation again (an unrelated lifecycle-authority
+      // transition), so the generation this Master presented is now stale —
+      // the exact "instant revocation via existing authority-generation
+      // bump" scenario #3697's own Audit & Revocation section names.
+      const config = store.config.load();
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'test-operator' });
+      store.config.save(config);
+      const staleGen = { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(generation) };
+      const res = await request(server, 'POST', '/api/projects', { name: 'gen-stale' }, staleGen);
+      assert.equal(res.status, 409);
+      assert.equal(res.body.code, 'AUTHORITY_GENERATION_STALE');
+    });
+
+    it('fails closed when the generation header names a FUTURE generation that does not exist yet', async () => {
+      const { headers, generation } = provisioningMaster('m-gen-future');
+      const futureGen = { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(generation + 1000) };
+      const res = await request(server, 'POST', '/api/projects', { name: 'gen-future' }, futureGen);
+      assert.equal(res.status, 409);
+      assert.equal(res.body.code, 'AUTHORITY_GENERATION_STALE');
+    });
+
+    it('a stale Master that omits the header after a generation bump is still refused, not silently waved through', async () => {
+      // The exact scenario BLOCKING 1 described: a Master that simply never
+      // sends the header at all must not be able to keep calling forever
+      // regardless of how many times the generation bumps.
+      const { headers } = provisioningMaster('m-gen-omit-after-bump');
+      const config = store.config.load();
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'test-operator' });
+      store.config.save(config);
+      const noGen = { ...headers };
+      delete noGen[sharedDocsAccess.AUTHORITY_GENERATION_HEADER];
+      const res = await request(server, 'POST', '/api/projects', { name: 'gen-omit-after-bump' }, noGen);
+      assert.equal(res.status, 400);
+      assert.equal(res.body.code, 'AUTHORITY_GENERATION_REQUIRED');
+    });
+
+    it('the requirement applies to the safe-PATCH branch too', async () => {
+      await operatorRequest(server, 'POST', '/api/projects', { name: 'gen-patch-target' });
+      const { headers } = provisioningMaster('m-gen-patch');
+      const noGen = { ...headers };
+      delete noGen[sharedDocsAccess.AUTHORITY_GENERATION_HEADER];
+      const res = await request(server, 'PATCH', '/api/projects/gen-patch-target', { tags: ['x'] }, noGen);
+      assert.equal(res.status, 400);
+      assert.equal(res.body.code, 'AUTHORITY_GENERATION_REQUIRED');
+    });
+
+    it('the requirement applies to workspace-relocation/plan too', async () => {
+      const { headers } = provisioningMaster('m-gen-relocate');
+      const noGen = { ...headers };
+      delete noGen[sharedDocsAccess.AUTHORITY_GENERATION_HEADER];
+      const res = await request(server, 'POST', '/api/master/workspace-relocation/plan', {}, noGen);
+      assert.equal(res.status, 400);
+      assert.equal(res.body.code, 'AUTHORITY_GENERATION_REQUIRED');
+    });
+  });
 
   describe('POST /api/master/fleet-provisioning — operator-only toggle', () => {
     it('GET reports disabled by default', async () => {
@@ -165,8 +268,15 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       config.master = { apiTokenEnabled: true };
       masterAuthority.ensureApiTokenWhenEnabled(config);
       store.config.save(config);
+      // A fresh, never-transitioned config reads generation 0 — sent here so
+      // this request reaches the FLEET_PROVISIONING_DISABLED check this test
+      // is actually about, rather than the generation-required check.
       const res = await request(server, 'POST', '/api/projects', { name: 'should-not-exist' },
-        { ...masterHeaders('m-create-2'), Authorization: `Bearer ${config.master.apiToken}` });
+        {
+          ...masterHeaders('m-create-2'),
+          Authorization: `Bearer ${config.master.apiToken}`,
+          [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: '0'
+        });
       assert.equal(res.status, 403);
       assert.equal(res.body.code, 'FLEET_PROVISIONING_DISABLED');
     });
