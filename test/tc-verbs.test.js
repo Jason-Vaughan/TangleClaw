@@ -554,6 +554,216 @@ describe('tc verb roster (lib/tc-verbs)', () => {
     });
   });
 
+  // #3716 — `tc launch <project> --continue` and `tc launch check <project>`.
+  // Same mock-ctx pattern as "tc model switch output" above: this verb's own
+  // job is argument parsing, calling the exact right route with the exact
+  // right body, and shaping the response -- a real server round trip adds
+  // nothing a unit test over `run()` does not already prove.
+  describe('tc launch (#3716)', () => {
+    const launch = VERB_ROSTER.find((v) => v.id === 'launch');
+    const noFetch = { getJson: async () => { throw new Error('unexpected GET'); }, postJson: async () => { throw new Error('unexpected POST'); } };
+
+    // #3716 Round 3: a baseline `launch-check` GET now precedes every POST
+    // attempt (for ambiguous-response correlation later) -- `baselineFetch`
+    // stands in for `noFetch`'s `getJson` wherever a test's own path reaches
+    // the POST at all.
+    const baselineFetch = { getJson: async () => ({ activeSession: null, ready: true, readyReason: null }), postJson: async () => { throw new Error('unexpected POST'); } };
+
+    it('--continue POSTs {continuityMode: "continue"} to the project route, nothing else', async () => {
+      let seenPath, seenBody;
+      const res = await launch.run({
+        ...baselineFetch, argv: ['TC-Lane-X', '--continue'],
+        postJson: async (p, b) => { seenPath = p; seenBody = b; return { sessionId: 7, project: 'TC-Lane-X', engine: 'claude', ttydUrl: 'http://x' }; }
+      });
+      assert.equal(seenPath, '/api/sessions/TC-Lane-X');
+      assert.deepEqual(seenBody, { continuityMode: 'continue' }, 'no engine/model/effort/launchMode override -- saved settings only (Gate 0 condition 5)');
+      assert.equal(res.code, 0);
+      assert.match(res.stdout, /Launched "TC-Lane-X" \(continuityMode: continue\): session 7, engine=claude, http:\/\/x\./);
+    });
+
+    it('a project name containing characters needing escaping is still sent as one path segment', async () => {
+      let seenPath;
+      await launch.run({
+        ...baselineFetch, argv: ['TC-Lane X', '--continue'],
+        postJson: async (p) => { seenPath = p; return { sessionId: 1, project: 'TC-Lane X', engine: 'claude' }; }
+      });
+      assert.equal(seenPath, '/api/sessions/TC-Lane%20X');
+    });
+
+    it('refuses with usage when no project is given', async () => {
+      const res = await launch.run({ ...noFetch, argv: [] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /needs a project name/);
+    });
+
+    it('refuses when --continue is missing -- there is no override-launch form today', async () => {
+      const res = await launch.run({ ...noFetch, argv: ['TC-Lane-X'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /currently supports only --continue/);
+    });
+
+    it('a refused launch prints the server\'s code and message, exit 2', async () => {
+      const err = Object.assign(new Error('409'), { body: { code: 'CONFLICT', error: 'Session already active for "TC-Lane-X"' } });
+      const res = await launch.run({ ...baselineFetch, argv: ['TC-Lane-X', '--continue'], postJson: async () => { throw err; } });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /refused \[CONFLICT\] — Session already active/);
+    });
+
+    // #3716 Round 2/3/4 (PRR-B BLOCKING 4, then Round 3 BLOCKING 2, then
+    // Round 4 BLOCKING 1): a timed-out/ambiguous POST must ACTUALLY call
+    // launch-check to reconcile, correlated against a BASELINE captured
+    // before the POST. Round 4: a session absent from the baseline and
+    // present afterward is STILL not proof this attempt created it -- a
+    // DIFFERENT concurrent delegated launch could have won the server's own
+    // single-flight claim and created that exact session while this
+    // request's response was the one lost. With no server-persisted
+    // request/idempotency id to correlate against, this fails closed
+    // (non-zero, inconclusive) rather than ever claiming success from a
+    // mere baseline difference. Every test here provides two `getJson`
+    // answers in call order: the first is the pre-POST baseline, the
+    // second the post-error reconciliation.
+    it('a timed-out launch with NO prior session that reconciles to a new active session is INCONCLUSIVE, not a claimed success -- a concurrent launch could have created it', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const calls = [
+        { activeSession: null, ready: true, readyReason: null }, // baseline: nothing active yet
+        { activeSession: { sessionId: 9, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' } // after: a NEW session -- could be ours, could be a concurrent launch's
+      ];
+      let i = 0;
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async (p) => { assert.equal(p, '/api/sessions/TC-Lane-X/launch-check'); return calls[i++]; }
+      });
+      assert.equal(res.code, 2, 'never exit 0 from a mere baseline difference -- that is not proof of causation');
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
+      assert.match(res.stderr, /id 9/);
+      assert.match(res.stderr, /not active beforehand/);
+      assert.match(res.stderr, /concurrent delegated launch could have won/);
+      assert.match(res.stderr, /do not retry/);
+      assert.doesNotMatch(res.stderr, /— the attempt landed\./);
+    });
+
+    it('a timed-out launch where the SAME session was already active beforehand is inconclusive, never credited to this attempt', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const calls = [
+        { activeSession: { sessionId: 9, startedAt: '2025-01-01' }, ready: false, readyReason: 'already active' }, // baseline: already active
+        { activeSession: { sessionId: 9, startedAt: '2025-01-01' }, ready: false, readyReason: 'already active' } // after: the SAME session, unchanged
+      ];
+      let i = 0;
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => calls[i++]
+      });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
+      assert.match(res.stderr, /already active BEFORE this attempt/);
+      assert.match(res.stderr, /cannot be attributed/);
+      assert.doesNotMatch(res.stderr, /— the attempt landed\./);
+    });
+
+    it('a timed-out launch with NO baseline at all (unreadable) that reconciles to an active session is also inconclusive, not a claimed success', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      let callCount = 0;
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => {
+          callCount++;
+          if (callCount === 1) throw new Error('baseline unreachable'); // the pre-POST baseline fetch itself fails
+          return { activeSession: { sessionId: 11, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' };
+        }
+      });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
+      assert.match(res.stderr, /unknown beforehand \(no baseline\)/);
+      assert.doesNotMatch(res.stderr, /— the attempt landed\./);
+    });
+
+    // Round 5 (PRR-A BLOCKING 1): `launch-check` only observes the active-
+    // session ROW, never a synchronous server launch still mid-flight
+    // BEFORE that row is created (e.g. still inside `await
+    // launchWarmup.warmForLaunch(...)`) -- "no active session yet" is
+    // therefore never treated as proof the attempt failed or that a retry
+    // is safe, even with a clean (no-prior-session) baseline.
+    it('a timed-out launch that reconciles to no active session, even with a clean baseline, is STILL inconclusive -- a server launch can be in flight before its session row commits', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const calls = [
+        { activeSession: null, ready: true, readyReason: null }, // baseline
+        { activeSession: null, ready: true, readyReason: null } // after: still nothing visible -- but maybe still in flight
+      ];
+      let i = 0;
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => calls[i++]
+      });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
+      assert.match(res.stderr, /may still be in flight/);
+      assert.match(res.stderr, /do not retry yet/);
+      assert.doesNotMatch(res.stderr, /Safe to retry/i);
+    });
+
+    it('a timed-out launch whose baseline AND reconciling check are both unreachable says so plainly, never guesses', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => { throw new Error('also unreachable'); }
+      });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /inconclusive/);
+      assert.match(res.stderr, /was itself unreachable/);
+    });
+
+    it('a non-timeout, bodyless (ambiguous transport) failure correlates against the baseline, and fails closed, the same way a timeout does', async () => {
+      const err = new Error('socket hang up'); // no .timedOut, no .body -- the other ambiguous shape
+      const calls = [
+        { activeSession: null, ready: true, readyReason: null },
+        { activeSession: { sessionId: 3, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' }
+      ];
+      let i = 0;
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => calls[i++]
+      });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /was ambiguous \(socket hang up\)/);
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
+      assert.doesNotMatch(res.stderr, /— the attempt landed\./);
+    });
+
+    it('check GETs the launch-check route and prints authorized/ready', async () => {
+      let seenPath;
+      const res = await launch.run({
+        ...noFetch, argv: ['check', 'TC-Lane-X'],
+        getJson: async (p) => { seenPath = p; return { authorized: true, basis: 'fleet-coordinator', ready: false, readyReason: 'already active', failedPredicate: null }; }
+      });
+      assert.equal(seenPath, '/api/sessions/TC-Lane-X/launch-check');
+      assert.equal(res.code, 0, 'an answered check is a successful read, authorized or not');
+      assert.match(res.stdout, /authorized to launch \(fleet-coordinator\)/);
+      assert.match(res.stdout, /NOT ready — already active/);
+    });
+
+    it('check prints the Fleet Coordinator failedPredicate when present', async () => {
+      const res = await launch.run({
+        ...noFetch, argv: ['check', 'TC-Lane-X'],
+        getJson: async () => ({ authorized: false, basis: null, ready: true, readyReason: null, failedPredicate: { code: 'OUTSIDE_FLEET_NAMESPACE', reason: 'not inside the namespace' } })
+      });
+      assert.equal(res.code, 0);
+      assert.match(res.stdout, /NOT authorized to launch/);
+      assert.match(res.stdout, /Fleet Coordinator path: not inside the namespace \[OUTSIDE_FLEET_NAMESPACE\]/);
+    });
+
+    it('check needs exactly one project name', async () => {
+      const res = await launch.run({ ...noFetch, argv: ['check'] });
+      assert.equal(res.code, 1);
+      assert.match(res.stderr, /needs a project name/);
+    });
+  });
+
   // #3282 — `tc wrap --auto-mode` / `tc wrap --self --auto-mode`: CLI parity for the
   // one-click intelligent-defaults wrap. Same mock-ctx pattern as "tc model
   // switch output" above: this verb's job is argument parsing and shaping the

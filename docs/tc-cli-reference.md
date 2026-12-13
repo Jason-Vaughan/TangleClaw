@@ -18,7 +18,7 @@ tc --help
 
 ## Command families at a glance
 
-This page lists every top-level verb `tc --help` shows, including the restricted ones. The tables below say what each command does. `queue`, `check`, `usage`, `model`, `decision`, `merge-gate` and `roadmap` are left out of the verb list a launched session is primed with, and so is `candidate` unless the operator has the bridge on and has told every session about candidates; `tc --help` lists all of them either way.
+This page lists every top-level verb `tc --help` shows, including the restricted ones. The tables below say what each command does. `queue`, `check`, `usage`, `launch`, `model`, `decision`, `merge-gate` and `roadmap` are left out of the verb list a launched session is primed with, and so is `candidate` unless the operator has the bridge on and has told every session about candidates; `tc --help` lists all of them either way.
 
 | Family | Purpose |
 | --- | --- |
@@ -31,6 +31,7 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 | `workload` | Report this session's work and clearance state. |
 | `decision` | Record, read and answer a durable interactive decision this lane is blocked on. |
 | `rotation`, `finalize` | Govern coordinator context rotation and session retirement. |
+| `launch` | Thread-bound canonical relaunch of ANOTHER project's session (continuity companion), with a read-only authorization/readiness check. |
 | `branch` | Check whether a branch can be retired safely. |
 | `queue`, `check` | Use the merge queue, and watch a named check on an exact commit. |
 | `merge-gate` | Issue, acknowledge, override, list and evaluate durable merge holds, and publish the GitHub status-check projection. |
@@ -52,6 +53,8 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 | A managed coordinator rotation is resuming | `tc rotation show`, then `tc rotation resume --receipt <file>` | Reconcile the prior checkpoint and lift the dispatch fence with a checked receipt. This is separate from ordinary session launch onboarding. |
 
 The important distinction is: **new or unattested launch = `tc start next`; already-attested session after `/clear` or compaction = `tc start review`.**
+
+**This table is about THIS session's own onboarding after it has already started.** Starting or continuing a DIFFERENT project's session (a companion relaunching its target once that target's session has ended) is the `tc launch` verb — see "Companion continuity relaunch" below. The two are unrelated: this table never starts a session; `tc launch` never touches onboarding.
 
 ## Identity and discovery
 
@@ -290,6 +293,21 @@ for what provisioning deliberately does NOT do on its own authority
 | `tc fleet lifecycle status [--project <id>]` | The effective governed fleet-lifecycle policy (#3604), per-setting provenance (`default`/configured/`invalid`-and-fallen-back) and warnings, the current overdue-refresh fence verdict, and the active coordinator role, for one project. Defaults to the pane's own `TANGLECLAW_PROJECT_ID`; `--project <id>` reads another project's (operator only — the server enforces this). |
 | `tc fleet lifecycle audit` | The same status, read-only, for every existing project at once — an audit view for existing fleets adopting the default-enforced lifecycle policy, never a bulk migration or auto-clear of them. Operator only. |
 | `tc fleet lifecycle defer --key <idempotency-key> --reason "<why>" [--duration-ms <n>] [--evidence-ref <ref>]` | An explicit, policy-bounded, audited deferral of an open overdue-refresh dispatch fence (#3604's one escape valve) for the pane's own project. `rotate`/`resume` (`tc rotation`) stays the live fence-lift path for actually completing a rotation; this never starts, advances or completes one. Refuses (409) when nothing is due, when the caller holds no live `architect`/`project-manager` coordinator role, or when `--duration-ms` exceeds the resolved policy's cap. A reused `--key` with the SAME request replays idempotently; with a genuinely different one, 409s. |
+
+## Companion continuity relaunch
+
+`tc launch` (#3716) is how a CONTINUITY COMPANION — a Fleet Coordinator, a Project Manager with a standing `#1578` hierarchy delegation, or a session holding `#2824` delegated lifecycle authority — starts a new session for a DIFFERENT project whose prior session has ended, carrying that project's own saved engine/model/effort/launch-mode settings forward unchanged. It never touches the caller's own onboarding (that is "The launch commands most people need" above), and a project may never launch itself through it (`allowOwnProject: false`, same floor as `kill`/`wrap`).
+
+| Command | What it does |
+| --- | --- |
+| `tc launch <project> --continue` | Starts a new session for `<project>` with its saved settings only. **For a delegated (non-operator, non-Master, non-self) caller this is enforced server-side, not just by this flag**: the request body must be exactly `{continuityMode: "continue"}` (and never `?async=true` on the query string either) — any engine/model/effort/launch-mode/posture override, or a non-`continue` continuity mode, is refused (403 `DELEGATED_LAUNCH_SAVED_SETTINGS_ONLY`). Refused (409 `CONFLICT`) if `<project>` already has a live session (never doubled); refused (409 `LIFECYCLE_HANDOFF_OPEN`) while a governed `#2073` lifecycle handoff is open for it, so this never races that handoff's own `launch-replacement` step; refused (409 `WRAP_RUNNING`) while its wrap pipeline is actively running; refused (503 `LIVENESS_UNKNOWN`) if its prior tmux session's liveness cannot be determined — none of these change anything. On a timed-out or otherwise ambiguous server response, this verb itself calls `launch check` to reconcile before telling you anything, rather than recommending a blind retry. |
+| `tc launch check <project>` | Read-only. Reports whether YOU currently hold launch authority over `<project>` (`operator`, `master`, `delegated-lifecycle`, `session-hierarchy`, or `fleet-coordinator`) and, separately, whether it is actually ready to launch right now (an authorized source can still be not-ready — e.g. already active, an open handoff, a running wrap). When the target has an active session, the answer also carries `activeSession: {sessionId, startedAt}` — non-secret identity evidence for reconciling a prior ambiguous `tc launch` call, which `tc launch`'s own timeout handling already uses. Run this before issuing an `ARMED` receipt. |
+
+The admitting authorities for `tc launch` are exactly: the Operator; the Project Master; a session named in the target's own open control assignment (`#2824`); a session the target's stored `.tangleclaw/session-hierarchy.json` names as its EXACT configured superior with `launch` in `delegatedScope` (`#1578` — a `wrap` or `clear` grant alone never implies this); or a verified Fleet Coordinator for a project inside its own fleet namespace (`#2937`/`#3507`). `kill` is never delegated through any of these paths, whatever `tc launch` or anything else grants.
+
+**Coordinator epoch binding (#2032).** A delegated caller is bound to its OWN rotation epoch, not the target's: if the caller's project has itself rotated (a managed `/clear`/relaunch, `tc rotation`), its delegated launch authority over another project is honored only from the exact replacement thread that rotation bound — a missing, stale, mismatched or forged `x-tangleclaw-engine-thread` is refused (409 `COORDINATOR_EPOCH_MISMATCH`) on both `tc launch` and `tc launch check`, the identical gate `wrap`/`session-command` already enforce. Nothing to configure: `bin/tc` already forwards this header on every call.
+
+**Durable audit receipt (#3716).** Every delegated admission or refusal is recorded as an `activity_log` row (`session.delegated_launch`) naming the verified caller's project id, the target, the authorization basis, the refusal code (if any), and the resulting session/launch identity (if admitted) — never a secret. This is the audit record; the structured HTTP response and the application log line are not substitutes for it.
 
 ## Durable interactive decisions
 
