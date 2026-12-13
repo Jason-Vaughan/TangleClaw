@@ -64,12 +64,16 @@ forever (#3533).** `docs/releases/vX.Y.Z.md` is written inside the release-cut P
 the tag and Release are both confirmed (just published this run, or already there from an earlier,
 partially-completed run — the "healing" case), the workflow's last step runs
 `scripts/release-doc-finalize.js --version X.Y.Z`, which rewrites that one section to name the real
-commit, tag, and Release URL, then commits and pushes the change directly to `main` (fetched fresh
-first, so the commit lands on `main`'s current tip rather than this run's own starting checkout). A
-push that loses the race (`main` moved again in between) fails the step loudly rather than retrying
-or forcing; re-running the workflow (`workflow_dispatch`) once that settles finishes the job. The
-commit touches only the one release doc, never `version.json`, so it cannot re-trigger this same
-workflow. Adoption starts at v6.8.5 — `scripts/release-doc-finalize.js`'s `isAdopted()` leaves any
+commit, tag, and Release URL, then commits to a fresh `docs/finalize-vX.Y.Z-release` branch (cut
+from `main`, fetched fresh first) and opens a `docs_only` PR against `main` — never a direct push
+(#3627; this job's `contents: write` creates the branch and commit, not a push to `main` itself).
+Re-running the step (an idempotent healing path, not a retry-from-scratch) recognizes an already-open
+PR or an already-pushed branch matching the generated content and leaves it alone rather than opening
+a duplicate; a branch/PR whose content has since drifted, or that targets the wrong base or a
+different fork, is refused loudly instead of silently reused. The branch/commit touches only the one
+release doc, never `version.json`, so merging it cannot re-trigger this same workflow. Opening the PR
+itself can fail for a reason this job cannot control — see "The finalize PR can fail to open even
+though the release itself succeeded" below. Adoption starts at v6.8.5 — `scripts/release-doc-finalize.js`'s `isAdopted()` leaves any
 older `docs/releases/*.md` untouched, since those were never written expecting this to happen to
 them. `test/release-workflow.test.js` covers `scripts/release-doc-finalize.js`'s decision logic
 fully offline (both directions of the finalized/pending invariant, idempotence, and the
@@ -90,6 +94,27 @@ partial release, and a tag that arrived from anywhere else still gets its Releas
 a substantive merge; that guidance applies to other projects TangleClaw manages, not to this repo
 (`CLAUDE.md` carries the same exception). A hand-made tag races the workflow, and can pin a commit
 whose `version.json` disagrees with the tag — see "Tag and version must agree" below.
+
+### The finalize PR can fail to open even though the release itself succeeded (#3714)
+
+The finalize step's `gh pr create` can be refused with `GraphQL: GitHub Actions is not permitted
+to create or approve pull requests (createPullRequest)`. This is **not** a problem with this
+workflow's own `permissions:` block — the `release` job already grants `pull-requests: write`, and
+the step's own log names that grant explicitly when this happens, rather than leaving only the raw
+GraphQL error as the signal. The real cause is a separate, repo-wide toggle a workflow's
+`permissions:` block cannot see or override: **Settings → Actions → General → Workflow
+permissions → "Allow GitHub Actions to create and approve pull requests."** With it unchecked,
+every `GITHUB_TOKEN`-authenticated `gh pr create` in this repo is refused, whatever the calling
+workflow declares.
+
+This step still fails the job when it hits this — the finalize PR genuinely did not open, and a
+green run would hide that fact from whoever should go fix it. **The release itself is unaffected**:
+by the time this step runs, the tag and GitHub Release have already published (`needs: [test,
+soak]` and the tag/notes gates upstream of this step all already passed), so a failure here means
+only the docs housekeeping PR, never the actual release. To recover: enable the repo setting above,
+then either re-run this workflow (`workflow_dispatch`, which re-derives and re-attempts the same
+idempotent finalize step safely) or open the PR by hand from the branch the log names
+(`docs/finalize-vX.Y.Z-release` → `main`).
 
 ### The post-commit hook is not the tagger
 

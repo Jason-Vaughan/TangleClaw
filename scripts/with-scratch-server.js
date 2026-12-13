@@ -19,6 +19,29 @@
  *      (`~/Documents/Projects`) — exactly the real directory this exists to
  *      protect.
  *
+ * **CRITICAL (#3666): a scratch server must never bind wide or inherit the
+ * caller's live identity.** `seedConfig` explicitly seeds `bindAllInterfaces:
+ * false` — without it, the config carries `setupComplete: true` (the wizard
+ * is deliberately skipped) and no `bindAllInterfaces` key, a shape
+ * `lib/bind-policy.js#migrateLegacyBind` can only resolve safely by falling
+ * through to `store.hasPriorUse()` answering `false`; that function is
+ * documented to fail toward "used" (by design, to never strand a real remote
+ * operator) on anything short of a clean negative, which reads as a legacy
+ * install in `grace` and makes `server.js` bind `*:PORT` with no password —
+ * observed directly on a real scratch server (#3666). Seeding the key
+ * directly removes the dependency on that heuristic entirely, rather than
+ * relying on it continuing to answer `false` for every future scratch boot.
+ * Separately, `sanitizeEnv` strips every inherited `TANGLECLAW_*` variable
+ * (live launch binding, credentials, paths into the real install) and `TMUX`
+ * (the live fleet's tmux server socket) before the child's env is built, so
+ * a scratch server carries no ambient identity beyond what this file sets
+ * explicitly — notably, an un-isolated `$HOME` would let `server.js`'s own
+ * boot-time `ttydBind.reconcileInstalledJob` resolve the REAL machine's
+ * `~/Library/LaunchAgents/com.tangleclaw.ttyd.plist`, not merely a
+ * read-only concern (confirmed by reading `lib/ttyd-bind.js`'s own
+ * no-installed-plist short-circuit, which only no-ops because this file
+ * now points `$HOME` at an empty, isolated directory).
+ *
  * The server is spawned as a child `node server.js` on an OS-assigned free
  * port (never a hardcoded or `PortHub`-leased one: this is a disposable
  * process that lives for the length of one check, not a standing service),
@@ -111,8 +134,28 @@ function waitForReady(port, timeoutMs, io = {}) {
  */
 function seedConfig(homeDir, projectsDir) {
   fs.mkdirSync(homeDir, { recursive: true });
-  const config = { setupComplete: true, projectsDir };
+  // `bindAllInterfaces: false` is explicit, not left to the legacy-install
+  // migration heuristic (#3666) -- see the module docstring's CRITICAL note.
+  const config = { setupComplete: true, projectsDir, bindAllInterfaces: false };
   fs.writeFileSync(path.join(homeDir, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
+}
+
+/**
+ * A copy of `env` with every `TANGLECLAW_*` variable and `TMUX` removed
+ * (#3666) -- a scratch server must never inherit the caller's live launch
+ * binding, credentials, paths into the real install, or tmux server socket.
+ * Callers re-add exactly the variables the scratch server needs afterward.
+ *
+ * @param {object} env - The environment to sanitize.
+ * @returns {object} A new object; `env` is not mutated.
+ */
+function sanitizeEnv(env) {
+  const out = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key.startsWith('TANGLECLAW_') || key === 'TMUX') continue;
+    out[key] = value;
+  }
+  return out;
 }
 
 /**
@@ -127,11 +170,19 @@ function seedConfig(homeDir, projectsDir) {
 async function withScratchServer(fn, opts = {}) {
   const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-home-'));
   const projectsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-projects-'));
+  // Isolated stand-ins for the child's own OS-level identity (#3666) --
+  // distinct from TANGLECLAW_HOME (lib/tangleclaw-home.js's app-data root)
+  // and from projectsDir above, neither of which touches $HOME-derived
+  // paths like os.homedir() or the live fleet's tmux server socket.
+  const osHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-os-home-'));
+  const tmuxTmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-tmux-'));
   seedConfig(homeDir, projectsDir);
 
   const port = await freePort();
   const env = {
-    ...(opts.env || process.env),
+    ...sanitizeEnv(opts.env || process.env),
+    HOME: osHomeDir,
+    TMUX_TMPDIR: tmuxTmpdir,
     TANGLECLAW_HOME: homeDir,
     TANGLECLAW_PORT: String(port),
     // #3315: lets the child watch for THIS process dying without running
@@ -178,10 +229,12 @@ async function withScratchServer(fn, opts = {}) {
     process.removeListener('exit', onParentExit);
     fs.rmSync(homeDir, { recursive: true, force: true });
     fs.rmSync(projectsDir, { recursive: true, force: true });
+    fs.rmSync(osHomeDir, { recursive: true, force: true });
+    fs.rmSync(tmuxTmpdir, { recursive: true, force: true });
   }
 }
 
-module.exports = { withScratchServer, freePort, waitForReady, seedConfig };
+module.exports = { withScratchServer, freePort, waitForReady, seedConfig, sanitizeEnv };
 
 if (require.main === module) {
   withScratchServer(async ({ baseUrl, homeDir, projectsDir }) => {

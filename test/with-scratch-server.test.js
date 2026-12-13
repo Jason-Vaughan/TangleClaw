@@ -73,16 +73,50 @@ function getJson(url) {
 }
 
 describe('seedConfig', () => {
-  it('writes a config.json naming the isolated projectsDir and setupComplete true', () => {
+  it('writes a config.json naming the isolated projectsDir, setupComplete true, and bindAllInterfaces false (#3666)', () => {
     const homeDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'tc-scratch-seed-test-'));
     try {
       scratch.seedConfig(homeDir, '/some/isolated/projects');
       const written = JSON.parse(fs.readFileSync(path.join(homeDir, 'config.json'), 'utf8'));
       assert.equal(written.projectsDir, '/some/isolated/projects');
       assert.equal(written.setupComplete, true);
+      // #3666: explicit, not left to lib/bind-policy.js's legacy-install
+      // migration heuristic -- a setupComplete:true config with no
+      // bindAllInterfaces key is indistinguishable from a real legacy
+      // install and can resolve to a wide bind depending on store.hasPriorUse()
+      // timing at boot.
+      assert.equal(written.bindAllInterfaces, false);
     } finally {
       fs.rmSync(homeDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('sanitizeEnv (#3666)', () => {
+  it('strips every TANGLECLAW_* variable and TMUX, keeping everything else', () => {
+    const out = scratch.sanitizeEnv({
+      PATH: '/usr/bin',
+      HOME: '/Users/operator',
+      TMUX: '/private/tmp/tmux-501/tc-tcc,1234,0',
+      TANGLECLAW_API: 'http://localhost:3102',
+      TANGLECLAW_PROJECT_ID: 'proj-live',
+      TANGLECLAW_LAUNCH_ID: 'launch-live',
+      TANGLECLAW_BRIDGE_CREDENTIAL: 'super-secret',
+      TANGLECLAW_HOME: '/Users/operator/.tangleclaw'
+    });
+    assert.deepEqual(out, { PATH: '/usr/bin', HOME: '/Users/operator' });
+  });
+
+  it('returns a new object and does not mutate its input', () => {
+    const input = { TMUX: 'x', TANGLECLAW_API: 'y', PATH: '/usr/bin' };
+    const out = scratch.sanitizeEnv(input);
+    assert.notEqual(out, input);
+    assert.deepEqual(input, { TMUX: 'x', TANGLECLAW_API: 'y', PATH: '/usr/bin' });
+  });
+
+  it('is a no-op on an env with neither TMUX nor any TANGLECLAW_* key', () => {
+    const input = { PATH: '/usr/bin', LANG: 'en_US.UTF-8' };
+    assert.deepEqual(scratch.sanitizeEnv(input), input);
   });
 });
 
@@ -131,6 +165,13 @@ describe('withScratchServer: a real isolated server, start to finish', () => {
       // The deciding assertion (#2604): the server's OWN reported config,
       // not just the file this helper wrote, names the isolated directory.
       assert.equal(config.projectsDir, projectsDir, 'the running server must report the isolated projectsDir, proving it actually loaded it');
+      // #3666: the server's OWN bind classification, not just the file this
+      // helper wrote, must read loopback-only -- confirms the explicit
+      // `bindAllInterfaces: false` seed actually took effect at boot, rather
+      // than being overridden by the legacy-install migration heuristic.
+      assert.equal(config.bindAllInterfaces, false, 'the running server must report bindAllInterfaces: false');
+      assert.equal(config.bindState.wide, false, 'the running server must classify its own bind as loopback-only, not wide');
+      assert.equal(config.bindState.grace, false, 'a scratch server must never read as a legacy install in the wide-bind grace state');
       return 'callback-return-value';
     });
     assert.equal(result, 'callback-return-value', 'withScratchServer resolves to the callback\'s own return value');

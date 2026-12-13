@@ -315,6 +315,27 @@ jobs:
             fi
           }
 
+          # #3714: `gh pr create` can fail for a reason neither GITHUB_TOKEN nor
+          # this job's own `permissions:` block (pull-requests: write, already
+          # granted above) controls -- a repo-level toggle (Settings -> Actions
+          # -> General -> "Allow GitHub Actions to create and approve pull
+          # requests") this job can neither read nor change. Naming that
+          # distinction explicitly, rather than letting the raw GraphQL error be
+          # the only signal, is the difference between "read the log, flip one
+          # setting" and assuming this workflow's own permission grant is
+          # missing or wrong when it is not. The release itself (tag + GitHub
+          # Release, published earlier in this same job) is NOT affected --
+          # only this docs-only finalization PR failed to open.
+          explain_pr_create_failure() {
+            local output="$1"
+            local branch="$2"
+            if printf '%s' "$output" | grep -q 'not permitted to create or approve pull requests'; then
+              echo "::error::v$VERSION's release (tag + GitHub Release) already published successfully -- only this docs-only finalization PR could not be opened automatically. GitHub Actions cannot create pull requests in this repository (independent of this workflow's own pull-requests: write grant). Fix: repo Settings -> Actions -> General -> Workflow permissions -> check \"Allow GitHub Actions to create and approve pull requests\", then either re-run this workflow (workflow_dispatch) to open the PR, or open one by hand yourself (base main, head $branch)."
+            else
+              echo "::error::$output"
+            fi
+          }
+
           if git diff --quiet -- "$DOC_PATH"; then
             echo "$DOC_PATH already finalized — nothing to commit."
           else
@@ -347,11 +368,15 @@ jobs:
               if ! verify_release_doc FETCH_HEAD "$EXISTING_FILES" "existing branch $BRANCH"; then
                 exit 1
               fi
-              gh pr create \
+              if ! PR_OUTPUT="$(gh pr create \
                 --base main \
                 --head "$BRANCH" \
                 --title "docs: finalize v$VERSION release state" \
-                --body "Automated release-doc finalization for v$VERSION. This docs_only PR updates only docs/releases/v$VERSION.md after the release is published."
+                --body "Automated release-doc finalization for v$VERSION. This docs_only PR updates only docs/releases/v$VERSION.md after the release is published." 2>&1)"; then
+                explain_pr_create_failure "$PR_OUTPUT" "$BRANCH"
+                exit 1
+              fi
+              printf '%s\n' "$PR_OUTPUT"
               echo "Opened docs_only release finalization PR for v$VERSION from existing branch $BRANCH."
               exit 0
             fi
@@ -364,10 +389,14 @@ jobs:
               echo "::error::could not push $BRANCH; check whether another finalize run created it. No changes were pushed to main."
               exit 1
             fi
-            gh pr create \
+            if ! PR_OUTPUT="$(gh pr create \
               --base main \
               --head "$BRANCH" \
               --title "docs: finalize v$VERSION release state" \
-              --body "Automated release-doc finalization for v$VERSION. This docs_only PR updates only docs/releases/v$VERSION.md after the release is published."
+              --body "Automated release-doc finalization for v$VERSION. This docs_only PR updates only docs/releases/v$VERSION.md after the release is published." 2>&1)"; then
+              explain_pr_create_failure "$PR_OUTPUT" "$BRANCH"
+              exit 1
+            fi
+            printf '%s\n' "$PR_OUTPUT"
             echo "Opened docs_only release finalization PR for v$VERSION from $BRANCH."
           fi

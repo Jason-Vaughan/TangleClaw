@@ -308,6 +308,60 @@ describe('release.yml finalizes the release doc after publish (#3533)', () => {
   });
 });
 
+// #3714 — `gh pr create` here can fail for a reason neither GITHUB_TOKEN nor
+// this job's own `permissions:` block controls (a repo-level Actions setting),
+// independent of the workflow's own pull-requests: write grant (already
+// asserted present above). The failure must still fail the job -- the
+// finalize PR genuinely did not open -- but name the real remedy instead of
+// surfacing only the raw GraphQL error.
+describe('release.yml explains a repo-setting-blocked finalize PR instead of just failing red (#3714)', () => {
+  const FINALIZE = 'Finalize the release doc\'s "Release state" section';
+
+  it('defines one shared helper, called from both gh pr create call sites, that still exits 1', () => {
+    const body = step(FINALIZE);
+    const helperMatches = [...body.matchAll(/explain_pr_create_failure\(\)\s*\{/g)];
+    assert.equal(helperMatches.length, 1, 'exactly one helper definition, not duplicated per call site');
+    const callMatches = [...body.matchAll(/explain_pr_create_failure "\$PR_OUTPUT" "\$BRANCH"/g)];
+    assert.equal(callMatches.length, 2, 'called from both the existing-branch and the fresh-branch gh pr create sites');
+    // Every call site still exits 1 after routing through the helper -- a
+    // repo setting blocking the real PR creation must never read as success.
+    for (const call of callMatches) {
+      const after = body.slice(call.index, call.index + 200);
+      assert.match(after, /\n\s*exit 1\b/, 'the helper call is immediately followed by exit 1');
+    }
+  });
+
+  it('names the actual cause and the operator-only remedy, distinct from a generic token/permission error', () => {
+    const body = step(FINALIZE);
+    assert.match(body, /not permitted to create or approve pull requests/, 'detects the exact known GraphQL error text');
+    assert.match(body, /independent of this workflow's own pull-requests: write grant/, 'explicitly rules out "the workflow permission is missing", since it is already granted');
+    assert.match(body, /Allow GitHub Actions to create and approve pull requests/, 'names the exact repo Settings toggle, not just "check your permissions"');
+    assert.match(body, /workflow_dispatch/, 'tells the reader how to retry once the setting is fixed');
+    assert.match(body, /release \(tag \+ GitHub Release\) already published successfully/, 'makes clear the real release is unaffected -- only the docs finalize PR failed');
+  });
+
+  it('falls back to echoing the raw gh output for any OTHER gh pr create failure', () => {
+    const body = step(FINALIZE);
+    // The helper's else branch is the generic fallback -- not swallowed, not
+    // replaced by a message that would misattribute an unrelated failure to
+    // the repo setting.
+    const helperStart = body.indexOf('explain_pr_create_failure() {');
+    const helperEnd = body.indexOf('\n          }', helperStart);
+    const helperBody = body.slice(helperStart, helperEnd);
+    assert.match(helperBody, /else\s*\n\s*echo "::error::\$output"/);
+  });
+
+  it('both gh pr create calls capture combined stdout+stderr and still print it on success', () => {
+    const body = step(FINALIZE);
+    const createCalls = [...body.matchAll(/PR_OUTPUT="\$\(gh pr create \\/g)];
+    assert.equal(createCalls.length, 2, 'both call sites capture gh pr create\'s own output');
+    const redirectCalls = [...body.matchAll(/\.md after the release is published\." 2>&1\)"; then/g)];
+    assert.equal(redirectCalls.length, 2, 'both captures redirect stderr into the same captured output the helper inspects');
+    const printCalls = [...body.matchAll(/printf '%s\\n' "\$PR_OUTPUT"/g)];
+    assert.equal(printCalls.length, 2, 'the captured output is still surfaced in the log on success, not silently discarded, at both call sites');
+  });
+});
+
 describe('scripts/release-doc-finalize.js — pure decision logic (offline, no network)', () => {
   const finalize = require('../scripts/release-doc-finalize');
 
