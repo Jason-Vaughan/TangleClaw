@@ -70,18 +70,20 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
   describe('with a fake browser window', () => {
     let fetchCalls;
     let resolveFetch;
+    let liveFeedNodes;
 
     beforeEach(() => {
       fetchCalls = [];
-      const scriptEls = [];
+      liveFeedNodes = [];
       const fakeDocument = {
-        createElement: () => {
-          const el = { setAttribute() {}, src: null };
-          scriptEls.push(el);
-          return el;
-        },
+        createElement: () => ({ setAttribute() {}, src: null }),
         head: { appendChild: () => {} },
-        body: { appendChild: () => {} }
+        body: { appendChild: () => {} },
+        // #3732 PRR-A Round 1 BLOCKING 1: a test seeds `liveFeedNodes` with a
+        // fake node (an object with a settable `outerHTML`) to simulate "a
+        // live-feed section is already attached to the real page" before the
+        // background fetch resolves.
+        querySelectorAll: (selector) => (selector === '.sprint-roadmap-live-feed' ? liveFeedNodes : [])
       };
       const fakeFetch = (url) => {
         fetchCalls.push(url);
@@ -141,6 +143,33 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
       await flush();
       const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
       assert.ok(html.includes('older items may be missing'));
+    });
+
+    it('repaints an already-attached live-feed section in place once the fetch resolves (#3732 PRR-A BLOCKING 1)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      const attachedNode = { outerHTML: '<section class="sprint-roadmap-live-feed">stale placeholder</section>' };
+      liveFeedNodes.push(attachedNode);
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+      await flush();
+      // The open tab's own already-attached node was repainted directly --
+      // never needed a second call to renderReleaseRoadmap to pick it up.
+      assert.ok(attachedNode.outerHTML.includes('data-pill-state="open"'));
+      assert.ok(!attachedNode.outerHTML.includes('stale placeholder'));
+    });
+
+    it('does nothing to the DOM when no live-feed section is attached yet (cold first load)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      // liveFeedNodes stays empty -- nothing attached yet, same as a real
+      // page before its first render ever painted this section at all.
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+      await flush();
+      assert.deepEqual(liveFeedNodes, []);
     });
 
     it('appends the same live-feed section to the Sprint & Cars board once resolved', async () => {

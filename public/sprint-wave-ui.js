@@ -60,6 +60,44 @@
   let _roadmapFeedInflight = false;
 
   /**
+   * Repaint whichever live-feed section is CURRENTLY attached to the real
+   * page (#3732 PRR-A Round 1 BLOCKING 1): a background fetch resolving
+   * while the Roadmap/Sprint & Cars tab is still open must update that
+   * open tab directly, not only whatever the NEXT unrelated re-render
+   * happens to pick up -- #3631's own "update live on poll/refresh"
+   * criterion means the tab the operator is already looking at, not just a
+   * future one. Replaces ONLY the `<section class="sprint-roadmap-live-
+   * feed">` element's own `outerHTML` -- everything outside it (the car
+   * table, the gate matrix, the panel's own scroll container) is untouched,
+   * so no existing listener or scroll position anywhere else is affected,
+   * and nothing inside this section has a listener of its own to lose (its
+   * only interactive content is plain anchor links). A cold first load has
+   * no such section yet to find (the panel showed no live-feed content at
+   * all until the first fetch ever resolved), so this is a no-op then, the
+   * same as every other lazy-loaded panel in this codebase on its own
+   * first visit -- resolving it still requires one real re-render, same as
+   * before #3732's R3/R4.
+   * @returns {void}
+   */
+  function _repaintLiveFeedSectionsInPlace() {
+    if (!global || typeof global.document === 'undefined') return;
+    const doc = global.document;
+    if (typeof doc.querySelectorAll !== 'function') return;
+    let nodes;
+    try {
+      nodes = doc.querySelectorAll('.sprint-roadmap-live-feed');
+    } catch { // prawduct:allow prawduct/broad-except -- a test harness's DOM stand-in that doesn't support this selector just skips the repaint
+      return;
+    }
+    if (!nodes || !nodes.length) return;
+    const html = _roadmapRenderLiveFeedSection();
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (node && 'outerHTML' in node) node.outerHTML = html;
+    }
+  }
+
+  /**
    * Refresh the cached live roadmap feed in the background (#3665), at most
    * once per {@link ROADMAP_FEED_REFRESH_MS}. Never throws and is never
    * awaited by any caller -- {@link renderReleaseRoadmap} always returns
@@ -79,7 +117,10 @@
         // #3732 PRR-B Round 1 WARNING 1: carries `stale` through to the
         // client cache -- a rate-limited/offline response is marked
         // Cached, not Live, by {@link _roadmapRenderLiveFeedSection} below.
-        if (body && body.ok && body.feed) _roadmapFeedCache = { doc: body.feed, stale: Boolean(body.stale), fetchedAt: Date.now() };
+        if (body && body.ok && body.feed) {
+          _roadmapFeedCache = { doc: body.feed, stale: Boolean(body.stale), fetchedAt: Date.now() };
+          _repaintLiveFeedSectionsInPlace();
+        }
       })
       .catch(() => { /* prawduct:allow prawduct/broad-except -- a failed background refresh leaves whatever is already cached (or nothing) untouched */ })
       .then(() => { _roadmapFeedInflight = false; });
