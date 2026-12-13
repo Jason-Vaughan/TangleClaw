@@ -262,6 +262,48 @@ describe('ensureCodexFolderTrust', () => {
     }
   });
 
+  it('writes nothing to TOML that defines anything twice: duplicate keys, repeated headers, and their aliases (PRR-A R2 BLOCKING 1)', () => {
+    const invalid = {
+      'duplicate key': 'model = "a"\nmodel = "b"\n',
+      'duplicate key, quoted alias': 'model = "a"\n"model" = "b"\n',
+      'duplicate key, escaped alias': 'ab = 1\n"a\\u0062" = 2\n',
+      'duplicate key in a table': '[profile]\na = 1\na = 2\n',
+      'repeated [table] header': '[profile]\na = 1\n[profile]\nb = 2\n',
+      'repeated header, quoted alias': "[profile]\n['profile']\n",
+      'header over a dotted-key table': 'a.b = 1\n[a]\n',
+      'dotted key into a value': 'a = 1\na.b = 2\n',
+      'dotted key into an explicit table': '[a.b]\nx = 1\n[a]\nb.y = 2\n',
+      'header under a value': 'a = 1\n[a.b]\n',
+      '[[array]] over a table': '[a]\n[[a]]\n',
+      'table over an [[array]]': '[[a]]\n[a]\n',
+      'duplicate key in an inline table': 't = { x = 1, x = 2 }\n',
+      'projects as a value': 'projects = 1\n',
+      'projects as an array of tables': '[[projects]]\nx = 1\n',
+      'projects made by dotted keys': 'projects.x = 1\n'
+    };
+    for (const [label, text] of Object.entries(invalid)) {
+      write(text);
+      const r = folderTrust.ensureCodexFolderTrust(project, deps());
+      assert.deepEqual({ written: r.written, reason: r.reason }, { written: false, reason: 'unexpected-shape' }, label);
+      assert.equal(fs.readFileSync(file(), 'utf8'), text, `${label}: untouched`);
+    }
+  });
+
+  it('still accepts what TOML allows: [[array]] elements redefining their sub-tables, an implicit table made explicit, dotted keys, and an existing [projects] table', () => {
+    const valid = {
+      '[[array]] elements': '[[p]]\nname = "a"\n[p.sub]\nx = 1\n[[p]]\nname = "b"\n[p.sub]\nx = 2\n',
+      'implicit then explicit': '[a.b]\nx = 1\n[a]\ny = 2\n',
+      'dotted keys in a table': '[a]\nb.c = 1\nb.d = 2\nd.e = 3\n',
+      '[projects] with inline entries': '[projects]\n"/x" = { trust_level = "trusted" }\n',
+      'other projects tables': '[projects."/Users/x"]\ntrust_level = "trusted"\n[projects."/Users/y"]\ntrust_level = "untrusted"\n'
+    };
+    for (const [label, text] of Object.entries(valid)) {
+      write(text);
+      assert.equal(folderTrust.ensureCodexFolderTrust(project, deps()).written, true, label);
+      assert.ok(fs.readFileSync(file(), 'utf8').endsWith(`[projects."${project}"]\ntrust_level = "trusted"\n`), label);
+    }
+  });
+
   it('accepts the TOML Codex writes: comments, headers, every string kind, numbers, dates, multi-line arrays and inline tables', () => {
     const text = [
       '# Codex config', 'model = "gpt-5.6-sol"  # trailing comment', "approval = 'on-request'", 'n = 1_000', 'f = -3.5e2', 'h = 0xff', 'ok = true',
