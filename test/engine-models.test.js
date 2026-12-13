@@ -480,6 +480,8 @@ describe('#2188 engine-models', () => {
       assert.deepEqual(models.selectionState(codex), { state: 'ok' });
       assert.deepEqual(codex.models.offered, ['gpt-5.6-sol', 'gpt-6-luna']);
       assert.equal(codex.models.flag, '--model');
+      assert.equal(codex.defaults.standard, 'gpt-5.6-sol', '#3672 standard lanes use the quota-conscious default');
+      assert.ok(codex.models.offered.includes('gpt-6-luna'), 'gpt-6-luna remains available for explicit opt-in');
     });
 
     it('Antigravity offers its live agy-models-cli roster, confirmable only via the async entry points (#3440)', () => {

@@ -90,6 +90,23 @@
     "gemini-pro-orchestrator-argon": { "retiredOn": "2026-12-01", "replaceWith": "gemini-4-neon-high" }
   },
   "capabilities": {
+    "startupDialogs": [
+      {
+        "code": "trust_required",
+        "label": "folder trust dialog",
+        "markers": [
+          "Do you trust the contents of this project?",
+          "Yes, I trust this folder",
+          "No, exit"
+        ],
+        "acceptKeys": ["Enter"],
+        "meaning": "Antigravity CLI is asking whether to trust this project before it reads, edits, or executes files. Open the session and answer it in the pane unless this project's Trust this folder setting is enabled.",
+        "evidence": {
+          "verifiedOn": "2026-12-13",
+          "source": "Live agy 1.5.30 boot in a fresh throwaway git repository on this machine: after `Accessing workspace`, it displayed `Do you trust the contents of this project?`, the selected row `> Yes, I trust this folder`, `No, exit`, and `↑/↓ Navigate · enter Confirm`. The cursor starts on Yes, so Enter alone is the measured acceptance sequence. This install's native `~/.gemini/trustedFolders.json` maps absolute folder paths to `TRUST_FOLDER`. Declaring the dialog also makes the launch boot watch wait for the stable measured `>` composer before the launch kickoff runs, covering the reported pane that stayed idle until a manual `ok` turn."
+        }
+      }
+    ],
     "launchSequence": { "supported": true },
     "supportsSlashCommands": false,
     "supportsPrimePrompt": true,

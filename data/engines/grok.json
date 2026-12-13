@@ -67,6 +67,23 @@
   },
   "migrations": {},
   "capabilities": {
+    "startupDialogs": [
+      {
+        "code": "trust_required",
+        "label": "folder trust dialog",
+        "markers": [
+          "Do you trust the contents of this directory?",
+          "Yes, proceed",
+          "No, quit"
+        ],
+        "acceptKeys": ["y"],
+        "meaning": "Grok Build is asking whether to trust this folder before loading its project content. Open the session and answer it in the pane unless this project's Trust this folder setting is enabled.",
+        "evidence": {
+          "verifiedOn": "2026-12-13",
+          "source": "grok 1.0.112 (87734434fd21), inspected on this machine: the bundled prompt text is `Do you trust the contents of this directory?`, with `y Yes, proceed`, `n No, quit`, and the footer `Enter or y to trust · n or Esc to quit`. The single raw `y` is the narrow acceptance key: it does not depend on which row is selected and needs no trailing Enter. The same binary names `~/.grok/trusted_folders.toml` as its durable folder-trust store."
+        }
+      }
+    ],
     "launchSequence": { "supported": true },
     "supportsSlashCommands": true,
     "supportsPrimePrompt": true,

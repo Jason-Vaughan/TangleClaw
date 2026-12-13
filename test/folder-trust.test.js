@@ -39,6 +39,14 @@ describe('store locations', () => {
     assert.equal(folderTrust.codexConfigPath(deps()), path.join(home, '.codex', 'config.toml'));
     assert.equal(folderTrust.codexConfigPath(deps({ env: { CODEX_HOME: '/x/codex' } })), '/x/codex/config.toml');
   });
+
+  it('reads Grok folder trust at ~/.grok/trusted_folders.toml', () => {
+    assert.equal(folderTrust.grokTrustPath(deps()), path.join(home, '.grok', 'trusted_folders.toml'));
+  });
+
+  it('reads Antigravity folder trust at ~/.gemini/trustedFolders.json', () => {
+    assert.equal(folderTrust.antigravityTrustPath(deps()), path.join(home, '.gemini', 'trustedFolders.json'));
+  });
 });
 
 describe('ensureClaudeFolderTrust', () => {
@@ -434,6 +442,99 @@ describe('ensureCodexFolderTrust', () => {
   });
 });
 
+describe('ensureAntigravityFolderTrust', () => {
+  const file = () => path.join(home, '.gemini', 'trustedFolders.json');
+  const write = (value, trailing = '\n') => {
+    fs.mkdirSync(path.dirname(file()), { recursive: true });
+    fs.writeFileSync(file(), JSON.stringify(value, null, 2) + trailing);
+  };
+
+  it('creates the trust-only store and preserves unrelated entries when appending', () => {
+    assert.equal(folderTrust.ensureAntigravityFolderTrust(project, deps()).written, true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file(), 'utf8')), { [project]: 'TRUST_FOLDER' });
+    assert.equal(fs.statSync(file()).mode & 0o777, 0o600);
+    fs.rmSync(file());
+    write({ '/other': 'TRUST_FOLDER', setting: 'kept' });
+    assert.equal(folderTrust.ensureAntigravityFolderTrust(project, deps()).written, true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file(), 'utf8')), { '/other': 'TRUST_FOLDER', setting: 'kept', [project]: 'TRUST_FOLDER' });
+  });
+
+  it('never overrides an existing decision and preserves its bytes', () => {
+    for (const decision of ['TRUST_FOLDER', 'DO_NOT_TRUST', false, null]) {
+      write({ [project]: decision }, '');
+      const before = fs.readFileSync(file(), 'utf8');
+      assert.equal(folderTrust.ensureAntigravityFolderTrust(project, deps()).reason, 'entry-exists');
+      assert.equal(fs.readFileSync(file(), 'utf8'), before);
+    }
+  });
+
+  it('refuses malformed or non-object JSON without changing it', () => {
+    for (const text of ['{ bad', '[]', 'null']) {
+      fs.mkdirSync(path.dirname(file()), { recursive: true });
+      fs.writeFileSync(file(), text);
+      const r = folderTrust.ensureAntigravityFolderTrust(project, deps());
+      assert.equal(r.reason, text === '{ bad' ? 'unparseable' : 'unexpected-shape');
+      assert.equal(fs.readFileSync(file(), 'utf8'), text);
+    }
+  });
+});
+
+describe('ensureGrokFolderTrust', () => {
+  const file = () => path.join(home, '.grok', 'trusted_folders.toml');
+  const write = (text) => {
+    fs.mkdirSync(path.dirname(file()), { recursive: true });
+    fs.writeFileSync(file(), text);
+  };
+
+  it('atomically creates the trust-only store with owner-only permissions', () => {
+    const r = folderTrust.ensureGrokFolderTrust(project, deps());
+    assert.deepEqual({ ...r }, { written: true, reason: 'seeded', store: file() });
+    assert.equal(fs.readFileSync(file(), 'utf8'), `[folders."${project}"]\ntrusted = true\n`);
+    assert.equal(fs.statSync(file()).mode & 0o777, 0o600);
+    assert.deepEqual(fs.readdirSync(path.dirname(file())).filter((n) => n.includes('.tangleclaw-')), []);
+  });
+
+  it('appends a new resolved folder while preserving every existing byte', () => {
+    const before = '[folders."/other"]\ntrusted = true\ndecided_at = 1795982811\n';
+    write(before);
+    assert.equal(folderTrust.ensureGrokFolderTrust(project, deps()).written, true);
+    assert.equal(fs.readFileSync(file(), 'utf8'), `${before}\n[folders."${project}"]\ntrusted = true\n`);
+  });
+
+  it('never changes an existing decision for the folder, including explicit false', () => {
+    for (const trusted of ['true', 'false']) {
+      const before = `[folders."${project}"]\ntrusted = ${trusted}\n`;
+      write(before);
+      const r = folderTrust.ensureGrokFolderTrust(project, deps());
+      assert.deepEqual({ written: r.written, reason: r.reason }, { written: false, reason: 'entry-exists' });
+      assert.equal(fs.readFileSync(file(), 'utf8'), before);
+    }
+  });
+
+  it('refuses malformed TOML and unsupported path characters without changing the store', () => {
+    write('broken = [\n');
+    assert.equal(folderTrust.ensureGrokFolderTrust(project, deps()).reason, 'unexpected-shape');
+    assert.equal(fs.readFileSync(file(), 'utf8'), 'broken = [\n');
+    const odd = path.join(project, 'line\nbreak');
+    fs.mkdirSync(odd);
+    assert.equal(folderTrust.ensureGrokFolderTrust(odd, deps()).reason, 'unsupported-path');
+  });
+
+  it('does not replace a store that appears while a first entry is prepared', () => {
+    const appearing = '[folders."/engine-won"]\ntrusted = false\n';
+    const racing = deps({
+      link: (tmp, target) => {
+        fs.writeFileSync(target, appearing);
+        fs.linkSync(tmp, target);
+      }
+    });
+    const r = folderTrust.ensureGrokFolderTrust(project, racing);
+    assert.deepEqual({ written: r.written, reason: r.reason }, { written: false, reason: 'store-appeared' });
+    assert.equal(fs.readFileSync(file(), 'utf8'), appearing);
+    assert.deepEqual(fs.readdirSync(path.dirname(file())).filter((n) => n.endsWith('.tmp') || n.endsWith('.tangleclaw-lock')), []);
+  });
+});
+
 describe('test isolation: no test can write the real stores of the machine running it (PRR-A/PRR-B R1 BLOCKING 2)', () => {
   const underTest = { NODE_TEST_CONTEXT: 'child-v8' };
 
@@ -442,7 +543,9 @@ describe('test isolation: no test can write the real stores of the machine runni
     try {
       const seams = { testEnv: underTest, realHome: () => fakeHome };
       assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(fakeHome, '.claude.json'), seams), true, 'a store inside the real home');
-      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(fakeHome, '.codex', 'config.toml'), seams), true, 'nested inside it');
+      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(fakeHome, '.codex', 'config.toml'), seams), true, 'Codex nested inside it');
+      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(fakeHome, '.grok', 'trusted_folders.toml'), seams), true, 'Grok nested inside it');
+      assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(fakeHome, '.gemini', 'trustedFolders.json'), seams), true, 'Antigravity nested inside it');
       assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(home, '.claude.json'), seams), false, 'a private test home');
       assert.equal(folderTrust.refusesHostStoreUnderTest(path.join(fakeHome, '.claude.json'), { testEnv: {}, realHome: () => fakeHome }), false,
         'a real launch, outside the test runner, is never refused');
@@ -466,6 +569,8 @@ describe('test isolation: no test can write the real stores of the machine runni
     for (const extra of [{ env: {} }, {}, { env: { CLAUDE_CONFIG_DIR: os.homedir(), CODEX_HOME: path.join(os.homedir(), '.codex') } }]) {
       assert.equal(folderTrust.ensureClaudeFolderTrust(project, { ...spy, ...extra }).reason, 'test-isolation', JSON.stringify(extra));
       assert.equal(folderTrust.ensureCodexFolderTrust(project, { ...spy, ...extra }).reason, 'test-isolation', JSON.stringify(extra));
+      assert.equal(folderTrust.ensureGrokFolderTrust(project, { ...spy, ...extra }).reason, 'test-isolation', JSON.stringify(extra));
+      assert.equal(folderTrust.ensureAntigravityFolderTrust(project, { ...spy, ...extra }).reason, 'test-isolation', JSON.stringify(extra));
     }
     assert.equal(touched, false, 'nothing was read, locked or written');
   });
@@ -477,9 +582,9 @@ describe('test isolation: no test can write the real stores of the machine runni
 });
 
 describe('ensureFolderTrust', () => {
-  it('writes for Claude and Codex only; any other engine is left to its own dialog', () => {
-    assert.deepEqual(Object.keys(folderTrust.WRITERS).sort(), ['claude', 'codex']);
-    for (const engine of ['antigravity', 'gemini', 'grok', 'aider', '__proto__', 'constructor']) {
+  it('writes for Antigravity, Claude, Codex and Grok; any other engine is left to its own dialog', () => {
+    assert.deepEqual(Object.keys(folderTrust.WRITERS).sort(), ['antigravity', 'claude', 'codex', 'grok']);
+    for (const engine of ['gemini', 'aider', '__proto__', 'constructor']) {
       assert.deepEqual({ ...folderTrust.ensureFolderTrust(engine, project, deps()) }, { written: false, reason: 'no-writer', store: null }, engine);
     }
     fs.writeFileSync(path.join(home, '.claude.json'), '{}');
