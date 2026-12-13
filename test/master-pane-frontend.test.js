@@ -540,11 +540,16 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
       assert.doesNotMatch(fn, /frame\.src\s*=/, 'must not re-point #masterFrame — attachMasterFrame owns that');
     });
 
-    it('sendMasterChatMessage appends the user turn and routes it to the terminal, not a new server route', () => {
+    it('sendMasterChatMessage appends the user turn and routes delivery through POST /api/master/command (#3696)', () => {
       assert.match(masterSection, /async function sendMasterChatMessage\(\)/);
       assert.match(masterSection, /appendMasterChatTurn\('user', text\)/);
-      assert.match(masterSection, /term\.paste\(`\$\{text\}\\r`\)/);
-      assert.match(masterSection, /term\.input\(`\$\{text\}\\r`\)/);
+      // The term.paste(`${text}\r`)/term.input hack is gone — it sent `\r`
+      // inside bracketed paste, which several engine TUIs read as a
+      // newline rather than Submit, so typed messages never went in.
+      assert.doesNotMatch(masterSection, /term\.paste\(`\$\{text\}\\r`\)/);
+      assert.doesNotMatch(masterSection, /term\.input\(`\$\{text\}\\r`\)/);
+      assert.match(masterSection, /api\('\/api\/master\/command', \{/);
+      assert.match(masterSection, /body: JSON\.stringify\(\{ command: text \}\)/);
     });
 
     it('Enter sends (without Shift); the attach button delegates to the shared bar\'s upload input', () => {
@@ -713,7 +718,20 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         const { doc, ids } = makeDocument(['masterPanel', 'masterFrame', 'masterUtilitySeatsRow', 'masterAttachmentStrip']);
         withStyleAndInsertBeforeStub(doc, ids);
         ids.masterFrame.contentWindow = frameTerm ? { term: frameTerm } : {};
-        const sandbox = new Function('document', `
+        // #3696: delivery goes through POST /api/master/command now, not
+        // term.paste/term.input directly. This fake records into the SAME
+        // term.pasted array (Enter-suffixed with '\r') the pre-#3696
+        // assertions below already use, since the server's tmux send-keys +
+        // separate Enter is functionally the same "text, then Enter"
+        // delivery those assertions describe.
+        const api = async (url, opts) => {
+          if (url !== '/api/master/command') return null;
+          const body = JSON.parse(opts.body);
+          if (frameTerm) frameTerm.pasted.push(`${body.command}\r`);
+          return { ok: true };
+        };
+        api.lastError = null;
+        const sandbox = new Function('document', 'api', `
           ${liftDeclaration(js, 'function appendMasterChatTurn(')}
           ${liftDeclaration(js, 'function readMasterTerminalSnapshot(')}
           let _masterSendQueue = [];
@@ -748,11 +766,11 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
           ${liftDeclaration(js, 'function _isMasterChromeLine(')}
           ${liftDeclaration(js, 'function _partitionMasterTerminalDelta(')}
           ${liftDeclaration(js, 'function syncMasterAssistantTurnsFromTerminal(')}
-          ${liftDeclaration(js, 'function _dispatchNextQueuedMasterSend(')}
+          ${liftDeclaration(js, 'async function _dispatchNextQueuedMasterSend(')}
           ${liftDeclaration(js, 'async function sendMasterChatMessage(')}
           ${liftDeclaration(js, 'function addMasterChatWorkspace(')}
           return { addMasterChatWorkspace, sendMasterChatMessage };
-        `)(doc);
+        `)(doc, api);
         sandbox.addMasterChatWorkspace();
         return { doc, ids, sandbox };
       }
@@ -1265,8 +1283,13 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         // copy of the ORIGINAL row.
         term.setLines(['$ first', 'first-reply', '$']);
         term.fireWrite();
+        // Retirement itself is still synchronous (the positional idle check
+        // inside this very fireWrite() call); #3696 only made the NEXT
+        // turn's actual dispatch asynchronous (an awaited POST /api/master/
+        // command), so it lands a tick later rather than within this call.
+        await new Promise((r) => setTimeout(r, 0));
         assert.deepEqual(term.pasted, ['first\r', 'second\r'],
-          'retires on this VERY sync call -- the multiset delta consuming the trailing "$" must not hide it from the positional check');
+          'retires on this sync call -- the multiset delta consuming the trailing "$" must not hide it from the positional check');
 
         const stream = doc.getElementById('masterChatStream');
         const assistantTurns = stream.childNodes.filter((li) => li.classList.contains('is-assistant'));

@@ -1838,8 +1838,13 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   flex-direction: column;
 }
 .modal-content.global-settings-modal > .modal-title,
-.modal-content.global-settings-modal > .modal-actions {
+.modal-content.global-settings-modal > .modal-actions,
+.modal-content.global-settings-modal > .gs-search-empty-state {
   flex-shrink: 0;
+}
+.gs-search-empty-state {
+  padding: 8px 0;
+  text-align: center;
 }
 .gs-workspace-header {
   display: flex;

@@ -6624,9 +6624,7 @@ async function _loadEngineInventorySection() {
       <select class="form-select" id="gsEngineInventorySelect">${tcEngineInventoryOptions(rows, selectedId, esc)}</select>
     </div>
     <div id="gsEngineInventoryBody">${renderEngineInventorySummary(rows[0])}</div>
-    <div class="form-group" id="gsEngineModelEffortPanel"></div>
-    <div class="form-group" id="gsAdvisorQuickConfigCard"></div>
-    <div class="form-group" id="gsAdvisorPolicyCard"></div>`;
+    <div class="form-group" id="gsEngineModelEffortPanel"></div>`;
 
   // `.onchange`, not `addEventListener`: this container's own innerHTML
   // reset above already gives every open a fresh node under the current
@@ -7573,8 +7571,8 @@ function openGlobalSettings() {
     </div>
 
     <div class="gs-section-label">Advisor (Morpheus 🕶️) Defaults</div>
-    <div class="form-group" id="gsAdvisorQuickConfigCard"></div>
-    <div class="form-group" id="gsAdvisorPolicyCard"></div>
+    <div class="form-group" id="gsAdvisorQuickConfigCard"><div class="form-hint">Loading…</div></div>
+    <div class="form-group" id="gsAdvisorPolicyCard"><div class="form-hint">Loading…</div></div>
 
     <div class="gs-section-label">Engine Inventory</div>
     <div class="form-group">
@@ -7819,6 +7817,7 @@ function _gsShowCategory(category) {
   gsActiveCategory = cat;
   const search = document.getElementById('gsSearchFilter');
   if (search) search.value = ''; // switching category clears an active search so the two controls never fight over what's on screen
+  _gsSetSearchEmptyState(false); // #3664: a direct rail click always leaves search mode, empty-state included
   document.querySelectorAll('.gs-category-section').forEach((section) => {
     section.hidden = section.getAttribute('data-gs-category') !== cat;
   });
@@ -7853,17 +7852,63 @@ function _gsWireCategoryRail() {
 }
 
 /**
+ * Show or hide the "No matching settings" empty state (#3664) — the search
+ * box's own feedback for a query that matched nothing, so a zero-match
+ * query is never indistinguishable from a render failure.
+ * @param {boolean} show
+ */
+function _gsSetSearchEmptyState(show) {
+  const el = document.getElementById('gsSearchEmptyState');
+  if (el) el.hidden = !show;
+}
+
+/**
  * A non-empty query searches every category at once (#3319): each
  * `.form-group` whose own text matches stays visible, every other one
  * hides, and a category section with at least one visible match reveals
  * itself regardless of the rail's own current selection — so finding a
  * setting never first requires guessing which category it lives in. An
  * empty query reverts to the plain single-category view the rail controls.
+ *
+ * #3664: a query matching a CATEGORY's own rail label (e.g. "backup"
+ * against "Backups & Maintenance") is checked first and, if found, wins
+ * outright — showing only that one category and marking its rail item
+ * active, exactly as clicking it would. Searching a section TITLE is how
+ * an operator actually tries to navigate ("take me to Engines & Quotas"),
+ * and the plain per-field scan below has no concept of a title at all: it
+ * only ever matches `.form-group` text, so a query that is itself a
+ * category's name but happens to also appear in an unrelated field's
+ * prose elsewhere (`backup` inside Bridge & Notifications' own hint text)
+ * would otherwise reveal that unrelated category too, with every rail
+ * highlight removed (see below) and nothing to show which one the
+ * operator actually meant. Deliberately does NOT call {@link
+ * _gsShowCategory}: that clears the search box itself, which would wipe
+ * out the very query the operator is still typing.
  * @param {string} query
  */
 function _gsApplySearchFilter(query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) { _gsShowCategory(gsActiveCategory); return; }
+
+  const railItems = Array.from(document.querySelectorAll('.gs-category-rail-item'));
+  const titleMatch = railItems.find((item) => String(item.textContent || '').toLowerCase().includes(q));
+  if (titleMatch) {
+    const cat = titleMatch.getAttribute('data-gs-category');
+    gsActiveCategory = cat;
+    document.querySelectorAll('.gs-category-section').forEach((section) => {
+      section.hidden = section.getAttribute('data-gs-category') !== cat;
+      section.querySelectorAll('.form-group').forEach((group) => { group.hidden = false; });
+    });
+    railItems.forEach((item) => {
+      const isActive = item === titleMatch;
+      item.classList.toggle('is-active', isActive);
+      item.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+    _gsSetSearchEmptyState(false);
+    return;
+  }
+
+  let anyMatchAtAll = false;
   document.querySelectorAll('.gs-category-section').forEach((section) => {
     let anyMatch = false;
     section.querySelectorAll('.form-group').forEach((group) => {
@@ -7872,11 +7917,13 @@ function _gsApplySearchFilter(query) {
       if (matches) anyMatch = true;
     });
     section.hidden = !anyMatch;
+    if (anyMatch) anyMatchAtAll = true;
   });
-  document.querySelectorAll('.gs-category-rail-item').forEach((item) => {
+  railItems.forEach((item) => {
     item.classList.remove('is-active');
     item.setAttribute('aria-pressed', 'false');
   });
+  _gsSetSearchEmptyState(!anyMatchAtAll);
 }
 
 /** Input wiring for the search box (#3319), wired exactly once — same reason and same place as `_gsWireCategoryRail`. */
@@ -9780,6 +9827,7 @@ async function relaunchMaster() {
     }
     setMasterStatus('live', 'Admin-PM session relaunched');
     if (masterBar) masterBar.loadAccess();
+    reattachMasterFrame();
   } catch (err) {
     // A thrown rejection (rather than api()'s own resolved-null failure
     // shape) still must not leave the retry latch stuck closed (#3540).
@@ -9831,6 +9879,30 @@ function attachMasterFrame() {
   window.tcWireTerminalFrame(window, frame,
     () => (state.config && state.config.theme) || 'dark');
   frame.src = '/terminal/?arg=tangleclaw-master';
+}
+
+/**
+ * Force a fresh ttyd connection into `#masterFrame` after the server has
+ * just killed and recreated the Admin-PM tmux session underneath it
+ * (#3696) — `relaunchMaster()` and `wrapAndRelaunchMaster()` both call
+ * this once their API call reports the new session live. Unlike {@link
+ * attachMasterFrame}, which is a once-per-page-load no-op past its first
+ * call, this always re-navigates: the old iframe's websocket died with
+ * the session it was attached to and is stuck on ttyd's own "Hit return
+ * to reconnect", and re-assigning `frame.src` to the SAME URL string does
+ * not make a browser reload an iframe, so a cache-busting query param
+ * forces the real navigation. The new document gets its own fresh
+ * `contentWindow`, so the theme/selection/touch-scroll/copy wiring is
+ * pushed in again exactly as the first attach did.
+ * @returns {void}
+ */
+function reattachMasterFrame() {
+  const frame = document.getElementById('masterFrame');
+  if (!frame) return;
+  frame.dataset.attached = 'true';
+  window.tcWireTerminalFrame(window, frame,
+    () => (state.config && state.config.theme) || 'dark');
+  frame.src = `/terminal/?arg=tangleclaw-master&r=${Date.now()}`;
 }
 
 // ── Admin Fleet / Admin-PM: governed Wrap & Relaunch, attachments (#3137) ──
@@ -9923,6 +9995,7 @@ async function wrapAndRelaunchMaster() {
     }
     setMasterStatus('live', 'Admin-PM wrapped and relaunched');
     if (masterBar) masterBar.loadAccess();
+    reattachMasterFrame();
     // Re-read so the banner reflects the fresh session's (reset) continuity
     // state, same one-shot-on-action philosophy `refreshMasterDot`'s own
     // docblock already states for this panel — no timer added.
@@ -10239,8 +10312,8 @@ let _masterSendQueue = [];
 let _masterActiveTurns = [];
 
 /**
- * The snapshot taken right before the active turn's own `paste`/`input`
- * call — advanced forward (#3218 R-Gate R6 BLOCKING 2) only when that
+ * The snapshot taken right before the active turn's own send to the server
+ * — advanced forward (#3218 R-Gate R6 BLOCKING 2) only when that
  * turn RETIRES, never on every sync, so a still-active turn's own delta
  * keeps being recomputed from scratch against the SAME fixed point (each
  * sync's bucket is the turn's full reply-so-far, safe to overwrite the
@@ -10908,19 +10981,22 @@ function _armMasterNoReplyTimer(term) {
 }
 
 /**
- * Paste the next queued send (if any) into the terminal for real, now that
- * nothing is in flight — taking a FRESH baseline snapshot right before
- * pasting (never a stale one left over from a retired turn, so a buffer
- * that changed shape in between, scrollback rollover included, is never
- * mistaken for new output belonging to this turn). Arms the shared
- * listener on first use, and this turn's own no-reply timeout (#3218
- * R-Gate R7 BLOCKING 1); disposes the listener once the queue is
- * genuinely empty too, so nothing keeps listening once the conversation
- * goes idle (#3218 R-Gate R6 BLOCKING 2).
+ * Send the next queued message (if any) for real, now that nothing is in
+ * flight — taking a FRESH baseline snapshot right before sending (never a
+ * stale one left over from a retired turn, so a buffer that changed shape
+ * in between, scrollback rollover included, is never mistaken for new
+ * output belonging to this turn). Delivery is `POST /api/master/command`
+ * (#3696) — `lib/master.js#injectMasterCommand`'s own composer preflight +
+ * tmux send-keys + separate `Enter`, the server deciding whether the pane
+ * is safe to type into, never this page guessing. Arms the shared listener
+ * on first use, and this turn's own no-reply timeout (#3218 R-Gate R7
+ * BLOCKING 1); disposes the listener once the queue is genuinely empty
+ * too, so nothing keeps listening once the conversation goes idle (#3218
+ * R-Gate R6 BLOCKING 2).
  * @param {object} term
- * @returns {void}
+ * @returns {Promise<void>}
  */
-function _dispatchNextQueuedMasterSend(term) {
+async function _dispatchNextQueuedMasterSend(term) {
   if (_masterActiveTurns.length > 0) return;
   const text = _masterSendQueue.shift();
   if (text === undefined) {
@@ -10930,16 +11006,25 @@ function _dispatchNextQueuedMasterSend(term) {
   }
   _masterActiveBaseline = readMasterTerminalSnapshot(term);
   let delivered = false;
+  // Without an attached terminal there is nothing to read a reply back
+  // from, so the turn could never be tracked even if the server accepted
+  // it — refused here, before the request, the same way the old
+  // `term.paste`-less path always refused it client-side.
   if (term) {
     try {
-      if (typeof term.paste === 'function') { term.paste(`${text}\r`); delivered = true; }
-      else if (typeof term.input === 'function') { term.input(`${text}\r`); delivered = true; }
+      const result = await api('/api/master/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: text })
+      });
+      delivered = Boolean(result && result.ok);
     } catch (err) {
       delivered = false;
     }
   }
   if (!delivered) {
-    appendMasterChatTurn('assistant', 'Could not deliver that to the Admin-PM terminal — open Under the Hood and type it there directly.');
+    const reason = api.lastError ? ` (${api.lastError})` : '';
+    appendMasterChatTurn('assistant', `Could not deliver that to Admin-PM${reason} — open Under the Hood and type it there directly.`);
     _dispatchNextQueuedMasterSend(term);
     return;
   }
@@ -10957,27 +11042,25 @@ function _dispatchNextQueuedMasterSend(term) {
 }
 
 /**
- * Send the composer's text into the live Admin-PM terminal (#3218 Req 1),
- * and read its reply back into `#masterChatStream` (#3218 R-Gate R2
- * BLOCKING 3).
+ * Send the composer's text into the live Admin-PM session via
+ * `POST /api/master/command` (#3696), and read its reply back into
+ * `#masterChatStream` (#3218 R-Gate R2 BLOCKING 3).
  *
- * There is no `/api/master/*` route for injecting an arbitrary chat command
- * the way `/api/sessions/:project/command` does for an ordinary project's V6
- * chat (`public/v6-shell.js#deliverChat`) — Admin-PM is not a row in the
- * `projects` table that route resolves against, and adding a new server
- * route is outside this car's 2-file envelope. So this reaches into the
- * attached ttyd iframe's own terminal object directly, the only mechanism
- * available from here: `.paste()` is xterm.js's own documented API and the
- * one ttyd's bundle is expected to expose as `term` (`public/api-helper.js
- * #getMasterTerm` already resolves it the same way, `win.term || win.terminal`);
- * `.input()` is a fallback for a build that wires it differently. The
- * reply readback listens via `term.onWriteParsed`/`term.onRender` (real
- * xterm.js Terminal events) — an event subscription, never a repeating
- * poll. A send made while another is still in flight queues rather than
- * pasting immediately (#3218 R-Gate R6 BLOCKING 1 — see {@link
- * _masterSendQueue}'s own doc for why). None of this is independently
- * verified against a live ttyd session in this environment — flagged in
- * the PR.
+ * Delivery used to reach into the attached ttyd iframe's own xterm
+ * instance directly (`term.paste(text + '\r')`) because Admin-PM is not a
+ * row in the `projects` table `/api/sessions/:project/command` resolves
+ * against. That hack sent `\r` inside bracketed paste, which several
+ * engine TUIs read as a newline rather than Submit, so typed messages
+ * never went in (#3696) — replaced by the same server-side tmux
+ * send-keys + separate `Enter` pipeline a project session's chat gets,
+ * via `lib/master.js#injectMasterCommand`. The reply readback is
+ * unchanged: it listens to the already-attached terminal's own
+ * `term.onWriteParsed`/`term.onRender` (real xterm.js Terminal events) —
+ * an event subscription, never a repeating poll — because typing on the
+ * server still renders into the same pty this iframe is attached to. A
+ * send made while another is still in flight queues rather than sending
+ * immediately (#3218 R-Gate R6 BLOCKING 1 — see {@link _masterSendQueue}'s
+ * own doc for why).
  * @returns {Promise<void>}
  */
 async function sendMasterChatMessage() {
@@ -10993,7 +11076,7 @@ async function sendMasterChatMessage() {
   const term = win && (win.term || win.terminal);
 
   _masterSendQueue.push(text);
-  _dispatchNextQueuedMasterSend(term);
+  await _dispatchNextQueuedMasterSend(term);
 }
 
 /**
