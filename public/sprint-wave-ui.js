@@ -40,12 +40,13 @@
    * lazily, at most once per {@link ROADMAP_FEED_REFRESH_MS}, from inside
    * {@link renderReleaseRoadmap}/{@link renderSprintWaveBoard} — never
    * awaited, never blocking either function's own synchronous return, so a
-   * cold cache simply renders without the live-feed section this time and
-   * picks it up the NEXT time one of them runs (the operator reopening/
-   * revisiting the tab) once the background fetch has resolved. In a non-
-   * browser environment (`require()`d directly, as every existing test here
-   * already does) `global.fetch` does not exist, so this is a deliberate
-   * no-op and every existing caller's behavior is unchanged.
+   * cold cache renders a loading placeholder this time (see {@link
+   * _roadmapRenderLiveFeedSection}) and {@link _repaintLiveFeedSectionsInPlace}
+   * replaces it in place the moment the background fetch resolves, with no
+   * second render or tab revisit needed (#3732 PRR-B Round 2 BLOCKING 1). In
+   * a non-browser environment (`require()`d directly, as every existing
+   * test here already does) `global.fetch` does not exist, so this is a
+   * deliberate no-op and every existing caller's behavior is unchanged.
    *
    * Rendered inline by this same file, not a separately dynamically-loaded
    * script (PRR-B Round 1 BLOCKING 1, #3732): a standalone `public/v6-
@@ -71,12 +72,12 @@
    * table, the gate matrix, the panel's own scroll container) is untouched,
    * so no existing listener or scroll position anywhere else is affected,
    * and nothing inside this section has a listener of its own to lose (its
-   * only interactive content is plain anchor links). A cold first load has
-   * no such section yet to find (the panel showed no live-feed content at
-   * all until the first fetch ever resolved), so this is a no-op then, the
-   * same as every other lazy-loaded panel in this codebase on its own
-   * first visit -- resolving it still requires one real re-render, same as
-   * before #3732's R3/R4.
+   * only interactive content is plain anchor links). #3732 PRR-B Round 2
+   * BLOCKING 1: a COLD first load is no longer a no-op either -- {@link
+   * _roadmapRenderLiveFeedSection} now always paints a stable mount section
+   * (a `data-state="loading"` placeholder when nothing is cached yet), so
+   * even the very first fetch this page ever makes finds a real element
+   * here to replace, with no second render or tab revisit required.
    * @returns {void}
    */
   function _repaintLiveFeedSectionsInPlace() {
@@ -245,17 +246,27 @@
   /**
    * The live-feed section both {@link renderReleaseRoadmap} and {@link
    * renderSprintWaveBoard} append (#3665/#3631), built from whatever is in
-   * {@link _roadmapFeedCache} right now -- `''` until a background fetch
-   * has resolved at least once. #3732 PRR-B Round 1 WARNING 1: the heading
-   * says Cached, with the generation time, rather than Live, whenever the
-   * cached document came from a stale server-side fallback (a failed or
-   * rate-limited live GitHub fetch) -- never silently presented as current.
-   * @returns {string} HTML, `''` when nothing is cached yet.
+   * {@link _roadmapFeedCache} right now. #3732 PRR-B Round 2 BLOCKING 1: a
+   * cold cache (nothing fetched yet) renders a stable MOUNT placeholder --
+   * `<section class="sprint-roadmap-live-feed" data-state="loading">` --
+   * rather than `''`, so {@link _repaintLiveFeedSectionsInPlace} has a real
+   * element to find and replace the moment the FIRST fetch ever resolves,
+   * even on a tab that has never been revisited. #3732 PRR-B Round 1
+   * WARNING 1 (Round 2 WARNING 1 correction): the heading says Cached, with
+   * the FEED DOCUMENT's own `generatedAt` -- never `fetchedAt`, the time
+   * THIS CLIENT happened to receive it -- whenever the cached document came
+   * from a stale server-side fallback, so a days-old cache is labeled with
+   * its real age, not "now".
+   * @returns {string} HTML.
    */
   function _roadmapRenderLiveFeedSection() {
-    if (!_roadmapFeedCache) return '';
+    if (!_roadmapFeedCache) {
+      return '<section class="sprint-roadmap-live-feed" aria-label="GitHub roadmap status" data-state="loading"></section>';
+    }
+    const generatedAt = _roadmapFeedCache.doc && Number.isFinite(_roadmapFeedCache.doc.generatedAt)
+      ? _roadmapFeedCache.doc.generatedAt : _roadmapFeedCache.fetchedAt;
     const heading = _roadmapFeedCache.stale
-      ? `Cached status (GitHub) — as of ${_escapeHtml(new Date(_roadmapFeedCache.fetchedAt).toISOString())}`
+      ? `Cached status (GitHub) — as of ${_escapeHtml(new Date(generatedAt).toISOString())}`
       : 'Live status (GitHub)';
     return '<section class="sprint-roadmap-live-feed" aria-label="GitHub roadmap status" data-roadmap-stale='
       + `"${_roadmapFeedCache.stale ? 'true' : 'false'}">`
