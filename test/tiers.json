@@ -79,6 +79,7 @@
     "test/features-index.test.js",
     "test/fleet-sdlc-policy.test.js",
     "test/fleet-workload-view.test.js",
+    "test/folder-trust.test.js",
     "test/frontend-api-errors.test.js",
     "test/gate-fallback.test.js",
     "test/gh-issue-state.test.js",

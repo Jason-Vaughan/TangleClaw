@@ -1637,3 +1637,75 @@ describe('_ensureGrokFolderTrust (#3373)', () => {
     assert.ok(!fs.existsSync(tomlPath()), 'a failed write must not leave a partial file behind');
   });
 });
+
+describe('_preseedFolderTrust (#3702)', () => {
+  let sessions;
+  const project = { id: 7, name: 'trust-proj', path: '/repo/trust-proj' };
+
+  before(() => {
+    sessions = require('../lib/sessions');
+  });
+
+  /** Seams that record each writer call and audit row instead of touching a real store. */
+  function seams(answer) {
+    const calls = { ensure: [], grok: [], audit: [] };
+    return {
+      calls,
+      deps: {
+        ensure: (engine, p) => { calls.ensure.push([engine, p]); return answer; },
+        grok: (p) => { calls.grok.push(p); return answer.written; },
+        logActivity: (e) => calls.audit.push(e)
+      }
+    };
+  }
+
+  it('touches no trust store unless the project says exactly acceptFolderTrust: true', () => {
+    for (const cfg of [null, {}, { acceptFolderTrust: false }, { acceptFolderTrust: 'true' }, { acceptFolderTrust: 1 }]) {
+      for (const engine of ['claude', 'codex', 'grok']) {
+        const { calls, deps } = seams({ written: true, reason: 'seeded', store: '/s' });
+        assert.equal(sessions._preseedFolderTrust(project, cfg, engine, deps).reason, 'not-opted-in', `${JSON.stringify(cfg)} ${engine}`);
+        assert.deepEqual(calls, { ensure: [], grok: [], audit: [] });
+      }
+    }
+  });
+
+  it('seeds Claude and Codex through lib/folder-trust and records each write as launch.folder_trust_preseeded', () => {
+    for (const engine of ['claude', 'codex']) {
+      const { calls, deps } = seams({ written: true, reason: 'seeded', store: `/home/${engine}-store` });
+      const r = sessions._preseedFolderTrust(project, { acceptFolderTrust: true }, engine, deps);
+      assert.equal(r.written, true);
+      assert.deepEqual(calls.ensure, [[engine, '/repo/trust-proj']]);
+      assert.equal(calls.audit.length, 1);
+      assert.equal(calls.audit[0].eventType, sessions.FOLDER_TRUST_PRESEEDED_EVENT);
+      assert.equal(calls.audit[0].eventType, 'launch.folder_trust_preseeded');
+      assert.equal(calls.audit[0].projectId, 7);
+      assert.equal(calls.audit[0].sessionId, null, 'logged before the session row exists');
+      assert.deepEqual(calls.audit[0].detail, { projectName: 'trust-proj', workDir: '/repo/trust-proj', engine, store: `/home/${engine}-store`, acceptFolderTrust: true });
+    }
+  });
+
+  it('uses Grok\'s own writer, now only on the opt-in, and records a write the same way', () => {
+    const { calls, deps } = seams({ written: true });
+    assert.equal(sessions._preseedFolderTrust(project, { acceptFolderTrust: true }, 'grok', deps).written, true);
+    assert.deepEqual(calls.grok, ['/repo/trust-proj']);
+    assert.deepEqual(calls.ensure, []);
+    assert.equal(calls.audit.length, 1);
+    assert.equal(calls.audit[0].detail.engine, 'grok');
+  });
+
+  it('records nothing when nothing was written (already trusted, no store, no writer for the engine)', () => {
+    for (const reason of ['already-trusted', 'no-store', 'no-writer', 'entry-exists']) {
+      const { calls, deps } = seams({ written: false, reason, store: null });
+      assert.equal(sessions._preseedFolderTrust(project, { acceptFolderTrust: true }, 'antigravity', deps).reason, reason);
+      assert.deepEqual(calls.audit, []);
+    }
+  });
+
+  it('never throws: a writer or audit failure leaves the launch to go ahead', () => {
+    assert.equal(sessions._preseedFolderTrust(project, { acceptFolderTrust: true }, 'claude', { ensure: () => { throw new Error('boom'); } }).reason, 'error');
+    const r = sessions._preseedFolderTrust(project, { acceptFolderTrust: true }, 'claude', {
+      ensure: () => ({ written: true, reason: 'seeded', store: '/s' }), logActivity: () => { throw new Error('db gone'); }
+    });
+    assert.equal(r.written, true, 'the write stands even though its audit row failed');
+  });
+});
