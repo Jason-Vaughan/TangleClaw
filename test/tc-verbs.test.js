@@ -563,10 +563,16 @@ describe('tc verb roster (lib/tc-verbs)', () => {
     const launch = VERB_ROSTER.find((v) => v.id === 'launch');
     const noFetch = { getJson: async () => { throw new Error('unexpected GET'); }, postJson: async () => { throw new Error('unexpected POST'); } };
 
+    // #3716 Round 3: a baseline `launch-check` GET now precedes every POST
+    // attempt (for ambiguous-response correlation later) -- `baselineFetch`
+    // stands in for `noFetch`'s `getJson` wherever a test's own path reaches
+    // the POST at all.
+    const baselineFetch = { getJson: async () => ({ activeSession: null, ready: true, readyReason: null }), postJson: async () => { throw new Error('unexpected POST'); } };
+
     it('--continue POSTs {continuityMode: "continue"} to the project route, nothing else', async () => {
       let seenPath, seenBody;
       const res = await launch.run({
-        ...noFetch, argv: ['TC-Lane-X', '--continue'],
+        ...baselineFetch, argv: ['TC-Lane-X', '--continue'],
         postJson: async (p, b) => { seenPath = p; seenBody = b; return { sessionId: 7, project: 'TC-Lane-X', engine: 'claude', ttydUrl: 'http://x' }; }
       });
       assert.equal(seenPath, '/api/sessions/TC-Lane-X');
@@ -578,7 +584,7 @@ describe('tc verb roster (lib/tc-verbs)', () => {
     it('a project name containing characters needing escaping is still sent as one path segment', async () => {
       let seenPath;
       await launch.run({
-        ...noFetch, argv: ['TC-Lane X', '--continue'],
+        ...baselineFetch, argv: ['TC-Lane X', '--continue'],
         postJson: async (p) => { seenPath = p; return { sessionId: 1, project: 'TC-Lane X', engine: 'claude' }; }
       });
       assert.equal(seenPath, '/api/sessions/TC-Lane%20X');
@@ -598,38 +604,72 @@ describe('tc verb roster (lib/tc-verbs)', () => {
 
     it('a refused launch prints the server\'s code and message, exit 2', async () => {
       const err = Object.assign(new Error('409'), { body: { code: 'CONFLICT', error: 'Session already active for "TC-Lane-X"' } });
-      const res = await launch.run({ ...noFetch, argv: ['TC-Lane-X', '--continue'], postJson: async () => { throw err; } });
+      const res = await launch.run({ ...baselineFetch, argv: ['TC-Lane-X', '--continue'], postJson: async () => { throw err; } });
       assert.equal(res.code, 2);
       assert.match(res.stderr, /refused \[CONFLICT\] — Session already active/);
     });
 
-    // #3716 Round 2 (PRR-B BLOCKING 4): a timed-out/ambiguous POST must
-    // ACTUALLY call launch-check to reconcile, never just suggest it.
-    it('a timed-out launch that reconciles to an active session reports it landed, exit 0, never retry', async () => {
+    // #3716 Round 2/3 (PRR-B BLOCKING 4, then Round 3 BLOCKING 2): a timed-
+    // out/ambiguous POST must ACTUALLY call launch-check to reconcile, AND
+    // correlate against a BASELINE captured before the POST -- an active
+    // session that already existed beforehand is never credited to this
+    // attempt. Every test here provides two `getJson` answers in call
+    // order: the first is the pre-POST baseline, the second the post-error
+    // reconciliation.
+    it('a timed-out launch with NO prior session that reconciles to a new active session reports it landed, exit 0, never retry', async () => {
       const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const calls = [
+        { activeSession: null, ready: true, readyReason: null }, // baseline: nothing active yet
+        { activeSession: { sessionId: 9, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' } // after: a NEW session
+      ];
+      let i = 0;
       const res = await launch.run({
         argv: ['TC-Lane-X', '--continue'],
         postJson: async () => { throw err; },
-        getJson: async (p) => { assert.equal(p, '/api/sessions/TC-Lane-X/launch-check'); return { activeSession: { sessionId: 9, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' }; }
+        getJson: async (p) => { assert.equal(p, '/api/sessions/TC-Lane-X/launch-check'); return calls[i++]; }
       });
       assert.equal(res.code, 0);
-      assert.match(res.stdout, /the attempt landed/);
+      assert.match(res.stdout, /NEW active session/);
       assert.match(res.stdout, /id 9/);
+      assert.match(res.stdout, /no active session beforehand/);
     });
 
-    it('a timed-out launch that reconciles to no active session says it is safe to retry', async () => {
+    it('a timed-out launch where the SAME session was already active beforehand is inconclusive, never credited to this attempt', async () => {
       const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const calls = [
+        { activeSession: { sessionId: 9, startedAt: '2025-01-01' }, ready: false, readyReason: 'already active' }, // baseline: already active
+        { activeSession: { sessionId: 9, startedAt: '2025-01-01' }, ready: false, readyReason: 'already active' } // after: the SAME session, unchanged
+      ];
+      let i = 0;
       const res = await launch.run({
         argv: ['TC-Lane-X', '--continue'],
         postJson: async () => { throw err; },
-        getJson: async () => ({ activeSession: null, ready: true, readyReason: null })
+        getJson: async () => calls[i++]
+      });
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /already active BEFORE this attempt/);
+      assert.match(res.stderr, /cannot be attributed/);
+      assert.doesNotMatch(res.stderr, /the attempt landed/);
+    });
+
+    it('a timed-out launch that reconciles to no active session, with a clean baseline, says it is safe to retry', async () => {
+      const err = Object.assign(new Error('timeout'), { timedOut: true });
+      const calls = [
+        { activeSession: null, ready: true, readyReason: null }, // baseline
+        { activeSession: null, ready: true, readyReason: null } // after: still nothing
+      ];
+      let i = 0;
+      const res = await launch.run({
+        argv: ['TC-Lane-X', '--continue'],
+        postJson: async () => { throw err; },
+        getJson: async () => calls[i++]
       });
       assert.equal(res.code, 2);
       assert.match(res.stderr, /did not land/);
       assert.match(res.stderr, /Safe to retry/);
     });
 
-    it('a timed-out launch whose reconciling check is itself unreachable says so plainly, never guesses', async () => {
+    it('a timed-out launch whose baseline AND reconciling check are both unreachable says so plainly, never guesses', async () => {
       const err = Object.assign(new Error('timeout'), { timedOut: true });
       const res = await launch.run({
         argv: ['TC-Lane-X', '--continue'],
@@ -641,12 +681,17 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.match(res.stderr, /was itself unreachable/);
     });
 
-    it('a non-timeout, bodyless (ambiguous transport) failure reconciles the same way a timeout does', async () => {
+    it('a non-timeout, bodyless (ambiguous transport) failure correlates against the baseline the same way a timeout does', async () => {
       const err = new Error('socket hang up'); // no .timedOut, no .body -- the other ambiguous shape
+      const calls = [
+        { activeSession: null, ready: true, readyReason: null },
+        { activeSession: { sessionId: 3, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' }
+      ];
+      let i = 0;
       const res = await launch.run({
         argv: ['TC-Lane-X', '--continue'],
         postJson: async () => { throw err; },
-        getJson: async () => ({ activeSession: { sessionId: 3, startedAt: '2026-01-01' }, ready: false, readyReason: 'already active' })
+        getJson: async () => calls[i++]
       });
       assert.equal(res.code, 0);
       assert.match(res.stdout, /was ambiguous \(socket hang up\)/);

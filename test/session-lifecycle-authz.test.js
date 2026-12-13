@@ -766,6 +766,12 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
       ['an engineOverride', { continuityMode: 'continue', engineOverride: 'codex' }],
       ['a model override', { continuityMode: 'continue', model: 'claude-opus-5-5' }],
       ['a launchMode override', { continuityMode: 'continue', launchMode: 'yesAlways' }],
+      // #3716 Round 3 (PRR-A/PRR-B): Round 2's denylist omitted `force`,
+      // which the WebUI branch consumes to force-clean an existing SSH
+      // tunnel -- a real launch side effect beyond "saved settings only".
+      // The Round 3 ALLOWLIST catches this and any other key by construction.
+      ['a force key', { continuityMode: 'continue', force: true }],
+      ['an entirely unrecognized key (allowlist, not a denylist, catches it)', { continuityMode: 'continue', somethingNobodyNamedYet: 1 }],
       ['a non-continue continuityMode', { continuityMode: 'fresh' }],
       ['no continuityMode at all', {}]
     ]) {
@@ -858,6 +864,44 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         store.sessions.kill(bound.sessionId, 'test cleanup');
       }
     });
+
+    // #3716 Round 3 (PRR-A BLOCKING 2, PRR-B BLOCKING 1): the FIRST
+    // settlement check (above, before `await launchWarmup.warmForLaunch`)
+    // necessarily cannot see a handoff that opens DURING that await --
+    // this test stubs `warmForLaunch` to open one mid-flight, proving the
+    // SECOND, post-warmup check (not just the first) is what actually
+    // refuses it.
+    it('a handoff opened DURING launchWarmup.warmForLaunch\'s own await is still caught -- the post-warmup revalidation, not just the pre-warmup check', async () => {
+      const { subordinate, bound } = setup();
+      const launchWarmup = require('../lib/launch-warmup');
+      const lifecycleHandoff = require('../lib/lifecycle-handoff');
+      const originalWarm = launchWarmup.warmForLaunch;
+      let handoffResult = null;
+      launchWarmup.warmForLaunch = async (warmProject) => {
+        // Simulate the exact race: nothing was open when the route's FIRST
+        // check ran (confirmed by the caller's own admission above this
+        // stub ever runs), but by the time warmup finishes, a real source
+        // session opened a handoff and then ended -- indistinguishable from
+        // the real #2073 flow's own "terminal confirmed, no replacement yet".
+        const raceBound = bindProject(subordinate);
+        handoffResult = lifecycleHandoff.createHandoff({
+          projectName: subordinate.name, sourceSessionId: raceBound.sessionId, transitionType: 'wrap',
+          delegatePrincipal: 'operator', checkpoint: {}
+        });
+        store.sessions.kill(raceBound.sessionId, 'race: ended mid-warmup for test');
+        return originalWarm(warmProject);
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'LIFECYCLE_HANDOFF_OPEN');
+        assert.ok(handoffResult && handoffResult.ok, 'the race fixture itself must have actually opened a handoff, proving this is a real post-check catch, not an accident');
+      } finally {
+        launchWarmup.warmForLaunch = originalWarm;
+        if (handoffResult && handoffResult.ok) lifecycleHandoff.cancelHandoff(handoffResult.handoff.handoffId, 'test cleanup');
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
   });
 
   // #3716 Round 2 (PRR-B BLOCKING 4): launch-check must disclose enough
@@ -915,6 +959,35 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         const refused = rows.find((r) => r.detail && r.detail.outcome === 'refused' && r.detail.code === 'DELEGATED_LAUNCH_SAVED_SETTINGS_ONLY');
         assert.ok(refused, JSON.stringify(rows));
         assert.equal(refused.detail.callerProjectId, superior.id);
+        assert.equal(refused.detail.basis, 'session-hierarchy');
+      } finally {
+        store.sessions.kill(bound.sessionId, 'test cleanup');
+      }
+    });
+
+    // #3716 Round 3 (PRR-B BLOCKING 3): Round 2 only recorded receipts for
+    // its OWN three checks (saved-settings/handoff/wrap) and the one
+    // synchronous admission -- the PREFLIGHT gate (an entirely separate,
+    // pre-existing refusal path this delegated feature never touched
+    // directly) had none. `_refuseDelegated` now wraps it too.
+    it('records a "refused" receipt for a PREFLIGHT gate refusal -- a refusal path Round 2 never instrumented', async () => {
+      const superior = newProject(`Receipt3716R3-sup-${Math.random().toString(36).slice(2, 8)}`);
+      const subordinate = newProject(`Receipt3716R3-sub-${Math.random().toString(36).slice(2, 8)}`);
+      require('../lib/session-hierarchy').setConfig(subordinate, { reportsTo: superior.name, delegatedScope: ['launch'] });
+      // Corrupt ONLY .tangleclaw/project.json (a sibling file in the same
+      // directory `setConfig` just wrote session-hierarchy.json into) so
+      // `project_config_readable` fails the preflight gate for a real
+      // reason -- authorization itself must still succeed, so the hierarchy
+      // config file (a DIFFERENT file) must survive untouched.
+      fs.writeFileSync(path.join(subordinate.path, '.tangleclaw', 'project.json'), 'not valid json{');
+      const bound = bindProject(superior);
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${subordinate.name}`, { continuityMode: 'continue' }, bound.headers);
+        assert.notEqual(res.status, 201, JSON.stringify(res.body));
+        assert.notEqual(res.body.code, 'DELEGATED_LAUNCH_SAVED_SETTINGS_ONLY', 'this must be the PREFLIGHT gate refusing, not the saved-settings check');
+        const rows = store.activity.query({ projectId: subordinate.id, eventType: 'session.delegated_launch', limit: 10 });
+        const refused = rows.find((r) => r.detail && r.detail.outcome === 'refused' && r.detail.code === res.body.code);
+        assert.ok(refused, JSON.stringify({ response: res.body, rows }));
         assert.equal(refused.detail.basis, 'session-hierarchy');
       } finally {
         store.sessions.kill(bound.sessionId, 'test cleanup');
