@@ -50,7 +50,7 @@ function mountWizard(extraMap, opts) {
   const apiMutate = async (url, method, body) => {
     mutateCalls.push({ url, method, body });
     if (url === '/api/projects' && method === 'POST') {
-      if (o.failCreate) return null;
+      if (o.failCreate || (o.failNames && o.failNames.includes(body.name))) return null;
       const created = { id: nextId++, name: body.name, engine: body.engine || null };
       live.projects.push(created);
       return created;
@@ -124,7 +124,9 @@ function set(m, id, value) {
   el.dispatch('change');
 }
 
-const COORDINATOR_OK = { '/api/tc/fleet/coordinator': { projectId: 30, fleetCoordinator: true } };
+// A coordinator grant that succeeds, and a successful (empty) groups read —
+// the plain happy path every test below starts from.
+const COORDINATOR_OK = { '/api/tc/fleet/coordinator': { projectId: 30, fleetCoordinator: true }, '/api/groups': { groups: [] } };
 
 describe('Convert to Fleet (#3114, #3683)', () => {
   it('renaming opted into: renames the source, creates lettered preset seats, and makes the source the coordinator with Medusa on', async () => {
@@ -245,10 +247,10 @@ describe('Convert to Fleet (#3114, #3683)', () => {
   });
 
   it('a dedicated <Fleet>-Shared group is created and given the source and every new seat', async () => {
-    const m = mountWizard(Object.assign({
+    const m = mountWizard(Object.assign({}, COORDINATOR_OK, {
       '/api/groups': (url, opts) => (opts && opts.method === 'POST' ? { id: 'g-monad', name: 'Monad-Shared' } : { groups: [] }),
       '/api/groups/g-monad/members': () => ({ ok: true })
-    }, COORDINATOR_OK));
+    }));
     await openConvert(m);
     set(m, 'v6WizardConvertRole-PRR', '2');
     set(m, 'v6WizardConvertGroupMode', 'dedicated');
@@ -261,11 +263,11 @@ describe('Convert to Fleet (#3114, #3683)', () => {
   });
 
   it('joining the source\'s shared groups (the default) adds every new seat to each of them', async () => {
-    const m = mountWizard(Object.assign({
+    const m = mountWizard(Object.assign({}, COORDINATOR_OK, {
       '/api/groups': { groups: [{ id: 'g-shared', name: 'JVCOM-SHARED' }, { id: 'g-other', name: 'Other' }] },
       '/api/groups/g-shared/members': (url, opts) => (opts && opts.method === 'POST' ? { ok: true } : { members: [{ id: 30, name: 'TangleClaw' }] }),
       '/api/groups/g-other/members': { members: [{ id: 10, name: 'TC-Lane-A' }] }
-    }, COORDINATOR_OK));
+    }));
     await openConvert(m);
     set(m, 'v6WizardConvertRole-Builder', '2');
     m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
@@ -289,13 +291,45 @@ describe('Convert to Fleet (#3114, #3683)', () => {
     assert.equal(m.win.location.hash, before, 'no navigation wiped it');
   });
 
+  it('when one of two seats fails, no fleet forms: "Not converted", the standalone seat named, no coordinator or group steps', async () => {
+    const m = mountWizard(COORDINATOR_OK, { failNames: ['Monad-PRR-b'] });
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-PRR', '2');
+    const before = m.win.location.hash;
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.match(m.root.innerHTML, /class="v6-wizard-status is-error" role="status">Not converted: a fleet needs 2 or more Monad- members and only 1 was made \(Monad-PRR-b: [^)]*\)\. Created anyway, standalone: Monad-PRR-a\./);
+    assert.equal(m.writes.filter((w) => w.url === '/api/tc/fleet/coordinator').length, 0, 'no coordinator grant without a fleet');
+    assert.ok(!m.mutateCalls.some((c) => c.body && c.body.medusaEnabled), 'Medusa left as it was');
+    assert.equal(m.win.location.hash, before, 'stays in the Wizard');
+    assert.equal(fleetsNow(m).some((f) => f.members.some((n) => n.startsWith('Monad-'))), false, 'indeed no fleet');
+  });
+
+  it('a failed shared-groups read is reported, not taken as "no groups" (inherit mode)', async () => {
+    const m = mountWizard({ '/api/tc/fleet/coordinator': { projectId: 30, fleetCoordinator: true } }); // /api/groups unanswered
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-PRR', '2');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.match(m.root.innerHTML, /Converted, but some steps failed: reading the shared groups to join/);
+  });
+
+  it('a failed group-members read is reported too, naming the group', async () => {
+    const m = mountWizard(Object.assign({}, COORDINATOR_OK, { '/api/groups': { groups: [{ id: 'g-x', name: 'JVCOM-SHARED' }] } }));
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-PRR', '2');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    assert.match(m.root.innerHTML, /reading JVCOM-SHARED(?:'|&#39;)s members/);
+  });
+
   it('when no seat can be created it says "Not converted", and stays in the Wizard', async () => {
     const m = mountWizard(COORDINATOR_OK, { failCreate: true });
     await openConvert(m);
     set(m, 'v6WizardConvertRole-PRR', '2');
     m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
     await m.settle();
-    assert.match(m.root.innerHTML, /class="v6-wizard-status is-error" role="status">Not converted: none of the seats could be created/);
+    assert.match(m.root.innerHTML, /class="v6-wizard-status is-error" role="status">Not converted: a fleet needs 2 or more Monad- members and only 0 were made/);
     assert.equal(m.writes.filter((w) => w.url === '/api/tc/fleet/coordinator').length, 0, 'no coordinator grant for a fleet that does not exist');
   });
 });

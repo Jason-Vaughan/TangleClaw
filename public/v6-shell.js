@@ -11924,7 +11924,10 @@
      * directory on disk). A form without `seats` (an older caller) keeps the
      * original shape: preset roles only, and the source always renamed.
      * Every step after the seats is best-effort: a refusal becomes a named
-     * warning, never an abandoned half-conversion.
+     * warning, never an abandoned half-conversion. Unless what was actually
+     * created makes a fleet (two or more `<Fleet>-` members, the renamed
+     * source included), it reports "Not converted", names what was created
+     * anyway, and skips the rule, coordinator and group steps.
      * @param {{sourceId: string, roleForSource: string, fleetName: string, engine: string,
      *   roles?: Record<string, number>, seats?: Array<{name: string, role: string, engine?: string,
      *   description?: string, custom?: boolean}>, renameSource?: boolean, sourceNewName?: string|null,
@@ -11964,7 +11967,11 @@
         if (!res) { warnings.push(`${seat.name}: ${api.lastError || 'the server refused it'}`); continue; }
         created.push({ id: res.id, name: seat.name, seat });
       }
-      if (planned && created.length) {
+      // The fleet the sidebar will draw is what was CREATED, not what was
+      // planned: two or more `<Fleet>-` members (the renamed source counts).
+      const members = created.length + (rename ? 1 : 0);
+      const fleetFormed = seats.length > 0 && members >= 2;
+      if (planned && fleetFormed) {
         for (const c of created) {
           if (!c.seat.custom || !c.seat.description || !Number.isInteger(c.id)) continue;
           const rule = await operatorMutate('/api/session-rules', 'POST', { // eslint-disable-line no-await-in-loop
@@ -11982,9 +11989,11 @@
         await joinConvertGroups(form, sourceProject, fleetName, created, warnings);
       }
       let notice = null;
-      if (seats.length && !created.length) {
-        notice = { kind: 'error', message: `Not converted: none of the seats could be created (${warnings.join('; ')})`
-          + (rename ? `. ${sourceProject.name} was renamed to ${sourceName}.` : '.') };
+      if (seats.length && !fleetFormed) {
+        const made = created.length ? ` Created anyway, standalone: ${created.map((c) => c.name).join(', ')}.` : '';
+        notice = { kind: 'error', message: `Not converted: a fleet needs 2 or more ${fleetName}- members and only ${members} `
+          + `${members === 1 ? 'was' : 'were'} made (${warnings.join('; ')}).${made}`
+          + (rename ? ` ${sourceProject.name} was renamed to ${sourceName}.` : '') };
       } else if (warnings.length) {
         notice = { kind: 'warning', message: `Converted, but some steps failed: ${warnings.join('; ')}. What was created is in the sidebar.` };
       }
@@ -11994,18 +12003,27 @@
     /**
      * The source project's shared groups (#3683): from its own row's `groups`
      * when the project list carries them, else by asking each group for its
-     * members. Empty when neither can tell.
+     * members. A read that fails is reported, never taken as "no groups" —
+     * that would silently leave the new seats out of groups they belong in.
      * @param {object} sourceProject
+     * @param {string[]} warnings - Appended to, one entry per failed read.
      * @returns {Promise<Array<{id: *, name?: string}>>}
      */
-    async function sourceGroupsOf(sourceProject) {
+    async function sourceGroupsOf(sourceProject, warnings) {
       if (Array.isArray(sourceProject.groups)) return sourceProject.groups.filter((g) => g && g.id != null);
       const listed = await api('/api/groups');
-      const groups = listed && Array.isArray(listed.groups) ? listed.groups : [];
+      if (!listed || !Array.isArray(listed.groups)) {
+        warnings.push(`reading the shared groups to join: ${api.lastError || 'no answer'}`);
+        return [];
+      }
       const found = [];
-      for (const g of groups) {
+      for (const g of listed.groups) {
         const members = await api(`/api/groups/${encodeURIComponent(g.id)}/members`); // eslint-disable-line no-await-in-loop
-        const list = members && Array.isArray(members.members) ? members.members : (Array.isArray(members) ? members : []);
+        const list = members && Array.isArray(members.members) ? members.members : (Array.isArray(members) ? members : null);
+        if (!list) {
+          warnings.push(`reading ${g.name || g.id}'s members: ${api.lastError || 'no answer'}`);
+          continue;
+        }
         if (list.some((m) => String(m && m.id) === String(sourceProject.id))) found.push({ id: g.id, name: g.name });
       }
       return found;
@@ -12036,7 +12054,7 @@
       };
       const seatIds = created.map((c) => c.id);
       if (mode === 'inherit' || form.keepSourceGroups) {
-        for (const g of await sourceGroupsOf(sourceProject)) await addAll(g.id, g.name, seatIds); // eslint-disable-line no-await-in-loop
+        for (const g of await sourceGroupsOf(sourceProject, warnings)) await addAll(g.id, g.name, seatIds); // eslint-disable-line no-await-in-loop
       }
       if (mode === 'dedicated') {
         const name = `${fleetName}-Shared`;
