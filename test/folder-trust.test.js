@@ -341,6 +341,35 @@ describe('ensureCodexFolderTrust', () => {
     }
   });
 
+  it('writes nothing to a date carrying an offset without a time, an escape that names no Unicode scalar, or a broken line continuation (PRR-B R3b)', () => {
+    const invalid = {
+      'date-only with Z': 'when = 2026-12-13Z\n',
+      'date-only with an offset': 'when = 2026-12-13+01:00\n',
+      'surrogate escape in a value': 'x = "\\uD800"\n',
+      'surrogate escape in a key': '"\\uD800" = 1\n',
+      'escape past U+10FFFF': 'x = "\\U00110000"\n',
+      'line-ending backslash with content after it': 'm = """a \\   b"""\n',
+      'bare carriage return in a multi-line string': 'm = """a\rb"""\n'
+    };
+    for (const [label, text] of Object.entries(invalid)) {
+      write(text);
+      const r = folderTrust.ensureCodexFolderTrust(project, deps());
+      assert.deepEqual({ written: r.written, reason: r.reason }, { written: false, reason: 'unexpected-shape' }, label);
+      assert.equal(fs.readFileSync(file(), 'utf8'), text, `${label}: untouched`);
+    }
+    const valid = {
+      'line-ending backslash': 'm = """a \\  \n   b"""\n',
+      'line-ending backslash before CRLF': 'm = """a \\\r\n b"""\r\n',
+      'CRLF inside a multi-line string': 'm = """a\r\nb"""\n',
+      'scalar escapes': 'x = "\\u00e9\\U0001F600\\uFFFD"\n',
+      'date-time with Z and with an offset': 'a = 2026-12-13T01:02:03Z\nb = 2026-12-13 01:02:03+01:00\n'
+    };
+    for (const [label, text] of Object.entries(valid)) {
+      write(text);
+      assert.equal(folderTrust.ensureCodexFolderTrust(project, deps()).written, true, label);
+    }
+  });
+
   it('accepts the TOML Codex writes: comments, headers, every string kind, numbers, dates, multi-line arrays and inline tables', () => {
     const text = [
       '# Codex config', 'model = "gpt-5.6-sol"  # trailing comment', "approval = 'on-request'", 'n = 1_000', 'f = -3.5e2', 'h = 0xff', 'ok = true',
