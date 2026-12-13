@@ -826,6 +826,46 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
         }
       });
     }
+
+    for (const state of ['fenced', 'rebinding', 'reconciling']) {
+      for (const authority of ['operator', 'Master']) {
+        it(`rechecks the target fence after warmup when the ${authority} target becomes ${state} mid-flight (#3725 R4)`, async () => {
+          const target = newProject(`WarmFence3716-${authority}-${state}-${Math.random().toString(36).slice(2, 8)}`);
+          const targetRotation = bindRotation(target, 'target-active-at-request-time');
+          store.sessions.kill(targetRotation.sessionId, 'leave target free while its settled rotation remains active');
+
+          let headers = operatorHeaders(server);
+          if (authority === 'Master') {
+            const masterLaunchId = `master-warm-${state}`;
+            master.liveMasterLaunchId = () => ({ launchId: masterLaunchId, answered: true, cause: null });
+            const config = store.config.load();
+            config.master = { apiTokenEnabled: true };
+            masterAuthority.ensureApiTokenWhenEnabled(config);
+            masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'test-operator' });
+            store.config.save(config);
+            headers = { ...masterHeaders(masterLaunchId), Authorization: `Bearer ${config.master.apiToken}` };
+          }
+
+          const launchWarmup = require('../lib/launch-warmup');
+          const originalWarm = launchWarmup.warmForLaunch;
+          launchWarmup.warmForLaunch = async () => {
+            const moved = store.coordinatorRotations.updateIf(
+              `rot_${target.id}`, 'active', { state }, { now: new Date().toISOString() }
+            );
+            assert.equal(moved.written, true, 'the target must become unsettled during warmup');
+          };
+          try {
+            const res = await request(server, 'POST', `/api/sessions/${target.name}`, {}, headers);
+            assert.equal(res.status, 409, JSON.stringify(res.body));
+            assert.equal(res.body.code, 'COORDINATOR_FENCED');
+            assert.equal(res.body.state, state);
+            assert.equal(store.sessions.getActive(target.id), null, 'the post-warmup fence must prevent launch execution');
+          } finally {
+            launchWarmup.warmForLaunch = originalWarm;
+          }
+        });
+      }
+    }
   });
 
   // #3716 Round 2 (PRR-B BLOCKING 2): the server-side authority boundary, not
