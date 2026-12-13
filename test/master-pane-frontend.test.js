@@ -540,11 +540,16 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
       assert.doesNotMatch(fn, /frame\.src\s*=/, 'must not re-point #masterFrame — attachMasterFrame owns that');
     });
 
-    it('sendMasterChatMessage appends the user turn and routes it to the terminal, not a new server route', () => {
+    it('sendMasterChatMessage appends the user turn and routes delivery through POST /api/master/command (#3696)', () => {
       assert.match(masterSection, /async function sendMasterChatMessage\(\)/);
       assert.match(masterSection, /appendMasterChatTurn\('user', text\)/);
-      assert.match(masterSection, /term\.paste\(`\$\{text\}\\r`\)/);
-      assert.match(masterSection, /term\.input\(`\$\{text\}\\r`\)/);
+      // The term.paste(`${text}\r`)/term.input hack is gone — it sent `\r`
+      // inside bracketed paste, which several engine TUIs read as a
+      // newline rather than Submit, so typed messages never went in.
+      assert.doesNotMatch(masterSection, /term\.paste\(`\$\{text\}\\r`\)/);
+      assert.doesNotMatch(masterSection, /term\.input\(`\$\{text\}\\r`\)/);
+      assert.match(masterSection, /api\('\/api\/master\/command', \{/);
+      assert.match(masterSection, /body: JSON\.stringify\(\{ command: text \}\)/);
     });
 
     it('Enter sends (without Shift); the attach button delegates to the shared bar\'s upload input', () => {
@@ -709,11 +714,24 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         return term;
       }
 
-      function mountChatWorkspace(frameTerm) {
+      function mountChatWorkspace(frameTerm, apiOverride) {
         const { doc, ids } = makeDocument(['masterPanel', 'masterFrame', 'masterUtilitySeatsRow', 'masterAttachmentStrip']);
         withStyleAndInsertBeforeStub(doc, ids);
         ids.masterFrame.contentWindow = frameTerm ? { term: frameTerm } : {};
-        const sandbox = new Function('document', `
+        // #3696: delivery goes through POST /api/master/command now, not
+        // term.paste/term.input directly. This fake records into the SAME
+        // term.pasted array (Enter-suffixed with '\r') the pre-#3696
+        // assertions below already use, since the server's tmux send-keys +
+        // separate Enter is functionally the same "text, then Enter"
+        // delivery those assertions describe.
+        const api = apiOverride || (async (url, opts) => {
+          if (url !== '/api/master/command') return null;
+          const body = JSON.parse(opts.body);
+          if (frameTerm) frameTerm.pasted.push(`${body.command}\r`);
+          return { ok: true };
+        });
+        if (!('lastError' in api)) api.lastError = null;
+        const sandbox = new Function('document', 'api', `
           ${liftDeclaration(js, 'function appendMasterChatTurn(')}
           ${liftDeclaration(js, 'function readMasterTerminalSnapshot(')}
           let _masterSendQueue = [];
@@ -748,11 +766,11 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
           ${liftDeclaration(js, 'function _isMasterChromeLine(')}
           ${liftDeclaration(js, 'function _partitionMasterTerminalDelta(')}
           ${liftDeclaration(js, 'function syncMasterAssistantTurnsFromTerminal(')}
-          ${liftDeclaration(js, 'function _dispatchNextQueuedMasterSend(')}
+          ${liftDeclaration(js, 'async function _dispatchNextQueuedMasterSend(')}
           ${liftDeclaration(js, 'async function sendMasterChatMessage(')}
           ${liftDeclaration(js, 'function addMasterChatWorkspace(')}
           return { addMasterChatWorkspace, sendMasterChatMessage };
-        `)(doc);
+        `)(doc, api);
         sandbox.addMasterChatWorkspace();
         return { doc, ids, sandbox };
       }
@@ -793,6 +811,28 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         const assistantTurns = stream.childNodes.filter((li) => li.classList.contains('is-assistant'));
         assert.equal(assistantTurns.length, 1);
         assert.match(assistantTurns[0].querySelector('.v6-conversation-content').text, /Could not deliver/);
+      });
+
+      // #3696: a genuinely new failure mode once delivery is server-mediated
+      // -- a real terminal IS attached, but the server itself refuses the
+      // command (the real api() helper resolves null and sets its own
+      // lastError side-channel on any such refusal, same contract every
+      // other api() caller in this file relies on).
+      it('c2) a real server rejection renders the delivery-failure notice with the server\'s own reason', async () => {
+        const term = makeFakeTerm(['$ ']);
+        const api = async () => {
+          api.lastError = 'The Project Master is not running';
+          return null;
+        };
+        api.lastError = null;
+        const { doc, sandbox } = mountChatWorkspace(term, api);
+        doc.getElementById('masterChatInput').value = 'hello?';
+        await sandbox.sendMasterChatMessage();
+        const stream = doc.getElementById('masterChatStream');
+        const assistantTurns = stream.childNodes.filter((li) => li.classList.contains('is-assistant'));
+        assert.equal(assistantTurns.length, 1);
+        assert.equal(assistantTurns[0].querySelector('.v6-conversation-content').text,
+          'Could not deliver that to Admin-PM (The Project Master is not running) — open Under the Hood and type it there directly.');
       });
 
       // #3218 R-Gate R4 BLOCKING 3 — a Set-based diff drops a genuinely new
@@ -853,6 +893,49 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         assert.equal(assistantTurns.length, 2, 'two separate assistant bubbles, one per send, never one shared bubble');
         assert.equal(assistantTurns[0].querySelector('.v6-conversation-content').text, 'first-reply');
         assert.equal(assistantTurns[1].querySelector('.v6-conversation-content').text, 'second-reply');
+      });
+
+      // #3696: the single-in-flight invariant #3218 R-Gate R6 BLOCKING 1
+      // established must hold even though delivery is now an awaited
+      // server call rather than a synchronous term.paste -- a second
+      // sendMasterChatMessage() fired before the FIRST one's delivery
+      // request has resolved (never awaited by its own caller in the real
+      // click/Enter-key handler) must not reach the server until the first
+      // one's own request has settled, or two concurrent requests land in
+      // the same live pane at once.
+      it('a second send fired before the first delivery request resolves never starts a second concurrent request', async () => {
+        const term = makeFakeTerm(['$ ']);
+        const inFlight = [];
+        let resolveFirst;
+        const api = async (url, opts) => {
+          const body = JSON.parse(opts.body);
+          inFlight.push(body.command);
+          if (body.command === 'first') {
+            await new Promise((r) => { resolveFirst = r; });
+          }
+          term.pasted.push(`${body.command}\r`);
+          return { ok: true };
+        };
+        const { doc, sandbox } = mountChatWorkspace(term, api);
+        const input = doc.getElementById('masterChatInput');
+
+        input.value = 'first';
+        const firstSendPromise = sandbox.sendMasterChatMessage(); // not awaited — matches the real click/Enter handler
+        await new Promise((r) => setTimeout(r, 0)); // let the first request actually start
+        assert.deepEqual(inFlight, ['first'], 'the first request has started');
+
+        input.value = 'second';
+        sandbox.sendMasterChatMessage(); // fired while "first" is still in flight — must queue, not dispatch
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(inFlight, ['first'],
+          'the second request must NOT have started — "first" has not retired yet, so "second" stays queued rather than racing it');
+        assert.deepEqual(term.pasted, [], 'nothing has been delivered yet');
+
+        resolveFirst();
+        await firstSendPromise;
+        assert.deepEqual(inFlight, ['first'],
+          '"first" resolving delivery is not the same as "first" retiring — "second" dispatches only once the turn actually retires (see test g/h below), not merely once delivered');
+        assert.deepEqual(term.pasted, ['first\r']);
       });
 
       // #3218 R-Gate R6 BLOCKING 1 — the delayed-overlapping-sends repro,
@@ -1265,8 +1348,13 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         // copy of the ORIGINAL row.
         term.setLines(['$ first', 'first-reply', '$']);
         term.fireWrite();
+        // Retirement itself is still synchronous (the positional idle check
+        // inside this very fireWrite() call); #3696 only made the NEXT
+        // turn's actual dispatch asynchronous (an awaited POST /api/master/
+        // command), so it lands a tick later rather than within this call.
+        await new Promise((r) => setTimeout(r, 0));
         assert.deepEqual(term.pasted, ['first\r', 'second\r'],
-          'retires on this VERY sync call -- the multiset delta consuming the trailing "$" must not hide it from the positional check');
+          'retires on this sync call -- the multiset delta consuming the trailing "$" must not hide it from the positional check');
 
         const stream = doc.getElementById('masterChatStream');
         const assistantTurns = stream.childNodes.filter((li) => li.classList.contains('is-assistant'));

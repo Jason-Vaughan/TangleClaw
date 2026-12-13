@@ -3520,7 +3520,7 @@ describe('master API routes over HTTP', () => {
   // The writes here (ensure, kill) are the dashboard's Master bar, so they say
   // so with the header its fetch wrapper adds; a write from a caller that does
   // not say who it is never reaches the route (#2233).
-  function request(method, urlPath) {
+  function request(method, urlPath, body) {
     return new Promise((resolve, reject) => {
       const req = http.request({
         hostname: '127.0.0.1', port: server.address().port, path: urlPath, method,
@@ -3531,7 +3531,7 @@ describe('master API routes over HTTP', () => {
         res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
       });
       req.on('error', reject);
-      req.end();
+      req.end(body === undefined ? undefined : JSON.stringify(body));
     });
   }
 
@@ -3715,6 +3715,102 @@ describe('master API routes over HTTP', () => {
     const res = await bareRequest('POST', '/api/master/kill');
     assert.notEqual(res.status, 200);
     assert.notEqual(res.data.code, undefined);
+  });
+
+  describe('POST /api/master/command (#3696)', () => {
+    // Stubbed for the same reason ensure/kill stub their own module function:
+    // reaching the real injectMasterCommand from a test would type into the
+    // operator's actual live Master session.
+    it('returns 200 {ok: true} on success', async () => {
+      const original = master.injectMasterCommand;
+      try {
+        master.injectMasterCommand = (command, options) => {
+          assert.equal(command, 'status?');
+          assert.equal(options.enter, true);
+          return { ok: true, error: null };
+        };
+        const res = await request('POST', '/api/master/command', { command: 'status?' });
+        assert.equal(res.status, 200);
+        assert.deepEqual(res.data, { ok: true });
+      } finally {
+        master.injectMasterCommand = original;
+      }
+    });
+
+    it('passes enter: false through unchanged', async () => {
+      const original = master.injectMasterCommand;
+      try {
+        master.injectMasterCommand = (command, options) => {
+          assert.equal(options.enter, false);
+          return { ok: true, error: null };
+        };
+        const res = await request('POST', '/api/master/command', { command: 'partial', enter: false });
+        assert.equal(res.status, 200);
+      } finally {
+        master.injectMasterCommand = original;
+      }
+    });
+
+    it('400 BAD_REQUEST when command is missing or not a string', async () => {
+      const missing = await request('POST', '/api/master/command', {});
+      assert.equal(missing.status, 400);
+      assert.equal(missing.data.code, 'BAD_REQUEST');
+
+      const wrongType = await request('POST', '/api/master/command', { command: 42 });
+      assert.equal(wrongType.status, 400);
+      assert.equal(wrongType.data.code, 'BAD_REQUEST');
+    });
+
+    // Every refusal code injectMasterCommand can return, mapped to the HTTP
+    // status a client actually branches on: BAD_REQUEST (the 4096-char cap)
+    // and MASTER_NOT_RUNNING are client-fixable/informational (400/404);
+    // MASTER_PANE_BUSY and MASTER_COMPOSER_OCCUPIED are retryable conflicts
+    // (409, matching /api/sessions/:project/command's convention for the
+    // same shape of refusal); everything else (an unresolvable engine, a
+    // tmux that never answered, an unreadable pane) is a server-side 500.
+    const CODE_TO_STATUS = {
+      BAD_REQUEST: 400,
+      MASTER_NOT_RUNNING: 404,
+      MASTER_PANE_BUSY: 409,
+      MASTER_COMPOSER_OCCUPIED: 409,
+      MASTER_LIVENESS_UNKNOWN: 500,
+      MASTER_ENGINE_UNRESOLVED: 500,
+      MASTER_ENGINE_PROFILE_MISSING: 500,
+      MASTER_PANE_UNREADABLE: 500
+    };
+
+    for (const [code, status] of Object.entries(CODE_TO_STATUS)) {
+      it(`maps injectMasterCommand's ${code} to HTTP ${status}`, async () => {
+        const original = master.injectMasterCommand;
+        try {
+          master.injectMasterCommand = () => ({ ok: false, code, error: `refused: ${code}` });
+          const res = await request('POST', '/api/master/command', { command: 'x' });
+          assert.equal(res.status, status);
+          assert.equal(res.data.code, code);
+          assert.equal(res.data.error, `refused: ${code}`);
+        } finally {
+          master.injectMasterCommand = original;
+        }
+      });
+    }
+
+    it('falls back to 500 MASTER_COMMAND_FAILED for a refusal carrying no code at all', async () => {
+      const original = master.injectMasterCommand;
+      try {
+        master.injectMasterCommand = () => ({ ok: false, error: 'something unmapped' });
+        const res = await request('POST', '/api/master/command', { command: 'x' });
+        assert.equal(res.status, 500);
+        assert.equal(res.data.code, 'MASTER_COMMAND_FAILED');
+      } finally {
+        master.injectMasterCommand = original;
+      }
+    });
+
+    it('refuses a caller that is not the operator', async () => {
+      const res = await bareRequest('POST', '/api/master/command');
+      assert.notEqual(res.status, 200);
+      assert.notEqual(res.data.code, undefined);
+    });
   });
 });
 

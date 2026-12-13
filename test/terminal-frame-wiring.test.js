@@ -195,6 +195,31 @@ describe('tcWireTerminalFrame (shared readiness pipeline)', () => {
     assert.equal(doc._tcWindowsPasteWired, undefined, 'Mac/Linux already have working Ctrl+V/Cmd+V');
   });
 
+  it('clears ttyd\'s own onbeforeunload once the term is ready at load (#3712)', () => {
+    const term = makeTerm();
+    const doc = makeDoc();
+    const frame = makeFrame(term, doc);
+    frame.contentWindow.onbeforeunload = () => 'Unsaved changes'; // ttyd's own handler
+    tcWireTerminalFrame(win, frame, () => 'dark');
+    frame.listeners.load[0]();
+    assert.equal(frame.contentWindow.onbeforeunload, null);
+  });
+
+  it('clears onbeforeunload on every retry tick, not only once the term is ready (#3712)', () => {
+    const doc = makeDoc();
+    const frame = makeFrame(null, doc); // xterm not initialized yet
+    frame.contentWindow.onbeforeunload = () => 'Unsaved changes'; // set before ttyd's xterm init finishes
+    tcWireTerminalFrame(win, frame, () => 'dark');
+    frame.listeners.load[0]();
+    assert.equal(frame.contentWindow.onbeforeunload, null, 'cleared on the very first tick, before term exists');
+
+    // ttyd re-asserts it on the SAME tick its own init finishes.
+    frame.contentWindow.onbeforeunload = () => 'Unsaved changes';
+    frame.contentWindow.term = makeTerm();
+    win.timeouts[0].cb();
+    assert.equal(frame.contentWindow.onbeforeunload, null, 'cleared again once term is confirmed ready');
+  });
+
   it('retries on the parent window timer until ttyd initializes the term', () => {
     const doc = makeDoc();
     const frame = makeFrame(null, doc); // xterm not initialized yet

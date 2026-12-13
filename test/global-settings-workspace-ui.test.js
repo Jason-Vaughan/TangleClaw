@@ -85,6 +85,11 @@ describe('Global Settings workspace markup (#3319)', () => {
   it('still has the #globalSettingsBody content pane the save/load code targets', () => {
     assert.match(modalBlock, /id="globalSettingsBody"/);
   });
+
+  it('has a hidden-by-default "No matching settings" empty state for the search box (#3664)', () => {
+    assert.match(modalBlock, /id="gsSearchEmptyState"[^>]*hidden/);
+    assert.match(modalBlock, /No matching settings/);
+  });
 });
 
 describe('Global Settings workspace CSS (#3319)', () => {
@@ -204,6 +209,25 @@ describe('openGlobalSettings() re-bucketing and the new storage field (#3319)', 
       fn.indexOf('</section>', fn.indexOf('data-gs-category="storage"'))
     );
     assert.match(storageSection, /storageThresholdPersists \? '' : '<br><strong>Not yet active:/);
+  });
+
+  it('shows a "Loading…" placeholder for the Advisor cards, like their sibling cards, rather than rendering bare empty (#3664)', () => {
+    // Both cards' real content is filled in only after _loadEngineInventorySection's
+    // own fetch resolves (lib/ui.js#_loadEngineInventorySection calling
+    // _loadAdvisorQuickConfigCard/_loadAdvisorPolicyCard) -- a bare `<div
+    // id="..."></div>` with no placeholder read as "zero body content" for
+    // the whole window before that fetch completes, the exact #3664 symptom.
+    assert.match(fn, /id="gsAdvisorQuickConfigCard"><div class="form-hint">Loading…<\/div><\/div>/);
+    assert.match(fn, /id="gsAdvisorPolicyCard"><div class="form-hint">Loading…<\/div><\/div>/);
+  });
+
+  it('declares gsAdvisorQuickConfigCard/gsAdvisorPolicyCard exactly once each across the whole file (#3664)', () => {
+    // _loadEngineInventorySection used to re-declare both ids a second time
+    // inside its own fetched container markup -- dead, duplicate-id markup
+    // that getElementById's document-order resolution always skipped past,
+    // since the real cards above render earlier in the DOM.
+    assert.equal((src.match(/id="gsAdvisorQuickConfigCard"/g) || []).length, 1);
+    assert.equal((src.match(/id="gsAdvisorPolicyCard"/g) || []).length, 1);
   });
 
   it('selects the initial category on every open, but does NOT re-wire the rail/search box', () => {
@@ -417,8 +441,16 @@ describe('Escape and the dedicated close button (#3319)', () => {
  * no-op'ing on an unimplemented fake method.
  */
 describe('Global Settings rail/search/hash behavior (#3319)', () => {
+  // #3664: the real rail labels from public/index.html, in CATEGORIES order
+  // — used so a test query can realistically match (or not match) a
+  // category's own title, the same way an operator reads the rail.
+  const GS_RAIL_LABELS = {
+    general: 'General & Server', storage: 'Storage & System Health', engines: 'Engines & Quotas',
+    security: 'Security & Auth', backups: 'Backups & Maintenance', bridge: 'Bridge & Notifications'
+  };
+
   function makeRailItem(category) {
-    const item = { category, classes: new Set(), attrs: {} };
+    const item = { category, classes: new Set(), attrs: {}, textContent: GS_RAIL_LABELS[category] };
     item.getAttribute = (name) => (name === 'data-gs-category' ? item.category : null);
     item.setAttribute = (name, val) => { item.attrs[name] = val; };
     item.classList = {
@@ -443,6 +475,7 @@ describe('Global Settings rail/search/hash behavior (#3319)', () => {
     const sections = CATEGORIES.map((cat) => makeSection(cat, [makeGroup(`${cat} field one`), makeGroup(`${cat} field two`)]));
     const railItems = CATEGORIES.map((cat) => makeRailItem(cat));
     const searchEl = { value: '' };
+    const emptyStateEl = { hidden: true };
     const historyCalls = [];
     const win = {
       location: { hash, pathname: '/app', search: '' },
@@ -459,9 +492,13 @@ describe('Global Settings rail/search/hash behavior (#3319)', () => {
         if (sel === '.gs-category-rail-item') return railItems;
         return [];
       },
-      getElementById(id) { return id === 'gsSearchFilter' ? searchEl : null; }
+      getElementById(id) {
+        if (id === 'gsSearchFilter') return searchEl;
+        if (id === 'gsSearchEmptyState') return emptyStateEl;
+        return null;
+      }
     };
-    return { doc, win, sections, railItems, searchEl, historyCalls };
+    return { doc, win, sections, railItems, searchEl, emptyStateEl, historyCalls };
   }
 
   function loadGs() {
@@ -612,6 +649,77 @@ describe('Global Settings rail/search/hash behavior (#3319)', () => {
     searchEl._inputHandler();
     const bridgeSection = sections.find((s) => s.category === 'bridge');
     assert.equal(bridgeSection.hidden, false);
+  });
+
+  describe('search: category-title priority + empty state (#3664)', () => {
+    it('an exact category-title match (e.g. "backup" vs "Backups & Maintenance") wins over an unrelated field match elsewhere, and marks that rail item active', () => {
+      const { doc, win, sections, railItems } = makeEnv();
+      // Plant an unrelated match for the SAME query inside a different
+      // category's own field prose — the exact failure mode #3664 reported:
+      // "backup" loose-matching into Bridge & Notifications instead of
+      // Backups & Maintenance.
+      const bridgeSection = sections.find((s) => s.category === 'bridge');
+      bridgeSection.groups.push(makeGroup('remember to configure your off-site backup schedule'));
+      const gs = loadGs()(doc, win);
+      gs.showCategory('general'); // start somewhere other than either match
+      gs.applySearchFilter('backup');
+      const backupsSection = sections.find((s) => s.category === 'backups');
+      assert.equal(backupsSection.hidden, false, 'the exact title match must win');
+      assert.equal(bridgeSection.hidden, true, 'an unrelated field match elsewhere must not also show');
+      const backupsItem = railItems.find((i) => i.category === 'backups');
+      assert.equal(backupsItem.classes.has('is-active'), true);
+      assert.equal(backupsItem.attrs['aria-pressed'], 'true');
+      const bridgeItem = railItems.find((i) => i.category === 'bridge');
+      assert.equal(bridgeItem.classes.has('is-active'), false);
+    });
+
+    it('a title match does not clear the search box, unlike a plain rail click', () => {
+      const { doc, win, searchEl } = makeEnv();
+      searchEl.value = 'backup';
+      const gs = loadGs()(doc, win);
+      gs.applySearchFilter('backup');
+      assert.equal(searchEl.value, 'backup', 'the operator\'s own in-progress query must survive a title match');
+    });
+
+    it('a title match reveals every field in that category, not just ones that happen to repeat the query', () => {
+      const { doc, win, sections } = makeEnv();
+      const gs = loadGs()(doc, win);
+      gs.applySearchFilter('backup');
+      const backupsSection = sections.find((s) => s.category === 'backups');
+      for (const group of backupsSection.groups) assert.equal(group.hidden, false);
+    });
+
+    it('a query matching nothing at all shows the "No matching settings" empty state', () => {
+      const { doc, win, emptyStateEl } = makeEnv();
+      const gs = loadGs()(doc, win);
+      gs.applySearchFilter('zzzznomatch');
+      assert.equal(emptyStateEl.hidden, false);
+    });
+
+    it('a title match hides the empty state', () => {
+      const { doc, win, emptyStateEl } = makeEnv();
+      const gs = loadGs()(doc, win);
+      gs.applySearchFilter('zzzznomatch');
+      assert.equal(emptyStateEl.hidden, false);
+      gs.applySearchFilter('backup');
+      assert.equal(emptyStateEl.hidden, true);
+    });
+
+    it('a plain field match hides the empty state', () => {
+      const { doc, win, emptyStateEl } = makeEnv();
+      const gs = loadGs()(doc, win);
+      gs.applySearchFilter('bridge field');
+      assert.equal(emptyStateEl.hidden, true);
+    });
+
+    it('clicking a rail item directly, or clearing the query, dismisses the empty state', () => {
+      const { doc, win, emptyStateEl } = makeEnv();
+      const gs = loadGs()(doc, win);
+      gs.applySearchFilter('zzzznomatch');
+      assert.equal(emptyStateEl.hidden, false);
+      gs.showCategory('engines');
+      assert.equal(emptyStateEl.hidden, true);
+    });
   });
 });
 

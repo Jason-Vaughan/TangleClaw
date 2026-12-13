@@ -1908,11 +1908,11 @@
   /**
    * Wire a ttyd terminal iframe with the full TangleClaw terminal stack:
    * theme, the #431 ⌥+drag local-selection override, the #443 touch-scroll
-   * shim, the #445 plain-drag/long-press copy path, and the #2458 Windows
-   * `Ctrl+V`/dictation paste fix. One readiness retry loop shared by every
-   * terminal surface (session terminal, landing Master
-   * pane, in-session Master drawer) — the per-page copies of this loop are
-   * what let #443's dead shim ship twice.
+   * shim, the #445 plain-drag/long-press copy path, the #2458 Windows
+   * `Ctrl+V`/dictation paste fix, and the #3712 `beforeunload` suppression.
+   * One readiness retry loop shared by every terminal surface (session
+   * terminal, landing Master pane, in-session Master drawer) — the per-page
+   * copies of this loop are what let #443's dead shim ship twice.
    *
    * Registers a one-shot `load` listener that polls for the xterm instance
    * (ttyd initializes it asynchronously after iframe load — the old
@@ -1920,6 +1920,22 @@
    * `term.options` exists. Call BEFORE setting `frame.src`. Cross-origin
    * frames (OpenClaw webui sessions) throw on `contentWindow` access — the
    * loop swallows that and gives up after its retry budget.
+   *
+   * #3712: ttyd's own bundle sets `window.onbeforeunload` on its terminal
+   * page to warn against losing a live session on an ordinary browser tab
+   * close — reasonable for ttyd used standalone, wrong here, where the
+   * "page" is really this SPA and the iframe just stays mounted (collapsed
+   * under "Under the Hood", or behind Settings/the Wizard) for as long as
+   * the dashboard tab is open. A same-origin iframe's own `beforeunload`
+   * still fires on ANY top-level navigation of the page that embeds it —
+   * not just on an action taken inside the iframe — which is why the
+   * dialog showed up while the operator was looking at Settings or the
+   * Wizard with zero input there: the trigger was the backgrounded
+   * terminal, not the view on screen. Cleared on every poll tick (never
+   * known which tick ttyd's own script sets it on) and once more at the
+   * confirmed-ready point, by overwriting the single-slot IDL property —
+   * never `removeEventListener`, which needs a reference to ttyd's own
+   * listener this page never has.
    *
    * @param {Window} win - The PARENT window (touch/platform detection + timers).
    * @param {HTMLIFrameElement} frame - The terminal iframe (same-origin ttyd).
@@ -1933,8 +1949,10 @@
     frame.addEventListener('load', () => {
       let attempts = 0;
       const tryApply = () => {
+        let iframeWin;
         try {
-          const iframeWin = frame.contentWindow;
+          iframeWin = frame.contentWindow;
+          if (iframeWin) iframeWin.onbeforeunload = null; // #3712, every tick — see docblock
           const term = iframeWin && (iframeWin.term || iframeWin.terminal);
           if (term && term.options) {
             tcApplyTerminalTheme(term, getTheme ? getTheme() : 'dark');
@@ -1945,6 +1963,7 @@
               tcWireTerminalDragCopy(win, term, doc);
               tcWireWindowsTerminalPaste(win, term, doc);
             }
+            iframeWin.onbeforeunload = null; // #3712, once more at the confirmed-ready point
             return;
           }
         } catch (_) { /* not ready or cross-origin (webui) — retry below */ }

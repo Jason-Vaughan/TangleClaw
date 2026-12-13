@@ -1357,6 +1357,28 @@ route('POST', '/api/master/kill', (req, res) => {
   jsonResponse(res, 200, result);
 });
 
+// POST /api/master/command — type into the Project Master's live pane
+// (#3696). Replaces the Admin Fleet chat composer's prior delivery, an
+// `iframe.contentWindow.term.paste(text + '\r')` hack sending `\r` inside
+// bracketed paste that a TUI reads as a newline, not Submit — never
+// independently verified against a live ttyd session. This reuses
+// `master.injectMasterCommand`'s own composer preflight + tmux send-keys +
+// separate `Enter` delivery, the server-side pipeline `/api/sessions/:project/
+// command` already gives a project session (`lib/sessions.js#injectCommand`),
+// for a target that has no session row of its own to check admission against.
+route('POST', '/api/master/command', (req, res, _params, body) => {
+  if (!operatorProjectCaller(req, res, 'type into the Project Master')) return;
+  const command = body && typeof body.command === 'string' ? body.command : null;
+  if (!command) return errorResponse(res, 400, 'command is required', 'BAD_REQUEST');
+  const result = master.injectMasterCommand(command, { enter: body.enter !== false });
+  if (!result.ok) {
+    const retryable = result.code === 'MASTER_PANE_BUSY' || result.code === 'MASTER_COMPOSER_OCCUPIED';
+    const status = result.code === 'BAD_REQUEST' ? 400 : result.code === 'MASTER_NOT_RUNNING' ? 404 : retryable ? 409 : 500;
+    return errorResponse(res, status, result.error, result.code || 'MASTER_COMMAND_FAILED');
+  }
+  jsonResponse(res, 200, { ok: true });
+});
+
 // ── Advisor (Morpheus 🕶️, #2819, #2817-C) ──
 // Operator routes for the second global singleton — a reserved tmux session
 // beside the Master's, always zero-privilege. The Advisor's own API is the
