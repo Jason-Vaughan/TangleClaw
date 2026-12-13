@@ -35,6 +35,90 @@
    */
   const PUBLIC_SSOT_URL = 'https://jason-vaughan.github.io/TangleClaw/';
 
+  /**
+   * #3665/#3631: the unified, GitHub-direct roadmap feed route, and the
+   * dynamically-loaded view script (`public/v6-roadmap-view.js`) that
+   * renders it. Both are fetched lazily, at most once per {@link
+   * ROADMAP_FEED_REFRESH_MS}, from inside {@link renderReleaseRoadmap} —
+   * never awaited, never blocking that function's own synchronous return,
+   * so a cold cache simply renders without the live-feed section this time
+   * and picks it up the NEXT time this function runs (the operator
+   * reopening/revisiting the Roadmap tab) once the background fetch has
+   * resolved. In a non-browser environment (`require()`d directly, as every
+   * existing test here already does) `global.fetch` does not exist, so this
+   * is a deliberate no-op and every existing caller's behavior is unchanged.
+   */
+  const ROADMAP_FEED_URL = '/api/roadmap-feed';
+  const ROADMAP_FEED_REFRESH_MS = 60000;
+  const ROADMAP_VIEW_SRC = '/v6-roadmap-view.js';
+  let _roadmapFeedCache = null; // {doc, fetchedAt}
+  let _roadmapFeedInflight = false;
+  let _roadmapViewLoading = false;
+
+  /**
+   * The loaded `public/v6-roadmap-view.js` module, however it got here: the
+   * real browser global once the dynamic `<script>` below has loaded, or a
+   * direct `require()` under plain Node (same directory, so a relative path
+   * resolves correctly whether this file itself was `require()`d or loaded
+   * as a browser `<script>` -- `require` is simply undefined in the latter).
+   * @returns {object|null}
+   */
+  function _roadmapViewModule() {
+    if (global && global.TangleClawRoadmapView) return global.TangleClawRoadmapView;
+    if (typeof require === 'function') {
+      try {
+        return require('./v6-roadmap-view');
+      } catch { // prawduct:allow prawduct/broad-except -- a missing/unloadable module just means no live-feed section renders this time
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Browser-only: load `/v6-roadmap-view.js` once, the same minimal load-
+   * once pattern `public/v6-shell.js` already uses for its own dynamically-
+   * loaded view scripts (`sprintWaveUi()`/`ssotDocsUi()`) -- mirrored here,
+   * not re-derived, so the shape stays identical. This file never calls
+   * `public/v6-shell.js` and `public/v6-shell.js` never calls this loader.
+   * @returns {void}
+   */
+  function _ensureRoadmapViewScriptLoaded() {
+    if (!global || typeof global.document === 'undefined') return;
+    if (global.TangleClawRoadmapView || _roadmapViewLoading) return;
+    const doc = global.document;
+    if (typeof doc.createElement !== 'function') return;
+    _roadmapViewLoading = true;
+    const script = doc.createElement('script');
+    script.src = ROADMAP_VIEW_SRC;
+    if (typeof script.setAttribute === 'function') script.setAttribute('data-tc-roadmap-view', '1');
+    (doc.head || doc.body).appendChild(script);
+  }
+
+  /**
+   * Refresh the cached live roadmap feed in the background (#3665), at most
+   * once per {@link ROADMAP_FEED_REFRESH_MS}. Never throws and is never
+   * awaited by any caller -- {@link renderReleaseRoadmap} always returns
+   * synchronously with whatever is already cached (nothing, the first time).
+   * @returns {void}
+   */
+  function _refreshRoadmapFeedInBackground() {
+    if (!global || typeof global.fetch !== 'function') return;
+    if (_roadmapFeedInflight) return;
+    const now = Date.now();
+    if (_roadmapFeedCache && now - _roadmapFeedCache.fetchedAt < ROADMAP_FEED_REFRESH_MS) return;
+    _ensureRoadmapViewScriptLoaded();
+    _roadmapFeedInflight = true;
+    Promise.resolve()
+      .then(() => global.fetch(ROADMAP_FEED_URL))
+      .then((r) => (r && r.ok ? r.json() : null))
+      .then((body) => {
+        if (body && body.ok && body.feed) _roadmapFeedCache = { doc: body.feed, fetchedAt: Date.now() };
+      })
+      .catch(() => { /* prawduct:allow prawduct/broad-except -- a failed background refresh leaves whatever is already cached (or nothing) untouched */ })
+      .then(() => { _roadmapFeedInflight = false; });
+  }
+
   const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
   /**
@@ -126,7 +210,24 @@
     // change, so the fix removes THIS listing rather than that one.
     // `renderSprintCarCards` stays exported for a caller that wants the
     // richer per-car detail view on its own.
-    const html = `<div class="sprint-wave-board">${columns}</div>${_gateMatrix(data)}`;
+    //
+    // #3665/#3631: the same unified, GitHub-direct live-feed section
+    // `renderReleaseRoadmap` below appends to the Roadmap tab, appended
+    // here too (#3631's own ask: "inside the v6 in-app Roadmap AND Sprints
+    // tabs") -- a THIRD direct sibling of `#v6WorkspacePanel`, never nested
+    // inside `.sprint-wave-board`/`.sprint-gate-matrix`, so the existing
+    // `:has(> .sprint-wave-board)` CSS grid rule those two classes depend
+    // on (#3667) is untouched. Fire-and-forget, same as that function; see
+    // {@link _refreshRoadmapFeedInBackground}.
+    _refreshRoadmapFeedInBackground();
+    const liveFeedModule = _roadmapFeedCache ? _roadmapViewModule() : null;
+    const liveFeedHtml = (liveFeedModule && typeof liveFeedModule.tcV6RenderRoadmapFeedMarkup === 'function')
+      ? '<section class="sprint-roadmap-live-feed" aria-label="Live GitHub roadmap status">'
+        + '<h3 class="sprint-roadmap-group-title">Live status (GitHub)</h3>'
+        + liveFeedModule.tcV6RenderRoadmapFeedMarkup(_roadmapFeedCache.doc)
+        + '</section>'
+      : '';
+    const html = `<div class="sprint-wave-board">${columns}</div>${_gateMatrix(data)}${liveFeedHtml}`;
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;
   }
@@ -577,6 +678,11 @@
    */
   function renderReleaseRoadmap(snapshotData, container) {
     _refuseContainerFirst(snapshotData, 'renderReleaseRoadmap');
+    // #3665: fire-and-forget -- never awaited, never changes what THIS call
+    // returns. A cold cache renders with no live-feed section below; once a
+    // background fetch resolves, the NEXT call (the operator revisiting
+    // this tab) picks it up.
+    _refreshRoadmapFeedInBackground();
     const d = snapshotData && typeof snapshotData === 'object' ? snapshotData : {};
     const releases = d.releases && typeof d.releases === 'object' ? d.releases : {};
     const summary = d.summary && typeof d.summary === 'object' ? d.summary : {};
@@ -639,6 +745,21 @@
       + group('Upcoming Planned Releases', releases.planned, false)
       + group('Released Versions', releases.shipped, false);
 
+    // #3665/#3631: the unified, GitHub-direct feed's own 7-pill legend and
+    // per-issue live state -- a SUPPLEMENTARY section, never a replacement
+    // of the car-table/6-stage dispatch pills above (a different concept:
+    // TangleClaw's own internal lane/car workflow stage, not a GitHub
+    // issue's live PR-derived state). Renders only once a background fetch
+    // has actually resolved (see {@link _refreshRoadmapFeedInBackground});
+    // absent that, this section is simply empty, exactly as before #3665.
+    const liveFeedModule = _roadmapFeedCache ? _roadmapViewModule() : null;
+    const liveFeedHtml = (liveFeedModule && typeof liveFeedModule.tcV6RenderRoadmapFeedMarkup === 'function')
+      ? '<section class="sprint-roadmap-live-feed" aria-label="Live GitHub roadmap status">'
+        + '<h3 class="sprint-roadmap-group-title">Live status (GitHub)</h3>'
+        + liveFeedModule.tcV6RenderRoadmapFeedMarkup(_roadmapFeedCache.doc)
+        + '</section>'
+      : '';
+
     const html = '<section class="sprint-roadmap-panel" aria-label="Release-First Roadmap">'
       + `<h2 class="sprint-roadmap-title">Release-First Roadmap${scopeLabel ? ` — ${_escapeHtml(scopeLabel)}` : ''}</h2>`
       + (roadmapUrl
@@ -646,6 +767,7 @@
         : '')
       + metricsBar
       + (groupsHtml || '<p class="sprint-panel-empty">No releases to show yet.</p>')
+      + liveFeedHtml
       + '</section>';
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;

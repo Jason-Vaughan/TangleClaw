@@ -1,0 +1,252 @@
+'use strict';
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+
+const roadmapFeed = require('../lib/roadmap-feed');
+
+describe('lib/roadmap-feed (#3665)', () => {
+  describe('extractVersion', () => {
+    it('reads the bare X.Y.Z a milestone title leads with', () => {
+      assert.equal(roadmapFeed.extractVersion('v6.8.14: Workspace Tabs Complete'), '6.8.14');
+      assert.equal(roadmapFeed.extractVersion('6.8.14 (no v prefix)'), '6.8.14');
+    });
+
+    it('answers null for a milestone that names no version at all', () => {
+      assert.equal(roadmapFeed.extractVersion('S0-OPS: External Hardware & DNS'), null);
+      assert.equal(roadmapFeed.extractVersion(''), null);
+      assert.equal(roadmapFeed.extractVersion(null), null);
+    });
+  });
+
+  describe('classifyIssueState — the 7-pill precedence (#3631)', () => {
+    it('reads a closed issue as "closed" unless its stateReason is NOT_PLANNED', () => {
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'CLOSED', stateReason: 'COMPLETED' }, [], false), 'closed');
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'CLOSED', stateReason: '' }, [], false), 'closed');
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'CLOSED', stateReason: 'NOT_PLANNED' }, [], false), 'dropped');
+    });
+
+    it('reads an open issue with no linked PR as "open" (not started)', () => {
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'OPEN' }, [], false), 'open');
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'OPEN' }, null, false), 'open');
+    });
+
+    it('reads an open issue with only a draft open PR as "in-progress"', () => {
+      const prs = [{ state: 'OPEN', isDraft: true }];
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'OPEN' }, prs, false), 'in-progress');
+    });
+
+    it('reads an open issue with a non-draft open PR as "in-review"', () => {
+      const prs = [{ state: 'OPEN', isDraft: false, reviewDecision: '' }];
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'OPEN' }, prs, false), 'in-review');
+    });
+
+    it('reads "blocked" ahead of "in-review" when an open PR has changes requested', () => {
+      const prs = [
+        { state: 'OPEN', isDraft: false, reviewDecision: 'CHANGES_REQUESTED' },
+        { state: 'OPEN', isDraft: false, reviewDecision: 'APPROVED' }
+      ];
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'OPEN' }, prs, false), 'blocked');
+    });
+
+    it('reads a merged PR with an unreleased (open) milestone as "in-progress"', () => {
+      const prs = [{ state: 'MERGED', isDraft: false }];
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'OPEN' }, prs, false), 'in-progress');
+    });
+
+    it('reads a merged PR with an already-shipped (closed) milestone as "deployed"', () => {
+      const prs = [{ state: 'MERGED', isDraft: false }];
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'OPEN' }, prs, true), 'deployed');
+    });
+
+    it('reads "blocked" ahead of "deployed" even once a sibling PR already merged', () => {
+      const prs = [
+        { state: 'MERGED', isDraft: false },
+        { state: 'OPEN', isDraft: false, reviewDecision: 'CHANGES_REQUESTED' }
+      ];
+      assert.equal(roadmapFeed.classifyIssueState({ state: 'OPEN' }, prs, true), 'blocked');
+    });
+  });
+
+  describe('assembleRoadmapFeed', () => {
+    const milestones = [
+      { number: 1, title: 'v6.9.0: Next', state: 'open', due_on: null, html_url: 'https://x/ms/1' },
+      { number: 2, title: 'v6.8.13: Shipped', state: 'closed', due_on: '2026-12-01T00:00:00Z', html_url: 'https://x/ms/2' },
+      { number: 3, title: 'S0-OPS: Hardware', state: 'open', due_on: null, html_url: 'https://x/ms/3' }
+    ];
+    const issues = [
+      { number: 10, title: 'shipped feature', state: 'CLOSED', stateReason: 'COMPLETED', milestone: { number: 2 }, url: 'u10' },
+      { number: 11, title: 'next feature', state: 'OPEN', milestone: { number: 1 }, url: 'u11' },
+      { number: 12, title: 'untargeted backlog item', state: 'OPEN', milestone: null, url: 'u12' },
+      { number: 13, title: 'ops item', state: 'OPEN', milestone: { number: 3 }, url: 'u13' }
+    ];
+    const pulls = [];
+
+    it('groups issues by their milestone\'s version, newest release last', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+      assert.equal(doc.schema, 'tc.roadmap-feed/v1');
+      assert.equal(doc.generatedAt, 500);
+      assert.deepEqual(doc.releases.map((r) => r.version), ['v6.8.13', 'v6.9.0']);
+    });
+
+    it('omits a milestone with no version in its title, and an issue with no milestone at all', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+      const numbers = doc.releases.flatMap((r) => r.issues.map((i) => i.number));
+      assert.ok(!numbers.includes(12), 'untargeted issue #12 must not appear in any release');
+      assert.ok(!numbers.includes(13), 'the ops-milestone issue #13 must not appear in any release');
+    });
+
+    it('carries the exported LEGEND verbatim, and tags the document with the exported SCHEMA', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+      assert.equal(doc.schema, roadmapFeed.SCHEMA);
+      assert.equal(doc.legend.length, 7);
+      assert.deepEqual(doc.legend, roadmapFeed.LEGEND.map((e) => ({ ...e })));
+    });
+
+    it('every LEGEND key has exactly one STATE_LABELS entry, and vice versa', () => {
+      const legendKeys = roadmapFeed.LEGEND.map((e) => e.key).sort();
+      const labelKeys = Object.keys(roadmapFeed.STATE_LABELS).sort();
+      assert.deepEqual(legendKeys, labelKeys);
+      for (const entry of roadmapFeed.LEGEND) {
+        assert.equal(roadmapFeed.STATE_LABELS[entry.key], entry.label);
+      }
+    });
+
+    it('counts each release\'s own issues per pill in pillCounts', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+      const shipped = doc.releases.find((r) => r.version === 'v6.8.13');
+      assert.equal(shipped.pillCounts.closed, 1);
+      assert.equal(shipped.pillCounts.open, 0);
+      const next = doc.releases.find((r) => r.version === 'v6.9.0');
+      assert.equal(next.pillCounts.open, 1);
+    });
+
+    it('links a PR to the issue it names via closingIssuesReferences, never the reverse', () => {
+      const prs = [{ number: 900, state: 'MERGED', isDraft: false, closingIssuesReferences: [{ number: 11 }] }];
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, prs, 500);
+      const next = doc.releases.find((r) => r.version === 'v6.9.0');
+      const issue11 = next.issues.find((i) => i.number === 11);
+      // Milestone #1 ("v6.9.0") is still open, so a merged PR against it reads in-progress, not deployed.
+      assert.equal(issue11.state, 'in-progress');
+    });
+  });
+
+  describe('fetchRoadmapFeed', () => {
+    it('assembles from injected deps with no real gh/network call', async () => {
+      const deps = {
+        listMilestones: () => [{ number: 1, title: 'v1.0.0: One', state: 'open', due_on: null, html_url: 'u' }],
+        listIssues: () => [{ number: 5, title: 'a feature', state: 'OPEN', milestone: { number: 1 }, url: 'u5' }],
+        listPulls: () => []
+      };
+      const doc = await roadmapFeed.fetchRoadmapFeed(deps);
+      assert.equal(doc.releases.length, 1);
+      assert.equal(doc.releases[0].issues[0].state, 'open');
+    });
+  });
+
+  describe('cache read/write', () => {
+    let dir;
+    let file;
+
+    before(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-roadmap-feed-cache-'));
+      file = roadmapFeed.cachePath(dir);
+    });
+
+    after(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('reads MISSING when the cache file does not exist yet', () => {
+      const result = roadmapFeed.readRoadmapFeedCache(file);
+      assert.equal(result.status, roadmapFeed.STATUS.MISSING);
+    });
+
+    it('round-trips a written document back as OK', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed([], [], [], 42);
+      roadmapFeed.writeRoadmapFeedCache(file, doc);
+      const result = roadmapFeed.readRoadmapFeedCache(file);
+      assert.equal(result.status, roadmapFeed.STATUS.OK);
+      assert.equal(result.doc.generatedAt, 42);
+    });
+
+    it('reads INVALID for a file that is not a roadmap feed document', () => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ not: 'a feed' }));
+      const result = roadmapFeed.readRoadmapFeedCache(file);
+      assert.equal(result.status, roadmapFeed.STATUS.INVALID);
+    });
+
+    it('reads INVALID for a file that is not even JSON', () => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'not json at all');
+      const result = roadmapFeed.readRoadmapFeedCache(file);
+      assert.equal(result.status, roadmapFeed.STATUS.INVALID);
+    });
+
+    it('refuses to write a document over MAX_BYTES, as a RoadmapFeedError', () => {
+      const hugeIssue = { number: 1, title: 'x'.repeat(5 * 1024 * 1024), url: 'u', state: 'open', label: 'Not started' };
+      const doc = { schema: roadmapFeed.SCHEMA, generatedAt: 1, legend: roadmapFeed.LEGEND, releases: [{ version: 'v1.0.0', issues: [hugeIssue] }] };
+      assert.throws(() => roadmapFeed.writeRoadmapFeedCache(file, doc), roadmapFeed.RoadmapFeedError);
+    });
+  });
+
+  describe('getRoadmapFeed — fresh vs. cached-fallback vs. unavailable', () => {
+    let dir;
+    let file;
+
+    before(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-roadmap-feed-get-'));
+      file = roadmapFeed.cachePath(dir);
+    });
+
+    after(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('serves a fresh fetch and writes it to the cache for next time', async () => {
+      const deps = { listMilestones: () => [], listIssues: () => [], listPulls: () => [] };
+      const result = await roadmapFeed.getRoadmapFeed({ cacheFile: file, deps });
+      assert.equal(result.ok, true);
+      assert.equal(result.stale, false);
+      assert.equal(roadmapFeed.readRoadmapFeedCache(file).status, roadmapFeed.STATUS.OK);
+    });
+
+    it('falls back to the last-good cache, marked stale, when the live fetch fails', async () => {
+      const failingDeps = {
+        listMilestones: () => { throw new Error('rate limited'); },
+        listIssues: () => [],
+        listPulls: () => []
+      };
+      const result = await roadmapFeed.getRoadmapFeed({ cacheFile: file, deps: failingDeps });
+      assert.equal(result.ok, true);
+      assert.equal(result.stale, true);
+      assert.ok(result.error);
+    });
+
+    it('answers unavailable when the live fetch fails and there is no cache at all', async () => {
+      const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-roadmap-feed-nocache-'));
+      try {
+        const failingDeps = {
+          listMilestones: () => { throw new Error('no network'); },
+          listIssues: () => [],
+          listPulls: () => []
+        };
+        const result = await roadmapFeed.getRoadmapFeed({ cacheFile: roadmapFeed.cachePath(emptyDir), deps: failingDeps });
+        assert.equal(result.ok, false);
+        assert.ok(result.error);
+      } finally {
+        fs.rmSync(emptyDir, { recursive: true, force: true });
+      }
+    });
+
+    it('answers unavailable (never throws) when no cacheFile is configured at all and the fetch fails', async () => {
+      const failingDeps = { listMilestones: () => { throw new Error('boom'); }, listIssues: () => [], listPulls: () => [] };
+      const result = await roadmapFeed.getRoadmapFeed({ deps: failingDeps });
+      assert.equal(result.ok, false);
+    });
+  });
+});

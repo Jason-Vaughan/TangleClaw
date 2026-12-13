@@ -455,6 +455,13 @@
         "lib/roadmap-sync.js"
       ]
     },
+    "roadmap-feed": {
+      "label": "area:roadmap-feed",
+      "why": "The unified, GitHub-direct roadmap projection (#3665): one repo-wide `roadmap.json`-shaped document built straight from live GitHub Milestones/Issues/PRs, powering the in-app Roadmap/Sprint & Cars tabs' 7 live status pills (#3631). Distinct from `roadmap` (train dependency admission and the separate roadmap-board repository's own sync state) — this module neither reads nor writes that repository, and is meant to eventually let it retire its 15-minute local scrape pipeline, not adopt into it. Owned by no other family.",
+      "paths": [
+        "lib/roadmap-feed.js"
+      ]
+    },
     "docs-manual": {
       "label": "area:docs-manual",
       "why": "The indexable, dual-audience (human/NHE) product manual and the repo-wide AI documentation router (#811, #2835, Slice 2 of #2070) — parity-checkable manifests over the narrative docs. Owned by no other family. Named explicitly, not by glob, learning from the `roadmap` area's own collision.",
