@@ -50,6 +50,23 @@ describe('what an engine declares (#2128)', () => {
     }
   });
 
+  it('Antigravity reads its measured idle-marker row beneath the bare composer as clear (#3702)', () => {
+    const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'antigravity.json'), 'utf8'));
+    const dialogs = startupDialog.declared(profile);
+    const declaredWake = profile.capabilities.wake;
+    const wake = { ...declaredWake, promptRe: new RegExp(declaredWake.promptPattern) };
+    assert.equal(
+      startupDialog.classify(['transcript', '> ', '? for shortcuts'], dialogs, wake, null).state,
+      'clear',
+      'the measured at-rest status row is part of Antigravity\'s positive composer signature'
+    );
+    assert.notEqual(
+      startupDialog.classify(['transcript', '> ', 'an arbitrary row'], dialogs, wake, null).state,
+      'clear',
+      'text beneath a bare glyph remains unsafe unless it carries the engine\'s own measured idle marker'
+    );
+  });
+
   it('an engine that declares nothing has no dialogs', () => {
     assert.deepEqual(startupDialog.declared({ id: 'x', capabilities: {} }), []);
     assert.deepEqual(startupDialog.declared(null), []);

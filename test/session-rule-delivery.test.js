@@ -801,6 +801,12 @@ describe('startup session-rule delivery (#595)', () => {
       }));
       stub(enginesModule, 'detectEngine', () => ({ available: true, path: '/usr/bin/agy' }));
       t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+      // This test starts at the readiness gate, after startup-dialog handling.
+      // Antigravity now declares its measured folder-trust dialog, so launches
+      // legitimately take the boot-watch path first. Keep that independently
+      // covered path from consuming this fixture's mocked clock and pane; the
+      // assertions below are specifically about the later at-rest paste gate.
+      bootWatchAnswers('clear');
 
       const launched = makeProject(`agy-${uid()}`, { engine: 'antigravity', pasteRules: 'paste' });
       store.sessionRules.create({ content: 'gated directive', projectId: launched.id });
@@ -852,6 +858,9 @@ describe('startup session-rule delivery (#595)', () => {
       stub(tmux, 'capturePane', () => ({ lines: ['Verifying your account...', '', ''] }));
       stub(enginesModule, 'detectEngine', () => ({ available: true, path: '/usr/bin/agy' }));
       t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+      // Isolate the readiness-gate timeout from Antigravity's earlier boot
+      // watch; startup-dialog boot outcomes have their own launch-path tests.
+      bootWatchAnswers('clear');
 
       const launched = makeProject(`agytimeout-${uid()}`, { engine: 'antigravity', pasteRules: 'paste' });
       store.sessionRules.create({ content: 'timed-out directive', projectId: launched.id });
@@ -908,6 +917,9 @@ describe('startup session-rule delivery (#595)', () => {
       stub(tmux, 'capturePane', () => ({ get lines() { throw new Error('pane exploded'); } }));
       stub(enginesModule, 'detectEngine', () => ({ available: true, path: '/usr/bin/agy' }));
       t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+      // Reach the readiness gate deterministically now that Antigravity has a
+      // real startup-dialog declaration and therefore a preceding boot watch.
+      bootWatchAnswers('clear');
 
       const launched = makeProject(`agythrow-${uid()}`, { engine: 'antigravity', pasteRules: 'paste' });
       store.sessionRules.create({ content: 'survives the throw', projectId: launched.id });
