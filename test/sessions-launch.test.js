@@ -78,10 +78,12 @@ describe('sessions — launchSession variants', () => {
   describe('launchSessionAsync (#3216 Pillar 2)', () => {
     const tmux = require('../lib/tmux');
     const enginesModule = require('../lib/engines');
+    const profileReconciler = require('../lib/profile-reconciler');
     let sessions;
     let originalHasSession;
     let originalCreateSession;
     let originalDetectEngine;
+    let originalSnapshotExistingSessionIdsAsync;
 
     before(() => {
       sessions = require('../lib/sessions');
@@ -91,6 +93,7 @@ describe('sessions — launchSession variants', () => {
       originalHasSession = tmux.hasSession;
       originalCreateSession = tmux.createSession;
       originalDetectEngine = enginesModule.detectEngine;
+      originalSnapshotExistingSessionIdsAsync = profileReconciler.snapshotExistingSessionIdsAsync;
       // Same stubbing `describe('silent prime delivery (#103)')` uses — no
       // real tmux process, no real engine binary, so the DEFERRED launch
       // this suite flushes actually completes fast and deterministically.
@@ -109,6 +112,7 @@ describe('sessions — launchSession variants', () => {
       tmux.hasSession = originalHasSession;
       tmux.createSession = originalCreateSession;
       enginesModule.detectEngine = originalDetectEngine;
+      profileReconciler.snapshotExistingSessionIdsAsync = originalSnapshotExistingSessionIdsAsync;
     });
 
     it('returns {accepted: false} synchronously for an unknown project, same message as launchSession', () => {
@@ -286,6 +290,51 @@ describe('sessions — launchSession variants', () => {
         const active = store.sessions.getActive(proj.id);
         if (active) store.sessions.kill(active.id, 'test cleanup');
       }
+    });
+
+    it('R5: a target rotation becoming unsettled DURING the async snapshot wait fences deferred launchSession admission', async () => {
+      const projDir = path.join(sandbox.projectsDir, 'snapshot-rotation-race-proj');
+      fs.mkdirSync(projDir, { recursive: true });
+      const project = store.projects.create({ name: 'snapshot-rotation-race-proj', path: projDir, engine: 'claude' });
+      let snapshotStartedResolve;
+      const snapshotStarted = new Promise((resolve) => { snapshotStartedResolve = resolve; });
+      let releaseSnapshot;
+      const snapshotBarrier = new Promise((resolve) => { releaseSnapshot = resolve; });
+      profileReconciler.snapshotExistingSessionIdsAsync = async () => {
+        snapshotStartedResolve();
+        await snapshotBarrier;
+        return [];
+      };
+
+      const deferredResult = new Promise((resolve) => {
+        const admitted = sessions.launchSessionAsync(
+          project.name, { model: 'claude-opus-5-5' }, resolve
+        );
+        assert.equal(admitted.accepted, true);
+      });
+      await snapshotStarted;
+
+      const launchId = `snapshot-race-${project.id}`;
+      const session = store.sessions.start({
+        projectId: project.id, engineId: 'claude', tmuxSession: `tc-snapshot-race-${project.id}`, primePrompt: '',
+        launchSequence: { launchId, pageBudget: 10000, applicability: 'not-applicable', notApplicableReason: 'test', preflight: {}, sourceManifest: {}, steps: [] }
+      });
+      const now = new Date().toISOString();
+      store.coordinatorRotations.insert({
+        rotationId: `rot_snapshot_race_${project.id}`, attemptKey: `snapshot-race-${project.id}`,
+        projectId: project.id, sessionId: session.id, launchId, engineId: 'claude', channelId: 1,
+        sequenceId: 1, generation: 1, priorThreadId: 'prior-thread', checkpointSchema: 1,
+        checkpointDigest: 'd'.repeat(64), checkpoint: { exchanges: [] }, inboxIds: [],
+        roleId: 'role_snapshot_race', authorityVersion: 1, checkout: {}, github: [], now
+      });
+      store.sessions.kill(session.id, 'target rotation began during snapshot wait');
+      releaseSnapshot();
+
+      const result = await deferredResult;
+      assert.equal(result.status, 409, JSON.stringify(result));
+      assert.equal(result.code, 'COORDINATOR_FENCED');
+      assert.equal(result.state, 'fenced');
+      assert.equal(store.sessions.getActive(project.id), null, 'deferred launchSession must never execute past the fence');
     });
   });
 
