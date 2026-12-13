@@ -4,6 +4,83 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.12] - 2026-12-12
+
+### Added
+- A Fleet Coordinator's `tc fleet provision` now automatically adds a freshly-provisioned (or freshly-resumed) sibling to the coordinator's own `<Prefix>-Shared` project group and binds its initial `control_assignments` governance, so `POST /api/sessions/<Sibling>` succeeds for the provisioning coordinator on a fresh sibling without a separate Operator-run bind — narrowly, and only for a target with zero prior `control_assignments` history; an Operator's own `control_assignments` creation flow is completely untouched (#3595).
+- `tc message send` now accepts opt-in, default-off Medusa wire codecs (`--codec`, `--profile`, `--canonical-json`/`--canonical-file`), gated behind `TANGLECLAW_MEDUSA_CODECS=1` — absent that flag, naming any of the three fails closed with a stable error rather than being silently ignored. `codec`/`profile` are validated against Medusa's own Rosetta Signal Gate allowlists; `canonicalMessage` is bounded JSON (depth, key count, array length, string length, total bytes) with prototype-pollution-key rejection, checked locally before any network call and again server-side. These are communication claims only — they never mutate TangleClaw's own state and ride alongside the existing idempotency contract unchanged. An inbound message's optional `codecEnvelope` is sanitized, bounded, and kept read-only and nested; `tc message read --audit` can show its terminal-safe `humanAuditText` in place of the legacy text, falling back to it when absent (#3602).
+
+### Fixed
+- Fixed a new project created on an engine Eval Audit cannot serve (every
+  engine `createProject`/`attachProject` can be given) being stored with
+  `evalAuditMode.enabled: true` regardless of the engine, which left the
+  project "stranded" — the settings modal showed a checked toggle, and every
+  save of that project failed until the operator noticed and switched it off.
+  An unspecified `enabled` now derives from the engine's actual Eval Audit
+  disposition (the same `engines.resolveProfile` + `engines.settingDisposition`
+  gate the PATCH validator already used), for both a fresh create and an
+  attach that writes a brand-new `project.json`; an explicit caller value,
+  including an explicit `false`, is unchanged, and an existing attached
+  `project.json` is never touched (#3516).
+- Fixed Project Settings (and `GET /api/projects`) showing a project's
+  pre-save values for up to 20 seconds after a successful save: `updateProject`
+  now drops that project's cached facts entry once every field in the request
+  has finished writing, so the very next list/read reflects the save
+  immediately instead of waiting out the facts-cache TTL. A rejected or
+  pre-persistence-failed update never invalidates, and the invalidation is
+  keyed on the project's stable id so a rename is covered too. A per-project
+  generation token closes a related race: a facts scan already in flight
+  when a save lands can no longer be joined by the immediate post-save read,
+  nor resurrect its stale result into the cache once it settles afterward
+  (#3517).
+- `renderModelEffortPicker`/`renderEffortPicker` (Settings/Launch modal) and `_renderModelEffortPicker`/`_renderEffortSelect` (Global/Admin/Advisor default cards) no longer throw when their container closes, is replaced by a body re-render, or is superseded by a newer call for the same engine while a model/effort catalog fetch is in flight — each re-verifies the container is still the live node for its id and still the most recent call for that container before painting, reading a value, or attaching a listener, and returns quietly otherwise (#3518).
+- Fixed the Advisor control bar's Discord advisory-settings strip treating a
+  successful `GET /api/bridge/operator/status` read as fully loaded even
+  when its `allowlist` was `null` — reachable on every ordinary cold load
+  before the bridge's own operator/server/channel allowlist is pinned. That
+  state painted blank/default advisory fields and let Save overwrite the
+  stored channel and author list with them, unseen. A `null` (or otherwise
+  non-object) `allowlist` is now treated the same as a failed read: nothing
+  is painted (the last trustworthy values stay shown), Save stays refused,
+  and a clear message is shown immediately rather than left for Save to
+  discover (Refs #3524).
+- Fixed `rules.extensions.aider.apiBase` accepting a leading- or
+  trailing-whitespace-padded URL from a direct API or config caller (the
+  settings card itself trims before sending, so it was unaffected) and storing
+  it exactly as sent, unnormalized, which then reached the engine-config
+  generator and was written into `.aider.conf.yml` padded. A padded value is
+  now refused before URL acceptance, the same as every other near-miss input
+  this validator already rejects, rather than silently stored or normalized
+  (#3525).
+- Fixed `GET /api/sprint-reports/current` silently presenting an old sprint
+  report (e.g. `v6.8.6`) as current while the live platform had shipped
+  several releases past it, with no way to tell. The response now carries
+  `platformVersion` (from an authoritative runtime/shipped source, never
+  inferred from a report filename), `reportVersion` (the resolved report's
+  real version, matching the existing `version` field — never relabeled to
+  the newer platform version), `stale` (boolean), and `staleReason`. When no
+  report exists for the current platform version, the latest real
+  same-scope report is returned marked stale, with no fabricated metrics or
+  zero-filling; when the platform's own version cannot be determined, the
+  report is reported not-stale rather than guessed. An explicit version
+  request (`/api/sprint-reports/X.Y.Z`) never silently falls back to another
+  version (Refs #3654).
+- `/api/awareness`, `/api/projects/orphan-hooks-scan`, and `/api/server-info` no longer fire redundant, concurrent requests during ordinary tab navigation. The background poll for `/api/server-info` and `/api/projects/orphan-hooks-scan` now shares an answer across every open tab (the same cross-tab coalescer `/api/ports`/`/api/projects` already use), each with its own short, explicit reuse window; any post-mutation or restart-driven call still always fetches fresh, never through that cross-tab cache. Separately, `loadServerInfo` and `loadOrphanHooksInventory` now coalesce two same-tab callers that overlap in time (a scheduled poll and a post-mutation refresh landing together) into a single real request, bounded to exactly what is currently outstanding and never caching a failure (#3655).
+- `lib/tmux.js`'s TCC/FDA readability probe (`probeTccReadable`) now classifies WHY a
+  directory read failed — a macOS TCC/FDA `EPERM` ("Operation not permitted") distinctly from
+  an ordinary missing path (`ENOENT`) or a probe timeout — via a new `probeReadableDiagnostic`,
+  instead of collapsing every failure to the same bare `false`. `probeTccReadable` itself is
+  unchanged behaviorally; it is now a thin wrapper over the new function. Lays the groundwork
+  for a future Operator-facing surface of a mid-session TCC/FDA revocation (Refs #3663 Phase 1).
+- A delegated coordinator (or the Project Master) sending `/clear` to a lane that is not ready yet (still settling, busy, do-not-clear) now gets a retryable `409 TARGET_NOT_SAFE_TO_CLEAR` naming the lane's state (`workloadState`, `clearance`, `engineState`, `reasons`, `retryable`) instead of a misleading `403 SLASH_COMMAND_OPERATOR_ONLY`. The Project Master can now send a governed `/clear` with its live read-write lifecycle authority (bearer token, Master launch, current `x-tangleclaw-authority-generation`) to a lane that is safe-to-clear and at rest, AVAILABLE or WAITING. Callers without that authority, and every slash command but an exact `/clear`, still get the same `403`, which says nothing about the target's state (#3687, #3707).
+- Fixed `options.auto` (and `keepSessionRunning`/`foreignPathDefault: 'leave'`) not auto-leaving
+  a dirty-at-launch foreign path at the `commit` wrap step, only at `session-files` — an
+  unattended wrap could still pause `blocked` on a file auto mode was supposed to resolve on its
+  own. The `commit` step now applies the same auto-leave rule at its own post-flush
+  classification, so only a genuinely ambiguous path (an untracked-new file, a secret match, a
+  split rename, a repo operation in progress) ever blocks; a mixed case reports exactly which
+  path auto-left and which one still needs a decision (Refs #3688).
+
 ## [6.8.11] - 2026-12-12
 
 ### Added

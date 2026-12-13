@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.12 — Fleet provisioning, Medusa codecs, and reliability fixes](v6.8.12.md)
+
 - [v6.8.11 — Fleet lifecycle, launch reliability, and chat refinements](v6.8.11.md)
 
 - [v6.8.9 — Coordinator refresh compatibility and legacy recovery](v6.8.9.md)
