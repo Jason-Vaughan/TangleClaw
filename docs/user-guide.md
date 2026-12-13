@@ -1392,12 +1392,17 @@ that dialog and, by default, types nothing into it, because its default option i
 one Enter would end the session. The session status shows the blocker `trust_required` while it waits.
 
 For a project folder you trust, open the project's **Settings** and turn on **Accept the folder-trust
-dialog at launch**. This is a per-project opt-in, off by default. On a later launch, TangleClaw
-answers only if the engine declares an answer and its own folder-trust dialog is positively visible
-in that live session. It checks again before each key, and records a completed acceptance in the
-project's activity log as `launch.folder_trust_accepted`. It does not write the engine's trust file
-directly. Other startup dialogs still need your answer. Use this setting only for a folder whose
-contents you trust: accepting lets its hooks, MCP servers and permission rules run.
+dialog at launch**. This is a per-project opt-in, off by default. On a later launch of Claude Code,
+Codex or Grok, TangleClaw first writes the engine's own record that you trust the folder, before the
+engine starts, so the dialog is not drawn at all (#3702). It writes `~/.claude.json`, Codex's
+`config.toml` or Grok's `trusted_folders.toml`, only when that file already exists and can be read,
+never changes an entry it already has for the folder (a folder you marked untrusted stays untrusted),
+and records each write in the project's activity log as `launch.folder_trust_preseeded`. If the
+dialog still appears, TangleClaw answers it only if the engine declares an answer and its own
+folder-trust dialog is positively visible in that live session. It checks again before each key, and
+records a completed acceptance as `launch.folder_trust_accepted`. Other startup dialogs still need
+your answer. Use this setting only for a folder whose contents you trust: accepting lets its hooks,
+MCP servers and permission rules run.
 
 - With the setting off, open the session and answer the dialog in the terminal. Choose "Yes, I trust
   this folder" only for a folder whose contents you trust.
@@ -1414,6 +1419,22 @@ contents you trust: accepting lets its hooks, MCP servers and permission rules r
   typed at the prompt when the launch's first turn was due.
 - A later command or switchboard wake is also withheld with `pane_not_at_prompt` while a positively
   identified selector row is selected. Answer or close the menu in the terminal before retrying.
+
+### A Session Is Held Because Its Launch Model Was Not Verified
+
+A launch that asks for a specific model is held from ordinary work until TangleClaw has seen the
+engine running that model. Codex writes nothing TangleClaw can read until its first turn, so a Codex
+session that has not taken a turn when the check gives up is held as `model-unverified`, even though
+its pane shows the right model. Sends to it are refused with `409` (`STARTUP_NOT_READY`, or
+`MODEL_ADMISSION_HELD` from the send itself); before #3673 that refusal was a `500`.
+
+While nothing at all has been observed, a message you send yourself from the dashboard is let through
+as the session's first turn (#3673). TangleClaw asks for the same proof that you are the operator as a
+priority send does, records the send as `session.model-admission-operator-first-turn`, and says so in
+the reply's `receipt.operatorFirstTurn`. Once the turn has run, the next check reads the engine's
+record and either clears the hold or finds a different model. A session the engine was seen running
+on a different model is never let through this way: relaunch it on the model you want. Messages from
+other sessions keep waiting for the hold to clear.
 
 ### A Session Says Its Launch Is "NOT ISOLATED"
 

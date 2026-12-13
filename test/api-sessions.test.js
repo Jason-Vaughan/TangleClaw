@@ -1810,6 +1810,125 @@ describe('api-sessions', () => {
       });
     });
 
+    describe('an operator first turn past an unobserved model hold (#3673)', () => {
+      /** @returns {Record<string, string>} The dashboard's full operator proof on this open install. */
+      const proofHeaders = () => ({ ...operatorHeaders(server), 'X-TC-Open-Token': require('../lib/open-install-token').mint() });
+
+      /**
+       * A READY launch whose only blocker is its model admission: the launch's
+       * durable verification observed nothing, and the reconciler's recheck
+       * (stubbed, so no real `~/.codex` is read) answers `observed`.
+       * @param {object|null} observed - What the recheck sees: `null` (still nothing), or a model.
+       * @returns {{session: object, restore: () => void}}
+       */
+      function heldLaunch(observed) {
+        const project = store.projects.getByName('api-sess-test');
+        const { session, sequence } = bindLaunchSequence(project);
+        store.launchSequences.markReady(sequence.id, sequence.revision, { kind: 'tc.ready/1' }, 'deadbeef');
+        store.activity.log({
+          projectId: project.id, sessionId: session.id, eventType: 'session.model-launch-verified',
+          detail: { model: 'gpt-5.6-sol', effort: null, engine: 'codex', ok: false, state: 'hold', observed: null }
+        });
+        const reconciler = require('../lib/profile-reconciler');
+        const realRecheck = reconciler.recheckUnobservedModel;
+        reconciler.recheckUnobservedModel = () => ({ ok: false, observed });
+        return { session, restore: () => { reconciler.recheckUnobservedModel = realRecheck; store.sessions.kill(session.id, 'test cleanup'); } };
+      }
+
+      /**
+       * Stub `injectCommand` for one test, recording each call.
+       * @param {object} [answer] - What it returns.
+       * @returns {{calls: object[], restore: () => void}}
+       */
+      function stubInject(answer = { ok: true, error: null }) {
+        const sessionsMod = require('../lib/sessions');
+        const real = sessionsMod.injectCommand;
+        const calls = [];
+        sessionsMod.injectCommand = (name, command, options) => { calls.push({ name, command, options }); return answer; };
+        return { calls, restore: () => { sessionsMod.injectCommand = real; } };
+      }
+
+      it('lets a proven operator\'s ordinary send through as the first turn while nothing has been observed, and says so in the receipt', async () => {
+        const held = heldLaunch(null);
+        const inject = stubInject();
+        try {
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { command: 'hello' }, proofHeaders());
+          assert.equal(res.status, 200, JSON.stringify(res.body));
+          assert.equal(res.body.receipt.operatorFirstTurn, true);
+          assert.equal(res.body.receipt.priority, false, 'not a priority send');
+          assert.equal(inject.calls.length, 1);
+          assert.equal(inject.calls[0].options.operatorFirstTurn, true);
+        } finally {
+          inject.restore();
+          held.restore();
+        }
+      });
+
+      it('still refuses the operator once the engine was seen running a different model (the mismatch the hold exists for)', async () => {
+        const held = heldLaunch({ engine: 'codex', model: 'gpt-6-luna' });
+        const inject = stubInject();
+        try {
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { command: 'hello' }, proofHeaders());
+          assert.equal(res.status, 409, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'STARTUP_NOT_READY');
+          assert.equal(res.body.startupReadiness.blocker, 'model-unverified');
+          assert.equal(inject.calls.length, 0, 'nothing was sent');
+        } finally {
+          inject.restore();
+          held.restore();
+        }
+      });
+
+      it('keeps a peer\'s send to the held lane at its retryable 409, never an operator refusal', async () => {
+        const held = heldLaunch(null);
+        const inject = stubInject();
+        const peer = store.projects.create({ name: `peer-3673-${Math.random().toString(36).slice(2)}`,
+          path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-peer-3673-')), engine: 'claude' });
+        const bound = bindProject(peer);
+        try {
+          const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { command: 'hello' }, bound.headers);
+          assert.equal(res.status, 409, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'STARTUP_NOT_READY');
+          assert.equal(inject.calls.length, 0);
+        } finally {
+          store.sessions.kill(bound.sessionId, 'test cleanup');
+          inject.restore();
+          held.restore();
+        }
+      });
+
+      it('asks a request shaped like the operator\'s for the full proof before it is the first turn', async () => {
+        const held = heldLaunch(null);
+        const inject = stubInject();
+        try {
+          const noToken = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/command', { command: 'hello' });
+          assert.equal(noToken.status, 403, JSON.stringify(noToken.body));
+          assert.equal(noToken.body.code, 'OPEN_INSTALL_TOKEN_INVALID');
+          assert.equal(inject.calls.length, 0);
+        } finally {
+          inject.restore();
+          held.restore();
+        }
+      });
+
+      it('answers a model-admission hold from injectCommand as 409 MODEL_ADMISSION_HELD, not a 500', async () => {
+        const project = store.projects.getByName('api-sess-test');
+        const { session, sequence } = bindLaunchSequence(project);
+        store.launchSequences.markReady(sequence.id, sequence.revision, { kind: 'tc.ready/1' }, 'deadbeef');
+        const inject = stubInject({ ok: false, error: 'Session 1 is held from admission (model-unverified): post-launch model verification has not succeeded',
+          code: 'MODEL_ADMISSION_HELD', modelAdmission: 'model-unverified' });
+        try {
+          const res = await operatorRequest(server, 'POST', '/api/sessions/api-sess-test/command', { command: 'hello' });
+          assert.equal(res.status, 409, JSON.stringify(res.body));
+          assert.equal(res.body.code, 'MODEL_ADMISSION_HELD');
+          assert.equal(res.body.modelAdmission, 'model-unverified');
+        } finally {
+          inject.restore();
+          store.sessions.kill(session.id, 'test cleanup');
+        }
+      });
+    });
+
     it('admits ordinary task submission once the launch is READY', async () => {
       const project = store.projects.getByName('api-sess-test');
       const { session, sequence } = bindLaunchSequence(project);
@@ -1907,6 +2026,63 @@ describe('api-sessions', () => {
       } finally {
         wrapRunRegistry._resetForTests();
         reconciler._resetForTests();
+        cleanup();
+      }
+    });
+
+    it('an operator first turn passes a hold that observed nothing, is recorded, and never passes an observed mismatch (#3673)', () => {
+      const sessions = require('../lib/sessions');
+      const reconciler = require('../lib/profile-reconciler');
+      const { session, typed, cleanup } = readySession();
+      const project = store.projects.getByName('api-sess-test');
+      store.activity.log({
+        projectId: project.id, sessionId: session.id, eventType: 'session.model-launch-verified',
+        detail: { model: 'gpt-5.6-sol', effort: null, engine: 'codex', ok: false, state: 'hold', observed: null }
+      });
+      const realRecheck = reconciler.recheckUnobservedModel;
+      let observed = null;
+      reconciler.recheckUnobservedModel = () => ({ ok: false, observed });
+      try {
+        const held = sessions.injectCommand('api-sess-test', 'hello');
+        assert.equal(held.code, 'MODEL_ADMISSION_HELD', 'an ordinary send is held');
+        assert.equal(sessions.modelHoldIsUnobservedOnly(session.id), true);
+        assert.equal(sessions.activeModelHoldIsUnobservedOnly(project), true);
+        assert.equal(sessions.injectCommand('api-sess-test', 'hello', { operatorFirstTurn: true }).ok, true);
+        assert.equal(typed(), 1);
+        const audit = store.activity.query({ sessionId: session.id, eventType: sessions.MODEL_ADMISSION_OPERATOR_FIRST_TURN_EVENT });
+        assert.equal(audit.length, 1);
+        assert.equal(audit[0].detail.modelAdmission, 'model-unverified');
+
+        // The recheck now sees the engine running another model: the same flag no longer passes.
+        observed = { engine: 'codex', model: 'gpt-6-luna' };
+        const refused = sessions.injectCommand('api-sess-test', 'hello', { operatorFirstTurn: true });
+        assert.equal(refused.code, 'MODEL_ADMISSION_HELD');
+        assert.equal(sessions.modelHoldIsUnobservedOnly(session.id), false);
+        assert.equal(typed(), 1, 'nothing more was typed');
+      } finally {
+        reconciler.recheckUnobservedModel = realRecheck;
+        cleanup();
+      }
+    });
+
+    it('an operator first turn never passes a launch whose own verification observed a mismatch (#3673)', () => {
+      const sessions = require('../lib/sessions');
+      const reconciler = require('../lib/profile-reconciler');
+      const { session, typed, cleanup } = readySession();
+      const project = store.projects.getByName('api-sess-test');
+      store.activity.log({
+        projectId: project.id, sessionId: session.id, eventType: 'session.model-launch-verified',
+        detail: { model: 'gpt-5.6-sol', effort: null, engine: 'codex', ok: false, state: 'hold', observed: { engine: 'codex', model: 'gpt-6-luna' } }
+      });
+      const realRecheck = reconciler.recheckUnobservedModel;
+      reconciler.recheckUnobservedModel = () => { throw new Error('a confirmed mismatch is never rechecked'); };
+      try {
+        assert.equal(sessions.modelHoldIsUnobservedOnly(session.id), false);
+        const refused = sessions.injectCommand('api-sess-test', 'hello', { operatorFirstTurn: true });
+        assert.equal(refused.code, 'MODEL_ADMISSION_HELD');
+        assert.equal(typed(), 0);
+      } finally {
+        reconciler.recheckUnobservedModel = realRecheck;
         cleanup();
       }
     });
