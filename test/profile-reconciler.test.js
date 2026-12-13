@@ -2422,12 +2422,14 @@ describe('model admission (lib/sessions.js, PRR-A finding 1 round 2)', () => {
       assert.equal(allowed.ok, true);
     });
 
-    it('launchSend: true bypasses the admission hold — the launch kickoff cannot wait behind the gate that makes it ready', async () => {
+    it('launchSend: true does not bypass a generic pending hold — only an UNOBSERVED Codex hold admits the first turn (#3727)', async () => {
       const project = store.projects.create({ name: 'inject-admission-launchsend', path: path.join(tmpDir, 'inject-admission-launchsend'), engine: 'claude' });
       const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'inject-admission-launchsend' });
       reconciler.setDesiredProfile(`session:${session.id}`, { engine: 'claude', model: 'claude-opus-5-5' });
       const result = sessions.injectCommand('inject-admission-launchsend', 'hello', { launchSend: true });
-      assert.equal(result.ok, true);
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'MODEL_ADMISSION_HELD');
+      assert.equal(result.modelAdmission, 'model-verification-pending');
     });
   });
 });
