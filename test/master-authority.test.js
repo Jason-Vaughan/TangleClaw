@@ -92,7 +92,9 @@ describe('lib/master-authority.js', () => {
       assert.deepEqual(masterAuthority.getAuthorityState(config), {
         accessLevel: 'read-only', toggleState: 'read-only', generation: 0, updatedAt: null, updatedBy: null,
         // #2127 — additive; see lib/master.js#ORCHESTRATOR_ROLE_TERMINOLOGY.
-        roleTerminology: ORCHESTRATOR_ROLE_TERMINOLOGY
+        roleTerminology: ORCHESTRATOR_ROLE_TERMINOLOGY,
+        // #3697 — additive fleet-provisioning capability, off by default.
+        fleetProvisioningEnabled: false
       });
     });
 
@@ -467,6 +469,142 @@ describe('lib/master-authority.js', () => {
       const refusal = entries.find((e) => e.detail.decision === 'refuse' && e.detail.action === 'launch');
       assert.ok(refusal);
       assert.equal(refusal.detail.reason, 'INVALID_MASTER_API_TOKEN');
+    });
+  });
+
+  describe('FLEET_PROVISIONING_ACTIONS / isFleetProvisioningAction (#3697) — a separate, additive allowlist', () => {
+    it('covers exactly the narrow additive set, never the lifecycle actions', () => {
+      assert.deepEqual([...masterAuthority.FLEET_PROVISIONING_ACTIONS], [
+        'project-create', 'project-import', 'project-patch-safe', 'project-archive', 'project-unregister',
+        'workspace-relocate'
+      ]);
+    });
+
+    it('is closed, and distinct from LIFECYCLE_ACTIONS — the two allowlists never overlap', () => {
+      assert.equal(masterAuthority.isFleetProvisioningAction('project-create'), true);
+      assert.equal(masterAuthority.isFleetProvisioningAction('launch'), false);
+      assert.equal(masterAuthority.isLifecycleAction('project-create'), false);
+      // The destructive execute half is deliberately never in this allowlist (#3697 comment).
+      assert.equal(masterAuthority.isFleetProvisioningAction('workspace-relocate-execute'), false);
+    });
+  });
+
+  describe('applyOperatorFleetProvisioningChange (#3697)', () => {
+    it('enables the capability and records the actor, bound to the shared lifecycle generation', () => {
+      const config = store.config.load();
+      const result = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'operator:jason' });
+      assert.equal(result.fleetProvisioningEnabled, true);
+      assert.equal(result.generation, 1);
+      assert.equal(result.updatedBy, 'operator:jason');
+    });
+
+    it('is independent of the lifecycle accessLevel — enabling it never changes toggleState', () => {
+      const config = store.config.load();
+      const result = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
+      assert.equal(result.toggleState, 'read-only');
+      assert.equal(result.accessLevel, 'read-only');
+    });
+
+    it('bumps the SAME generation applyOperatorAuthorityChange uses — one shared counter', () => {
+      const config = store.config.load();
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'x' });
+      const afterLifecycle = masterAuthority.getAuthorityState(config).generation;
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
+      const afterProvisioning = masterAuthority.getAuthorityState(config).generation;
+      assert.equal(afterProvisioning, afterLifecycle + 1);
+      // The lifecycle authority itself is unaffected by the provisioning toggle.
+      assert.equal(masterAuthority.getAuthorityState(config).toggleState, 'read-write');
+    });
+
+    it('disabling it is symmetric — generation still advances, flag flips off', () => {
+      const config = store.config.load();
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
+      const result = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: false, actor: 'x' });
+      assert.equal(result.fleetProvisioningEnabled, false);
+      assert.equal(result.generation, 2);
+    });
+
+    it('throws AUTHORITY_BAD_REQUEST on a malformed change', () => {
+      const config = store.config.load();
+      assert.throws(() => masterAuthority.applyOperatorFleetProvisioningChange(config, { actor: 'x' }), { code: 'AUTHORITY_BAD_REQUEST' });
+      assert.throws(() => masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true }), { code: 'AUTHORITY_BAD_REQUEST' });
+      assert.throws(() => masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: '  ' }), { code: 'AUTHORITY_BAD_REQUEST' });
+    });
+
+    it('writes its own audit receipt, distinct action name from the lifecycle transition', () => {
+      const config = store.config.load();
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'operator:jason' });
+      const entries = store.activity.query({ eventType: 'master.lifecycle-authority-decision' });
+      const entry = entries.find((e) => e.detail.action === 'operator-fleet-provisioning-change');
+      assert.ok(entry);
+      assert.equal(entry.detail.reason, 'fleet-provisioning-enabled');
+    });
+  });
+
+  describe('evaluateFleetProvisioningCall (#3697) — the additive sibling of evaluateLifecycleCall', () => {
+    function provisioningEnabledConfig() {
+      const config = store.config.load();
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'operator:jason' });
+      config.master.apiTokenEnabled = true;
+      masterAuthority.ensureApiTokenWhenEnabled(config);
+      return config;
+    }
+
+    function bearer(config) {
+      return { authorization: `Bearer ${config.master.apiToken}` };
+    }
+
+    it('allows a gated action when the capability is enabled and the token is valid', () => {
+      const config = provisioningEnabledConfig();
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' });
+      assert.equal(result.allowed, true);
+      assert.equal(result.status, 200);
+    });
+
+    it('works even when the lifecycle accessLevel is read-only — the two capabilities are independent', () => {
+      const config = provisioningEnabledConfig();
+      assert.equal(masterAuthority.getAuthorityState(config).toggleState, 'read-only');
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' });
+      assert.equal(result.allowed, true);
+    });
+
+    it('refuses an action outside the fleet-provisioning allowlist, including a real lifecycle action', () => {
+      const config = provisioningEnabledConfig();
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'launch' });
+      assert.equal(result.allowed, false);
+      assert.equal(result.code, 'AUTHORITY_ACTION_NOT_ALLOWLISTED');
+    });
+
+    it('refuses an invalid token even for an allowlisted action', () => {
+      const config = provisioningEnabledConfig();
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: { authorization: 'Bearer wrong' }, action: 'project-create' });
+      assert.equal(result.allowed, false);
+      assert.equal(result.code, 'INVALID_MASTER_API_TOKEN');
+    });
+
+    it('fails closed when the capability was never enabled, even with a valid token (write accessLevel alone is not enough)', () => {
+      const config = store.config.load();
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'x' });
+      config.master.apiTokenEnabled = true;
+      masterAuthority.ensureApiTokenWhenEnabled(config);
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' });
+      assert.equal(result.allowed, false);
+      assert.equal(result.code, 'FLEET_PROVISIONING_DISABLED');
+    });
+
+    it('refuses a stale expectedGeneration against the shared counter', () => {
+      const config = provisioningEnabledConfig();
+      const current = masterAuthority.getAuthorityState(config).generation;
+      const result = masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create', expectedGeneration: current - 1 });
+      assert.equal(result.allowed, false);
+      assert.equal(result.code, 'AUTHORITY_GENERATION_STALE');
+    });
+
+    it('a revoke takes effect on the very next call', () => {
+      const config = provisioningEnabledConfig();
+      assert.equal(masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' }).allowed, true);
+      masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: false, actor: 'operator:jason' });
+      assert.equal(masterAuthority.evaluateFleetProvisioningCall(config, { headers: bearer(config), action: 'project-create' }).allowed, false);
     });
   });
 });

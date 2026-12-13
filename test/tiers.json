@@ -649,6 +649,7 @@
     "test/api-permissions.test.js",
     "test/api-plan-docs.test.js",
     "test/api-ports.test.js",
+    "test/api-projects-master-provisioning.test.js",
     "test/api-projects.test.js",
     "test/api-recovery-codes.test.js",
     "test/api-self-improvement.test.js",

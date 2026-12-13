@@ -11,6 +11,7 @@ const projects = require('../lib/projects');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject, signInOperator } = require('./_shared-docs-callers');
 const master = require('../lib/master');
+const masterAuthority = require('../lib/master-authority');
 const strandedCheck = require('../lib/stranded-check');
 
 describe('api-projects', () => {
@@ -1124,9 +1125,8 @@ describe('api-projects', () => {
       });
     });
 
-    describe('the Project Master changes no project through the API, whatever its access level', () => {
+    describe('the Project Master changes no project through the API absent an explicit grant, whatever its access level', () => {
       const MASTER_ID = 'api-projects-master-launch';
-      const MASTER = { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_ID };
       let live;
 
       before(() => {
@@ -1135,34 +1135,75 @@ describe('api-projects', () => {
 
       after(() => live.mock.restore());
 
+      /**
+       * Master headers carrying a REAL bearer token for the current config,
+       * so every refusal in this describe block is actually about the
+       * #3697 capability/access-level in question — never a bare
+       * MASTER_API_TOKEN_DISABLED masking it because no token was ever
+       * minted at all.
+       * @returns {Record<string, string>}
+       */
+      function masterHeadersWithToken() {
+        const config = store.config.load();
+        if (typeof config.master !== 'object' || config.master === null) config.master = {};
+        config.master.apiTokenEnabled = true;
+        masterAuthority.ensureApiTokenWhenEnabled(config);
+        store.config.save(config);
+        return { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_ID, Authorization: `Bearer ${config.master.apiToken}` };
+      }
+
       it('an own-project route refuses it with PROJECT_READ_ONLY and points at #966', async () => {
-        const { status, data } = await request('PATCH', '/api/projects/gate-b', { tags: ['master'] }, MASTER);
+        // silentPrime, unlike tags/engine/medusaEnabled/defaultLaunchMode, is
+        // NOT in #3697's MASTER_PROVISIONING_PATCH_ALLOWLIST — chosen so this
+        // test keeps exercising the plain, untouched own-project boundary.
+        const { status, data } = await request('PATCH', '/api/projects/gate-b', { silentPrime: true }, masterHeadersWithToken());
         assert.equal(status, 403);
         assert.equal(data.code, 'PROJECT_READ_ONLY');
         assert.match(data.error, /#966/);
         assert.deepEqual(store.projects.getByName('gate-b').tags, ['orig']);
       });
 
-      it('an operator-only route refuses it with OPERATOR_ONLY', async () => {
-        const { status, data } = await request('POST', '/api/projects', { name: 'gate-by-master' }, MASTER);
+      // #3697 — a safe PATCH field IS in the additive allowlist, but with no
+      // explicit Operator grant (fleetProvisioningEnabled defaults false) the
+      // Master is still refused — just with the specific reason named, not
+      // the generic own-project refusal above.
+      it('a safe-field PATCH is refused with FLEET_PROVISIONING_DISABLED, not PROJECT_READ_ONLY, absent the grant', async () => {
+        const { status, data } = await request('PATCH', '/api/projects/gate-b', { tags: ['master'] }, masterHeadersWithToken());
+        assert.equal(status, 403);
+        assert.equal(data.code, 'FLEET_PROVISIONING_DISABLED');
+        assert.deepEqual(store.projects.getByName('gate-b').tags, ['orig']);
+      });
+
+      it('a plain operator-only route (no #3697 carve-out at all) refuses it with OPERATOR_ONLY', async () => {
+        const { status, data } = await request('POST', '/api/projects/gate-b/migrate-to-plugin', {}, masterHeadersWithToken());
         assert.equal(status, 403);
         assert.equal(data.code, 'OPERATOR_ONLY');
+      });
+
+      // #3697 — the additive fleet-provisioning routes: with no explicit grant
+      // they are STILL refused, same 403, but naming the specific reason.
+      it('the additive #3697 routes are refused with FLEET_PROVISIONING_DISABLED, not OPERATOR_ONLY, absent the grant', async () => {
+        const { status, data } = await request('POST', '/api/projects', { name: 'gate-by-master' }, masterHeadersWithToken());
+        assert.equal(status, 403);
+        assert.equal(data.code, 'FLEET_PROVISIONING_DISABLED');
         assert.equal(store.projects.getByName('gate-by-master'), null);
       });
 
       // The access level governs the Master's FILE writes (its guard: read-only
       // denies, suggest asks, write allows — test/master.test.js). It grants no
-      // API authority at any tier (ADR 0008, #966), and refusing an API call
-      // must not touch the stored level either.
+      // API authority at any tier on its own (ADR 0008, #966) — only the
+      // SEPARATE, explicit fleetProvisioningEnabled toggle does (#3697) — and
+      // refusing an API call must not touch the stored level either.
       for (const level of ['read-only', 'suggest', 'write']) {
-        it(`at access level ${level}, every project API mutation is refused and the stored level is unchanged`, async () => {
+        it(`at access level ${level}, every project API mutation is refused (absent the #3697 grant) and the stored level is unchanged`, async () => {
           const config = store.config.load();
           const previous = config.master;
           config.master = { ...(previous || {}), accessLevel: level };
           store.config.save(config);
+          const MASTER = masterHeadersWithToken();
           try {
             const own = [
-              ['PATCH', '/api/projects/gate-b', { tags: ['master'] }],
+              ['PATCH', '/api/projects/gate-b', { silentPrime: true }],
               ['POST', '/api/projects/gate-b/actions/invoke-critic', {}],
               ['POST', '/api/projects/gate-b/stranded-wraps/check', {}],
               ['POST', '/api/projects/gate-b/stranded-wraps/ack', { branch: 'wrap/x', headSha: 'abc' }],
@@ -1174,19 +1215,30 @@ describe('api-projects', () => {
               assert.equal(data.code, 'PROJECT_READ_ONLY', `${level} ${method} ${urlPath}`);
             }
             const operatorOnly = [
-              ['POST', '/api/projects', { name: `gate-master-${level}` }],
               ['POST', '/api/projects/attach', { name: 'gate-attach-dir' }],
-              ['POST', '/api/projects/import', { names: ['gate-attach-dir'] }],
               ['POST', '/api/projects/repair-orphan-hooks', {}],
               ['POST', '/api/projects/gate-b/migrate-to-plugin', {}],
-              ['PATCH', '/api/projects/gate-b', { name: 'gate-b-renamed' }],
-              ['POST', '/api/projects/gate-b/archive', {}],
-              ['DELETE', '/api/projects/gate-b', {}]
+              ['PATCH', '/api/projects/gate-b', { name: 'gate-b-renamed' }]
             ];
             for (const [method, urlPath, body] of operatorOnly) {
               const { status, data } = await request(method, urlPath, body, MASTER);
               assert.equal(status, 403, `${level} ${method} ${urlPath}`);
               assert.equal(data.code, 'OPERATOR_ONLY', `${level} ${method} ${urlPath}`);
+            }
+            // #3697 — additive fleet-provisioning routes: refused the same way
+            // at every access level (the lifecycle accessLevel grants this
+            // capability nothing — only the separate toggle does), but with
+            // the specific reason named rather than a generic operator-only.
+            const fleetProvisioningGated = [
+              ['POST', '/api/projects', { name: `gate-master-${level}` }],
+              ['POST', '/api/projects/import', { names: ['gate-attach-dir'] }],
+              ['POST', '/api/projects/gate-b/archive', {}],
+              ['DELETE', '/api/projects/gate-b', {}]
+            ];
+            for (const [method, urlPath, body] of fleetProvisioningGated) {
+              const { status, data } = await request(method, urlPath, body, MASTER);
+              assert.equal(status, 403, `${level} ${method} ${urlPath}`);
+              assert.equal(data.code, 'FLEET_PROVISIONING_DISABLED', `${level} ${method} ${urlPath}`);
             }
             const after = store.projects.getByName('gate-b');
             assert.ok(after, 'the project still exists under its name');
