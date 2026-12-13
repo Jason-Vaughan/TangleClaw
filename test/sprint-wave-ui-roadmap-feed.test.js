@@ -1,0 +1,240 @@
+'use strict';
+
+/*
+ * The unified, GitHub-direct live-feed section (#3665, #3631) that
+ * `public/sprint-wave-ui.js#renderReleaseRoadmap`/`renderSprintWaveBoard`
+ * append once a background fetch of `/api/roadmap-feed` resolves. This
+ * module detects a browser at `require()` time via `typeof window !==
+ * 'undefined'`, so this file sets a fake `global.window` BEFORE requiring
+ * it fresh each time (clearing the require cache first), then restores
+ * Node's own global state afterward so no other test file in the suite
+ * ever sees a polluted `window`/`fetch`/`document`.
+ */
+
+const { describe, it, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const MODULE_PATH = path.join(__dirname, '..', 'public', 'sprint-wave-ui.js');
+
+function clearModuleCache() {
+  delete require.cache[require.resolve(MODULE_PATH)];
+}
+
+/**
+ * Let the production code's own `Promise.resolve().then(() => global.fetch(...))`
+ * chain actually reach its `fetch` call -- that call is deferred to a
+ * microtask, so a synchronous assertion (or a call to `resolveFetch`) made
+ * immediately after `renderReleaseRoadmap`/`renderSprintWaveBoard` returns
+ * would otherwise run BEFORE `fetch` was ever invoked.
+ * @returns {Promise<void>}
+ */
+function flush() {
+  return new Promise((resolve) => { setImmediate(resolve); });
+}
+
+const FEED_DOC = {
+  schema: 'tc.roadmap-feed/v1',
+  generatedAt: 1,
+  legend: [{ key: 'open', label: 'Not started' }],
+  releases: [{
+    version: 'v1.0.0', title: 'v1.0.0: One', milestoneNumber: 1, state: 'open', dueOn: null, url: null,
+    issues: [{ number: 5, title: 'a feature', url: 'u5', state: 'open', label: 'Not started' }],
+    pillCounts: { closed: 0, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 1 }
+  }]
+};
+
+describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #3631)', () => {
+  const originalWindow = global.window;
+  const originalFetch = global.fetch;
+  const originalDocument = global.document;
+
+  afterEach(() => {
+    if (originalWindow === undefined) delete global.window; else global.window = originalWindow;
+    if (originalFetch === undefined) delete global.fetch; else global.fetch = originalFetch;
+    if (originalDocument === undefined) delete global.document; else global.document = originalDocument;
+    clearModuleCache();
+  });
+
+  it('renders only the loading placeholder (no pills) in a non-browser (require-only) environment', () => {
+    delete global.window;
+    clearModuleCache();
+    // eslint-disable-next-line global-require
+    const ui = require('../public/sprint-wave-ui.js');
+    const roadmapHtml = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+    const boardHtml = ui.renderSprintWaveBoard(null, { dispatch: {} });
+    // #3732 PRR-B Round 2 BLOCKING 1: a stable mount section always renders,
+    // cold or not -- never awaited/fetched here (no `global.fetch`), so it
+    // stays the empty loading placeholder, never pill content.
+    assert.ok(roadmapHtml.includes('data-state="loading"'));
+    assert.ok(boardHtml.includes('data-state="loading"'));
+    assert.ok(!roadmapHtml.includes('data-pill-state'));
+    assert.ok(!boardHtml.includes('data-pill-state'));
+  });
+
+  describe('with a fake browser window', () => {
+    let fetchCalls;
+    let resolveFetch;
+    let liveFeedNodes;
+
+    beforeEach(() => {
+      fetchCalls = [];
+      liveFeedNodes = [];
+      const fakeDocument = {
+        createElement: () => ({ setAttribute() {}, src: null }),
+        head: { appendChild: () => {} },
+        body: { appendChild: () => {} },
+        // #3732 PRR-A Round 1 BLOCKING 1: a test seeds `liveFeedNodes` with a
+        // fake node (an object with a settable `outerHTML`) to simulate "a
+        // live-feed section is already attached to the real page" before the
+        // background fetch resolves.
+        querySelectorAll: (selector) => (selector === '.sprint-roadmap-live-feed' ? liveFeedNodes : [])
+      };
+      const fakeFetch = (url) => {
+        fetchCalls.push(url);
+        return new Promise((resolve) => { resolveFetch = resolve; });
+      };
+      global.window = { document: fakeDocument, fetch: fakeFetch };
+      global.document = fakeDocument;
+      global.fetch = fakeFetch;
+      clearModuleCache();
+    });
+
+    it('kicks off exactly one background fetch of /api/roadmap-feed on the first render', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      assert.deepEqual(fetchCalls, ['/api/roadmap-feed']);
+      // A second render call within the refresh window must not fetch again.
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      assert.deepEqual(fetchCalls, ['/api/roadmap-feed']);
+    });
+
+    it('renders the live 7-pill legend and per-issue pills once the background fetch resolves', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      assert.ok(html.includes('sprint-roadmap-live-feed'), 'expected the live-feed section to render');
+      assert.ok(html.includes('data-pill-state="open"'));
+      assert.ok(html.includes('#5'));
+    });
+
+    it('shows the feed document\'s own generatedAt, not the client receipt time (#3732 PRR-B Round 2 WARNING 1)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      // FEED_DOC.generatedAt is epoch 1ms -- unmistakably different from
+      // "now" (Date.now(), the client's own receipt time), so a heading
+      // reading the wrong field is caught immediately rather than by
+      // coincidence.
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, stale: true, feed: FEED_DOC }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      assert.ok(html.includes(new Date(FEED_DOC.generatedAt).toISOString()));
+    });
+
+    it('labels a stale/cached fallback response as Cached, never Live (#3732 PRR-B WARNING 1)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, stale: true, feed: FEED_DOC }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      assert.ok(html.includes('data-roadmap-stale="true"'));
+      assert.ok(html.includes('Cached status'));
+      assert.ok(!html.includes('Live status'));
+    });
+
+    it('shows a truncation notice when the feed reports a hit cap (#3732 PRR-B WARNING 2)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      const truncatedFeed = { ...FEED_DOC, truncated: { issues: true, pulls: false } };
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: truncatedFeed }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      assert.ok(html.includes('older items may be missing'));
+    });
+
+    it('shows the truncation notice even when every release was filtered out (#3732 PRR-A Round 2)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      const emptyTruncatedFeed = { schema: 'tc.roadmap-feed/v1', generatedAt: 1, legend: FEED_DOC.legend, truncated: { issues: true, pulls: false }, releases: [] };
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: emptyTruncatedFeed }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      assert.ok(html.includes('older items may be missing'));
+      assert.ok(html.includes('No roadmap for this fleet yet'));
+    });
+
+    it('repaints an already-attached live-feed section in place once the fetch resolves (#3732 PRR-A BLOCKING 1)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      const attachedNode = { outerHTML: '<section class="sprint-roadmap-live-feed">stale placeholder</section>' };
+      liveFeedNodes.push(attachedNode);
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+      await flush();
+      // The open tab's own already-attached node was repainted directly --
+      // never needed a second call to renderReleaseRoadmap to pick it up.
+      assert.ok(attachedNode.outerHTML.includes('data-pill-state="open"'));
+      assert.ok(!attachedNode.outerHTML.includes('stale placeholder'));
+    });
+
+    it('shows the pills on a genuinely COLD first load, with no second render call (#3732 PRR-B Round 2 BLOCKING 1)', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      const firstRenderHtml = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      // The real browser would have parsed `firstRenderHtml` and attached its
+      // loading-placeholder mount section to the live page; this fake DOM
+      // does not parse HTML, so the test attaches the SAME placeholder this
+      // call actually produced, proving the two agree on what gets mounted.
+      assert.ok(firstRenderHtml.includes('data-state="loading"'), 'the cold first render must mount a stable placeholder');
+      const mountNode = { outerHTML: '<section class="sprint-roadmap-live-feed" data-state="loading"></section>' };
+      liveFeedNodes.push(mountNode);
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+      await flush();
+      // Visible after the FIRST fetch ever resolves, on the node the cold
+      // render itself mounted -- no second renderReleaseRoadmap call needed.
+      assert.ok(mountNode.outerHTML.includes('data-pill-state="open"'));
+      assert.ok(!mountNode.outerHTML.includes('data-state="loading"'));
+    });
+
+    it('appends the same live-feed section to the Sprint & Cars board once resolved', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderSprintWaveBoard(null, { dispatch: {} });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+      await flush();
+      const html = ui.renderSprintWaveBoard(null, { dispatch: {} });
+      assert.ok(html.includes('sprint-roadmap-live-feed'));
+      assert.ok(html.includes('v1.0.0'));
+    });
+
+    it('never throws and leaves the loading placeholder untouched when the fetch rejects', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: false });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      assert.ok(html.includes('data-state="loading"'));
+      assert.ok(!html.includes('data-pill-state'));
+    });
+  });
+});

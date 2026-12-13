@@ -1197,14 +1197,15 @@ describe('native-sprint-tracker: createFileSnapshotStore', () => {
 });
 
 describe('sprint-wave-routes: createSprintWaveRouter', () => {
-  it('lists its own five routes', () => {
+  it('lists its own six routes', () => {
     const router = createSprintWaveRouter({});
     assert.deepEqual(router.routes, [
       { method: 'GET', pattern: '/api/sprint-waves' },
       { method: 'POST', pattern: '/api/sprint-waves/validate-disjointness' },
       { method: 'GET', pattern: '/api/sprint-reports/:version' },
       { method: 'POST', pattern: '/api/sprint-waves/sync' },
-      { method: 'GET', pattern: '/api/sprint-waves/github-activity' }
+      { method: 'GET', pattern: '/api/sprint-waves/github-activity' },
+      { method: 'GET', pattern: '/api/roadmap-feed' }
     ]);
   });
 

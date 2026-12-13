@@ -35,6 +35,98 @@
    */
   const PUBLIC_SSOT_URL = 'https://jason-vaughan.github.io/TangleClaw/';
 
+  /**
+   * #3665/#3631: the unified, GitHub-direct roadmap feed route. Fetched
+   * lazily, at most once per {@link ROADMAP_FEED_REFRESH_MS}, from inside
+   * {@link renderReleaseRoadmap}/{@link renderSprintWaveBoard} — never
+   * awaited, never blocking either function's own synchronous return, so a
+   * cold cache renders a loading placeholder this time (see {@link
+   * _roadmapRenderLiveFeedSection}) and {@link _repaintLiveFeedSectionsInPlace}
+   * replaces it in place the moment the background fetch resolves, with no
+   * second render or tab revisit needed (#3732 PRR-B Round 2 BLOCKING 1). In
+   * a non-browser environment (`require()`d directly, as every existing
+   * test here already does) `global.fetch` does not exist, so this is a
+   * deliberate no-op and every existing caller's behavior is unchanged.
+   *
+   * Rendered inline by this same file, not a separately dynamically-loaded
+   * script (PRR-B Round 1 BLOCKING 1, #3732): a standalone `public/v6-
+   * roadmap-view.js` failed `scripts/cache-bump-guard.js` (not in `public/
+   * sw.js`'s `NETWORK_FIRST_PATHS`, which Lane C has no edit access to this
+   * wave) — folding the renderer into THIS file costs nothing, since
+   * `/sprint-wave-ui.js` is already network-first there.
+   */
+  const ROADMAP_FEED_URL = '/api/roadmap-feed';
+  const ROADMAP_FEED_REFRESH_MS = 60000;
+  let _roadmapFeedCache = null; // {doc, stale, fetchedAt}
+  let _roadmapFeedInflight = false;
+
+  /**
+   * Repaint whichever live-feed section is CURRENTLY attached to the real
+   * page (#3732 PRR-A Round 1 BLOCKING 1): a background fetch resolving
+   * while the Roadmap/Sprint & Cars tab is still open must update that
+   * open tab directly, not only whatever the NEXT unrelated re-render
+   * happens to pick up -- #3631's own "update live on poll/refresh"
+   * criterion means the tab the operator is already looking at, not just a
+   * future one. Replaces ONLY the `<section class="sprint-roadmap-live-
+   * feed">` element's own `outerHTML` -- everything outside it (the car
+   * table, the gate matrix, the panel's own scroll container) is untouched,
+   * so no existing listener or scroll position anywhere else is affected,
+   * and nothing inside this section has a listener of its own to lose (its
+   * only interactive content is plain anchor links). #3732 PRR-B Round 2
+   * BLOCKING 1: a COLD first load is no longer a no-op either -- {@link
+   * _roadmapRenderLiveFeedSection} now always paints a stable mount section
+   * (a `data-state="loading"` placeholder when nothing is cached yet), so
+   * even the very first fetch this page ever makes finds a real element
+   * here to replace, with no second render or tab revisit required.
+   * @returns {void}
+   */
+  function _repaintLiveFeedSectionsInPlace() {
+    if (!global || typeof global.document === 'undefined') return;
+    const doc = global.document;
+    if (typeof doc.querySelectorAll !== 'function') return;
+    let nodes;
+    try {
+      nodes = doc.querySelectorAll('.sprint-roadmap-live-feed');
+    } catch { // prawduct:allow prawduct/broad-except -- a test harness's DOM stand-in that doesn't support this selector just skips the repaint
+      return;
+    }
+    if (!nodes || !nodes.length) return;
+    const html = _roadmapRenderLiveFeedSection();
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (node && 'outerHTML' in node) node.outerHTML = html;
+    }
+  }
+
+  /**
+   * Refresh the cached live roadmap feed in the background (#3665), at most
+   * once per {@link ROADMAP_FEED_REFRESH_MS}. Never throws and is never
+   * awaited by any caller -- {@link renderReleaseRoadmap} always returns
+   * synchronously with whatever is already cached (nothing, the first time).
+   * @returns {void}
+   */
+  function _refreshRoadmapFeedInBackground() {
+    if (!global || typeof global.fetch !== 'function') return;
+    if (_roadmapFeedInflight) return;
+    const now = Date.now();
+    if (_roadmapFeedCache && now - _roadmapFeedCache.fetchedAt < ROADMAP_FEED_REFRESH_MS) return;
+    _roadmapFeedInflight = true;
+    Promise.resolve()
+      .then(() => global.fetch(ROADMAP_FEED_URL))
+      .then((r) => (r && r.ok ? r.json() : null))
+      .then((body) => {
+        // #3732 PRR-B Round 1 WARNING 1: carries `stale` through to the
+        // client cache -- a rate-limited/offline response is marked
+        // Cached, not Live, by {@link _roadmapRenderLiveFeedSection} below.
+        if (body && body.ok && body.feed) {
+          _roadmapFeedCache = { doc: body.feed, stale: Boolean(body.stale), fetchedAt: Date.now() };
+          _repaintLiveFeedSectionsInPlace();
+        }
+      })
+      .catch(() => { /* prawduct:allow prawduct/broad-except -- a failed background refresh leaves whatever is already cached (or nothing) untouched */ })
+      .then(() => { _roadmapFeedInflight = false; });
+  }
+
   const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
   /**
@@ -46,6 +138,146 @@
   function _escapeHtml(value) {
     if (value === null || value === undefined) return '';
     return String(value).replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+  }
+
+  /**
+   * One issue's own live pill (#3631): a colored label naming its state in
+   * words, never color alone -- `data-pill-state` carries the raw state key
+   * for a test or a stylesheet to key off.
+   * @param {string} state - One of `lib/roadmap-feed.js#LEGEND`'s `key`s.
+   * @param {string} label - That state's display label.
+   * @returns {string} HTML.
+   */
+  function _roadmapPillMarkup(state, label) {
+    const safeState = _escapeHtml(state);
+    return `<span class="v6-roadmap-pill v6-roadmap-pill-${safeState}" data-pill-state="${safeState}">${_escapeHtml(label)}</span>`;
+  }
+
+  /**
+   * The legend every release's own pills are drawn against (#3631): the
+   * same 7 states, in the same order, as the public roadmap board's own
+   * legend -- rendered once per board, not once per release.
+   * @param {Array<{key: string, label: string}>} [legend]
+   * @returns {string} HTML, `''` for an empty/missing legend.
+   */
+  function _roadmapLegendMarkup(legend) {
+    const entries = Array.isArray(legend) ? legend : [];
+    if (!entries.length) return '';
+    const items = entries.map((e) => `<li>${_roadmapPillMarkup(e && e.key, e && e.label)}</li>`).join('');
+    return `<ul class="v6-roadmap-legend" aria-label="Status pill legend">${items}</ul>`;
+  }
+
+  /**
+   * One release's own issue list, each carrying its live pill.
+   * @param {Array<{number: number, title: string, url?: string, state: string, label: string}>} [issues]
+   * @returns {string} HTML, a "nothing scheduled" empty state for an empty list.
+   */
+  function _roadmapIssueListMarkup(issues) {
+    const list = Array.isArray(issues) ? issues : [];
+    if (!list.length) return '<p class="v6-workspace-empty">Nothing is scheduled into this release yet.</p>';
+    const rows = list.map((issue) => {
+      const number = issue && issue.number;
+      const title = _escapeHtml(issue && issue.title);
+      const href = issue && typeof issue.url === 'string' && /^https?:\/\//i.test(issue.url) ? issue.url : null;
+      const titleMarkup = href ? `<a href="${_escapeHtml(href)}" class="v6-roadmap-issue-link">${title}</a>` : title;
+      return `<li class="v6-roadmap-issue" data-roadmap-issue="${_escapeHtml(number)}">`
+        + `<span class="v6-roadmap-issue-number">#${_escapeHtml(number)}</span> `
+        + `<span class="v6-roadmap-issue-title">${titleMarkup}</span> `
+        + _roadmapPillMarkup(issue && issue.state, issue && issue.label)
+        + '</li>';
+    }).join('');
+    return `<ul class="v6-roadmap-issue-list">${rows}</ul>`;
+  }
+
+  /**
+   * One release block: its version/title heading, due date when known, and
+   * its own issue list (each issue carrying its live pill).
+   * @param {{version: string, title?: string, dueOn?: (string|null), url?: (string|null),
+   *   issues?: Array<object>}} release
+   * @returns {string} HTML.
+   */
+  function _roadmapReleaseMarkup(release) {
+    const r = release || {};
+    const heading = _escapeHtml(r.title || r.version);
+    const headingMarkup = (typeof r.url === 'string' && /^https?:\/\//i.test(r.url))
+      ? `<a href="${_escapeHtml(r.url)}" class="v6-roadmap-release-link">${heading}</a>`
+      : heading;
+    const due = r.dueOn ? `<span class="v6-roadmap-release-due">Due ${_escapeHtml(String(r.dueOn).slice(0, 10))}</span>` : '';
+    return `<section class="v6-roadmap-release" data-roadmap-release="${_escapeHtml(r.version)}">`
+      + `<h3 class="v6-workspace-panel-subtitle">${headingMarkup}</h3>${due}`
+      + _roadmapIssueListMarkup(r.issues)
+      + '</section>';
+  }
+
+  /**
+   * #3732 PRR-B Round 1 WARNING 2: a visible notice when `lib/roadmap-
+   * feed.js`'s own 300-item fetch cap means older issues/PRs may be
+   * missing from the feed, rather than silently rendering an incomplete
+   * roadmap with no sign anything was cut off.
+   * @param {{issues?: boolean, pulls?: boolean}|null} [truncated]
+   * @returns {string} HTML, `''` when nothing was truncated.
+   */
+  function _roadmapTruncationNoticeMarkup(truncated) {
+    const t = truncated || {};
+    if (!t.issues && !t.pulls) return '';
+    return '<p class="v6-workspace-empty is-error" role="status">Showing only the most recently updated '
+      + 'issues/PRs — older items may be missing from this roadmap.</p>';
+  }
+
+  /**
+   * The whole unified roadmap view (#3665, #3631): the legend once, the
+   * truncation notice when the feed hit its fetch cap, then every release
+   * in the feed's own order.
+   * @param {{legend?: Array<object>, releases?: Array<object>,
+   *   truncated?: {issues?: boolean, pulls?: boolean}}|null} feed -
+   *   `lib/roadmap-feed.js`'s `tc.roadmap-feed/v1` document.
+   * @returns {string} HTML, a neutral empty state for a missing/empty feed.
+   */
+  function _roadmapFeedBodyMarkup(feed) {
+    const f = feed || {};
+    const releases = Array.isArray(f.releases) ? f.releases : [];
+    // #3732 PRR-A Round 2 (R6): the truncation notice renders even when
+    // every release got filtered out (every issue the fetch returned was
+    // cut off, or simply milestoned to nothing version-shaped) -- an
+    // operator seeing "No roadmap" must still learn the underlying fetch
+    // hit its cap, not just when SOME releases happened to survive it.
+    const notice = _roadmapTruncationNoticeMarkup(f.truncated);
+    if (!releases.length) return `${notice}<p class="v6-workspace-empty">No roadmap for this fleet yet.</p>`;
+    const legend = _roadmapLegendMarkup(f.legend);
+    const body = releases.map(_roadmapReleaseMarkup).join('');
+    return `<div class="v6-roadmap-feed-view">${legend}${notice}${body}</div>`;
+  }
+
+  /**
+   * The live-feed section both {@link renderReleaseRoadmap} and {@link
+   * renderSprintWaveBoard} append (#3665/#3631), built from whatever is in
+   * {@link _roadmapFeedCache} right now. #3732 PRR-B Round 2 BLOCKING 1: a
+   * cold cache (nothing fetched yet) renders a stable MOUNT placeholder --
+   * `<section class="sprint-roadmap-live-feed" data-state="loading">` --
+   * rather than `''`, so {@link _repaintLiveFeedSectionsInPlace} has a real
+   * element to find and replace the moment the FIRST fetch ever resolves,
+   * even on a tab that has never been revisited. #3732 PRR-B Round 1
+   * WARNING 1 (Round 2 WARNING 1 correction): the heading says Cached, with
+   * the FEED DOCUMENT's own `generatedAt` -- never `fetchedAt`, the time
+   * THIS CLIENT happened to receive it -- whenever the cached document came
+   * from a stale server-side fallback, so a days-old cache is labeled with
+   * its real age, not "now".
+   * @returns {string} HTML.
+   */
+  function _roadmapRenderLiveFeedSection() {
+    if (!_roadmapFeedCache) {
+      return '<section class="sprint-roadmap-live-feed" aria-label="GitHub roadmap status" data-state="loading"></section>';
+    }
+    const generatedAt = _roadmapFeedCache.doc && Number.isFinite(_roadmapFeedCache.doc.generatedAt)
+      ? _roadmapFeedCache.doc.generatedAt : _roadmapFeedCache.fetchedAt;
+    const heading = _roadmapFeedCache.stale
+      ? `Cached status (GitHub) — as of ${_escapeHtml(new Date(generatedAt).toISOString())}`
+      : 'Live status (GitHub)';
+    return '<section class="sprint-roadmap-live-feed" aria-label="GitHub roadmap status" data-roadmap-stale='
+      + `"${_roadmapFeedCache.stale ? 'true' : 'false'}">`
+      + `<h3 class="sprint-roadmap-group-title">${heading}</h3>`
+      + _roadmapFeedBodyMarkup(_roadmapFeedCache.doc)
+      + '</section>';
   }
 
   /**
@@ -126,7 +358,17 @@
     // change, so the fix removes THIS listing rather than that one.
     // `renderSprintCarCards` stays exported for a caller that wants the
     // richer per-car detail view on its own.
-    const html = `<div class="sprint-wave-board">${columns}</div>${_gateMatrix(data)}`;
+    //
+    // #3665/#3631: the same unified, GitHub-direct live-feed section
+    // `renderReleaseRoadmap` below appends to the Roadmap tab, appended
+    // here too (#3631's own ask: "inside the v6 in-app Roadmap AND Sprints
+    // tabs") -- a THIRD direct sibling of `#v6WorkspacePanel`, never nested
+    // inside `.sprint-wave-board`/`.sprint-gate-matrix`, so the existing
+    // `:has(> .sprint-wave-board)` CSS grid rule those two classes depend
+    // on (#3667) is untouched. Fire-and-forget, same as that function; see
+    // {@link _refreshRoadmapFeedInBackground}.
+    _refreshRoadmapFeedInBackground();
+    const html = `<div class="sprint-wave-board">${columns}</div>${_gateMatrix(data)}${_roadmapRenderLiveFeedSection()}`;
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;
   }
@@ -577,6 +819,11 @@
    */
   function renderReleaseRoadmap(snapshotData, container) {
     _refuseContainerFirst(snapshotData, 'renderReleaseRoadmap');
+    // #3665: fire-and-forget -- never awaited, never changes what THIS call
+    // returns. A cold cache renders with no live-feed section below; once a
+    // background fetch resolves, the NEXT call (the operator revisiting
+    // this tab) picks it up.
+    _refreshRoadmapFeedInBackground();
     const d = snapshotData && typeof snapshotData === 'object' ? snapshotData : {};
     const releases = d.releases && typeof d.releases === 'object' ? d.releases : {};
     const summary = d.summary && typeof d.summary === 'object' ? d.summary : {};
@@ -639,6 +886,13 @@
       + group('Upcoming Planned Releases', releases.planned, false)
       + group('Released Versions', releases.shipped, false);
 
+    // #3665/#3631: the unified, GitHub-direct feed's own 7-pill legend and
+    // per-issue live state -- a SUPPLEMENTARY section, never a replacement
+    // of the car-table/6-stage dispatch pills above (a different concept:
+    // TangleClaw's own internal lane/car workflow stage, not a GitHub
+    // issue's live PR-derived state). Renders only once a background fetch
+    // has actually resolved (see {@link _refreshRoadmapFeedInBackground});
+    // absent that, this section is simply empty, exactly as before #3665.
     const html = '<section class="sprint-roadmap-panel" aria-label="Release-First Roadmap">'
       + `<h2 class="sprint-roadmap-title">Release-First Roadmap${scopeLabel ? ` — ${_escapeHtml(scopeLabel)}` : ''}</h2>`
       + (roadmapUrl
@@ -646,6 +900,7 @@
         : '')
       + metricsBar
       + (groupsHtml || '<p class="sprint-panel-empty">No releases to show yet.</p>')
+      + _roadmapRenderLiveFeedSection()
       + '</section>';
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;
