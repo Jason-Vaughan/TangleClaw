@@ -330,16 +330,25 @@ describe('tcWireTerminalFrame (shared readiness pipeline)', () => {
     assert.equal(frame.contentWindow.onbeforeunload, null, 'cleared again once term is confirmed ready');
   });
 
-  it('guards every LATER load of the same frame too, once per frame however often it is re-wired (#3729)', () => {
+  it('re-applies the WHOLE stack on every later load of the same frame, with one listener however often it is re-wired (#3729)', () => {
     const frame = makeFrame(makeTerm(), makeDoc());
     tcWireTerminalFrame(win, frame, () => 'dark');
-    tcWireTerminalFrame(win, frame, () => 'dark'); // a surface re-wiring before a reattach
-    assert.equal(frame.listeners.load.length, 3, 'two one-shot readiness listeners, ONE persistent leave-alert guard');
-    // A reattach re-navigates the frame: a fresh window with ttyd's warning armed anew.
+    tcWireTerminalFrame(win, frame, () => 'light'); // a surface re-wiring before a reattach
+    assert.equal(frame.listeners.load.length, 1, 'one listener per frame');
+    frame.listeners.load[0]();
+    // A reattach re-navigates the frame: a fresh window, document and xterm.
     const fresh = makeLeaveAlertWindow();
+    fresh.armTtyd();
+    const freshTerm = makeTerm();
+    const freshDoc = makeDoc();
+    fresh.term = freshTerm;
     frame.contentWindow = fresh;
-    frame.listeners.load[1]();
-    assert.equal(fresh._tcLeaveAlertSuppressed, true, 'the fresh window is guarded by the persistent listener');
+    frame.contentDocument = freshDoc;
+    frame.listeners.load[0]();
+    assert.equal(freshTerm.options.theme, TC_XTERM_THEMES.light, 'theme re-applied, from the most recent wiring');
+    assert.equal(freshTerm.options.macOptionClickForcesSelection, true, 'selection override re-applied');
+    assert.equal(freshDoc.tcDragCopyWired, true, 'drag-copy re-wired on the new document');
+    assert.equal(fresh.dispatchBeforeUnload(), false, 'leave-alert guard re-applied to the new window');
   });
 
   it('retries on the parent window timer until ttyd initializes the term', () => {

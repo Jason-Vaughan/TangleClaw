@@ -1211,6 +1211,17 @@ describe('Under the Hood: Full Screen and Interactive CLI Mode (#3135)', () => {
     assert.equal(second.src, '/terminal/?arg=TC-Lane-B');
   });
 
+  it('shell teardown disposes a live terminal, even one parked on <body> mid-redraw, so neither it nor its socket outlives the shell', () => {
+    const { doc, shell } = mountLiveHood();
+    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
+    const frame = doc.getElementById('v6ChatHoodTerminalSlot').childNodes[0];
+    doc.body.appendChild(frame); // as parkHoodTerminal leaves it mid-render
+    frame.parentNode = doc.body;
+    shell.destroy();
+    assert.equal(frame.src, 'about:blank', 'socket closed');
+    assert.equal(frame.parentNode, null, 'removed from the page');
+  });
+
   it('the page itself sends no keystrokes: no blind key buffer, no raw-key POST, no chat send (#3699 root causes 1 and 3)', () => {
     const sent = [];
     const fetchCalls = [];

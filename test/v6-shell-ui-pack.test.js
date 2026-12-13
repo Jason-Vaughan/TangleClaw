@@ -687,7 +687,10 @@ describe('Active Fleets filter, live fleet names and their hover summary (#3704)
     const html = G.tcV6SidebarMarkup(TREE, { memberInfo });
     assert.match(html, /<a class="v6-shell-project is-live" id="v6TreeLink-p0" title="2 of 3 running: TC-Lane-A, TC-Lane-PM"/);
     assert.match(html, /<a class="v6-shell-fleet is-live" id="v6TreeLink-f0-0" title="2 of 3 running: TC-Lane-A, TC-Lane-PM"/);
+    assert.match(html, /id="v6TreeLink-f0-0"[^>]*>TC-Lane Fleet<span class="sr-only"> \(2 of 3 running\)<\/span><\/a>/,
+      'the live state is in the link\'s accessible name too, not only in colour and a hover title');
     assert.match(html, /<a class="v6-shell-project" id="v6TreeLink-p1" data-rename-dblclick/, 'Medusa has nobody running');
+    assert.doesNotMatch(html, /id="v6TreeLink-p1"[^>]*>Medusa<span class="sr-only">/);
     assert.doesNotMatch(html, /id="v6TreeLink-p1" title=/);
   });
 

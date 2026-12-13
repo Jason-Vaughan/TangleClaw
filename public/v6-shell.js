@@ -522,7 +522,13 @@
         return Boolean(info && info.sessionActive);
       });
       const summary = fleetLiveSummary(running.map((m) => m.role), seated.length);
-      return summary ? { cls: ' is-live', title: ` title="${escapeHtml(summary)}"` } : { cls: '', title: '' };
+      // The green and the hover title are visual only; `sr` says it in the
+      // link's own accessible name, for a screen reader or no pointer.
+      return summary ? {
+        cls: ' is-live',
+        title: ` title="${escapeHtml(summary)}"`,
+        sr: `<span class="sr-only"> (${escapeHtml(`${running.length} of ${seated.length} running`)})</span>`
+      } : { cls: '', title: '', sr: '' };
     };
     const list = Array.isArray(tree) ? tree : [];
     const items = list.map((project, pi) => {
@@ -623,7 +629,7 @@
           return `<li>
             <div class="v6-tree-row">${fleetToggle}<a class="v6-shell-fleet${fleetActive ? ' is-active' : ''}${fleetLive.cls}" id="v6TreeLink-f${pi}-${fi}"${fleetLive.title}
                aria-current="${fleetActive ? 'page' : 'false'}"
-               href="${escapeHtml(fleetHash)}" data-route="${escapeHtml(fleetHash)}">${escapeHtml(fleet.displayName)}</a>${fleetSettingsButtonMarkup(fleetGroupOf(fleet), `f${pi}-${fi}`)}${fleetStartButtonMarkup(fleet, fleetNodeKey(project, fleet), `f${pi}-${fi}`)}</div>
+               href="${escapeHtml(fleetHash)}" data-route="${escapeHtml(fleetHash)}">${escapeHtml(fleet.displayName)}${fleetLive.sr}</a>${fleetSettingsButtonMarkup(fleetGroupOf(fleet), `f${pi}-${fi}`)}${fleetStartButtonMarkup(fleet, fleetNodeKey(project, fleet), `f${pi}-${fi}`)}</div>
             ${memberItems ? `<ul class="v6-shell-members">${memberItems}</ul>` : ''}
           </li>`;
         }).join(''));
@@ -649,12 +655,12 @@
       // #3464: the same flattened case has nowhere else for the fleet's ⚙ either.
       const flattenedSettingsButton = isFleet && flattenFleet ? fleetSettingsButtonMarkup(fleetGroupOf(project.fleets[0]), `p${pi}`) : '';
       // #3704: the catch-all Workspace Projects bucket is not a fleet, so it never goes green.
-      const projectLive = isFleet ? liveNameAttrs(project.fleets.flatMap((f) => f.members)) : { cls: '', title: '' };
+      const projectLive = isFleet ? liveNameAttrs(project.fleets.flatMap((f) => f.members)) : { cls: '', title: '', sr: '' };
       const projectRow = rename.key === projectKey
         ? sidebarRenameControlMarkup(projectKey, project.displayName, `p${pi}`, rename)
         : `${projectToggle}<a class="v6-shell-project${projectActive ? ' is-active' : ''}${projectLive.cls}" id="v6TreeLink-p${pi}"${projectLive.title} data-rename-dblclick="${isFleet ? escapeHtml(projectKey) : ''}"
            aria-current="${projectActive ? 'page' : 'false'}"
-           href="${escapeHtml(projectHash)}" data-route="${escapeHtml(projectHash)}">${escapeHtml(project.displayName)}</a>${isFleet ? sidebarRenameControlMarkup(projectKey, project.displayName, `p${pi}`, rename) : ''}${flattenedSettingsButton}${flattenedStartButton}`;
+           href="${escapeHtml(projectHash)}" data-route="${escapeHtml(projectHash)}">${escapeHtml(project.displayName)}${projectLive.sr}</a>${isFleet ? sidebarRenameControlMarkup(projectKey, project.displayName, `p${pi}`, rename) : ''}${flattenedSettingsButton}${flattenedStartButton}`;
       return `<li>
         <div class="v6-tree-row">${projectRow}</div>
         ${fleetItems ? `<ul class="${flattenFleet ? 'v6-shell-members' : 'v6-shell-fleets'}">${fleetItems}</ul>` : ''}
@@ -16477,6 +16483,10 @@
         // listeners -- without this, they stay attached to `doc` forever,
         // closing over this now-destroyed shell's state.
         detachMemberActionsDocListeners();
+        // #3699: a live Interactive CLI terminal (in its slot, or parked on
+        // <body> mid-redraw) must not outlive the shell, nor its websocket.
+        hoodInteractive = false;
+        disposeHoodTerminal();
       }
     };
   }

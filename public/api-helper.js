@@ -1914,10 +1914,11 @@
    * terminal, landing Master pane, in-session Master drawer) — the per-page
    * copies of this loop are what let #443's dead shim ship twice.
    *
-   * Registers a one-shot `load` listener that polls for the xterm instance
-   * (ttyd initializes it asynchronously after iframe load — the old
+   * Registers a `load` listener that, on EVERY load, polls for the xterm
+   * instance (ttyd initializes it asynchronously after iframe load — the old
    * load-time wiring raced xterm init, #443) and wires everything once
-   * `term.options` exists. Call BEFORE setting `frame.src`. Cross-origin
+   * `term.options` exists ({@link tcRunTerminalReadiness}). Call BEFORE
+   * setting `frame.src`. Cross-origin
    * frames (OpenClaw webui sessions) throw on `contentWindow` access — the
    * loop swallows that and gives up after its retry budget.
    *
@@ -1935,46 +1936,60 @@
    * @param {() => string} getTheme - Returns the operator theme key at wire
    *   time ('dark', 'light', 'high-contrast'); read lazily so config loaded
    *   after the call still wins.
-   * @returns {boolean} true when the load listener was registered.
+   * @returns {boolean} true when the frame is wired (its listener registered now or earlier).
    */
   function tcWireTerminalFrame(win, frame, getTheme) {
     if (!win || !frame) return false;
+    // #3729: every load of the frame — the first, and each later one a
+    // reattach re-navigates it to — is a fresh window, so the whole stack
+    // (theme, copy/paste, touch scroll, leave-alert guard) is applied anew
+    // on each. One listener per frame however many times a surface re-wires
+    // it; the most recent call's window and theme getter are the ones used.
+    frame._tcTerminalWiring = { win, getTheme };
+    if (frame._tcTerminalWired) return true;
+    frame._tcTerminalWired = true;
     frame.addEventListener('load', () => {
-      let attempts = 0;
-      const tryApply = () => {
-        let iframeWin;
-        try {
-          iframeWin = frame.contentWindow;
-          tcSuppressFrameLeaveAlert(iframeWin); // every tick: idempotent, and the earliest tick wins
-          const term = iframeWin && (iframeWin.term || iframeWin.terminal);
-          if (term && term.options) {
-            tcApplyTerminalTheme(term, getTheme ? getTheme() : 'dark');
-            const doc = frame.contentDocument;
-            tcEnableLocalSelectionOverride(term, doc);
-            if (doc) {
-              tcWireTerminalTouchScroll(win, term, doc);
-              tcWireTerminalDragCopy(win, term, doc);
-              tcWireWindowsTerminalPaste(win, term, doc);
-            }
-            tcSuppressFrameLeaveAlert(iframeWin); // once more at the confirmed-ready point
-            return;
-          }
-        } catch (_) { /* not ready or cross-origin (webui) — retry below */ }
-        if (++attempts < 20) win.setTimeout(tryApply, 250);
-      };
-      tryApply();
-    }, { once: true });
-    // #3729: the readiness wiring above runs for the first load only, but
-    // the frame can load again (a reattach re-navigates it), and each load
-    // is a fresh window with ttyd's warning armed anew. Registered once per
-    // frame however many times a surface re-wires it.
-    if (!frame._tcLeaveAlertGuarded) {
-      frame._tcLeaveAlertGuarded = true;
-      frame.addEventListener('load', () => {
-        try { tcSuppressFrameLeaveAlert(frame.contentWindow); } catch (_) { /* cross-origin (webui): not ttyd, nothing to suppress */ }
-      });
-    }
+      const wiring = frame._tcTerminalWiring;
+      tcRunTerminalReadiness(wiring.win, frame, wiring.getTheme);
+    });
     return true;
+  }
+
+  /**
+   * One load's readiness pass for {@link tcWireTerminalFrame}: polls for the
+   * xterm instance ttyd creates asynchronously after load, and wires the
+   * full terminal stack once `term.options` exists. The leave-alert guard
+   * goes on at the very first tick, before xterm is ready, and again at the
+   * confirmed-ready point. Gives up after its retry budget (a cross-origin
+   * webui frame throws on every access).
+   * @param {Window} win - The PARENT window (touch/platform detection + timers).
+   * @param {HTMLIFrameElement} frame - The terminal iframe.
+   * @param {() => string} getTheme - Returns the operator theme key, read now.
+   */
+  function tcRunTerminalReadiness(win, frame, getTheme) {
+    let attempts = 0;
+    const tryApply = () => {
+      let iframeWin;
+      try {
+        iframeWin = frame.contentWindow;
+        tcSuppressFrameLeaveAlert(iframeWin); // every tick: idempotent, and the earliest tick wins
+        const term = iframeWin && (iframeWin.term || iframeWin.terminal);
+        if (term && term.options) {
+          tcApplyTerminalTheme(term, getTheme ? getTheme() : 'dark');
+          const doc = frame.contentDocument;
+          tcEnableLocalSelectionOverride(term, doc);
+          if (doc) {
+            tcWireTerminalTouchScroll(win, term, doc);
+            tcWireTerminalDragCopy(win, term, doc);
+            tcWireWindowsTerminalPaste(win, term, doc);
+          }
+          tcSuppressFrameLeaveAlert(iframeWin); // once more at the confirmed-ready point
+          return;
+        }
+      } catch (_) { /* not ready or cross-origin (webui) — retry below */ }
+      if (++attempts < 20) win.setTimeout(tryApply, 250);
+    };
+    tryApply();
   }
 
   /**
