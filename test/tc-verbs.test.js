@@ -680,11 +680,17 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.doesNotMatch(res.stderr, /— the attempt landed\./);
     });
 
-    it('a timed-out launch that reconciles to no active session, with a clean baseline, says it is safe to retry', async () => {
+    // Round 5 (PRR-A BLOCKING 1): `launch-check` only observes the active-
+    // session ROW, never a synchronous server launch still mid-flight
+    // BEFORE that row is created (e.g. still inside `await
+    // launchWarmup.warmForLaunch(...)`) -- "no active session yet" is
+    // therefore never treated as proof the attempt failed or that a retry
+    // is safe, even with a clean (no-prior-session) baseline.
+    it('a timed-out launch that reconciles to no active session, even with a clean baseline, is STILL inconclusive -- a server launch can be in flight before its session row commits', async () => {
       const err = Object.assign(new Error('timeout'), { timedOut: true });
       const calls = [
         { activeSession: null, ready: true, readyReason: null }, // baseline
-        { activeSession: null, ready: true, readyReason: null } // after: still nothing
+        { activeSession: null, ready: true, readyReason: null } // after: still nothing visible -- but maybe still in flight
       ];
       let i = 0;
       const res = await launch.run({
@@ -693,8 +699,10 @@ describe('tc verb roster (lib/tc-verbs)', () => {
         getJson: async () => calls[i++]
       });
       assert.equal(res.code, 2);
-      assert.match(res.stderr, /did not land/);
-      assert.match(res.stderr, /Safe to retry/);
+      assert.match(res.stderr, /\[LAUNCH_OUTCOME_AMBIGUOUS\]/);
+      assert.match(res.stderr, /may still be in flight/);
+      assert.match(res.stderr, /do not retry yet/);
+      assert.doesNotMatch(res.stderr, /Safe to retry/i);
     });
 
     it('a timed-out launch whose baseline AND reconciling check are both unreachable says so plainly, never guesses', async () => {
