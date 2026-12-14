@@ -4,6 +4,96 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.14] - 2026-12-13
+
+### Added
+- The delegated/bulk rule-proposal approval pathway (`#2852`) is wired to a
+  live route for the first time: `POST /api/session-rules/bulk-decide`
+  approves or rejects several pending proposals in one call, with a new
+  "Approve all / Reject all" control in Settings → Project Rules shown
+  whenever two or more proposals are pending (`#3558`).
+- Settings → Bridge & Notifications now shows the running Medusa Hub's
+  version, short commit SHA, and sync status (Synced, Restart needed,
+  Update available, Unreachable, or Not installed) with a Refresh control.
+  Its shared escaped formatter also powers the v6 `#/settings` surface shipping
+  in this release (`#3610`, Classic and v6 Settings).
+- v6 Settings shows the running Medusa Hub's version, short commit SHA and sync
+  state (Synced, Restart needed, Update available, Unreachable, Not installed),
+  with a Refresh control. It uses the same formatter as Classic Settings and
+  never blocks Settings when Medusa is offline (#3610).
+- Added the 7 live, color-coded status pills (Completed, Not planned,
+  Blocked, In review, Deployed awaiting a check, In progress, Not started) to
+  the in-app Roadmap and Sprint & Cars tabs, backed by direct GitHub issue/PR
+  state from the new GitHub-direct roadmap feed. Partial: the public roadmap
+  board's `progress_audits`/blocked-attention overlay is not yet mirrored, so
+  the two views can disagree on an issue's state until that parity lands
+  (#3737) (#3631).
+- Added a unified, GitHub-direct roadmap feed (`GET /api/roadmap-feed`): one
+  live projection built straight from GitHub Milestones, Issues and PRs, with
+  a disk-cache fallback for a failed or rate-limited fetch (#3665).
+- v6 Convert to Fleet: add custom roles with a seat count, a brief description
+  and an optional engine. A live seat preview lets you edit any seat name inline
+  (checked for the fleet's namespace and for uniqueness). Each custom-role seat
+  is seeded with a startup Role Overlay rule built from its description.
+  Renaming the source workspace is now opt-in, since a rename moves its directory.
+  The source can be made the fleet's coordinator, and the new seats can join the
+  source's shared groups or a dedicated `<Fleet>-Shared` group. The unified
+  Operator/PM convert endpoint and cloning the source repo follow in #3742 (#3683).
+- Automated wrap (`options.auto`) no longer stops the pipeline waiting on an
+  Include/Leave answer for an ordinary ambiguous file (any untracked-new,
+  predates, unknown, carries-identity, or upstream-owned path) or the
+  TangleClaw-state untrack offer — both now auto-resolve to their safe,
+  fully reversible default (Leave; Keep tracking) so an unattended wrap
+  actually finishes and ends the session. A genuine secret match or a split
+  rename still stops for a real decision (#3692).
+- Admin-PM can be granted a scoped, additive "fleet-provisioning" capability
+  (`POST /api/master/fleet-provisioning`, operator-only) separate from its
+  standing lifecycle authority: once enabled, it may create, import, archive
+  and non-destructively unregister a project, and PATCH a safe field
+  (engine, Medusa toggles, tags, launch mode) on one it does not own. A true
+  `rm -rf` delete, a project rename and launch-recovery changes stay
+  strictly operator-only. A new read-only `POST
+  /api/master/workspace-relocation/plan` lets Admin-PM (or the operator)
+  dry-run moving a project's checkout out of a TCC-protected folder;
+  executing the move stays operator-only (#3697).
+- v6 sidebar: an "Active Fleets (1+ running)" choice in the fleet picker shows
+  only fleets with a running member, and a fleet with anyone running draws its
+  name in live green with a hover summary of who is running (#3704).
+
+### Changed
+- Changed: Codex standard-tier launches now default to `gpt-5.6-sol`; `gpt-6-luna` remains available for explicit selection (#3672).
+
+### Fixed
+- v6 Under the Hood: ⌨ Interactive (or a double-click on the pane) now opens the
+  session's real live terminal, with typing, TUI menus, copy/paste and Ctrl+C,
+  kept alive across the 4-second refresh. A `✕ Exit Interactive CLI` control
+  returns to the ordinary view. It replaces the old blind key buffer and its raw-key
+  request that carried no CSRF token (#3699).
+- Fixed: **Trust this folder** now safely pre-seeds Grok and Antigravity native trust stores and recognizes their measured trust dialogs, so opted-in launches can accept each engine's real key sequence and wait for a ready prompt before kickoff (#3702).
+- v6 sidebar: a fleet row never lets its bulk `▶ Start Fleet/Start Offline`
+  button crowd the fleet name, the ✎ rename pencil or the ⚙ Fleet Settings
+  gear. The name keeps a readable floor, the icons sit beside it, and a row too
+  narrow for everything wraps the Start button alone onto its own line (#3705).
+- Cross-project coordinator relaunches now validate the caller's own rotation epoch without comparing it to the target coordinator's bound thread (#3725).
+- `tc launch --continue` now waits through engine warmup and reconciles ambiguous timeouts over a fresh bounded connection (#3726).
+- Automated Codex relaunches can now submit their server-owned startup turn when the requested model is still unobserved, while observed mismatches remain blocked (#3727).
+- Closing the dashboard tab no longer stops on a "Leave site?" confirmation after
+  using a live terminal. Every terminal frame (Classic, the Master pane and drawer,
+  and v6 Under the Hood) now disarms ttyd's own leave warning, including the one it
+  re-arms on every reconnect (#3729).
+- v6 Docs tab: on a fleet route with no delegate, it now shows "Open a project to
+  see its documents." once projects have loaded, instead of "Loading…" forever
+  (#3730).
+- Fleet Health launch warnings now honor advisory recovery, ignore the launching companion's own turn, and still require written reconciliation (#3731).
+
+### Internal
+- Added the overlap regression test `#3501` asked for (an older catalog
+  response resolving after a newer one must never overwrite the newer
+  Global Settings picker state). The underlying fix already shipped in
+  `#3518`; this closes the test-coverage gap against the Settings-specific
+  `_renderModelEffortPicker`/`_renderEffortSelect` functions the issue
+  named, with no production code change needed.
+
 ## [6.8.13] - 2026-12-13
 
 ### Added

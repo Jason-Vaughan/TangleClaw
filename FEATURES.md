@@ -1,5 +1,12 @@
 # Feature Index
 
+## v6.8.14 — Governed Fleet, Launch Reliability, and UI Refinements
+
+- **Fleet governance and roadmap surfaces (#3558, #3631, #3665, #3683, #3697, #3704)** — bulk rule decisions, a GitHub-direct roadmap feed and status pills, fleet provisioning authority, custom fleet roles, and active-fleet filtering; the listed roadmap and conversion follow-ups remain open.
+- **Launch, terminal, and trust reliability (#3672, #3692, #3699, #3702, #3725, #3726, #3727)** — Codex standard-tier defaults, unattended wrap handling, a live interactive terminal, native trust setup, coordinator epoch checks, warmup recovery, and safe first turns for automated Codex relaunches.
+- **UI and regression fixes (#3501, #3610, #3705, #3729, #3730, #3731)** — Medusa Hub status in Classic and v6 Settings, sidebar layout, terminal leave-warning handling, Docs fleet-root guidance, advisory fleet-health warnings, and Settings picker overlap coverage.
+
+
 <!--
 Maintained automatically: the wrap-step handler appends
 stubs when PRs touch new files. Fill in descriptions before
