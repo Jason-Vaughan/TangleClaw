@@ -162,3 +162,121 @@ describe('scripts/release-prepare.js (#1502)', () => {
     assert.match(String(err.stderr), /release-prepare refused: .*99\.0\.0/);
   });
 });
+
+/**
+ * Validate that the four public release records agree on the current version,
+ * canonical release title, and links. Kept pure so each failure mode can be
+ * exercised independently without editing the checkout.
+ * @param {{versionJson: string, readme: string, releaseDoc: string, index: string}} records - Record contents.
+ * @returns {{ok: boolean, errors: string[]}} Fail-closed parity result.
+ */
+function validateReleaseRecordParity(records) {
+  const errors = [];
+  let version;
+  try {
+    version = JSON.parse(records.versionJson).version;
+    if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('invalid version');
+  } catch {
+    return { ok: false, errors: ['version.json: invalid release version'] };
+  }
+
+  const releaseHeading = records.releaseDoc.match(/^# v(\d+\.\d+\.\d+) — ([^\n]+)$/m);
+  if (!releaseHeading || releaseHeading[1] !== version) {
+    errors.push(`docs/releases/v${version}.md: H1 version must be v${version}`);
+  }
+  const title = releaseHeading?.[2] || null;
+
+  const banner = records.readme.match(/^\*\*Latest release:\*\*\s+`v(\d+\.\d+\.\d+)`\s+—\s+“([^”]+)”\s+\(\[release status\]\(([^)]+)\)/m);
+  if (!banner) {
+    errors.push('README.md: missing parseable Latest release banner');
+  } else {
+    if (banner[1] !== version) errors.push(`README.md: Latest release version must be v${version}`);
+    if (title && banner[2] !== title) errors.push(`README.md: Latest release title must match the release H1`);
+    if (banner[3] !== `docs/releases/v${version}.md`) {
+      errors.push(`README.md: release status link must be docs/releases/v${version}.md`);
+    }
+  }
+
+  const current = records.index.match(/^## Current release\s*\n([\s\S]*?)(?=^## |\s*$)/m)?.[1] || '';
+  const firstEntry = current.split('\n').find((line) => line.trim())?.trim() || '';
+  const indexEntry = firstEntry.match(/^- \[v(\d+\.\d+\.\d+) — ([^\]]+)\]\(([^)]+)\)$/);
+  if (!indexEntry) {
+    errors.push('docs/releases/index.md: missing first Current release entry');
+  } else {
+    if (indexEntry[1] !== version) errors.push(`docs/releases/index.md: first Current release version must be v${version}`);
+    if (title && indexEntry[2] !== title) errors.push('docs/releases/index.md: first Current release title must match the release H1');
+    if (!['v' + version + '.md', './v' + version + '.md'].includes(indexEntry[3])) {
+      errors.push(`docs/releases/index.md: first Current release link must target v${version}.md`);
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+describe('v6 release-record parity (Records Gate)', () => {
+  /**
+   * Read the live records using the version as the release-document path.
+   * @returns {{versionJson: string, readme: string, releaseDoc: string, index: string}}
+   */
+  function liveRecords() {
+    const versionJson = fs.readFileSync(path.join(REPO_ROOT, 'version.json'), 'utf8');
+    const version = JSON.parse(versionJson).version;
+    return {
+      versionJson,
+      readme: fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8'),
+      releaseDoc: fs.readFileSync(path.join(REPO_ROOT, 'docs', 'releases', `v${version}.md`), 'utf8'),
+      index: fs.readFileSync(path.join(REPO_ROOT, 'docs', 'releases', 'index.md'), 'utf8')
+    };
+  }
+
+  it('live version, README banner, release H1, and first Current release entry agree', () => {
+    const result = validateReleaseRecordParity(liveRecords());
+    assert.deepEqual(result, { ok: true, errors: [] }, result.errors.join('; '));
+  });
+
+  it('fails independently when the README release title is stale', () => {
+    const records = liveRecords();
+    records.readme = records.readme.replace(
+      /(^\*\*Latest release:\*\*[^\n]*— “)[^”]+/m,
+      '$1stale release title'
+    );
+    const result = validateReleaseRecordParity(records);
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((error) => error.startsWith('README.md: Latest release title')));
+    assert.ok(!result.errors.some((error) => error.startsWith('docs/releases/index.md:')));
+  });
+
+  it('fails independently when the first Current release entry is missing', () => {
+    const records = liveRecords();
+    records.index = records.index.replace(/(^## Current release\s*\n)\s*- \[[^\n]*\]\([^\n]*\)\s*/m, '$1');
+    const result = validateReleaseRecordParity(records);
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((error) => error === 'docs/releases/index.md: first Current release version must be v' + JSON.parse(records.versionJson).version));
+    assert.ok(!result.errors.some((error) => error.startsWith('README.md:')));
+  });
+
+  it('fails independently when the first Current release title is stale', () => {
+    const records = liveRecords();
+    records.index = records.index.replace(
+      /(^## Current release\s*\n\s*- \[v\d+\.\d+\.\d+ — )([^\]]+)/m,
+      '$1stale release title'
+    );
+    const result = validateReleaseRecordParity(records);
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.includes('docs/releases/index.md: first Current release title must match the release H1'));
+    assert.ok(!result.errors.some((error) => error.startsWith('README.md:')));
+  });
+
+  it('fails cleanly on version and release-link mismatches', () => {
+    const records = liveRecords();
+    const [major, minor, patch] = JSON.parse(records.versionJson).version.split('.').map(Number);
+    records.versionJson = JSON.stringify({ version: `${major}.${minor}.${patch + 1}` });
+    const result = validateReleaseRecordParity(records);
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((error) => error.startsWith('README.md: Latest release version')));
+    assert.ok(result.errors.some((error) => error.startsWith('README.md: release status link')));
+    assert.ok(result.errors.some((error) => error.startsWith('docs/releases/index.md: first Current release link')));
+  });
+});
+
+module.exports = { validateReleaseRecordParity };
