@@ -505,7 +505,7 @@ describe('startup prompt routes (#1825)', () => {
       const cap = json(res).capabilities.find((c) => c.id === 'startup-control');
       assert.ok(cap, 'startup-control is reported, not omitted');
       assert.equal(cap.enabled, false);
-      assert.match(cap.detail, /unsupported: engine codex is at version 0\.157\.1, which its startupControl channel was not verified on/);
+      assert.match(cap.detail, /unsupported: engine codex is at version 0\.157\.1, which has neither a static verification nor a matching digest-bound compatibility receipt/);
       // A later probe that fails empties the cached version, and the reason follows it.
       codexAdapter._internal._version.version = null;
       const after = json(await send('GET', `/api/tc/whoami?projectId=${l.project.id}`, { browser: false })).capabilities.find((c) => c.id === 'startup-control');

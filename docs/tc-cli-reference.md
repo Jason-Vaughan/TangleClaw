@@ -30,7 +30,7 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 | `start` | Read and attest launch context; re-read it after a clear. |
 | `workload` | Report this session's work and clearance state. |
 | `decision` | Record, read and answer a durable interactive decision this lane is blocked on. |
-| `rotation`, `finalize` | Govern coordinator context rotation and session retirement. |
+| `rotation`, `finalize`, `handoff` | Govern coordinator context rotation, session retirement, and explicit stale-handoff recovery. |
 | `launch` | Thread-bound canonical relaunch of ANOTHER project's session (continuity companion), with a read-only authorization/readiness check. |
 | `branch` | Check whether a branch can be retired safely. |
 | `queue`, `check` | Use the merge queue, and watch a named check on an exact commit. |
@@ -306,6 +306,15 @@ for what provisioning deliberately does NOT do on its own authority
 The admitting authorities for `tc launch` are exactly: the Operator; the Project Master; a session named in the target's own open control assignment (`#2824`); a session the target's stored `.tangleclaw/session-hierarchy.json` names as its EXACT configured superior with `launch` in `delegatedScope` (`#1578` — a `wrap` or `clear` grant alone never implies this); or a verified Fleet Coordinator for a project inside its own fleet namespace (`#2937`/`#3507`). `kill` is never delegated through any of these paths, whatever `tc launch` or anything else grants.
 
 **Coordinator epoch binding (#2032).** A delegated caller is bound to its OWN rotation epoch, not the target's: if the caller's project has itself rotated (a managed `/clear`/relaunch, `tc rotation`), its delegated launch authority over another project is honored only from the exact replacement thread that rotation bound — a missing, stale, mismatched or forged `x-tangleclaw-engine-thread` is refused (409 `COORDINATOR_EPOCH_MISMATCH`) on both `tc launch` and `tc launch check`, the identical gate `wrap`/`session-command` already enforce. Nothing to configure: `bin/tc` already forwards this header on every call.
+
+## Stale lifecycle handoff recovery
+
+This is an explicit recovery path, not a sweeper. Diagnosis changes nothing and calls a handoff mechanically stale only when its recorded replacement session is terminal, no non-abandoned coordinator rotation or other open lifecycle handoff still references that replacement, and a later session exists for the same project. Cleanup requires the exact replacement session and `updatedAt` token printed by that diagnosis, rechecks every fact in one transaction, then cancels and audits the row. Any missing, changed, or ambiguous evidence refuses without mutation.
+
+| Command | What it does |
+| --- | --- |
+| `tc handoff diagnose <project> [<handoff-id>]` | Reads the named handoff, or the project's current open handoff when the id is omitted, and prints whether it is mechanically stale plus an exact cleanup command when eligible. Requires lifecycle authority over the project. |
+| `tc handoff cleanup <project> <handoff-id> --replacement-session <id> --updated-at <timestamp>` | Performs the compare-and-set cleanup using facts from a fresh diagnosis. Operator or another caller already authorized for the project's lifecycle may invoke it; stale facts or renewed lifecycle relationships refuse. |
 
 **Durable audit receipt (#3716).** Every delegated admission or refusal is recorded as an `activity_log` row (`session.delegated_launch`) naming the verified caller's project id, the target, the authorization basis, the refusal code (if any), and the resulting session/launch identity (if admitted) — never a secret. This is the audit record; the structured HTTP response and the application log line are not substitutes for it.
 

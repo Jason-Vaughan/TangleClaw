@@ -608,3 +608,67 @@ describe('cancelHandoff and getOpenForProject', () => {
     assert.equal(lh.getOpenForProject(project.id), null);
   });
 });
+
+describe('stale replacement_launched diagnosis and cleanup', () => {
+  function startForProject() {
+    const launchId = launchSequence.mintLaunchId();
+    const snapshot = launchSequence.buildSnapshot({
+      launchId, project, engineProfile: store.engines.get('claude'),
+      applicability: { applicable: false, reason: 'test binding' }, rendered: null, rules: []
+    });
+    return store.sessions.start({ projectId: project.id, engineId: 'claude', launchSequence: snapshot });
+  }
+
+  function staleCandidate() {
+    const created = create();
+    const replacement = startForProject();
+    store.sessions.wrap(replacement.id, 'replacement ended before takeover');
+    store.getDb().prepare(
+      "UPDATE lifecycle_handoffs SET state = 'replacement_launched', replacement_session_id = ? WHERE handoff_id = ?"
+    ).run(replacement.id, created.handoff.handoffId);
+    return { handoffId: created.handoff.handoffId, replacement };
+  }
+
+  it('keeps ambiguity read-only, rejects a stale token, then exact-fact CAS-cancels and audits once the evidence is mechanical', () => {
+    const candidate = staleCandidate();
+    const ambiguous = lh.diagnoseStaleReplacement(candidate.handoffId);
+    assert.equal(ambiguous.diagnosis.mechanicallyStale, false);
+    assert.equal(ambiguous.diagnosis.reasonCode, 'no-later-same-project-session');
+    const refused = lh.cleanupStaleReplacement(candidate.handoffId, {
+      expectedState: 'replacement_launched',
+      replacementSessionId: candidate.replacement.id,
+      updatedAt: ambiguous.handoff.updatedAt
+    });
+    assert.equal(refused.code, 'LIFECYCLE_HANDOFF_STALE_CLEANUP_REFUSED');
+
+    const later = startForProject();
+    const staleToken = lh.diagnoseStaleReplacement(candidate.handoffId);
+    assert.equal(staleToken.diagnosis.mechanicallyStale, true);
+    assert.equal(staleToken.diagnosis.evidence.laterSessionId, later.id);
+    store.getDb().prepare('UPDATE lifecycle_handoffs SET updated_at = ? WHERE handoff_id = ?')
+      .run('2099-01-01T00:00:00.000Z', candidate.handoffId);
+    assert.equal(lh.cleanupStaleReplacement(candidate.handoffId, staleToken.diagnosis.cleanupExpectation).code,
+      'LIFECYCLE_HANDOFF_STALE_CAS_MISMATCH');
+
+    const fresh = lh.diagnoseStaleReplacement(candidate.handoffId);
+    const realAudit = store.activity.logOrThrow;
+    store.activity.logOrThrow = () => { throw new Error('simulated audit failure'); };
+    try {
+      const auditFailed = lh.cleanupStaleReplacement(candidate.handoffId, fresh.diagnosis.cleanupExpectation);
+      assert.equal(auditFailed.code, 'LIFECYCLE_HANDOFF_STALE_CLEANUP_FAILED');
+      assert.equal(lh.getHandoff(candidate.handoffId).state, lh.STATES.REPLACEMENT_LAUNCHED,
+        'the cancellation rolls back when its audit cannot be written');
+    } finally {
+      store.activity.logOrThrow = realAudit;
+    }
+    const cleaned = lh.cleanupStaleReplacement(candidate.handoffId, fresh.diagnosis.cleanupExpectation);
+    assert.equal(cleaned.ok, true);
+    assert.equal(cleaned.handoff.state, lh.STATES.CANCELLED);
+    const audit = store.activity.query({
+      projectId: project.id, sessionId: candidate.replacement.id,
+      eventType: 'lifecycle_handoff.stale_replacement_cleaned', limit: 10
+    });
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].detail.handoffId, candidate.handoffId);
+  });
+});

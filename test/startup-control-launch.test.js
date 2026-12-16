@@ -189,7 +189,7 @@ describe('startupControl at launch and teardown (codex)', () => {
     assert.ok(!JSON.stringify(channel).includes(l.sequence.launchId), 'the launch bearer is not in the channel row');
   });
 
-  it('the pane id the creating tmux call printed is what the launch stores on its channel, and no later lookup replaces it (#2186)', () => {
+  it('a delegated-style --continue launch binds the exact newly created pane and tmux server before any deferred bootstrap, and no later lookup replaces it (#2186, #3750)', () => {
     healthySeams();
     const realSole = tmux.solePaneId;
     let asked = 0;
@@ -197,7 +197,7 @@ describe('startupControl at launch and teardown (codex)', () => {
     tmux.solePaneId = () => { asked += 1; return '%40'; };
     try {
       bornPane = { paneId: '%31', server: '4242.1790431343' };
-      const l = launched();
+      const l = launched({ continuityMode: 'continue' });
       assert.equal(store.startupControlChannels.getOpenBySession(l.session.id).adapterState.paneId, '%31');
       assert.equal(store.startupControlChannels.getOpenBySession(l.session.id).adapterState.paneServer, '4242.1790431343');
       assert.equal(asked, 0, 'the launch never asks the session which pane it has');

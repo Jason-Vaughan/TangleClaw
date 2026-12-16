@@ -339,6 +339,40 @@ describe('startupControl resolve', () => {
     assert.equal(r.adapter, null);
   });
 
+  it('admits an unlisted version only through an adapter receipt matching the declared probe contract', () => {
+    const b = block();
+    b.compatibilityProbe = { probeSchemaVersion: 1, receiptKind: 'digest-bound compatibility receipt' };
+    b.evidence.compatibilityProbe = { verifiedOn: '2026-12-15', source: 'bounded digest-bound live probe contract' };
+    const receipt = { kind: 'digest-bound compatibility receipt', status: 'pass' };
+    const adapter = {
+      installedVersion: () => '1.0.1',
+      compatibilityStatus: (input) => {
+        assert.equal(input.version, '1.0.1');
+        assert.deepEqual(input.declaration, b.compatibilityProbe);
+        return { compatible: true, receipt };
+      }
+    };
+    const r = sc.resolve(profile(b), { fake: adapter });
+    assert.equal(r.supported, true);
+    assert.equal(r.compatibilityReceipt, receipt);
+    assert.match(r.reason, /digest-bound compatibility receipt/);
+  });
+
+  it('resolveForLaunch invokes the bounded probe only for an unlisted version and preserves its exact refusal', () => {
+    const b = block();
+    b.compatibilityProbe = { probeSchemaVersion: 1, receiptKind: 'digest-bound compatibility receipt' };
+    b.evidence.compatibilityProbe = { verifiedOn: '2026-12-15', source: 'bounded digest-bound live probe contract' };
+    const adapter = {
+      installedVersion: () => '1.0.1',
+      probeForLaunch: () => ({ version: '1.0.1', enginePath: '/opt/fake' }),
+      compatibilityStatus: () => ({ compatible: false, reasonCode: 'compatibility_receipt_missing', reason: 'missing' }),
+      compatibilityForLaunch: () => ({ compatible: false, reasonCode: 'probe_config_schema_unknown', reason: 'unknown shape' })
+    };
+    const r = sc.resolveForLaunch('fake-engine', () => profile(b), { fake: adapter }, { enginePath: '/opt/fake' });
+    assert.equal(r.supported, false);
+    assert.equal(r.compatibility.reasonCode, 'probe_config_schema_unknown');
+  });
+
   it('is unsupported when the adapter cannot say its version, or throws', () => {
     for (const adapter of [{}, { installedVersion: () => null }, { installedVersion: () => { throw new Error('probe'); } }]) {
       const r = sc.resolve(profile(block()), { fake: adapter });
