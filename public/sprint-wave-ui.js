@@ -143,14 +143,26 @@
   /**
    * One issue's own live pill (#3631): a colored label naming its state in
    * words, never color alone -- `data-pill-state` carries the raw state key
-   * for a test or a stylesheet to key off.
+   * for a test or a stylesheet to key off. `public/style.css` styles all 7
+   * `v6-roadmap-pill-<state>` classes with distinct, WCAG-AA-checked colors
+   * (#3737, fixing the v6.8.14 Gate 4 finding that every one of them
+   * computed transparent -- the classes rendered here existed with no CSS
+   * for them at all).
    * @param {string} state - One of `lib/roadmap-feed.js#LEGEND`'s `key`s.
    * @param {string} label - That state's display label.
+   * @param {boolean} [audited] - #3737: true when `lib/roadmap-feed.js#applyProgressAudits`
+   *   moved this pill past what the live GitHub facts alone support --
+   *   same idiom as {@link carGates}'s `source: 'stage'`/`.is-inferred`
+   *   below, just the opposite direction (a MORE confident state than the
+   *   live signal, not a less confident one), so it gets its own modifier
+   *   and tooltip rather than reusing that one's wording.
    * @returns {string} HTML.
    */
-  function _roadmapPillMarkup(state, label) {
+  function _roadmapPillMarkup(state, label, audited) {
     const safeState = _escapeHtml(state);
-    return `<span class="v6-roadmap-pill v6-roadmap-pill-${safeState}" data-pill-state="${safeState}">${_escapeHtml(label)}</span>`;
+    const auditedClass = audited ? ' is-audited' : '';
+    const title = audited ? ' title="Set by a curated progress audit, not live GitHub state alone"' : '';
+    return `<span class="v6-roadmap-pill v6-roadmap-pill-${safeState}${auditedClass}" data-pill-state="${safeState}"${title}>${_escapeHtml(label)}</span>`;
   }
 
   /**
@@ -183,7 +195,7 @@
       return `<li class="v6-roadmap-issue" data-roadmap-issue="${_escapeHtml(number)}">`
         + `<span class="v6-roadmap-issue-number">#${_escapeHtml(number)}</span> `
         + `<span class="v6-roadmap-issue-title">${titleMarkup}</span> `
-        + _roadmapPillMarkup(issue && issue.state, issue && issue.label)
+        + _roadmapPillMarkup(issue && issue.state, issue && issue.label, Boolean(issue && issue.auditOverride))
         + '</li>';
     }).join('');
     return `<ul class="v6-roadmap-issue-list">${rows}</ul>`;
@@ -225,9 +237,37 @@
   }
 
   /**
-   * The whole unified roadmap view (#3665, #3631): the legend once, the
-   * truncation notice when the feed hit its fetch cap, then every release
-   * in the feed's own order.
+   * One Up Next/Future/Completed group of the live feed (#3748): a titled
+   * `<section>` of release cards, or `''` for an empty group so an absent
+   * group never renders a bare heading.
+   * @param {string} title
+   * @param {Array<object>} releases
+   * @param {string} [extraClass]
+   * @returns {string} HTML.
+   */
+  function _roadmapFeedGroupMarkup(title, releases, extraClass) {
+    if (!releases.length) return '';
+    const cls = extraClass ? ` ${extraClass}` : '';
+    return `<section class="v6-roadmap-feed-group${cls}" aria-label="${_escapeHtml(title)}">`
+      + `<h3 class="sprint-roadmap-group-title">${_escapeHtml(title)}</h3>`
+      + releases.map(_roadmapReleaseMarkup).join('')
+      + '</section>';
+  }
+
+  /**
+   * The whole unified roadmap view (#3665, #3631), grouped to match the
+   * public roadmap board's own structure (#3748): the legend once, the
+   * truncation notice when the feed hit its fetch cap, then three groups --
+   * Up Next (the single soonest still-open release, expanded at the top),
+   * Upcoming/Future (every other still-open release, ascending), and
+   * Completed/Shipped (every closed-milestone release, newest-to-oldest).
+   * `feed.releases` arrives sorted ascending by version
+   * (`lib/roadmap-feed.js#assembleRoadmapFeed`'s own contract), so "newest
+   * first" for Completed is a plain reverse and "soonest" for Up Next is
+   * simply the first still-open release in that same order -- fixes the
+   * live classification bug where an already-shipped release (a closed
+   * milestone) rendered in the same flat, undifferentiated list as every
+   * still-open one, with nothing distinguishing "done" from "not started".
    * @param {{legend?: Array<object>, releases?: Array<object>,
    *   truncated?: {issues?: boolean, pulls?: boolean}}|null} feed -
    *   `lib/roadmap-feed.js`'s `tc.roadmap-feed/v1` document.
@@ -244,7 +284,11 @@
     const notice = _roadmapTruncationNoticeMarkup(f.truncated);
     if (!releases.length) return `${notice}<p class="v6-workspace-empty">No roadmap for this fleet yet.</p>`;
     const legend = _roadmapLegendMarkup(f.legend);
-    const body = releases.map(_roadmapReleaseMarkup).join('');
+    const open = releases.filter((r) => r && r.state !== 'closed');
+    const shipped = releases.filter((r) => r && r.state === 'closed').slice().reverse();
+    const body = _roadmapFeedGroupMarkup('Up Next', open.slice(0, 1), 'is-up-next')
+      + _roadmapFeedGroupMarkup('Upcoming / Future', open.slice(1))
+      + _roadmapFeedGroupMarkup('Completed / Shipped', shipped);
     return `<div class="v6-roadmap-feed-view">${legend}${notice}${body}</div>`;
   }
 

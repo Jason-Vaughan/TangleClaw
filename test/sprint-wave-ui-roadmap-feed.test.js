@@ -125,6 +125,53 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
       assert.ok(html.includes('#5'));
     });
 
+    it('groups releases into Up Next / Upcoming / Completed, newest-shipped-first (#3748)', async () => {
+      const multiReleaseFeed = {
+        ...FEED_DOC,
+        releases: [
+          {
+            version: 'v6.8.13', title: 'v6.8.13: Shipped', milestoneNumber: 1, state: 'closed', dueOn: null, url: null,
+            issues: [{ number: 1, title: 'done', url: 'u1', state: 'closed', label: 'Completed' }],
+            pillCounts: { closed: 1, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 0 }
+          },
+          {
+            version: 'v6.8.14', title: 'v6.8.14: Also Shipped', milestoneNumber: 2, state: 'closed', dueOn: null, url: null,
+            issues: [{ number: 2, title: 'also done', url: 'u2', state: 'closed', label: 'Completed' }],
+            pillCounts: { closed: 1, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 0 }
+          },
+          {
+            version: 'v6.9.0', title: 'v6.9.0: Up Next', milestoneNumber: 3, state: 'open', dueOn: null, url: null,
+            issues: [{ number: 3, title: 'soonest', url: 'u3', state: 'open', label: 'Not started' }],
+            pillCounts: { closed: 0, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 1 }
+          },
+          {
+            version: 'v6.10.0', title: 'v6.10.0: Later', milestoneNumber: 4, state: 'open', dueOn: null, url: null,
+            issues: [{ number: 4, title: 'later', url: 'u4', state: 'open', label: 'Not started' }],
+            pillCounts: { closed: 0, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 1 }
+          }
+        ]
+      };
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: multiReleaseFeed }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      const upNextIdx = html.indexOf('Up Next');
+      const futureIdx = html.indexOf('Upcoming / Future');
+      const completedIdx = html.indexOf('Completed / Shipped');
+      assert.ok(upNextIdx > -1 && futureIdx > -1 && completedIdx > -1, 'expected all three group headings');
+      assert.ok(upNextIdx < futureIdx && futureIdx < completedIdx, 'expected Up Next, then Future, then Completed, in that order');
+      // v6.9.0 (soonest open) is Up Next, before the Upcoming/Future heading;
+      // v6.10.0 (the later open release) sits after it.
+      assert.ok(html.indexOf('v6.9.0') < futureIdx);
+      assert.ok(html.indexOf('v6.10.0') > futureIdx);
+      // Shipped releases read newest-to-oldest: v6.8.14 before v6.8.13.
+      assert.ok(html.indexOf('v6.8.14') > completedIdx);
+      assert.ok(html.indexOf('v6.8.14') < html.indexOf('v6.8.13'));
+    });
+
     it('shows the feed document\'s own generatedAt, not the client receipt time (#3732 PRR-B Round 2 WARNING 1)', async () => {
       // eslint-disable-next-line global-require
       const ui = require('../public/sprint-wave-ui.js');

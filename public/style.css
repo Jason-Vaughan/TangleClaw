@@ -7479,6 +7479,91 @@ p.v6-history-secret {
   padding: 4px 8px;
   text-align: left;
 }
+
+/* #3737: the unified, GitHub-direct live roadmap feed's own legend/issue
+   list/release structure (`public/sprint-wave-ui.js`'s `_roadmap*Markup`
+   functions) had no CSS of its own at all -- every one of these classes
+   rendered, unstyled, since #3665/#3631 shipped. Structure first, then the
+   7 pill states below. */
+.v6-roadmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.v6-roadmap-issue-list {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.v6-roadmap-issue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--v6-outline, #3d444d);
+  overflow-wrap: anywhere;
+}
+.v6-roadmap-issue-number {
+  opacity: 0.75;
+}
+.v6-roadmap-release {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--v6-outline, #3d444d);
+  border-radius: 8px;
+}
+.v6-roadmap-release-due {
+  margin-left: 8px;
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+.v6-roadmap-feed-group.is-up-next {
+  border: 1px solid var(--tc-viper-emerald);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+/* #3737: all 7 live pill states (`lib/roadmap-feed.js#LEGEND`), each its
+   own opaque, WCAG-AA-checked (>=4.5:1 against its white label text)
+   background -- fixes the v6.8.14 Gate 4 finding that every one of these
+   computed fully transparent (no CSS existed for any of them at all, not
+   even the base class). Fixed literals, not theme tokens: deliberately the
+   same convention `.sprint-gate-pill`/`.sprint-stage-pill` just above
+   already use for a pill in this exact Sprint/Roadmap surface, and
+   verified directly rather than copied from either (`.sprint-gate-pill`'s
+   own white-on-amber/white-on-transparent pairs are a known, pre-existing,
+   out-of-scope WCAG gap this file's own learnings record -- not a
+   precedent to extend into new code). */
+.v6-roadmap-pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  font-size: 0.78em;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+}
+.v6-roadmap-pill-closed { background: #1a7f37; border-color: #1a7f37; }
+.v6-roadmap-pill-dropped { background: #57606a; border-color: #57606a; }
+.v6-roadmap-pill-blocked { background: #b62324; border-color: #b62324; }
+.v6-roadmap-pill-in-review { background: #0969da; border-color: #0969da; }
+.v6-roadmap-pill-deployed { background: #9a6700; border-color: #9a6700; }
+.v6-roadmap-pill-in-progress { background: #8250df; border-color: #8250df; }
+.v6-roadmap-pill-open { background: #30363d; border-color: #30363d; }
+/* #3737: a pill the curated progress_audits overlay moved past what live
+   GitHub facts alone support (`lib/roadmap-feed.js#applyProgressAudits`) --
+   same idiom as `.sprint-gate-pill.is-inferred`'s dashed border just above,
+   applied in the opposite direction (more confident, not less). */
+.v6-roadmap-pill.is-audited {
+  border-style: dashed;
+  border-color: #fff;
+}
+
 .v6-report-links,
 .sprint-kaizen-links {
   display: flex;

@@ -134,6 +134,91 @@ describe('lib/roadmap-feed (#3665)', () => {
     });
   });
 
+  describe('applyProgressAudits (#3737)', () => {
+    const milestones = [
+      { number: 1, title: 'v6.9.0: Next', state: 'open', due_on: null, html_url: 'u1' }
+    ];
+    const issues = [
+      { number: 20, title: 'needs a human call', state: 'OPEN', milestone: { number: 1 }, url: 'u20' },
+      { number: 21, title: 'untouched by the overlay', state: 'OPEN', milestone: { number: 1 }, url: 'u21' }
+    ];
+
+    it('upgrades a live-open issue to closed when the overlay finds it completed', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
+      const overlaid = roadmapFeed.applyProgressAudits(doc, [
+        { version: 'v6.9.0', issues: { 20: { finding: 'completed', note: 'shipped in PR #1' } } }
+      ]);
+      const issue20 = overlaid.releases[0].issues.find((i) => i.number === 20);
+      assert.equal(issue20.state, 'closed');
+      assert.equal(issue20.label, roadmapFeed.STATE_LABELS.closed);
+      assert.equal(issue20.auditOverride, true);
+      const issue21 = overlaid.releases[0].issues.find((i) => i.number === 21);
+      assert.equal(issue21.state, 'open', 'an issue the overlay never names is untouched');
+      assert.equal(issue21.auditOverride, undefined);
+    });
+
+    it('recomputes pillCounts for a release the overlay changed', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
+      const overlaid = roadmapFeed.applyProgressAudits(doc, [
+        { version: '6.9.0', issues: { 20: { finding: 'completed' } } }
+      ]);
+      assert.equal(overlaid.releases[0].pillCounts.closed, 1);
+      assert.equal(overlaid.releases[0].pillCounts.open, 1);
+    });
+
+    it('ignores an overlay finding this module\'s vocabulary does not recognise', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
+      const overlaid = roadmapFeed.applyProgressAudits(doc, [
+        { version: 'v6.9.0', issues: { 20: { finding: 'some-future-finding-shape' } } }
+      ]);
+      assert.equal(overlaid.releases[0].issues.find((i) => i.number === 20).state, 'open');
+    });
+
+    it('is a no-op (returns the same document) for an empty/missing overlay', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
+      assert.equal(roadmapFeed.applyProgressAudits(doc, []), doc);
+      assert.equal(roadmapFeed.applyProgressAudits(doc, null), doc);
+      assert.equal(roadmapFeed.applyProgressAudits(doc, undefined), doc);
+    });
+
+    it('never mutates the input document', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
+      const before = JSON.parse(JSON.stringify(doc));
+      roadmapFeed.applyProgressAudits(doc, [{ version: 'v6.9.0', issues: { 20: { finding: 'completed' } } }]);
+      assert.deepEqual(doc, before);
+    });
+  });
+
+  describe('getRoadmapFeed — the optional progress_audits overlay (#3737)', () => {
+    const deps = {
+      listMilestones: () => [{ number: 1, title: 'v6.9.0: Next', state: 'open', due_on: null, html_url: 'u1' }],
+      listIssues: () => [{ number: 30, title: 'needs the human call', state: 'OPEN', milestone: { number: 1 }, url: 'u30' }],
+      listPulls: () => []
+    };
+
+    it('applies readProgressAudits\' return value to the live-fetched document', async () => {
+      const result = await roadmapFeed.getRoadmapFeed({
+        deps,
+        readProgressAudits: () => [{ version: 'v6.9.0', issues: { 30: { finding: 'completed' } } }]
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.doc.releases[0].issues[0].state, 'closed');
+    });
+
+    it('serves the feed unchanged when readProgressAudits is omitted', async () => {
+      const result = await roadmapFeed.getRoadmapFeed({ deps });
+      assert.equal(result.doc.releases[0].issues[0].state, 'open');
+    });
+
+    it('serves the feed unchanged when readProgressAudits throws', async () => {
+      const result = await roadmapFeed.getRoadmapFeed({
+        deps, readProgressAudits: () => { throw new Error('no roadmap2-data.json on this machine'); }
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.doc.releases[0].issues[0].state, 'open');
+    });
+  });
+
   describe('fetchRoadmapFeed', () => {
     it('assembles from injected deps with no real gh/network call', async () => {
       const deps = {
