@@ -376,13 +376,17 @@ describe('deep links and the scoped read, through a real shell and controller (#
   /**
    * A shell wired to a live controller as public/ui.js wires them, on `hash`.
    * @param {string} hash
-   * @param {{ui?: boolean, ssotView?: boolean, pageDocument?: boolean, globals?: object, api?: function(string): *, onRegister?: function(object, object, function(object): void): void}} [opts] -
+   * @param {{ui?: boolean, ssotView?: boolean, pageDocument?: boolean, globals?: object, api?: function(string): *, onRegister?: function(object, object, function(object): void): void, setTimeout?: function, clearTimeout?: function}} [opts] -
    *   `ui` loads the real sprint UI first; `ssotView` the real SSOT view script;
    *   `pageDocument` hands the controller the page's document;
    *   `globals` are set on the page's window before anything runs;
    *   `api` answers a url first (undefined falls through);
    *   `onRegister` sees each element the parse registers by id, with the shell root and the
-   *   document's own register (#3747).
+   *   document's own register (#3747);
+   *   `setTimeout`/`clearTimeout` (#3749, Arc A6815-G0-R7.1 ACCEPT) stand in for the Sprint &
+   *   Cars empty-dispatch retry's own one-shot timer, so a test can fire a bounded backoff
+   *   deterministically instead of waiting real seconds -- `vm.createContext`'s own global
+   *   timers are a separate set `node:test`'s `mock.timers` cannot reach from outside.
    * @returns {Promise<object>}
    */
   async function mount(hash, opts) {
@@ -433,7 +437,13 @@ describe('deep links and the scoped read, through a real shell and controller (#
     const pending = [];
     const live = G.tcV6CreateLiveController({
       getShell: () => shell, api, apiMutate: async () => null, storage, setInterval: () => 0, clearInterval() {},
-      document: o.pageDocument ? doc : undefined
+      document: o.pageDocument ? doc : undefined,
+      // #3749 (Arc A6815-G0-R7.1 ACCEPT): only passed when a test supplies
+      // its own (fake, controllable) timers -- every existing caller here
+      // that never mentions these two keeps the real global setTimeout/
+      // clearTimeout, unchanged from before #3749.
+      ...(o.setTimeout ? { setTimeout: o.setTimeout } : {}),
+      ...(o.clearTimeout ? { clearTimeout: o.clearTimeout } : {})
     });
     shell = G.tcCreateV6Shell(doc, { root, window: win, storage, onRender: (route) => pending.push(live.handleRoute(route)) });
     pending.push(live.handleRoute(shell.getRoute()));
@@ -788,6 +798,116 @@ describe('deep links and the scoped read, through a real shell and controller (#
     assert.equal(m.shell.setWorkspacePanel('roadmap', html), false, 'the same markup again does not');
     assert.equal(panel.writes(), writes, 'and never touches the panel');
     assert.equal(m.shell.setWorkspacePanel('kaizen', html), false, 'a tab not shown is only cached');
+  });
+
+  /**
+   * A fake, test-controlled `setTimeout`/`clearTimeout` pair (#3749, Arc
+   * A6815-G0-R7.1 ACCEPT): records every scheduled call rather than
+   * actually waiting, so a bounded multi-second backoff fires
+   * deterministically and instantly. `fire()` snapshots and clears the
+   * pending set FIRST, so a callback that itself schedules a new timer
+   * while firing is not re-fired by this same call -- exactly the
+   * shape `scheduleSprintEmptyRetry`'s own next attempt takes.
+   * @returns {{setTimeout: function, clearTimeout: function, pendingDelays: () => number[], fire: () => Promise<void>}}
+   */
+  function fakeDelay() {
+    let nextId = 1;
+    const pending = new Map();
+    return {
+      setTimeout: (fn, ms) => { const id = nextId++; pending.set(id, { fn, ms }); return id; },
+      clearTimeout: (id) => { pending.delete(id); },
+      pendingDelays: () => [...pending.values()].map((p) => p.ms),
+      async fire() {
+        const entries = [...pending.values()];
+        pending.clear();
+        for (const { fn } of entries) await fn();
+      }
+    };
+  }
+
+  describe('Sprint & Cars: bounded, deduplicated automatic empty-dispatch convergence (#3749, Arc A6815-G0-R7.1 ACCEPT)', () => {
+    it('retries on the exact 2s/4s/6s backoff, paints the real board exactly once real cars arrive, and stops', async () => {
+      const delay = fakeDelay();
+      let dispatchFilled = false;
+      const m = await mount('#/projects/tc-lane?tab=sprint', {
+        setTimeout: delay.setTimeout,
+        clearTimeout: delay.clearTimeout,
+        api: (url) => {
+          if (!url.startsWith('/api/sprint-waves')) return undefined;
+          return dispatchFilled
+            ? { waves: [], dispatch: { 'V1-W1-C': { stage: 'claimed' } }, snapshot: { releases: {}, cars: [] } }
+            : { waves: [], dispatch: {}, snapshot: { releases: {}, cars: [] } };
+        }
+      });
+      assert.equal(m.shell.getWorkspaceMode(), 'sprint');
+      assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /No cars are on the board yet/);
+      assert.deepEqual(delay.pendingDelays(), [2000], 'first retry scheduled at the 2s backoff');
+      await delay.fire();
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [4000], 'still empty -- second retry scheduled at the 4s backoff');
+      dispatchFilled = true;
+      await delay.fire();
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [], 'real cars arrived -- no further retry scheduled');
+      assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /V1-W1-C/, 'the real board painted');
+    });
+
+    it('stops after exactly 3 bounded attempts on a terminal all-empty outcome -- no infinite polling, no dangling timer', async () => {
+      const delay = fakeDelay();
+      const m = await mount('#/projects/tc-lane?tab=sprint', {
+        setTimeout: delay.setTimeout,
+        clearTimeout: delay.clearTimeout,
+        api: (url) => (url.startsWith('/api/sprint-waves')
+          ? { waves: [], dispatch: {}, snapshot: { releases: {}, cars: [] } } : undefined)
+      });
+      assert.deepEqual(delay.pendingDelays(), [2000]);
+      await delay.fire(); await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [4000]);
+      await delay.fire(); await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [6000]);
+      await delay.fire(); await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [], 'budget exhausted -- no 4th retry, no dangling timer');
+      assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /No cars are on the board yet/,
+        'a clear, non-spinning degraded empty state, never a stuck loading indicator');
+    });
+
+    it('stops retrying immediately on a failed/error read (rate-limited), with no further retry scheduled', async () => {
+      const delay = fakeDelay();
+      let failNow = false;
+      const m = await mount('#/projects/tc-lane?tab=sprint', {
+        setTimeout: delay.setTimeout,
+        clearTimeout: delay.clearTimeout,
+        api: (url) => {
+          if (!url.startsWith('/api/sprint-waves')) return undefined;
+          if (failNow) return null; // `read()` reads this as a failed/not-ok answer
+          return { waves: [], dispatch: {}, snapshot: { releases: {}, cars: [] } };
+        }
+      });
+      assert.deepEqual(delay.pendingDelays(), [2000]);
+      failNow = true;
+      await delay.fire();
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [], 'a failed read stops the retry chain, never schedules another attempt');
+      assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /Could not load this/,
+        'a clear, non-spinning degraded state for the failure, never a stuck loading indicator');
+    });
+
+    it('a manual tab switch away cancels the pending retry timer, and switching back starts a fresh one', async () => {
+      const delay = fakeDelay();
+      const m = await mount('#/projects/tc-lane?tab=sprint', {
+        setTimeout: delay.setTimeout,
+        clearTimeout: delay.clearTimeout,
+        api: (url) => (url.startsWith('/api/sprint-waves') ? { waves: [], dispatch: {}, snapshot: { releases: {}, cars: [] } } : undefined)
+      });
+      assert.deepEqual(delay.pendingDelays(), [2000]);
+      m.shell.setWorkspaceMode('charter');
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [], 'leaving the Sprint & Cars tab cancels the pending retry');
+      m.shell.setWorkspaceMode('sprint');
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [2000], 'returning to the tab starts a fresh bounded retry, not a continuation');
+    });
+
   });
 });
 

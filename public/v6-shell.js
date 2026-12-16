@@ -8945,6 +8945,16 @@
       : defaultStorage(typeof window !== 'undefined' ? window : null));
     const startTimer = deps.setInterval || (typeof setInterval === 'function' ? setInterval : null);
     const stopTimer = deps.clearInterval || (typeof clearInterval === 'function' ? clearInterval : null);
+    // #3749 (Arc A6815-G0-R7.1 ACCEPT): the Sprint & Cars empty-dispatch
+    // retry's own one-shot delay -- injectable for the identical reason
+    // `setInterval`/`clearInterval` already are two lines up: this file's
+    // own test harness loads `v6-shell.js` into a `vm.createContext`
+    // sandbox, which has its OWN, separate global timers that `node:test`'s
+    // `mock.timers` (patching the outer process's globals) cannot reach, so
+    // a test exercising a real multi-second backoff with no injection point
+    // would need to actually wait out that many real seconds.
+    const startDelay = deps.setTimeout || (typeof setTimeout === 'function' ? setTimeout : null);
+    const stopDelay = deps.clearTimeout || (typeof clearTimeout === 'function' ? clearTimeout : null);
     // #3352: launching 10+ fleet members in the same instant thrashes
     // tmux/CLI/hook startup badly enough that several bounce
     // Starting -> Off -> Starting and the tail of the batch can miss its
@@ -10642,6 +10652,61 @@
     }
 
     /**
+     * Backoff schedule (ms) for the Sprint & Cars tab's own automatic
+     * empty-dispatch retry (#3749, Arc A6815-G0-R7.1 ACCEPT): bounded at 3
+     * attempts total, never infinite polling.
+     */
+    const SPRINT_EMPTY_RETRY_BACKOFF_MS = [2000, 4000, 6000];
+
+    /**
+     * The Sprint & Cars tab's own pending empty-dispatch retry (#3749) --
+     * at most one timer scheduled at a time. `firing` is set just before
+     * the timer's own scheduled call into `loadWorkspacePanel('sprint')`,
+     * so that ONE call (and no other) skips the cancellation every other
+     * entry into `loadWorkspacePanel` performs -- a tab switch away, a
+     * project switch (both reach here via `refreshOpenWorkspacePanel`), or
+     * a fresh manual `sprint` load all correctly reset this state, while
+     * the retry's own continuation correctly keeps counting attempts.
+     * @type {{timer: (number|null), attempts: number, firing: boolean}}
+     */
+    let sprintEmptyRetry = { timer: null, attempts: 0, firing: false };
+
+    /**
+     * Cancel the Sprint & Cars tab's pending empty-dispatch retry, if any
+     * (#3749) -- the single, deliberate "stop retrying" path every
+     * invariant (tab/project switch, late success, terminal failure,
+     * budget exhaustion) funnels through.
+     * @returns {void}
+     */
+    function cancelSprintEmptyRetry() {
+      if (sprintEmptyRetry.timer != null && stopDelay) stopDelay(sprintEmptyRetry.timer);
+      sprintEmptyRetry = { timer: null, attempts: 0, firing: false };
+    }
+
+    /**
+     * Schedule the Sprint & Cars tab's next bounded empty-dispatch retry
+     * (#3749), unless the budget ({@link SPRINT_EMPTY_RETRY_BACKOFF_MS}'s
+     * own length) is already exhausted. The timer re-checks staleness
+     * (`gen`) itself when it fires, rather than trusting that nothing
+     * changed in the meantime -- the same "never trust a stale async
+     * result" discipline `loadWorkspacePanel` already applies to its own
+     * network reads, applied here to a scheduled retry instead.
+     * @param {number} gen - The generation this retry is scoped to.
+     * @returns {void}
+     */
+    function scheduleSprintEmptyRetry(gen) {
+      if (!startDelay || sprintEmptyRetry.attempts >= SPRINT_EMPTY_RETRY_BACKOFF_MS.length) return;
+      const delay = SPRINT_EMPTY_RETRY_BACKOFF_MS[sprintEmptyRetry.attempts];
+      sprintEmptyRetry.attempts += 1;
+      sprintEmptyRetry.timer = startDelay(() => {
+        sprintEmptyRetry.timer = null;
+        if (gen !== workspacePanelGenByMode.get('sprint')) return; // superseded while this was pending
+        sprintEmptyRetry.firing = true;
+        loadWorkspacePanel('sprint');
+      }, delay);
+    }
+
+    /**
      * Load a data mode's panel (#3086): read its route, draw it through the
      * sprint UI when that loads (else the shell's escaped built-in drawing),
      * and hand it to the shell. Kaizen & Reports reads the sprint in
@@ -10650,6 +10715,17 @@
      * @returns {Promise<void>}
      */
     async function loadWorkspacePanel(mode) {
+      // #3749 (Arc A6815-G0-R7.1 ACCEPT): any entry into this function
+      // supersedes whatever Sprint & Cars empty-dispatch retry was
+      // pending -- EXCEPT the one call that IS that retry's own scheduled
+      // continuation firing (`sprintEmptyRetry.firing`, set by {@link
+      // scheduleSprintEmptyRetry} immediately before calling in), which
+      // must keep its own attempt count rather than resetting itself.
+      if (mode === 'sprint' && sprintEmptyRetry.firing) {
+        sprintEmptyRetry.firing = false;
+      } else {
+        cancelSprintEmptyRetry();
+      }
       // #3114 (PRR-A R1 C2a): the Wizard has no /api/v6/fleet-templates read
       // of its own anywhere else except handleRoute's startup waterfall —
       // this is the one other place that's allowed to retry it, when the
@@ -10773,6 +10849,19 @@
         tangleLensFor = { content, reportData };
       }
       sh.setWorkspacePanel(mode, content);
+      // #3749 (Arc A6815-G0-R7.1 ACCEPT): a successful Sprint & Cars read
+      // with literally zero cars schedules the next bounded retry (the
+      // common cold-visit state before the live GitHub feed has had time
+      // to warm); any OTHER outcome here -- real cars arrived (exactly-once
+      // late-success), or the read itself failed (terminal failure) --
+      // stops retrying. `gen` is this exact load's own generation, so the
+      // retry scheduled from it inherits the identical staleness check
+      // every other read in this function already uses.
+      if (mode === 'sprint') {
+        const dispatch = result.data && typeof result.data.dispatch === 'object' ? result.data.dispatch : {};
+        if (result.ok && !Object.keys(dispatch).length) scheduleSprintEmptyRetry(gen);
+        else cancelSprintEmptyRetry();
+      }
     }
 
     /**
