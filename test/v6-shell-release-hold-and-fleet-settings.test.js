@@ -215,6 +215,52 @@ describe('resolveFleetGroup: a sidebar fleet resolves to one real fleet or none 
     const rows = fleetRows((r, i) => [{ id: i === 0 ? 5 : '5', name: 'Five' }]);
     assert.deepEqual(plain(G.tcV6ResolveFleetGroup(fleetOf(rows), rowsBy(rows))), { groupId: '5', name: 'Five' });
   });
+
+  /**
+   * A TA-shaped fleet (#3746): `grouped` seats in the given groups, then
+   * `stray` seats whose rows list no group at all.
+   * @param {number} grouped - Seats carrying `groupsFor(i)`.
+   * @param {number} stray - Seats with `groups: []`.
+   * @param {(i: number) => Array<object>} [groupsFor] - Groups for grouped seat i.
+   * @returns {Array<object>}
+   */
+  const taRows = (grouped, stray, groupsFor) => Array.from({ length: grouped + stray }, (_, i) => ({
+    id: 300 + i, name: `TA-${i}`, engine: { id: 'claude' }, session: null,
+    groups: i < grouped ? (groupsFor ? groupsFor(i) : [{ id: GROUP, name: 'TangleArk-Fleet' }]) : []
+  }));
+
+  it('12 grouped seats and 1 ungrouped stray seat resolve to the shared group (#3746)', () => {
+    const rows = taRows(12, 1);
+    assert.deepEqual(plain(G.tcV6ResolveFleetGroup(fleetOf(rows, 'ta'), rowsBy(rows))), { groupId: GROUP, name: 'TangleArk-Fleet' });
+    // Wherever the stray seat sits in the member order.
+    const strayFirst = [rows[12]].concat(rows.slice(0, 12));
+    assert.deepEqual(plain(G.tcV6ResolveFleetGroup(fleetOf(strayFirst, 'ta'), rowsBy(rows))), { groupId: GROUP, name: 'TangleArk-Fleet' });
+  });
+
+  it('a stray seat does not mask a conflict: grouped members in distinct groups still mean no gear (#3746)', () => {
+    const rows = taRows(12, 1, (i) => [i === 5 ? { id: 'other', name: 'Other' } : { id: GROUP, name: 'TangleArk-Fleet' }]);
+    assert.equal(G.tcV6ResolveFleetGroup(fleetOf(rows, 'ta'), rowsBy(rows)), null);
+    const twoShared = taRows(12, 1, () => [{ id: GROUP, name: 'TangleArk-Fleet' }, { id: 'x', name: 'X' }]);
+    assert.equal(G.tcV6ResolveFleetGroup(fleetOf(twoShared, 'ta'), rowsBy(twoShared)), null, 'two common groups stay ambiguous');
+    const renamed = taRows(12, 1, (i) => [{ id: GROUP, name: i === 3 ? 'Renamed' : 'TangleArk-Fleet' }]);
+    assert.equal(G.tcV6ResolveFleetGroup(fleetOf(renamed, 'ta'), rowsBy(renamed)), null, 'conflicting names stay a conflict');
+  });
+
+  it('all members ungrouped, or too few grouped, mean no gear (#3746)', () => {
+    const none = taRows(0, 13);
+    assert.equal(G.tcV6ResolveFleetGroup(fleetOf(none, 'ta'), rowsBy(none)), null);
+    // One grouped seat of two is neither two grouped members nor a majority.
+    const half = taRows(1, 1);
+    assert.equal(G.tcV6ResolveFleetGroup(fleetOf(half, 'ta'), rowsBy(half)), null);
+    // One grouped seat of five likewise.
+    const minority = taRows(1, 4);
+    assert.equal(G.tcV6ResolveFleetGroup(fleetOf(minority, 'ta'), rowsBy(minority)), null);
+    // Two grouped seats of five are enough; a lone grouped member of a one-seat fleet still resolves.
+    const two = taRows(2, 3);
+    assert.deepEqual(plain(G.tcV6ResolveFleetGroup(fleetOf(two, 'ta'), rowsBy(two))), { groupId: GROUP, name: 'TangleArk-Fleet' });
+    const solo = taRows(1, 0);
+    assert.deepEqual(plain(G.tcV6ResolveFleetGroup(fleetOf(solo, 'ta'), rowsBy(solo))), { groupId: GROUP, name: 'TangleArk-Fleet' });
+  });
 });
 
 describe('the sidebar ⚙ Fleet Settings button (#3464)', () => {
@@ -251,6 +297,21 @@ describe('the sidebar ⚙ Fleet Settings button (#3464)', () => {
     await m.live.refresh();
     await m.settle();
     m.doc.getElementById('v6TreeFleetSettings-f0-0').dispatch('click');
+    assert.deepEqual(m.fleetOpens, [[GROUP, 'Core <Fleet>']]);
+  });
+
+  it('an ungrouped stray seat keeps the gear, drawn beside the fleet Start button (#3746)', async () => {
+    const rows = fleetRows((r, i) => (i === 2 ? [] : [{ id: GROUP, name: 'Core <Fleet>' }]));
+    const m = mountChat({ map: { '/api/projects': { projects: rows } } });
+    await m.settle();
+    const gear = m.doc.getElementById('v6TreeFleetSettings-f0-0');
+    assert.ok(gear, 'the gear survives the stray seat');
+    assert.match(m.root.innerHTML, /data-fleet-settings-group="bb51da0f-8041-4ce7-80db-82981b08df80"/);
+    // The gear and the fleet's Start button share the fleet row, gear first.
+    const row = m.root.innerHTML.match(/id="v6TreeFleetSettings-f0-0"[\s\S]*?<\/div>/);
+    assert.ok(row, 'the gear sits in a fleet row');
+    assert.match(row[0], /data-start-fleet=/, 'the Start button follows the gear in the same row');
+    gear.dispatch('click');
     assert.deepEqual(m.fleetOpens, [[GROUP, 'Core <Fleet>']]);
   });
 

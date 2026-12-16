@@ -375,12 +375,22 @@ describe('deep links and the scoped read, through a real shell and controller (#
   /**
    * A shell wired to a live controller as public/ui.js wires them, on `hash`.
    * @param {string} hash
+   * @param {{ui?: boolean, pageDocument?: boolean, api?: function(string): *, onRegister?: function(object, object): void}} [opts] -
+   *   `ui` loads the real sprint UI first; `pageDocument` hands the controller the page's document;
+   *   `api` answers a url first (undefined falls through);
+   *   `onRegister` sees each element the parse registers by id, with the shell root (#3747).
    * @returns {Promise<object>}
    */
-  async function mount(hash) {
+  async function mount(hash, opts) {
+    const o = opts || {};
     const G = load(SHELL_SRC);
+    if (o.ui) vm.runInContext(UI_SRC, G);
     const { doc } = makeDocument([]);
     const root = doc.createElement('div');
+    if (typeof o.onRegister === 'function') {
+      const register = doc._register;
+      doc._register = (el) => { o.onRegister(el, root); register(el); };
+    }
     withIdParsingInnerHTML(root, doc);
     doc.body.appendChild(root);
     let current = hash;
@@ -403,6 +413,8 @@ describe('deep links and the scoped read, through a real shell and controller (#
     const calls = [];
     const api = async (url) => {
       calls.push(url);
+      const over = typeof o.api === 'function' ? o.api(url) : undefined;
+      if (over !== undefined) return over;
       if (url === '/api/projects') return { projects: rows };
       if (url.startsWith('/api/sprint-waves')) return { waves: [], snapshot: { releases: { planned: [{ version: 'v1.0.0', carCount: 2 }] } }, groupName: 'TangleClaw-shared' };
       if (url.startsWith('/api/sprint-reports/current')) return { report: { version: 'v1.0.0', heroKpis: {}, links: { reportsHub: 'https://h/' } } };
@@ -413,7 +425,10 @@ describe('deep links and the scoped read, through a real shell and controller (#
     const storage = { getItem: () => null, setItem() {}, removeItem() {} };
     let shell = null;
     const pending = [];
-    const live = G.tcV6CreateLiveController({ getShell: () => shell, api, apiMutate: async () => null, storage, setInterval: () => 0, clearInterval() {} });
+    const live = G.tcV6CreateLiveController({
+      getShell: () => shell, api, apiMutate: async () => null, storage, setInterval: () => 0, clearInterval() {},
+      document: o.pageDocument ? doc : undefined
+    });
     shell = G.tcCreateV6Shell(doc, { root, window: win, storage, onRender: (route) => pending.push(live.handleRoute(route)) });
     pending.push(live.handleRoute(shell.getRoute()));
     const settle = async () => {
@@ -450,6 +465,291 @@ describe('deep links and the scoped read, through a real shell and controller (#
       const m = await mount(`#/projects/tc-lane?tab=${tab}`);
       assert.equal(m.shell.getWorkspaceMode(), tab);
     }
+  });
+
+  /**
+   * The `<details>` cards a panel's markup draws, as stand-in elements: the
+   * mini DOM parses ids only, so each `#v6WorkspacePanel` the shell paints
+   * is given the cards its own markup holds (#3747). A card object lives as
+   * long as the markup it came from, as a DOM node lives until replaced.
+   * @param {{panels: Array<object>}} seen - Collects every panel painted, newest last.
+   * @returns {function(object, object): void} An onRegister hook for {@link mount}.
+   */
+  function panelCards(seen) {
+    const cardsOf = (markup) => [...markup.matchAll(/<details([^>]*)>\s*<summary>([^<]*)</g)].map(([, attrs, summary]) => ({
+      id: '',
+      open: /\sopen(?=[\s>]|$)/.test(attrs),
+      getAttribute: (name) => {
+        const m = new RegExp(`\\s${name}="([^"]*)"`).exec(attrs);
+        return m ? m[1] : null;
+      },
+      querySelector: (sel) => (sel === 'summary' ? { textContent: summary } : null)
+    }));
+    return (el, root) => {
+      if (el.id !== 'v6WorkspacePanel') return;
+      const html = root.innerHTML;
+      const start = html.indexOf('id="v6WorkspacePanel"');
+      let raw = start === -1 ? '' : html.slice(start, html.indexOf('</main>', start));
+      let cards = null;
+      let writes = 0;
+      Object.defineProperty(el, 'innerHTML', {
+        configurable: true,
+        get: () => raw,
+        set: (v) => { raw = String(v); cards = null; writes += 1; }
+      });
+      el.querySelectorAll = (sel) => (sel === 'details' ? (cards || (cards = cardsOf(raw))) : []);
+      el.writes = () => writes;
+      seen.panels.push(el);
+    };
+  }
+
+  /** A roadmap read whose shipped releases arrive oldest first. */
+  const roadmapRead = (shipped) => ({
+    waves: [],
+    snapshot: { releases: { active: [{ version: 'v6.8.15', carCount: 2 }], planned: [{ version: 'v6.8.16', carCount: 1 }], shipped } },
+    groupName: 'TangleClaw-shared'
+  });
+
+  /**
+   * Open the Roadmap tab on a fresh mount whose waves read is `read()`.
+   * @param {function(): object} read
+   * @returns {Promise<object>}
+   */
+  async function mountRoadmap(read) {
+    const seen = { panels: [] };
+    const m = await mount('#/projects/tc-lane?tab=roadmap', {
+      ui: true,
+      api: (url) => (url.startsWith('/api/sprint-waves') ? read() : undefined),
+      onRegister: panelCards(seen)
+    });
+    m.shell.setWorkspaceMode('roadmap');
+    await m.settle();
+    const card = (version) => m.doc.getElementById('v6WorkspacePanel').querySelectorAll('details')
+      .find((c) => c.getAttribute('data-version') === version);
+    return Object.assign(m, { seen, card });
+  }
+
+  it('Released Versions draw newest first, through the real sprint UI (#3747)', async () => {
+    const m = await mountRoadmap(() => roadmapRead([{ version: 'v6.8.9', carCount: 1 }, { version: 'v6.8.14', carCount: 3 }, { version: 'v6.8.10', carCount: 2 }]));
+    const html = m.doc.getElementById('v6WorkspacePanel').innerHTML;
+    const shipped = html.slice(html.indexOf('Released Versions'));
+    const order = [...shipped.matchAll(/data-version="([^"]+)"/g)].map((x) => x[1]);
+    assert.deepEqual(order, ['v6.8.14', 'v6.8.10', 'v6.8.9']);
+  });
+
+  it('an open Roadmap card, a closed one and the scroll survive repeated background redraws (#3747)', async () => {
+    const m = await mountRoadmap(() => roadmapRead([{ version: 'v6.8.13', carCount: 1 }, { version: 'v6.8.14', carCount: 3 }]));
+    assert.equal(m.card('v6.8.14').open, false, 'a shipped release starts closed');
+    assert.equal(m.card('v6.8.15').open, true, 'the active release starts open');
+    m.card('v6.8.14').open = true;
+    m.card('v6.8.15').open = false;
+    m.doc.getElementById('v6ShellMain').scrollTop = 640;
+    const first = m.doc.getElementById('v6WorkspacePanel');
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      // A bare full redraw, as a background poll tick does, with no re-read...
+      m.shell.setTemplates([]);
+      // ...and a full refresh, which redraws and re-reads the open tab.
+      await m.live.refresh();
+      await m.settle();
+    }
+    assert.notEqual(m.doc.getElementById('v6WorkspacePanel'), first, 'the shell really was redrawn');
+    assert.equal(m.card('v6.8.14').open, true, 'the card the operator opened is still open');
+    assert.equal(m.card('v6.8.15').open, false, 'the card the operator closed is still closed');
+    assert.equal(m.card('v6.8.13').open, false, 'an untouched card keeps its own state');
+    assert.equal(m.doc.getElementById('v6ShellMain').scrollTop, 640, 'the view keeps its scroll');
+  });
+
+  it('a re-read that really changes the roadmap repaints it, keeping the open card and the scroll (#3747)', async () => {
+    let shipped = [{ version: 'v6.8.14', carCount: 3 }];
+    const m = await mountRoadmap(() => roadmapRead(shipped));
+    m.card('v6.8.14').open = true;
+    m.doc.getElementById('v6ShellMain').scrollTop = 320;
+    const reads = m.calls.filter((u) => u.startsWith('/api/sprint-waves?')).length;
+    const panelsBefore = m.seen.panels.length;
+    shipped = [{ version: 'v6.8.12', carCount: 1 }, { version: 'v6.8.14', carCount: 4 }];
+    await m.live.refresh();
+    await m.settle();
+    assert.ok(m.calls.filter((u) => u.startsWith('/api/sprint-waves?')).length > reads, 'the panel re-read the waves');
+    assert.ok(m.seen.panels.slice(panelsBefore).some((p) => p.writes() > 0), 'the changed read repainted the panel in place');
+    const html = m.doc.getElementById('v6WorkspacePanel').innerHTML;
+    assert.match(html, /Released Versions[^]*data-version="v6\.8\.14"[^]*data-version="v6\.8\.12"/, 'the new release list is drawn, newest first');
+    assert.equal(m.card('v6.8.14').open, true, 'the open card stayed open across the real change');
+    assert.equal(m.card('v6.8.12').open, false, 'the newly drawn card starts as its markup says');
+    assert.equal(m.doc.getElementById('v6ShellMain').scrollTop, 320, 'the view kept its scroll');
+  });
+
+  it('choosing the tab already shown keeps its open cards and scroll (#3747)', async () => {
+    const m = await mountRoadmap(() => roadmapRead([{ version: 'v6.8.14', carCount: 3 }]));
+    m.card('v6.8.14').open = true;
+    m.doc.getElementById('v6ShellMain').scrollTop = 200;
+    m.shell.setWorkspaceMode('roadmap');
+    assert.equal(m.card('v6.8.14').open, true);
+    assert.equal(m.doc.getElementById('v6ShellMain').scrollTop, 200);
+    await m.settle();
+    assert.equal(m.card('v6.8.14').open, true, 'and after the re-read that choosing a tab fires');
+  });
+
+  it('Kaizen\'s TangleLens is installed once on each paint of its own read, background redraws included (#3747)', async () => {
+    const seen = { panels: [] };
+    const cards = panelCards(seen);
+    const section = { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} };
+    const m = await mount('#/projects/tc-lane?tab=kaizen', {
+      ui: true,
+      pageDocument: true,
+      onRegister: (el, root) => {
+        cards(el, root);
+        if (el.id !== 'v6WorkspacePanel') return;
+        // A stand-in for the browser's insertAdjacentHTML: the lens is part
+        // of this node until its content is replaced.
+        // `lensInserts` counts this paint's inserts, `lensMax` the most any paint of this node got.
+        el.lensInserts = 0;
+        el.lensMax = 0;
+        const inner = Object.getOwnPropertyDescriptor(el, 'innerHTML');
+        Object.defineProperty(el, 'innerHTML', { configurable: true, get: inner.get, set: (v) => { el.lensInserts = 0; inner.set(v); } });
+        el.insertAdjacentHTML = (where, html) => {
+          if (!/v6-tanglelens/.test(html)) return;
+          el.lensInserts += 1;
+          el.lensMax = Math.max(el.lensMax, el.lensInserts);
+        };
+        el.querySelector = (sel) => (sel === '.v6-tanglelens' && el.lensInserts ? section : null);
+      }
+    });
+    m.shell.setWorkspaceMode('kaizen');
+    await m.settle();
+    const reads = m.calls.filter((u) => u.startsWith('/api/sprint-reports/current')).length;
+    // Bare full redraws, as background poll ticks do: nothing is re-read.
+    m.shell.setTemplates([]);
+    m.shell.setTemplates([]);
+    await m.settle();
+    assert.equal(m.calls.filter((u) => u.startsWith('/api/sprint-reports/current')).length, reads, 'no re-read happened');
+    const panel = m.doc.getElementById('v6WorkspacePanel');
+    assert.equal(panel.lensInserts, 1, 'the panel on screen carries TangleLens once');
+    assert.ok(seen.panels.every((p) => (p.lensMax || 0) <= 1), 'never twice on one paint');
+    assert.ok(seen.panels.filter((p) => p.lensMax === 1).length >= 2, 'reinstalled after a background redraw');
+    // Content that is not the read's own never gets it.
+    assert.equal(m.shell.setWorkspacePanel('kaizen', '<p class="v6-workspace-empty">Something else.</p>'), true);
+    assert.equal(panel.lensInserts, 0, 'no TangleLens on other content');
+    assert.equal(panel.querySelector('.v6-tanglelens'), null);
+  });
+
+  it('setWorkspacePanel skips a repaint of the markup already shown, and says whether it painted (#3747)', async () => {
+    const m = await mountRoadmap(() => roadmapRead([{ version: 'v6.8.14', carCount: 3 }]));
+    const panel = m.doc.getElementById('v6WorkspacePanel');
+    const html = '<p class="v6-workspace-empty">Changed.</p>';
+    assert.equal(m.shell.setWorkspacePanel('roadmap', html), true, 'new markup paints');
+    const writes = panel.writes();
+    assert.equal(m.shell.setWorkspacePanel('roadmap', html), false, 'the same markup again does not');
+    assert.equal(panel.writes(), writes, 'and never touches the panel');
+    assert.equal(m.shell.setWorkspacePanel('kaizen', html), false, 'a tab not shown is only cached');
+  });
+});
+
+describe('newest-to-oldest ordering in the Reports, Kaizen, Docs and Released Versions tabs (#3747)', () => {
+  const G = load(SHELL_SRC);
+  const ok = (data) => ({ ok: true, data });
+  const ids = (list) => plain(list).map((x) => x.id);
+
+  it('versions compare numerically, so v6.10 is newer than v6.8, and ties keep the read\'s order', () => {
+    const list = [{ id: 'a', v: 'v6.8.2' }, { id: 'b', v: 'v6.10.0' }, { id: 'c', v: '6.8.10' }, { id: 'd', v: 'v6.8.10' }, { id: 'e', v: 'notes' }];
+    assert.deepEqual(ids(G.tcV6SortNewestFirst(list, { versionOf: (x) => x.v })), ['b', 'c', 'd', 'a', 'e']);
+    assert.deepEqual(plain(list.map((x) => x.id)), ['a', 'b', 'c', 'd', 'e'], 'the read is never reordered in place');
+    assert.deepEqual(ids(G.tcV6SortNewestFirst(list, {})), ['a', 'b', 'c', 'd', 'e'], 'no key keeps the order');
+    assert.deepEqual(plain(G.tcV6SortNewestFirst(null, {})), []);
+  });
+
+  it('a time orders first, then the version, and an unreadable time sorts after a readable one', () => {
+    const list = [
+      { id: 'old', t: '2026-11-27T06:31:58Z', v: 'v6.6.0' },
+      { id: 'bad', t: 'not a date', v: 'v6.9.0' },
+      { id: 'new', t: '2026-12-14T19:47:56Z', v: 'v6.8.14' },
+      { id: 'same-newer-sprint', t: '2026-11-27T06:31:58Z', v: 'v6.6.2' }
+    ];
+    assert.deepEqual(ids(G.tcV6SortNewestFirst(list, { timeOf: (x) => x.t, versionOf: (x) => x.v })), ['new', 'same-newer-sprint', 'old', 'bad']);
+  });
+
+  it('Reports hands the catalog to the sprint UI newest version first', () => {
+    let given = null;
+    const ui = { renderSprintReportsCatalog: (d) => { given = d.reports; return '<div class="catalog"></div>'; } };
+    G.tcV6WorkspacePanelContent('reports', ok({ report: {
+      version: 'v6.8.14', heroKpis: {},
+      reports: [{ id: 'v5.30' }, { id: 'v6.8.9', version: 'v6.8.9' }, { id: 'v6.10.1' }, { id: 'v6.8.14', version: 'v6.8.14' }]
+    } }), ui);
+    assert.deepEqual(ids(given), ['v6.10.1', 'v6.8.14', 'v6.8.9', 'v5.30']);
+  });
+
+  it('Kaizen hands the ledger its items and Gate 0 feed newest first, and its catalog by version', () => {
+    let given = null;
+    const ui = { renderKaizenLedgerPanel: (r) => { given = r; return '<section></section>'; } };
+    const report = {
+      items: [{ id: 'i1', created_at: '2026-11-27T06:31:58Z', origin_sprint: 'v6.6.0' }, { id: 'i2', created_at: '2026-12-14T19:47:56Z', origin_sprint: 'v6.8.14' }],
+      gate0Feed: [{ id: 'g1', created_at: '2026-11-27T06:31:58Z', origin_sprint: 'v6.6.0' }, { id: 'g2', created_at: '2026-11-27T06:31:58Z', origin_sprint: 'v6.6.2' }],
+      reports: [{ id: 'v6.8.9' }, { id: 'v6.8.14' }]
+    };
+    G.tcV6WorkspacePanelContent('kaizen', ok({ report }), ui);
+    assert.deepEqual(ids(given.items), ['i2', 'i1']);
+    assert.deepEqual(ids(given.gate0Feed), ['g2', 'g1'], 'a tie on time falls to the newer origin sprint');
+    assert.deepEqual(ids(given.reports), ['v6.8.14', 'v6.8.9']);
+    assert.deepEqual(plain(report.items).map((x) => x.id), ['i1', 'i2'], 'the read itself is not reordered');
+    const ordered = { items: [{ id: 'a', created_at: '2026-12-14T00:00:00Z' }], gate0Feed: [], reports: [{ id: 'v2' }] };
+    assert.equal(G.tcV6NewestFirstReport(ordered), ordered, 'an already-ordered report is handed on as it is');
+  });
+
+  it('the built-in Released Versions list is newest first, while active and planned keep the read\'s order', () => {
+    const html = G.tcV6WorkspacePanelContent('roadmap', ok({ snapshot: { releases: {
+      planned: [{ version: 'v6.8.16' }, { version: 'v6.9.0' }],
+      shipped: [{ version: 'v6.8.9' }, { version: 'v6.8.14' }, { version: 'v6.8.10' }]
+    } } }), null);
+    const shipped = html.slice(html.indexOf('Shipped'));
+    assert.deepEqual([...shipped.matchAll(/v6-workspace-item-id">(v[\d.]+)</g)].map((x) => x[1]), ['v6.8.14', 'v6.8.10', 'v6.8.9']);
+    const planned = html.slice(html.indexOf('Look-Ahead'), html.indexOf('Shipped'));
+    assert.deepEqual([...planned.matchAll(/v6-workspace-item-id">(v[\d.]+)</g)].map((x) => x[1]), ['v6.8.16', 'v6.9.0']);
+  });
+});
+
+describe('workspace panel state across a repaint: the pure helpers (#3747)', () => {
+  const G = load(SHELL_SRC);
+
+  /**
+   * A stand-in `<details>`.
+   * @param {object} attrs - `id`, `data-version`, `data-details-key`, `summary`, `open`.
+   * @returns {object}
+   */
+  const card = (attrs) => ({
+    id: attrs.id || '',
+    open: Boolean(attrs.open),
+    getAttribute: (name) => (attrs[name] == null ? null : attrs[name]),
+    querySelector: (sel) => (sel === 'summary' && attrs.summary != null ? { textContent: attrs.summary } : null)
+  });
+  const panelOf = (cards, scrollTop) => ({ scrollTop: scrollTop || 0, querySelectorAll: (sel) => (sel === 'details' ? cards : []) });
+
+  it('captures open state by id, data-version, data-details-key or summary, and restores it onto fresh cards', () => {
+    const before = [card({ id: 'x', open: true }), card({ 'data-version': 'v1', open: true }), card({ 'data-details-key': 'k' }), card({ summary: ' Notes ', open: true })];
+    const state = G.tcV6CaptureWorkspacePanelState(panelOf(before, 12), { scrollTop: 640 });
+    assert.equal(state.panelScrollTop, 12);
+    assert.equal(state.scrollerScrollTop, 640);
+    const after = [card({ id: 'x' }), card({ 'data-version': 'v1' }), card({ 'data-details-key': 'k', open: true }), card({ summary: 'Notes' }), card({ 'data-version': 'new', open: true })];
+    G.tcV6RestoreWorkspacePanelDetails(panelOf(after), state);
+    assert.deepEqual(after.map((c) => c.open), [true, true, false, true, true], 'a card the capture never saw keeps its own state');
+  });
+
+  it('cards sharing a key keep their own states by position, and a card with no key is left alone', () => {
+    const before = [card({ summary: 'Details', open: true }), card({ summary: 'Details' }), card({ open: true })];
+    const state = G.tcV6CaptureWorkspacePanelState(panelOf(before), null);
+    const after = [card({ summary: 'Details' }), card({ summary: 'Details', open: true }), card({})];
+    G.tcV6RestoreWorkspacePanelDetails(panelOf(after), state);
+    assert.deepEqual(after.map((c) => c.open), [true, false, false]);
+  });
+
+  it('scroll is restored only where there was some, and nothing at all without a capture', () => {
+    const panel = panelOf([], 0);
+    const scroller = { scrollTop: 0 };
+    G.tcV6RestoreWorkspacePanelScroll(panel, scroller, { panelScrollTop: 0, scrollerScrollTop: 300 });
+    assert.equal(panel.scrollTop, 0);
+    assert.equal(scroller.scrollTop, 300);
+    G.tcV6RestoreWorkspacePanelScroll(panel, scroller, null);
+    G.tcV6RestoreWorkspacePanelDetails(panel, null);
+    assert.equal(scroller.scrollTop, 300);
+    assert.doesNotThrow(() => G.tcV6CaptureWorkspacePanelState(null, null));
   });
 });
 

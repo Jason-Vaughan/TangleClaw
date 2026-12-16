@@ -487,3 +487,33 @@ describe('SSOT view listeners survive a repaint the Docs load itself did not cau
     assert.doesNotThrow(() => c.rewire('docs'));
   });
 });
+
+describe('the Docs tab lists a folder\'s versioned entries newest first (#3747)', () => {
+  it('a sprint-reports listing, served lexicographically, is drawn newest version first, unversioned entries after', async () => {
+    const c = controller({
+      manifestResponse: { manifest: { version: 1, revision: 0, documents: [{ id: 'sprint-reports', title: 'Sprint Reports', kind: 'directory', path: 'sprint-reports' }] }, warnings: [], canPublish: true },
+      docResponses: {
+        'sprint-reports/listing': { entries: [
+          { path: 'sprint-reports/README.md' },
+          { path: 'sprint-reports/v6.10.0/index.html' },
+          { path: 'sprint-reports/v6.8.14/index.html' },
+          { path: 'sprint-reports/v6.8.9/index.html' },
+          { path: 'sprint-reports/v6.9.0/index.html' }
+        ] }
+      }
+    });
+    let bodyHtml = null;
+    c.win.tcV6MountSsotView = (doc, ctx) => { bodyHtml = ctx.bodyHtml; return '<div></div>'; };
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+    assert.ok(bodyHtml, 'the folder listing was drawn');
+    assert.deepEqual([...bodyHtml.matchAll(/v6-ssot-listing-entry">([^<]+)</g)].map((m) => m[1]), [
+      'sprint-reports/v6.10.0/index.html',
+      'sprint-reports/v6.9.0/index.html',
+      'sprint-reports/v6.8.14/index.html',
+      'sprint-reports/v6.8.9/index.html',
+      'sprint-reports/README.md'
+    ]);
+  });
+});
