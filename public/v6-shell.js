@@ -10683,6 +10683,36 @@
       sprintEmptyRetry = { timer: null, attempts: 0, firing: false };
     }
 
+    /** True once the shell this controller belongs to has been torn down (#3749, PRR-A/PRR-B R-Gate). */
+    let sprintEmptyRetryDestroyed = false;
+    /** Whether {@link hookSprintEmptyRetryDestroy} has already registered its one `onDestroy` hook. */
+    let sprintEmptyRetryDestroyHooked = false;
+
+    /**
+     * Register this controller's Sprint & Cars empty-dispatch retry for
+     * teardown (#3749, PRR-A/PRR-B R-Gate), once -- same idempotent-
+     * registration idiom {@link hookThumbRelease} already uses for its own
+     * `onDestroy` hook. On teardown: sets the `sprintEmptyRetryDestroyed`
+     * guard (checked before any paint or new timer -- an in-flight Sprint
+     * read that resolves empty AFTER teardown must never act on it),
+     * cancels any pending timer, and bumps the `sprint` generation so the
+     * SAME staleness check `loadWorkspacePanel` already runs for every
+     * other reason a load goes stale also catches a post-teardown
+     * continuation, with no separate mechanism needed for that half.
+     * @returns {void}
+     */
+    function hookSprintEmptyRetryDestroy() {
+      if (sprintEmptyRetryDestroyHooked) return;
+      const sh = getShell();
+      if (!sh || typeof sh.onDestroy !== 'function') return;
+      sh.onDestroy(() => {
+        sprintEmptyRetryDestroyed = true;
+        cancelSprintEmptyRetry();
+        workspacePanelGenByMode.set('sprint', (workspacePanelGenByMode.get('sprint') || 0) + 1);
+      });
+      sprintEmptyRetryDestroyHooked = true;
+    }
+
     /**
      * Schedule the Sprint & Cars tab's next bounded empty-dispatch retry
      * (#3749), unless the budget ({@link SPRINT_EMPTY_RETRY_BACKOFF_MS}'s
@@ -10715,6 +10745,13 @@
      * @returns {Promise<void>}
      */
     async function loadWorkspacePanel(mode) {
+      // #3749 (PRR-A/PRR-B R-Gate): the controller's teardown hook is
+      // registered the first time ANY mode load reaches here, not only a
+      // `sprint` one -- it must exist before the FIRST ever Sprint visit
+      // schedules a retry, and registering it unconditionally here (not
+      // gated on `mode === 'sprint'`) is simplest and still idempotent.
+      hookSprintEmptyRetryDestroy();
+      if (sprintEmptyRetryDestroyed) return;
       // #3749 (Arc A6815-G0-R7.1 ACCEPT): any entry into this function
       // supersedes whatever Sprint & Cars empty-dispatch retry was
       // pending -- EXCEPT the one call that IS that retry's own scheduled
@@ -10835,6 +10872,13 @@
       // every mode can check itself against, not just charter's own later
       // `project` capture.
       if (gen !== workspacePanelGenByMode.get(mode)) return;
+      // #3749 (PRR-A/PRR-B R-Gate): explicit, even though the generation
+      // bump `hookSprintEmptyRetryDestroy`'s own teardown hook performs
+      // already makes the check just above catch this same case for an
+      // in-flight Sprint read resolving after teardown -- stated directly
+      // here too so neither invariant depends on the other staying wired
+      // exactly the way it is today.
+      if (mode === 'sprint' && sprintEmptyRetryDestroyed) return;
       if (activeProject && !(current && current.project && String(current.project.id) === String(activeProject.id))) return;
       const sh = getShell();
       if (!sh || typeof sh.setWorkspacePanel !== 'function') return;
@@ -11171,6 +11215,14 @@
       if (!workspaceLoaderGiven && typeof shell.setWorkspaceLoader === 'function') {
         workspaceLoaderGiven = true;
         shell.setWorkspaceLoader((mode) => { loadWorkspacePanel(mode); });
+        // #3749 (PRR-A/PRR-B R-Gate): unlike `setWorkspaceLoader`'s callback,
+        // this one fires on EVERY `setWorkspaceMode` transition, including a
+        // switch into a hidden-panel mode (Chat) `loadWorkspacePanel` itself
+        // is never called for -- the only way this controller's own pending
+        // Sprint & Cars empty-dispatch retry gets cancelled on that switch.
+        if (typeof shell.setWorkspaceModeHook === 'function') {
+          shell.setWorkspaceModeHook((mode) => { if (mode !== 'sprint') cancelSprintEmptyRetry(); });
+        }
         if (typeof shell.setWorkspaceActions === 'function') shell.setWorkspaceActions(workspaceActions);
         if (typeof shell.setWorkspacePanelWireHook === 'function') {
           shell.setWorkspacePanelWireHook((mode, content) => {
@@ -12751,6 +12803,17 @@
     // Each data mode's panel content, and the controller's loader for it (#3086).
     const workspacePanels = new Map();
     let workspaceLoader = null;
+    /**
+     * The controller's own hook for every `setWorkspaceMode` transition
+     * (#3749, PRR-A/PRR-B R-Gate) -- NOT the same as `workspaceLoader`,
+     * which only ever runs for a mode whose panel is shown. Wired once,
+     * the same way `setWorkspaceLoader` already is, so the controller can
+     * cancel its own Sprint & Cars empty-dispatch retry on a switch AWAY
+     * from `sprint` even into a hidden-panel mode (Chat) that
+     * `workspaceLoader` never reaches.
+     * @type {(function(string): void)|null}
+     */
+    let workspaceModeHook = null;
     // The train launch's drafts, outcome and the controller's actions (#3088).
     const train = { cars: '', fleet: '', pending: false, status: null, result: '' };
     let trainActions = null;
@@ -12918,6 +12981,19 @@
      */
     function setWorkspaceMode(mode, opts) {
       if (!isWorkspaceMode(mode)) return;
+      // #3749 (PRR-A/PRR-B R-Gate): `loadWorkspacePanel(mode)` below only
+      // runs for a mode whose panel is actually shown (`shown.panel`) --
+      // `sprint -> chat` (Chat hides `#v6WorkspacePanel` entirely) never
+      // reaches it, so a pending empty-dispatch retry timer would
+      // otherwise survive the switch and fire a wasted fetch/paint into a
+      // panel the operator is no longer looking at. This shell has no
+      // direct access to the controller's own cancellation function (a
+      // different closure) -- `workspaceModeHook`, wired the same way
+      // `workspaceLoader` already is below, is the bridge. A switch BACK
+      // to `sprint` needs no special case here: `loadWorkspacePanel`
+      // itself (reached through `workspaceLoader`) already cancels/resets
+      // correctly for a fresh, non-retry entry.
+      if (typeof workspaceModeHook === 'function') workspaceModeHook(mode);
       workspaceMode = mode;
       syncTabIntoUrl(mode);
       const shown = workspaceVisibility(mode, Boolean(detail && detail.kind === 'conversation'));
@@ -17290,6 +17366,16 @@
       setWorkspaceLoader(loader) {
         workspaceLoader = typeof loader === 'function' ? loader : null;
         if (workspaceVisibility(workspaceMode, Boolean(detail && detail.kind === 'conversation')).panel) loadWorkspacePanel(workspaceMode);
+      },
+      /**
+       * Register the controller's own hook for every `setWorkspaceMode`
+       * transition (#3749, PRR-A/PRR-B R-Gate), called with the new mode
+       * on EVERY switch, including one `workspaceLoader` never reaches
+       * (a hidden-panel mode like Chat).
+       * @param {function(string): void} hook
+       */
+      setWorkspaceModeHook(hook) {
+        workspaceModeHook = typeof hook === 'function' ? hook : null;
       },
       /**
        * Register the controller's train launch actions (#3088). Each takes the

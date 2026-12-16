@@ -908,6 +908,72 @@ describe('deep links and the scoped read, through a real shell and controller (#
       assert.deepEqual(delay.pendingDelays(), [2000], 'returning to the tab starts a fresh bounded retry, not a continuation');
     });
 
+    it('switching to Chat (a hidden-panel mode loadWorkspacePanel is never called for) also cancels the pending retry, with no further reads', async () => {
+      const delay = fakeDelay();
+      const m = await mount('#/projects/tc-lane?tab=sprint', {
+        setTimeout: delay.setTimeout,
+        clearTimeout: delay.clearTimeout,
+        api: (url) => (url.startsWith('/api/sprint-waves') ? { waves: [], dispatch: {}, snapshot: { releases: {}, cars: [] } } : undefined)
+      });
+      assert.deepEqual(delay.pendingDelays(), [2000]);
+      const reads = m.calls.filter((u) => u.startsWith('/api/sprint-waves')).length;
+      // Chat hides #v6WorkspacePanel entirely (`workspaceVisibility('chat').panel`
+      // is false) -- `loadWorkspacePanel` itself is never called for it, unlike
+      // the `charter` switch the sibling test above already covers.
+      m.shell.setWorkspaceMode('chat');
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [], 'leaving to Chat cancels the pending retry too');
+      // Proof the cancelled timer really is inert, not just removed from the
+      // fake's own bookkeeping: firing whatever WAS pending (if anything
+      // slipped through) must produce no new read and no paint.
+      await delay.fire();
+      await m.settle();
+      assert.equal(m.calls.filter((u) => u.startsWith('/api/sprint-waves')).length, reads, 'no further read happened');
+    });
+
+    it('destroy() with a pending retry timer clears it immediately, with no further reads or paints', async () => {
+      const delay = fakeDelay();
+      const m = await mount('#/projects/tc-lane?tab=sprint', {
+        setTimeout: delay.setTimeout,
+        clearTimeout: delay.clearTimeout,
+        api: (url) => (url.startsWith('/api/sprint-waves') ? { waves: [], dispatch: {}, snapshot: { releases: {}, cars: [] } } : undefined)
+      });
+      assert.deepEqual(delay.pendingDelays(), [2000]);
+      const reads = m.calls.filter((u) => u.startsWith('/api/sprint-waves')).length;
+      const htmlBefore = m.doc.getElementById('v6WorkspacePanel').innerHTML;
+      m.shell.destroy();
+      assert.deepEqual(delay.pendingDelays(), [], 'destroy() clears the pending timer immediately');
+      await delay.fire();
+      await m.settle();
+      assert.equal(m.calls.filter((u) => u.startsWith('/api/sprint-waves')).length, reads, 'no further read after destroy()');
+      assert.equal(m.doc.getElementById('v6WorkspacePanel').innerHTML, htmlBefore, 'no further paint after destroy()');
+    });
+
+    it('destroy() while an empty-dispatch read is already in flight stops its late resolution from scheduling a retry or painting', async () => {
+      const delay = fakeDelay();
+      let resolveRead;
+      const inFlight = new Promise((resolve) => { resolveRead = resolve; });
+      let askedOnce = false;
+      const m = await mount('#/projects/tc-lane?tab=sprint', {
+        setTimeout: delay.setTimeout,
+        clearTimeout: delay.clearTimeout,
+        api: (url) => {
+          if (!url.startsWith('/api/sprint-waves')) return undefined;
+          if (!askedOnce) { askedOnce = true; return { waves: [], dispatch: {}, snapshot: { releases: {}, cars: [] } }; }
+          return inFlight; // the NEXT (retry) read never resolves until the test lets it
+        }
+      });
+      assert.deepEqual(delay.pendingDelays(), [2000]);
+      const htmlBefore = m.doc.getElementById('v6WorkspacePanel').innerHTML;
+      await delay.fire(); // fires the 2s retry, which starts the in-flight read above and awaits it
+      // The read is still pending -- destroy the shell while it hangs.
+      m.shell.destroy();
+      resolveRead({ waves: [], dispatch: { 'V1-W1-C': { stage: 'claimed' } }, snapshot: { releases: {}, cars: [] } });
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [], 'the late-resolving read never scheduled a new retry after destroy()');
+      assert.equal(m.doc.getElementById('v6WorkspacePanel').innerHTML, htmlBefore, 'the late-resolving read never painted after destroy(), even though it carried real cars');
+    });
+
   });
 });
 
