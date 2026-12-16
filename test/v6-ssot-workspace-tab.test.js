@@ -155,7 +155,7 @@ function controller(o) {
   // `pageDocument.getElementById('v6WorkspacePanel')` lookup -- the real
   // shell always has this node; this fake page needs one too, or every
   // rewire silently no-ops on a null panel.
-  const workspacePanelEl = { id: 'v6WorkspacePanel' };
+  let workspacePanelEl = { id: 'v6WorkspacePanel' };
   const win = {};
   const urls = [];
   const api = async (url) => {
@@ -212,6 +212,8 @@ function controller(o) {
   });
   return {
     live, scripts, timers, win, urls, panels, page, load: (mode) => loader(mode),
+    // #3747: what a full render() does to the panel -- a new #v6WorkspacePanel node.
+    replacePanel: () => { workspacePanelEl = { id: 'v6WorkspacePanel' }; },
     // #3625: fire the controller's registered post-wire hook directly --
     // what the real shell's own `wireWorkspacePanel(mode)` would call on
     // every repaint, including one this harness's fake shell never does.
@@ -457,7 +459,9 @@ describe('SSOT view listeners survive a repaint the Docs load itself did not cau
     // Simulate the live poll's full `render()` replacing #v6WorkspacePanel,
     // which calls `wireWorkspacePanel('docs')` as the shell's own generic
     // post-render wiring pass -- never `loadSsotDocsPanel` again.
+    c.replacePanel();
     c.rewire('docs');
+    c.replacePanel();
     c.rewire('docs'); // and again -- every repaint, not just the first
 
     assert.equal(c.urls.length, urlsAfterLoad, 'the rewire fetched nothing -- it reused the already-rendered context');
@@ -465,6 +469,11 @@ describe('SSOT view listeners survive a repaint the Docs load itself did not cau
     const last = attachCalls[attachCalls.length - 1];
     assert.equal(last.panel, c.page.getElementById('v6WorkspacePanel'), 'attached to the real panel node');
     assert.equal(typeof last.listenerOpts.onNavigate, 'function');
+    // #3747: wiring a node that already has the delegated listener (a
+    // reselect replaces only its content) never stacks a second one.
+    c.rewire('docs');
+    c.rewire('docs');
+    assert.equal(attachCalls.length, 2, 'no second listener on a node that already has one');
   });
 
   it('a mode other than \'docs\' reattaches nothing -- the hook only acts on its own mode', async () => {
@@ -485,5 +494,35 @@ describe('SSOT view listeners survive a repaint the Docs load itself did not cau
   it('with no load having happened yet, the hook is a no-op rather than throwing', () => {
     const c = controller();
     assert.doesNotThrow(() => c.rewire('docs'));
+  });
+});
+
+describe('the Docs tab lists a folder\'s versioned entries newest first (#3747)', () => {
+  it('a sprint-reports listing, served lexicographically, is drawn newest version first, unversioned entries after', async () => {
+    const c = controller({
+      manifestResponse: { manifest: { version: 1, revision: 0, documents: [{ id: 'sprint-reports', title: 'Sprint Reports', kind: 'directory', path: 'sprint-reports' }] }, warnings: [], canPublish: true },
+      docResponses: {
+        'sprint-reports/listing': { entries: [
+          { path: 'sprint-reports/README.md' },
+          { path: 'sprint-reports/v6.10.0/index.html' },
+          { path: 'sprint-reports/v6.8.14/index.html' },
+          { path: 'sprint-reports/v6.8.9/index.html' },
+          { path: 'sprint-reports/v6.9.0/index.html' }
+        ] }
+      }
+    });
+    let bodyHtml = null;
+    c.win.tcV6MountSsotView = (doc, ctx) => { bodyHtml = ctx.bodyHtml; return '<div></div>'; };
+    await c.live.handleRoute({ view: 'project', projectId: '1' });
+    c.load('docs');
+    for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+    assert.ok(bodyHtml, 'the folder listing was drawn');
+    assert.deepEqual([...bodyHtml.matchAll(/v6-ssot-listing-entry">([^<]+)</g)].map((m) => m[1]), [
+      'sprint-reports/v6.10.0/index.html',
+      'sprint-reports/v6.9.0/index.html',
+      'sprint-reports/v6.8.14/index.html',
+      'sprint-reports/v6.8.9/index.html',
+      'sprint-reports/README.md'
+    ]);
   });
 });

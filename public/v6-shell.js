@@ -423,10 +423,15 @@
    * fleet (#3464), or null. The sidebar's fleets are grouped by name prefix
    * and carry a slug id the fleet settings API cannot resolve, so the group
    * is found from the members' own `GET /api/projects` rows instead: the ids
-   * every member's `groups` share must be exactly one, and every member must
-   * name that group the same way. Null for the catch-all Workspace Projects
-   * fleet, for a fleet with no members, for any member with no row or no
-   * group list, and for zero or several common groups or conflicting names.
+   * every grouped member's `groups` share must be exactly one, and every
+   * member must name that group the same way. A member whose row lists no
+   * group at all (an ungrouped stray seat, such as one offline seat never
+   * added to the roster, #3746) is set aside rather than emptying the
+   * intersection, as long as at least two members, or a strict majority,
+   * are grouped. Null for the catch-all Workspace Projects fleet, for a fleet
+   * with no members, for any member with no row or no group list, for too
+   * few grouped members, and for zero or several common groups or
+   * conflicting names.
    * @param {{id: string, members: Array<{seatId: string}>}} fleet - A sidebar fleet.
    * @param {(seatId: string) => (object|null|undefined)} rowFor - A member's project row.
    * @returns {{groupId: string, name: string}|null}
@@ -436,6 +441,7 @@
     const members = Array.isArray(fleet.members) ? fleet.members : [];
     if (!members.length || typeof rowFor !== 'function') return null;
     let common = null;
+    let grouped = 0;
     const names = new Map();
     for (const m of members) {
       const row = m && m.seatId ? rowFor(String(m.seatId)) : null;
@@ -449,9 +455,12 @@
         if (!names.has(id)) names.set(id, new Set());
         names.get(id).add(name);
       }
+      if (!ids.size) continue;
+      grouped += 1;
       common = common === null ? ids : new Set([...common].filter((id) => ids.has(id)));
       if (!common.size) return null;
     }
+    if (grouped < 2 && grouped * 2 <= members.length) return null;
     if (!common || common.size !== 1) return null;
     const groupId = [...common][0];
     const seen = names.get(groupId);
@@ -1689,6 +1698,166 @@
   }
 
   /**
+   * The first version token in a value (#3747) — `v6.8.14`, `6.10`, or a
+   * path segment such as `sprint-reports/v5.33.1/index.html` — as its
+   * numeric parts, or null when it names none.
+   * @param {*} value
+   * @returns {Array<number>|null} [major, minor, patch].
+   */
+  function versionParts(value) {
+    const m = /(?:^|[^0-9A-Za-z])v?(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(value == null ? '' : value));
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3] || 0)] : null;
+  }
+
+  /**
+   * A copy of `list` ordered newest to oldest (#3747): by `timeOf` descending
+   * where an item has a readable time, then by `versionOf` descending
+   * (numerically, so v6.10 is newer than v6.8), items with neither after
+   * those with one, and the list's own order for every tie, so an
+   * already-ordered list is returned unchanged.
+   * @param {Array<*>} list
+   * @param {{timeOf?: function(*): *, versionOf?: function(*): *}} keys
+   * @returns {Array<*>}
+   */
+  function sortNewestFirst(list, keys) {
+    if (!Array.isArray(list)) return [];
+    const k = keys || {};
+    const timeOf = (item) => {
+      if (typeof k.timeOf !== 'function') return null;
+      const t = Date.parse(String(k.timeOf(item) || ''));
+      return Number.isFinite(t) ? t : null;
+    };
+    const versionOf = (item) => (typeof k.versionOf === 'function' ? versionParts(k.versionOf(item)) : null);
+    const present = (a, b) => (a != null && b == null ? -1 : (a == null && b != null ? 1 : 0));
+    return list.map((item, i) => ({ item, i, t: timeOf(item), v: versionOf(item) })).sort((a, b) => {
+      if (a.t != null && b.t != null && a.t !== b.t) return b.t - a.t;
+      const byTime = present(a.t, b.t);
+      if (byTime) return byTime;
+      if (a.v && b.v) {
+        for (let n = 0; n < 3; n += 1) if (a.v[n] !== b.v[n]) return b.v[n] - a.v[n];
+      }
+      return present(a.v, b.v) || a.i - b.i;
+    }).map((x) => x.item);
+  }
+
+  /** @param {object} r - A reports-catalog entry. @returns {*} Its version, else its id. */
+  const reportVersionOf = (r) => (r && (r.version || r.id)) || null;
+
+  /** @param {object} it - A Kaizen item or Gate 0 feed row. @returns {*} When it was recorded. */
+  const kaizenTimeOf = (it) => (it && (it.created_at || it.createdAt || it.updated_at || it.updatedAt)) || null;
+
+  /** @param {object} it - A Kaizen item or Gate 0 feed row. @returns {*} The sprint it came from. */
+  const kaizenVersionOf = (it) => (it && (it.origin_sprint || it.originSprint)) || null;
+
+  /**
+   * A sprint report with every list the Reports and Kaizen tabs draw
+   * ordered newest to oldest (#3747): the reports catalog by version, the
+   * Kaizen items and Gate 0 feed by when each was recorded, then by origin
+   * sprint. The read itself is never reordered in place: a report whose
+   * lists are already in that order is returned as it is, and any other as
+   * a shallow copy carrying the reordered lists.
+   * @param {object|null} report
+   * @returns {object|null}
+   */
+  function newestFirstReport(report) {
+    if (!report || typeof report !== 'object') return report;
+    const keys = {
+      reports: { versionOf: reportVersionOf },
+      items: { timeOf: kaizenTimeOf, versionOf: kaizenVersionOf },
+      gate0Feed: { timeOf: kaizenTimeOf, versionOf: kaizenVersionOf }
+    };
+    let out = report;
+    Object.keys(keys).forEach((name) => {
+      const list = report[name];
+      if (!Array.isArray(list)) return;
+      const sorted = sortNewestFirst(list, keys[name]);
+      if (sorted.every((item, i) => item === list[i])) return;
+      if (out === report) out = Object.assign({}, report);
+      out[name] = sorted;
+    });
+    return out;
+  }
+
+  /**
+   * Each `<details>` in a workspace panel with the key its open state is
+   * kept under across a repaint (#3747): its id, else its `data-version` (a
+   * Roadmap release card), else its `data-details-key`, else its summary's
+   * text — suffixed with how many earlier cards share that key, so two
+   * cards with the same summary never trade states. A card with none of
+   * these is skipped.
+   * @param {object|null} panel - `#v6WorkspacePanel`.
+   * @param {function(object, string): void} visit - Called with each card and its key.
+   * @returns {void}
+   */
+  function eachKeyedDetails(panel, visit) {
+    if (!panel || typeof panel.querySelectorAll !== 'function') return;
+    const seen = new Map();
+    Array.from(panel.querySelectorAll('details')).forEach((el) => {
+      const attr = (name) => (typeof el.getAttribute === 'function' ? el.getAttribute(name) : null);
+      const summary = typeof el.querySelector === 'function' ? el.querySelector('summary') : null;
+      const text = summary ? String(summary.textContent || '').trim() : '';
+      const base = el.id ? `id:${el.id}`
+        : attr('data-version') ? `version:${attr('data-version')}`
+          : attr('data-details-key') ? `key:${attr('data-details-key')}`
+            : text ? `summary:${text}` : '';
+      if (!base) return;
+      const n = seen.get(base) || 0;
+      seen.set(base, n + 1);
+      visit(el, `${base}#${n}`);
+    });
+  }
+
+  /**
+   * What repainting a workspace panel would otherwise lose (#3747): which
+   * of its `<details>` cards are open or closed, and how far the operator
+   * has scrolled the panel and the view that scrolls it (`#v6ShellMain`).
+   * @param {object|null} panel - `#v6WorkspacePanel`.
+   * @param {object|null} scroller - `#v6ShellMain`.
+   * @returns {{details: Object<string, boolean>, panelScrollTop: number, scrollerScrollTop: number}}
+   */
+  function captureWorkspacePanelState(panel, scroller) {
+    const details = Object.create(null);
+    eachKeyedDetails(panel, (el, key) => { details[key] = Boolean(el.open); });
+    return {
+      details,
+      panelScrollTop: (panel && Number(panel.scrollTop)) || 0,
+      scrollerScrollTop: (scroller && Number(scroller.scrollTop)) || 0
+    };
+  }
+
+  /**
+   * Put back each `<details>` card's open state from
+   * {@link captureWorkspacePanelState} (#3747), matched by key; a card the
+   * capture never saw keeps the state its fresh markup drew.
+   * @param {object|null} panel - `#v6WorkspacePanel`.
+   * @param {ReturnType<typeof captureWorkspacePanelState>|null} state
+   * @returns {void}
+   */
+  function restoreWorkspacePanelDetails(panel, state) {
+    if (!state || !state.details) return;
+    eachKeyedDetails(panel, (el, key) => {
+      if (Object.prototype.hasOwnProperty.call(state.details, key) && Boolean(el.open) !== state.details[key]) {
+        el.open = state.details[key];
+      }
+    });
+  }
+
+  /**
+   * Put back the panel's and its scroller's scroll positions from
+   * {@link captureWorkspacePanelState} (#3747). Run once the cards are
+   * restored, so the page is already as tall as it was.
+   * @param {object|null} panel - `#v6WorkspacePanel`.
+   * @param {object|null} scroller - `#v6ShellMain`.
+   * @param {ReturnType<typeof captureWorkspacePanelState>|null} state
+   * @returns {void}
+   */
+  function restoreWorkspacePanelScroll(panel, scroller, state) {
+    if (!state) return;
+    if (panel && state.panelScrollTop) panel.scrollTop = state.panelScrollTop;
+    if (scroller && state.scrollerScrollTop) scroller.scrollTop = state.scrollerScrollTop;
+  }
+
+  /**
    * A data mode's panel content (#3086, Rulings A760, A761, A774). A failed
    * read says so: a missing route is "not available on this server yet" (a
    * missing report, "no report for the current sprint on this server yet"),
@@ -1753,7 +1922,8 @@
     const builder = mode === 'kaizen' ? 'renderKaizenLedgerPanel' : null;
     if (builder && ui && typeof ui[builder] === 'function') {
       try {
-        const html = ui[builder](data.report || data);
+        // #3747: the ledger, its Gate 0 feed and its catalog, newest first.
+        const html = ui[builder](newestFirstReport(data.report || data));
         // #3654: the ledger draws the same report's KPIs, so it carries the
         // same historical/live-platform line the Reports tab does.
         if (typeof html === 'string') return (data.report ? reportFreshnessMarkup(data.report) : '') + html;
@@ -1854,7 +2024,8 @@
     let catalog = '';
     if (Array.isArray(report.reports) && report.reports.length && ui && typeof ui.renderSprintReportsCatalog === 'function') {
       try {
-        const html = ui.renderSprintReportsCatalog({ reports: report.reports });
+        // #3747: the catalog newest version first, however the read ordered it.
+        const html = ui.renderSprintReportsCatalog({ reports: sortNewestFirst(report.reports, { versionOf: reportVersionOf }) });
         if (typeof html === 'string') catalog = html;
       } catch (err) { // prawduct:allow prawduct/broad-except -- a builder from another car that throws must not blank the panel
         catalog = '';
@@ -1875,6 +2046,13 @@
     const snapshot = d.snapshot && typeof d.snapshot === 'object'
       ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl })
       : null;
+    // #3747: Released Versions newest first. Active and planned releases
+    // keep the read's own order: the next release to ship leads those.
+    if (snapshot && snapshot.releases && typeof snapshot.releases === 'object' && Array.isArray(snapshot.releases.shipped)) {
+      snapshot.releases = Object.assign({}, snapshot.releases, {
+        shipped: sortNewestFirst(snapshot.releases.shipped, { versionOf: (rel) => rel && rel.version })
+      });
+    }
     let roadmap = '';
     if (snapshot && ui && typeof ui.renderReleaseRoadmap === 'function') {
       try {
@@ -10584,13 +10762,40 @@
       if (activeProject && !(current && current.project && String(current.project.id) === String(activeProject.id))) return;
       const sh = getShell();
       if (!sh || typeof sh.setWorkspacePanel !== 'function') return;
-      sh.setWorkspacePanel(mode, mode === 'charter' ? charterPanelContent(charter, null, ui, extra) : workspacePanelContent(mode, result, ui));
+      const content = mode === 'charter' ? charterPanelContent(charter, null, ui, extra) : workspacePanelContent(mode, result, ui);
       if (mode === 'kaizen') {
-        const panel = pageDocument && pageDocument.getElementById ? pageDocument.getElementById('v6WorkspacePanel') : null;
+        // #3747: installed by the panel's wire hook (reinstallTangleLens),
+        // which runs on this paint and on every later repaint of this same
+        // content -- a background poll's full render() included, which
+        // used to drop TangleLens until the next tab visit.
         const workspaceData = result.data && typeof result.data === 'object' ? result.data : {};
         const reportData = workspaceData.report && typeof workspaceData.report === 'object' ? workspaceData.report : workspaceData;
-        installTangleLensPanel(panel, reportData);
+        tangleLensFor = { content, reportData };
       }
+      sh.setWorkspacePanel(mode, content);
+    }
+
+    /**
+     * The Kaizen content TangleLens belongs to and the report it draws
+     * (#3747), from the last Kaizen read that painted -- null before one.
+     * @type {{content: string, reportData: object}|null}
+     */
+    let tangleLensFor = null;
+
+    /**
+     * Install TangleLens into a freshly painted Kaizen panel (#3747): only
+     * when the panel holds exactly the content the report was read for
+     * (never a loading state, another project's cached panel, or a newer
+     * read's), and only when this paint does not already carry it.
+     * @param {string} mode
+     * @param {string|undefined} content - The panel's cached content, as the shell painted it.
+     * @returns {void}
+     */
+    function reinstallTangleLens(mode, content) {
+      if (mode !== 'kaizen' || !tangleLensFor || content !== tangleLensFor.content) return;
+      const panel = pageDocument && pageDocument.getElementById ? pageDocument.getElementById('v6WorkspacePanel') : null;
+      if (!panel || (typeof panel.querySelector === 'function' && panel.querySelector('.v6-tanglelens'))) return;
+      installTangleLensPanel(panel, tangleLensFor.reportData);
     }
 
     /** Which document is selected within the Docs tab, by project id (#3580) -- in-memory only; not deep-linked to a specific document, only the tab itself is. */
@@ -10641,7 +10846,14 @@
         sh.setWorkspacePanel('docs', '<p class="v6-workspace-empty">Open a project to see its documents.</p>');
         return;
       }
-      sh.setWorkspacePanel('docs', (pageWindow && pageWindow.tcV6RenderSsotLoadingMarkup && pageWindow.tcV6RenderSsotLoadingMarkup()) || 'Loading…');
+      // #3747: a reload of this project's already-drawn Docs keeps what is
+      // on screen while it reads, rather than painting "Loading…" over it:
+      // an unchanged answer then repaints nothing, and a changed one keeps
+      // the open cards and scroll. Only a first draw, or another project's,
+      // shows the loading state.
+      if (!(ssotLastRendered && String(ssotLastRendered.project.id) === String(project.id))) {
+        sh.setWorkspacePanel('docs', (pageWindow && pageWindow.tcV6RenderSsotLoadingMarkup && pageWindow.tcV6RenderSsotLoadingMarkup()) || 'Loading…');
+      }
       const manifestData = await api(`/api/v6/projects/${encodeURIComponent(project.id)}/ssot-docs`);
       const manifestErr = manifestData ? null : (api.lastError || 'This project\'s documents could not be loaded.');
       if (gen !== workspacePanelGenByMode.get('docs')) return;
@@ -10696,8 +10908,10 @@
       if (activeDoc && activeDoc.kind === 'directory') {
         const listing = await api(`/api/v6/projects/${encodeURIComponent(project.id)}/ssot-docs/${encodeURIComponent(activeDoc.id)}/listing`);
         if (gen !== workspacePanelGenByMode.get('docs')) return;
+        // #3747: entries naming a version (a sprint-reports/v6.8.14/ folder)
+        // newest first; the rest keep the server's lexicographic order after them.
         bodyHtml = listing && Array.isArray(listing.entries) && listing.entries.length
-          ? `<ul class="v6-ssot-listing">${listing.entries.map((e) => `<li class="v6-ssot-listing-entry">${escapeHtml(e.path)}</li>`).join('')}</ul>`
+          ? `<ul class="v6-ssot-listing">${sortNewestFirst(listing.entries, { versionOf: (e) => e && e.path }).map((e) => `<li class="v6-ssot-listing-entry">${escapeHtml(e.path)}</li>`).join('')}</ul>`
           : '<p class="v6-ssot-document-empty">This folder is empty.</p>';
       } else if (activeDoc) {
         const docRes = await api(`/api/v6/projects/${encodeURIComponent(project.id)}/ssot-docs/${encodeURIComponent(activeDoc.id)}`);
@@ -10731,18 +10945,39 @@
      */
     function rewireSsotDocsListeners(mode) {
       if (mode !== 'docs' || !ssotLastRendered) return;
-      const { project, gen, manifest, canPublish } = ssotLastRendered;
+      const { project } = ssotLastRendered;
       if (!(current && current.project && String(current.project.id) === String(project.id))) return;
       const ui = pageWindow;
       const panel = pageDocument && pageDocument.getElementById ? pageDocument.getElementById('v6WorkspacePanel') : null;
       if (!panel || !ui || typeof ui.tcV6AttachSsotViewListeners !== 'function') return;
+      // #3747: the view's listener is one delegated click handler on the
+      // panel root, and the root outlives a repaint of its content (a
+      // reselect replaces only its innerHTML; a redraw may keep the node
+      // itself). Attaching again on every wiring would stack handlers, and
+      // one click would then navigate once per Docs visit. One per root.
+      if (ssotWiredRoots.has(panel)) return;
+      ssotWiredRoots.add(panel);
       ui.tcV6AttachSsotViewListeners(panel, {
+        // #3747: the context is read when the operator clicks, not when the
+        // listener was attached -- it stays on the root across later loads
+        // (one that drew the same markup repaints nothing), so it navigates
+        // with the newest load's generation and manifest, for the project
+        // open now.
         onNavigate: (docId) => {
-          ssotActiveDocIdByProject.set(project.id, docId);
-          renderSsotDocsPanel(project, gen, manifest, canPublish, docId);
+          const ctx = ssotLastRendered;
+          if (!ctx || !(current && current.project && String(current.project.id) === String(ctx.project.id))) return;
+          ssotActiveDocIdByProject.set(ctx.project.id, docId);
+          renderSsotDocsPanel(ctx.project, ctx.gen, ctx.manifest, ctx.canPublish, docId);
         }
       });
     }
+
+    /**
+     * The panel roots the Docs view's delegated click listener is already on
+     * (#3747), so {@link rewireSsotDocsListeners} attaches it once per root.
+     * @type {WeakSet<object>}
+     */
+    const ssotWiredRoots = new WeakSet();
 
     /**
      * Re-fetch the currently-open data-mode panel (Sprint & Cars, Charter &
@@ -10848,7 +11083,12 @@
         workspaceLoaderGiven = true;
         shell.setWorkspaceLoader((mode) => { loadWorkspacePanel(mode); });
         if (typeof shell.setWorkspaceActions === 'function') shell.setWorkspaceActions(workspaceActions);
-        if (typeof shell.setWorkspacePanelWireHook === 'function') shell.setWorkspacePanelWireHook(rewireSsotDocsListeners);
+        if (typeof shell.setWorkspacePanelWireHook === 'function') {
+          shell.setWorkspacePanelWireHook((mode, content) => {
+            rewireSsotDocsListeners(mode);
+            reinstallTangleLens(mode, content);
+          });
+        }
         if (typeof shell.setMedusaHubRefresher === 'function') shell.setMedusaHubRefresher(refreshMedusaHub);
         if (typeof shell.setMemberLifecycleActions === 'function') {
           shell.setMemberLifecycleActions({
@@ -12433,6 +12673,14 @@
     // this generic shell the way 'charter' already is, the controller
     // registers what to do once a mode's panel is (re)wired.
     let workspacePanelWireHook = null;
+    // #3747: what `#v6WorkspacePanel` holds now -- the mode, the route it was
+    // drawn for (`lastModeRouteKey`) and the exact markup -- or null while it
+    // is hidden. A repaint of the same mode on the same route keeps the
+    // operator's open cards and scroll; one with identical markup is skipped.
+    let paintedPanel = null;
+    // #3747: true only inside the render() that carried the live panel node
+    // across its redraw, so wireControls() leaves that node's wiring alone.
+    let panelKeptThisRender = false;
 
     /** @param {string} mode @returns {string} A data mode's whole panel, train controls included. */
     function panelMarkupNow(mode) {
@@ -12510,7 +12758,7 @@
      * @param {string} mode
      */
     function wireWorkspacePanel(mode) {
-      if (typeof workspacePanelWireHook === 'function') workspacePanelWireHook(mode);
+      if (typeof workspacePanelWireHook === 'function') workspacePanelWireHook(mode, workspacePanels.get(mode));
       if (mode !== 'charter') return;
       const cars = doc.getElementById('v6TrainCars');
       if (cars) cars.addEventListener('input', () => { train.cars = String(cars.value || ''); });
@@ -12598,10 +12846,19 @@
         if (tab.classList) tab.classList.toggle('is-active', on);
       });
       const panel = doc.getElementById('v6WorkspacePanel');
+      // #3747: choosing the tab already shown keeps its open cards and scroll.
+      const sameView = Boolean(panel && shown.panel && paintedPanel && paintedPanel.mode === mode && paintedPanel.routeKey === lastModeRouteKey);
+      const scroller = doc.getElementById('v6ShellMain');
+      const state = sameView ? captureWorkspacePanelState(panel, scroller) : null;
+      paintedPanel = null;
       if (panel && shown.panel) {
-        panel.innerHTML = panelMarkupNow(mode);
+        const html = panelMarkupNow(mode);
+        panel.innerHTML = html;
+        paintedPanel = { mode, routeKey: lastModeRouteKey, html };
+        restoreWorkspacePanelDetails(panel, state);
         panel.setAttribute('aria-labelledby', `v6WorkspaceMode-${mode}`);
         wireWorkspacePanel(mode);
+        restoreWorkspacePanelScroll(panel, scroller, state);
         loadWorkspacePanel(mode);
       } else if (panel) {
         // #3667: a hidden panel holds no content, the same as render() draws
@@ -12891,7 +13148,9 @@
     function wireControls() {
       wireEllipsisLoaders();
       wireWorkspaceModes();
-      if (workspaceVisibility(workspaceMode, Boolean(detail && detail.kind === 'conversation')).panel) wireWorkspacePanel(workspaceMode);
+      // #3747: a panel node render() carried across the redraw keeps the
+      // listeners it already has; wiring it again would double them.
+      if (!panelKeptThisRender && workspaceVisibility(workspaceMode, Boolean(detail && detail.kind === 'conversation')).panel) wireWorkspacePanel(workspaceMode);
       const skipLink = doc.getElementById('v6ShellSkipLink');
       if (skipLink) {
         // PRR-B R1 HOLD (Ruling A579-PR3015-R1-HOLD-RECONCILED): a plain
@@ -16077,6 +16336,18 @@
       const memberActionsLayer = [];
       // #3699: the live Interactive CLI terminal must survive this redraw.
       parkHoodTerminal();
+      // #3747: a background poll redraws the whole shell, the open data tab
+      // included. When that tab, on its own route, would draw exactly what it
+      // already shows, its live node is carried across the redraw untouched
+      // (open cards, scroll, focus, listeners, TangleLens and all) instead of
+      // being rebuilt. Otherwise a redraw of the same tab on the same route
+      // keeps which cards were open or closed, and the scroll.
+      const panelHtml = shown.panel ? panelMarkupNow(workspaceMode) : '';
+      const oldPanel = doc.getElementById('v6WorkspacePanel');
+      const sameView = Boolean(shown.panel && paintedPanel && paintedPanel.mode === workspaceMode && paintedPanel.routeKey === lastModeRouteKey);
+      const panelState = sameView ? captureWorkspacePanelState(oldPanel, doc.getElementById('v6ShellMain')) : null;
+      const keepPanel = sameView && paintedPanel.html === panelHtml && oldPanel && typeof oldPanel.replaceWith === 'function'
+        ? oldPanel : null;
       root.innerHTML = `
         <a id="v6ShellSkipLink" class="v6-shell-skip-link" href="#v6ShellMain">Skip to main content</a>
         <button type="button" id="v6ShellDrawerToggle" class="btn btn-secondary btn-small v6-shell-drawer-toggle"
@@ -16154,15 +16425,29 @@
           })}</div>
           <div id="v6ShellAttestation"${shown.attestation ? '' : ' hidden'}>${modelAttestationMarkup(attestation)}</div>
           <section id="v6WorkspacePanel" class="v6-workspace-panel" role="tabpanel"
-            aria-labelledby="v6WorkspaceMode-${shown.panel ? workspaceMode : 'sprint'}"${shown.panel ? '' : ' hidden'}>${shown.panel ? panelMarkupNow(workspaceMode) : ''}</section>
+            aria-labelledby="v6WorkspaceMode-${shown.panel ? workspaceMode : 'sprint'}"${shown.panel ? '' : ' hidden'}>${keepPanel ? '' : panelHtml}</section>
         </main>
         ${watermarkFooterMarkup(showWatermark, telemetry, usageMarkupNow())}
         ${memberActionsLayer.join('')}
       `;
+      paintedPanel = shown.panel ? { mode: workspaceMode, routeKey: lastModeRouteKey, html: panelHtml } : null;
+      // The fresh, empty section stands in only until the kept node replaces
+      // it; it is already wired, so this redraw does not wire it again.
+      panelKeptThisRender = false;
+      if (keepPanel) {
+        const fresh = doc.getElementById('v6WorkspacePanel');
+        if (fresh && fresh !== keepPanel) fresh.replaceWith(keepPanel);
+        panelKeptThisRender = true;
+      } else {
+        // Before anything reads layout: the restored cards make the view as
+        // tall as it was, so the scroll restored below is not cut short.
+        restoreWorkspacePanelDetails(doc.getElementById('v6WorkspacePanel'), panelState);
+      }
       const shownChat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
       paintedQuestions = chatQuestionInner(questionsNow());
       paintedMedusa = medusaIndicatorMarkup(shownChat && shownChat.medusa);
       wireControls();
+      panelKeptThisRender = false;
       syncHoodTerminal();
       restoreViewState(saved);
       if (typeof options.onRender === 'function') options.onRender(currentRoute);
@@ -16174,6 +16459,7 @@
       // more on the next frame, by when a thumbnail or unfurl card still
       // expanding one of them has usually settled.
       pinIfPinned();
+      restoreWorkspacePanelScroll(doc.getElementById('v6WorkspacePanel'), doc.getElementById('v6ShellMain'), panelState);
     }
 
     function toggleDrawer(force) {
@@ -16940,9 +17226,11 @@
        * mode at the end of every {@link wireWorkspacePanel} -- the shell's
        * own generic post-paint wiring pass, for every mode, not only
        * 'charter'. Lets a mode whose listeners need controller-side state
-       * (so far only the Docs tab's SSOT view) reattach them after any
-       * repaint, including one a live poll's full `render()` caused.
-       * @param {function(string): void} hook
+       * (the Docs tab's SSOT view, and since #3747 Kaizen's TangleLens)
+       * reattach them after any repaint, including one a live poll's full
+       * `render()` caused. Called with the mode's cached panel content too,
+       * so the controller can tell which read the painted panel shows.
+       * @param {function(string, (string|undefined)): void} hook
        */
       setWorkspacePanelWireHook(hook) { workspacePanelWireHook = typeof hook === 'function' ? hook : null; },
       /**
@@ -16955,16 +17243,28 @@
       /**
        * Keep a data mode's panel content (#3086), and paint it when that mode
        * is the one shown; a mode the operator has left keeps it for next time.
+       * #3747: a repaint whose markup is exactly what the panel already shows
+       * is skipped, so a re-read that changed nothing leaves the operator's
+       * open cards, scroll and focus alone; a real change keeps the open
+       * cards and scroll across it.
        * @param {string} mode
        * @param {string} html - From {@link workspacePanelContent}.
+       * @returns {boolean} Whether the panel was repainted now.
        */
       setWorkspacePanel(mode, html) {
-        if (!isWorkspaceMode(mode) || typeof html !== 'string') return;
+        if (!isWorkspaceMode(mode) || typeof html !== 'string') return false;
         workspacePanels.set(mode, html);
         const panel = doc.getElementById('v6WorkspacePanel');
         const shownNow = workspaceVisibility(workspaceMode, Boolean(detail && detail.kind === 'conversation')).panel;
         if (panel && shownNow && workspaceMode === mode) {
-          panel.innerHTML = panelMarkupNow(mode);
+          const next = panelMarkupNow(mode);
+          const sameView = Boolean(paintedPanel && paintedPanel.mode === mode && paintedPanel.routeKey === lastModeRouteKey);
+          if (sameView && paintedPanel.html === next) return false;
+          const scroller = doc.getElementById('v6ShellMain');
+          const state = sameView ? captureWorkspacePanelState(panel, scroller) : null;
+          panel.innerHTML = next;
+          paintedPanel = { mode, routeKey: lastModeRouteKey, html: next };
+          restoreWorkspacePanelDetails(panel, state);
           wireWorkspacePanel(mode);
           // #3206/#3209 R5: this is a PARTIAL render (only #v6WorkspacePanel's
           // own innerHTML) outside the full render()/wireControls() cycle
@@ -16976,7 +17276,10 @@
           // against a now-detached node this innerHTML replace just
           // removed) since nothing here ever stopped it.
           wireEllipsisLoaders();
+          restoreWorkspacePanelScroll(panel, scroller, state);
+          return true;
         }
+        return false;
       },
       destroy() {
         destroyHooks.splice(0).forEach((fn) => fn());
@@ -17066,6 +17369,11 @@
   global.tcV6WorkspaceVisibility = workspaceVisibility;
   global.tcV6WorkspaceModeBarMarkup = workspaceModeBarMarkup;
   global.tcV6WorkspacePanelContent = workspacePanelContent;
+  global.tcV6SortNewestFirst = sortNewestFirst;
+  global.tcV6NewestFirstReport = newestFirstReport;
+  global.tcV6CaptureWorkspacePanelState = captureWorkspacePanelState;
+  global.tcV6RestoreWorkspacePanelDetails = restoreWorkspacePanelDetails;
+  global.tcV6RestoreWorkspacePanelScroll = restoreWorkspacePanelScroll;
   global.tcV6TangleLensPanelMarkup = tangleLensPanelMarkup;
   global.tcV6TangleLensEvidenceMarkup = tangleLensEvidenceMarkup;
   global.tcV6TangleLensAnswerMarkup = tangleLensAnswerMarkup;
