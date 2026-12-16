@@ -1,5 +1,11 @@
 # Feature Index
 
+## v6.8.15 — Codex Compatibility, Roadmap Parity, and Launch Reliability
+
+- **Codex compatibility and lifecycle handoff (#3728, #3735, #3750)** — `lib/codex-compat-probe.js`, `lib/lifecycle-handoff.js`, and `lib/startup-control-codex.js`: admit unlisted Codex builds through a digest-bound live probe, bind delegated launch witnesses to the exact pane and tmux server, and clean up mechanically stale handoffs through an audited diagnose-then-CAS path.
+- **Roadmap and Sprint & Cars parity (#3737, #3748, #3749)** — `lib/roadmap-feed.js`, `lib/routes/sprint-wave-routes.js`, `public/sprint-wave-ui.js`, and `public/v6-shell.js`: add visible live status pills and an opt-in audit overlay, group releases like the public roadmap, and populate Sprint & Cars from the roadmap when no wave-run cars exist.
+- **Fleet shell state and ordering (#3746, #3747)** — `public/v6-shell.js`: preserve Fleet Settings access with an ungrouped stray seat and keep workspace cards and scroll position through background refreshes while showing release, report, Kaizen, and Docs entries newest first.
+
 ## v6.8.14 — Governed Fleet, Launch Reliability, and UI Refinements
 
 - **Fleet governance and roadmap surfaces (#3558, #3631, #3665, #3683, #3697, #3704)** — bulk rule decisions, a GitHub-direct roadmap feed and status pills, fleet provisioning authority, custom fleet roles, and active-fleet filtering; the listed roadmap and conversion follow-ups remain open.

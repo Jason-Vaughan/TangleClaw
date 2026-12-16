@@ -4,6 +4,52 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.15] - 2026-12-15
+
+### Added
+- Admit otherwise-unlisted Codex builds through a bounded, credential-free live probe and a private receipt bound to the exact executable path, digest, reported version, engine, and probe schema (#3735).
+- The in-app Roadmap tab's 7 live status pills (`v6-roadmap-pill-*`) now
+  render with explicit, WCAG-AA-checked distinct colors for every state
+  (Completed/Not planned/Blocked/In review/Deployed/In progress/Not
+  started) — every one of them computed fully transparent before, since no
+  CSS existed for any of them. `lib/roadmap-feed.js` can also now overlay a
+  curated `progress_audits` finding onto an issue's live-signal pill (e.g.
+  "completed" when the live GitHub facts alone can't tell), shown with a
+  dashed border; wiring a reader for it is a separate, opt-in step (#3737,
+  #3631).
+- `GET /api/sprint-waves` can now auto-populate the Sprint & Cars board from
+  the live GitHub roadmap feed's soonest still-open release when no
+  dispatched wave-run cars exist yet, instead of showing an empty dead
+  state — opt-in via a `getRoadmapFeed` dep (#3749). The in-app Sprint &
+  Cars board itself (`public/sprint-wave-ui.js#renderSprintWaveBoard`) also
+  falls back to the same live roadmap feed it already fetches for the
+  Roadmap tab, so the board populates live today even before that
+  server-side dep is wired in.
+
+### Fixed
+- Add an authorized diagnose-then-CAS cleanup for mechanically stale `replacement_launched` lifecycle handoffs, with ambiguity left read-only and successful cleanup audited (#3728).
+- The sidebar ⚙ Fleet Settings gear shows again for a fleet with one
+  ungrouped stray seat (such as an offline seat never added to its roster),
+  beside the fleet's Start button. A seat whose row lists no group no longer
+  empties the shared group, as long as at least two members, or a strict
+  majority, are grouped; conflicting groups or names still hide the gear
+  (#3746).
+- The Roadmap, Reports, Kaizen, Docs and Sprint & Cars tabs no longer collapse
+  open cards or jump back to the top on background refreshes. Open and closed
+  cards and the scroll position are kept across every redraw, and a re-read
+  that changes nothing no longer repaints the tab. Kaizen's TangleLens stays
+  through those redraws. Released Versions, the reports catalog, Kaizen items
+  and Gate 0 feed, and versioned Docs folder entries now list newest to
+  oldest (#3747).
+- The in-app Roadmap tab's live GitHub feed now groups releases to match
+  the public roadmap board's own structure — Up Next (the soonest
+  still-open release) first, remaining Upcoming/Future releases below in
+  ascending order, and Completed/Shipped releases below that in
+  newest-to-oldest order — fixing the live classification bug where an
+  already-shipped release rendered in the same flat, undifferentiated list
+  as every still-open one (#3748).
+- Keep delegated `tc launch --continue` startup witnesses bound to the exact pane and tmux server created by that launch, failing closed if either identity changes (#3750).
+
 ## [6.8.14] - 2026-12-13
 
 ### Added
