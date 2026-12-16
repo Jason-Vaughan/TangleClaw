@@ -12926,29 +12926,6 @@ async function _v6SprintGithubActivity(scope = {}) {
       const v = _getVersion();
       return typeof v === 'string' && nativeSprintTracker._BARE_VERSION_RE.test(v) ? v : null;
     },
-    // #3737/#3749 (Arc A6815-G0-R3 ACCEPT): the real, repo-wide live
-    // roadmap feed -- `GET /api/roadmap-feed` already runs this exact
-    // default unwired (lib/routes/sprint-wave-routes.js#handleGetRoadmapFeed's
-    // own fallback), and wiring it here too is what lets `GET
-    // /api/sprint-waves`' own Sprint & Cars fallback
-    // (`_fallbackCarsFromFeed`) populate a non-empty `dispatch` for a
-    // fresh/public install with 0 `v6_wave_runs` rows -- `public/v6-shell.js`'s
-    // own sprint-mode renderer returns before ever drawing the board when
-    // `dispatch` is empty, so this is the ONLY place that can actually fix
-    // that for the live product. `readProgressAudits` reuses the SAME
-    // cached `roadmap2-data.json` reader `_v6LoadRoadmapData` already uses
-    // (install-wide, never scope-dependent, matching this route's own
-    // "never project/fleet-scoped" contract) -- a machine with no such
-    // file (every install but this operator's own) simply never gets the
-    // overlay, same as before #3737.
-    getRoadmapFeed: () => roadmapFeed.getRoadmapFeed({
-      cacheFile: roadmapFeed.cachePath(tangleclawHome.baseDir()),
-      readProgressAudits: () => {
-        const roadmapPath = process.env.TANGLECLAW_ROADMAP2_DATA_PATH || ROADMAP2_DATA_DEFAULT_PATH;
-        const parsed = _v6ReadRoadmapCached(roadmapPath);
-        return parsed && Array.isArray(parsed.progress_audits) ? parsed.progress_audits : null;
-      }
-    }),
     authorizeSync: (req, res) => {
       if (resolveControlCaller(req).kind === 'master') return true;
       return Boolean(_requireOperatorWrite(req, res, {
@@ -12982,6 +12959,38 @@ async function _v6SprintGithubActivity(scope = {}) {
     // wired only when this machine can actually reach the shared
     // `sprint-reports/` checkout a version's report would live under.
     sprintWaveDeps.getSprintReportHtml = (version, scope) => _v6LoadSprintReportHtml(version, scope);
+  }
+  // #3737/#3749 (Arc A6815-G0-R3 ACCEPT; PRR-B Round 2/3 on PR #3751): the
+  // real, repo-wide live roadmap feed -- `GET /api/roadmap-feed` already
+  // runs this exact default unwired (lib/routes/sprint-wave-routes.js
+  // #handleGetRoadmapFeed's own fallback), and wiring it here too is what
+  // lets `GET /api/sprint-waves`' own Sprint & Cars fallback
+  // (`_fallbackCarsFromFeed`) populate a non-empty `dispatch` for a
+  // fresh/public install with 0 `v6_wave_runs` rows. Gated on `require.main
+  // === module`, same signal `scripts/with-scratch-server.js` and a real
+  // `node server.js` on :3102 both satisfy (both run this file as the
+  // process entry point) and every one of this repo's own ~247 test files
+  // that `require('../server')` in-process never does (confirmed directly:
+  // PRR-B traced `test/server-listen-protocol.test.js`'s failure to this
+  // exact top-level mount block running -- with NO guard -- the instant
+  // `require('../server')` executes it, spawning a real `gh` subprocess
+  // with no network/auth in that container). Without this gate, EVERY
+  // test that merely requires this file -- not just the two that boot a
+  // real listener -- would do the same. `readProgressAudits` reuses the
+  // SAME cached `roadmap2-data.json` reader `_v6LoadRoadmapData` already
+  // uses (install-wide, never scope-dependent, matching this route's own
+  // "never project/fleet-scoped" contract) -- a machine with no such file
+  // (every install but this operator's own) simply never gets the overlay,
+  // same as before #3737.
+  if (require.main === module) {
+    sprintWaveDeps.getRoadmapFeed = () => roadmapFeed.getRoadmapFeed({
+      cacheFile: roadmapFeed.cachePath(tangleclawHome.baseDir()),
+      readProgressAudits: () => {
+        const roadmapPath = process.env.TANGLECLAW_ROADMAP2_DATA_PATH || ROADMAP2_DATA_DEFAULT_PATH;
+        const parsed = _v6ReadRoadmapCached(roadmapPath);
+        return parsed && Array.isArray(parsed.progress_audits) ? parsed.progress_audits : null;
+      }
+    });
   }
   const sprintWaves = createSprintWaveRouter(sprintWaveDeps);
   for (const endpoint of sprintWaves.endpoints) {

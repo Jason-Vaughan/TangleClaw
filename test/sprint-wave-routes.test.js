@@ -467,19 +467,20 @@ describe('sprint-wave-routes: Sprint & Cars fallback board from the live roadmap
     assert.deepEqual(body.snapshot.cars, []);
   });
 
-  it('a COLD first request (nothing cached yet) stays empty, never blocking on the live fetch', async () => {
+  it('a COLD request answers empty promptly (bounded by coldFeedTimeoutMs), never hanging the route, when the feed stalls (#3749, PRR-B Round 3)', async () => {
     let resolveFeed;
     const router = createSprintWaveRouter({
       getSprintData: async () => emptySprintData,
-      getRoadmapFeed: () => new Promise((resolve) => { resolveFeed = resolve; })
+      getRoadmapFeed: () => new Promise((resolve) => { resolveFeed = resolve; }),
+      coldFeedTimeoutMs: 20
     });
     const { res, json } = fakeRes();
+    const started = Date.now();
     await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
-    // The handler must have already answered -- the live fetch is still
-    // pending (resolveFeed was captured, never called) -- proving this
-    // request never awaited it.
-    assert.deepEqual(json().dispatch, {}, 'a cold cache must answer empty, not hang waiting on the live fetch');
-    resolveFeed({ ok: true, doc: feedDoc }); // let the background promise settle before this test ends
+    const elapsedMs = Date.now() - started;
+    assert.deepEqual(json().dispatch, {}, 'a stalled feed must answer empty, not hang the route');
+    assert.ok(elapsedMs < 500, `expected the bound (20ms) to be respected, took ${elapsedMs}ms`);
+    resolveFeed({ ok: true, doc: feedDoc }); // let the still-in-flight promise settle before this test ends
     await flush();
   });
 
@@ -505,6 +506,20 @@ describe('sprint-wave-routes: Sprint & Cars fallback board from the live roadmap
     assert.ok(carIds.includes('gh-10') && carIds.includes('gh-11') && carIds.includes('gh-12'));
   });
 
+  it('the LITERAL very first request (zero elapsed time, zero flush) still populates via the bounded awaitWarm fallback (#3749, PRR-B Round 3)', async () => {
+    const router = createSprintWaveRouter({
+      getSprintData: async () => emptySprintData,
+      getRoadmapFeed: async () => ({ ok: true, doc: feedDoc })
+    });
+    // No await/flush at all between construction and this request -- proves
+    // the bounded awaitWarm path (not just a long-elapsed eager warm-up)
+    // is what makes the literal first request work when the real fetch
+    // happens to resolve quickly.
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    assert.deepEqual(Object.keys(json().dispatch).sort(), ['gh-10', 'gh-11', 'gh-12']);
+  });
+
   it('real wave-run cars are never overridden by the feed, even once the eager warm-up has cached it', async () => {
     // #3749 (PRR-B Round 2): the cache is warmed eagerly at router
     // construction (so a real operator's first visit is often already
@@ -526,7 +541,8 @@ describe('sprint-wave-routes: Sprint & Cars fallback board from the live roadmap
   it('leaves dispatch empty when the feed has no still-open release to fall back to', async () => {
     const router = createSprintWaveRouter({
       getSprintData: async () => emptySprintData,
-      getRoadmapFeed: async () => ({ ok: true, doc: { releases: [feedDoc.releases[0]] } })
+      getRoadmapFeed: async () => ({ ok: true, doc: { releases: [feedDoc.releases[0]] } }),
+      coldFeedTimeoutMs: 20
     });
     const { res: res1 } = fakeRes();
     await router.handle(fakeReq('GET', '/api/sprint-waves'), res1);
@@ -539,7 +555,8 @@ describe('sprint-wave-routes: Sprint & Cars fallback board from the live roadmap
   it('leaves dispatch empty when the feed fetch itself failed', async () => {
     const router = createSprintWaveRouter({
       getSprintData: async () => emptySprintData,
-      getRoadmapFeed: async () => ({ ok: false, error: 'rate limited' })
+      getRoadmapFeed: async () => ({ ok: false, error: 'rate limited' }),
+      coldFeedTimeoutMs: 20
     });
     const { res: res1 } = fakeRes();
     await router.handle(fakeReq('GET', '/api/sprint-waves'), res1);
