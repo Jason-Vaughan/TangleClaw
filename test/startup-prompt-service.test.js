@@ -818,7 +818,55 @@ describe('startup prompt service: the launch gate, its sentence and the automati
 
   describe('the whole chain: the bootstrap, this service, the facade and an adapter, with only the adapter stubbed', () => {
     const launchBootstrap = require('../lib/launch-bootstrap');
+    const paneWitness = require('../lib/pane-witness');
     const REAL = { ...launchBootstrap._internal };
+
+    /**
+     * Real pane witnesses over deterministic tmux seams, plus an adapter that
+     * asks them both at the launch gate and immediately before its fire.
+     * @param {string} pinnedPane - The sole pane the authorized server reports.
+     * @returns {{w: object, pins: object[], reads: object[], observations: object[]}}
+     */
+    const paneWorld = (pinnedPane) => {
+      const pins = [];
+      const reads = [];
+      const observations = [];
+      const target = { paneId: '%7', paneServer: 'tcc-authorized', headerRe: null, startingRe: null };
+      const realWitness = (single) => async (asked, seams) => {
+        const common = { ...seams, composerEmpty: () => true };
+        return single
+          ? paneWitness.composerShownOnce(asked, common)
+          : paneWitness.composerShown(asked, { ...common, sleep: async () => {}, gapMs: 0 });
+      };
+      const panePin = (name, server) => {
+        pins.push({ name, server });
+        // A same-named attach proxy exists on the default server. Only the
+        // launch-created pane lives on the TCC-authorized server.
+        return server === 'tcc-authorized' ? pinnedPane : '%99';
+      };
+      const paneRead = (name, paneId, server) => {
+        reads.push({ name, paneId, server });
+        return { paneId, height: 1, x: 1, y: 0, rows: ['x'] };
+      };
+      const adapter = {
+        awaitLaunchReady: async (input) => {
+          const seen = await input.witness(target);
+          observations.push(seen);
+          return seen.shown === true
+            ? { ready: true }
+            : { ready: false, unavailable: seen.lasting === true, observation: seen.why, remedy: seen.lasting === true ? 'This does not clear by itself: relaunch the session.' : 'Relaunch the session.' };
+        },
+        fire: (input) => {
+          const settled = input.paneWitness({ ...target, single: true }).then((seen) => {
+            observations.push(seen);
+            return input.onUpdate({ outcome: 'blocked', reasonCode: 'engine_not_ready', reason: 'test adapter stopped after the last-look witness' });
+          });
+          return { accepted: settled, settled };
+        }
+      };
+      const w = world({ panePin, paneRead, paneWitness: realWitness(false), paneWitnessOnce: realWitness(true) }, adapter);
+      return { w, pins, reads, observations };
+    };
 
     /**
      * Bootstrap session 10 as a native launch through the real modules.
@@ -854,6 +902,32 @@ describe('startup prompt service: the launch gate, its sentence and the automati
       assert.equal(w.fires.length, 1);
       assert.equal(w.fires[0].automatic, true);
       assert.equal(w.d._fires.length, 1);
+    });
+
+    it('forwards the launch server through delegated fire witnesses, ignoring a same-named default-server attach proxy', async () => {
+      const { w, pins, reads, observations } = paneWorld('%7');
+      const { outcome, markerAsks } = await bootstrapThrough(w);
+      assert.equal(outcome, 'not-sent');
+      assert.equal(markerAsks, 0);
+      assert.equal(w.d._fires.length, 1, 'startup_prompt.fire was reached exactly once');
+      assert.deepEqual(observations, [{ shown: true }, { shown: true }], 'the gate and the last look both witness the launch pane');
+      assert.ok(pins.length >= 2);
+      assert.ok(pins.every((pin) => pin.name === 'tc-target' && pin.server === 'tcc-authorized'));
+      assert.ok(reads.length >= 3);
+      assert.ok(reads.every((read) => read.server === 'tcc-authorized' && read.paneId === '%7'));
+    });
+
+    it('refuses a different sole pane on the authorized server as lasting and never reaches the delegated send', async () => {
+      const { w, pins, reads, observations } = paneWorld('%8');
+      const { outcome, markerAsks } = await bootstrapThrough(w);
+      assert.equal(outcome, 'not-sent');
+      assert.equal(markerAsks, 0);
+      assert.deepEqual(observations, [{ shown: false, dialog: null, why: 'the session\'s pane is not the pane this launch created', lasting: true }]);
+      assert.deepEqual(pins, [{ name: 'tc-target', server: 'tcc-authorized' }]);
+      assert.deepEqual(reads, [], 'a stale pane is refused before any frame is read');
+      assert.equal(w.d._fires.length, 1);
+      assert.equal(w.d._fires[0].reasonCode, 'pane_not_ready');
+      assert.equal(w.fires.length, 0, 'the adapter fire was never entered');
     });
 
     it('a pane the adapter could not read ends as ONE blocked row saying the proof was unavailable, with the marker gate never asked and the adapter never asked to send', async () => {

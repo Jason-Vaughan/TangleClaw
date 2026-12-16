@@ -104,6 +104,7 @@
         "lib/launch-*.js",
         "lib/launchagent-scan.js",
         "lib/startup-*.js",
+        "lib/codex-compat-probe.js",
         "lib/recovery-*.js",
         "lib/handoff-*.js",
         "lib/session-reentry.js",

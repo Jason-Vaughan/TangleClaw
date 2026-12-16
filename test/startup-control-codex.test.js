@@ -2682,6 +2682,34 @@ describe('Codex startupControl adapter', () => {
         assert.equal(exactOnly.allowed, true);
       });
 
+      it('allows an unlisted native server only when its compatibility receipt matches every recorded executable binding', () => {
+        const command = `${BIN} --remote unix:///private/tmp/fake-daemon/abc`;
+        const dynamic = {
+          ...native,
+          engineVersion: '0.178.0',
+          canonicalExecutablePath: '/opt/fake/bin/codex-real',
+          executableSha256: 'a'.repeat(64)
+        };
+        const receipt = {
+          kind: 'digest-bound compatibility receipt', status: 'pass', engineId: 'codex',
+          canonicalExecutablePath: dynamic.canonicalExecutablePath,
+          executableSha256: dynamic.executableSha256,
+          reportedVersion: dynamic.engineVersion,
+          probeSchemaVersion: 1
+        };
+        assert.equal(judge({ command, native: { ...dynamic, compatibilityReceipt: receipt } }).allowed, true);
+        for (const changed of [
+          { executableSha256: 'b'.repeat(64) },
+          { reportedVersion: '0.178.1' },
+          { canonicalExecutablePath: '/opt/other/codex' },
+          { probeSchemaVersion: 2 },
+          { status: 'fail' }
+        ]) {
+          const verdict = judge({ command, native: { ...dynamic, compatibilityReceipt: { ...receipt, ...changed } } });
+          assert.equal(verdict.reasonCode, 'native_version_unverified', JSON.stringify(changed));
+        }
+      });
+
       it('refuses isolation flags that are repeated, combined, written with `=`, or contradicted', () => {
         const remote = '--remote unix:///private/tmp/fake-daemon/abc';
         for (const args of [

@@ -20,6 +20,15 @@
       "lifecycleState": "current"
     },
     {
+      "id": "stale-lifecycle-handoff-recovery",
+      "path": "docs/tc-cli-reference.md",
+      "anchor": "stale-lifecycle-handoff-recovery",
+      "roles": ["coordinator", "master"],
+      "commands": ["tc handoff"],
+      "audience": ["human", "nhe"],
+      "lifecycleState": "current"
+    },
+    {
       "id": "switchboard-messaging",
       "path": "docs/tc-cli-reference.md",
       "anchor": "switchboard-messaging",

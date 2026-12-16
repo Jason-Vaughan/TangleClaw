@@ -23,6 +23,7 @@ setLevel('error');
 const store = require('../lib/store');
 const sessionsLib = require('../lib/sessions');
 const wrapRunRegistry = require('../lib/wrap-run-registry');
+const { VERB_ROSTER } = require('../lib/tc-verbs');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 
@@ -85,12 +86,43 @@ describe('lifecycle-handoff HTTP surface (#2073 Slice 1)', () => {
   let bound;
 
   afterEach(() => {
-    store.getDb().prepare(
-      "UPDATE lifecycle_handoffs SET state = 'cancelled' WHERE project_id = ? "
-      + "AND state IN ('checkpointed','wrap_initiated','terminal_confirmed','replacement_launched','startup_ready')"
-    ).run(project.id);
+    const hasHandoffs = store.getDb().prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lifecycle_handoffs'"
+    ).get();
+    if (hasHandoffs) {
+      store.getDb().prepare(
+        "UPDATE lifecycle_handoffs SET state = 'cancelled' WHERE project_id = ? "
+        + "AND state IN ('checkpointed','wrap_initiated','terminal_confirmed','replacement_launched','startup_ready')"
+      ).run(project.id);
+    }
     wrapRunRegistry._resetForTests();
     if (bound) store.sessions.kill(bound.sessionId, 'test cleanup');
+  });
+
+  it('the tc handoff client renders diagnosis and sends only the exact CAS facts for cleanup', async () => {
+    const verb = VERB_ROSTER.find((entry) => entry.id === 'handoff');
+    const diagnosis = await verb.run({
+      argv: ['diagnose', 'lho-project', 'lho_x'], env: {},
+      getJson: async () => ({
+        diagnosis: {
+          mechanicallyStale: true, reasonCode: 'mechanically-stale',
+          evidence: { replacementSessionId: 42, replacementStatus: 'wrapped', laterSessionId: 43 },
+          cleanupExpectation: { expectedState: 'replacement_launched', replacementSessionId: 42, updatedAt: '2026-12-15T00:00:00.000Z' }
+        }
+      })
+    });
+    assert.equal(diagnosis.code, 0);
+    assert.match(diagnosis.stdout, /tc handoff cleanup lho-project lho_x --replacement-session 42/);
+
+    let posted;
+    const cleanup = await verb.run({
+      argv: ['cleanup', 'lho-project', 'lho_x', '--replacement-session', '42', '--updated-at', '2026-12-15T00:00:00.000Z'], env: {},
+      postJson: async (url, body) => { posted = { url, body }; return { handoff: { state: 'cancelled' } }; }
+    });
+    assert.equal(cleanup.code, 0);
+    assert.deepEqual(posted.body, {
+      expectedState: 'replacement_launched', replacementSessionId: 42, updatedAt: '2026-12-15T00:00:00.000Z'
+    });
   });
 
   it('the operator opens a handoff and reads it back', async () => {
@@ -274,6 +306,32 @@ describe('lifecycle-handoff HTTP surface (#2073 Slice 1)', () => {
     const cancelled = await request(server, 'POST', `/api/sessions/lho-project/lifecycle-handoff/${handoffId}/cancel`, { reason: 'test' }, bound.headers);
     assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
     assert.equal(cancelled.body.handoff.state, 'cancelled');
+  });
+
+  it('exposes authorized read-only stale diagnosis and exact-fact cleanup', async () => {
+    bound = bindProject(project);
+    const created = await operatorRequest(server, 'POST', '/api/sessions/lho-project/lifecycle-handoff', {
+      sourceSessionId: bound.sessionId, transitionType: 'wrap', checkpoint: { note: 'stale' }
+    });
+    const replacement = bindProject(project);
+    store.sessions.wrap(replacement.sessionId, 'ended replacement');
+    store.getDb().prepare(
+      "UPDATE lifecycle_handoffs SET state = 'replacement_launched', replacement_session_id = ? WHERE handoff_id = ?"
+    ).run(replacement.sessionId, created.body.handoff.handoffId);
+    const later = bindProject(project);
+    try {
+      const diagnosed = await operatorRequest(server, 'GET',
+        `/api/sessions/lho-project/lifecycle-handoff/${created.body.handoff.handoffId}/stale-diagnosis`);
+      assert.equal(diagnosed.status, 200, JSON.stringify(diagnosed.body));
+      assert.equal(diagnosed.body.diagnosis.mechanicallyStale, true);
+      const cleaned = await operatorRequest(server, 'POST',
+        `/api/sessions/lho-project/lifecycle-handoff/${created.body.handoff.handoffId}/stale-cleanup`,
+        diagnosed.body.diagnosis.cleanupExpectation);
+      assert.equal(cleaned.status, 200, JSON.stringify(cleaned.body));
+      assert.equal(cleaned.body.handoff.state, 'cancelled');
+    } finally {
+      store.sessions.kill(later.sessionId, 'test cleanup');
+    }
   });
 
   it('a project session may never drive or cancel a DIFFERENT project\'s handoff through its own :project URL (A-Gate Round 1 Blocking 1)', async () => {

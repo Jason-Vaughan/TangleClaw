@@ -43,11 +43,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn, execFileSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 
 const sc = require('../lib/startup-control');
 const codex = require('../lib/startup-control-codex');
-const { AppServerConnection } = codex;
+const compatProbe = require('../lib/codex-compat-probe');
 
 const PROFILE_PATH = path.join(__dirname, '..', 'data', 'engines', 'codex.json');
 
@@ -70,6 +70,10 @@ describe('codex.json\'s startupControl.verifiedRange is well-formed and matches 
     const block = p.capabilities.startupControl;
     assert.equal('verifiedRange' in block, false, 'a range on a 0.y.z package is a standing claim over future, unprobed releases');
     assert.deepEqual(block.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0']);
+    assert.deepEqual(block.compatibilityProbe, {
+      probeSchemaVersion: 1,
+      receiptKind: 'digest-bound compatibility receipt'
+    });
   });
 
   it('resolve() admits only the three exact, independently-probed versions — a nearby unlisted release refuses', () => {
@@ -136,46 +140,11 @@ describe('a live, modern Codex, when one can be found on this host (#3583)', () 
   }
 
   /**
-   * Spawn a real `codex app-server` under a throwaway `CODEX_HOME` and a fake
-   * key — the same isolation this profile's own evidence entries use, never
-   * touching whatever account or socket a real launch is using — and run the
-   * live `initialize` / `config/read` / `account/read` handshake the native
-   * channel's `readiness` depends on.
-   * @param {string} bin - Executable path.
-   * @returns {Promise<{initialize: object, configRead: object, accountRead: object}>}
+   * Run the production compatibility probe against the exact isolated binary.
+   * The worker constructs a credential-free environment, private CODEX_HOME,
+   * scratch cwd, and fresh socket, then proves cleanup before returning.
    */
-  async function liveHandshake(bin) {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-modern-canary-'));
-    const codexHome = path.join(scratch, 'home');
-    const projectDir = path.join(scratch, 'project');
-    fs.mkdirSync(codexHome, { recursive: true });
-    fs.mkdirSync(projectDir, { recursive: true });
-    const sockPath = path.join(scratch, 's.sock');
-    const child = spawn(bin, ['app-server', '--listen', `unix://${sockPath}`], {
-      cwd: projectDir,
-      env: { ...process.env, CODEX_HOME: codexHome, OPENAI_API_KEY: 'sk-fake-canary-key-0000000000000000000000000000' },
-      detached: true,
-      stdio: ['ignore', 'ignore', 'ignore']
-    });
-    try {
-      const deadline = Date.now() + 5000;
-      while (!fs.existsSync(sockPath) && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      if (!fs.existsSync(sockPath)) throw new Error('the app-server never opened its socket');
-      const conn = new AppServerConnection(sockPath);
-      const initialize = await conn.open();
-      const configRead = await conn.call('config/read', { cwd: projectDir });
-      const accountRead = await conn.call('account/read', {});
-      try { conn.client.close(); } catch { /* best-effort */ }
-      return { initialize, configRead, accountRead };
-    } finally {
-      if (child.pid) { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* already gone */ } }
-      try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
-    }
-  }
-
-  it('the native app-server handshake this profile\'s `readiness` depends on still holds', async (t) => {
+  it('the native app-server handshake this profile\'s `readiness` depends on still holds', (t) => {
     const bin = resolveCodexBin();
     if (!bin) {
       t.skip('no codex executable found (set TC_CODEX_MODERN_BIN to an isolated install, or install codex on PATH)');
@@ -187,30 +156,24 @@ describe('a live, modern Codex, when one can be found on this host (#3583)', () 
       return;
     }
 
-    const { initialize, configRead, accountRead } = await liveHandshake(bin);
-
-    // `_serverVersion` (lib/startup-control-codex.js) reads the probed version
-    // back out of this same field: a regression here breaks native-channel
-    // readiness for every launch, not just this test.
-    assert.equal(typeof initialize.userAgent, 'string');
-    assert.match(initialize.userAgent, new RegExp(version.replace(/\./g, '\\.')), 'initialize.userAgent must carry the server\'s own version');
-
-    // `readiness` reads `config.projects[path].trust_level`; a home with no
-    // trust entries for anything must answer `null` here, not throw or omit
-    // the key, or every fresh-home launch would read as unknown rather than
-    // "no trust entry yet".
-    assert.ok(configRead && typeof configRead === 'object' && 'config' in configRead);
-    assert.equal(configRead.config.projects, null);
-
-    // `readiness` also reads `account/read` for whether an account is named;
-    // these two fields must exist whatever shape a future Codex adds around them.
-    assert.ok(accountRead && typeof accountRead === 'object');
-    assert.ok('account' in accountRead);
-    assert.ok('requiresOpenaiAuth' in accountRead);
-
-    // Report what was actually exercised, for a human reading CI output on a
-    // host where this ran for real rather than skipping.
-    t.diagnostic(`live handshake verified against codex-cli ${version} at ${bin}`);
+    const receiptBase = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-codex-modern-receipt-'));
+    const savedBase = compatProbe._seams.baseDir;
+    try {
+      fs.chmodSync(receiptBase, 0o700);
+      compatProbe._seams.baseDir = () => receiptBase;
+      const result = compatProbe.ensureCompatibility({
+        engineId: 'codex', enginePath: bin, reportedVersion: version, probeSchemaVersion: 1
+      });
+      assert.equal(result.compatible, true, JSON.stringify(result));
+      assert.equal(result.receipt.reportedVersion, version);
+      assert.equal(result.receipt.canonicalExecutablePath, fs.realpathSync(bin));
+      assert.equal(result.receipt.evidence.isolation.credentialEnvironmentInherited, false);
+      assert.ok(['null', 'object'].includes(result.receipt.evidence.configRead.projectsShape));
+      t.diagnostic(`digest-bound compatibility receipt verified against codex-cli ${version} at ${bin}`);
+    } finally {
+      compatProbe._seams.baseDir = savedBase;
+      fs.rmSync(receiptBase, { recursive: true, force: true });
+    }
   });
 
   it('this host\'s resolve() verdict for the probed version is at least as permissive as before #3583 (never more restrictive)', (t) => {
