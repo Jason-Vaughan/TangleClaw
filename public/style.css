@@ -7259,6 +7259,18 @@ p.v6-history-secret {
   border-color: var(--tc-viper-emerald);
   color: var(--tc-obsidian-void);
 }
+/* #3749 follow-up: a synthetic fallback car's pill carries one of the live
+   roadmap feed's 7 state codes directly (`open`/`in-progress`/`in-review`/
+   `deployed`/`blocked`/`dropped` -- `closed` already styled above), which
+   `sixStagePill`'s own 6 STAGE_LABELS codes never produce on their own, so
+   this selector had no rule for any of them until now. Same verified
+   (>=4.5:1) colors as `.v6-roadmap-pill-*` above, for the same states. */
+.sprint-stage-pill.is-open { background: #30363d; border-color: #30363d; color: #fff; }
+.sprint-stage-pill.is-in-progress { background: #8250df; border-color: #8250df; color: #fff; }
+.sprint-stage-pill.is-in-review { background: #0969da; border-color: #0969da; color: #fff; }
+.sprint-stage-pill.is-deployed { background: #9a6700; border-color: #9a6700; color: #fff; }
+.sprint-stage-pill.is-blocked { background: #b62324; border-color: #b62324; color: #fff; }
+.sprint-stage-pill.is-dropped { background: #57606a; border-color: #57606a; color: #fff; }
 /* Six fixed-width columns read as a cramped single stack under ~900px —
    scroll the board horizontally instead of forcing it to wrap. */
 @media (max-width: 900px) {

@@ -354,11 +354,66 @@
     return html;
   }
 
+  /** The live feed's 7 pill states mapped onto the dispatch board's 6 Kanban
+   * stages (#3749 follow-up) -- mirrors `lib/routes/sprint-wave-routes.js`'s
+   * own `_FEED_STATE_TO_STAGE` exactly. Duplicated, not shared via
+   * `require()`: this file is also loaded directly as a browser `<script>`
+   * with no CommonJS available (see this module's own doc), and that
+   * server-side file pulls in Node-only dependencies (`child_process`,
+   * `fs`) a browser cannot load at all. */
+  const _FEED_STATE_TO_STAGE = Object.freeze({
+    open: 'unassigned',
+    'in-progress': 'in-progress',
+    'in-review': 'in-review',
+    deployed: 'in-review',
+    blocked: 'blocked',
+    closed: 'closed',
+    dropped: 'closed'
+  });
+
+  /**
+   * Client-side mirror of `lib/routes/sprint-wave-routes.js#_fallbackCarsFromFeed`'s
+   * dispatch half (#3749 follow-up, PM-flagged live-product gap): `server.js`
+   * does not yet wire a `getRoadmapFeed` dep into that route's own router
+   * construction, so on the live server `GET /api/sprint-waves` answers an
+   * empty `dispatch` whenever `v6_wave_runs` has 0 rows, regardless of the
+   * server-side fallback that dep would otherwise activate. `GET
+   * /api/roadmap-feed` needs no such wiring and already works live (#3665) --
+   * this client already fetches it in the background for the Roadmap tab's
+   * own live-feed section ({@link _refreshRoadmapFeedInBackground}), so
+   * {@link renderSprintWaveBoard} reuses that SAME cache rather than the
+   * board staying empty until `server.js` is separately updated.
+   * @param {object} feedDoc - `lib/roadmap-feed.js`'s `tc.roadmap-feed/v1` document.
+   * @returns {object} dispatch-shaped map, `{}` when the feed has no
+   *   still-open release with any issues to show.
+   */
+  function _fallbackDispatchFromFeed(feedDoc) {
+    const releases = Array.isArray(feedDoc && feedDoc.releases) ? feedDoc.releases : [];
+    const active = releases.find((r) => r && r.state !== 'closed') || null;
+    const issues = active && Array.isArray(active.issues) ? active.issues : [];
+    const dispatch = {};
+    for (const issue of issues) {
+      if (!issue || issue.number == null) continue;
+      dispatch[`gh-${issue.number}`] = {
+        stage: _FEED_STATE_TO_STAGE[issue.state] || 'unassigned',
+        laneName: null, openPrNumber: null, prUrl: null,
+        pill: { code: issue.state, label: issue.label }
+      };
+    }
+    return dispatch;
+  }
+
   /**
    * Render the sprint wave board: one column per dispatch stage, each
    * holding the cars `lib/native-sprint-tracker.js#syncWaveDispatchState`
    * placed there, then the car progress matrix with each car's six gates
-   * (#3088; see {@link carGates}).
+   * (#3088; see {@link carGates}). #3749 follow-up: an empty `data.dispatch`
+   * falls back to {@link _fallbackDispatchFromFeed} when the live roadmap
+   * feed is already cached -- a COLD call (nothing fetched yet on this page
+   * load) still renders the same empty board as before, exactly as it did
+   * before this fallback existed; the next render this page makes (a tab
+   * revisit, a periodic poll) picks it up once the background fetch this
+   * call kicks off has resolved.
    * @param {{innerHTML?: string}|null} container - A DOM element to write
    *   into, or `null`/omit to only get the HTML string back.
    * @param {{waves?: string[][], dispatch?: Object<string, {stage: string, laneName?: (string|null),
@@ -372,7 +427,11 @@
    * @returns {string} The rendered HTML.
    */
   function renderSprintWaveBoard(container, data) {
-    const dispatch = (data && data.dispatch) || {};
+    let dispatch = (data && data.dispatch) || {};
+    if (!Object.keys(dispatch).length && _roadmapFeedCache && _roadmapFeedCache.doc) {
+      const fallback = _fallbackDispatchFromFeed(_roadmapFeedCache.doc);
+      if (Object.keys(fallback).length) dispatch = fallback;
+    }
     const rows = Object.keys(dispatch).map((carId) => Object.assign({ carId }, dispatch[carId]));
     const columns = STAGE_ORDER.map((stage) => {
       const rowsInStage = rows.filter((row) => row.stage === stage);
@@ -412,7 +471,12 @@
     // on (#3667) is untouched. Fire-and-forget, same as that function; see
     // {@link _refreshRoadmapFeedInBackground}.
     _refreshRoadmapFeedInBackground();
-    const html = `<div class="sprint-wave-board">${columns}</div>${_gateMatrix(data)}${_roadmapRenderLiveFeedSection()}`;
+    // #3749 follow-up: the gate matrix reads the SAME (possibly fallback)
+    // `dispatch` the columns above just used, not the raw `data.dispatch`,
+    // so a fallback car shows there too -- `data.waves` is left exactly as
+    // the caller supplied it (the synthetic GH cars belong to no wave).
+    const html = `<div class="sprint-wave-board">${columns}</div>`
+      + `${_gateMatrix({ ...(data || {}), dispatch })}${_roadmapRenderLiveFeedSection()}`;
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;
   }

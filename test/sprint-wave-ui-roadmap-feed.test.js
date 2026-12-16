@@ -272,6 +272,53 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
       assert.ok(html.includes('v1.0.0'));
     });
 
+    it('populates the Kanban board from the live feed once it resolves, when dispatch is empty (#3749 follow-up)', async () => {
+      const multiIssueFeed = {
+        ...FEED_DOC,
+        releases: [{
+          version: 'v6.9.0', title: 'v6.9.0: Active', milestoneNumber: 1, state: 'open', dueOn: null, url: null,
+          issues: [
+            { number: 10, title: 'not started yet', url: 'u10', state: 'open', label: 'Not started' },
+            { number: 11, title: 'under review', url: 'u11', state: 'in-review', label: 'In review' },
+            { number: 12, title: 'blocked', url: 'u12', state: 'blocked', label: 'Blocked' }
+          ],
+          pillCounts: { closed: 0, dropped: 0, blocked: 1, 'in-review': 1, deployed: 0, 'in-progress': 0, open: 1 }
+        }]
+      };
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      // Cold first render: no regression -- stays the exact empty board it
+      // was before this fallback existed, since nothing is cached yet.
+      const coldHtml = ui.renderSprintWaveBoard(null, { dispatch: {} });
+      assert.ok(!coldHtml.includes('data-car-id="gh-10"'), 'a cold render with nothing cached must not fabricate cars');
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: multiIssueFeed }) });
+      await flush();
+      // A later render (a tab revisit, a periodic poll) now finds the
+      // cached feed and falls back to its soonest open release's issues.
+      const html = ui.renderSprintWaveBoard(null, { dispatch: {} });
+      assert.ok(html.includes('data-car-id="gh-10"') && html.includes('data-car-id="gh-11"') && html.includes('data-car-id="gh-12"'));
+      // Each lands in the Kanban column its live state maps to.
+      assert.ok(html.indexOf('data-stage="unassigned"') < html.indexOf('data-car-id="gh-10"'));
+      assert.ok(html.indexOf('data-stage="in-review"') < html.indexOf('data-car-id="gh-11"'));
+      assert.ok(html.indexOf('data-stage="blocked"') < html.indexOf('data-car-id="gh-12"'));
+      // The gate matrix below the Kanban board reads the same fallback.
+      assert.ok(html.includes('sprint-gate-matrix'));
+      assert.ok(html.includes('<th scope="row" class="sprint-gate-car">gh-10</th>'));
+    });
+
+    it('a real (non-empty) dispatch is never overridden by the feed fallback', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderSprintWaveBoard(null, { dispatch: {} });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+      await flush();
+      const html = ui.renderSprintWaveBoard(null, { dispatch: { 'V1-W1-C': { stage: 'claimed' } } });
+      assert.ok(html.includes('data-car-id="V1-W1-C"'));
+      assert.ok(!html.includes('data-car-id="gh-5"'), 'a real dispatch must never be replaced by the live-feed fallback');
+    });
+
     it('never throws and leaves the loading placeholder untouched when the fetch rejects', async () => {
       // eslint-disable-next-line global-require
       const ui = require('../public/sprint-wave-ui.js');
