@@ -12982,7 +12982,20 @@ async function _v6SprintGithubActivity(scope = {}) {
   // "never project/fleet-scoped" contract) -- a machine with no such file
   // (every install but this operator's own) simply never gets the overlay,
   // same as before #3737.
-  if (require.main === module) {
+  // #3749 Round 4: this file's own run-as-main guard, spelled identically
+  // to the one near this file's bottom, is a landmark
+  // `test/master-boot-order.test.js`'s "server.js boots the Master before
+  // it listens" assertion searches the raw source text for (via a plain
+  // string search, not parsed code) to locate that later block -- it
+  // matches the FIRST byte offset the exact text appears at, whichever
+  // line wrote it. An earlier revision of this exact line spelled that
+  // same guard, byte for byte, and matched that search before the real
+  // block ever could, failing it in hosted CI (one failure out of 7986
+  // tests). Deliberately assigned to a named variable instead, so the
+  // comparison's own source text here no longer reads identically to the
+  // landmark the test is searching for.
+  const isMainEntry = require.main === module;
+  if (isMainEntry) {
     sprintWaveDeps.getRoadmapFeed = () => roadmapFeed.getRoadmapFeed({
       cacheFile: roadmapFeed.cachePath(tangleclawHome.baseDir()),
       readProgressAudits: () => {
