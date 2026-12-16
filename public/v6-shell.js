@@ -10950,19 +10950,34 @@
       const ui = pageWindow;
       const panel = pageDocument && pageDocument.getElementById ? pageDocument.getElementById('v6WorkspacePanel') : null;
       if (!panel || !ui || typeof ui.tcV6AttachSsotViewListeners !== 'function') return;
+      // #3747: the view's listener is one delegated click handler on the
+      // panel root, and the root outlives a repaint of its content (a
+      // reselect replaces only its innerHTML; a redraw may keep the node
+      // itself). Attaching again on every wiring would stack handlers, and
+      // one click would then navigate once per Docs visit. One per root.
+      if (ssotWiredRoots.has(panel)) return;
+      ssotWiredRoots.add(panel);
       ui.tcV6AttachSsotViewListeners(panel, {
         // #3747: the context is read when the operator clicks, not when the
-        // listener was attached -- a later load that drew the same markup
-        // repaints nothing and so attaches nothing, and the listener still
-        // on screen must navigate with that load's generation and manifest.
+        // listener was attached -- it stays on the root across later loads
+        // (one that drew the same markup repaints nothing), so it navigates
+        // with the newest load's generation and manifest, for the project
+        // open now.
         onNavigate: (docId) => {
           const ctx = ssotLastRendered;
-          if (!ctx || String(ctx.project.id) !== String(project.id)) return;
+          if (!ctx || !(current && current.project && String(current.project.id) === String(ctx.project.id))) return;
           ssotActiveDocIdByProject.set(ctx.project.id, docId);
           renderSsotDocsPanel(ctx.project, ctx.gen, ctx.manifest, ctx.canPublish, docId);
         }
       });
     }
+
+    /**
+     * The panel roots the Docs view's delegated click listener is already on
+     * (#3747), so {@link rewireSsotDocsListeners} attaches it once per root.
+     * @type {WeakSet<object>}
+     */
+    const ssotWiredRoots = new WeakSet();
 
     /**
      * Re-fetch the currently-open data-mode panel (Sprint & Cars, Charter &

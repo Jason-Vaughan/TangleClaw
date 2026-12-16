@@ -20,6 +20,7 @@ const tracker = require('../lib/native-sprint-tracker');
 
 const SHELL_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
 const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'sprint-wave-ui.js'), 'utf8');
+const SSOT_VIEW_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-ssot-charter-view.js'), 'utf8');
 
 /**
  * Load a browser module into a fresh sandbox.
@@ -375,8 +376,9 @@ describe('deep links and the scoped read, through a real shell and controller (#
   /**
    * A shell wired to a live controller as public/ui.js wires them, on `hash`.
    * @param {string} hash
-   * @param {{ui?: boolean, pageDocument?: boolean, globals?: object, api?: function(string): *, onRegister?: function(object, object, function(object): void): void}} [opts] -
-   *   `ui` loads the real sprint UI first; `pageDocument` hands the controller the page's document;
+   * @param {{ui?: boolean, ssotView?: boolean, pageDocument?: boolean, globals?: object, api?: function(string): *, onRegister?: function(object, object, function(object): void): void}} [opts] -
+   *   `ui` loads the real sprint UI first; `ssotView` the real SSOT view script;
+   *   `pageDocument` hands the controller the page's document;
    *   `globals` are set on the page's window before anything runs;
    *   `api` answers a url first (undefined falls through);
    *   `onRegister` sees each element the parse registers by id, with the shell root and the
@@ -387,6 +389,7 @@ describe('deep links and the scoped read, through a real shell and controller (#
     const o = opts || {};
     const G = load(SHELL_SRC);
     if (o.ui) vm.runInContext(UI_SRC, G);
+    if (o.ssotView) vm.runInContext(SSOT_VIEW_SRC, G);
     if (o.globals) Object.assign(G, o.globals);
     const { doc } = makeDocument([]);
     const root = doc.createElement('div');
@@ -730,6 +733,50 @@ describe('deep links and the scoped read, through a real shell and controller (#
     attached[attached.length - 1].onNavigate('b');
     await m.settle();
     assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /doc b/, 'clicking another document opens it');
+  });
+
+  it('one click on the Docs index navigates once, however often Docs was reselected or redrawn first (#3747)', async () => {
+    const seen = { panels: [] };
+    const cards = panelCards(seen);
+    const m = await mount('#/projects/tc-lane?tab=docs', {
+      pageDocument: true,
+      ssotView: true,
+      api: (url) => {
+        if (/\/api\/v6\/projects\/\d+\/ssot-docs$/.test(url)) {
+          return { manifest: { version: 1, revision: 0, documents: [{ id: 'a', title: 'A', kind: 'markdown' }, { id: 'b', title: 'B', kind: 'markdown' }] }, warnings: [], canPublish: false };
+        }
+        const doc = /\/ssot-docs\/(\w+)$/.exec(url);
+        return doc ? { doc: { id: doc[1] }, bodyHtml: `<p>body ${doc[1]}</p>` } : undefined;
+      },
+      onRegister: (el, root, register) => {
+        cards(el, root, register);
+        if (el.id !== 'v6WorkspacePanel') return;
+        // Keep the real view script's click listeners, so a click can be
+        // dispatched to them as the browser would: every listener on the root.
+        el.clickListeners = [];
+        const add = el.addEventListener;
+        el.addEventListener = (type, fn) => { if (type === 'click') el.clickListeners.push(fn); add(type, fn); };
+      }
+    });
+    m.shell.setWorkspaceMode('docs');
+    await m.settle();
+    // Docs reselected again and again, and the shell redrawn in between.
+    for (let i = 0; i < 3; i += 1) {
+      m.shell.setWorkspaceMode('docs');
+      await m.settle();
+      m.shell.setTemplates([]);
+      await m.settle();
+    }
+    const panel = m.doc.getElementById('v6WorkspacePanel');
+    assert.equal(panel.clickListeners.length, 1, 'one delegated listener on the root');
+    const reads = () => m.calls.filter((u) => /\/ssot-docs\/b$/.test(u)).length;
+    // One real click on the index link for document b, bubbling to the root.
+    const link = { getAttribute: (name) => (name === 'data-ssot-doc' ? 'b' : null) };
+    const event = { type: 'click', target: { closest: (sel) => (sel === '.v6-ssot-index-link' ? link : null) } };
+    panel.clickListeners.forEach((fn) => fn(event));
+    await m.settle();
+    assert.equal(reads(), 1, 'exactly one read of the document clicked');
+    assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /body b/, 'and it is drawn');
   });
 
   it('setWorkspacePanel skips a repaint of the markup already shown, and says whether it painted (#3747)', async () => {
