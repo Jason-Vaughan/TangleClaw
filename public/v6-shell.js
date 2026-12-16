@@ -10846,7 +10846,14 @@
         sh.setWorkspacePanel('docs', '<p class="v6-workspace-empty">Open a project to see its documents.</p>');
         return;
       }
-      sh.setWorkspacePanel('docs', (pageWindow && pageWindow.tcV6RenderSsotLoadingMarkup && pageWindow.tcV6RenderSsotLoadingMarkup()) || 'Loading…');
+      // #3747: a reload of this project's already-drawn Docs keeps what is
+      // on screen while it reads, rather than painting "Loading…" over it:
+      // an unchanged answer then repaints nothing, and a changed one keeps
+      // the open cards and scroll. Only a first draw, or another project's,
+      // shows the loading state.
+      if (!(ssotLastRendered && String(ssotLastRendered.project.id) === String(project.id))) {
+        sh.setWorkspacePanel('docs', (pageWindow && pageWindow.tcV6RenderSsotLoadingMarkup && pageWindow.tcV6RenderSsotLoadingMarkup()) || 'Loading…');
+      }
       const manifestData = await api(`/api/v6/projects/${encodeURIComponent(project.id)}/ssot-docs`);
       const manifestErr = manifestData ? null : (api.lastError || 'This project\'s documents could not be loaded.');
       if (gen !== workspacePanelGenByMode.get('docs')) return;
@@ -10938,15 +10945,21 @@
      */
     function rewireSsotDocsListeners(mode) {
       if (mode !== 'docs' || !ssotLastRendered) return;
-      const { project, gen, manifest, canPublish } = ssotLastRendered;
+      const { project } = ssotLastRendered;
       if (!(current && current.project && String(current.project.id) === String(project.id))) return;
       const ui = pageWindow;
       const panel = pageDocument && pageDocument.getElementById ? pageDocument.getElementById('v6WorkspacePanel') : null;
       if (!panel || !ui || typeof ui.tcV6AttachSsotViewListeners !== 'function') return;
       ui.tcV6AttachSsotViewListeners(panel, {
+        // #3747: the context is read when the operator clicks, not when the
+        // listener was attached -- a later load that drew the same markup
+        // repaints nothing and so attaches nothing, and the listener still
+        // on screen must navigate with that load's generation and manifest.
         onNavigate: (docId) => {
-          ssotActiveDocIdByProject.set(project.id, docId);
-          renderSsotDocsPanel(project, gen, manifest, canPublish, docId);
+          const ctx = ssotLastRendered;
+          if (!ctx || String(ctx.project.id) !== String(project.id)) return;
+          ssotActiveDocIdByProject.set(ctx.project.id, docId);
+          renderSsotDocsPanel(ctx.project, ctx.gen, ctx.manifest, ctx.canPublish, docId);
         }
       });
     }
@@ -12650,6 +12663,9 @@
     // is hidden. A repaint of the same mode on the same route keeps the
     // operator's open cards and scroll; one with identical markup is skipped.
     let paintedPanel = null;
+    // #3747: true only inside the render() that carried the live panel node
+    // across its redraw, so wireControls() leaves that node's wiring alone.
+    let panelKeptThisRender = false;
 
     /** @param {string} mode @returns {string} A data mode's whole panel, train controls included. */
     function panelMarkupNow(mode) {
@@ -13117,7 +13133,9 @@
     function wireControls() {
       wireEllipsisLoaders();
       wireWorkspaceModes();
-      if (workspaceVisibility(workspaceMode, Boolean(detail && detail.kind === 'conversation')).panel) wireWorkspacePanel(workspaceMode);
+      // #3747: a panel node render() carried across the redraw keeps the
+      // listeners it already has; wiring it again would double them.
+      if (!panelKeptThisRender && workspaceVisibility(workspaceMode, Boolean(detail && detail.kind === 'conversation')).panel) wireWorkspacePanel(workspaceMode);
       const skipLink = doc.getElementById('v6ShellSkipLink');
       if (skipLink) {
         // PRR-B R1 HOLD (Ruling A579-PR3015-R1-HOLD-RECONCILED): a plain
@@ -16304,12 +16322,17 @@
       // #3699: the live Interactive CLI terminal must survive this redraw.
       parkHoodTerminal();
       // #3747: a background poll redraws the whole shell, the open data tab
-      // included. Redrawing that tab on its own route keeps which of its
-      // cards the operator opened or closed, and how far they had scrolled.
+      // included. When that tab, on its own route, would draw exactly what it
+      // already shows, its live node is carried across the redraw untouched
+      // (open cards, scroll, focus, listeners, TangleLens and all) instead of
+      // being rebuilt. Otherwise a redraw of the same tab on the same route
+      // keeps which cards were open or closed, and the scroll.
       const panelHtml = shown.panel ? panelMarkupNow(workspaceMode) : '';
-      const panelState = shown.panel && paintedPanel && paintedPanel.mode === workspaceMode && paintedPanel.routeKey === lastModeRouteKey
-        ? captureWorkspacePanelState(doc.getElementById('v6WorkspacePanel'), doc.getElementById('v6ShellMain'))
-        : null;
+      const oldPanel = doc.getElementById('v6WorkspacePanel');
+      const sameView = Boolean(shown.panel && paintedPanel && paintedPanel.mode === workspaceMode && paintedPanel.routeKey === lastModeRouteKey);
+      const panelState = sameView ? captureWorkspacePanelState(oldPanel, doc.getElementById('v6ShellMain')) : null;
+      const keepPanel = sameView && paintedPanel.html === panelHtml && oldPanel && typeof oldPanel.replaceWith === 'function'
+        ? oldPanel : null;
       root.innerHTML = `
         <a id="v6ShellSkipLink" class="v6-shell-skip-link" href="#v6ShellMain">Skip to main content</a>
         <button type="button" id="v6ShellDrawerToggle" class="btn btn-secondary btn-small v6-shell-drawer-toggle"
@@ -16387,19 +16410,29 @@
           })}</div>
           <div id="v6ShellAttestation"${shown.attestation ? '' : ' hidden'}>${modelAttestationMarkup(attestation)}</div>
           <section id="v6WorkspacePanel" class="v6-workspace-panel" role="tabpanel"
-            aria-labelledby="v6WorkspaceMode-${shown.panel ? workspaceMode : 'sprint'}"${shown.panel ? '' : ' hidden'}>${panelHtml}</section>
+            aria-labelledby="v6WorkspaceMode-${shown.panel ? workspaceMode : 'sprint'}"${shown.panel ? '' : ' hidden'}>${keepPanel ? '' : panelHtml}</section>
         </main>
         ${watermarkFooterMarkup(showWatermark, telemetry, usageMarkupNow())}
         ${memberActionsLayer.join('')}
       `;
       paintedPanel = shown.panel ? { mode: workspaceMode, routeKey: lastModeRouteKey, html: panelHtml } : null;
-      // Before anything reads layout: the restored cards make the view as
-      // tall as it was, so the scroll restored below is not cut short.
-      restoreWorkspacePanelDetails(doc.getElementById('v6WorkspacePanel'), panelState);
+      // The fresh, empty section stands in only until the kept node replaces
+      // it; it is already wired, so this redraw does not wire it again.
+      panelKeptThisRender = false;
+      if (keepPanel) {
+        const fresh = doc.getElementById('v6WorkspacePanel');
+        if (fresh && fresh !== keepPanel) fresh.replaceWith(keepPanel);
+        panelKeptThisRender = true;
+      } else {
+        // Before anything reads layout: the restored cards make the view as
+        // tall as it was, so the scroll restored below is not cut short.
+        restoreWorkspacePanelDetails(doc.getElementById('v6WorkspacePanel'), panelState);
+      }
       const shownChat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
       paintedQuestions = chatQuestionInner(questionsNow());
       paintedMedusa = medusaIndicatorMarkup(shownChat && shownChat.medusa);
       wireControls();
+      panelKeptThisRender = false;
       syncHoodTerminal();
       restoreViewState(saved);
       if (typeof options.onRender === 'function') options.onRender(currentRoute);

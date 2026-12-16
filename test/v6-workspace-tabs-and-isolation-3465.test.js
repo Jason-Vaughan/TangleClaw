@@ -375,21 +375,24 @@ describe('deep links and the scoped read, through a real shell and controller (#
   /**
    * A shell wired to a live controller as public/ui.js wires them, on `hash`.
    * @param {string} hash
-   * @param {{ui?: boolean, pageDocument?: boolean, api?: function(string): *, onRegister?: function(object, object): void}} [opts] -
+   * @param {{ui?: boolean, pageDocument?: boolean, globals?: object, api?: function(string): *, onRegister?: function(object, object, function(object): void): void}} [opts] -
    *   `ui` loads the real sprint UI first; `pageDocument` hands the controller the page's document;
+   *   `globals` are set on the page's window before anything runs;
    *   `api` answers a url first (undefined falls through);
-   *   `onRegister` sees each element the parse registers by id, with the shell root (#3747).
+   *   `onRegister` sees each element the parse registers by id, with the shell root and the
+   *   document's own register (#3747).
    * @returns {Promise<object>}
    */
   async function mount(hash, opts) {
     const o = opts || {};
     const G = load(SHELL_SRC);
     if (o.ui) vm.runInContext(UI_SRC, G);
+    if (o.globals) Object.assign(G, o.globals);
     const { doc } = makeDocument([]);
     const root = doc.createElement('div');
     if (typeof o.onRegister === 'function') {
       const register = doc._register;
-      doc._register = (el) => { o.onRegister(el, root); register(el); };
+      doc._register = (el) => { o.onRegister(el, root, register); register(el); };
     }
     withIdParsingInnerHTML(root, doc);
     doc.body.appendChild(root);
@@ -472,10 +475,15 @@ describe('deep links and the scoped read, through a real shell and controller (#
    * mini DOM parses ids only, so each `#v6WorkspacePanel` the shell paints
    * is given the cards its own markup holds (#3747). A card object lives as
    * long as the markup it came from, as a DOM node lives until replaced.
+   * Each panel also gets the browser's `replaceWith` unless `replaceable` is
+   * false: the node put in its place becomes the one its id finds, as it
+   * would in a browser document.
    * @param {{panels: Array<object>}} seen - Collects every panel painted, newest last.
-   * @returns {function(object, object): void} An onRegister hook for {@link mount}.
+   * @param {{replaceable?: boolean}} [opts]
+   * @returns {function(object, object, function(object): void): void} An onRegister hook for {@link mount}.
    */
-  function panelCards(seen) {
+  function panelCards(seen, opts) {
+    const replaceable = !opts || opts.replaceable !== false;
     const cardsOf = (markup) => [...markup.matchAll(/<details([^>]*)>\s*<summary>([^<]*)</g)].map(([, attrs, summary]) => ({
       id: '',
       open: /\sopen(?=[\s>]|$)/.test(attrs),
@@ -485,17 +493,19 @@ describe('deep links and the scoped read, through a real shell and controller (#
       },
       querySelector: (sel) => (sel === 'summary' ? { textContent: summary } : null)
     }));
-    return (el, root) => {
+    return (el, root, register) => {
       if (el.id !== 'v6WorkspacePanel') return;
+      if (replaceable) el.replaceWith = (other) => { register(other); };
       const html = root.innerHTML;
       const start = html.indexOf('id="v6WorkspacePanel"');
       let raw = start === -1 ? '' : html.slice(start, html.indexOf('</main>', start));
       let cards = null;
       let writes = 0;
+      el.painted = [];
       Object.defineProperty(el, 'innerHTML', {
         configurable: true,
         get: () => raw,
-        set: (v) => { raw = String(v); cards = null; writes += 1; }
+        set: (v) => { raw = String(v); cards = null; writes += 1; el.painted.push(raw); }
       });
       el.querySelectorAll = (sel) => (sel === 'details' ? (cards || (cards = cardsOf(raw))) : []);
       el.writes = () => writes;
@@ -515,12 +525,12 @@ describe('deep links and the scoped read, through a real shell and controller (#
    * @param {function(): object} read
    * @returns {Promise<object>}
    */
-  async function mountRoadmap(read) {
+  async function mountRoadmap(read, opts) {
     const seen = { panels: [] };
     const m = await mount('#/projects/tc-lane?tab=roadmap', {
       ui: true,
       api: (url) => (url.startsWith('/api/sprint-waves') ? read() : undefined),
-      onRegister: panelCards(seen)
+      onRegister: panelCards(seen, opts)
     });
     m.shell.setWorkspaceMode('roadmap');
     await m.settle();
@@ -537,14 +547,22 @@ describe('deep links and the scoped read, through a real shell and controller (#
     assert.deepEqual(order, ['v6.8.14', 'v6.8.10', 'v6.8.9']);
   });
 
-  it('an open Roadmap card, a closed one and the scroll survive repeated background redraws (#3747)', async () => {
-    const m = await mountRoadmap(() => roadmapRead([{ version: 'v6.8.13', carCount: 1 }, { version: 'v6.8.14', carCount: 3 }]));
+  /**
+   * Open one card, close another, scroll, then redraw the whole shell three
+   * times over (bare redraws and refreshes) without the roadmap changing.
+   * @param {{replaceable?: boolean}} [opts]
+   * @returns {Promise<object>} The mount, plus the panel and view nodes from before.
+   */
+  async function redrawRoadmapUnchanged(opts) {
+    const m = await mountRoadmap(() => roadmapRead([{ version: 'v6.8.13', carCount: 1 }, { version: 'v6.8.14', carCount: 3 }]), opts);
     assert.equal(m.card('v6.8.14').open, false, 'a shipped release starts closed');
     assert.equal(m.card('v6.8.15').open, true, 'the active release starts open');
     m.card('v6.8.14').open = true;
     m.card('v6.8.15').open = false;
     m.doc.getElementById('v6ShellMain').scrollTop = 640;
     const first = m.doc.getElementById('v6WorkspacePanel');
+    const firstMain = m.doc.getElementById('v6ShellMain');
+    const writes = first.writes();
     for (let cycle = 0; cycle < 3; cycle += 1) {
       // A bare full redraw, as a background poll tick does, with no re-read...
       m.shell.setTemplates([]);
@@ -552,11 +570,26 @@ describe('deep links and the scoped read, through a real shell and controller (#
       await m.live.refresh();
       await m.settle();
     }
-    assert.notEqual(m.doc.getElementById('v6WorkspacePanel'), first, 'the shell really was redrawn');
+    assert.notEqual(m.doc.getElementById('v6ShellMain'), firstMain, 'the shell really was redrawn');
     assert.equal(m.card('v6.8.14').open, true, 'the card the operator opened is still open');
     assert.equal(m.card('v6.8.15').open, false, 'the card the operator closed is still closed');
     assert.equal(m.card('v6.8.13').open, false, 'an untouched card keeps its own state');
     assert.equal(m.doc.getElementById('v6ShellMain').scrollTop, 640, 'the view keeps its scroll');
+    return Object.assign(m, { first, writes });
+  }
+
+  it('unrelated background redraws keep the live Roadmap panel node itself, with its open cards and scroll (#3747)', async () => {
+    const m = await redrawRoadmapUnchanged();
+    const panel = m.doc.getElementById('v6WorkspacePanel');
+    assert.equal(panel, m.first, 'the same #v6WorkspacePanel node, never rebuilt');
+    assert.equal(panel.writes(), m.writes, 'its content was never rewritten');
+    const after = m.seen.panels.slice(m.seen.panels.indexOf(m.first) + 1);
+    assert.equal(after.filter((p) => p.writes() > 0).length, 0, 'no panel drawn after it was ever painted into');
+  });
+
+  it('where the node cannot be carried across, a rebuilt panel still keeps the open cards and scroll (#3747)', async () => {
+    const m = await redrawRoadmapUnchanged({ replaceable: false });
+    assert.notEqual(m.doc.getElementById('v6WorkspacePanel'), m.first, 'rebuilt, without replaceWith');
   });
 
   it('a re-read that really changes the roadmap repaints it, keeping the open card and the scroll (#3747)', async () => {
@@ -565,12 +598,13 @@ describe('deep links and the scoped read, through a real shell and controller (#
     m.card('v6.8.14').open = true;
     m.doc.getElementById('v6ShellMain').scrollTop = 320;
     const reads = m.calls.filter((u) => u.startsWith('/api/sprint-waves?')).length;
-    const panelsBefore = m.seen.panels.length;
+    const totalWrites = () => m.seen.panels.reduce((n, p) => n + p.writes(), 0);
+    const writesBefore = totalWrites();
     shipped = [{ version: 'v6.8.12', carCount: 1 }, { version: 'v6.8.14', carCount: 4 }];
     await m.live.refresh();
     await m.settle();
     assert.ok(m.calls.filter((u) => u.startsWith('/api/sprint-waves?')).length > reads, 'the panel re-read the waves');
-    assert.ok(m.seen.panels.slice(panelsBefore).some((p) => p.writes() > 0), 'the changed read repainted the panel in place');
+    assert.ok(totalWrites() > writesBefore, 'the changed read repainted the panel in place');
     const html = m.doc.getElementById('v6WorkspacePanel').innerHTML;
     assert.match(html, /Released Versions[^]*data-version="v6\.8\.14"[^]*data-version="v6\.8\.12"/, 'the new release list is drawn, newest first');
     assert.equal(m.card('v6.8.14').open, true, 'the open card stayed open across the real change');
@@ -589,15 +623,20 @@ describe('deep links and the scoped read, through a real shell and controller (#
     assert.equal(m.card('v6.8.14').open, true, 'and after the re-read that choosing a tab fires');
   });
 
-  it('Kaizen\'s TangleLens is installed once on each paint of its own read, background redraws included (#3747)', async () => {
+  /**
+   * Open Kaizen, with each panel node counting the TangleLens inserts it gets.
+   * @param {{replaceable?: boolean}} [opts]
+   * @returns {Promise<object>}
+   */
+  async function mountKaizen(opts) {
     const seen = { panels: [] };
-    const cards = panelCards(seen);
+    const cards = panelCards(seen, opts);
     const section = { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} };
     const m = await mount('#/projects/tc-lane?tab=kaizen', {
       ui: true,
       pageDocument: true,
-      onRegister: (el, root) => {
-        cards(el, root);
+      onRegister: (el, root, register) => {
+        cards(el, root, register);
         if (el.id !== 'v6WorkspacePanel') return;
         // A stand-in for the browser's insertAdjacentHTML: the lens is part
         // of this node until its content is replaced.
@@ -616,13 +655,29 @@ describe('deep links and the scoped read, through a real shell and controller (#
     });
     m.shell.setWorkspaceMode('kaizen');
     await m.settle();
+    const first = m.doc.getElementById('v6WorkspacePanel');
     const reads = m.calls.filter((u) => u.startsWith('/api/sprint-reports/current')).length;
     // Bare full redraws, as background poll ticks do: nothing is re-read.
     m.shell.setTemplates([]);
     m.shell.setTemplates([]);
     await m.settle();
     assert.equal(m.calls.filter((u) => u.startsWith('/api/sprint-reports/current')).length, reads, 'no re-read happened');
+    return Object.assign(m, { seen, first });
+  }
+
+  it('Kaizen\'s TangleLens stays on the live panel node across background redraws, installed once (#3747)', async () => {
+    const m = await mountKaizen();
     const panel = m.doc.getElementById('v6WorkspacePanel');
+    assert.equal(panel, m.first, 'the same node');
+    assert.equal(panel.lensInserts, 1, 'carrying its one TangleLens');
+    assert.equal(panel.lensMax, 1, 'never installed twice');
+  });
+
+  it('Kaizen\'s TangleLens is installed once on each paint of its own read, a rebuilt panel included (#3747)', async () => {
+    const m = await mountKaizen({ replaceable: false });
+    const seen = m.seen;
+    const panel = m.doc.getElementById('v6WorkspacePanel');
+    assert.notEqual(panel, m.first, 'rebuilt, without replaceWith');
     assert.equal(panel.lensInserts, 1, 'the panel on screen carries TangleLens once');
     assert.ok(seen.panels.every((p) => (p.lensMax || 0) <= 1), 'never twice on one paint');
     assert.ok(seen.panels.filter((p) => p.lensMax === 1).length >= 2, 'reinstalled after a background redraw');
@@ -630,6 +685,51 @@ describe('deep links and the scoped read, through a real shell and controller (#
     assert.equal(m.shell.setWorkspacePanel('kaizen', '<p class="v6-workspace-empty">Something else.</p>'), true);
     assert.equal(panel.lensInserts, 0, 'no TangleLens on other content');
     assert.equal(panel.querySelector('.v6-tanglelens'), null);
+  });
+
+  it('reloading or reselecting Docs keeps the drawn document on screen, its cards and scroll, and navigation still works (#3747)', async () => {
+    const seen = { panels: [] };
+    const attached = [];
+    const m = await mount('#/projects/tc-lane?tab=docs', {
+      pageDocument: true,
+      globals: {
+        // Stand-ins for the dynamically loaded SSOT view: a document is one card and its id.
+        tcV6MountSsotView: (d, ctx) => `<details id="v6SsotCard-${ctx.activeDocumentId}"><summary>Section</summary></details><p>doc ${ctx.activeDocumentId}</p>`,
+        tcV6AttachSsotViewListeners: (panel, listenerOpts) => { attached.push(listenerOpts); }
+      },
+      api: (url) => {
+        if (/\/api\/v6\/projects\/\d+\/ssot-docs$/.test(url)) {
+          return { manifest: { version: 1, revision: 0, documents: [{ id: 'a', title: 'A', kind: 'markdown' }, { id: 'b', title: 'B', kind: 'markdown' }] }, warnings: [], canPublish: false };
+        }
+        const doc = /\/ssot-docs\/(\w+)$/.exec(url);
+        return doc ? { doc: { id: doc[1] }, bodyHtml: `<p>${doc[1]}</p>` } : undefined;
+      },
+      onRegister: panelCards(seen)
+    });
+    m.shell.setWorkspaceMode('docs');
+    await m.settle();
+    const panel = m.doc.getElementById('v6WorkspacePanel');
+    assert.match(panel.innerHTML, /doc a/, 'the first document is drawn');
+    panel.querySelectorAll('details')[0].open = true;
+    m.doc.getElementById('v6ShellMain').scrollTop = 480;
+    const painted = panel.painted.length;
+    // A reload (refresh re-reads the open tab) and a reselect of the same tab.
+    await m.live.refresh();
+    await m.settle();
+    m.shell.setWorkspaceMode('docs');
+    await m.settle();
+    const now = m.doc.getElementById('v6WorkspacePanel');
+    assert.equal(now, panel, 'the same Docs node is on screen');
+    const later = now.painted.slice(painted);
+    assert.ok(later.every((h) => !/Loading/.test(h)), `never painted "Loading" over it: ${later.join(' | ')}`);
+    assert.ok(later.every((h) => /doc a/.test(h)), 'only ever the same document');
+    assert.equal(now.querySelectorAll('details')[0].open, true, 'the open card stayed open');
+    assert.equal(m.doc.getElementById('v6ShellMain').scrollTop, 480, 'the scroll stayed');
+    // The listener on screen still navigates, with the newest load's context.
+    assert.ok(attached.length, 'navigation listeners were attached');
+    attached[attached.length - 1].onNavigate('b');
+    await m.settle();
+    assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /doc b/, 'clicking another document opens it');
   });
 
   it('setWorkspacePanel skips a repaint of the markup already shown, and says whether it painted (#3747)', async () => {
