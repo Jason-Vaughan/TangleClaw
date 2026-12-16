@@ -12849,6 +12849,8 @@ async function _v6SprintGithubActivity(scope = {}) {
 {
   const nativeSprintTracker = require('./lib/native-sprint-tracker');
   const { createSprintWaveRouter } = require('./lib/routes/sprint-wave-routes');
+  const roadmapFeed = require('./lib/roadmap-feed');
+  const tangleclawHome = require('./lib/tangleclaw-home');
   const waveRuns = () => new c3Waves.SqliteSchedulerStore(v6Db()).read().runs;
   const sprintWaveDeps = {
     // #3325: `resolveScope` is the one dep every scoped call below is fed
@@ -12957,6 +12959,51 @@ async function _v6SprintGithubActivity(scope = {}) {
     // wired only when this machine can actually reach the shared
     // `sprint-reports/` checkout a version's report would live under.
     sprintWaveDeps.getSprintReportHtml = (version, scope) => _v6LoadSprintReportHtml(version, scope);
+  }
+  // #3737/#3749 (Arc A6815-G0-R3 ACCEPT; PRR-B Round 2/3 on PR #3751): the
+  // real, repo-wide live roadmap feed -- `GET /api/roadmap-feed` already
+  // runs this exact default unwired (lib/routes/sprint-wave-routes.js
+  // #handleGetRoadmapFeed's own fallback), and wiring it here too is what
+  // lets `GET /api/sprint-waves`' own Sprint & Cars fallback
+  // (`_fallbackCarsFromFeed`) populate a non-empty `dispatch` for a
+  // fresh/public install with 0 `v6_wave_runs` rows. Gated on `require.main
+  // === module`, same signal `scripts/with-scratch-server.js` and a real
+  // `node server.js` on :3102 both satisfy (both run this file as the
+  // process entry point) and every one of this repo's own ~247 test files
+  // that `require('../server')` in-process never does (confirmed directly:
+  // PRR-B traced `test/server-listen-protocol.test.js`'s failure to this
+  // exact top-level mount block running -- with NO guard -- the instant
+  // `require('../server')` executes it, spawning a real `gh` subprocess
+  // with no network/auth in that container). Without this gate, EVERY
+  // test that merely requires this file -- not just the two that boot a
+  // real listener -- would do the same. `readProgressAudits` reuses the
+  // SAME cached `roadmap2-data.json` reader `_v6LoadRoadmapData` already
+  // uses (install-wide, never scope-dependent, matching this route's own
+  // "never project/fleet-scoped" contract) -- a machine with no such file
+  // (every install but this operator's own) simply never gets the overlay,
+  // same as before #3737.
+  // #3749 Round 4: this file's own run-as-main guard, spelled identically
+  // to the one near this file's bottom, is a landmark
+  // `test/master-boot-order.test.js`'s "server.js boots the Master before
+  // it listens" assertion searches the raw source text for (via a plain
+  // string search, not parsed code) to locate that later block -- it
+  // matches the FIRST byte offset the exact text appears at, whichever
+  // line wrote it. An earlier revision of this exact line spelled that
+  // same guard, byte for byte, and matched that search before the real
+  // block ever could, failing it in hosted CI (one failure out of 7986
+  // tests). Deliberately assigned to a named variable instead, so the
+  // comparison's own source text here no longer reads identically to the
+  // landmark the test is searching for.
+  const isMainEntry = require.main === module;
+  if (isMainEntry) {
+    sprintWaveDeps.getRoadmapFeed = () => roadmapFeed.getRoadmapFeed({
+      cacheFile: roadmapFeed.cachePath(tangleclawHome.baseDir()),
+      readProgressAudits: () => {
+        const roadmapPath = process.env.TANGLECLAW_ROADMAP2_DATA_PATH || ROADMAP2_DATA_DEFAULT_PATH;
+        const parsed = _v6ReadRoadmapCached(roadmapPath);
+        return parsed && Array.isArray(parsed.progress_audits) ? parsed.progress_audits : null;
+      }
+    });
   }
   const sprintWaves = createSprintWaveRouter(sprintWaveDeps);
   for (const endpoint of sprintWaves.endpoints) {

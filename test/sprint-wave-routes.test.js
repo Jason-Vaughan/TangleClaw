@@ -432,3 +432,137 @@ describe('sprint-wave-routes: GitHub activity fails closed on a named scope that
     assert.equal(json().code, 'NOT_CONFIGURED');
   });
 });
+
+describe('sprint-wave-routes: Sprint & Cars fallback board from the live roadmap feed (#3749)', () => {
+  const emptySprintData = { cars: [], lanes: [], pullRequests: [], waves: [] };
+  const feedDoc = {
+    schema: 'tc.roadmap-feed/v1',
+    releases: [
+      {
+        version: 'v6.8.13', title: 'v6.8.13: Shipped', state: 'closed', shipped: true,
+        issues: [{ number: 1, title: 'already done', url: 'u1', state: 'closed', label: 'Completed' }]
+      },
+      {
+        version: 'v6.9.0', title: 'v6.9.0: Active', state: 'open', shipped: false,
+        issues: [
+          { number: 10, title: 'not started yet', url: 'u10', state: 'open', label: 'Not started' },
+          { number: 11, title: 'under review', url: 'u11', state: 'in-review', label: 'In review' },
+          { number: 12, title: 'blocked on changes', url: 'u12', state: 'blocked', label: 'Blocked' }
+        ]
+      }
+    ]
+  };
+
+  /** Lets a fire-and-forget `Promise.resolve().then(...)` chain settle before the next assertion. */
+  function flush() {
+    return new Promise((resolve) => { setImmediate(resolve); });
+  }
+
+  it('leaves an empty dispatch/snapshot.cars exactly as before #3749 when getRoadmapFeed is not configured', async () => {
+    const router = createSprintWaveRouter({ getSprintData: async () => emptySprintData });
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    const body = json();
+    assert.deepEqual(body.dispatch, {});
+    assert.deepEqual(body.snapshot.cars, []);
+  });
+
+  it('a COLD request answers empty promptly (bounded by coldFeedTimeoutMs), never hanging the route, when the feed stalls (#3749, PRR-B Round 3)', async () => {
+    let resolveFeed;
+    const router = createSprintWaveRouter({
+      getSprintData: async () => emptySprintData,
+      getRoadmapFeed: () => new Promise((resolve) => { resolveFeed = resolve; }),
+      coldFeedTimeoutMs: 20
+    });
+    const { res, json } = fakeRes();
+    const started = Date.now();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    const elapsedMs = Date.now() - started;
+    assert.deepEqual(json().dispatch, {}, 'a stalled feed must answer empty, not hang the route');
+    assert.ok(elapsedMs < 500, `expected the bound (20ms) to be respected, took ${elapsedMs}ms`);
+    resolveFeed({ ok: true, doc: feedDoc }); // let the still-in-flight promise settle before this test ends
+    await flush();
+  });
+
+  it('the VERY FIRST request already populates the board once the eager warm-up (kicked off at router construction) has resolved (#3749, PRR-B Round 2)', async () => {
+    const router = createSprintWaveRouter({
+      getSprintData: async () => emptySprintData,
+      getRoadmapFeed: async () => ({ ok: true, doc: feedDoc })
+    });
+    // Real wall-clock time elapses between server boot (router construction,
+    // which kicks off the eager warm-up) and an operator's first real visit
+    // -- simulated here by letting the already-in-flight promise settle
+    // before the FIRST request this router ever answers.
+    await flush();
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    const body = json();
+    // Only the active (not-yet-shipped) release's issues become cars -- the already-shipped one does not.
+    assert.deepEqual(Object.keys(body.dispatch).sort(), ['gh-10', 'gh-11', 'gh-12']);
+    assert.equal(body.dispatch['gh-10'].stage, 'unassigned');
+    assert.equal(body.dispatch['gh-11'].stage, 'in-review');
+    assert.equal(body.dispatch['gh-12'].stage, 'blocked');
+    const carIds = body.snapshot.cars.map((c) => c.id);
+    assert.ok(carIds.includes('gh-10') && carIds.includes('gh-11') && carIds.includes('gh-12'));
+  });
+
+  it('the LITERAL very first request (zero elapsed time, zero flush) still populates via the bounded awaitWarm fallback (#3749, PRR-B Round 3)', async () => {
+    const router = createSprintWaveRouter({
+      getSprintData: async () => emptySprintData,
+      getRoadmapFeed: async () => ({ ok: true, doc: feedDoc })
+    });
+    // No await/flush at all between construction and this request -- proves
+    // the bounded awaitWarm path (not just a long-elapsed eager warm-up)
+    // is what makes the literal first request work when the real fetch
+    // happens to resolve quickly.
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    assert.deepEqual(Object.keys(json().dispatch).sort(), ['gh-10', 'gh-11', 'gh-12']);
+  });
+
+  it('real wave-run cars are never overridden by the feed, even once the eager warm-up has cached it', async () => {
+    // #3749 (PRR-B Round 2): the cache is warmed eagerly at router
+    // construction (so a real operator's first visit is often already
+    // warm) regardless of whether this router ends up having real cars --
+    // the fallback itself still only ever fires when `dispatch` is empty.
+    const router = createSprintWaveRouter({
+      getSprintData: async () => ({
+        cars: [{ id: 'V1-W1-C', version: '6.9.0', issues: [{ id: 1, state: 'open' }] }],
+        lanes: [], pullRequests: [], waves: []
+      }),
+      getRoadmapFeed: async () => ({ ok: true, doc: feedDoc })
+    });
+    await flush(); // let the eager warm-up resolve
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    assert.deepEqual(Object.keys(json().dispatch), ['V1-W1-C']);
+  });
+
+  it('leaves dispatch empty when the feed has no still-open release to fall back to', async () => {
+    const router = createSprintWaveRouter({
+      getSprintData: async () => emptySprintData,
+      getRoadmapFeed: async () => ({ ok: true, doc: { releases: [feedDoc.releases[0]] } }),
+      coldFeedTimeoutMs: 20
+    });
+    const { res: res1 } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res1);
+    await flush();
+    const { res: res2, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res2);
+    assert.deepEqual(json().dispatch, {});
+  });
+
+  it('leaves dispatch empty when the feed fetch itself failed', async () => {
+    const router = createSprintWaveRouter({
+      getSprintData: async () => emptySprintData,
+      getRoadmapFeed: async () => ({ ok: false, error: 'rate limited' }),
+      coldFeedTimeoutMs: 20
+    });
+    const { res: res1 } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res1);
+    await flush();
+    const { res: res2, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res2);
+    assert.deepEqual(json().dispatch, {});
+  });
+});

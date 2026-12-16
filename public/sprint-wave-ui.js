@@ -143,14 +143,33 @@
   /**
    * One issue's own live pill (#3631): a colored label naming its state in
    * words, never color alone -- `data-pill-state` carries the raw state key
-   * for a test or a stylesheet to key off.
+   * for a test or a stylesheet to key off. `public/style.css` styles all 7
+   * `v6-roadmap-pill-<state>` classes with distinct, WCAG-AA-checked colors
+   * (#3737, fixing the v6.8.14 Gate 4 finding that every one of them
+   * computed transparent -- the classes rendered here existed with no CSS
+   * for them at all).
    * @param {string} state - One of `lib/roadmap-feed.js#LEGEND`'s `key`s.
    * @param {string} label - That state's display label.
+   * @param {boolean} [audited] - #3737: true when `lib/roadmap-feed.js#applyProgressAudits`
+   *   moved this pill past what the live GitHub facts alone support --
+   *   same idiom as {@link carGates}'s `source: 'stage'`/`.is-inferred`
+   *   below, just the opposite direction (a MORE confident state than the
+   *   live signal, not a less confident one), so it gets its own modifier
+   *   and tooltip rather than reusing that one's wording.
+   * @param {string|null} [blockedReason] - #3737 blocked-attention reason
+   *   (`lib/roadmap-feed.js`'s own `blockedReason` field, live or
+   *   overlay-sourced) -- shown as the pill's tooltip for a `blocked` pill
+   *   only; ignored for any other state.
    * @returns {string} HTML.
    */
-  function _roadmapPillMarkup(state, label) {
+  function _roadmapPillMarkup(state, label, audited, blockedReason) {
     const safeState = _escapeHtml(state);
-    return `<span class="v6-roadmap-pill v6-roadmap-pill-${safeState}" data-pill-state="${safeState}">${_escapeHtml(label)}</span>`;
+    const auditedClass = audited ? ' is-audited' : '';
+    const reasonTitle = state === 'blocked' && typeof blockedReason === 'string' && blockedReason ? blockedReason : null;
+    const title = reasonTitle
+      ? ` title="${_escapeHtml(reasonTitle)}"`
+      : (audited ? ' title="Set by a curated progress audit, not live GitHub state alone"' : '');
+    return `<span class="v6-roadmap-pill v6-roadmap-pill-${safeState}${auditedClass}" data-pill-state="${safeState}"${title}>${_escapeHtml(label)}</span>`;
   }
 
   /**
@@ -183,7 +202,7 @@
       return `<li class="v6-roadmap-issue" data-roadmap-issue="${_escapeHtml(number)}">`
         + `<span class="v6-roadmap-issue-number">#${_escapeHtml(number)}</span> `
         + `<span class="v6-roadmap-issue-title">${titleMarkup}</span> `
-        + _roadmapPillMarkup(issue && issue.state, issue && issue.label)
+        + _roadmapPillMarkup(issue && issue.state, issue && issue.label, Boolean(issue && issue.auditOverride), issue && issue.blockedReason)
         + '</li>';
     }).join('');
     return `<ul class="v6-roadmap-issue-list">${rows}</ul>`;
@@ -225,9 +244,37 @@
   }
 
   /**
-   * The whole unified roadmap view (#3665, #3631): the legend once, the
-   * truncation notice when the feed hit its fetch cap, then every release
-   * in the feed's own order.
+   * One Up Next/Future/Completed group of the live feed (#3748): a titled
+   * `<section>` of release cards, or `''` for an empty group so an absent
+   * group never renders a bare heading.
+   * @param {string} title
+   * @param {Array<object>} releases
+   * @param {string} [extraClass]
+   * @returns {string} HTML.
+   */
+  function _roadmapFeedGroupMarkup(title, releases, extraClass) {
+    if (!releases.length) return '';
+    const cls = extraClass ? ` ${extraClass}` : '';
+    return `<section class="v6-roadmap-feed-group${cls}" aria-label="${_escapeHtml(title)}">`
+      + `<h3 class="sprint-roadmap-group-title">${_escapeHtml(title)}</h3>`
+      + releases.map(_roadmapReleaseMarkup).join('')
+      + '</section>';
+  }
+
+  /**
+   * The whole unified roadmap view (#3665, #3631), grouped to match the
+   * public roadmap board's own structure (#3748): the legend once, the
+   * truncation notice when the feed hit its fetch cap, then three groups --
+   * Up Next (the single soonest still-open release, expanded at the top),
+   * Upcoming/Future (every other still-open release, ascending), and
+   * Completed/Shipped (every closed-milestone release, newest-to-oldest).
+   * `feed.releases` arrives sorted ascending by version
+   * (`lib/roadmap-feed.js#assembleRoadmapFeed`'s own contract), so "newest
+   * first" for Completed is a plain reverse and "soonest" for Up Next is
+   * simply the first still-open release in that same order -- fixes the
+   * live classification bug where an already-shipped release (a closed
+   * milestone) rendered in the same flat, undifferentiated list as every
+   * still-open one, with nothing distinguishing "done" from "not started".
    * @param {{legend?: Array<object>, releases?: Array<object>,
    *   truncated?: {issues?: boolean, pulls?: boolean}}|null} feed -
    *   `lib/roadmap-feed.js`'s `tc.roadmap-feed/v1` document.
@@ -244,7 +291,16 @@
     const notice = _roadmapTruncationNoticeMarkup(f.truncated);
     if (!releases.length) return `${notice}<p class="v6-workspace-empty">No roadmap for this fleet yet.</p>`;
     const legend = _roadmapLegendMarkup(f.legend);
-    const body = releases.map(_roadmapReleaseMarkup).join('');
+    // #3748 (PRR-A & PRR-B Blocking 2 on PR #3751): `r.shipped` --
+    // `lib/roadmap-feed.js`'s own tag-grounded field -- not the milestone's
+    // bare open/closed state, which an operator can (and does) leave open
+    // after a release is already tagged and published; that mismatch is
+    // exactly what misclassified an already-shipped version as Upcoming.
+    const open = releases.filter((r) => r && !r.shipped);
+    const shipped = releases.filter((r) => r && r.shipped).slice().reverse();
+    const body = _roadmapFeedGroupMarkup('Up Next', open.slice(0, 1), 'is-up-next')
+      + _roadmapFeedGroupMarkup('Upcoming / Future', open.slice(1))
+      + _roadmapFeedGroupMarkup('Completed / Shipped', shipped);
     return `<div class="v6-roadmap-feed-view">${legend}${notice}${body}</div>`;
   }
 
@@ -310,11 +366,107 @@
     return html;
   }
 
+  /** The live feed's 7 pill states mapped onto the dispatch board's 6 Kanban
+   * stages (#3749 follow-up) -- mirrors `lib/routes/sprint-wave-routes.js`'s
+   * own `_FEED_STATE_TO_STAGE` exactly. Duplicated, not shared via
+   * `require()`: this file is also loaded directly as a browser `<script>`
+   * with no CommonJS available (see this module's own doc), and that
+   * server-side file pulls in Node-only dependencies (`child_process`,
+   * `fs`) a browser cannot load at all. */
+  const _FEED_STATE_TO_STAGE = Object.freeze({
+    open: 'unassigned',
+    'in-progress': 'in-progress',
+    'in-review': 'in-review',
+    deployed: 'in-review',
+    blocked: 'blocked',
+    closed: 'closed',
+    dropped: 'closed'
+  });
+
+  /**
+   * Client-side mirror of `lib/routes/sprint-wave-routes.js#_fallbackCarsFromFeed`'s
+   * dispatch half (#3749 follow-up, PM-flagged live-product gap): `server.js`
+   * does not yet wire a `getRoadmapFeed` dep into that route's own router
+   * construction, so on the live server `GET /api/sprint-waves` answers an
+   * empty `dispatch` whenever `v6_wave_runs` has 0 rows, regardless of the
+   * server-side fallback that dep would otherwise activate. `GET
+   * /api/roadmap-feed` needs no such wiring and already works live (#3665) --
+   * this client already fetches it in the background for the Roadmap tab's
+   * own live-feed section ({@link _refreshRoadmapFeedInBackground}), so
+   * {@link renderSprintWaveBoard} reuses that SAME cache rather than the
+   * board staying empty until `server.js` is separately updated.
+   * @param {object} feedDoc - `lib/roadmap-feed.js`'s `tc.roadmap-feed/v1` document.
+   * @returns {object} dispatch-shaped map, `{}` when the feed has no
+   *   still-open release with any issues to show.
+   */
+  function _fallbackDispatchFromFeed(feedDoc) {
+    const releases = Array.isArray(feedDoc && feedDoc.releases) ? feedDoc.releases : [];
+    // #3748/#3749: `shipped` is the real, tag-grounded ground truth, not
+    // the milestone's bare open/closed state -- the active release is the
+    // soonest NOT-yet-shipped one, same signal the Roadmap tab's own Up
+    // Next group now uses.
+    const active = releases.find((r) => r && !r.shipped) || null;
+    const issues = active && Array.isArray(active.issues) ? active.issues : [];
+    const dispatch = {};
+    for (const issue of issues) {
+      if (!issue || issue.number == null) continue;
+      // #3749 (PRR-A & PRR-B Blocking 3 on PR #3751): project the real
+      // live PR link/number and the active release's own version, instead
+      // of always leaving these null -- `lib/roadmap-feed.js` already
+      // carries `openPrNumber`/`prUrl` per issue (#3737/#3749 enrichment).
+      dispatch[`gh-${issue.number}`] = {
+        stage: _FEED_STATE_TO_STAGE[issue.state] || 'unassigned',
+        laneName: null,
+        openPrNumber: typeof issue.openPrNumber === 'number' ? issue.openPrNumber : null,
+        prUrl: typeof issue.prUrl === 'string' ? issue.prUrl : null,
+        pill: { code: issue.state, label: issue.label },
+        version: active.version
+      };
+    }
+    return dispatch;
+  }
+
+  /**
+   * The 4 summary KPI cards, derived from the live roadmap feed (#3748,
+   * PRR-A & PRR-B Blocking 2 on PR #3751): a fallback for whenever the
+   * car-based `summary` {@link renderReleaseRoadmap} was given is empty
+   * (no dispatched wave-run cars yet, same live-product state #3749 and
+   * this fallback both address) -- `Planned`/`Released versions` count the
+   * feed's own `shipped` field directly; `Active sprint progress` reads the
+   * soonest not-yet-shipped release's own `pillCounts` (closed + deployed
+   * read as "done"); `Scheduled items` sums every not-yet-shipped
+   * release's issue count.
+   * @param {object} feedDoc
+   * @returns {{plannedVersions: number, releasedVersions: number,
+   *   activeSprintProgress: {closed: number, total: number, pct: number},
+   *   scheduledItems: number}}
+   */
+  function _feedSummaryFallback(feedDoc) {
+    const releases = Array.isArray(feedDoc && feedDoc.releases) ? feedDoc.releases : [];
+    const planned = releases.filter((r) => r && !r.shipped);
+    const shipped = releases.filter((r) => r && r.shipped);
+    const activeCounts = (planned[0] && planned[0].pillCounts) || {};
+    const closed = (activeCounts.closed || 0) + (activeCounts.deployed || 0);
+    const total = Object.values(activeCounts).reduce((sum, n) => sum + (n || 0), 0);
+    return {
+      plannedVersions: planned.length,
+      releasedVersions: shipped.length,
+      activeSprintProgress: { closed, total, pct: total ? Math.round((closed / total) * 100) : 0 },
+      scheduledItems: planned.reduce((sum, r) => sum + (Array.isArray(r.issues) ? r.issues.length : 0), 0)
+    };
+  }
+
   /**
    * Render the sprint wave board: one column per dispatch stage, each
    * holding the cars `lib/native-sprint-tracker.js#syncWaveDispatchState`
    * placed there, then the car progress matrix with each car's six gates
-   * (#3088; see {@link carGates}).
+   * (#3088; see {@link carGates}). #3749 follow-up: an empty `data.dispatch`
+   * falls back to {@link _fallbackDispatchFromFeed} when the live roadmap
+   * feed is already cached -- a COLD call (nothing fetched yet on this page
+   * load) still renders the same empty board as before, exactly as it did
+   * before this fallback existed; the next render this page makes (a tab
+   * revisit, a periodic poll) picks it up once the background fetch this
+   * call kicks off has resolved.
    * @param {{innerHTML?: string}|null} container - A DOM element to write
    *   into, or `null`/omit to only get the HTML string back.
    * @param {{waves?: string[][], dispatch?: Object<string, {stage: string, laneName?: (string|null),
@@ -328,7 +480,11 @@
    * @returns {string} The rendered HTML.
    */
   function renderSprintWaveBoard(container, data) {
-    const dispatch = (data && data.dispatch) || {};
+    let dispatch = (data && data.dispatch) || {};
+    if (!Object.keys(dispatch).length && _roadmapFeedCache && _roadmapFeedCache.doc) {
+      const fallback = _fallbackDispatchFromFeed(_roadmapFeedCache.doc);
+      if (Object.keys(fallback).length) dispatch = fallback;
+    }
     const rows = Object.keys(dispatch).map((carId) => Object.assign({ carId }, dispatch[carId]));
     const columns = STAGE_ORDER.map((stage) => {
       const rowsInStage = rows.filter((row) => row.stage === stage);
@@ -368,7 +524,12 @@
     // on (#3667) is untouched. Fire-and-forget, same as that function; see
     // {@link _refreshRoadmapFeedInBackground}.
     _refreshRoadmapFeedInBackground();
-    const html = `<div class="sprint-wave-board">${columns}</div>${_gateMatrix(data)}${_roadmapRenderLiveFeedSection()}`;
+    // #3749 follow-up: the gate matrix reads the SAME (possibly fallback)
+    // `dispatch` the columns above just used, not the raw `data.dispatch`,
+    // so a fallback car shows there too -- `data.waves` is left exactly as
+    // the caller supplied it (the synthetic GH cars belong to no wave).
+    const html = `<div class="sprint-wave-board">${columns}</div>`
+      + `${_gateMatrix({ ...(data || {}), dispatch })}${_roadmapRenderLiveFeedSection()}`;
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;
   }
@@ -826,7 +987,16 @@
     _refreshRoadmapFeedInBackground();
     const d = snapshotData && typeof snapshotData === 'object' ? snapshotData : {};
     const releases = d.releases && typeof d.releases === 'object' ? d.releases : {};
-    const summary = d.summary && typeof d.summary === 'object' ? d.summary : {};
+    const rawSummary = d.summary && typeof d.summary === 'object' ? d.summary : {};
+    // #3748 follow-up (PRR-A & PRR-B Blocking 2): a car-based summary that
+    // never dispatched any wave-run cars reads as all-zero/empty -- the
+    // exact same live-product state #3749 addresses for the Kanban board.
+    // Fall back to the live feed's own counts when one is already cached,
+    // rather than showing 4 stale, permanently-empty KPI cards.
+    const summaryIsEmpty = !rawSummary.plannedVersions && !rawSummary.releasedVersions && !rawSummary.scheduledItems
+      && !(rawSummary.activeSprintProgress && rawSummary.activeSprintProgress.total);
+    const summary = (summaryIsEmpty && _roadmapFeedCache && _roadmapFeedCache.doc)
+      ? _feedSummaryFallback(_roadmapFeedCache.doc) : rawSummary;
     const progress = summary.activeSprintProgress && typeof summary.activeSprintProgress === 'object' ? summary.activeSprintProgress : {};
     const cars = Array.isArray(d.cars) ? d.cars : [];
     // #3345 (#3325 fast-follow): the fleet/project this roadmap is actually
