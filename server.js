@@ -12849,6 +12849,8 @@ async function _v6SprintGithubActivity(scope = {}) {
 {
   const nativeSprintTracker = require('./lib/native-sprint-tracker');
   const { createSprintWaveRouter } = require('./lib/routes/sprint-wave-routes');
+  const roadmapFeed = require('./lib/roadmap-feed');
+  const tangleclawHome = require('./lib/tangleclaw-home');
   const waveRuns = () => new c3Waves.SqliteSchedulerStore(v6Db()).read().runs;
   const sprintWaveDeps = {
     // #3325: `resolveScope` is the one dep every scoped call below is fed
@@ -12924,6 +12926,29 @@ async function _v6SprintGithubActivity(scope = {}) {
       const v = _getVersion();
       return typeof v === 'string' && nativeSprintTracker._BARE_VERSION_RE.test(v) ? v : null;
     },
+    // #3737/#3749 (Arc A6815-G0-R3 ACCEPT): the real, repo-wide live
+    // roadmap feed -- `GET /api/roadmap-feed` already runs this exact
+    // default unwired (lib/routes/sprint-wave-routes.js#handleGetRoadmapFeed's
+    // own fallback), and wiring it here too is what lets `GET
+    // /api/sprint-waves`' own Sprint & Cars fallback
+    // (`_fallbackCarsFromFeed`) populate a non-empty `dispatch` for a
+    // fresh/public install with 0 `v6_wave_runs` rows -- `public/v6-shell.js`'s
+    // own sprint-mode renderer returns before ever drawing the board when
+    // `dispatch` is empty, so this is the ONLY place that can actually fix
+    // that for the live product. `readProgressAudits` reuses the SAME
+    // cached `roadmap2-data.json` reader `_v6LoadRoadmapData` already uses
+    // (install-wide, never scope-dependent, matching this route's own
+    // "never project/fleet-scoped" contract) -- a machine with no such
+    // file (every install but this operator's own) simply never gets the
+    // overlay, same as before #3737.
+    getRoadmapFeed: () => roadmapFeed.getRoadmapFeed({
+      cacheFile: roadmapFeed.cachePath(tangleclawHome.baseDir()),
+      readProgressAudits: () => {
+        const roadmapPath = process.env.TANGLECLAW_ROADMAP2_DATA_PATH || ROADMAP2_DATA_DEFAULT_PATH;
+        const parsed = _v6ReadRoadmapCached(roadmapPath);
+        return parsed && Array.isArray(parsed.progress_audits) ? parsed.progress_audits : null;
+      }
+    }),
     authorizeSync: (req, res) => {
       if (resolveControlCaller(req).kind === 'master') return true;
       return Boolean(_requireOperatorWrite(req, res, {

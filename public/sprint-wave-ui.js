@@ -156,12 +156,19 @@
    *   below, just the opposite direction (a MORE confident state than the
    *   live signal, not a less confident one), so it gets its own modifier
    *   and tooltip rather than reusing that one's wording.
+   * @param {string|null} [blockedReason] - #3737 blocked-attention reason
+   *   (`lib/roadmap-feed.js`'s own `blockedReason` field, live or
+   *   overlay-sourced) -- shown as the pill's tooltip for a `blocked` pill
+   *   only; ignored for any other state.
    * @returns {string} HTML.
    */
-  function _roadmapPillMarkup(state, label, audited) {
+  function _roadmapPillMarkup(state, label, audited, blockedReason) {
     const safeState = _escapeHtml(state);
     const auditedClass = audited ? ' is-audited' : '';
-    const title = audited ? ' title="Set by a curated progress audit, not live GitHub state alone"' : '';
+    const reasonTitle = state === 'blocked' && typeof blockedReason === 'string' && blockedReason ? blockedReason : null;
+    const title = reasonTitle
+      ? ` title="${_escapeHtml(reasonTitle)}"`
+      : (audited ? ' title="Set by a curated progress audit, not live GitHub state alone"' : '');
     return `<span class="v6-roadmap-pill v6-roadmap-pill-${safeState}${auditedClass}" data-pill-state="${safeState}"${title}>${_escapeHtml(label)}</span>`;
   }
 
@@ -195,7 +202,7 @@
       return `<li class="v6-roadmap-issue" data-roadmap-issue="${_escapeHtml(number)}">`
         + `<span class="v6-roadmap-issue-number">#${_escapeHtml(number)}</span> `
         + `<span class="v6-roadmap-issue-title">${titleMarkup}</span> `
-        + _roadmapPillMarkup(issue && issue.state, issue && issue.label, Boolean(issue && issue.auditOverride))
+        + _roadmapPillMarkup(issue && issue.state, issue && issue.label, Boolean(issue && issue.auditOverride), issue && issue.blockedReason)
         + '</li>';
     }).join('');
     return `<ul class="v6-roadmap-issue-list">${rows}</ul>`;
@@ -284,8 +291,13 @@
     const notice = _roadmapTruncationNoticeMarkup(f.truncated);
     if (!releases.length) return `${notice}<p class="v6-workspace-empty">No roadmap for this fleet yet.</p>`;
     const legend = _roadmapLegendMarkup(f.legend);
-    const open = releases.filter((r) => r && r.state !== 'closed');
-    const shipped = releases.filter((r) => r && r.state === 'closed').slice().reverse();
+    // #3748 (PRR-A & PRR-B Blocking 2 on PR #3751): `r.shipped` --
+    // `lib/roadmap-feed.js`'s own tag-grounded field -- not the milestone's
+    // bare open/closed state, which an operator can (and does) leave open
+    // after a release is already tagged and published; that mismatch is
+    // exactly what misclassified an already-shipped version as Upcoming.
+    const open = releases.filter((r) => r && !r.shipped);
+    const shipped = releases.filter((r) => r && r.shipped).slice().reverse();
     const body = _roadmapFeedGroupMarkup('Up Next', open.slice(0, 1), 'is-up-next')
       + _roadmapFeedGroupMarkup('Upcoming / Future', open.slice(1))
       + _roadmapFeedGroupMarkup('Completed / Shipped', shipped);
@@ -389,18 +401,59 @@
    */
   function _fallbackDispatchFromFeed(feedDoc) {
     const releases = Array.isArray(feedDoc && feedDoc.releases) ? feedDoc.releases : [];
-    const active = releases.find((r) => r && r.state !== 'closed') || null;
+    // #3748/#3749: `shipped` is the real, tag-grounded ground truth, not
+    // the milestone's bare open/closed state -- the active release is the
+    // soonest NOT-yet-shipped one, same signal the Roadmap tab's own Up
+    // Next group now uses.
+    const active = releases.find((r) => r && !r.shipped) || null;
     const issues = active && Array.isArray(active.issues) ? active.issues : [];
     const dispatch = {};
     for (const issue of issues) {
       if (!issue || issue.number == null) continue;
+      // #3749 (PRR-A & PRR-B Blocking 3 on PR #3751): project the real
+      // live PR link/number and the active release's own version, instead
+      // of always leaving these null -- `lib/roadmap-feed.js` already
+      // carries `openPrNumber`/`prUrl` per issue (#3737/#3749 enrichment).
       dispatch[`gh-${issue.number}`] = {
         stage: _FEED_STATE_TO_STAGE[issue.state] || 'unassigned',
-        laneName: null, openPrNumber: null, prUrl: null,
-        pill: { code: issue.state, label: issue.label }
+        laneName: null,
+        openPrNumber: typeof issue.openPrNumber === 'number' ? issue.openPrNumber : null,
+        prUrl: typeof issue.prUrl === 'string' ? issue.prUrl : null,
+        pill: { code: issue.state, label: issue.label },
+        version: active.version
       };
     }
     return dispatch;
+  }
+
+  /**
+   * The 4 summary KPI cards, derived from the live roadmap feed (#3748,
+   * PRR-A & PRR-B Blocking 2 on PR #3751): a fallback for whenever the
+   * car-based `summary` {@link renderReleaseRoadmap} was given is empty
+   * (no dispatched wave-run cars yet, same live-product state #3749 and
+   * this fallback both address) -- `Planned`/`Released versions` count the
+   * feed's own `shipped` field directly; `Active sprint progress` reads the
+   * soonest not-yet-shipped release's own `pillCounts` (closed + deployed
+   * read as "done"); `Scheduled items` sums every not-yet-shipped
+   * release's issue count.
+   * @param {object} feedDoc
+   * @returns {{plannedVersions: number, releasedVersions: number,
+   *   activeSprintProgress: {closed: number, total: number, pct: number},
+   *   scheduledItems: number}}
+   */
+  function _feedSummaryFallback(feedDoc) {
+    const releases = Array.isArray(feedDoc && feedDoc.releases) ? feedDoc.releases : [];
+    const planned = releases.filter((r) => r && !r.shipped);
+    const shipped = releases.filter((r) => r && r.shipped);
+    const activeCounts = (planned[0] && planned[0].pillCounts) || {};
+    const closed = (activeCounts.closed || 0) + (activeCounts.deployed || 0);
+    const total = Object.values(activeCounts).reduce((sum, n) => sum + (n || 0), 0);
+    return {
+      plannedVersions: planned.length,
+      releasedVersions: shipped.length,
+      activeSprintProgress: { closed, total, pct: total ? Math.round((closed / total) * 100) : 0 },
+      scheduledItems: planned.reduce((sum, r) => sum + (Array.isArray(r.issues) ? r.issues.length : 0), 0)
+    };
   }
 
   /**
@@ -934,7 +987,16 @@
     _refreshRoadmapFeedInBackground();
     const d = snapshotData && typeof snapshotData === 'object' ? snapshotData : {};
     const releases = d.releases && typeof d.releases === 'object' ? d.releases : {};
-    const summary = d.summary && typeof d.summary === 'object' ? d.summary : {};
+    const rawSummary = d.summary && typeof d.summary === 'object' ? d.summary : {};
+    // #3748 follow-up (PRR-A & PRR-B Blocking 2): a car-based summary that
+    // never dispatched any wave-run cars reads as all-zero/empty -- the
+    // exact same live-product state #3749 addresses for the Kanban board.
+    // Fall back to the live feed's own counts when one is already cached,
+    // rather than showing 4 stale, permanently-empty KPI cards.
+    const summaryIsEmpty = !rawSummary.plannedVersions && !rawSummary.releasedVersions && !rawSummary.scheduledItems
+      && !(rawSummary.activeSprintProgress && rawSummary.activeSprintProgress.total);
+    const summary = (summaryIsEmpty && _roadmapFeedCache && _roadmapFeedCache.doc)
+      ? _feedSummaryFallback(_roadmapFeedCache.doc) : rawSummary;
     const progress = summary.activeSprintProgress && typeof summary.activeSprintProgress === 'object' ? summary.activeSprintProgress : {};
     const cars = Array.isArray(d.cars) ? d.cars : [];
     // #3345 (#3325 fast-follow): the fleet/project this roadmap is actually

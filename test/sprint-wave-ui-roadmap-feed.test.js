@@ -14,6 +14,7 @@
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 
 const MODULE_PATH = path.join(__dirname, '..', 'public', 'sprint-wave-ui.js');
 
@@ -130,22 +131,26 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
         ...FEED_DOC,
         releases: [
           {
-            version: 'v6.8.13', title: 'v6.8.13: Shipped', milestoneNumber: 1, state: 'closed', dueOn: null, url: null,
+            // #3748: `state` is deliberately left OPEN here even though the
+            // version shipped -- the exact PRR-caught case of an operator
+            // forgetting to close the milestone after tagging a release.
+            // `shipped` (not `state`) is what the grouping reads now.
+            version: 'v6.8.13', title: 'v6.8.13: Shipped', milestoneNumber: 1, state: 'open', shipped: true, dueOn: null, url: null,
             issues: [{ number: 1, title: 'done', url: 'u1', state: 'closed', label: 'Completed' }],
             pillCounts: { closed: 1, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 0 }
           },
           {
-            version: 'v6.8.14', title: 'v6.8.14: Also Shipped', milestoneNumber: 2, state: 'closed', dueOn: null, url: null,
+            version: 'v6.8.14', title: 'v6.8.14: Also Shipped', milestoneNumber: 2, state: 'closed', shipped: true, dueOn: null, url: null,
             issues: [{ number: 2, title: 'also done', url: 'u2', state: 'closed', label: 'Completed' }],
             pillCounts: { closed: 1, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 0 }
           },
           {
-            version: 'v6.9.0', title: 'v6.9.0: Up Next', milestoneNumber: 3, state: 'open', dueOn: null, url: null,
+            version: 'v6.9.0', title: 'v6.9.0: Up Next', milestoneNumber: 3, state: 'open', shipped: false, dueOn: null, url: null,
             issues: [{ number: 3, title: 'soonest', url: 'u3', state: 'open', label: 'Not started' }],
             pillCounts: { closed: 0, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 1 }
           },
           {
-            version: 'v6.10.0', title: 'v6.10.0: Later', milestoneNumber: 4, state: 'open', dueOn: null, url: null,
+            version: 'v6.10.0', title: 'v6.10.0: Later', milestoneNumber: 4, state: 'open', shipped: false, dueOn: null, url: null,
             issues: [{ number: 4, title: 'later', url: 'u4', state: 'open', label: 'Not started' }],
             pillCounts: { closed: 0, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 1 }
           }
@@ -276,11 +281,11 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
       const multiIssueFeed = {
         ...FEED_DOC,
         releases: [{
-          version: 'v6.9.0', title: 'v6.9.0: Active', milestoneNumber: 1, state: 'open', dueOn: null, url: null,
+          version: 'v6.9.0', title: 'v6.9.0: Active', milestoneNumber: 1, state: 'open', shipped: false, dueOn: null, url: null,
           issues: [
-            { number: 10, title: 'not started yet', url: 'u10', state: 'open', label: 'Not started' },
-            { number: 11, title: 'under review', url: 'u11', state: 'in-review', label: 'In review' },
-            { number: 12, title: 'blocked', url: 'u12', state: 'blocked', label: 'Blocked' }
+            { number: 10, title: 'not started yet', url: 'u10', state: 'open', label: 'Not started', openPrNumber: null, prUrl: null },
+            { number: 11, title: 'under review', url: 'u11', state: 'in-review', label: 'In review', openPrNumber: 42, prUrl: 'https://x/pr/42' },
+            { number: 12, title: 'blocked', url: 'u12', state: 'blocked', label: 'Blocked', openPrNumber: null, prUrl: null, blockedReason: 'Changes requested on PR #43' }
           ],
           pillCounts: { closed: 0, dropped: 0, blocked: 1, 'in-review': 1, deployed: 0, 'in-progress': 0, open: 1 }
         }]
@@ -305,6 +310,55 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
       // The gate matrix below the Kanban board reads the same fallback.
       assert.ok(html.includes('sprint-gate-matrix'));
       assert.ok(html.includes('<th scope="row" class="sprint-gate-car">gh-10</th>'));
+      // #3749 (PRR-A & PRR-B Blocking 3): the real linked PR's number/URL is projected, not left null.
+      assert.ok(html.includes('href="https://x/pr/42"') && html.includes('>#42<'));
+    });
+
+    it('derives the 4 KPI cards from the live feed when the car-based summary is empty (#3748 follow-up)', async () => {
+      const multiReleaseFeed = {
+        ...FEED_DOC,
+        releases: [
+          {
+            version: 'v6.8.13', title: 'v6.8.13: Shipped', milestoneNumber: 1, state: 'open', shipped: true, dueOn: null, url: null,
+            issues: [{ number: 1, title: 'done', url: 'u1', state: 'closed', label: 'Completed' }],
+            pillCounts: { closed: 1, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 0 }
+          },
+          {
+            version: 'v6.9.0', title: 'v6.9.0: Active', milestoneNumber: 2, state: 'open', shipped: false, dueOn: null, url: null,
+            issues: [
+              { number: 10, title: 'done', url: 'u10', state: 'closed', label: 'Completed' },
+              { number: 11, title: 'not started', url: 'u11', state: 'open', label: 'Not started' }
+            ],
+            pillCounts: { closed: 1, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 0, open: 1 }
+          }
+        ]
+      };
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: multiReleaseFeed }) });
+      await flush();
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      // 1 shipped version, 1 planned (not-yet-shipped) version.
+      assert.ok(/Planned versions[\s\S]*?sprint-roadmap-metric-value">1</.test(html));
+      assert.ok(/Released versions[\s\S]*?sprint-roadmap-metric-value">1</.test(html));
+      // The active (not-yet-shipped) release's own pillCounts: 1 closed of 2 total = 50%.
+      assert.ok(html.includes('1/2 (50%)'));
+      assert.ok(/Scheduled items[\s\S]*?sprint-roadmap-metric-value">2</.test(html));
+    });
+
+    it('leaves the real car-based summary untouched when it already has real data', async () => {
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+      await flush();
+      const realSummary = { plannedVersions: 7, releasedVersions: 3, activeSprintProgress: { closed: 2, total: 9, pct: 22 }, scheduledItems: 12 };
+      const html = ui.renderReleaseRoadmap({ releases: { active: [], planned: [], shipped: [] }, summary: realSummary, cars: [] });
+      assert.ok(/Planned versions[\s\S]*?sprint-roadmap-metric-value">7</.test(html));
+      assert.ok(html.includes('2/9 (22%)'));
     });
 
     it('a real (non-empty) dispatch is never overridden by the feed fallback', async () => {
@@ -331,4 +385,58 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
       assert.ok(!html.includes('data-pill-state'));
     });
   });
+});
+
+/*
+ * #3737, PRR-B Warning 1 on PR #3751: a durable, mechanical check that
+ * every one of the 7 `.v6-roadmap-pill-*` states and 6 of the 7
+ * `.sprint-stage-pill` states (every one but the pre-existing `.is-closed`)
+ * actually carry non-empty background/border/color rules in the real
+ * stylesheet -- scoped the same way `test/theme-contrast.test.js` already
+ * scopes its own checks (reading the real CSS text, not a browser cascade),
+ * so a future edit that drops or empties one of these rules fails here
+ * immediately rather than silently shipping an invisible pill again.
+ */
+describe('public/style.css — the live roadmap/stage pill colors exist and are non-empty (#3737)', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+
+  /**
+   * The declaration block body for the first `selector { ... }` rule found,
+   * or null if the selector never appears as its own rule.
+   * @param {string} selector
+   * @returns {string|null}
+   */
+  function ruleBody(selector) {
+    const escaped = selector.replace(/[.[\]>="-]/g, '\\$&');
+    const m = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    return m ? m[1] : null;
+  }
+
+  const ROADMAP_PILL_STATES = ['closed', 'dropped', 'blocked', 'in-review', 'deployed', 'in-progress', 'open'];
+  for (const state of ROADMAP_PILL_STATES) {
+    it(`.v6-roadmap-pill-${state} declares a non-empty background, border and color`, () => {
+      const body = ruleBody(`.v6-roadmap-pill-${state}`);
+      assert.ok(body, `.v6-roadmap-pill-${state} is not declared at all`);
+      assert.match(body, /background\s*:\s*#[0-9a-fA-F]{3,6}\s*;/, `${state}: no non-empty background`);
+      assert.match(body, /border-color\s*:\s*#[0-9a-fA-F]{3,6}\s*;/, `${state}: no non-empty border-color`);
+    });
+  }
+  it('.v6-roadmap-pill (the base class) declares a non-empty color', () => {
+    const body = ruleBody('.v6-roadmap-pill ');
+    assert.ok(body);
+    assert.match(body, /color\s*:\s*#[0-9a-fA-F]{3,6}\s*;/);
+  });
+
+  // `.is-closed` predates #3737 (already covered by its own pre-existing
+  // rule); the 6 added here are the ones that had none at all before #3749.
+  const STAGE_PILL_STATES = ['open', 'in-progress', 'in-review', 'deployed', 'blocked', 'dropped'];
+  for (const state of STAGE_PILL_STATES) {
+    it(`.sprint-stage-pill.is-${state} declares a non-empty background, border and color`, () => {
+      const body = ruleBody(`.sprint-stage-pill.is-${state}`);
+      assert.ok(body, `.sprint-stage-pill.is-${state} is not declared at all`);
+      assert.match(body, /background\s*:\s*#[0-9a-fA-F]{3,6}\s*;/, `${state}: no non-empty background`);
+      assert.match(body, /border-color\s*:\s*#[0-9a-fA-F]{3,6}\s*;/, `${state}: no non-empty border-color`);
+      assert.match(body, /color\s*:\s*#[0-9a-fA-F]{3,6}\s*;/, `${state}: no non-empty color`);
+    });
+  }
 });

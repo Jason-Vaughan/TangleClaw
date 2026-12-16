@@ -132,9 +132,35 @@ describe('lib/roadmap-feed (#3665)', () => {
       // Milestone #1 ("v6.9.0") is still open, so a merged PR against it reads in-progress, not deployed.
       assert.equal(issue11.state, 'in-progress');
     });
+
+    describe('shipped (#3748) — published tags are the real ground truth, not milestone state', () => {
+      it('falls back to the milestone-closed heuristic when releaseTags is omitted entirely (back-compat)', () => {
+        const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+        assert.equal(doc.releases.find((r) => r.version === 'v6.8.13').shipped, true, 'closed milestone, no tag data at all');
+        assert.equal(doc.releases.find((r) => r.version === 'v6.9.0').shipped, false, 'open milestone, no tag data at all');
+      });
+
+      it('an OPEN milestone whose version already has a published tag is shipped', () => {
+        // The exact bug PRR flagged: an operator can forget to close the
+        // milestone after tagging and publishing the release.
+        const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500, [{ tagName: 'v6.9.0' }]);
+        assert.equal(doc.releases.find((r) => r.version === 'v6.9.0').shipped, true);
+      });
+
+      it('a CLOSED milestone with no matching tag is NOT shipped once real tag data is provided', () => {
+        const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500, []);
+        assert.equal(doc.releases.find((r) => r.version === 'v6.8.13').shipped, false,
+          'an actually-empty (successfully queried) release list is trusted, not treated as missing data');
+      });
+
+      it('accepts a bare tag-name string, not just {tagName} objects', () => {
+        const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500, ['v6.9.0']);
+        assert.equal(doc.releases.find((r) => r.version === 'v6.9.0').shipped, true);
+      });
+    });
   });
 
-  describe('applyProgressAudits (#3737)', () => {
+  describe('applyProgressAudits (#3737) — live GitHub precedence wins over the overlay', () => {
     const milestones = [
       { number: 1, title: 'v6.9.0: Next', state: 'open', due_on: null, html_url: 'u1' }
     ];
@@ -143,26 +169,69 @@ describe('lib/roadmap-feed (#3665)', () => {
       { number: 21, title: 'untouched by the overlay', state: 'OPEN', milestone: { number: 1 }, url: 'u21' }
     ];
 
-    it('upgrades a live-open issue to closed when the overlay finds it completed', () => {
+    it('upgrades a live-open issue to deployed when the overlay finds it deployed', () => {
       const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
       const overlaid = roadmapFeed.applyProgressAudits(doc, [
-        { version: 'v6.9.0', issues: { 20: { finding: 'completed', note: 'shipped in PR #1' } } }
+        { version: 'v6.9.0', issues: { 20: { finding: 'deployed', note: 'merged in PR #1, awaiting a check' } } }
       ]);
       const issue20 = overlaid.releases[0].issues.find((i) => i.number === 20);
-      assert.equal(issue20.state, 'closed');
-      assert.equal(issue20.label, roadmapFeed.STATE_LABELS.closed);
+      assert.equal(issue20.state, 'deployed');
+      assert.equal(issue20.label, roadmapFeed.STATE_LABELS.deployed);
       assert.equal(issue20.auditOverride, true);
       const issue21 = overlaid.releases[0].issues.find((i) => i.number === 21);
       assert.equal(issue21.state, 'open', 'an issue the overlay never names is untouched');
       assert.equal(issue21.auditOverride, undefined);
     });
 
+    it('never derives closed from a "completed" finding on a still-open issue (verified against build-roadmap2.py\'s own state_of())', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
+      const overlaid = roadmapFeed.applyProgressAudits(doc, [
+        { version: 'v6.9.0', issues: { 20: { finding: 'completed', note: 'shipped in PR #1' } } }
+      ]);
+      const issue20 = overlaid.releases[0].issues.find((i) => i.number === 20);
+      assert.equal(issue20.state, 'open');
+      assert.equal(issue20.auditOverride, undefined, '"completed" is bookkeeping only, never a state-changing signal');
+    });
+
+    it('a LIVE blocked issue is never overridden by any overlay finding', () => {
+      // A real open PR with CHANGES_REQUESTED -- a live-blocked issue.
+      const pulls = [{ number: 99, state: 'OPEN', isDraft: false, reviewDecision: 'CHANGES_REQUESTED', closingIssuesReferences: [{ number: 20 }], url: 'p99' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+      assert.equal(doc.releases[0].issues.find((i) => i.number === 20).state, 'blocked', 'sanity: the fixture is really live-blocked');
+      const overlaid = roadmapFeed.applyProgressAudits(doc, [
+        { version: 'v6.9.0', issues: { 20: { finding: 'deployed', note: 'the audit thinks this already shipped' } } }
+      ]);
+      const issue20 = overlaid.releases[0].issues.find((i) => i.number === 20);
+      assert.equal(issue20.state, 'blocked', 'live blocked must outrank any overlay finding');
+      assert.equal(issue20.auditOverride, undefined);
+    });
+
+    it('a LIVE in-review issue is never overridden by any overlay finding', () => {
+      const pulls = [{ number: 98, state: 'OPEN', isDraft: false, closingIssuesReferences: [{ number: 20 }], url: 'p98' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+      assert.equal(doc.releases[0].issues.find((i) => i.number === 20).state, 'in-review');
+      const overlaid = roadmapFeed.applyProgressAudits(doc, [
+        { version: 'v6.9.0', issues: { 20: { finding: 'deployed' } } }
+      ]);
+      assert.equal(overlaid.releases[0].issues.find((i) => i.number === 20).state, 'in-review');
+    });
+
+    it('carries the overlay finding\'s own note forward as blockedReason when it resolves to blocked', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
+      const overlaid = roadmapFeed.applyProgressAudits(doc, [
+        { version: 'v6.9.0', issues: { 20: { finding: 'blocked', note: 'Waiting on an external API key' } } }
+      ]);
+      const issue20 = overlaid.releases[0].issues.find((i) => i.number === 20);
+      assert.equal(issue20.state, 'blocked');
+      assert.equal(issue20.blockedReason, 'Waiting on an external API key');
+    });
+
     it('recomputes pillCounts for a release the overlay changed', () => {
       const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
       const overlaid = roadmapFeed.applyProgressAudits(doc, [
-        { version: '6.9.0', issues: { 20: { finding: 'completed' } } }
+        { version: '6.9.0', issues: { 20: { finding: 'in-progress' } } }
       ]);
-      assert.equal(overlaid.releases[0].pillCounts.closed, 1);
+      assert.equal(overlaid.releases[0].pillCounts['in-progress'], 1);
       assert.equal(overlaid.releases[0].pillCounts.open, 1);
     });
 
@@ -184,7 +253,7 @@ describe('lib/roadmap-feed (#3665)', () => {
     it('never mutates the input document', () => {
       const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
       const before = JSON.parse(JSON.stringify(doc));
-      roadmapFeed.applyProgressAudits(doc, [{ version: 'v6.9.0', issues: { 20: { finding: 'completed' } } }]);
+      roadmapFeed.applyProgressAudits(doc, [{ version: 'v6.9.0', issues: { 20: { finding: 'deployed' } } }]);
       assert.deepEqual(doc, before);
     });
   });
@@ -199,10 +268,10 @@ describe('lib/roadmap-feed (#3665)', () => {
     it('applies readProgressAudits\' return value to the live-fetched document', async () => {
       const result = await roadmapFeed.getRoadmapFeed({
         deps,
-        readProgressAudits: () => [{ version: 'v6.9.0', issues: { 30: { finding: 'completed' } } }]
+        readProgressAudits: () => [{ version: 'v6.9.0', issues: { 30: { finding: 'deployed' } } }]
       });
       assert.equal(result.ok, true);
-      assert.equal(result.doc.releases[0].issues[0].state, 'closed');
+      assert.equal(result.doc.releases[0].issues[0].state, 'deployed');
     });
 
     it('serves the feed unchanged when readProgressAudits is omitted', async () => {
@@ -219,6 +288,47 @@ describe('lib/roadmap-feed (#3665)', () => {
     });
   });
 
+  describe('blocked-attention reasons (#3737)', () => {
+    it('names the PR that triggered a live-blocked issue', () => {
+      const milestones = [{ number: 1, title: 'v6.9.0: Next', state: 'open', due_on: null, html_url: 'u1' }];
+      const issues = [{ number: 40, title: 'needs changes', state: 'OPEN', milestone: { number: 1 }, url: 'u40' }];
+      const pulls = [{ number: 77, state: 'OPEN', isDraft: false, reviewDecision: 'CHANGES_REQUESTED', closingIssuesReferences: [{ number: 40 }], url: 'p77' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+      const issue = doc.releases[0].issues.find((i) => i.number === 40);
+      assert.equal(issue.state, 'blocked');
+      assert.equal(issue.blockedReason, 'Changes requested on PR #77');
+    });
+
+    it('carries no blockedReason for a non-blocked issue', () => {
+      const milestones = [{ number: 1, title: 'v6.9.0: Next', state: 'open', due_on: null, html_url: 'u1' }];
+      const issues = [{ number: 41, title: 'fine', state: 'OPEN', milestone: { number: 1 }, url: 'u41' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, [], 500);
+      assert.equal(doc.releases[0].issues.find((i) => i.number === 41).blockedReason, undefined);
+    });
+  });
+
+  describe('openPrNumber/prUrl per issue (#3749)', () => {
+    it('names the issue\'s own OPEN linked PR', () => {
+      const milestones = [{ number: 1, title: 'v6.9.0: Next', state: 'open', due_on: null, html_url: 'u1' }];
+      const issues = [{ number: 50, title: 'in review', state: 'OPEN', milestone: { number: 1 }, url: 'u50' }];
+      const pulls = [{ number: 88, state: 'OPEN', isDraft: false, closingIssuesReferences: [{ number: 50 }], url: 'p88' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+      const issue = doc.releases[0].issues.find((i) => i.number === 50);
+      assert.equal(issue.openPrNumber, 88);
+      assert.equal(issue.prUrl, 'p88');
+    });
+
+    it('is null for an issue with no open PR (a merged-but-not-yet-shipped one does not count)', () => {
+      const milestones = [{ number: 1, title: 'v6.9.0: Next', state: 'open', due_on: null, html_url: 'u1' }];
+      const issues = [{ number: 51, title: 'merged', state: 'OPEN', milestone: { number: 1 }, url: 'u51' }];
+      const pulls = [{ number: 89, state: 'MERGED', isDraft: false, closingIssuesReferences: [{ number: 51 }], url: 'p89' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(milestones, issues, pulls, 500);
+      const issue = doc.releases[0].issues.find((i) => i.number === 51);
+      assert.equal(issue.openPrNumber, null);
+      assert.equal(issue.prUrl, null);
+    });
+  });
+
   describe('fetchRoadmapFeed', () => {
     it('assembles from injected deps with no real gh/network call', async () => {
       const deps = {
@@ -229,6 +339,27 @@ describe('lib/roadmap-feed (#3665)', () => {
       const doc = await roadmapFeed.fetchRoadmapFeed(deps);
       assert.equal(doc.releases.length, 1);
       assert.equal(doc.releases[0].issues[0].state, 'open');
+    });
+
+    it('threads an injected listReleases dep through to shipped (#3748)', async () => {
+      const deps = {
+        listMilestones: () => [{ number: 1, title: 'v1.0.0: One', state: 'open', due_on: null, html_url: 'u' }],
+        listIssues: () => [{ number: 5, title: 'a feature', state: 'CLOSED', milestone: { number: 1 }, url: 'u5' }],
+        listPulls: () => [],
+        listReleases: () => [{ tagName: 'v1.0.0' }]
+      };
+      const doc = await roadmapFeed.fetchRoadmapFeed(deps);
+      assert.equal(doc.releases[0].shipped, true);
+    });
+
+    it('falls back to the milestone heuristic when deps omits listReleases', async () => {
+      const deps = {
+        listMilestones: () => [{ number: 1, title: 'v1.0.0: One', state: 'closed', due_on: null, html_url: 'u' }],
+        listIssues: () => [{ number: 5, title: 'a feature', state: 'CLOSED', milestone: { number: 1 }, url: 'u5' }],
+        listPulls: () => []
+      };
+      const doc = await roadmapFeed.fetchRoadmapFeed(deps);
+      assert.equal(doc.releases[0].shipped, true, 'no listReleases dep at all falls back to the closed-milestone heuristic');
     });
   });
 
