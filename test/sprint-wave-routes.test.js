@@ -483,16 +483,18 @@ describe('sprint-wave-routes: Sprint & Cars fallback board from the live roadmap
     await flush();
   });
 
-  it('a LATER request (the cache now warm) populates the board from the live feed\'s soonest still-open release', async () => {
+  it('the VERY FIRST request already populates the board once the eager warm-up (kicked off at router construction) has resolved (#3749, PRR-B Round 2)', async () => {
     const router = createSprintWaveRouter({
       getSprintData: async () => emptySprintData,
       getRoadmapFeed: async () => ({ ok: true, doc: feedDoc })
     });
-    const { res: res1 } = fakeRes();
-    await router.handle(fakeReq('GET', '/api/sprint-waves'), res1); // cold: kicks off the background refresh
-    await flush(); // let it resolve
-    const { res: res2, json } = fakeRes();
-    await router.handle(fakeReq('GET', '/api/sprint-waves'), res2); // warm: reads the now-populated cache
+    // Real wall-clock time elapses between server boot (router construction,
+    // which kicks off the eager warm-up) and an operator's first real visit
+    // -- simulated here by letting the already-in-flight promise settle
+    // before the FIRST request this router ever answers.
+    await flush();
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
     const body = json();
     // Only the active (not-yet-shipped) release's issues become cars -- the already-shipped one does not.
     assert.deepEqual(Object.keys(body.dispatch).sort(), ['gh-10', 'gh-11', 'gh-12']);
@@ -503,19 +505,21 @@ describe('sprint-wave-routes: Sprint & Cars fallback board from the live roadmap
     assert.ok(carIds.includes('gh-10') && carIds.includes('gh-11') && carIds.includes('gh-12'));
   });
 
-  it('never calls getRoadmapFeed when real wave-run cars already exist', async () => {
-    let called = false;
+  it('real wave-run cars are never overridden by the feed, even once the eager warm-up has cached it', async () => {
+    // #3749 (PRR-B Round 2): the cache is warmed eagerly at router
+    // construction (so a real operator's first visit is often already
+    // warm) regardless of whether this router ends up having real cars --
+    // the fallback itself still only ever fires when `dispatch` is empty.
     const router = createSprintWaveRouter({
       getSprintData: async () => ({
         cars: [{ id: 'V1-W1-C', version: '6.9.0', issues: [{ id: 1, state: 'open' }] }],
         lanes: [], pullRequests: [], waves: []
       }),
-      getRoadmapFeed: async () => { called = true; return { ok: true, doc: feedDoc }; }
+      getRoadmapFeed: async () => ({ ok: true, doc: feedDoc })
     });
+    await flush(); // let the eager warm-up resolve
     const { res, json } = fakeRes();
     await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
-    await flush();
-    assert.equal(called, false);
     assert.deepEqual(Object.keys(json().dispatch), ['V1-W1-C']);
   });
 
