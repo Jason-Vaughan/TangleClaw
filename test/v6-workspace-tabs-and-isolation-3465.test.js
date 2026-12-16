@@ -974,6 +974,50 @@ describe('deep links and the scoped read, through a real shell and controller (#
       assert.equal(m.doc.getElementById('v6WorkspacePanel').innerHTML, htmlBefore, 'the late-resolving read never painted after destroy(), even though it carried real cars');
     });
 
+    it('switching Sprint -> Chat while the retry\'s own fetch is already in flight (not just pending) stops its late resolution from reaching the hidden panel (PRR-B round 2)', async () => {
+      const delay = fakeDelay();
+      let resolveRead;
+      let inFlight = new Promise((resolve) => { resolveRead = resolve; });
+      let askedOnce = false;
+      const m = await mount('#/projects/tc-lane?tab=sprint', {
+        setTimeout: delay.setTimeout,
+        clearTimeout: delay.clearTimeout,
+        api: (url) => {
+          if (!url.startsWith('/api/sprint-waves')) return undefined;
+          if (!askedOnce) { askedOnce = true; return { waves: [], dispatch: {}, snapshot: { releases: {}, cars: [] } }; }
+          return inFlight; // the retry's own fetch never resolves until the test lets it
+        }
+      });
+      assert.deepEqual(delay.pendingDelays(), [2000]);
+      const reads = m.calls.filter((u) => u.startsWith('/api/sprint-waves')).length;
+      await delay.fire(); // fires the 2s retry, which starts the in-flight read above and awaits it
+      // The retry's own fetch is already in flight (the timer already fired,
+      // the network read not yet resolved) -- switch away before it settles.
+      m.shell.setWorkspaceMode('chat');
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [], 'switching away cancelled the (already fired) timer slot');
+      // Chat hides #v6WorkspacePanel entirely -- it is cleared, empty, the
+      // moment the switch happens (#3667); that emptiness is the baseline
+      // a late resolution must never overwrite.
+      const htmlOnChat = m.doc.getElementById('v6WorkspacePanel').innerHTML;
+      // An empty late resolution must not restart a hidden retry chain...
+      resolveRead({ waves: [], dispatch: {}, snapshot: { releases: {}, cars: [] } });
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [], 'a late EMPTY resolution never schedules a new retry while Chat is active');
+      assert.equal(m.doc.getElementById('v6WorkspacePanel').innerHTML, htmlOnChat, 'and never paints into the (now hidden) Sprint panel');
+      assert.equal(m.calls.filter((u) => u.startsWith('/api/sprint-waves')).length, reads + 1, 'no further Sprint read happened');
+      // ...and neither must a late NON-empty one, from a second such race.
+      inFlight = new Promise((resolve) => { resolveRead = resolve; });
+      m.shell.setWorkspaceMode('sprint');
+      await m.settle();
+      m.shell.setWorkspaceMode('chat');
+      await m.settle();
+      resolveRead({ waves: [], dispatch: { 'V1-W1-C': { stage: 'claimed' } }, snapshot: { releases: {}, cars: [] } });
+      await m.settle();
+      assert.deepEqual(delay.pendingDelays(), [], 'a late NON-empty resolution schedules nothing either');
+      assert.equal(m.doc.getElementById('v6WorkspacePanel').innerHTML, htmlOnChat, 'and never paints the real cars into the hidden panel');
+    });
+
   });
 });
 

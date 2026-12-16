@@ -11220,8 +11220,21 @@
         // switch into a hidden-panel mode (Chat) `loadWorkspacePanel` itself
         // is never called for -- the only way this controller's own pending
         // Sprint & Cars empty-dispatch retry gets cancelled on that switch.
+        // PRR-B (round 2): cancelling the TIMER alone leaves a Sprint read
+        // that is already in flight (the timer already fired, its fetch not
+        // yet resolved) free to resolve AFTER the switch and still match
+        // `gen === workspacePanelGenByMode.get('sprint')` unchanged -- the
+        // function's own pre-paint staleness check cannot catch a departure
+        // it was never told about. Bumping the generation here, the same
+        // way `hookSprintEmptyRetryDestroy`'s own teardown hook already
+        // does for `destroy()`, closes it for every departure from
+        // `sprint`, hidden-panel or not.
         if (typeof shell.setWorkspaceModeHook === 'function') {
-          shell.setWorkspaceModeHook((mode) => { if (mode !== 'sprint') cancelSprintEmptyRetry(); });
+          shell.setWorkspaceModeHook((mode) => {
+            if (mode === 'sprint') return;
+            cancelSprintEmptyRetry();
+            workspacePanelGenByMode.set('sprint', (workspacePanelGenByMode.get('sprint') || 0) + 1);
+          });
         }
         if (typeof shell.setWorkspaceActions === 'function') shell.setWorkspaceActions(workspaceActions);
         if (typeof shell.setWorkspacePanelWireHook === 'function') {
