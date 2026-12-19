@@ -364,6 +364,54 @@ describe('wrap-step ai-content — #328 blocker override + timeout message', () 
       const res = await aic.run(ctx); // step is memory-update
       assert.equal(res.status, 'done', 'skip is scoped to the named step id');
     });
+
+    // #3763: `tc wrap --skip-ai` sets options.skipAiContent to the BARE
+    // BOOLEAN true (lib/governed-wrap.js's BOOLEAN_OPTION_KEYS), not a
+    // per-step map -- a shape the pre-fix handler never recognized at all
+    // (`true['learnings-capture']` reads undefined), so --skip-ai silently
+    // skipped nothing and the step still ran, blocking on the engine pane.
+    describe('tc wrap --skip-ai (blanket boolean, #3763)', () => {
+      it('skips (ok:true) a step WITH allowOverride, with no tmux interaction', async () => {
+        let sent = false;
+        aic._internal.sendKeys = () => { sent = true; };
+
+        const ctx = ctxWith({ options: { skipAiContent: true } });
+        const res = await aic.run(ctx);
+
+        assert.equal(res.ok, true);
+        assert.equal(res.status, 'skipped');
+        assert.equal(res.output.override, true);
+        assert.equal(sent, false, 'the blanket skip short-circuits before any tmux send');
+        assert.deepEqual(ctx.staged['memory-update'], { aiContentSkipped: true, stepId: 'memory-update' });
+      });
+
+      it('skips EVERY ai-content step, including one with no allowOverride at all -- the blanket CLI flag outranks the per-step opt-in', async () => {
+        let sent = false;
+        aic._internal.sendKeys = () => { sent = true; };
+
+        const ctx = ctxWith({
+          step: { id: 'learnings-capture', kind: 'ai-content', prompt: 'capture learnings' }, // no allowOverride
+          options: { skipAiContent: true }
+        });
+        const res = await aic.run(ctx);
+
+        assert.equal(res.ok, true);
+        assert.equal(res.status, 'skipped');
+        assert.equal(sent, false);
+        assert.deepEqual(ctx.staged['learnings-capture'], { aiContentSkipped: true, stepId: 'learnings-capture' });
+      });
+
+      it('isSkippedByOption: true is a blanket skip regardless of allowOverride; the per-step map still requires it; neither shape skips an unrelated/absent entry', () => {
+        assert.equal(aic.isSkippedByOption({ id: 'x', allowOverride: true }, true), true);
+        assert.equal(aic.isSkippedByOption({ id: 'x' }, true), true, 'the bare boolean ignores allowOverride entirely');
+        assert.equal(aic.isSkippedByOption({ id: 'x', allowOverride: true }, { x: true }), true);
+        assert.equal(aic.isSkippedByOption({ id: 'x' }, { x: true }), false, 'the map form still requires allowOverride');
+        assert.equal(aic.isSkippedByOption({ id: 'x', allowOverride: true }, { y: true }), false, 'the map form is scoped by id');
+        assert.equal(aic.isSkippedByOption({ id: 'x', allowOverride: true }, false), false);
+        assert.equal(aic.isSkippedByOption({ id: 'x', allowOverride: true }, undefined), false);
+        assert.equal(aic.isSkippedByOption({ id: 'x', allowOverride: true }, null), false);
+      });
+    });
   });
 
   describe('timeout message', () => {

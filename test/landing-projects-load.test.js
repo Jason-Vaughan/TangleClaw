@@ -543,7 +543,15 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
       // before that call's own `await` settles. Poll rather than assert the
       // count synchronously; the invariant under test is "exactly one more
       // refresh starts," not "it starts before this function returns."
-      for (let tick = 0; tick < 200 && scanner.calls() < 2; tick += 1) {
+      // Bounded by wall-clock time, not a fixed tick count (#3617, same
+      // pattern as ddab5a20d's fix for this file's OTHER serial-queue
+      // drain): a loaded CI shard can take real wall-clock time to drain
+      // the queue ahead of this call, which a fixed microtask-tick budget
+      // does not actually bound. `Date.now` here already tracks real
+      // elapsed time (offset by a constant), so a time deadline reflects
+      // real wall-clock, not runner tick speed.
+      const swrDeadline1 = Date.now() + 5000;
+      while (scanner.calls() < 2 && Date.now() < swrDeadline1) {
         await new Promise((r) => setImmediate(r));
       }
       assert.equal(scanner.calls(), 2, 'the stale-serving call STARTS exactly one more background refresh');
@@ -589,7 +597,14 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
       // projectFacts uses, so it can land a tick or two after this await
       // settles rather than within it. Poll for it to actually fire before
       // waiting for its rejection to settle.
-      for (let tick = 0; tick < 200 && scanner.calls() < 2; tick += 1) {
+      // Bounded by wall-clock time, not a fixed tick count (#3617 -- this
+      // exact assertion flaked in CI's large shard, "1 !== 2", at the old
+      // 200-tick bound; same fix shape as ddab5a20d's for this file's
+      // OTHER serial-queue drain and the sibling poll just above). `Date.now`
+      // here already tracks real elapsed time (offset by a constant), so a
+      // time deadline reflects real wall-clock, not runner tick speed.
+      const swrDeadline2 = Date.now() + 5000;
+      while (scanner.calls() < 2 && Date.now() < swrDeadline2) {
         await new Promise((r) => setImmediate(r));
       }
       assert.equal(scanner.calls(), 2, 'the stale-serving call must have started its background refresh by now');
