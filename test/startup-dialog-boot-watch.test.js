@@ -15,6 +15,7 @@ const tmux = require('../lib/tmux');
 const sessions = require('../lib/sessions');
 const launchKickoff = require('../lib/launch-kickoff');
 const { uniqueSessionName } = require('./_tmux-session-names');
+const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 const fixtures = require('./_startup-dialog-fixtures');
 const { CLAUDE, TRUST_DIALOG, at, cursorOf, served, COMPOSER, QUOTING_SESSION, DIALOGS, WAKE, REAL_SEAMS } = fixtures;
 
@@ -318,8 +319,13 @@ describe('each launch-time sender, against the dialog (#2128)', () => {
 describe('the pane writer refuses a declared dialog (#2128)', () => {
   const realCheck = startupDialog.check;
   let base;
+  // #3349: this block's real panes live on a private tmux server, never the
+  // host's shared default one (where concurrent suite files and, on a
+  // developer's machine, the live fleet's own sessions also live).
+  const sandbox = createTmuxSandbox();
 
   before(() => {
+    sandbox.start();
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-startup-dialog-writer-'));
     store._setBasePath(base);
     store.init();
@@ -331,18 +337,52 @@ describe('the pane writer refuses a declared dialog (#2128)', () => {
     startupDialog.check = realCheck;
     try { store.close(); } catch { /* already closed */ }
     fs.rmSync(base, { recursive: true, force: true });
+    sandbox.stop();
   });
 
   // A real pane, as `test/tmux-draft-capture.test.js` uses: the writer asks tmux
   // itself whether the session exists, so there is nothing to stub in its place.
   const PANE = uniqueSessionName('startup_dialog_writer');
+  // #3349: how long a real pane is given to reach a state before the test
+  // fails. Generous for a loaded host; a pass returns as soon as it holds.
+  const PANE_WAIT_MS = 10000;
+  const pause = () => require('node:child_process').execFileSync('sleep', ['0.1']);
+  /**
+   * Poll the pane until `ready()` holds, failing the test with `what` once
+   * {@link PANE_WAIT_MS} has passed (#3349: a fixed sleep raced a loaded host).
+   * @param {() => boolean} ready
+   * @param {string} what - What was being waited for.
+   * @returns {void}
+   */
+  const waitForPane = (ready, what) => {
+    const deadline = Date.now() + PANE_WAIT_MS;
+    while (!ready()) {
+      if (Date.now() >= deadline) assert.fail(`timed out after ${PANE_WAIT_MS}ms waiting for ${what}`);
+      pause();
+    }
+  };
+  const capture = () => tmux.capturePane(PANE, { full: true }).lines.join('\n');
+  // Ready once its shell has drawn a prompt: the first read a test makes is of
+  // a pane that has started, never of one still spawning.
   const openPane = () => {
     tmux.createSession(PANE, { command: 'exec bash --norc --noprofile' });
-    require('node:child_process').execSync('sleep 0.3');
+    waitForPane(() => capture().trim() !== '', 'the pane\'s shell to draw its prompt');
   };
+  // For "nothing was typed": absence cannot be polled for, so the pane is
+  // given a moment to show anything it was sent before it is read.
   const paneText = () => {
     require('node:child_process').execSync('sleep 0.3');
-    return tmux.capturePane(PANE, { full: true }).lines.join('\n');
+    return capture();
+  };
+  /**
+   * The pane's text once `re` shows in it (#3349): a send is read as soon as
+   * it lands, and only fails the test if it never does.
+   * @param {RegExp} re
+   * @returns {string}
+   */
+  const paneTextOnce = (re) => {
+    waitForPane(() => re.test(capture()), `${re} to show in the pane`);
+    return capture();
   };
 
   it('the synchronous cursor read says whether the cursor is shown, on a real pane', () => {
@@ -350,7 +390,7 @@ describe('the pane writer refuses a declared dialog (#2128)', () => {
       openPane();
       assert.equal(tmux.cursorInfo(PANE).visible, true, 'a shell shows its cursor');
       require('node:child_process').execSync(`tmux send-keys -t '=${PANE}:' 'tput civis' Enter`);
-      require('node:child_process').execSync('sleep 0.5');
+      waitForPane(() => tmux.cursorInfo(PANE).visible === false, 'tmux to report the cursor hidden');
       assert.equal(tmux.cursorInfo(PANE).visible, false, 'and tmux reports it hidden once the program hides it');
     } finally {
       try { tmux.killSession(PANE); } catch { /* already gone */ }
@@ -394,7 +434,7 @@ describe('the pane writer refuses a declared dialog (#2128)', () => {
       // The same unread pane with no blocker standing is an ordinary send.
       store.sessions.clearLaunchBlocker(session.id);
       tmux.sendKeys(PANE, 'echo NOW-PASTED', { enter: false, engineId: 'claude' });
-      assert.match(paneText(), /NOW-PASTED/);
+      assert.match(paneTextOnce(/NOW-PASTED/), /NOW-PASTED/);
     } finally {
       try { tmux.killSession(PANE); } catch { /* already gone */ }
     }
@@ -405,7 +445,7 @@ describe('the pane writer refuses a declared dialog (#2128)', () => {
       openPane();
       startupDialog.check = () => ({ declared: true, dialog: null, suspect: null, clear: true, unread: null });
       tmux.sendKeys(PANE, 'echo DID-PASTE', { enter: false, engineId: 'claude' });
-      assert.match(paneText(), /DID-PASTE/);
+      assert.match(paneTextOnce(/DID-PASTE/), /DID-PASTE/);
     } finally {
       try { tmux.killSession(PANE); } catch { /* already gone */ }
     }
@@ -437,7 +477,7 @@ describe('the pane writer refuses a declared dialog (#2128)', () => {
       openPane();
       startupDialog.check = () => { throw new Error('profiles unreadable'); };
       tmux.sendKeys(PANE, 'echo STILL-PASTED', { enter: false });
-      assert.match(paneText(), /STILL-PASTED/);
+      assert.match(paneTextOnce(/STILL-PASTED/), /STILL-PASTED/);
     } finally {
       try { tmux.killSession(PANE); } catch { /* already gone */ }
     }
