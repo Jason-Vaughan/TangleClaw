@@ -203,6 +203,87 @@ describe('withScratchServer: a real isolated server, start to finish', () => {
   });
 });
 
+describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scratch-* directories (#3754)', () => {
+  /** Every `tc-scratch-*` entry currently in the OS temp root. */
+  function scratchEntries() {
+    return new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('tc-scratch-')));
+  }
+
+  /**
+   * Spawn a helper process that calls the real `withScratchServer` and
+   * parks forever (the same simulated-harness shape as the orphan
+   * self-termination test below), send it `signal` once its scratch
+   * server is up, and prove every `tc-scratch-*` directory THIS run
+   * created (not any other concurrent test's) is gone once the helper
+   * exits.
+   * @param {'SIGINT'|'SIGTERM'} signal
+   * @returns {Promise<void>}
+   */
+  async function assertSignalLeavesNoLeak(signal) {
+    const helperDir = fs.mkdtempSync(path.join(os.tmpdir(), `tc-scratch-sigtest-helper-${signal}-`));
+    const helperFile = path.join(helperDir, 'helper.js');
+    const scratchModulePath = path.join(__dirname, '..', 'scripts', 'with-scratch-server.js');
+    fs.writeFileSync(helperFile, [
+      `const { withScratchServer } = require(${JSON.stringify(scratchModulePath)});`,
+      'withScratchServer(async () => {',
+      "  process.stdout.write('ready\\n');",
+      '  await new Promise(() => {});', // only the signal below ends this
+      '}).catch(() => {});'
+    ].join('\n'));
+
+    const before = scratchEntries();
+    const helper = spawn(process.execPath, [helperFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let helperOut = '';
+    helper.stdout.on('data', (d) => { helperOut += d.toString(); });
+
+    try {
+      await new Promise((resolve, reject) => {
+        const deadline = Date.now() + 20000;
+        const check = () => {
+          if (helperOut.includes('ready')) { resolve(); return; }
+          if (Date.now() > deadline) { reject(new Error('helper process never reported ready')); return; }
+          setTimeout(check, 100);
+        };
+        check();
+      });
+
+      // The 4 tc-scratch-* dirs THIS run created (homeDir, projectsDir,
+      // osHomeDir, tmuxTmpdir) -- isolated from any OTHER test's own, by
+      // diffing against the pre-spawn snapshot, not by name.
+      const created = [...scratchEntries()].filter((n) => !before.has(n));
+      assert.ok(created.length >= 4, `expected at least 4 new tc-scratch-* dirs, saw ${created.length}: ${created.join(', ')}`);
+
+      helper.kill(signal);
+
+      await new Promise((resolve, reject) => {
+        const deadline = Date.now() + 10000;
+        const check = () => {
+          if (helper.exitCode !== null || helper.signalCode !== null) { resolve(); return; }
+          if (Date.now() > deadline) { reject(new Error(`helper never exited after ${signal}`)); return; }
+          setTimeout(check, 100);
+        };
+        check();
+      });
+
+      const stillPresent = created.filter((n) => scratchEntries().has(n));
+      assert.deepEqual(stillPresent, [], `every tc-scratch-* dir this run created must be gone after ${signal} teardown`);
+    } finally {
+      if (helper.exitCode === null && helper.signalCode === null) {
+        try { helper.kill('SIGKILL'); } catch (_err) { /* already gone */ }
+      }
+      fs.rmSync(helperDir, { recursive: true, force: true });
+    }
+  }
+
+  it('SIGINT to the harness removes every tc-scratch-* temp directory it created, zero leaked', async () => {
+    await assertSignalLeavesNoLeak('SIGINT');
+  });
+
+  it('SIGTERM to the harness removes every tc-scratch-* temp directory it created, zero leaked', async () => {
+    await assertSignalLeavesNoLeak('SIGTERM');
+  });
+});
+
 describe('withScratchServer: orphan self-termination (#3315)', () => {
   it('the scratch server.js child self-terminates within a few seconds when its harness is SIGKILLed', async () => {
     // A minimal helper process that itself calls the real withScratchServer
