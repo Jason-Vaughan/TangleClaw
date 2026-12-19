@@ -269,24 +269,50 @@ describe('sessions — launchSession variants', () => {
       const projDir = path.join(sandbox.projectsDir, 'model-override-async-proj');
       fs.mkdirSync(projDir, { recursive: true });
       const proj = store.projects.create({ name: 'model-override-async-proj', path: projDir, engine: 'claude' });
+      // #3349: the real scan reads `$CLAUDE_CONFIG_DIR/projects` (else
+      // `~/.claude/projects`), the whole tree. Pointed at the operator's own
+      // history this test read every transcript on the host (gigabytes on a
+      // fleet machine), and its duration -- and so its bound below -- was a
+      // fact about that host, not about the code. A fixture history holds
+      // one transcript from this project and one from another, so the scan
+      // the launch really runs can be checked for exactly what it returns.
+      const claudeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-claude-home-'));
+      const transcripts = path.join(claudeHome, 'projects', 'fixture-encoded-dir');
+      fs.mkdirSync(transcripts, { recursive: true });
+      const ownId = 'aaaaaaaa-0000-4000-8000-000000000001';
+      fs.writeFileSync(path.join(transcripts, `${ownId}.jsonl`), `${JSON.stringify({ type: 'user', cwd: projDir })}\n`);
+      fs.writeFileSync(path.join(transcripts, 'bbbbbbbb-0000-4000-8000-000000000002.jsonl'), `${JSON.stringify({ type: 'user', cwd: path.join(os.tmpdir(), 'another-project') })}\n`);
+      const savedClaudeHome = process.env.CLAUDE_CONFIG_DIR;
+      process.env.CLAUDE_CONFIG_DIR = claudeHome;
+      // A call-through spy: the real scan runs unchanged; this only records
+      // what it was asked and what it returned.
+      const realSnapshot = profileReconciler.snapshotExistingSessionIdsAsync;
+      const scans = [];
+      profileReconciler.snapshotExistingSessionIdsAsync = async (...args) => {
+        const ids = await realSnapshot(...args);
+        scans.push({ args, ids: [...ids] });
+        return ids;
+      };
       try {
         const calls = [];
         sessions.launchSessionAsync('model-override-async-proj', { model: 'claude-opus-5-5' }, (r) => calls.push(r));
         // Flush until the deferred call (which genuinely needs the real
-        // scan for this path) settles -- unlike the other tests here, this
-        // one is not expected to be fast, and does not assert that it is.
-        // R4: the pre-scan itself now yields every 20 files
-        // (snapshotExistingSessionIdsAsync), so the real scan can take
-        // hundreds of setImmediate ticks on a machine with heavy history
-        // -- poll with a generous wall-clock bound instead of a fixed
-        // tick count.
+        // scan for this path) settles. R4: the pre-scan itself yields every
+        // 20 files (snapshotExistingSessionIdsAsync) -- poll with a
+        // wall-clock bound instead of a fixed tick count.
         const deadline = Date.now() + 20000;
         while (calls.length === 0 && Date.now() < deadline) {
           await new Promise((resolve) => setImmediate(resolve));
         }
         assert.equal(calls.length, 1, 'the deferred launch eventually completed');
         assert.equal(calls[0].error, null);
+        assert.equal(scans.length, 1, 'a model override runs the real exclude-set scan, once');
+        assert.deepEqual(scans[0].args.slice(0, 2), [projDir, 'claude'], 'for this project and its engine');
+        assert.deepEqual(scans[0].ids, [ownId], 'and it returns exactly this project\'s own existing transcript, never another project\'s');
       } finally {
+        profileReconciler.snapshotExistingSessionIdsAsync = realSnapshot;
+        if (savedClaudeHome === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = savedClaudeHome;
+        fs.rmSync(claudeHome, { recursive: true, force: true });
         const active = store.sessions.getActive(proj.id);
         if (active) store.sessions.kill(active.id, 'test cleanup');
       }

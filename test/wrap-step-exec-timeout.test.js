@@ -39,6 +39,12 @@ const SHORT_TIMEOUT_MS = 300;
  * in the test's own setup, not in the group-kill behaviour under test. This
  * margin is still far shorter than the backgrounded `sleep 30`, so it still
  * proves the kill is a real timeout, not the process ending on its own.
+ *
+ * #3349: the same margin for {@link _writeTermSurvivingFixture}'s commands,
+ * whose parent is itself a cold-started Node process that must spawn the
+ * SIGTERM-ignoring grandchild and write its pid before the timeout fires
+ * (about 63ms on an idle machine, against `SHORT_TIMEOUT_MS`'s 300). That
+ * parent never exits on its own, so the kill is still a real timeout.
  */
 const GROUP_KILL_MARKER_TIMEOUT_MS = 2000;
 
@@ -132,6 +138,8 @@ function _writeTermSurvivingFixture(suffix) {
  * @returns {void}
  */
 function _assertAlreadyDead(markerFile) {
+  assert.ok(fs.existsSync(markerFile),
+    'test setup: the fixture\'s parent never wrote the descendant pid before the timeout fired (a host too loaded for its margin), so nothing about the kill was tested');
   const pid = Number(fs.readFileSync(markerFile, 'utf8').trim());
   assert.ok(Number.isInteger(pid) && pid > 0, 'the SIGTERM-ignoring descendant pid was captured');
   assert.throws(() => process.kill(pid, 0), (err) => err.code === 'ESRCH',
@@ -191,7 +199,7 @@ describe('wrap exec shell — a killed command is named as killed (#894)', () =>
         try {
           const result = await step._internal.execShell(
             `"${process.execPath}" "${parentScriptFile}"`,
-            { cwd: os.tmpdir(), timeoutMs: SHORT_TIMEOUT_MS }
+            { cwd: os.tmpdir(), timeoutMs: GROUP_KILL_MARKER_TIMEOUT_MS }
           );
 
           assert.equal(result.timedOut, true, 'still reported as a timeout');
@@ -288,7 +296,7 @@ describe('wrap exec shell — a killed command is named as killed (#894)', () =>
       try {
         const result = await execFileArgs(
           process.execPath, [parentScriptFile],
-          { cwd: os.tmpdir(), timeoutMs: SHORT_TIMEOUT_MS }
+          { cwd: os.tmpdir(), timeoutMs: GROUP_KILL_MARKER_TIMEOUT_MS }
         );
 
         assert.equal(result.timedOut, true, 'still reported as a timeout');

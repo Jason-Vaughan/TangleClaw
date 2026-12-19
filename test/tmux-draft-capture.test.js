@@ -198,8 +198,28 @@ describe('the clear: records what it read, and still clears when it could not re
    */
   function paneWithDraft(draft) {
     tmux.createSession(session, { command: 'exec bash --norc --noprofile' });
+    const shown = () => tmux.capturePane(session, { full: true }).lines.join('\n');
+    // #3510: polled, never a fixed sleep. The prompt first, so the keys
+    // reach a running shell; then the typed draft itself, so the clear under
+    // test always acts on a draft that is really there, however loaded the
+    // host. Fails the test if either never shows.
+    waitForPane(() => shown().trim() !== '', 'the pane\'s shell to draw its prompt');
     execSync(`tmux send-keys -t '=${session}:' -l '${draft}'`);
-    execSync('sleep 0.3');
+    if (draft) waitForPane(() => shown().includes(draft), `the typed draft "${draft}" to show in the pane`);
+  }
+
+  /**
+   * Poll until `ready()` holds, failing the test with `what` after 10s.
+   * @param {() => boolean} ready
+   * @param {string} what - What was being waited for.
+   * @returns {void}
+   */
+  function waitForPane(ready, what) {
+    const deadline = Date.now() + 10000;
+    while (!ready()) {
+      if (Date.now() >= deadline) assert.fail(`timed out after 10000ms waiting for ${what}`);
+      execSync('sleep 0.1');
+    }
   }
 
   /** @returns {string} The pane's current prompt row. */
