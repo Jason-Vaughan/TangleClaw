@@ -17,6 +17,7 @@ const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const tmux = require('../lib/tmux');
 const { uniqueSessionName } = require('./_tmux-session-names');
+const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 
 // On a machine that has already launched a real TangleClaw pane (this one
 // included), `~/.tangleclaw/merge-role-guard-wrapper` -- a `tmux` PATH
@@ -45,6 +46,37 @@ const REAL_TMUX = execFileSync('which', ['tmux'], {
 /** Session names + fake-home dirs this file's tests created, cleaned up in `afterEach`. */
 let createdDefault = [];
 let createdFakeHome = null;
+/**
+ * `tmux` PATH-shim directories this file's tests created, removed in
+ * `afterEach` only once that test's sessions and its TCC-authorized server
+ * are gone (#3349, Kaizen 0dd3ba9a). A session created while a shim is on
+ * PATH starts its pane with that PATH, and the attach proxy's pane runs
+ * `tmux -L <socket> attach` asynchronously, after `new-session` has already
+ * returned. Removing the shim the moment the call under test returned let
+ * that pane's shell find the shim on PATH and then lose it before exec: the
+ * attach failed, the proxy pane exited, and with it the proxy session, so a
+ * later `hasSession`/`visiblePane` read found nothing (the CI failures at
+ * this file's born-pane, kill-both and orphan-cleanup cases). Measured
+ * outside the suite: 2 of 200 proxies died when the shim was removed at
+ * once, 0 of 200 when its removal waited.
+ */
+let createdShimDirs = [];
+
+/**
+ * Remove `dir` (a tmux PATH shim) in `afterEach`, never while a pane this
+ * test started might still be resolving `tmux` through it.
+ * @param {string} dir
+ * @returns {void}
+ */
+function deferShimRemoval(dir) {
+  createdShimDirs.push(dir);
+}
+
+/** Remove every deferred shim directory now. @returns {void} */
+function removeShimDirs() {
+  for (const dir of createdShimDirs) fs.rmSync(dir, { recursive: true, force: true });
+  createdShimDirs = [];
+}
 const realBootstrap = tmux.bootstrapTccAuthorizedServer;
 // Captured before any test runs, so it holds the real production constant
 // ('tangleclaw-tcc-authorized') — `beforeEach` below overrides
@@ -63,7 +95,15 @@ tmux._tccSeams.settle = () => {};
 // alongside the real TCC-authorized session) has a live server to land on.
 const DEFAULT_ANCHOR_SESSION = uniqueSessionName('tcc_default_anchor');
 
+// This file's own private tmux server (#3254's pattern, #3349): the anchor
+// above, every attach proxy and every per-test `-L` TCC socket live under
+// its private `TMUX_TMPDIR`, never on the host's shared default server, where
+// concurrent suite files and, on a developer's machine, the live fleet's own
+// sessions also live. Started before the anchor, stopped after it.
+const sandbox = createTmuxSandbox();
+
 before(() => {
+  sandbox.start();
   // `createSessionWithTccBootstrap`, not `tmux.createSession` directly, so
   // this stays off `test/tmux-session-names.test.js`'s (#1983) `CALLS_LIB`
   // scan the same way every other real-default-server session in this file
@@ -74,6 +114,8 @@ before(() => {
 
 after(() => {
   try { tmux.killSession(DEFAULT_ANCHOR_SESSION); } catch { /* already gone */ }
+  removeShimDirs();
+  sandbox.stop();
 });
 
 // Every test gets its OWN isolated TCC socket name, never the real
@@ -109,6 +151,8 @@ afterEach(() => {
   // THIS test's own isolated socket, never the real production one.
   try { execFileSync('tmux', ['-L', tmux.TCC_SOCKET, 'kill-server'], { stdio: 'ignore' }); } catch { /* already gone */ }
   tmux.TCC_SOCKET = REAL_TCC_SOCKET;
+  // Only now that this test's sessions and TCC-authorized server are gone.
+  removeShimDirs();
 });
 
 /**
@@ -181,7 +225,7 @@ function withSelectivelySlowTmux(pattern, fn) {
     fn();
   } finally {
     process.env.PATH = realPath;
-    fs.rmSync(binDir, { recursive: true, force: true });
+    deferShimRemoval(binDir);
   }
 }
 
@@ -619,7 +663,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
         process.env.PATH = realPath;
       }
       const probeCalled = fs.existsSync(markerFile);
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
       assert.equal(created, true);
       assert.equal(probeCalled, false, 'a protected cwd must never probe the default server\'s readability at all (#3108) — only the TCC-authorized server\'s own probe runs');
 
@@ -706,7 +750,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
         evicted = fs.existsSync(killMarker);
       } finally {
         process.env.PATH = realPath;
-        fs.rmSync(binDir, { recursive: true, force: true });
+        deferShimRemoval(binDir);
       }
 
       assert.equal(created, true);
@@ -804,7 +848,7 @@ describe('createSessionWithTccBootstrap (#2625)', () => {
         assert.equal(created, true);
       } finally {
         process.env.PATH = realPath;
-        fs.rmSync(binDir, { recursive: true, force: true });
+        deferShimRemoval(binDir);
       }
       assert.equal(born.paneId, null);
       assert.equal(born.server, null);
@@ -923,7 +967,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
         killed = tmux.killSession(name);
       } finally {
         process.env.PATH = realPath;
-        fs.rmSync(binDir, { recursive: true, force: true });
+        deferShimRemoval(binDir);
       }
 
       assert.equal(killed, false, 'must not report success while the TCC-authorized session is still actually alive');
@@ -1007,7 +1051,7 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
         killed = tmux.killSession(name);
       } finally {
         process.env.PATH = realPath;
-        fs.rmSync(binDir, { recursive: true, force: true });
+        deferShimRemoval(binDir);
       }
 
       assert.equal(killed, false, 'an unrecognized fast failure must read as unknown, never as confirmed absent');
@@ -1241,7 +1285,7 @@ describe('_isAntigravitySurveyPrompt / capturePane auto-dismiss (#3111)', () => 
       result = tmux.capturePane(name, { lines: 5 });
     } finally {
       process.env.PATH = realPath;
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
     }
     // The real `_exec` trims the whole captured string, so a trailing space
     // on the LAST line of output (as a real shell prompt draws) is gone by
@@ -1286,7 +1330,7 @@ describe('_isAntigravitySurveyPrompt / capturePane auto-dismiss (#3111)', () => 
       sendKeysLogExists = fs.existsSync(sendKeysLogFile);
     } finally {
       process.env.PATH = realPath;
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
     }
     assert.match(result.lines.join('\n'), /How's the CLI experience so far\?/);
     assert.equal(captureCount, '1', 'captured exactly once — the disabled flag skipped the dismiss-and-recapture path');
@@ -1348,7 +1392,7 @@ describe('_isAntigravitySurveyPrompt / capturePane auto-dismiss (#3111)', () => 
       sendKeysLog = fs.existsSync(sendKeysLogFile) ? fs.readFileSync(sendKeysLogFile, 'utf8') : '';
     } finally {
       process.env.PATH = realPath;
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
     }
     assert.deepEqual(result.cap.lines, ['$']);
     assert.match(sendKeysLog, /send-keys .*\b0\b/, 'sent the literal "0" keypress to dismiss the survey (Skip)');
@@ -1374,7 +1418,7 @@ describe('_isAntigravitySurveyPrompt / capturePane auto-dismiss (#3111)', () => 
       sendKeysLogExists = fs.existsSync(sendKeysLogFile);
     } finally {
       process.env.PATH = realPath;
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
     }
     assert.match(result.cap.lines.join('\n'), /How's the CLI experience so far\?/);
     assert.equal(captureCount, '1', 'read exactly once — the disabled flag skipped the dismiss-and-re-read path');
@@ -1448,7 +1492,7 @@ describe('isAlternateScreen / capturePane route the real TCC-authorized session,
       result = tmux.isAlternateScreen(name);
     } finally {
       shim.restore();
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
     }
     assert.equal(result, false, 'the real session is not in alternate screen, even though the default-server proxy pane always reports alternate_on=1');
   });
@@ -1463,7 +1507,7 @@ describe('isAlternateScreen / capturePane route the real TCC-authorized session,
       result = tmux.isAlternateScreen(name);
     } finally {
       shim.restore();
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
     }
     assert.equal(result, true);
   });
@@ -1489,7 +1533,7 @@ describe('isAlternateScreen / capturePane route the real TCC-authorized session,
       calls = fs.readFileSync(callLogFile, 'utf8');
     } finally {
       shim.restore();
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
     }
     assert.equal(result.alternateScreen, false);
     assert.deepEqual(result.lines, ['line one', 'line two', 'line three (deep scrollback)']);
@@ -1507,7 +1551,7 @@ describe('isAlternateScreen / capturePane route the real TCC-authorized session,
       result = tmux.capturePane(name, { lines: 2000 });
     } finally {
       shim.restore();
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
     }
     assert.equal(result.alternateScreen, true);
     assert.deepEqual(result.lines, ['visible row only']);
@@ -1534,7 +1578,7 @@ describe('isAlternateScreen / capturePane route the real TCC-authorized session,
       result = tmux.capturePane(name, { lines: 5 });
     } finally {
       shim.restore();
-      fs.rmSync(binDir, { recursive: true, force: true });
+      deferShimRemoval(binDir);
     }
     assert.equal(altScreen, false);
     assert.deepEqual(result.lines, ['ordinary pane output']);
