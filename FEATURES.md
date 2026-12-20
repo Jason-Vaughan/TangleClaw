@@ -2,8 +2,8 @@
 
 ## v6.8.16 — Codex Startup Reliability and Test Suite Stability
 
-- **Guarded Codex 0.178 startup (#3764, #3765, #3766)** — `data/engines/codex.json`, `lib/pane-witness.js`, `lib/startup-control-codex.js`, and `lib/sessions.js`: recognize the current composer and guarded migration dialogs, refuse to auto-answer operator decisions, and fire startup exactly once after a dialog clears.
-- **Wrap and scratch cleanup reliability (#3564, #3754, #3763)** — `lib/wrap-pipeline.js`, `lib/wrap-steps/ai-content.js`, and `scripts/with-scratch-server.js`: stop launch timers with killed sessions, clean scratch resources through repeated signals, and honor blanket `tc wrap --skip-ai` across planning and execution.
+- **Guarded Codex 0.178 startup (#3764, #3765, #3766)** — `data/engines/codex.json`, `lib/pane-witness.js`, and `lib/startup-control-codex.js`: recognize the current composer and guarded migration dialogs, refuse to auto-answer operator decisions, and fire startup exactly once after a dialog clears.
+- **Wrap and scratch cleanup reliability (#3564, #3754, #3763)** — `lib/sessions.js`, `lib/wrap-pipeline.js`, `lib/wrap-steps/ai-content.js`, and `scripts/with-scratch-server.js`: unref launch-readiness timers so they do not keep Node and test processes alive, clean scratch resources through repeated signals, and honor blanket `tc wrap --skip-ai` across planning and execution.
 - **Deterministic loaded-host tests (#3349, #3510, #3617)** — real-tmux tests use private servers and bounded state polling, model-history scans use fixtures, cold-start process tests receive measured setup margins, and stale-while-revalidate assertions wait on elapsed time rather than scheduler ticks.
 
 ## v6.8.15 — Codex Compatibility, Roadmap Parity, and Launch Reliability
