@@ -44,7 +44,7 @@
       },
       {
         "id": "model-migration",
-        "match": "retires on [^\\n]+\\. Switch to [^\\n]+ to continue working in Codex\\.",
+        "match": "retires\\s+on\\s+[A-Z][a-z]+\\s+\\d{1,2},\\s+\\d{4}\\.\\s+Switch\\s+to\\s+[A-Za-z0-9.-]+(?:\\s+[A-Za-z0-9.-]+){0,3}\\s+to\\s+continue\\s+working\\s+in\\s+Codex\\.",
         "humanAction": "Choose the model in Codex's pane. TangleClaw never selects a replacement model on your behalf; to persist the choice, update the top-level model or [notice.model_migrations] in Codex's config.toml.",
         "evidence": {
           "verifiedOn": "2026-12-16",

@@ -329,6 +329,28 @@ describe('Codex startupControl adapter', () => {
         assert.equal(server.calls('turn/start').length, 0);
       });
 
+      it('0.178.0 stays trust_required with no config entry because that launch path was not measured (#3766)', async () => {
+        codex._internal._version.version = '0.178.0';
+        await serve({
+          ...NO_ENTRY,
+          initialize: () => ({ userAgent: 'tangleclaw/0.178.0 (Mac OS 15.6.1; arm64)', codexHome: '/x', platformFamily: 'unix', platformOs: 'macos' })
+        });
+        channel({ ...LAUNCH_PANE, engineVersion: '0.178.0', threadId: THREAD });
+        let consulted = 0;
+        const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'))
+          .capabilities.startupControl.remoteTrustPrompt.absentOn;
+        const settled = await fireWith(pendingFire(), {
+          absentOn: shipped,
+          witness: async () => { consulted += 1; return { shown: true }; }
+        }).settled;
+        assert.equal(settled.outcome, 'blocked');
+        assert.equal(settled.reasonCode, 'trust_required');
+        assert.match(settled.reason, /It is not established for Codex 0\.178\.0 whether a trust prompt is shown/);
+        assert.equal(consulted, 0, 'an unmeasured version cannot reach the pane exception');
+        assert.equal(server.calls('turn/start').length, 0);
+        assert.deepEqual(shipped, ['0.156.1']);
+      });
+
       it('a pane id recorded without the tmux server that issued it is no record: the id alone can name another pane after a tmux restart', async () => {
         for (const state of [{ paneId: '%7' }, { paneId: '%7', paneServer: '' }, { paneServer: '4242.1790431343' }]) {
           await serve(NO_ENTRY);
@@ -4355,6 +4377,20 @@ describe('Codex startupControl adapter', () => {
           assert.equal(plain.test('  anything'), false);
           assert.ok(plain.test('  a · b'));
         }
+      });
+
+      it('0.178.0 accepts only its measured model-bound status structure (#3766)', () => {
+        const pattern = codex._internal._statusRowPattern('gpt-5.6-sol', '0.178.0');
+        assert.ok(pattern.test('  GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left'));
+        for (const row of [
+          '  Choose a model · continue',
+          '  GPT-5.6-Sol medium · Ready · never',
+          '  GPT-5.6-Sol medium · Ready · never · Context 100% left',
+          '  GPT-6.2-Sol medium · Ready · never · Context 100% left · weekly 86% left',
+          '  GPT-5.6-Sol medium · Working · never · Context 100% left · weekly 86% left'
+        ]) assert.equal(pattern.test(row), false, row);
+        assert.equal(codex._internal._statusRowPattern(null, '0.178.0').test('  anything · goes'), false,
+          'without the thread model the measured row cannot be proved');
       });
 
       it('the version is the recorded and the reported one, equal, and the table is asked for that version\'s own entry', () => {

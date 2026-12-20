@@ -681,7 +681,8 @@ describe('the pane witness (#2186)', () => {
       const status = '  GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left';
       const footer = '  ← for agents · ? for shortcuts';
       const border = '────────────────────────────────────────────────────────';
-      const declared = { footerRe, borderRe, maxStatusRows: undefined };
+      const statusRe = require('../lib/startup-control-codex')._internal._statusRowPattern('gpt-5.6-sol', '0.178.0');
+      const declared = { footerRe, borderRe, statusRe, maxStatusRows: undefined };
 
       it('accepts only the exact measured border, status, footer ordering', async () => {
         assert.deepEqual(await ask([frame([border, status, footer])], declared), { shown: true });
@@ -693,6 +694,8 @@ describe('the pane witness (#2186)', () => {
           [border, footer],
           [border, status, '  enter continue · esc skip'],
           [border, 'Choose a model', footer],
+          [border, '  Choose a model · continue', footer],
+          [border, '  GPT-5.6-Sol medium · Ready · never', footer],
           [border, status, footer, 'extra'],
           ['──────── dialog ────────', status, footer]
         ]) {
@@ -702,16 +705,17 @@ describe('the pane witness (#2186)', () => {
       });
 
       it('recognizes the 0.178.0 model-migration modal before any composer chrome can pass', async () => {
-        const migration = pane([
-          COMPOSER,
-          'GPT-5.6 Sol retires on December 23, 2026. Switch to GPT-6.2 Sol to continue working in Codex.',
-          '› 1. Try new model',
-          '  2. Use existing model'
-        ], 0);
-        const answer = await ask([migration], declared);
-        assert.equal(answer.shown, false);
-        assert.equal(answer.dialog.id, 'model-migration');
-        assert.match(answer.dialog.humanAction, /never selects a replacement model/);
+        for (const prose of [
+          ['GPT-5.6 Sol retires on December 23, 2026. Switch to GPT-6.2 Sol to continue working in Codex.'],
+          ['GPT-5.6 Sol retires on December 23, 2026.', 'Switch to GPT-6.2 Sol to continue working in Codex.'],
+          ['GPT-5.6 Sol retires on December 23,', '2026. Switch to GPT-6.2 Sol to continue', 'working in Codex.']
+        ]) {
+          const migration = pane([COMPOSER, ...prose, '› 1. Try new model', '  2. Use existing model'], 0);
+          const answer = await ask([migration], declared);
+          assert.equal(answer.shown, false, prose.join(' / '));
+          assert.equal(answer.dialog.id, 'model-migration', prose.join(' / '));
+          assert.match(answer.dialog.humanAction, /never selects a replacement model/);
+        }
       });
     });
 
