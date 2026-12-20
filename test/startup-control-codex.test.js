@@ -4363,6 +4363,10 @@ describe('Codex startupControl adapter', () => {
         const row = (engineVersion) => ({ engineId: 'codex', adapterState: { engineVersion } });
         assert.equal(rest(conn('0.161.0'), row('0.161.0')).version, '0.161.0');
         assert.ok(rest(conn('0.161.0'), row('0.161.0')).footerRe instanceof RegExp);
+        const v178 = rest(conn('0.178.0'), row('0.178.0'));
+        assert.equal(v178.version, '0.178.0');
+        assert.equal(v178.footerRe.source, '^  ← for agents · \\? for shortcuts$');
+        assert.equal(v178.borderRe.source, '^─+$');
         assert.equal(rest(conn('0.156.1'), row('0.156.1')).footerRe, null);
         assert.deepEqual(rest(conn('0.162.0'), row('0.161.0')), { unproved: true, recorded: '0.161.0', reported: '0.162.0' });
         assert.deepEqual(rest(conn(null), row('0.161.0')), { unproved: true, recorded: '0.161.0', reported: null });
@@ -4388,6 +4392,22 @@ describe('Codex startupControl adapter', () => {
           const out = rest(conn(version), { engineId: 'codex', adapterState: { engineVersion: version } });
           assert.deepEqual(Object.keys(out), ['version', 'footerRe', 'profile']);
           assert.equal(out.footerRe.source, declared[version].footerPattern, version);
+        }
+      });
+
+      it('0.178.0 alone carries the measured composer-border rule into the pane witness (#3766)', async () => {
+        const rest = codex._internal._restScreen;
+        const realProfile = codex._seams.wakeProfile;
+        const entry = { footerRe: /^  ← for agents · \? for shortcuts$/ };
+        codex._seams.wakeProfile = () => ({ restRows: { '0.178.0': entry, '0.178.1': entry } });
+        try {
+          const conn = (version) => ({ initResult: { userAgent: `tangleclaw/${version} (x)` } });
+          const row = (version) => ({ engineId: 'codex', adapterState: { engineVersion: version } });
+          assert.equal(rest(conn('0.178.0'), row('0.178.0')).borderRe.source, '^─+$');
+          assert.equal(rest(conn('0.178.1'), row('0.178.1')).borderRe, undefined,
+            'a neighboring version never inherits the measured border shape');
+        } finally {
+          codex._seams.wakeProfile = realProfile;
         }
       });
 

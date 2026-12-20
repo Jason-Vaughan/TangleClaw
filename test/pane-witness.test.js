@@ -673,6 +673,48 @@ describe('the pane witness (#2186)', () => {
       }
     });
 
+    describe('codex-cli 0.178.0 composer border and shortcut footer (#3766)', () => {
+      const declaration = codex.capabilities.wake.restRows['0.178.0'];
+      const footerRe = new RegExp(declaration.footerPattern);
+      const borderRe = /^─+$/;
+      const frame = (below) => pane([COMPOSER, ...below], 0);
+      const status = '  GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left';
+      const footer = '  ← for agents · ? for shortcuts';
+      const border = '────────────────────────────────────────────────────────';
+      const declared = { footerRe, borderRe, maxStatusRows: undefined };
+
+      it('accepts only the exact measured border, status, footer ordering', async () => {
+        assert.deepEqual(await ask([frame([border, status, footer])], declared), { shown: true });
+      });
+
+      it('fails closed on every nearby non-status or reordered shape', async () => {
+        for (const below of [
+          [status, footer],
+          [border, footer],
+          [border, status, '  enter continue · esc skip'],
+          [border, 'Choose a model', footer],
+          [border, status, footer, 'extra'],
+          ['──────── dialog ────────', status, footer]
+        ]) {
+          const answer = await ask([frame(below)], declared);
+          assert.equal(answer.shown, false, JSON.stringify(below));
+        }
+      });
+
+      it('recognizes the 0.178.0 model-migration modal before any composer chrome can pass', async () => {
+        const migration = pane([
+          COMPOSER,
+          'GPT-5.6 Sol retires on December 23, 2026. Switch to GPT-6.2 Sol to continue working in Codex.',
+          '› 1. Try new model',
+          '  2. Use existing model'
+        ], 0);
+        const answer = await ask([migration], declared);
+        assert.equal(answer.shown, false);
+        assert.equal(answer.dialog.id, 'model-migration');
+        assert.match(answer.dialog.humanAction, /never selects a replacement model/);
+      });
+    });
+
     it('0.156.1\'s one-row composer is refused under a footer declaration: it draws no footer', async () => {
       const footerRe = new RegExp(codex.capabilities.wake.restRows['0.161.0'].footerPattern);
       assert.deepEqual(await ask([PANES.composer], { footerRe, maxStatusRows: undefined }), { shown: false, dialog: null, why: NOT_OPENING });

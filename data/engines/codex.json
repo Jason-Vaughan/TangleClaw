@@ -41,6 +41,15 @@
           "verifiedOn": "2026-10-07",
           "source": "Live captures of codex-cli 0.156.1 with update checks at Codex's default and a home that had already learned of 0.161.0. The dialog reads `Update available · 0.156.1 → 0.161.0`, with `› 1. Update now (runs `npm install -g @openai/codex`)` highlighted and `enter continue · esc skip` below. First drawn between 0.4 s and 3.7 s after the pane was created, before the folder-trust prompt. An `Enter` sent to it in a sandbox ran the install and ended the pane (#2177). After it is skipped its rows stay in scrollback above the live composer, and a notice box reads `Update available!` without the middle dot, which this pattern does not match. Measured 2026-10-12 on codex-cli 0.156.1 and 0.157.1, each alone, as `codex` and as `codex --no-daemon`, with a fake key, no account and a home whose `version.json` named 0.999.0: with `check_for_update_on_startup = true` in Codex's `config.toml` the dialog was the first screen drawn, and with `false`, the home otherwise the same, it was not drawn (the sign-in screen came instead). Not measured: an update made with no dialog, anything after sign-in, whether `false` also stops the check itself, and the notice box."
         }
+      },
+      {
+        "id": "model-migration",
+        "match": "retires on [^\\n]+\\. Switch to [^\\n]+ to continue working in Codex\\.",
+        "humanAction": "Choose the model in Codex's pane. TangleClaw never selects a replacement model on your behalf; to persist the choice, update the top-level model or [notice.model_migrations] in Codex's config.toml.",
+        "evidence": {
+          "verifiedOn": "2026-12-16",
+          "source": "Live codex-cli 0.178.0 canary on TC-Lane-B session 1867. With top-level model gpt-5.6-sol and no matching [notice.model_migrations] entry, the pane displayed `GPT-5.6 Sol retires on December 23, 2026. Switch to GPT-6.2 Sol to continue working in Codex.` followed by two operator choices. This declaration recognizes the prose and deliberately does not match or answer either choice."
+        }
       }
     ]
   },
@@ -171,6 +180,13 @@
           "evidence": {
             "verifiedOn": "2026-10-12",
             "source": "Signed-in codex-cli 0.162.0 over the launch path TangleClaw uses (a `codex app-server` per launch, the pane's TUI attached with `--remote`), throwaway CODEX_HOME, private tmux server, whole pane and cursor read together, 2026-10-12. At rest the composer has two rows below it: the status row, then exactly `  ? for shortcuts`, on the default status line, a three-item one and a single-item one, after a turn, after a skipped update prompt and after a resume. The screen it opens with, and the `Resuming session…` screen, draw that footer ALONE under an empty composer with the cursor on it (first seen 702 to 1137 ms after launch over five launches, at 516 ms on a resume, and at 407 ms under an empty status line). No header row names a model. As typing began, one frame drew the status row with the footer absent. While an answer streams, codex-cli 0.162.0 draws no busy row: the composer is empty with the cursor on it and these two rows are below it, as at rest (one real turn, 2026-10-12, read while the thread reported `active`). Not inferred from any other version."
+          }
+        },
+        "0.178.0": {
+          "footerPattern": "^  ← for agents · \\? for shortcuts$",
+          "evidence": {
+            "verifiedOn": "2026-12-16",
+            "source": "Live signed-in codex-cli 0.178.0 canary on TC-Lane-Arc session 1868 and TC-Lane-B session 1867 over TangleClaw's native startup channel. At rest it drew, directly below the empty composer, a full-width U+2500 horizontal rule, one status row (`GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left`), then exactly `  ← for agents · ? for shortcuts`. The startup adapter binds the border match to this exact version; the footer remains an exact whole-row declaration, so arbitrary dialog text fails closed."
           }
         }
       },

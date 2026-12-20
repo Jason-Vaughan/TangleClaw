@@ -560,6 +560,30 @@ describe('dir-scanner child — projectFacts carries git and config (#884, chunk
     }
   });
 
+  test('the scanner child exits when its parent closes the IPC channel (#3575)', async () => {
+    const { fork } = require('node:child_process');
+    const child = fork(path.join(__dirname, '..', 'lib', 'dir-scanner-child.js'), [], {
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      serialization: 'json'
+    });
+    try {
+      const reply = new Promise((resolve) => child.once('message', resolve));
+      child.send({ id: 1, op: 'projectFacts', payload: { dir: scratch('disconnect-exit'), engineId: 'claude' } });
+      await reply;
+
+      const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+      child.disconnect();
+      const outcome = await Promise.race([
+        exited,
+        new Promise((resolve) => setTimeout(() => resolve(null), 2000))
+      ]);
+      assert.deepEqual(outcome, { code: 0, signal: null },
+        'a child with no supervisor must exit cleanly instead of becoming an orphan');
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }
+  });
+
   test('the child still never imports the server database, now that it detects versions too', () => {
     // THE MUTATION THIS CATCHES: reaching version detection through
     // `require('./projects')`, which owns the public names for these readers and

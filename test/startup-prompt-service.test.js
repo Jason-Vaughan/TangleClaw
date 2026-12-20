@@ -957,6 +957,56 @@ describe('startup prompt service: the launch gate, its sentence and the automati
       assert.equal(markerAsks, 1);
       assert.equal(w.fires.length, 1);
     });
+
+    it('a guarded dialog blocks the first attempt, then one bounded retry auto-fires after it clears (#3765)', async () => {
+      const scheduled = [];
+      const w = world({}, {
+        awaitLaunchReady: async () => ({
+          ready: false,
+          unavailable: false,
+          observation: 'Codex was showing its model-migration prompt in the pane (read from the pane)',
+          remedy: 'Choose the model in Codex\'s pane; TangleClaw does not answer it.'
+        }),
+        fire: (input) => {
+          w.fires.push(input);
+          const row = input.onUpdate({ outcome: 'applied' });
+          return { accepted: Promise.resolve(row), settled: Promise.resolve(row) };
+        }
+      });
+      launchBootstrap.reset();
+      Object.assign(launchBootstrap._internal, {
+        getSequence: () => ({ id: 100, sessionId: 10, cursor: 0 }),
+        currentPrompt: () => w.d.prompts.current(),
+        launchGate: (launch) => svc.launchGate(launch, w.d),
+        fire: (input) => svc.fire(input, w.d),
+        firesForSession: () => w.d._fires,
+        activeFire: (sequenceId) => w.d.prompts.activeFire(sequenceId),
+        controlCheck: () => null,
+        now: () => 1000,
+        setTimeout: (fn) => { scheduled.push(fn); return { unref() {} }; },
+        logActivity: () => {}
+      });
+      try {
+        const outcome = await launchBootstrap.bootstrap({
+          sessionId: 10, projectId: 1, projectName: 'target', tmuxName: 'tc-target',
+          engineId: 'codex', hasSequence: true, startupDelivery: 'native'
+        });
+        assert.equal(outcome, 'retry-scheduled');
+        assert.equal(w.fires.length, 0, 'the visible dialog is never answered or sent through');
+        assert.equal(w.d._fires.length, 1);
+        assert.equal(w.d._fires[0].reasonCode, 'pane_not_ready');
+        assert.equal(scheduled.length, 1, 'one bounded retry is armed');
+
+        await scheduled.shift()();
+        assert.equal(await launchBootstrap._retryState.get(100).done, 'succeeded');
+        assert.equal(w.fires.length, 1, 'the clean composer is auto-fired exactly once');
+        assert.equal(w.d._fires.filter((row) => row.outcome === 'applied').length, 1);
+        assert.equal(scheduled.length, 0, 'success schedules no further attempt');
+      } finally {
+        Object.assign(launchBootstrap._internal, REAL);
+        launchBootstrap.reset();
+      }
+    });
   });
 
   describe('launchGate: the bootstrap\'s question, put to the engine\'s adapter', () => {
