@@ -186,7 +186,7 @@
           "footerPattern": "^  ← for agents · \\? for shortcuts$",
           "evidence": {
             "verifiedOn": "2026-12-16",
-            "source": "Live signed-in codex-cli 0.178.0 canary on TC-Lane-Arc session 1868 and TC-Lane-B session 1867 over TangleClaw's native startup channel. At rest it drew, directly below the empty composer, a full-width U+2500 horizontal rule, one status row (`GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left`), then exactly `  ← for agents · ? for shortcuts`. The startup adapter binds the border match to this exact version; the footer remains an exact whole-row declaration, so arbitrary dialog text fails closed."
+            "source": "Live signed-in codex-cli 0.178.0 canary on TC-Lane-Arc session 1868 and TC-Lane-B session 1867 over TangleClaw's native startup channel. At rest it drew, directly below the empty composer, a full-width U+2500 horizontal rule, one status row (`GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left`), then exactly `  ← for agents · ? for shortcuts`. The startup adapter binds the border match to this exact version; the footer remains an exact whole-row declaration, so arbitrary dialog text fails closed. Not inferred from any other version."
           }
         }
       },

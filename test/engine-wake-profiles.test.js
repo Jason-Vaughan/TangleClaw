@@ -834,12 +834,13 @@ describe('restRows: what an exact engine version draws below its composer (#2059
     assert.equal('restRows' in derive(wellFormed()).probe, false);
   });
 
-  it('the bundled Codex profile declares exactly 0.161.0 and 0.162.0, each with its own dated measurement, and nothing for 0.156.1', () => {
+  it('the bundled Codex profile declares exactly 0.161.0, 0.162.0 and 0.178.0, each with its own dated measurement, and nothing for 0.156.1', () => {
     const declared = block('codex').restRows;
-    assert.deepEqual(Object.keys(declared), ['0.161.0', '0.162.0']);
+    assert.deepEqual(Object.keys(declared), ['0.161.0', '0.162.0', '0.178.0']);
     for (const [version, row] of Object.entries(declared)) {
-      assert.deepEqual(Object.keys(row), ['footerPattern', 'turnEnd', 'evidence']);
-      for (const evidence of [row.evidence, row.turnEnd.evidence]) {
+      const expectedKeys = version === '0.178.0' ? ['footerPattern', 'evidence'] : ['footerPattern', 'turnEnd', 'evidence'];
+      assert.deepEqual(Object.keys(row), expectedKeys);
+      for (const evidence of [row.evidence, row.turnEnd?.evidence].filter(Boolean)) {
         assert.match(evidence.verifiedOn, /^\d{4}-\d{2}-\d{2}$/);
         assert.ok(evidence.source.includes(`codex-cli ${version}`), `${version}'s evidence is its own`);
         assert.ok(evidence.source.includes('Not inferred from any other version'));
