@@ -211,34 +211,57 @@ async function withScratchServer(fn, opts = {}) {
 
   // #3754: a graceful SIGINT/SIGTERM delivered to THIS process (the
   // harness, not the child) must still run the same teardown `fn()`
-  // resolving normally reaches -- idempotent, so it is safe to also run
-  // (or have already run) from the `finally` block below. Before this
-  // fix, nothing here listened for either signal at all: SIGTERM has no
-  // default handler a Node process installs on its own, so an unhandled
-  // SIGTERM killed the process immediately, skipping `finally` entirely;
-  // a SECOND SIGINT (impatient double Ctrl-C) hit the same fate once any
-  // `once`-registered listener elsewhere had already fired and detached.
-  let cleanedUp = false;
-  const cleanup = async () => {
-    if (cleanedUp) return;
-    cleanedUp = true;
-    if (child.exitCode === null && child.signalCode === null) {
-      // Kill the whole process group (negative pid), not just the direct
-      // child, in case it ever forks/re-execs (#3315); fall back to the
-      // plain child kill if the group kill itself fails.
-      try { process.kill(-child.pid, 'SIGTERM'); } catch (_err) { child.kill('SIGTERM'); }
-      await Promise.race([exited, new Promise((r) => setTimeout(r, SHUTDOWN_GRACE_MS))]);
+  // resolving normally reaches -- safe to also run (or have already run)
+  // from the `finally` block below. Before this fix, nothing here
+  // listened for either signal at all: SIGTERM has no default handler a
+  // Node process installs on its own, so an unhandled SIGTERM killed the
+  // process immediately, skipping `finally` entirely; a SECOND SIGINT
+  // (impatient double Ctrl-C) hit the same fate once any `once`-registered
+  // listener elsewhere had already fired and detached.
+  //
+  // A plain `cleanedUp` boolean guard is not enough on its own (#3754
+  // R1 REVISE): a bare early-return on a repeat call resolves immediately,
+  // so its `onSignal` caller's `process.exit(0)` races ahead of the FIRST
+  // call's still-pending `fs.rmSync` teardown below, reproducing the exact
+  // double-signal leak this fix exists to close. Memoizing the in-flight
+  // promise itself -- not just a boolean -- means every call, first or
+  // repeat, awaits the SAME teardown through `fs.rmSync` before its own
+  // caller can proceed.
+  let cleanupPromise = null;
+  const cleanup = () => {
+    if (cleanupPromise) return cleanupPromise;
+    cleanupPromise = (async () => {
       if (child.exitCode === null && child.signalCode === null) {
-        try { process.kill(-child.pid, 'SIGKILL'); } catch (_err) { child.kill('SIGKILL'); }
+        // Kill the whole process group (negative pid), not just the direct
+        // child, in case it ever forks/re-execs (#3315); fall back to the
+        // plain child kill if the group kill itself fails.
+        try { process.kill(-child.pid, 'SIGTERM'); } catch (_err) { child.kill('SIGTERM'); }
+        await Promise.race([exited, new Promise((r) => setTimeout(r, SHUTDOWN_GRACE_MS))]);
+        if (child.exitCode === null && child.signalCode === null) {
+          try { process.kill(-child.pid, 'SIGKILL'); } catch (_err) { child.kill('SIGKILL'); }
+        }
       }
-    }
-    process.removeListener('exit', onParentExit);
-    process.removeListener('SIGINT', onSignal);
-    process.removeListener('SIGTERM', onSignal);
-    fs.rmSync(homeDir, { recursive: true, force: true });
-    fs.rmSync(projectsDir, { recursive: true, force: true });
-    fs.rmSync(osHomeDir, { recursive: true, force: true });
-    fs.rmSync(tmuxTmpdir, { recursive: true, force: true });
+      // Remove the signal listeners LAST, after every fs.rmSync below, not
+      // before: dropping the only remaining 'SIGINT'/'SIGTERM' listener
+      // reverts this process's disposition for that signal to the OS
+      // default (terminate), and a second signal already pending at the
+      // kernel -- exactly what a repeat signal during this same teardown
+      // is -- can then kill the process immediately, pre-empting this
+      // very synchronous block before the removals below run. Confirmed
+      // directly: an isolated repro that removes a lone SIGINT listener
+      // mid-handler, then busy-waits, gets killed by the pending second
+      // SIGINT mid-busy-wait (exit code 130) -- the OS, not the event
+      // loop, enforces default disposition, so it pre-empts true
+      // synchronous JS, not just an awaited gap.
+      fs.rmSync(homeDir, { recursive: true, force: true });
+      fs.rmSync(projectsDir, { recursive: true, force: true });
+      fs.rmSync(osHomeDir, { recursive: true, force: true });
+      fs.rmSync(tmuxTmpdir, { recursive: true, force: true });
+      process.removeListener('exit', onParentExit);
+      process.removeListener('SIGINT', onSignal);
+      process.removeListener('SIGTERM', onSignal);
+    })();
+    return cleanupPromise;
   };
   // `fn` may still be awaiting readiness/running when the signal lands --
   // cleanup (and exiting) does not wait for it; a caller's own callback

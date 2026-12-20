@@ -282,6 +282,71 @@ describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scrat
   it('SIGTERM to the harness removes every tc-scratch-* temp directory it created, zero leaked', async () => {
     await assertSignalLeavesNoLeak('SIGTERM');
   });
+
+  it('a second SIGINT while the first teardown is still in flight does not race ahead of fs.rmSync -- zero leaked (#3754 R1 REVISE)', async () => {
+    const helperDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-sigtest-helper-double-'));
+    const helperFile = path.join(helperDir, 'helper.js');
+    const scratchModulePath = path.join(__dirname, '..', 'scripts', 'with-scratch-server.js');
+    fs.writeFileSync(helperFile, [
+      `const { withScratchServer } = require(${JSON.stringify(scratchModulePath)});`,
+      'withScratchServer(async () => {',
+      "  process.stdout.write('ready\\n');",
+      '  await new Promise(() => {});', // only the signals below end this
+      '}).catch(() => {});'
+    ].join('\n'));
+
+    const before = scratchEntries();
+    const helper = spawn(process.execPath, [helperFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let helperOut = '';
+    helper.stdout.on('data', (d) => { helperOut += d.toString(); });
+
+    try {
+      await new Promise((resolve, reject) => {
+        const deadline = Date.now() + 20000;
+        const check = () => {
+          if (helperOut.includes('ready')) { resolve(); return; }
+          if (Date.now() > deadline) { reject(new Error('helper process never reported ready')); return; }
+          setTimeout(check, 100);
+        };
+        check();
+      });
+
+      const created = [...scratchEntries()].filter((n) => !before.has(n));
+      assert.ok(created.length >= 4, `expected at least 4 new tc-scratch-* dirs, saw ${created.length}: ${created.join(', ')}`);
+
+      // Fire a SECOND SIGINT a short, fixed delay after the first -- long
+      // enough for the first signal to be delivered and its handler to
+      // start (setting the in-flight cleanup state), far short of either
+      // the real child's exit or SHUTDOWN_GRACE_MS. This reproduces the
+      // race deterministically rather than by luck: a repeat call that
+      // merely early-returns resolves on the very next microtask, so its
+      // `process.exit(0)` always wins against the first call's
+      // macrotask-gated `fs.rmSync` below -- every run, not only
+      // sometimes -- which is exactly what made the single-signal tests
+      // above blind to this bug.
+      helper.kill('SIGINT');
+      await new Promise((r) => setTimeout(r, 50));
+      helper.kill('SIGINT');
+
+      await new Promise((resolve, reject) => {
+        const deadline = Date.now() + 10000;
+        const check = () => {
+          if (helper.exitCode !== null || helper.signalCode !== null) { resolve(); return; }
+          if (Date.now() > deadline) { reject(new Error('helper never exited after double SIGINT')); return; }
+          setTimeout(check, 100);
+        };
+        check();
+      });
+
+      const stillPresent = created.filter((n) => scratchEntries().has(n));
+      assert.deepEqual(stillPresent, [], 'every tc-scratch-* dir this run created must be gone even after a second SIGINT lands mid-teardown');
+    } finally {
+      if (helper.exitCode === null && helper.signalCode === null) {
+        try { helper.kill('SIGKILL'); } catch (_err) { /* already gone */ }
+      }
+      fs.rmSync(helperDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('withScratchServer: orphan self-termination (#3315)', () => {
