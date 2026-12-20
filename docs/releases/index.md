@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.16 — Codex Startup Reliability and Test Suite Stability](v6.8.16.md)
+
 - [v6.8.15 — Codex Compatibility, Roadmap Parity, and Launch Reliability](v6.8.15.md)
 
 - [v6.8.14 — Governed Fleet, Launch Reliability, and UI Refinements](v6.8.14.md)

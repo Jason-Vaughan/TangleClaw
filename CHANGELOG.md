@@ -4,6 +4,35 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.16] - 2026-12-20
+
+### Added
+- Codex model-retirement and migration prompts are identified as guarded dialogs with explicit operator guidance and are never auto-answered (#3764).
+- A launch blocked by a guarded Codex startup dialog automatically fires its startup prompt once after the operator clears the dialog and the composer becomes ready (#3765).
+
+### Fixed
+- Real-tmux and session tests that flaked on loaded hosts are made deterministic, with no
+  assertion weakened (#3349):
+  - `tmux-tcc` keeps each `tmux` PATH shim until its test's sessions are gone, so an attach proxy
+    no longer dies after resolving a shim that was already deleted. It also runs on its own
+    private tmux server.
+  - `startup-dialog-boot-watch`'s real panes move to a private server, ending a deterministic
+    "can't find session" inside lane panes, and poll for state instead of sleeping.
+  - `sessions-launch`'s model-override test scans a fixture Claude history instead of the
+    operator's whole `~/.claude`, and now checks exactly what the scan returns.
+  - `wrap-step-exec-timeout`'s SIGTERM-fixture tests get the margin their cold-started fixture
+    needs.
+- `test/tmux-draft-capture.test.js` no longer fails with "can't find session" when the suite
+  runs inside a TangleClaw lane pane: its real-pane block runs on a private tmux server, whose
+  start drops the pane's inherited `$TMUX` so the test's own `tmux` calls reach the server
+  `lib/tmux.js` created the session on. It also waits for the shell's prompt and the typed draft
+  to show before clearing, never a fixed sleep (#3510).
+- Launch readiness and paste-observation timers no longer keep a killed session's Node process alive for the remaining 90-second watch window (#3564).
+- De-flaked `test/landing-projects-load.test.js`'s stale-while-revalidate background-refresh assertions, which could read the wrong call count under a loaded CI shard: both polls now bound on wall-clock time instead of a fixed 200-tick budget, matching the same fix already applied to this file's other serial-queue drain (#3617).
+- Fixed `scripts/with-scratch-server.js` leaking its `tc-scratch-*` temp directories on `SIGINT`/`SIGTERM`, including when a second signal lands mid-teardown: every signal now awaits the same in-flight cleanup through `fs.rmSync`, and listeners are removed only after cleanup finishes, not before (#3754).
+- Fixed `tc wrap --skip-ai` not actually skipping any `ai-content` step (including `learnings-capture`), so a session with no live engine turn available still blocked on it: `--skip-ai` sets `skipAiContent` to a bare boolean, a shape the step handler never recognized (it only read a per-step map from the wrap drawer's "Skip & note"). A shared `isSkippedByOption` predicate now honors both shapes consistently across the handler and the pipeline's prompt planner/resume logic (#3763).
+- Codex 0.178.0's exact composer border, status row, and agents/shortcuts footer are recognized without allowing unknown dialog rows through the startup pane gate (#3766).
+
 ## [6.8.15] - 2026-12-15
 
 ### Added
