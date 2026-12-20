@@ -653,9 +653,10 @@ describe('the opening and resuming screens of a version that declares its footer
     Object.assign(wake._internal, saved);
   });
 
-  it('the declared versions are the captured ones, each from its own file', () => {
-    assert.deepEqual(DECLARED_VERSIONS, [...CODEX_CHANNEL_VERSIONS]);
+  it('every full channel fixture has its own declaration, while narrower live measurements need not invent a fixture', () => {
+    assert.deepEqual(CODEX_CHANNEL_VERSIONS.filter((version) => !DECLARED_VERSIONS.includes(version)), []);
     for (const version of CODEX_CHANNEL_VERSIONS) assert.equal(CODEX_CHANNEL_FIXTURES[version].version, version);
+    assert.ok(DECLARED_VERSIONS.includes('0.178.0'), '0.178.0 has a narrower measured startup-rest declaration');
     assert.equal(shipped().restRows['0.156.1'], undefined, 'nothing is declared for 0.156.1');
     assert.equal(shipped().restRows['0.159.0'], undefined, 'nor for 0.159.0, which was not measured over this launch path');
   });
@@ -1073,6 +1074,10 @@ describe('the known-unsafe list is one opening screen with nothing to refuse it,
 
   /** The versions whose streaming answer was captured. */
   const STREAMING_VERSIONS = CODEX_FIXTURE_SETS.filter((set) => STREAMING_PANE in set.panes).map((set) => set.cliVersion);
+  /** The declarations that claim rows around a turn, rather than only a startup rest frame. */
+  const TURN_ROW_DECLARED_VERSIONS = DECLARED_VERSIONS.filter(
+    (version) => wake.ENGINE_WAKE_PROFILES.codex.restRows[version].turnRowRe instanceof RegExp
+  );
 
   /**
    * Run `fn` with the monitor stopped and its seams put back afterwards.
@@ -1090,9 +1095,9 @@ describe('the known-unsafe list is one opening screen with nothing to refuse it,
     }
   }
 
-  it('a streaming answer is captured for exactly the versions whose footer the profile declares, and each of them declares its rows around a turn', () => {
-    assert.deepEqual(STREAMING_VERSIONS, DECLARED_VERSIONS);
-    for (const cliVersion of DECLARED_VERSIONS) {
+  it('a streaming answer is captured for exactly the versions that declare rows around a turn', () => {
+    assert.deepEqual(STREAMING_VERSIONS, TURN_ROW_DECLARED_VERSIONS);
+    for (const cliVersion of TURN_ROW_DECLARED_VERSIONS) {
       assert.ok(wake.ENGINE_WAKE_PROFILES.codex.restRows[cliVersion].turnRowRe instanceof RegExp, cliVersion);
       assert.equal(knownUnsafe(cliVersion, STREAMING_PANE), false, `${cliVersion}'s streaming answer is not on the list`);
     }
