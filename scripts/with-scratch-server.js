@@ -199,15 +199,77 @@ async function withScratchServer(fn, opts = {}) {
   const exited = new Promise((resolve) => { child.once('exit', (code, signal) => resolve({ code, signal })); });
 
   // #3315: best-effort group kill if THIS process is itself killed (not a
-  // graceful SIGTERM/SIGINT, which already reach `finally` below) --
+  // graceful SIGTERM/SIGINT, which already reach `cleanup` below) --
   // 'exit' cannot run async work or stop the exit, so this is a last,
-  // synchronous attempt, same spirit as the `finally` block's own kill.
+  // synchronous attempt, same spirit as `cleanup`'s own kill.
   const onParentExit = () => {
     if (child.exitCode === null && child.signalCode === null) {
       try { process.kill(-child.pid, 'SIGKILL'); } catch (_err) { try { child.kill('SIGKILL'); } catch (_err2) { /* best effort */ } }
     }
   };
   process.once('exit', onParentExit);
+
+  // #3754: a graceful SIGINT/SIGTERM delivered to THIS process (the
+  // harness, not the child) must still run the same teardown `fn()`
+  // resolving normally reaches -- safe to also run (or have already run)
+  // from the `finally` block below. Before this fix, nothing here
+  // listened for either signal at all: SIGTERM has no default handler a
+  // Node process installs on its own, so an unhandled SIGTERM killed the
+  // process immediately, skipping `finally` entirely; a SECOND SIGINT
+  // (impatient double Ctrl-C) hit the same fate once any `once`-registered
+  // listener elsewhere had already fired and detached.
+  //
+  // A plain `cleanedUp` boolean guard is not enough on its own (#3754
+  // R1 REVISE): a bare early-return on a repeat call resolves immediately,
+  // so its `onSignal` caller's `process.exit(0)` races ahead of the FIRST
+  // call's still-pending `fs.rmSync` teardown below, reproducing the exact
+  // double-signal leak this fix exists to close. Memoizing the in-flight
+  // promise itself -- not just a boolean -- means every call, first or
+  // repeat, awaits the SAME teardown through `fs.rmSync` before its own
+  // caller can proceed.
+  let cleanupPromise = null;
+  const cleanup = () => {
+    if (cleanupPromise) return cleanupPromise;
+    cleanupPromise = (async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        // Kill the whole process group (negative pid), not just the direct
+        // child, in case it ever forks/re-execs (#3315); fall back to the
+        // plain child kill if the group kill itself fails.
+        try { process.kill(-child.pid, 'SIGTERM'); } catch (_err) { child.kill('SIGTERM'); }
+        await Promise.race([exited, new Promise((r) => setTimeout(r, SHUTDOWN_GRACE_MS))]);
+        if (child.exitCode === null && child.signalCode === null) {
+          try { process.kill(-child.pid, 'SIGKILL'); } catch (_err) { child.kill('SIGKILL'); }
+        }
+      }
+      // Remove the signal listeners LAST, after every fs.rmSync below, not
+      // before: dropping the only remaining 'SIGINT'/'SIGTERM' listener
+      // reverts this process's disposition for that signal to the OS
+      // default (terminate), and a second signal already pending at the
+      // kernel -- exactly what a repeat signal during this same teardown
+      // is -- can then kill the process immediately, pre-empting this
+      // very synchronous block before the removals below run. Confirmed
+      // directly: an isolated repro that removes a lone SIGINT listener
+      // mid-handler, then busy-waits, gets killed by the pending second
+      // SIGINT mid-busy-wait (exit code 130) -- the OS, not the event
+      // loop, enforces default disposition, so it pre-empts true
+      // synchronous JS, not just an awaited gap.
+      fs.rmSync(homeDir, { recursive: true, force: true });
+      fs.rmSync(projectsDir, { recursive: true, force: true });
+      fs.rmSync(osHomeDir, { recursive: true, force: true });
+      fs.rmSync(tmuxTmpdir, { recursive: true, force: true });
+      process.removeListener('exit', onParentExit);
+      process.removeListener('SIGINT', onSignal);
+      process.removeListener('SIGTERM', onSignal);
+    })();
+    return cleanupPromise;
+  };
+  // `fn` may still be awaiting readiness/running when the signal lands --
+  // cleanup (and exiting) does not wait for it; a caller's own callback
+  // racing a `process.once('SIGINT', ...)` of its own (as the CLI entry
+  // below used to) is harmless, since `cleanup` only ever runs once.
+  const onSignal = () => { cleanup().finally(() => process.exit(0)); };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
 
   try {
     await Promise.race([
@@ -216,29 +278,19 @@ async function withScratchServer(fn, opts = {}) {
     ]);
     return await fn({ baseUrl: `http://127.0.0.1:${port}`, homeDir, projectsDir });
   } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      // Kill the whole process group (negative pid), not just the direct
-      // child, in case it ever forks/re-execs (#3315); fall back to the
-      // plain child kill if the group kill itself fails.
-      try { process.kill(-child.pid, 'SIGTERM'); } catch (_err) { child.kill('SIGTERM'); }
-      await Promise.race([exited, new Promise((r) => setTimeout(r, SHUTDOWN_GRACE_MS))]);
-      if (child.exitCode === null && child.signalCode === null) {
-        try { process.kill(-child.pid, 'SIGKILL'); } catch (_err) { child.kill('SIGKILL'); }
-      }
-    }
-    process.removeListener('exit', onParentExit);
-    fs.rmSync(homeDir, { recursive: true, force: true });
-    fs.rmSync(projectsDir, { recursive: true, force: true });
-    fs.rmSync(osHomeDir, { recursive: true, force: true });
-    fs.rmSync(tmuxTmpdir, { recursive: true, force: true });
+    await cleanup();
   }
 }
 
 module.exports = { withScratchServer, freePort, waitForReady, seedConfig, sanitizeEnv };
 
 if (require.main === module) {
+  // #3754: `withScratchServer` itself now owns SIGINT/SIGTERM teardown and
+  // exits the process once cleanup finishes -- this callback just parks
+  // until that happens, rather than racing its own separate SIGINT listener
+  // against the library's.
   withScratchServer(async ({ baseUrl, homeDir, projectsDir }) => {
     process.stdout.write(`scratch server: ${baseUrl}\nhome: ${homeDir}\nprojects: ${projectsDir}\nPress Ctrl-C to stop.\n`);
-    await new Promise((resolve) => process.once('SIGINT', resolve));
+    await new Promise(() => {});
   }).then(() => process.exit(0)).catch((err) => { process.stderr.write(`${err.stack || err}\n`); process.exitCode = 1; });
 }
