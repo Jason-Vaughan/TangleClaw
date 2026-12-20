@@ -12,6 +12,7 @@ const sessions = require('../lib/sessions');
 const startupDialog = require('../lib/startup-dialog');
 const tmux = require('../lib/tmux');
 const engineModels = require('../lib/engine-models');
+const { spawn } = require('node:child_process');
 const { standInCodex, detectWithCodex } = require('./_codex-launchable');
 
 describe('projects — launchSession folder-trust & model-selection dialogs', () => {
@@ -524,5 +525,30 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
         if (result && result.session) sessions.killSession(name, 'test cleanup');
       }
     });
+  });
+});
+
+describe('launch readiness timers release killed-session test workers (#3564)', () => {
+  it('a pending 90-second readiness watch does not keep its process alive', async () => {
+    const script = `
+      const sessions = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'sessions.js'))});
+      sessions._awaitPaneReady('already-killed', 'test-engine', {
+        profiles: { 'test-engine': { idleMarker: 'READY', decorativeRe: null } },
+        capture: () => ({ lines: ['still booting'] })
+      });
+    `;
+    const started = Date.now();
+    const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const exited = await Promise.race([
+      new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal }))),
+      new Promise((resolve) => setTimeout(() => resolve(null), 5000))
+    ]);
+    if (!exited) child.kill('SIGKILL');
+    assert.ok(exited, 'the worker must not wait out PANE_READY_TIMEOUT_MS');
+    assert.deepEqual(exited, { code: 0, signal: null }, stderr);
+    assert.ok(Date.now() - started < 5000, 'exit should be a small constant after the watch starts');
   });
 });

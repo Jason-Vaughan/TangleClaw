@@ -24,7 +24,7 @@ const COMPOSER_RE = new RegExp(codex.capabilities.wake.promptPattern);
 describe('declared guarded dialogs (#2177)', () => {
   it('reads the prompts Codex declares, each with what the operator should do', () => {
     const prompts = launchDialogGuard.declared(codex);
-    assert.deepEqual(prompts.map((p) => p.id), ['folder-trust', 'update']);
+    assert.deepEqual(prompts.map((p) => p.id), ['folder-trust', 'update', 'model-migration']);
     for (const p of prompts) assert.ok(p.humanAction.length > 0, `${p.id} says what to do`);
   });
 

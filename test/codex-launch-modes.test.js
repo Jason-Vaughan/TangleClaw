@@ -238,14 +238,15 @@ describe('_resolvePreKeys uses the same honored-mode predicate (#731)', () => {
     // Codex's two Enters were sent blind, three seconds after launch. Its
     // update prompt highlights "Update now" and its folder-trust prompt
     // highlights "Trust and continue", so an Enter answers whichever is up.
-    // The profile declares those prompts instead, and nothing answers them.
+    // The profile declares those prompts instead, and nothing answers them,
+    // including the model-migration choice Codex 0.178 may show.
     assert.ok(!('preKeys' in codex.launch), 'no engine-level preKeys');
     assert.ok(!('preKeyDelay' in codex.launch));
     for (const mode of Object.keys(codex.launchModes)) {
       assert.ok(!('preKeys' in codex.launchModes[mode]), `no preKeys on ${mode}`);
       assert.equal(sessions._resolvePreKeys(codex, mode).preKeys, null);
     }
-    assert.deepEqual(codex.launch.guardedDialogs.map((p) => p.id), ['folder-trust', 'update']);
+    assert.deepEqual(codex.launch.guardedDialogs.map((p) => p.id), ['folder-trust', 'update', 'model-migration']);
   });
 });
 

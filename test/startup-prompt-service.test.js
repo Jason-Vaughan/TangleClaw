@@ -957,6 +957,127 @@ describe('startup prompt service: the launch gate, its sentence and the automati
       assert.equal(markerAsks, 1);
       assert.equal(w.fires.length, 1);
     });
+
+    it('a guarded dialog blocks the first attempt, then one bounded retry auto-fires after it clears (#3765)', async () => {
+      const scheduled = [];
+      let sends = 0;
+      const codexProfile = require('../data/engines/codex.json');
+      const wake = codexProfile.capabilities.wake;
+      const wakeProfile = {
+        promptRe: new RegExp(wake.promptPattern),
+        busyMarker: wake.busyMarker,
+        decorativeRe: new RegExp(wake.decorativePattern)
+      };
+      const statusRe = require('../lib/startup-control-codex')._internal._statusRowPattern('gpt-5.6-sol', '0.178.0');
+      const shape = {
+        paneId: '%7', paneServer: 'tcc-authorized', engineProfile: codexProfile, wakeProfile,
+        headerRe: new RegExp(codexProfile.capabilities.wake.headerPattern),
+        startingRe: new RegExp(codexProfile.capabilities.wake.startingPattern),
+        borderRe: /^─+$/, statusRe,
+        footerRe: /^  ← for agents · \? for shortcuts$/
+      };
+      const composer = '\u001b[1m›\u001b[0m \u001b[2mAsk Codex to do anything\u001b[0m';
+      const frame = (rows) => ({ height: rows.length, x: 2, y: 0, rows });
+      const observations = [];
+      let visible = frame([
+        composer,
+        'GPT-5.6 Sol retires on December 23, 2026.',
+        'Switch to GPT-6.2 Sol to continue working in Codex.',
+        '› 1. Try new model',
+        '  2. Use existing model'
+      ]);
+      const realWitness = async (target) => {
+        const seen = await paneWitness.composerShownOnce({ ...target, engineProfile: codexProfile, wakeProfile }, {
+          pin: () => '%7',
+          read: () => ({ paneId: '%7', ...visible, rows: [...visible.rows] }),
+          composerEmpty: () => true
+        });
+        observations.push(seen);
+        return seen;
+      };
+      const witnessedProfile = {
+        ...codexProfile,
+        capabilities: { ...codexProfile.capabilities, startupControl: BLOCK }
+      };
+      const w = world({
+        paneWitness: realWitness,
+        paneWitnessOnce: realWitness,
+        wakeProfile: () => wakeProfile,
+        getEngine: () => witnessedProfile
+      }, {
+        awaitLaunchReady: async (input) => {
+          const seen = await input.witness(shape);
+          return seen.shown === true ? { ready: true } : {
+            ready: false,
+            unavailable: false,
+            observation: `Codex was showing its model-migration prompt in the pane (read from the pane): ${seen.why}`,
+            remedy: 'Choose the model in Codex\'s pane; TangleClaw does not answer it.'
+          };
+        },
+        fire: (input) => {
+          w.fires.push(input);
+          const settled = input.paneWitness({ ...shape, single: true }).then((seen) => {
+            if (seen.shown === true) sends += 1;
+            return input.onUpdate(seen.shown === true
+              ? { outcome: 'applied' }
+              : { outcome: 'blocked', reasonCode: 'pane_not_ready', reason: seen.why });
+          });
+          return { accepted: settled, settled };
+        }
+      });
+      launchBootstrap.reset();
+      Object.assign(launchBootstrap._internal, {
+        getSequence: () => ({ id: 100, sessionId: 10, cursor: 0 }),
+        currentPrompt: () => w.d.prompts.current(),
+        launchGate: (launch) => svc.launchGate(launch, w.d),
+        fire: (input) => svc.fire(input, w.d),
+        firesForSession: () => w.d._fires,
+        activeFire: (sequenceId) => w.d.prompts.activeFire(sequenceId),
+        controlCheck: () => null,
+        now: () => 1000,
+        setTimeout: (fn) => { scheduled.push(fn); return { unref() {} }; },
+        logActivity: () => {}
+      });
+      try {
+        const outcome = await launchBootstrap.bootstrap({
+          sessionId: 10, projectId: 1, projectName: 'target', tmuxName: 'tc-target',
+          engineId: 'codex', hasSequence: true, startupDelivery: 'native'
+        });
+        assert.equal(outcome, 'retry-scheduled');
+        assert.equal(w.fires.length, 0, 'the visible dialog is never answered or sent through');
+        assert.equal(w.d._fires.length, 1);
+        assert.equal(w.d._fires[0].reasonCode, 'pane_not_ready');
+        assert.equal(scheduled.length, 1, 'one bounded retry is armed');
+
+        const retryTick = scheduled.shift();
+        await retryTick();
+        assert.equal(sends, 0, 'a retry while the migration dialog remains visible still sends nothing');
+        assert.equal(w.fires.length, 1, 'the retry reaches the adapter only for its mandatory send-time last look');
+        assert.equal(scheduled.length, 1, 'the bounded retry remains armed after the visible dialog');
+
+        visible = frame([
+          composer,
+          '────────────────────────────────────────────────────────',
+          '  GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left',
+          '  ← for agents · ? for shortcuts'
+        ]);
+        await scheduled.shift()();
+        assert.equal(sends, 1, `the exact measured at-rest frame passes the send-time last look: ${JSON.stringify(observations.at(-1))}`);
+        assert.equal(await launchBootstrap._retryState.get(100).done, 'succeeded');
+        assert.equal(sends, 1, 'the clean composer is auto-fired exactly once');
+        assert.equal(w.fires.length, 2, 'one refused last-look plus the one successful attempt');
+        assert.equal(w.d._fires.filter((row) => row.outcome === 'applied').length, 1);
+        assert.equal(scheduled.length, 0, 'success schedules no further attempt');
+
+        await retryTick();
+        assert.equal(sends, 1, 'a stale later tick cannot duplicate the successful fire');
+        assert.equal(launchBootstrap.retryKickoff(10), 'already-fired');
+        assert.equal(sends, 1, 'an explicit later retry request cannot duplicate it either');
+      } finally {
+        Object.assign(launchBootstrap._internal, REAL);
+        launchBootstrap.reset();
+      }
+    });
   });
 
   describe('launchGate: the bootstrap\'s question, put to the engine\'s adapter', () => {
