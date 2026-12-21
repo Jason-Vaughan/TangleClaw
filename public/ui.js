@@ -11397,6 +11397,11 @@ function attachAdvisorFrame() {
 async function refreshAdvisorDot() {
   const status = await api('/api/advisor/status');
   if (!status) return;
+  // Read by the Admin Fleet seat pill switcher (#3541) for Admin-Advisor's
+  // own engine/model/status badge — Advisor has no project row of its own,
+  // so this one-shot read (see this function's own doc comment for why it
+  // is one-shot, not polled) is the only source for it.
+  state.advisorStatus = status;
   if (advisorBar) advisorBar.loadModel((status.settings && status.settings.engine) || null);
   if (status.exists) {
     setAdvisorStatus('live');
@@ -11598,9 +11603,13 @@ async function refreshMasterDot() {
    * additive entry point the pills use instead, closing the other panel
    * first so only one is ever visible from this row's own clicks.
    * @param {{name: string, wired: boolean, panel: (string|null)}[]} seats
+   * @param {{exists?: (boolean|null), settings?: {engine?: (string|null)}}|null} [masterInfo]
+   *   Admin-PM's own `GET /api/master/status` reading (#3541's lead-chip
+   *   badge) — omittable so every existing caller/test of this function
+   *   that does not pass it keeps rendering exactly as before.
    * @returns {void}
    */
-  function renderMasterUtilitySeats(seats) {
+  function renderMasterUtilitySeats(seats, masterInfo) {
     if (!Array.isArray(seats)) return;
 
     /**
@@ -11670,6 +11679,82 @@ async function refreshMasterDot() {
       }
     }
 
+    // Engine short codes for the compact badge (#3541), matching the same
+    // 2-letter convention the v6 sidebar's own member badges already use
+    // (public/v6-shell.js#ENGINE_CODES, out of this car's file envelope) so
+    // an operator reads the same shorthand in both places — duplicated as a
+    // tiny read-only table rather than imported, since the two files share
+    // no module for presentational constants like this one.
+    const SEAT_ENGINE_CODES = Object.freeze({
+      claude: 'CC', codex: 'CX', antigravity: 'AG', grok: 'GK', aider: 'AI'
+    });
+
+    /**
+     * Classify one seat's live state from REAL backend data only — never
+     * hardcoded or guessed (#3541 acceptance criteria). `project` is the
+     * seat's own enriched row from `GET /api/projects` (already kept fresh
+     * by the dashboard's existing poll — no new fetch added for the four
+     * real utility seats); `advisorInfo` is `GET /api/advisor/status`'s own
+     * reading (coarser: it has no `idle`/`wrapping` detail, only whether a
+     * session exists, so Admin-Advisor's badge is honestly less granular
+     * than the other four's — never backfilled with an invented state).
+     * @param {object|null} project
+     * @param {{exists?: (boolean|null)}|null} advisorInfo
+     * @returns {{state: string, color: string, label: string}}
+     */
+    function seatLiveState(project, advisorInfo) {
+      // amber/red/green/muted — never conveyed by color alone (#3541 AC2):
+      // every state also carries a non-color `label`, read into this pill's
+      // `aria-label`/`title`, and the dot itself is decoration alongside
+      // visible text, not the only carrier of the fact (WCAG 1.4.1).
+      const COLORS = { live: '#2ea043', working: '#2ea043', idle: '#58a6ff', wrapping: '#f0a020', degraded: '#f0a020', offline: '#8b8b8b', error: '#f85149' };
+      if (advisorInfo !== undefined) {
+        if (advisorInfo && advisorInfo.exists === true) return { state: 'live', color: COLORS.live, label: 'live' };
+        if (advisorInfo && advisorInfo.exists === null) return { state: 'degraded', color: COLORS.degraded, label: 'status unknown' };
+        return { state: 'offline', color: COLORS.offline, label: 'offline' };
+      }
+      const session = project && project.session;
+      if (!session) return { state: 'offline', color: COLORS.offline, label: project ? 'offline' : 'not yet started' };
+      if (session.active === null) return { state: 'degraded', color: COLORS.degraded, label: 'status unknown' };
+      if (!session.active) return { state: 'offline', color: COLORS.offline, label: 'offline' };
+      if (session.wrapping && session.wrapping.stale) return { state: 'error', color: COLORS.error, label: 'wrap stalled' };
+      if (session.wrapping) return { state: 'wrapping', color: COLORS.wrapping, label: 'wrapping' };
+      if (session.idle === null) return { state: 'degraded', color: COLORS.degraded, label: 'status unknown' };
+      if (session.idle) return { state: 'idle', color: COLORS.idle, label: 'idle' };
+      return { state: 'working', color: COLORS.working, label: 'working' };
+    }
+
+    /**
+     * The compact engine code + status dot prefixed onto one wired seat's
+     * visible name (#3541), plus an `aria-label`/`title` carrying the same
+     * facts in words — engine, model (when a project has one selected) and
+     * live state — so the fact never depends on seeing the dot's color.
+     * @param {{key: string, name: string}} seat
+     * @param {object|null} project - The seat's own project row, or null for
+     *   Admin-Advisor (which has none) or an unprovisioned utility seat.
+     * @param {object|null} [advisorInfo] - `GET /api/advisor/status`'s
+     *   reading, passed only for the Admin-Advisor seat.
+     * @returns {{badge: string, label: string}}
+     */
+    function seatIndicator(seat, project, advisorInfo) {
+      const engineId = advisorInfo !== undefined
+        ? (advisorInfo && advisorInfo.settings && advisorInfo.settings.engine) || null
+        : (project && project.engine && project.engine.id) || null;
+      const model = advisorInfo !== undefined
+        ? (advisorInfo && advisorInfo.settings && advisorInfo.settings.model) || null
+        : (project && project.model) || null;
+      const code = engineId ? (SEAT_ENGINE_CODES[engineId] || engineId.slice(0, 2).toUpperCase()) : '--';
+      const live = seatLiveState(project, advisorInfo);
+      const engineText = engineId ? `engine ${engineId}${model ? ` (${model})` : ''}` : 'no engine selected';
+      const label = `${seat.name}: ${live.label}, ${engineText}`;
+      const badge = `<span class="master-seat-chip-badge" style="display:inline-flex;align-items:center;gap:3px;`
+        + `margin-right:4px;padding:0 3px;border:1px solid currentColor;border-radius:3px;font-size:10px;`
+        + `font-weight:600;opacity:0.85;" aria-hidden="true">${esc(code)}`
+        + `<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${live.color};"></span>`
+        + `</span>`;
+      return { badge, label };
+    }
+
     function paint() {
       const activeKey = state.advisorOpen ? 'admin-advisor' : (state.masterOpen ? 'admin-pm' : null);
       // PRR-A W1: active state must be exposed through `aria-pressed`, not
@@ -11677,14 +11762,22 @@ async function refreshMasterDot() {
       // pending, is a real `<button>` so all six carry it consistently. A
       // pending seat is additionally `disabled` (native, so it cannot be
       // clicked or focused by assistive tech) rather than a plain `<span>`.
+      // `masterInfo` is omittable (see this function's own @param doc) —
+      // when a caller has not passed it, the lead chip renders exactly as
+      // it did before this badge existed, rather than guessing a status
+      // for Admin-PM from data it was never given.
+      const leadBadge = masterInfo ? seatIndicator({ name: 'Admin-PM' }, null, masterInfo) : null;
       const leadChip = `<button type="button" class="master-seat-chip master-seat-chip-live master-seat-chip-lead`
         + `${activeKey === 'admin-pm' ? ' master-seat-chip-active' : ''}" data-seat="admin-pm" `
-        + `aria-pressed="${activeKey === 'admin-pm'}">Admin-PM</button>`;
+        + `aria-pressed="${activeKey === 'admin-pm'}"`
+        + `${leadBadge ? ` title="${esc(leadBadge.label)}" aria-label="${esc(leadBadge.label)}"` : ''}>`
+        + `${leadBadge ? leadBadge.badge : ''}Admin-PM</button>`;
       const seatChips = seats.map((seat) => {
         if (seat.wired && seat.panel === 'advisor') {
+          const { badge, label } = seatIndicator(seat, null, state.advisorStatus || null);
           return `<button type="button" class="master-seat-chip master-seat-chip-live`
             + `${activeKey === 'admin-advisor' ? ' master-seat-chip-active' : ''}" data-seat="${esc(seat.key)}" `
-            + `aria-pressed="${activeKey === 'admin-advisor'}">${esc(seat.name)}</button>`;
+            + `aria-pressed="${activeKey === 'admin-advisor'}" title="${esc(label)}" aria-label="${esc(label)}">${badge}${esc(seat.name)}</button>`;
         }
         // A real utility seat (#3443/#3467): `wired: true`, no panel of its
         // own — opening it navigates to its real session (see
@@ -11694,8 +11787,10 @@ async function refreshMasterDot() {
         // never to `switchSeat`) and no `aria-pressed` (it is an action, not
         // a toggle).
         if (seat.wired) {
+          const project = (state.projects || []).find((p) => p.name === seat.name) || null;
+          const { badge, label } = seatIndicator(seat, project, undefined);
           return `<button type="button" class="master-seat-chip master-seat-chip-utility" data-seat="${esc(seat.key)}" `
-            + `title="Open ${esc(seat.name)}'s live session">${esc(seat.name)}</button>`;
+            + `title="Open ${esc(seat.name)}'s live session (${esc(label)})" aria-label="${esc(label)}">${badge}${esc(seat.name)}</button>`;
         }
         return `<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="${esc(seat.key)}" `
           + `disabled aria-pressed="false" title="Utility seat — not yet wired to a live session">${esc(seat.name)}</button>`;
@@ -11762,7 +11857,11 @@ async function refreshMasterDot() {
   // #3137 — painted unconditionally, before the liveness branches below:
   // the fleet shape and the low-context banner are both facts about THIS
   // fetch's payload, not about whether `exists` is currently true.
-  if (status.adminFleet) renderMasterUtilitySeats(status.adminFleet.utilitySeats);
+  // `resolvedEngine`, not `settings.engine`: what will actually run, same
+  // value `masterBar.loadModel` above already paints from, so Admin-PM's
+  // own seat badge (#3541) never disagrees with the control bar beside it.
+  const masterSeatInfo = { exists: status.exists, settings: { engine: (status.settings && status.settings.resolvedEngine) || null } };
+  if (status.adminFleet) renderMasterUtilitySeats(status.adminFleet.utilitySeats, masterSeatInfo);
   setMasterLowContextBanner(status.continuity || null);
   if (status.exists) {
     setMasterStatus('live');
@@ -12128,6 +12227,16 @@ if (typeof window.tcCreateV6Shell === 'function') {
     onChangeDelegate(nodeId, projectId) { v6Live.changeDelegate(nodeId, projectId); },
     // #3464: the chat header's Release Hold, one step at a time (request, confirm, cancel).
     onReleaseHold(step) { v6Live.releaseHold(step); },
+    // #3781: answering a decision from the shell. Guarded, unlike this
+    // option's siblings above — `v6Live.answerDecision` is a sibling car's
+    // (W1-A, public/v6-shell.js) own addition landing in a separate PR, and
+    // this W1-C PR merges first, so production must tolerate the window
+    // where this callback exists but the method it calls does not yet.
+    onAnswerDecision(id, answer, digest) {
+      return v6Live && typeof v6Live.answerDecision === 'function'
+        ? v6Live.answerDecision(id, answer, digest)
+        : undefined;
+    },
     // #3464: a sidebar fleet's gear opens Car 1's Fleet Settings panel for its real fleet (#3463).
     onOpenFleetSettings(groupId, name) { openFleetSettings(groupId, name); },
     onRefreshChat() { v6Live.refresh(); },

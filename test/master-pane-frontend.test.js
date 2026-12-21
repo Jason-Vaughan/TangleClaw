@@ -307,8 +307,8 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
     });
 
     it('utility seats paint from status.adminFleet.utilitySeats; Admin-Advisor links to the real Advisor panel', () => {
-      assert.match(masterSection, /function renderMasterUtilitySeats\(seats\)/);
-      assert.match(masterSection, /if \(status\.adminFleet\) renderMasterUtilitySeats\(status\.adminFleet\.utilitySeats\);/);
+      assert.match(masterSection, /function renderMasterUtilitySeats\(seats, masterInfo\)/);
+      assert.match(masterSection, /if \(status\.adminFleet\) renderMasterUtilitySeats\(status\.adminFleet\.utilitySeats, masterSeatInfo\);/);
       assert.match(masterSection, /if \(!state\.advisorOpen\) toggleAdvisor\(\);/);
     });
 

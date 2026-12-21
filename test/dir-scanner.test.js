@@ -473,6 +473,89 @@ describe('lib/dir-scanner — the deadline kills, it does not merely give up', (
   });
 });
 
+describe('lib/dir-scanner — a genuinely blocked REAL production child survives its own disconnect (#3575)', () => {
+  // #3575: two orphaned `node lib/dir-scanner-child.js` processes, days old,
+  // near-zero CPU — the signature of a real child still blocked in the
+  // kernel, never reaped. Root cause: the real file's disconnect handler
+  // (fired when its supervisor's process disappears — crash, kill, a
+  // restart, or a `node --test` run killed before its own request timeout
+  // ever fires) called `process.exit(0)`, which waits for Node's own
+  // cleanup to drain the libuv threadpool. A thread genuinely blocked in the
+  // syscall this whole module exists to survive never drains, so the
+  // "graceful" exit hangs right alongside it — verified directly against a
+  // real process with one such thread before this fix shipped.
+  // `test/_dir-scanner-hang-child.js`'s own disconnect handler already
+  // self-SIGKILLs for this exact reason; the production file never had it
+  // until now.
+  //
+  // This exercises the REAL default `childPath` (production's own
+  // `lib/dir-scanner-child.js`, never overridden below) — not the fixture —
+  // with a genuine, CI-portable libuv-threadpool block injected from OUTSIDE
+  // via a `--require` preload (`test/_dir-scanner-child-force-block.js`), so
+  // nothing about the shipped file itself is a stand-in.
+  test('self-terminates on disconnect while genuinely blocked, and the scanner recovers cleanly', async () => {
+    const fifoDir = scratch('real-child-disconnect');
+    const fifo = path.join(fifoDir, 'pipe');
+    execFileSync('mkfifo', [fifo]);
+
+    const { fork } = require('node:child_process');
+    const madeChildren = [];
+    const forkFn = (childPath, args, opts) => {
+      const spawned = fork(childPath, args, {
+        ...opts,
+        execArgv: [...(opts.execArgv || []), '--require', path.join(__dirname, '_dir-scanner-child-force-block.js')],
+        env: { ...process.env, TC_TEST_FIFO: fifo }
+      });
+      madeChildren.push(spawned);
+      return spawned;
+    };
+
+    // No `childPath` override: production's own default.
+    const scanner = dirScanner.createScanner({ forkFn, exitGraceMs: 0 });
+    try {
+      // Alive and answering normally — the forced block occupies one
+      // threadpool slot in the BACKGROUND; a healthy request still rides a
+      // different thread and the process is not stuck.
+      const first = await scanner.request('ping', {}, { timeoutMs: COLD_START_MS });
+      assert.equal(madeChildren.length, 1, 'one real child should have been forked');
+      const blockedPid = first.pid;
+      assert.ok(alive(blockedPid), 'the real child should be running');
+
+      // Simulate the supervisor's process disappearing BEFORE its own
+      // request timeout ever gets a chance to fire its explicit
+      // `victim.kill('SIGKILL')` — #3575's exact shape. `.disconnect()`
+      // closes the IPC channel from this side exactly as an abrupt parent
+      // death would from the child's point of view; the child's OWN
+      // handler, not the supervisor's, must do the reclaiming here.
+      madeChildren[0].disconnect();
+
+      assert.ok(
+        await waitForDeath(blockedPid, 5000),
+        'a genuinely blocked real dir-scanner-child.js must still terminate on disconnect '
+          + '(pre-fix, process.exit(0) hangs behind the blocked threadpool thread forever)'
+      );
+
+      // The supervisor's own `exit` listener (unrelated to this fix) should
+      // have noticed the real OS-level exit and cleared its tracking.
+      assert.equal(scanner.childPid(), null, 'the supervisor must notice the real child is gone');
+
+      // Scanner recovery (the other half of this coverage): a fresh request
+      // must fork a clean replacement rather than staying wedged on a child
+      // the supervisor never itself killed.
+      const second = await scanner.request('ping', {}, { timeoutMs: COLD_START_MS });
+      assert.notEqual(second.pid, blockedPid, 'recovery must use a fresh child, not the dead one');
+      assert.equal(madeChildren.length, 2, 'recovery forks exactly one replacement');
+    } finally {
+      await scanner.shutdown();
+      // Belt-and-suspenders: nothing this test forked may outlive it,
+      // whatever assertion above failed first.
+      for (const child of madeChildren) {
+        if (alive(child.pid)) child.kill('SIGKILL');
+      }
+    }
+  });
+});
+
 describe('lib/dir-scanner — the failure backoff (#883 chunk 3)', () => {
   /**
    * A fork stand-in whose children answer according to a script.

@@ -148,7 +148,7 @@ function liftRenderMasterUtilitySeats(initialState, fetchStubs) {
   const apiStub = Object.assign({ lastError: null }, fetchStubs && fetchStubs.api);
   const apiMutateStub = (fetchStubs && fetchStubs.apiMutate) || (async () => null);
   const fn = new Function('document', 'esc', 'state', 'toggleMaster', 'toggleAdvisor', 'apiMutate', 'api', 'window', `
-    ${liftDeclaration(UI_SRC, 'function renderMasterUtilitySeats(seats)')}
+    ${liftDeclaration(UI_SRC, 'function renderMasterUtilitySeats(seats, masterInfo)')}
     return renderMasterUtilitySeats;
   `)(
     doc, ESC, state,
