@@ -2292,6 +2292,7 @@ function handleSessionEnded(statusData) {
   // the wrap-completed code path normally handles this, but cover the case
   // where we land here directly.
   document.getElementById('sessionWrapIdle').classList.remove('open');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('sessionWrapIdle'));
   sessionState.wrapIdleModalShown = false;
 
   const dot = document.getElementById('statusDot');
@@ -2765,6 +2766,7 @@ function openMasterDrawer() {
   document.getElementById('masterBackdrop').classList.add('open');
   document.getElementById('masterDrawer').classList.add('open');
   document.getElementById('masterBtn').setAttribute('aria-expanded', 'true');
+  if (typeof tcOpenModalDialog === 'function') tcOpenModalDialog(document.getElementById('masterDrawer'));
   ensureMasterDrawerAttached();
 }
 
@@ -2777,6 +2779,7 @@ function closeMasterDrawer() {
   document.getElementById('masterBackdrop').classList.remove('open');
   document.getElementById('masterDrawer').classList.remove('open');
   document.getElementById('masterBtn').setAttribute('aria-expanded', 'false');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('masterDrawer'));
 }
 
 /**
@@ -2851,6 +2854,7 @@ function openAdvisorDrawer() {
   document.getElementById('advisorBackdrop').classList.add('open');
   document.getElementById('advisorDrawer').classList.add('open');
   document.getElementById('advisorBtn').setAttribute('aria-expanded', 'true');
+  if (typeof tcOpenModalDialog === 'function') tcOpenModalDialog(document.getElementById('advisorDrawer'));
   ensureAdvisorDrawerAttached();
 }
 
@@ -2863,6 +2867,139 @@ function closeAdvisorDrawer() {
   document.getElementById('advisorBackdrop').classList.remove('open');
   document.getElementById('advisorDrawer').classList.remove('open');
   document.getElementById('advisorBtn').setAttribute('aria-expanded', 'false');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('advisorDrawer'));
+}
+
+// ── Modal keyboard accessibility (#3677) ──
+//
+// A generic Tab/Shift+Tab trap, Escape-to-close and focus-restore for this
+// page's `role="dialog"`/`aria-modal="true"` dialogs, following the pattern
+// #3674 built for #wrapModal. #wrapModal keeps its own bespoke
+// implementation (wrapModalFocusables/onWrapModalKeydown) rather than being
+// converted onto this one: its in-flight guard (wrapStartInFlight) and
+// stranded-wraps confirm are specific enough to it that sharing this
+// generic version would be a second implementation, not a simplification.
+// #engineFailoverModal (public/engine-failover-modal.js) and
+// #secureClipboardModal (public/secure-clipboard-ui.js) and #medusaLoopModal
+// (public/medusa-loops-ui.js) are each owned by a different file than this
+// car's file scope grants — left to a follow-up car.
+
+/**
+ * The focusable controls inside `modalEl`, in DOM order: enabled and
+ * actually rendered (a hidden group has no client rects) — same shape as
+ * `wrapModalFocusables`.
+ * @param {HTMLElement} modalEl
+ * @returns {HTMLElement[]}
+ */
+function tcModalFocusables(modalEl) {
+  const selector = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+  return Array.from(modalEl.querySelectorAll(selector))
+    .filter((el) => !el.disabled && el.getClientRects().length > 0);
+}
+
+/**
+ * The real `role="dialog"` element for a modal wrapper — either the
+ * wrapper itself (the `<aside>` drawers, where `role="dialog"` sits on the
+ * element this page toggles `.open` on) or a `.modal-content` descendant
+ * (the `.modal-backdrop` dialogs, where the backdrop itself is not the
+ * dialog).
+ * @param {HTMLElement} modalEl
+ * @returns {HTMLElement|null}
+ */
+function tcModalDialogEl(modalEl) {
+  if (!modalEl) return null;
+  if (typeof modalEl.matches === 'function' && modalEl.matches('[role="dialog"]')) return modalEl;
+  return typeof modalEl.querySelector === 'function' ? modalEl.querySelector('[role="dialog"]') : null;
+}
+
+/**
+ * Move focus onto a just-opened dialog (#3677): remember what had focus so
+ * `tcCloseModalDialog` can give it back, name the dialog from its own
+ * visible heading (never leaving focus on an unlabelled box — the
+ * `aria-label` session.html already sets stays the fallback), and focus
+ * the dialog itself rather than a control inside it, so a stray Enter
+ * cannot activate anything. A caller that itself focuses a specific
+ * control right after this (e.g. `openPasteCatcher`'s own `ta.focus()`)
+ * still ends up there — this only decides what happens with no such
+ * follow-up.
+ * @param {HTMLElement} modalEl
+ */
+function tcOpenModalDialog(modalEl) {
+  const dialogEl = tcModalDialogEl(modalEl);
+  if (!modalEl || !dialogEl) return;
+  modalEl.tcReturnFocus = document.activeElement || null;
+  const titleEl = typeof dialogEl.querySelector === 'function'
+    ? dialogEl.querySelector('.modal-title, .peek-title, .master-drawer-title') : null;
+  if (titleEl) {
+    if (!titleEl.id) titleEl.id = `${modalEl.id || 'tcModal'}Title`;
+    dialogEl.setAttribute('aria-labelledby', titleEl.id);
+  }
+  if (!dialogEl.hasAttribute('tabindex')) dialogEl.setAttribute('tabindex', '-1');
+  if (typeof dialogEl.focus === 'function') dialogEl.focus();
+}
+
+/**
+ * Give focus back to whatever opened the dialog (#3677), once it is
+ * actually gone from the page's flow (inert/hidden) — mirrors
+ * `closeWrapModal`'s own restore.
+ * @param {HTMLElement} modalEl
+ */
+function tcCloseModalDialog(modalEl) {
+  if (!modalEl) return;
+  const back = modalEl.tcReturnFocus;
+  modalEl.tcReturnFocus = null;
+  if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus();
+}
+
+/**
+ * Every generically-trapped dialog, besides `#wrapModal` (its own bespoke
+ * implementation, see the section comment above). `close: null` would mean
+ * Escape must never close it — `#wrapModal`'s sibling exception,
+ * `#engineFailoverModal` ("Deliberately NOT wired to backdrop click or
+ * Escape... only an explicit button choice closes it"), would be one if it
+ * were in this list, but it is out of this car's file scope.
+ * @type {Array<{id: string, close: (Function|null)}>}
+ */
+const TC_MODAL_DIALOGS = [
+  { id: 'sessionWrapIdle', close: resumeFromWrapIdle },
+  { id: 'peekDrawer', close: closePeek },
+  { id: 'masterDrawer', close: closeMasterDrawer },
+  { id: 'advisorDrawer', close: closeAdvisorDrawer },
+  { id: 'settingsModal', close: closeSettings },
+  { id: 'pasteCatcher', close: closePasteCatcher },
+  { id: 'uploadModal', close: closeUploadModal },
+  { id: 'killModal', close: closeKillModal }
+];
+
+/**
+ * Tab/Shift+Tab trap and Escape-to-close for whichever `TC_MODAL_DIALOGS`
+ * entry currently holds focus (#3677). Scoped to `modalEl.contains(document.
+ * activeElement)`, not merely `.open`, so if two of these were ever open at
+ * once a keypress is handled by the one the operator is actually inside,
+ * never a different, merely-earlier-in-the-list one.
+ * @param {KeyboardEvent} e
+ */
+function onModalDialogKeydown(e) {
+  if (e.key !== 'Escape' && e.key !== 'Tab') return;
+  for (const { id, close } of TC_MODAL_DIALOGS) {
+    const modalEl = document.getElementById(id);
+    if (!modalEl || !modalEl.classList.contains('open') || !modalEl.contains(document.activeElement)) continue;
+    if (e.key === 'Escape') {
+      if (typeof close !== 'function') return;
+      e.preventDefault();
+      close();
+      return;
+    }
+    const controls = tcModalFocusables(modalEl);
+    e.preventDefault();
+    if (controls.length === 0) return;
+    const at = controls.indexOf(document.activeElement);
+    const next = e.shiftKey
+      ? (at <= 0 ? controls.length - 1 : at - 1)
+      : (at === -1 || at === controls.length - 1 ? 0 : at + 1);
+    controls[next].focus();
+    return;
+  }
 }
 
 /**
@@ -3321,6 +3458,7 @@ async function openPeek() {
   document.getElementById('peekBackdrop').classList.add('open');
   document.getElementById('peekDrawer').classList.add('open');
   document.getElementById('peekTitle').textContent = `Peek: ${projectName}`;
+  if (typeof tcOpenModalDialog === 'function') tcOpenModalDialog(document.getElementById('peekDrawer'));
   await refreshPeek();
 }
 
@@ -3332,6 +3470,7 @@ function closePeek() {
   document.getElementById('peekBackdrop').classList.remove('open');
   document.getElementById('peekDrawer').classList.remove('open');
   closePeekSearch();
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('peekDrawer'));
 }
 
 /**
@@ -3603,6 +3742,7 @@ function openSettings() {
   document.getElementById('mouseToggle').checked = sessionState.mouseOn;
 
   document.getElementById('settingsModal').classList.add('open');
+  if (typeof tcOpenModalDialog === 'function') tcOpenModalDialog(document.getElementById('settingsModal'));
   renderAccountGroup();
 }
 
@@ -3663,6 +3803,7 @@ async function signOutWith(btn, hint) {
  */
 async function closeSettings() {
   document.getElementById('settingsModal').classList.remove('open');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('settingsModal'));
 
   // Apply poll interval
   const newInterval = parseInt(document.getElementById('pollInterval').value, 10);
@@ -3783,6 +3924,11 @@ function openPasteCatcher() {
   const ta = document.getElementById('pasteCatcherText');
   ta.value = '';
   document.getElementById('pasteCatcher').classList.add('open');
+  // tcOpenModalDialog first (records return focus, sets aria-labelledby,
+  // focuses the dialog itself) -- ta.focus() right after still wins, landing
+  // on the textarea rather than the dialog wrapper, which is exactly this
+  // modal's own point (#402: ready for an immediate long-press paste).
+  if (typeof tcOpenModalDialog === 'function') tcOpenModalDialog(document.getElementById('pasteCatcher'));
   ta.focus();
 }
 
@@ -3791,6 +3937,7 @@ function openPasteCatcher() {
  */
 function closePasteCatcher() {
   document.getElementById('pasteCatcher').classList.remove('open');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('pasteCatcher'));
 }
 
 /**
@@ -3992,6 +4139,7 @@ async function openUploadModal() {
   document.getElementById('uploadError').classList.add('hidden');
   document.getElementById('uploadSubmitBtn').disabled = true;
   document.getElementById('uploadModal').classList.add('open');
+  if (typeof tcOpenModalDialog === 'function') tcOpenModalDialog(document.getElementById('uploadModal'));
 
   // Load recent uploads
   const data = await api(`/api/uploads?project=${encodeURIComponent(projectName)}`);
@@ -4118,6 +4266,7 @@ function handleFileSelect(e) {
 
 function closeUploadModal() {
   document.getElementById('uploadModal').classList.remove('open');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('uploadModal'));
 }
 
 async function submitUpload() {
@@ -4187,6 +4336,7 @@ function openKillModal() {
     pwGroup.classList.add('hidden');
   }
   document.getElementById('killModal').classList.add('open');
+  if (typeof tcOpenModalDialog === 'function') tcOpenModalDialog(document.getElementById('killModal'));
 }
 
 /**
@@ -4194,6 +4344,7 @@ function openKillModal() {
  */
 function closeKillModal() {
   document.getElementById('killModal').classList.remove('open');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('killModal'));
 }
 
 /**
@@ -5002,7 +5153,20 @@ async function _checkChunkBoundaryLookup() {
  * open its live stream (#2837/#2072 Slice 2, v5.67.0 FEED-FORWARD 01).
  * Best-effort: a page that has not loaded governed-wrap-ui.js, or a read
  * that 404s (the common case — no open request), leaves the container
- * hidden with nothing streamed.
+ * hidden with nothing streamed. The 404 itself is never logged (#3679):
+ * `api()` (`public/api-helper.js`, out of this car's file scope, and
+ * shared by every other caller on the page, which still want its logging
+ * for a genuine failure) unconditionally `console.error`s any non-ok
+ * response, but "no open governed-wrap request" is this endpoint's normal
+ * empty state, not an error — every manual wrap logged one for nothing.
+ * `console.error` is filtered only for a message naming both this exact
+ * url and `(NOT_FOUND)`, restored synchronously once the call settles, so
+ * a different error code, a different url, or a genuinely unexpected
+ * failure on this same url still logs exactly as `api()` already would for
+ * any other caller. Inlined here (not a separate top-level helper) so this
+ * function's own existing vm-sandbox test coverage (`test/governed-wrap-
+ * ui.test.js`, which lifts `checkGovernedWrapProgress` by source text) sees
+ * it automatically, with no second lift line to keep in sync.
  * @returns {Promise<void>}
  */
 async function checkGovernedWrapProgress() {
@@ -5015,7 +5179,19 @@ async function checkGovernedWrapProgress() {
     || typeof window.startGovernedWrapProgressStream !== 'function') {
     return;
   }
-  const data = await api(`/api/sessions/${encodeURIComponent(projectName)}/governed-wrap`);
+  const governedWrapUrl = `/api/sessions/${encodeURIComponent(projectName)}/governed-wrap`;
+  const realConsoleError = console.error;
+  console.error = (...args) => {
+    const msg = args[0];
+    if (typeof msg === 'string' && msg.includes(governedWrapUrl) && msg.includes('(NOT_FOUND)')) return;
+    realConsoleError.apply(console, args);
+  };
+  let data;
+  try {
+    data = await api(governedWrapUrl);
+  } finally {
+    console.error = realConsoleError;
+  }
   const request = data && data.ok ? data.request : null;
   // `_view` (lib/governed-wrap.js) serializes the id as `requestId`, never `id`.
   const requestId = request && (request.requestId || request.id);
@@ -7891,6 +8067,7 @@ function showWrappingState() {
   // Show wrapping bar
   document.getElementById('sessionWrapping').classList.remove('hidden');
   document.getElementById('sessionWrapIdle').classList.remove('open');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('sessionWrapIdle'));
 }
 
 /**
@@ -7967,6 +8144,7 @@ function showWrapIdleModal() {
   document.getElementById('sessionWrapIdle').classList.add('open');
   document.getElementById('wrapReturnBtn').disabled = false;
   document.getElementById('wrapResumeBtn').disabled = false;
+  if (typeof tcOpenModalDialog === 'function') tcOpenModalDialog(document.getElementById('sessionWrapIdle'));
 }
 
 /**
@@ -7977,6 +8155,7 @@ function resumeFromWrapIdle() {
   sessionState.wrapIdleModalShown = false;
   sessionState.wrapIdleCount = 0;
   document.getElementById('sessionWrapIdle').classList.remove('open');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('sessionWrapIdle'));
 }
 
 /**
@@ -8075,6 +8254,7 @@ function handleWrapCompleted() {
   // Hide wrap-related bars
   document.getElementById('sessionWrapping').classList.add('hidden');
   document.getElementById('sessionWrapIdle').classList.remove('open');
+  if (typeof tcCloseModalDialog === 'function') tcCloseModalDialog(document.getElementById('sessionWrapIdle'));
 
   const dot = document.getElementById('statusDot');
   dot.classList.remove('wrapping');
@@ -8426,6 +8606,8 @@ function bindEvents() {
   $('wrapModal').inert = true;
   // #3282 (Rule #495 QA) — Escape and the Tab trap while the dialog is open.
   document.addEventListener('keydown', onWrapModalKeydown);
+  // #3677 — the same, generically, for every OTHER session.js-owned modal.
+  document.addEventListener('keydown', onModalDialogKeydown);
 
   // Wrap pipeline drawer (#139 Chunk 10)
   // × toggles the popover closed; Close/Cancel/Done finish with the run.

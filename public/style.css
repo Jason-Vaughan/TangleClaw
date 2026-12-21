@@ -5969,9 +5969,20 @@ p.v6-history-secret {
     flex: 1 1 auto;
     min-width: 0;
   }
+  /* #3721: `flex: 0 0 auto` refused to shrink below the row's own
+     max-content width (~837px measured at 320/375px) -- the earlier
+     `flex-wrap: wrap` cascading onto this element's OWN children
+     (@media (max-width: 900px) above) only wraps them onto a second
+     internal line once the element itself is given less width than that,
+     which a shrink-factor of 0 never allows. `flex: 0 1 auto` keeps the
+     same "don't grow, take your natural row-1 slot beside .dash-brand
+     when there's room" intent while letting it shrink (and its pills
+     wrap) once there isn't; `min-width: 0` lifts the flex-item default
+     that would otherwise floor the shrink at content size. */
   body.v6-shell-active .dash-bar > .dash-actions {
     order: 1;
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
     gap: 4px;
   }
   body.v6-shell-active .dash-bar > .dash-actions .dash-action,
@@ -7251,7 +7262,11 @@ p.v6-history-secret {
   font-size: 0.75em;
   font-weight: 600;
 }
+/* #3758: a solid, subtle dark-neutral fill (same token as the pill's own
+   border, already >=4.5:1 against --tc-muted-sage) -- was `rgba(0,0,0,0)`,
+   the only one of the 8 pill states with no solid background at all. */
 .sprint-stage-pill.is-pending {
+  background: var(--tc-border-emerald);
   color: var(--tc-muted-sage);
 }
 .sprint-stage-pill.is-closed {

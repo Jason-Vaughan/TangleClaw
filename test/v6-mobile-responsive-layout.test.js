@@ -228,6 +228,17 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
       `.v6-shell-title font-size ${size} must be at most ${ceiling}${m[2]} to stay compact on a phone`);
   });
 
+  it('#3721: the persistent .dash-actions bar can shrink (and its own pills wrap) instead of refusing to shrink below its ~837px natural width', () => {
+    // flex: 0 0 auto's shrink factor of 0 is exactly what let this row
+    // stay 837px wide regardless of viewport -- 0 1 auto preserves the
+    // "share row 1 with .dash-brand when there's room" basis while
+    // allowing it to shrink (and, via the already-cascading
+    // flex-wrap: wrap on its own children, wrap its pills) once there
+    // is not. min-width: 0 lifts the flex-item default that would
+    // otherwise floor the shrink at content size regardless.
+    P('body.v6-shell-active .dash-bar > .dash-actions', { flex: '0 1 auto', 'min-width': '0' });
+  });
+
   it('req 4: the Classic terminal\'s own container and iframe cannot compute wider than the narrow viewport (container boundary only -- the iframe is cross-origin ttyd, never styled past this edge)', () => {
     C('.terminal-viewport', { 'min-width': '0', width: '100%', 'max-width': '100%' });
     C('.terminal-frame', { 'min-width': '0', 'max-width': '100%', 'box-sizing': 'border-box' });
@@ -240,7 +251,7 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
       '.v6-shell-watermark.has-status', '.v6-shell-status-bar', '.v6-usage-meter',
       '.v6-usage-slot', '.v6-usage-pill', '.v6-shell-watermark-mark', '.v6-shell-title',
       '.v6-shell-status-bar .dash-stats', '.v6-shell-status-bar .dash-stat',
-      '.v6-shell-status-bar .dash-stat-up'
+      '.v6-shell-status-bar .dash-stat-up', 'body.v6-shell-active .dash-bar > .dash-actions'
     ]) {
       assert.doesNotThrow(() => ruleIn(phone, PHONE_QUERY, selector), `${selector} must be found inside ${PHONE_QUERY}`);
     }
