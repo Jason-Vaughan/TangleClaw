@@ -14,8 +14,10 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { EventEmitter } = require('node:events');
 const { execFileSync } = require('node:child_process');
 const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
+const { uniqueSessionName } = require('./_tmux-session-names');
 
 /**
  * Poll until `pid` is confirmed dead (ESRCH) or `deadlineMs` elapses.
@@ -40,6 +42,74 @@ async function pollDead(pid, deadlineMs) {
 }
 
 describe('tmux-sandbox start() failure path', () => {
+  it('refuses low or unmeasurable macOS PTY headroom before invoking tmux', () => {
+    for (const result of [
+      { ok: false, headroom: 50, minimum: 100 },
+      { ok: false, headroom: null, minimum: 100, cause: 'measurement-failed' }
+    ]) {
+      let calls = 0;
+      const sandbox = createTmuxSandbox({
+        evaluatePtyHeadroom: () => result,
+        execFileSync: () => { calls += 1; throw new Error('tmux must not run'); }
+      });
+      assert.throws(
+        () => sandbox.start(),
+        (err) => err.code === 'TMUX_TEST_PTY_HEADROOM' && /refusing to start/.test(err.message)
+      );
+      assert.equal(calls, 0, 'headroom refusal happens before any tmux process');
+    }
+  });
+
+  it('starts only through an explicit isolated socket, installs cleanup hooks, and refuses a sixth local session for every accepted new-session spelling', () => {
+    const calls = [];
+    const processRef = new EventEmitter();
+    processRef.pid = 4242;
+    processRef.kill = (pid, signal) => calls.push({ signal, pid });
+    const fakeExec = (_bin, args) => {
+      calls.push(args);
+      if (args.includes('display-message')) {
+        return `${args[1]}\n`;
+      }
+      if (args.includes('list-sessions')) return 'one\ntwo\nthree\nfour\nfive\n';
+      return '';
+    };
+    const sandbox = createTmuxSandbox({
+      evaluatePtyHeadroom: () => ({ ok: true, headroom: 200, minimum: 100 }),
+      execFileSync: fakeExec,
+      realpathSync: (p) => p,
+      processRef
+    });
+    sandbox.start();
+    try {
+      const launch = calls.find(Array.isArray);
+      assert.equal(launch[0], '-S');
+      assert.equal(launch[1], sandbox.socketPath());
+      assert.match(launch[1], /\/tmux-\d+\/default$/);
+      assert.equal(processRef.listenerCount('exit'), 1);
+      assert.equal(processRef.listenerCount('SIGINT'), 1);
+      assert.equal(processRef.listenerCount('SIGTERM'), 1);
+      const canonicalSixth = uniqueSessionName('sandbox-sixth-new-session');
+      assert.throws(
+        () => sandbox.run(['-T', 'xterm-256color', 'new-session', '-d', '-s', canonicalSixth]),
+        (err) => err.code === 'TMUX_TEST_SESSION_LIMIT' && /Testament --no-fallback/.test(err.message),
+        'new-session after -T <features> must enforce the five-session cap'
+      );
+      for (const command of ['new', 'new-s', 'new-se', 'new-ses', 'new-sess', 'new-sessi', 'new-sessio']) {
+        const sixth = uniqueSessionName(`sandbox-sixth-${command}`);
+        assert.throws(
+          () => sandbox.run(['-T', 'xterm-256color', command, '-d', '-s', sixth]),
+          (err) => err.code === 'TMUX_TEST_SESSION_LIMIT' && /Testament --no-fallback/.test(err.message),
+          `${command} after -T <features> must enforce the same five-session cap`
+        );
+      }
+      processRef.emit('SIGTERM');
+      assert.deepEqual(calls.at(-1), { pid: 4242, signal: 'SIGTERM' });
+      assert.equal(processRef.listenerCount('SIGTERM'), 0, 'signal cleanup unregisters every hook');
+    } finally {
+      sandbox.stop();
+    }
+  });
+
   it('does not leave an orphaned private server/child when the post-new-session verification fails', async () => {
     const saved = { TMUX: process.env.TMUX, TMUX_TMPDIR: process.env.TMUX_TMPDIR };
     let capturedPid = null;
@@ -103,7 +173,7 @@ describe('tmux-sandbox start() failure path', () => {
       // sides: mkdtempSync's raw path and tmux's own reported socket path
       // can disagree only on a symlinked /tmp (e.g. macOS's /private/tmp),
       // never on which directory they actually name.
-      const expectedRoot = path.dirname(path.dirname(capturedSocket));
+      const expectedRoot = fs.realpathSync(path.dirname(path.dirname(capturedSocket)));
       assert.equal(fs.realpathSync(deferredRemoveRoot), expectedRoot, 'the deferred removal request names the socket\'s own root');
 
       // Bounded poll, not an immediate single check: kill-session returning

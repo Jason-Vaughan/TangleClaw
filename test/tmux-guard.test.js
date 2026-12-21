@@ -181,6 +181,31 @@ describe('tmux-guard: exported vocabulary', () => {
     assert.equal(tmuxGuard.ISOLATED_NAME_PREFIXES.some((re) => re.test('tc-test-panes-123')), true);
     assert.equal(tmuxGuard.ISOLATED_NAME_PREFIXES.some((re) => re.test('some-other-real-socket')), false);
   });
+
+  it('measures macOS PTY headroom and fails closed below the safety floor (#3770)', () => {
+    const plenty = tmuxGuard.evaluatePtyHeadroom({
+      platform: 'darwin', minimum: 100,
+      execFileSync: () => '511\n',
+      readdirSync: () => Array.from({ length: 300 }, (_, i) => `ttys${i.toString(16)}`)
+    });
+    assert.equal(plenty.ok, true);
+    assert.equal(plenty.headroom, 211);
+
+    const low = tmuxGuard.evaluatePtyHeadroom({
+      platform: 'darwin', minimum: 100,
+      execFileSync: () => '511\n',
+      readdirSync: () => Array.from({ length: 450 }, (_, i) => `ttys${i.toString(16)}`)
+    });
+    assert.equal(low.ok, false);
+    assert.equal(low.cause, 'insufficient-headroom');
+
+    const unknown = tmuxGuard.evaluatePtyHeadroom({
+      platform: 'darwin',
+      execFileSync: () => { throw new Error('sysctl unavailable'); }
+    });
+    assert.equal(unknown.ok, false);
+    assert.equal(unknown.cause, 'measurement-failed');
+  });
 });
 
 describe('tmux-guard: evaluateTmuxKillGuard (#2946)', () => {
@@ -198,6 +223,20 @@ describe('tmux-guard: evaluateTmuxKillGuard (#2946)', () => {
       assert.equal(r.ok, true);
       assert.equal(r.result.allowed, true);
     }
+  });
+
+  it('refuses an isolated test new-session when macOS PTY headroom is unsafe (#3770)', () => {
+    const r = tmuxGuard.evaluateTmuxKillGuard({
+      commandText: 'tmux -L __tc_test_stress new-session -d -s fixture',
+      ptyOptions: {
+        platform: 'darwin', minimum: 100,
+        execFileSync: () => '511\n',
+        readdirSync: () => Array.from({ length: 450 }, (_, i) => `ttys${i.toString(16)}`)
+      }
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.code, 'TMUX_TEST_PTY_HEADROOM');
+    assert.match(r.message, /61 PTYs free/);
   });
 
   it('refuses a bare "tmux kill-server" with no -L/-S target -- the exact #1574 incident', () => {

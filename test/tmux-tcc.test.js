@@ -880,6 +880,87 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
     });
   });
 
+  it('probeSession recoverTcc recreates a lost default attach proxy without declaring the live TCC pane dead (#3769)', () => {
+    const cwd = fakeProtectedCwd('Documents/proxy-recovery-proj');
+    withContentionRetry(() => {
+      const name = uniqueSessionName('tcc_proxy_recovery');
+      createdDefault.push(name);
+      startAuthorizedAnchor();
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
+        assert.equal(tmux.createSessionWithTccBootstrap(name, {
+          cwd,
+          env: {
+            TANGLECLAW_LAUNCH_ID: 'recovered-launch',
+            TANGLECLAW_PROJECT_ID: '42',
+            TANGLECLAW_WORKSPACE_ID: 'workspace-recovery'
+          }
+        }), true);
+      });
+      waitForHasSession(name);
+
+      execFileSync('tmux', ['kill-session', '-t', `=${name}:`], { stdio: 'ignore', env: tmux._defaultChildEnv() });
+      assert.equal(tmux.probeSession(name).live, false, 'the default-server proxy is gone');
+      assert.doesNotThrow(() => execFileSync('tmux', ['-L', tmux.TCC_SOCKET, 'has-session', '-t', `=${name}:`], { stdio: 'ignore' }));
+
+      const recovered = tmux.probeSession(name, {
+        recoverTcc: true,
+        expectedIdentity: {
+          launchId: 'recovered-launch',
+          projectId: '42',
+          workspaceId: 'workspace-recovery'
+        }
+      });
+      assert.equal(recovered.live, true);
+      assert.equal(recovered.proxyRecovered, true);
+      assert.equal(tmux.probeSession(name).live, true, 'the default-server proxy was recreated');
+      assert.equal(
+        tmux.readSessionEnv(name, 'TANGLECLAW_LAUNCH_ID').value,
+        'recovered-launch',
+        'the recovered proxy keeps the backing session launch identity'
+      );
+      const status = execFileSync('tmux', ['show-options', '-v', '-t', `=${name}:`, 'status'], {
+        encoding: 'utf8', env: tmux._defaultChildEnv()
+      }).trim();
+      assert.equal(status, 'off', 'the recovered proxy keeps its own status line hidden');
+    });
+  });
+
+  it('probeSession recoverTcc refuses a stale same-named TCC pane with another launch identity', () => {
+    const cwd = fakeProtectedCwd('Documents/stale-proxy-recovery-proj');
+    withContentionRetry(() => {
+      const name = uniqueSessionName('tcc_stale_proxy_recovery');
+      createdDefault.push(name);
+      startAuthorizedAnchor();
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
+        assert.equal(tmux.createSessionWithTccBootstrap(name, {
+          cwd,
+          env: {
+            TANGLECLAW_LAUNCH_ID: 'stale-launch',
+            TANGLECLAW_PROJECT_ID: '42',
+            TANGLECLAW_WORKSPACE_ID: 'workspace-recovery'
+          }
+        }), true);
+      });
+      waitForHasSession(name);
+
+      execFileSync('tmux', ['kill-session', '-t', `=${name}:`], { stdio: 'ignore', env: tmux._defaultChildEnv() });
+      const refused = tmux.probeSession(name, {
+        recoverTcc: true,
+        expectedIdentity: {
+          launchId: 'current-launch',
+          projectId: '42',
+          workspaceId: 'workspace-recovery'
+        }
+      });
+
+      assert.deepEqual(refused, { live: false, answered: false, cause: 'tcc-identity-mismatch' });
+      assert.equal(tmux.probeSession(name).live, false, 'no default proxy was created for the stale pane');
+      assert.doesNotThrow(() => execFileSync(
+        'tmux', ['-L', tmux.TCC_SOCKET, 'has-session', '-t', `=${name}:`], { stdio: 'ignore' }
+      ), 'refusal does not kill the unmatched live backing pane');
+    });
+  });
+
   it('createSessionWithTccBootstrap kills a same-named orphan on TCC_SOCKET before creating, so a kill+relaunch never hits "duplicate session"', () => {
     const cwd = fakeProtectedCwd('Documents/orphan-cleanup-proj');
     withContentionRetry(() => {

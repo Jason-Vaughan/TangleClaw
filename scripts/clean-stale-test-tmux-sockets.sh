@@ -55,6 +55,24 @@ if [ -z "$PATTERN" ]; then
   exit 1
 fi
 
+# Even a liveness probe opens a tmux client/PTY briefly. On macOS, fail closed
+# before scanning when the finite PTY pool is already close to exhaustion;
+# this cleanup helper must never worsen the incident it is meant to repair.
+if ! REPO_ROOT="$REPO_ROOT" node -e '
+const path = require("path");
+const guard = require(path.join(process.env.REPO_ROOT, "lib", "tmux-guard.js"));
+const result = guard.evaluatePtyHeadroom();
+if (!result.ok) {
+  const detail = result.headroom == null
+    ? "headroom could not be measured"
+    : `${result.headroom} PTYs free (minimum ${result.minimum})`;
+  process.stderr.write(`clean-stale-test-tmux-sockets: refusing scan: ${detail}\n`);
+  process.exit(1);
+}
+'; then
+  exit 1
+fi
+
 # Bounds the liveness probe below. Neither `timeout` nor `gtimeout` ships on
 # a stock macOS box, so this is a portable background-and-reap wrapper
 # rather than a dependency on either. A probe that neither answers nor
