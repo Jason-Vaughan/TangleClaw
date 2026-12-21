@@ -90,32 +90,31 @@ function chipFor(html, key) {
 }
 
 describe('#3541 Admin Fleet seat pills — engine/model badge + live status, from real data', () => {
-  it('a seat with a live, actively-producing session renders a working badge naming its engine and model', () => {
+  it('a seat with a live session renders a live badge naming its engine and model', () => {
     const html = renderSeats({
       projects: [{
         name: 'Admin-Claude',
         engine: { id: 'claude', name: 'Claude' },
         model: 'claude-opus-5-5',
-        session: { active: true, idle: false, wrapping: null }
+        session: { active: true, wrapping: null }
       }]
     });
     const chip = chipFor(html, 'admin-claude');
     assert.match(chip, /CC/, 'the compact engine code must be visible');
-    assert.match(chip, /aria-label="Admin-Claude: working, engine claude \(claude-opus-5-5\)"/);
-    assert.match(chip, /Admin-Claude's live session \(Admin-Claude: working, engine claude \(claude-opus-5-5\)\)/,
+    assert.match(chip, /aria-label="Admin-Claude: live, engine claude \(claude-opus-5-5\)"/);
+    assert.match(chip, /Admin-Claude's live session \(Admin-Claude: live, engine claude \(claude-opus-5-5\)\)/,
       'the title must carry the same facts as the aria-label, not just the generic "Open ..." text');
   });
 
-  it('an idle session (active, not producing output) renders distinctly from a working one', () => {
+  it('never reads session.idle — the real GET /api/projects payload (lib/projects.js#_liveSession) has no such field, unlike the unrelated GET /api/sessions/:project/status shape', () => {
+    // A project row carrying a session.idle value a real card payload would
+    // never have (true, the "no activity" reading) must still render the
+    // same live state as one with no idle field at all — proving the badge
+    // does not key its status on a field this payload cannot supply.
     const html = renderSeats({
-      projects: [{
-        name: 'Admin-Codex', engine: { id: 'codex' }, model: null,
-        session: { active: true, idle: true, wrapping: null }
-      }]
+      projects: [{ name: 'Admin-Codex', engine: { id: 'codex' }, model: null, session: { active: true, idle: true, wrapping: null } }]
     });
-    const chip = chipFor(html, 'admin-codex');
-    assert.match(chip, /CX/);
-    assert.match(chip, /aria-label="Admin-Codex: idle, engine codex"/);
+    assert.match(chipFor(html, 'admin-codex'), /aria-label="Admin-Codex: live, engine codex"/);
   });
 
   it('no active session renders offline, never hardcoded live', () => {

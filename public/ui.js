@@ -11707,7 +11707,7 @@ async function refreshMasterDot() {
       // every state also carries a non-color `label`, read into this pill's
       // `aria-label`/`title`, and the dot itself is decoration alongside
       // visible text, not the only carrier of the fact (WCAG 1.4.1).
-      const COLORS = { live: '#2ea043', working: '#2ea043', idle: '#58a6ff', wrapping: '#f0a020', degraded: '#f0a020', offline: '#8b8b8b', error: '#f85149' };
+      const COLORS = { live: '#2ea043', wrapping: '#f0a020', degraded: '#f0a020', offline: '#8b8b8b', error: '#f85149' };
       if (advisorInfo !== undefined) {
         if (advisorInfo && advisorInfo.exists === true) return { state: 'live', color: COLORS.live, label: 'live' };
         if (advisorInfo && advisorInfo.exists === null) return { state: 'degraded', color: COLORS.degraded, label: 'status unknown' };
@@ -11719,9 +11719,19 @@ async function refreshMasterDot() {
       if (!session.active) return { state: 'offline', color: COLORS.offline, label: 'offline' };
       if (session.wrapping && session.wrapping.stale) return { state: 'error', color: COLORS.error, label: 'wrap stalled' };
       if (session.wrapping) return { state: 'wrapping', color: COLORS.wrapping, label: 'wrapping' };
-      if (session.idle === null) return { state: 'degraded', color: COLORS.degraded, label: 'status unknown' };
-      if (session.idle) return { state: 'idle', color: COLORS.idle, label: 'idle' };
-      return { state: 'working', color: COLORS.working, label: 'working' };
+      // No finer-grained activity signal exists on this payload: `GET
+      // /api/projects`'s real projection (`lib/projects.js#_liveSession`)
+      // carries `active`/`wrapping` and nothing like `idle` — that field
+      // lives only on a DIFFERENT route's shape
+      // (`lib/sessions.js#getSessionStatus`, `GET
+      // /api/sessions/:project/status`), which this seat row never fetches.
+      // An earlier version of this function read `session.idle` here, always
+      // `undefined` in production, so it silently always fell through to a
+      // fabricated "working" — exactly the "never hardcoded or guessed"
+      // acceptance criterion this function exists to satisfy. Same coarse
+      // `live` the Advisor/Admin-PM branches above already use when only
+      // presence, not activity detail, is known.
+      return { state: 'live', color: COLORS.live, label: 'live' };
     }
 
     /**
