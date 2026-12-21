@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.17 — Fleet UX, tmux Resilience, Accessibility, and CI Hygiene](v6.8.17.md)
+
 - [v6.8.16 — Codex Startup Reliability and Test Suite Stability](v6.8.16.md)
 
 - [v6.8.15 — Codex Compatibility, Roadmap Parity, and Launch Reliability](v6.8.15.md)
