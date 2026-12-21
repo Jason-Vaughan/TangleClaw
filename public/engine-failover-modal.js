@@ -5,10 +5,12 @@
 /* existing status-poll cadence (no new timer — `mount()`'s caller rides  */
 /* `pollStatus()`, same convention `medusaControl.poll()` already uses).  */
 /* On a CRASHED reading it opens session.html's static `engineFailoverModal`*/
-/* markup and stays open until the operator picks a button — this file    */
-/* never wires a backdrop-click or Escape close, which is what makes the  */
-/* modal non-dismissible: "never auto-swap" means the choice is always    */
-/* explicit, never a side effect of clicking outside it.                  */
+/* markup and stays open until the operator picks a button, dismisses it  */
+/* with Escape, or it reopens on the next poll if still CRASHED — this    */
+/* file still never wires a backdrop click, and refuses Escape while a    */
+/* chosen action is in flight (#3677 PRR-B Round 2): "never auto-swap"    */
+/* means no AUTOMATIC action is ever taken on the operator's behalf, not  */
+/* that the dialog itself must resist ordinary dismissal.                 */
 /*                                                                        */
 /* This file deliberately does NOT create the modal's DOM, the same       */
 /* convention `medusa-loops-ui.js` documents for its own modal: the       */
@@ -16,25 +18,6 @@
 /* listeners to elements it assumes already exist.                        */
 
 (function (global) {
-  /**
-   * Build the engine-failover modal controller.
-   * @param {object} deps
-   * @param {Document} deps.doc - The document to query (tests pass a mini DOM).
-   * @param {(url: string) => Promise<object|null>} deps.api - GET helper (null on failure).
-   * @param {(url: string, method: string, body: object) => Promise<object|null>} deps.apiMutate - Mutating helper.
-   * @param {string} deps.projectName - This session's project name.
-   * @param {() => object[]} deps.getEngines - Returns the current `sessionState.engines` list,
-   *   read lazily so a load that finishes after `mount()` is still picked up.
-   * @param {(list: object[], selectedId: string) => string} deps.buildEngineOptions - The shared
-   *   `<option>` builder session.js already uses for its own engine dropdown (installed-vs-not
-   *   labelling stays single-sourced rather than forked here).
-   * @param {(msg: string, isError?: boolean) => void} [deps.toast] - Optional toast on failure.
-   * @param {() => boolean} [deps.isDeleteProtected] - Whether this install has a delete password
-   *   configured (`sessionState.config.deleteProtected`) — kill/restart/swap all reuse the same
-   *   `projects.checkDeletePassword` gate the plain Kill modal does, so this modal must offer the
-   *   same field or every button on a password-protected install fails silently (PRR-B finding).
-   * @returns {{mount: () => void, poll: () => Promise<{crashed: boolean, suppressed: boolean}>, isOpen: () => boolean}}
-   */
   /**
    * The focusable controls inside `modalEl`, in DOM order (#3677): enabled
    * and actually rendered. Parameterized on no global at all — pure DOM
@@ -55,9 +38,10 @@
    * Tab/Shift+Tab trap for the open modal, scoped to the injected `doc`
    * (never a bare global `document`, matching this file's own
    * dependency-injection convention) so it is just as testable as every
-   * other function here. Escape is deliberately NOT handled — this modal's
-   * own documented exception (file header): only an explicit button choice
-   * closes it, "never auto-swap."
+   * other function here. Escape is handled by `mount()`'s own keydown
+   * listener, not here (PRR-B Round 2, #3677): it calls `hide()` directly
+   * when idle, refusing while `busy`, rather than going through this
+   * Tab-only trap.
    * @param {Document} doc
    * @param {HTMLElement} modalEl
    * @param {KeyboardEvent} e
@@ -74,6 +58,25 @@
     controls[next].focus();
   }
 
+  /**
+   * Build the engine-failover modal controller.
+   * @param {object} deps
+   * @param {Document} deps.doc - The document to query (tests pass a mini DOM).
+   * @param {(url: string) => Promise<object|null>} deps.api - GET helper (null on failure).
+   * @param {(url: string, method: string, body: object) => Promise<object|null>} deps.apiMutate - Mutating helper.
+   * @param {string} deps.projectName - This session's project name.
+   * @param {() => object[]} deps.getEngines - Returns the current `sessionState.engines` list,
+   *   read lazily so a load that finishes after `mount()` is still picked up.
+   * @param {(list: object[], selectedId: string) => string} deps.buildEngineOptions - The shared
+   *   `<option>` builder session.js already uses for its own engine dropdown (installed-vs-not
+   *   labelling stays single-sourced rather than forked here).
+   * @param {(msg: string, isError?: boolean) => void} [deps.toast] - Optional toast on failure.
+   * @param {() => boolean} [deps.isDeleteProtected] - Whether this install has a delete password
+   *   configured (`sessionState.config.deleteProtected`) — kill/restart/swap all reuse the same
+   *   `projects.checkDeletePassword` gate the plain Kill modal does, so this modal must offer the
+   *   same field or every button on a password-protected install fails silently (PRR-B finding).
+   * @returns {{mount: () => void, poll: () => Promise<{crashed: boolean, suppressed: boolean}>, isOpen: () => boolean}}
+   */
   function create(deps) {
     const { doc, api, apiMutate, projectName, getEngines, buildEngineOptions, toast, isDeleteProtected } = deps;
     let open = false;
@@ -258,6 +261,19 @@
       doc.addEventListener('keydown', (e) => {
         const { backdrop } = els();
         if (!open || !backdrop || !backdrop.contains(doc.activeElement)) return;
+        if (e.key === 'Escape') {
+          // #3677 (PRR-B Round 2): Escape dismisses the modal when idle,
+          // same as any other dialog's Escape -- never an auto-swap/action
+          // of its own (hide() picks nothing; a still-CRASHED session is
+          // reopened by the very next poll()), so this does not weaken the
+          // file header's "never auto-swap" invariant. Refused while
+          // `busy` (an action is in flight) for the same reason the
+          // buttons themselves are effectively disabled then.
+          if (busy) return;
+          e.preventDefault();
+          hide();
+          return;
+        }
         _failoverModalKeydown(doc, backdrop, e);
       });
     }

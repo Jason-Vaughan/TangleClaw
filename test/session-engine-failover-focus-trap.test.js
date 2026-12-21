@@ -49,9 +49,10 @@ function control(doc, opts = {}) {
  * `wrapModalFocusables` in `public/session.js` is.
  * @param {object[]} controls - In DOM order.
  * @param {(url: string) => Promise<object|null>} api
- * @returns {{modal: object, doc: object, dialogEl: object, backdrop: object, fireKeydown: Function}}
+ * @param {(url: string, method: string, body: object) => Promise<object|null>} [apiMutate]
+ * @returns {{modal: object, doc: object, dialogEl: object, backdrop: object, fireKeydown: Function, clickRestart: Function}}
  */
-function load(controls, api) {
+function load(controls, api, apiMutate = async () => null) {
   const doc = { activeElement: null, listeners: [] };
   doc.addEventListener = (type, fn) => { if (type === 'keydown') doc.listeners.push(fn); };
   const dialogEl = {
@@ -69,6 +70,7 @@ function load(controls, api) {
     querySelectorAll: () => controls,
     contains: (el) => el === dialogEl || controls.includes(el) || el === backdrop
   };
+  const restartClicks = [];
   const elements = {
     engineFailoverModal: backdrop,
     engineFailoverDetail: { textContent: '' },
@@ -76,7 +78,7 @@ function load(controls, api) {
     engineFailoverTargetEngine: null,
     engineFailoverPasswordGroup: { classList: { toggle() {} } },
     engineFailoverPassword: { value: '' },
-    engineFailoverRestartBtn: null,
+    engineFailoverRestartBtn: { addEventListener: (type, fn) => { if (type === 'click') restartClicks.push(fn); } },
     engineFailoverSwapBtn: null,
     engineFailoverContinueBtn: null,
     engineFailoverKillBtn: null
@@ -86,14 +88,15 @@ function load(controls, api) {
   const sandbox = { window: {} };
   vm.createContext(sandbox);
   vm.runInContext(SRC, sandbox);
-  const modal = sandbox.window.tcCreateEngineFailoverModal({ doc, api, apiMutate: async () => null, projectName: 'proj-1' });
+  const modal = sandbox.window.tcCreateEngineFailoverModal({ doc, api, apiMutate, projectName: 'proj-1' });
   modal.mount();
   const fireKeydown = (key, shiftKey = false) => {
     const e = { key, shiftKey, prevented: false, preventDefault() { this.prevented = true; } };
     for (const fn of doc.listeners) fn(e);
     return e;
   };
-  return { modal, doc, dialogEl, backdrop, fireKeydown };
+  const clickRestart = () => { for (const fn of restartClicks) fn(); };
+  return { modal, doc, dialogEl, backdrop, fireKeydown, clickRestart };
 }
 
 describe('engineFailoverModal focus trap (#3677 amendment)', () => {
@@ -140,14 +143,38 @@ describe('engineFailoverModal focus trap (#3677 amendment)', () => {
     assert.equal(doc.activeElement, a, 'Tab from the last control wraps to the first');
   });
 
-  it('never closes on Escape, matching this modal\'s own documented exception', async () => {
+  it('Escape closes it when open and idle, restoring focus (PRR-B Round 2) — never an auto-swap/action of its own', async () => {
     const api = async () => ({ active: false, state: 'CRASHED', engine: 'claude', recentCrashes: [] });
     const { modal, doc, dialogEl, backdrop, fireKeydown } = load([], api);
+    const trigger = control(doc);
+    doc.activeElement = trigger;
     await modal.poll();
     doc.activeElement = dialogEl;
-    fireKeydown('Escape');
-    assert.equal(backdrop.classList.contains('open'), true, 'Escape must never close this modal');
+    const e = fireKeydown('Escape');
+    assert.equal(e.prevented, true);
+    assert.equal(backdrop.classList.contains('open'), false);
+    assert.equal(modal.isOpen(), false);
+    assert.equal(doc.activeElement, trigger, 'Escape must restore focus the same as any other close');
+  });
+
+  it('Escape is refused while an action is in flight (busy) — matching this modal\'s own documented exception', async () => {
+    const api = async () => ({ active: false, state: 'CRASHED', engine: 'claude', recentCrashes: [] });
+    let resolveMutate;
+    const apiMutate = () => new Promise((resolve) => { resolveMutate = resolve; });
+    const { modal, doc, dialogEl, backdrop, fireKeydown, clickRestart } = load([], api, apiMutate);
+    await modal.poll();
+    doc.activeElement = dialogEl;
+    clickRestart(); // starts sendAction('restart'), setting busy = true, never awaited here
+    const e = fireKeydown('Escape');
+    assert.equal(e.prevented, false, 'a refused Escape must not even preventDefault');
+    assert.equal(backdrop.classList.contains('open'), true, 'Escape must not close it while an action is in flight');
     assert.equal(modal.isOpen(), true);
+    // Let the in-flight sendAction settle before the test ends (a
+    // microtask-only wait -- no real timer -- so this small-tier file
+    // stays exempt from needing node:test's mock timers).
+    resolveMutate({ ok: true });
+    await Promise.resolve();
+    await Promise.resolve();
   });
 
   it('a keydown while the modal is CLOSED never reaches the trap (no throw, no effect)', async () => {
