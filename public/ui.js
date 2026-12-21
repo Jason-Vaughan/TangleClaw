@@ -165,7 +165,11 @@ function renderProjects() {
   // Advisor's own one-shot status) actually arrives. Cheap (no network,
   // reads already-known data) and safe to call on every project render,
   // including a pure filter/search re-render that touched no new data.
-  repaintAdminFleetSeats();
+  // `typeof`-guarded the same way `openPeekProject` is just below (#1633
+  // R5's own precedent, restated there): several isolated-lift test
+  // harnesses run `renderProjects()` standalone from an explicit, closed
+  // set of free variables and do not know about this one.
+  if (typeof repaintAdminFleetSeats === 'function') repaintAdminFleetSeats();
   const grid = document.getElementById('cardsGrid');
   // The open card lists its stranded wraps; fetch them when its counts moved.
   if (openCardDetail) ensureStrandedItems(state.projects.find(p => p.name === openCardDetail));
