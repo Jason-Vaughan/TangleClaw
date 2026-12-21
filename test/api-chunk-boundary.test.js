@@ -209,6 +209,42 @@ describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sess
     assert.equal(acked.data.receipt.state, 'ready_after_clear');
   });
 
+  it('answers 503 when delegated-clear authority is unreadable', async () => {
+    const targetDir = fs.mkdtempSync(path.join(tmpDir, 'unreadable-target-proj-dir-'));
+    const target = store.projects.create({ name: 'chunk-boundary-unreadable-target', path: targetDir, engine: 'claude' });
+    const targetBinding = bindProject(target);
+    const targetBase = `/api/sessions/${encodeURIComponent(target.name)}/chunk-boundary`;
+    const delegateDir = fs.mkdtempSync(path.join(tmpDir, 'unreadable-delegate-proj-dir-'));
+    const delegate = store.projects.create({ name: 'chunk-boundary-unreadable-delegate', path: delegateDir, engine: 'claude' });
+    const delegateBinding = bindProject(delegate);
+    const assignment = await sendAs(server, 'POST', '/api/control/assignments', {
+      projectId: target.id,
+      requestId: 'chunk-boundary-unreadable-clear-assignment',
+      issueRef: '#3639',
+      authority: { lifecycle: [`project:${delegate.id}`] }
+    }, operatorHeaders(server));
+    assert.equal(assignment.status, 201, JSON.stringify(assignment.data));
+    const created = await sendAs(server, 'POST', targetBase, body({ assignmentId: 'asg-unreadable-clear' }), targetBinding.headers);
+    const receiptId = created.data.receipt.receiptId;
+    const ready = await sendAs(server, 'POST', `${targetBase}/${receiptId}/ready-to-clear`, {}, targetBinding.headers);
+    assert.equal(ready.status, 200, JSON.stringify(ready.data));
+
+    const realGetOpen = store.control.getOpenForProject;
+    store.control.getOpenForProject = function (projectId) {
+      const row = realGetOpen.call(store.control, projectId);
+      return row && projectId === target.id ? { ...row, authority_json: '{not json' } : row;
+    };
+    try {
+      const refused = await sendAs(server, 'POST', `${targetBase}/${receiptId}/clear-intent`, {
+        targetSessionId: targetBinding.sessionId
+      }, delegateBinding.headers);
+      assert.equal(refused.status, 503, JSON.stringify(refused.data));
+      assert.equal(refused.data.code, 'CONTROL_STATE_UNAVAILABLE');
+    } finally {
+      store.control.getOpenForProject = realGetOpen;
+    }
+  });
+
   it('supersede answers the superseded receipt, and a second call replays idempotently', async () => {
     const created = await sendAs(server, 'POST', `${base()}`, body({ assignmentId: 'asg-supersede' }), binding.headers);
     const receiptId = created.data.receipt.receiptId;
@@ -315,8 +351,19 @@ describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sess
     assert.equal(forgedTransition.status, 403, JSON.stringify(forgedTransition.data));
     assert.equal(forgedTransition.data.code, 'FORBIDDEN');
 
-    const stillPrepareClear = await sendAs(server, 'GET', `${base()}/${receiptId}`, undefined, writeHeaders);
-    assert.equal(stillPrepareClear.data.receipt.state, 'prepare_clear', 'the forged transition attempt changed nothing');
+    const ready = await sendAs(server, 'POST', `${base()}/${receiptId}/ready-to-clear`, {}, binding.headers);
+    assert.equal(ready.status, 200, JSON.stringify(ready.data));
+    for (const [path, payload] of [
+      ['clear-intent', { targetSessionId: binding.sessionId }],
+      ['clear-outcome', { outcome: 'success' }]
+    ]) {
+      const refused = await sendAs(server, 'POST', `${base()}/${receiptId}/${path}`, payload, attackerBinding.headers);
+      assert.equal(refused.status, 403, `${path}: ${JSON.stringify(refused.data)}`);
+      assert.equal(refused.data.code, 'FORBIDDEN');
+    }
+
+    const stillReadyToClear = await sendAs(server, 'GET', `${base()}/${receiptId}`, undefined, writeHeaders);
+    assert.equal(stillReadyToClear.data.receipt.state, 'ready_to_clear', 'the forged clear attempts changed nothing');
   });
 
   it('answers 404 for an unknown receipt id on every mutation route, before any transition check', async () => {

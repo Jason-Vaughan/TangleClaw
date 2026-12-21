@@ -34,6 +34,9 @@ function bridgeIndexDdlBeforeSurfaceKind() {
       WHEN (NEW.route_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bridge_routes WHERE route_id = NEW.route_id))
         OR (NEW.candidate_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bridge_candidates WHERE candidate_id = NEW.candidate_id))
       BEGIN SELECT RAISE(ABORT, 'bridge_outbound needs its route or candidate'); END;`
+  ).replace(
+    /\s*CREATE TRIGGER IF NOT EXISTS bridge_outbound_update_needs_parents[\s\S]*?END;/,
+    ''
   );
 }
 
@@ -697,7 +700,8 @@ describe('store: the outbound queue admits lane-silent (v62, #2262)', () => {
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db, null, 61), [], 'a sound v61 store');
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db), [
       'table bridge_outbound in an unexpected shape',
-      'trigger bridge_outbound_needs_parents in an unexpected shape'
+      'trigger bridge_outbound_needs_parents in an unexpected shape',
+      'no trigger bridge_outbound_update_needs_parents'
     ], 'and not yet a v62 one');
     assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 61);
     store.close();
@@ -919,7 +923,8 @@ describe('store: the outbound queue admits gateway-down and gateway-recovered (v
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db, null, 62), [], 'a sound v62 store');
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db), [
       'table bridge_outbound in an unexpected shape',
-      'trigger bridge_outbound_needs_parents in an unexpected shape'
+      'trigger bridge_outbound_needs_parents in an unexpected shape',
+      'no trigger bridge_outbound_update_needs_parents'
     ], 'and not yet a v63 one');
     assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 62);
     store.close();
@@ -1556,6 +1561,24 @@ describe('store: advisory-channel replies may omit released_generation (v67, #34
     reopen();
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(store.getDb(), ['trigger'], 67), []);
   });
+
+  it('refuses rather than replacing an unrecognized malformed same-named parent trigger', () => {
+    freshStore('v67-malformed-parent-trigger');
+    const db = store.getDb();
+    db.exec('DROP TRIGGER bridge_outbound_needs_parents');
+    db.exec(`CREATE TRIGGER bridge_outbound_needs_parents
+      BEFORE INSERT ON bridge_outbound
+      WHEN NEW.route_id IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'malformed replacement must survive'); END;`);
+    store.close();
+
+    assert.throws(() => reopen(), /trigger bridge_outbound_needs_parents in an unexpected shape/);
+    const raw = new DatabaseSync(path.join(tmpDir, 'tangleclaw.db'));
+    const sql = raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'bridge_outbound_needs_parents'").get().sql;
+    assert.match(sql, /malformed replacement must survive/);
+    assert.doesNotMatch(sql, /matching surface_kind/);
+    raw.close();
+  });
 });
 
 describe('store: advisory metering storage (bridge v68, #3512)', () => {
@@ -1813,6 +1836,18 @@ describe('store: operator bridge constraints (#2031)', () => {
     insert.run('route:r-surface:matching', 'guild-channel', digest, 1, at, at);
     assert.equal(db.prepare("SELECT surface_kind FROM bridge_outbound WHERE idem_key = 'route:r-surface:matching'").get().surface_kind,
       'guild-channel');
+    assert.throws(
+      () => db.prepare(
+        "UPDATE bridge_outbound SET surface_kind = 'advisory-channel', released_generation = NULL WHERE idem_key = 'route:r-surface:matching'"
+      ).run(),
+      /matching surface_kind/,
+      'an insert-valid row cannot be made advisory later to evade generation binding'
+    );
+    const unchanged = db.prepare(
+      "SELECT surface_kind, released_generation FROM bridge_outbound WHERE idem_key = 'route:r-surface:matching'"
+    ).get();
+    assert.equal(unchanged.surface_kind, 'guild-channel');
+    assert.equal(unchanged.released_generation, 1);
   });
 
   it('binds a candidate to its receipts by id and digest, immutably', () => {
