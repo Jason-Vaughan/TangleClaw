@@ -1,5 +1,12 @@
 # Feature Index
 
+## v6.8.17 — Fleet UX, tmux Resilience, Accessibility, and CI Hygiene
+
+- **Accessible, stable Fleet dialogs and workspace navigation (#3677, #3760, #3782)** — `public/engine-failover-modal.js`, `public/medusa-loops-ui.js`, `public/secure-clipboard-ui.js`, `public/session.js`, and `public/v6-shell.js`: trap and restore dialog focus, make Escape behavior explicit, keep workspace tabs stable while members change state, and reveal Under the Hood from non-Chat tabs.
+- **Reliable Waiting-on and transcript rendering (#3546, #3609, #3679, #3757, #3774, #3775)** — `public/session.js` and `public/v6-shell.js`: distinguish real CLI permission dialogs from ordinary prose, dismiss false positives, preserve complete URLs across transcript lines, suppress expected wrap-probe noise, and skip self-origin unfurls.
+- **tmux/TCC resilience and bounded host resources (#3769, #3770, #3771)** — `lib/sessions.js`, `lib/tmux-guard.js`, `lib/tmux.js`, and `scripts/clean-stale-test-tmux-sockets.sh`: recover missing attach proxies, route pane reads through their owning sockets, and fail closed before isolated test work exhausts macOS PTY headroom.
+- **Sprint polish and deterministic release qualification (#3721, #3758, #3759, #3773, #3777, #3779)** — `lib/native-sprint-tracker.js`, `public/style.css`, `public/v6-shell.js`, `scripts/ci-complement.js`, and `test/release-prepare-script.test.js`: fix mobile overflow and pending-state contrast, select the live milestone, make Codex CI complement measurable, remove timing flakes, and enforce byte-exact release-state records.
+
 ## v6.8.16 — Codex Startup Reliability and Test Suite Stability
 
 - **Guarded Codex 0.178 startup (#3764, #3765, #3766)** — `data/engines/codex.json`, `lib/pane-witness.js`, and `lib/startup-control-codex.js`: recognize the current composer and guarded migration dialogs, refuse to auto-answer operator decisions, and fire startup exactly once after a dialog clears.

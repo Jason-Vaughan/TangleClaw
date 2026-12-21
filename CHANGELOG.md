@@ -4,6 +4,31 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.17] - 2026-12-21
+
+### Fixed
+- Fixed the v6 chat composer showing a phantom CLI permission card for ordinary prose like "### How Do You Want to Proceed?", even with bypass mode on, and added a dismiss button to the card itself so a false positive can be cleared like any other Waiting-on item (#3546).
+- Fixed the v6 chat transcript gluing a URL ending in a file extension (`.html`, `.pdf`, `.md`, etc.) onto the next line's prose with no space, breaking the link; genuine terminal-wrapped URLs still stitch back together correctly (#3609).
+- Session-page dialogs (Project Master, Advisor, Peek, Settings, Upload, Kill session, Paste, Wrap-idle, Engine failover, Secure clipboard, and the Medusa loop setup modal) now trap Tab/Shift+Tab focus, close on Escape (Engine failover refuses Escape only while an action is in flight), and restore focus to the control that opened them (#3677).
+- Stop logging a browser console error on every manual wrap for the normal "no open governed-wrap request" case (#3679).
+- Fix the persistent top action bar causing document-level horizontal overflow on narrow mobile viewports (320px/375px) in the v6 shell (#3721).
+- Fixed a recurring `UNFURL_FETCH_FAILED` console error from the v6 chat repeatedly trying to auto-preview a link back to its own running origin; that link is never auto-fetched now (#3757).
+- Give the Sprint & Cars board's `.sprint-stage-pill.is-pending` ("Draft") badge a solid, accessible background instead of a fully transparent one, matching its 7 sibling pill states (#3758).
+- Sprint & Cars now falls back to the live active GitHub milestone instead of showing a shipped sprint's old, completed cars forever once `v6_wave_runs` holds only older, finished runs (#3759).
+- Fixed clicking "Under the Hood" from a Docs/Sprint/Roadmap workspace tab showing nothing visible; it now switches to the Chat tab so the drawer it opens is actually on screen (#3760).
+- Recover a missing default-server attach proxy when its TCC-backed engine session is still live instead of falsely marking the session crashed (#3769).
+- Fail closed before isolated tmux test work can exhaust macOS PTY headroom, while keeping stale-socket cleanup away from production servers (#3770).
+- Route asynchronous activity reads directly to the tmux socket that owns each pane, preventing missing-pane CPU spins and log floods (#3771).
+- Fixed the v6 `Waiting on: YOU` panel reading ordinary assistant prose ("How do you want to proceed...?") as a stuck CLI tool-permission prompt; it now only matches a genuine CLI dialog, on its own line, and never a buried scrollback match from an earlier turn (#3774).
+- Fixed the v6 chat transcript gluing a complete URL directly onto the next line's prose with no space ("...casajirafapv.comAudit"); a URL ending at a bare origin or a recognized file extension now always stays intact (#3775).
+- Codex `0.178.0` launches into a directory with no exact trust entry in `~/.codex/config.toml` no longer stay stuck at `startupReadiness: starting` forever: live measurement (two independent throwaway-`CODEX_HOME` captures, corroborated by four live fleet seats) confirmed `0.178.0` draws no visible trust dialog, the same as `0.156.1`, so it is now admitted through the existing pane-witness fallback instead of unconditionally refusing `trust_required` (#3776). An exact project-path entry that says anything other than trusted still blocks outright, and a trusted parent path (e.g. `/` or `~`) still never confers trust on the project itself.
+- Fixed switching fleet workspace tabs (Sprint/Roadmap/Docs) occasionally auto-switching the chat header to whichever member just started Working and shifting the tab bar; a tab click no longer re-resolves the route's project (#3782).
+
+### Internal
+- `codex-modern-canary`'s `test/skip-ledger.json` entry now names the engine directly (`engine-cli:codex`) instead of the per-test `engine-cli:each`, which read no engine from its flat (non-matrix) test path and refused `scripts/ci-complement.js` as unmeasurable on every host, codex installed or not (#3773).
+- De-flaked `test/projects-launch-dialogs.test.js`'s session-row read-throws precheck case: the simulated store fault and both staggered acceptance keys now run on mocked timers instead of a real-time window, removing the last `#3349` flake family (#3777).
+- Added a Records Gate regression test that checks every adopted-floor `docs/releases/vX.Y.Z.md`'s "## Release state" section is byte-exact against `scripts/release-doc-finalize.js`'s generated shape, so a drafting drift like the one caught in v6.8.16 PR #3778 round 1 fails locally before a release cut (#3779).
+
 ## [6.8.16] - 2026-12-20
 
 ### Added
