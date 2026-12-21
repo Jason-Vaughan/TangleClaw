@@ -5,10 +5,12 @@
 /* existing status-poll cadence (no new timer — `mount()`'s caller rides  */
 /* `pollStatus()`, same convention `medusaControl.poll()` already uses).  */
 /* On a CRASHED reading it opens session.html's static `engineFailoverModal`*/
-/* markup and stays open until the operator picks a button — this file    */
-/* never wires a backdrop-click or Escape close, which is what makes the  */
-/* modal non-dismissible: "never auto-swap" means the choice is always    */
-/* explicit, never a side effect of clicking outside it.                  */
+/* markup and stays open until the operator picks a button, dismisses it  */
+/* with Escape, or it reopens on the next poll if still CRASHED — this    */
+/* file still never wires a backdrop click, and refuses Escape while a    */
+/* chosen action is in flight (#3677 PRR-B Round 2): "never auto-swap"    */
+/* means no AUTOMATIC action is ever taken on the operator's behalf, not  */
+/* that the dialog itself must resist ordinary dismissal.                 */
 /*                                                                        */
 /* This file deliberately does NOT create the modal's DOM, the same       */
 /* convention `medusa-loops-ui.js` documents for its own modal: the       */
@@ -16,6 +18,46 @@
 /* listeners to elements it assumes already exist.                        */
 
 (function (global) {
+  /**
+   * The focusable controls inside `modalEl`, in DOM order (#3677): enabled
+   * and actually rendered. Parameterized on no global at all — pure DOM
+   * traversal, same shape as `public/session.js#tcModalFocusables`, kept
+   * as its own small copy here rather than a shared dependency because
+   * this file (unlike session.js) is loaded BEFORE session.js on the real
+   * page and must not assume it has run yet.
+   * @param {HTMLElement} modalEl
+   * @returns {HTMLElement[]}
+   */
+  function _failoverModalFocusables(modalEl) {
+    const selector = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+    return Array.from(modalEl.querySelectorAll(selector))
+      .filter((el) => !el.disabled && el.getClientRects().length > 0);
+  }
+
+  /**
+   * Tab/Shift+Tab trap for the open modal, scoped to the injected `doc`
+   * (never a bare global `document`, matching this file's own
+   * dependency-injection convention) so it is just as testable as every
+   * other function here. Escape is handled by `mount()`'s own keydown
+   * listener, not here (PRR-B Round 2, #3677): it calls `hide()` directly
+   * when idle, refusing while `busy`, rather than going through this
+   * Tab-only trap.
+   * @param {Document} doc
+   * @param {HTMLElement} modalEl
+   * @param {KeyboardEvent} e
+   */
+  function _failoverModalKeydown(doc, modalEl, e) {
+    if (e.key !== 'Tab') return;
+    const controls = _failoverModalFocusables(modalEl);
+    e.preventDefault();
+    if (controls.length === 0) return;
+    const at = controls.indexOf(doc.activeElement);
+    const next = e.shiftKey
+      ? (at <= 0 ? controls.length - 1 : at - 1)
+      : (at === -1 || at === controls.length - 1 ? 0 : at + 1);
+    controls[next].focus();
+  }
+
   /**
    * Build the engine-failover modal controller.
    * @param {object} deps
@@ -39,6 +81,8 @@
     const { doc, api, apiMutate, projectName, getEngines, buildEngineOptions, toast, isDeleteProtected } = deps;
     let open = false;
     let busy = false;
+    // #3677: what had focus before this modal opened, restored on hide().
+    let returnFocus = null;
     // Set once a confirmed `kill` succeeds. The store's `crashed` status on
     // that row never changes afterward (`store.sessions` transitions are
     // one-way), so without this the very next poll would see that same
@@ -131,6 +175,20 @@
       if (passwordGroup) passwordGroup.classList.toggle('hidden', !protected_);
       if (passwordInput) passwordInput.value = '';
       backdrop.classList.add('open');
+      // #3677: focus the dialog itself (never a control — a stray Enter
+      // must not fire a button) and remember what had it, for hide() to
+      // give back.
+      returnFocus = doc.activeElement || null;
+      const dialogEl = backdrop.querySelector('[role="dialog"]');
+      if (dialogEl) {
+        const titleEl = dialogEl.querySelector('.modal-title');
+        if (titleEl) {
+          if (!titleEl.id) titleEl.id = 'engineFailoverModalTitle';
+          dialogEl.setAttribute('aria-labelledby', titleEl.id);
+        }
+        if (!dialogEl.hasAttribute('tabindex')) dialogEl.setAttribute('tabindex', '-1');
+        if (typeof dialogEl.focus === 'function') dialogEl.focus();
+      }
     }
 
     /** Close the modal. @returns {void} */
@@ -138,6 +196,10 @@
       open = false;
       const { backdrop } = els();
       if (backdrop) backdrop.classList.remove('open');
+      // #3677: give focus back to whatever opened it.
+      const back = returnFocus;
+      returnFocus = null;
+      if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus();
     }
 
     /**
@@ -179,8 +241,9 @@
     }
 
     /**
-     * Bind the modal's buttons. Deliberately does not bind a backdrop click
-     * or an Escape handler — see the file header.
+     * Bind the modal's buttons. Deliberately does not bind a backdrop
+     * click — the keydown listener below handles Escape itself, refusing
+     * it while `busy` (see the file header).
      * @returns {void}
      */
     function mount() {
@@ -195,6 +258,25 @@
       }
       if (continueBtn) continueBtn.addEventListener('click', () => sendAction('continue-manually'));
       if (killBtn) killBtn.addEventListener('click', () => sendAction('kill'));
+      // #3677: Escape (when idle) and the Tab trap, both below.
+      doc.addEventListener('keydown', (e) => {
+        const { backdrop } = els();
+        if (!open || !backdrop || !backdrop.contains(doc.activeElement)) return;
+        if (e.key === 'Escape') {
+          // #3677 (PRR-B Round 2): Escape dismisses the modal when idle,
+          // same as any other dialog's Escape -- never an auto-swap/action
+          // of its own (hide() picks nothing; a still-CRASHED session is
+          // reopened by the very next poll()), so this does not weaken the
+          // file header's "never auto-swap" invariant. Refused while
+          // `busy` (an action is in flight) for the same reason the
+          // buttons themselves are effectively disabled then.
+          if (busy) return;
+          e.preventDefault();
+          hide();
+          return;
+        }
+        _failoverModalKeydown(doc, backdrop, e);
+      });
     }
 
     return { mount, poll, isOpen: () => open };

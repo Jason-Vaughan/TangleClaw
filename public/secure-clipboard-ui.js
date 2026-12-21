@@ -34,10 +34,27 @@
    * @param {string} deps.projectName - This session's project name.
    * @returns {{mount: () => void, open: () => void, isOpen: () => boolean}}
    */
+  /**
+   * The focusable controls inside `modalEl`, in DOM order (#3677): enabled
+   * and actually rendered. Own small copy, same shape as
+   * `public/session.js#tcModalFocusables` and `engine-failover-modal.js`'s
+   * own — this file is loaded before session.js on the real page and must
+   * not assume it has run yet.
+   * @param {HTMLElement} modalEl
+   * @returns {HTMLElement[]}
+   */
+  function _clipboardModalFocusables(modalEl) {
+    const selector = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+    return Array.from(modalEl.querySelectorAll(selector))
+      .filter((el) => !el.disabled && el.getClientRects().length > 0);
+  }
+
   function create(deps) {
     const { doc, api, projectName } = deps;
     let isOpen = false;
     let busy = false;
+    // #3677: what had focus before this modal opened, restored on close().
+    let returnFocus = null;
     // Set by the file-picker's change handler; cleared whenever the
     // textarea is edited by hand, so the two inputs stay mutually
     // exclusive rather than racing over which one `send()` reads.
@@ -204,6 +221,20 @@
       if (status) status.textContent = '';
       backdrop.classList.add('open');
       refreshFiles();
+      // #3677: focus the dialog itself (never a control — a stray Enter
+      // must not fire Save/Paste) and remember what had it, for close()
+      // to give back.
+      returnFocus = doc.activeElement || null;
+      const dialogEl = backdrop.querySelector('[role="dialog"]');
+      if (dialogEl) {
+        const titleEl = dialogEl.querySelector('.modal-title');
+        if (titleEl) {
+          if (!titleEl.id) titleEl.id = 'secureClipboardModalTitle';
+          dialogEl.setAttribute('aria-labelledby', titleEl.id);
+        }
+        if (!dialogEl.hasAttribute('tabindex')) dialogEl.setAttribute('tabindex', '-1');
+        if (typeof dialogEl.focus === 'function') dialogEl.focus();
+      }
     }
 
     /** Close the modal. @returns {void} */
@@ -219,6 +250,10 @@
       if (filename) filename.value = '';
       if (fileInput) fileInput.value = '';
       if (backdrop) backdrop.classList.remove('open');
+      // #3677: give focus back to whatever opened it.
+      const back = returnFocus;
+      returnFocus = null;
+      if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus();
     }
 
     /** Bind the modal's buttons and file picker. @returns {void} */
@@ -255,6 +290,25 @@
           }
         });
       }
+      // #3677: Escape closes it (same as the existing backdrop-click
+      // close), and Tab/Shift+Tab stays inside while open.
+      doc.addEventListener('keydown', (e) => {
+        if (!isOpen || !backdrop || !backdrop.contains(doc.activeElement)) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          close();
+          return;
+        }
+        if (e.key !== 'Tab') return;
+        const controls = _clipboardModalFocusables(backdrop);
+        e.preventDefault();
+        if (controls.length === 0) return;
+        const at = controls.indexOf(doc.activeElement);
+        const next = e.shiftKey
+          ? (at <= 0 ? controls.length - 1 : at - 1)
+          : (at === -1 || at === controls.length - 1 ? 0 : at + 1);
+        controls[next].focus();
+      });
     }
 
     return { mount, open, isOpen: () => isOpen };
