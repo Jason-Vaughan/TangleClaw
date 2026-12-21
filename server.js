@@ -5765,6 +5765,15 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   let admitted;
   let coordinatorReconfigure = false;
   let auditCoordinatorProjectId = null;
+  // #3504 — the verified authority class(es) that actually admitted this
+  // reconfigure, recorded independently rather than collapsed into one
+  // "Fleet Coordinator" label: a delegated-lifecycle caller (#2824) is a
+  // DIFFERENT verified authority from a Fleet Coordinator (#3335), and the
+  // two are not mutually exclusive — both are recorded as they are measured,
+  // never inferred from which one the `||` admission check short-circuited
+  // on. Authorization semantics (`coordinatorOrDelegate`) are unchanged.
+  let auditVerifiedFleetCoordinator = false;
+  let auditVerifiedDelegatedLifecycle = false;
   // #3697 — set only when Admin-PM's fleet-provisioning grant admitted this
   // call; drives the audit log below, same pattern as `coordinatorReconfigure`.
   let masterProvisioning = false;
@@ -5806,6 +5815,8 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
         return errorResponse(res, err.status, err.message, err.code, err.details || {});
       }
       coordinatorOrDelegate = fleetCoordinator || delegatedLifecycle;
+      auditVerifiedFleetCoordinator = fleetCoordinator;
+      auditVerifiedDelegatedLifecycle = delegatedLifecycle;
     }
     // #3697 — computed alongside `coordinatorOrDelegate` above, same
     // reasoning: only treat this as a fleet-provisioning PATCH attempt at
@@ -5995,16 +6006,29 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   // which half landed.
   if (result.recoveryMode) response.recoveryMode = result.recoveryMode;
 
-  // Audit trail (#3455): recorded only for a coordinator-admitted sibling
-  // reconfigure, never for the operator's or the project's own ordinary
-  // self-service PATCH (those are not a new authority this issue grants).
+  // Audit trail (#3455, actor class and effort added by #3504): recorded
+  // only for a coordinator-admitted sibling reconfigure, never for the
+  // operator's or the project's own ordinary self-service PATCH (those are
+  // not a new authority this issue grants). `verifiedFleetCoordinator` and
+  // `verifiedDelegatedLifecycle` are independent, measured booleans — not a
+  // single inferred "actor class" — because a caller can hold either or
+  // both verified authorities, and the message names only the one(s)
+  // actually present rather than assuming "Fleet Coordinator" by default.
   if (coordinatorReconfigure) {
-    log.info('Governed sibling reconfigure by a Fleet Coordinator', {
+    const actorClassLabel = auditVerifiedFleetCoordinator && auditVerifiedDelegatedLifecycle
+      ? 'a Fleet Coordinator with delegated lifecycle authority'
+      : auditVerifiedFleetCoordinator
+        ? 'a Fleet Coordinator'
+        : 'a session with delegated lifecycle authority';
+    log.info(`Governed sibling reconfigure by ${actorClassLabel}`, {
       coordinatorProjectId: auditCoordinatorProjectId,
+      verifiedFleetCoordinator: auditVerifiedFleetCoordinator,
+      verifiedDelegatedLifecycle: auditVerifiedDelegatedLifecycle,
       targetProjectId: result.project.id,
       targetProjectName: result.project.name,
       engine: { from: admitted.engineId, to: result.project.engine.id },
       model: { from: auditOldConfig ? auditOldConfig.model : null, to: result.project.model },
+      effort: { from: auditOldConfig ? auditOldConfig.effort : null, to: result.project.effort },
       defaultLaunchMode: {
         from: auditOldConfig ? auditOldConfig.defaultLaunchMode : null,
         to: result.project.defaultLaunchMode

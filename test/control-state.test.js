@@ -313,6 +313,119 @@ describe('control-state (#1861)', () => {
 
   });
 
+  describe('\'master\' is never a storable principal (#3738 Part 2, Architect Ruling A6818-G0-R9, condition 1)', () => {
+    const MASTER_ACTOR = { principal: 'master' };
+
+    it('generic create() refuses a master actor, exactly like any other unrecognized principal', () => {
+      refuses(() => control.create({ projectId: target.id, requestId: rid() }, MASTER_ACTOR), 'CONTROL_UNAUTHORIZED', 403);
+    });
+
+    it('every non-create mutation refuses a master actor too (hold/stop/close/ack)', () => {
+      const a = assign();
+      refuses(() => control.hold({ assignmentId: a.assignment.assignmentId, requestId: rid(), reasonCode: 'incident' }, MASTER_ACTOR),
+        'CONTROL_UNAUTHORIZED', 403);
+      refuses(() => control.stop({ assignmentId: a.assignment.assignmentId, requestId: rid(), reasonCode: 'incident' }, MASTER_ACTOR),
+        'CONTROL_UNAUTHORIZED', 403);
+      refuses(() => control.close({ assignmentId: a.assignment.assignmentId, requestId: rid(), reasonCode: 'completed' }, MASTER_ACTOR),
+        'CONTROL_UNAUTHORIZED', 403);
+    });
+
+    it('authority matrices reject \'master\' in hold, stop, lifecycle, and releaseDelegations alike', () => {
+      refuses(() => control.normalizeAuthority({ hold: ['master'] }, target.id), 'CONTROL_MALFORMED', 400);
+      refuses(() => control.normalizeAuthority({ stop: ['master'] }, target.id), 'CONTROL_MALFORMED', 400);
+      refuses(() => control.normalizeAuthority({ lifecycle: ['master'] }, target.id), 'CONTROL_MALFORMED', 400);
+      refuses(() => control.normalizeAuthority({ releaseDelegations: { master: ['project:70'] } }, target.id), 'CONTROL_MALFORMED', 400);
+    });
+  });
+
+  describe('createForMasterFleetProvisionedAssignment (#3738 Part 2, Architect Ruling A6818-G0-R9)', () => {
+    it('binds the subordinate with the caller-supplied authority, recorded with honest master provenance', () => {
+      const res = control.createForMasterFleetProvisionedAssignment({
+        targetProjectId: target.id, authority: { hold: ['project:70'], stop: ['project:70'], lifecycle: ['project:70'] }, issueRef: '#3738'
+      });
+      assert.equal(res.replayed, false);
+      assert.equal(res.assignment.state, 'active');
+      assert.equal(res.assignment.projectId, target.id);
+      const row = store.control.getAssignment(res.assignment.assignmentId);
+      assert.equal(row.created_by_kind, 'master-fleet-provisioned');
+      // #3461: a principal already trusted with `lifecycle` authority gets
+      // the target auto-added to its own `releaseDelegations` — the same
+      // normalizeAuthority rule `createForSelfProvisionedSibling`'s own test
+      // above exercises, unaffected by this primitive's existence.
+      assert.deepEqual(JSON.parse(row.authority_json), {
+        hold: ['project:70'], stop: ['project:70'], lifecycle: ['project:70'],
+        releaseDelegations: { 'project:70': [`project:${target.id}`] }
+      });
+      const ev = control.status(res.assignment.assignmentId).events[0];
+      assert.equal(ev.kind, 'create');
+      assert.equal(ev.issuer, 'master', 'issuer_principal is honestly \'master\', never \'operator\'');
+      assert.equal(ev.operatorAuthority, null);
+    });
+
+    it('authority containing \'master\' is rejected the same way normalizeAuthority rejects it anywhere else', () => {
+      refuses(
+        () => control.createForMasterFleetProvisionedAssignment({ targetProjectId: target.id, authority: { lifecycle: ['master'] } }),
+        'CONTROL_MALFORMED', 400
+      );
+    });
+
+    it('refuses a target with ANY control_assignments history -- open, held, stopped, closed or superseded -- never supersedes or resumes', () => {
+      assign();
+      refuses(
+        () => control.createForMasterFleetProvisionedAssignment({ targetProjectId: target.id }),
+        'ASSIGNMENT_HISTORY_EXISTS', 409
+      );
+    });
+
+    it('refuses a target whose only assignment is STOPPED', () => {
+      const a = assign();
+      control.stop({ assignmentId: a.assignment.assignmentId, requestId: rid(), reasonCode: 'incident' }, OPERATOR);
+      refuses(
+        () => control.createForMasterFleetProvisionedAssignment({ targetProjectId: target.id }),
+        'ASSIGNMENT_HISTORY_EXISTS', 409
+      );
+    });
+
+    it('refuses a target whose only assignment is fully CLOSED', () => {
+      const a = assign();
+      control.close({ assignmentId: a.assignment.assignmentId, requestId: rid(), reasonCode: 'completed' }, OPERATOR);
+      assert.equal(store.control.getOpenForProject(target.id), null, 'precondition: genuinely no open assignment left');
+      refuses(
+        () => control.createForMasterFleetProvisionedAssignment({ targetProjectId: target.id }),
+        'ASSIGNMENT_HISTORY_EXISTS', 409
+      );
+    });
+
+    it('is idempotent: an exact replay of the same target returns the original assignment, never a second one', () => {
+      const first = control.createForMasterFleetProvisionedAssignment({ targetProjectId: target.id, authority: { lifecycle: ['project:70'] } });
+      const second = control.createForMasterFleetProvisionedAssignment({ targetProjectId: target.id, authority: { lifecycle: ['project:70'] } });
+      assert.equal(second.replayed, true);
+      assert.equal(second.assignment.assignmentId, first.assignment.assignmentId);
+      assert.equal(store.control.listOpen().filter((r) => r.project_id === target.id).length, 1);
+    });
+
+    it('refuses rather than replaying a request id an ordinary operator create used for the SAME target, with different authority/provenance', () => {
+      control.create({
+        projectId: target.id, requestId: `master-fleet-provision-bind:${target.id}`, authority: { lifecycle: ['project:70'] }
+      }, OPERATOR);
+      refuses(
+        () => control.createForMasterFleetProvisionedAssignment({ targetProjectId: target.id }),
+        'CONTROL_REQUEST_ID_CONFLICT', 409
+      );
+      const row = store.control.getOpenForProject(target.id);
+      assert.ok(row, 'the real operator-created assignment is untouched');
+      assert.equal(row.created_by_kind, 'operator', 'never silently relabeled or replaced');
+    });
+
+    it('collision-checks the binding too, not only target/issuer/authority', () => {
+      control.createForMasterFleetProvisionedAssignment({ targetProjectId: target.id, binding: { sessionId: 1, launchId: 'launch-a' } });
+      refuses(
+        () => control.createForMasterFleetProvisionedAssignment({ targetProjectId: target.id, binding: { sessionId: 2, launchId: 'launch-b' } }),
+        'CONTROL_REQUEST_ID_CONFLICT', 409
+      );
+    });
+  });
+
   describe('newest generation wins', () => {
     it('GO g1 → HOLD g2 → delayed RELEASE built on g1 is refused and the HOLD stands', () => {
       const a = assign().assignment;

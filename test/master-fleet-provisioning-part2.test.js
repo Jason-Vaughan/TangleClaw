@@ -4,9 +4,13 @@
  * #3738 (Part 2 of #3697): Admin-PM's fleet-provisioning grant extended to
  * Groups & Shared Docs (`group-create`, `group-update`, `group-member-add`,
  * `group-member-remove`, `shared-doc-create`, `group-sync`) and Fleet
- * Governance wiring (`session-rule-propose`). `control-assignment-create` —
- * the other half of Fleet Governance Wiring #3738 asked for — is NOT wired;
- * see the "NOT wired" test below for why (an existing Architect ruling).
+ * Governance wiring (`session-rule-propose`, `control-assignment-create`).
+ * `control-assignment-create` is wired through a SECOND, separate primitive
+ * (`control.createForMasterFleetProvisionedAssignment`, Architect Ruling
+ * `A6818-G0-R9`), never through the generic, Operator-only `control.create`
+ * — `test/control-state.test.js` has that primitive's own unit coverage;
+ * the tests here are the HTTP-route-level half (gate failures write
+ * nothing, generic create() stays refused for a Master caller too).
  * Integration-level, against the real HTTP routes in `server.js` — the same
  * `master.liveMasterLaunchId` stubbing and `provisioningMaster` harness
  * `test/api-projects-master-provisioning.test.js` uses for Part 1.
@@ -218,20 +222,45 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
   });
 
   describe('Fleet Governance Wiring (#3738 Part 2)', () => {
-    it('control-assignment-create: NOT wired — control.create() stays operator-only by Architect ruling (A506-W2A-ARCH-R1)', async () => {
-      // #3738 asked for this; `lib/control-state.js#create` unconditionally
-      // refuses a non-operator principal, by design, with no override
-      // parameter (see `lib/fleet-provisioner.js`'s module header for the
-      // ruling), because `create()` can also supersede a stopped assignment
-      // in the same transaction (#1861). This test pins that the existing
-      // operator-only contract is genuinely untouched, not that Admin-PM
-      // can reach it — flagged to PM/Architect in this car's PR body rather
-      // than built around.
-      const { headers } = provisioningMaster('m-control-not-wired');
+    it('control-assignment-create: Admin-PM opens the INITIAL assignment for a subordinate fleet seat with zero history, under the grant', async () => {
+      const project = await createProject('p2-control-subordinate');
+      const { headers } = provisioningMaster('m-control-create');
       const res = await request(server, 'POST', '/api/control/assignments',
-        { projectId: 1, requestId: 'p2-control-not-wired' }, headers);
+        { projectId: project.id, authority: { lifecycle: ['operator'] } }, headers);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.equal(res.body.assignment.projectId, project.id);
+      assert.equal(res.body.replayed, false);
+    });
+
+    it('control-assignment-create: a live Master is refused when the grant is not enabled, and nothing is written', async () => {
+      const project = await createProject('p2-control-no-grant');
+      const headers = liveMasterWithNoGrant('m-control-no-grant');
+      const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, headers);
       assert.equal(res.status, 403);
-      assert.equal(res.body.code, 'CONTROL_UNAUTHORIZED');
+      assert.equal(res.body.code, 'MASTER_API_TOKEN_DISABLED');
+      assert.equal(store.control.getOpenForProject(project.id), null, 'the disabled-grant call must write nothing');
+    });
+
+    it('control-assignment-create: a wrong (stale) authority generation is refused, and nothing is written', async () => {
+      const project = await createProject('p2-control-stale-gen');
+      const { headers } = provisioningMaster('m-control-stale-gen');
+      const staleHeaders = { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: '999999' };
+      const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, staleHeaders);
+      assert.equal(res.status, 409);
+      assert.equal(res.body.code, 'AUTHORITY_GENERATION_STALE');
+      assert.equal(store.control.getOpenForProject(project.id), null, 'the stale-generation call must write nothing');
+    });
+
+    it('control-assignment-create: refuses a target that already has control_assignments history, under the grant, and leaves it untouched', async () => {
+      const project = await createProject('p2-control-has-history');
+      await operatorRequest(server, 'POST', '/api/control/assignments', { projectId: project.id, requestId: 'p2-existing-history' });
+      const { headers } = provisioningMaster('m-control-has-history');
+      const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, headers);
+      assert.equal(res.status, 409);
+      assert.equal(res.body.code, 'ASSIGNMENT_HISTORY_EXISTS');
+      const row = store.control.getOpenForProject(project.id);
+      assert.ok(row, 'the existing operator-created assignment is untouched');
+      assert.equal(row.created_by_kind, 'operator');
     });
 
     it('session-rule-propose: Admin-PM may propose a (non-master) rule for a managed project under the grant, landing `proposed`/`ai`', async () => {

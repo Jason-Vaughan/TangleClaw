@@ -478,7 +478,7 @@ describe('lib/master-authority.js', () => {
         'project-create', 'project-import', 'project-patch-safe', 'project-archive', 'project-unregister',
         'workspace-relocate',
         'group-create', 'group-update', 'group-member-add', 'group-member-remove',
-        'shared-doc-create', 'group-sync', 'session-rule-propose'
+        'shared-doc-create', 'group-sync', 'session-rule-propose', 'control-assignment-create'
       ]);
     });
 
