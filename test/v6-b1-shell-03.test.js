@@ -1202,10 +1202,43 @@ describe('tcV6ExtractLiveTurns unwraps soft-wrapped terminal lines into flowing 
     assert.equal(run(['> go', md, 'See above.']).turns[1].text, `${md}\nSee above.`);
   });
 
-  it('a URL with a path ending in neither a known extension nor a bare origin is unaffected by the new "complete URL" check -- still glues as before (unchanged)', () => {
+  // #3775 PRR round 1: a SHORT extensionless-path URL ("/dashboard", no
+  // trailing delimiter) is no longer force-merged with the next line either
+  // -- the dropped #3291/#3415 force-merge no longer applies just because
+  // the URL is short, since the ending isn't mid-token looking.
+  it('a SHORT URL with a path ending in an ordinary word character (no extension, no bare origin, no trailing delimiter) is never merged either (#3775)', () => {
     const prev = 'Open https://example.com/dashboard';
+    assert.ok(prev.length < 55);
     const out = run(['> go', prev, 'more.html for details.']);
-    assert.equal(out.turns[1].text, `${prev}more.html for details.`, 'has a path ("/dashboard") so it is neither a bare origin nor a recognized extension -- the pre-existing #3291/#3415 mid-URL forced-merge behavior still applies, untouched');
+    assert.equal(out.turns[1].text, `${prev}\nmore.html for details.`, 'short, and the URL does not end in a mid-token delimiter -- kept as two separate lines');
+  });
+
+  it('a LONG URL ending the same ordinary way still glues by default (unchanged) -- only the SHORT-line force-trigger narrowed, not the length-based one', () => {
+    const prev = 'Open https://example.com/a/very/long-path-segment-xyz-abc';
+    assert.ok(prev.length >= 55);
+    const out = run(['> go', prev, 'more.html for details.']);
+    assert.equal(out.turns[1].text, `${prev}more.html for details.`, 'long enough to hit WRAP_WIDTH_THRESHOLD on its own -- #3355\'s own default-glue behavior for a long line with no other signal is untouched');
+  });
+
+  it('a SHORT URL ending at a mid-token delimiter (/, -, _, ?, =, &, %, :) still force-merges into one line (#3291/#3415, unchanged)', () => {
+    // `?` and `:` are ALSO sentence-ending punctuation to the pre-existing,
+    // unrelated `gluePrev` check a few lines below this one (unaffected by
+    // this car) -- they still force the merge (one line, not two), just
+    // WITH a space, same as "URL-ending line that already ends in sentence
+    // punctuation" already covers for `.`. Only the actual glue-or-space
+    // choice differs per character; whether to merge AT ALL is this test's
+    // own point, and holds for all seven.
+    const spaceJoined = new Set(['?', ':']);
+    for (const prev of [
+      'https://example.com/path/', 'https://example.com/page-', 'https://example.com/q?',
+      'https://example.com/a=', 'https://example.com/a&', 'https://example.com/100%', 'https://example.com:'
+    ]) {
+      assert.ok(prev.length < 55, prev);
+      const out = run(['> go', prev, 'x']);
+      const sep = spaceJoined.has(prev.slice(-1)) ? ' ' : '';
+      assert.equal(out.turns.length, 2, prev);
+      assert.equal(out.turns[1].text, `${prev}${sep}x`, prev);
+    }
   });
 });
 

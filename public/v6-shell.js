@@ -4838,6 +4838,30 @@
     // WRAP_WIDTH_THRESHOLD, so the length-based merge trigger alone cannot
     // be the only thing checked here).
     const URL_COMPLETE_EXTENSION = /\.(?:html?|md|pdf|json|txt|png|jpe?g|webp|gif|svg|ya?ml|ts|js)$/i;
+    // #3775 (extensionless paths, PRR round 1): a URL ending in one of these
+    // mid-token delimiters is plausibly still being typed/wrapped -- "/foo/",
+    // "page-", "q?", "a=", "a&", "100%", "host:" -- so it alone is still
+    // enough to force a SHORT line's merge, same as before.
+    const URL_TRAILING_DELIMITER = /[/\-_?=&%:]$/;
+    // #3775 continued: the SAME signal from the other side -- the next line
+    // itself opening with a query-string/path/fragment continuation
+    // character ("&token=...", "?x=...", "/files", "#section") is equally
+    // good evidence this is still one URL being stitched back together, even
+    // when `prev`'s own trailing character alone doesn't say so (a real pane
+    // read confirmed this: a wrapped query string's OWN later segment can
+    // start with `&`/`%` while the line before it happens to have ended
+    // mid-word on an ordinary character). A URL ending in an ordinary word
+    // character with no recognized extension, no bare origin, AND a next
+    // line that looks like ordinary prose rather than either of the above
+    // ("https://example.com/dashboard" + "more.html for details.") is
+    // neither obviously complete NOR obviously mid-token; a real column
+    // wrap essentially never lands exactly on a finished word with
+    // ordinary prose right after, so THAT combination is no longer
+    // force-merged just for being short -- but none of this ever touches
+    // the LENGTH-based trigger (`replyLineLen >= WRAP_WIDTH_THRESHOLD`),
+    // which #3355's own tests still rely on defaulting to glue for a long
+    // line with no other signal.
+    const URL_CONTINUATION_START = /^[/?&=%#]/;
     /**
      * Whether a trailing URL match (from {@link TRAILING_OPEN_URL}) ends
      * cleanly -- a bare origin or a recognized file extension -- and is
@@ -4865,12 +4889,21 @@
       // An unclosed Markdown link is never "complete" regardless of how its
       // own URL ends -- the syntax itself demands a continuation.
       const prevUrlComplete = !prevTrailingMdLinkOpen && prevTrailingUrlMatch != null && urlLooksComplete(prevTrailingUrlMatch[0]);
+      // #3775 (extensionless paths): among candidates for the SHORT-line
+      // force-trigger below, a URL still forces the merge when IT looks
+      // mid-token (ends in one of URL_TRAILING_DELIMITER) OR the next line
+      // ITSELF looks like a continuation (opens with one of
+      // URL_CONTINUATION_START) -- either side can carry the signal. An
+      // ordinary finished word followed by ordinary prose, with neither
+      // signal present, no longer force-merges just for being short.
+      const prevUrlForceEligible = prevTrailingUrlMatch != null
+        && (URL_TRAILING_DELIMITER.test(prevTrailingUrlMatch[0]) || URL_CONTINUATION_START.test(txt));
       // #3415: a wrapped URL or Markdown link can wrap across SHORT lines
       // too — a 63-space-indented pane, or a line broken right after a
       // hyphen/slash/query separator — so `prev` already ending mid-URL/
       // mid-link is its OWN reason to merge, independent of the ordinary
       // `WRAP_WIDTH_THRESHOLD` floor every other continuation still needs.
-      const prevOpenUrlOrLink = !prevUrlComplete && (prevTrailingUrlMatch != null || prevTrailingMdLinkOpen);
+      const prevOpenUrlOrLink = !prevUrlComplete && (prevUrlForceEligible || prevTrailingMdLinkOpen);
       const mergeIntoLast = !inFence && !startsNewBlock && reply.length > 0 && !prevUrlComplete
         && (replyLineLen >= WRAP_WIDTH_THRESHOLD || prevOpenUrlOrLink);
       if (mergeIntoLast) {
@@ -6553,8 +6586,15 @@
     return turns.slice(i + 1).filter((t) => t && t.role === 'assistant' && t.thought !== true).map((t) => String(t.text || '')).join('\n');
   }
 
-  /** A CLI folder-trust prompt (#3105). */
-  const CLI_GATE_TRUST = /trust the files in this folder|trust this folder|trust this directory/i;
+  /**
+   * A CLI folder-trust prompt (#3105/#3546 PRR round 1) — anchored to the
+   * whole trimmed line (plus an optional trailing `?`), not a substring:
+   * real CLI chrome is always exactly this phrase on its own line, never
+   * embedded mid-sentence the way conversational prose can ask the same
+   * thing ("Should we trust the files in this folder or review them
+   * first?").
+   */
+  const CLI_GATE_TRUST = /^(?:do you trust|trust) the files in this folder\??\s*$|^trust this (?:folder|directory)\??\s*$/i;
   /**
    * A CLI tool/bash permission prompt (#3105/#3774/#3546) — anchored to the
    * WHOLE trimmed line (plus an optional trailing `?`), not a substring: a
@@ -6569,29 +6609,47 @@
   const CLI_GATE_SELECTOR = /[❯›>●]\s*1\.\s+(?:Yes|Allow|Proceed)/;
   /** How many of the pane's own most recent non-blank lines a CLI gate must appear within (#3774) — a real gate is always near the live bottom; the same words ten turns back in scrollback never are. */
   const CLI_GATE_SCAN_LINES = 6;
+  /** How many lines of {@link CLI_GATE_SCAN_LINES}'s window may separate a trust/permission phrase from its own corroborating selector chrome (#3546 PRR round 1). */
+  const CLI_GATE_CORROBORATION_SPAN = 2;
 
   /**
    * A CLI-level gate waiting on the operator (#3105): folder-trust, a
    * tool/bash permission prompt, or a numbered CLI selector menu, detected
    * within the pane's most recent non-blank raw lines (nearest first;
    * bounded by {@link CLI_GATE_SCAN_LINES} so a stale match buried above
-   * newer turns is never returned, #3774).
+   * newer turns is never returned, #3774). A trust/permission phrase also
+   * needs real selector chrome close by (#3546 PRR round 1) — the bare
+   * words alone are indistinguishable from an assistant's own prose asking
+   * the identical question; a genuine dialog is never a numbered menu's
+   * OWN first option, but that doesn't need the phrase to detect it
+   * either, since {@link CLI_GATE_SELECTOR} already does on its own.
    * @param {string[]|null} lines - Recent raw pane lines, noise included.
+   * @param {boolean} [atRest] - The session's own status poll affirmatively
+   *   confirming the engine is idle at its normal composer (#3774 PRR round
+   *   1, `isSessionStatusAtRest`) — a dialog/menu/permission prompt always
+   *   reads `idle: false` from that same poll (traced against
+   *   `lib/medusa-wake.js#assessSessionIdle`: every dialog/menu shape it
+   *   recognizes answers `no-prompt`/`waiting-operator-prompt`/a busy
+   *   reason, never an at-rest one), so a confirmed-at-rest session can
+   *   never genuinely be showing one — any text match is certainly stale.
    * @returns {{kind: 'trust'|'permission'|'selector', text: string, options: Array<{key: string, label: string}>}|null}
    */
-  function extractCliGates(lines) {
+  function extractCliGates(lines, atRest) {
+    if (atRest) return null;
     const list = Array.isArray(lines) ? lines : [];
     const recent = [];
     for (let i = list.length - 1; i >= 0 && recent.length < CLI_GATE_SCAN_LINES; i--) {
       const line = String(list[i] || '').trim();
       if (line) recent.push(line); // nearest first
     }
+    const corroborated = (i) => recent.some((other, j) => j !== i
+      && Math.abs(j - i) <= CLI_GATE_CORROBORATION_SPAN && CLI_GATE_SELECTOR.test(other));
     for (let i = 0; i < recent.length; i++) {
       const line = recent[i];
-      if (CLI_GATE_TRUST.test(line)) {
+      if (CLI_GATE_TRUST.test(line) && corroborated(i)) {
         return { kind: 'trust', text: line, options: [{ key: 'y', label: 'y' }, { key: 'n', label: 'n' }] };
       }
-      if (CLI_GATE_PERMISSION.test(line)) {
+      if (CLI_GATE_PERMISSION.test(line) && corroborated(i)) {
         return {
           kind: 'permission', text: line,
           options: [{ key: '1', label: '1 / Allow' }, { key: '2', label: '2 / Always Allow' }, { key: '3', label: '3 / No' }]
@@ -6957,7 +7015,7 @@
     // ToDo/question dismissals above — a cleared false positive never
     // reappears unless the matched line itself changes.
     const dismissedGates = new Set(Array.isArray(c.dismissedGates) ? c.dismissedGates : []);
-    const gate = extractCliGates(rawLines);
+    const gate = extractCliGates(rawLines, Boolean(c.statusAtRest));
     return {
       direct: openQuestions(live, Array.isArray(c.dismissedQuestions) ? c.dismissedQuestions : []),
       gate: gate && !dismissedGates.has(gate.text) ? gate : null,
@@ -15406,7 +15464,7 @@
       const live = chat && chat.live;
       const rawLines = live && Array.isArray(live.rawLines) ? live.rawLines
         : (chat && chat.peek && Array.isArray(chat.peek.lines) ? chat.peek.lines : []);
-      return extractCliGates(rawLines);
+      return extractCliGates(rawLines, Boolean(chat && chat.statusAtRest));
     }
 
     /**

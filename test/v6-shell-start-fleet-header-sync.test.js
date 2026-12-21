@@ -360,7 +360,12 @@ describe('switching workspace tabs never re-resolves the route\'s Designated Del
     const root = doc.createElement('div');
     withIdParsingInnerHTML(root, doc);
     doc.body.appendChild(root);
-    const win = makeFakeWindow(o.initialHash || '#/projects/tc-demo?tab=sprint');
+    // A real FLEET route (`#/projects/<p>/fleets/<f>`), not the Logical
+    // Project route (#/projects/<p>) -- `fleetId` matches `projectId` here
+    // since `synthesizeTreeFromProjects` gives each logical project exactly
+    // one fleet sharing its own id, confirmed via the plain project-route
+    // test below in the same describe block.
+    const win = makeFakeWindow(o.initialHash || '#/projects/tc-demo/fleets/tc-demo?tab=sprint');
     const calls = [];
     const map = Object.assign({
       '/api/projects': { projects: demoRows(true, false) },
@@ -404,7 +409,7 @@ describe('switching workspace tabs never re-resolves the route\'s Designated Del
     // -- simulating an idle -> Working transition landing between two tab
     // clicks, before the operator's next click (sprint -> roadmap) fires.
     m.map['/api/projects'] = { projects: demoRows(false, true) };
-    m.win.location.hash = '#/projects/tc-demo?tab=roadmap';
+    m.win.location.hash = '#/projects/tc-demo/fleets/tc-demo?tab=roadmap';
     await m.settle();
 
     const newCalls = m.calls.slice(callsBeforeTabSwitch);
@@ -412,6 +417,28 @@ describe('switching workspace tabs never re-resolves the route\'s Designated Del
       'no re-resolution of the Designated Delegate -- TC-Demo-B\'s own session status was never fetched');
     assert.ok(!newCalls.some((u) => u.startsWith('/api/v6/projects/31/')),
       'no fresh conversation load for the newly-active member either');
+  });
+
+  // PRR round 1: DOM-level proof, not just API-call absence -- the chat
+  // header's own identity line and the workspace tab bar's active tab,
+  // read directly from the rendered markup, both on a real FLEET route.
+  it('the chat header keeps TC-Demo-A\'s identity and the tab bar correctly shows Roadmap active, even as a different member goes Working mid-click (#3782 DOM regression)', async () => {
+    const m = mountDemo();
+    await m.settle();
+    assert.match(m.root.innerHTML, /<strong>TC-Demo-A<\/strong>/, 'baseline: the header names the resolved delegate, TC-Demo-A');
+    assert.match(m.root.innerHTML, /id="v6WorkspaceMode-sprint" class="v6-workspace-mode is-active"/, 'baseline: Sprint tab is active');
+
+    m.map['/api/projects'] = { projects: demoRows(false, true) }; // B goes Working, A goes idle
+    m.win.location.hash = '#/projects/tc-demo/fleets/tc-demo?tab=roadmap';
+    await m.settle();
+
+    assert.match(m.root.innerHTML, /<strong>TC-Demo-A<\/strong>/,
+      'the header STILL names TC-Demo-A -- never silently switched to TC-Demo-B just because it went Working');
+    assert.doesNotMatch(m.root.innerHTML, /<strong>TC-Demo-B<\/strong>/);
+    assert.match(m.root.innerHTML, /id="v6WorkspaceMode-roadmap" class="v6-workspace-mode is-active"/,
+      'the tab switch itself still works -- Roadmap is now the active tab');
+    assert.doesNotMatch(m.root.innerHTML, /id="v6WorkspaceMode-sprint" class="v6-workspace-mode is-active"/,
+      'Sprint is no longer active -- the tab bar did not get stuck or duplicate an active tab');
   });
 
   it('a genuine route change (a different project) still reloads normally -- the fix only excludes tab/doc, not the whole key', async () => {
