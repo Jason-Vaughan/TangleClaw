@@ -4545,6 +4545,14 @@ body::-webkit-scrollbar-thumb:active,
   display: flex;
   flex-direction: column;
   gap: 6px;
+  /* #3788: a flex item's default `min-width: auto` refuses to shrink
+     below its content's intrinsic (min-content) width even inside a
+     narrower track — `.v6-chat-stream` below is this element's own flex
+     parent, and on a phone viewport a single unbroken token deep inside a
+     message (a long URL, a commit SHA) could otherwise widen this whole
+     list past the screen instead of letting the text wrap inside it. Same
+     reasoning as `.v6-shell-view`'s existing `min-width: 0` two tiers up. */
+  min-width: 0;
 }
 /* #3200: each turn supports the stream's own scroll anchoring explicitly —
    `.v6-chat-stream-item`/`.v6-conversation-turn` named in the dispatch
@@ -4556,6 +4564,10 @@ body::-webkit-scrollbar-thumb:active,
   padding: 6px 8px;
   background: var(--v6-surface, #0d0d0d);
   overflow-anchor: auto;
+  /* #3788: this `<li>` is itself a flex item of `.v6-conversation-stream`
+     (column direction) — the same `min-width: auto` default as above,
+     one level further in. */
+  min-width: 0;
 }
 .v6-conversation-role {
   display: block;
@@ -5309,6 +5321,13 @@ p.v6-history-secret {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  /* #3788: this element is itself a flex item of `.v6-chat` (which already
+     has its own `min-width: 0`, #3151) — without this element's OWN
+     `min-width: 0`, that upstream fix never reaches the message content
+     nested two levels further in (`.v6-conversation-stream`/
+     `.v6-conversation-event` below), the actual pane a phone screenshot
+     showed clipping instead of wrapping. */
+  min-width: 0;
 }
 /* #3203 (styling only — the markup and Start/Starting/failure behavior are
    a sibling car's own v6-shell.js change, Car V659-W1-B, #3201/#3203/
@@ -5655,6 +5674,14 @@ p.v6-history-secret {
   cursor: pointer;
   opacity: 0.95;
   margin-bottom: 6px;
+}
+/* #3792: the offline drawer's one-line empty state — same muted treatment
+   as .v6-chat-offline-hero-subtitle, since this is the same "nothing to
+   show yet" message in a different pane. */
+.v6-chat-under-hood-offline-empty {
+  margin: 0;
+  opacity: 0.8;
+  font-size: 0.9em;
 }
 /* #3187 (styling only — the markup and drag/keyboard behavior are a sibling
    car's own change, public/v6-shell.js's `chatPaneResizerMarkup` and

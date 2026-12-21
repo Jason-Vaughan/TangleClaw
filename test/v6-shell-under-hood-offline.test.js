@@ -1,0 +1,147 @@
+'use strict';
+
+/*
+ * #3792 (v6.8.18 Wave 1 Car W1-A), live MagicDNS QA follow-up to #3760:
+ * clicking "Under the Hood" on an offline/inactive session produced zero
+ * visible change (no `#v6ChatUnderHood` existed at all while offline --
+ * #3203's own "none of them mean anything with no session" early return)
+ * and the console carried a 404 for `GET .../peek`, fired blind at load
+ * time by `loadConversation` for every project regardless of known state.
+ *
+ * Fix, both in `public/v6-shell.js`: (1) `offlineUnderHoodMarkup` gives the
+ * header's existing toggle a real `#v6ChatUnderHood` to open onto an honest
+ * empty-state line while offline; (2) `loadConversation` skips the blind
+ * peek/medusa/decisions pre-fetch when the project's OWN already-known
+ * `session.active === false` (never `null`, which stays genuinely unknown
+ * per #3405's existing caution) says there is nothing there to read.
+ *
+ * Harness: the real module via `vm.runInContext`, DOM via
+ * `test/_mini-dom.js` -- same pattern as `test/v6-shell-decisions.test.js`.
+ */
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
+
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
+
+function loadV6Shell() {
+  const sandbox = { console };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(SRC, sandbox);
+  return sandbox;
+}
+
+const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+
+/**
+ * A shell wired to a live controller for one project, `sessionActive`
+ * driving both the sidebar's already-known `session.active` and the
+ * `/status` route's own answer (kept consistent, as a real navigation
+ * would have them, except where a test deliberately diverges them).
+ * @param {boolean|null} sessionActive
+ * @param {object} [opts]
+ * @returns {object}
+ */
+function mountChat(sessionActive, opts) {
+  const o = opts || {};
+  const G = loadV6Shell();
+  const { doc } = makeDocument([]);
+  const root = doc.createElement('div');
+  withIdParsingInnerHTML(root, doc);
+  doc.body.appendChild(root);
+  const win = { location: { hash: '#/projects/12' }, addEventListener() {}, removeEventListener() {} };
+  const calls = [];
+  const statusActive = 'statusActive' in o ? o.statusActive : sessionActive === true;
+  const map = Object.assign({
+    '/api/projects': { projects: [{ id: 12, name: 'TA-B1', engine: { id: 'claude' }, session: { active: sessionActive } }] },
+    '/api/sessions/TA-B1/status': statusActive ? { active: true, sessionId: 900, idle: false } : { active: false, sessionId: null },
+    '/api/v6/projects/12/sessions/900/conversation/events': { events: [] },
+    '/api/v6/projects/12/sessions/900/attestations': { attestations: [] },
+    '/api/sessions/TA-B1/peek?lines=2000&composer=1': { lines: [] },
+    '/api/sessions/TA-B1/medusa/status': { enabled: false },
+    '/api/sessions/TA-B1/decisions': { requests: [] }
+  }, o.map || {});
+  const api = async (url) => {
+    calls.push(url);
+    const v = map[url];
+    const out = typeof v === 'function' ? v(url) : (v === undefined ? null : v);
+    api.lastError = out ? null : 'not found';
+    return out;
+  };
+  api.lastError = null;
+  let shell = null;
+  const pending = [];
+  const live = G.tcV6CreateLiveController({
+    getShell: () => shell, api, apiMutate: async () => ({ ok: true }),
+    setInterval: () => 1, clearInterval: () => {}
+  });
+  shell = G.tcCreateV6Shell(doc, { root, window: win, onRender: (route) => pending.push(live.handleRoute(route)) });
+  pending.push(live.handleRoute(shell.getRoute()));
+  const settle = async () => { while (pending.length) await pending.shift(); await flush(); };
+  return { G, shell, root, doc, live, calls, settle };
+}
+
+describe('Under the Hood on an offline session (#3792, live runtime path)', () => {
+  it('the toggle has a real #v6ChatUnderHood to open while offline, hidden until clicked', async () => {
+    const m = await (async () => { const x = mountChat(false); await x.settle(); return x; })();
+    assert.match(m.root.innerHTML, /id="v6ChatUnderHood" class="v6-chat-under-hood is-offline" hidden/);
+    assert.match(m.root.innerHTML, /This session is not running, so there is nothing to show here yet\./);
+  });
+
+  it('clicking the header toggle actually opens it — a real click, not just a markup assertion', async () => {
+    const m = mountChat(false);
+    await m.settle();
+    const btn = m.doc.getElementById('v6ChatToggleUnderHood');
+    assert.ok(btn, 'the header toggle exists even while offline');
+    btn.dispatch('click');
+    assert.match(m.root.innerHTML, /id="v6ChatUnderHood" class="v6-chat-under-hood is-offline" open/);
+    assert.doesNotMatch(m.root.innerHTML, /id="v6ChatUnderHood"[^>]* hidden/);
+  });
+
+  it('a known-offline session (session.active === false) never fires the peek/medusa/decisions pre-fetch', async () => {
+    const m = mountChat(false);
+    await m.settle();
+    assert.ok(!m.calls.includes('/api/sessions/TA-B1/peek?lines=2000&composer=1'), 'no 404-bound peek call');
+    assert.ok(!m.calls.includes('/api/sessions/TA-B1/medusa/status'));
+    assert.ok(!m.calls.includes('/api/sessions/TA-B1/decisions'));
+    // The route still confirms through /status, same as a live session would.
+    assert.ok(m.calls.includes('/api/sessions/TA-B1/status'));
+  });
+
+  it('an UNKNOWN session (session.active === null, #3405\'s transient-probe case) still fires blind, same as before #3792', async () => {
+    const m = mountChat(null, { statusActive: false });
+    await m.settle();
+    assert.ok(m.calls.includes('/api/sessions/TA-B1/peek?lines=2000&composer=1'), 'still fired — null is not evidence of offline');
+    assert.ok(m.calls.includes('/api/sessions/TA-B1/medusa/status'));
+    assert.ok(m.calls.includes('/api/sessions/TA-B1/decisions'));
+  });
+
+  it('a live session (session.active === true) still fires blind and renders normally — the #3206 R3 optimization is untouched', async () => {
+    const m = mountChat(true);
+    await m.settle();
+    assert.ok(m.calls.includes('/api/sessions/TA-B1/peek?lines=2000&composer=1'));
+    assert.doesNotMatch(m.root.innerHTML, /is offline/);
+    assert.doesNotMatch(m.root.innerHTML, /v6-chat-under-hood-offline-empty/);
+  });
+
+  it('a stale sidebar false that status itself then contradicts (session just started) still renders the LIVE view: /status wins', async () => {
+    // Pathological but real: the sidebar's last-known row said offline,
+    // the session started in the time it took to navigate here. The
+    // optimization skips the pre-fetch on the stale hint, but /status is
+    // always awaited regardless, and its answer is what actually decides
+    // the branch -- so this never strands the operator on an offline view
+    // of a session that is, in fact, live (just missing one peek/medusa
+    // round trip on this one load, self-healing on the next 3s poll).
+    const m = mountChat(false, { statusActive: true });
+    await m.settle();
+    assert.doesNotMatch(m.root.innerHTML, /is offline/);
+    assert.ok(!m.calls.includes('/api/sessions/TA-B1/peek?lines=2000&composer=1'), 'skipped on the stale hint, as designed');
+  });
+});

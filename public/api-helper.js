@@ -8359,4 +8359,79 @@
 
   _tcInitWatermarkEasterEgg();
 
+  /**
+   * Every focusable, enabled, actually-rendered control inside `dialogEl`,
+   * in DOM order — same shape as `public/session.js#tcModalFocusables`.
+   * @param {HTMLElement} dialogEl
+   * @returns {HTMLElement[]}
+   */
+  function _tcModalBackdropFocusables(dialogEl) {
+    const selector = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+    return Array.from(dialogEl.querySelectorAll(selector))
+      .filter((el) => !el.disabled && el.getClientRects().length > 0);
+  }
+
+  /**
+   * Generic Tab/Shift+Tab focus containment for whichever open
+   * `.modal-backdrop` dialog `global.document.activeElement` is currently
+   * inside (#3793, follow-up to #3677): `public/session.js` already traps
+   * its own dialogs this way (`onModalDialogKeydown`/`TC_MODAL_DIALOGS`),
+   * but that list is private to session.js and knows nothing of
+   * `public/ui.js`'s own ~19 `.modal-backdrop` dialogs (Settings/Edit
+   * Session among them, the exact one #3793 reproduced 45 Tab presses
+   * escaping) — `public/ui.js` is outside this car's file scope, so this
+   * discovers an open dialog generically by selector instead of needing
+   * ui.js to register anything.
+   *
+   * Escape-to-close is deliberately NOT handled here: several of ui.js's
+   * dialogs carry their own bespoke Escape behavior (confirmed:
+   * `globalSettingsModal` already does), and a second, generic handler
+   * risks double-firing or silently overriding one of those — Tab
+   * containment has no such exception to get wrong, so it is the one
+   * unconditionally safe thing to add without auditing every dialog's own
+   * intent first.
+   * @param {{key: string, shiftKey?: boolean, preventDefault: Function}} e
+   * @returns {void}
+   */
+  function _tcModalBackdropKeydown(e) {
+    if (e.key !== 'Tab') return;
+    const doc = global.document;
+    const active = doc.activeElement;
+    if (!active) return;
+    const open = Array.from(doc.querySelectorAll('.modal-backdrop.open'));
+    for (const backdrop of open) {
+      const dialogEl = (typeof backdrop.matches === 'function' && backdrop.matches('[role="dialog"]'))
+        ? backdrop : backdrop.querySelector('[role="dialog"]');
+      if (!dialogEl || !dialogEl.contains(active)) continue;
+      const controls = _tcModalBackdropFocusables(dialogEl);
+      e.preventDefault();
+      if (!controls.length) return;
+      const at = controls.indexOf(active);
+      const next = e.shiftKey
+        ? (at <= 0 ? controls.length - 1 : at - 1)
+        : (at === -1 || at === controls.length - 1 ? 0 : at + 1);
+      controls[next].focus();
+      return;
+    }
+  }
+
+  /**
+   * Installs {@link _tcModalBackdropKeydown}, unless `onModalDialogKeydown`
+   * is already a global (session.html, which loads session.js ahead of
+   * this file as a plain, non-module script, making its own top-level
+   * function/const declarations implicit globals) — both files' handlers
+   * would otherwise fire on the SAME keydown for the SAME dialog there
+   * (session.js's own dialogs are `.modal-backdrop`/`[role="dialog"]` too),
+   * each moving focus once, advancing two controls per Tab press instead
+   * of one.
+   * @returns {void}
+   */
+  function _tcInitModalBackdropFocusTrap() {
+    const doc = global.document;
+    if (!doc || typeof doc.addEventListener !== 'function') return;
+    if (typeof global.onModalDialogKeydown === 'function') return;
+    doc.addEventListener('keydown', _tcModalBackdropKeydown);
+  }
+  _tcInitModalBackdropFocusTrap();
+
 })(typeof window !== 'undefined' ? window : globalThis);

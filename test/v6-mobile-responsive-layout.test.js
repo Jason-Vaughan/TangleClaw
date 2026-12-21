@@ -257,3 +257,51 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     }
   });
 });
+
+/*
+ * #3788 — chat message text clipped horizontally on a phone viewport
+ * instead of wrapping ("so on my phone i cant even read the full sentance
+ * as its not evem wrapping", live Operator report).
+ * `.v6-conversation-content` (the message text itself) already carried
+ * `overflow-wrap: anywhere` — the actual gap was upstream: a flex item's
+ * default `min-width: auto` refuses to shrink below its content's
+ * intrinsic width even inside a narrower track, and neither
+ * `.v6-chat-stream` nor `.v6-conversation-stream` nor `.v6-conversation-
+ * event` (three nested flex levels between the already-fixed `.v6-chat`,
+ * #3151, and the message text) had the `min-width: 0` needed to let that
+ * shrink actually happen. These are BASE rules, not phone-only — the same
+ * flex-item default applies at any viewport width, and there is no
+ * narrower-screen reason to withhold it at wider ones. Scoped to the
+ * declarations existing and targeting the right selector; a real-browser
+ * check at phone width is the governed verification this still owes,
+ * same caveat as the #3452 suite above.
+ */
+describe('chat message text never clips instead of wrapping on a narrow viewport (#3788)', () => {
+  const base = (selector) => {
+    const m = new RegExp(`^${esc(selector)}\\s*\\{([^}]*)\\}`, 'm').exec(STYLE);
+    assert.ok(m, `${selector} must have a base rule`);
+    const decls = {};
+    for (const d of m[1].split(';')) {
+      const idx = d.indexOf(':');
+      if (idx === -1) continue;
+      decls[d.slice(0, idx).trim()] = d.slice(idx + 1).trim();
+    }
+    return decls;
+  };
+
+  it('every flex level between .v6-chat and the message text allows itself to shrink below its content\'s intrinsic width', () => {
+    for (const selector of ['.v6-chat-stream', '.v6-conversation-stream', '.v6-conversation-event']) {
+      assert.equal(base(selector)['min-width'], '0', `${selector} must set min-width: 0`);
+    }
+  });
+
+  it('the message text itself still wraps at any character boundary, not just at spaces (unchanged from before this car)', () => {
+    assert.equal(base('.v6-conversation-content')['overflow-wrap'], 'anywhere');
+  });
+
+  it('a long unfurl preview card (a long hostname/path with no spaces) cannot widen its own message bubble either', () => {
+    const decls = base('.v6-chat-link-preview');
+    assert.equal(decls['overflow-wrap'], 'anywhere');
+    assert.equal(decls['max-width'], '100%');
+  });
+});

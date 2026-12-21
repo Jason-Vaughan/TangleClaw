@@ -110,10 +110,21 @@ function wiredUiCallbacks(optionsSrc) {
 
 // Callbacks public/v6-shell.js consumes that public/ui.js deliberately does
 // not wire yet, each with a documented fallback — the only allowed gaps in
-// the otherwise-exhaustive audit below. Empty since #3699 retired
-// `onHoodCommand`: Under the Hood's Interactive CLI now mounts the session's
-// own ttyd terminal and needs no page callback at all.
-const INTENTIONALLY_DEFERRED = new Set();
+// the otherwise-exhaustive audit below.
+const INTENTIONALLY_DEFERRED = new Set([
+  // #3781 (v6.8.18 Wave 1, TC-CHARTER-V6818-R7/R9, binding two-head merge
+  // order): W1-A (this car) renders the decision card and implements
+  // `createLiveController#answerDecision`, calling into it from
+  // `wireWaitingOn`'s own `.v6-waiting-on-decision-choice` click handler —
+  // but `public/ui.js` is outside W1-A's file scope this wave. The
+  // Architect assigned the one-line guarded passthrough
+  // (`onAnswerDecision(id, answer, digest) { v6Live.answerDecision(id,
+  // answer, digest); }`) to W1-C, which already exclusively owns
+  // `public/ui.js`. W1-C's bridge must merge FIRST; #3781 only closes once
+  // the Architect R-Gate has inspected both heads together — drop this
+  // entry (and confirm the live click path) once that bridge lands.
+  'onAnswerDecision'
+]);
 
 describe('#3258 (V6-001): public/ui.js wires every tcCreateV6Shell callback public/v6-shell.js consumes', () => {
   const optionsSrc = extractMountOptionsSource();

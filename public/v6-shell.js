@@ -3700,6 +3700,25 @@
   }
 
   /**
+   * Under the Hood's own empty state while offline (#3792): before this,
+   * `#v6ChatToggleUnderHood` had no `#v6ChatUnderHood` to find at all while
+   * `conversationViewMarkup` returns only the offline hero/history (#3203's
+   * own "none of them mean anything with no session" reasoning) — the
+   * header toggle visibly did nothing. This gives it a real element to open
+   * onto a short, honest empty-state line, without resurrecting the live
+   * drawer's peek pane, tucked list or switchboard traffic, none of which
+   * have anything to show for a project with no running session.
+   * @param {object} chat - `conversationViewMarkup`'s own `chat`.
+   * @returns {string} HTML.
+   */
+  function offlineUnderHoodMarkup(chat) {
+    return `<details id="v6ChatUnderHood" class="v6-chat-under-hood is-offline"${chat.hoodOpen ? ' open' : ' hidden'}>
+        <summary>🔧 Under the Hood (Raw CLI &amp; Tool Activity)</summary>
+        <p class="v6-chat-under-hood-offline-empty">This session is not running, so there is nothing to show here yet. Start it to see its raw CLI and tool activity.</p>
+      </details>`;
+  }
+
+  /**
    * The centered offline startup hero (#3203): what a selected chat shows
    * in place of the stream and composer while its session is offline and
    * the operator has not switched to "View Previous Conversation". Three
@@ -4042,7 +4061,7 @@
         // everything stream-shaped between them, not every empty-waiting-on
         // chat.
         const hideComposerTopResizer = upperPaneSwap || centralFullScreen;
-        return offlineBody || `${upperPaneSwap ? '' : stream}
+        return offlineBody ? `${offlineBody}${offlineUnderHoodMarkup(chat)}` : `${upperPaneSwap ? '' : stream}
       <details id="v6ChatUnderHood" class="v6-chat-under-hood${chat.hideHoodTraffic !== false ? ' is-traffic-hidden' : ''}"${chat.hoodOpen ? ' open' : ' hidden'}${
         legacyFullScreenOverlay ? ' style="position:fixed;inset:0;z-index:9000;width:100%;height:100%;max-width:none;max-height:none;'
           + 'margin:0;background:#0b0f0c;color:#e8f0e2;overflow:auto;padding:16px;box-sizing:border-box;"' : ''
@@ -4831,7 +4850,13 @@
     // itself end in a real TLD (`\.[a-z]{2,}`) -- otherwise a line wrapped
     // mid-hostname, before its TLD even finished ("https://github" cut
     // right before ".com"), would wrongly read as already complete (#3291).
-    const URL_BARE_ORIGIN = /^(?:https?|file):\/\/[^/\s]+\.[a-z]{2,}(?::\d+)?$/i;
+    // #3791: a trailing `/` and no path (`https://host.com/`) is the SAME
+    // bare origin, by convention -- its own root path, not a path that
+    // continues. Without the optional `\/?` here, this URL shape alone
+    // read as still-open, and ordinary prose starting the very next line
+    // ("Audit unavailable.") glued onto it with no space at all
+    // ("...com/Audit unavailable."), live QA's own #3791 repro.
+    const URL_BARE_ORIGIN = /^(?:https?|file):\/\/[^/\s]+\.[a-z]{2,}(?::\d+)?\/?$/i;
     // #3609: a URL ending in one of these already-complete file extensions
     // is also never a wrap-in-progress, however long the line holding it
     // happened to be (#3609's own repro is 85 chars, well over
@@ -5684,12 +5709,17 @@
 
   /**
    * Whether `href` points at this exact running origin's own root page
-   * (#3757) — scheme, host and port all equal `win.location`'s own, with
-   * nothing past the root path. There is nothing to preview in the app's
-   * own home page, and fetching it FROM ITSELF only loops back to itself
-   * on every retry (a self-published link to real CONTENT elsewhere on
-   * this origin, e.g. a `/plans/...` page, is unaffected — this only ever
-   * matches the bare origin itself).
+   * (#3757), its single-page-app hash route included (#3791) — scheme,
+   * host and port all equal `win.location`'s own, with nothing past the
+   * root path except optionally a `#...` fragment. There is nothing to
+   * preview in the app's own home page, whichever internal view its own
+   * client-side router currently has it showing
+   * (`https://<this-origin>/#/overview`, confirmed live in #3791's own
+   * report, is still the SAME running page, not a distinct piece of
+   * content), and fetching it FROM ITSELF only loops back to itself on
+   * every retry (a self-published link to real CONTENT elsewhere on this
+   * origin, e.g. a `/plans/...` page, is unaffected — the path must still
+   * be empty or exactly `/`, only the fragment is free to vary).
    * @param {string} href
    * @param {{location?: {origin?: string}}|null} win
    * @returns {boolean}
@@ -5697,7 +5727,8 @@
   function isSelfOriginRootLink(href, win) {
     const origin = win && win.location && typeof win.location.origin === 'string' ? win.location.origin : null;
     if (!origin || typeof href !== 'string') return false;
-    return href === origin || href === `${origin}/`;
+    if (href === origin || href === `${origin}/`) return true;
+    return href.startsWith(`${origin}/#`) || href.startsWith(`${origin}#`);
   }
 
   /**
@@ -6969,6 +7000,58 @@
   }
 
   /**
+   * Open `human`-authority decision requests for the YOU panel (#3781): the
+   * raw `/api/sessions/:project/decisions` listing, narrowed to what the
+   * Operator can act on here — `state === 'waiting_decision'` (an answered,
+   * expired or superseded row has nothing left to click) and
+   * `requiredAuthority === 'human'` (an `architect`/`pm`/role-routed
+   * decision is someone else's panel, not this one).
+   * @param {Array<object>|null} requests - `chat.decisions` (raw server rows).
+   * @returns {Array<object>} The subset to render, oldest first (same order
+   *   the route already returns, newest first, reversed here — #3781 asks
+   *   for the longest-waiting prompt to surface first).
+   */
+  function openHumanDecisions(requests) {
+    return (Array.isArray(requests) ? requests : [])
+      .filter((r) => r && r.state === 'waiting_decision' && r.requiredAuthority === 'human')
+      .slice()
+      .reverse();
+  }
+
+  /**
+   * One open decision request's card (#3781): its prompt, gate badge and
+   * deadline, and one button per declared choice — each button submits the
+   * exact choice text bound to this decision's own `promptDigest`, so an
+   * answer can never silently apply to a newer prompt reusing the same id.
+   * @param {object} decision - One {@link openHumanDecisions} entry.
+   * @returns {string} HTML.
+   */
+  function decisionCardMarkup(decision) {
+    const choices = (Array.isArray(decision.choices) ? decision.choices : []).map((c, i) => (
+      `<button type="button" id="v6DecisionChoice-${escapeHtml(decision.decisionId)}-${i}" class="v6-waiting-on-decision-choice" data-decision-id="${escapeHtml(decision.decisionId)}" data-decision-digest="${escapeHtml(decision.promptDigest || '')}" data-decision-answer="${escapeHtml(c)}">${escapeHtml(c)}</button>`
+    )).join('');
+    return `<li class="v6-waiting-on-decision-item" data-decision-card="${escapeHtml(decision.decisionId)}">
+        ${decision.gate ? `<span class="v6-waiting-on-decision-gate">${escapeHtml(decision.gate)}</span>` : ''}
+        <span class="v6-chat-question-text">${escapeHtml(decision.prompt || '')}</span>
+        ${decision.isOverdue ? '<span class="v6-waiting-on-decision-overdue">Overdue</span>'
+          : (decision.deadlineAt ? `<span class="v6-waiting-on-decision-deadline">Due ${escapeHtml(decision.deadlineAt)}</span>` : '')}
+        <span class="v6-waiting-on-decision-choices">${choices}</span>
+      </li>`;
+  }
+
+  /**
+   * The decision list alone (#3781) — shared between the full render and
+   * the poll-time repaint, same reason {@link todoWrapMarkup} is shared.
+   * @param {Array<object>} decisions
+   * @returns {string} HTML for inside `#v6ChatDecisionsWrap`.
+   */
+  function decisionsWrapMarkup(decisions) {
+    if (!decisions.length) return '';
+    return `<span class="v6-waiting-on-subhead">Decisions</span>
+        <ol id="v6ChatDecisions" class="v6-waiting-on-decision-list">${decisions.map(decisionCardMarkup).join('')}</ol>`;
+  }
+
+  /**
    * A multiple-choice question's card (#3105): a clickable chip per choice,
    * plus an implicit "5 / Other" that focuses the message box for a write-in.
    * @param {ReturnType<typeof extractMultiChoice>} choice
@@ -7040,7 +7123,8 @@
    * @returns {{direct: string[], gate: ReturnType<typeof extractCliGates>,
    *   choice: ReturnType<typeof extractMultiChoice>, todo: string[],
    *   ai: Array<{id: *, text: string}>,
-   *   fleet: Array<{target: string, name: string, text: string, key: string}>}}
+   *   fleet: Array<{target: string, name: string, text: string, key: string}>,
+   *   decision: Array<object>}}
    */
   function waitingOnModel(live, chat, events, liveTurns, knownProjects) {
     const c = chat || {};
@@ -7070,7 +7154,8 @@
       choice: extractMultiChoice(reply),
       todo,
       ai: openQueuedPrompts(c.queuedPrompts, c.pending, events, liveTurns),
-      fleet
+      fleet,
+      decision: openHumanDecisions(c.decisions)
     };
   }
 
@@ -7153,10 +7238,11 @@
   /**
    * @param {ReturnType<typeof waitingOnModel>} model
    * @returns {number} The YOU group's combined count (#3131): CLI gates,
-   *   multi-choice, direct questions and the operator's ToDo, as one.
+   *   multi-choice, direct questions, the operator's ToDo, and open
+   *   decision requests (#3781), as one.
    */
   function waitingOnYouCount(model) {
-    return model.direct.length + model.todo.length + (model.gate ? 1 : 0) + (model.choice ? 1 : 0);
+    return model.direct.length + model.todo.length + model.decision.length + (model.gate ? 1 : 0) + (model.choice ? 1 : 0);
   }
 
   /**
@@ -7223,7 +7309,8 @@
     const youBody = `<div id="v6ChatGateChoice" class="v6-chat-gate-choice">${cliGateMarkup(model.gate)}${multiChoiceMarkup(model.choice)}</div>
         ${chatQuestionMarkup(model.direct)}
         <span id="v6WaitingOnYouClearWrap">${youClearMarkup(model.direct.length)}</span>
-        <div id="v6ChatTodoWrap" class="v6-waiting-on-todo">${todoWrapMarkup(model.todo)}</div>`;
+        <div id="v6ChatTodoWrap" class="v6-waiting-on-todo">${todoWrapMarkup(model.todo)}</div>
+        <div id="v6ChatDecisionsWrap" class="v6-waiting-on-decisions">${decisionsWrapMarkup(model.decision)}</div>`;
     const you = waitingOnSectionMarkup('you', `YOU (<span id="v6ChatWaitingOnYouCount">${youCount}</span>)`,
       folded.has('you'), youBody, 'you', youCount > 0, 'you');
     const aiBody = `<div id="v6ChatAiWrap">${aiWrapMarkup(model.ai)}</div>`;
@@ -8992,12 +9079,25 @@
    * A project or fleet's Designated Delegate (#3047): who its chat talks to.
    * In order: the operator's configured delegate for this logical project,
    * while it is still one of its members; else its PM — a member named
-   * `*-PM`, else one named `*-Master`, else one whose role is `pm`; else the first member with
-   * a live session; else the first member.
+   * `*-PM`, else one named `*-Master`, else one whose role is `pm`; else
+   * (#3790) whichever member THIS SAME node last resolved to, while it is
+   * still a member; else the first member with a live session; else the
+   * first member.
+   *
+   * #3790: that last-resolved tiebreaker exists because the one below it
+   * ("the first member with a live session") is not stable across repeat
+   * resolutions of the SAME route — a sibling session transitioning to
+   * Working between two visits picks a DIFFERENT member than before, for
+   * no reason the operator did anything to cause. `state.recent` is never
+   * persisted (unlike `state.delegates`, the operator's own explicit
+   * choice) — it is this session's own memory of what it last showed for
+   * this node, so a genuinely fresh session with no memory yet still falls
+   * through to the live-session tiebreaker exactly as before.
    * @param {{id: *, fleets?: Array<{id: *, members?: Array<{seatId?: string, role?: string}>}>}|null} node -
    *   A logical project from {@link synthesizeTreeFromProjects} (or a native fleet tree).
    * @param {{projects?: Array<{id: *, name?: string, session?: {active?: *}|null}>,
-   *   delegates?: Object<string, string>, fleetId?: *}} state - `fleetId` limits the choice to one fleet.
+   *   delegates?: Object<string, string>, fleetId?: *,
+   *   recent?: (Map<*, *>|Object<string, string>)}} state - `fleetId` limits the choice to one fleet.
    * @returns {object|null} The delegate's project row.
    */
   function resolveDelegateProject(node, state) {
@@ -9021,6 +9121,9 @@
     const pm = named(/-PM$/i) || named(/-Master$/i)
       || members.find((m) => String(m.role).toLowerCase() === 'pm');
     if (pm) return pm.row;
+    const recentId = st.recent && (typeof st.recent.get === 'function' ? st.recent.get(node.id) : st.recent[node.id]);
+    const recent = recentId != null && members.find((m) => String(m.row.id) === String(recentId));
+    if (recent) return recent.row;
     return (members.find((m) => m.row.session && m.row.session.active === true) || members[0]).row;
   }
 
@@ -9043,9 +9146,15 @@
    * @param {{view: string|null, projectId?: string, fleetId?: string, resourceId?: string}|null} route
    * @param {Array<{id: *, name?: string, session?: {active?: *}|null}>|null} projects - `GET /api/projects`' `projects`.
    * @param {Object<string, string>} [delegates] - Configured delegates, logical project id -> project id.
+   * @param {Map<*, *>} [recent] - #3790: this session's own memory of each
+   *   logical project/fleet node's last-resolved delegate, consulted (by
+   *   {@link resolveDelegateProject}) ahead of its racy "any active
+   *   member" tiebreaker, and updated here on every resolution that
+   *   reaches it — never on the two direct-id branches above, which name
+   *   no node to remember against.
    * @returns {object|null} The project row, or null when the route names none.
    */
-  function resolveRouteProject(route, projects, delegates) {
+  function resolveRouteProject(route, projects, delegates, recent) {
     const rows = Array.isArray(projects) ? projects : [];
     const byId = (id) => (id == null ? null : rows.find((p) => p && String(p.id) === String(id)) || null);
     if (!route) return null;
@@ -9065,9 +9174,11 @@
       node = logical.find((lp) => String(lp.id).toLowerCase() === want.toLowerCase());
     }
     if (!node) return null;
-    return resolveDelegateProject(node, {
-      projects: rows, delegates, fleetId: route.view === 'fleet' ? route.fleetId : null
+    const resolved = resolveDelegateProject(node, {
+      projects: rows, delegates, fleetId: route.view === 'fleet' ? route.fleetId : null, recent
     });
+    if (resolved && recent && typeof recent.set === 'function') recent.set(node.id, resolved.id);
+    return resolved;
   }
 
   /**
@@ -9152,6 +9263,13 @@
     let projects = null;
     let templatesLoaded = false;
     let lastRouteKey = null;
+    // #3790: this session's own memory of each logical project/fleet
+    // node's last-resolved Designated Delegate (never persisted — see
+    // resolveDelegateProject's own doc comment for why), so a background
+    // member flipping to Working between two visits to the SAME fleet
+    // route cannot silently redirect the view to a member the operator
+    // never asked for.
+    const recentDelegates = new Map();
     let seq = 0;
     // #3610: the Settings view as last drawn (so the Medusa Hub readout can
     // repaint it), and a counter that lets only the newest Hub read paint.
@@ -9757,7 +9875,12 @@
         ? node.fleets.filter((f) => fleetId == null || String(f.id) === String(fleetId))
           .flatMap((f) => f.members.map((m) => rows.find((p) => p && String(p.id) === String(m.seatId))).filter(Boolean))
         : [];
-      const delegate = node ? resolveDelegateProject(node, { projects: rows, delegates: delegates(), fleetId }) : null;
+      // #3790: the same `recentDelegates` `resolveRouteProject` just
+      // consulted (and updated) for THIS route — read here only, never
+      // written, so this purely-informational "who is the delegate"
+      // readout can never disagree with the project the route actually
+      // resolved to a moment ago.
+      const delegate = node ? resolveDelegateProject(node, { projects: rows, delegates: delegates(), fleetId, recent: recentDelegates }) : null;
       return {
         mode: viaGroup ? 'delegate' : 'direct',
         nodeId: node ? node.id : null,
@@ -9829,6 +9952,18 @@
       // inbox, this read marks nothing read and leaves the unread count
       // alone; while listening, the route also asks the Bridge for loops.
       const medusaUrl = `/api/sessions/${name}/medusa/status`;
+      // #3781: this project's own open decision requests, keyed on `name`
+      // like peek/medusa above — fired alongside them for the same reason.
+      const decisionsUrl = `/api/sessions/${name}/decisions`;
+      // #3792: `project.session.active === false` (never `null` — a probe
+      // timeout, not evidence of offline, same caution #3405's sidebar
+      // reconciliation already applies) is the sidebar's own already-known
+      // answer, ahead of this load's own `/status` call. Firing peek/medusa/
+      // decisions blind bought a live session one fewer round trip (#3206
+      // R3 below) at the cost of a guaranteed 404 for an ALREADY-KNOWN
+      // offline one — worth paying when the answer is genuinely unknown,
+      // never when it isn't.
+      const knownOffline = Boolean(project.session && project.session.active === false);
       // #3206 R3: fire all three REQUESTS immediately, but await status
       // ALONE first — bundling it into the same Promise.all as peek/medusa
       // (R2's own shape) reintroduced a serial barrier of its own: events/
@@ -9839,8 +9974,9 @@
       // the moment status resolves, so events/attestations' own round
       // trip overlaps with whatever peek/medusa still has left, instead
       // of starting only after all three are done.
-      const peekPromise = api(peekUrl());
-      const medusaPromise = api(medusaUrl);
+      const peekPromise = knownOffline ? Promise.resolve(null) : api(peekUrl());
+      const medusaPromise = knownOffline ? Promise.resolve(null) : api(medusaUrl);
+      const decisionsPromise = knownOffline ? Promise.resolve(null) : api(decisionsUrl);
       const status = await api(`/api/sessions/${name}/status`);
       if (mine !== seq) return;
       const sessionId = status && status.active && status.sessionId != null ? status.sessionId : null;
@@ -9875,6 +10011,10 @@
         viewingOfflineHistory.delete(offlineKey);
         offlineHistoryCache.delete(offlineKey);
         launchState.delete(String(project.name || ''));
+        // #3781: like peekPromise/medusaPromise just above, decisionsPromise
+        // is left unawaited here -- #3203's own offline hero replaces the
+        // whole Waiting-on panel (decisions included), so an offline chat
+        // has nothing to show it in regardless.
         current.view = { project, sessionId: null, chat };
         shell.setAttestation(pickAttestation(null, project));
         showChat(shell);
@@ -9924,15 +10064,17 @@
       // which only status (above) resolves — requested only now, but
       // joined with peekPromise/medusaPromise (already in flight since
       // before status even resolved), not sequenced after them.
-      const [events, attestations, peekEarly, medusaEarly] = await Promise.all([
+      const [events, attestations, peekEarly, medusaEarly, decisionsEarly] = await Promise.all([
         api(`${base}/conversation/events`),
         api(`${base}/attestations`),
         peekPromise,
-        medusaPromise
+        medusaPromise,
+        decisionsPromise
       ]);
       if (mine !== seq) return;
       chat.peek = peekView(peekEarly);
       chat.live = liveView(peekEarly, project, events && events.events);
+      chat.decisions = decisionsEarly && Array.isArray(decisionsEarly.requests) ? decisionsEarly.requests : [];
       chat.lastSent = lastSentFor(project);
       releaseThumbs(String(project.id));
       chat.thumbs = thumbsFor(project, events && events.events, chat.live);
@@ -9986,8 +10128,8 @@
             // universal busy signal (chatBusyLabel's chat.statusBusy) stays
             // live too, not just the pane-text one — set once at load, it
             // would otherwise never clear or re-arm after the initial read.
-            const [res, nextMedusaStatus, nextSessionStatus] = await Promise.all([
-              api(peekUrl()), api(medusaUrl), api(`/api/sessions/${name}/status`)
+            const [res, nextMedusaStatus, nextSessionStatus, nextDecisions] = await Promise.all([
+              api(peekUrl()), api(medusaUrl), api(`/api/sessions/${name}/status`), api(decisionsUrl)
             ]);
             // #3407: both the peek read and the status read coming back
             // null is this tab's own signal that its requests are being
@@ -10026,9 +10168,10 @@
             // the composer-rebuilding path `showChat`/`setDetail` use.
             const clearSendWarning = Boolean(current.view.chat.send && current.view.chat.send.autoClearOnPoll);
             const nextSend = clearSendWarning ? null : current.view.chat.send;
-            current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, send: nextSend }) });
+            const decisions = nextDecisions && Array.isArray(nextDecisions.requests) ? nextDecisions.requests : current.view.chat.decisions;
+            current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, send: nextSend, decisions }) });
             const sh = getShell();
-            if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, clearSendWarning });
+            if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, clearSendWarning, decisions });
             else if (sh && typeof sh.setPeek === 'function') sh.setPeek(next);
           } finally {
             polling = false;
@@ -10246,6 +10389,45 @@
         return;
       }
       await refreshChatControl(project, { notice: 'Hold released.' });
+    }
+
+    /**
+     * Answer one open decision request (#3781): the Operator's choice,
+     * bound to the exact prompt it was asked against via `promptDigest` —
+     * the server refuses a stale digest (`DECISION_PROMPT_MISMATCH`)
+     * rather than silently applying the answer to a prompt that changed
+     * since this card was drawn. Always refetches this project's own
+     * decisions afterward, win or lose: a refusal leaves the real,
+     * unanswered row in that list, so the card simply stays (the honest
+     * outcome) rather than needing its own separate error surface.
+     * @param {string} decisionId
+     * @param {string} answer
+     * @param {string} digest
+     * @returns {Promise<void>}
+     */
+    async function answerDecision(decisionId, answer, digest) {
+      if (!current || !current.project) return;
+      const project = current.project;
+      const name = encodeURIComponent(project.name);
+      let headers;
+      try {
+        headers = await operatorHeaders();
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a proof that cannot be made still falls through to the refetch below, which leaves the real (unanswered) row showing
+        headers = null;
+      }
+      if (headers) {
+        await api(`/api/decisions/${encodeURIComponent(decisionId)}/answer`, {
+          method: 'POST', headers, body: JSON.stringify({ answer, expectedPromptDigest: digest })
+        });
+      }
+      const fresh = await api(`/api/sessions/${name}/decisions`);
+      if (!current || !current.project || String(current.project.id) !== String(project.id)) return;
+      const decisions = fresh && Array.isArray(fresh.requests) ? fresh.requests : [];
+      current.view = current.view
+        ? Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { decisions }) })
+        : current.view;
+      const shell = getShell();
+      if (shell && typeof shell.setLive === 'function') shell.setLive({ decisions });
     }
 
     /** Re-render the chat on screen with a send outcome line. */
@@ -11529,7 +11711,7 @@
         shell.setDetail({ kind: 'overview', view: { tree: synthesizeTreeFromProjects(projects), projects } });
         return;
       }
-      const project = resolveRouteProject(route, projects, delegates());
+      const project = resolveRouteProject(route, projects, delegates(), recentDelegates);
       if (!project) {
         shell.setAttestation(null);
         shell.setDetail(route.view === 'conversation'
@@ -12796,7 +12978,7 @@
     return {
       handleRoute, launchTemplate, enterHash, sendChat, sendQueuedImmediately, changeDelegate, refresh, attachFiles, removeAttachment,
       startSession, startFleet, treeLinkClicked, renameProject, changeEngine, loadHistory, openHistorySession,
-      viewOfflineHistory, returnToStartCard, startFleetMembers, releaseHold, refreshChatControl,
+      viewOfflineHistory, returnToStartCard, startFleetMembers, releaseHold, answerDecision, refreshChatControl,
       createWorkspaceProject, convertToFleet, provisionFleet, requestUnfurl,
       loadBundledFleetSpecs, requestValidateFleetSpec, applyFleetSpec, exportFleetSpec,
       getProjects() { return projects; }
@@ -12826,6 +13008,7 @@
    *   onHistoryOpenSession?: (pick: {member: string, sid: string, q: string, kind: string}) => void,
    *   onViewOfflineHistory?: (projectName: string) => void,
    *   onReturnToStartCard?: (projectName: string) => void,
+   *   onAnswerDecision?: (decisionId: string, answer: string, digest: string) => void,
    *   now?: () => number, setInterval?: (fn: Function, ms: number) => *, clearInterval?: (id: *) => void,
    *   requestAnimationFrame?: (fn: Function) => *, fetch?: Function}} opts - Under the Hood's
    *   Interactive CLI (#3699) needs no callback: it mounts the session's own ttyd terminal, which
@@ -15632,6 +15815,7 @@
       paintIfChanged(doc.getElementById('v6WaitingOnYouClearWrap'), youClearMarkup(model.direct.length));
       setSectionClass('you', waitingOnYouCount(model) > 0);
       paintIfChanged(doc.getElementById('v6ChatTodoWrap'), todoWrapMarkup(model.todo));
+      paintIfChanged(doc.getElementById('v6ChatDecisionsWrap'), decisionsWrapMarkup(model.decision));
       paintIfChanged(doc.getElementById('v6ChatAiWrap'), aiWrapMarkup(model.ai));
       setSectionClass('ai', model.ai.length > 0);
       paintIfChanged(doc.getElementById('v6ChatWaitingOnFleet'), fleetSectionsMarkup(model.fleet, folded));
@@ -15777,6 +15961,23 @@
       wireFoldToggle(doc.getElementById('v6WaitingOnToggle-ai'), 'ai');
       each('.v6-waiting-on-fleet-dismiss', (btn) => {
         btn.addEventListener('click', () => dismissFleetTargets([btn.getAttribute('data-key')]));
+      });
+      // #3781: `data-decision-id`/`data-decision-digest`/`data-decision-
+      // answer` are taken as PARAMETERS at click time, never re-derived
+      // from any other state — the exact digest a card was drawn with is
+      // the one bound to the choice the operator actually clicked, even
+      // if a poll mid-click already replaced the card with a newer prompt
+      // reusing the same decisionId (the server's own prompt-digest check
+      // is the second, independent guard for that same case).
+      each('.v6-waiting-on-decision-choice', (btn) => {
+        btn.addEventListener('click', () => {
+          if (typeof options.onAnswerDecision !== 'function') return;
+          options.onAnswerDecision(
+            btn.getAttribute('data-decision-id'),
+            btn.getAttribute('data-decision-answer'),
+            btn.getAttribute('data-decision-digest')
+          );
+        });
       });
     }
 
@@ -17343,6 +17544,11 @@
         const thumbs = update && update.thumbs ? update.thumbs : (detail.view.chat && detail.view.chat.thumbs);
         const statusBusy = update && 'statusBusy' in update ? update.statusBusy : (detail.view.chat && detail.view.chat.statusBusy);
         const statusAtRest = update && 'statusAtRest' in update ? update.statusAtRest : (detail.view.chat && detail.view.chat.statusAtRest);
+        // #3781: same "omitted keeps whatever is already on screen" rule as
+        // `medusa` above — a caller that has nothing new to report (an
+        // answer submission mid-poll, say) must not wipe the list a more
+        // recent fetch already placed here.
+        const decisions = update && 'decisions' in update ? update.decisions : (detail.view.chat && detail.view.chat.decisions);
         // #3360: the one narrow, explicit exception to this method's own
         // "never the composer" rule — a recordUserEvent-failure warning
         // marked `autoClearOnPoll` clears itself once a poll succeeds,
@@ -17352,7 +17558,7 @@
         const priorSend = detail.view.chat && detail.view.chat.send;
         const send = update && update.clearSendWarning ? null : priorSend;
         detail = Object.assign({}, detail, {
-          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, statusAtRest, send }) })
+          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, statusAtRest, send, decisions }) })
         });
         if (update && update.clearSendWarning) {
           const statusEl = doc.getElementById('v6ChatStatus');
