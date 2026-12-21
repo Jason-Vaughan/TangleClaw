@@ -540,13 +540,13 @@
           <div style="background:rgba(15,23,42,0.65);border:1px solid var(--border);border-radius:10px;padding:15px 17px;">
             <h4 style="margin:0 0 8px;color:var(--accent2);font-size:0.98rem;">🛠️ What Sprint v6.8.17 Delivers</h4>
             <ul style="margin:0;padding-left:18px;font-size:0.9rem;line-height:1.55;color:var(--text-muted);">
-              <li>Leg 1 of 3-version pre-v6.9.0 polish train (20 issues across 4 file-disjoint lanes TC-Lane-A..D): v6 shell/chat/Waiting-on/URL-unwrap/header-focus (#3774, #3546, #3775, #3609, #3782, #3760, #3757), tmux/PTY resilience &amp; CPU-spin elimination (#3771, #3769, #3770), Sprints fallback/CSS/a11y/mobile (#3759, #3758, #3679, #3721, #3677), and CI/Records-Gate/Codex-0.178 hygiene (#3779, #3773, #3777, #3575, #3776).</li>
+              <li>Leg 1 of 3-version pre-v6.9.0 polish train (20 issues originally chartered across 4 file-disjoint lanes TC-Lane-A..D; 19 final closed in Milestone #165 — #3575 explicitly deferred/reopened into v6.8.18 Milestone #166): v6 shell/chat/Waiting-on/URL-unwrap/header-focus (#3774, #3546, #3775, #3609, #3782, #3760, #3757), tmux/PTY resilience &amp; CPU-spin elimination (#3771, #3769, #3770), Sprints fallback/CSS/a11y/mobile (#3759, #3758, #3679, #3721, #3677), and CI/Records-Gate/Codex-0.178 hygiene (#3779, #3773, #3777, #3776).</li>
             </ul>
           </div>
           <div style="background:rgba(15,23,42,0.65);border:1px solid var(--border);border-radius:10px;padding:15px 17px;">
-            <h4 style="margin:0 0 8px;color:var(--green);font-size:0.98rem;">⚡ Live Wave Progress (0 of 5 Cars Merged)</h4>
+            <h4 style="margin:0 0 8px;color:var(--green);font-size:0.98rem;">⚡ Final Wave Progress (5 of 5 Cars Merged)</h4>
             <p style="margin:0;font-size:0.9rem;line-height:1.55;color:var(--text-muted);">
-              The fleet is actively executing <strong>Active Sprint — `v6.8.17` Pre-v6.9.0 Leg 1: UI Polish, tmux/PTY Resilience, A11y &amp; CI Hygiene (`Milestone #165`, 20 Issues) — ACTIVE (`A6817-G0-R3 ACCEPT`; 4/4 Wave 1 PRs MERGED — `#3783`, `#3784`, `#3785`, `#3786`)</strong>. So far, <strong>0</strong> wave item(s) have merged to <code>main</code>, <strong>0</strong> are in active PR review with <code>TC-Lane-PRR-A/B</code> and <code>TC-Lane-Arc</code>, and <strong>5</strong> are in build or queued for the next wave. Between every wave, active Builder and Reviewer lanes run a clean session reset so context stays fresh and never over-compacts.
+              The fleet completed <strong><code>v6.8.17</code> Pre-v6.9.0 Leg 1 (Milestone #165, released, deployed live, Gate 4 accepted: <code>A6817-G4 ACCEPTED WITH TRACKED LEG-2 FOLLOW-UPS</code>)</strong>. All <strong>5</strong> wave items merged to <code>main</code> (4 Wave 1 cars + release), <strong>0</strong> remain in PR review, and <strong>0</strong> are queued. Between every wave, active Builder and Reviewer lanes ran a clean session reset so context stayed fresh and never over-compacted.
             </p>
           </div>
         </div>
@@ -563,7 +563,7 @@
         <div class="kpi-card">
           <div class="kpi-label">Sprint Version</div>
           <div class="kpi-value" style="color:var(--accent2)">v6.8.17</div>
-          <div class="kpi-meta">Pre-v6.9.0 Leg 1: v6 UI/Chat Polish, tmux/PTY Resilience, A11y &amp; CI Hygiene · Live Sprint in Progress</div>
+          <div class="kpi-meta">Pre-v6.9.0 Leg 1: v6 UI/Chat Polish, tmux/PTY Resilience, A11y &amp; CI Hygiene · Released, Deployed &amp; Gate 4 Accepted</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Chartered Wave Rows</div>
@@ -681,15 +681,15 @@
       </div>
       <div class="svg-wrap">
         <div class="svg-caption">
-          <span>Figure 2.1 — Live Wave Progress Bar (v6.8.17)</span>
-          <span>0 of 5 Chartered Wave Rows Merged</span>
+          <span>Figure 2.1 — Final Wave Progress Bar (v6.8.17)</span>
+          <span>5 of 5 Chartered Wave Rows Merged</span>
         </div>
         <svg viewBox="0 0 960 180" width="100%" height="auto" role="img" aria-label="Sprint Velocity Chart">
           <rect x="0" y="0" width="960" height="180" rx="10" fill="#0b1120" />
           <text x="30" y="45" fill="#38bdf8" font-size="13" font-weight="700">Sprint v6.8.17 Final Wave Progress (5/5 Merged · 0 In Review)</text>
           <rect x="30" y="70" width="900" height="32" rx="8" fill="#1e293b" />
-          <rect x="30" y="70" width="24" height="32" rx="8" fill="#22c55e" />
-          <text x="30" y="135" fill="#94a3b8" font-size="11.5">Last synced from LANE_QUEUE.md at 2026-12-21 21:04:49 UTC</text>
+          <rect x="30" y="70" width="900" height="32" rx="8" fill="#22c55e" />
+          <text x="30" y="135" fill="#94a3b8" font-size="11.5">Locked 2026-12-21 — final state, superseding the mid-sprint LANE_QUEUE.md live sync</text>
         </svg>
       </div>
       <div class="table-wrap">
@@ -703,11 +703,11 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td><strong>b516d155</strong></td><td><code>Link-unfurl / URL-unwrap concatenates adjacent text</code></td><td>scheduled (#3775)</td><td><span class="badge badge-amber">Wave 1 W1-A (#3775 + #3609)</span></td></tr>
-            <tr><td><strong>W1-A</strong></td><td><code>#3774, #3546, #3775, #3609, #3782, #3760, #3757 / public/v6-shell.js, public/v6-interactive-choices.js, public/v6-uth-filter.js, matching test/v6-.test.js, test/helpers/v6-shell.js (W1-A-exclusive additive optional test stubs only), changelog.d/{3774,3546,3775,3609,3782,3760,3757}..md</code></td><td>TC-Lane-A (claude, #1895) — Dual-PRR (no server.js/style.css/session.js)</td><td><span class="badge badge-amber">STAGED (WAVE 1)</span></td></tr>
-            <tr><td><strong>W1-B</strong></td><td><code>#3771, #3769, #3770 / lib/tmux.js, lib/tmux-guard.js, lib/activity-observer.js, lib/sessions.js, scripts/clean-stale-test-tmux-sockets.sh, test/helpers/tmux-sandbox.js, test/api-medusa-session-wiring.test.js, test/tmux.test.js, test/sessions-liveness.test.js, test/activity-observer.test.js, changelog.d/{3771,3769,3770}..md</code></td><td>TC-Lane-B (codex, #1894) — Architect R-Gate + Dual-PRR</td><td><span class="badge badge-amber">STAGED (WAVE 1)</span></td></tr>
-            <tr><td><strong>W1-C</strong></td><td><code>#3759, #3758, #3679, #3721, #3677 / lib/native-sprint-tracker.js, lib/routes/sprint-wave-routes.js, public/sprint-wave-ui.js, public/session.js, public/style.css, public/sw.js, public/engine-failover-modal.js, public/secure-clipboard-ui.js, public/medusa-loops-ui.js, matching test/sprint-wave.test.js, test/v6-mobile-responsive-layout.test.js, test/session-.test.js, required P46 manifests .testament.toml and test/tiers.json, changelog.d/{3759,3758,3679,3721,3677}..md</code></td><td>TC-Lane-C (claude, #1892) — Dual-PRR (no v6-shell.js/server.js)</td><td><span class="badge badge-amber">STAGED (WAVE 1)</span></td></tr>
-            <tr><td><strong>W1-D</strong></td><td><code>#3779, #3773, #3777, #3776 (#3575 deferred to v6.8.18 #166) / scripts/release-doc-finalize.js, scripts/ci-complement.js, scripts/test-skip-audit.js, test/skip-ledger.json, test/ci-complement.test.js, test/release-prepare-script.test.js, test/release-notes-gate.test.js, test/projects.test.js, lib/dir-scanner.js, lib/dir-scanner-child.js, lib/projects.js, lib/startup-control-codex.js, data/engines/codex.json, test/startup-control-codex.test.js, test/startup-control.test.js, test/codex-modern-version-compat.test.js, test/codex-preflight.test.js, test/_codex-visible-pane-fixtures.js, test/engine-wake-profiles.test.js, docs/lane-ci-evidence.md, changelog.d/{3779,3773,3777,3776}..md</code></td><td>TC-Lane-D (claude, #1893) — Architect R-Gate + Dual-PRR (no sessions.js/tmux.js)</td><td><span class="badge badge-amber">STAGED (WAVE 1)</span></td></tr>
+            <tr><td><strong>b516d155</strong></td><td><code>Link-unfurl / URL-unwrap concatenates adjacent text</code></td><td>shipped (#3775 + #3609, PR #3785)</td><td><span class="badge badge-green">MERGED — 668a8cd8</span></td></tr>
+            <tr><td><strong>W1-A</strong></td><td><code>#3774, #3546, #3775, #3609, #3782, #3760, #3757 / public/v6-shell.js, public/v6-interactive-choices.js, public/v6-uth-filter.js, matching test/v6-.test.js, test/helpers/v6-shell.js (W1-A-exclusive additive optional test stubs only), changelog.d/{3774,3546,3775,3609,3782,3760,3757}..md</code></td><td>TC-Lane-A (claude, #1895) — Dual-PRR (no server.js/style.css/session.js)</td><td><span class="badge badge-green">MERGED — PR #3785 → 668a8cd8</span></td></tr>
+            <tr><td><strong>W1-B</strong></td><td><code>#3771, #3769, #3770 / lib/tmux.js, lib/tmux-guard.js, lib/activity-observer.js, lib/sessions.js, scripts/clean-stale-test-tmux-sockets.sh, test/helpers/tmux-sandbox.js, test/api-medusa-session-wiring.test.js, test/tmux.test.js, test/sessions-liveness.test.js, test/activity-observer.test.js, changelog.d/{3771,3769,3770}..md</code></td><td>TC-Lane-B (codex, #1894) — Architect R-Gate + Dual-PRR</td><td><span class="badge badge-green">MERGED — PR #3784 → 7a1c5e49</span></td></tr>
+            <tr><td><strong>W1-C</strong></td><td><code>#3759, #3758, #3679, #3721, #3677 / lib/native-sprint-tracker.js, lib/routes/sprint-wave-routes.js, public/sprint-wave-ui.js, public/session.js, public/style.css, public/sw.js, public/engine-failover-modal.js, public/secure-clipboard-ui.js, public/medusa-loops-ui.js, matching test/sprint-wave.test.js, test/v6-mobile-responsive-layout.test.js, test/session-.test.js, required P46 manifests .testament.toml and test/tiers.json, changelog.d/{3759,3758,3679,3721,3677}..md</code></td><td>TC-Lane-C (claude, #1892) — Dual-PRR (no v6-shell.js/server.js)</td><td><span class="badge badge-green">MERGED — PR #3783 → 6a26f66a</span></td></tr>
+            <tr><td><strong>W1-D</strong></td><td><code>#3779, #3773, #3777, #3776 (#3575 deferred to v6.8.18 #166) / scripts/release-doc-finalize.js, scripts/ci-complement.js, scripts/test-skip-audit.js, test/skip-ledger.json, test/ci-complement.test.js, test/release-prepare-script.test.js, test/release-notes-gate.test.js, test/projects.test.js, lib/dir-scanner.js, lib/dir-scanner-child.js, lib/projects.js, lib/startup-control-codex.js, data/engines/codex.json, test/startup-control-codex.test.js, test/startup-control.test.js, test/codex-modern-version-compat.test.js, test/codex-preflight.test.js, test/_codex-visible-pane-fixtures.js, test/engine-wake-profiles.test.js, docs/lane-ci-evidence.md, changelog.d/{3779,3773,3777,3776}..md</code></td><td>TC-Lane-D (claude, #1893) — Architect R-Gate + Dual-PRR (no sessions.js/tmux.js)</td><td><span class="badge badge-green">MERGED — PR #3786 → 3cbad8c6</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -724,13 +724,13 @@
       <div class="svg-wrap">
         <div class="svg-caption">
           <span>Figure 3.1 — Deliverables Breakdown by Wave State (v6.8.17)</span>
-          <span>Updated 2026-12-21 21:04:49 UTC</span>
+          <span>Locked 2026-12-21</span>
         </div>
         <svg viewBox="0 0 960 180" width="100%" height="auto" role="img" aria-label="Deliverables Status Chart">
           <rect x="0" y="0" width="960" height="180" rx="10" fill="#0b1120" />
-          <text x="30" y="50" fill="#22c55e" font-size="13" font-weight="700">Merged Cars: 0</text>
+          <text x="30" y="50" fill="#22c55e" font-size="13" font-weight="700">Merged Cars: 5</text>
           <text x="320" y="50" fill="#38bdf8" font-size="13" font-weight="700">In Review: 0</text>
-          <text x="610" y="50" fill="#f59e0b" font-size="13" font-weight="700">In Progress / Queued: 5</text>
+          <text x="610" y="50" fill="#f59e0b" font-size="13" font-weight="700">In Progress / Queued: 0</text>
           <text x="30" y="110" fill="#94a3b8" font-size="11.5">All deliverables are verified against exact signed file scopes and CI gates before merge.</text>
         </svg>
       </div>
@@ -745,11 +745,11 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td><strong>b516d155</strong></td><td><code>Link-unfurl / URL-unwrap concatenates adjacent text</code></td><td>scheduled (#3775)</td><td>Wave 1 W1-A (#3775 + #3609)</td></tr>
-            <tr><td><strong>W1-A</strong></td><td><code>#3774, #3546, #3775, #3609, #3782, #3760, #3757 / public/v6-shell.js, public/v6-interactive-choices.js, public/v6-uth-filter.js, matching test/v6-.test.js, test/helpers/v6-shell.js (W1-A-exclusive additive optional test stubs only), changelog.d/{3774,3546,3775,3609,3782,3760,3757}..md</code></td><td>TC-Lane-A (claude, #1895) — Dual-PRR (no server.js/style.css/session.js)</td><td>STAGED (WAVE 1)</td></tr>
-            <tr><td><strong>W1-B</strong></td><td><code>#3771, #3769, #3770 / lib/tmux.js, lib/tmux-guard.js, lib/activity-observer.js, lib/sessions.js, scripts/clean-stale-test-tmux-sockets.sh, test/helpers/tmux-sandbox.js, test/api-medusa-session-wiring.test.js, test/tmux.test.js, test/sessions-liveness.test.js, test/activity-observer.test.js, changelog.d/{3771,3769,3770}..md</code></td><td>TC-Lane-B (codex, #1894) — Architect R-Gate + Dual-PRR</td><td>STAGED (WAVE 1)</td></tr>
-            <tr><td><strong>W1-C</strong></td><td><code>#3759, #3758, #3679, #3721, #3677 / lib/native-sprint-tracker.js, lib/routes/sprint-wave-routes.js, public/sprint-wave-ui.js, public/session.js, public/style.css, public/sw.js, public/engine-failover-modal.js, public/secure-clipboard-ui.js, public/medusa-loops-ui.js, matching test/sprint-wave.test.js, test/v6-mobile-responsive-layout.test.js, test/session-.test.js, required P46 manifests .testament.toml and test/tiers.json, changelog.d/{3759,3758,3679,3721,3677}..md</code></td><td>TC-Lane-C (claude, #1892) — Dual-PRR (no v6-shell.js/server.js)</td><td>STAGED (WAVE 1)</td></tr>
-            <tr><td><strong>W1-D</strong></td><td><code>#3779, #3773, #3777, #3776 (#3575 deferred to v6.8.18 #166) / scripts/release-doc-finalize.js, scripts/ci-complement.js, scripts/test-skip-audit.js, test/skip-ledger.json, test/ci-complement.test.js, test/release-prepare-script.test.js, test/release-notes-gate.test.js, test/projects.test.js, lib/dir-scanner.js, lib/dir-scanner-child.js, lib/projects.js, lib/startup-control-codex.js, data/engines/codex.json, test/startup-control-codex.test.js, test/startup-control.test.js, test/codex-modern-version-compat.test.js, test/codex-preflight.test.js, test/_codex-visible-pane-fixtures.js, test/engine-wake-profiles.test.js, docs/lane-ci-evidence.md, changelog.d/{3779,3773,3777,3776}..md</code></td><td>TC-Lane-D (claude, #1893) — Architect R-Gate + Dual-PRR (no sessions.js/tmux.js)</td><td>STAGED (WAVE 1)</td></tr>
+            <tr><td><strong>b516d155</strong></td><td><code>Link-unfurl / URL-unwrap concatenates adjacent text</code></td><td>shipped (#3775 + #3609, PR #3785)</td><td>MERGED — 668a8cd8</td></tr>
+            <tr><td><strong>W1-A</strong></td><td><code>#3774, #3546, #3775, #3609, #3782, #3760, #3757 / public/v6-shell.js, public/v6-interactive-choices.js, public/v6-uth-filter.js, matching test/v6-.test.js, test/helpers/v6-shell.js (W1-A-exclusive additive optional test stubs only), changelog.d/{3774,3546,3775,3609,3782,3760,3757}..md</code></td><td>TC-Lane-A (claude, #1895) — Dual-PRR (no server.js/style.css/session.js)</td><td>MERGED — PR #3785 → 668a8cd8</td></tr>
+            <tr><td><strong>W1-B</strong></td><td><code>#3771, #3769, #3770 / lib/tmux.js, lib/tmux-guard.js, lib/activity-observer.js, lib/sessions.js, scripts/clean-stale-test-tmux-sockets.sh, test/helpers/tmux-sandbox.js, test/api-medusa-session-wiring.test.js, test/tmux.test.js, test/sessions-liveness.test.js, test/activity-observer.test.js, changelog.d/{3771,3769,3770}..md</code></td><td>TC-Lane-B (codex, #1894) — Architect R-Gate + Dual-PRR</td><td>MERGED — PR #3784 → 7a1c5e49</td></tr>
+            <tr><td><strong>W1-C</strong></td><td><code>#3759, #3758, #3679, #3721, #3677 / lib/native-sprint-tracker.js, lib/routes/sprint-wave-routes.js, public/sprint-wave-ui.js, public/session.js, public/style.css, public/sw.js, public/engine-failover-modal.js, public/secure-clipboard-ui.js, public/medusa-loops-ui.js, matching test/sprint-wave.test.js, test/v6-mobile-responsive-layout.test.js, test/session-.test.js, required P46 manifests .testament.toml and test/tiers.json, changelog.d/{3759,3758,3679,3721,3677}..md</code></td><td>TC-Lane-C (claude, #1892) — Dual-PRR (no v6-shell.js/server.js)</td><td>MERGED — PR #3783 → 6a26f66a</td></tr>
+            <tr><td><strong>W1-D</strong></td><td><code>#3779, #3773, #3777, #3776 (#3575 deferred to v6.8.18 #166) / scripts/release-doc-finalize.js, scripts/ci-complement.js, scripts/test-skip-audit.js, test/skip-ledger.json, test/ci-complement.test.js, test/release-prepare-script.test.js, test/release-notes-gate.test.js, test/projects.test.js, lib/dir-scanner.js, lib/dir-scanner-child.js, lib/projects.js, lib/startup-control-codex.js, data/engines/codex.json, test/startup-control-codex.test.js, test/startup-control.test.js, test/codex-modern-version-compat.test.js, test/codex-preflight.test.js, test/_codex-visible-pane-fixtures.js, test/engine-wake-profiles.test.js, docs/lane-ci-evidence.md, changelog.d/{3779,3773,3777,3776}..md</code></td><td>TC-Lane-D (claude, #1893) — Architect R-Gate + Dual-PRR (no sessions.js/tmux.js)</td><td>MERGED — PR #3786 → 3cbad8c6</td></tr>
           </tbody>
         </table>
       </div>
