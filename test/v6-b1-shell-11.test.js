@@ -985,6 +985,14 @@ describe('#3415: wrapped URL/Markdown-link stitching across blockquote bars, ind
     assert.equal(out.turns[1].text, 'short line one.\nshort line two.', 'joined as two lines of the SAME reply, never glued into one run-on sentence');
   });
 
+  // #3775: a COMPLETE bare-origin URL (no path at all) is never a
+  // wrap-in-progress either, same treatment as the known-extension case
+  // above -- it never even forces the merge in the first place.
+  it('a complete bare-origin URL is never glued to unrelated prose on the next line', () => {
+    const out = extract(['❯ go', 'Staging preview: https://stage.casajirafapv.com', 'Audit unavailable.']);
+    assert.equal(out.turns[1].text, 'Staging preview: https://stage.casajirafapv.com\nAudit unavailable.');
+  });
+
   describe('lineMarkup / messageMarkup: backticked labels and duplicate bare URLs', () => {
     it('strips surrounding backticks from a Markdown link label, rendering clean text', () => {
       const html = G.tcV6MessageMarkup('[`read the docs`](https://example.com/docs)', {}, {});

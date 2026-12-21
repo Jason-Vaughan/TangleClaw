@@ -4825,6 +4825,58 @@
     // an already-open URL/link -- an ordinary blockquote line elsewhere is
     // never touched by this.
     const BLOCKQUOTE_CONTINUATION_RE = /^(?:[│┃]|>)\s*/;
+    // #3775: a bare origin -- scheme://host[:port] with no path at all --
+    // is never a wrap-in-progress; a real column wrap cuts mid-path/mid-
+    // word, it never lands exactly at the end of the host. The host must
+    // itself end in a real TLD (`\.[a-z]{2,}`) -- otherwise a line wrapped
+    // mid-hostname, before its TLD even finished ("https://github" cut
+    // right before ".com"), would wrongly read as already complete (#3291).
+    const URL_BARE_ORIGIN = /^(?:https?|file):\/\/[^/\s]+\.[a-z]{2,}(?::\d+)?$/i;
+    // #3609: a URL ending in one of these already-complete file extensions
+    // is also never a wrap-in-progress, however long the line holding it
+    // happened to be (#3609's own repro is 85 chars, well over
+    // WRAP_WIDTH_THRESHOLD, so the length-based merge trigger alone cannot
+    // be the only thing checked here).
+    const URL_COMPLETE_EXTENSION = /\.(?:html?|md|pdf|json|txt|png|jpe?g|webp|gif|svg|ya?ml|ts|js)$/i;
+    // #3775 (extensionless paths, PRR round 1): a URL ending in one of these
+    // mid-token delimiters is plausibly still being typed/wrapped -- "/foo/",
+    // "page-", "q?", "a=", "a&", "100%", "host:" -- so it alone is still
+    // enough to force a SHORT line's merge, same as before.
+    const URL_TRAILING_DELIMITER = /[/\-_?=&%:]$/;
+    // #3775 continued: the SAME signal from the other side -- the next line
+    // itself opening with a query-string/path/fragment continuation
+    // character ("&token=...", "?x=...", "/files", "#section") is equally
+    // good evidence this is still one URL being stitched back together, even
+    // when `prev`'s own trailing character alone doesn't say so (a real pane
+    // read confirmed this: a wrapped query string's OWN later segment can
+    // start with `&`/`%` while the line before it happens to have ended
+    // mid-word on an ordinary character). A URL ending in an ordinary word
+    // character with no recognized extension, no bare origin, AND a next
+    // line that looks like ordinary prose rather than either of the above
+    // ("https://example.com/dashboard" + "more.html for details.") is
+    // neither obviously complete NOR obviously mid-token; a real column
+    // wrap essentially never lands exactly on a finished word with
+    // ordinary prose right after, so THAT combination is no longer
+    // force-merged just for being short -- but none of this ever touches
+    // the LENGTH-based trigger (`replyLineLen >= WRAP_WIDTH_THRESHOLD`),
+    // which #3355's own tests still rely on defaulting to glue for a long
+    // line with no other signal.
+    const URL_CONTINUATION_START = /^[/:?&=%#]/;
+    // #3291: a matched URL with no "." anywhere after its scheme hasn't
+    // reached a TLD at all yet ("https://github") -- unambiguously still
+    // being typed, regardless of how its own continuation line begins (a
+    // bare "." continuing the hostname is not itself one of the
+    // punctuation-looking continuation starts above, but the host
+    // fragment before it is already proof enough on its own).
+    const urlMissingHostDot = (urlMatch) => !/\./.test(urlMatch);
+    /**
+     * Whether a trailing URL match (from {@link TRAILING_OPEN_URL}) ends
+     * cleanly -- a bare origin or a recognized file extension -- and is
+     * therefore complete, never a wrap-in-progress (#3775/#3609).
+     * @param {string} urlMatch - The matched trailing substring, scheme onward.
+     * @returns {boolean}
+     */
+    const urlLooksComplete = (urlMatch) => URL_BARE_ORIGIN.test(urlMatch) || URL_COMPLETE_EXTENSION.test(urlMatch);
     let replyLineLen = 0;
     let inFence = false;
     // `hasBullet` (Ruling A864): the bullet-stripping call site below strips
@@ -4836,13 +4888,43 @@
       const isFenceDelim = FENCE_DELIM.test(txt);
       const startsNewBlock = !inFence && (hasBullet || isFenceDelim || NEW_REPLY_BLOCK.test(txt) || QUESTION_PREFIX.test(txt));
       const prevSoFar = reply.length > 0 ? reply[reply.length - 1] : null;
+      const prevTrailingUrlMatch = prevSoFar != null ? TRAILING_OPEN_URL.exec(prevSoFar) : null;
+      const prevTrailingMdLinkOpen = prevSoFar != null && TRAILING_OPEN_MD_LINK.test(prevSoFar);
+      // #3775/#3609: a URL ending cleanly at a bare origin or a recognized
+      // file extension is complete -- never a wrap-in-progress -- so the
+      // next line is always a new line of its own, however long `prev` is.
+      // An unclosed Markdown link is never "complete" regardless of how its
+      // own URL ends -- the syntax itself demands a continuation.
+      // #3775 PRR round 3: "complete" is still overridden when the VERY
+      // NEXT line itself opens with a genuine continuation character
+      // (URL_CONTINUATION_START, port `:` included) -- a bare origin can be
+      // wrapped right before its own port ("https://example.com" then
+      // ":8443/path"), and an extension-ending URL right before its own
+      // query string ("...file.html" then "?download=1"); both are still
+      // the SAME url, not separate content, whatever `urlLooksComplete`
+      // alone would have concluded. Ordinary prose never starts this way,
+      // so the existing #3775/#3609 "never merges with prose" cases are
+      // unaffected either way.
+      const prevUrlComplete = !prevTrailingMdLinkOpen && prevTrailingUrlMatch != null
+        && urlLooksComplete(prevTrailingUrlMatch[0]) && !URL_CONTINUATION_START.test(txt);
+      // #3775 (extensionless paths): among candidates for the SHORT-line
+      // force-trigger below, a URL still forces the merge when IT looks
+      // mid-token (ends in one of URL_TRAILING_DELIMITER) OR the next line
+      // ITSELF looks like a continuation (opens with one of
+      // URL_CONTINUATION_START) -- either side can carry the signal. An
+      // ordinary finished word followed by ordinary prose, with neither
+      // signal present, no longer force-merges just for being short.
+      const prevUrlForceEligible = prevTrailingUrlMatch != null
+        && (URL_TRAILING_DELIMITER.test(prevTrailingUrlMatch[0]) || URL_CONTINUATION_START.test(txt)
+          || urlMissingHostDot(prevTrailingUrlMatch[0]));
       // #3415: a wrapped URL or Markdown link can wrap across SHORT lines
       // too — a 63-space-indented pane, or a line broken right after a
       // hyphen/slash/query separator — so `prev` already ending mid-URL/
       // mid-link is its OWN reason to merge, independent of the ordinary
       // `WRAP_WIDTH_THRESHOLD` floor every other continuation still needs.
-      const prevOpenUrlOrLink = prevSoFar != null && (TRAILING_OPEN_URL.test(prevSoFar) || TRAILING_OPEN_MD_LINK.test(prevSoFar));
-      const mergeIntoLast = !inFence && !startsNewBlock && reply.length > 0 && (replyLineLen >= WRAP_WIDTH_THRESHOLD || prevOpenUrlOrLink);
+      const prevOpenUrlOrLink = !prevUrlComplete && (prevUrlForceEligible || prevTrailingMdLinkOpen);
+      const mergeIntoLast = !inFence && !startsNewBlock && reply.length > 0 && !prevUrlComplete
+        && (replyLineLen >= WRAP_WIDTH_THRESHOLD || prevOpenUrlOrLink);
       if (mergeIntoLast) {
         const prev = reply[reply.length - 1];
         // #3415: a terminal-wrapped blockquote/box-drawing continuation bar
@@ -4856,13 +4938,27 @@
         // already end a sentence/clause (it would otherwise read as "the
         // URL continues" even after a `.`/`?`/`)`), `txt` does NOT open
         // with punctuation that starts something new (`(`, `{`, `[`, a
-        // quote), and this is not a COMPLETE GitHub PR/Issue URL whose
-        // continuation starts with ordinary prose rather than more path
-        // (`/`), a fragment (`#`) or a query string (`?`).
-        const gluePrev = (TRAILING_OPEN_URL.test(prev) || TRAILING_OPEN_MD_LINK.test(prev))
+        // quote), and EITHER side still carries a genuine continuation
+        // signal (#3775 PRR round 2, generalizing what was previously only
+        // a GitHub PR/Issue-specific exception to every URL with a path):
+        // `prev` itself ends mid-token (one of URL_TRAILING_DELIMITER --
+        // this alone is enough, since it means the URL is provably still
+        // open regardless of what follows), OR `txt` opens with `/`, `#`,
+        // `?`, `=`, `&` or `%` (a real path/fragment/query continuation of
+        // THIS url, even when prose follows later on the same line, e.g.
+        // "/files for the diff."). A long line ending in an ORDINARY word
+        // with ordinary prose after it ("...xyz-abc" + "more.html for
+        // details.") is forced into `mergeIntoLast` by length alone, but
+        // was never genuine evidence the URL itself continues — that merge
+        // still happens (one reply line), just with a SPACE instead of a
+        // corrupting zero-space glue.
+        const mdLinkOpen = TRAILING_OPEN_MD_LINK.test(prev);
+        const prevUrlLooksOpen = prevTrailingUrlMatch != null
+          && (URL_TRAILING_DELIMITER.test(prevTrailingUrlMatch[0]) || urlMissingHostDot(prevTrailingUrlMatch[0]));
+        const gluePrev = (prevTrailingUrlMatch != null || mdLinkOpen)
           && !/[.,;:!?)\]]$/.test(prev)
           && !/^[({["']/.test(glueTxt)
-          && !(/(?:github\.com\/[^/\s]+\/[^/\s]+\/(?:pull|issues)\/\d+)$/i.test(prev) && !/^[/#?]/.test(glueTxt));
+          && (mdLinkOpen || prevUrlLooksOpen || URL_CONTINUATION_START.test(glueTxt));
         reply[reply.length - 1] = gluePrev ? `${prev}${glueTxt}` : `${prev} ${glueTxt}`;
       } else reply.push(txt);
       replyLineLen = txt.length;
@@ -5584,6 +5680,24 @@
     if (typeof hostname !== 'string' || !hostname) return false;
     const h = hostname.toLowerCase().replace(/\.+$/, '');
     return UNFURL_ALLOWLISTED_HOSTS.some((base) => h === base || h.endsWith(`.${base}`));
+  }
+
+  /**
+   * Whether `href` points at this exact running origin's own root page
+   * (#3757) — scheme, host and port all equal `win.location`'s own, with
+   * nothing past the root path. There is nothing to preview in the app's
+   * own home page, and fetching it FROM ITSELF only loops back to itself
+   * on every retry (a self-published link to real CONTENT elsewhere on
+   * this origin, e.g. a `/plans/...` page, is unaffected — this only ever
+   * matches the bare origin itself).
+   * @param {string} href
+   * @param {{location?: {origin?: string}}|null} win
+   * @returns {boolean}
+   */
+  function isSelfOriginRootLink(href, win) {
+    const origin = win && win.location && typeof win.location.origin === 'string' ? win.location.origin : null;
+    if (!origin || typeof href !== 'string') return false;
+    return href === origin || href === `${origin}/`;
   }
 
   /**
@@ -6505,29 +6619,85 @@
     return turns.slice(i + 1).filter((t) => t && t.role === 'assistant' && t.thought !== true).map((t) => String(t.text || '')).join('\n');
   }
 
-  /** A CLI folder-trust prompt (#3105). */
-  const CLI_GATE_TRUST = /trust the files in this folder|trust this folder|trust this directory/i;
-  /** A CLI tool/bash permission prompt (#3105). */
-  const CLI_GATE_PERMISSION = /Do you want to (?:proceed|make this edit|run this command|allow)|Allow (?:once|always|this)|Run command\?|Apply changes\?|\((?:y\/n|Y\/n|y\/N|yes\/no)\)\s*$/i;
+  /**
+   * A CLI folder-trust prompt (#3105/#3546 PRR round 1) — anchored to the
+   * whole trimmed line (plus an optional trailing `?`), not a substring:
+   * real CLI chrome is always exactly this phrase on its own line, never
+   * embedded mid-sentence the way conversational prose can ask the same
+   * thing ("Should we trust the files in this folder or review them
+   * first?").
+   */
+  const CLI_GATE_TRUST = /^(?:do you trust|trust) the files in this folder\??\s*$|^trust this (?:folder|directory)\??\s*$/i;
+  /**
+   * A CLI tool/bash permission prompt, spelled out as a bare phrase
+   * (#3105/#3774/#3546) — anchored to the WHOLE trimmed line (plus an
+   * optional trailing `?`), not a substring: a real CLI prompt is always
+   * exactly one of these phrases on its own line, never embedded
+   * mid-sentence the way conversational prose asking the same question is
+   * ("How do you want to proceed on (1) ...?", "### How Do You Want to
+   * Proceed?"). Ambiguous with ordinary prose on its own — needs real
+   * selector chrome nearby to count (see {@link extractCliGates}'s own
+   * `corroborated` check).
+   */
+  const CLI_GATE_PERMISSION_PHRASE = /^(?:Do you want to (?:proceed|make this edit|run this command|allow)|Allow (?:once|always|this)|Run command|Apply changes)\??\s*$/i;
+  /**
+   * The `(y/n)` suffix form of a permission prompt (#3546 PRR round 2) —
+   * kept separate from {@link CLI_GATE_PERMISSION_PHRASE}: this structured,
+   * end-anchored shape is its OWN corroborating chrome (ordinary prose
+   * essentially never ends a sentence in "(y/n)"), so a standalone inline
+   * prompt like "Apply this diff? (y/n)" detects on its own, with no
+   * separate selector line required.
+   */
+  const CLI_GATE_PERMISSION_YN_SUFFIX = /\((?:y\/n|Y\/n|y\/N|yes\/no)\)\s*$/i;
   /** A numbered CLI selector menu, its first option (#3105). */
   const CLI_GATE_SELECTOR = /[❯›>●]\s*1\.\s+(?:Yes|Allow|Proceed)/;
+  /** How many of the pane's own most recent non-blank lines a CLI gate must appear within (#3774) — a real gate is always near the live bottom; the same words ten turns back in scrollback never are. */
+  const CLI_GATE_SCAN_LINES = 6;
+  /** How many lines of {@link CLI_GATE_SCAN_LINES}'s window may separate a trust/permission phrase from its own corroborating selector chrome (#3546 PRR round 1). */
+  const CLI_GATE_CORROBORATION_SPAN = 2;
 
   /**
    * A CLI-level gate waiting on the operator (#3105): folder-trust, a
    * tool/bash permission prompt, or a numbered CLI selector menu, detected
-   * in the pane's most recent raw lines (nearest first).
+   * within the pane's most recent non-blank raw lines (nearest first;
+   * bounded by {@link CLI_GATE_SCAN_LINES} so a stale match buried above
+   * newer turns is never returned, #3774). A trust/permission PHRASE also
+   * needs real selector chrome close by (#3546 PRR round 1) — the bare
+   * words alone are indistinguishable from an assistant's own prose asking
+   * the identical question. A standalone `(y/n)` suffix is its own
+   * corroboration instead (#3546 PRR round 2) — that structured shape is
+   * not something ordinary prose ends a sentence with. A genuine dialog is
+   * never a numbered menu's
+   * OWN first option, but that doesn't need the phrase to detect it
+   * either, since {@link CLI_GATE_SELECTOR} already does on its own.
    * @param {string[]|null} lines - Recent raw pane lines, noise included.
+   * @param {boolean} [atRest] - The session's own status poll affirmatively
+   *   confirming the engine is idle at its normal composer (#3774 PRR round
+   *   1, `isSessionStatusAtRest`) — a dialog/menu/permission prompt always
+   *   reads `idle: false` from that same poll (traced against
+   *   `lib/medusa-wake.js#assessSessionIdle`: every dialog/menu shape it
+   *   recognizes answers `no-prompt`/`waiting-operator-prompt`/a busy
+   *   reason, never an at-rest one), so a confirmed-at-rest session can
+   *   never genuinely be showing one — any text match is certainly stale.
    * @returns {{kind: 'trust'|'permission'|'selector', text: string, options: Array<{key: string, label: string}>}|null}
    */
-  function extractCliGates(lines) {
+  function extractCliGates(lines, atRest) {
+    if (atRest) return null;
     const list = Array.isArray(lines) ? lines : [];
-    for (let i = list.length - 1; i >= 0; i--) {
+    const recent = [];
+    for (let i = list.length - 1; i >= 0 && recent.length < CLI_GATE_SCAN_LINES; i--) {
       const line = String(list[i] || '').trim();
-      if (!line) continue;
-      if (CLI_GATE_TRUST.test(line)) {
+      if (line) recent.push(line); // nearest first
+    }
+    const corroborated = (i) => recent.some((other, j) => j !== i
+      && Math.abs(j - i) <= CLI_GATE_CORROBORATION_SPAN && CLI_GATE_SELECTOR.test(other));
+    for (let i = 0; i < recent.length; i++) {
+      const line = recent[i];
+      if (CLI_GATE_TRUST.test(line) && corroborated(i)) {
         return { kind: 'trust', text: line, options: [{ key: 'y', label: 'y' }, { key: 'n', label: 'n' }] };
       }
-      if (CLI_GATE_PERMISSION.test(line)) {
+      if (CLI_GATE_PERMISSION_YN_SUFFIX.test(line)
+        || (CLI_GATE_PERMISSION_PHRASE.test(line) && corroborated(i))) {
         return {
           kind: 'permission', text: line,
           options: [{ key: '1', label: '1 / Allow' }, { key: '2', label: '2 / Always Allow' }, { key: '3', label: '3 / No' }]
@@ -6794,7 +6964,8 @@
       `<button type="button" class="v6-chat-gate-action" data-gate-key="${escapeHtml(o.key)}">${escapeHtml(o.label)}</button>`
     )).join('');
     return `<p class="v6-chat-gate-card"><span class="v6-chat-question-text">${escapeHtml(gate.text)}</span>
-      <span class="v6-chat-gate-actions">${chips}<button type="button" class="v6-chat-gate-hood">🔧 Under the Hood</button></span></p>`;
+      <span class="v6-chat-gate-actions">${chips}<button type="button" class="v6-chat-gate-hood">🔧 Under the Hood</button>
+      <button type="button" class="v6-chat-gate-dismiss" data-gate-text="${escapeHtml(gate.text)}" title="Dismiss this card — not a real CLI prompt" aria-label="Dismiss this gate card"><span aria-hidden="true">✕</span></button></span></p>`;
   }
 
   /**
@@ -6888,9 +7059,14 @@
       : (c.peek && Array.isArray(c.peek.lines) ? c.peek.lines : []);
     const fleet = fleetWaitingList(live && live.switchboard, Array.isArray(c.dismissedFleetTargets) ? c.dismissedFleetTargets : [])
       .map((f) => Object.assign({}, f, { name: medusaTargetDisplayName(f.target, knownProjects) }));
+    // #3774/#3546: dismissed by the gate's own text, same shape as the
+    // ToDo/question dismissals above — a cleared false positive never
+    // reappears unless the matched line itself changes.
+    const dismissedGates = new Set(Array.isArray(c.dismissedGates) ? c.dismissedGates : []);
+    const gate = extractCliGates(rawLines, Boolean(c.statusAtRest));
     return {
       direct: openQuestions(live, Array.isArray(c.dismissedQuestions) ? c.dismissedQuestions : []),
-      gate: extractCliGates(rawLines),
+      gate: gate && !dismissedGates.has(gate.text) ? gate : null,
       choice: extractMultiChoice(reply),
       todo,
       ai: openQueuedPrompts(c.queuedPrompts, c.pending, events, liveTurns),
@@ -8605,6 +8781,7 @@
       const dismissedQuestions = (extras && extras.dismissedQuestions) || [];
       const dismissedTodoItems = (extras && extras.dismissedTodoItems) || [];
       const dismissedFleetTargets = (extras && extras.dismissedFleetTargets) || [];
+      const dismissedGates = (extras && extras.dismissedGates) || [];
       const collapsedWaitingOn = (extras && extras.collapsedWaitingOn) || [];
       const knownProjects = (extras && extras.knownProjects) || [];
       const queuedPrompts = (extras && extras.queuedPrompts) || [];
@@ -8624,7 +8801,7 @@
       return conversationViewMarkup(Object.assign({}, v, {
         chat: Object.assign({}, v.chat, {
           draft, hoodOpen, hoodFullScreen, hoodInteractive, streamPinned, fleetArmed, sidebarCollapsed, activityElapsed, telemetry, rename,
-          dismissedQuestions, dismissedTodoItems, dismissedFleetTargets, collapsedWaitingOn, knownProjects,
+          dismissedQuestions, dismissedTodoItems, dismissedFleetTargets, dismissedGates, collapsedWaitingOn, knownProjects,
           queuedPrompts, pending, verbosity, autoPreview, hideHoodTraffic, usageSessions
         })
       }));
@@ -11250,7 +11427,18 @@
           });
         }
       }
-      const key = route && route.view ? JSON.stringify(route) : null;
+      // #3782: `tab`/`doc` name which workspace panel is open, not which
+      // project/conversation the route resolves to — excluded from this
+      // identity key the same way render()'s own `modeRouteKey` already
+      // excludes them (`loadWorkspacePanel`/`setWorkspaceLoader` already
+      // handle per-tab data loading independently). Without this, every
+      // tab click re-ran this project/conversation reload from scratch —
+      // including re-resolving the route's Designated Delegate — and a
+      // background member poll flipping someone to Working in between
+      // could make that fresh resolution pick a DIFFERENT member than the
+      // one already on screen, mid-click.
+      const { tab: _routeTabForKey, doc: _routeDocForKey, ...routeForKey } = route || {};
+      const key = route && route.view ? JSON.stringify(routeForKey) : null;
       if (key === lastRouteKey) return;
       if (key !== null) { loadUsage(); loadUsageProbe(); }
       const entering = lastRouteKey === null;
@@ -13096,6 +13284,11 @@
     // text — a per-item ✕ removes one, Clear dismisses every item shown
     // at once; the same still-latest reply keeps whichever stay dismissed.
     const dismissedTodoItems = new Map();
+    // #3774/#3546: each chat's CLI-gate-card dismissals, by the gate's own
+    // text — same shape and lifetime as {@link dismissedTodoItems}, so a
+    // false-positive gate card the operator clears (individually or via
+    // Clear all) stays cleared until the matched line itself changes.
+    const dismissedGates = new Map();
     // #3131: each chat's Fleet-Member dismissals, by the outstanding send's
     // `target::text` key — a new send to the same target clears it, same
     // shape as {@link dismissedTodoItems}. #3383: persisted, unlike
@@ -14770,6 +14963,12 @@
       doc.querySelectorAll('.v6-chat-unfurl-btn').forEach((btn) => {
         const url = btn.getAttribute('data-unfurl-url');
         if (!url || !(autoPreview || isAlwaysPreviewLink(url))) return;
+        // #3757: the app's own root page is never worth auto-unfurling —
+        // fetching it from itself always loops back to itself, so without
+        // this it retries forever on the backoff cadence below, each
+        // attempt a fresh UNFURL_FETCH_FAILED console error. Only the
+        // AUTOMATIC path is suppressed; a manual click (above) is unaffected.
+        if (isSelfOriginRootLink(url, win)) return;
         const unfurls = unfurlsNow();
         if (unfurls && Object.prototype.hasOwnProperty.call(unfurls, url)) return;
         const failure = unfurlFailures.get(url);
@@ -15050,8 +15249,16 @@
       const toggleUnderHoodBtn = doc.getElementById('v6ChatToggleUnderHood');
       if (toggleUnderHoodBtn) {
         toggleUnderHoodBtn.addEventListener('click', () => {
-          setUnderHoodOpen(!chatHoodOpen); // #3328
-          if (chatHoodOpen) rearmPeekPin(); // newly opened: start at the newest line, same as the Medusa badge/Waiting-On jump do.
+          const opening = !chatHoodOpen;
+          // #3760: this toggle lives in the docked header, visible on every
+          // workspace tab (dockChatHeader) — opening it while a data tab
+          // (Docs, Sprint, Roadmap) is active flipped the state of a pane
+          // sitting behind #v6ShellDetail's own `hidden`, with nothing
+          // visible to show for it. Switch to Chat first so the drawer it
+          // opens is the one actually on screen.
+          if (opening && workspaceMode !== 'chat') setWorkspaceMode('chat');
+          setUnderHoodOpen(opening); // #3328
+          if (opening) rearmPeekPin(); // newly opened: start at the newest line, same as the Medusa badge/Waiting-On jump do.
           render();
         });
       }
@@ -15226,6 +15433,29 @@
 
     /**
      * @param {string|null} key - A chat target.
+     * @returns {string[]} The CLI-gate card texts dismissed in that chat (#3774/#3546).
+     */
+    function dismissedGatesFor(key) {
+      return key != null && dismissedGates.has(key) ? dismissedGates.get(key).slice() : [];
+    }
+
+    /**
+     * Dismiss the CLI gate card currently shown in the chat on screen, by
+     * its own text (#3774/#3546), and redraw — a false positive the
+     * operator clears never returns unless the matched line itself changes.
+     * @param {string} text
+     */
+    function dismissGate(text) {
+      const key = chatTargetKey();
+      if (key == null || !text) return;
+      const set = dismissedGates.get(key) || [];
+      if (!set.includes(text)) set.push(text);
+      dismissedGates.set(key, set);
+      render();
+    }
+
+    /**
+     * @param {string|null} key - A chat target.
      * @returns {string[]} The Fleet-Member send keys dismissed in that chat (#3131).
      */
     function dismissedFleetFor(key) {
@@ -15268,6 +15498,21 @@
       if (set.has(sectionKey)) set.delete(sectionKey); else set.add(sectionKey);
       waitingOnCollapsed.set(key, [...set]);
       prefs.set('tc_v6_waiting_on_collapsed', Object.fromEntries(waitingOnCollapsed));
+    }
+
+    /**
+     * The CLI gate the chat on screen currently shows, if any (#3774/#3546)
+     * — the same freshly-recomputed value `waitingOnModel` would derive, so
+     * Clear all dismisses exactly what's visible at click time, never a
+     * possibly-stale render.
+     * @returns {ReturnType<typeof extractCliGates>}
+     */
+    function gateNow() {
+      const chat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
+      const live = chat && chat.live;
+      const rawLines = live && Array.isArray(live.rawLines) ? live.rawLines
+        : (chat && chat.peek && Array.isArray(chat.peek.lines) ? chat.peek.lines : []);
+      return extractCliGates(rawLines, Boolean(chat && chat.statusAtRest));
     }
 
     /**
@@ -15359,6 +15604,7 @@
         dismissedQuestions: dismissedFor(key),
         dismissedTodoItems: dismissedTodoFor(key),
         dismissedFleetTargets: dismissedFleetFor(key),
+        dismissedGates: dismissedGatesFor(key),
         queuedPrompts: chatQueues.get(key) || [],
         pending: pendingSends.filter((p) => p.key === key)
       }), view && view.events, liveTurns, [...projectRows.values()]);
@@ -15451,6 +15697,9 @@
         });
       });
       each('.v6-chat-gate-hood', (btn) => btn.addEventListener('click', openHood));
+      each('.v6-chat-gate-dismiss', (btn) => {
+        btn.addEventListener('click', () => dismissGate(btn.getAttribute('data-gate-text')));
+      });
       each('.v6-chat-choice-option', (btn) => {
         btn.addEventListener('click', () => {
           const key = btn.getAttribute('data-choice-key');
@@ -15488,6 +15737,8 @@
           dismissQuestions(questionsNow());
           dismissTodoItems(todoNow());
           dismissFleetTargets(fleetNow());
+          const gate = gateNow();
+          if (gate) dismissGate(gate.text);
           const key = chatTargetKey();
           if (key != null) chatQueues.set(key, []);
           render();
@@ -16587,6 +16838,7 @@
             sidebarCollapsed, activityElapsed, telemetry, dismissedQuestions: dismissedFor(chatTargetKey()),
             dismissedTodoItems: dismissedTodoFor(chatTargetKey()),
             dismissedFleetTargets: dismissedFleetFor(chatTargetKey()),
+            dismissedGates: dismissedGatesFor(chatTargetKey()),
             collapsedWaitingOn: collapsedWaitingOnFor(chatTargetKey()),
             knownProjects: [...projectRows.values()],
             queuedPrompts: chatQueues.get(chatTargetKey()) || [],
@@ -17583,6 +17835,7 @@
   global.tcV6ChatPaneResizerMarkup = chatPaneResizerMarkup;
   global.tcV6PruneStaleChatDrafts = pruneStaleChatDrafts;
   global.tcV6IsAlwaysPreviewLink = isAlwaysPreviewLink;
+  global.tcV6IsSelfOriginRootLink = isSelfOriginRootLink;
   global.tcV6UsageProbeRowMarkup = usageProbeRowMarkup;
   global.tcV6UsageProbeFootnote = usageProbeFootnote;
   global.tcV6UsageProbeMarkup = usageProbeMarkup;

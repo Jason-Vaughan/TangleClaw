@@ -776,7 +776,7 @@ describe('Force Send (#3082 item 3, Ruling A757)', () => {
   });
 
   it('a CLI gate in the live pane tail surfaces in Waiting on: YOU through the real liveView wiring (#3105, PRR-A R1 C1)', async () => {
-    const o = { ask: true, pane: ['Do you want to proceed?'] };
+    const o = { ask: true, pane: ['❯ 1. Allow', 'Do you want to proceed?'] };
     const m = mountForce(o);
     await m.settle();
     await m.timers[m.timers.length - 1]();

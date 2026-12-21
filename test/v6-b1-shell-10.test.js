@@ -338,6 +338,41 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
     assert.deepEqual(calls, ['https://blog.example/post']);
   });
 
+  it('isSelfOriginRootLink matches only the exact running origin, root path, nothing else (#3757)', () => {
+    const win = { location: { origin: 'https://cursatory.tail123678.ts.net:8443' } };
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://cursatory.tail123678.ts.net:8443', win), true);
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://cursatory.tail123678.ts.net:8443/', win), true, 'a trailing slash is still the bare root');
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://cursatory.tail123678.ts.net:8443/plans/x.md', win), false, 'real content on the same origin is unaffected');
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://a-different-host.ts.net:8443', win), false, 'a different host, even allowlisted, is never "self"');
+    assert.equal(G.tcV6IsSelfOriginRootLink('not a url', win), false);
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://cursatory.tail123678.ts.net:8443', null), false, 'no window to compare against -- never matches');
+  });
+
+  it('#3757: wireRichPreviews never auto-fetches a link to the app\'s own running origin, though a different allowlisted host still does', () => {
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    root.id = 'v6ShellRoot';
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const calls = [];
+    const fakeButton = (url) => ({ getAttribute: (n) => (n === 'data-unfurl-url' ? url : null), addEventListener() {} });
+    let buttons = [];
+    const realQSA = doc.body.querySelectorAll.bind(doc.body);
+    doc.querySelectorAll = (sel) => (sel === '.v6-chat-unfurl-btn' ? buttons : realQSA(sel));
+    doc.querySelector = (sel) => doc.body.querySelector(sel);
+    const storage = makeStorage();
+    const selfOrigin = 'https://cursatory.tail123678.ts.net:8443';
+    const win = makeFakeWindow('#/projects/x', selfOrigin);
+    const shell = G.tcCreateV6Shell(doc, { root, window: win, storage, onUnfurlLink: (url) => calls.push(url) });
+    buttons = [fakeButton(selfOrigin)];
+    shell.setDetail({ kind: 'conversation', view: { project: { id: 1, name: 'P' }, sessionId: 2, events: [],
+      chat: { status: 'active', members: [], live: { turns: [] } } } });
+    assert.deepEqual(calls, [], 'the self-origin root link is never auto-fetched, even though it is on the allowlisted ts.net host');
+    buttons = [fakeButton(`${selfOrigin}/plans/x.md`)];
+    shell.setLive({ live: { turns: [] } });
+    assert.deepEqual(calls, [`${selfOrigin}/plans/x.md`], 'real content at that same origin is unaffected');
+  });
+
   it('#3657: draws internal /plans and /api links and API endpoints as plain links with no Preview button, so nothing ever asks to unfurl them', () => {
     const G = loadV6Shell();
     const skipped = [

@@ -11,22 +11,77 @@ describe('the unified 3-category Waiting-on panel (#3105)', () => {
   const G = loadV6Shell();
 
   describe('tcV6ExtractCliGates', () => {
-    it('detects a folder-trust prompt, nearest line first', () => {
-      const out = G.tcV6ExtractCliGates(['some earlier output', 'Do you trust the files in this folder?']);
+    // Corroborating selector line placed BEFORE the phrase in each fixture
+    // (i.e. nearer-first scan order reaches the phrase first): the scan
+    // returns on the FIRST match it reaches, so a selector line AFTER the
+    // phrase would be hit on its own, independently, before the loop ever
+    // reaches the phrase — these fixtures exercise the corroboration check
+    // itself, not the (also-real, independently-sufficient) selector path.
+    it('detects a folder-trust prompt, corroborated by a selector line nearby', () => {
+      const out = G.tcV6ExtractCliGates(['❯ 1. Yes, proceed', 'Do you trust the files in this folder?']);
       assert.deepEqual([out.kind, out.text], ['trust', 'Do you trust the files in this folder?']);
       assert.deepEqual(plain(out.options.map((o) => o.key)), ['y', 'n']);
     });
 
-    it('detects a tool/bash permission prompt and a (y/n)-style line', () => {
-      assert.equal(G.tcV6ExtractCliGates(['Do you want to proceed?']).kind, 'permission');
-      assert.equal(G.tcV6ExtractCliGates(['Run command?']).kind, 'permission');
-      assert.equal(G.tcV6ExtractCliGates(['Apply this diff? (y/n)']).kind, 'permission');
-      assert.deepEqual(plain(G.tcV6ExtractCliGates(['Allow once?']).options.map((o) => o.key)), ['1', '2', '3']);
+    it('detects a tool/bash permission phrase, corroborated by a selector line nearby', () => {
+      assert.equal(G.tcV6ExtractCliGates(['❯ 1. Yes', 'Do you want to proceed?']).kind, 'permission');
+      assert.equal(G.tcV6ExtractCliGates(['❯ 1. Allow', 'Run command?']).kind, 'permission');
+      assert.deepEqual(plain(G.tcV6ExtractCliGates(['❯ 1. Allow', 'Allow once?']).options.map((o) => o.key)), ['1', '2', '3']);
+    });
+
+    // #3546 PRR round 2: a standalone `(y/n)` suffix is its OWN
+    // corroborating chrome — that structured shape is not something
+    // ordinary prose ends a sentence with, unlike the bare phrases above —
+    // so it detects with no separate selector line anywhere nearby.
+    it('detects a standalone inline (y/n) permission prompt with no selector line at all', () => {
+      const out = G.tcV6ExtractCliGates(['Apply this diff? (y/n)']);
+      assert.equal(out.kind, 'permission');
+      assert.deepEqual(plain(out.options.map((o) => o.key)), ['1', '2', '3']);
+      assert.equal(G.tcV6ExtractCliGates(['Run command? (yes/no)']).kind, 'permission');
     });
 
     it('detects a numbered CLI selector menu by its first option', () => {
       const out = G.tcV6ExtractCliGates(['❯ 1. Yes, allow', '  2. No']);
       assert.equal(out.kind, 'selector');
+    });
+
+    // #3774/#3546: `CLI_GATE_PERMISSION`/`CLI_GATE_TRUST` are anchored to
+    // the whole trimmed line, never a substring, so ordinary prose that
+    // merely CONTAINS one of these phrases mid-sentence never matches —
+    // only an exact match (plus an optional trailing "?") on its own line
+    // does, the same as a real CLI dialog actually renders it.
+    it('never matches ordinary prose that merely CONTAINS a trust/permission phrase mid-sentence', () => {
+      assert.equal(G.tcV6ExtractCliGates(['How do you want to proceed on (1) the branch name, (2) the PR title?']), null);
+      assert.equal(G.tcV6ExtractCliGates(['### How Do You Want to Proceed?']), null);
+      assert.equal(G.tcV6ExtractCliGates(['Should we trust the files in this folder or review them first?']), null);
+    });
+
+    // #3546 PRR round 1: an exact-phrase match alone is STILL not enough —
+    // a real CLI dialog always draws its own numbered selector chrome close
+    // by; without it, the bare words are indistinguishable from an
+    // assistant's own prose asking the identical question.
+    it('a bare trust/permission phrase with no corroborating CLI selector chrome anywhere nearby is never a gate', () => {
+      assert.equal(G.tcV6ExtractCliGates(['Do you want to proceed?']), null);
+      assert.equal(G.tcV6ExtractCliGates(['Do you trust the files in this folder?']), null);
+      assert.equal(G.tcV6ExtractCliGates(['⏺ The branch is clean.', 'Do you want to proceed?', '', 'Should I push it?']), null);
+    });
+
+    // #3774 PRR round 1: `atRest` (the session status poll's own
+    // `isSessionStatusAtRest`) is a stronger, independent signal — a
+    // genuine dialog/menu always reads `idle: false` from that SAME poll
+    // (assessSessionIdle never classifies one as an at-rest reason), so a
+    // confirmed-at-rest session can never genuinely be showing one,
+    // whatever the pane text still contains from before.
+    it('an otherwise fully corroborated gate is still suppressed once the session status poll confirms the engine is at rest', () => {
+      const lines = ['Do you want to proceed?', '❯ 1. Yes'];
+      assert.equal(G.tcV6ExtractCliGates(lines).kind, 'selector', 'sanity: genuinely a gate without the atRest signal');
+      assert.equal(G.tcV6ExtractCliGates(lines, true), null, 'atRest=true overrides any text match');
+    });
+
+    it('a permission phrase stuck 10+ lines back in scrollback, past newer turns, is never returned (#3774)', () => {
+      const old = ['Do you want to proceed?', '❯ 1. Yes'];
+      const newer = Array.from({ length: 10 }, (_, i) => `assistant turn ${i}`);
+      assert.equal(G.tcV6ExtractCliGates([...old, ...newer]), null, 'the matched line (and its corroborating selector) scrolled out of the recency window');
     });
 
     it('returns null with no gate line, and ignores blank lines while scanning backward', () => {
@@ -150,15 +205,25 @@ describe('the unified 3-category Waiting-on panel (#3105)', () => {
 
     it('merges a CLI gate, a multi-choice question and a direct question under one YOU (N) header', () => {
       const html = G.tcV6ConversationViewMarkup(v({
-        live: { turns: [{ role: 'assistant', text: 'Pick one:\n1. A\n2. B' }], rawLines: ['Do you want to proceed?'], questions: ['Also, is this urgent?'] }
+        live: { turns: [{ role: 'assistant', text: 'Pick one:\n1. A\n2. B' }], rawLines: ['❯ 1. Allow', 'Do you want to proceed?'], questions: ['Also, is this urgent?'] }
       }));
       assert.match(html, /YOU \(<span id="v6ChatWaitingOnYouCount">3<\/span>\)/);
       assert.match(html, /class="v6-chat-gate-card"><span class="v6-chat-question-text">Do you want to proceed\?/);
       assert.match(html, /<button type="button" class="v6-chat-gate-action" data-gate-key="1">1 \/ Allow<\/button>/);
+      assert.match(html, /<button type="button" class="v6-chat-gate-dismiss" data-gate-text="Do you want to proceed\?"/, '#3774: a dismiss affordance on the gate card itself');
       assert.match(html, /class="v6-chat-choice-card"><span class="v6-chat-question-text">Pick one:<\/span>/);
       assert.match(html, /data-choice-key="1"[^>]*>1<\/button>/);
       assert.match(html, /data-choice-key="other">5 \/ Other<\/button>/);
       assert.match(html, /Also, is this urgent\?/);
+    });
+
+    it('a dismissed gate never renders, by text, until the matched line itself changes (#3774/#3546)', () => {
+      const html = G.tcV6ConversationViewMarkup(v({
+        live: { turns: [], rawLines: ['❯ 1. Allow', 'Do you want to proceed?'] },
+        dismissedGates: ['Do you want to proceed?']
+      }));
+      assert.doesNotMatch(html, /v6-chat-gate-card/);
+      assert.match(html, /<div id="v6ChatWaitingOn" class="v6-waiting-on-panel">/, 'no has-items at all — the dismissed gate was the only thing waiting');
     });
 
     it('never repeats a second "Waiting on you:" label inside the YOU section (PRR-B R1 warning 1)', () => {

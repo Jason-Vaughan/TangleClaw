@@ -99,7 +99,7 @@ describe('CLI gate choices go to the pane as single raw keystrokes (#3626)', () 
       if (url === '/api/projects') return { projects: [{ id: 12, name: 'TC-Lane-PM', engine: { id: 'claude' } }] };
       if (url === '/api/sessions/TC-Lane-PM/status') return { active: true, sessionId: 1592 };
       if (/conversation\/events/.test(url)) return { events: [] };
-      if (/peek/.test(url)) return { lines: ['Do you want to proceed?'] };
+      if (/peek/.test(url)) return { lines: ['❯ 1. Allow', 'Do you want to proceed?'] };
       return null;
     };
     api.lastError = null;

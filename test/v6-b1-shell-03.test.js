@@ -753,6 +753,30 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     assert.equal(JSON.parse(m.storage.getItem('tc_v6_chat_under_hood_open')), false);
   });
 
+  // #3760: the toggle lives in the docked header (dockChatHeader), visible
+  // on every workspace tab -- clicking it while a data tab (Docs, Sprint,
+  // Roadmap) is active used to flip a pane sitting behind #v6ShellDetail's
+  // own `hidden`, with nothing visible to show for it.
+  it('clicking the Under the Hood toggle from a non-Chat workspace tab switches to Chat so the drawer is actually visible (#3760)', async () => {
+    const m = mountChat({ initialHash: '#/projects/tc-lane?tab=docs' });
+    await m.settle();
+    assert.match(m.root.innerHTML, /id="v6ShellDetail"[^>]* hidden/, 'starts on Docs -- the chat/detail pane is hidden');
+    assert.match(m.root.innerHTML, /id="v6WorkspaceMode-docs" class="v6-workspace-mode is-active"/);
+    m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click');
+    assert.doesNotMatch(m.root.innerHTML, /id="v6ShellDetail"[^>]* hidden/, 'switched to Chat -- the detail pane is now visible');
+    assert.match(m.root.innerHTML, /id="v6WorkspaceMode-chat" class="v6-workspace-mode is-active"/);
+    assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood"[^>]* open>/, 'the drawer the toggle opened is the one now on screen');
+  });
+
+  it('closing Under the Hood from elsewhere never force-switches to Chat -- there was nothing visible to close in the first place', async () => {
+    const m = mountChat({ initialHash: '#/projects/tc-lane?tab=docs' });
+    await m.settle();
+    m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click'); // opens, switches to Chat (above)
+    m.doc.getElementById('v6WorkspaceMode-docs').dispatch('click'); // operator navigates back to Docs
+    m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click'); // closes
+    assert.match(m.root.innerHTML, /id="v6WorkspaceMode-docs" class="v6-workspace-mode is-active"/, 'closing does not steal the tab back to Chat');
+  });
+
   // #3330: the header toggle's own busy badge and
   // tucked-count badge were only ever computed on a full render() — #3327's
   // own no-op fix makes that rare, so without this they could freeze for
@@ -1118,11 +1142,15 @@ describe('tcV6ExtractLiveTurns unwraps soft-wrapped terminal lines into flowing 
   // check for what actually follows — a GitHub PR/Issue URL followed by
   // unrelated prose (or a stray `(` from adjacent markdown) got glued
   // directly onto the URL (`pull/3354(-`) instead of starting a new word.
-  it('still glues an ordinary wrapped URL with no space when nothing suggests a sentence/path boundary (unchanged)', () => {
+  // #3775 PRR round 2: this is no longer GitHub-PR-specific — ANY complete-
+  // looking URL with a path followed by ordinary prose (no leading /#?=&%)
+  // gets a space, never a zero-space glue, even on a long line.
+  it('a long URL with a path, followed by ordinary prose, gets a space -- never a zero-space glue (#3775 PRR round 2)', () => {
     const prev = 'Open https://example.com/a/very/long-path-segment-xyz-abc';
     assert.ok(prev.length >= 55);
     const out = run(['> go', prev, 'more.html for details.']);
-    assert.equal(out.turns[1].text, `${prev}more.html for details.`);
+    assert.equal(out.turns[1].text, `${prev} more.html for details.`,
+      'merged into one reply line (long enough to hit WRAP_WIDTH_THRESHOLD), but with a real space — "more.html" is prose, not a continuation of this URL');
   });
 
   it('a complete GitHub PR URL followed by ordinary prose (no leading punctuation) now gets a space, not glued onto the URL', () => {
@@ -1139,6 +1167,15 @@ describe('tcV6ExtractLiveTurns unwraps soft-wrapped terminal lines into flowing 
     assert.equal(out.turns[1].text, `${prev} (-fix) landed.`);
   });
 
+  // #3775 PRR round 2: the same genuine-continuation rule, generalized to
+  // ANY URL with a path, not just GitHub PR/Issue ones.
+  it('a long, non-GitHub URL with a path, followed by a real path/query continuation, still glues with no space', () => {
+    const prev = 'Open https://example.com/a/very/long-path-segment-xyz-abc';
+    assert.ok(prev.length >= 55);
+    const out = run(['> go', prev, '/more-detail for the full report']);
+    assert.equal(out.turns[1].text, `${prev}/more-detail for the full report`);
+  });
+
   it('a complete GitHub PR URL followed by a REAL path/fragment/query continuation still glues with no space', () => {
     const prev = 'See https://github.com/Jason-Vaughan/TangleClaw/pull/3354';
     assert.ok(prev.length >= 55);
@@ -1151,6 +1188,92 @@ describe('tcV6ExtractLiveTurns unwraps soft-wrapped terminal lines into flowing 
     assert.ok(prev.length >= 55);
     const out = run(['> go', prev, 'Next sentence.']);
     assert.equal(out.turns[1].text, `${prev} Next sentence.`);
+  });
+
+  // #3775/#3609: a URL ending cleanly -- a bare origin with no path, or a
+  // recognized file extension -- is never merged into at all, regardless
+  // of line length, since a real column wrap never lands exactly at one of
+  // those boundaries.
+  it('#3775: a short bare-origin URL is never merged with the unrelated prose on the next line', () => {
+    const prev = 'Staging preview: https://stage.casajirafapv.com';
+    assert.ok(prev.length < 55, 'well below WRAP_WIDTH_THRESHOLD -- the exact #3775 repro shape');
+    const out = run(['> go', prev, 'Audit Preview unavailable.']);
+    assert.equal(out.turns[1].text, `${prev}\nAudit Preview unavailable.`, 'kept as two separate lines, the URL never corrupted');
+  });
+
+  it('#3609: a long URL ending in a recognized file extension is never merged, even though the line itself is long', () => {
+    const prev = 'http://cursatory.tail123678.ts.net:3426/reports/phase2-arxiv-tmlr/tmlr-arxiv-kit.html';
+    assert.ok(prev.length >= 55, 'over WRAP_WIDTH_THRESHOLD -- the exact #3609 repro shape, so the length-based trigger alone would still force a merge');
+    const out = run(['> go', prev, 'Exact numbers inside.']);
+    assert.equal(out.turns[1].text, `${prev}\nExact numbers inside.`, 'the .html URL stays intact, never glued to "Exact"');
+  });
+
+  it('other recognized extensions (.pdf, .md) get the same treatment as .html', () => {
+    const pdf = 'Report: https://example.com/q3-report.pdf';
+    assert.equal(run(['> go', pdf, 'Review it soon.']).turns[1].text, `${pdf}\nReview it soon.`);
+    const md = 'Notes: https://example.com/notes.md';
+    assert.equal(run(['> go', md, 'See above.']).turns[1].text, `${md}\nSee above.`);
+  });
+
+  // #3775 PRR round 3: a bare origin or a recognized-extension URL is
+  // "complete" only relative to PROSE following it — a genuine port or
+  // query-string continuation on the VERY NEXT line is still the same URL,
+  // not separate content, and must still stitch with no space.
+  it('a bare origin followed by its own port/path continuation on the next line still stitches with no space', () => {
+    const out = run(['> go', 'https://example.com', ':8443/path']);
+    assert.equal(out.turns[1].text, 'https://example.com:8443/path');
+  });
+
+  it('an extension-ending URL followed by its own query-string continuation on the next line still stitches with no space', () => {
+    const out = run(['> go', 'https://example.com/file.html', '?download=1']);
+    assert.equal(out.turns[1].text, 'https://example.com/file.html?download=1');
+  });
+
+  it('the same bare-origin/extension cases still separate from ORDINARY prose (unaffected by the port/query continuation fix)', () => {
+    const origin = run(['> go', 'https://example.com', 'Audit unavailable.']);
+    assert.equal(origin.turns[1].text, 'https://example.com\nAudit unavailable.');
+    const ext = run(['> go', 'https://example.com/file.html', 'Download it now.']);
+    assert.equal(ext.turns[1].text, 'https://example.com/file.html\nDownload it now.');
+  });
+
+  // #3775 PRR round 1: a SHORT extensionless-path URL ("/dashboard", no
+  // trailing delimiter) is no longer force-merged with the next line either
+  // -- the dropped #3291/#3415 force-merge no longer applies just because
+  // the URL is short, since the ending isn't mid-token looking.
+  it('a SHORT URL with a path ending in an ordinary word character (no extension, no bare origin, no trailing delimiter) is never merged either (#3775)', () => {
+    const prev = 'Open https://example.com/dashboard';
+    assert.ok(prev.length < 55);
+    const out = run(['> go', prev, 'more.html for details.']);
+    assert.equal(out.turns[1].text, `${prev}\nmore.html for details.`, 'short, and the URL does not end in a mid-token delimiter -- kept as two separate lines');
+  });
+
+  it('a LONG URL ending the same ordinary way still MERGES by default (into one reply line) -- only the SHORT-line force-trigger narrowed, the length-based merge trigger is untouched; the GLUE-vs-space choice is covered by the test above (#3775 PRR round 2)', () => {
+    const prev = 'Open https://example.com/a/very/long-path-segment-xyz-abc';
+    assert.ok(prev.length >= 55);
+    const out = run(['> go', prev, 'more.html for details.']);
+    assert.equal(out.turns.length, 2, 'still one reply line (merged), not pushed as two separate lines the way the SHORT case above is');
+    assert.equal(out.turns[1].text, `${prev} more.html for details.`);
+  });
+
+  it('a SHORT URL ending at a mid-token delimiter (/, -, _, ?, =, &, %, :) still force-merges into one line (#3291/#3415, unchanged)', () => {
+    // `?` and `:` are ALSO sentence-ending punctuation to the pre-existing,
+    // unrelated `gluePrev` check a few lines below this one (unaffected by
+    // this car) -- they still force the merge (one line, not two), just
+    // WITH a space, same as "URL-ending line that already ends in sentence
+    // punctuation" already covers for `.`. Only the actual glue-or-space
+    // choice differs per character; whether to merge AT ALL is this test's
+    // own point, and holds for all seven.
+    const spaceJoined = new Set(['?', ':']);
+    for (const prev of [
+      'https://example.com/path/', 'https://example.com/page-', 'https://example.com/q?',
+      'https://example.com/a=', 'https://example.com/a&', 'https://example.com/100%', 'https://example.com:'
+    ]) {
+      assert.ok(prev.length < 55, prev);
+      const out = run(['> go', prev, 'x']);
+      const sep = spaceJoined.has(prev.slice(-1)) ? ' ' : '';
+      assert.equal(out.turns.length, 2, prev);
+      assert.equal(out.turns[1].text, `${prev}${sep}x`, prev);
+    }
   });
 });
 
