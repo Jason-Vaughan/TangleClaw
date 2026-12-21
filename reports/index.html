@@ -256,7 +256,7 @@
     <div class="nav-links" style="align-items:center;gap:0.75rem;">
       <label for="topnav-report-picker" style="color:var(--text-muted);font-size:0.82rem;font-weight:700;">Jump to Report (88):</label>
       <select id="topnav-report-picker" aria-label="Select a Sprint Report" onchange="if(this.value)window.location.href=this.value" style="background:var(--bg-card-alt);color:var(--text);border:1px solid var(--cyan);border-radius:8px;padding:0.38rem 0.65rem;font-size:0.84rem;font-weight:600;max-width:390px;cursor:pointer;">
-          <option value="./v6.8.16/">📡 [Live Sprint] v6.8.16 — Live Wave &amp; Gate Tracker</option>
+          <option value="./v6.8.16/" selected>🟢 [Latest Release] v6.8.16 — Test Suite Stability, CI Flake Elimination &amp; Codex 0.178.0 Startup</option>
           <option value="./v6.8.15/">📡 [Live Sprint] v6.8.15 — Live Wave &amp; Gate Tracker</option>
           <option value="./v6.8.14/">📡 [Live Sprint] v6.8.14 — Live Wave &amp; Gate Tracker</option>
           <option value="./v6.8.13/">📡 [Live Sprint] v6.8.13 — Live Wave &amp; Gate Tracker</option>
@@ -281,7 +281,7 @@
           <option value="./v6.6.8/">📡 [Live Sprint] v6.6.8 — Live Wave &amp; Gate Tracker</option>
           <option value="./v6.6.7/">📡 [Live Sprint] v6.6.7 — Live Wave &amp; Gate Tracker</option>
           <option value="./v6.6.6/">📡 [Live Sprint] v6.6.6 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.6.5/" selected>🟢 [Latest Release] v6.6.5 — Live 5-Status Car/Train Sync, Kaizen &amp; Reports, SSOT Documentation View</option>
+          <option value="./v6.6.5/">📄 [Settled Gate 4 Report] v6.6.5 — Live 5-Status Car/Train Sync, Kaizen &amp; Reports, SSOT Documentation View</option>
           <option value="./v6.6.4/">📄 [Settled Gate 4 Report] v6.6.4 — Engine Fallback, Delegate Succession, Lifecycle Stage Progress, Settings Parity</option>
           <option value="./v6.6.3/">📄 [Settled Gate 4 Report] v6.6.3 — Fleet Membership, Delegate Authority, Wave Scheduler</option>
           <option value="./v6.6.2/">📄 [Settled Gate 4 Report] v6.6.2 — Interactive Choices, Traffic Filtering, Conversation Readability</option>
@@ -370,7 +370,7 @@
           <option value="./v5.35.0/">📄 v5.35.0  Autonomous Multi-Agent Sprint Report</option>
           <option value="./v5.34.0/">📄 v5.34.0  Autonomous Multi-Agent Sprint Report</option>
       </select>
-      <a class="btn btn-primary" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.6.5/">v6.6.5 (Latest) →</a>
+      <a class="btn btn-primary" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.8.16/">v6.8.16 (Latest) →</a>
       <a class="btn" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.5.8-v6.6.0-retrospective/">v6.5.8–v6.6.0 Train Retro</a>
       <a href="https://jason-vaughan.github.io/TangleClaw/">Public Roadmap</a>
       <a href="https://github.com/Jason-Vaughan/TangleClaw/releases" target="_blank" rel="noopener">GitHub Releases</a>
@@ -402,8 +402,8 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Latest Release Report</div>
-          <div class="kpi-val" style="color:var(--green);">v6.6.5</div>
-          <div class="kpi-sub">Tag <code>v6.6.5 @ 8c9e1c6a</code> (<code>PR #3323</code>) · Milestone <code>#111</code> closed · Gate 4 report validated and published.</div>
+          <div class="kpi-val" style="color:var(--green);">v6.8.16</div>
+          <div class="kpi-sub">Tag <code>v6.8.16 @ df52317e</code> (<code>PR #3778</code> + finalizer <code>#3780</code>) · Milestone <code>#160</code> 0 open · Gate 4 accepted (<code>A6816-G4-R2</code>) &amp; live.</div>
         </div>
       </div>
       <!-- Quick Report Picker Bar Inside Hero -->
@@ -414,7 +414,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;flex:1;max-width:560px;justify-content:flex-end;">
           <select id="hero-report-picker" aria-label="Quick Report Picker" onchange="if(this.value)window.location.href=this.value" style="flex:1;min-width:260px;background:var(--bg-card);color:var(--text);border:1px solid var(--border-hi);border-radius:10px;padding:0.55rem 0.8rem;font-size:0.9rem;font-weight:600;cursor:pointer;">
-          <option value="./v6.8.16/">📡 [Live Sprint] v6.8.16 — Live Wave &amp; Gate Tracker</option>
+          <option value="./v6.8.16/" selected>🟢 [Latest Release] v6.8.16 — Test Suite Stability, CI Flake Elimination &amp; Codex 0.178.0 Startup</option>
           <option value="./v6.8.15/">📡 [Live Sprint] v6.8.15 — Live Wave &amp; Gate Tracker</option>
           <option value="./v6.8.14/">📡 [Live Sprint] v6.8.14 — Live Wave &amp; Gate Tracker</option>
           <option value="./v6.8.13/">📡 [Live Sprint] v6.8.13 — Live Wave &amp; Gate Tracker</option>
@@ -439,7 +439,7 @@
           <option value="./v6.6.8/">📡 [Live Sprint] v6.6.8 — Live Wave &amp; Gate Tracker</option>
           <option value="./v6.6.7/">📡 [Live Sprint] v6.6.7 — Live Wave &amp; Gate Tracker</option>
           <option value="./v6.6.6/">📡 [Live Sprint] v6.6.6 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.6.5/" selected>🟢 [Latest Release] v6.6.5 — Live 5-Status Car/Train Sync, Kaizen &amp; Reports, SSOT Documentation View</option>
+          <option value="./v6.6.5/">📄 [Settled Gate 4 Report] v6.6.5 — Live 5-Status Car/Train Sync, Kaizen &amp; Reports, SSOT Documentation View</option>
           <option value="./v6.6.4/">📄 [Settled Gate 4 Report] v6.6.4 — Engine Fallback, Delegate Succession, Lifecycle Stage Progress, Settings Parity</option>
           <option value="./v6.6.3/">📄 [Settled Gate 4 Report] v6.6.3 — Fleet Membership, Delegate Authority, Wave Scheduler</option>
           <option value="./v6.6.2/">📄 [Settled Gate 4 Report] v6.6.2 — Interactive Choices, Traffic Filtering, Conversation Readability</option>
@@ -534,30 +534,30 @@
     </section>
 
     <div class="report-list">
-      <!-- LIVE_SPRINT_CARD_START -->
-      <article class="report-card" style="border-color:rgba(56,189,248,0.65);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));">
+      <!-- v6.8.16 Card -->
+      <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-cyan">● Live Sprint In Progress · Updated 2026-12-21 14:04 UTC</span>
-            <h2 class="report-title"><a href="./v6.8.16/">TangleClaw <code>v6.8.16</code> — Live Wave &amp; Gate Tracker</a></h2>
+            <span class="badge badge-green">● Latest Release · Dec 21, 2026 (A6816-G4-R2 ACCEPT)</span>
+            <h2 class="report-title"><a href="./v6.8.16/">TangleClaw <code>v6.8.16</code>: “Test Suite Stability, CI Flake Elimination &amp; Codex 0.178.0 Zero-Touch Startup”</a></h2>
           </div>
-          <span class="badge badge-purple">0/0 Cars Merged · 0 In Review</span>
+          <span class="badge badge-cyan">Tag v6.8.16 → df52317e · 5/5 True Merges (#3767, #3768, #3772, #3778, #3780) &amp; Milestone #160 (0 Open)</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          <strong>Live Sprint Telemetry (Auto-Synced from <code>LANE_QUEUE.md</code>):</strong> Active Sprint — `v6.8.16` Test Suite Stability, CI Flake Elimination &amp; Codex `0.178.0` Zero-Touch Startup (`Milestone #160`, 11 Issues + `0dd3ba9a`) — ACTIVE — 4/4 WAVE 1 LANES DISPATCHED (A6816-G0-R3 ACCEPT ea89ba05).
-          Current wave status: <code>IN PROGRESS</code>.
-          Open the live interactive report below to inspect real-time car progress, Builder/PRR lane assignments, and gate statuses as waves progress.
+          Hardened test determinism and Codex <code>0.178.0</code> zero-touch startup across 3 file-disjoint Wave 1 code PRs + release &amp; finalizer: landing SWR flake, scratch-server SIGINT cleanup &amp; <code>tc wrap --skip-ai</code> (<code>#3617</code>, <code>#3754</code>, <code>#3763</code>, <code>PR #3767</code>), real-tmux &amp; session test determinism (<code>#3510</code>, <code>#3349</code>, Kaizen <code>0dd3ba9a</code>, <code>PR #3768</code>), Codex <code>0.178.0</code> startup &amp; launch-teardown hardening (<code>#3564</code>, <code>#3764</code>, <code>#3765</code>, <code>PR #3772</code>), <code>#3522</code> verified already fixed (<code>A6816-LANEA-R1</code>), plus release <code>PR #3778</code> (<code>df52317e</code>) and 1-line post-release finalizer <code>PR #3780</code> (<code>101efad9</code>). Verified live on <code>:8443</code> via Gate 4 MagicDNS QA (R1+R3 PASS), Architect <code>A6816-G4-R2 ACCEPT</code>, and Observer locked report + 9 Kaizen items.
         </p>
         <div class="meta-pills">
-          <span class="badge badge-cyan">0 Chartered Wave Rows</span>
-          <span class="badge badge-green">0 Merged · 0 In Review</span>
-          <span class="badge badge-purple">State: IN PROGRESS</span>
+          <span class="badge badge-green">5/5 True 2-Parent Merges (#3767, #3768, #3772, #3778, #3780)</span>
+          <span class="badge badge-cyan">Post-Merge Tests 50818855470 PASS · 0 Conflicts</span>
+          <span class="badge badge-purple">Milestone #160: 0 Open Issues</span>
+          <span class="badge badge-green">Live :8443 Updated @ df52317e · Gate 4 Accepted</span>
         </div>
         <div class="actions">
-          <a class="btn btn-primary" href="./v6.8.16/">📡 Open v6.8.16 Live Sprint Tracker →</a>
+          <a class="btn btn-primary" href="./v6.8.16/">📊 Open v6.8.16 Interactive Sprint Report →</a>
+          <a class="btn" href="https://github.com/Jason-Vaughan/TangleClaw/releases/tag/v6.8.16" target="_blank" rel="noopener">🚀 GitHub Release v6.8.16</a>
+          <a class="btn" href="https://github.com/Jason-Vaughan/TangleClaw/blob/v6.8.16/CHANGELOG.md" target="_blank" rel="noopener">📜 CHANGELOG.md</a>
         </div>
       </article>
-      <!-- LIVE_SPRINT_CARD_END -->
       <a class="report-card" href="./v6.8.6/" data-release="v6.8.6">
         <div class="card-top"><span class="version-badge">v6.8.6</span><span class="status-pill settled">Settled</span></div>
         <h3>TangleClaw Sprint v6.8.6 — Live Sprint Progress &amp; Telemetry Report</h3>
@@ -637,7 +637,7 @@
       <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-green">● Latest Release · Nov 27, 2026 (Rulings A1186–A1209)</span>
+            <span class="badge badge-green">Settled · Nov 27, 2026 (Rulings A1186–A1209)</span>
             <h2 class="report-title"><a href="./v6.6.5/">TangleClaw <code>v6.6.5</code>: “Wave J (Leg 5 of 5) — Live 5-Status Car/Train Sync, In-Product Kaizen &amp; Reports Viewer, SSOT Documentation View &amp; Historical Report/Requirements Audit”</a></h2>
           </div>
           <span class="badge badge-cyan">Tag v6.6.5 → 8c9e1c6a · 5/5 True Merges (#3296, #3304, #3305, #3308, #3323) &amp; Milestone #111 Closed</span>
