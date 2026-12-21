@@ -329,26 +329,101 @@ describe('Codex startupControl adapter', () => {
         assert.equal(server.calls('turn/start').length, 0);
       });
 
-      it('0.178.0 stays trust_required with no config entry because that launch path was not measured (#3766)', async () => {
+      const shippedAbsentOn = () => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'))
+        .capabilities.startupControl.remoteTrustPrompt.absentOn;
+      const shippedVerifiedVersions = () => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'))
+        .capabilities.startupControl.verifiedVersions;
+
+      it('every shipped remoteTrustPrompt.absentOn entry is also a shipped verifiedVersions member (#3776)', () => {
+        const absentOn = shippedAbsentOn();
+        const verified = shippedVerifiedVersions();
+        assert.ok(absentOn.includes('0.178.0'));
+        assert.ok(verified.includes('0.178.0'));
+        for (const version of absentOn) assert.ok(verified.includes(version), version);
+      });
+
+      it('0.178.0 with no exact config entry now goes through the pane witness and records a no-trust dispatch note (#3776, measured)', async () => {
         codex._internal._version.version = '0.178.0';
         await serve({
           ...NO_ENTRY,
           initialize: () => ({ userAgent: 'tangleclaw/0.178.0 (Mac OS 15.6.1; arm64)', codexHome: '/x', platformFamily: 'unix', platformOs: 'macos' })
         });
+        completeTheTurn();
         channel({ ...LAUNCH_PANE, engineVersion: '0.178.0', threadId: THREAD });
         let consulted = 0;
-        const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'))
-          .capabilities.startupControl.remoteTrustPrompt.absentOn;
         const settled = await fireWith(pendingFire(), {
-          absentOn: shipped,
+          absentOn: shippedAbsentOn(),
+          witness: async () => { consulted += 1; return { shown: true }; }
+        }).settled;
+        assert.equal(settled.outcome, 'applied');
+        assert.equal(consulted, 1, 'a measured version reaches exactly one pane witness read');
+        assert.equal(server.calls('turn/start').length, 1);
+        assert.match(settled.dispatchNote, /Sent without a trust entry in Codex's config/);
+        assert.match(settled.dispatchNote, /TangleClaw did not grant trust\./);
+      });
+
+      it('an adjacent, unmeasured version (0.179.0) stays trust_required even once 0.178.0 is measured (#3776)', async () => {
+        codex._internal._version.version = '0.179.0';
+        await serve({
+          ...NO_ENTRY,
+          initialize: () => ({ userAgent: 'tangleclaw/0.179.0 (Mac OS 15.6.1; arm64)', codexHome: '/x', platformFamily: 'unix', platformOs: 'macos' })
+        });
+        channel({ ...LAUNCH_PANE, engineVersion: '0.179.0', threadId: THREAD });
+        let consulted = 0;
+        const settled = await fireWith(pendingFire(), {
+          absentOn: shippedAbsentOn(),
           witness: async () => { consulted += 1; return { shown: true }; }
         }).settled;
         assert.equal(settled.outcome, 'blocked');
         assert.equal(settled.reasonCode, 'trust_required');
-        assert.match(settled.reason, /It is not established for Codex 0\.178\.0 whether a trust prompt is shown/);
+        assert.match(settled.reason, /It is not established for Codex 0\.179\.0 whether a trust prompt is shown/);
         assert.equal(consulted, 0, 'an unmeasured version cannot reach the pane exception');
         assert.equal(server.calls('turn/start').length, 0);
-        assert.deepEqual(shipped, ['0.156.1']);
+      });
+
+      it('an EXACT project-path entry saying anything other than trusted still blocks 0.178.0 outright, parent trust or not (#3776)', async () => {
+        codex._internal._version.version = '0.178.0';
+        await serve({
+          // A parent path ("/") is trusted, but the project's OWN exact path
+          // carries an explicit non-trusted entry — `_trusted()` stays
+          // exact-path-only (Architect Ruling A6817-3776-R1 gate 3): parent
+          // trust must never confer project trust, and an explicit
+          // untrusted entry must still block even for a measured version.
+          'config/read': () => ({ config: { projects: { '/': { trust_level: 'trusted' }, [project.path]: { trust_level: 'untrusted' } } } }),
+          initialize: () => ({ userAgent: 'tangleclaw/0.178.0 (Mac OS 15.6.1; arm64)', codexHome: '/x', platformFamily: 'unix', platformOs: 'macos' })
+        });
+        channel({ ...LAUNCH_PANE, engineVersion: '0.178.0', threadId: THREAD });
+        let consulted = 0;
+        const settled = await fireWith(pendingFire(), {
+          absentOn: shippedAbsentOn(),
+          witness: async () => { consulted += 1; return { shown: true }; }
+        }).settled;
+        assert.equal(settled.outcome, 'blocked');
+        assert.equal(settled.reasonCode, 'trust_required');
+        assert.match(settled.reason, /has an entry for .* that does not trust it/);
+        assert.equal(consulted, 0, 'an explicit untrusted entry never reaches the pane exception');
+        assert.equal(server.calls('turn/start').length, 0);
+      });
+
+      it('a parent-only trusted entry (no exact project entry) is still read as absent, not trusted, for 0.178.0 (#3776)', async () => {
+        codex._internal._version.version = '0.178.0';
+        await serve({
+          // Same shape the four live fleet seats hit: "/Users/jasonvaughan"
+          // and "/" trusted, the project's OWN exact path absent — must
+          // route through the witness exception, never a silent trust grant.
+          'config/read': () => ({ config: { projects: { '/Users/jasonvaughan': { trust_level: 'trusted' }, '/': { trust_level: 'trusted' } } } }),
+          initialize: () => ({ userAgent: 'tangleclaw/0.178.0 (Mac OS 15.6.1; arm64)', codexHome: '/x', platformFamily: 'unix', platformOs: 'macos' })
+        });
+        completeTheTurn();
+        channel({ ...LAUNCH_PANE, engineVersion: '0.178.0', threadId: THREAD });
+        let consulted = 0;
+        const settled = await fireWith(pendingFire(), {
+          absentOn: shippedAbsentOn(),
+          witness: async () => { consulted += 1; return { shown: true }; }
+        }).settled;
+        assert.equal(settled.outcome, 'applied');
+        assert.equal(consulted, 1, 'parent-only trust still routes through the pane witness, never a silent grant');
+        assert.match(settled.dispatchNote, /Sent without a trust entry in Codex's config/);
       });
 
       it('a pane id recorded without the tmux server that issued it is no record: the id alone can name another pane after a tmux restart', async () => {
@@ -850,7 +925,7 @@ describe('Codex startupControl adapter', () => {
           channel(LAUNCH_PANE);
           const tmuxLog = [];
           const shipped = codexProfile.capabilities.startupControl.remoteTrustPrompt.absentOn;
-          assert.deepEqual(shipped, ['0.156.1']);
+          assert.deepEqual(shipped, ['0.156.1', '0.178.0']);
           const settled = await fireWith(pendingFire(), { absentOn: shipped, witness: witnessOver('composer', tmuxLog) }).settled;
           assert.equal(settled.outcome, 'applied');
           assert.deepEqual(tmuxLog, ['pin-pane', 'read-visible-pane %7', 'read-visible-pane %7'], 'the witness read the pane, twice');
@@ -4447,10 +4522,13 @@ describe('Codex startupControl adapter', () => {
         }
       });
 
-      it('declaring a version\'s rows around a turn admits nothing: the verified versions are still exactly 0.156.1, 0.174.0, and 0.175.0', () => {
+      it('declaring a version\'s rows around a turn admits nothing by itself: 0.161.0/0.162.0 stay unlisted (#2059); 0.178.0 is listed only via its own #3776 compat-probe evidence', () => {
         // #2059's post-turn guard is what a later admission needs; it is not one.
         const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
-        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0']);
+        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0']);
+        for (const unlisted of ['0.161.0', '0.162.0']) {
+          assert.ok(!profile.capabilities.startupControl.verifiedVersions.includes(unlisted), unlisted);
+        }
       });
     });
   });

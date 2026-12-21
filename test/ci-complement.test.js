@@ -235,6 +235,54 @@ describe('ci-complement — the case-only rename tier', () => {
   });
 });
 
+describe('ci-complement — codex-modern-canary, a single-engine flat tier (#3773)', () => {
+  // These tests' own path ("a live, modern Codex, when one can be found on
+  // this host (#3583) > ...") has no per-engine nesting, unlike the
+  // launch-flags tier — `engine-cli:each`'s per-test engineOf() lookup found
+  // no engine there and refused as unmeasurable on every host, codex
+  // installed or not. `engine-cli:codex` names the engine directly instead.
+  const tracked = skipAudit.compileLedger(JSON.parse(fs.readFileSync(skipAudit.DEFAULT_LEDGER, 'utf8')));
+  const canary = tracked.find((e) => e.id === 'codex-modern-canary');
+  const bothSkipped = complement.parseCases(junit(suite(
+    'a live, modern Codex, when one can be found on this host (#3583)',
+    [
+      testcase('the native app-server handshake this profile’s `readiness` depends on still holds', SKIPPED),
+      testcase('this host’s resolve() verdict for the probed version is at least as permissive as before #3583 (never more restrictive)', SKIPPED)
+    ].join('')
+  )));
+  const bothPassed = complement.parseCases(junit(suite(
+    'a live, modern Codex, when one can be found on this host (#3583)',
+    [
+      testcase('the native app-server handshake this profile’s `readiness` depends on still holds'),
+      testcase('this host’s resolve() verdict for the probed version is at least as permissive as before #3583 (never more restrictive)')
+    ].join('')
+  )));
+
+  it('requires engine-cli:codex, not the per-test engine-cli:each', () => {
+    assert.deepEqual(canary.requires, ['engine-cli:codex']);
+  });
+
+  it('codex-absent host: the skip is accepted and the entry is not expected here', () => {
+    const r = complement.judgeEntry(canary, hostWith({ 'engine-cli:codex': false }), bothSkipped);
+    assert.deepEqual([r.verdict, r.ok, r.ran, r.detail], ['not-expected', true, false, 'engine-cli:codex is false']);
+  });
+
+  it('codex-present host: a skip fails the run instead of being waved through', () => {
+    const r = complement.judgeEntry(canary, hostWith({ 'engine-cli:codex': true }), bothSkipped);
+    assert.deepEqual([r.verdict, r.ok], ['skipped', false]);
+  });
+
+  it('codex-present host: both canaries having run and passed is a pass', () => {
+    const r = complement.judgeEntry(canary, hostWith({ 'engine-cli:codex': true }), bothPassed);
+    assert.deepEqual([r.verdict, r.ok, r.ran, r.detail], ['passed', true, true, '2 tests']);
+  });
+
+  it('is unmeasurable when the engine profiles cannot be read, not a silent pass', () => {
+    const r = complement.judgeEntry(canary, hostWith({ 'engine-cli:codex': UNMEASURABLE }), bothPassed);
+    assert.deepEqual([r.verdict, r.ok], ['unmeasurable', false]);
+  });
+});
+
 describe('ci-complement — engine-cli:each, judged per test', () => {
   const flags = entry('flags', '^engine launch flags > [a-z0-9-]+ > launch mode "[^"]+" is accepted$', [PER_TEST_ENGINE]);
   const run = (claude, codex) => complement.parseCases(junit(suite('engine launch flags', [

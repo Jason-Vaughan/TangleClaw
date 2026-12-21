@@ -64,10 +64,16 @@ The values are a closed list, `LEDGER_REQUIREMENTS` in `scripts/test-skip-audit.
 | `prawduct:marketplace-checkout` | the Prawduct plugin's marketplace checkout is under the user's home (`~/.claude/plugins/marketplaces/prawduct`) |
 | `engine-cli:any` | at least one engine whose profile declares launch flags is installed |
 | `engine-cli:each` | the engine a test is about is installed |
+| `engine-cli:codex` | the `codex` engine specifically is installed |
 
 `engine-cli:each` is the one value read per test and not per entry. The launch-flags tier has one
 test for each engine and launch mode, and the engine is named in the test's path. A host with some
 engines installed rightly runs some of those tests and skips the others.
+
+`engine-cli:codex` is judged once per entry, like `engine-cli:any`, not per test (#3773). It is for
+an entry whose tests are specifically about one named engine with no per-engine nesting in their
+path — `engine-cli:each`'s per-test path lookup finds no engine there and reads as unmeasurable
+even on a host where that engine is actually installed.
 
 ### What the audit does with it
 
@@ -166,6 +172,7 @@ earlier run is removed first, so it is never read as this run's.
 | `prawduct:marketplace-checkout` | whether `~/.claude/plugins/marketplaces/prawduct` exists | the home folder is unknown |
 | `engine-cli:any` | the shipped engine profiles: one that declares launch flags and whose detection target `which` finds | the profiles cannot be read |
 | `engine-cli:each` | per test: the engine named in the test's path, by the same rule | the profiles cannot be read, or the path names no known engine |
+| `engine-cli:codex` | the shipped `codex` profile's `installed` flag directly, by the same `which` rule — no per-test path lookup | the profiles cannot be read |
 
 Every value on `LEDGER_REQUIREMENTS` is measured from that list. A value that is on the list and
 has no measurement in the complement is unmeasurable, never true, so adding a value to the audit

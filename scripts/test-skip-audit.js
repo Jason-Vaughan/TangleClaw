@@ -58,7 +58,12 @@ const { parseJunit } = require('../lib/test-results');
  * `docs/lane-ci-evidence.md` says what each one means.
  *
  * `engine-cli:each` is the one value read per test rather than per entry: the
- * engine is the one named in the test's own path.
+ * engine is the one named in the test's own path. That only works for a test
+ * whose path names an engine (`engine-launch-flags.test.js`'s per-engine
+ * nesting) — an entry whose tests are about one single, specific engine
+ * (never a multi-engine matrix) instead names it directly with
+ * `engine-cli:<id>` (e.g. `engine-cli:codex`, #3773), judged once per entry
+ * like `engine-cli:any`, not per test.
  */
 const LEDGER_REQUIREMENTS = Object.freeze([
   'platform:darwin',
@@ -71,7 +76,8 @@ const LEDGER_REQUIREMENTS = Object.freeze([
   'caddyfile:live',
   'prawduct:marketplace-checkout',
   'engine-cli:any',
-  'engine-cli:each'
+  'engine-cli:each',
+  'engine-cli:codex'
 ]);
 
 /**

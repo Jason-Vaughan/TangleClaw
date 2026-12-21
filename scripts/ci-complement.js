@@ -163,7 +163,15 @@ const MEASUREMENTS = Object.freeze({
   'caddyfile:live': () => fs.existsSync(require('../lib/caddy').getCaddyfilePath()),
   'prawduct:marketplace-checkout': measurePrawductCheckout,
   'engine-cli:any': () => [...readEngines().values()].some((e) => e.installed && e.declaresFlags),
-  [PER_TEST_ENGINE]: () => readEngines()
+  [PER_TEST_ENGINE]: () => readEngines(),
+  // Named directly (#3773) rather than via PER_TEST_ENGINE: the entry's tests
+  // are specifically about Codex, not a multi-engine matrix whose per-test
+  // path names the engine — `engineOf` would find no such nesting here and
+  // read the entry as unmeasurable even when codex is actually installed.
+  'engine-cli:codex': () => {
+    const engine = readEngines().get('codex');
+    return engine ? engine.installed : UNMEASURABLE;
+  }
 });
 
 /**

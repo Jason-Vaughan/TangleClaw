@@ -195,39 +195,58 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       }
     });
 
-    it('cancels the whole sequence when the session-row read throws on the first precheck, even though a later read recovers (PRR-B exact-head HOLD, PR #2712)', async () => {
+    it('cancels the whole sequence when the session-row read throws on the first precheck, even though a later read recovers (PRR-B exact-head HOLD, PR #2712)', async (t) => {
       const name = 'aft-launch-read-throws';
       projects.createProject({ name, engine: 'claude' });
       await projects.updateProject(name, { acceptFolderTrust: true });
       let result;
       const realGet = store.sessions.get;
+      // #3777 de-flake: the original window gated the simulated fault on
+      // real wall-clock time (`Date.now() < throwUntil`), racing the host's
+      // own scheduling of the first staggered key's 0ms `setTimeout` — on a
+      // loaded host that timer could fire later than the 250ms budget,
+      // letting the "fault" window close before the first precheck ever
+      // ran and making `Down` send after all. Mocking `setTimeout` makes
+      // both staggered keys fire only on an explicit `tick()`, so which
+      // precheck sees the fault is controlled by test code, not real time.
+      // Enabled before `launchSession` because `_deferEngineInit` schedules
+      // both keys' timers synchronously within this same call (the scripted
+      // `startupDialog.watch` above fires `onDialog` inline).
+      t.mock.timers.enable({ apis: ['setTimeout'] });
       try {
         result = sessions.launchSession(name, {});
         assert.equal(result.error, null, result.error);
         const sessionId = result.session.id;
         // Installed only after launch returns, so the launch's own
         // bookkeeping (which also reads session rows, e.g. the boot watch's
-        // own "answered" handling) is unaffected by the window below — only
-        // calls made from here on can throw. Every call for the next 250ms
-        // throws, simulating a DB fault that covers the FIRST staggered
-        // key's (`Down`, 0ms) precheck regardless of how many incidental
-        // reads land first; the window then closes well before the SECOND
-        // key's (`Enter`, 500ms) precheck, which recovers and would
-        // truthfully report ACTIVE on its own. `stillOurs()` must treat the
-        // throw as "not ours" rather than let it escape uncaught, and
-        // `Enter` must never fire alone just because its own, later check
-        // happened to succeed.
-        const throwUntil = Date.now() + 250;
-        store.sessions.get = (id) => {
-          if (Date.now() < throwUntil) throw new Error('simulated store read fault');
-          return realGet(id);
-        };
-        await settleAcceptSends();
+        // own "answered" handling) is unaffected by the fault below — only
+        // calls made from here on can throw. Unconditional (no time check):
+        // covers the FIRST staggered key's (`Down`, 0ms) precheck regardless
+        // of how many incidental reads land first. `stillOurs()` must treat
+        // the throw as "not ours" rather than let it escape uncaught.
+        store.sessions.get = () => { throw new Error('simulated store read fault'); };
+        // Fires the first key's timer (scheduled at relative 0ms) under the
+        // fault — deterministic, no real time elapses.
+        t.mock.timers.tick(0);
+        await Promise.resolve();
+        await Promise.resolve();
+        assert.deepEqual(sentKeys, [], 'the first key must already be withheld once its own precheck throws');
+
+        // The read recovers well before the SECOND key's (`Enter`, 500ms)
+        // precheck, which would truthfully report ACTIVE on its own — but
+        // the sequence is already cancelled (`allSent` latched false once
+        // withheld), so `Enter` must never fire alone just because its own,
+        // later check happened to succeed.
+        store.sessions.get = realGet;
+        t.mock.timers.tick(500);
+        await Promise.resolve();
+        await Promise.resolve();
 
         assert.deepEqual(sentKeys, [], 'neither key may send once the first precheck throws, even though the second would have recovered');
         assert.deepEqual(store.activity.query({ sessionId, eventType: sessions.FOLDER_TRUST_ACCEPTED_EVENT }), []);
       } finally {
         store.sessions.get = realGet;
+        t.mock.timers.reset();
         if (result && result.session) sessions.killSession(name, 'test cleanup');
       }
     });

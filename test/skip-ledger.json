@@ -116,9 +116,9 @@
     {
       "id": "codex-modern-canary",
       "match": "^a live, modern Codex, when one can be found on this host \\(#3583\\) > (the native app-server handshake this profile.s `readiness` depends on still holds|this host.s resolve\\(\\) verdict for the probed version is at least as permissive as before #3583 \\(never more restrictive\\))$",
-      "why": "Both live canaries need an installed Codex CLI whose `--version` is parseable, resolved via PATH or `TC_CODEX_MODERN_BIN`; the runner has no Codex executable.",
+      "why": "Both live canaries need an installed Codex CLI whose `--version` is parseable, resolved via PATH or `TC_CODEX_MODERN_BIN`; the runner has no Codex executable. These tests are a flat, single-engine canary (#3583) with no per-engine nesting in their path, so `engine-cli:each` (which reads the engine from the test's own path) always found none and refused as unmeasurable even on a host with codex installed (#3773); `engine-cli:codex` names the engine directly instead.",
       "runsWhere": "any machine with codex installed or TC_CODEX_MODERN_BIN set",
-      "requires": ["engine-cli:each"]
+      "requires": ["engine-cli:codex"]
     }
   ]
 }
