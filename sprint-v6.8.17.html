@@ -854,16 +854,16 @@
         <div>
           <h3 style="margin-bottom:12px;color:var(--amber);">⚠️ What Didn't Work Previously &amp; Feed-Forward Fixes in v6.8.17</h3>
           <div class="pm-item warn">
-            <h4>1. Per-Version Chartering &amp; Non-Boilerplate Sprint Reports (v6.8.17)</h4>
-            <p>Each version in the 5-version autonomous train (<code>v5.57.0 → v5.61.0</code>) authors and co-signs a dedicated version charter (<code>A494–A498</code>). <strong>Fix / Guardrail:</strong> Gate 0/Gate 4 enforces a co-signed charter incorporating the prior version's empirical post-mortem and feed-forward plan.</p>
+            <h4>1. Per-Leg Chartering &amp; Non-Boilerplate Sprint Reports (v6.8.17)</h4>
+            <p>Each leg of the 3-leg autonomous polish train (<code>v6.8.17 → v6.8.18 → v6.8.19</code>) authors and co-signs a dedicated leg charter (<code>TC-CHARTER-V6817-R1/R2/R3</code>, Gate 0 <code>A6817-G0-R3 ACCEPT</code>; <code>TC-CHARTER-V6818-R1/R2</code> in progress). <strong>Fix / Guardrail:</strong> Gate 0/Gate 4 enforces a co-signed charter incorporating the prior leg's empirical post-mortem and feed-forward plan — this leg's own Gate 4 closed as <code>A6817-G4 ACCEPTED WITH TRACKED LEG-2 FOLLOW-UPS</code>, with the unified 3-leg Kaizen batch deferred to terminal <code>v6.8.19</code> Gate 4 per <code>A6817-KAIZEN-BOUNDARY-1</code>.</p>
           </div>
           <div class="pm-item warn">
-            <h4>2. Deterministic Inter-Version Drain, Clone Reset &amp; Double-Enter /clear</h4>
-            <p>At every version boundary, all Medusa queues drain to zero and idle clones reset to <code>main</code>. <strong>Fix / Guardrail:</strong> Codex/Claude/AGY lanes run <code>/clear</code> (with double-<code>Enter</code> on Codex TUI panes) verified at <code>contextRemainingPct: 100</code>.</p>
+            <h4>2. Deterministic Inter-Leg Drain, Clone Reset &amp; Double-Enter /clear</h4>
+            <p>At every leg boundary, all Medusa queues drain to zero and idle clones reset to <code>main</code>. <strong>Fix / Guardrail:</strong> Codex/Claude/AGY lanes run <code>/clear</code> (with double-<code>Enter</code> on Codex TUI panes) verified at <code>contextRemainingPct: 100</code>.</p>
           </div>
           <div class="pm-item warn">
-            <h4>3. True Merge Commits Only (Rule #282) &amp; Remote Testament 0.34.0 Pool (Guardrail 10)</h4>
-            <p>100% of PRs merge via <code>gh pr merge --merge</code> (verified 2-parent merge commit) by <code>TC-Lane-INT</code> after passing Remote Testament <code>0.34.0</code> pool execution.</p>
+            <h4>3. True Merge Commits Only (Rule #282) &amp; Rule #452 Testament Offload</h4>
+            <p>100% of PRs merge via <code>gh pr merge --merge</code> (verified 2-parent merge commit) by <code>TC-Lane-INT</code>, after Builders/PRR offload targeted and tier test runs to Testament (<code>testament run --no-fallback --json=summary</code>, exact <code>request_id</code> receipts disclosed) plus exact-head Hosted CI green — confirmed this leg: all 6 PRs true 2-parent, zero conflicts, exact-head CI green.</p>
           </div>
           <div class="pm-item warn">
             <h4>4. Cross-Version Builder Pipelining (Guardrail 06)</h4>
@@ -1092,9 +1092,9 @@
       </div>
       <div class="grid-3">
         <div class="subcard">
-          <span class="pillar-num">GUARDRAIL 01 · PER-VERSION CHARTER CO-SIGN (A494–A498)</span>
-          <h4>Dedicated Version Charter Co-Signed by PM &amp; Architect at Gate 0</h4>
-          <p>Every leg of the <code>v5.57.0 → v5.61.0</code> train starts from a co-signed charter on verified <code>main</code> HEAD.</p>
+          <span class="pillar-num">GUARDRAIL 01 · PER-LEG CHARTER CO-SIGN (TC-CHARTER-V6817/V6818)</span>
+          <h4>Dedicated Leg Charter Co-Signed by PM &amp; Architect at Gate 0</h4>
+          <p>Every leg of the <code>v6.8.17 → v6.8.18 → v6.8.19</code> train starts from a co-signed charter on verified <code>main</code> HEAD — this leg's own Gate 0 closed <code>A6817-G0-R3 ACCEPT</code>.</p>
         </div>
         <div class="subcard">
           <span class="pillar-num">GUARDRAIL 02 · INTER-WAVE SESSION RESET (RULE #291 CL. 5)</span>
