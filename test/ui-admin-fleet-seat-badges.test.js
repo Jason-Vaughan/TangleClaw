@@ -20,6 +20,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { liftDeclaration, loadEsc } = require('./helpers/lift');
 
 const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
@@ -162,7 +163,7 @@ describe('#3541 Admin Fleet seat pills — engine/model badge + live status, fro
   it('Admin-Advisor is read from advisorStatus, never from the projects list (it has no project row)', () => {
     const html = renderSeats({
       projects: [],
-      advisorStatus: { exists: true, settings: { engine: 'grok', model: 'grok-5' } }
+      advisorStatus: { exists: true, settings: { resolvedEngine: 'grok', model: 'grok-5' } }
     });
     const chip = chipFor(html, 'admin-advisor');
     assert.match(chip, /GK/);
@@ -174,6 +175,20 @@ describe('#3541 Admin Fleet seat pills — engine/model badge + live status, fro
     assert.match(chipFor(html, 'admin-advisor'), /aria-label="Admin-Advisor: offline, no engine selected"/);
   });
 
+  it('Admin-Advisor shows the real resolvedEngine, never the raw stored pin (#3541 Dual-PRR: a pin alone can name an engine that cannot actually run)', () => {
+    const html = renderSeats({
+      projects: [],
+      // The real GET /api/advisor/status now carries BOTH: `engine` is the
+      // operator's raw, possibly-uninstallable pin; `resolvedEngine` is what
+      // `_resolveAdvisorEngineId` actually judged would run. The badge must
+      // read the second, never the first.
+      advisorStatus: { exists: true, settings: { engine: 'codex', resolvedEngine: 'claude', model: null } }
+    });
+    const chip = chipFor(html, 'admin-advisor');
+    assert.match(chip, /CC/, 'the badge must show the engine that would actually run (claude), not the unusable pin (codex)');
+    assert.match(chip, /aria-label="Admin-Advisor: live, engine claude"/);
+  });
+
   it('an unknown engine id falls back to its own first two letters, never a blank badge', () => {
     const html = renderSeats({
       projects: [{ name: 'Admin-Claude', engine: { id: 'futureengine' }, model: null, session: { active: true, idle: true } }]
@@ -182,7 +197,7 @@ describe('#3541 Admin Fleet seat pills — engine/model badge + live status, fro
   });
 
   it('Admin-PM (the lead chip) also gets the badge, from its own GET /api/master/status reading', () => {
-    const html = renderSeats({ projects: [] }, { exists: true, settings: { engine: 'claude' } });
+    const html = renderSeats({ projects: [] }, { exists: true, settings: { resolvedEngine: 'claude' } });
     const chip = chipFor(html, 'admin-pm');
     assert.match(chip, /CC/);
     assert.match(chip, /aria-label="Admin-PM: live, engine claude"/);
@@ -194,5 +209,157 @@ describe('#3541 Admin Fleet seat pills — engine/model badge + live status, fro
     assert.doesNotMatch(chip, /master-seat-chip-badge/);
     assert.equal(chip, '<button type="button" class="master-seat-chip master-seat-chip-live master-seat-chip-lead" '
       + 'data-seat="admin-pm" aria-pressed="false">Admin-PM</button>');
+  });
+});
+
+/**
+ * A DOM element stub covering what `refreshMasterDot`/`refreshAdvisorDot`
+ * touch beyond the two seat rows (the low-context banner, the header dots)
+ * — a settable `textContent`/`classList`, nothing more.
+ * @returns {object}
+ */
+function makeStubElement() {
+  const classSet = new Set();
+  return {
+    textContent: '',
+    classList: {
+      add: (c) => classSet.add(c), remove: (c) => classSet.delete(c),
+      contains: (c) => classSet.has(c), toggle: (c, on) => (on ? classSet.add(c) : classSet.delete(c))
+    }
+  };
+}
+
+/**
+ * A seat-row stub recording whatever is assigned to `innerHTML`, with a
+ * `querySelectorAll` real enough for `paint()`'s own listener-binding pass
+ * to run without throwing (nothing in this suite clicks a chip).
+ * @returns {{innerHTML: string}}
+ */
+function makeLiveRow() {
+  return { innerHTML: '', querySelectorAll: () => [] };
+}
+
+/**
+ * Build a sandbox running the REAL `refreshMasterDot`/`refreshAdvisorDot`/
+ * `repaintAdminFleetSeats`/`renderProjects`-trigger sequence (#3541 PRR-B),
+ * against a test-controlled `api()` and a SHARED, mutable `state` — the
+ * thing a pre-populated call to `renderMasterUtilitySeats` alone cannot
+ * prove: that the seat row actually REACTS when `state.projects` or
+ * `state.advisorStatus` arrive AFTER its first paint, the real page's own
+ * timing (both one-shot fetches race the first `loadProjects()` at load).
+ * @param {object} apiResponses - `{'/api/master/status': obj, '/api/advisor/status': obj}`.
+ * @returns {{state: object, rows: {master: object, advisor: object}, run: object}}
+ *   `run` carries the lifted, callable `refreshMasterDot`/`refreshAdvisorDot`/
+ *   `repaintAdminFleetSeats`.
+ */
+function buildInitSandbox(apiResponses) {
+  const rows = { master: makeLiveRow(), advisor: makeLiveRow() };
+  const els = {
+    masterUtilitySeatsRow: rows.master,
+    advisorUtilitySeatsRow: rows.advisor,
+    masterLowContextBanner: makeStubElement(),
+    masterLowContextText: makeStubElement()
+  };
+  const state = { projects: [] }; // #3541 PRR-B: deliberately empty, as at real page load before the first loadProjects().
+  const noopBar = { loadModel() {}, setAccess() {}, setMedusa() {}, setStatus() {}, setError() {} };
+  const fetchCounts = {};
+  const sandbox = {
+    console,
+    document: { getElementById: (id) => els[id] || null },
+    state,
+    esc,
+    api: async (url) => { fetchCounts[url] = (fetchCounts[url] || 0) + 1; return apiResponses[url] || null; },
+    masterBar: noopBar,
+    advisorBar: noopBar,
+    toggleMaster: () => {}, toggleAdvisor: () => {},
+    apiMutate: async () => null,
+    window: { tcAdvisorRead: () => ({ why: null, remedy: null }) },
+    attachAdvisorFrame: () => {}, startAdvisorChat: () => {}
+  };
+  sandbox.window.location = { href: '' };
+  vm.createContext(sandbox);
+
+  const script = [
+    liftDeclaration(UI_SRC, 'function setMasterStatus(status, text, showRetry)'),
+    liftDeclaration(UI_SRC, 'function setAdvisorStatus(status, text)'),
+    liftDeclaration(UI_SRC, 'function repaintAdminFleetSeats()'),
+    liftDeclaration(UI_SRC, 'async function refreshMasterDot()'),
+    liftDeclaration(UI_SRC, 'async function refreshAdvisorDot()'),
+    liftDeclaration(UI_SRC, 'async function ensureAdvisorAttached()'),
+    'this.__run = { refreshMasterDot, refreshAdvisorDot, repaintAdminFleetSeats, ensureAdvisorAttached };'
+  ].join('\n');
+  vm.runInContext(script, sandbox);
+
+  return { state, rows, run: sandbox.__run, fetchCounts };
+}
+
+describe('#3541 PRR-B — the seat row reacts when data arrives AFTER its first paint, not only at it', () => {
+  const MASTER_STATUS = {
+    exists: true,
+    settings: { resolvedEngine: 'claude' },
+    adminFleet: { utilitySeats: SEATS.filter((s) => s.key !== 'admin-pm') }
+  };
+  const ADVISOR_STATUS = { exists: true, settings: { resolvedEngine: 'grok', model: 'grok-5' } };
+
+  it('a real utility seat painted "not yet started" (state.projects still empty) updates once project data arrives — without a second /api/master/status fetch', async () => {
+    const { state, rows, run, fetchCounts } = buildInitSandbox({
+      '/api/master/status': MASTER_STATUS,
+      '/api/advisor/status': ADVISOR_STATUS
+    });
+
+    // Page-load race: refreshMasterDot's own one-shot paint runs first,
+    // before loadProjects() has resolved.
+    await run.refreshMasterDot();
+    assert.match(chipFor(rows.master.innerHTML, 'admin-claude'), /not yet started/,
+      'the first paint, with no project data yet, must say so honestly — not guess a status');
+    assert.equal(fetchCounts['/api/master/status'], 1);
+
+    // loadProjects() resolves later and assigns state.projects directly
+    // (the real landing.js#loadProjects does exactly this before calling
+    // renderProjects()); renderProjects() itself calls
+    // repaintAdminFleetSeats() as its very first line (#3541 PRR-B fix) —
+    // a plain, synchronous, no-fetch call, exercised directly here.
+    state.projects = [{ name: 'Admin-Claude', engine: { id: 'claude' }, model: null, session: { active: true, wrapping: null } }];
+    run.repaintAdminFleetSeats();
+
+    assert.match(chipFor(rows.master.innerHTML, 'admin-claude'), /aria-label="Admin-Claude: live, engine claude"/,
+      'once state.projects carries the real row, the SAME rendered chip must reflect it — not stay stuck on the stale first paint');
+    assert.equal(fetchCounts['/api/master/status'], 1,
+      'repaintAdminFleetSeats must re-render from already-cached data, never issue a second /api/master/status fetch');
+  });
+
+  it('Admin-Advisor painted "offline" before its own one-shot status read updates once that read lands', async () => {
+    const { rows, run } = buildInitSandbox({
+      '/api/master/status': MASTER_STATUS,
+      '/api/advisor/status': ADVISOR_STATUS
+    });
+
+    await run.refreshMasterDot(); // state.advisorStatus does not exist yet
+    assert.match(chipFor(rows.master.innerHTML, 'admin-advisor'), /aria-label="Admin-Advisor: offline, no engine selected"/);
+
+    await run.refreshAdvisorDot(); // sets state.advisorStatus, then repaints itself (#3541 PRR-B fix)
+    assert.match(chipFor(rows.master.innerHTML, 'admin-advisor'), /aria-label="Admin-Advisor: live, engine grok \(grok-5\)"/,
+      'the same rendered chip must pick up the advisor status once it actually arrives');
+  });
+
+  it('repaintAdminFleetSeats is a safe no-op before refreshMasterDot has ever run', () => {
+    const { run } = buildInitSandbox({});
+    assert.doesNotThrow(() => run.repaintAdminFleetSeats());
+  });
+
+  it('a successful Advisor ensure/launch repaints the seat badge too, from the real engine the launch reports — not only the one-shot status read', async () => {
+    const { rows, run } = buildInitSandbox({
+      '/api/master/status': MASTER_STATUS,
+      '/api/advisor/status': { exists: false, settings: { resolvedEngine: null } }, // not yet running, honestly
+      '/api/advisor/launch': { created: true, engine: 'antigravity' } // the real, resolved engine the launch actually started
+    });
+
+    await run.refreshMasterDot();
+    await run.refreshAdvisorDot(); // offline before the operator ever opens the panel
+    assert.match(chipFor(rows.master.innerHTML, 'admin-advisor'), /aria-label="Admin-Advisor: offline, no engine selected"/);
+
+    await run.ensureAdvisorAttached(); // the operator opens the panel; this is the real ensure/launch action
+    assert.match(chipFor(rows.master.innerHTML, 'admin-advisor'), /aria-label="Admin-Advisor: live, engine antigravity"/,
+      'a successful ensure/launch must update the SAME rendered chip immediately, from the engine the launch itself reports');
   });
 });

@@ -157,6 +157,15 @@ let peekGeneration = 0;
 let groupsRenderGeneration = 0;
 
 function renderProjects() {
+  // #3541 PRR-B: the Admin Fleet seat badges depend on `state.projects`,
+  // which is still empty or stale the moment `refreshMasterDot()`'s own
+  // one-shot paint ran at page load (before the first `loadProjects()` has
+  // resolved) — without this, a seat painted "not yet started"/"offline"
+  // from that empty snapshot never updates once real project data (or the
+  // Advisor's own one-shot status) actually arrives. Cheap (no network,
+  // reads already-known data) and safe to call on every project render,
+  // including a pure filter/search re-render that touched no new data.
+  repaintAdminFleetSeats();
   const grid = document.getElementById('cardsGrid');
   // The open card lists its stranded wraps; fetch them when its counts moved.
   if (openCardDetail) ensureStrandedItems(state.projects.find(p => p.name === openCardDetail));
@@ -11367,6 +11376,22 @@ async function ensureAdvisorAttached() {
   }
   setAdvisorStatus('live', result.created ? 'Advisor session started' : 'Advisor session live');
   if (advisorBar) advisorBar.loadModel(result.engine || null);
+  // #3541 Dual-PRR REVISE: the Admin Fleet seat badge must react to a
+  // successful ensure/launch too, not only to the one-shot `GET
+  // /api/advisor/status` read that can land long before this ever runs.
+  // `result.engine` is already `_resolveAdvisorEngineId`'s own answer (see
+  // `ensureAdvisorSession`'s `base.engine`), the same resolved value
+  // `advisorBar.loadModel` just above already trusts — never a guess, and
+  // stored under `resolvedEngine` to match `GET /api/advisor/status`'s own
+  // field name.
+  state.advisorStatus = Object.assign({}, state.advisorStatus, {
+    exists: true,
+    settings: Object.assign({}, state.advisorStatus && state.advisorStatus.settings, {
+      resolvedEngine: result.engine || null,
+      model: result.model || null
+    })
+  });
+  repaintAdminFleetSeats();
   attachAdvisorFrame();
   startAdvisorChat();
 }
@@ -11402,6 +11427,12 @@ async function refreshAdvisorDot() {
   // so this one-shot read (see this function's own doc comment for why it
   // is one-shot, not polled) is the only source for it.
   state.advisorStatus = status;
+  // #3541 PRR-B: this one-shot read can land after the Admin Fleet seat
+  // row's own first paint (`refreshMasterDot()`, also one-shot, racing this
+  // same page-load sequence) — without this, Admin-Advisor's badge stays
+  // stuck on whatever it showed before this arrived (honest "offline", but
+  // never corrected once a real answer exists).
+  repaintAdminFleetSeats();
   if (advisorBar) advisorBar.loadModel((status.settings && status.settings.engine) || null);
   if (status.exists) {
     setAdvisorStatus('live');
@@ -11564,6 +11595,28 @@ function addAdvisorChatWorkspace() {
 }
 
 /**
+ * Repaint the Admin Fleet seat badges (#3541) from whatever
+ * `refreshMasterDot()` last cached, with NO network fetch — for the
+ * triggers that are not themselves a fresh `/api/master/status` read: a
+ * project-data render (`renderProjects()`, every ten-second poll and every
+ * explicit project-list refresh) and the Advisor's own one-shot status
+ * arriving later than the seat row's first paint (PRR-B, R2: `refreshMasterDot()`'s
+ * own one-shot paint can run before `state.projects` is populated at all,
+ * and before `state.advisorStatus` exists, painting every real utility seat
+ * "not yet started" / Admin-Advisor "offline" — a stale initial read with
+ * nothing to ever correct it, since neither arrival previously re-triggered
+ * this row).
+ *
+ * A safe no-op until `refreshMasterDot()` has run at least once and cached
+ * what it knows (`state._renderMasterUtilitySeats`/`state._adminFleetSeats`).
+ * @returns {void}
+ */
+function repaintAdminFleetSeats() {
+  if (typeof state._renderMasterUtilitySeats !== 'function' || !state._adminFleetSeats) return;
+  state._renderMasterUtilitySeats(state._adminFleetSeats, state._masterSeatInfo || null);
+}
+
+/**
  * One-shot status probe at page load so the header dot reflects whether the
  * master session is already live before the panel is ever opened.
  *
@@ -11579,6 +11632,12 @@ function addAdvisorChatWorkspace() {
  * flips the access level shows a stale segment until something touches it. It
  * cannot ACT on that stale value — the bar re-fetches before every flip — and
  * that is the half that matters.
+ *
+ * #3541 PRR-B: its Admin Fleet seat row is the one exception to "nothing to
+ * poll for" above — it is additionally repainted (cheaply, no new fetch) by
+ * {@link repaintAdminFleetSeats} whenever `state.projects` or
+ * `state.advisorStatus` next change, so this function's own one-shot fetch
+ * is not the only moment that row can ever become correct.
  */
 async function refreshMasterDot() {
   // Nested, not top-level siblings (#3137): `test/master-unknown-frontend.test.js`
@@ -11747,8 +11806,13 @@ async function refreshMasterDot() {
      * @returns {{badge: string, label: string}}
      */
     function seatIndicator(seat, project, advisorInfo) {
+      // `resolvedEngine`, never the raw stored pin (#3541 Dual-PRR): the pin
+      // alone can name an engine that is not installed or not the one that
+      // would actually run, and `_resolveAdvisorEngineId`/`_masterRuntime`
+      // already judge that for the real launch path — echoing the raw pin
+      // here would show an engine the seat cannot actually start with.
       const engineId = advisorInfo !== undefined
-        ? (advisorInfo && advisorInfo.settings && advisorInfo.settings.engine) || null
+        ? (advisorInfo && advisorInfo.settings && advisorInfo.settings.resolvedEngine) || null
         : (project && project.engine && project.engine.id) || null;
       const model = advisorInfo !== undefined
         ? (advisorInfo && advisorInfo.settings && advisorInfo.settings.model) || null
@@ -11870,8 +11934,28 @@ async function refreshMasterDot() {
   // `resolvedEngine`, not `settings.engine`: what will actually run, same
   // value `masterBar.loadModel` above already paints from, so Admin-PM's
   // own seat badge (#3541) never disagrees with the control bar beside it.
-  const masterSeatInfo = { exists: status.exists, settings: { engine: (status.settings && status.settings.resolvedEngine) || null } };
-  if (status.adminFleet) renderMasterUtilitySeats(status.adminFleet.utilitySeats, masterSeatInfo);
+  const masterSeatInfo = {
+    exists: status.exists,
+    settings: {
+      resolvedEngine: (status.settings && status.settings.resolvedEngine) || null,
+      // #3541 Dual-PRR: the seat badge's model fact, already resolved by
+      // `_masterRuntime`/`masterSettings` server-side — `null` means
+      // "follow the effective engine's own default" honestly, never a guess.
+      model: (status.settings && status.settings.model) || null
+    }
+  };
+  if (status.adminFleet) {
+    // Cached so {@link repaintAdminFleetSeats} can repaint this row later,
+    // from triggers that are not themselves a fresh `/api/master/status`
+    // read (#3541 PRR-B) — `renderMasterUtilitySeats` itself is freshly
+    // declared, nested, on every call here, so the reference is only ever
+    // as current as this fetch; that is fine, since it closes over nothing
+    // that changes between fetches.
+    state._renderMasterUtilitySeats = renderMasterUtilitySeats;
+    state._adminFleetSeats = status.adminFleet.utilitySeats;
+    state._masterSeatInfo = masterSeatInfo;
+    renderMasterUtilitySeats(status.adminFleet.utilitySeats, masterSeatInfo);
+  }
   setMasterLowContextBanner(status.continuity || null);
   if (status.exists) {
     setMasterStatus('live');

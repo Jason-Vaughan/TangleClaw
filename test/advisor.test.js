@@ -477,6 +477,32 @@ describe('Advisor (#2819)', () => {
       const r = advisor.getAdvisorStatus({ tmuxLib: fakeTmux({ alive: true }) });
       assert.equal(r.exists, true);
     });
+
+    it('#3541 — carries resolvedEngine, from the exact same _resolveAdvisorEngineId GET /api/advisor/settings already exposes it through', () => {
+      advisor.saveAdvisorSettings({ engine: 'claude', model: null, autoStart: false });
+      const r = advisor.getAdvisorStatus({ tmuxLib: fakeTmux({ alive: false }), enginesLib: availableEngines });
+      assert.equal(r.settings.engine, 'claude', 'the raw stored pin is unchanged');
+      assert.equal(r.settings.resolvedEngine, 'claude');
+    });
+
+    it('#3541 — a pinned engine that is not installed resolves to the real fallback, never echoes the unusable pin as if it would run', () => {
+      // THE MUTATION THIS CATCHES: `resolvedEngine: settings.engine` instead of
+      // `_resolveAdvisorEngineId(settings, ...)` — the exact "unpinned/not
+      // installed" case the real resolver already judges for the launch path
+      // and for `GET /api/advisor/settings`; echoing the raw pin here would
+      // show the seat badge an engine the Advisor cannot actually start with.
+      advisor.saveAdvisorSettings({ engine: 'codex', model: null, autoStart: false });
+      const r = advisor.getAdvisorStatus({ tmuxLib: fakeTmux({ alive: false }), enginesLib: availableEngines });
+      assert.equal(r.settings.engine, 'codex');
+      assert.equal(r.settings.resolvedEngine, 'claude',
+        'must fall back to the one installed/read-only-capable engine, same as _resolveAdvisorEngineId\'s own other callers');
+    });
+
+    it('#3541 — resolvedEngine is null, never a guess, when nothing installed can satisfy it', () => {
+      advisor.saveAdvisorSettings({ engine: 'claude', model: null, autoStart: false });
+      const r = advisor.getAdvisorStatus({ tmuxLib: fakeTmux({ alive: false }), enginesLib: noEngines });
+      assert.equal(r.settings.resolvedEngine, null);
+    });
   });
 
   describe('bootAdvisor (#2819, Architect Ruling A2819 R1)', () => {
