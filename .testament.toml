@@ -499,6 +499,7 @@ files = [
   "test/lifecycle-handoff-daemon.test.js",
   "test/lifecycle-handoff.test.js",
   "test/master-authority.test.js",
+  "test/master-fleet-provisioning-part2.test.js",
   "test/master-launch-mode-ui.test.js",
   "test/master-launch-mode.test.js",
   "test/master-wake-negative-receipts.test.js",

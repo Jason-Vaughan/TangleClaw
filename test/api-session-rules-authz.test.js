@@ -829,6 +829,17 @@ describe('api/session-rules caller gate (#2013)', () => {
         // in one call does not fit the single-project self-decline model.
         'POST /api/session-rules/bulk-decide'
       ]);
+      // #3738 Part 2: the one `sessionRuleCaller` call site that is also an
+      // `isCreate` (`target.ruleId === undefined`) AND a proposal
+      // (`proposalAction: true`) no longer answers the generic
+      // `PROJECT_READ_ONLY` — it is now routed through Admin-PM's
+      // fleet-provisioning check first, which this fixture's fresh config
+      // (no `master.apiTokenEnabled`) fails at the token-gate step, before
+      // ever reaching a generation or `fleetProvisioningEnabled` check.
+      // `POST /api/session-rules/promote` is NOT here: it also has no
+      // `ruleId`, but passes `proposalAction: false` (it mints a live rule,
+      // operator-confirmed), so it stays on the unchanged `PROJECT_READ_ONLY` path.
+      const FLEET_PROVISIONING_GATED = new Set(['POST /api/session-rules']);
       const MASTER_ID = 'api-session-rules-master-launch';
       const MASTER = { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_ID };
       let live;
@@ -841,7 +852,8 @@ describe('api/session-rules caller gate (#2013)', () => {
 
       for (const key of registered) {
         if (NOT_A_MUTATION[key]) continue;
-        const expectedCode = OPERATOR_ONLY_GATED.has(key) ? 'OPERATOR_ONLY' : 'PROJECT_READ_ONLY';
+        const expectedCode = OPERATOR_ONLY_GATED.has(key) ? 'OPERATOR_ONLY'
+          : FLEET_PROVISIONING_GATED.has(key) ? 'MASTER_API_TOKEN_DISABLED' : 'PROJECT_READ_ONLY';
         it(`${key} answers 403 ${expectedCode} and changes nothing`, async () => {
           const [method, pattern] = key.split(' ');
           const target = activeRule(own.id, `master sweep target ${key} ${Math.random()}`);

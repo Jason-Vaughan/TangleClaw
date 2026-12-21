@@ -472,11 +472,13 @@ describe('lib/master-authority.js', () => {
     });
   });
 
-  describe('FLEET_PROVISIONING_ACTIONS / isFleetProvisioningAction (#3697) — a separate, additive allowlist', () => {
+  describe('FLEET_PROVISIONING_ACTIONS / isFleetProvisioningAction (#3697, extended #3738) — a separate, additive allowlist', () => {
     it('covers exactly the narrow additive set, never the lifecycle actions', () => {
       assert.deepEqual([...masterAuthority.FLEET_PROVISIONING_ACTIONS], [
         'project-create', 'project-import', 'project-patch-safe', 'project-archive', 'project-unregister',
-        'workspace-relocate'
+        'workspace-relocate',
+        'group-create', 'group-update', 'group-member-add', 'group-member-remove',
+        'shared-doc-create', 'group-sync', 'session-rule-propose'
       ]);
     });
 

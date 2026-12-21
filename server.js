@@ -3618,14 +3618,45 @@ function _stillHasUnhandledMail(row) {
 }
 
 /**
+ * Admit Admin-PM to CREATE a session rule under its fleet-provisioning grant
+ * (#3738 Part 2) — never a `kind: 'master'` rule (Hard Exclusion: Master's
+ * own rules stay Operator-only), and only ever a `status: 'proposed'`
+ * proposal, same as any other non-operator create: the Operator keeps sole
+ * 1-click activation, never a silent one.
+ * @param {http.IncomingMessage} req - The request
+ * @param {http.ServerResponse} res - The response, written only on refusal
+ * @param {object} target - Same shape `sessionRuleCaller` receives; only `kind` and `action` are read here.
+ * @returns {{operator: boolean, changedBy: string, rule: null}|null}
+ */
+function _masterProposeSessionRule(req, res, target) {
+  if (target.kind === 'master') {
+    _refuseProjectWrite(req, res, {
+      status: 403,
+      code: 'OPERATOR_ONLY',
+      message: `Only the operator can ${target.action}. Admin-PM's fleet-provisioning grant never covers Master's own rules.`
+    }, { claimedRole: 'master' });
+    return null;
+  }
+  const admission = _masterFleetProvisioningAdmission(req, res, target.action, 'session-rule-propose');
+  if (!admission.admitted) return null;
+  _auditMasterProvisioningMutation('session-rule-propose', admission, { projectId: target.projectId });
+  return { operator: false, changedBy: 'master', rule: null };
+}
+
+/**
  * Resolve who is changing a session rule, and refuse a caller the change is
  * not theirs to make (#2013). A startup rule governs every future session of
  * its project, so only the operator may create a governing rule or change,
  * disable, delete, demote, restore or approve one. A session bound to a
  * project keeps the one role the proposal model gives it: it may propose a
  * rule for its OWN project, and revise, withdraw or decline an AI proposal in
- * that project while it is still a proposal. Unbound, invalid and Project Master
- * callers change nothing.
+ * that project while it is still a proposal. Unbound and invalid callers change
+ * nothing. The Project Master changes nothing EXCEPT a create (#3738 Part 2):
+ * under its fleet-provisioning grant it may propose a rule for a managed
+ * project it names, never a `kind: 'master'` rule (Hard Exclusion — Master's
+ * own rules stay Operator-only) and never anything but create — update,
+ * delete, promote, change-status and restore all still refuse it exactly as
+ * before.
  *
  * The binding is checked before the rule is looked up, so a refused caller
  * learns nothing about the rule it named; a rule that does not exist then
@@ -3652,6 +3683,19 @@ function sessionRuleCaller(req, res, target) {
   const access = sharedDocsAccess.resolveAccess(req);
   const isCreate = target.ruleId === undefined;
   const operator = access.kind === sharedDocsAccess.KINDS.OPERATOR;
+  // #3738 Part 2: checked before the generic project-caller refusal below,
+  // which would otherwise refuse Master outright (`projectRefusalFor`'s own
+  // PROJECT_READ_ONLY case). Gated on BOTH `isCreate` AND `proposalAction`
+  // — `target.ruleId === undefined` alone is not a safe discriminator:
+  // POST /api/session-rules/promote also has no `ruleId` (it mints a rule
+  // from a learning) yet passes `proposalAction: false` because it lands a
+  // LIVE rule directly, operator-confirmed, never a proposal. Only the real
+  // create route passes `proposalAction: true`, so update, delete, promote,
+  // status and restore (every OTHER sessionRuleCaller call site) stay
+  // completely unaffected.
+  if (isCreate && target.proposalAction && !operator && access.kind === sharedDocsAccess.KINDS.MASTER) {
+    return _masterProposeSessionRule(req, res, target);
+  }
   if (!operator) {
     const refusal = sharedDocsAccess.projectRefusalFor(access, sharedDocsAccess.NEEDS.OWN_PROJECT);
     if (refusal) {
@@ -4934,6 +4978,35 @@ function _masterProvisioningRefusalMessage(action, verdict) {
 }
 
 /**
+ * The Master half of {@link masterProvisioningOrOperatorCaller} and
+ * {@link masterProvisioningOrOperatorSharedDocsCaller} — identical for both
+ * surfaces (#3697, extended #3738), since a Master call's authority is
+ * proven the same way whatever route it reaches: a valid bearer token, a
+ * matching authority generation, and `fleetProvisioningEnabled`. Only the
+ * OPERATOR fallback differs by surface (Projects vs. Shared Docs/Groups
+ * binding-refusal messaging), so each caller keeps its own.
+ * @param {http.IncomingMessage} req - The request
+ * @param {http.ServerResponse} res - The response, written only on refusal
+ * @param {string} action - What the route does, completing "Only the operator can …"
+ * @param {string} fleetProvisioningAction - One of `masterAuthority.FLEET_PROVISIONING_ACTIONS`.
+ * @returns {{admitted: boolean, actor?: 'master', generation?: (number|null)}}
+ */
+function _masterFleetProvisioningAdmission(req, res, action, fleetProvisioningAction) {
+  const config = store.config.load();
+  const verdict = masterAuthority.evaluateFleetProvisioningCall(config, {
+    headers: req.headers,
+    action: fleetProvisioningAction,
+    expectedGeneration: sharedDocsAccess.parseAuthorityGeneration(req)
+  });
+  if (verdict.allowed) {
+    return { admitted: true, actor: 'master', generation: verdict.generation };
+  }
+  log.warn('Admin-PM fleet-provisioning call refused', { action: fleetProvisioningAction, code: verdict.code, status: verdict.status });
+  errorResponse(res, verdict.status, _masterProvisioningRefusalMessage(action, verdict), verdict.code);
+  return { admitted: false };
+}
+
+/**
  * Admit the operator OR — for the narrow additive actions Admin-PM's
  * fleet-provisioning grant covers (#3697) — a verified Master call, to a
  * project route that would otherwise be operator-only. A Master caller
@@ -4950,23 +5023,36 @@ function _masterProvisioningRefusalMessage(action, verdict) {
 function masterProvisioningOrOperatorCaller(req, res, action, fleetProvisioningAction) {
   const access = sharedDocsAccess.resolveAccess(req);
   if (access.kind === sharedDocsAccess.KINDS.MASTER) {
-    const config = store.config.load();
-    const verdict = masterAuthority.evaluateFleetProvisioningCall(config, {
-      headers: req.headers,
-      action: fleetProvisioningAction,
-      expectedGeneration: sharedDocsAccess.parseAuthorityGeneration(req)
-    });
-    if (verdict.allowed) {
-      return { admitted: true, actor: 'master', generation: verdict.generation };
-    }
-    log.warn('Admin-PM fleet-provisioning call refused', { action: fleetProvisioningAction, code: verdict.code, status: verdict.status });
-    errorResponse(res, verdict.status, _masterProvisioningRefusalMessage(action, verdict), verdict.code);
-    return { admitted: false };
+    return _masterFleetProvisioningAdmission(req, res, action, fleetProvisioningAction);
   }
   const refusal = sharedDocsAccess.projectRefusalFor(access, sharedDocsAccess.NEEDS.OPERATOR, action);
   if (!refusal) return { admitted: true, actor: 'operator', generation: null };
   _refuseProjectWrite(req, res, refusal, _callerLogFields(req, access));
   return { admitted: false };
+}
+
+/**
+ * Like {@link masterProvisioningOrOperatorCaller}, but for the Groups/Shared
+ * Docs surface (#3738 Part 2): admits the operator exactly as
+ * `sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.OPERATOR)` would, or
+ * Admin-PM under its fleet-provisioning grant. A separate function from the
+ * Projects-surface one above because `sharedDocsAccess.refusalFor`'s
+ * `NEEDS.OPERATOR` case has no Master carve-out to fall through to (unlike
+ * `projectRefusalFor`'s `PROJECT_READ_ONLY` case) — it refuses Master
+ * outright, so the Master branch must be checked here first, same as above.
+ * @param {http.IncomingMessage} req - The request
+ * @param {http.ServerResponse} res - The response, written only on refusal
+ * @param {string} action - What the route does, completing "Only the operator can …"
+ * @param {string} fleetProvisioningAction - One of `masterAuthority.FLEET_PROVISIONING_ACTIONS`.
+ * @returns {{admitted: boolean, actor?: ('operator'|'master'), generation?: (number|null)}}
+ */
+function masterProvisioningOrOperatorSharedDocsCaller(req, res, action, fleetProvisioningAction) {
+  const access = sharedDocsAccess.resolveAccess(req);
+  if (access.kind === sharedDocsAccess.KINDS.MASTER) {
+    return _masterFleetProvisioningAdmission(req, res, action, fleetProvisioningAction);
+  }
+  if (!sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.OPERATOR)) return { admitted: false };
+  return { admitted: true, actor: 'operator', generation: null };
 }
 
 /**
@@ -7363,12 +7449,17 @@ route('GET', '/api/groups', (req, res) => {
 
 // POST /api/groups
 route('POST', '/api/groups', (req, res, _params, body) => {
-  if (!sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.OPERATOR)) return;
+  // #3738 Part 2: Admin-PM may create a group under its fleet-provisioning grant.
+  const admission = masterProvisioningOrOperatorSharedDocsCaller(req, res, 'create a group', 'group-create');
+  if (!admission.admitted) return;
   if (!body || !body.name) {
     return errorResponse(res, 400, 'name is required', 'BAD_REQUEST');
   }
   try {
     const group = store.projectGroups.create(body);
+    if (admission.actor === 'master') {
+      _auditMasterProvisioningMutation('group-create', admission, { groupId: group.id, name: body.name });
+    }
     jsonResponse(res, 201, group);
   } catch (err) {
     if (err.code === 'CONFLICT') {
@@ -7399,12 +7490,18 @@ route('GET', '/api/groups/:id', (req, res, params) => {
 
 // PUT /api/groups/:id
 route('PUT', '/api/groups/:id', (req, res, params, body) => {
-  if (!sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.OPERATOR)) return;
+  // #3738 Part 2: Admin-PM may update a group's name/description/sharedDir
+  // under its fleet-provisioning grant.
+  const admission = masterProvisioningOrOperatorSharedDocsCaller(req, res, 'change a group', 'group-update');
+  if (!admission.admitted) return;
   if (!body || typeof body !== 'object') {
     return errorResponse(res, 400, 'Request body must be a JSON object', 'BAD_REQUEST');
   }
   try {
     const group = store.projectGroups.update(params.id, body);
+    if (admission.actor === 'master') {
+      _auditMasterProvisioningMutation('group-update', admission, { groupId: params.id });
+    }
     jsonResponse(res, 200, group);
   } catch (err) {
     if (err.code === 'NOT_FOUND') {
@@ -7437,16 +7534,32 @@ route('DELETE', '/api/groups/:id', (req, res, params) => {
 
 // POST /api/groups/:id/sync — Sync shared docs from group's sharedDir
 route('POST', '/api/groups/:id/sync', (req, res, params) => {
-  const access = sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.WRITE);
-  if (!access) return;
+  // #3738 Part 2: Admin-PM may sync a group under its fleet-provisioning
+  // grant — additive alongside the existing operator/member-project WRITE
+  // path below, never replacing it. `canWriteGroup` deliberately excludes
+  // Master by design (its own header: "the Project Master never can"), so a
+  // Master call is admitted here directly; its fleet-provisioning grant IS
+  // the authority proof, fleet-wide, the same way the project routes above
+  // never re-check `canChangeProject` (which equally excludes Master) once
+  // their own admission has already passed.
+  const access = sharedDocsAccess.resolveAccess(req);
+  const isMaster = access.kind === sharedDocsAccess.KINDS.MASTER;
+  let admission = null;
+  if (isMaster) {
+    admission = _masterFleetProvisioningAdmission(req, res, 'sync a group\'s shared documents', 'group-sync');
+    if (!admission.admitted) return;
+  } else if (!sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.WRITE)) {
+    return;
+  }
   const group = store.projectGroups.get(params.id);
-  if (!group || !sharedDocsAccess.canWriteGroup(access, group.id)) {
+  if (!group || (!isMaster && !sharedDocsAccess.canWriteGroup(access, group.id))) {
     return errorResponse(res, 404, `Group "${params.id}" not found`, 'NOT_FOUND');
   }
   if (!group.sharedDir) {
     return errorResponse(res, 400, 'Group has no sharedDir configured', 'BAD_REQUEST');
   }
   const result = store.sharedDocs.syncFromDirectory(params.id, group.sharedDir);
+  if (isMaster) _auditMasterProvisioningMutation('group-sync', admission, { groupId: params.id });
   jsonResponse(res, 200, { ok: true, ...result });
 });
 
@@ -7471,7 +7584,12 @@ route('GET', '/api/groups/:id/members', (req, res, params) => {
 
 // POST /api/groups/:id/members
 route('POST', '/api/groups/:id/members', (req, res, params, body) => {
-  if (!sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.OPERATOR)) return;
+  // #3738 Part 2: Admin-PM may add a project to a group under its
+  // fleet-provisioning grant. `signedInOperator` below only tightens the
+  // OPERATOR path (binding.via === KINDS.OPERATOR); a Master binding never
+  // meets that condition, so it is unaffected by this route's option.
+  const admission = masterProvisioningOrOperatorSharedDocsCaller(req, res, 'add a project to a group', 'group-member-add');
+  if (!admission.admitted) return;
   const group = store.projectGroups.get(params.id);
   if (!group) {
     return errorResponse(res, 404, `Group "${params.id}" not found`, 'NOT_FOUND');
@@ -7484,17 +7602,26 @@ route('POST', '/api/groups/:id/members', (req, res, params, body) => {
     return errorResponse(res, 404, `Project "${body.projectId}" not found`, 'NOT_FOUND');
   }
   store.projectGroups.addMember(params.id, body.projectId);
+  if (admission.actor === 'master') {
+    _auditMasterProvisioningMutation('group-member-add', admission, { groupId: params.id, projectId: body.projectId });
+  }
   jsonResponse(res, 200, { ok: true, groupId: params.id, projectId: body.projectId });
 }, { signedInOperator: { action: 'add a project to a group' } });
 
 // DELETE /api/groups/:id/members/:projectId
 route('DELETE', '/api/groups/:id/members/:projectId', (req, res, params) => {
-  if (!sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.OPERATOR)) return;
+  // #3738 Part 2: Admin-PM may remove a project from a group under its
+  // fleet-provisioning grant.
+  const admission = masterProvisioningOrOperatorSharedDocsCaller(req, res, 'remove a project from a group', 'group-member-remove');
+  if (!admission.admitted) return;
   const group = store.projectGroups.get(params.id);
   if (!group) {
     return errorResponse(res, 404, `Group "${params.id}" not found`, 'NOT_FOUND');
   }
   store.projectGroups.removeMember(params.id, parseInt(params.projectId, 10));
+  if (admission.actor === 'master') {
+    _auditMasterProvisioningMutation('group-member-remove', admission, { groupId: params.id, projectId: parseInt(params.projectId, 10) });
+  }
   jsonResponse(res, 200, { ok: true, groupId: params.id, projectId: parseInt(params.projectId, 10) });
 });
 
@@ -7523,19 +7650,36 @@ route('GET', '/api/shared-docs', (req, res) => {
 
 // POST /api/shared-docs
 route('POST', '/api/shared-docs', (req, res, _params, body) => {
-  const access = sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.WRITE);
-  if (!access) return;
+  // #3738 Part 2: Admin-PM may register a shared document under its
+  // fleet-provisioning grant — additive alongside the existing
+  // operator/member-project WRITE path, same shape as the sync route above:
+  // `canWriteGroup` deliberately excludes Master, so a Master call is
+  // admitted directly and its own fleet-wide grant stands in for the
+  // group-membership check a project/operator caller still needs.
+  const access = sharedDocsAccess.resolveAccess(req);
+  const isMaster = access.kind === sharedDocsAccess.KINDS.MASTER;
+  let admission = null;
+  if (isMaster) {
+    admission = _masterFleetProvisioningAdmission(req, res, 'register a shared document', 'shared-doc-create');
+    if (!admission.admitted) return;
+  } else if (!sharedDocsCaller(req, res, sharedDocsAccess.NEEDS.WRITE)) {
+    return;
+  }
   if (!body || !body.groupId || !body.name || !body.filePath) {
     return errorResponse(res, 400, 'groupId, name, and filePath are required', 'BAD_REQUEST');
   }
   // Registering into a group the caller is not in answers like registering
   // into one that does not exist (the store's own 404 below).
-  if (!sharedDocsAccess.canWriteGroup(access, body.groupId)) {
+  if (!isMaster && !sharedDocsAccess.canWriteGroup(access, body.groupId)) {
+    return errorResponse(res, 404, `Group "${body.groupId}" not found`, 'NOT_FOUND');
+  }
+  if (isMaster && !store.projectGroups.get(body.groupId)) {
     return errorResponse(res, 404, `Group "${body.groupId}" not found`, 'NOT_FOUND');
   }
   try {
     const doc = store.sharedDocs.create(body);
     refreshSharedDocWatchers();
+    if (isMaster) _auditMasterProvisioningMutation('shared-doc-create', admission, { groupId: body.groupId, name: body.name });
     jsonResponse(res, 201, doc);
   } catch (err) {
     if (err.code === 'CONFLICT') {
