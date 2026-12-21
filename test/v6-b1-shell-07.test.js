@@ -23,11 +23,21 @@ describe('the unified 3-category Waiting-on panel (#3105)', () => {
       assert.deepEqual(plain(out.options.map((o) => o.key)), ['y', 'n']);
     });
 
-    it('detects a tool/bash permission prompt and a (y/n)-style line, each corroborated by a selector line nearby', () => {
+    it('detects a tool/bash permission phrase, corroborated by a selector line nearby', () => {
       assert.equal(G.tcV6ExtractCliGates(['❯ 1. Yes', 'Do you want to proceed?']).kind, 'permission');
       assert.equal(G.tcV6ExtractCliGates(['❯ 1. Allow', 'Run command?']).kind, 'permission');
-      assert.equal(G.tcV6ExtractCliGates(['❯ 1. Proceed', 'Apply this diff? (y/n)']).kind, 'permission');
       assert.deepEqual(plain(G.tcV6ExtractCliGates(['❯ 1. Allow', 'Allow once?']).options.map((o) => o.key)), ['1', '2', '3']);
+    });
+
+    // #3546 PRR round 2: a standalone `(y/n)` suffix is its OWN
+    // corroborating chrome — that structured shape is not something
+    // ordinary prose ends a sentence with, unlike the bare phrases above —
+    // so it detects with no separate selector line anywhere nearby.
+    it('detects a standalone inline (y/n) permission prompt with no selector line at all', () => {
+      const out = G.tcV6ExtractCliGates(['Apply this diff? (y/n)']);
+      assert.equal(out.kind, 'permission');
+      assert.deepEqual(plain(out.options.map((o) => o.key)), ['1', '2', '3']);
+      assert.equal(G.tcV6ExtractCliGates(['Run command? (yes/no)']).kind, 'permission');
     });
 
     it('detects a numbered CLI selector menu by its first option', () => {

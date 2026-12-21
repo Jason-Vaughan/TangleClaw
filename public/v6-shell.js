@@ -6618,15 +6618,26 @@
    */
   const CLI_GATE_TRUST = /^(?:do you trust|trust) the files in this folder\??\s*$|^trust this (?:folder|directory)\??\s*$/i;
   /**
-   * A CLI tool/bash permission prompt (#3105/#3774/#3546) — anchored to the
-   * WHOLE trimmed line (plus an optional trailing `?`), not a substring: a
-   * real CLI prompt is always exactly one of these phrases on its own line,
-   * never embedded mid-sentence the way conversational prose asking the
-   * same question is ("How do you want to proceed on (1) ...?", "### How
-   * Do You Want to Proceed?"). The `(y/n)` form stays end-anchored only, as
-   * before — it already demands the suffix be the line's own tail.
+   * A CLI tool/bash permission prompt, spelled out as a bare phrase
+   * (#3105/#3774/#3546) — anchored to the WHOLE trimmed line (plus an
+   * optional trailing `?`), not a substring: a real CLI prompt is always
+   * exactly one of these phrases on its own line, never embedded
+   * mid-sentence the way conversational prose asking the same question is
+   * ("How do you want to proceed on (1) ...?", "### How Do You Want to
+   * Proceed?"). Ambiguous with ordinary prose on its own — needs real
+   * selector chrome nearby to count (see {@link extractCliGates}'s own
+   * `corroborated` check).
    */
-  const CLI_GATE_PERMISSION = /^(?:Do you want to (?:proceed|make this edit|run this command|allow)|Allow (?:once|always|this)|Run command|Apply changes)\??\s*$|\((?:y\/n|Y\/n|y\/N|yes\/no)\)\s*$/i;
+  const CLI_GATE_PERMISSION_PHRASE = /^(?:Do you want to (?:proceed|make this edit|run this command|allow)|Allow (?:once|always|this)|Run command|Apply changes)\??\s*$/i;
+  /**
+   * The `(y/n)` suffix form of a permission prompt (#3546 PRR round 2) —
+   * kept separate from {@link CLI_GATE_PERMISSION_PHRASE}: this structured,
+   * end-anchored shape is its OWN corroborating chrome (ordinary prose
+   * essentially never ends a sentence in "(y/n)"), so a standalone inline
+   * prompt like "Apply this diff? (y/n)" detects on its own, with no
+   * separate selector line required.
+   */
+  const CLI_GATE_PERMISSION_YN_SUFFIX = /\((?:y\/n|Y\/n|y\/N|yes\/no)\)\s*$/i;
   /** A numbered CLI selector menu, its first option (#3105). */
   const CLI_GATE_SELECTOR = /[❯›>●]\s*1\.\s+(?:Yes|Allow|Proceed)/;
   /** How many of the pane's own most recent non-blank lines a CLI gate must appear within (#3774) — a real gate is always near the live bottom; the same words ten turns back in scrollback never are. */
@@ -6639,10 +6650,13 @@
    * tool/bash permission prompt, or a numbered CLI selector menu, detected
    * within the pane's most recent non-blank raw lines (nearest first;
    * bounded by {@link CLI_GATE_SCAN_LINES} so a stale match buried above
-   * newer turns is never returned, #3774). A trust/permission phrase also
+   * newer turns is never returned, #3774). A trust/permission PHRASE also
    * needs real selector chrome close by (#3546 PRR round 1) — the bare
    * words alone are indistinguishable from an assistant's own prose asking
-   * the identical question; a genuine dialog is never a numbered menu's
+   * the identical question. A standalone `(y/n)` suffix is its own
+   * corroboration instead (#3546 PRR round 2) — that structured shape is
+   * not something ordinary prose ends a sentence with. A genuine dialog is
+   * never a numbered menu's
    * OWN first option, but that doesn't need the phrase to detect it
    * either, since {@link CLI_GATE_SELECTOR} already does on its own.
    * @param {string[]|null} lines - Recent raw pane lines, noise included.
@@ -6671,7 +6685,8 @@
       if (CLI_GATE_TRUST.test(line) && corroborated(i)) {
         return { kind: 'trust', text: line, options: [{ key: 'y', label: 'y' }, { key: 'n', label: 'n' }] };
       }
-      if (CLI_GATE_PERMISSION.test(line) && corroborated(i)) {
+      if (CLI_GATE_PERMISSION_YN_SUFFIX.test(line)
+        || (CLI_GATE_PERMISSION_PHRASE.test(line) && corroborated(i))) {
         return {
           kind: 'permission', text: line,
           options: [{ key: '1', label: '1 / Allow' }, { key: '2', label: '2 / Always Allow' }, { key: '3', label: '3 / No' }]
