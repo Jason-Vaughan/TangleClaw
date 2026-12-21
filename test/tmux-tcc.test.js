@@ -880,6 +880,40 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
     });
   });
 
+  it('probeSession recoverTcc recreates a lost default attach proxy without declaring the live TCC pane dead (#3769)', () => {
+    const cwd = fakeProtectedCwd('Documents/proxy-recovery-proj');
+    withContentionRetry(() => {
+      const name = uniqueSessionName('tcc_proxy_recovery');
+      createdDefault.push(name);
+      startAuthorizedAnchor();
+      withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
+        assert.equal(tmux.createSessionWithTccBootstrap(name, {
+          cwd,
+          env: { TANGLECLAW_LAUNCH_ID: 'recovered-launch' }
+        }), true);
+      });
+      waitForHasSession(name);
+
+      execFileSync('tmux', ['kill-session', '-t', `=${name}:`], { stdio: 'ignore', env: tmux._defaultChildEnv() });
+      assert.equal(tmux.probeSession(name).live, false, 'the default-server proxy is gone');
+      assert.doesNotThrow(() => execFileSync('tmux', ['-L', tmux.TCC_SOCKET, 'has-session', '-t', `=${name}:`], { stdio: 'ignore' }));
+
+      const recovered = tmux.probeSession(name, { recoverTcc: true });
+      assert.equal(recovered.live, true);
+      assert.equal(recovered.proxyRecovered, true);
+      assert.equal(tmux.probeSession(name).live, true, 'the default-server proxy was recreated');
+      assert.equal(
+        tmux.readSessionEnv(name, 'TANGLECLAW_LAUNCH_ID').value,
+        'recovered-launch',
+        'the recovered proxy keeps the backing session launch identity'
+      );
+      const status = execFileSync('tmux', ['show-options', '-v', '-t', `=${name}:`, 'status'], {
+        encoding: 'utf8', env: tmux._defaultChildEnv()
+      }).trim();
+      assert.equal(status, 'off', 'the recovered proxy keeps its own status line hidden');
+    });
+  });
+
   it('createSessionWithTccBootstrap kills a same-named orphan on TCC_SOCKET before creating, so a kill+relaunch never hits "duplicate session"', () => {
     const cwd = fakeProtectedCwd('Documents/orphan-cleanup-proj');
     withContentionRetry(() => {

@@ -2149,7 +2149,7 @@ describe('tmux', () => {
         const before = body.slice(0, at);
         // `probeSessionAsync` is the non-blocking probe: the same question, for
         // the one caller that must not hold the event loop (#2086).
-        assert.match(before, /hasSession\(|probeSession\(|probeSessionAsync\(/,
+        assert.match(before, /hasSession\(|probeSession\(|probeSessionAsync\(|probeSessionSocketAsync\(/,
           `${name}() must establish the session exists BEFORE display-message — `
           + 'that command answers for the attached client instead of failing');
       }
@@ -2904,6 +2904,24 @@ describe('tmux — one pinned pane and its cursor, row for row (#2186)', () => {
         settle();
         const foreign = tmux.solePaneId(other);
         assert.throws(() => tmux.visiblePane(name, foreign, srv()), /different pane or session/);
+      } finally {
+        kill();
+        try { execFileSync('tmux', ['kill-session', '-t', `=${other}`]); } catch { /* gone */ }
+      }
+    });
+
+    it('backs off repeated reads of the same stale pane pin instead of spawning another failing tmux lookup (#3771)', () => {
+      const other = `${name}-backoff-other`;
+      start();
+      execFileSync('tmux', ['new-session', '-d', '-s', other, 'sleep 60']);
+      try {
+        settle();
+        const foreign = tmux.solePaneId(other);
+        assert.throws(() => tmux.visiblePane(name, foreign, srv()), /different pane or session/);
+        assert.throws(
+          () => tmux.visiblePane(name, foreign, srv()),
+          (err) => err.tcPaneBackoff === true && /different pane or session/.test(err.message)
+        );
       } finally {
         kill();
         try { execFileSync('tmux', ['kill-session', '-t', `=${other}`]); } catch { /* gone */ }

@@ -73,9 +73,10 @@ before(() => {
 echo "pid $$" >> "${dir}/log"
 mode=$(cat "${dir}/mode" 2>/dev/null)
 for a in "$@"; do echo "arg $a" >> "${dir}/log"; done
+[ "$1" = "-L" ] && shift 2
 case "$mode" in
   hang) exec sleep 120 ;;
-  absent) [ "$1" = "has-session" ] && exit 1 ;;
+  absent) [ "$1" = "has-session" ] && { echo "can't find session" >&2; exit 1; } ;;
   slow-each) sleep 0.4 ;;
   no-cursor) [ "$1" = "display-message" ] && { echo ","; exit 0; } ;;
   capture-fails) [ "$1" = "capture-pane" ] && exit 1 ;;
@@ -125,6 +126,7 @@ describe('readPaneAsync — what it answers', () => {
     // This stand-in reports no cursor flag, so whether the cursor is shown is "not known".
     assert.deepEqual(got.cursor, { x: 3, y: 1, line: 'line one\nline two', visible: null });
     assert.equal(logLines().filter((l) => l.startsWith('pid ')).length, 4);
+    assert.ok(logLines().includes(`arg ${tmux.TCC_SOCKET}`), 'the TCC socket is probed and used directly');
     assert.ok(logLines().includes('arg -15'), 'the tail length is passed to the capture');
   });
 
