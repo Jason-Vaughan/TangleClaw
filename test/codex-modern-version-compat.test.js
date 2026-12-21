@@ -8,10 +8,14 @@
  * TangleClaw PR just to be let through the native-channel gate at all.
  *
  * `data/engines/codex.json` fixes this with exact-list-only admission:
- * `verifiedVersions` now names three independently, live-probed versions
- * (`0.156.1`, `0.174.0`, `0.175.0`), each confirmed with the same
+ * `verifiedVersions` now names four independently, live-probed versions
+ * (`0.156.1`, `0.174.0`, `0.175.0`, `0.178.0`), each confirmed with the same
  * `initialize`/`config/read`/`account/read` handshake against an isolated
- * install. An earlier version of this car instead declared a
+ * install — `0.178.0` added by #3776 (Architect Ruling A6817-3776-R1),
+ * reusing the existing #3735/A6815-1 digest-bound compat-probe receipt
+ * rather than a fresh probe, re-verified live against the installed
+ * executable's own canonical path and content SHA-256. An earlier version
+ * of this car instead declared a
  * `startupControl.verifiedRange` spanning `0.174.0`-`0.175.0`, reasoning
  * that nothing non-prerelease sat between those two probed endpoints — true
  * on the day it was written, but a range is a STANDING claim: it silently
