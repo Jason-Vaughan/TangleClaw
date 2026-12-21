@@ -462,13 +462,19 @@ describe('projects facts-cache / dir-scanner serialization (#3404)', () => {
   });
 });
 
-// #3575: a genuinely hung real `lib/dir-scanner-child.js` once left a
-// `projects.test.js` process hung 34+ minutes at near-zero CPU. Proves the
-// deadline reclaims it through the exact `createProjectsDir`/
-// `scanDirectoryForProjects` seam, against a real FIFO-blocked child (the
-// fixture `test/dir-scanner.test.js` uses), bounded so a regression fails
-// fast instead of hanging the file.
-describe('a genuinely hung real child is reclaimed within its deadline (#3575)', () => {
+// #3575 reported a `projects.test.js` process hung 34+ minutes at near-zero
+// CPU with a real `lib/dir-scanner-child.js` child stuck under it. NOT
+// reproduced on main (see the PR body for how that was checked) and not
+// claimed fixed here — this is defensive hardening, not issue #3575's fix.
+// Proves the SUPERVISOR's (`lib/dir-scanner.js`) deadline reclaims a
+// genuinely hung child through the real `createProjectsDir`/
+// `scanDirectoryForProjects` seam, against a real forked process truly
+// blocked on a FIFO open (the same fixture `test/dir-scanner.test.js` uses
+// to exercise this, standing in for the production child — a FIFO blocks
+// portably; the real TCC-protected-path hang #3575 describes does not,
+// outside macOS), bounded so a regression here fails fast instead of
+// hanging the file.
+describe('a genuinely hung real child process is reclaimed within its deadline', () => {
   const HANG_CHILD = path.join(__dirname, '_dir-scanner-hang-child.js');
 
   it('rejects within the deadline and leaves no child behind', async () => {

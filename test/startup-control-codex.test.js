@@ -342,26 +342,6 @@ describe('Codex startupControl adapter', () => {
         for (const version of absentOn) assert.ok(verified.includes(version), version);
       });
 
-      it('0.178.0 with no exact config entry now goes through the pane witness and records a no-trust dispatch note (#3776, measured)', async () => {
-        codex._internal._version.version = '0.178.0';
-        await serve({
-          ...NO_ENTRY,
-          initialize: () => ({ userAgent: 'tangleclaw/0.178.0 (Mac OS 15.6.1; arm64)', codexHome: '/x', platformFamily: 'unix', platformOs: 'macos' })
-        });
-        completeTheTurn();
-        channel({ ...LAUNCH_PANE, engineVersion: '0.178.0', threadId: THREAD });
-        let consulted = 0;
-        const settled = await fireWith(pendingFire(), {
-          absentOn: shippedAbsentOn(),
-          witness: async () => { consulted += 1; return { shown: true }; }
-        }).settled;
-        assert.equal(settled.outcome, 'applied');
-        assert.equal(consulted, 1, 'a measured version reaches exactly one pane witness read');
-        assert.equal(server.calls('turn/start').length, 1);
-        assert.match(settled.dispatchNote, /Sent without a trust entry in Codex's config/);
-        assert.match(settled.dispatchNote, /TangleClaw did not grant trust\./);
-      });
-
       it('an adjacent, unmeasured version (0.179.0) stays trust_required even once 0.178.0 is measured (#3776)', async () => {
         codex._internal._version.version = '0.179.0';
         await serve({
@@ -930,6 +910,30 @@ describe('Codex startupControl adapter', () => {
           assert.equal(settled.outcome, 'applied');
           assert.deepEqual(tmuxLog, ['pin-pane', 'read-visible-pane %7', 'read-visible-pane %7'], 'the witness read the pane, twice');
           assert.equal(server.calls('turn/start').length, 1);
+          assert.match(settled.dispatchNote, /TangleClaw did not grant trust\./);
+        });
+
+        it('0.178.0 with no exact config entry goes through the real pane witness (pin + two reads) and records a no-trust dispatch note (#3776, measured)', async () => {
+          codex._internal._version.version = '0.178.0';
+          await serve({
+            ...NO_ENTRY,
+            initialize: () => ({ userAgent: 'tangleclaw/0.178.0 (Mac OS 15.6.1; arm64)', codexHome: '/x', platformFamily: 'unix', platformOs: 'macos' }),
+            // 0.178.0's `_statusRowPattern` requires the launch thread's own
+            // model (unlike every other version, which falls back to a
+            // generic pattern) — the default `thread/read` mock supplies
+            // none, so this test supplies one matching the `composer178`
+            // fixture's status row.
+            'thread/read': (p) => ({ thread: { id: p.threadId, cwd: PROJECT_PATH, status: server.state.threadStatus, model: 'gpt-6.3-astra' } })
+          });
+          completeTheTurn();
+          channel({ ...LAUNCH_PANE, engineVersion: '0.178.0', threadId: THREAD });
+          const tmuxLog = [];
+          const shipped = codexProfile.capabilities.startupControl.remoteTrustPrompt.absentOn;
+          const settled = await fireWith(pendingFire(), { absentOn: shipped, witness: witnessOver('composer178', tmuxLog) }).settled;
+          assert.equal(settled.outcome, 'applied');
+          assert.deepEqual(tmuxLog, ['pin-pane', 'read-visible-pane %7', 'read-visible-pane %7'], 'the pane is pinned, then read twice, the same real witness flow 0.156.1 takes');
+          assert.equal(server.calls('turn/start').length, 1);
+          assert.match(settled.dispatchNote, /Sent without a trust entry in Codex's config/);
           assert.match(settled.dispatchNote, /TangleClaw did not grant trust\./);
         });
       });
