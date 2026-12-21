@@ -46,6 +46,30 @@ const START_TIMEOUT_MS = 10000;
 const MAX_LOCAL_SESSIONS = 5;
 
 /**
+ * Whether `args` asks tmux to create a session. tmux accepts the documented
+ * `new` alias and every unambiguous prefix from `new-s` through
+ * `new-session`; the local-session ceiling must cover the same command
+ * vocabulary instead of only one spelling. Locate the command after tmux's
+ * global options so an option value or later session name cannot be mistaken
+ * for it.
+ * @param {string[]} args
+ * @returns {boolean}
+ */
+function isNewSessionCommand(args) {
+  const globalOptionsWithSeparateValue = new Set(['-c', '-f', '-L', '-S']);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (globalOptionsWithSeparateValue.has(arg)) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('-')) continue;
+    return arg === 'new' || (arg.length >= 'new-s'.length && 'new-session'.startsWith(arg));
+  }
+  return false;
+}
+
+/**
  * Create a sandbox controller. Call `start()` once in the file's `before`
  * and `stop()` once in its `after`; nothing here runs until `start()` does.
  * @param {{realpathSync?: (p: string) => string, removeFailedStartRoot?: (p: string) => void,
@@ -113,7 +137,7 @@ function createTmuxSandbox(deps = {}) {
    */
   function run(args, opts = {}) {
     if (!socket) throw new Error('tmux-sandbox: the private tmux server was not established; refusing to run tmux');
-    if (args.includes('new-session')) {
+    if (isNewSessionCommand(args)) {
       const listed = execTmux('tmux', ['-S', socket, 'list-sessions', '-F', '#{session_name}'], {
         encoding: 'utf8', timeout: START_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe']
       });

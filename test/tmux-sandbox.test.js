@@ -60,7 +60,7 @@ describe('tmux-sandbox start() failure path', () => {
     }
   });
 
-  it('starts only through an explicit isolated socket, installs cleanup hooks, and refuses a sixth local session', () => {
+  it('starts only through an explicit isolated socket, installs cleanup hooks, and refuses a sixth local session for every accepted new-session spelling', () => {
     const calls = [];
     const processRef = new EventEmitter();
     processRef.pid = 4242;
@@ -88,11 +88,20 @@ describe('tmux-sandbox start() failure path', () => {
       assert.equal(processRef.listenerCount('exit'), 1);
       assert.equal(processRef.listenerCount('SIGINT'), 1);
       assert.equal(processRef.listenerCount('SIGTERM'), 1);
-      const sixth = uniqueSessionName('sandbox-sixth');
+      const canonicalSixth = uniqueSessionName('sandbox-sixth-new-session');
       assert.throws(
-        () => sandbox.run(['new-session', '-d', '-s', sixth]),
-        (err) => err.code === 'TMUX_TEST_SESSION_LIMIT' && /Testament --no-fallback/.test(err.message)
+        () => sandbox.run(['new-session', '-d', '-s', canonicalSixth]),
+        (err) => err.code === 'TMUX_TEST_SESSION_LIMIT' && /Testament --no-fallback/.test(err.message),
+        'new-session must enforce the five-session cap'
       );
+      for (const command of ['new-s', 'new']) {
+        const sixth = uniqueSessionName(`sandbox-sixth-${command}`);
+        assert.throws(
+          () => sandbox.run([command, '-d', '-s', sixth]),
+          (err) => err.code === 'TMUX_TEST_SESSION_LIMIT' && /Testament --no-fallback/.test(err.message),
+          `${command} must enforce the same five-session cap`
+        );
+      }
       processRef.emit('SIGTERM');
       assert.deepEqual(calls.at(-1), { pid: 4242, signal: 'SIGTERM' });
       assert.equal(processRef.listenerCount('SIGTERM'), 0, 'signal cleanup unregisters every hook');
