@@ -21,7 +21,7 @@ setLevel('error');
 const store = require('../lib/store');
 const cb = require('../lib/chunk-boundary');
 const { createServer } = require('../server');
-const { bindProject, sendAs, operatorOf } = require('./_shared-docs-callers');
+const { bindProject, sendAs, operatorOf, operatorHeaders } = require('./_shared-docs-callers');
 
 describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sessions.js)', () => {
   let tmpDir;
@@ -170,6 +170,43 @@ describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sess
     assert.equal(acked.status, 200, JSON.stringify(acked.data));
     assert.equal(acked.data.receipt.state, 'ready_after_clear');
     assert.equal(acked.data.statusSurface.status, 'ready_after_clear');
+  });
+
+  it('admits a delegated lifecycle caller only for coordinator-owned clear-intent and clear-outcome transitions', async () => {
+    const delegateDir = fs.mkdtempSync(path.join(tmpDir, 'delegate-proj-dir-'));
+    const delegate = store.projects.create({ name: 'chunk-boundary-clear-delegate', path: delegateDir, engine: 'claude' });
+    const delegateBinding = bindProject(delegate);
+    const assignment = await sendAs(server, 'POST', '/api/control/assignments', {
+      projectId: project.id,
+      requestId: 'chunk-boundary-delegated-clear-assignment',
+      issueRef: '#3639',
+      authority: { lifecycle: [`project:${delegate.id}`] }
+    }, operatorHeaders(server));
+    assert.equal(assignment.status, 201, JSON.stringify(assignment.data));
+
+    const created = await sendAs(server, 'POST', `${base()}`, body({ assignmentId: 'asg-delegated-clear' }), binding.headers);
+    const receiptId = created.data.receipt.receiptId;
+    const ready = await sendAs(server, 'POST', `${base()}/${receiptId}/ready-to-clear`, {}, binding.headers);
+    assert.equal(ready.status, 200, JSON.stringify(ready.data));
+
+    const intent = await sendAs(server, 'POST', `${base()}/${receiptId}/clear-intent`, {
+      targetSessionId: binding.sessionId
+    }, delegateBinding.headers);
+    assert.equal(intent.status, 200, JSON.stringify(intent.data));
+    assert.equal(intent.data.receipt.state, 'clear_intent_sent');
+
+    const outcome = await sendAs(server, 'POST', `${base()}/${receiptId}/clear-outcome`, {
+      outcome: 'success'
+    }, delegateBinding.headers);
+    assert.equal(outcome.status, 200, JSON.stringify(outcome.data));
+
+    const builderOnly = await sendAs(server, 'POST', `${base()}/${receiptId}/ready-after-clear`, {}, delegateBinding.headers);
+    assert.equal(builderOnly.status, 403, JSON.stringify(builderOnly.data));
+    assert.equal(builderOnly.data.code, 'FORBIDDEN');
+
+    const acked = await sendAs(server, 'POST', `${base()}/${receiptId}/ready-after-clear`, {}, binding.headers);
+    assert.equal(acked.status, 200, JSON.stringify(acked.data));
+    assert.equal(acked.data.receipt.state, 'ready_after_clear');
   });
 
   it('supersede answers the superseded receipt, and a second call replays idempotently', async () => {
