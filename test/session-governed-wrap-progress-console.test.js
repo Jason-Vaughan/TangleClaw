@@ -6,15 +6,22 @@
  * governed-wrap request) is a 404. `api()` (`public/api-helper.js`, out of
  * this car's file scope) unconditionally `console.error`s any non-ok
  * response, so every normal manual wrap logged a browser console error for
- * nothing. The fix filters `console.error` only for a message naming both
- * this exact url and `(NOT_FOUND)`, inline in `checkGovernedWrapProgress`
- * itself, restored synchronously once the call settles.
+ * nothing. The fix (`_beginGovernedWrap404Silence`/
+ * `_endGovernedWrap404Silence`, `public/session.js`) filters `console.error`
+ * only for a message naming both this exact url and `(NOT_FOUND)`, restored
+ * once every overlapping call has settled — ref-counted (PRR-A Round 1
+ * BLOCKING 2) so two overlapping `checkGovernedWrapProgress` calls can never
+ * strand the wrapper installed, whatever order they resolve in.
  *
  * Same lift-and-sandbox pattern as `test/governed-wrap-ui.test.js` (not in
  * this car's owned test-file scope), built independently here rather than
- * by editing that file, since the fix was deliberately kept INLINE in
- * `checkGovernedWrapProgress` precisely so that file's own existing lift of
- * the same function sees it with no second lift line to add.
+ * by editing that file. `checkGovernedWrapProgress` itself calls the two
+ * silence helpers through a `typeof X === 'function'` guard (same
+ * established pattern as `openWrapDrawer`'s own guard on it), so this file
+ * must lift all three together for the real silencing behavior to show up —
+ * lifting `checkGovernedWrapProgress` alone exercises the guard's "helpers
+ * absent" fallback (unsilenced), which is a real, valid, but different case
+ * from what this file means to test.
  *
  * In the real page `console` is one global object every caller shares, so
  * `checkGovernedWrapProgress` reassigning `console.error` is visible to
@@ -43,7 +50,7 @@ const GOVERNED_WRAP_UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public'
  *   Receives the sandbox's own console object (by identity) to build the
  *   mock `api` from, so a call to `sandboxConsole.error(...)` observes
  *   whatever `checkGovernedWrapProgress` has (re)assigned to it.
- * @returns {{check: Function, errorSpy: Function}}
+ * @returns {{check: Function, errorSpy: Function, sandboxConsole: {error: Function}}}
  */
 function loadLifted(makeApi) {
   const { doc, ids } = makeDocument(['wrapDrawerBody', 'wrapDrawerStatus']);
@@ -62,13 +69,17 @@ function loadLifted(makeApi) {
   vm.runInContext(GOVERNED_WRAP_UI_SRC, sandbox);
   vm.runInContext(
     'let currentGovernedWrapStream = null;\n'
+    + 'let _governedWrap404SilenceDepth = 0;\n'
+    + 'let _governedWrap404RealConsoleError = null;\n'
     + `${liftDeclaration(SESSION_SRC, 'function _governedWrapProgressContainer(')}\n`
+    + `${liftDeclaration(SESSION_SRC, 'function _beginGovernedWrap404Silence(')}\n`
+    + `${liftDeclaration(SESSION_SRC, 'function _endGovernedWrap404Silence(')}\n`
     + `${liftDeclaration(SESSION_SRC, 'async function checkGovernedWrapProgress(')}\n`
     + `${liftDeclaration(SESSION_SRC, 'function _governedWrapStageForState(')}\n`
     + 'globalThis.checkGovernedWrapProgress = checkGovernedWrapProgress;',
     sandbox
   );
-  return { check: sandbox.checkGovernedWrapProgress, errorSpy };
+  return { check: sandbox.checkGovernedWrapProgress, errorSpy, sandboxConsole };
 }
 
 describe('checkGovernedWrapProgress silences the expected empty-state 404 (#3679)', () => {
@@ -102,5 +113,32 @@ describe('checkGovernedWrapProgress silences the expected empty-state 404 (#3679
     const { check, errorSpy } = loadLifted(() => async () => ({ ok: true, request: { requestId: 'gw-1', state: 'executing' } }));
     await check();
     assert.equal(errorSpy.mock.callCount(), 0);
+  });
+
+  it('two overlapping calls share one installed wrapper, and only the LAST to settle restores the true original (#3679 PRR-A Round 1 BLOCKING 2)', async () => {
+    const resolvers = [];
+    const { check, sandboxConsole } = loadLifted(() => () => new Promise((resolve) => {
+      resolvers.push(() => resolve(null));
+    }));
+    const originalError = sandboxConsole.error;
+    const first = check();
+    assert.notEqual(sandboxConsole.error, originalError, 'the first (outermost) call must install the wrapper');
+    const installedWrapper = sandboxConsole.error;
+    const second = check();
+    assert.equal(sandboxConsole.error, installedWrapper,
+      'a second, OVERLAPPING call must reuse the same installed wrapper, never install a fresh one over it');
+    // Settle the FIRST call to start BEFORE the second -- exactly the order
+    // that stranded the wrapper under the old capture/restore-on-settle
+    // version: call A's own "restore to what I captured" would have
+    // clobbered whatever call B (still in flight) needed console.error to
+    // stay as.
+    resolvers[0]();
+    await first;
+    assert.equal(sandboxConsole.error, installedWrapper,
+      'the first call settling must NOT restore anything while the second call is still in flight');
+    resolvers[1]();
+    await second;
+    assert.equal(sandboxConsole.error, originalError,
+      'once the LAST overlapping call settles, the TRUE original console.error must be restored -- never a sibling call\'s own wrapper');
   });
 });

@@ -245,11 +245,28 @@
     let bound = false;
     let minutesDirty = false;
     let roundsDirty = false;
+    // #3677: what had focus before the setup modal opened, restored on close.
+    let modalReturnFocus = null;
     const expandedTranscripts = new Set();
     const expandedFeedback = new Set();
     const feedbackDrafts = new Map();
 
     const el = (key) => (ids[key] ? doc.getElementById(ids[key]) : null);
+
+    /**
+     * The focusable controls inside `modalEl`, in DOM order (#3677): enabled
+     * and actually rendered. Own small copy, same shape as
+     * `public/session.js#tcModalFocusables` and the other two modal files
+     * this car's PM amendment added — this file is loaded before
+     * session.js on the real page and must not assume it has run yet.
+     * @param {HTMLElement} modalEl
+     * @returns {HTMLElement[]}
+     */
+    function medusaLoopModalFocusables(modalEl) {
+      const selector = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+      return Array.from(modalEl.querySelectorAll(selector))
+        .filter((e) => !e.disabled && e.getClientRects().length > 0);
+    }
 
     /**
      * Whether the loop launch affordance should be offered right now: the
@@ -363,6 +380,20 @@
 
       modal.classList.add('open');
       if (loopBtn) loopBtn.setAttribute('aria-expanded', 'true');
+      // #3677: focus the dialog itself (never a control — a stray Enter
+      // must not launch a loop) and remember what had it, for closeModal
+      // to give back.
+      modalReturnFocus = doc.activeElement || null;
+      const dialogEl = modal.querySelector('[role="dialog"]');
+      if (dialogEl) {
+        const titleEl = dialogEl.querySelector('.modal-title');
+        if (titleEl) {
+          if (!titleEl.id) titleEl.id = `${ids.modal}Title`;
+          dialogEl.setAttribute('aria-labelledby', titleEl.id);
+        }
+        if (!dialogEl.hasAttribute('tabindex')) dialogEl.setAttribute('tabindex', '-1');
+        if (typeof dialogEl.focus === 'function') dialogEl.focus();
+      }
 
       const data = await api(`${apiBase}/roster`);
       if (data === null) {
@@ -381,6 +412,10 @@
       const loopBtn = el('loop');
       if (modal) modal.classList.remove('open');
       if (loopBtn) loopBtn.setAttribute('aria-expanded', 'false');
+      // #3677: give focus back to whatever opened it.
+      const back = modalReturnFocus;
+      modalReturnFocus = null;
+      if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus();
     }
 
     /**
@@ -801,6 +836,26 @@
         panel.addEventListener('click', onPanelClick);
         panel.addEventListener('input', onPanelInput);
       }
+      // #3677: Escape closes the setup modal (same as Cancel), and
+      // Tab/Shift+Tab stays inside it while open.
+      doc.addEventListener('keydown', (e) => {
+        const modal = el('modal');
+        if (!modal || !modal.classList.contains('open') || !modal.contains(doc.activeElement)) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeModal();
+          return;
+        }
+        if (e.key !== 'Tab') return;
+        const controls = medusaLoopModalFocusables(modal);
+        e.preventDefault();
+        if (controls.length === 0) return;
+        const at = controls.indexOf(doc.activeElement);
+        const next = e.shiftKey
+          ? (at <= 0 ? controls.length - 1 : at - 1)
+          : (at === -1 || at === controls.length - 1 ? 0 : at + 1);
+        controls[next].focus();
+      });
       return true;
     }
 

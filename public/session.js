@@ -5148,6 +5148,61 @@ async function _checkChunkBoundaryLookup() {
 }
 
 /**
+ * Depth of overlapping {@link _beginGovernedWrap404Silence}/
+ * {@link _endGovernedWrap404Silence} pairs currently live (#3679 PRR-A
+ * Round 1 BLOCKING 2). `0` means `console.error` is the true, unpatched
+ * original.
+ * @type {number}
+ */
+let _governedWrap404SilenceDepth = 0;
+
+/**
+ * The genuinely original `console.error`, captured only once — on the
+ * FIRST (outermost) call while depth is `0` — never a sibling call's own
+ * wrapper. `null` whenever depth is `0`.
+ * @type {(Function|null)}
+ */
+let _governedWrap404RealConsoleError = null;
+
+/**
+ * Start silencing `console.error` for `url`'s own expected `NOT_FOUND`
+ * refusal (#3679), ref-counted so overlapping callers share one install.
+ * The naive capture-then-restore version this replaces broke under
+ * overlap: if call B started before call A settled, B's own "the real
+ * console.error" was actually A's still-installed wrapper, and whichever
+ * of the two settled LAST restored to that wrapper, not the true
+ * original — stranding it permanently (PRR-A Round 1 BLOCKING 2, caught
+ * before any regression test proved it, on review). Depth-counting fixes
+ * this for ANY overlap or settle order: only the call that takes depth
+ * 0->1 installs (capturing the true original exactly once), and only the
+ * call that takes depth 1->0 restores it.
+ * @param {string} url
+ */
+function _beginGovernedWrap404Silence(url) {
+  if (_governedWrap404SilenceDepth === 0) {
+    _governedWrap404RealConsoleError = console.error;
+    console.error = (...args) => {
+      const msg = args[0];
+      if (typeof msg === 'string' && msg.includes(url) && msg.includes('(NOT_FOUND)')) return;
+      _governedWrap404RealConsoleError.apply(console, args);
+    };
+  }
+  _governedWrap404SilenceDepth += 1;
+}
+
+/**
+ * Pairs with {@link _beginGovernedWrap404Silence} — call once per matching
+ * begin, in a `finally`, regardless of overlap or settle order.
+ */
+function _endGovernedWrap404Silence() {
+  _governedWrap404SilenceDepth -= 1;
+  if (_governedWrap404SilenceDepth === 0) {
+    console.error = _governedWrap404RealConsoleError;
+    _governedWrap404RealConsoleError = null;
+  }
+}
+
+/**
  * Check for an open governed-wrap request against this project and, if one
  * exists and has not reached a terminal stage, render its progress bar and
  * open its live stream (#2837/#2072 Slice 2, v5.67.0 FEED-FORWARD 01).
@@ -5159,14 +5214,13 @@ async function _checkChunkBoundaryLookup() {
  * for a genuine failure) unconditionally `console.error`s any non-ok
  * response, but "no open governed-wrap request" is this endpoint's normal
  * empty state, not an error — every manual wrap logged one for nothing.
- * `console.error` is filtered only for a message naming both this exact
- * url and `(NOT_FOUND)`, restored synchronously once the call settles, so
- * a different error code, a different url, or a genuinely unexpected
- * failure on this same url still logs exactly as `api()` already would for
- * any other caller. Inlined here (not a separate top-level helper) so this
- * function's own existing vm-sandbox test coverage (`test/governed-wrap-
- * ui.test.js`, which lifts `checkGovernedWrapProgress` by source text) sees
- * it automatically, with no second lift line to keep in sync.
+ * Silenced via {@link _beginGovernedWrap404Silence}/
+ * {@link _endGovernedWrap404Silence}, guarded by `typeof` (not called
+ * directly) because `test/governed-wrap-ui.test.js` lifts this function
+ * alone, by source text, into a sandbox that never defines them — safe in
+ * the real page, where every function here loads together (same
+ * established pattern as `openWrapDrawer`'s own guard on
+ * `checkGovernedWrapProgress`, above).
  * @returns {Promise<void>}
  */
 async function checkGovernedWrapProgress() {
@@ -5180,17 +5234,12 @@ async function checkGovernedWrapProgress() {
     return;
   }
   const governedWrapUrl = `/api/sessions/${encodeURIComponent(projectName)}/governed-wrap`;
-  const realConsoleError = console.error;
-  console.error = (...args) => {
-    const msg = args[0];
-    if (typeof msg === 'string' && msg.includes(governedWrapUrl) && msg.includes('(NOT_FOUND)')) return;
-    realConsoleError.apply(console, args);
-  };
   let data;
+  if (typeof _beginGovernedWrap404Silence === 'function') _beginGovernedWrap404Silence(governedWrapUrl);
   try {
     data = await api(governedWrapUrl);
   } finally {
-    console.error = realConsoleError;
+    if (typeof _endGovernedWrap404Silence === 'function') _endGovernedWrap404Silence();
   }
   const request = data && data.ok ? data.request : null;
   // `_view` (lib/governed-wrap.js) serializes the id as `requestId`, never `id`.

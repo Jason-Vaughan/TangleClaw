@@ -35,10 +35,51 @@
    *   same field or every button on a password-protected install fails silently (PRR-B finding).
    * @returns {{mount: () => void, poll: () => Promise<{crashed: boolean, suppressed: boolean}>, isOpen: () => boolean}}
    */
+  /**
+   * The focusable controls inside `modalEl`, in DOM order (#3677): enabled
+   * and actually rendered. Parameterized on no global at all — pure DOM
+   * traversal, same shape as `public/session.js#tcModalFocusables`, kept
+   * as its own small copy here rather than a shared dependency because
+   * this file (unlike session.js) is loaded BEFORE session.js on the real
+   * page and must not assume it has run yet.
+   * @param {HTMLElement} modalEl
+   * @returns {HTMLElement[]}
+   */
+  function _failoverModalFocusables(modalEl) {
+    const selector = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+    return Array.from(modalEl.querySelectorAll(selector))
+      .filter((el) => !el.disabled && el.getClientRects().length > 0);
+  }
+
+  /**
+   * Tab/Shift+Tab trap for the open modal, scoped to the injected `doc`
+   * (never a bare global `document`, matching this file's own
+   * dependency-injection convention) so it is just as testable as every
+   * other function here. Escape is deliberately NOT handled — this modal's
+   * own documented exception (file header): only an explicit button choice
+   * closes it, "never auto-swap."
+   * @param {Document} doc
+   * @param {HTMLElement} modalEl
+   * @param {KeyboardEvent} e
+   */
+  function _failoverModalKeydown(doc, modalEl, e) {
+    if (e.key !== 'Tab') return;
+    const controls = _failoverModalFocusables(modalEl);
+    e.preventDefault();
+    if (controls.length === 0) return;
+    const at = controls.indexOf(doc.activeElement);
+    const next = e.shiftKey
+      ? (at <= 0 ? controls.length - 1 : at - 1)
+      : (at === -1 || at === controls.length - 1 ? 0 : at + 1);
+    controls[next].focus();
+  }
+
   function create(deps) {
     const { doc, api, apiMutate, projectName, getEngines, buildEngineOptions, toast, isDeleteProtected } = deps;
     let open = false;
     let busy = false;
+    // #3677: what had focus before this modal opened, restored on hide().
+    let returnFocus = null;
     // Set once a confirmed `kill` succeeds. The store's `crashed` status on
     // that row never changes afterward (`store.sessions` transitions are
     // one-way), so without this the very next poll would see that same
@@ -131,6 +172,20 @@
       if (passwordGroup) passwordGroup.classList.toggle('hidden', !protected_);
       if (passwordInput) passwordInput.value = '';
       backdrop.classList.add('open');
+      // #3677: focus the dialog itself (never a control — a stray Enter
+      // must not fire a button) and remember what had it, for hide() to
+      // give back.
+      returnFocus = doc.activeElement || null;
+      const dialogEl = backdrop.querySelector('[role="dialog"]');
+      if (dialogEl) {
+        const titleEl = dialogEl.querySelector('.modal-title');
+        if (titleEl) {
+          if (!titleEl.id) titleEl.id = 'engineFailoverModalTitle';
+          dialogEl.setAttribute('aria-labelledby', titleEl.id);
+        }
+        if (!dialogEl.hasAttribute('tabindex')) dialogEl.setAttribute('tabindex', '-1');
+        if (typeof dialogEl.focus === 'function') dialogEl.focus();
+      }
     }
 
     /** Close the modal. @returns {void} */
@@ -138,6 +193,10 @@
       open = false;
       const { backdrop } = els();
       if (backdrop) backdrop.classList.remove('open');
+      // #3677: give focus back to whatever opened it.
+      const back = returnFocus;
+      returnFocus = null;
+      if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus();
     }
 
     /**
@@ -195,6 +254,12 @@
       }
       if (continueBtn) continueBtn.addEventListener('click', () => sendAction('continue-manually'));
       if (killBtn) killBtn.addEventListener('click', () => sendAction('kill'));
+      // #3677: Tab trap only, never Escape (file header: no auto-swap).
+      doc.addEventListener('keydown', (e) => {
+        const { backdrop } = els();
+        if (!open || !backdrop || !backdrop.contains(doc.activeElement)) return;
+        _failoverModalKeydown(doc, backdrop, e);
+      });
     }
 
     return { mount, poll, isOpen: () => open };
