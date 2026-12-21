@@ -467,6 +467,47 @@ describe('lib/sessions — resyncMedusaListeners (TC#550, MED-2K9P v2 T4)', () =
     assert.equal(store.sessions.get(session.id).status, 'active', 'unknown is not death — the row stands');
   });
 
+  it('binds TCC recovery to the active DB launch, project, and Medusa workspace identity', () => {
+    const tag = 'identity-bound';
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `tc-resync-${tag}-`));
+    const proj = store.projects.create({ name: `resync-${tag}`, path: dir, engine: 'claude' });
+    store.projectConfig.save(dir, { medusaEnabled: true });
+    extraPaths.add(dir);
+    const session = store.sessions.start({
+      projectId: proj.id,
+      engineId: 'claude',
+      tmuxSession: `fake-${tag}`,
+      launchSequence: {
+        launchId: 'launch-identity-bound',
+        pageBudget: 1,
+        applicability: 'not-applicable',
+        notApplicableReason: 'test fixture',
+        preflight: {},
+        sourceManifest: {},
+        steps: []
+      }
+    });
+    extraSessions.add(session.id);
+    const workspaceId = require('../lib/medusa-registry')
+      .ensureWorkspaceId(dir, session.id, proj.name, 'workspace-identity-bound');
+    let recoveryOptions = null;
+    tmux.probeSession = (name, options) => {
+      if (name === `fake-${tag}`) recoveryOptions = options;
+      return { live: true, answered: true, cause: null };
+    };
+
+    sessions.resyncMedusaListeners();
+
+    assert.deepEqual(recoveryOptions, {
+      recoverTcc: true,
+      expectedIdentity: {
+        launchId: 'launch-identity-bound',
+        projectId: String(proj.id),
+        workspaceId
+      }
+    });
+  });
+
   it('re-starts listeners ONLY for live sessions whose project opted in (same predicate as launch)', () => {
     // Simulate the post-restart state: sessions live in the DB, no listeners.
     assert.equal(medusa.getStatus(onActive.id).state, 'off');

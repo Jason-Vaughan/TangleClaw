@@ -2820,6 +2820,40 @@ describe('tmux — one pinned pane and its cursor, row for row (#2186)', () => {
     assert.throws(() => tmux.solePaneId('tc-test-no-such-session-2186'), /does not exist/);
   });
 
+  it('fails closed when the TCC ownership probe is unanswered and never sends the stored pane id to default tmux (#3771)', () => {
+    const os = require('node:os');
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-visible-unanswered-'));
+    const logPath = path.join(binDir, 'calls.log');
+    fs.writeFileSync(path.join(binDir, 'tmux'), `#!/bin/sh
+printf '%s\\n' "$*" >> "$TC_FAKE_TMUX_CALLS"
+if [ "$1" = "-L" ]; then
+  echo 'error connecting to private socket (Permission denied)' >&2
+  exit 1
+fi
+exit 0
+`, { mode: 0o755 });
+    const saved = { path: process.env.PATH, calls: process.env.TC_FAKE_TMUX_CALLS, socket: tmux.TCC_SOCKET };
+    process.env.PATH = `${binDir}:${saved.path}`;
+    process.env.TC_FAKE_TMUX_CALLS = logPath;
+    tmux.TCC_SOCKET = uniqueSessionName('visible-unanswered-socket');
+    try {
+      const session = uniqueSessionName('visible-unanswered');
+      assert.throws(
+        () => tmux.visiblePane(session, '%77', '123.456'),
+        (err) => err.tcTccUnanswered === true && /refusing a default-server pane lookup/.test(err.message)
+      );
+      const calls = fs.readFileSync(logPath, 'utf8').trim().split('\n');
+      assert.equal(calls.length, 1, 'only the TCC ownership probe may run');
+      assert.match(calls[0], /^-L /);
+      assert.doesNotMatch(calls[0], /display-message|capture-pane|%77/);
+    } finally {
+      process.env.PATH = saved.path;
+      if (saved.calls === undefined) delete process.env.TC_FAKE_TMUX_CALLS; else process.env.TC_FAKE_TMUX_CALLS = saved.calls;
+      tmux.TCC_SOCKET = saved.socket;
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+
   describe('against a real tmux session', () => {
     // Private tmux server for this describe (#3254): these calls have no
     // socket override, so they otherwise reach the host's shared server.
