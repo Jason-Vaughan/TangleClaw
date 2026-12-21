@@ -168,7 +168,14 @@ const MEASUREMENTS = Object.freeze({
   // are specifically about Codex, not a multi-engine matrix whose per-test
   // path names the engine — `engineOf` would find no such nesting here and
   // read the entry as unmeasurable even when codex is actually installed.
+  // Mirrors `test/codex-modern-version-compat.test.js#resolveCodexBin`'s own
+  // precedence (#3776 PRR-B): an isolated modern install the environment
+  // names explicitly wins when it exists, so this measures the SAME binary
+  // the live canary actually probes rather than disagreeing with it about
+  // what "installed" means on a host that sets the override.
   'engine-cli:codex': () => {
+    const override = process.env.TC_CODEX_MODERN_BIN;
+    if (override && fs.existsSync(override)) return true;
     const engine = readEngines().get('codex');
     return engine ? engine.installed : UNMEASURABLE;
   }

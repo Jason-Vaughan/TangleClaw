@@ -32,8 +32,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { execFileSync } = require('node:child_process');
-
 const store = require('../lib/store');
 const projects = require('../lib/projects');
 const dirScanner = require('../lib/dir-scanner');
@@ -459,52 +457,5 @@ describe('projects facts-cache / dir-scanner serialization (#3404)', () => {
         dirScanner.request = realRequest;
       }
     });
-  });
-});
-
-// #3575 reported a `projects.test.js` process hung 34+ minutes at near-zero
-// CPU with a real `lib/dir-scanner-child.js` child stuck under it. NOT
-// reproduced on main (see the PR body for how that was checked) and not
-// claimed fixed here — this is defensive hardening, not issue #3575's fix.
-// Proves the SUPERVISOR's (`lib/dir-scanner.js`) deadline reclaims a
-// genuinely hung child through the real `createProjectsDir`/
-// `scanDirectoryForProjects` seam, against a real forked process truly
-// blocked on a FIFO open (the same fixture `test/dir-scanner.test.js` uses
-// to exercise this, standing in for the production child — a FIFO blocks
-// portably; the real TCC-protected-path hang #3575 describes does not,
-// outside macOS), bounded so a regression here fails fast instead of
-// hanging the file.
-describe('a genuinely hung real child process is reclaimed within its deadline', () => {
-  const HANG_CHILD = path.join(__dirname, '_dir-scanner-hang-child.js');
-
-  it('rejects within the deadline and leaves no child behind', async () => {
-    const fifoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-projects-hang-'));
-    const fifo = path.join(fifoDir, 'pipe');
-    execFileSync('mkfifo', [fifo]);
-    const realInteractive = dirScanner.interactiveRequest;
-    const scanner = dirScanner.createScanner({ childPath: HANG_CHILD, timeoutMs: 500, exitGraceMs: 0 });
-    dirScanner.interactiveRequest = (op, payload, opts) => scanner.request(op, payload, opts);
-    try {
-      await scanner.request('ping', {}, { timeoutMs: 10000 });
-      const pid = scanner.childPid();
-      assert.ok(pid, 'a child should be running before the hang');
-      const startedAt = Date.now();
-      let err;
-      try { await dirScanner.interactiveRequest('hang', { fifo }, { what: `reading ${fifo}` }); } catch (e) { err = e; }
-      assert.ok(Date.now() - startedAt < 5000, 'must settle well under 5s, never hang the suite');
-      assert.ok(err && err.tcTimedOut, 'a hung real child must be reported as unresponsive');
-      // SIGKILL already sent; reaping is a slightly later event — poll, bounded.
-      const deathDeadline = Date.now() + 5000;
-      let alive = true;
-      while (Date.now() < deathDeadline && alive) {
-        try { process.kill(pid, 0); } catch { alive = false; break; }
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      assert.equal(alive, false, 'the child that never answered must actually be gone');
-    } finally {
-      dirScanner.interactiveRequest = realInteractive;
-      await scanner.shutdown();
-      fs.rmSync(fifoDir, { recursive: true, force: true });
-    }
   });
 });
