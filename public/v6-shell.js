@@ -4862,6 +4862,13 @@
     // which #3355's own tests still rely on defaulting to glue for a long
     // line with no other signal.
     const URL_CONTINUATION_START = /^[/?&=%#]/;
+    // #3291: a matched URL with no "." anywhere after its scheme hasn't
+    // reached a TLD at all yet ("https://github") -- unambiguously still
+    // being typed, regardless of how its own continuation line begins (a
+    // bare "." continuing the hostname is not itself one of the
+    // punctuation-looking continuation starts above, but the host
+    // fragment before it is already proof enough on its own).
+    const urlMissingHostDot = (urlMatch) => !/\./.test(urlMatch);
     /**
      * Whether a trailing URL match (from {@link TRAILING_OPEN_URL}) ends
      * cleanly -- a bare origin or a recognized file extension -- and is
@@ -4897,7 +4904,8 @@
       // ordinary finished word followed by ordinary prose, with neither
       // signal present, no longer force-merges just for being short.
       const prevUrlForceEligible = prevTrailingUrlMatch != null
-        && (URL_TRAILING_DELIMITER.test(prevTrailingUrlMatch[0]) || URL_CONTINUATION_START.test(txt));
+        && (URL_TRAILING_DELIMITER.test(prevTrailingUrlMatch[0]) || URL_CONTINUATION_START.test(txt)
+          || urlMissingHostDot(prevTrailingUrlMatch[0]));
       // #3415: a wrapped URL or Markdown link can wrap across SHORT lines
       // too — a 63-space-indented pane, or a line broken right after a
       // hyphen/slash/query separator — so `prev` already ending mid-URL/
@@ -4919,13 +4927,27 @@
         // already end a sentence/clause (it would otherwise read as "the
         // URL continues" even after a `.`/`?`/`)`), `txt` does NOT open
         // with punctuation that starts something new (`(`, `{`, `[`, a
-        // quote), and this is not a COMPLETE GitHub PR/Issue URL whose
-        // continuation starts with ordinary prose rather than more path
-        // (`/`), a fragment (`#`) or a query string (`?`).
-        const gluePrev = (TRAILING_OPEN_URL.test(prev) || TRAILING_OPEN_MD_LINK.test(prev))
+        // quote), and EITHER side still carries a genuine continuation
+        // signal (#3775 PRR round 2, generalizing what was previously only
+        // a GitHub PR/Issue-specific exception to every URL with a path):
+        // `prev` itself ends mid-token (one of URL_TRAILING_DELIMITER --
+        // this alone is enough, since it means the URL is provably still
+        // open regardless of what follows), OR `txt` opens with `/`, `#`,
+        // `?`, `=`, `&` or `%` (a real path/fragment/query continuation of
+        // THIS url, even when prose follows later on the same line, e.g.
+        // "/files for the diff."). A long line ending in an ORDINARY word
+        // with ordinary prose after it ("...xyz-abc" + "more.html for
+        // details.") is forced into `mergeIntoLast` by length alone, but
+        // was never genuine evidence the URL itself continues — that merge
+        // still happens (one reply line), just with a SPACE instead of a
+        // corrupting zero-space glue.
+        const mdLinkOpen = TRAILING_OPEN_MD_LINK.test(prev);
+        const prevUrlLooksOpen = prevTrailingUrlMatch != null
+          && (URL_TRAILING_DELIMITER.test(prevTrailingUrlMatch[0]) || urlMissingHostDot(prevTrailingUrlMatch[0]));
+        const gluePrev = (prevTrailingUrlMatch != null || mdLinkOpen)
           && !/[.,;:!?)\]]$/.test(prev)
           && !/^[({["']/.test(glueTxt)
-          && !(/(?:github\.com\/[^/\s]+\/[^/\s]+\/(?:pull|issues)\/\d+)$/i.test(prev) && !/^[/#?]/.test(glueTxt));
+          && (mdLinkOpen || prevUrlLooksOpen || URL_CONTINUATION_START.test(glueTxt));
         reply[reply.length - 1] = gluePrev ? `${prev}${glueTxt}` : `${prev} ${glueTxt}`;
       } else reply.push(txt);
       replyLineLen = txt.length;

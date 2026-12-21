@@ -1142,11 +1142,15 @@ describe('tcV6ExtractLiveTurns unwraps soft-wrapped terminal lines into flowing 
   // check for what actually follows — a GitHub PR/Issue URL followed by
   // unrelated prose (or a stray `(` from adjacent markdown) got glued
   // directly onto the URL (`pull/3354(-`) instead of starting a new word.
-  it('still glues an ordinary wrapped URL with no space when nothing suggests a sentence/path boundary (unchanged)', () => {
+  // #3775 PRR round 2: this is no longer GitHub-PR-specific — ANY complete-
+  // looking URL with a path followed by ordinary prose (no leading /#?=&%)
+  // gets a space, never a zero-space glue, even on a long line.
+  it('a long URL with a path, followed by ordinary prose, gets a space -- never a zero-space glue (#3775 PRR round 2)', () => {
     const prev = 'Open https://example.com/a/very/long-path-segment-xyz-abc';
     assert.ok(prev.length >= 55);
     const out = run(['> go', prev, 'more.html for details.']);
-    assert.equal(out.turns[1].text, `${prev}more.html for details.`);
+    assert.equal(out.turns[1].text, `${prev} more.html for details.`,
+      'merged into one reply line (long enough to hit WRAP_WIDTH_THRESHOLD), but with a real space — "more.html" is prose, not a continuation of this URL');
   });
 
   it('a complete GitHub PR URL followed by ordinary prose (no leading punctuation) now gets a space, not glued onto the URL', () => {
@@ -1161,6 +1165,15 @@ describe('tcV6ExtractLiveTurns unwraps soft-wrapped terminal lines into flowing 
     assert.ok(prev.length >= 55);
     const out = run(['> go', prev, '(-fix) landed.']);
     assert.equal(out.turns[1].text, `${prev} (-fix) landed.`);
+  });
+
+  // #3775 PRR round 2: the same genuine-continuation rule, generalized to
+  // ANY URL with a path, not just GitHub PR/Issue ones.
+  it('a long, non-GitHub URL with a path, followed by a real path/query continuation, still glues with no space', () => {
+    const prev = 'Open https://example.com/a/very/long-path-segment-xyz-abc';
+    assert.ok(prev.length >= 55);
+    const out = run(['> go', prev, '/more-detail for the full report']);
+    assert.equal(out.turns[1].text, `${prev}/more-detail for the full report`);
   });
 
   it('a complete GitHub PR URL followed by a REAL path/fragment/query continuation still glues with no space', () => {
@@ -1213,11 +1226,12 @@ describe('tcV6ExtractLiveTurns unwraps soft-wrapped terminal lines into flowing 
     assert.equal(out.turns[1].text, `${prev}\nmore.html for details.`, 'short, and the URL does not end in a mid-token delimiter -- kept as two separate lines');
   });
 
-  it('a LONG URL ending the same ordinary way still glues by default (unchanged) -- only the SHORT-line force-trigger narrowed, not the length-based one', () => {
+  it('a LONG URL ending the same ordinary way still MERGES by default (into one reply line) -- only the SHORT-line force-trigger narrowed, the length-based merge trigger is untouched; the GLUE-vs-space choice is covered by the test above (#3775 PRR round 2)', () => {
     const prev = 'Open https://example.com/a/very/long-path-segment-xyz-abc';
     assert.ok(prev.length >= 55);
     const out = run(['> go', prev, 'more.html for details.']);
-    assert.equal(out.turns[1].text, `${prev}more.html for details.`, 'long enough to hit WRAP_WIDTH_THRESHOLD on its own -- #3355\'s own default-glue behavior for a long line with no other signal is untouched');
+    assert.equal(out.turns.length, 2, 'still one reply line (merged), not pushed as two separate lines the way the SHORT case above is');
+    assert.equal(out.turns[1].text, `${prev} more.html for details.`);
   });
 
   it('a SHORT URL ending at a mid-token delimiter (/, -, _, ?, =, &, %, :) still force-merges into one line (#3291/#3415, unchanged)', () => {
