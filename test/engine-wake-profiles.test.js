@@ -848,9 +848,17 @@ describe('restRows: what an exact engine version draws below its composer (#2059
     }
     assert.notEqual(declared['0.161.0'].evidence.source, declared['0.162.0'].evidence.source);
     assert.notEqual(declared['0.161.0'].turnEnd.evidence.source, declared['0.162.0'].turnEnd.evidence.source);
-    // Declaring a version's rows is not admitting it.
+    // Declaring a version's rows is not admitting it BY ITSELF — 0.161.0 and
+    // 0.162.0 prove that half of the claim, staying unverified despite their
+    // own restRows entries. 0.178.0 is verified too (#3776, Architect Ruling
+    // A6817-3776-R1), but for an entirely independent reason: a reused
+    // #3735/A6815-1 compat-probe receipt against the protocol, never the
+    // restRows declaration checked here.
     const verified = bundled().find((b) => b.profile.id === 'codex').profile.capabilities.startupControl.verifiedVersions;
-    for (const version of Object.keys(declared)) assert.equal(verified.includes(version), false, `${version} is not a verified version`);
+    for (const version of Object.keys(declared)) {
+      const expectVerified = version === '0.178.0';
+      assert.equal(verified.includes(version), expectVerified, `${version}'s verified-ness`);
+    }
   });
 
   it('refuses a table that is not one, and leaves the engine unprofiled', () => {
