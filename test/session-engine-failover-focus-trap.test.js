@@ -2,12 +2,14 @@
 
 /**
  * #3677 (PM amendment, PRR-A Round 1 BLOCKING 1): the same focus-trap/
- * aria-labelledby/focus-restore contract already given to session.js's own
- * 8 dialogs, extended to `#engineFailoverModal` (`public/engine-failover-
- * modal.js`) — a file outside this car's ORIGINAL scope, added to it by
- * this amendment. Escape is deliberately NOT wired here, matching this
- * modal's own documented exception (the file's header comment): only an
- * explicit button choice may close it, "never auto-swap."
+ * Escape-to-close/aria-labelledby/focus-restore contract already given to
+ * session.js's own 8 dialogs, extended to `#engineFailoverModal`
+ * (`public/engine-failover-modal.js`) — a file outside this car's ORIGINAL
+ * scope, added to it by this amendment. Escape dismisses it when idle and
+ * is refused while `busy` (PRR-B Round 2) — `hide()` alone takes no
+ * failover action of its own (a still-CRASHED session reopens on the very
+ * next `poll()`), so this doesn't weaken the file's own "never auto-swap"
+ * invariant.
  *
  * `show()`/`hide()` are private to `create()`'s closure, never returned on
  * the controller — reached the one way the module exposes them: driving a

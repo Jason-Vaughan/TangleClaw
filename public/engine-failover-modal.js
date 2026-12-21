@@ -241,8 +241,9 @@
     }
 
     /**
-     * Bind the modal's buttons. Deliberately does not bind a backdrop click
-     * or an Escape handler — see the file header.
+     * Bind the modal's buttons. Deliberately does not bind a backdrop
+     * click — the keydown listener below handles Escape itself, refusing
+     * it while `busy` (see the file header).
      * @returns {void}
      */
     function mount() {
@@ -257,7 +258,7 @@
       }
       if (continueBtn) continueBtn.addEventListener('click', () => sendAction('continue-manually'));
       if (killBtn) killBtn.addEventListener('click', () => sendAction('kill'));
-      // #3677: Tab trap only, never Escape (file header: no auto-swap).
+      // #3677: Escape (when idle) and the Tab trap, both below.
       doc.addEventListener('keydown', (e) => {
         const { backdrop } = els();
         if (!open || !backdrop || !backdrop.contains(doc.activeElement)) return;
