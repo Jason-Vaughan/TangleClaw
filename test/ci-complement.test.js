@@ -290,19 +290,30 @@ describe('ci-complement — codex-modern-canary, a single-engine flat tier (#377
   describe('engine-cli:codex measurement — TC_CODEX_MODERN_BIN precedence', () => {
     const measure = complement.MEASUREMENTS['engine-cli:codex'];
     let saved;
+    let savedPath;
     let scratch;
 
-    before(() => { saved = process.env.TC_CODEX_MODERN_BIN; });
+    before(() => { saved = process.env.TC_CODEX_MODERN_BIN; savedPath = process.env.PATH; });
     after(() => {
       if (saved === undefined) delete process.env.TC_CODEX_MODERN_BIN;
       else process.env.TC_CODEX_MODERN_BIN = saved;
+      process.env.PATH = savedPath;
       if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
     });
 
-    it('an override that exists wins over PATH, whatever PATH says', () => {
+    it('an override that exists wins over PATH, whatever PATH says — proved with codex absent from PATH, not merely coincident with it', () => {
       scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-codex-override-'));
       const bin = path.join(scratch, 'codex');
       fs.writeFileSync(bin, '#!/bin/sh\necho "codex-cli 0.178.0"\n', { mode: 0o755 });
+      // A host that already has codex on PATH (this one, among others) would
+      // satisfy `measure() === true` even with the override logic entirely
+      // removed, via the PATH fallback alone — that would prove nothing
+      // about precedence. Blanking PATH to a directory with no `codex` (or
+      // anything else) first makes the no-override case fail closed, so the
+      // override case passing can only be the override actually winning.
+      process.env.PATH = scratch;
+      delete process.env.TC_CODEX_MODERN_BIN;
+      assert.equal(measure(), false, 'sanity check: no override and no codex on PATH must read as not installed');
       process.env.TC_CODEX_MODERN_BIN = bin;
       assert.equal(measure(), true);
     });
