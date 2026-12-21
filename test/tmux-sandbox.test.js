@@ -17,6 +17,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { execFileSync } = require('node:child_process');
 const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
+const { uniqueSessionName } = require('./_tmux-session-names');
 
 /**
  * Poll until `pid` is confirmed dead (ESRCH) or `deadlineMs` elapses.
@@ -87,8 +88,9 @@ describe('tmux-sandbox start() failure path', () => {
       assert.equal(processRef.listenerCount('exit'), 1);
       assert.equal(processRef.listenerCount('SIGINT'), 1);
       assert.equal(processRef.listenerCount('SIGTERM'), 1);
+      const sixth = uniqueSessionName('sandbox-sixth');
       assert.throws(
-        () => sandbox.run(['new-session', '-d', '-s', 'sixth']),
+        () => sandbox.run(['new-session', '-d', '-s', sixth]),
         (err) => err.code === 'TMUX_TEST_SESSION_LIMIT' && /Testament --no-fallback/.test(err.message)
       );
       processRef.emit('SIGTERM');
