@@ -4861,7 +4861,7 @@
     // the LENGTH-based trigger (`replyLineLen >= WRAP_WIDTH_THRESHOLD`),
     // which #3355's own tests still rely on defaulting to glue for a long
     // line with no other signal.
-    const URL_CONTINUATION_START = /^[/?&=%#]/;
+    const URL_CONTINUATION_START = /^[/:?&=%#]/;
     // #3291: a matched URL with no "." anywhere after its scheme hasn't
     // reached a TLD at all yet ("https://github") -- unambiguously still
     // being typed, regardless of how its own continuation line begins (a
@@ -4895,7 +4895,18 @@
       // next line is always a new line of its own, however long `prev` is.
       // An unclosed Markdown link is never "complete" regardless of how its
       // own URL ends -- the syntax itself demands a continuation.
-      const prevUrlComplete = !prevTrailingMdLinkOpen && prevTrailingUrlMatch != null && urlLooksComplete(prevTrailingUrlMatch[0]);
+      // #3775 PRR round 3: "complete" is still overridden when the VERY
+      // NEXT line itself opens with a genuine continuation character
+      // (URL_CONTINUATION_START, port `:` included) -- a bare origin can be
+      // wrapped right before its own port ("https://example.com" then
+      // ":8443/path"), and an extension-ending URL right before its own
+      // query string ("...file.html" then "?download=1"); both are still
+      // the SAME url, not separate content, whatever `urlLooksComplete`
+      // alone would have concluded. Ordinary prose never starts this way,
+      // so the existing #3775/#3609 "never merges with prose" cases are
+      // unaffected either way.
+      const prevUrlComplete = !prevTrailingMdLinkOpen && prevTrailingUrlMatch != null
+        && urlLooksComplete(prevTrailingUrlMatch[0]) && !URL_CONTINUATION_START.test(txt);
       // #3775 (extensionless paths): among candidates for the SHORT-line
       // force-trigger below, a URL still forces the merge when IT looks
       // mid-token (ends in one of URL_TRAILING_DELIMITER) OR the next line

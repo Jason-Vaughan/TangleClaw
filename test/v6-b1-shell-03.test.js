@@ -1215,6 +1215,27 @@ describe('tcV6ExtractLiveTurns unwraps soft-wrapped terminal lines into flowing 
     assert.equal(run(['> go', md, 'See above.']).turns[1].text, `${md}\nSee above.`);
   });
 
+  // #3775 PRR round 3: a bare origin or a recognized-extension URL is
+  // "complete" only relative to PROSE following it — a genuine port or
+  // query-string continuation on the VERY NEXT line is still the same URL,
+  // not separate content, and must still stitch with no space.
+  it('a bare origin followed by its own port/path continuation on the next line still stitches with no space', () => {
+    const out = run(['> go', 'https://example.com', ':8443/path']);
+    assert.equal(out.turns[1].text, 'https://example.com:8443/path');
+  });
+
+  it('an extension-ending URL followed by its own query-string continuation on the next line still stitches with no space', () => {
+    const out = run(['> go', 'https://example.com/file.html', '?download=1']);
+    assert.equal(out.turns[1].text, 'https://example.com/file.html?download=1');
+  });
+
+  it('the same bare-origin/extension cases still separate from ORDINARY prose (unaffected by the port/query continuation fix)', () => {
+    const origin = run(['> go', 'https://example.com', 'Audit unavailable.']);
+    assert.equal(origin.turns[1].text, 'https://example.com\nAudit unavailable.');
+    const ext = run(['> go', 'https://example.com/file.html', 'Download it now.']);
+    assert.equal(ext.turns[1].text, 'https://example.com/file.html\nDownload it now.');
+  });
+
   // #3775 PRR round 1: a SHORT extensionless-path URL ("/dashboard", no
   // trailing delimiter) is no longer force-merged with the next line either
   // -- the dropped #3291/#3415 force-merge no longer applies just because
