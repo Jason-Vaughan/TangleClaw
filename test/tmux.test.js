@@ -2351,7 +2351,11 @@ describe('tmux', () => {
       // function's existing pre-built `target` variable via array-form
       // `execFile` args, not a `-t ${...}` string, so it adds no new site for
       // this regex to count.)
-      assert.equal(targets.length, 42, `expected 42 -t sites in lib/tmux.js, found ${targets.length}`);
+      // 43 since #3769's lost-proxy recovery added one: it reads the live
+      // TCC session's environment table before rebuilding the default proxy,
+      // preserving only launch-identity variables. The source session is
+      // exact-matched through `_target(name)` like every other read here.
+      assert.equal(targets.length, 43, `expected 43 -t sites in lib/tmux.js, found ${targets.length}`);
       for (const expr of targets) {
         assert.match(
           expr,
