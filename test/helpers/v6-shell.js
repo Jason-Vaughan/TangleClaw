@@ -52,11 +52,14 @@ function plain(value) {
  * plus a generic `dispatch` (#3327) for the window-level
  * 'mouseup'/'pointerup'/'blur' listeners the pointer-selection guard wires
  * here — mirroring the mini-DOM element's own `.dispatch(type)` so a test
- * can fire either the same way.
+ * can fire either the same way. `location.origin` (#3757) defaults to a
+ * generic value no existing fixture URL matches, so every pre-existing
+ * caller that never passes one is unaffected.
  * @param {string} [initialHash]
+ * @param {string} [origin]
  * @returns {object}
  */
-function makeFakeWindow(initialHash) {
+function makeFakeWindow(initialHash, origin) {
   let hash = initialHash || '';
   const listeners = {};
   return {
@@ -65,8 +68,17 @@ function makeFakeWindow(initialHash) {
       set hash(v) {
         hash = v.startsWith('#') ? v : `#${v}`;
         (listeners.hashchange || []).slice().forEach((fn) => fn());
-      }
+      },
+      origin: origin || 'http://localhost'
     },
+    // `syncTabIntoUrl` (public/v6-shell.js) updates the URL via
+    // `history.replaceState` specifically so a tab switch fires no
+    // `hashchange` (avoiding a re-entrant render) — real `replaceState`
+    // still changes what `location.hash` reads back on the NEXT read,
+    // which this stub mirrors; without it, `render()`'s own `readHash()`
+    // re-parse afterward would see the stale pre-switch hash and silently
+    // undo the tab change.
+    history: { replaceState(state, title, newHash) { if (typeof newHash === 'string') hash = newHash; } },
     addEventListener(type, fn) { (listeners[type] || (listeners[type] = [])).push(fn); },
     removeEventListener(type, fn) {
       if (!listeners[type]) return;

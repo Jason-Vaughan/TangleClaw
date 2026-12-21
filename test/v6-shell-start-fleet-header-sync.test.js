@@ -332,3 +332,102 @@ describe('switching chats while a launch is in flight never leaks a "Starting…
     assert.doesNotMatch(m.root.innerHTML, /v6ChatSendStatus[^>]*>[^<]*Stranded wraps/, 'the refusal is not banner-posted on the chat the operator switched to');
   });
 });
+
+// #3782: `handleRoute`'s own route-identity key used to include `?tab=`,
+// so switching workspace tabs on a project/fleet route (same project,
+// only the tab differs) was read as a full route change — tearing down
+// `current`, stopping polling, and re-running `resolveRouteProject` ->
+// `resolveDelegateProject` from scratch. That function's own last-resort
+// fallback picks whichever member is CURRENTLY active, so a background
+// member-liveness poll flipping someone to Working between two tab clicks
+// could swap which member's conversation the route resolves to, mid-click
+// — reported as the header auto-switching and the tab bar shifting.
+// Deliberately NO `-PM`/`-Master`-named member here (unlike `fleetRows`
+// above): that naming always wins the delegate pick regardless of
+// activity, which would mask this exact defect.
+describe('switching workspace tabs never re-resolves the route\'s Designated Delegate (#3782)', () => {
+  function demoRows(aActive, bActive) {
+    return [
+      { id: 30, name: 'TC-Demo-A', engine: { id: 'claude' }, session: { active: aActive } },
+      { id: 31, name: 'TC-Demo-B', engine: { id: 'claude' }, session: { active: bActive } }
+    ];
+  }
+
+  function mountDemo(opts) {
+    const o = opts || {};
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const win = makeFakeWindow(o.initialHash || '#/projects/tc-demo?tab=sprint');
+    const calls = [];
+    const map = Object.assign({
+      '/api/projects': { projects: demoRows(true, false) },
+      '/api/sessions/TC-Demo-A/status': { active: true, sessionId: 500, idle: false },
+      '/api/v6/projects/30/sessions/500/conversation/events': { events: [] },
+      '/api/v6/projects/30/sessions/500/conversation/events?includeDeleted=1': { events: [] },
+      '/api/v6/projects/30/sessions/500/attestations': { attestations: [] },
+      '/api/sessions/TC-Demo-A/peek?lines=2000&composer=1': { lines: [] },
+      '/api/sessions/TC-Demo-A/medusa/status': { enabled: false },
+      '/api/sessions/TC-Demo-B/status': { active: false }
+    }, o.map || {});
+    const api = async (url) => {
+      calls.push(url);
+      const v = map[url];
+      return typeof v === 'function' ? v(url) : (v === undefined ? null : v);
+    };
+    api.lastError = null;
+    const apiMutate = async () => ({ ok: true });
+    const timers = [];
+    const storage = makeStorage();
+    let shell = null;
+    const pending = [];
+    const live = G.tcV6CreateLiveController({
+      getShell: () => shell, api, apiMutate, storage,
+      setInterval: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length - 1; },
+      clearInterval: (id) => { if (timers[id]) timers[id].cleared = true; }
+    });
+    shell = G.tcCreateV6Shell(doc, { root, window: win, storage, onRender: (route) => pending.push(live.handleRoute(route)) });
+    pending.push(live.handleRoute(shell.getRoute()));
+    const settle = async () => { while (pending.length) await pending.shift(); };
+    return { G, shell, root, doc, win, live, calls, map, settle };
+  }
+
+  it('a tab-only hash change issues no fresh conversation-loading calls, even when a different member went Working in between', async () => {
+    const m = mountDemo();
+    await m.settle();
+    assert.ok(m.calls.includes('/api/sessions/TC-Demo-A/status'), 'baseline: the delegate resolved to TC-Demo-A, the only active member at mount');
+    const callsBeforeTabSwitch = m.calls.length;
+
+    // A background member-liveness poll reports B now active instead of A
+    // -- simulating an idle -> Working transition landing between two tab
+    // clicks, before the operator's next click (sprint -> roadmap) fires.
+    m.map['/api/projects'] = { projects: demoRows(false, true) };
+    m.win.location.hash = '#/projects/tc-demo?tab=roadmap';
+    await m.settle();
+
+    const newCalls = m.calls.slice(callsBeforeTabSwitch);
+    assert.ok(!newCalls.includes('/api/sessions/TC-Demo-B/status'),
+      'no re-resolution of the Designated Delegate -- TC-Demo-B\'s own session status was never fetched');
+    assert.ok(!newCalls.some((u) => u.startsWith('/api/v6/projects/31/')),
+      'no fresh conversation load for the newly-active member either');
+  });
+
+  it('a genuine route change (a different project) still reloads normally -- the fix only excludes tab/doc, not the whole key', async () => {
+    const m = mountDemo({
+      map: {
+        '/api/sessions/TC-Demo-B/status': { active: false, sessionId: 501, idle: true },
+        '/api/v6/projects/31/sessions/501/conversation/events': { events: [] },
+        '/api/v6/projects/31/sessions/501/conversation/events?includeDeleted=1': { events: [] },
+        '/api/v6/projects/31/sessions/501/attestations': { attestations: [] },
+        '/api/sessions/TC-Demo-B/peek?lines=2000&composer=1': { lines: [] },
+        '/api/sessions/TC-Demo-B/medusa/status': { enabled: false }
+      }
+    });
+    await m.settle();
+    m.win.location.hash = '#/resources/31/conversation';
+    await m.settle();
+    assert.ok(m.calls.includes('/api/sessions/TC-Demo-B/status'), 'a real navigation to a different resource still loads it');
+  });
+});

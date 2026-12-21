@@ -753,6 +753,30 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     assert.equal(JSON.parse(m.storage.getItem('tc_v6_chat_under_hood_open')), false);
   });
 
+  // #3760: the toggle lives in the docked header (dockChatHeader), visible
+  // on every workspace tab -- clicking it while a data tab (Docs, Sprint,
+  // Roadmap) is active used to flip a pane sitting behind #v6ShellDetail's
+  // own `hidden`, with nothing visible to show for it.
+  it('clicking the Under the Hood toggle from a non-Chat workspace tab switches to Chat so the drawer is actually visible (#3760)', async () => {
+    const m = mountChat({ initialHash: '#/projects/tc-lane?tab=docs' });
+    await m.settle();
+    assert.match(m.root.innerHTML, /id="v6ShellDetail"[^>]* hidden/, 'starts on Docs -- the chat/detail pane is hidden');
+    assert.match(m.root.innerHTML, /id="v6WorkspaceMode-docs" class="v6-workspace-mode is-active"/);
+    m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click');
+    assert.doesNotMatch(m.root.innerHTML, /id="v6ShellDetail"[^>]* hidden/, 'switched to Chat -- the detail pane is now visible');
+    assert.match(m.root.innerHTML, /id="v6WorkspaceMode-chat" class="v6-workspace-mode is-active"/);
+    assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood"[^>]* open>/, 'the drawer the toggle opened is the one now on screen');
+  });
+
+  it('closing Under the Hood from elsewhere never force-switches to Chat -- there was nothing visible to close in the first place', async () => {
+    const m = mountChat({ initialHash: '#/projects/tc-lane?tab=docs' });
+    await m.settle();
+    m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click'); // opens, switches to Chat (above)
+    m.doc.getElementById('v6WorkspaceMode-docs').dispatch('click'); // operator navigates back to Docs
+    m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click'); // closes
+    assert.match(m.root.innerHTML, /id="v6WorkspaceMode-docs" class="v6-workspace-mode is-active"/, 'closing does not steal the tab back to Chat');
+  });
+
   // #3330: the header toggle's own busy badge and
   // tucked-count badge were only ever computed on a full render() — #3327's
   // own no-op fix makes that rare, so without this they could freeze for
@@ -1151,6 +1175,37 @@ describe('tcV6ExtractLiveTurns unwraps soft-wrapped terminal lines into flowing 
     assert.ok(prev.length >= 55);
     const out = run(['> go', prev, 'Next sentence.']);
     assert.equal(out.turns[1].text, `${prev} Next sentence.`);
+  });
+
+  // #3775/#3609: a URL ending cleanly -- a bare origin with no path, or a
+  // recognized file extension -- is never merged into at all, regardless
+  // of line length, since a real column wrap never lands exactly at one of
+  // those boundaries.
+  it('#3775: a short bare-origin URL is never merged with the unrelated prose on the next line', () => {
+    const prev = 'Staging preview: https://stage.casajirafapv.com';
+    assert.ok(prev.length < 55, 'well below WRAP_WIDTH_THRESHOLD -- the exact #3775 repro shape');
+    const out = run(['> go', prev, 'Audit Preview unavailable.']);
+    assert.equal(out.turns[1].text, `${prev}\nAudit Preview unavailable.`, 'kept as two separate lines, the URL never corrupted');
+  });
+
+  it('#3609: a long URL ending in a recognized file extension is never merged, even though the line itself is long', () => {
+    const prev = 'http://cursatory.tail123678.ts.net:3426/reports/phase2-arxiv-tmlr/tmlr-arxiv-kit.html';
+    assert.ok(prev.length >= 55, 'over WRAP_WIDTH_THRESHOLD -- the exact #3609 repro shape, so the length-based trigger alone would still force a merge');
+    const out = run(['> go', prev, 'Exact numbers inside.']);
+    assert.equal(out.turns[1].text, `${prev}\nExact numbers inside.`, 'the .html URL stays intact, never glued to "Exact"');
+  });
+
+  it('other recognized extensions (.pdf, .md) get the same treatment as .html', () => {
+    const pdf = 'Report: https://example.com/q3-report.pdf';
+    assert.equal(run(['> go', pdf, 'Review it soon.']).turns[1].text, `${pdf}\nReview it soon.`);
+    const md = 'Notes: https://example.com/notes.md';
+    assert.equal(run(['> go', md, 'See above.']).turns[1].text, `${md}\nSee above.`);
+  });
+
+  it('a URL with a path ending in neither a known extension nor a bare origin is unaffected by the new "complete URL" check -- still glues as before (unchanged)', () => {
+    const prev = 'Open https://example.com/dashboard';
+    const out = run(['> go', prev, 'more.html for details.']);
+    assert.equal(out.turns[1].text, `${prev}more.html for details.`, 'has a path ("/dashboard") so it is neither a bare origin nor a recognized extension -- the pre-existing #3291/#3415 mid-URL forced-merge behavior still applies, untouched');
   });
 });
 

@@ -29,6 +29,22 @@ describe('the unified 3-category Waiting-on panel (#3105)', () => {
       assert.equal(out.kind, 'selector');
     });
 
+    // #3774/#3546: `CLI_GATE_PERMISSION` is anchored to the whole trimmed
+    // line, never a substring, so ordinary prose that merely CONTAINS one
+    // of these phrases mid-sentence never matches — only an exact match
+    // (plus an optional trailing "?") on its own line does, the same as a
+    // real CLI dialog actually renders it.
+    it('never matches ordinary prose that merely CONTAINS a permission phrase mid-sentence', () => {
+      assert.equal(G.tcV6ExtractCliGates(['How do you want to proceed on (1) the branch name, (2) the PR title?']), null);
+      assert.equal(G.tcV6ExtractCliGates(['### How Do You Want to Proceed?']), null);
+    });
+
+    it('a permission phrase stuck 10+ lines back in scrollback, past newer turns, is never returned (#3774)', () => {
+      const old = ['Do you want to proceed?'];
+      const newer = Array.from({ length: 10 }, (_, i) => `assistant turn ${i}`);
+      assert.equal(G.tcV6ExtractCliGates([...old, ...newer]), null, 'the matched line scrolled out of the recency window');
+    });
+
     it('returns null with no gate line, and ignores blank lines while scanning backward', () => {
       assert.equal(G.tcV6ExtractCliGates(['', '  ', 'just a normal reply']), null);
       assert.equal(G.tcV6ExtractCliGates(null), null);
@@ -155,10 +171,20 @@ describe('the unified 3-category Waiting-on panel (#3105)', () => {
       assert.match(html, /YOU \(<span id="v6ChatWaitingOnYouCount">3<\/span>\)/);
       assert.match(html, /class="v6-chat-gate-card"><span class="v6-chat-question-text">Do you want to proceed\?/);
       assert.match(html, /<button type="button" class="v6-chat-gate-action" data-gate-key="1">1 \/ Allow<\/button>/);
+      assert.match(html, /<button type="button" class="v6-chat-gate-dismiss" data-gate-text="Do you want to proceed\?"/, '#3774: a dismiss affordance on the gate card itself');
       assert.match(html, /class="v6-chat-choice-card"><span class="v6-chat-question-text">Pick one:<\/span>/);
       assert.match(html, /data-choice-key="1"[^>]*>1<\/button>/);
       assert.match(html, /data-choice-key="other">5 \/ Other<\/button>/);
       assert.match(html, /Also, is this urgent\?/);
+    });
+
+    it('a dismissed gate never renders, by text, until the matched line itself changes (#3774/#3546)', () => {
+      const html = G.tcV6ConversationViewMarkup(v({
+        live: { turns: [], rawLines: ['Do you want to proceed?'] },
+        dismissedGates: ['Do you want to proceed?']
+      }));
+      assert.doesNotMatch(html, /v6-chat-gate-card/);
+      assert.match(html, /<div id="v6ChatWaitingOn" class="v6-waiting-on-panel">/, 'no has-items at all — the dismissed gate was the only thing waiting');
     });
 
     it('never repeats a second "Waiting on you:" label inside the YOU section (PRR-B R1 warning 1)', () => {

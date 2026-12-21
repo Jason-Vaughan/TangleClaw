@@ -4825,6 +4825,27 @@
     // an already-open URL/link -- an ordinary blockquote line elsewhere is
     // never touched by this.
     const BLOCKQUOTE_CONTINUATION_RE = /^(?:[│┃]|>)\s*/;
+    // #3775: a bare origin -- scheme://host[:port] with no path at all --
+    // is never a wrap-in-progress; a real column wrap cuts mid-path/mid-
+    // word, it never lands exactly at the end of the host. The host must
+    // itself end in a real TLD (`\.[a-z]{2,}`) -- otherwise a line wrapped
+    // mid-hostname, before its TLD even finished ("https://github" cut
+    // right before ".com"), would wrongly read as already complete (#3291).
+    const URL_BARE_ORIGIN = /^(?:https?|file):\/\/[^/\s]+\.[a-z]{2,}(?::\d+)?$/i;
+    // #3609: a URL ending in one of these already-complete file extensions
+    // is also never a wrap-in-progress, however long the line holding it
+    // happened to be (#3609's own repro is 85 chars, well over
+    // WRAP_WIDTH_THRESHOLD, so the length-based merge trigger alone cannot
+    // be the only thing checked here).
+    const URL_COMPLETE_EXTENSION = /\.(?:html?|md|pdf|json|txt|png|jpe?g|webp|gif|svg|ya?ml|ts|js)$/i;
+    /**
+     * Whether a trailing URL match (from {@link TRAILING_OPEN_URL}) ends
+     * cleanly -- a bare origin or a recognized file extension -- and is
+     * therefore complete, never a wrap-in-progress (#3775/#3609).
+     * @param {string} urlMatch - The matched trailing substring, scheme onward.
+     * @returns {boolean}
+     */
+    const urlLooksComplete = (urlMatch) => URL_BARE_ORIGIN.test(urlMatch) || URL_COMPLETE_EXTENSION.test(urlMatch);
     let replyLineLen = 0;
     let inFence = false;
     // `hasBullet` (Ruling A864): the bullet-stripping call site below strips
@@ -4836,13 +4857,22 @@
       const isFenceDelim = FENCE_DELIM.test(txt);
       const startsNewBlock = !inFence && (hasBullet || isFenceDelim || NEW_REPLY_BLOCK.test(txt) || QUESTION_PREFIX.test(txt));
       const prevSoFar = reply.length > 0 ? reply[reply.length - 1] : null;
+      const prevTrailingUrlMatch = prevSoFar != null ? TRAILING_OPEN_URL.exec(prevSoFar) : null;
+      const prevTrailingMdLinkOpen = prevSoFar != null && TRAILING_OPEN_MD_LINK.test(prevSoFar);
+      // #3775/#3609: a URL ending cleanly at a bare origin or a recognized
+      // file extension is complete -- never a wrap-in-progress -- so the
+      // next line is always a new line of its own, however long `prev` is.
+      // An unclosed Markdown link is never "complete" regardless of how its
+      // own URL ends -- the syntax itself demands a continuation.
+      const prevUrlComplete = !prevTrailingMdLinkOpen && prevTrailingUrlMatch != null && urlLooksComplete(prevTrailingUrlMatch[0]);
       // #3415: a wrapped URL or Markdown link can wrap across SHORT lines
       // too — a 63-space-indented pane, or a line broken right after a
       // hyphen/slash/query separator — so `prev` already ending mid-URL/
       // mid-link is its OWN reason to merge, independent of the ordinary
       // `WRAP_WIDTH_THRESHOLD` floor every other continuation still needs.
-      const prevOpenUrlOrLink = prevSoFar != null && (TRAILING_OPEN_URL.test(prevSoFar) || TRAILING_OPEN_MD_LINK.test(prevSoFar));
-      const mergeIntoLast = !inFence && !startsNewBlock && reply.length > 0 && (replyLineLen >= WRAP_WIDTH_THRESHOLD || prevOpenUrlOrLink);
+      const prevOpenUrlOrLink = !prevUrlComplete && (prevTrailingUrlMatch != null || prevTrailingMdLinkOpen);
+      const mergeIntoLast = !inFence && !startsNewBlock && reply.length > 0 && !prevUrlComplete
+        && (replyLineLen >= WRAP_WIDTH_THRESHOLD || prevOpenUrlOrLink);
       if (mergeIntoLast) {
         const prev = reply[reply.length - 1];
         // #3415: a terminal-wrapped blockquote/box-drawing continuation bar
@@ -5584,6 +5614,24 @@
     if (typeof hostname !== 'string' || !hostname) return false;
     const h = hostname.toLowerCase().replace(/\.+$/, '');
     return UNFURL_ALLOWLISTED_HOSTS.some((base) => h === base || h.endsWith(`.${base}`));
+  }
+
+  /**
+   * Whether `href` points at this exact running origin's own root page
+   * (#3757) — scheme, host and port all equal `win.location`'s own, with
+   * nothing past the root path. There is nothing to preview in the app's
+   * own home page, and fetching it FROM ITSELF only loops back to itself
+   * on every retry (a self-published link to real CONTENT elsewhere on
+   * this origin, e.g. a `/plans/...` page, is unaffected — this only ever
+   * matches the bare origin itself).
+   * @param {string} href
+   * @param {{location?: {origin?: string}}|null} win
+   * @returns {boolean}
+   */
+  function isSelfOriginRootLink(href, win) {
+    const origin = win && win.location && typeof win.location.origin === 'string' ? win.location.origin : null;
+    if (!origin || typeof href !== 'string') return false;
+    return href === origin || href === `${origin}/`;
   }
 
   /**
@@ -6507,23 +6555,39 @@
 
   /** A CLI folder-trust prompt (#3105). */
   const CLI_GATE_TRUST = /trust the files in this folder|trust this folder|trust this directory/i;
-  /** A CLI tool/bash permission prompt (#3105). */
-  const CLI_GATE_PERMISSION = /Do you want to (?:proceed|make this edit|run this command|allow)|Allow (?:once|always|this)|Run command\?|Apply changes\?|\((?:y\/n|Y\/n|y\/N|yes\/no)\)\s*$/i;
+  /**
+   * A CLI tool/bash permission prompt (#3105/#3774/#3546) — anchored to the
+   * WHOLE trimmed line (plus an optional trailing `?`), not a substring: a
+   * real CLI prompt is always exactly one of these phrases on its own line,
+   * never embedded mid-sentence the way conversational prose asking the
+   * same question is ("How do you want to proceed on (1) ...?", "### How
+   * Do You Want to Proceed?"). The `(y/n)` form stays end-anchored only, as
+   * before — it already demands the suffix be the line's own tail.
+   */
+  const CLI_GATE_PERMISSION = /^(?:Do you want to (?:proceed|make this edit|run this command|allow)|Allow (?:once|always|this)|Run command|Apply changes)\??\s*$|\((?:y\/n|Y\/n|y\/N|yes\/no)\)\s*$/i;
   /** A numbered CLI selector menu, its first option (#3105). */
   const CLI_GATE_SELECTOR = /[❯›>●]\s*1\.\s+(?:Yes|Allow|Proceed)/;
+  /** How many of the pane's own most recent non-blank lines a CLI gate must appear within (#3774) — a real gate is always near the live bottom; the same words ten turns back in scrollback never are. */
+  const CLI_GATE_SCAN_LINES = 6;
 
   /**
    * A CLI-level gate waiting on the operator (#3105): folder-trust, a
    * tool/bash permission prompt, or a numbered CLI selector menu, detected
-   * in the pane's most recent raw lines (nearest first).
+   * within the pane's most recent non-blank raw lines (nearest first;
+   * bounded by {@link CLI_GATE_SCAN_LINES} so a stale match buried above
+   * newer turns is never returned, #3774).
    * @param {string[]|null} lines - Recent raw pane lines, noise included.
    * @returns {{kind: 'trust'|'permission'|'selector', text: string, options: Array<{key: string, label: string}>}|null}
    */
   function extractCliGates(lines) {
     const list = Array.isArray(lines) ? lines : [];
-    for (let i = list.length - 1; i >= 0; i--) {
+    const recent = [];
+    for (let i = list.length - 1; i >= 0 && recent.length < CLI_GATE_SCAN_LINES; i--) {
       const line = String(list[i] || '').trim();
-      if (!line) continue;
+      if (line) recent.push(line); // nearest first
+    }
+    for (let i = 0; i < recent.length; i++) {
+      const line = recent[i];
       if (CLI_GATE_TRUST.test(line)) {
         return { kind: 'trust', text: line, options: [{ key: 'y', label: 'y' }, { key: 'n', label: 'n' }] };
       }
@@ -6794,7 +6858,8 @@
       `<button type="button" class="v6-chat-gate-action" data-gate-key="${escapeHtml(o.key)}">${escapeHtml(o.label)}</button>`
     )).join('');
     return `<p class="v6-chat-gate-card"><span class="v6-chat-question-text">${escapeHtml(gate.text)}</span>
-      <span class="v6-chat-gate-actions">${chips}<button type="button" class="v6-chat-gate-hood">🔧 Under the Hood</button></span></p>`;
+      <span class="v6-chat-gate-actions">${chips}<button type="button" class="v6-chat-gate-hood">🔧 Under the Hood</button>
+      <button type="button" class="v6-chat-gate-dismiss" data-gate-text="${escapeHtml(gate.text)}" title="Dismiss this card — not a real CLI prompt" aria-label="Dismiss this gate card"><span aria-hidden="true">✕</span></button></span></p>`;
   }
 
   /**
@@ -6888,9 +6953,14 @@
       : (c.peek && Array.isArray(c.peek.lines) ? c.peek.lines : []);
     const fleet = fleetWaitingList(live && live.switchboard, Array.isArray(c.dismissedFleetTargets) ? c.dismissedFleetTargets : [])
       .map((f) => Object.assign({}, f, { name: medusaTargetDisplayName(f.target, knownProjects) }));
+    // #3774/#3546: dismissed by the gate's own text, same shape as the
+    // ToDo/question dismissals above — a cleared false positive never
+    // reappears unless the matched line itself changes.
+    const dismissedGates = new Set(Array.isArray(c.dismissedGates) ? c.dismissedGates : []);
+    const gate = extractCliGates(rawLines);
     return {
       direct: openQuestions(live, Array.isArray(c.dismissedQuestions) ? c.dismissedQuestions : []),
-      gate: extractCliGates(rawLines),
+      gate: gate && !dismissedGates.has(gate.text) ? gate : null,
       choice: extractMultiChoice(reply),
       todo,
       ai: openQueuedPrompts(c.queuedPrompts, c.pending, events, liveTurns),
@@ -8605,6 +8675,7 @@
       const dismissedQuestions = (extras && extras.dismissedQuestions) || [];
       const dismissedTodoItems = (extras && extras.dismissedTodoItems) || [];
       const dismissedFleetTargets = (extras && extras.dismissedFleetTargets) || [];
+      const dismissedGates = (extras && extras.dismissedGates) || [];
       const collapsedWaitingOn = (extras && extras.collapsedWaitingOn) || [];
       const knownProjects = (extras && extras.knownProjects) || [];
       const queuedPrompts = (extras && extras.queuedPrompts) || [];
@@ -8624,7 +8695,7 @@
       return conversationViewMarkup(Object.assign({}, v, {
         chat: Object.assign({}, v.chat, {
           draft, hoodOpen, hoodFullScreen, hoodInteractive, streamPinned, fleetArmed, sidebarCollapsed, activityElapsed, telemetry, rename,
-          dismissedQuestions, dismissedTodoItems, dismissedFleetTargets, collapsedWaitingOn, knownProjects,
+          dismissedQuestions, dismissedTodoItems, dismissedFleetTargets, dismissedGates, collapsedWaitingOn, knownProjects,
           queuedPrompts, pending, verbosity, autoPreview, hideHoodTraffic, usageSessions
         })
       }));
@@ -11250,7 +11321,18 @@
           });
         }
       }
-      const key = route && route.view ? JSON.stringify(route) : null;
+      // #3782: `tab`/`doc` name which workspace panel is open, not which
+      // project/conversation the route resolves to — excluded from this
+      // identity key the same way render()'s own `modeRouteKey` already
+      // excludes them (`loadWorkspacePanel`/`setWorkspaceLoader` already
+      // handle per-tab data loading independently). Without this, every
+      // tab click re-ran this project/conversation reload from scratch —
+      // including re-resolving the route's Designated Delegate — and a
+      // background member poll flipping someone to Working in between
+      // could make that fresh resolution pick a DIFFERENT member than the
+      // one already on screen, mid-click.
+      const { tab: _routeTabForKey, doc: _routeDocForKey, ...routeForKey } = route || {};
+      const key = route && route.view ? JSON.stringify(routeForKey) : null;
       if (key === lastRouteKey) return;
       if (key !== null) { loadUsage(); loadUsageProbe(); }
       const entering = lastRouteKey === null;
@@ -13096,6 +13178,11 @@
     // text — a per-item ✕ removes one, Clear dismisses every item shown
     // at once; the same still-latest reply keeps whichever stay dismissed.
     const dismissedTodoItems = new Map();
+    // #3774/#3546: each chat's CLI-gate-card dismissals, by the gate's own
+    // text — same shape and lifetime as {@link dismissedTodoItems}, so a
+    // false-positive gate card the operator clears (individually or via
+    // Clear all) stays cleared until the matched line itself changes.
+    const dismissedGates = new Map();
     // #3131: each chat's Fleet-Member dismissals, by the outstanding send's
     // `target::text` key — a new send to the same target clears it, same
     // shape as {@link dismissedTodoItems}. #3383: persisted, unlike
@@ -14770,6 +14857,12 @@
       doc.querySelectorAll('.v6-chat-unfurl-btn').forEach((btn) => {
         const url = btn.getAttribute('data-unfurl-url');
         if (!url || !(autoPreview || isAlwaysPreviewLink(url))) return;
+        // #3757: the app's own root page is never worth auto-unfurling —
+        // fetching it from itself always loops back to itself, so without
+        // this it retries forever on the backoff cadence below, each
+        // attempt a fresh UNFURL_FETCH_FAILED console error. Only the
+        // AUTOMATIC path is suppressed; a manual click (above) is unaffected.
+        if (isSelfOriginRootLink(url, win)) return;
         const unfurls = unfurlsNow();
         if (unfurls && Object.prototype.hasOwnProperty.call(unfurls, url)) return;
         const failure = unfurlFailures.get(url);
@@ -15050,8 +15143,16 @@
       const toggleUnderHoodBtn = doc.getElementById('v6ChatToggleUnderHood');
       if (toggleUnderHoodBtn) {
         toggleUnderHoodBtn.addEventListener('click', () => {
-          setUnderHoodOpen(!chatHoodOpen); // #3328
-          if (chatHoodOpen) rearmPeekPin(); // newly opened: start at the newest line, same as the Medusa badge/Waiting-On jump do.
+          const opening = !chatHoodOpen;
+          // #3760: this toggle lives in the docked header, visible on every
+          // workspace tab (dockChatHeader) — opening it while a data tab
+          // (Docs, Sprint, Roadmap) is active flipped the state of a pane
+          // sitting behind #v6ShellDetail's own `hidden`, with nothing
+          // visible to show for it. Switch to Chat first so the drawer it
+          // opens is the one actually on screen.
+          if (opening && workspaceMode !== 'chat') setWorkspaceMode('chat');
+          setUnderHoodOpen(opening); // #3328
+          if (opening) rearmPeekPin(); // newly opened: start at the newest line, same as the Medusa badge/Waiting-On jump do.
           render();
         });
       }
@@ -15226,6 +15327,29 @@
 
     /**
      * @param {string|null} key - A chat target.
+     * @returns {string[]} The CLI-gate card texts dismissed in that chat (#3774/#3546).
+     */
+    function dismissedGatesFor(key) {
+      return key != null && dismissedGates.has(key) ? dismissedGates.get(key).slice() : [];
+    }
+
+    /**
+     * Dismiss the CLI gate card currently shown in the chat on screen, by
+     * its own text (#3774/#3546), and redraw — a false positive the
+     * operator clears never returns unless the matched line itself changes.
+     * @param {string} text
+     */
+    function dismissGate(text) {
+      const key = chatTargetKey();
+      if (key == null || !text) return;
+      const set = dismissedGates.get(key) || [];
+      if (!set.includes(text)) set.push(text);
+      dismissedGates.set(key, set);
+      render();
+    }
+
+    /**
+     * @param {string|null} key - A chat target.
      * @returns {string[]} The Fleet-Member send keys dismissed in that chat (#3131).
      */
     function dismissedFleetFor(key) {
@@ -15268,6 +15392,21 @@
       if (set.has(sectionKey)) set.delete(sectionKey); else set.add(sectionKey);
       waitingOnCollapsed.set(key, [...set]);
       prefs.set('tc_v6_waiting_on_collapsed', Object.fromEntries(waitingOnCollapsed));
+    }
+
+    /**
+     * The CLI gate the chat on screen currently shows, if any (#3774/#3546)
+     * — the same freshly-recomputed value `waitingOnModel` would derive, so
+     * Clear all dismisses exactly what's visible at click time, never a
+     * possibly-stale render.
+     * @returns {ReturnType<typeof extractCliGates>}
+     */
+    function gateNow() {
+      const chat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
+      const live = chat && chat.live;
+      const rawLines = live && Array.isArray(live.rawLines) ? live.rawLines
+        : (chat && chat.peek && Array.isArray(chat.peek.lines) ? chat.peek.lines : []);
+      return extractCliGates(rawLines);
     }
 
     /**
@@ -15359,6 +15498,7 @@
         dismissedQuestions: dismissedFor(key),
         dismissedTodoItems: dismissedTodoFor(key),
         dismissedFleetTargets: dismissedFleetFor(key),
+        dismissedGates: dismissedGatesFor(key),
         queuedPrompts: chatQueues.get(key) || [],
         pending: pendingSends.filter((p) => p.key === key)
       }), view && view.events, liveTurns, [...projectRows.values()]);
@@ -15451,6 +15591,9 @@
         });
       });
       each('.v6-chat-gate-hood', (btn) => btn.addEventListener('click', openHood));
+      each('.v6-chat-gate-dismiss', (btn) => {
+        btn.addEventListener('click', () => dismissGate(btn.getAttribute('data-gate-text')));
+      });
       each('.v6-chat-choice-option', (btn) => {
         btn.addEventListener('click', () => {
           const key = btn.getAttribute('data-choice-key');
@@ -15488,6 +15631,8 @@
           dismissQuestions(questionsNow());
           dismissTodoItems(todoNow());
           dismissFleetTargets(fleetNow());
+          const gate = gateNow();
+          if (gate) dismissGate(gate.text);
           const key = chatTargetKey();
           if (key != null) chatQueues.set(key, []);
           render();
@@ -16587,6 +16732,7 @@
             sidebarCollapsed, activityElapsed, telemetry, dismissedQuestions: dismissedFor(chatTargetKey()),
             dismissedTodoItems: dismissedTodoFor(chatTargetKey()),
             dismissedFleetTargets: dismissedFleetFor(chatTargetKey()),
+            dismissedGates: dismissedGatesFor(chatTargetKey()),
             collapsedWaitingOn: collapsedWaitingOnFor(chatTargetKey()),
             knownProjects: [...projectRows.values()],
             queuedPrompts: chatQueues.get(chatTargetKey()) || [],
@@ -17583,6 +17729,7 @@
   global.tcV6ChatPaneResizerMarkup = chatPaneResizerMarkup;
   global.tcV6PruneStaleChatDrafts = pruneStaleChatDrafts;
   global.tcV6IsAlwaysPreviewLink = isAlwaysPreviewLink;
+  global.tcV6IsSelfOriginRootLink = isSelfOriginRootLink;
   global.tcV6UsageProbeRowMarkup = usageProbeRowMarkup;
   global.tcV6UsageProbeFootnote = usageProbeFootnote;
   global.tcV6UsageProbeMarkup = usageProbeMarkup;
