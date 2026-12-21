@@ -56,7 +56,7 @@ const MAX_LOCAL_SESSIONS = 5;
  * @returns {boolean}
  */
 function isNewSessionCommand(args) {
-  const globalOptionsWithSeparateValue = new Set(['-c', '-f', '-L', '-S']);
+  const globalOptionsWithSeparateValue = new Set(['-c', '-f', '-L', '-S', '-T']);
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (globalOptionsWithSeparateValue.has(arg)) {

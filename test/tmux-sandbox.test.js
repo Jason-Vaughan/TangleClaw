@@ -90,16 +90,16 @@ describe('tmux-sandbox start() failure path', () => {
       assert.equal(processRef.listenerCount('SIGTERM'), 1);
       const canonicalSixth = uniqueSessionName('sandbox-sixth-new-session');
       assert.throws(
-        () => sandbox.run(['new-session', '-d', '-s', canonicalSixth]),
+        () => sandbox.run(['-T', 'xterm-256color', 'new-session', '-d', '-s', canonicalSixth]),
         (err) => err.code === 'TMUX_TEST_SESSION_LIMIT' && /Testament --no-fallback/.test(err.message),
-        'new-session must enforce the five-session cap'
+        'new-session after -T <features> must enforce the five-session cap'
       );
-      for (const command of ['new-s', 'new']) {
+      for (const command of ['new', 'new-s', 'new-se', 'new-ses', 'new-sess', 'new-sessi', 'new-sessio']) {
         const sixth = uniqueSessionName(`sandbox-sixth-${command}`);
         assert.throws(
-          () => sandbox.run([command, '-d', '-s', sixth]),
+          () => sandbox.run(['-T', 'xterm-256color', command, '-d', '-s', sixth]),
           (err) => err.code === 'TMUX_TEST_SESSION_LIMIT' && /Testament --no-fallback/.test(err.message),
-          `${command} must enforce the same five-session cap`
+          `${command} after -T <features> must enforce the same five-session cap`
         );
       }
       processRef.emit('SIGTERM');
