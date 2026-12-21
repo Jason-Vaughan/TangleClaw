@@ -1034,7 +1034,6 @@ describe('projects — directory scanning through the scanner child', () => {
     });
   });
 
-
   describe('scanDirectoryForProjects — the wizard scan must answer, not hang', () => {
     const dirScanner = require('../lib/dir-scanner');
 

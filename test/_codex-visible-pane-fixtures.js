@@ -508,6 +508,31 @@ const CODEX_VISIBLE_PANES = Object.freeze({
       "",
       ""
     ])
+  }),
+
+  // #3776: codex-cli 0.178.0's own rest screen, live-captured (throwaway
+  // CODEX_HOME, private tmux server, 2026-12-21) — no boxed header, a
+  // U+2500 border row, one status row naming the model/effort/usage, then
+  // the exact declared footer, matching `restRows['0.178.0']` in
+  // data/engines/codex.json. Unlike every other fixture here, this
+  // version's `_statusRowPattern` requires the launch thread's own model
+  // (passed via the mock `thread/read`'s `model` field in the test), so
+  // the status row below is written for the model literal `gpt-6.3-astra`.
+  composer178: Object.freeze({
+    height: 45,
+    x: 2,
+    y: 10,
+    rows: Object.freeze([
+      "", "", "", "", "", "", "", "", "", "",
+      "\u001b[1m›\u001b[0m \u001b[2mAsk Codex to do anything\u001b[0m",
+      "────────────────────────────────────────────────────────────────────────────────────────────────",
+      "  gpt-6.3-astra medium · Ready · never · Context 100% left · weekly 86% left",
+      "  ← for agents · ? for shortcuts",
+      "", "", "", "", "", "", "", "", "", "",
+      "", "", "", "", "", "", "", "", "", "",
+      "", "", "", "", "", "", "", "", "", "",
+      ""
+    ])
   })
 });
 

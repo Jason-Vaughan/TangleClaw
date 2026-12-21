@@ -163,7 +163,22 @@ const MEASUREMENTS = Object.freeze({
   'caddyfile:live': () => fs.existsSync(require('../lib/caddy').getCaddyfilePath()),
   'prawduct:marketplace-checkout': measurePrawductCheckout,
   'engine-cli:any': () => [...readEngines().values()].some((e) => e.installed && e.declaresFlags),
-  [PER_TEST_ENGINE]: () => readEngines()
+  [PER_TEST_ENGINE]: () => readEngines(),
+  // Named directly (#3773) rather than via PER_TEST_ENGINE: the entry's tests
+  // are specifically about Codex, not a multi-engine matrix whose per-test
+  // path names the engine — `engineOf` would find no such nesting here and
+  // read the entry as unmeasurable even when codex is actually installed.
+  // Mirrors `test/codex-modern-version-compat.test.js#resolveCodexBin`'s own
+  // precedence (#3776 PRR-B): an isolated modern install the environment
+  // names explicitly wins when it exists, so this measures the SAME binary
+  // the live canary actually probes rather than disagreeing with it about
+  // what "installed" means on a host that sets the override.
+  'engine-cli:codex': () => {
+    const override = process.env.TC_CODEX_MODERN_BIN;
+    if (override && fs.existsSync(override)) return true;
+    const engine = readEngines().get('codex');
+    return engine ? engine.installed : UNMEASURABLE;
+  }
 });
 
 /**

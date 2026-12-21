@@ -1,6 +1,6 @@
 'use strict';
 
-const { describe, it } = require('node:test');
+const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -232,6 +232,105 @@ describe('ci-complement — the case-only rename tier', () => {
   it('fails the run when the filesystem is case-sensitive and the test skipped', () => {
     const r = complement.judgeEntry(caseOnly, hostWith({ 'filesystem:case-sensitive': true }), skippedHere);
     assert.deepEqual([r.verdict, r.ok], ['skipped', false]);
+  });
+});
+
+describe('ci-complement — codex-modern-canary, a single-engine flat tier (#3773)', () => {
+  // These tests' own path ("a live, modern Codex, when one can be found on
+  // this host (#3583) > ...") has no per-engine nesting, unlike the
+  // launch-flags tier — `engine-cli:each`'s per-test engineOf() lookup found
+  // no engine there and refused as unmeasurable on every host, codex
+  // installed or not. `engine-cli:codex` names the engine directly instead.
+  const tracked = skipAudit.compileLedger(JSON.parse(fs.readFileSync(skipAudit.DEFAULT_LEDGER, 'utf8')));
+  const canary = tracked.find((e) => e.id === 'codex-modern-canary');
+  const bothSkipped = complement.parseCases(junit(suite(
+    'a live, modern Codex, when one can be found on this host (#3583)',
+    [
+      testcase('the native app-server handshake this profile’s `readiness` depends on still holds', SKIPPED),
+      testcase('this host’s resolve() verdict for the probed version is at least as permissive as before #3583 (never more restrictive)', SKIPPED)
+    ].join('')
+  )));
+  const bothPassed = complement.parseCases(junit(suite(
+    'a live, modern Codex, when one can be found on this host (#3583)',
+    [
+      testcase('the native app-server handshake this profile’s `readiness` depends on still holds'),
+      testcase('this host’s resolve() verdict for the probed version is at least as permissive as before #3583 (never more restrictive)')
+    ].join('')
+  )));
+
+  it('requires engine-cli:codex, not the per-test engine-cli:each', () => {
+    assert.deepEqual(canary.requires, ['engine-cli:codex']);
+  });
+
+  it('codex-absent host: the skip is accepted and the entry is not expected here', () => {
+    const r = complement.judgeEntry(canary, hostWith({ 'engine-cli:codex': false }), bothSkipped);
+    assert.deepEqual([r.verdict, r.ok, r.ran, r.detail], ['not-expected', true, false, 'engine-cli:codex is false']);
+  });
+
+  it('codex-present host: a skip fails the run instead of being waved through', () => {
+    const r = complement.judgeEntry(canary, hostWith({ 'engine-cli:codex': true }), bothSkipped);
+    assert.deepEqual([r.verdict, r.ok], ['skipped', false]);
+  });
+
+  it('codex-present host: both canaries having run and passed is a pass', () => {
+    const r = complement.judgeEntry(canary, hostWith({ 'engine-cli:codex': true }), bothPassed);
+    assert.deepEqual([r.verdict, r.ok, r.ran, r.detail], ['passed', true, true, '2 tests']);
+  });
+
+  it('is unmeasurable when the engine profiles cannot be read, not a silent pass', () => {
+    const r = complement.judgeEntry(canary, hostWith({ 'engine-cli:codex': UNMEASURABLE }), bothPassed);
+    assert.deepEqual([r.verdict, r.ok], ['unmeasurable', false]);
+  });
+
+  // #3776 PRR-B: the measurement must agree with the live canary's own
+  // `resolveCodexBin()` (`test/codex-modern-version-compat.test.js`) about
+  // which binary counts as "installed", or a host running an isolated
+  // modern install via `TC_CODEX_MODERN_BIN` could have the canary actually
+  // run against that binary while this measurement answered from PATH alone.
+  describe('engine-cli:codex measurement — TC_CODEX_MODERN_BIN precedence', () => {
+    const measure = complement.MEASUREMENTS['engine-cli:codex'];
+    let saved;
+    let savedPath;
+    let scratch;
+
+    before(() => { saved = process.env.TC_CODEX_MODERN_BIN; savedPath = process.env.PATH; });
+    after(() => {
+      if (saved === undefined) delete process.env.TC_CODEX_MODERN_BIN;
+      else process.env.TC_CODEX_MODERN_BIN = saved;
+      process.env.PATH = savedPath;
+      if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+    });
+
+    it('an override that exists wins over PATH, whatever PATH says — proved with codex absent from PATH, not merely coincident with it', () => {
+      scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-codex-override-'));
+      const bin = path.join(scratch, 'codex');
+      fs.writeFileSync(bin, '#!/bin/sh\necho "codex-cli 0.178.0"\n', { mode: 0o755 });
+      // A host that already has codex on PATH (this one, among others) would
+      // satisfy `measure() === true` even with the override logic entirely
+      // removed, via the PATH fallback alone — that would prove nothing
+      // about precedence. Blanking PATH to a directory with no `codex` (or
+      // anything else) first makes the no-override case fail closed, so the
+      // override case passing can only be the override actually winning.
+      process.env.PATH = scratch;
+      delete process.env.TC_CODEX_MODERN_BIN;
+      assert.equal(measure(), false, 'sanity check: no override and no codex on PATH must read as not installed');
+      process.env.TC_CODEX_MODERN_BIN = bin;
+      assert.equal(measure(), true);
+    });
+
+    it('an override naming a path that does not exist falls back to PATH, the same answer as no override', () => {
+      process.env.TC_CODEX_MODERN_BIN = path.join(os.tmpdir(), 'tc-codex-override-does-not-exist-at-all');
+      const withBadOverride = measure();
+      delete process.env.TC_CODEX_MODERN_BIN;
+      const withNoOverride = measure();
+      assert.equal(withBadOverride, withNoOverride);
+    });
+
+    it('no override at all measures from PATH, agreeing with readEngines() directly', () => {
+      delete process.env.TC_CODEX_MODERN_BIN;
+      const engine = complement.readEngines().get('codex');
+      assert.equal(measure(), engine ? engine.installed : UNMEASURABLE);
+    });
   });
 });
 

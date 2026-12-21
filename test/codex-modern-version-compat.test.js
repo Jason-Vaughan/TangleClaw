@@ -8,10 +8,14 @@
  * TangleClaw PR just to be let through the native-channel gate at all.
  *
  * `data/engines/codex.json` fixes this with exact-list-only admission:
- * `verifiedVersions` now names three independently, live-probed versions
- * (`0.156.1`, `0.174.0`, `0.175.0`), each confirmed with the same
+ * `verifiedVersions` now names four independently, live-probed versions
+ * (`0.156.1`, `0.174.0`, `0.175.0`, `0.178.0`), each confirmed with the same
  * `initialize`/`config/read`/`account/read` handshake against an isolated
- * install. An earlier version of this car instead declared a
+ * install — `0.178.0` added by #3776 (Architect Ruling A6817-3776-R1),
+ * reusing the existing #3735/A6815-1 digest-bound compat-probe receipt
+ * rather than a fresh probe, re-verified live against the installed
+ * executable's own canonical path and content SHA-256. An earlier version
+ * of this car instead declared a
  * `startupControl.verifiedRange` spanning `0.174.0`-`0.175.0`, reasoning
  * that nothing non-prerelease sat between those two probed endpoints — true
  * on the day it was written, but a range is a STANDING claim: it silently
@@ -69,14 +73,14 @@ describe('codex.json\'s startupControl.verifiedRange is well-formed and matches 
     const p = readProfile();
     const block = p.capabilities.startupControl;
     assert.equal('verifiedRange' in block, false, 'a range on a 0.y.z package is a standing claim over future, unprobed releases');
-    assert.deepEqual(block.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0']);
+    assert.deepEqual(block.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0']);
     assert.deepEqual(block.compatibilityProbe, {
       probeSchemaVersion: 1,
       receiptKind: 'digest-bound compatibility receipt'
     });
   });
 
-  it('resolve() admits only the three exact, independently-probed versions — a nearby unlisted release refuses', () => {
+  it('resolve() admits only the four exact, independently-probed versions — a nearby unlisted release refuses', () => {
     const p = readProfile();
     const saved = codex._internal._version.version;
     try {
@@ -94,6 +98,9 @@ describe('codex.json\'s startupControl.verifiedRange is well-formed and matches 
         ['0.175.0', true], // exact, hand-verified
         ['0.175.1', false], // never probed, and does not exist as of this writing
         ['0.176.0', false], // never probed
+        ['0.177.0', false], // never probed (#3776: the gap between 0.175.0 and the newly-added 0.178.0)
+        ['0.178.0', true], // exact, #3776 (Architect Ruling A6817-3776-R1): reused #3735/A6815-1 compat-probe receipt
+        ['0.179.0', false], // never probed — adjacent to 0.178.0, still unverified (#3776)
         ['0.150.0', false] // never probed
       ]) {
         codex._internal._version.version = version;
