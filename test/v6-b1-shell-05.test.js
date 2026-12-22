@@ -559,7 +559,10 @@ describe('the chat header is one compact row of identity and icons (#3059)', () 
   it('the identity strip carries the full detail as a tooltip and screen-reader text, and short chips on screen', () => {
     const delegate = header(G.tcV6ConversationViewMarkup(view()));
     assert.match(delegate, /<div class="v6-chat-identity">\s*<p class="v6-chat-talking-to" title="Talking to TC-Lane-PM \(#1592\) · Designated Project Delegate · Active"><span class="sr-only">Talking to: <\/span><strong>TC-Lane-PM<\/strong> \(#1592\)<span class="sr-only"> · Designated Project Delegate<\/span>/);
-    assert.match(delegate, /<span class="v6-chat-mode" aria-hidden="true">Delegate<\/span>/);
+    // #3807: names the FLEET itself ("TC-Lane Fleet"), not the generic
+    // word "Delegate" — QA read a bare "Delegate" chip as "I've been
+    // dropped onto an individual session," not "this is a Fleet view."
+    assert.match(delegate, /<span class="v6-chat-mode" aria-hidden="true">TC-Lane Fleet<\/span>/);
     const direct = header(G.tcV6ConversationViewMarkup(view({ mode: 'direct', status: 'idle' }, { id: 10, name: 'TC-Lane-A' })));
     assert.match(direct, /title="Talking to TC-Lane-A \(#1592\) · Direct Session · Idle"/);
     assert.match(direct, /<span class="v6-chat-mode" aria-hidden="true">Direct<\/span>/);

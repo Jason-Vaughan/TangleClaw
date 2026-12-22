@@ -8392,9 +8392,10 @@
   }
 
   /**
-   * Generic Tab/Shift+Tab focus containment for whichever open
-   * `.modal-backdrop` dialog `global.document.activeElement` is currently
-   * inside (#3793, follow-up to #3677): `public/session.js` already traps
+   * Generic Tab/Shift+Tab focus containment, and Escape-to-close, for
+   * whichever open `.modal-backdrop` dialog `global.document.activeElement`
+   * is currently inside (#3793/#3809, follow-up to #3677): `public/session.js`
+   * already traps
    * its own dialogs this way (`onModalDialogKeydown`/`TC_MODAL_DIALOGS`),
    * but that list is private to session.js and knows nothing of
    * `public/ui.js`'s own ~19 `.modal-backdrop` dialogs (Settings/Edit
@@ -8413,18 +8414,22 @@
    * independent of load order, while still behaving exactly as before on a
    * page that never defines `onModalDialogKeydown` at all.
    *
-   * Escape-to-close is deliberately NOT handled here: several of ui.js's
-   * dialogs carry their own bespoke Escape behavior (confirmed:
-   * `globalSettingsModal` already does), and a second, generic handler
-   * risks double-firing or silently overriding one of those — Tab
-   * containment has no such exception to get wrong, so it is the one
-   * unconditionally safe thing to add without auditing every dialog's own
-   * intent first.
+   * Escape-to-close (#3809, follow-up to #3793): `public/ui.js` wires every
+   * one of its ~19 `.modal-backdrop` dialogs to close on a click directly
+   * on the backdrop itself (`e.target === e.currentTarget`) — this reuses
+   * that SAME existing listener generically, by calling `.click()` on the
+   * backdrop element (a real click on it, matching that check exactly),
+   * rather than ui.js needing to register anything or this file needing to
+   * know any dialog's own close-function name. `globalSettingsModal` and
+   * `fleetSettingsModal` already carry their own bespoke `document`-level
+   * Escape handlers in ui.js (the latter closing first, over
+   * `globalSettingsModal`, when both are open) — skipped here by id so a
+   * second, generic handler never double-fires or races either one.
    * @param {{key: string, shiftKey?: boolean, preventDefault: Function}} e
    * @returns {void}
    */
   function _tcModalBackdropKeydown(e) {
-    if (e.key !== 'Tab') return;
+    if (e.key !== 'Tab' && e.key !== 'Escape') return;
     if (typeof global.onModalDialogKeydown === 'function') return;
     const doc = global.document;
     const active = doc.activeElement;
@@ -8434,6 +8439,12 @@
       const dialogEl = (typeof backdrop.matches === 'function' && backdrop.matches('[role="dialog"]'))
         ? backdrop : backdrop.querySelector('[role="dialog"]');
       if (!dialogEl || !dialogEl.contains(active)) continue;
+      if (e.key === 'Escape') {
+        if (backdrop.id === 'globalSettingsModal' || backdrop.id === 'fleetSettingsModal') return;
+        e.preventDefault();
+        if (typeof backdrop.click === 'function') backdrop.click();
+        return;
+      }
       const controls = _tcModalBackdropFocusables(dialogEl);
       e.preventDefault();
       if (!controls.length) return;

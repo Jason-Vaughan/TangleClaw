@@ -22,7 +22,10 @@ describe('tcV6ConversationViewMarkup — chat (#3047)', () => {
     // Restated by #3059: "Talking to:" and the mode are screen-reader text and a tooltip around a compact strip.
     assert.match(html, /Talking to: <\/span><strong>TC-Lane-PM<\/strong> \(#1592\)<span class="sr-only"> · Designated Project Delegate<\/span>/);
     assert.match(html, /<p class="v6-chat-talking-to" title="Talking to TC-Lane-PM \(#1592\) · Designated Project Delegate · Active">/);
-    assert.match(html, /<span class="v6-chat-mode" aria-hidden="true">Delegate<\/span>/);
+    // #3807: names the FLEET itself ("TC-Lane Fleet"), not the generic
+    // word "Delegate" — QA read a bare "Delegate" chip as "I've been
+    // dropped onto an individual session," not "this is a Fleet view."
+    assert.match(html, /<span class="v6-chat-mode" aria-hidden="true">TC-Lane Fleet<\/span>/);
     assert.match(html, /class="v6-chat-pill is-active">Active</);
     assert.match(html, /<h2 class="v6-detail-title">TC-Lane<\/h2>/);
   });

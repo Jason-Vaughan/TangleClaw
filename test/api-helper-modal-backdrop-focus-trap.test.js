@@ -61,10 +61,15 @@ function control(doc, name, opts = {}) {
 /**
  * A hand-built `.modal-backdrop` + nested `.modal-content[role="dialog"]`
  * pair, matching `public/ui.js`'s own real markup shape exactly (confirmed
- * against `public/index.html`'s `#settingsModal`).
+ * against `public/index.html`'s `#settingsModal`). `backdrop.click()` is a
+ * recorder, not a no-op -- `public/ui.js` wires every real backdrop's own
+ * `click` listener to close it on exactly this call (`e.target ===
+ * e.currentTarget`), so counting calls to it is the correct, honest way to
+ * prove Escape generically closes a dialog without this file needing to
+ * know any dialog's own close-function name.
  * @param {object} doc
  * @param {object[]} controls - In DOM order.
- * @param {{open?: boolean}} [opts]
+ * @param {{open?: boolean, id?: string}} [opts]
  * @returns {{backdrop: object, dialogEl: object}}
  */
 function buildBackdropModal(doc, controls, opts = {}) {
@@ -75,9 +80,12 @@ function buildBackdropModal(doc, controls, opts = {}) {
     contains: (el) => el === dialogEl || controls.includes(el)
   };
   const backdrop = {
+    id: opts.id || '',
     matches: () => false,
     querySelector: (sel) => (sel === '[role="dialog"]' ? dialogEl : null),
-    classList: { contains: (c) => classes.has(c) }
+    classList: { contains: (c) => classes.has(c) },
+    clickCalls: 0,
+    click() { this.clickCalls += 1; }
   };
   return { backdrop, dialogEl };
 }
@@ -319,5 +327,77 @@ describe('Real load-order regression (#3793 R1, Architect-binding): api-helper.j
     doc.dispatchKeydown(e);
     assert.equal(sessionFocusMoves, 1, 'session.js\'s own handler fired exactly once');
     assert.equal(doc.activeElement, b, 'exactly one focus move happened in total — api-helper.js\'s generic trap backed off');
+  });
+});
+
+describe('_tcModalBackdropKeydown (#3809, follow-up to #3793): Escape closes the open dialog, generically', () => {
+  it('Escape calls .click() on the open backdrop -- the same call public/ui.js wires every backdrop\'s own close-on-backdrop-click listener to', () => {
+    const doc = { activeElement: null };
+    const a = control(doc, 'a');
+    const { backdrop, dialogEl } = buildBackdropModal(doc, [a], { id: 'settingsModal' });
+    doc.activeElement = dialogEl;
+    doc.querySelectorAll = () => [backdrop];
+    const e = { key: 'Escape', prevented: false, preventDefault() { this.prevented = true; } };
+    loadKeydown(doc)(e);
+    assert.equal(backdrop.clickCalls, 1, 'closed via the real backdrop click listener, not a bespoke close call');
+    assert.equal(e.prevented, true);
+  });
+
+  it('does nothing when no dialog is open, or the active element is outside every open one -- same discovery as Tab', () => {
+    const doc = { activeElement: { name: 'page-button' }, querySelectorAll: () => [] };
+    const e = { key: 'Escape', prevented: false, preventDefault() { this.prevented = true; } };
+    assert.doesNotThrow(() => loadKeydown(doc)(e));
+    assert.equal(e.prevented, false);
+  });
+
+  it('skips globalSettingsModal and fleetSettingsModal -- each already carries its own bespoke Escape handler in ui.js', () => {
+    for (const id of ['globalSettingsModal', 'fleetSettingsModal']) {
+      const doc = { activeElement: null };
+      const a = control(doc, 'a');
+      const { backdrop, dialogEl } = buildBackdropModal(doc, [a], { id });
+      doc.activeElement = dialogEl;
+      doc.querySelectorAll = () => [backdrop];
+      const e = { key: 'Escape', prevented: false, preventDefault() { this.prevented = true; } };
+      loadKeydown(doc)(e);
+      assert.equal(backdrop.clickCalls, 0, `${id} must be left to its own bespoke handler`);
+      assert.equal(e.prevented, false, `${id}: this handler must not act at all`);
+    }
+  });
+
+  it('backs off at event time when onModalDialogKeydown is present, same coexistence rule Tab already follows', () => {
+    const doc = { activeElement: null };
+    const a = control(doc, 'a');
+    const { backdrop, dialogEl } = buildBackdropModal(doc, [a], { id: 'settingsModal' });
+    doc.activeElement = dialogEl;
+    doc.querySelectorAll = () => [backdrop];
+    const e = { key: 'Escape', prevented: false, preventDefault() { this.prevented = true; } };
+    loadKeydown(doc, () => {})(e);
+    assert.equal(backdrop.clickCalls, 0, 'session.js\'s own handler owns Escape here, not this generic one');
+    assert.equal(e.prevented, false);
+  });
+
+  it('end to end: Escape closing a real backdrop actually removes "open" through the SAME click listener public/ui.js wires', () => {
+    // Models ui.js's own universal pattern exactly:
+    // $('settingsModal').addEventListener('click', (e) => { if (e.target
+    // === e.currentTarget) closeSettings(); }); -- proving the generic
+    // .click() call genuinely closes a realistic dialog, not just that
+    // some method got invoked.
+    const doc = { activeElement: null };
+    const a = control(doc, 'a');
+    const { backdrop, dialogEl } = buildBackdropModal(doc, [a], { id: 'settingsModal' });
+    let open = true;
+    const listeners = [];
+    backdrop.addEventListener = (type, fn) => listeners.push([type, fn]);
+    backdrop.click = () => {
+      const evt = { target: backdrop, currentTarget: backdrop };
+      listeners.filter(([t]) => t === 'click').forEach(([, fn]) => fn(evt));
+    };
+    backdrop.addEventListener('click', (e) => { if (e.target === e.currentTarget) open = false; });
+    backdrop.classList.contains = (c) => c === 'open' && open;
+    doc.activeElement = dialogEl;
+    doc.querySelectorAll = () => (open ? [backdrop] : []);
+    const e = { key: 'Escape', prevented: false, preventDefault() { this.prevented = true; } };
+    loadKeydown(doc)(e);
+    assert.equal(open, false, 'the dialog is genuinely closed, through the real close-on-backdrop-click wiring');
   });
 });

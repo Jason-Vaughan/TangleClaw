@@ -3999,7 +3999,7 @@
         <h2 class="v6-detail-title">${escapeHtml(title)}</h2>
         <div class="v6-chat-identity">${showFleetButton}
           <p class="v6-chat-talking-to" title="${escapeHtml(identityTip)}"><span class="sr-only">Talking to: </span><strong>${escapeHtml(name)}</strong>${session}<span class="sr-only"> · ${modeText}</span>
-            <span class="v6-chat-mode" aria-hidden="true">${delegateMode ? 'Delegate' : 'Direct'}</span>
+            <span class="v6-chat-mode" aria-hidden="true">${delegateMode ? (chat.nodeName ? `${escapeHtml(chat.nodeName)} Fleet` : 'Delegate') : 'Direct'}</span>
             <span class="v6-chat-pill is-${status}">${CHAT_STATUS_LABELS[status]}</span>${contextPillMarkup(chat.usageSessions, { sessionId: v.sessionId, projectId: v.project && v.project.id, projectName: name })}${chatRepoBadgesMarkup(v.project)}</p>
           ${chatRenameMarkup(name, liveSession, chat.rename)}
         </div>
@@ -9955,15 +9955,27 @@
       // #3781: this project's own open decision requests, keyed on `name`
       // like peek/medusa above — fired alongside them for the same reason.
       const decisionsUrl = `/api/sessions/${name}/decisions`;
-      // #3792: `project.session.active === false` (never `null` — a probe
-      // timeout, not evidence of offline, same caution #3405's sidebar
+      // #3792/#3808: `project.session.active === false` (never `null` — a
+      // probe timeout, not evidence of offline, same caution #3405's sidebar
       // reconciliation already applies) is the sidebar's own already-known
       // answer, ahead of this load's own `/status` call. Firing peek/medusa/
       // decisions blind bought a live session one fewer round trip (#3206
       // R3 below) at the cost of a guaranteed 404 for an ALREADY-KNOWN
       // offline one — worth paying when the answer is genuinely unknown,
-      // never when it isn't.
-      const knownOffline = Boolean(project.session && project.session.active === false);
+      // never when it isn't. #3808: a never-launched project, or one whose
+      // session row is gone entirely (killed) is EXACTLY as known-offline
+      // as an explicit `active: false` — `lib/projects.js#enrichProject`
+      // leaves `session` STRICTLY `null` (never merely absent/`undefined`)
+      // once there is no active-session row to read at all, confirmed
+      // directly against the server source; there is no tmux pane to
+      // probe, so none of the `active === null`/unknown ambiguity above
+      // applies. The strict `=== null` check (not a bare falsy check)
+      // matters: several existing fixtures across this suite omit
+      // `session` entirely as shorthand for "doesn't matter here" rather
+      // than "genuinely offline," and `project.session` then reads
+      // `undefined`, not `null` — only a real server response ever sets
+      // it to `null` specifically.
+      const knownOffline = Boolean(project.session === null || (project.session && project.session.active === false));
       // #3206 R3: fire all three REQUESTS immediately, but await status
       // ALONE first — bundling it into the same Promise.all as peek/medusa
       // (R2's own shape) reintroduced a serial barrier of its own: events/
@@ -11213,19 +11225,37 @@
       const project = mode === 'charter' && current && current.project ? current.project : null;
       const base = project ? `/api/v6/projects/${encodeURIComponent(project.id)}/charter` : null;
       const charter = base ? await read(base) : null;
+      // #3806/R1 BLOCKING B1: once it's known whether this load will need the
+      // sprint-wave-ui module (same gating condition the old code checked
+      // only at the very end), start loading it (`sprintWaveUi()`, up to a
+      // 10s timeout on a cold cache/slow connection) right away instead of
+      // after every other read below -- for Charter specifically, this now
+      // overlaps with the two independent startup-summary/export reads
+      // rather than waiting for them to finish first. `result.ok` is a
+      // synthetic placeholder for Charter mode (`{ ok: true, data: {} }`
+      // above -- Charter has no waves/report read of its own), never a real
+      // success/failure signal there; gating on `result.ok || charter.ok`
+      // meant a FAILED charter read still unconditionally started the
+      // script load anyway, delaying the honest error/empty paint by up to
+      // that same 10s timeout. For every other mode `charter` stays null
+      // throughout, so this is exactly equivalent to the prior expression
+      // there -- only Charter's own gate changes.
+      const needsUi = mode === 'charter' ? Boolean(charter && charter.ok) : Boolean(result.ok);
+      const uiPromise = needsUi ? sprintWaveUi() : null;
       // The charter row has no title or approvals: an active charter's startup summary carries its title,
       // mission and version, and the export its approved roles.
       const extra = {};
       if (charter && charter.ok) {
         const c = charter.data && charter.data.charter ? charter.data.charter : {};
-        if (c.active_version_id != null) {
-          const summary = await read(`${base}/startup-summary`);
-          extra.startupSummary = summary.ok ? summary.data : null;
-        }
-        const exported = await read(`${base}/export`);
+        // #3806: independent of each other -- run together, not one after the other.
+        const [summary, exported] = await Promise.all([
+          c.active_version_id != null ? read(`${base}/startup-summary`) : Promise.resolve(null),
+          read(`${base}/export`)
+        ]);
+        extra.startupSummary = summary && summary.ok ? summary.data : null;
         extra.approvedRoles = exported.ok && Array.isArray(exported.data.approvedRoles) ? exported.data.approvedRoles : [];
       }
-      const ui = result.ok || (charter && charter.ok) ? await sprintWaveUi() : null;
+      const ui = needsUi ? await uiPromise : null;
       // A read for a project the operator has since left is dropped: a
       // charter's Activate buttons would act on the project now open
       // (cumulative review); a sprint/kaizen read would silently paint the

@@ -7122,6 +7122,35 @@ p.v6-history-secret {
   border-radius: 8px;
   background: var(--v6-surface, #0d0d0d);
 }
+/* #3801: every non-Chat tab (Sprint & Cars, Charter, Roadmap, Reports,
+   Kaizen) had no scroll bound of its own, so its content simply grew
+   `.v6-shell-view` taller than the viewport — and since the tab bar
+   (`#v6WorkspaceModeBar`) is `.v6-shell-view`'s own first child, the WHOLE
+   view (tab bar included) scrolled with it instead of only the tab body,
+   exactly the same "fills 100% down to the footer" problem #3151 already
+   solved for Chat (`.v6-shell-root--chat .v6-shell-view`/`.v6-chat` two
+   rules up this file) — this gives the workspace panel the identical
+   scroll-containment treatment, keyed off `:has()` (already relied on two
+   rules down for Sprint & Cars' own desktop grid) rather than a new root
+   class, so it needs no JS change and keeps working through a targeted
+   `setWorkspacePanel` repaint, not only a full `render()`.
+   `flex: 1 1 0%`/`min-height: 0`/`overflow-y: auto` only ever concern how
+   this element SIZES as `.v6-shell-view`'s own flex child — deliberately
+   NOT bundled with `display: flex` the way Chat's own rule is, so the
+   `@media (min-width: 1200px)` grid rule a few lines down (Sprint & Cars'
+   own board+matrix layout) keeps full control of this element's OWN
+   internal `display`, completely unaffected. */
+.v6-shell-view:has(> #v6WorkspacePanel:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+#v6WorkspacePanel:not([hidden]) {
+  flex: 1 1 0%;
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+}
 .v6-workspace-panel-title {
   margin: 0 0 8px;
   font-size: 1.1em;
