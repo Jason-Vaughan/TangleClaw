@@ -1085,3 +1085,140 @@ describe('#3737 — .github/workflows/roadmap-feed.yml builds the feed in Action
     assert.match(code, /concurrency:\n {2}group: roadmap-feed\n {2}cancel-in-progress: true/);
   });
 });
+
+describe('#3816 — open-PR commit enrichment is cap-safe, bounded and fail-open (Architect A6819-G0-R6 C1-C4)', () => {
+  const MS = [{ number: 1, title: 'v6.8.19: Leg 3', state: 'open', due_on: null, html_url: 'https://x/ms/1' }];
+  const issue = (number) => ({ number, title: `issue ${number}`, state: 'OPEN', milestone: { number: 1 }, url: `u${number}` });
+  const stateOf = (doc, n) => doc.releases[0].issues.find((i) => i.number === n);
+  const LIB_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'roadmap-feed.js'), 'utf8');
+
+  /**
+   * Re-require lib/roadmap-feed.js with `child_process.execFile` replaced, so
+   * the REAL default deps run against a fake `gh` and nothing is spawned.
+   * @param {object} t - The node:test context (its mock is restored after the test).
+   * @param {Function} impl - (file, args, opts, cb) => void
+   * @returns {{feed: object, calls: Array<{file: string, args: string[]}>}}
+   */
+  function withFakeGh(t, impl) {
+    const calls = [];
+    t.mock.method(require('node:child_process'), 'execFile', (file, args, opts, cb) => { calls.push({ file, args }); impl(file, args, opts, cb); });
+    const id = require.resolve('../lib/roadmap-feed');
+    delete require.cache[id];
+    const feed = require('../lib/roadmap-feed');
+    t.after(() => { delete require.cache[id]; });
+    return { feed, calls };
+  }
+
+  it('C1: the cap-triggering `gh pr list --json number,commits` is gone, and the replacement never asks for authors', () => {
+    assert.doesNotMatch(LIB_SRC, /number,commits/);
+    assert.doesNotMatch(roadmapFeed.OPEN_PR_COMMITS_QUERY, /author/i);
+    assert.match(roadmapFeed.OPEN_PR_COMMITS_QUERY, /commits\(last:50\)\{nodes\{commit\{messageHeadline messageBody\}\}\}/);
+  });
+
+  it('C1: the query is bounded to 100 open PRs x 50 commits — 5,000 commit nodes, far under the 500,000 cap', () => {
+    assert.equal(roadmapFeed.OPEN_PR_LIMIT, 100);
+    assert.equal(roadmapFeed.COMMITS_PER_PR, 50);
+    assert.match(roadmapFeed.OPEN_PR_COMMITS_QUERY, /pullRequests\(states:OPEN,first:100,/);
+    assert.ok(roadmapFeed.OPEN_PR_LIMIT * roadmapFeed.COMMITS_PER_PR <= 5000);
+    assert.doesNotMatch(roadmapFeed.OPEN_PR_COMMITS_QUERY, /pageInfo|endCursor|after:/, 'one request, no pagination');
+  });
+
+  it('C1: the real default dep makes exactly ONE `gh api graphql` call with that query, and normalizes its answer', async (t) => {
+    const { feed, calls } = withFakeGh(t, (file, args, opts, cb) => {
+      cb(null, JSON.stringify({ data: { repository: { pullRequests: { nodes: [
+        { number: 3811, commits: { nodes: [{ commit: { messageHeadline: 'fix: x', messageBody: 'Fixes #3794' } }] } }
+      ] } } } }));
+    });
+    const rows = await feed.defaultDeps().listOpenPullCommits();
+    assert.equal(calls.length, 1, 'no per-PR fan-out');
+    assert.equal(calls[0].file, 'gh');
+    assert.deepEqual(calls[0].args.slice(0, 2), ['api', 'graphql']);
+    assert.ok(calls[0].args.includes(`query=${feed.OPEN_PR_COMMITS_QUERY}`));
+    assert.ok(!calls[0].args.some((a) => /number,commits/.test(a)));
+    assert.deepEqual(rows, [{ number: 3811, commits: [{ messageHeadline: 'fix: x', messageBody: 'Fixes #3794' }] }]);
+  });
+
+  it('C3: a partially failed query keeps every PR that resolved; the failed PR is left out, not the batch', async (t) => {
+    const { feed } = withFakeGh(t, (file, args, opts, cb) => {
+      const err = Object.assign(new Error('gh exited 1'), { code: 1 });
+      cb(err, JSON.stringify({
+        data: { repository: { pullRequests: { nodes: [
+          { number: 1, commits: { nodes: [{ commit: { messageHeadline: 'Fixes #10', messageBody: '' } }] } },
+          null,
+          { number: 3, commits: null },
+          { number: 4, commits: { nodes: [null, { commit: { messageHeadline: 'h', messageBody: 'Refs #40' } }] } }
+        ] } } },
+        errors: [{ message: 'Something went wrong resolving PR 2' }]
+      }));
+    });
+    const rows = await feed.defaultDeps().listOpenPullCommits();
+    assert.deepEqual(rows.map((r) => r.number), [1, 4]);
+    assert.deepEqual(rows[1].commits, [{ messageHeadline: 'h', messageBody: 'Refs #40' }]);
+  });
+
+  it('C3: a query failure with no data at all rejects (and fetchRoadmapFeed then degrades, below)', async (t) => {
+    const { feed } = withFakeGh(t, (file, args, opts, cb) => { cb(new Error('GraphQL: node limit exceeded'), ''); });
+    await assert.rejects(feed.defaultDeps().listOpenPullCommits(), /node limit/);
+  });
+
+  it('C2: enrichment failure never fails the feed — it degrades to body trailers and GitHub closing references', async () => {
+    for (const failing of [
+      () => { throw new Error('GraphQL: By the time this query traverses to the authors connection ... exceeds 500,000'); },
+      () => Promise.reject(new Error('timeout'))
+    ]) {
+      const doc = await roadmapFeed.fetchRoadmapFeed({
+        listMilestones: () => MS,
+        listIssues: () => [issue(10), issue(11), issue(12)],
+        listPulls: () => [
+          { number: 1, state: 'OPEN', isDraft: false, body: 'Fixes #10', url: 'p1' },
+          { number: 2, state: 'OPEN', isDraft: false, body: '', closingIssuesReferences: [{ number: 11 }], url: 'p2' }
+        ],
+        listOpenPullCommits: failing
+      });
+      assert.equal(stateOf(doc, 10).state, 'in-review', 'a body trailer still links');
+      assert.equal(stateOf(doc, 11).state, 'in-review', 'GitHub\'s own closing reference still links');
+      assert.equal(stateOf(doc, 12).state, 'open');
+    }
+  });
+
+  it('C2: a failed enrichment never drops a PR, and the PR title stays excluded', async () => {
+    const doc = await roadmapFeed.fetchRoadmapFeed({
+      listMilestones: () => MS,
+      listIssues: () => [issue(20), issue(21)],
+      listPulls: () => [{ number: 5, title: 'Fixes #21', state: 'OPEN', isDraft: false, body: 'Refs #20', url: 'p5' }],
+      listOpenPullCommits: () => { throw new Error('down'); }
+    });
+    assert.equal(stateOf(doc, 20).openPrNumber, 5);
+    assert.equal(stateOf(doc, 20).state, 'in-progress');
+    assert.equal(stateOf(doc, 21).state, 'open', 'titles are never read (A6819-W1C-R3)');
+  });
+
+  it('C3/C4: successful enrichment still links a commit-only trailer, and one PR\'s missing commits do not affect another\'s', async () => {
+    const doc = await roadmapFeed.fetchRoadmapFeed({
+      listMilestones: () => MS,
+      listIssues: () => [issue(30), issue(31)],
+      listPulls: () => [
+        { number: 7, state: 'OPEN', isDraft: false, body: '', url: 'p7' },
+        { number: 8, state: 'OPEN', isDraft: false, body: '', url: 'p8' }
+      ],
+      listOpenPullCommits: () => roadmapFeed.openPullCommitsFromGraphql({ data: { repository: { pullRequests: { nodes: [
+        { number: 7, commits: { nodes: [{ commit: { messageHeadline: 'fix: scanner', messageBody: 'Fixes #30' } }] } },
+        { number: 8, commits: null }
+      ] } } } })
+    });
+    assert.equal(stateOf(doc, 30).state, 'in-review', 'the commit-message trailer is preserved');
+    assert.equal(stateOf(doc, 31).state, 'open');
+  });
+
+  it('openPullCommitsFromGraphql never throws and honors its own bounds', () => {
+    for (const bad of [undefined, null, {}, { data: null }, { data: { repository: null } }, { data: { repository: { pullRequests: { nodes: 'x' } } } }]) {
+      assert.deepEqual(roadmapFeed.openPullCommitsFromGraphql(bad), []);
+    }
+    const many = { data: { repository: { pullRequests: { nodes: Array.from({ length: 150 }, (_, i) => ({
+      number: i + 1, commits: { nodes: Array.from({ length: 80 }, () => ({ commit: { messageHeadline: 'h', messageBody: 'b' } })) }
+    })) } } } };
+    const rows = roadmapFeed.openPullCommitsFromGraphql(many);
+    assert.equal(rows.length, roadmapFeed.OPEN_PR_LIMIT);
+    assert.ok(rows.every((r) => r.commits.length === roadmapFeed.COMMITS_PER_PR));
+  });
+});
