@@ -2,8 +2,11 @@ name: Roadmap feed
 
 # Builds the GitHub-direct roadmap feed (`roadmap.json`, schema
 # tc.roadmap-feed/v1, `lib/roadmap-feed.js`) from live Milestones, Issues and
-# PRs whenever they change, so the public board no longer has to wait on the
-# 15-minute local LaunchAgent scrape (#3737, follow-up to #3665).
+# PRs (#3737, follow-up to #3665). When it runs: on every issue or milestone
+# change and every push to main (a merged PR included), at once; and hourly.
+# An OPEN PR's own changes (opened, marked ready, a review requesting changes)
+# reach the feed with the next hourly run, not at once: a pull_request run is
+# read-only and never on main, so it could not publish anything sooner.
 #
 # It never breaks or replaces `roadmap-board/publish-public-roadmap.sh`: that
 # script owns gh-pages' index.html, roadmap-sync-status.json, reports/ and

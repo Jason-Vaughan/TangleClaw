@@ -514,6 +514,53 @@ describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane s
       assert.equal(links.get(7), 'closes');
     });
 
+    it('ignores a negated keyword — "does not fix", "doesn\'t close", "never resolves" (#3803 R1, PRR-A/PRR-B B1)', () => {
+      for (const body of ['This does not fix #123.', 'It doesn\'t close #123', 'never resolves #123', 'Do NOT fix #123 here']) {
+        assert.equal(roadmapFeed.prIssueLinks({ body }).size, 0, body);
+      }
+    });
+
+    it('ignores keywords inside double quotes, curly quotes, inline code, fenced code and blockquotes', () => {
+      const body = [
+        'Do not write "Fixes #998" in a commit.',
+        'Use “Fixes #996” sparingly.',
+        'Type `Fixes #995` to close an issue.',
+        '```',
+        'Fixes #997',
+        '```',
+        '~~~js',
+        '// Refs #994',
+        '~~~',
+        '> Fixes #993 (quoted from the issue)'
+      ].join('\n');
+      assert.equal(roadmapFeed.prIssueLinks({ body }).size, 0);
+    });
+
+    it('an unclosed fence hides everything after it, never leaking a keyword out of code', () => {
+      assert.equal(roadmapFeed.prIssueLinks({ body: 'Notes:\n```\nFixes #992' }).size, 0);
+    });
+
+    it('a negation in an earlier sentence never suppresses a real link in the next one', () => {
+      const links = roadmapFeed.prIssueLinks({ body: 'Fixes #20. No other changes. Refs #21\nNothing else.\nFixes #22' });
+      assert.deepEqual([...links], [[20, 'closes'], [22, 'closes'], [21, 'refs']]);
+    });
+
+    it('a real link beside excluded prose still counts, and GitHub\'s own closing references are always kept', () => {
+      const links = roadmapFeed.prIssueLinks({
+        closingIssuesReferences: [{ number: 30 }],
+        body: 'Does not fix #31. Use `Fixes #32` to close.\nFixes #33, #34'
+      });
+      assert.deepEqual([...links].sort((a, b) => a[0] - b[0]), [[30, 'closes'], [33, 'closes'], [34, 'closes']]);
+    });
+
+    it('a false keyword can no longer move an unrelated issue\'s state', () => {
+      const pulls = [{ number: 50, state: 'OPEN', isDraft: false, body: 'Do not write "Fixes #997" or `Refs #996`.', url: 'p50' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(MS, [issue(997), issue(996)], pulls, 1);
+      assert.equal(stateOf(doc, 997).state, 'open');
+      assert.equal(stateOf(doc, 996).state, 'open');
+      assert.equal(stateOf(doc, 997).openPrNumber, null);
+    });
+
     it('reads keywords from commit messages when the PR carries them', () => {
       const links = roadmapFeed.prIssueLinks({
         body: 'no links here',
