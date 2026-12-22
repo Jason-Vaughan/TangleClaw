@@ -9961,6 +9961,15 @@ async function ensureMasterAttached() {
     });
     repaintAdminFleetSeats();
   }
+  // #3541 PRR-B R5: the repaint above is a no-op while the Admin Fleet row
+  // has never been rendered — the startup `refreshMasterDot()` failed, never
+  // ran, or is still in flight — and this ensure carries neither the seat
+  // list nor the model, so it cannot render the row itself without
+  // inventing them. Obtain them from a fresh, post-ensure status read
+  // instead; it takes a newer ticket, so it also wins over any older
+  // startup read still in flight. Not awaited, so the terminal attaches
+  // without waiting on it.
+  if (!state._adminFleetSeats) refreshMasterDot();
   attachMasterFrame();
 }
 
@@ -12012,7 +12021,22 @@ async function refreshMasterDot() {
   const myMasterStatusGeneration = (state._masterStatusGeneration = (state._masterStatusGeneration || 0) + 1);
   const status = await api('/api/master/status');
   if (!status) return;
-  if (myMasterStatusGeneration !== state._masterStatusGeneration) return;
+  if (myMasterStatusGeneration !== state._masterStatusGeneration) {
+    // #3541 PRR-B R5: superseded, so every LIVENESS fact in this payload is
+    // stale and is dropped — but the fleet's seat list is the row's shape,
+    // not its liveness. A newer `ensureMasterAttached()` that won the ticket
+    // writes only `state._masterSeatInfo`, and its repaint is a no-op while
+    // the renderer and seat list below are uncached; returning without them
+    // left both Admin Fleet rows empty until something else happened to
+    // fetch. So cache them if nothing newer already has, then paint from
+    // whatever newer liveness is cached — never from this read's own.
+    if (status.adminFleet && !state._adminFleetSeats) {
+      state._renderMasterUtilitySeats = renderMasterUtilitySeats;
+      state._adminFleetSeats = status.adminFleet.utilitySeats;
+      renderMasterUtilitySeats(state._adminFleetSeats, state._masterSeatInfo || null);
+    }
+    return;
+  }
   // The access controls paint from THIS fetch rather than issuing their own.
   // Two calls answering the same question is how the dashboard and the session
   // came to disagree about everything else the bar had to reunify.

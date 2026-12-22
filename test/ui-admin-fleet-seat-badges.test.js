@@ -500,3 +500,135 @@ describe('#3541 PRR-B — the seat row reacts when data arrives AFTER its first 
       'a slower, earlier call must not overwrite the newer kill-triggered read that already finished, even when it resolves with live data');
   });
 });
+
+describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the startup status read ever resolves', () => {
+  const FLEET = { utilitySeats: SEATS.filter((s) => s.key !== 'admin-pm') };
+  // What the page-load read saw: the Master not yet running.
+  const STALE_PRE_ENSURE_STATUS = { exists: false, settings: { resolvedEngine: null, model: null }, adminFleet: FLEET };
+  // What a read taken AFTER the ensure sees: live, with the real resolved engine and model.
+  const POST_ENSURE_STATUS = { exists: true, settings: { resolvedEngine: 'claude', model: 'claude-opus-5-5' }, adminFleet: FLEET };
+  const ADMIN_CLAUDE_LIVE = { name: 'Admin-Claude', engine: { id: 'claude' }, model: null, session: { active: true, wrapping: null } };
+
+  /**
+   * Let the not-awaited, ensure-triggered `refreshMasterDot()` (and anything
+   * it awaits on an already-resolved value) run to completion.
+   * @returns {Promise<void>}
+   */
+  function flush() {
+    return new Promise((resolve) => setImmediate(resolve));
+  }
+
+  /**
+   * Assert both Admin Fleet rows are rendered (never left empty) and agree.
+   * @param {{master: object, advisor: object}} rows
+   * @returns {void}
+   */
+  function assertRowsPopulated(rows) {
+    assert.notEqual(rows.master.innerHTML, '', 'the Admin-PM panel\'s fleet row must not be left empty');
+    assert.notEqual(rows.advisor.innerHTML, '', 'the Advisor panel\'s fleet row must not be left empty');
+    assert.equal(rows.advisor.innerHTML, rows.master.innerHTML, 'both rows render the same switcher');
+  }
+
+  it('ensure completes FIRST, the old startup GET resolves LAST with stale offline liveness — both rows render the live post-ensure status with the backend\'s resolved engine and model', async () => {
+    let resolveStartupGet;
+    const apiResponses = {
+      '/api/master/status': new Promise((resolve) => { resolveStartupGet = resolve; }), // the startup read, pending
+      '/api/master/ensure': { created: true, engine: 'claude' }
+    };
+    const { state, rows, run, fetchCounts } = buildInitSandbox(apiResponses);
+    state.projects = [ADMIN_CLAUDE_LIVE];
+
+    const startupSettled = run.refreshMasterDot(); // page load: its GET is still in flight
+
+    // Any read taken from here on is post-ensure.
+    apiResponses['/api/master/status'] = POST_ENSURE_STATUS;
+    await run.ensureMasterAttached(); // the operator opens Admin-PM before the startup GET answers
+    await flush();
+
+    assertRowsPopulated(rows);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/,
+      'an ensure that finds the row never rendered must obtain a fresh, post-ensure status read that fills it in');
+    assert.equal(fetchCounts['/api/master/status'], 2, 'exactly one fresh read beyond the startup one');
+
+    // NOW the startup read finally resolves, with pre-ensure "offline" data.
+    resolveStartupGet(STALE_PRE_ENSURE_STATUS);
+    await startupSettled;
+
+    assertRowsPopulated(rows);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/,
+      'the stale startup read must never revert the lead chip to offline');
+    assert.match(chipFor(rows.master.innerHTML, 'admin-claude'), /aria-label="Admin-Claude: live, engine claude"/,
+      'the utility seats render their real data too, not an empty row');
+    assert.equal(state._masterSeatInfo.exists, true, 'the cached liveness is still the post-ensure one');
+    assert.equal(state._masterSeatInfo.settings.model, 'claude-opus-5-5');
+  });
+
+  it('the stale startup GET resolves while the ensure-triggered fresh read is still in flight — it fills the rows from the ensure\'s own liveness, never from its own stale reading', async () => {
+    let resolveStartupGet;
+    let resolveFreshGet;
+    const apiResponses = {
+      '/api/master/status': new Promise((resolve) => { resolveStartupGet = resolve; }),
+      '/api/master/ensure': { created: true, engine: 'claude' }
+    };
+    const { state, rows, run } = buildInitSandbox(apiResponses);
+
+    const startupSettled = run.refreshMasterDot();
+    apiResponses['/api/master/status'] = new Promise((resolve) => { resolveFreshGet = resolve; });
+    await run.ensureMasterAttached();
+    assert.equal(rows.master.innerHTML, '', 'nothing has rendered the row yet: both reads are still pending');
+
+    resolveStartupGet(STALE_PRE_ENSURE_STATUS);
+    await startupSettled;
+    assertRowsPopulated(rows);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude"/,
+      'the superseded read initializes the row but paints the newer ensure\'s liveness, not its own offline one');
+    assert.equal(state._masterSeatInfo.exists, true, 'the stale read must not overwrite the cached post-ensure liveness');
+
+    resolveFreshGet(POST_ENSURE_STATUS);
+    await flush();
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/,
+      'the fresh post-ensure read then completes the badge with the backend\'s resolved model');
+  });
+
+  it('a startup status read that FAILED leaves the row unrendered — a later successful ensure still populates it from a fresh read', async () => {
+    const apiResponses = {
+      '/api/master/status': null, // api() answers null on a failed read
+      '/api/master/ensure': { created: false, engine: 'claude' }
+    };
+    const { rows, run, fetchCounts } = buildInitSandbox(apiResponses);
+
+    await run.refreshMasterDot();
+    assert.equal(rows.master.innerHTML, '', 'a failed read renders nothing, honestly');
+
+    apiResponses['/api/master/status'] = POST_ENSURE_STATUS;
+    await run.ensureMasterAttached();
+    await flush();
+    assertRowsPopulated(rows);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/);
+    assert.equal(fetchCounts['/api/master/status'], 2);
+  });
+
+  it('an ensure with no startup status read at all (it never ran) populates the row from a fresh read', async () => {
+    const { rows, run, fetchCounts } = buildInitSandbox({
+      '/api/master/status': POST_ENSURE_STATUS,
+      '/api/master/ensure': { created: true, engine: 'claude' }
+    });
+    await run.ensureMasterAttached();
+    await flush();
+    assertRowsPopulated(rows);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/);
+    assert.equal(fetchCounts['/api/master/status'], 1);
+  });
+
+  it('an ensure on an already-rendered row repaints from cache and issues no extra status read', async () => {
+    const { rows, run, fetchCounts } = buildInitSandbox({
+      '/api/master/status': STALE_PRE_ENSURE_STATUS,
+      '/api/master/ensure': { created: true, engine: 'claude' }
+    });
+    await run.refreshMasterDot();
+    await run.ensureMasterAttached();
+    await flush();
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude"/);
+    assert.equal(fetchCounts['/api/master/status'], 1, 'the fresh read is only for a row that has never rendered');
+  });
+});
