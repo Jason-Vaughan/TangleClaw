@@ -103,6 +103,19 @@ If anything between creating a Chrome process/target and durably recording
 it fails (a locked-out state write, a readiness timeout), the just-created
 process/target is compensated — killed or closed — rather than left behind
 as a resource nothing can ever find again, since nothing recorded it.
+Compensating a target applies the same confirmed-close rigor `close` itself
+does (a non-2xx close response alone is never treated as proof): if
+absence genuinely can't be confirmed, the original error is reported with
+an explicit, actionable addition naming the target and port to close
+manually, rather than silently swallowing the gap.
+
+Killing a tracked Chrome instance never erases a DIFFERENT, concurrent
+instance that happens to land on the same port while the shutdown's own
+SIGTERM/SIGKILL wait (which can take several real seconds) is still
+running — ports are freed and reused, so this is a real scenario, not a
+hypothetical one. Only the exact instance identified at the start (by port
+AND its own original pid) and only the targets that already existed at
+that moment are ever removed.
 
 ### State file
 
@@ -125,9 +138,21 @@ Shape:
 A genuinely MISSING state file reads as a legitimate empty first-run state.
 A file that EXISTS but fails to parse, or has the wrong shape, is never read
 as empty — it is quarantined (renamed aside to `<path>.corrupt-<timestamp>`,
-never deleted) and reported `corrupt: true`, so `cleanup`/`shutdown` refuse
-to report false success instead of silently losing track of real, untracked
-Chrome processes/targets.
+never deleted) and reported `corrupt: true`, so `cleanup`/`shutdown`/`open`/
+`launch` all refuse to proceed over it instead of silently losing track of
+real, untracked Chrome processes/targets or laundering the loss away with
+a fresh write.
+
+**The corruption signal is durable, not one-shot.** A separate marker file
+(`<path>.corrupt-marker`) records the fact independently of the quarantined
+copy, so the NEXT read — even once the quarantined file is gone and the path
+reads as a plain, otherwise-legitimate-looking missing file — still reports
+`corrupt: true`. Nothing in this module clears it automatically, including
+a later, perfectly valid write at the same path: only an explicit call to
+`clearCorruptMarker()` (not exposed as its own CLI command — this is a
+deliberate, rare, human-in-the-loop action) ends it, once whoever is
+investigating has actually looked at the quarantined copy and decided it's
+safe to move on.
 
 ## CLI
 

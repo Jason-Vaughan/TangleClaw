@@ -146,9 +146,31 @@ describe('state file (readState/writeState)', () => {
     assert.deepEqual(result.targets, []);
     // The original file is moved aside, not left in place and not deleted.
     assert.equal(fs.existsSync(statePath), false);
-    const quarantined = fs.readdirSync(tmpDir).filter((f) => f.includes('.corrupt-'));
+    const quarantined = fs.readdirSync(tmpDir).filter((f) => f.includes('.corrupt-') && !f.endsWith('.corrupt-marker'));
     assert.equal(quarantined.length, 1);
     assert.equal(fs.readFileSync(path.join(tmpDir, quarantined[0]), 'utf8'), '{not json');
+  });
+
+  it('#B4/PRR-B R2 Finding B1: the corruption signal is DURABLE — it survives the quarantined file being gone on a later read, not just the one read that caught it', () => {
+    fs.writeFileSync(statePath, '{not json');
+    const first = helper.readState({ path: statePath });
+    assert.equal(first.corrupt, true);
+    assert.equal(fs.existsSync(statePath), false, 'the corrupt file was moved aside');
+    // A second, later read sees the SAME path as a plain ENOENT now (the
+    // quarantined copy lives under a different, timestamped name) — the
+    // original bug reported this as a fresh, legitimate empty state.
+    const second = helper.readState({ path: statePath });
+    assert.equal(second.corrupt, true, 'must still report corrupt on a bare ENOENT after quarantine');
+    assert.equal(second.corruptReason, first.corruptReason);
+    // Even a FRESH, perfectly valid write at the same path doesn't clear it
+    // on its own — only an explicit clearCorruptMarker call does.
+    helper.writeState({ instances: [{ port: 1, pid: 2 }], targets: [] }, { path: statePath });
+    const third = helper.readState({ path: statePath });
+    assert.equal(third.corrupt, true, 'a plain write must not silently launder the corruption signal away');
+    helper.clearCorruptMarker({ path: statePath });
+    const fourth = helper.readState({ path: statePath });
+    assert.equal(fourth.corrupt, false, 'an explicit clear is what actually ends it');
+    assert.deepEqual(fourth.instances, [{ port: 1, pid: 2 }], 'the data written while corrupt is still there once cleared');
   });
 
   it('#B4 (A6819-W1D): a file with the wrong shape is quarantined and reported corrupt', () => {
@@ -475,6 +497,56 @@ describe('openTarget (non-mobile)', () => {
     assert.equal(closedUrls.length, 1);
     assert.ok(closedUrls[0].includes('/json/close/T1'));
     assert.deepEqual(helper.readState({ path: statePath }).targets, [], 'no record for a target that never got persisted');
+  });
+
+  it('#B2 (PRR-B R2 binding revise): a failed close (HTTP 500) during compensation, confirmed gone via /json/list, still compensates cleanly', async () => {
+    await assert.rejects(
+      helper.openTarget(9222, 'https://example.com', {}, {
+        path: statePath,
+        fetchImpl: async (url, opts) => {
+          if (opts && opts.method === 'PUT') return fakeResponse({ id: 'T1', webSocketDebuggerUrl: 'ws://x' });
+          if (url.includes('/json/close/')) return fakeResponse({}, { ok: false, status: 500 });
+          if (url.includes('/json/list')) return fakeResponse([]); // T1 not present -> confirmed gone
+          throw new Error('unexpected url');
+        },
+        openSync: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); }
+      }),
+      (err) => /EACCES/.test(err.message) && !/could not confirm/.test(err.message)
+    );
+  });
+
+  it('#B2 (PRR-B R2 binding revise): a failed close (HTTP 500) that CANNOT be confirmed augments the real error rather than silently swallowing it', async () => {
+    await assert.rejects(
+      helper.openTarget(9222, 'https://example.com', {}, {
+        path: statePath,
+        fetchImpl: async (url, opts) => {
+          if (opts && opts.method === 'PUT') return fakeResponse({ id: 'T1', webSocketDebuggerUrl: 'ws://x' });
+          if (url.includes('/json/close/')) return fakeResponse({}, { ok: false, status: 500 });
+          if (url.includes('/json/list')) return fakeResponse([{ id: 'T1' }]); // still present -> unconfirmed
+          throw new Error('unexpected url');
+        },
+        openSync: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); }
+      }),
+      (err) => /EACCES/.test(err.message) && /could not confirm target T1 on port 9222/.test(err.message)
+        && /close it manually/.test(err.message)
+    );
+  });
+
+  it('refuses to open (QA_BROWSER_HELPER_STATE_CORRUPT) rather than silently writing a fresh record over known-corrupt state', async () => {
+    fs.writeFileSync(statePath, '{not json');
+    const closedUrls = [];
+    await assert.rejects(
+      helper.openTarget(9222, 'https://example.com', {}, {
+        path: statePath,
+        fetchImpl: async (url, opts) => {
+          if (opts && opts.method === 'PUT') return fakeResponse({ id: 'T1', webSocketDebuggerUrl: 'ws://x' });
+          closedUrls.push(url);
+          return fakeResponse({});
+        }
+      }),
+      (err) => err.code === 'QA_BROWSER_HELPER_STATE_CORRUPT'
+    );
+    assert.equal(closedUrls.length, 1, 'the target created before the corrupt check must still be compensated');
   });
 });
 
@@ -986,6 +1058,48 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     assert.equal(result.shutdown, false);
     assert.equal(result.reason, 'state-corrupt');
     assert.match(result.corruptReason, /invalid JSON/);
+  });
+
+  it('#B3 (PRR-B R2 binding revise): never erases a REPLACEMENT instance/target that reused the same port while the SIGTERM/SIGKILL wait was running', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(tmpDir, 'profile-'));
+    helper.writeState({
+      instances: [{ port: 9222, pid: 4242, userDataDir }],
+      targets: [{ port: 9222, targetId: 'old-target', label: null, mobile: false }]
+    }, { path: statePath });
+    let aliveCalls = 0;
+    const killed = [];
+    const result = await helper.shutdownInstance(9222, {
+      path: statePath,
+      killImpl: (pid, signal) => killed.push([pid, signal]),
+      // Alive for the first two checks (the top-level dead-check, then the
+      // SIGTERM wait loop's own first check, which is what actually enters
+      // the loop body and calls `wait` below), then confirmed dead --
+      // simulating the original pid genuinely exiting during the wait.
+      isAlive: () => { aliveCalls++; return aliveCalls <= 2; },
+      readCmdline: () => `/fake/chrome --user-data-dir=${userDataDir}`,
+      rmSync: () => {},
+      wait: async () => {
+        // Mid-wait, a DIFFERENT, concurrent process shuts the old instance
+        // down and launches a brand-new one that reuses the exact same
+        // port, with its own new pid and its own new target -- exactly
+        // the race window this fix protects.
+        const concurrent = helper.readState({ path: statePath });
+        if (!concurrent.instances.some((i) => i.pid === 9999)) {
+          concurrent.instances.push({ port: 9222, pid: 9999, userDataDir: '/tmp/unrelated' });
+          concurrent.targets.push({ port: 9222, targetId: 'new-replacement-target', label: null, mobile: false });
+          helper.writeState(concurrent, { path: statePath });
+        }
+      },
+      now: () => 0 // deadline math is irrelevant once isAlive itself exits the wait loop
+    });
+    assert.equal(result.shutdown, true);
+    const finalState = helper.readState({ path: statePath });
+    // The ORIGINAL instance/target are gone...
+    assert.equal(finalState.instances.some((i) => i.pid === 4242), false);
+    assert.equal(finalState.targets.some((t) => t.targetId === 'old-target'), false);
+    // ...but the REPLACEMENT that landed on the same port mid-wait survives.
+    assert.equal(finalState.instances.some((i) => i.pid === 9999), true, 'the concurrent replacement instance must survive');
+    assert.equal(finalState.targets.some((t) => t.targetId === 'new-replacement-target'), true, 'the concurrent replacement target must survive');
   });
 });
 

@@ -106,49 +106,117 @@ function statePath() {
  * @param {{renameSync?: typeof fs.renameSync}} [io]
  * @returns {void}
  */
-function _quarantineCorruptState(file, io = {}) {
+/**
+ * The durable corruption marker's path for a given state file — separate
+ * from the state file itself, so the corruption FACT survives the state
+ * file being renamed away during quarantine, or even an entirely new state
+ * file later existing at the same path (Architect Ruling A6819-W1D Finding
+ * B4; PRR-B R2 binding revise: quarantining alone is one-shot — the rename
+ * makes the NEXT read see plain `ENOENT`, which `readState` otherwise
+ * reads as a legitimate empty first run, silently forgetting the loss).
+ * @param {string} file
+ * @returns {string}
+ */
+function _corruptMarkerPath(file) {
+  return `${file}.corrupt-marker`;
+}
+
+/**
+ * Move a state file found to be corrupt aside rather than overwriting or
+ * deleting it, so the operator can inspect what was actually on disk, AND
+ * write a durable marker recording the fact — the marker, not the
+ * quarantined file's mere presence, is what every later `readState` call
+ * checks, since the quarantined file's own path includes a timestamp and
+ * is never looked for again once renamed.
+ * @param {string} file
+ * @param {string} reason
+ * @param {{renameSync?: typeof fs.renameSync, writeFileSync?: typeof fs.writeFileSync}} [io]
+ * @returns {void}
+ */
+function _quarantineCorruptState(file, reason, io = {}) {
   const rename = io.renameSync || fs.renameSync;
+  const writeFile = io.writeFileSync || fs.writeFileSync;
   try {
     rename(file, `${file}.corrupt-${Date.now()}`);
   } catch {
-    // Best-effort: readState() below still reports corrupt:true regardless.
+    // Best-effort: the marker written below is what actually matters.
+  }
+  try {
+    writeFile(_corruptMarkerPath(file), JSON.stringify({ at: new Date().toISOString(), reason }));
+  } catch {
+    // If even the marker can't be written, readState() still reports
+    // corrupt:true for THIS call from the caller it's returning to, which
+    // is the one call that matters most; a later call losing the signal
+    // in this specific double-failure case is an accepted, logged gap.
   }
 }
 
 /**
- * Read the state file. A genuinely MISSING file reads as a legitimate empty
- * first-run state (`corrupt: false`). A file that EXISTS but cannot be
- * parsed as `{instances: [], targets: []}` — invalid JSON, the wrong
- * top-level shape, or an unreadable (e.g. permission-denied) file — is
- * quarantined and reported `corrupt: true`, never silently treated as
- * empty: a caller (especially `cleanup`) that cannot tell "nothing was ever
+ * Remove the durable corruption marker a prior {@link readState} call left
+ * behind — the only way corruption stops being reported, since neither a
+ * plain re-read nor a fresh `writeState` clears it on its own (Architect
+ * Ruling A6819-W1D Finding B4 / PRR-B R2). Callers decide for themselves
+ * when it's safe to call this; this module never calls it automatically.
+ * @param {{path?: string, unlinkSync?: typeof fs.unlinkSync}} [io]
+ * @returns {void}
+ */
+function clearCorruptMarker(io = {}) {
+  const file = io.path || statePath();
+  const unlink = io.unlinkSync || fs.unlinkSync;
+  try { unlink(_corruptMarkerPath(file)); } catch { /* already clear */ }
+}
+
+/**
+ * Read the state file. A genuinely MISSING file with no corruption marker
+ * reads as a legitimate empty first-run state (`corrupt: false`). A file
+ * that EXISTS but cannot be parsed as `{instances: [], targets: []}` —
+ * invalid JSON, the wrong top-level shape, or an unreadable (e.g.
+ * permission-denied) file — is quarantined and reported `corrupt: true`;
+ * a durable marker (see {@link _quarantineCorruptState}) makes every
+ * SUBSEQUENT call keep reporting `corrupt: true` too, even once the
+ * quarantined file is gone and the path reads as plain `ENOENT` — a
+ * caller (especially `cleanup`) that cannot tell "nothing was ever
  * tracked" apart from "the record of what was tracked was lost" could
  * report false success while real, untracked Chrome processes/targets are
- * still running (Architect Ruling A6819-W1D Finding B4).
- * @param {{path?: string, renameSync?: typeof fs.renameSync}} [io]
+ * still running. Only an explicit {@link clearCorruptMarker} call ends
+ * this state.
+ * @param {{path?: string, renameSync?: typeof fs.renameSync, existsSync?: typeof fs.existsSync}} [io]
  * @returns {{instances: object[], targets: object[], corrupt: boolean, corruptReason?: string}}
  */
 function readState(io = {}) {
   const file = io.path || statePath();
+  const exists = io.existsSync || fs.existsSync;
+  const markerPath = _corruptMarkerPath(file);
+  let markerReason = null;
+  if (exists(markerPath)) {
+    try {
+      markerReason = JSON.parse(fs.readFileSync(markerPath, 'utf8')).reason;
+    } catch {
+      markerReason = 'a known-corrupt marker exists but could not itself be read';
+    }
+  }
   let raw;
   try {
     raw = fs.readFileSync(file, 'utf8');
   } catch (err) {
+    if (markerReason) return { instances: [], targets: [], corrupt: true, corruptReason: markerReason };
     if (err.code === 'ENOENT') return { instances: [], targets: [], corrupt: false };
+    _quarantineCorruptState(file, err.message, io);
     return { instances: [], targets: [], corrupt: true, corruptReason: err.message };
   }
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    _quarantineCorruptState(file, io);
+    _quarantineCorruptState(file, `invalid JSON: ${err.message}`, io);
     return { instances: [], targets: [], corrupt: true, corruptReason: `invalid JSON: ${err.message}` };
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
     || !Array.isArray(parsed.instances) || !Array.isArray(parsed.targets)) {
-    _quarantineCorruptState(file, io);
+    _quarantineCorruptState(file, 'unexpected shape', io);
     return { instances: [], targets: [], corrupt: true, corruptReason: 'unexpected shape' };
   }
+  if (markerReason) return { instances: [], targets: [], corrupt: true, corruptReason: markerReason };
   return { instances: parsed.instances, targets: parsed.targets, corrupt: false };
 }
 
@@ -454,6 +522,11 @@ async function launchChrome(opts = {}, io = {}) {
   }
   try {
     const state = readState(io);
+    if (state.corrupt) {
+      const err = new Error(`State at ${io.path || statePath()} is known-corrupt (${state.corruptReason}); refusing to record this launch over it`);
+      err.code = 'QA_BROWSER_HELPER_STATE_CORRUPT';
+      throw err;
+    }
     state.instances.push({ port, pid: child.pid, startedAt: new Date().toISOString(), headless: opts.headless !== false, userDataDir });
     writeState(state, io);
   } catch (err) {
@@ -566,25 +639,42 @@ async function openTarget(port, url, opts = {}, io = {}) {
   // and a durable record existing fails — otherwise a lock timeout or a
   // state-write error leaves a target genuinely open in Chrome with no
   // record anywhere, outside what `cleanup`/`list` can ever find again.
+  // Uses the same confirmed-close rigor `closeTarget` itself applies
+  // (PRR-B R2 binding revise Finding B2: the original version here
+  // neither checked the close response's status nor confirmed absence) —
+  // an UNCONFIRMED compensation augments the original error with an
+  // explicit, actionable warning rather than silently swallowing it.
   const compensate = async () => {
-    try { await fetchImpl(`http://127.0.0.1:${port}/json/close/${target.id}`); } catch { /* best-effort */ }
+    const result = await _attemptCloseConfirmed(port, target.id, { fetchImpl });
+    return result !== null;
+  };
+  const augmentIfUnconfirmed = (err, confirmed) => {
+    if (!confirmed) {
+      err.message += ` (additionally: could not confirm target ${target.id} on port ${port} was `
+        + `actually closed after this failure — it may still be open and untracked; close it `
+        + `manually, e.g. 'node scripts/qa-browser-helper.js close ${target.id} --port ${port}')`;
+    }
+    return err;
   };
   let release;
   try {
     release = await _acquireStateLock(io);
   } catch (err) {
-    await compensate();
-    throw err;
+    throw augmentIfUnconfirmed(err, await compensate());
   }
   try {
     const state = readState(io);
+    if (state.corrupt) {
+      const err = new Error(`State at ${io.path || statePath()} is known-corrupt (${state.corruptReason}); refusing to record this target over it`);
+      err.code = 'QA_BROWSER_HELPER_STATE_CORRUPT';
+      throw err;
+    }
     state.targets.push({
       port, targetId: target.id, label: opts.label || null, mobile, createdAt: new Date().toISOString()
     });
     writeState(state, io);
   } catch (err) {
-    await compensate();
-    throw err;
+    throw augmentIfUnconfirmed(err, await compensate());
   } finally {
     release();
   }
@@ -815,22 +905,65 @@ async function listTargets(io = {}) {
 }
 
 /**
- * Close one tracked target via Chrome's own HTTP debugging endpoint —
- * `GET /json/close/<id>` needs no live WebSocket and no live launching
- * process, only the Chrome instance itself still listening on the tracked
- * port.
+ * Attempt to close `targetId` on `port` and independently confirm absence
+ * when the close response itself isn't a clean success — the shared core
+ * `closeTarget` and `openTarget`'s compensating cleanup on a failed open
+ * both use, so compensation gets the SAME rigor as an ordinary close
+ * rather than settling for a weaker "fire and forget" (Architect Ruling
+ * A6819-W1D Finding B1; PRR-B R2 binding revise Finding B2: the original
+ * compensate() neither checked the close response's status nor confirmed
+ * absence at all).
  *
  * A fetch exception or a non-2xx close response is NOT proof the target is
  * gone — it could be a transient failure while the target is still open —
- * so neither is treated as confirmation (Architect Ruling A6819-W1D
- * Finding B1). When Chrome's close response itself isn't a clean success,
- * this independently checks `/json/list` on that port: target absent there
- * confirms it really is gone (remove the record); target still present, or
- * the whole port unreachable with the owning instance's PID confirmed
- * alive or unprovable, is AMBIGUOUS — the record is RETAINED and the result
- * reports `ambiguous: true` so a caller (notably `cleanup`) can retry or
- * surface a real failure instead of silently losing track of a tab that
- * may still be open.
+ * so neither is treated as confirmation on its own. When the close itself
+ * isn't clean, this checks `/json/list` on that port: target absent there
+ * confirms it really is gone. If the whole port is unreachable, the
+ * caller's `instancePid`/`isInstanceAlive` (when given) lets this confirm
+ * absence anyway when that PID is confirmed dead — the instance, and
+ * everything on it, is genuinely gone with it.
+ * @param {number} port
+ * @param {string} targetId
+ * @param {{fetchImpl?: typeof fetch, instancePid?: (number|null), isInstanceAlive?: (pid: number) => boolean}} [opts]
+ * @returns {Promise<'closed'|'absent'|null>} `null` means unconfirmed — ambiguous, never treat as gone
+ */
+async function _attemptCloseConfirmed(port, targetId, opts = {}) {
+  const fetchImpl = opts.fetchImpl || fetch;
+  let closeOk = false;
+  try {
+    const res = await fetchImpl(`http://127.0.0.1:${port}/json/close/${targetId}`);
+    closeOk = res.ok;
+  } catch {
+    closeOk = false;
+  }
+  if (closeOk) return 'closed';
+
+  let listSaysAbsent = null; // true | false | null (list itself unreachable)
+  try {
+    const res = await fetchImpl(`http://127.0.0.1:${port}/json/list`);
+    const targets = await res.json();
+    listSaysAbsent = !targets.some((t) => t.id === targetId);
+  } catch {
+    listSaysAbsent = null;
+  }
+  if (listSaysAbsent === true) return 'absent';
+  if (listSaysAbsent === null && opts.instancePid != null && opts.isInstanceAlive && !opts.isInstanceAlive(opts.instancePid)) {
+    return 'absent';
+  }
+  return null;
+}
+
+/**
+ * Close one tracked target via Chrome's own HTTP debugging endpoint —
+ * `GET /json/close/<id>` needs no live WebSocket and no live launching
+ * process, only the Chrome instance itself still listening on the tracked
+ * port. See {@link _attemptCloseConfirmed} for how a non-clean close is
+ * independently confirmed (or not) before this ever touches the record.
+ * An unconfirmed close is AMBIGUOUS — the record is RETAINED and the
+ * result reports `ambiguous: true` so a caller (notably `cleanup`) can
+ * retry or surface a real failure instead of silently losing track of a
+ * tab that may still be open.
+ *
  * The actual record removal re-reads state fresh under the exclusive state
  * lock, immediately before writing — not the same read used to route the
  * network checks above, which runs unlocked (those checks can be slow,
@@ -851,6 +984,7 @@ async function closeTarget(targetId, io = {}) {
   const { port } = initial.targets[idx0];
   const fetchImpl = io.fetchImpl || fetch;
   const isAlive = io.isAlive || _isAlive;
+  const instance = initial.instances.find((i) => i.port === port);
 
   async function removeRecord() {
     const release = await _acquireStateLock(io);
@@ -866,47 +1000,17 @@ async function closeTarget(targetId, io = {}) {
     }
   }
 
-  let closeOk = false;
-  try {
-    const res = await fetchImpl(`http://127.0.0.1:${port}/json/close/${targetId}`);
-    closeOk = res.ok;
-  } catch {
-    closeOk = false;
-  }
-  if (closeOk) {
+  const result = await _attemptCloseConfirmed(port, targetId, {
+    fetchImpl, instancePid: instance ? instance.pid : null, isInstanceAlive: isAlive
+  });
+  if (result === 'closed') {
     await removeRecord();
     return { closed: true, alreadyGone: false, ambiguous: false };
   }
-
-  // Close did not cleanly succeed — independently check whether the target
-  // is actually gone before touching the record either way.
-  let listSaysAbsent = null; // true | false | null (list itself unreachable)
-  try {
-    const res = await fetchImpl(`http://127.0.0.1:${port}/json/list`);
-    const targets = await res.json();
-    listSaysAbsent = !targets.some((t) => t.id === targetId);
-  } catch {
-    listSaysAbsent = null;
-  }
-
-  if (listSaysAbsent === true) {
+  if (result === 'absent') {
     await removeRecord();
     return { closed: true, alreadyGone: true, ambiguous: false };
   }
-
-  if (listSaysAbsent === null) {
-    // The whole port is unreachable. If the owning instance's PID is
-    // confirmed dead, the instance (and everything on it) is genuinely
-    // gone — safe to drop. Otherwise this is unprovable: retain the record.
-    const instance = initial.instances.find((i) => i.port === port);
-    if (instance && !isAlive(instance.pid)) {
-      await removeRecord();
-      return { closed: true, alreadyGone: true, ambiguous: false };
-    }
-  }
-
-  // listSaysAbsent === false (target still present), or the port is
-  // unreachable with no way to confirm the owning process is dead: retain.
   return { closed: false, alreadyGone: false, ambiguous: true };
 }
 
@@ -976,12 +1080,26 @@ async function shutdownInstance(port, io = {}) {
   const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const now = io.now || (() => Date.now());
 
+  // Captured from this initial, pre-signal read — the signal/wait sequence
+  // below can take several real seconds, long enough for a CONCURRENT
+  // process to have shut this exact instance down and launched a brand
+  // new one that happens to land on the SAME port (ports are freed and
+  // reused). Removing "everything on this port" at drop time would erase
+  // that unrelated, currently-live replacement's own records; removing
+  // only the EXACT instance (port + the ORIGINAL pid) and only the
+  // targets that already existed at this moment is what makes the removal
+  // identity-conditional rather than port-keyed (PRR-B R2 binding revise
+  // Finding B3).
+  const targetIdsAtStart = new Set(state.targets.filter((t) => t.port === port).map((t) => t.targetId));
+
   async function dropRecords() {
     const release = await _acquireStateLock(io);
     try {
       const fresh = readState(io);
-      fresh.instances = fresh.instances.filter((i) => i.port !== port);
-      fresh.targets = fresh.targets.filter((t) => t.port !== port);
+      if (instance) {
+        fresh.instances = fresh.instances.filter((i) => !(i.port === port && i.pid === instance.pid));
+      }
+      fresh.targets = fresh.targets.filter((t) => !(t.port === port && targetIdsAtStart.has(t.targetId)));
       writeState(fresh, io);
     } finally {
       release();
@@ -1142,7 +1260,7 @@ async function main(argv, streams = {}) {
 
 module.exports = {
   MOBILE_VIEWPORT, MOBILE_USER_AGENT,
-  statePath, readState, writeState, _acquireStateLock,
+  statePath, readState, writeState, _acquireStateLock, clearCorruptMarker,
   resolveChromeBinary, waitForDebuggerReady, waitForActivePortFile, launchChrome,
   openTarget, connectTarget, connectForAction, applyMobileEmulation,
   screenshotTarget, listTargets, closeTarget, cleanupAllTargets, shutdownInstance,
