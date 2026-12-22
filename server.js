@@ -3623,10 +3623,20 @@ function _stillHasUnhandledMail(row) {
  * own rules stay Operator-only), and only ever a `status: 'proposed'`
  * proposal, same as any other non-operator create: the Operator keeps sole
  * 1-click activation, never a silent one.
+ *
+ * Does NOT audit the mutation itself (PR #3799 R1 PRR finding, both
+ * reviewers): admission only proves AUTHORIZATION, not that the rule was
+ * actually created — `body.content`/`projectId`/`kind`/`criticGate`/
+ * `replacesRuleId` are all still validated after this returns, and
+ * `store.sessionRules.create` can still throw. Auditing here would record a
+ * false success for a rejected or invalid proposal. The admission is
+ * carried back as `masterAdmission` for the route handler (`POST
+ * /api/session-rules`) to audit ONLY once `store.sessionRules.create`
+ * actually succeeds.
  * @param {http.IncomingMessage} req - The request
  * @param {http.ServerResponse} res - The response, written only on refusal
  * @param {object} target - Same shape `sessionRuleCaller` receives; only `kind` and `action` are read here.
- * @returns {{operator: boolean, changedBy: string, rule: null}|null}
+ * @returns {{operator: boolean, changedBy: string, rule: null, masterAdmission: {admitted: true, actor: 'master', generation: (number|null)}}|null}
  */
 function _masterProposeSessionRule(req, res, target) {
   if (target.kind === 'master') {
@@ -3639,8 +3649,7 @@ function _masterProposeSessionRule(req, res, target) {
   }
   const admission = _masterFleetProvisioningAdmission(req, res, target.action, 'session-rule-propose');
   if (!admission.admitted) return null;
-  _auditMasterProvisioningMutation('session-rule-propose', admission, { projectId: target.projectId });
-  return { operator: false, changedBy: 'master', rule: null };
+  return { operator: false, changedBy: 'master', rule: null, masterAdmission: admission };
 }
 
 /**
@@ -3888,6 +3897,13 @@ route('POST', '/api/session-rules', (req, res, _params, body) => {
       // silently dropped the way it used to be.
       replacesRuleId: body.replacesRuleId
     });
+    // #3738 Part 2, PR #3799 R1 fix: audited HERE, only once creation has
+    // actually succeeded — never at admission time, which proves
+    // authorization but not that a rule was created (a rejected/invalid
+    // proposal must create neither a rule nor an audit entry).
+    if (caller.masterAdmission) {
+      _auditMasterProvisioningMutation('session-rule-propose', caller.masterAdmission, { projectId: body.projectId });
+    }
     jsonResponse(res, 201, { ...rule, ...refreshDeliveredRules(null, rule) });
   } catch (err) {
     if (err.code === 'BAD_REQUEST') {

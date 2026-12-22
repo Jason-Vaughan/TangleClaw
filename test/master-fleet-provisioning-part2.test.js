@@ -263,7 +263,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       assert.equal(row.created_by_kind, 'operator');
     });
 
-    it('session-rule-propose: Admin-PM may propose a (non-master) rule for a managed project under the grant, landing `proposed`/`ai`', async () => {
+    it('session-rule-propose: Admin-PM may propose a (non-master) rule for a managed project under the grant, landing `proposed`/`ai`, with exactly one audit entry', async () => {
       const project = await createProject('p2-session-rule-target');
       const { headers } = provisioningMaster('m-session-rule-propose');
       const res = await request(server, 'POST', '/api/session-rules',
@@ -271,6 +271,36 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       assert.equal(res.status, 201, JSON.stringify(res.body));
       assert.equal(res.body.status, 'proposed');
       assert.equal(res.body.createdBy, 'ai');
+      // PR #3799 R1 PRR finding: the audit entry must reflect an ACTUAL
+      // creation, not mere authorization — exactly one entry, for this
+      // exact rule's project, with honest master provenance.
+      const entries = store.activity.query({ eventType: 'master.fleet-provisioning-mutation', limit: 50 })
+        .filter((e) => e.detail && e.detail.action === 'session-rule-propose' && e.detail.projectId === project.id);
+      assert.equal(entries.length, 1, 'expected exactly one audit entry for this successful proposal');
+      assert.equal(entries[0].detail.actor, 'master');
+      assert.equal(typeof entries[0].detail.authorityGeneration, 'number');
+    });
+
+    it('session-rule-propose: a route-rejected proposal (empty content) under a valid grant creates neither a rule nor an audit entry', async () => {
+      const project = await createProject('p2-session-rule-rejected');
+      const { headers } = provisioningMaster('m-session-rule-rejected');
+      const before = store.activity.query({ eventType: 'master.fleet-provisioning-mutation', limit: 100 }).length;
+      const res = await request(server, 'POST', '/api/session-rules', { content: '   ', projectId: project.id }, headers);
+      assert.equal(res.status, 400, JSON.stringify(res.body));
+      const after = store.activity.query({ eventType: 'master.fleet-provisioning-mutation', limit: 100 }).length;
+      assert.equal(after, before, 'a route-rejected (empty content) proposal must not write an audit entry');
+      assert.equal(store.sessionRules.list({ projectId: project.id }).length, 0, 'no rule was created');
+    });
+
+    it('session-rule-propose: a store-rejected proposal (nonexistent projectId) under a valid grant creates neither a rule nor an audit entry', async () => {
+      const { headers } = provisioningMaster('m-session-rule-invalid-store');
+      const before = store.activity.query({ eventType: 'master.fleet-provisioning-mutation', limit: 100 }).length;
+      const res = await request(server, 'POST', '/api/session-rules',
+        { content: 'valid content, invalid target project', projectId: 999999999 }, headers);
+      assert.equal(res.status, 400, JSON.stringify(res.body));
+      assert.equal(res.body.code, 'INVALID_PROJECT_ID');
+      const after = store.activity.query({ eventType: 'master.fleet-provisioning-mutation', limit: 100 }).length;
+      assert.equal(after, before, 'a store-rejected (invalid projectId) proposal must not write an audit entry');
     });
 
     it('session-rule-propose: never a `kind: \'master\'` rule, even under the grant (Hard Exclusion)', async () => {
