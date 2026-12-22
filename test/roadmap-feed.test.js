@@ -585,8 +585,11 @@ describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane s
       ]) {
         assert.equal(roadmapFeed.prIssueLinks({ body }).size, 0, body);
       }
+      // #3803 R3: the first line runs on past its references, so it links
+      // nothing; the third ends at a dash description, so #22 links and the
+      // mid-sentence #23 never does.
       const links = roadmapFeed.prIssueLinks({ body: 'Fixes #20. No other changes. Refs #21\nNothing else.\nFixes #22 — but does not fix #23' });
-      assert.deepEqual([...links], [[20, 'closes'], [22, 'closes']]);
+      assert.deepEqual([...links], [[22, 'closes']]);
     });
 
     it('nothing inside an HTML comment links — inline, multi-line or unclosed (#3803 R2, PRR-B)', () => {
@@ -623,7 +626,80 @@ describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane s
       }
     });
 
-    it('reads the trailer forms this fleet writes: bullets, emphasis, colons, and clauses chained with / ; , | or and', () => {
+    it('a link line that runs on as a sentence links nothing (#3803 R3, PRR-A B1)', () => {
+      for (const body of [
+        'Fixes #903 are not part of this change.',
+        'Fixes #904? No, that remains out of scope.',
+        '- Refs #905 is only an example of the trailer syntax.',
+        'Fixes #23 and more prose',
+        'Fixes #20: this is not addressed here',
+        'Refs #26 / see notes'
+      ]) {
+        assert.equal(roadmapFeed.prIssueLinks({ body }).size, 0, body);
+      }
+    });
+
+    it('lazy continuation is paragraph-only: a link after a quoted heading, rule, fence or empty > still links (#3803 R3, PRR-B B2)', () => {
+      for (const [body, n] of [
+        ['> # Quoted example heading\nFixes #7', 7],
+        ['>\nFixes #8', 8],
+        ['> ---\nFixes #9', 9],
+        ['> ```\nFixes #10', 10],
+        ['> quoted para\n\nFixes #14', 14],
+        ['> - quoted list item\n- Fixes #12', 12]
+      ]) {
+        assert.deepEqual([...roadmapFeed.prIssueLinks({ body })], [[n, 'closes']], body);
+      }
+    });
+
+    it('a plain line right after quoted paragraph text — a list item\'s included — stays quoted, as CommonMark reads it', () => {
+      for (const body of ['> a quoted paragraph\nFixes #401', '> - quoted list item\nFixes #11', '> > nested para\nFixes #15']) {
+        assert.equal(roadmapFeed.prIssueLinks({ body }).size, 0, body);
+      }
+    });
+
+    it('quote boundaries hold at state level: quoted-heading links move their issue, lazy-quoted ones do not (#3803 R3)', () => {
+      const cases = [
+        [7, '> # Quoted example heading\nFixes #7', 'in-review'],
+        [8, '>\nFixes #8', 'in-review'],
+        [401, '> a quoted paragraph\nFixes #401', 'open'],
+        [6, 'Fixes #6? No; this PR only documents the syntax', 'open']
+      ];
+      const pulls = cases.map(([n, body], i) => ({ number: 7000 + i, state: 'OPEN', isDraft: false, body, url: `p${n}` }));
+      const doc = roadmapFeed.assembleRoadmapFeed(MS, cases.map(([n]) => issue(n)), pulls, 1);
+      for (const [n, body, want] of cases) assert.equal(stateOf(doc, n).state, want, `#${n}: ${JSON.stringify(body)}`);
+    });
+
+    it('a link line may end, take a full stop, a dash-separated description, or one parenthetical', () => {
+      const links = roadmapFeed.prIssueLinks({ body: [
+        'Fixes #40',
+        'Fixes #41.',
+        'Fixes #42, #43.',
+        '- **Refs #44** — Admin Fleet badges',
+        '- **Fixes #45** – scanner disconnect',
+        'Refs #46 - release finalizer',
+        'Refs #47 (deferred to v6.8.20)'
+      ].join('\n') });
+      assert.deepEqual([...links].sort((a, b) => a[0] - b[0]), [
+        [40, 'closes'], [41, 'closes'], [42, 'closes'], [43, 'closes'], [44, 'refs'], [45, 'closes'], [46, 'refs'], [47, 'refs']
+      ]);
+    });
+
+    it('run-on link lines leave their issues exactly as GitHub alone reads them (state-level, #3803 R3)', () => {
+      const probes = [
+        [903, 'Fixes #903 are not part of this change.'],
+        [904, 'Fixes #904? No, that remains out of scope.'],
+        [905, '- Refs #905 is only an example of the trailer syntax.']
+      ];
+      const pulls = probes.map(([n, body], i) => ({ number: 6000 + i, state: 'OPEN', isDraft: false, body, url: `p${n}` }));
+      const doc = roadmapFeed.assembleRoadmapFeed(MS, probes.map(([n]) => issue(n)), pulls, 1);
+      for (const [n, body] of probes) {
+        assert.equal(stateOf(doc, n).state, 'open', `#${n} must stay Not started for: ${JSON.stringify(body)}`);
+        assert.equal(stateOf(doc, n).openPrNumber, null);
+      }
+    });
+
+    it('reads the trailer forms this fleet writes: bullets, emphasis, a colon after the keyword, and clauses chained with / ; , | or and', () => {
       const links = roadmapFeed.prIssueLinks({ body: [
         '- **Refs #3541** — badges',
         '* Closes #13',
