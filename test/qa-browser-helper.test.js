@@ -256,6 +256,7 @@ describe('_acquireStateLock — #B1 concurrency (converged PRR-B finding)', () =
     assert.equal(fs.existsSync(lockPath), false);
   });
 
+
   it('release() is idempotent-safe: calling it when the lock was already removed does not throw', async () => {
     const release = await helper._acquireStateLock({ path: statePath });
     release();
@@ -296,6 +297,40 @@ describe('_acquireStateLock — #B1 concurrency (converged PRR-B finding)', () =
     const releaseC = await cPromise;
     assert.equal(cAcquired, true);
     releaseC();
+  });
+
+  it('#B1 (PRR-A R1 revise, stronger ownership interleaving): a chain of two stale takeovers still leaves only the FINAL legitimate holder able to release its own lock', async () => {
+    const lockPath = `${statePath}.lock`;
+    const backdate = () => { const past = Date.now() - 60000; fs.utimesSync(lockPath, past / 1000, past / 1000); };
+
+    // A acquires, pauses (goes stale).
+    const releaseA = await helper._acquireStateLock({ path: statePath, token: 'token-A' });
+    backdate();
+
+    // B steals from A, THEN itself pauses (goes stale) before ever
+    // releasing -- a second, independent theft in the same chain, not
+    // just one level deep.
+    const releaseB = await helper._acquireStateLock({ path: statePath, token: 'token-B', staleMs: 10000, timeoutMs: 2000 });
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-B');
+    backdate();
+
+    // C steals from B and holds the ONLY genuinely live lock from here on.
+    const releaseC = await helper._acquireStateLock({ path: statePath, token: 'token-C', staleMs: 10000, timeoutMs: 2000 });
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-C');
+
+    // Both earlier, now-stale holders "resume" and release late, in
+    // EITHER order -- neither may ever remove C's lock, since neither's
+    // token matches what is actually on disk by now.
+    releaseA();
+    assert.equal(fs.existsSync(lockPath), true, 'A\'s late release must not touch C\'s lock');
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-C');
+    releaseB();
+    assert.equal(fs.existsSync(lockPath), true, 'B\'s late release must not touch C\'s lock either');
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-C');
+
+    // Only C's own, genuinely-matching release actually clears it.
+    releaseC();
+    assert.equal(fs.existsSync(lockPath), false);
   });
 });
 
@@ -391,7 +426,7 @@ describe('launchChrome', () => {
       path: statePath,
       spawnImpl: (bin, args) => {
         spawnCalls.push({ bin, args });
-        return { pid: 4242, unref() {}, stderr: null };
+        return { pid: 4242, unref() {}, stderr: null, on() {} };
       },
       resolveBinary: () => '/fake/chrome',
       waitPortFile: async () => 9222,
@@ -411,7 +446,7 @@ describe('launchChrome', () => {
     const seen = [];
     await helper.launchChrome({ headless: false }, {
       path: statePath,
-      spawnImpl: (bin, args) => { seen.push(args); return { pid: 1, unref() {}, stderr: null }; },
+      spawnImpl: (bin, args) => { seen.push(args); return { pid: 1, unref() {}, stderr: null, on() {} }; },
       resolveBinary: () => '/fake/chrome',
       waitPortFile: async () => 9222,
       waitReady: async () => ({})
@@ -420,7 +455,7 @@ describe('launchChrome', () => {
 
     await helper.launchChrome({}, {
       path: path.join(tmpDir, 'state2.json'),
-      spawnImpl: (bin, args) => { seen.push(args); return { pid: 2, unref() {}, stderr: null }; },
+      spawnImpl: (bin, args) => { seen.push(args); return { pid: 2, unref() {}, stderr: null, on() {} }; },
       resolveBinary: () => '/fake/chrome',
       waitPortFile: async () => 9222,
       waitReady: async () => ({})
@@ -432,7 +467,7 @@ describe('launchChrome', () => {
     let waitPortFileCalled = false;
     const result = await helper.launchChrome({ port: 7777 }, {
       path: statePath,
-      spawnImpl: () => ({ pid: 1, unref() {}, stderr: null }),
+      spawnImpl: () => ({ pid: 1, unref() {}, stderr: null, on() {} }),
       resolveBinary: () => '/fake/chrome',
       waitPortFile: async () => { waitPortFileCalled = true; return 1234; },
       waitReady: async () => ({})
@@ -451,7 +486,7 @@ describe('launchChrome', () => {
         helper.launchChrome({}, {
           path: statePath,
           mkdtempSync: () => fakeUserDataDir,
-          spawnImpl: () => ({ pid: 999, unref() {}, stderr: null }),
+          spawnImpl: () => ({ pid: 999, unref() {}, stderr: null, on() {} }),
           resolveBinary: () => '/fake/chrome',
           waitPortFile: async () => 9222,
           waitReady: async () => { throw new Error('never became ready'); },
@@ -477,7 +512,7 @@ describe('launchChrome', () => {
         helper.launchChrome({}, {
           path: statePath,
           mkdtempSync: () => fakeUserDataDir,
-          spawnImpl: () => ({ pid: 998, unref() {}, stderr: null }),
+          spawnImpl: () => ({ pid: 998, unref() {}, stderr: null, on() {} }),
           resolveBinary: () => '/fake/chrome',
           waitPortFile: async () => 9222,
           waitReady: async () => ({}),
@@ -502,7 +537,7 @@ describe('launchChrome', () => {
         helper.launchChrome({}, {
           path: statePath,
           mkdtempSync: () => '/fake/tc-qa-browser-profile-UNPROVABLE',
-          spawnImpl: () => ({ pid: 997, unref() {}, stderr: null }),
+          spawnImpl: () => ({ pid: 997, unref() {}, stderr: null, on() {} }),
           resolveBinary: () => '/fake/chrome',
           waitPortFile: async () => 9222,
           waitReady: async () => { throw new Error('never became ready'); },
@@ -517,6 +552,43 @@ describe('launchChrome', () => {
       const orphanLog = fs.readFileSync(orphanLogPath, 'utf8');
       assert.match(orphanLog, /"pid":997/);
       assert.match(orphanLog, /"reason":"identity-unprovable"/);
+    });
+
+    it('#B3 (PRR-A R1 revise): a real async spawn ENOENT rejects cleanly instead of crashing the process with an unhandled \'error\' event', async () => {
+      // Verified live outside this suite: a genuinely missing/non-executable
+      // binary resolved by resolveChromeBinary killed the ENTIRE node
+      // process with `Unhandled 'error' event` before this fix, since
+      // nothing ever attached an 'error' listener to the spawned
+      // ChildProcess. This exercises the REAL `child_process.spawn` (not a
+      // fake stand-in) against a path that cannot possibly exist, so a
+      // regression here would crash this very test file, not just fail
+      // an assertion.
+      const removed = [];
+      await assert.rejects(
+        helper.launchChrome({}, {
+          path: statePath,
+          resolveBinary: () => '/definitely/does/not/exist/qa-browser-helper-test-chrome-binary',
+          waitPortFile: () => new Promise(() => {}), // would hang forever on its own -- must lose the race to the spawn error
+          waitReady: () => new Promise(() => {}),
+          rmSync: (p) => removed.push(p)
+        }),
+        (err) => err.code === 'ENOENT'
+      );
+      assert.equal(removed.length, 1, 'the profile dir created before the spawn attempt must still be cleaned up');
+    });
+
+    it('a spawnImpl that throws SYNCHRONOUSLY still cleans up the already-created profile dir', async () => {
+      const removed = [];
+      await assert.rejects(
+        helper.launchChrome({}, {
+          path: statePath,
+          resolveBinary: () => '/fake/chrome',
+          spawnImpl: () => { throw new Error('spawn blew up synchronously'); },
+          rmSync: (p) => removed.push(p)
+        }),
+        /spawn blew up synchronously/
+      );
+      assert.equal(removed.length, 1);
     });
   });
 });

@@ -566,6 +566,12 @@ async function waitForActivePortFile(userDataDir, options = {}) {
  * — the spawned process and its profile directory are compensated (killed
  * and removed) rather than left behind as an untracked, unreachable leak
  * no `cleanup`/`shutdown` can ever find, since nothing ever recorded it.
+ * This includes `spawnImpl` reporting a bad binary (missing,
+ * non-executable) ASYNCHRONOUSLY via Chrome's own `'error'` event, not a
+ * thrown exception — the readiness wait races against that event rather
+ * than only against its own timeout, and a permanent listener on `child`
+ * is what stops an unhandled `'error'` event from crashing this entire CLI
+ * process outright (PRR-A R1 revise Finding B3, verified live).
  * @param {{port?: number, headless?: boolean}} [opts]
  * @param {{spawnImpl?: typeof spawn, resolveBinary?: Function, waitReady?: Function, mkdtempSync?: typeof fs.mkdtempSync, isAlive?: (pid: number) => boolean, readCmdline?: (pid: number) => (string|null), io?: object}} [io] - Test seams
  * @returns {Promise<{port: number, pid: number}>}
@@ -587,8 +593,37 @@ async function launchChrome(opts = {}, io = {}) {
     '--no-first-run', '--no-default-browser-check',
     opts.headless === false ? null : '--headless=new'
   ].filter(Boolean);
-  const child = spawnImpl(bin, args, { stdio: 'ignore', detached: true });
+  // Node's own `child_process.spawn` reports a bad binary (missing,
+  // non-executable) ASYNCHRONOUSLY via an 'error' event on the returned
+  // ChildProcess, not by throwing -- an EventEmitter with no 'error'
+  // listener at all turns that into an UNCAUGHT exception that crashes
+  // this entire CLI process, never reaching `compensate()` (PRR-A R1
+  // revise Finding B3, verified live: a resolved-but-actually-missing
+  // binary killed the whole process with `Unhandled 'error' event`). A
+  // permanent listener here is what prevents that crash outright; the
+  // one-shot promise below is what lets the LAUNCH sequence itself treat
+  // a spawn error as the failure it is, racing it against the normal
+  // readiness wait so compensation still runs.
+  let child;
+  try {
+    child = spawnImpl(bin, args, { stdio: 'ignore', detached: true });
+  } catch (err) {
+    try { rm(userDataDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+    throw err;
+  }
   child.unref();
+  let notifySpawnError;
+  const spawnErrorPromise = new Promise((resolve) => { notifySpawnError = resolve; });
+  let spawnErrorAlreadyNotified = false;
+  child.on('error', (err) => {
+    if (!spawnErrorAlreadyNotified) {
+      spawnErrorAlreadyNotified = true;
+      notifySpawnError(err);
+    }
+    // Any FURTHER error after the first is swallowed here -- this
+    // listener's mere presence is what matters for preventing the crash;
+    // the launch sequence below only ever acts on the first one.
+  });
   const isAlive = io.isAlive || _isAlive;
   const readCmdline = io.readCmdline || ((p) => _readCmdline(p, io));
   const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -600,7 +635,13 @@ async function launchChrome(opts = {}, io = {}) {
   // `_recordOrphan`) rather than silently discarding the information when
   // death or identity can't be confirmed.
   const compensate = async () => {
-    if (!isAlive(child.pid)) {
+    // A genuine spawn failure (a missing/non-executable binary) never gets
+    // a real PID at all -- `child.pid` is `undefined`, not a dead-but-once-
+    // real process. Nothing was ever running; clean up directly rather
+    // than asking `isAlive`/`readCmdline` to reason about a non-PID (which
+    // they can, via their own generic catches, but only by way of a
+    // spurious `ps -p undefined` invocation along the way).
+    if (!Number.isInteger(child.pid) || !isAlive(child.pid)) {
       try { rm(userDataDir, { recursive: true, force: true }); } catch { /* best-effort */ }
       return;
     }
@@ -621,10 +662,11 @@ async function launchChrome(opts = {}, io = {}) {
     }
     try { rm(userDataDir, { recursive: true, force: true }); } catch { /* best-effort */ }
   };
+  const orSpawnError = (p) => Promise.race([p, spawnErrorPromise.then((err) => { throw err; })]);
   let port;
   try {
-    port = requestedPort || await waitPortFile(userDataDir);
-    await waitReady(port);
+    port = requestedPort || await orSpawnError(waitPortFile(userDataDir));
+    await orSpawnError(waitReady(port));
   } catch (err) {
     await compensate();
     throw err;

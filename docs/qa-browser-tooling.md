@@ -130,6 +130,15 @@ meaning the process exists but this tool lacks permission to signal it —
 is treated as alive-but-unprovable, never as dead: collapsing the two would
 risk deleting a still-live, merely-unsignalable process's files.
 
+**A missing or non-executable Chrome binary never crashes this tool.**
+Node's own `child_process.spawn` reports that kind of failure
+asynchronously, as an `'error'` event on the spawned process — not as a
+thrown exception — and an `EventEmitter` with no listener for that event
+turns it into an uncaught exception that kills the whole CLI process,
+verified live. `launch` always attaches one, and races the normal
+readiness wait against it, so a bad binary is treated as an ordinary
+launch failure (compensated, reported with its real error) instead.
+
 Killing a tracked Chrome instance never erases a DIFFERENT, concurrent
 instance that happens to land on the same port while the shutdown's own
 SIGTERM/SIGKILL wait (which can take several real seconds) is still
