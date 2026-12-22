@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * Unit coverage for `scripts/qa-browser-helper.js` (#3761). Every real I/O
- * boundary (fetch, WebSocket, `spawn`, `process.kill`, the filesystem) is
+ * Unit coverage for `scripts/qa-browser-helper.js` (#3761, plus Architect
+ * Ruling A6819-W1D Findings B1-B4). Every real I/O boundary (fetch,
+ * WebSocket, `spawn`, `process.kill`, `ps`/`/proc`, the filesystem) is
  * injected via the module's own `io` seam parameter — no real Chrome
  * process, network call, or kill signal is ever exercised here, so this
  * file runs in any CI container with no browser installed. The module's
@@ -42,8 +43,9 @@ function fakeResponse(body, { ok = true, status = 200 } = {}) {
  * A fake CDP WebSocket: answers every `send`-triggered message by echoing
  * a result keyed to the request's own `id`, exactly as a real CDP endpoint
  * would, so {@link connectTarget}'s id-correlation logic is genuinely
- * exercised rather than assumed.
- * @param {{resultFor?: (method: string, params: object) => object, errorFor?: (method: string) => ({code: number, message: string}|null)}} [behavior]
+ * exercised rather than assumed. `fireEvent` delivers an id-less CDP EVENT
+ * (e.g. `Page.loadEventFired`), exercising `waitForEvent`'s own path.
+ * @param {{resultFor?: (method: string, params: object) => object, errorFor?: (method: string) => ({code: number, message: string}|null), onSend?: (method: string, params: object) => void}} [behavior]
  */
 function makeFakeWebSocket(behavior = {}) {
   const listeners = { open: [], message: [], error: [] };
@@ -53,12 +55,18 @@ function makeFakeWebSocket(behavior = {}) {
     send(raw) {
       sent.push(raw);
       const msg = JSON.parse(raw);
+      if (behavior.onSend) behavior.onSend(msg.method, msg.params);
       const err = behavior.errorFor ? behavior.errorFor(msg.method, msg.params) : null;
       queueMicrotask(() => {
         const payload = err
           ? { id: msg.id, error: err }
           : { id: msg.id, result: (behavior.resultFor ? behavior.resultFor(msg.method, msg.params) : {}) };
         for (const fn of listeners.message) fn({ data: JSON.stringify(payload) });
+      });
+    },
+    fireEvent(method, params = {}) {
+      queueMicrotask(() => {
+        for (const fn of listeners.message) fn({ data: JSON.stringify({ method, params }) });
       });
     },
     close() {},
@@ -68,31 +76,107 @@ function makeFakeWebSocket(behavior = {}) {
   return ws;
 }
 
+/**
+ * Fast, non-blocking stand-ins for `setTimeout`/`clearTimeout`, fired via
+ * `queueMicrotask` — every test in the mobile `openTarget` flow passes
+ * these so NO real wall-clock timer (the `Page.loadEventFired` wait or the
+ * post-navigate probe's own bounded wait) is ever actually scheduled, not
+ * just the one test that exercises the timeout path. A real timer left
+ * pending anywhere in this describe block — even one correctly cleared —
+ * was observed to trip node:test's own `ERR_TEST_FAILURE: Promise
+ * resolution is still pending but the event loop has already resolved`,
+ * cancelling every later test in the file.
+ */
+const FAST_TIMERS = {
+  setTimeoutImpl: (fn) => { queueMicrotask(fn); return 'fake-timer'; },
+  clearTimeoutImpl: () => {}
+};
+
+/** A fake WebSocket wired for a full mobile `open` flow: answers every CDP
+ * call the emulate -> navigate -> probe sequence makes, and fires
+ * `Page.loadEventFired` right after `Page.navigate` is sent (mirroring a
+ * real browser's own ordering). `probeValues` controls what the final
+ * `Runtime.evaluate` reports back, so a test can simulate emulation having
+ * failed to take effect. */
+function makeMobileFlowWebSocket({ probeValues, calls = [] } = {}) {
+  const defaultProbe = { w: 375, h: 812, dpr: 2, touch: true, mq: true };
+  const ws = makeFakeWebSocket({
+    onSend: (method) => {
+      calls.push(method);
+      if (method === 'Page.navigate') {
+        queueMicrotask(() => ws.fireEvent('Page.loadEventFired', {}));
+      }
+    },
+    resultFor: (method) => {
+      if (method === 'Runtime.evaluate') {
+        return { result: { value: JSON.stringify(probeValues || defaultProbe) } };
+      }
+      return {};
+    }
+  });
+  return ws;
+}
+
 describe('state file (readState/writeState)', () => {
   it('round-trips instances and targets', () => {
     const state = { instances: [{ port: 1, pid: 2 }], targets: [{ port: 1, targetId: 'a' }] };
     helper.writeState(state, { path: statePath });
-    assert.deepEqual(helper.readState({ path: statePath }), state);
+    assert.deepEqual(helper.readState({ path: statePath }), { ...state, corrupt: false });
   });
 
-  it('reads a missing file as empty, not an error', () => {
-    assert.deepEqual(helper.readState({ path: path.join(tmpDir, 'nope.json') }), { instances: [], targets: [] });
+  it('reads a missing file as a legitimate empty first-run state, not corrupt', () => {
+    assert.deepEqual(
+      helper.readState({ path: path.join(tmpDir, 'nope.json') }),
+      { instances: [], targets: [], corrupt: false }
+    );
   });
 
-  it('reads a corrupt file as empty, not an error — cleanup must never crash on this', () => {
+  it('#B4 (A6819-W1D): a file that exists but fails to parse is quarantined and reported corrupt, never read as empty', () => {
     fs.writeFileSync(statePath, '{not json');
-    assert.deepEqual(helper.readState({ path: statePath }), { instances: [], targets: [] });
+    const result = helper.readState({ path: statePath });
+    assert.equal(result.corrupt, true);
+    assert.match(result.corruptReason, /invalid JSON/);
+    assert.deepEqual(result.instances, []);
+    assert.deepEqual(result.targets, []);
+    // The original file is moved aside, not left in place and not deleted.
+    assert.equal(fs.existsSync(statePath), false);
+    const quarantined = fs.readdirSync(tmpDir).filter((f) => f.includes('.corrupt-'));
+    assert.equal(quarantined.length, 1);
+    assert.equal(fs.readFileSync(path.join(tmpDir, quarantined[0]), 'utf8'), '{not json');
   });
 
-  it('reads a file whose shape is not what this tool wrote as empty', () => {
+  it('#B4 (A6819-W1D): a file with the wrong shape is quarantined and reported corrupt', () => {
     fs.writeFileSync(statePath, JSON.stringify({ somethingElse: true }));
-    assert.deepEqual(helper.readState({ path: statePath }), { instances: [], targets: [] });
+    const result = helper.readState({ path: statePath });
+    assert.equal(result.corrupt, true);
+    assert.match(result.corruptReason, /unexpected shape/);
+    assert.equal(fs.existsSync(statePath), false);
+  });
+
+  it('#B4 (A6819-W1D): a read failure other than ENOENT (e.g. permission denied) is reported corrupt, not empty', () => {
+    const err = Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    // Simulate via a path whose read we cannot intercept directly: use io.path
+    // pointing at a real unreadable condition is awkward to set up portably,
+    // so this exercises the same branch through a directory standing in for
+    // a file, which readFileSync also refuses with a non-ENOENT code.
+    fs.mkdirSync(statePath);
+    const result = helper.readState({ path: statePath });
+    assert.equal(result.corrupt, true);
+    assert.ok(result.corruptReason);
   });
 
   it('writes atomically: no half-written file is ever left for a concurrent reader', () => {
     helper.writeState({ instances: [], targets: [] }, { path: statePath });
     const leftoverTmp = fs.readdirSync(tmpDir).filter((f) => f.includes('.tmp'));
     assert.deepEqual(leftoverTmp, []);
+  });
+
+  it('never writes a stray corrupt/corruptReason field even if the caller\'s state object still carries one from a prior read', () => {
+    const state = helper.readState({ path: path.join(tmpDir, 'nope.json') });
+    state.instances.push({ port: 1, pid: 2 });
+    helper.writeState(state, { path: statePath });
+    const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    assert.deepEqual(Object.keys(raw).sort(), ['instances', 'targets']);
   });
 });
 
@@ -225,23 +309,23 @@ describe('launchChrome', () => {
   });
 });
 
-describe('openTarget', () => {
-  it('records the target, with mobile:true when requested, and never applies emulation here', async () => {
-    let newTargetCalled = false;
-    const result = await helper.openTarget(9222, 'https://example.com', { mobile: true, label: 'x' }, {
+describe('openTarget (non-mobile)', () => {
+  it('navigates directly via /json/new?<url> and records the target', async () => {
+    let createUrl = null;
+    const result = await helper.openTarget(9222, 'https://example.com', { label: 'x' }, {
       path: statePath,
       fetchImpl: async (url, opts) => {
-        newTargetCalled = true;
+        createUrl = url;
         assert.equal(opts.method, 'PUT');
-        assert.ok(url.includes('/json/new?'));
         return fakeResponse({ id: 'T1', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/T1' });
       }
     });
-    assert.equal(newTargetCalled, true);
+    assert.ok(createUrl.includes('/json/new?'));
+    assert.ok(createUrl.includes(encodeURIComponent('https://example.com')));
     assert.equal(result.targetId, 'T1');
     const state = helper.readState({ path: statePath });
     assert.equal(state.targets.length, 1);
-    assert.equal(state.targets[0].mobile, true);
+    assert.equal(state.targets[0].mobile, false);
     assert.equal(state.targets[0].label, 'x');
   });
 
@@ -254,6 +338,74 @@ describe('openTarget', () => {
       (err) => err.code === 'QA_BROWSER_HELPER_OPEN_FAILED'
     );
     assert.deepEqual(helper.readState({ path: statePath }).targets, []);
+  });
+});
+
+describe('openTarget (mobile) — #B3 (A6819-W1D): emulate before navigate, probe after load', () => {
+  it('creates a BLANK target first (never navigates to the real url via /json/new)', async () => {
+    let createUrl = null;
+    await helper.openTarget(9222, 'https://example.com', { mobile: true, label: 'x' }, {
+      path: statePath,
+      fetchImpl: async (url, opts) => {
+        if (opts && opts.method === 'PUT') createUrl = url;
+        return fakeResponse({ id: 'T1', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/T1' });
+      },
+      wsFactory: () => makeMobileFlowWebSocket()
+    });
+    assert.ok(createUrl.includes('about:blank'));
+    assert.ok(!createUrl.includes(encodeURIComponent('https://example.com')));
+  });
+
+  it('applies emulation and enables Page BEFORE sending Page.navigate, then probes after load fires', async () => {
+    const calls = [];
+    await helper.openTarget(9222, 'https://example.com', { mobile: true }, {
+      path: statePath,
+      fetchImpl: async () => fakeResponse({ id: 'T1', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/T1' }),
+      wsFactory: () => makeMobileFlowWebSocket({ calls })
+    });
+    const navigateIdx = calls.indexOf('Page.navigate');
+    assert.ok(navigateIdx > -1, 'Page.navigate must be sent');
+    assert.ok(calls.indexOf('Emulation.setDeviceMetricsOverride') < navigateIdx, 'device metrics before navigate');
+    assert.ok(calls.indexOf('Emulation.setTouchEmulationEnabled') < navigateIdx, 'touch emulation before navigate');
+    assert.ok(calls.indexOf('Network.setUserAgentOverride') < navigateIdx, 'UA override before navigate');
+    assert.ok(calls.indexOf('Page.enable') < navigateIdx, 'Page.enable before navigate');
+    assert.ok(calls.includes('Runtime.evaluate'), 'the bounded probe must run');
+    assert.ok(calls.indexOf('Runtime.evaluate') > navigateIdx, 'the probe runs after navigate');
+  });
+
+  it('throws QA_BROWSER_HELPER_EMULATION_MISMATCH when the loaded page does not actually observe the mobile viewport', async () => {
+    await assert.rejects(
+      helper.openTarget(9222, 'https://example.com', { mobile: true }, {
+        path: statePath,
+        fetchImpl: async () => fakeResponse({ id: 'T1', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/T1' }),
+        wsFactory: () => makeMobileFlowWebSocket({ probeValues: { w: 1280, h: 800, dpr: 1, touch: false, mq: false } })
+      }),
+      (err) => err.code === 'QA_BROWSER_HELPER_EMULATION_MISMATCH'
+    );
+  });
+
+  it('throws QA_BROWSER_HELPER_EVENT_TIMEOUT (bounded) when Page.loadEventFired never arrives', async () => {
+    // wsFactory constructs the fake socket LAZILY, inside the factory
+    // callback `connectTarget` itself invokes — never a pre-built instance
+    // assigned via closure. A pre-built instance's queued 'open' event (see
+    // `makeFakeWebSocket`'s own `queueMicrotask` at construction) can fire
+    // before `connectTarget` has registered its 'open' listener if an
+    // `await` boundary (here, `openTarget`'s own `fetchImpl` call) sits
+    // between construction and `connectTarget` actually running, losing
+    // the event forever and hanging this connection's promise permanently
+    // — confirmed as the actual root cause of an apparent
+    // `ERR_TEST_FAILURE: Promise resolution is still pending` failure this
+    // test produced before this fix, via a minimal non-node:test repro.
+    await assert.rejects(
+      helper.openTarget(9222, 'https://example.com', { mobile: true }, {
+        path: statePath,
+        fetchImpl: async () => fakeResponse({ id: 'T1', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/T1' }),
+        wsFactory: () => makeFakeWebSocket({ resultFor: () => ({}) }), // never fires Page.loadEventFired
+        loadTimeoutMs: 1,
+        ...FAST_TIMERS
+      }),
+      (err) => err.code === 'QA_BROWSER_HELPER_EVENT_TIMEOUT'
+    );
   });
 });
 
@@ -348,15 +500,15 @@ describe('listTargets', () => {
   });
 });
 
-describe('closeTarget', () => {
-  it('closes a tracked target via the HTTP endpoint and removes it from state', async () => {
+describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () => {
+  it('a clean (2xx) close removes the record immediately, not ambiguous', async () => {
     helper.writeState({ instances: [], targets: [{ port: 9222, targetId: 'T1', label: null, mobile: false }] }, { path: statePath });
     let closedUrl = null;
     const result = await helper.closeTarget('T1', {
       path: statePath,
       fetchImpl: async (url) => { closedUrl = url; return fakeResponse({}); }
     });
-    assert.deepEqual(result, { closed: true, alreadyGone: false });
+    assert.deepEqual(result, { closed: true, alreadyGone: false, ambiguous: false });
     assert.ok(closedUrl.includes('/json/close/T1'));
     assert.deepEqual(helper.readState({ path: statePath }).targets, []);
   });
@@ -365,49 +517,134 @@ describe('closeTarget', () => {
     helper.writeState({ instances: [], targets: [] }, { path: statePath });
     let fetchCalled = false;
     const result = await helper.closeTarget('nope', { path: statePath, fetchImpl: async () => { fetchCalled = true; return fakeResponse({}); } });
-    assert.deepEqual(result, { closed: false, alreadyGone: true });
+    assert.deepEqual(result, { closed: false, alreadyGone: true, ambiguous: false });
     assert.equal(fetchCalled, false);
   });
 
-  it('a tracked target whose Chrome instance is unreachable is still removed from state, reported alreadyGone', async () => {
+  it('a failed close (non-2xx), confirmed gone via an independent /json/list check, removes the record', async () => {
+    helper.writeState({ instances: [], targets: [{ port: 9222, targetId: 'T1', label: null, mobile: false }] }, { path: statePath });
+    const result = await helper.closeTarget('T1', {
+      path: statePath,
+      fetchImpl: async (url) => {
+        if (url.includes('/json/close/')) return fakeResponse({}, { ok: false, status: 500 });
+        if (url.includes('/json/list')) return fakeResponse([]); // T1 not present -> confirmed gone
+        throw new Error('unexpected url');
+      }
+    });
+    assert.deepEqual(result, { closed: true, alreadyGone: true, ambiguous: false });
+    assert.deepEqual(helper.readState({ path: statePath }).targets, []);
+  });
+
+  it('a failed close where /json/list shows the target STILL present is ambiguous — the record is RETAINED, never dropped', async () => {
+    helper.writeState({ instances: [], targets: [{ port: 9222, targetId: 'T1', label: null, mobile: false }] }, { path: statePath });
+    const result = await helper.closeTarget('T1', {
+      path: statePath,
+      fetchImpl: async (url) => {
+        if (url.includes('/json/close/')) return fakeResponse({}, { ok: false, status: 500 });
+        if (url.includes('/json/list')) return fakeResponse([{ id: 'T1' }]); // still there
+        throw new Error('unexpected url');
+      }
+    });
+    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true });
+    assert.deepEqual(helper.readState({ path: statePath }).targets, [{ port: 9222, targetId: 'T1', label: null, mobile: false }]);
+  });
+
+  it('a close fetch EXCEPTION, with the port totally unreachable for /json/list too, is ambiguous when the owning instance is alive', async () => {
+    helper.writeState({
+      instances: [{ port: 9222, pid: 123 }],
+      targets: [{ port: 9222, targetId: 'T1', label: null, mobile: false }]
+    }, { path: statePath });
+    const result = await helper.closeTarget('T1', {
+      path: statePath,
+      isAlive: () => true,
+      fetchImpl: async () => { throw new Error('ECONNREFUSED'); }
+    });
+    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true });
+    assert.equal(helper.readState({ path: statePath }).targets.length, 1, 'record must be retained, not dropped');
+  });
+
+  it('a close fetch EXCEPTION with the port unreachable is confirmed gone ONLY when the owning instance pid is confirmed dead', async () => {
+    helper.writeState({
+      instances: [{ port: 9222, pid: 123 }],
+      targets: [{ port: 9222, targetId: 'T1', label: null, mobile: false }]
+    }, { path: statePath });
+    const result = await helper.closeTarget('T1', {
+      path: statePath,
+      isAlive: () => false,
+      fetchImpl: async () => { throw new Error('ECONNREFUSED'); }
+    });
+    assert.deepEqual(result, { closed: true, alreadyGone: true, ambiguous: false });
+    assert.deepEqual(helper.readState({ path: statePath }).targets, []);
+  });
+
+  it('a close fetch EXCEPTION with the port unreachable and NO tracked instance for it stays ambiguous (unprovable)', async () => {
     helper.writeState({ instances: [], targets: [{ port: 9999, targetId: 'T1', label: null, mobile: false }] }, { path: statePath });
     const result = await helper.closeTarget('T1', { path: statePath, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
-    assert.deepEqual(result, { closed: true, alreadyGone: true });
-    assert.deepEqual(helper.readState({ path: statePath }).targets, []);
+    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true });
+    assert.equal(helper.readState({ path: statePath }).targets.length, 1);
   });
 });
 
 describe('cleanupAllTargets (#3761 Rule #535)', () => {
-  it('closes every tracked target regardless of which port it is on, continuing through individual failures', async () => {
+  it('closes every tracked target regardless of which port it is on, bucketing closed vs. confirmed-gone-via-list', async () => {
     helper.writeState({
-      instances: [],
+      instances: [{ port: 9999, pid: 1 }],
       targets: [
         { port: 9222, targetId: 'alive-1', label: null, mobile: false },
-        { port: 9999, targetId: 'orphaned-dead-port', label: null, mobile: false },
+        { port: 9999, targetId: 'confirmed-gone', label: null, mobile: false },
         { port: 9222, targetId: 'alive-2', label: null, mobile: false }
       ]
     }, { path: statePath });
     const result = await helper.cleanupAllTargets({
       path: statePath,
+      isAlive: () => false, // the 9999 instance's pid is confirmed dead
       fetchImpl: async (url) => {
         if (url.includes('9999')) throw new Error('ECONNREFUSED');
         return fakeResponse({});
       }
     });
     assert.deepEqual(result.closed.sort(), ['alive-1', 'alive-2']);
-    assert.deepEqual(result.alreadyGone, ['orphaned-dead-port']);
+    assert.deepEqual(result.alreadyGone, ['confirmed-gone']);
+    assert.deepEqual(result.ambiguous, []);
+    assert.equal(result.corrupt, false);
     assert.deepEqual(helper.readState({ path: statePath }).targets, []);
+  });
+
+  it('#B1 (A6819-W1D): an ambiguous close is reported, not silently merged into closed/alreadyGone, and the record survives', async () => {
+    helper.writeState({
+      instances: [{ port: 9999, pid: 1 }],
+      targets: [{ port: 9999, targetId: 'stuck', label: null, mobile: false }]
+    }, { path: statePath });
+    const result = await helper.cleanupAllTargets({
+      path: statePath,
+      isAlive: () => true, // instance still alive -- port-unreachable alone is not proof
+      fetchImpl: async () => { throw new Error('ECONNREFUSED'); }
+    });
+    assert.deepEqual(result.closed, []);
+    assert.deepEqual(result.alreadyGone, []);
+    assert.deepEqual(result.ambiguous, ['stuck']);
+    assert.equal(helper.readState({ path: statePath }).targets.length, 1);
+  });
+
+  it('#B4 (A6819-W1D): a corrupt state file is reported, not silently treated as nothing-to-clean', async () => {
+    fs.writeFileSync(statePath, '{not json');
+    const result = await helper.cleanupAllTargets({ path: statePath });
+    assert.equal(result.corrupt, true);
+    assert.match(result.corruptReason, /invalid JSON/);
+    assert.deepEqual(result.closed, []);
+    assert.deepEqual(result.alreadyGone, []);
+    assert.deepEqual(result.ambiguous, []);
   });
 
   it('is a genuine no-op, not an error, when nothing is tracked', async () => {
     helper.writeState({ instances: [], targets: [] }, { path: statePath });
     const result = await helper.cleanupAllTargets({ path: statePath, fetchImpl: async () => fakeResponse({}) });
-    assert.deepEqual(result, { closed: [], alreadyGone: [] });
+    assert.deepEqual(result, { closed: [], alreadyGone: [], ambiguous: [], corrupt: false });
   });
 });
 
-describe('shutdownInstance', () => {
-  it('signals the process, waits for it to exit, removes its profile dir, and drops its records', async () => {
+describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling', () => {
+  it('a confirmed-identity (matching userDataDir) process is SIGTERMed, waited for, and cleaned up', async () => {
     const userDataDir = fs.mkdtempSync(path.join(tmpDir, 'profile-'));
     helper.writeState({
       instances: [{ port: 9222, pid: 4242, userDataDir }],
@@ -416,13 +653,15 @@ describe('shutdownInstance', () => {
     const killed = [];
     let aliveCallCount = 0;
     const removed = [];
-    await helper.shutdownInstance(9222, {
+    const result = await helper.shutdownInstance(9222, {
       path: statePath,
       killImpl: (pid, signal) => killed.push([pid, signal]),
       isAlive: () => { aliveCallCount++; return aliveCallCount < 2; },
+      readCmdline: () => `/fake/chrome --user-data-dir=${userDataDir}`,
       rmSync: (p) => removed.push(p),
       wait: async () => {}
     });
+    assert.deepEqual(result, { shutdown: true, signaled: true, reason: 'terminated' });
     assert.deepEqual(killed, [[4242, 'SIGTERM']]);
     assert.deepEqual(removed, [userDataDir]);
     const state = helper.readState({ path: statePath });
@@ -430,7 +669,108 @@ describe('shutdownInstance', () => {
     assert.deepEqual(state.targets.map((t) => t.targetId), ['other-port']);
   });
 
-  it('retries removal rather than giving up on the first failure (verified live: an immediate rmSync can race Chrome helper processes still releasing files)', async () => {
+  it('a PID already dead (OS says not alive) is never signaled, and is cleaned up directly', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(tmpDir, 'profile-'));
+    helper.writeState({ instances: [{ port: 9222, pid: 4242, userDataDir }], targets: [] }, { path: statePath });
+    const killed = [];
+    const result = await helper.shutdownInstance(9222, {
+      path: statePath,
+      killImpl: (pid, signal) => killed.push([pid, signal]),
+      isAlive: () => false,
+      readCmdline: () => { throw new Error('should not be called when already dead'); },
+      rmSync: () => {},
+      wait: async () => {}
+    });
+    assert.deepEqual(result, { shutdown: true, signaled: false, reason: 'already-dead' });
+    assert.deepEqual(killed, []);
+  });
+
+  it('a REUSED pid (alive, but cmdline does not match our userDataDir) is NEVER signaled — cleaned up without touching the unrelated process', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(tmpDir, 'profile-'));
+    helper.writeState({ instances: [{ port: 9222, pid: 4242, userDataDir }], targets: [] }, { path: statePath });
+    const killed = [];
+    const removed = [];
+    const result = await helper.shutdownInstance(9222, {
+      path: statePath,
+      killImpl: (pid, signal) => killed.push([pid, signal]),
+      isAlive: () => true,
+      readCmdline: () => '/usr/bin/some-unrelated-process --flag', // does not contain userDataDir
+      rmSync: (p) => removed.push(p),
+      wait: async () => {}
+    });
+    assert.deepEqual(result, { shutdown: true, signaled: false, reason: 'pid-reused' });
+    assert.deepEqual(killed, [], 'the unrelated process holding the reused pid must never be signaled');
+    assert.deepEqual(removed, [userDataDir]);
+  });
+
+  it('an UNPROVABLE identity (cmdline unreadable) refuses to signal AND refuses to delete anything, keeping the record', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(tmpDir, 'profile-'));
+    helper.writeState({ instances: [{ port: 9222, pid: 4242, userDataDir }], targets: [] }, { path: statePath });
+    const killed = [];
+    const removed = [];
+    const result = await helper.shutdownInstance(9222, {
+      path: statePath,
+      killImpl: (pid, signal) => killed.push([pid, signal]),
+      isAlive: () => true,
+      readCmdline: () => null, // cannot determine
+      rmSync: (p) => removed.push(p),
+      wait: async () => {}
+    });
+    assert.deepEqual(result, { shutdown: false, signaled: false, reason: 'identity-unprovable' });
+    assert.deepEqual(killed, []);
+    assert.deepEqual(removed, []);
+    assert.equal(helper.readState({ path: statePath }).instances.length, 1, 'record must be retained, not dropped');
+  });
+
+  it('escalates to SIGKILL (re-confirming identity first) when SIGTERM alone does not end it, then cleans up', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(tmpDir, 'profile-'));
+    helper.writeState({ instances: [{ port: 9222, pid: 4242, userDataDir }], targets: [] }, { path: statePath });
+    const killed = [];
+    // Alive (per the signals sent so far) through the whole SIGTERM wait —
+    // a fake, independently-advancing clock is what actually exhausts that
+    // wait's deadline, not a call-count budget on isAlive itself, which
+    // would be exhausted mid-loop before the SIGKILL re-check is ever
+    // reached. Dies only once SIGKILL has actually been sent.
+    let fakeNow = 0;
+    const result = await helper.shutdownInstance(9222, {
+      path: statePath,
+      killImpl: (pid, signal) => killed.push([pid, signal]),
+      isAlive: () => !killed.some(([, signal]) => signal === 'SIGKILL'),
+      readCmdline: () => `/fake/chrome --user-data-dir=${userDataDir}`,
+      rmSync: () => {},
+      wait: async () => { fakeNow += 100; },
+      now: () => fakeNow
+    });
+    assert.deepEqual(killed, [[4242, 'SIGTERM'], [4242, 'SIGKILL']]);
+    assert.deepEqual(result, { shutdown: true, signaled: true, reason: 'terminated' });
+  });
+
+  it('refuses to delete anything if the process is STILL alive after SIGKILL — a genuine failure, reported honestly', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(tmpDir, 'profile-'));
+    helper.writeState({ instances: [{ port: 9222, pid: 4242, userDataDir }], targets: [] }, { path: statePath });
+    const removed = [];
+    // A fake, independently-advancing clock drives BOTH deadline loops
+    // (SIGTERM's 5000ms, SIGKILL's 2000ms) to their ends without any real
+    // wall-clock wait — injecting only a no-op `wait` while leaving
+    // `now()` as the real `Date.now` would busy-spin for the full real
+    // 7 seconds, since the loop's exit condition reads the wall clock
+    // directly, not the injected `wait`.
+    let fakeNow = 0;
+    const result = await helper.shutdownInstance(9222, {
+      path: statePath,
+      killImpl: () => {},
+      isAlive: () => true, // never dies
+      readCmdline: () => `/fake/chrome --user-data-dir=${userDataDir}`,
+      rmSync: (p) => removed.push(p),
+      wait: async () => { fakeNow += 100; },
+      now: () => fakeNow
+    });
+    assert.deepEqual(result, { shutdown: false, signaled: true, reason: 'still-alive-after-sigkill' });
+    assert.deepEqual(removed, [], 'must not delete the profile dir out from under a still-live process');
+    assert.equal(helper.readState({ path: statePath }).instances.length, 1, 'record must be retained');
+  });
+
+  it('retries profile-dir removal rather than giving up on the first failure (verified live: an immediate rmSync can race Chrome helper processes still releasing files)', async () => {
     const userDataDir = fs.mkdtempSync(path.join(tmpDir, 'profile-'));
     helper.writeState({ instances: [{ port: 9222, pid: 1, userDataDir }], targets: [] }, { path: statePath });
     let attempts = 0;
@@ -446,8 +786,17 @@ describe('shutdownInstance', () => {
 
   it('does nothing destructive for a port with no tracked instance', async () => {
     helper.writeState({ instances: [], targets: [] }, { path: statePath });
-    await helper.shutdownInstance(9999, { path: statePath, killImpl: () => { throw new Error('should not be called'); } });
-    assert.deepEqual(helper.readState({ path: statePath }), { instances: [], targets: [] });
+    const result = await helper.shutdownInstance(9999, { path: statePath, killImpl: () => { throw new Error('should not be called'); } });
+    assert.deepEqual(result, { shutdown: true, signaled: false, reason: 'not-tracked' });
+    assert.deepEqual(helper.readState({ path: statePath }), { instances: [], targets: [], corrupt: false });
+  });
+
+  it('#B4 (A6819-W1D): refuses to act on a corrupt state file rather than guessing', async () => {
+    fs.writeFileSync(statePath, '{not json');
+    const result = await helper.shutdownInstance(9222, { path: statePath, killImpl: () => { throw new Error('should not be called'); } });
+    assert.equal(result.shutdown, false);
+    assert.equal(result.reason, 'state-corrupt');
+    assert.match(result.corruptReason, /invalid JSON/);
   });
 });
 
@@ -505,10 +854,9 @@ describe('main (CLI)', () => {
     assert.match(lines.err[0], /usage: shutdown/);
   });
 
-  it('a thrown error from a command is reported with its code and exits 1, never throwing out of main()', async () => {
+  it('close with no targetId prints usage and exits 2', async () => {
     const { streams, lines } = collect();
     const code = await helper.main(['close'], streams);
-    // No targetId positional -> usage exit, not a throw; assert the clean path instead.
     assert.equal(code, 2);
     assert.match(lines.err[0], /usage: close/);
   });

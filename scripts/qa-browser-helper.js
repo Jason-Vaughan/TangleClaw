@@ -19,7 +19,12 @@
  *    target with CDP's `Emulation.setDeviceMetricsOverride` +
  *    `Emulation.setTouchEmulationEnabled`, which changes what the PAGE
  *    observes (`window.innerWidth`, matchMedia, touch capability), not
- *    merely the outer window frame.
+ *    merely the outer window frame. A `--mobile` open creates a blank
+ *    target, applies emulation, and ONLY THEN navigates — a plain
+ *    `/json/new?<url>` navigates immediately, before this tool gets a
+ *    chance to set the override, so any load-time JS/CSS or server-side
+ *    UA sniffing would see desktop characteristics (Architect Ruling
+ *    A6819-W1D Finding B3).
  * 2. **Deterministic tab lifecycle, independent of any one process's
  *    liveness.** Every target this helper opens is recorded in a durable
  *    state file (path below) the moment the open succeeds, keyed by the
@@ -31,17 +36,27 @@
  *    through Chrome's own HTTP debugging endpoint
  *    (`GET /json/close/<targetId>`) — which needs no live WebSocket, no
  *    live launching process, and no live CLI session: only the Chrome
- *    process itself still listening on the tracked port.
+ *    process itself still listening on the tracked port. A close that
+ *    cannot be confirmed (Chrome's response failed, and an independent
+ *    `/json/list` check cannot confirm the target is actually gone) is
+ *    reported as ambiguous and its record is RETAINED, not dropped
+ *    (Finding B1) — dropping an unconfirmed record would let a genuinely
+ *    still-open tab silently fall outside Rule #535 the same way the
+ *    original extension-disconnect incident did.
  *
  * ## State file
  *
  * `QA_BROWSER_HELPER_STATE` (default: `<os.tmpdir()>/tc-qa-browser-helper-state.json`)
  * — a fixed, well-known path, deliberately NOT a fresh temp file per run:
  * `cleanup` must find what an EARLIER, possibly-dead run opened. Shape:
- * `{ instances: [{ port, pid, startedAt, headless }], targets: [{ port,
- * targetId, label, mobile, createdAt }] }`. Closing a target removes it;
- * closing an instance's last target does not remove the instance record —
- * `shutdown` (which kills the Chrome process) does.
+ * `{ instances: [{ port, pid, startedAt, headless, userDataDir }], targets:
+ * [{ port, targetId, label, mobile, createdAt }] }`. A missing file reads as
+ * a legitimate empty first-run state; a PRESENT-but-corrupt or wrong-shaped
+ * file is quarantined (renamed to `<path>.corrupt-<timestamp>`, never
+ * silently read as empty) and every read reports `corrupt: true` so
+ * `cleanup`/`shutdown` refuse to report false success (Finding B4). Closing
+ * a target removes it; closing an instance's last target does not remove
+ * the instance record — `shutdown` (which kills the Chrome process) does.
  *
  * ## CLI
  *
@@ -61,7 +76,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 
 /** The exact viewport #3761's own comment names: a real 375×812 mobile device, 2x density. */
 const MOBILE_VIEWPORT = Object.freeze({
@@ -83,31 +98,67 @@ function statePath() {
 }
 
 /**
- * Read the state file. A missing or unparseable file reads as empty — this
- * tool tracks only what it itself wrote, and a corrupt file must never
- * crash `cleanup`, the one command most likely to run after something else
- * already went wrong.
- * @param {{path?: string}} [io]
- * @returns {{instances: object[], targets: object[]}}
+ * Move a state file found to be corrupt aside rather than overwriting or
+ * deleting it, so the operator can inspect what was actually on disk
+ * (Architect Ruling A6819-W1D Finding B4) — best-effort: if the rename
+ * itself fails, the caller still learns `corrupt: true` from {@link readState}.
+ * @param {string} file
+ * @param {{renameSync?: typeof fs.renameSync}} [io]
+ * @returns {void}
+ */
+function _quarantineCorruptState(file, io = {}) {
+  const rename = io.renameSync || fs.renameSync;
+  try {
+    rename(file, `${file}.corrupt-${Date.now()}`);
+  } catch {
+    // Best-effort: readState() below still reports corrupt:true regardless.
+  }
+}
+
+/**
+ * Read the state file. A genuinely MISSING file reads as a legitimate empty
+ * first-run state (`corrupt: false`). A file that EXISTS but cannot be
+ * parsed as `{instances: [], targets: []}` — invalid JSON, the wrong
+ * top-level shape, or an unreadable (e.g. permission-denied) file — is
+ * quarantined and reported `corrupt: true`, never silently treated as
+ * empty: a caller (especially `cleanup`) that cannot tell "nothing was ever
+ * tracked" apart from "the record of what was tracked was lost" could
+ * report false success while real, untracked Chrome processes/targets are
+ * still running (Architect Ruling A6819-W1D Finding B4).
+ * @param {{path?: string, renameSync?: typeof fs.renameSync}} [io]
+ * @returns {{instances: object[], targets: object[], corrupt: boolean, corruptReason?: string}}
  */
 function readState(io = {}) {
   const file = io.path || statePath();
+  let raw;
   try {
-    const raw = fs.readFileSync(file, 'utf8');
-    const parsed = JSON.parse(raw);
-    return {
-      instances: Array.isArray(parsed.instances) ? parsed.instances : [],
-      targets: Array.isArray(parsed.targets) ? parsed.targets : []
-    };
-  } catch {
-    return { instances: [], targets: [] };
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return { instances: [], targets: [], corrupt: false };
+    return { instances: [], targets: [], corrupt: true, corruptReason: err.message };
   }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    _quarantineCorruptState(file, io);
+    return { instances: [], targets: [], corrupt: true, corruptReason: `invalid JSON: ${err.message}` };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+    || !Array.isArray(parsed.instances) || !Array.isArray(parsed.targets)) {
+    _quarantineCorruptState(file, io);
+    return { instances: [], targets: [], corrupt: true, corruptReason: 'unexpected shape' };
+  }
+  return { instances: parsed.instances, targets: parsed.targets, corrupt: false };
 }
 
 /**
  * Write the state file, atomically (write to a sibling temp file, then
  * rename) so a process killed mid-write never leaves a half-written,
  * unparseable state file for the next `cleanup` to silently treat as empty.
+ * Writes only the `instances`/`targets` fields — never a stray `corrupt`/
+ * `corruptReason` a caller's `state` object may still be carrying from a
+ * {@link readState} call, so a self-healing write never re-taints the file.
  * @param {{instances: object[], targets: object[]}} state
  * @param {{path?: string}} [io]
  * @returns {void}
@@ -115,7 +166,7 @@ function readState(io = {}) {
 function writeState(state, io = {}) {
   const file = io.path || statePath();
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify({ instances: state.instances, targets: state.targets }, null, 2));
   fs.renameSync(tmp, file);
 }
 
@@ -170,6 +221,50 @@ function _which(name) {
     }
   }
   return null;
+}
+
+/**
+ * Whether `pid` currently names a live process — `kill(pid, 0)` signals
+ * nothing, it only probes. Shared by every function here that needs to
+ * reason about a tracked process's liveness, so they agree on one notion
+ * of "alive."
+ * @param {number} pid
+ * @returns {boolean}
+ */
+function _isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Read a live process's command line, portably, for identity confirmation
+ * before signaling a PID this tool only knows from a possibly-stale state
+ * file — a PID is reused by the OS once its original holder has been
+ * reaped, so "this PID is alive" is not evidence it is still OUR Chrome
+ * (Architect Ruling A6819-W1D Finding B2). Returns `null` when the command
+ * line cannot be determined (process gone, permission denied, the lookup
+ * mechanism itself failed) — callers must treat `null` as "unprovable," not
+ * as "confirmed not ours."
+ * @param {number} pid
+ * @param {{platform?: string, readFile?: typeof fs.readFileSync, execFileSync?: typeof execFileSync}} [io]
+ * @returns {string|null}
+ */
+function _readCmdline(pid, io = {}) {
+  try {
+    const platform = io.platform || os.platform();
+    if (platform === 'linux') {
+      const readFile = io.readFile || fs.readFileSync;
+      return readFile(`/proc/${pid}/cmdline`, 'utf8').split('\0').join(' ');
+    }
+    const execFile = io.execFileSync || execFileSync;
+    return execFile('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -283,10 +378,83 @@ async function launchChrome(opts = {}, io = {}) {
 }
 
 /**
+ * Wait for one CDP event on `conn` (e.g. `Page.loadEventFired`), bounded by
+ * `timeoutMs` — registers the waiter BEFORE the caller sends the command
+ * that triggers the event, so a fast event firing between two `await`s can
+ * never be missed.
+ * @param {{waitForEvent: (method: string, timeoutMs?: number) => Promise<object>}} conn
+ * @param {string} method
+ * @param {number} [timeoutMs]
+ * @returns {Promise<object>}
+ */
+function _waitForEvent(conn, method, timeoutMs = 10000) {
+  return conn.waitForEvent(method, timeoutMs);
+}
+
+/**
+ * Run the exact bounded probe #3761's mobile emulation is meant to satisfy:
+ * read `window.innerWidth/innerHeight/devicePixelRatio`, touch capability,
+ * and the `(max-width: 390px)` media query back from the live page, and
+ * throw if any disagree with {@link MOBILE_VIEWPORT} — so a load-order
+ * regression (emulation applied but not actually in effect on the loaded
+ * page) fails loudly instead of silently shipping a desktop-shaped
+ * "mobile" check (Architect Ruling A6819-W1D Finding B3).
+ * @param {{send: (method: string, params?: object) => Promise<object>}} conn
+ * @param {{probeTimeoutMs?: number, setTimeoutImpl?: typeof setTimeout, clearTimeoutImpl?: typeof clearTimeout}} [options]
+ * @returns {Promise<void>}
+ * @throws {Error} `QA_BROWSER_HELPER_EMULATION_MISMATCH` / `QA_BROWSER_HELPER_PROBE_TIMEOUT`
+ */
+async function _assertMobileViewport(conn, options = {}) {
+  const timeoutMs = options.probeTimeoutMs ?? 5000;
+  const setTimeoutImpl = options.setTimeoutImpl || setTimeout;
+  const clearTimeoutImpl = options.clearTimeoutImpl || clearTimeout;
+  const expression = 'JSON.stringify({w: window.innerWidth, h: window.innerHeight, '
+    + 'dpr: window.devicePixelRatio, touch: ("ontouchstart" in window), '
+    + 'mq: window.matchMedia("(max-width: 390px)").matches})';
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeoutImpl(() => {
+      const err = new Error(`Mobile-viewport probe did not answer within ${timeoutMs}ms`);
+      err.code = 'QA_BROWSER_HELPER_PROBE_TIMEOUT';
+      reject(err);
+    }, timeoutMs);
+  });
+  let evalResult;
+  try {
+    evalResult = await Promise.race([conn.send('Runtime.evaluate', { expression, returnByValue: false }), timeoutPromise]);
+  } finally {
+    clearTimeoutImpl(timer);
+  }
+  const actual = JSON.parse(evalResult.result.value);
+  const expected = {
+    w: MOBILE_VIEWPORT.width, h: MOBILE_VIEWPORT.height, dpr: MOBILE_VIEWPORT.deviceScaleFactor,
+    touch: true, mq: true
+  };
+  const mismatches = Object.keys(expected).filter((k) => actual[k] !== expected[k]);
+  if (mismatches.length > 0) {
+    const err = new Error(
+      `Mobile emulation did not take effect on the loaded page: expected ${JSON.stringify(expected)}, `
+      + `got ${JSON.stringify(actual)} (mismatched: ${mismatches.join(', ')})`
+    );
+    err.code = 'QA_BROWSER_HELPER_EMULATION_MISMATCH';
+    throw err;
+  }
+}
+
+/**
  * Open a new target (tab) at `url` on an already-launched Chrome instance,
  * optionally applying the genuine mobile-device emulation #3761 asks for,
  * and record it in the state file BEFORE returning — so even a caller that
  * crashes on its very next line has already left this target cleanable.
+ *
+ * For `mobile: true`, the target is created BLANK (`about:blank`) first,
+ * emulation is applied, and only then does `Page.navigate` send it to the
+ * real `url` — a plain `/json/new?<url>` navigates immediately, before any
+ * override can be set, so load-time JS/CSS and any server-side UA sniffing
+ * would see desktop characteristics even though a LATER read (after the
+ * override) correctly reports mobile values (Architect Ruling A6819-W1D
+ * Finding B3). A bounded probe confirms the loaded page actually observes
+ * the mobile viewport before this returns.
  * @param {number} port - The Chrome instance's debugging port
  * @param {string} url
  * @param {{mobile?: boolean, label?: string}} [opts]
@@ -295,7 +463,11 @@ async function launchChrome(opts = {}, io = {}) {
  */
 async function openTarget(port, url, opts = {}, io = {}) {
   const fetchImpl = io.fetchImpl || fetch;
-  const res = await fetchImpl(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' });
+  const mobile = Boolean(opts.mobile);
+  const createUrl = mobile
+    ? `http://127.0.0.1:${port}/json/new?about:blank`
+    : `http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`;
+  const res = await fetchImpl(createUrl, { method: 'PUT' });
   if (!res.ok) {
     const err = new Error(`Chrome refused to open a new target (HTTP ${res.status})`);
     err.code = 'QA_BROWSER_HELPER_OPEN_FAILED';
@@ -304,17 +476,27 @@ async function openTarget(port, url, opts = {}, io = {}) {
   const target = await res.json();
   const state = readState(io);
   state.targets.push({
-    port, targetId: target.id, label: opts.label || null, mobile: Boolean(opts.mobile), createdAt: new Date().toISOString()
+    port, targetId: target.id, label: opts.label || null, mobile, createdAt: new Date().toISOString()
   });
   writeState(state, io);
-  // Deliberately NOT applying emulation here and disconnecting: verified
-  // live that `Emulation.setDeviceMetricsOverride` resets the moment the
-  // CDP connection that set it closes — a one-shot CLI process cannot hold
-  // a connection open between invocations, so emulation for a `mobile`
-  // target is instead (re-)applied by each later action that needs it
-  // (`screenshotTarget`, `evaluateOnTarget`), on its OWN connection,
-  // immediately before doing its real work. This call only records the
-  // intent (`mobile: true`) in the state file for those later actions to see.
+
+  if (mobile) {
+    const conn = await connectTarget(target.webSocketDebuggerUrl, io);
+    try {
+      await applyMobileEmulation(conn, io);
+      await conn.send('Page.enable');
+      const loaded = _waitForEvent(conn, 'Page.loadEventFired', io.loadTimeoutMs || 15000);
+      await conn.send('Page.navigate', { url });
+      await loaded;
+      await _assertMobileViewport(conn, {
+        probeTimeoutMs: io.probeTimeoutMs,
+        setTimeoutImpl: io.setTimeoutImpl,
+        clearTimeoutImpl: io.clearTimeoutImpl
+      });
+    } finally {
+      conn.close();
+    }
+  }
   return { targetId: target.id, webSocketDebuggerUrl: target.webSocketDebuggerUrl };
 }
 
@@ -356,16 +538,21 @@ async function connectForAction(targetId, io = {}) {
  * Open a CDP connection to one target's own WebSocket debugger URL, with a
  * `send(method, params)` that correlates CDP's `id` field itself — CDP is a
  * single shared connection carrying many concurrent request/response pairs
- * keyed by that id, not a one-request-per-socket protocol.
+ * keyed by that id, not a one-request-per-socket protocol — and a
+ * `waitForEvent(method, timeoutMs)` for CDP's `id`-less push EVENTS (like
+ * `Page.loadEventFired`), which `send`'s id-keyed correlation cannot see.
  * @param {string} webSocketDebuggerUrl
- * @param {{wsFactory?: (url: string) => WebSocket}} [io] - Test seam
- * @returns {Promise<{send: (method: string, params?: object) => Promise<object>, close: () => void}>}
+ * @param {{wsFactory?: (url: string) => WebSocket, setTimeoutImpl?: typeof setTimeout, clearTimeoutImpl?: typeof clearTimeout}} [io] - Test seams
+ * @returns {Promise<{send: (method: string, params?: object) => Promise<object>, waitForEvent: (method: string, timeoutMs?: number) => Promise<object>, close: () => void}>}
  */
 function connectTarget(webSocketDebuggerUrl, io = {}) {
   const wsFactory = io.wsFactory || ((url) => new WebSocket(url));
+  const setTimeoutImpl = io.setTimeoutImpl || setTimeout;
+  const clearTimeoutImpl = io.clearTimeoutImpl || clearTimeout;
   return new Promise((resolve, reject) => {
     const ws = wsFactory(webSocketDebuggerUrl);
     const pending = new Map();
+    const eventWaiters = new Map();
     let nextId = 1;
     ws.addEventListener('open', () => {
       resolve({
@@ -376,6 +563,24 @@ function connectTarget(webSocketDebuggerUrl, io = {}) {
             ws.send(JSON.stringify({ id, method, params }));
           });
         },
+        waitForEvent(method, timeoutMs = 10000) {
+          return new Promise((res, rej) => {
+            const entry = { res: null };
+            const timer = setTimeoutImpl(() => {
+              const arr = eventWaiters.get(method);
+              if (arr) {
+                const idx = arr.indexOf(entry);
+                if (idx !== -1) arr.splice(idx, 1);
+              }
+              const err = new Error(`Timed out waiting for CDP event ${method}`);
+              err.code = 'QA_BROWSER_HELPER_EVENT_TIMEOUT';
+              rej(err);
+            }, timeoutMs);
+            entry.res = (params) => { clearTimeoutImpl(timer); res(params); };
+            if (!eventWaiters.has(method)) eventWaiters.set(method, []);
+            eventWaiters.get(method).push(entry);
+          });
+        },
         close() {
           try { ws.close(); } catch { /* already closing */ }
         }
@@ -384,7 +589,15 @@ function connectTarget(webSocketDebuggerUrl, io = {}) {
     ws.addEventListener('message', (event) => {
       let msg;
       try { msg = JSON.parse(event.data); } catch { return; }
-      if (msg.id === undefined || !pending.has(msg.id)) return;
+      if (msg.id === undefined) {
+        if (msg.method && eventWaiters.has(msg.method)) {
+          const waiters = eventWaiters.get(msg.method);
+          eventWaiters.delete(msg.method);
+          for (const w of waiters) w.res(msg.params);
+        }
+        return;
+      }
+      if (!pending.has(msg.id)) return;
       const { res, rej } = pending.get(msg.id);
       pending.delete(msg.id);
       if (msg.error) rej(new Error(`CDP error ${msg.error.code}: ${msg.error.message}`));
@@ -460,98 +673,198 @@ async function listTargets(io = {}) {
  * Close one tracked target via Chrome's own HTTP debugging endpoint —
  * `GET /json/close/<id>` needs no live WebSocket and no live launching
  * process, only the Chrome instance itself still listening on the tracked
- * port. Removes it from the state file whether or not Chrome still had it
- * open (a target already gone is not an error here — closing it is still
- * the correct outcome).
+ * port.
+ *
+ * A fetch exception or a non-2xx close response is NOT proof the target is
+ * gone — it could be a transient failure while the target is still open —
+ * so neither is treated as confirmation (Architect Ruling A6819-W1D
+ * Finding B1). When Chrome's close response itself isn't a clean success,
+ * this independently checks `/json/list` on that port: target absent there
+ * confirms it really is gone (remove the record); target still present, or
+ * the whole port unreachable with the owning instance's PID confirmed
+ * alive or unprovable, is AMBIGUOUS — the record is RETAINED and the result
+ * reports `ambiguous: true` so a caller (notably `cleanup`) can retry or
+ * surface a real failure instead of silently losing track of a tab that
+ * may still be open.
  * @param {string} targetId
  * @param {{io?: object}} [io]
- * @returns {Promise<{closed: boolean, alreadyGone: boolean}>}
+ * @returns {Promise<{closed: boolean, alreadyGone: boolean, ambiguous: boolean}>}
  */
 async function closeTarget(targetId, io = {}) {
   const state = readState(io);
   const idx = state.targets.findIndex((t) => t.targetId === targetId);
-  if (idx === -1) return { closed: false, alreadyGone: true };
+  if (idx === -1) return { closed: false, alreadyGone: true, ambiguous: false };
   const { port } = state.targets[idx];
   const fetchImpl = io.fetchImpl || fetch;
-  let alreadyGone = false;
+  const isAlive = io.isAlive || _isAlive;
+
+  let closeOk = false;
   try {
     const res = await fetchImpl(`http://127.0.0.1:${port}/json/close/${targetId}`);
-    alreadyGone = !res.ok;
+    closeOk = res.ok;
   } catch {
-    // Chrome on that port is unreachable — the target is gone either way
-    // (the whole instance is), so this still counts as closed, not an error.
-    alreadyGone = true;
+    closeOk = false;
   }
-  state.targets.splice(idx, 1);
-  writeState(state, io);
-  return { closed: true, alreadyGone };
+  if (closeOk) {
+    state.targets.splice(idx, 1);
+    writeState(state, io);
+    return { closed: true, alreadyGone: false, ambiguous: false };
+  }
+
+  // Close did not cleanly succeed — independently check whether the target
+  // is actually gone before touching the record either way.
+  let listSaysAbsent = null; // true | false | null (list itself unreachable)
+  try {
+    const res = await fetchImpl(`http://127.0.0.1:${port}/json/list`);
+    const targets = await res.json();
+    listSaysAbsent = !targets.some((t) => t.id === targetId);
+  } catch {
+    listSaysAbsent = null;
+  }
+
+  if (listSaysAbsent === true) {
+    state.targets.splice(idx, 1);
+    writeState(state, io);
+    return { closed: true, alreadyGone: true, ambiguous: false };
+  }
+
+  if (listSaysAbsent === null) {
+    // The whole port is unreachable. If the owning instance's PID is
+    // confirmed dead, the instance (and everything on it) is genuinely
+    // gone — safe to drop. Otherwise this is unprovable: retain the record.
+    const instance = state.instances.find((i) => i.port === port);
+    if (instance && !isAlive(instance.pid)) {
+      state.targets.splice(idx, 1);
+      writeState(state, io);
+      return { closed: true, alreadyGone: true, ambiguous: false };
+    }
+  }
+
+  // listSaysAbsent === false (target still present), or the port is
+  // unreachable with no way to confirm the owning process is dead: retain.
+  return { closed: false, alreadyGone: false, ambiguous: true };
 }
 
 /**
  * Rule #535 cleanup: close EVERY tracked target, regardless of which
  * process opened it or whether that process is still alive — the one
  * command #3761 exists to make trustworthy after a `claude-in-chrome`
- * extension disconnect. Never throws on an individual target's failure
- * (an unreachable port, an already-closed target): each is reported in the
- * result, and cleanup continues through the rest of the list.
+ * extension disconnect. Never throws on an individual target's failure: an
+ * ambiguous close (see {@link closeTarget}) is reported, not silently
+ * dropped, and cleanup continues through the rest of the list. A corrupt
+ * state file (Finding B4) is reported rather than silently treated as
+ * "nothing to clean."
  * @param {{io?: object}} [io]
- * @returns {Promise<{closed: string[], alreadyGone: string[]}>}
+ * @returns {Promise<{closed: string[], alreadyGone: string[], ambiguous: string[], corrupt: boolean, corruptReason?: string}>}
  */
 async function cleanupAllTargets(io = {}) {
   const state = readState(io);
+  if (state.corrupt) {
+    return { closed: [], alreadyGone: [], ambiguous: [], corrupt: true, corruptReason: state.corruptReason };
+  }
   const closed = [];
   const alreadyGone = [];
+  const ambiguous = [];
   for (const t of [...state.targets]) {
     const result = await closeTarget(t.targetId, io);
-    (result.alreadyGone ? alreadyGone : closed).push(t.targetId);
+    if (result.ambiguous) ambiguous.push(t.targetId);
+    else if (result.alreadyGone) alreadyGone.push(t.targetId);
+    else closed.push(t.targetId);
   }
-  return { closed, alreadyGone };
+  return { closed, alreadyGone, ambiguous, corrupt: false };
 }
 
 /**
- * Kill a tracked Chrome instance outright (SIGTERM, then SIGKILL after a
- * grace period if it is still alive) and drop every target/instance record
- * for that port from the state file — the targets are gone with the
- * process, not merely orphaned.
+ * Kill a tracked Chrome instance outright and drop its instance/target
+ * records from the state file — but only once its identity is confirmed,
+ * and only once it is confirmed dead.
+ *
+ * A PID recorded in the state file can be reused by the OS once its
+ * original holder exits, so "the PID is alive" is not evidence it is still
+ * OUR Chrome (Architect Ruling A6819-W1D Finding B2). Before signaling:
+ * if the PID is already dead, nothing needs signaling. If alive, its
+ * command line must contain the launch's own unique `userDataDir` before
+ * this sends anything — an unreadable command line ("unprovable") refuses
+ * to signal AND refuses to delete anything, keeping the record for a later
+ * retry; a readable command line that does NOT match means a different,
+ * unrelated process now holds that PID (our Chrome already exited on its
+ * own) — safe to clean up, but that unrelated process is never signaled.
+ * Only a CONFIRMED-identity process is actually signaled: SIGTERM, a
+ * bounded wait, then (re-confirming identity, in case something else took
+ * the PID in the gap) SIGKILL, another bounded wait. If it is still alive
+ * after that, this refuses to delete its profile directory or drop its
+ * record out from under a still-running process, and reports failure.
  * @param {number} port
- * @param {{io?: object, killImpl?: (pid: number, signal: string) => void}} [io]
- * @returns {Promise<void>}
+ * @param {{io?: object, killImpl?: (pid: number, signal: string) => void, isAlive?: (pid: number) => boolean, readCmdline?: (pid: number) => (string|null), rmSync?: typeof fs.rmSync, wait?: (ms: number) => Promise<void>, now?: () => number}} [io]
+ * @returns {Promise<{shutdown: boolean, signaled: boolean, reason: string, corruptReason?: string}>}
  */
 async function shutdownInstance(port, io = {}) {
   const state = readState(io);
+  if (state.corrupt) {
+    return { shutdown: false, signaled: false, reason: 'state-corrupt', corruptReason: state.corruptReason };
+  }
   const instance = state.instances.find((i) => i.port === port);
   const killImpl = io.killImpl || ((pid, signal) => process.kill(pid, signal));
-  const isAlive = io.isAlive || ((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+  const isAlive = io.isAlive || _isAlive;
+  const readCmdline = io.readCmdline || ((pid) => _readCmdline(pid, io));
   const rm = io.rmSync || fs.rmSync;
   const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-  if (instance) {
-    try {
-      killImpl(instance.pid, 'SIGTERM');
-    } catch {
-      // Already gone — nothing more to signal.
+  const now = io.now || (() => Date.now());
+
+  if (!instance) {
+    state.instances = state.instances.filter((i) => i.port !== port);
+    state.targets = state.targets.filter((t) => t.port !== port);
+    writeState(state, io);
+    return { shutdown: true, signaled: false, reason: 'not-tracked' };
+  }
+
+  let reason;
+  if (!isAlive(instance.pid)) {
+    reason = 'already-dead';
+  } else {
+    const cmdline = readCmdline(instance.pid);
+    if (cmdline === null) {
+      return { shutdown: false, signaled: false, reason: 'identity-unprovable' };
     }
-    // Verified live: Chrome's own renderer/GPU/network helper processes can
-    // still hold files open for a moment after the MAIN process has
-    // received SIGTERM and the OS already reports it gone — an immediate
-    // `rmSync` left a real leftover profile directory in testing. Poll for
-    // the main process to actually exit (bounded), then retry the removal
-    // a few times, rather than removing once and swallowing the failure.
-    const deadline = Date.now() + 5000;
-    while (isAlive(instance.pid) && Date.now() < deadline) await wait(100);
-    if (instance.userDataDir) {
-      for (let attempt = 0; attempt < 5; attempt++) {
-        try {
-          rm(instance.userDataDir, { recursive: true, force: true });
-          break;
-        } catch {
-          await wait(200);
+    if (!instance.userDataDir || !cmdline.includes(instance.userDataDir)) {
+      // A different process now holds this PID -- our Chrome already
+      // exited on its own. Never signal the current holder.
+      reason = 'pid-reused';
+    } else {
+      try { killImpl(instance.pid, 'SIGTERM'); } catch { /* raced to exit on its own */ }
+      const termDeadline = now() + 5000;
+      while (isAlive(instance.pid) && now() < termDeadline) await wait(100);
+      if (isAlive(instance.pid)) {
+        const cmdlineNow = readCmdline(instance.pid);
+        if (cmdlineNow !== null && cmdlineNow.includes(instance.userDataDir)) {
+          try { killImpl(instance.pid, 'SIGKILL'); } catch { /* raced to exit on its own */ }
+          const killDeadline = now() + 2000;
+          while (isAlive(instance.pid) && now() < killDeadline) await wait(100);
         }
+      }
+      if (isAlive(instance.pid)) {
+        return { shutdown: false, signaled: true, reason: 'still-alive-after-sigkill' };
+      }
+      reason = 'terminated';
+    }
+  }
+
+  // Confirmed dead (originally, after our own signals, or PID reuse implying
+  // our process already exited) -- safe to clean up.
+  if (instance.userDataDir) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        rm(instance.userDataDir, { recursive: true, force: true });
+        break;
+      } catch {
+        await wait(200);
       }
     }
   }
   state.instances = state.instances.filter((i) => i.port !== port);
   state.targets = state.targets.filter((t) => t.port !== port);
   writeState(state, io);
+  return { shutdown: true, signaled: reason === 'terminated', reason };
 }
 
 /**
@@ -630,19 +943,19 @@ async function main(argv, streams = {}) {
         if (!targetId) { err.write('usage: close <targetId>\n'); return 2; }
         const result = await closeTarget(targetId);
         out.write(`${JSON.stringify(result)}\n`);
-        return 0;
+        return result.ambiguous ? 1 : 0;
       }
       case 'cleanup': {
         const result = await cleanupAllTargets();
         out.write(`${JSON.stringify(result)}\n`);
-        return 0;
+        return (result.corrupt || result.ambiguous.length > 0) ? 1 : 0;
       }
       case 'shutdown': {
         const port = flags.port ? Number(flags.port) : null;
         if (!port) { err.write('usage: shutdown --port <n>\n'); return 2; }
-        await shutdownInstance(port);
-        out.write('shutdown complete\n');
-        return 0;
+        const result = await shutdownInstance(port);
+        out.write(`${JSON.stringify(result)}\n`);
+        return result.shutdown ? 0 : 1;
       }
       default:
         err.write('usage: qa-browser-helper.js <launch|open|screenshot|list|close|cleanup|shutdown> [...]\n');
