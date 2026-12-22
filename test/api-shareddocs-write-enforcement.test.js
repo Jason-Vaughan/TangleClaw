@@ -310,9 +310,24 @@ describe('#1626 shared-docs and groups writes', () => {
     });
   });
 
-  describe('the Project Master writes nothing', () => {
-    it('every member write is refused as read-only', async () => {
-      for (const r of memberWrites()) {
+  describe('the Project Master writes nothing WITHOUT its fleet-provisioning grant (#3738 Part 2 narrowed this)', () => {
+    // #3738 Part 2: Admin-PM's fleet-provisioning grant now admits Master to
+    // a NAMED subset of these writes (group-create, group-update,
+    // group-member-add/remove, shared-doc-create, group-sync) — but only
+    // with a valid grant (enabled + token + current generation), none of
+    // which this describe block's `MASTER_HEADERS` (a live Master, no
+    // grant at all) presents. Those named routes now refuse with
+    // `MASTER_API_TOKEN_DISABLED` (the grant's own admission check, reached
+    // before the route's body is ever looked at) instead of the generic
+    // `SHARED_DOCS_READ_ONLY`/`OPERATOR_ONLY` every route refused before
+    // #3738 existed. Every route #3738 did NOT touch — document lock/
+    // unlock/notify, and the Hard Exclusions (editing/deleting a shared doc,
+    // deleting a group) — still refuses exactly as before: the Project
+    // Master truly writes nothing there, grant or no grant.
+    it('every member write #3738 did not touch is still refused as read-only', async () => {
+      const untouched = memberWrites().filter((r) => !(r.method === 'POST' && (r.path === '/api/shared-docs' || r.path.endsWith('/sync'))));
+      assert.ok(untouched.length > 0);
+      for (const r of untouched) {
         const res = await send(server, r.method, r.path, r.body, MASTER_HEADERS);
         assert.equal(res.status, 403, `${r.method} ${r.path}`);
         assert.equal(res.data.code, 'SHARED_DOCS_READ_ONLY', `${r.method} ${r.path}`);
@@ -320,12 +335,44 @@ describe('#1626 shared-docs and groups writes', () => {
       assert.equal(store.documentLocks.check(docA.id), null, 'nothing was locked');
     });
 
-    it('every operator-only write is refused as operator-only', async () => {
+    it('shared-doc-create and group-sync are grant-gated now, not SHARED_DOCS_READ_ONLY -- refused for the MISSING grant, and write nothing', async () => {
       const before = snapshot();
-      for (const r of operatorWrites()) {
+      const grantGated = memberWrites().filter((r) => r.method === 'POST' && (r.path === '/api/shared-docs' || r.path.endsWith('/sync')));
+      assert.equal(grantGated.length, 2, 'expected exactly shared-doc-create and group-sync');
+      for (const r of grantGated) {
+        const res = await send(server, r.method, r.path, r.body, MASTER_HEADERS);
+        assert.equal(res.status, 403, `${r.method} ${r.path}`);
+        assert.equal(res.data.code, 'MASTER_API_TOKEN_DISABLED', `${r.method} ${r.path}`);
+      }
+      assert.deepEqual(snapshot(), before, 'a refused write changes nothing');
+    });
+
+    it('every operator-only write that is a Hard Exclusion (never Master, grant or no grant) is still refused as operator-only', async () => {
+      const before = snapshot();
+      const hardExclusion = operatorWrites().filter((r) =>
+        (r.method === 'PUT' && r.path.startsWith('/api/shared-docs/'))
+        || (r.method === 'DELETE' && r.path.startsWith('/api/shared-docs/'))
+        || (r.method === 'DELETE' && r.path === `/api/groups/${groupA.id}`));
+      assert.equal(hardExclusion.length, 3, 'expected exactly PUT/DELETE shared-doc and DELETE group');
+      for (const r of hardExclusion) {
         const res = await send(server, r.method, r.path, r.body, MASTER_HEADERS);
         assert.equal(res.status, 403, `${r.method} ${r.path}`);
         assert.equal(res.data.code, 'OPERATOR_ONLY', `${r.method} ${r.path}`);
+      }
+      assert.deepEqual(snapshot(), before, 'a refused write changes nothing');
+    });
+
+    it('group-create/update/member-add/member-remove are grant-gated now, not OPERATOR_ONLY -- refused for the MISSING grant, and write nothing', async () => {
+      const before = snapshot();
+      const grantGated = operatorWrites().filter((r) =>
+        !((r.method === 'PUT' && r.path.startsWith('/api/shared-docs/'))
+          || (r.method === 'DELETE' && r.path.startsWith('/api/shared-docs/'))
+          || (r.method === 'DELETE' && r.path === `/api/groups/${groupA.id}`)));
+      assert.equal(grantGated.length, 4, 'expected exactly group-create/update/member-add/member-remove');
+      for (const r of grantGated) {
+        const res = await send(server, r.method, r.path, r.body, MASTER_HEADERS);
+        assert.equal(res.status, 403, `${r.method} ${r.path}`);
+        assert.equal(res.data.code, 'MASTER_API_TOKEN_DISABLED', `${r.method} ${r.path}`);
       }
       assert.deepEqual(snapshot(), before, 'a refused write changes nothing');
     });

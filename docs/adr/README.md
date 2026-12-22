@@ -32,6 +32,7 @@ index exists only so a reader can find the right one; it does not restate the fu
 | [0024](0024-roadmap-release-grouping.md) | Release Versions group one or more Trains, superseding one-train-one-release | Accepted; amended |
 | [0025](0025-codex-cold-start-wake-and-pane-refusal.md) | Codex cold-start wake and pane refusal | Accepted |
 | [0026](0026-native-conversation-layer-and-open-hood-contract.md) | Native Conversation Layer over Persistent Harness Sessions and the "Open Hood" Non-Interference Contract | Ratified; amends ADR 0008 Decision 6 |
+| [0027](0027-remote-browser-qa-loopback-and-operator-host-boundary.md) | Remote Browser QA — Client-Host-Relative Loopback Boundary and `operatorHost`-Aware Defaults | Proposed — pending Architect ratification and Operator approval |
 
 ## Adding an ADR
 

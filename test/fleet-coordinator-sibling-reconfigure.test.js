@@ -27,7 +27,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { setLevel } = require('../lib/logger');
+const { setLevel, setConsoleStream } = require('../lib/logger');
 
 setLevel('error');
 
@@ -87,6 +87,28 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455, Arc
     }, operatorHeaders(server));
     assert.equal(res.status, 201, JSON.stringify(res.data));
     return res.data.assignment.assignmentId;
+  }
+
+  /**
+   * Run `fn`, capturing every INFO-level server log line emitted while it
+   * runs, and return the one line containing "Governed sibling reconfigure"
+   * — the #3455/#3504 audit trail. Throws if none was emitted.
+   * @param {() => Promise<void>} fn
+   * @returns {Promise<string>}
+   */
+  async function captureAuditLogLine(fn) {
+    const lines = [];
+    setLevel('info');
+    setConsoleStream({ write: (line) => lines.push(line) });
+    try {
+      await fn();
+    } finally {
+      setConsoleStream(null);
+      setLevel('error');
+    }
+    const match = lines.find((l) => l.includes('Governed sibling reconfigure'));
+    assert.ok(match, `no sibling-reconfigure audit line was emitted; captured: ${JSON.stringify(lines)}`);
+    return match;
   }
 
   describe('verified Fleet Coordinator (#3335), narrowed at this route', () => {
@@ -263,6 +285,66 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455, Arc
 
       assert.equal(res.status, 403);
       assert.equal(res.data.code, 'OTHER_PROJECT');
+    });
+  });
+
+  describe('#3504 — audit trail distinguishes verified actor class and includes effort', () => {
+    it('a Fleet-Coordinator-only caller is recorded as verifiedFleetCoordinator=true, verifiedDelegatedLifecycle=false, "by a Fleet Coordinator"', async () => {
+      const pm = makeProject('TC-Reconf14-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const target = makeProject('TC-Reconf14-Lane', 'claude');
+      store.projectConfig.save(target.path, { ...store.projectConfig.load(target.path), effort: 'low' });
+
+      const line = await captureAuditLogLine(async () => {
+        const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+          { effort: 'high' }, pmBind.headers);
+        assert.equal(res.status, 200, JSON.stringify(res.data));
+      });
+
+      assert.ok(line.includes('by a Fleet Coordinator'), `message should name the Fleet Coordinator class: ${line}`);
+      assert.ok(!line.includes('by a session with delegated lifecycle authority'), `message should not name the delegate class: ${line}`);
+      assert.ok(line.includes('verifiedFleetCoordinator=true'), `missing verifiedFleetCoordinator=true: ${line}`);
+      assert.ok(line.includes('verifiedDelegatedLifecycle=false'), `missing verifiedDelegatedLifecycle=false: ${line}`);
+      assert.ok(line.includes('effort={"from":"low","to":"high"}'), `effort before/after missing or wrong: ${line}`);
+    });
+
+    it('a #2824 delegated-lifecycle-only caller is recorded as verifiedFleetCoordinator=false, verifiedDelegatedLifecycle=true, "by a session with delegated lifecycle authority" — never mislabeled as a Fleet Coordinator', async () => {
+      const delegate = makeProject('Delegate-Reconf15');
+      const target = makeProject('Target-Reconf15', 'claude');
+      await grantLifecycleAuthority(target, delegate);
+      const delegateBind = bindProject(delegate);
+      store.projectConfig.save(target.path, { ...store.projectConfig.load(target.path), effort: 'medium' });
+
+      const line = await captureAuditLogLine(async () => {
+        const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+          { effort: 'high' }, delegateBind.headers);
+        assert.equal(res.status, 200, JSON.stringify(res.data));
+      });
+
+      assert.ok(line.includes('by a session with delegated lifecycle authority'), `message should name the delegate class: ${line}`);
+      assert.ok(!line.includes('by a Fleet Coordinator'), `message must not say "by a Fleet Coordinator" for a non-coordinator delegate (#3504's own regression): ${line}`);
+      assert.ok(line.includes('verifiedFleetCoordinator=false'), `missing verifiedFleetCoordinator=false: ${line}`);
+      assert.ok(line.includes('verifiedDelegatedLifecycle=true'), `missing verifiedDelegatedLifecycle=true: ${line}`);
+      assert.ok(line.includes('effort={"from":"medium","to":"high"}'), `effort before/after missing or wrong: ${line}`);
+    });
+
+    it('a caller who is BOTH a verified Fleet Coordinator AND a #2824 delegate over the same target is recorded with both flags true', async () => {
+      const pm = makeProject('TC-Reconf16-PM');
+      makeCoordinator(pm);
+      const pmBind = bindProject(pm);
+      const target = makeProject('TC-Reconf16-Lane', 'claude');
+      await grantLifecycleAuthority(target, pm);
+
+      const line = await captureAuditLogLine(async () => {
+        const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`,
+          { engine: 'codex' }, pmBind.headers);
+        assert.equal(res.status, 200, JSON.stringify(res.data));
+      });
+
+      assert.ok(line.includes('by a Fleet Coordinator with delegated lifecycle authority'), `message should name both classes: ${line}`);
+      assert.ok(line.includes('verifiedFleetCoordinator=true'), `missing verifiedFleetCoordinator=true: ${line}`);
+      assert.ok(line.includes('verifiedDelegatedLifecycle=true'), `missing verifiedDelegatedLifecycle=true: ${line}`);
     });
   });
 
