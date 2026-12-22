@@ -1,5 +1,14 @@
 # Feature Index
 
+## v6.8.18 — Decision Surfacing, Admin Fleet, Mobile Reliability, and Governance
+
+- **Actionable decision requests (#3781)** — `public/v6-shell.js` and `public/ui.js`: show governed Operator decisions in Waiting on: YOU, preserve the live conversation while an answer is submitted, and refresh the trustworthy outstanding-decision list afterward.
+- **Backend-derived Admin Fleet status (#3541, #3575)** — `lib/master.js`, `lib/advisor.js`, `lib/dir-scanner-child.js`, `public/api-helper.js`, and `public/ui.js`: render accessible engine/model and liveness facts from authoritative status payloads, repaint after successful Master or Advisor kills, and terminate disconnected scanner children even when a libuv worker is blocked.
+- **Narrow fleet-provisioning governance (#3504, #3738)** — `lib/control-state.js`, `lib/master-authority.js`, `lib/control-api.js`, and `server.js`: grant Admin-PM the audited group, shared-doc, rule-proposal, and initial-assignment operations while preserving Operator-only generic control creation and recording measured sibling-reconfigure authority and effort transitions.
+- **Fleet Shell mobile and navigation reliability (#3788, #3790, #3791, #3792, #3793)** — `public/v6-shell.js`, `public/api-helper.js`, and `public/style.css`: wrap narrow chat text, keep the selected delegate stable, suppress self-unfurl loops and URL glue, show offline Under the Hood state, and contain keyboard focus inside dashboard dialogs.
+- **Receipt, bridge, and contributor-policy integrity (#3479, #3634, #3639)** — `lib/bridge-schema.js`, `lib/routes/sessions.js`, and `CLAUDE.md`: bind outbound records to their real route surface, let delegated superior coordinators record subordinate clear receipts without Builder transitions, and keep lane records serialization with the Integrator.
+- **Remote browser-QA boundary proposal (#3635, #3668)** — `docs/adr/0027-remote-browser-qa-loopback-and-operator-host-boundary.md`: document the proposed client-host-relative loopback and configured-operator-host model pending separate ratification and approval.
+
 ## v6.8.17 — Fleet UX, tmux Resilience, Accessibility, and CI Hygiene
 
 - **Accessible, stable Fleet dialogs and workspace navigation (#3677, #3760, #3782)** — `public/engine-failover-modal.js`, `public/medusa-loops-ui.js`, `public/secure-clipboard-ui.js`, `public/session.js`, and `public/v6-shell.js`: trap and restore dialog focus, make Escape behavior explicit, keep workspace tabs stable while members change state, and reveal Under the Hood from non-Chat tabs.

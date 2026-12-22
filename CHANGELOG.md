@@ -4,6 +4,58 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.18] - 2026-12-22
+
+### Added
+- Every Admin Fleet seat pill (Admin-PM, Admin-Claude, Admin-Codex, Admin-AGY,
+  Admin-Grok, Admin-Advisor) now shows a compact engine/model badge and a
+  color-coded live-status dot, sourced from the seat's own real status data —
+  never guessed. A non-color accessible label (`aria-label`/`title`) carries
+  the same facts in words (#3541).
+- Repaint the Admin Fleet/Admin-PM seat badges immediately after a successful Master or Advisor kill, instead of waiting for the next poll (#3541).
+- Admin-PM's fleet-provisioning grant now additionally covers creating/updating a group, adding or
+  removing a group member, registering a shared document, syncing a group's shared directory,
+  proposing (never activating) a session rule for a managed project, and opening the INITIAL
+  `control_assignments` governance for a subordinate fleet seat with no prior history — each gated
+  the same narrow, auditable, revocable way as the existing project-create/archive grant (#3738,
+  Part 2 of #3697). The generic, Operator-only `control.create()` stays untouched (Architect Ruling
+  A506-W2A-ARCH-R1); the subordinate bind goes through a second, separate primitive instead
+  (Architect Ruling A6818-G0-R9).
+- Surface open Operator decision requests (the 8-hour governed-refresh-due prompt and similar) with clickable answer buttons in the Fleet Shell's Waiting on: YOU panel (#3781).
+
+### Fixed
+- Bridge outbound records now enforce the surface type of their real route, preventing malformed rows from claiming advisory-channel exceptions (#3479).
+- Fixed the governed sibling-reconfigure audit trail (`PATCH /api/projects/:name`) to record the
+  verified Fleet Coordinator and delegated-lifecycle authority flags independently instead of
+  always naming "a Fleet Coordinator", and to include the `effort` before/after transition
+  alongside engine/model/defaultLaunchMode (#3504, follow-up from PR #3503).
+- Fixed a rare orphaned `dir-scanner-child.js` process: its disconnect
+  handler now self-SIGKILLs instead of calling `process.exit(0)`, which could
+  hang forever behind a genuinely blocked libuv threadpool thread (the exact
+  TCC-protected-directory case this module exists to survive) if its
+  supervisor's process disappeared before its own request timeout fired
+  (#3575).
+- Fixed `CLAUDE.md`'s lane test-bed exception, which told a Builder to add its own entry to
+  `.prawduct/change-log.md` on-branch — contradicting active Builder Overlay Rule #495.3 / Team
+  Common Core Rule #276 §3, which leave `CHANGELOG.md`, `FEATURES.md`, and `.prawduct/change-log.md`
+  all to the Integrator's `W-REC` records serialization (#3634, Architect Ruling `A-CHANGELOG-1`).
+- Delegated superior coordinators can now record clear intent and outcomes on subordinate chunk receipts without gaining Builder-only receipt transitions (#3639).
+- Wrap chat message text cleanly on a narrow phone viewport instead of clipping off-screen (#3788).
+- Stop a fleet/project chat from silently redirecting to a different member when a sibling session transitions to Working while revisiting the same route (#3790).
+- Stop the Fleet Shell's own hash-routed pages from retrying a self-unfurl forever, and stop a complete bare-origin URL ending in a trailing slash from gluing onto the next line's prose with no space (#3791).
+- Clicking Under the Hood on an offline session now opens a real empty-state panel instead of doing nothing, and no longer fires a doomed peek request against that session (#3792).
+- Keep keyboard Tab focus inside an open dashboard dialog (Edit Session and the other ~19 modal-backdrop dialogs) instead of letting it escape onto the page behind it (#3793).
+
+### Internal
+- Drafted ADR 0027's companion proposal for automated Builder browser QA: default to headless
+  local, and when HITL viewing is needed from a remote Operator, use the configured `operatorHost`
+  rather than a hardcoded loopback or Tailscale URL — pending Architect ratification and Operator
+  approval (#3635).
+- Drafted ADR 0027, proposing a client-host-relative loopback boundary for remote browser QA
+  (never hand a remote browser a `127.0.0.1`/`localhost` URL; keep backends loopback-bound and
+  front them through an approved tailnet ingress) — pending Architect ratification and Operator
+  approval before any rule file is edited (#3668).
+
 ## [6.8.17] - 2026-12-21
 
 ### Fixed
