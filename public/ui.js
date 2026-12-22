@@ -9889,6 +9889,25 @@ function toggleMaster() {
 }
 
 /**
+ * Refresh the Admin-PM seat badge after a confirmed kill (#3541 R15 — the
+ * cross-car provider half, `public/api-helper.js#killMaster` calling
+ * `deps.onKilled()` on success, is W1-A's own, out of this car's scope;
+ * this is only the consumer, prepared ahead of it and inert until that
+ * call site exists). Re-reads real status from the server rather than
+ * synthesizing one: a kill proves liveness false, but says nothing about
+ * what engine/model the operator still has CONFIGURED — a DIFFERENT fact
+ * from whether a session is currently running, and one this function must
+ * not guess at (an earlier version of this function nulled it out, which
+ * is exactly the kind of fabricated fact #3541 exists to remove). Already
+ * generation-guarded against a stale concurrent read by
+ * `refreshMasterDot()` itself.
+ * @returns {Promise<void>}
+ */
+function onMasterKilled() {
+  return refreshMasterDot();
+}
+
+/**
  * Ensure the master session exists, then attach the terminal iframe.
  * Re-entrant-guarded; safe to re-run on every panel open — ensure is an
  * idempotent server-side no-op when the session is already live (it still
@@ -9898,6 +9917,13 @@ async function ensureMasterAttached() {
   if (state.masterEnsuring) return;
   state.masterEnsuring = true;
   setMasterStatus('pending', 'Starting master session…');
+  // #3541 Dual-PRR R4: same shared-ticket ordering protection
+  // `ensureAdvisorAttached`/`refreshAdvisorDot`/`refreshMasterDot` already
+  // carry — a slower, earlier `refreshMasterDot()` call (page load) can
+  // still be in flight when this ensure both starts and resolves, and must
+  // not have its own later-arriving, pre-ensure `exists:false` overwrite
+  // this call's fresher result.
+  const myMasterStatusGeneration = (state._masterStatusGeneration = (state._masterStatusGeneration || 0) + 1);
   const result = await api('/api/master/ensure', { method: 'POST' });
   state.masterEnsuring = false;
   if (!result) {
@@ -9917,6 +9943,24 @@ async function ensureMasterAttached() {
   // not the guard readback, and the guard readback is the half that says whether
   // the level is actually in force.
   if (masterBar) masterBar.loadAccess();
+  // #3541 Dual-PRR R4: the Admin Fleet seat badge must react to a
+  // successful ensure too, not only to `refreshMasterDot()`'s own one-shot
+  // fetch — otherwise a page-load read that caught the Master not yet
+  // running leaves the seat badge stuck offline forever, even after this
+  // ensure brings it live. `result.engine` is the real, resolved engine
+  // this ensure confirmed (`ensureMasterSession`'s own `base.engine`),
+  // never a guess; `model`/`effort` are left as whatever was last cached
+  // (the ensure response carries neither — honestly absent is preferred
+  // over inventing one).
+  if (myMasterStatusGeneration === state._masterStatusGeneration) {
+    state._masterSeatInfo = Object.assign({}, state._masterSeatInfo, {
+      exists: true,
+      settings: Object.assign({}, state._masterSeatInfo && state._masterSeatInfo.settings, {
+        resolvedEngine: result.engine || null
+      })
+    });
+    repaintAdminFleetSeats();
+  }
   attachMasterFrame();
 }
 
@@ -11362,6 +11406,22 @@ async function openAdvisorSettingsFromMaster() {
 }
 
 /**
+ * Refresh the Admin-Advisor seat badge after a confirmed kill (#3541 R15 —
+ * same cross-car split, and same "re-read, never synthesize" correction,
+ * as `onMasterKilled`: the provider call site,
+ * `public/api-helper.js#killAdvisor` calling `deps.onKilled()` on success,
+ * is W1-A's own; this is only the consumer). A kill proves liveness false
+ * but says nothing about the still-configured engine/model, which a fresh
+ * `refreshAdvisorDot()` read reports honestly instead of this function
+ * guessing at it. Already generation-guarded against a stale concurrent
+ * read by `refreshAdvisorDot()` itself.
+ * @returns {Promise<void>}
+ */
+function onAdvisorKilled() {
+  return refreshAdvisorDot();
+}
+
+/**
  * Ensure the Advisor session exists, then attach the terminal iframe.
  * Re-entrant-guarded; safe to re-run on every panel open, same reasoning as
  * `ensureMasterAttached`.
@@ -11371,6 +11431,18 @@ async function ensureAdvisorAttached() {
   if (state.advisorEnsuring) return;
   state.advisorEnsuring = true;
   setAdvisorStatus('pending', 'Starting Advisor session…');
+  // #3541 Dual-PRR REVISE round 2: a ticket for `state.advisorStatus`
+  // itself, taken BEFORE this call's own await — not a re-entrancy guard
+  // (that is `state.advisorEnsuring`, unaffected) but an ORDERING one
+  // against `refreshAdvisorDot`'s own, separate one-shot read, which can
+  // already be in flight (page load) when this runs and can resolve LATER
+  // than this call's own POST. Without it, that earlier, slower, pre-launch
+  // GET — still carrying `exists:false`/no engine from before this launch —
+  // overwrites the correct post-launch state the moment it finally
+  // resolves, with nothing left to ever correct it again. Same shared-ticket
+  // shape `public/landing.js#loadProjects`'s own `_awarenessGeneration`
+  // already uses for an analogous overlapping-poll race.
+  const myAdvisorStatusGeneration = (state._advisorStatusGeneration = (state._advisorStatusGeneration || 0) + 1);
   const result = await api('/api/advisor/launch', { method: 'POST' });
   state.advisorEnsuring = false;
   if (!result) {
@@ -11387,15 +11459,19 @@ async function ensureAdvisorAttached() {
   // `ensureAdvisorSession`'s `base.engine`), the same resolved value
   // `advisorBar.loadModel` just above already trusts — never a guess, and
   // stored under `resolvedEngine` to match `GET /api/advisor/status`'s own
-  // field name.
-  state.advisorStatus = Object.assign({}, state.advisorStatus, {
-    exists: true,
-    settings: Object.assign({}, state.advisorStatus && state.advisorStatus.settings, {
-      resolvedEngine: result.engine || null,
-      model: result.model || null
-    })
-  });
-  repaintAdminFleetSeats();
+  // field name. Gated on the ticket still being current: a NEWER ensure (a
+  // second click) or a NEWER status read must win over this one, not the
+  // reverse.
+  if (myAdvisorStatusGeneration === state._advisorStatusGeneration) {
+    state.advisorStatus = Object.assign({}, state.advisorStatus, {
+      exists: true,
+      settings: Object.assign({}, state.advisorStatus && state.advisorStatus.settings, {
+        resolvedEngine: result.engine || null,
+        model: result.model || null
+      })
+    });
+    repaintAdminFleetSeats();
+  }
   attachAdvisorFrame();
   startAdvisorChat();
 }
@@ -11424,8 +11500,17 @@ function attachAdvisorFrame() {
  * @returns {Promise<void>}
  */
 async function refreshAdvisorDot() {
+  // #3541 Dual-PRR REVISE round 2: taken before the await, same shared
+  // ticket `ensureAdvisorAttached` takes before its own — see that
+  // function's doc comment for the exact race this closes. This read is
+  // the slow, OLDER side of the race in the reported shape (a page-load GET
+  // racing a fast operator click's launch), but the ticket makes the guard
+  // symmetric: whichever of the two genuinely finishes last wins, not
+  // whichever happens to be textually "the launch".
+  const myAdvisorStatusGeneration = (state._advisorStatusGeneration = (state._advisorStatusGeneration || 0) + 1);
   const status = await api('/api/advisor/status');
   if (!status) return;
+  if (myAdvisorStatusGeneration !== state._advisorStatusGeneration) return;
   // Read by the Admin Fleet seat pill switcher (#3541) for Admin-Advisor's
   // own engine/model/status badge — Advisor has no project row of its own,
   // so this one-shot read (see this function's own doc comment for why it
@@ -11913,8 +11998,21 @@ async function refreshMasterDot() {
       : `Admin-PM is low on context (${pct}% remaining).`;
   }
 
+  // #3541 Dual-PRR REVISE round 2: the identical overlapping-call race
+  // `refreshAdvisorDot`/`ensureAdvisorAttached` were just fixed for —
+  // `wrapAndRelaunchMaster()` re-invokes this whole function after its own
+  // action completes, which can resolve BEFORE an earlier, slower call of
+  // this same function (e.g. the page-load one) finishes, letting the
+  // earlier call's stale fetch overwrite the fresher repaint the moment it
+  // resolves. Ticket taken before the await, same shared-counter shape
+  // `refreshAdvisorDot` uses (see its own doc comment for the full
+  // reasoning); guards the WHOLE rest of this function, not just the seat
+  // row, since a stale `/api/master/status` read should affect nothing once
+  // superseded.
+  const myMasterStatusGeneration = (state._masterStatusGeneration = (state._masterStatusGeneration || 0) + 1);
   const status = await api('/api/master/status');
   if (!status) return;
+  if (myMasterStatusGeneration !== state._masterStatusGeneration) return;
   // The access controls paint from THIS fetch rather than issuing their own.
   // Two calls answering the same question is how the dashboard and the session
   // came to disagree about everything else the bar had to reunify.
@@ -12065,7 +12163,13 @@ masterBar = window.tcCreateMasterControlBar({
   // see `public/api-helper.js#tcCreateMasterControlBar`'s own comment at
   // these two wirings for why that beats a second copy inside the component.
   onWrap: wrapAndRelaunchMaster,
-  onUpload: uploadMasterAttachment
+  onUpload: uploadMasterAttachment,
+  // #3541 R15 (cross-car, W1-A provides the call site in
+  // public/api-helper.js#killMaster — out of this car's scope): the
+  // consumer half, prepared ahead of it. Inert against the CURRENT
+  // `tcCreateMasterControlBar` — an unread `deps.onKilled` is simply never
+  // called — and takes effect only once the provider half lands.
+  onKilled: onMasterKilled
 });
 masterBar.mount();
 addMasterRelaunchButton('masterPanel');
@@ -12082,7 +12186,11 @@ advisorBar = window.tcCreateAdvisorControlBar({
   api,
   apiMutate,
   esc,
-  onLaunch: ensureAdvisorAttached
+  onLaunch: ensureAdvisorAttached,
+  // #3541 R15 (cross-car, W1-A provides the call site in
+  // public/api-helper.js#killAdvisor — out of this car's scope): same
+  // inert-until-the-provider-lands preparation as `onMasterKilled` above.
+  onKilled: onAdvisorKilled
 });
 advisorBar.mount();
 addAdvisorFleetRow('advisorPanel');

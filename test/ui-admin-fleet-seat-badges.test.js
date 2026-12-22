@@ -261,7 +261,7 @@ function buildInitSandbox(apiResponses) {
     masterLowContextText: makeStubElement()
   };
   const state = { projects: [] }; // #3541 PRR-B: deliberately empty, as at real page load before the first loadProjects().
-  const noopBar = { loadModel() {}, setAccess() {}, setMedusa() {}, setStatus() {}, setError() {} };
+  const noopBar = { loadModel() {}, setAccess() {}, setMedusa() {}, setStatus() {}, setError() {}, loadAccess() {} };
   const fetchCounts = {};
   const sandbox = {
     console,
@@ -274,7 +274,8 @@ function buildInitSandbox(apiResponses) {
     toggleMaster: () => {}, toggleAdvisor: () => {},
     apiMutate: async () => null,
     window: { tcAdvisorRead: () => ({ why: null, remedy: null }) },
-    attachAdvisorFrame: () => {}, startAdvisorChat: () => {}
+    attachAdvisorFrame: () => {}, startAdvisorChat: () => {},
+    attachMasterFrame: () => {}
   };
   sandbox.window.location = { href: '' };
   vm.createContext(sandbox);
@@ -286,7 +287,10 @@ function buildInitSandbox(apiResponses) {
     liftDeclaration(UI_SRC, 'async function refreshMasterDot()'),
     liftDeclaration(UI_SRC, 'async function refreshAdvisorDot()'),
     liftDeclaration(UI_SRC, 'async function ensureAdvisorAttached()'),
-    'this.__run = { refreshMasterDot, refreshAdvisorDot, repaintAdminFleetSeats, ensureAdvisorAttached };'
+    liftDeclaration(UI_SRC, 'async function ensureMasterAttached()'),
+    liftDeclaration(UI_SRC, 'function onMasterKilled()'),
+    liftDeclaration(UI_SRC, 'function onAdvisorKilled()'),
+    'this.__run = { refreshMasterDot, refreshAdvisorDot, repaintAdminFleetSeats, ensureAdvisorAttached, ensureMasterAttached, onMasterKilled, onAdvisorKilled };'
   ].join('\n');
   vm.runInContext(script, sandbox);
 
@@ -361,5 +365,138 @@ describe('#3541 PRR-B — the seat row reacts when data arrives AFTER its first 
     await run.ensureAdvisorAttached(); // the operator opens the panel; this is the real ensure/launch action
     assert.match(chipFor(rows.master.innerHTML, 'admin-advisor'), /aria-label="Admin-Advisor: live, engine antigravity"/,
       'a successful ensure/launch must update the SAME rendered chip immediately, from the engine the launch itself reports');
+  });
+
+  it('a late-resolving, already-in-flight pre-launch status GET must NOT roll back a newer, already-applied ensure/launch (#3541 Dual-PRR REVISE round 2)', async () => {
+    // Deferred (manually resolvable) promises, so the test controls the
+    // exact resolution ORDER rather than relying on timing — the real race:
+    // GET /api/advisor/status starts first (page load) but resolves LAST
+    // (the operator's click-driven launch outruns it).
+    let resolveStatusGet;
+    const statusGetPromise = new Promise((resolve) => { resolveStatusGet = resolve; });
+
+    const { rows, run } = buildInitSandbox({
+      '/api/master/status': MASTER_STATUS,
+      '/api/advisor/status': statusGetPromise, // pending — not yet resolved
+      '/api/advisor/launch': { created: true, engine: 'antigravity' }
+    });
+
+    await run.refreshMasterDot();
+    const staleGetSettled = run.refreshAdvisorDot(); // started, but its own GET is still pending
+
+    // The operator's click wins the race — its own fetch (a plain resolved
+    // value, not deferred) completes and applies immediately.
+    await run.ensureAdvisorAttached();
+    assert.match(chipFor(rows.master.innerHTML, 'admin-advisor'), /aria-label="Admin-Advisor: live, engine antigravity"/,
+      'the launch must have already applied before the stale GET ever resolves');
+
+    // NOW the earlier, slower GET finally resolves — with pre-launch data
+    // that, uncorrected, would read as a rollback to offline.
+    resolveStatusGet({ exists: false, settings: { resolvedEngine: null } });
+    await staleGetSettled;
+
+    assert.match(chipFor(rows.master.innerHTML, 'admin-advisor'), /aria-label="Admin-Advisor: live, engine antigravity"/,
+      'a pre-launch GET that resolves AFTER a newer, already-applied launch must be ignored, not roll the badge back to offline');
+  });
+
+  it('a successful Admin-PM ensure repaints its own lead-chip badge too, offline -> live, from the ensure response\'s own resolved engine (#3541 Dual-PRR R4)', async () => {
+    const OFFLINE_MASTER_STATUS = {
+      exists: false,
+      settings: { resolvedEngine: null },
+      adminFleet: { utilitySeats: SEATS.filter((s) => s.key !== 'admin-pm') }
+    };
+    const { rows, run } = buildInitSandbox({
+      '/api/master/status': OFFLINE_MASTER_STATUS,
+      '/api/master/ensure': { created: true, engine: 'claude' } // the real, resolved engine ensureMasterSession confirmed
+    });
+
+    await run.refreshMasterDot();
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: offline, no engine selected"/);
+
+    await run.ensureMasterAttached();
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude"/,
+      'a successful ensure must update the SAME rendered lead chip immediately, from the engine the ensure itself confirmed');
+  });
+
+  // #3541 R15: `onMasterKilled`/`onAdvisorKilled` are the CONSUMER half of
+  // a cross-car split — the provider call site (public/api-helper.js's
+  // `killMaster`/`killAdvisor` calling `deps.onKilled()` on a confirmed
+  // kill) is W1-A's own, landing separately, so the real bar-driven
+  // integration cannot be exercised yet. These prove the callback's own
+  // state mutation directly, the same way a reviewer can verify a function
+  // is correct before its only caller exists.
+  it('onMasterKilled re-reads real backend status rather than synthesizing one — exists:false, but the still-configured engine survives, not nulled', async () => {
+    // A mutable response map: after the kill, the NEXT `GET
+    // /api/master/status` answers with the real post-kill shape — not
+    // running, but the operator's engine pin is untouched (a kill changes
+    // liveness, never the stored configuration).
+    const apiResponses = {
+      '/api/master/status': MASTER_STATUS,
+      '/api/advisor/status': { exists: false, settings: { resolvedEngine: null } }
+    };
+    const { rows, run, fetchCounts } = buildInitSandbox(apiResponses);
+    await run.refreshMasterDot();
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude"/);
+    assert.equal(fetchCounts['/api/master/status'], 1);
+
+    apiResponses['/api/master/status'] = {
+      exists: false, settings: { resolvedEngine: 'claude' }, adminFleet: MASTER_STATUS.adminFleet
+    };
+    await run.onMasterKilled();
+    assert.equal(fetchCounts['/api/master/status'], 2,
+      'onMasterKilled must trigger a REAL re-read, not synthesize the new state itself');
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: offline, engine claude"/,
+      'offline now, but the configured engine must survive the kill — never nulled out by this function itself');
+  });
+
+  it('onAdvisorKilled re-reads real backend status rather than synthesizing one — exists:false, but the still-configured engine survives, not nulled', async () => {
+    const apiResponses = {
+      '/api/master/status': MASTER_STATUS,
+      '/api/advisor/status': { exists: true, settings: { resolvedEngine: 'grok', model: 'grok-5' } }
+    };
+    const { rows, run, fetchCounts } = buildInitSandbox(apiResponses);
+    await run.refreshMasterDot();
+    await run.refreshAdvisorDot();
+    assert.match(chipFor(rows.master.innerHTML, 'admin-advisor'), /aria-label="Admin-Advisor: live, engine grok \(grok-5\)"/);
+    assert.equal(fetchCounts['/api/advisor/status'], 1);
+
+    apiResponses['/api/advisor/status'] = { exists: false, settings: { resolvedEngine: 'grok', model: 'grok-5' } };
+    await run.onAdvisorKilled();
+    assert.equal(fetchCounts['/api/advisor/status'], 2,
+      'onAdvisorKilled must trigger a REAL re-read, not synthesize the new state itself');
+    assert.match(chipFor(rows.master.innerHTML, 'admin-advisor'), /aria-label="Admin-Advisor: offline, engine grok \(grok-5\)"/,
+      'offline now, but the configured engine/model must survive the kill — never nulled out by this function itself');
+  });
+
+  it('onMasterKilled\'s refresh is still generation-guarded against a stale concurrent read (#3541 R15)', async () => {
+    // The exact mechanism this relies on is already proven for the plain
+    // Advisor launch-vs-stale-GET pair above; this confirms `onMasterKilled`
+    // genuinely goes through `refreshMasterDot` (and so inherits that same
+    // protection) rather than a parallel, unguarded path — real race: an
+    // earlier, slower `refreshMasterDot()` call (e.g. page load) is still
+    // in flight when a kill happens and triggers its own, faster call.
+    let resolveSlowGet;
+    const apiResponses = {
+      '/api/master/status': new Promise((resolve) => { resolveSlowGet = resolve; })
+    };
+    const { rows, run } = buildInitSandbox(apiResponses);
+
+    const firstCallSettled = run.refreshMasterDot(); // page-load call, still pending on the slow promise above
+
+    // The kill's own, later-started read answers fast (already resolved,
+    // not deferred) and must win.
+    apiResponses['/api/master/status'] = {
+      exists: false, settings: { resolvedEngine: 'claude' }, adminFleet: MASTER_STATUS.adminFleet
+    };
+    await run.onMasterKilled();
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: offline, engine claude"/,
+      'the kill\'s own fresh read must apply immediately');
+
+    // NOW the earlier, slower page-load call finally resolves — with LIVE
+    // data that, uncorrected, would read as a rollback past the kill.
+    resolveSlowGet(MASTER_STATUS);
+    await firstCallSettled;
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: offline, engine claude"/,
+      'a slower, earlier call must not overwrite the newer kill-triggered read that already finished, even when it resolves with live data');
   });
 });
