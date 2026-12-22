@@ -131,6 +131,26 @@ describe('Under the Hood on an offline session (#3792, live runtime path)', () =
     assert.doesNotMatch(m.root.innerHTML, /v6-chat-under-hood-offline-empty/);
   });
 
+  it('a NEVER-LAUNCHED or killed project (session: null entirely, not {active: false}) is ALSO known-offline — never fires the peek/medusa/decisions pre-fetch (#3808)', async () => {
+    // lib/projects.js#enrichProject leaves `session` literally `null`
+    // (never an object at all) once there is no active-session row to
+    // read — confirmed directly against the server source, not assumed —
+    // the single most common offline shape (never started, or killed).
+    // The pre-#3808 `Boolean(project.session && ...)` guard required
+    // `project.session` to be truthy first, so this exact shape fell
+    // through and fired peek/medusa/decisions blind, 404ing on peek —
+    // live-reproduced on cursatory.tail123678.ts.net against a killed
+    // project ("SGM-Lane-B"), not a hypothetical.
+    const m = mountChat(false, { map: {
+      '/api/projects': { projects: [{ id: 12, name: 'TA-B1', engine: { id: 'claude' }, session: null }] }
+    } });
+    await m.settle();
+    assert.ok(!m.calls.includes('/api/sessions/TA-B1/peek?lines=2000&composer=1'), 'no 404-bound peek call');
+    assert.ok(!m.calls.includes('/api/sessions/TA-B1/medusa/status'));
+    assert.ok(!m.calls.includes('/api/sessions/TA-B1/decisions'));
+    assert.ok(m.calls.includes('/api/sessions/TA-B1/status'), 'the route still confirms through /status, same as every other offline shape');
+  });
+
   it('a stale sidebar false that status itself then contradicts (session just started) still renders the LIVE view: /status wins', async () => {
     // Pathological but real: the sidebar's last-known row said offline,
     // the session started in the time it took to navigate here. The
