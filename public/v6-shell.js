@@ -3999,7 +3999,7 @@
         <h2 class="v6-detail-title">${escapeHtml(title)}</h2>
         <div class="v6-chat-identity">${showFleetButton}
           <p class="v6-chat-talking-to" title="${escapeHtml(identityTip)}"><span class="sr-only">Talking to: </span><strong>${escapeHtml(name)}</strong>${session}<span class="sr-only"> · ${modeText}</span>
-            <span class="v6-chat-mode" aria-hidden="true">${delegateMode ? 'Delegate' : 'Direct'}</span>
+            <span class="v6-chat-mode" aria-hidden="true">${delegateMode ? (chat.nodeName ? `${escapeHtml(chat.nodeName)} Fleet` : 'Delegate') : 'Direct'}</span>
             <span class="v6-chat-pill is-${status}">${CHAT_STATUS_LABELS[status]}</span>${contextPillMarkup(chat.usageSessions, { sessionId: v.sessionId, projectId: v.project && v.project.id, projectName: name })}${chatRepoBadgesMarkup(v.project)}</p>
           ${chatRenameMarkup(name, liveSession, chat.rename)}
         </div>
