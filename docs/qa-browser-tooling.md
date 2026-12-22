@@ -86,6 +86,14 @@ confirmed dead) before removing anything. An unconfirmable close is reported
 `ambiguous: true` and the record stays, so a tab that might still be open is
 never silently forgotten.
 
+**Recovering an untracked target.** A resource that a failed persistence
+left genuinely open in Chrome but never recorded here (see compensation,
+below) can still be closed directly: `close <targetId> --port <n>` performs
+the real network close and confirms absence even with no state record for
+that target at all — it does NOT silently report `alreadyGone` just because
+this tool never heard of it. Without `--port`, an untracked target ID is
+assumed to mean nothing is actually there to close.
+
 ### Concurrent invocations are safe
 
 Every command here is a separate CLI invocation, and nothing stops two from
@@ -195,7 +203,7 @@ node scripts/qa-browser-helper.js launch [--port <n>] [--headful]
 node scripts/qa-browser-helper.js open <url> [--mobile] [--label <text>] [--port <n>]
 node scripts/qa-browser-helper.js screenshot <targetId> --out <path>
 node scripts/qa-browser-helper.js list
-node scripts/qa-browser-helper.js close <targetId>
+node scripts/qa-browser-helper.js close <targetId> [--port <n>]
 node scripts/qa-browser-helper.js cleanup
 node scripts/qa-browser-helper.js shutdown --port <n>
 ```

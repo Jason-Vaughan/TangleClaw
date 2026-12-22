@@ -245,15 +245,84 @@ describe('_acquireStateLock — #B1 concurrency (converged PRR-B finding)', () =
     }
   });
 
-  it('steals a stale lock (older than staleMs) rather than waiting it out forever', async () => {
+  it('steals a stale lock whose owner is CONFIRMED DEAD, rather than waiting it out forever', async () => {
     const lockPath = `${statePath}.lock`;
-    fs.writeFileSync(lockPath, '');
+    fs.writeFileSync(lockPath, '4242:stale-owner-token');
     const past = Date.now() - 60000;
     fs.utimesSync(lockPath, past / 1000, past / 1000);
-    const release = await helper._acquireStateLock({ path: statePath, staleMs: 10000, timeoutMs: 2000 });
+    const release = await helper._acquireStateLock({
+      path: statePath, staleMs: 10000, timeoutMs: 2000,
+      isAlive: (pid) => pid !== 4242 // the recorded owner (4242) is confirmed dead
+    });
     assert.equal(fs.existsSync(lockPath), true, 'a fresh lock now exists, held by this acquisition');
     release();
     assert.equal(fs.existsSync(lockPath), false);
+  });
+
+  it('#B1 (PRR-A/PRR-B/Arc R3 converged): never steals a stale lock whose owner is still ALIVE, merely on age', async () => {
+    const lockPath = `${statePath}.lock`;
+    fs.writeFileSync(lockPath, '4242:still-alive-owner-token');
+    const past = Date.now() - 60000;
+    fs.utimesSync(lockPath, past / 1000, past / 1000);
+    let fakeNow = Date.now();
+    await assert.rejects(
+      helper._acquireStateLock({
+        path: statePath, staleMs: 10000, timeoutMs: 100,
+        now: () => fakeNow,
+        isAlive: (pid) => pid === 4242, // the recorded owner is confirmed ALIVE
+        wait: async () => { fakeNow += 50; }
+      }),
+      (err) => err.code === 'QA_BROWSER_HELPER_LOCK_TIMEOUT'
+    );
+    // The still-alive owner's lock must be untouched.
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), '4242:still-alive-owner-token');
+  });
+
+  it('#B1 (PRR-A/PRR-B/Arc R3 converged): never steals malformed lock contents, however stale', async () => {
+    const lockPath = `${statePath}.lock`;
+    fs.writeFileSync(lockPath, 'not-a-pid-token-pair');
+    const past = Date.now() - 60000;
+    fs.utimesSync(lockPath, past / 1000, past / 1000);
+    let fakeNow = Date.now();
+    await assert.rejects(
+      helper._acquireStateLock({
+        path: statePath, staleMs: 10000, timeoutMs: 100,
+        now: () => fakeNow,
+        isAlive: () => false, // even if this were consulted, the owner should never be confirmed dead from malformed content
+        wait: async () => { fakeNow += 50; }
+      }),
+      (err) => err.code === 'QA_BROWSER_HELPER_LOCK_TIMEOUT'
+    );
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'not-a-pid-token-pair');
+  });
+
+  it('#B1 (PRR-A/PRR-B/Arc R3 converged): a replacement that lands between inspecting and removing a dead-owned lock survives', async () => {
+    const lockPath = `${statePath}.lock`;
+    fs.writeFileSync(lockPath, '4242:dead-owner-token');
+    const past = Date.now() - 60000;
+    fs.utimesSync(lockPath, past / 1000, past / 1000);
+    let firstRead = true;
+    let fakeNow = Date.now();
+    await assert.rejects(
+      helper._acquireStateLock({
+        path: statePath, staleMs: 10000, timeoutMs: 100,
+        now: () => fakeNow,
+        isAlive: (pid) => pid !== 4242, // the ORIGINAL owner is confirmed dead
+        readFileSync: () => {
+          if (firstRead) { firstRead = false; return '4242:dead-owner-token'; }
+          // Every read AFTER the first -- the inspect-immediately-before-
+          // removal re-check, and anything later -- sees a DIFFERENT
+          // value, simulating a real replacement having taken over in
+          // the gap this guard exists to close.
+          return '9999:replacement-token';
+        },
+        wait: async () => { fakeNow += 50; }
+      }),
+      (err) => err.code === 'QA_BROWSER_HELPER_LOCK_TIMEOUT'
+    );
+    // The REAL file on disk was never actually unlinked -- this acquirer's
+    // re-check never matched, so it never called the real unlinkSync.
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), '4242:dead-owner-token');
   });
 
 
@@ -267,13 +336,19 @@ describe('_acquireStateLock — #B1 concurrency (converged PRR-B finding)', () =
     const lockPath = `${statePath}.lock`;
     // A acquires, then "pauses" long enough to go stale -- simulated by
     // directly backdating the lock file's mtime rather than a real wait.
-    const releaseA = await helper._acquireStateLock({ path: statePath, token: 'token-A' });
+    // A's own pid (11111) is confirmed dead ONLY from B's point of view
+    // below, matching a real paused-then-crashed holder.
+    const releaseA = await helper._acquireStateLock({ path: statePath, ownerPid: 11111, token: 'token-A' });
     const past = Date.now() - 60000;
     fs.utimesSync(lockPath, past / 1000, past / 1000);
 
-    // B sees A's lock as stale and steals it.
-    const releaseB = await helper._acquireStateLock({ path: statePath, token: 'token-B', staleMs: 10000, timeoutMs: 2000 });
-    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-B', 'B now genuinely holds the lock');
+    // B sees A's lock as stale AND confirms A's recorded pid (11111) dead,
+    // then steals it.
+    const releaseB = await helper._acquireStateLock({
+      path: statePath, ownerPid: 22222, token: 'token-B', staleMs: 10000, timeoutMs: 2000,
+      isAlive: (pid) => pid !== 11111
+    });
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), '22222:token-B', 'B now genuinely holds the lock');
 
     // A "resumes" with no idea it was stolen from, and releases what it
     // still believes is its own lock.
@@ -281,13 +356,17 @@ describe('_acquireStateLock — #B1 concurrency (converged PRR-B finding)', () =
 
     // B's lock must have survived A's release untouched.
     assert.equal(fs.existsSync(lockPath), true, 'B\'s lock must still be there -- A\'s release must not have removed it');
-    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-B');
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), '22222:token-B');
 
     // With B's lock intact, a third acquirer C must still be BLOCKED, not
     // wrongly admitted because A's release looked like it freed the lock.
+    // C's own isAlive would (if ever consulted) say B (22222) is alive --
+    // it must never even get the chance to decide otherwise, since B's
+    // lock is fresh, not stale.
     let cAcquired = false;
     const cPromise = helper._acquireStateLock({
-      path: statePath, token: 'token-C', timeoutMs: 2000,
+      path: statePath, ownerPid: 33333, token: 'token-C', timeoutMs: 2000,
+      isAlive: (pid) => pid !== 22222,
       wait: () => new Promise((r) => queueMicrotask(r))
     }).then((release) => { cAcquired = true; return release; });
     for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -304,29 +383,36 @@ describe('_acquireStateLock — #B1 concurrency (converged PRR-B finding)', () =
     const backdate = () => { const past = Date.now() - 60000; fs.utimesSync(lockPath, past / 1000, past / 1000); };
 
     // A acquires, pauses (goes stale).
-    const releaseA = await helper._acquireStateLock({ path: statePath, token: 'token-A' });
+    const releaseA = await helper._acquireStateLock({ path: statePath, ownerPid: 11111, token: 'token-A' });
     backdate();
 
-    // B steals from A, THEN itself pauses (goes stale) before ever
-    // releasing -- a second, independent theft in the same chain, not
-    // just one level deep.
-    const releaseB = await helper._acquireStateLock({ path: statePath, token: 'token-B', staleMs: 10000, timeoutMs: 2000 });
-    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-B');
+    // B steals from A (confirming A's pid dead), THEN itself pauses (goes
+    // stale) before ever releasing -- a second, independent theft in the
+    // same chain, not just one level deep.
+    const releaseB = await helper._acquireStateLock({
+      path: statePath, ownerPid: 22222, token: 'token-B', staleMs: 10000, timeoutMs: 2000,
+      isAlive: (pid) => pid !== 11111
+    });
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), '22222:token-B');
     backdate();
 
-    // C steals from B and holds the ONLY genuinely live lock from here on.
-    const releaseC = await helper._acquireStateLock({ path: statePath, token: 'token-C', staleMs: 10000, timeoutMs: 2000 });
-    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-C');
+    // C steals from B (confirming B's pid dead) and holds the ONLY
+    // genuinely live lock from here on.
+    const releaseC = await helper._acquireStateLock({
+      path: statePath, ownerPid: 33333, token: 'token-C', staleMs: 10000, timeoutMs: 2000,
+      isAlive: (pid) => pid !== 22222
+    });
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), '33333:token-C');
 
     // Both earlier, now-stale holders "resume" and release late, in
     // EITHER order -- neither may ever remove C's lock, since neither's
-    // token matches what is actually on disk by now.
+    // pid:token matches what is actually on disk by now.
     releaseA();
     assert.equal(fs.existsSync(lockPath), true, 'A\'s late release must not touch C\'s lock');
-    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-C');
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), '33333:token-C');
     releaseB();
     assert.equal(fs.existsSync(lockPath), true, 'B\'s late release must not touch C\'s lock either');
-    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-C');
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), '33333:token-C');
 
     // Only C's own, genuinely-matching release actually clears it.
     releaseC();
@@ -918,12 +1004,62 @@ describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () =
     assert.deepEqual(helper.readState({ path: statePath }).targets, []);
   });
 
-  it('an untracked target reports alreadyGone without touching the network', async () => {
+  it('an untracked target with NO --port reports alreadyGone without touching the network', async () => {
     helper.writeState({ instances: [], targets: [] }, { path: statePath });
     let fetchCalled = false;
     const result = await helper.closeTarget('nope', { path: statePath, fetchImpl: async () => { fetchCalled = true; return fakeResponse({}); } });
     assert.deepEqual(result, { closed: false, alreadyGone: true, ambiguous: false, corrupt: false });
     assert.equal(fetchCalled, false);
+  });
+
+  describe('#B2 (PRR-A R3): an untracked target WITH an explicit port still attempts the real network close', () => {
+    it('end-to-end, matching the live reproduction: removed state record, advertised --port close, network close attempted, target confirmed absent', async () => {
+      // Mirrors exactly what was reproduced live: a target opened, then its
+      // state record wiped (simulating an orphan a failed persistence left
+      // behind), then the EXACT command this module's own error messages
+      // advertise as the recovery path.
+      helper.writeState({ instances: [], targets: [] }, { path: statePath }); // no record at all
+      const closedUrls = [];
+      const result = await helper.closeTarget('orphan-target', {
+        path: statePath, port: 9222,
+        fetchImpl: async (url) => {
+          closedUrls.push(url);
+          return fakeResponse({}); // a clean 2xx close
+        }
+      });
+      assert.deepEqual(result, { closed: true, alreadyGone: false, ambiguous: false, corrupt: false });
+      assert.equal(closedUrls.length, 1);
+      assert.ok(closedUrls[0].includes('/json/close/orphan-target'));
+    });
+
+    it('confirms absence via /json/list when the close response itself is not clean', async () => {
+      helper.writeState({ instances: [], targets: [] }, { path: statePath });
+      const result = await helper.closeTarget('orphan-target', {
+        path: statePath, port: 9222,
+        fetchImpl: async (url) => {
+          if (url.includes('/json/close/')) return fakeResponse({}, { ok: false, status: 500 });
+          if (url.includes('/json/list')) return fakeResponse([]); // not present -> confirmed gone
+          throw new Error('unexpected url');
+        }
+      });
+      assert.deepEqual(result, { closed: true, alreadyGone: true, ambiguous: false, corrupt: false });
+    });
+
+    it('returns ambiguous/failure with a usable diagnostic when absence cannot be confirmed -- never a false alreadyGone', async () => {
+      const result = await helper.closeTarget('orphan-target', {
+        path: statePath, port: 9222,
+        fetchImpl: async (url) => {
+          if (url.includes('/json/close/')) return fakeResponse({}, { ok: false, status: 500 });
+          if (url.includes('/json/list')) return fakeResponse([{ id: 'orphan-target' }]); // still present
+          throw new Error('unexpected url');
+        }
+      });
+      assert.equal(result.closed, false);
+      assert.equal(result.alreadyGone, false);
+      assert.equal(result.ambiguous, true);
+      assert.match(result.diagnostic, /orphan-target/);
+      assert.match(result.diagnostic, /port 9222/);
+    });
   });
 
   it('#B1 (Arc A6819-W1D-R1): refuses to report alreadyGone over known-corrupt state, reports corrupt instead', async () => {

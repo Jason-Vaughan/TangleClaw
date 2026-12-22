@@ -64,7 +64,7 @@
  *     node scripts/qa-browser-helper.js open <url> [--mobile] [--label <text>] [--port <n>]
  *     node scripts/qa-browser-helper.js screenshot <targetId> --out <path>
  *     node scripts/qa-browser-helper.js list
- *     node scripts/qa-browser-helper.js close <targetId>
+ *     node scripts/qa-browser-helper.js close <targetId> [--port <n>]
  *     node scripts/qa-browser-helper.js cleanup
  *     node scripts/qa-browser-helper.js shutdown [--port <n>]
  *
@@ -273,23 +273,37 @@ function writeState(state, io = {}) {
  * Uses an exclusive-create lock file (`<statePath>.lock`) as the mutex —
  * `fs.openSync(path, 'wx')` fails with `EEXIST` iff the file already
  * exists, which is what makes this atomic across processes (unlike a
- * check-then-create pair). A lock file older than `staleMs` is treated as
- * abandoned (its holder crashed without releasing it) and stolen rather
- * than waited out forever.
+ * check-then-create pair).
  *
- * Each acquisition writes a unique OWNER TOKEN into the lock file's own
- * contents, and `release()` only unlinks it after confirming the file
- * STILL holds that exact token (Architect Ruling A6819-W1D-R1 Finding B2).
- * Without this, a real three-party race is possible: holder A pauses for
- * longer than `staleMs` (a GC pause, being descheduled) without releasing;
- * holder B sees the lock as stale and steals it; A resumes with no idea
- * its lock was stolen and, on its own eventual `release()`, unconditionally
- * unlinks whatever lock file is THERE NOW — B's legitimate one — letting a
- * third acquirer C be admitted while B still believes it holds exclusive
- * access. Comparing the token before unlinking means A's stale release can
- * only ever remove A's OWN (already-stolen, no-longer-present-under-that-
- * token) lock, never B's.
- * @param {{path?: string, openSync?: typeof fs.openSync, closeSync?: typeof fs.closeSync, unlinkSync?: typeof fs.unlinkSync, statSync?: typeof fs.statSync, readFileSync?: typeof fs.readFileSync, writeSync?: typeof fs.writeSync, wait?: (ms: number) => Promise<void>, now?: () => number, timeoutMs?: number, staleMs?: number, token?: string}} [io]
+ * Each acquisition writes `<ownerPid>:<token>` into the lock file's own
+ * contents. Two independent protections, both required (Architect Ruling
+ * A6819-W1D-R1 Finding B2; PRR-A/PRR-B/Arc R3 converged Finding B1 —
+ * "dead-owner-only, never merely on age"):
+ *
+ * 1. **Takeover is dead-owner-only, never age-only.** A lock older than
+ *    `staleMs` is a CANDIDATE for takeover, not an automatic one: its
+ *    recorded owner PID must be POSITIVELY confirmed dead (`isAlive()`
+ *    returning `false`, meaning `ESRCH` — no such process) before anything
+ *    is removed. A holder that is merely slow (alive, or alive-but-
+ *    unprovable, e.g. `EPERM`) is never stolen from on age alone — age by
+ *    itself proved nothing about whether the holder is actually gone.
+ *    Malformed lock contents (not `pid:token`) are equally never a basis
+ *    for stealing; fail closed on uncertainty, every time.
+ * 2. **Inspection and removal are the same read.** After confirming the
+ *    owner dead, this re-reads the lock's exact bytes immediately before
+ *    unlinking and only proceeds if they are UNCHANGED since the read that
+ *    informed the steal decision — a different process may have already
+ *    taken over (or the original owner may have finally released and a
+ *    brand-new, unrelated holder already acquired) in the time between.
+ *    Stealing on stale information would remove a GENUINELY live
+ *    replacement's lock; this guarantees only the EXACT lock just
+ *    inspected and confirmed dead-owned is ever removed.
+ *
+ * `release()` mirrors this: it only unlinks after confirming the file
+ * STILL holds the exact `pid:token` this call wrote, so a holder that ran
+ * past `staleMs` itself and had its lock legitimately stolen can never
+ * erase the new holder's lock on its own (late) release.
+ * @param {{path?: string, openSync?: typeof fs.openSync, closeSync?: typeof fs.closeSync, unlinkSync?: typeof fs.unlinkSync, statSync?: typeof fs.statSync, readFileSync?: typeof fs.readFileSync, writeSync?: typeof fs.writeSync, wait?: (ms: number) => Promise<void>, now?: () => number, isAlive?: (pid: number) => boolean, ownerPid?: number, timeoutMs?: number, staleMs?: number, token?: string}} [io]
  * @returns {Promise<() => void>} A release function — always call it, in a `finally`
  * @throws {Error} `QA_BROWSER_HELPER_LOCK_TIMEOUT`
  */
@@ -303,21 +317,34 @@ async function _acquireStateLock(io = {}) {
   const writeSync = io.writeSync || fs.writeSync;
   const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const now = io.now || (() => Date.now());
+  const isAlive = io.isAlive || _isAlive;
+  const ownerPid = io.ownerPid ?? process.pid;
   const timeoutMs = io.timeoutMs ?? 5000;
   const staleMs = io.staleMs ?? 10000;
-  const token = io.token || `${process.pid}-${now()}-${Math.random().toString(36).slice(2)}`;
+  const token = io.token || `${ownerPid}-${now()}-${Math.random().toString(36).slice(2)}`;
+  const content = `${ownerPid}:${token}`;
   const deadline = now() + timeoutMs;
+
+  /** Parse `<pid>:<token>`, or `null` for anything that isn't exactly that shape. */
+  const parseLock = (raw) => {
+    const sep = raw.indexOf(':');
+    if (sep <= 0) return null;
+    const pid = Number(raw.slice(0, sep));
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    return { pid };
+  };
+
   for (;;) {
     try {
       const fd = openSync(lockPath, 'wx');
       try {
-        writeSync(fd, token);
+        writeSync(fd, content);
       } finally {
         closeSync(fd);
       }
       return () => {
         try {
-          if (readFile(lockPath, 'utf8') === token) unlinkSync(lockPath);
+          if (readFile(lockPath, 'utf8') === content) unlinkSync(lockPath);
           // else: this lock was stolen out from under us while we held it
           // (we ran past `staleMs` ourselves); whoever holds it now owns
           // it, and we must not touch their lock.
@@ -328,16 +355,42 @@ async function _acquireStateLock(io = {}) {
       };
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
+
+      let st;
       try {
-        if (now() - statSync(lockPath).mtimeMs > staleMs) {
-          try { unlinkSync(lockPath); } catch { /* raced with its own holder releasing it */ }
-          continue;
-        }
+        st = statSync(lockPath);
       } catch {
-        // The lock vanished between the failed open and this stat -- loop
-        // around and try to acquire it fresh.
-        continue;
+        continue; // Vanished (released) between the failed open and here -- retry fresh.
       }
+
+      if (now() - st.mtimeMs > staleMs) {
+        let raw;
+        try {
+          raw = readFile(lockPath, 'utf8');
+        } catch {
+          continue; // Vanished again -- retry fresh.
+        }
+        const parsed = parseLock(raw);
+        if (parsed && !isAlive(parsed.pid)) {
+          let stillSame = false;
+          try { stillSame = readFile(lockPath, 'utf8') === raw; } catch { stillSame = false; }
+          if (stillSame) {
+            try {
+              unlinkSync(lockPath);
+              continue; // Stolen successfully -- retry the open immediately.
+            } catch {
+              // Raced with a concurrent steal/release -- fall through to
+              // the normal wait/retry below rather than assuming we won.
+            }
+          }
+          // else: a replacement landed between inspection and removal --
+          // never touch it; fall through, never steal.
+        }
+        // else: malformed ownership, or the owner's absence could not be
+        // positively confirmed (alive, or alive-but-unprovable) -- age
+        // alone is never sufficient; fail closed and fall through.
+      }
+
       if (now() >= deadline) {
         const timeoutErr = new Error(`Timed out acquiring the state lock at ${lockPath}`);
         timeoutErr.code = 'QA_BROWSER_HELPER_LOCK_TIMEOUT';
@@ -1129,9 +1182,17 @@ async function _attemptCloseConfirmed(port, targetId, opts = {}) {
  * it; re-validating under the lock, rather than blindly re-applying an
  * index captured earlier, is what makes that safe (Architect Ruling
  * A6819-W1D; concurrency finding converged from PRR-A/PRR-B).
+ * An UNTRACKED target with an explicit `io.port` given still attempts the
+ * REAL network close rather than reporting `alreadyGone` on the strength of
+ * "this tool never heard of it" alone (PRR-A R3 Finding B2) — this is
+ * exactly the manual recovery path this module's own compensation error
+ * messages advertise (`close <targetId> --port <port>`) for a resource a
+ * failed persistence left genuinely open and untracked; reporting false
+ * success there, verified live, left it open with no way to actually close
+ * it short of hand-editing Chrome's own debugger protocol.
  * @param {string} targetId
- * @param {{io?: object}} [io]
- * @returns {Promise<{closed: boolean, alreadyGone: boolean, ambiguous: boolean, corrupt: boolean, corruptReason?: string}>}
+ * @param {{io?: object, port?: number}} [io]
+ * @returns {Promise<{closed: boolean, alreadyGone: boolean, ambiguous: boolean, corrupt: boolean, corruptReason?: string, diagnostic?: string}>}
  */
 async function closeTarget(targetId, io = {}) {
   const initial = readState(io);
@@ -1142,10 +1203,20 @@ async function closeTarget(targetId, io = {}) {
     // (Architect Ruling A6819-W1D-R1 Finding B1).
     return { closed: false, alreadyGone: false, ambiguous: true, corrupt: true, corruptReason: initial.corruptReason };
   }
-  const idx0 = initial.targets.findIndex((t) => t.targetId === targetId);
-  if (idx0 === -1) return { closed: false, alreadyGone: true, ambiguous: false, corrupt: false };
-  const { port } = initial.targets[idx0];
   const fetchImpl = io.fetchImpl || fetch;
+  const idx0 = initial.targets.findIndex((t) => t.targetId === targetId);
+  if (idx0 === -1) {
+    if (io.port == null) return { closed: false, alreadyGone: true, ambiguous: false, corrupt: false };
+    const result = await _attemptCloseConfirmed(io.port, targetId, { fetchImpl });
+    if (result === 'closed') return { closed: true, alreadyGone: false, ambiguous: false, corrupt: false };
+    if (result === 'absent') return { closed: true, alreadyGone: true, ambiguous: false, corrupt: false };
+    return {
+      closed: false, alreadyGone: false, ambiguous: true, corrupt: false,
+      diagnostic: `Could not confirm target ${targetId} on port ${io.port} is actually closed — it may `
+        + 'still be genuinely open. Check that port\'s own /json/list directly, or retry.'
+    };
+  }
+  const { port } = initial.targets[idx0];
   const isAlive = io.isAlive || _isAlive;
   const instance = initial.instances.find((i) => i.port === port);
 
@@ -1394,8 +1465,8 @@ async function main(argv, streams = {}) {
       }
       case 'close': {
         const targetId = positional[0];
-        if (!targetId) { err.write('usage: close <targetId>\n'); return 2; }
-        const result = await closeTarget(targetId);
+        if (!targetId) { err.write('usage: close <targetId> [--port <n>]\n'); return 2; }
+        const result = await closeTarget(targetId, { port: flags.port ? Number(flags.port) : undefined });
         out.write(`${JSON.stringify(result)}\n`);
         return result.ambiguous ? 1 : 0;
       }
