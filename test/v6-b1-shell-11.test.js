@@ -993,6 +993,34 @@ describe('#3415: wrapped URL/Markdown-link stitching across blockquote bars, ind
     assert.equal(out.turns[1].text, 'Staging preview: https://stage.casajirafapv.com\nAudit unavailable.');
   });
 
+  // #3791 (live MagicDNS QA, follow-up to #3775/#3609): the SAME bare
+  // origin with a trailing `/` and nothing else is the same URL by
+  // convention (its own root path) -- before this fix, URL_BARE_ORIGIN's
+  // `[^/\s]+\.[a-z]{2,}$` had no allowance for that trailing slash, so
+  // this shape alone read as still-open and glued the next line's
+  // ordinary prose onto it with no space: the exact live repro,
+  // `https://stage.casajirafapv.comAudit` (`DNS_LOOKUP_FAILED` once sent
+  // to the unfurl endpoint as if it were one hostname).
+  it('a complete bare-origin URL with a trailing slash and nothing else is ALSO never glued to the next line\'s prose (#3791)', () => {
+    const out = extract(['❯ go', 'Staging preview: https://stage.casajirafapv.com/', 'Audit unavailable.']);
+    assert.equal(out.turns[1].text, 'Staging preview: https://stage.casajirafapv.com/\nAudit unavailable.',
+      'joined as two lines of the same reply -- never "...com/Audit unavailable." as one run-on token');
+  });
+
+  it('the same trailing-slash bare origin, now carrying a port, is also never glued (#3791)', () => {
+    const out = extract(['❯ go', 'Reachable at https://cursatory.tail123678.ts.net:8443/', 'Confirm access.']);
+    assert.equal(out.turns[1].text, 'Reachable at https://cursatory.tail123678.ts.net:8443/\nConfirm access.');
+  });
+
+  // Contrast: a bare origin's trailing slash is still never confused with
+  // a REAL path that happens to end in `/` right before more path-shaped
+  // text -- that genuinely ambiguous case is unchanged by this fix, since
+  // URL_BARE_ORIGIN never matches a URL with an actual path in it at all.
+  it('a trailing slash after a REAL path still glues when the next line looks like a further path segment (unchanged by #3791)', () => {
+    const out = extract(['❯ go', 'See https://example.com/releases/', 'v6.8.18/notes']);
+    assert.equal(out.turns[1].text, 'See https://example.com/releases/v6.8.18/notes');
+  });
+
   describe('lineMarkup / messageMarkup: backticked labels and duplicate bare URLs', () => {
     it('strips surrounding backticks from a Markdown link label, rendering clean text', () => {
       const html = G.tcV6MessageMarkup('[`read the docs`](https://example.com/docs)', {}, {});

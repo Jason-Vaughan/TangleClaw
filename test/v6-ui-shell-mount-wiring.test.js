@@ -110,9 +110,11 @@ function wiredUiCallbacks(optionsSrc) {
 
 // Callbacks public/v6-shell.js consumes that public/ui.js deliberately does
 // not wire yet, each with a documented fallback — the only allowed gaps in
-// the otherwise-exhaustive audit below. Empty since #3699 retired
-// `onHoodCommand`: Under the Hood's Interactive CLI now mounts the session's
-// own ttyd terminal and needs no page callback at all.
+// the otherwise-exhaustive audit below. Empty since #3781's W1-C bridge
+// (`onAnswerDecision(id, answer, digest) { v6Live.answerDecision(id, answer,
+// digest); }`, PR #3798) landed on main — `wired.has('onAnswerDecision')` is
+// now genuinely true, confirmed directly in public/ui.js, so the deferred
+// entry this car carried while that PR was still open is obsolete.
 const INTENTIONALLY_DEFERRED = new Set();
 
 describe('#3258 (V6-001): public/ui.js wires every tcCreateV6Shell callback public/v6-shell.js consumes', () => {
@@ -332,4 +334,20 @@ describe('#3258 (V6-001): the production mount block, executed for real (not a h
     // No assertion needed beyond "didn't throw" — apiMutate throwing above would fail this test,
     // and that is the whole point: viewOfflineHistory only ever reads, through onViewOfflineHistory.
   });
+
+  // #3781: NOT extended here with a click-driven end-to-end test for
+  // onAnswerDecision, unlike the onViewOfflineHistory ones above. Checked
+  // first: `each('.v6-waiting-on-decision-choice', ...)` (v6-shell.js's own
+  // click wiring for this button) calls `doc.querySelectorAll`, which
+  // `test/_mini-dom.js` does not implement on the document object at all --
+  // confirmed directly, a dispatched click here finds no listener
+  // regardless of whether production wiring is correct, the same documented
+  // limitation test/v6-shell-decisions.test.js already works around by
+  // calling `live.answerDecision` directly instead of dispatching a click.
+  // The bridge itself (public/ui.js's onAnswerDecision forwarding id/answer/
+  // digest to v6Live.answerDecision, 3-argument forwarding, return
+  // propagation, and the guarded no-op) is already proven directly, by
+  // source-lifted invocation, in test/ui-v6-shell-answer-decision.test.js
+  // (W1-C, PR #3798) -- a click-based duplicate here would only reconfirm
+  // the SAME gap on a harness neither file can drive through this button.
 });

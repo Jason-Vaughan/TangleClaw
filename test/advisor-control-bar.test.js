@@ -189,6 +189,86 @@ describe('#2819 the bar behaves', () => {
       assert.equal(doc.getElementById('advisorPanelStatusText').textContent, 'Advisor session live',
         'declining the confirm must leave the prior status alone');
     });
+
+    // #3541 — same deferred-provider onKilled contract as
+    // test/master-control-bar.test.js's own sibling suite: fires exactly
+    // once, and ONLY on an affirmative kill (`result.killed === true`).
+    describe('deps.onKilled', () => {
+      it('fires exactly once on an affirmative kill', async () => {
+        const calls = [];
+        const { bar } = mounted('advisorPanel', {
+          apiMutate: async () => ({ killed: true, wasRunning: true }),
+          confirm: () => true,
+          onKilled: () => calls.push(1)
+        });
+        bar.mount();
+        await bar.killAdvisor();
+        assert.deepEqual(calls, [1]);
+      });
+
+      it('never fires when the kill found nothing running (killed: false)', async () => {
+        const calls = [];
+        const { bar } = mounted('advisorPanel', {
+          apiMutate: async () => ({ killed: false, wasRunning: false }),
+          confirm: () => true,
+          onKilled: () => calls.push(1)
+        });
+        bar.mount();
+        await bar.killAdvisor();
+        assert.deepEqual(calls, []);
+      });
+
+      it('never fires on a refused/null mutate response', async () => {
+        const calls = [];
+        const { bar } = mounted('advisorPanel', {
+          apiMutate: async () => null,
+          confirm: () => true,
+          onKilled: () => calls.push(1)
+        });
+        bar.mount();
+        await bar.killAdvisor();
+        assert.deepEqual(calls, []);
+      });
+
+      it('never fires when the operator declines the confirmation', async () => {
+        const calls = [];
+        const { bar } = mounted('advisorPanel', {
+          apiMutate: async () => ({ killed: true }),
+          confirm: () => false,
+          onKilled: () => calls.push(1)
+        });
+        bar.mount();
+        await bar.killAdvisor();
+        assert.deepEqual(calls, [], 'declined -- apiMutate must never even be reached');
+      });
+
+      it('never fires, and the rejection propagates to the caller, when apiMutate throws/rejects', async () => {
+        const calls = [];
+        const { bar } = mounted('advisorPanel', {
+          apiMutate: async () => { throw new Error('network exploded'); },
+          confirm: () => true,
+          onKilled: () => calls.push(1)
+        });
+        bar.mount();
+        // Unlike the Master bar's own click-dispatched sibling test,
+        // `killAdvisor` is called directly here, so its real promise is
+        // awaitable -- `assert.rejects` proves both halves cleanly: it
+        // actually rejects (never swallowed as a kill) AND onKilled is
+        // never reached.
+        await assert.rejects(() => bar.killAdvisor(), /network exploded/);
+        assert.deepEqual(calls, []);
+      });
+
+      it('is simply absent (no-op, never throws) when the surface never provided one', async () => {
+        const { bar } = mounted('advisorPanel', {
+          apiMutate: async () => ({ killed: true }),
+          confirm: () => true
+          // no onKilled at all
+        });
+        bar.mount();
+        await assert.doesNotReject(() => bar.killAdvisor());
+      });
+    });
   });
 
   describe('the inline settings strip', () => {

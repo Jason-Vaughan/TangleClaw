@@ -5728,6 +5728,13 @@
    * @param {Function} [deps.openPopout] - Called when Popout is pressed, in
    *   place of the default `window.open('?master=popout', ...)` — for a test,
    *   or a surface whose popout URL differs from the page's own.
+   * @param {Function} [deps.onKilled] - #3541: called with no arguments once
+   *   `killMaster` confirms an affirmative kill (`result.killed === true`) —
+   *   never on decline/cancel (the confirmation prompt returns false), a
+   *   refused/null/error mutate response, a kill that found nothing running
+   *   (`result.killed === false`), or a thrown/rejected `apiMutate` call
+   *   (which this never catches, so it propagates past this callback
+   *   entirely rather than silently swallowing it as a "kill").
    * @returns {{mount: Function, setStatus: Function, setModel: Function, setError: Function,
    *            setWarning: Function, setAccess: Function, loadAccess: Function, loadModel: Function}}
    */
@@ -6353,6 +6360,12 @@
         // discipline as the toggle. A repaint is also how the stale-identity
         // warning clears, since a fresh session reads the current instructions.
         await loadAccess();
+        // #3541: strictly `result.killed === true` — not merely "the mutate
+        // call succeeded" (a 200 with `killed: false` means nothing was
+        // running, so nothing to report as killed), and never reached at all
+        // on a decline, a refusal/null/error, or a thrown/rejected call,
+        // each of which already returned or propagated above this line.
+        if (result.killed === true && typeof deps.onKilled === 'function') deps.onKilled();
       } finally {
         busy = false;
         setBusy(false);
@@ -6626,6 +6639,9 @@
    * @param {string} [deps.surfaceId] - Id of the element Full screen expands.
    *   Defaults to `deps.prefix` — true for both surfaces this bar mounts on
    *   (`advisorPanel`, `advisorDrawer`), each the id of its own container.
+   * @param {Function} [deps.onKilled] - #3541: called with no arguments once
+   *   `killAdvisor` confirms an affirmative kill (`result.killed === true`) —
+   *   same contract as `tcCreateMasterControlBar`'s own `deps.onKilled`.
    * @returns {{mount: Function, setStatus: Function, setModel: Function,
    *            setError: Function, loadModel: Function, loadSettings: Function,
    *            openSettingsStrip: Function, killAdvisor: Function, toggleFullscreen: Function}}
@@ -6794,6 +6810,10 @@
           return;
         }
         setStatus('', result.killed ? 'Advisor stopped' : 'Advisor was not running');
+        // #3541: same contract as the Master bar's own onKilled above —
+        // strictly `result.killed === true`, never reached on a decline, a
+        // refusal/null/error, or a thrown/rejected call.
+        if (result.killed === true && typeof deps.onKilled === 'function') deps.onKilled();
       } finally {
         busy = false;
         if (kill) kill.disabled = false;
@@ -8358,5 +8378,88 @@
   }
 
   _tcInitWatermarkEasterEgg();
+
+  /**
+   * Every focusable, enabled, actually-rendered control inside `dialogEl`,
+   * in DOM order — same shape as `public/session.js#tcModalFocusables`.
+   * @param {HTMLElement} dialogEl
+   * @returns {HTMLElement[]}
+   */
+  function _tcModalBackdropFocusables(dialogEl) {
+    const selector = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+    return Array.from(dialogEl.querySelectorAll(selector))
+      .filter((el) => !el.disabled && el.getClientRects().length > 0);
+  }
+
+  /**
+   * Generic Tab/Shift+Tab focus containment for whichever open
+   * `.modal-backdrop` dialog `global.document.activeElement` is currently
+   * inside (#3793, follow-up to #3677): `public/session.js` already traps
+   * its own dialogs this way (`onModalDialogKeydown`/`TC_MODAL_DIALOGS`),
+   * but that list is private to session.js and knows nothing of
+   * `public/ui.js`'s own ~19 `.modal-backdrop` dialogs (Settings/Edit
+   * Session among them, the exact one #3793 reproduced 45 Tab presses
+   * escaping) — `public/ui.js` is outside this car's file scope, so this
+   * discovers an open dialog generically by selector instead of needing
+   * ui.js to register anything.
+   *
+   * Checks for a competing `global.onModalDialogKeydown` (session.js's own
+   * trap) AT EVENT TIME, not only once at install time: `public/session.html`
+   * loads this file BEFORE `session.js`, so `onModalDialogKeydown` does not
+   * exist yet when this file's own top-level code runs — an install-time-only
+   * guard would install unconditionally, and once session.js later defines
+   * and installs its own handler, both would process the same Tab keydown
+   * and double-advance focus. Re-checking here instead makes correctness
+   * independent of load order, while still behaving exactly as before on a
+   * page that never defines `onModalDialogKeydown` at all.
+   *
+   * Escape-to-close is deliberately NOT handled here: several of ui.js's
+   * dialogs carry their own bespoke Escape behavior (confirmed:
+   * `globalSettingsModal` already does), and a second, generic handler
+   * risks double-firing or silently overriding one of those — Tab
+   * containment has no such exception to get wrong, so it is the one
+   * unconditionally safe thing to add without auditing every dialog's own
+   * intent first.
+   * @param {{key: string, shiftKey?: boolean, preventDefault: Function}} e
+   * @returns {void}
+   */
+  function _tcModalBackdropKeydown(e) {
+    if (e.key !== 'Tab') return;
+    if (typeof global.onModalDialogKeydown === 'function') return;
+    const doc = global.document;
+    const active = doc.activeElement;
+    if (!active) return;
+    const open = Array.from(doc.querySelectorAll('.modal-backdrop.open'));
+    for (const backdrop of open) {
+      const dialogEl = (typeof backdrop.matches === 'function' && backdrop.matches('[role="dialog"]'))
+        ? backdrop : backdrop.querySelector('[role="dialog"]');
+      if (!dialogEl || !dialogEl.contains(active)) continue;
+      const controls = _tcModalBackdropFocusables(dialogEl);
+      e.preventDefault();
+      if (!controls.length) return;
+      const at = controls.indexOf(active);
+      const next = e.shiftKey
+        ? (at <= 0 ? controls.length - 1 : at - 1)
+        : (at === -1 || at === controls.length - 1 ? 0 : at + 1);
+      controls[next].focus();
+      return;
+    }
+  }
+
+  /**
+   * Installs {@link _tcModalBackdropKeydown} unconditionally — coexistence
+   * with session.js's own `onModalDialogKeydown` trap (session.html, which
+   * loads this file BEFORE session.js as a plain, non-module script, making
+   * its own top-level function/const declarations implicit globals) is
+   * handled inside the handler itself, at event time, since a check here at
+   * install time cannot yet see a global session.js has not defined yet.
+   * @returns {void}
+   */
+  function _tcInitModalBackdropFocusTrap() {
+    const doc = global.document;
+    if (!doc || typeof doc.addEventListener !== 'function') return;
+    doc.addEventListener('keydown', _tcModalBackdropKeydown);
+  }
+  _tcInitModalBackdropFocusTrap();
 
 })(typeof window !== 'undefined' ? window : globalThis);

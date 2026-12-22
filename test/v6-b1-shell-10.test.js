@@ -348,6 +348,23 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
     assert.equal(G.tcV6IsSelfOriginRootLink('https://cursatory.tail123678.ts.net:8443', null), false, 'no window to compare against -- never matches');
   });
 
+  // #3791 (live MagicDNS QA, follow-up to #3757): the v6 Fleet Shell is a
+  // single-page app -- `https://<this-origin>/#/overview` is still the
+  // SAME running page, just a different client-side route, never a
+  // distinct piece of content to unfurl. Before this fix, the hash
+  // fragment made the href fail BOTH exact-match branches, so the guard
+  // missed it and the automatic unfurl kept retrying it every ~60s,
+  // each attempt a fresh UNFURL_FETCH_FAILED console error (live repro:
+  // exactly this URL, reproduced on TC-Lane-PM's own transcript).
+  it('isSelfOriginRootLink also matches this origin\'s own hash-routed views, not only the bare root (#3791)', () => {
+    const win = { location: { origin: 'https://cursatory.tail123678.ts.net:8443' } };
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://cursatory.tail123678.ts.net:8443/#/overview', win), true, 'the exact live #3791 repro URL');
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://cursatory.tail123678.ts.net:8443#/overview', win), true, 'no slash before the fragment is the same case');
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://cursatory.tail123678.ts.net:8443/#/projects/tc-lane-pm', win), true, 'any hash route, not just #/overview');
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://cursatory.tail123678.ts.net:8443/plans/x.md#section', win), false, 'a REAL path with its own fragment is still unaffected -- the path must still be empty or exactly "/"');
+    assert.equal(G.tcV6IsSelfOriginRootLink('https://a-different-host.ts.net:8443/#/overview', win), false, 'a different host\'s hash route is never "self", however similar the fragment looks');
+  });
+
   it('#3757: wireRichPreviews never auto-fetches a link to the app\'s own running origin, though a different allowlisted host still does', () => {
     const { doc } = makeDocument([]);
     const root = doc.createElement('div');

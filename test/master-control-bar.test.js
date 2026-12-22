@@ -2513,3 +2513,155 @@ describe('Car V6510-W1-D: tcV6RenderEngineUsageCardMarkup (#3209)', () => {
     assert.doesNotMatch(html, /&amp;amp;/);
   });
 });
+
+// ── #3541 — the deferred-provider onKilled hook ──
+//
+// public/ui.js's own harmless R15 onKilled consumers (Refs #3541, Dual-PRR
+// reviewed on PR #3798) tolerate this callback existing before this provider
+// did; this is the provider side, landing after that PR merged. The property
+// under guard: `onKilled` fires exactly once, and ONLY when `killMaster`
+// confirms an affirmative kill (`result.killed === true`) — never on a
+// decline, a refusal/null/error response, a kill that found nothing running,
+// or a thrown/rejected `apiMutate` call.
+describe('#3541 tcCreateMasterControlBar: deps.onKilled fires only on an affirmative kill', () => {
+  /** Let every already-resolved promise in the kill chain settle. */
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  /**
+   * A minimal mounted bar, confirmation always accepted, with a controllable
+   * `apiMutate` for the kill route alone.
+   * @param {{killResult?: *}} [opts]
+   * @returns {{el: Function, onKilledCalls: number[]}}
+   */
+  function mountedKillBar(opts = {}) {
+    const prefix = 'masterPanel';
+    const { doc, ids } = makeDocument([prefix + 'Bar']);
+    withIdParsingInnerHTML(ids[prefix + 'Bar'], doc);
+    const api = async () => ({ settings: null });
+    const onKilledCalls = [];
+    const apiMutate = async (urlPath) => {
+      if (urlPath !== '/api/master/kill') return { ok: true };
+      return 'killResult' in opts ? opts.killResult : { killed: true, wasRunning: true };
+    };
+    const bar = G.tcCreateMasterControlBar({
+      doc, rootId: prefix + 'Bar', prefix, title: 'M', api, apiMutate,
+      confirm: () => true,
+      onKilled: () => onKilledCalls.push(1)
+    });
+    bar.mount();
+    return { el: (suffix) => doc.getElementById(prefix + suffix), onKilledCalls };
+  }
+
+  /**
+   * Same as {@link mountedKillBar}, but also captures the REAL `click`
+   * listener `mount()` registers on KillBtn (`killMaster` itself), by
+   * wrapping `doc._register` before mounting -- `withIdParsingInnerHTML`'s
+   * own `innerHTML` setter calls `_register` for every id BEFORE `mount()`
+   * calls `kill.addEventListener('click', killMaster)` on that same
+   * element, so the wrap is already in place by the time it happens. This
+   * gives the test the handler's OWN returned promise (discarded by a
+   * normal `dispatch`, which calls listeners via a bare `forEach` the same
+   * way a real browser's dispatch does), so a throw/rejection can be
+   * awaited and asserted on directly rather than surfacing as this
+   * process's own `unhandledRejection` -- a crash `node --test` attributes
+   * to the test as a failure regardless of any listener the test itself adds.
+   * @param {{killResult?: *, throwOnKill?: boolean}} [opts]
+   * @returns {{clickKill: () => Promise<void>, onKilledCalls: number[]}}
+   */
+  function mountedKillBarCapturingClick(opts = {}) {
+    const prefix = 'masterPanel';
+    const { doc, ids } = makeDocument([prefix + 'Bar']);
+    withIdParsingInnerHTML(ids[prefix + 'Bar'], doc);
+    let captured = null;
+    const originalRegister = doc._register.bind(doc);
+    doc._register = (el) => {
+      originalRegister(el);
+      if (el.id !== prefix + 'KillBtn') return;
+      const originalAdd = el.addEventListener.bind(el);
+      el.addEventListener = (type, fn) => {
+        if (type === 'click') captured = fn;
+        originalAdd(type, fn);
+      };
+    };
+    const onKilledCalls = [];
+    const apiMutate = async (urlPath) => {
+      if (urlPath !== '/api/master/kill') return { ok: true };
+      if (opts.throwOnKill) throw new Error('network exploded');
+      return 'killResult' in opts ? opts.killResult : { killed: true, wasRunning: true };
+    };
+    const bar = G.tcCreateMasterControlBar({
+      doc, rootId: prefix + 'Bar', prefix, title: 'M',
+      api: async () => ({ settings: null }), apiMutate,
+      confirm: () => true,
+      onKilled: () => onKilledCalls.push(1)
+    });
+    bar.mount();
+    return { clickKill: () => captured({}), onKilledCalls };
+  }
+
+  it('fires exactly once on an affirmative kill (killed: true)', async () => {
+    const { el, onKilledCalls } = mountedKillBar({ killResult: { killed: true, wasRunning: true } });
+    el('KillBtn').dispatch('click');
+    await flush();
+    assert.deepEqual(onKilledCalls, [1]);
+  });
+
+  it('never fires when the kill found nothing running (killed: false) -- a 200 is not the same as an affirmative kill', async () => {
+    const { el, onKilledCalls } = mountedKillBar({ killResult: { killed: false, wasRunning: false } });
+    el('KillBtn').dispatch('click');
+    await flush();
+    assert.deepEqual(onKilledCalls, []);
+  });
+
+  it('never fires on a refused/null mutate response', async () => {
+    const { el, onKilledCalls } = mountedKillBar({ killResult: null });
+    el('KillBtn').dispatch('click');
+    await flush();
+    assert.deepEqual(onKilledCalls, []);
+  });
+
+  it('never fires when the operator declines the confirmation', async () => {
+    const prefix = 'masterPanel';
+    const { doc, ids } = makeDocument([prefix + 'Bar']);
+    withIdParsingInnerHTML(ids[prefix + 'Bar'], doc);
+    const onKilledCalls = [];
+    const bar = G.tcCreateMasterControlBar({
+      doc, rootId: prefix + 'Bar', prefix, title: 'M',
+      api: async () => ({ settings: null }),
+      apiMutate: async () => ({ killed: true }),
+      confirm: () => false,
+      onKilled: () => onKilledCalls.push(1)
+    });
+    bar.mount();
+    doc.getElementById(prefix + 'KillBtn').dispatch('click');
+    await flush();
+    assert.deepEqual(onKilledCalls, [], 'declined -- apiMutate must never even be reached');
+  });
+
+  it('never fires, and the rejection propagates to the caller, when apiMutate throws/rejects (behavioral, #3541 R15)', async () => {
+    const { clickKill, onKilledCalls } = mountedKillBarCapturingClick({ throwOnKill: true });
+    // `clickKill()` calls the REAL `killMaster` directly (captured via
+    // `mountedKillBarCapturingClick`, not a discarding `dispatch`), so its
+    // own returned promise is right here to assert on -- both halves of the
+    // property, cleanly: it genuinely rejects (never swallowed as a kill)
+    // AND onKilled is never reached.
+    await assert.rejects(() => clickKill(), /network exploded/);
+    assert.deepEqual(onKilledCalls, [], 'never fires when the call itself failed');
+  });
+
+  it('is simply absent (no-op, never throws) when the surface never provided one', async () => {
+    const prefix = 'masterPanel';
+    const { doc, ids } = makeDocument([prefix + 'Bar']);
+    withIdParsingInnerHTML(ids[prefix + 'Bar'], doc);
+    const bar = G.tcCreateMasterControlBar({
+      doc, rootId: prefix + 'Bar', prefix, title: 'M',
+      api: async () => ({ settings: null }),
+      apiMutate: async () => ({ killed: true }),
+      confirm: () => true
+      // no onKilled at all
+    });
+    bar.mount();
+    assert.doesNotThrow(() => doc.getElementById(prefix + 'KillBtn').dispatch('click'));
+    await flush();
+  });
+});
