@@ -10422,7 +10422,13 @@
       }
       const fresh = await api(`/api/sessions/${name}/decisions`);
       if (!current || !current.project || String(current.project.id) !== String(project.id)) return;
-      const decisions = fresh && Array.isArray(fresh.requests) ? fresh.requests : [];
+      // #3793 R1 (PRR-B): a null/malformed/failed refetch here must preserve
+      // the last trustworthy list, same as the ordinary poll tick's own
+      // `nextDecisions && Array.isArray(...) ? ... : current.view.chat.decisions`
+      // — collapsing to `[]` on a transient failure silently hid every
+      // still-open decision, not just the one just answered.
+      const priorDecisions = (current.view && current.view.chat && current.view.chat.decisions) || [];
+      const decisions = fresh && Array.isArray(fresh.requests) ? fresh.requests : priorDecisions;
       current.view = current.view
         ? Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { decisions }) })
         : current.view;
@@ -17537,8 +17543,15 @@
        */
       setLive(update) {
         if (!detail || detail.kind !== 'conversation' || !detail.view) return;
-        const peek = update ? update.peek : null;
-        const live = update && update.live ? update.live : null;
+        // #3793 R1: same "omitted (not merely falsy/null) keeps whatever is
+        // already on screen" rule as `medusa`/`statusBusy`/`decisions` below
+        // — a caller reporting only a narrow update (e.g. `answerDecision`'s
+        // `{ decisions }`) must not wipe the visible conversation/peek pane
+        // just because it didn't pass those keys at all. Every EXISTING
+        // caller already passes both keys explicitly (even as `null`), so
+        // this changes nothing for them.
+        const peek = update && 'peek' in update ? update.peek : (detail.view.chat && detail.view.chat.peek);
+        const live = update && 'live' in update ? update.live : (detail.view.chat && detail.view.chat.live);
         const name = String((detail.view.project && detail.view.project.name) || '');
         const medusa = update && 'medusa' in update ? update.medusa : detail.view.chat && detail.view.chat.medusa;
         const thumbs = update && update.thumbs ? update.thumbs : (detail.view.chat && detail.view.chat.thumbs);

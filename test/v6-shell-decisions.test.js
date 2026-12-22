@@ -340,4 +340,79 @@ describe('the real poll cycle fetches and renders decisions (#3781, live runtime
     await m.settle();
     assert.equal(m.answerCalls[0].body.answer, 'Defer — not yet at a clean boundary');
   });
+
+  // #3793 R1 ADDENDUM (Architect-binding, PRR-B R1 blocker): `answerDecision`
+  // called `shell.setLive({ decisions })` with no `peek`/`live` keys at
+  // all — and `setLive`'s own extraction for those two fields read the
+  // update object directly (`update.peek`/`update.live`) rather than the
+  // `'x' in update` pattern `medusa`/`statusBusy`/`decisions` already use,
+  // so an omitted key read as `undefined`/falsy and wiped the visible
+  // conversation and raw Under the Hood peek on every single answer
+  // submission — not just the decision card.
+  it('answering a decision leaves the already-visible conversation (live turns) and raw peek output intact — only the decision card/count moves (#3793 R1 BLOCKER)', async () => {
+    const m = mountChat({ map: {
+      '/api/v6/projects/12/sessions/900/conversation/events': { events: [{ seq: 1, role: 'user', content: 'what is the status?' }] },
+      '/api/sessions/TC-Lane-PM/peek?lines=2000&composer=1': { lines: ['⏺ Got it.'] }
+    } });
+    await m.settle();
+    // The initial mount is a FULL re-render (`root.innerHTML` parse, not a
+    // targeted `paintIfChanged`), so `doc.getElementById('v6ChatLive')`'s
+    // OWN `.innerHTML` is not yet independently populated here — same
+    // `test/_mini-dom.js` limitation this file's own `MEMORY`/learnings
+    // already name (`withIdParsingInnerHTML` does not back nested
+    // children's own `.innerHTML` from the initial parse, only from a
+    // later direct, targeted write). `root.innerHTML` IS the correct place
+    // to confirm the fixture's real content exists before any targeted
+    // repaint has happened at all.
+    assert.match(m.root.innerHTML, /Got it/, 'the fixture seeded a real, non-empty conversation turn');
+    assert.doesNotMatch(m.root.innerHTML, /Waiting for output…/, 'and real, non-empty raw peek output — not the "nothing yet" fallback');
+
+    await m.live.answerDecision('dec_abc123', 'Operator schedules the refresh now', 'digest-abc123');
+    await m.settle();
+
+    // `answerDecision`'s own repaint (`setLive` -> `paintIfChanged`) IS a
+    // targeted write, so from here on the targeted elements are the
+    // correct, honest place to read the result (same convention this
+    // file's existing `#3781` tests already use for `v6ChatDecisionsWrap`).
+    // Without the R1 fix, `setLive({ decisions })`'s omitted `peek`/`live`
+    // keys resolve to `undefined`/`null`, and `chatPeekMarkup(undefined,
+    // ...)` renders literally "Waiting for output…" — silently replacing
+    // the real conversation the operator was just looking at.
+    assert.match(m.doc.getElementById('v6ChatLive').innerHTML, /Got it/, 'the real conversation turn is still shown, not wiped');
+    assert.doesNotMatch(m.doc.getElementById('v6ChatPeek').innerHTML, /Waiting for output…/, 'raw Under the Hood output is preserved, not replaced with the "nothing yet" fallback');
+    assert.match(m.doc.getElementById('v6ChatPeek').innerHTML, /Got it/, 'and shows the real preserved peek content');
+    assert.equal(m.doc.getElementById('v6ChatDecisionsWrap').innerHTML, '', 'the decision card itself DID update — this is a targeted repaint, not a no-op');
+    assert.equal(m.doc.getElementById('v6ChatWaitingOnYouCount').innerHTML, '0');
+  });
+
+  // #3793 R1 ADDENDUM (PRR-B warning): the ordinary 4s poll tick already
+  // preserves the last trustworthy `decisions` list when its own fetch
+  // comes back null/malformed (`nextDecisions && Array.isArray(...) ? ... :
+  // current.view.chat.decisions`) — `answerDecision`'s post-answer refetch
+  // did not: it collapsed a failed/malformed response straight to `[]`,
+  // silently hiding every still-open decision, not just the one just
+  // (unsuccessfully) answered.
+  it('a null/malformed follow-up refetch after a refused answer preserves the still-open decision — never collapses to empty, same as the ordinary poll', async () => {
+    const m = mountChat({
+      // The initial mount's own decisions fetch must still see the real
+      // row (asserted below) — only the POST-answer refetch becomes
+      // malformed, mutated here exactly like the existing "SECOND choice"
+      // test above mutates `m.map` from inside `onAnswer`, which runs
+      // strictly before `answerDecision`'s own follow-up GET.
+      onAnswer: () => {
+        m.map['/api/sessions/TC-Lane-PM/decisions'] = () => ({ nope: 'not the shape the route ever actually returns' });
+        return null; // the server's own DECISION_PROMPT_MISMATCH refusal
+      }
+    });
+    await m.settle();
+    assert.match(m.root.innerHTML, /data-decision-id="dec_abc123"/, 'open before the attempt');
+
+    await m.live.answerDecision('dec_abc123', 'Operator schedules the refresh now', 'digest-abc123');
+    await m.settle();
+
+    assert.equal(m.answerCalls.length, 1, 'the attempt was made');
+    assert.match(m.root.innerHTML, /data-decision-id="dec_abc123"/,
+      'still showing — a malformed refetch must preserve the last trustworthy list, not silently empty it');
+    assert.equal(m.doc.getElementById('v6ChatWaitingOnYouCount').innerHTML, '1', 'the count itself was preserved too, not reset to 0');
+  });
 });
