@@ -492,11 +492,14 @@ describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane s
     it('reads GitHub closing references, closing keywords and Refs keywords, and keeps them apart', () => {
       const links = roadmapFeed.prIssueLinks({
         closingIssuesReferences: [{ number: 1 }],
-        title: 'Fix the board (Fixes #2)',
-        body: 'Closes #3\nRefs #4\nrelated to #5'
+        body: 'Fixes #2\nCloses #3\nRefs #4\nrelated to #5'
       });
       assert.deepEqual([...links].sort((a, b) => a[0] - b[0]),
         [[1, 'closes'], [2, 'closes'], [3, 'closes'], [4, 'refs'], [5, 'refs']]);
+    });
+
+    it('never reads the PR title — GitHub does not read closing keywords there either (#3803 R2)', () => {
+      assert.equal(roadmapFeed.prIssueLinks({ title: 'Fixes #2: the board', body: '' }).size, 0);
     });
 
     it('reads every issue in a list form — GitHub itself closes only the first of "Fixes #A, #B"', () => {
@@ -510,7 +513,7 @@ describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane s
     });
 
     it('an issue named both ways reads closes', () => {
-      const links = roadmapFeed.prIssueLinks({ body: 'Refs #7. Fixes #7.' });
+      const links = roadmapFeed.prIssueLinks({ body: 'Refs #7\nFixes #7' });
       assert.equal(links.get(7), 'closes');
     });
 
@@ -541,8 +544,8 @@ describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane s
     });
 
     it('a double-backtick inline span is code, not a link (Arc C1)', () => {
-      const links = roadmapFeed.prIssueLinks({ body: 'Write ``Fixes #123`` in the body. Refs #1' });
-      assert.deepEqual([...links], [[1, 'refs']]);
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: '``Fixes #123`` is how you write it\nRefs #1' })], [[1, 'refs']]);
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: 'Write ``Fixes #123`` in the body.\nRefs #1' })], [[1, 'refs']]);
     });
 
     it('a 4-backtick fence holding a 3-backtick example stays open through it (Arc C1)', () => {
@@ -557,14 +560,81 @@ describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane s
       assert.deepEqual([...roadmapFeed.prIssueLinks({ body: trailing })], [[4, 'closes']]);
     });
 
-    it('an unmatched backtick, or a span that would cross a blank line, is literal text — the keyword still links', () => {
-      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: 'stray ` backtick, Fixes #6' })], [[6, 'closes']]);
-      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: '`starts here\n\nFixes #7`' })], [[7, 'closes']]);
+    it('an unmatched backtick run is literal text — a link line after it still links', () => {
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: 'stray ` backtick\nFixes #6' })], [[6, 'closes']]);
     });
 
-    it('a negation in an earlier sentence never suppresses a real link in the next one', () => {
-      const links = roadmapFeed.prIssueLinks({ body: 'Fixes #20. No other changes. Refs #21\nNothing else.\nFixes #22' });
-      assert.deepEqual([...links], [[20, 'closes'], [22, 'closes'], [21, 'refs']]);
+    it('an inline span runs across line endings to its equal closer, so a keyword line inside it never links (#3803 R2, PRR-A B3)', () => {
+      assert.equal(roadmapFeed.prIssueLinks({ body: '`starts here\nFixes #402\nends here` and more' }).size, 0);
+      assert.equal(roadmapFeed.prIssueLinks({ body: '`starts here\n\nFixes #7`' }).size, 0);
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: '`a\nb` Refs #8\nRefs #9' })], [[9, 'refs']],
+        'text after a multi-line span is not the start of a line');
+    });
+
+    it('a lazy continuation line of a blockquote stays quoted, until a blank line (#3803 R2, PRR-A B2)', () => {
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: '> the reviewer wrote\nFixes #401\n\nRefs #10' })], [[10, 'refs']]);
+    });
+
+    it('links only from the start of a line: a keyword inside a sentence is never a link (#3803 R2, PRR-A B1)', () => {
+      for (const body of [
+        'We cannot fix #1 here',
+        'This does not under any circumstances fix #2',
+        'No doubt this fixes #3',
+        'fix: Fixes #4',
+        'see the note; it closes #5 eventually'
+      ]) {
+        assert.equal(roadmapFeed.prIssueLinks({ body }).size, 0, body);
+      }
+      const links = roadmapFeed.prIssueLinks({ body: 'Fixes #20. No other changes. Refs #21\nNothing else.\nFixes #22 — but does not fix #23' });
+      assert.deepEqual([...links], [[20, 'closes'], [22, 'closes']]);
+    });
+
+    it('nothing inside an HTML comment links — inline, multi-line or unclosed (#3803 R2, PRR-B)', () => {
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: '<!-- Fixes #901 -->\nRefs #1' })], [[1, 'refs']]);
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: '<!--\nFixes #905\n-->\nRefs #2' })], [[2, 'refs']]);
+      assert.equal(roadmapFeed.prIssueLinks({ body: '<!-- unclosed\nFixes #906' }).size, 0);
+    });
+
+    it('an indented code line (4 spaces or a tab) never links; up to 3 spaces of indentation still does (#3803 R2, PRR-B)', () => {
+      assert.equal(roadmapFeed.prIssueLinks({ body: '    Fixes #902' }).size, 0);
+      assert.equal(roadmapFeed.prIssueLinks({ body: '\tFixes #908' }).size, 0);
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: '   Fixes #4' })], [[4, 'closes']]);
+    });
+
+    it('every reviewer probe leaves the named issue exactly as GitHub alone reads it (state-level, #3803 R2)', () => {
+      const probes = [
+        [903, 'This will not fully resolve or fix #903'],
+        [904, 'This cannot fix #904'],
+        [909, 'This does not under any circumstances fix #909'],
+        [910, 'No doubt this fixes #910'],
+        [901, '<!-- Fixes #901 -->'],
+        [902, '    Fixes #902'],
+        [401, '> the reviewer wrote\nFixes #401'],
+        [402, '`starts here\nFixes #402\nends here`'],
+        [123, '``Fixes #123``'],
+        [124, '````md\n```\nFixes #124\n```\n````'],
+        [998, 'Do not write "Fixes #998" in a commit.']
+      ];
+      const pulls = probes.map(([n, body], i) => ({ number: 5000 + i, state: 'OPEN', isDraft: false, body, url: `p${n}` }));
+      const doc = roadmapFeed.assembleRoadmapFeed(MS, probes.map(([n]) => issue(n)), pulls, 1);
+      for (const [n, body] of probes) {
+        assert.equal(stateOf(doc, n).state, 'open', `#${n} must stay Not started for: ${JSON.stringify(body)}`);
+        assert.equal(stateOf(doc, n).openPrNumber, null, `#${n} must not gain a PR link`);
+      }
+    });
+
+    it('reads the trailer forms this fleet writes: bullets, emphasis, colons, and clauses chained with / ; , | or and', () => {
+      const links = roadmapFeed.prIssueLinks({ body: [
+        '- **Refs #3541** — badges',
+        '* Closes #13',
+        '  Fixes: #12',
+        'Refs #3542 / Fixes #3575 / Refs #3781',
+        'Fixes #30; Refs #31 and Closes #32'
+      ].join('\n') });
+      assert.deepEqual([...links].sort((a, b) => a[0] - b[0]), [
+        [12, 'closes'], [13, 'closes'], [30, 'closes'], [31, 'refs'], [32, 'closes'],
+        [3541, 'refs'], [3542, 'refs'], [3575, 'closes'], [3781, 'refs']
+      ]);
     });
 
     it('a real link beside excluded prose still counts, and GitHub\'s own closing references are always kept', () => {
@@ -640,7 +710,7 @@ describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane s
         listMilestones: () => MS,
         listIssues: () => [issue(3575)],
         listPulls: () => [{ number: 3798, state: 'OPEN', isDraft: false, body: '', url: 'p' }],
-        listOpenPullCommits: () => [{ number: 3798, commits: [{ messageHeadline: 'fix: Fixes #3575' }] }]
+        listOpenPullCommits: () => [{ number: 3798, commits: [{ messageHeadline: 'fix: scanner', messageBody: 'Fixes #3575' }] }]
       });
       assert.equal(stateOf(doc, 3575).state, 'in-review');
     });
