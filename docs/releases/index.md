@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.18 — Decision Surfacing, Admin Fleet, Mobile Reliability, and Governance](v6.8.18.md)
+
 - [v6.8.17 — Fleet UX, tmux Resilience, Accessibility, and CI Hygiene](v6.8.17.md)
 
 - [v6.8.16 — Codex Startup Reliability and Test Suite Stability](v6.8.16.md)
