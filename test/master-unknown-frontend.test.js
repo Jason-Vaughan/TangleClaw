@@ -96,10 +96,6 @@ async function render(payload) {
     // row speaks the shared degraded-read vocabulary, and a stub would make that
     // claim unfalsifiable.
     tcMasterRead: loadApiHelper().tcMasterRead,
-    // #3541 R16: `refreshMasterDot`'s own generation-ticket guard reads/writes
-    // `state._masterStatusGeneration` unconditionally, before any
-    // `status.adminFleet` branch this file's own payloads never reach —
-    // nothing here asserts on `state` itself.
     state: {}
   };
   // The status row moved into the shared control bar (#768 chunk 2), so
