@@ -540,6 +540,28 @@ describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane s
       assert.equal(roadmapFeed.prIssueLinks({ body: 'Notes:\n```\nFixes #992' }).size, 0);
     });
 
+    it('a double-backtick inline span is code, not a link (Arc C1)', () => {
+      const links = roadmapFeed.prIssueLinks({ body: 'Write ``Fixes #123`` in the body. Refs #1' });
+      assert.deepEqual([...links], [[1, 'refs']]);
+    });
+
+    it('a 4-backtick fence holding a 3-backtick example stays open through it (Arc C1)', () => {
+      const body = ['````md', 'How to close an issue:', '```', 'Fixes #124', '```', 'Refs #125', '````', 'Fixes #2'].join('\n');
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body })], [[2, 'closes']]);
+    });
+
+    it('a fence closes only on the same character, at least as long, with nothing after it', () => {
+      const tilde = ['~~~', 'Fixes #126', '```', 'Fixes #127', '~~~', 'Refs #3'].join('\n');
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: tilde })], [[3, 'refs']]);
+      const trailing = ['```', 'Fixes #128', '``` not a closer', 'Refs #129', '```', 'Fixes #4'].join('\n');
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: trailing })], [[4, 'closes']]);
+    });
+
+    it('an unmatched backtick, or a span that would cross a blank line, is literal text — the keyword still links', () => {
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: 'stray ` backtick, Fixes #6' })], [[6, 'closes']]);
+      assert.deepEqual([...roadmapFeed.prIssueLinks({ body: '`starts here\n\nFixes #7`' })], [[7, 'closes']]);
+    });
+
     it('a negation in an earlier sentence never suppresses a real link in the next one', () => {
       const links = roadmapFeed.prIssueLinks({ body: 'Fixes #20. No other changes. Refs #21\nNothing else.\nFixes #22' });
       assert.deepEqual([...links], [[20, 'closes'], [22, 'closes'], [21, 'refs']]);
