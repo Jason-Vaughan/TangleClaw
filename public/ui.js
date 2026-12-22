@@ -9969,7 +9969,16 @@ async function ensureMasterAttached() {
   // instead; it takes a newer ticket, so it also wins over any older
   // startup read still in flight. Not awaited, so the terminal attaches
   // without waiting on it.
-  if (!state._adminFleetSeats) refreshMasterDot();
+  //
+  // Arc R6: a rendered row is not enough. A superseded startup read caches
+  // only the row's shape, never its model, so the row can exist while
+  // Admin-PM's model is still unread. Only a current `refreshMasterDot()`
+  // read writes `settings.model`, `null` included ("follow the engine's
+  // default" is an answer), so a missing key means no status read has ever
+  // supplied one, and nothing but another read can.
+  const seatSettings = state._masterSeatInfo && state._masterSeatInfo.settings;
+  const modelRead = Boolean(seatSettings) && Object.prototype.hasOwnProperty.call(seatSettings, 'model');
+  if (!state._adminFleetSeats || !modelRead) refreshMasterDot();
   attachMasterFrame();
 }
 

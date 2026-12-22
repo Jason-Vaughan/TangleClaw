@@ -620,6 +620,42 @@ describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the 
     assert.equal(fetchCounts['/api/master/status'], 1);
   });
 
+  it('superseded startup GET resolves FIRST (row shape only), ensure POST resolves SECOND — a fresh authoritative read still completes both rows with the live engine AND the configured model (Arc R6)', async () => {
+    let resolveStartupGet;
+    let resolveEnsure;
+    const apiResponses = {
+      '/api/master/status': new Promise((resolve) => { resolveStartupGet = resolve; }),
+      '/api/master/ensure': new Promise((resolve) => { resolveEnsure = resolve; })
+    };
+    const { state, rows, run, fetchCounts } = buildInitSandbox(apiResponses);
+    state.projects = [ADMIN_CLAUDE_LIVE];
+
+    const startupSettled = run.refreshMasterDot(); // generation N, GET pending
+    const ensureSettled = run.ensureMasterAttached(); // generation N+1, POST pending
+
+    // The superseded startup GET lands first: it may cache the row's shape,
+    // but neither its offline liveness nor its model.
+    resolveStartupGet(STALE_PRE_ENSURE_STATUS);
+    await startupSettled;
+    assertRowsPopulated(rows);
+    assert.equal(state._masterSeatInfo, undefined, 'a superseded read must not cache any liveness or model fact');
+
+    // Any read taken from here on is post-ensure; then the ensure succeeds
+    // with exists + resolvedEngine only.
+    apiResponses['/api/master/status'] = POST_ENSURE_STATUS;
+    resolveEnsure({ created: true, engine: 'claude' });
+    await ensureSettled;
+    await flush();
+
+    assert.equal(fetchCounts['/api/master/status'], 2,
+      'a rendered row whose model was never read must still get the fresh post-ensure status read');
+    assertRowsPopulated(rows);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/,
+      'both rows show the live resolved engine AND the configured model, never engine-only indefinitely');
+    assert.match(chipFor(rows.master.innerHTML, 'admin-claude'), /aria-label="Admin-Claude: live, engine claude"/);
+    assert.equal(state._masterSeatInfo.settings.model, 'claude-opus-5-5');
+  });
+
   it('an ensure on an already-rendered row repaints from cache and issues no extra status read', async () => {
     const { rows, run, fetchCounts } = buildInitSandbox({
       '/api/master/status': STALE_PRE_ENSURE_STATUS,
@@ -629,6 +665,6 @@ describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the 
     await run.ensureMasterAttached();
     await flush();
     assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude"/);
-    assert.equal(fetchCounts['/api/master/status'], 1, 'the fresh read is only for a row that has never rendered');
+    assert.equal(fetchCounts['/api/master/status'], 1, 'no fresh read for a row already rendered from a current read: that read\'s model (null here) is already authoritative');
   });
 });
