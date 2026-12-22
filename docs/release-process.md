@@ -107,14 +107,35 @@ permissions → "Allow GitHub Actions to create and approve pull requests."** Wi
 every `GITHUB_TOKEN`-authenticated `gh pr create` in this repo is refused, whatever the calling
 workflow declares.
 
-This step still fails the job when it hits this — the finalize PR genuinely did not open, and a
-green run would hide that fact from whoever should go fix it. **The release itself is unaffected**:
-by the time this step runs, the tag and GitHub Release have already published (`needs: [test,
-soak]` and the tag/notes gates upstream of this step all already passed), so a failure here means
-only the docs housekeeping PR, never the actual release. To recover: enable the repo setting above,
-then either re-run this workflow (`workflow_dispatch`, which re-derives and re-attempts the same
-idempotent finalize step safely) or open the PR by hand from the branch the log names
-(`docs/finalize-vX.Y.Z-release` → `main`).
+**Optional fallback: a `RELEASE_PR_TOKEN` secret.** The step always tries `GITHUB_TOKEN` first.
+Only when `gh pr create` is refused for exactly this reason, and only when the repository defines a
+`RELEASE_PR_TOKEN` secret, does it retry once with that secret instead. Any other `gh pr create`
+failure is never retried. The secret is optional: a repository without it behaves exactly as
+before. It is a fine-grained token scoped to this repository with Pull requests: read and write.
+The workflow reports only whether it is configured, never its value, and Actions masks it in the
+log as well.
+
+**Every outcome lands in the run's step summary** (`$GITHUB_STEP_SUMMARY`): whether the fallback
+secret is configured, whether the doc was already finalized or a matching PR already existed,
+which token opened the PR, or, when no PR could be opened, that the release itself published and
+the three remedies below.
+
+This step still fails the job when no PR could be opened: the finalize PR genuinely did not open,
+and a green run would hide that fact from whoever should go fix it. **The release itself is
+unaffected**: by the time this step runs, the tag and GitHub Release have already published
+(`needs: [test, soak]` and the tag/notes gates upstream of this step all already passed), so a
+failure here means only the docs housekeeping PR, never the actual release. To recover, use any
+one of:
+
+1. Enable the repo setting above, then re-run this workflow (`workflow_dispatch`, which re-derives
+   and re-attempts the same idempotent finalize step safely).
+2. Add the `RELEASE_PR_TOKEN` repository secret, then re-run this workflow the same way.
+3. Open the PR by hand from the branch the log and step summary name
+   (`docs/finalize-vX.Y.Z-release` → `main`).
+
+#3714 is closed only once one of the first two is in place, so a release opens its finalize PR
+without anyone intervening; until then the workflow's job is to say clearly what failed and how to
+recover.
 
 ### The post-commit hook is not the tagger
 
