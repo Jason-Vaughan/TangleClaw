@@ -52,12 +52,43 @@ function bridgeObjects() {
 }
 
 /**
+ * Where this suite creates its throwaway SQLite stores (#3794). `store.init()`
+ * runs the full historical schema migration from scratch on every call this
+ * file makes — dozens of version steps, most committed as their own
+ * implicit-autocommit transaction (`lib/store/_schema.js#_runMigrations`),
+ * each one an `fsync` under SQLite's default durability settings. On a
+ * developer's local disk that is unmeasurably fast; on a container runner's
+ * disk backend (the Testament pool's `monad-1`, 300s timeout on a file that
+ * runs in 21.7s locally for all 76 tests) it is the whole difference.
+ * `/dev/shm` is a tmpfs (RAM-backed) mount on every Linux host this suite
+ * runs on, including containers — `fsync` against it never touches a real
+ * disk, so the exact same migration work costs the same wherever it runs.
+ * This changes WHERE the files live, never what `store.init()` does or what
+ * this suite asserts: falls back to the ordinary `os.tmpdir()` wherever
+ * `/dev/shm` does not exist (macOS, and any Linux host without it) or is not
+ * writable, so behavior off Linux is completely unchanged.
+ * @returns {string}
+ */
+function testTmpRoot() {
+  const shm = '/dev/shm';
+  try {
+    if (fs.statSync(shm).isDirectory()) {
+      fs.accessSync(shm, fs.constants.W_OK);
+      return shm;
+    }
+  } catch {
+    // Not present, not a directory, or not writable — fall through.
+  }
+  return os.tmpdir();
+}
+
+/**
  * Open a fresh store in a new temp dir.
  * @param {string} label - Temp dir label.
  * @returns {void}
  */
 function freshStore(label) {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `tc-bridge-${label}-`));
+  tmpDir = fs.mkdtempSync(path.join(testTmpRoot(), `tc-bridge-${label}-`));
   store._setBasePath(tmpDir);
   store.init();
 }
