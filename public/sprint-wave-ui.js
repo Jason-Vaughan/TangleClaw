@@ -416,7 +416,8 @@
       // carries `openPrNumber`/`prUrl` per issue (#3737/#3749 enrichment).
       dispatch[`gh-${issue.number}`] = {
         stage: _FEED_STATE_TO_STAGE[issue.state] || 'unassigned',
-        laneName: null,
+        // #3803: the lane the feed's live lane signal names, when one does.
+        laneName: typeof issue.lane === 'string' && issue.lane ? issue.lane : null,
         openPrNumber: typeof issue.openPrNumber === 'number' ? issue.openPrNumber : null,
         prUrl: typeof issue.prUrl === 'string' ? issue.prUrl : null,
         pill: { code: issue.state, label: issue.label },

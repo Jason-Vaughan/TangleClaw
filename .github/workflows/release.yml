@@ -293,6 +293,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # #3714: optional. Empty when the repo defines no such secret, and
+          # then used for nothing; see open_with_release_pr_token below.
+          RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
@@ -326,18 +329,63 @@ jobs:
           # missing or wrong when it is not. The release itself (tag + GitHub
           # Release, published earlier in this same job) is NOT affected --
           # only this docs-only finalization PR failed to open.
+          summary() {
+            printf '%s\n' "$@" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          }
+          PR_BLOCKED_TEXT='not permitted to create or approve pull requests'
           explain_pr_create_failure() {
             local output="$1"
             local branch="$2"
-            if printf '%s' "$output" | grep -q 'not permitted to create or approve pull requests'; then
-              echo "::error::v$VERSION's release (tag + GitHub Release) already published successfully -- only this docs-only finalization PR could not be opened automatically. GitHub Actions cannot create pull requests in this repository (independent of this workflow's own pull-requests: write grant). Fix: repo Settings -> Actions -> General -> Workflow permissions -> check \"Allow GitHub Actions to create and approve pull requests\", then either re-run this workflow (workflow_dispatch) to open the PR, or open one by hand yourself (base main, head $branch)."
+            if printf '%s' "$output" | grep -q "$PR_BLOCKED_TEXT"; then
+              echo "::error::v$VERSION's release (tag + GitHub Release) already published successfully -- only this docs-only finalization PR could not be opened automatically. GitHub Actions cannot create pull requests in this repository (independent of this workflow's own pull-requests: write grant). Fix: repo Settings -> Actions -> General -> Workflow permissions -> check \"Allow GitHub Actions to create and approve pull requests\", or add a RELEASE_PR_TOKEN repository secret, then either re-run this workflow (workflow_dispatch) to open the PR, or open one by hand yourself (base main, head $branch)."
+              summary "### Release doc finalization PR was not opened" \
+                "" \
+                "v$VERSION is released: the tag and the GitHub Release published earlier in this run are unaffected. Only the docs-only PR for \`docs/releases/v$VERSION.md\` (branch \`$branch\`) could not be opened." \
+                "" \
+                "GitHub refused \`gh pr create\` with GITHUB_TOKEN: this repository does not let GitHub Actions create pull requests. That is a repository setting, independent of this workflow's own \`pull-requests: write\` grant." \
+                "" \
+                "Remedies, any one of:" \
+                "1. Settings -> Actions -> General -> Workflow permissions -> check **Allow GitHub Actions to create and approve pull requests**, then re-run this workflow (workflow_dispatch)." \
+                "2. Add a **RELEASE_PR_TOKEN** repository secret (a fine-grained token for this repository with Pull requests: read and write), then re-run this workflow. This run had RELEASE_PR_TOKEN: $(token_state)." \
+                "3. Open the PR by hand: \`gh pr create --base main --head $branch\`."
             else
               echo "::error::$output"
+              summary "### Release doc finalization PR was not opened" "" "\`gh pr create\` failed for branch \`$branch\`; see the step log for GitHub's message."
             fi
           }
+          token_state() {
+            if [ -n "${RELEASE_PR_TOKEN:-}" ]; then echo configured; else echo "not configured"; fi
+          }
+          # #3714: when GITHUB_TOKEN is refused ONLY because the repository
+          # does not let Actions create pull requests, retry once with the
+          # optional RELEASE_PR_TOKEN secret. GITHUB_TOKEN stays the first
+          # choice (least privilege); any other failure is never retried, and
+          # the secret is never printed (Actions masks it in the log as well).
+          # Sets PR_OUTPUT to the retry's own output, success or failure.
+          open_with_release_pr_token() {
+            local branch="$1"
+            local body="Automated release-doc finalization for v$VERSION. This docs_only PR updates only docs/releases/v$VERSION.md after the release is published."
+            printf '%s' "$PR_OUTPUT" | grep -q "$PR_BLOCKED_TEXT" || return 1
+            if [ -z "${RELEASE_PR_TOKEN:-}" ]; then
+              echo "GITHUB_TOKEN may not create pull requests here, and no RELEASE_PR_TOKEN secret is configured to fall back to."
+              return 1
+            fi
+            echo "GITHUB_TOKEN may not create pull requests here; retrying once with the RELEASE_PR_TOKEN secret."
+            local first_output="$PR_OUTPUT"
+            if PR_OUTPUT="$(GH_TOKEN="$RELEASE_PR_TOKEN" gh pr create --base main --head "$branch" \
+              --title "docs: finalize v$VERSION release state" --body "$body" 2>&1)"; then
+              summary "Opened with the RELEASE_PR_TOKEN fallback: GITHUB_TOKEN was refused by the repository's Actions pull request setting."
+              return 0
+            fi
+            echo "::error::the RELEASE_PR_TOKEN fallback was refused too: $PR_OUTPUT"
+            PR_OUTPUT="$first_output"
+            return 1
+          }
+          summary "### Release doc finalization (v$VERSION)" "" "RELEASE_PR_TOKEN fallback: $(token_state)."
 
           if git diff --quiet -- "$DOC_PATH"; then
             echo "$DOC_PATH already finalized — nothing to commit."
+            summary "\`$DOC_PATH\` is already finalized; no PR needed."
           else
             BRANCH="docs/finalize-v$VERSION-release"
             EXISTING_PR="$(gh pr list --state open --head "$BRANCH" --json number --jq '.[0].number // empty')"
@@ -360,6 +408,7 @@ jobs:
                 exit 1
               fi
               echo "Release doc PR #$EXISTING_PR already exists and matches the generated v$VERSION doc."
+              summary "Release doc PR #$EXISTING_PR already exists and matches the generated doc."
               exit 0
             fi
             if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
@@ -373,11 +422,14 @@ jobs:
                 --head "$BRANCH" \
                 --title "docs: finalize v$VERSION release state" \
                 --body "Automated release-doc finalization for v$VERSION. This docs_only PR updates only docs/releases/v$VERSION.md after the release is published." 2>&1)"; then
-                explain_pr_create_failure "$PR_OUTPUT" "$BRANCH"
-                exit 1
+                if ! open_with_release_pr_token "$BRANCH"; then
+                  explain_pr_create_failure "$PR_OUTPUT" "$BRANCH"
+                  exit 1
+                fi
               fi
               printf '%s\n' "$PR_OUTPUT"
               echo "Opened docs_only release finalization PR for v$VERSION from existing branch $BRANCH."
+              summary "Opened the docs-only finalization PR from existing branch \`$BRANCH\`: $PR_OUTPUT"
               exit 0
             fi
             git switch --quiet --create "$BRANCH"
@@ -394,9 +446,12 @@ jobs:
               --head "$BRANCH" \
               --title "docs: finalize v$VERSION release state" \
               --body "Automated release-doc finalization for v$VERSION. This docs_only PR updates only docs/releases/v$VERSION.md after the release is published." 2>&1)"; then
-              explain_pr_create_failure "$PR_OUTPUT" "$BRANCH"
-              exit 1
+              if ! open_with_release_pr_token "$BRANCH"; then
+                explain_pr_create_failure "$PR_OUTPUT" "$BRANCH"
+                exit 1
+              fi
             fi
             printf '%s\n' "$PR_OUTPUT"
             echo "Opened docs_only release finalization PR for v$VERSION from $BRANCH."
+            summary "Opened the docs-only finalization PR from \`$BRANCH\`: $PR_OUTPUT"
           fi

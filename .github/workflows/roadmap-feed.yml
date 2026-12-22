@@ -1,0 +1,142 @@
+name: Roadmap feed
+
+# Builds the GitHub-direct roadmap feed (`roadmap.json`, schema
+# tc.roadmap-feed/v1, `lib/roadmap-feed.js`) from live Milestones, Issues and
+# PRs (#3737, follow-up to #3665). When it runs: on every issue or milestone
+# change and every push to main (a merged PR included), at once; and hourly.
+# An OPEN PR's own changes (opened, marked ready, a review requesting changes)
+# reach the feed with the next hourly run, not at once: a pull_request run is
+# read-only and never on main, so it could not publish anything sooner.
+#
+# It never breaks or replaces `roadmap-board/publish-public-roadmap.sh`: that
+# script owns gh-pages' index.html, roadmap-sync-status.json, reports/ and
+# sprint-*.html, and stages only those paths. This workflow writes exactly one
+# other file there, roadmap.json, and only from the `publish` job.
+#
+# Publishing is off until the Operator opts in. The existing publisher is
+# gated on `public_projection.launch_approved`; the equivalent gate here is the
+# repository variable ROADMAP_FEED_PUBLISH. Until it reads `true`, every run
+# still builds and validates the feed and keeps it as a workflow artifact, and
+# gh-pages is not touched.
+
+on:
+  push:
+    branches: [main]
+  issues:
+    types: [opened, edited, closed, reopened, milestoned, demilestoned]
+  milestone:
+    types: [created, edited, opened, closed, deleted]
+  schedule:
+    # Hourly, off the hour. Linked-PR changes (a PR opened, a review that
+    # requests changes) fire no issues/milestone event of their own.
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A burst of issue edits collapses into the newest run.
+concurrency:
+  group: roadmap-feed
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Build roadmap.json from live GitHub data
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          node - <<'JS'
+          const feed = require('./lib/roadmap-feed');
+          feed.fetchRoadmapFeed().then((doc) => {
+            if (!doc || doc.schema !== feed.SCHEMA || !Array.isArray(doc.releases)) {
+              throw new Error(`not a ${feed.SCHEMA} document`);
+            }
+            // Same size limit and atomic write as the server's own cache.
+            feed.writeRoadmapFeedCache('out/roadmap.json', doc);
+            const issues = doc.releases.reduce((n, r) => n + r.issues.length, 0);
+            const lines = ['### Roadmap feed', '', `${doc.releases.length} releases, ${issues} issues.`];
+            if (doc.truncated.issues || doc.truncated.pulls) {
+              lines.push('', 'Warning: the fetch hit its row limit; older issues or PRs may be missing.');
+            }
+            require('node:fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY || '/dev/null', `${lines.join('\n')}\n`);
+          }).catch((err) => {
+            console.error(`::error::roadmap feed build failed: ${err && err.message ? err.message : err}`);
+            process.exit(1);
+          });
+          JS
+
+      - name: Keep the feed as a workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roadmap-feed
+          path: out/roadmap.json
+          retention-days: 7
+
+  publish:
+    needs: build
+    # Opt-in only, and only from the default branch.
+    if: vars.ROADMAP_FEED_PUBLISH == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: roadmap-feed
+          path: feed
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: gh-pages
+          path: site
+
+      - name: Publish roadmap.json to gh-pages when its content changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd site
+          # Ignore the generatedAt stamp, the same way publish-public-roadmap.sh
+          # ignores its own snapshot time: a rebuild with no real change is
+          # not a commit.
+          if [ -f roadmap.json ] && cmp -s <(jq -S 'del(.generatedAt)' roadmap.json) <(jq -S 'del(.generatedAt)' ../feed/roadmap.json); then
+            echo "roadmap.json is unchanged; nothing to publish."
+            echo "roadmap.json on gh-pages is already current." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cp ../feed/roadmap.json roadmap.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add roadmap.json
+          git commit --quiet -m "chore: refresh roadmap.json [skip ci] [vercel skip]"
+          # publish-public-roadmap.sh pushes to this branch too. Rebase onto
+          # whatever it pushed meanwhile (it never stages roadmap.json, so
+          # the two never conflict) rather than ever force-pushing over it.
+          for attempt in 1 2 3; do
+            if git push --quiet origin HEAD:gh-pages; then
+              echo "Published roadmap.json to gh-pages." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git pull --quiet --rebase origin gh-pages
+          done
+          echo "::error::could not push roadmap.json to gh-pages after 3 attempts."
+          exit 1

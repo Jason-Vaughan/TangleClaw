@@ -13186,6 +13186,23 @@ async function _v6SprintGithubActivity(scope = {}) {
         const roadmapPath = process.env.TANGLECLAW_ROADMAP2_DATA_PATH || ROADMAP2_DATA_DEFAULT_PATH;
         const parsed = _v6ReadRoadmapCached(roadmapPath);
         return parsed && Array.isArray(parsed.progress_audits) ? parsed.progress_audits : null;
+      },
+      // #3803 (Architect ruling A6819-G0-R3): live lane signals, read-only,
+      // from the same workload-fleet composition `tc sessions` reads. A
+      // throw here leaves the feed exactly as GitHub alone produced it.
+      readLaneSignals: () => {
+        const workloadFleet = require('./lib/workload-fleet');
+        return roadmapFeed.laneSignalsFromFleet(store.sessions.listLiveAll().slice(0, roadmapFeed.MAX_SIGNAL_LANES).map((session) => {
+          const project = store.projects.get(session.projectId);
+          const projectName = project ? project.name : null;
+          const lane = workloadFleet.laneFor(session, { observer: activityObserver, projectName });
+          return {
+            name: projectName,
+            availability: lane.composed.availability,
+            receipt: lane.workload.receipt,
+            receiptCurrent: lane.workload.provenance === 'explicit-receipt'
+          };
+        }));
       }
     });
   }

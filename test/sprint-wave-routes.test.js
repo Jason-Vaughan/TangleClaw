@@ -566,3 +566,111 @@ describe('sprint-wave-routes: Sprint & Cars fallback board from the live roadmap
     assert.deepEqual(json().dispatch, {});
   });
 });
+
+describe('sprint-wave-routes: #3803 — Sprint & Cars rows synced with the live feed, no train-*/gh-* duplicates', () => {
+  const feedDoc = {
+    schema: 'tc.roadmap-feed/v1',
+    releases: [
+      { version: 'v6.8.13', shipped: true, issues: [{ number: 1, title: 'done', url: 'u1', state: 'closed', label: 'Completed' }] },
+      {
+        version: 'v6.9.0', shipped: false,
+        issues: [
+          { number: 10, title: 'not started', url: 'u10', state: 'open', label: 'Not started' },
+          { number: 11, title: 'in review', url: 'u11', state: 'in-review', label: 'In review' },
+          { number: 12, title: 'lane blocked', url: 'u12', state: 'blocked', label: 'Blocked', blockedReason: 'TC-Lane-B is held' }
+        ]
+      }
+    ]
+  };
+  // A roadmap2-data.json planning two trains for v6.9.0 with no dispatched
+  // car: the tracker synthesizes `v6.9.0-train-1`/`-train-2`, every pill
+  // hardcoded "Not started" -- the exact board the Operator saw.
+  const roadmap = { data: { releases: [{ version: '6.9.0', trains: [{ cars: [10, 11] }, { cars: [1] }] }] }, repo: null, source: 'roadmap2-data.json' };
+  const emptySprintData = { cars: [], lanes: [], pullRequests: [], waves: [] };
+
+  /** @returns {Promise<void>} */
+  function flush() {
+    return new Promise((resolve) => { setImmediate(resolve); });
+  }
+
+  /**
+   * @param {object} sprintData
+   * @returns {Promise<object>} The response body.
+   */
+  async function board(sprintData) {
+    const router = createSprintWaveRouter({
+      getSprintData: async () => sprintData,
+      getRoadmapData: async () => roadmap,
+      getRoadmapFeed: async () => ({ ok: true, doc: feedDoc })
+    });
+    await flush();
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    return json();
+  }
+
+  it('adds no gh-<N> row for an issue a train row already holds — one row per issue', async () => {
+    const body = await board(emptySprintData);
+    const ids = body.snapshot.cars.map((c) => c.id);
+    assert.deepEqual(ids, ['v6.9.0-train-1', 'v6.9.0-train-2', 'gh-12'],
+      'issues 10 and 11 stay on their train row; only issue 12, which no row holds, gets a gh row');
+    const issueNumbers = body.snapshot.cars.flatMap((c) => c.issues.map((i) => Number(i.number != null ? i.number : i.id)));
+    assert.equal(new Set(issueNumbers).size, issueNumbers.length, 'no issue appears on two rows');
+  });
+
+  it('keeps the gh-<N> dispatch entries the stage board reads, even for issues a train row holds', async () => {
+    const body = await board(emptySprintData);
+    assert.deepEqual(Object.keys(body.dispatch).sort(), ['gh-10', 'gh-11', 'gh-12']);
+  });
+
+  it('syncs a train row\'s issue pills with the live feed, and derives its car pill from them', async () => {
+    const body = await board(emptySprintData);
+    const train1 = body.snapshot.cars.find((c) => c.id === 'v6.9.0-train-1');
+    assert.deepEqual(train1.issues.map((i) => i.pill.code), ['open', 'in-review']);
+    assert.deepEqual(train1.pill, { code: 'in-review', label: 'In review' });
+    assert.equal(train1.status, 'in-review');
+  });
+
+  it('never shows an already-closed issue as Not started — even one milestoned to another release', async () => {
+    const body = await board(emptySprintData);
+    const train2 = body.snapshot.cars.find((c) => c.id === 'v6.9.0-train-2');
+    assert.deepEqual(train2.issues[0].pill, { code: 'closed', label: 'Completed' });
+    assert.deepEqual(train2.pill, { code: 'closed', label: 'Completed' });
+  });
+
+  it('a real dispatched car keeps its own stage pill, while its Not-started and closed issues sync with the feed', async () => {
+    const body = await board({
+      cars: [{ id: 'V1-W1-C', version: '6.9.0', issues: [{ id: 10, state: 'open' }, { id: 11, state: 'open' }, { id: 1, state: 'open' }] }],
+      lanes: [], pullRequests: [], waves: []
+    });
+    assert.deepEqual(Object.keys(body.dispatch), ['V1-W1-C'], 'the feed never overrides real dispatch');
+    const car = body.snapshot.cars.find((c) => c.id === 'V1-W1-C');
+    assert.equal(car.pill.code, 'open', 'a dispatched car\'s own pill is its dispatch stage, not a feed guess');
+    assert.deepEqual(car.issues.map((i) => i.pill.code), ['open', 'in-review', 'closed']);
+    assert.ok(!body.snapshot.cars.some((c) => String(c.id).startsWith('gh-')), 'no gh rows beside real dispatch');
+  });
+
+  it('a gh-<N> fallback car carries the lane a live lane signal names on its issue', async () => {
+    const laneDoc = { schema: 'tc.roadmap-feed/v1', releases: [{ version: 'v7.0.0', shipped: false, issues: [{ number: 30, title: 't', url: 'u', state: 'in-progress', label: 'In progress', lane: 'TC-Lane-E' }] }] };
+    const router = createSprintWaveRouter({ getSprintData: async () => emptySprintData, getRoadmapFeed: async () => ({ ok: true, doc: laneDoc }) });
+    await flush();
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    const body = json();
+    assert.equal(body.dispatch['gh-30'].laneName, 'TC-Lane-E');
+    assert.equal(body.snapshot.cars.find((c) => c.id === 'gh-30').lane, 'TC-Lane-E');
+  });
+
+  it('a board with real cars never waits on a cold feed', async () => {
+    const router = createSprintWaveRouter({
+      getSprintData: async () => ({ cars: [{ id: 'V1-W1-C', version: '6.9.0', issues: [{ id: 10, state: 'open' }] }], lanes: [], pullRequests: [], waves: [] }),
+      getRoadmapFeed: () => new Promise(() => { /* never settles */ }),
+      coldFeedTimeoutMs: 5000
+    });
+    const { res, json } = fakeRes();
+    const started = Date.now();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    assert.ok(Date.now() - started < 1000, 'answered without awaiting the cold feed');
+    assert.deepEqual(Object.keys(json().dispatch), ['V1-W1-C']);
+  });
+});
