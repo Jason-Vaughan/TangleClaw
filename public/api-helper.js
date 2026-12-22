@@ -8403,6 +8403,16 @@
    * discovers an open dialog generically by selector instead of needing
    * ui.js to register anything.
    *
+   * Checks for a competing `global.onModalDialogKeydown` (session.js's own
+   * trap) AT EVENT TIME, not only once at install time: `public/session.html`
+   * loads this file BEFORE `session.js`, so `onModalDialogKeydown` does not
+   * exist yet when this file's own top-level code runs — an install-time-only
+   * guard would install unconditionally, and once session.js later defines
+   * and installs its own handler, both would process the same Tab keydown
+   * and double-advance focus. Re-checking here instead makes correctness
+   * independent of load order, while still behaving exactly as before on a
+   * page that never defines `onModalDialogKeydown` at all.
+   *
    * Escape-to-close is deliberately NOT handled here: several of ui.js's
    * dialogs carry their own bespoke Escape behavior (confirmed:
    * `globalSettingsModal` already does), and a second, generic handler
@@ -8415,6 +8425,7 @@
    */
   function _tcModalBackdropKeydown(e) {
     if (e.key !== 'Tab') return;
+    if (typeof global.onModalDialogKeydown === 'function') return;
     const doc = global.document;
     const active = doc.activeElement;
     if (!active) return;
@@ -8436,20 +8447,17 @@
   }
 
   /**
-   * Installs {@link _tcModalBackdropKeydown}, unless `onModalDialogKeydown`
-   * is already a global (session.html, which loads session.js ahead of
-   * this file as a plain, non-module script, making its own top-level
-   * function/const declarations implicit globals) — both files' handlers
-   * would otherwise fire on the SAME keydown for the SAME dialog there
-   * (session.js's own dialogs are `.modal-backdrop`/`[role="dialog"]` too),
-   * each moving focus once, advancing two controls per Tab press instead
-   * of one.
+   * Installs {@link _tcModalBackdropKeydown} unconditionally — coexistence
+   * with session.js's own `onModalDialogKeydown` trap (session.html, which
+   * loads this file BEFORE session.js as a plain, non-module script, making
+   * its own top-level function/const declarations implicit globals) is
+   * handled inside the handler itself, at event time, since a check here at
+   * install time cannot yet see a global session.js has not defined yet.
    * @returns {void}
    */
   function _tcInitModalBackdropFocusTrap() {
     const doc = global.document;
     if (!doc || typeof doc.addEventListener !== 'function') return;
-    if (typeof global.onModalDialogKeydown === 'function') return;
     doc.addEventListener('keydown', _tcModalBackdropKeydown);
   }
   _tcInitModalBackdropFocusTrap();

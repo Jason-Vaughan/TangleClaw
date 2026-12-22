@@ -14,12 +14,17 @@
  * `session.html`, ahead of `ui.js`/`session.js`): a GENERIC Tab/Shift+Tab
  * trap (`_tcModalBackdropKeydown`) that discovers the open dialog by
  * selector (`.modal-backdrop.open` + a `[role="dialog"]` descendant or
- * itself) rather than a registered list, self-installed
- * (`_tcInitModalBackdropFocusTrap`) UNLESS `onModalDialogKeydown` is
- * already a page global — session.js is a plain, non-module script, so
- * its own top-level declarations become exactly that on session.html,
- * and this is how the new generic trap avoids double-handling the SAME
- * keydown there.
+ * itself) rather than a registered list, installed unconditionally
+ * (`_tcInitModalBackdropFocusTrap`).
+ *
+ * R1 (Architect-binding): the first draft guarded against `onModalDialogKeydown`
+ * (session.js's own trap) only once, at INSTALL time — but `session.html`
+ * loads api-helper.js BEFORE session.js, so that guard always saw
+ * `onModalDialogKeydown` as not-yet-defined and installed anyway; once
+ * session.js later defined and installed its own handler, both fired on
+ * the same Tab keydown and double-advanced focus. Fixed by checking
+ * `global.onModalDialogKeydown` inside `_tcModalBackdropKeydown` itself,
+ * at EVENT time, so correctness no longer depends on load order.
  *
  * Harness: `test/helpers/lift.js`'s `liftDeclaration`, hand-built
  * plain-object fixtures (not `test/_mini-dom.js`, which does not
@@ -80,14 +85,19 @@ function buildBackdropModal(doc, controls, opts = {}) {
 /**
  * The real `_tcModalBackdropFocusables` + `_tcModalBackdropKeydown`, with
  * a test-built `global.document` injected (the lifted body reads
- * `global.document` exactly as the shipped source does).
+ * `global.document` exactly as the shipped source does). `onModalDialogKeydown`
+ * is optional — present only to simulate session.js having installed its
+ * own handler by the time this one's event fires.
  * @param {object} doc
+ * @param {Function} [onModalDialogKeydown]
  * @returns {(e: object) => void}
  */
-function loadKeydown(doc) {
+function loadKeydown(doc, onModalDialogKeydown) {
   const src = liftDeclaration(SRC, 'function _tcModalBackdropFocusables(')
     + '\n\n' + liftDeclaration(SRC, 'function _tcModalBackdropKeydown(');
-  return new Function('global', `${src}\nreturn _tcModalBackdropKeydown;`)({ document: doc });
+  const fakeGlobal = { document: doc };
+  if (onModalDialogKeydown) fakeGlobal.onModalDialogKeydown = onModalDialogKeydown;
+  return new Function('global', `${src}\nreturn _tcModalBackdropKeydown;`)(fakeGlobal);
 }
 
 /**
@@ -215,25 +225,99 @@ describe('_tcModalBackdropKeydown (#3793): the generic dashboard dialog Tab trap
   });
 });
 
-describe('_tcInitModalBackdropFocusTrap (#3793): installs once, never doubling up with session.js', () => {
-  it('installs the handler when document exists and onModalDialogKeydown is not already a global (index.html\'s own shape)', () => {
+describe('_tcInitModalBackdropFocusTrap (#3793, R1 fix): installs unconditionally — coexistence is the handler\'s own job, at event time', () => {
+  it('installs the handler when document exists, whether or not onModalDialogKeydown is already a global', () => {
     const calls = [];
     const fakeGlobal = { document: { addEventListener: (type, fn) => calls.push([type, fn]) } };
     loadInit(fakeGlobal)();
     assert.deepEqual(calls.map((c) => c[0]), ['keydown']);
   });
 
-  it('does NOT install when onModalDialogKeydown is already a global (session.html, where session.js already traps the same dialogs)', () => {
+  it('still installs even when onModalDialogKeydown is ALREADY a global at install time (api-helper.js loading after session.js, hypothetically) — the handler itself decides at event time, not here', () => {
     const calls = [];
     const fakeGlobal = {
       document: { addEventListener: (type, fn) => calls.push([type, fn]) },
       onModalDialogKeydown: () => {}
     };
     loadInit(fakeGlobal)();
-    assert.deepEqual(calls, [], 'no listener installed — session.js\'s own already covers this page');
+    assert.deepEqual(calls.map((c) => c[0]), ['keydown'], 'install-time state of onModalDialogKeydown no longer gates installation');
   });
 
   it('does nothing, without throwing, when there is no document at all', () => {
     assert.doesNotThrow(() => loadInit({})());
+  });
+});
+
+describe('_tcModalBackdropKeydown (#3793 R1 fix, Architect-binding): backs off at EVENT time when onModalDialogKeydown exists then', () => {
+  it('a Tab press is a no-op (native default proceeds) when onModalDialogKeydown is present, even with an open dialog and a focused control inside it', () => {
+    const doc = { activeElement: null };
+    const a = control(doc, 'a'); const b = control(doc, 'b');
+    const { backdrop, dialogEl } = buildBackdropModal(doc, [a, b]);
+    doc.activeElement = dialogEl;
+    doc.querySelectorAll = () => [backdrop];
+    const e = press(loadKeydown(doc, () => {}), 'Tab');
+    assert.equal(e.prevented, false, 'this handler must not act at all — session.js\'s own handler owns the event');
+    assert.equal(doc.activeElement, dialogEl, 'focus is left entirely to the other handler');
+  });
+
+  it('behaves exactly as before (traps focus) when onModalDialogKeydown is absent, same as a page with no session.js at all', () => {
+    const doc = { activeElement: null };
+    const a = control(doc, 'a'); const b = control(doc, 'b');
+    const { backdrop, dialogEl } = buildBackdropModal(doc, [a, b]);
+    doc.activeElement = dialogEl;
+    doc.querySelectorAll = () => [backdrop];
+    press(loadKeydown(doc, undefined), 'Tab');
+    assert.equal(doc.activeElement, a, 'unchanged generic behavior on pages without the session.js handler');
+  });
+});
+
+describe('Real load-order regression (#3793 R1, Architect-binding): api-helper.js initializes before session.js defines onModalDialogKeydown, then session.js installs its own handler — exactly one focus move per Tab with both listeners registered', () => {
+  /**
+   * Models `public/session.html`'s real script order: api-helper.js's own
+   * top-level code (here, just the init call) runs first, against a
+   * `global` that does NOT yet have `onModalDialogKeydown` — exactly the
+   * production sequence the R1 finding traced. `onModalDialogKeydown` is
+   * added to the SAME `global` object only afterward, then ALSO registered
+   * as a second real `keydown` listener on the same fake document, so both
+   * "production" listeners are genuinely both present when Tab fires.
+   */
+  it('proves exactly one focus move per Tab, with the real init-then-define ordering and both listeners actually registered', () => {
+    const doc = { activeElement: null, listeners: [] };
+    doc.addEventListener = (type, fn) => doc.listeners.push([type, fn]);
+    doc.dispatchKeydown = (e) => { for (const [type, fn] of doc.listeners) if (type === 'keydown') fn(e); };
+
+    const a = control(doc, 'a'); const b = control(doc, 'b');
+    const { backdrop } = buildBackdropModal(doc, [a, b]);
+    doc.activeElement = a;
+    doc.querySelectorAll = () => [backdrop];
+
+    // Step 1: api-helper.js's real top-level code runs first — session.js's
+    // global does not exist yet, same as the real session.html load order.
+    const fakeGlobal = { document: doc };
+    const initSrc = liftDeclaration(SRC, 'function _tcModalBackdropFocusables(')
+      + '\n\n' + liftDeclaration(SRC, 'function _tcModalBackdropKeydown(')
+      + '\n\n' + liftDeclaration(SRC, 'function _tcInitModalBackdropFocusTrap(');
+    new Function('global', `${initSrc}\n_tcInitModalBackdropFocusTrap();`)(fakeGlobal);
+    assert.equal(doc.listeners.length, 1, 'api-helper.js\'s own listener is registered immediately, unconditionally');
+
+    // Step 2: session.js runs afterward and defines + installs its own
+    // real handler onto the SAME global and the SAME document.
+    let sessionFocusMoves = 0;
+    const onModalDialogKeydown = (e) => {
+      if (e.key !== 'Tab') return;
+      sessionFocusMoves += 1;
+      e.preventDefault();
+      doc.activeElement = (doc.activeElement === a) ? b : a;
+    };
+    fakeGlobal.onModalDialogKeydown = onModalDialogKeydown;
+    doc.addEventListener('keydown', onModalDialogKeydown);
+    assert.equal(doc.listeners.length, 2, 'both production listeners are now genuinely registered on the same document');
+
+    // Step 3: a single Tab press reaches BOTH listeners (real
+    // addEventListener semantics) — only session.js's own should act.
+    const e = { key: 'Tab', shiftKey: false, prevented: false, preventDefault() { this.prevented = true; } };
+    doc.dispatchKeydown(e);
+    assert.equal(sessionFocusMoves, 1, 'session.js\'s own handler fired exactly once');
+    assert.equal(doc.activeElement, b, 'exactly one focus move happened in total — api-helper.js\'s generic trap backed off');
   });
 });
