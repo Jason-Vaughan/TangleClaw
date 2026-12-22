@@ -157,6 +157,19 @@ let peekGeneration = 0;
 let groupsRenderGeneration = 0;
 
 function renderProjects() {
+  // #3541 PRR-B: the Admin Fleet seat badges depend on `state.projects`,
+  // which is still empty or stale the moment `refreshMasterDot()`'s own
+  // one-shot paint ran at page load (before the first `loadProjects()` has
+  // resolved) — without this, a seat painted "not yet started"/"offline"
+  // from that empty snapshot never updates once real project data (or the
+  // Advisor's own one-shot status) actually arrives. Cheap (no network,
+  // reads already-known data) and safe to call on every project render,
+  // including a pure filter/search re-render that touched no new data.
+  // `typeof`-guarded the same way `openPeekProject` is just below (#1633
+  // R5's own precedent, restated there): several isolated-lift test
+  // harnesses run `renderProjects()` standalone from an explicit, closed
+  // set of free variables and do not know about this one.
+  if (typeof repaintAdminFleetSeats === 'function') repaintAdminFleetSeats();
   const grid = document.getElementById('cardsGrid');
   // The open card lists its stranded wraps; fetch them when its counts moved.
   if (openCardDetail) ensureStrandedItems(state.projects.find(p => p.name === openCardDetail));
@@ -9876,6 +9889,25 @@ function toggleMaster() {
 }
 
 /**
+ * Refresh the Admin-PM seat badge after a confirmed kill (#3541 R15 — the
+ * cross-car provider half, `public/api-helper.js#killMaster` calling
+ * `deps.onKilled()` on success, is W1-A's own, out of this car's scope;
+ * this is only the consumer, prepared ahead of it and inert until that
+ * call site exists). Re-reads real status from the server rather than
+ * synthesizing one: a kill proves liveness false, but says nothing about
+ * what engine/model the operator still has CONFIGURED — a DIFFERENT fact
+ * from whether a session is currently running, and one this function must
+ * not guess at (an earlier version of this function nulled it out, which
+ * is exactly the kind of fabricated fact #3541 exists to remove). Already
+ * generation-guarded against a stale concurrent read by
+ * `refreshMasterDot()` itself.
+ * @returns {Promise<void>}
+ */
+function onMasterKilled() {
+  return refreshMasterDot();
+}
+
+/**
  * Ensure the master session exists, then attach the terminal iframe.
  * Re-entrant-guarded; safe to re-run on every panel open — ensure is an
  * idempotent server-side no-op when the session is already live (it still
@@ -9885,6 +9917,13 @@ async function ensureMasterAttached() {
   if (state.masterEnsuring) return;
   state.masterEnsuring = true;
   setMasterStatus('pending', 'Starting master session…');
+  // #3541 Dual-PRR R4: same shared-ticket ordering protection
+  // `ensureAdvisorAttached`/`refreshAdvisorDot`/`refreshMasterDot` already
+  // carry — a slower, earlier `refreshMasterDot()` call (page load) can
+  // still be in flight when this ensure both starts and resolves, and must
+  // not have its own later-arriving, pre-ensure `exists:false` overwrite
+  // this call's fresher result.
+  const myMasterStatusGeneration = (state._masterStatusGeneration = (state._masterStatusGeneration || 0) + 1);
   const result = await api('/api/master/ensure', { method: 'POST' });
   state.masterEnsuring = false;
   if (!result) {
@@ -9904,6 +9943,42 @@ async function ensureMasterAttached() {
   // not the guard readback, and the guard readback is the half that says whether
   // the level is actually in force.
   if (masterBar) masterBar.loadAccess();
+  // #3541 Dual-PRR R4: the Admin Fleet seat badge must react to a
+  // successful ensure too, not only to `refreshMasterDot()`'s own one-shot
+  // fetch — otherwise a page-load read that caught the Master not yet
+  // running leaves the seat badge stuck offline forever, even after this
+  // ensure brings it live. `result.engine` is the real, resolved engine
+  // this ensure confirmed (`ensureMasterSession`'s own `base.engine`),
+  // never a guess; `model`/`effort` are left as whatever was last cached
+  // (the ensure response carries neither — honestly absent is preferred
+  // over inventing one).
+  if (myMasterStatusGeneration === state._masterStatusGeneration) {
+    state._masterSeatInfo = Object.assign({}, state._masterSeatInfo, {
+      exists: true,
+      settings: Object.assign({}, state._masterSeatInfo && state._masterSeatInfo.settings, {
+        resolvedEngine: result.engine || null
+      })
+    });
+    repaintAdminFleetSeats();
+  }
+  // #3541 PRR-B R5: the repaint above is a no-op while the Admin Fleet row
+  // has never been rendered — the startup `refreshMasterDot()` failed, never
+  // ran, or is still in flight — and this ensure carries neither the seat
+  // list nor the model, so it cannot render the row itself without
+  // inventing them. Obtain them from a fresh, post-ensure status read
+  // instead; it takes a newer ticket, so it also wins over any older
+  // startup read still in flight. Not awaited, so the terminal attaches
+  // without waiting on it.
+  //
+  // Arc R6: a rendered row is not enough. A superseded startup read caches
+  // only the row's shape, never its model, so the row can exist while
+  // Admin-PM's model is still unread. Only a current `refreshMasterDot()`
+  // read writes `settings.model`, `null` included ("follow the engine's
+  // default" is an answer), so a missing key means no status read has ever
+  // supplied one, and nothing but another read can.
+  const seatSettings = state._masterSeatInfo && state._masterSeatInfo.settings;
+  const modelRead = Boolean(seatSettings) && Object.prototype.hasOwnProperty.call(seatSettings, 'model');
+  if (!state._adminFleetSeats || !modelRead) refreshMasterDot();
   attachMasterFrame();
 }
 
@@ -11349,6 +11424,22 @@ async function openAdvisorSettingsFromMaster() {
 }
 
 /**
+ * Refresh the Admin-Advisor seat badge after a confirmed kill (#3541 R15 —
+ * same cross-car split, and same "re-read, never synthesize" correction,
+ * as `onMasterKilled`: the provider call site,
+ * `public/api-helper.js#killAdvisor` calling `deps.onKilled()` on success,
+ * is W1-A's own; this is only the consumer). A kill proves liveness false
+ * but says nothing about the still-configured engine/model, which a fresh
+ * `refreshAdvisorDot()` read reports honestly instead of this function
+ * guessing at it. Already generation-guarded against a stale concurrent
+ * read by `refreshAdvisorDot()` itself.
+ * @returns {Promise<void>}
+ */
+function onAdvisorKilled() {
+  return refreshAdvisorDot();
+}
+
+/**
  * Ensure the Advisor session exists, then attach the terminal iframe.
  * Re-entrant-guarded; safe to re-run on every panel open, same reasoning as
  * `ensureMasterAttached`.
@@ -11358,6 +11449,18 @@ async function ensureAdvisorAttached() {
   if (state.advisorEnsuring) return;
   state.advisorEnsuring = true;
   setAdvisorStatus('pending', 'Starting Advisor session…');
+  // #3541 Dual-PRR REVISE round 2: a ticket for `state.advisorStatus`
+  // itself, taken BEFORE this call's own await — not a re-entrancy guard
+  // (that is `state.advisorEnsuring`, unaffected) but an ORDERING one
+  // against `refreshAdvisorDot`'s own, separate one-shot read, which can
+  // already be in flight (page load) when this runs and can resolve LATER
+  // than this call's own POST. Without it, that earlier, slower, pre-launch
+  // GET — still carrying `exists:false`/no engine from before this launch —
+  // overwrites the correct post-launch state the moment it finally
+  // resolves, with nothing left to ever correct it again. Same shared-ticket
+  // shape `public/landing.js#loadProjects`'s own `_awarenessGeneration`
+  // already uses for an analogous overlapping-poll race.
+  const myAdvisorStatusGeneration = (state._advisorStatusGeneration = (state._advisorStatusGeneration || 0) + 1);
   const result = await api('/api/advisor/launch', { method: 'POST' });
   state.advisorEnsuring = false;
   if (!result) {
@@ -11367,6 +11470,26 @@ async function ensureAdvisorAttached() {
   }
   setAdvisorStatus('live', result.created ? 'Advisor session started' : 'Advisor session live');
   if (advisorBar) advisorBar.loadModel(result.engine || null);
+  // #3541 Dual-PRR REVISE: the Admin Fleet seat badge must react to a
+  // successful ensure/launch too, not only to the one-shot `GET
+  // /api/advisor/status` read that can land long before this ever runs.
+  // `result.engine` is already `_resolveAdvisorEngineId`'s own answer (see
+  // `ensureAdvisorSession`'s `base.engine`), the same resolved value
+  // `advisorBar.loadModel` just above already trusts — never a guess, and
+  // stored under `resolvedEngine` to match `GET /api/advisor/status`'s own
+  // field name. Gated on the ticket still being current: a NEWER ensure (a
+  // second click) or a NEWER status read must win over this one, not the
+  // reverse.
+  if (myAdvisorStatusGeneration === state._advisorStatusGeneration) {
+    state.advisorStatus = Object.assign({}, state.advisorStatus, {
+      exists: true,
+      settings: Object.assign({}, state.advisorStatus && state.advisorStatus.settings, {
+        resolvedEngine: result.engine || null,
+        model: result.model || null
+      })
+    });
+    repaintAdminFleetSeats();
+  }
   attachAdvisorFrame();
   startAdvisorChat();
 }
@@ -11395,8 +11518,28 @@ function attachAdvisorFrame() {
  * @returns {Promise<void>}
  */
 async function refreshAdvisorDot() {
+  // #3541 Dual-PRR REVISE round 2: taken before the await, same shared
+  // ticket `ensureAdvisorAttached` takes before its own — see that
+  // function's doc comment for the exact race this closes. This read is
+  // the slow, OLDER side of the race in the reported shape (a page-load GET
+  // racing a fast operator click's launch), but the ticket makes the guard
+  // symmetric: whichever of the two genuinely finishes last wins, not
+  // whichever happens to be textually "the launch".
+  const myAdvisorStatusGeneration = (state._advisorStatusGeneration = (state._advisorStatusGeneration || 0) + 1);
   const status = await api('/api/advisor/status');
   if (!status) return;
+  if (myAdvisorStatusGeneration !== state._advisorStatusGeneration) return;
+  // Read by the Admin Fleet seat pill switcher (#3541) for Admin-Advisor's
+  // own engine/model/status badge — Advisor has no project row of its own,
+  // so this one-shot read (see this function's own doc comment for why it
+  // is one-shot, not polled) is the only source for it.
+  state.advisorStatus = status;
+  // #3541 PRR-B: this one-shot read can land after the Admin Fleet seat
+  // row's own first paint (`refreshMasterDot()`, also one-shot, racing this
+  // same page-load sequence) — without this, Admin-Advisor's badge stays
+  // stuck on whatever it showed before this arrived (honest "offline", but
+  // never corrected once a real answer exists).
+  repaintAdminFleetSeats();
   if (advisorBar) advisorBar.loadModel((status.settings && status.settings.engine) || null);
   if (status.exists) {
     setAdvisorStatus('live');
@@ -11559,6 +11702,28 @@ function addAdvisorChatWorkspace() {
 }
 
 /**
+ * Repaint the Admin Fleet seat badges (#3541) from whatever
+ * `refreshMasterDot()` last cached, with NO network fetch — for the
+ * triggers that are not themselves a fresh `/api/master/status` read: a
+ * project-data render (`renderProjects()`, every ten-second poll and every
+ * explicit project-list refresh) and the Advisor's own one-shot status
+ * arriving later than the seat row's first paint (PRR-B, R2: `refreshMasterDot()`'s
+ * own one-shot paint can run before `state.projects` is populated at all,
+ * and before `state.advisorStatus` exists, painting every real utility seat
+ * "not yet started" / Admin-Advisor "offline" — a stale initial read with
+ * nothing to ever correct it, since neither arrival previously re-triggered
+ * this row).
+ *
+ * A safe no-op until `refreshMasterDot()` has run at least once and cached
+ * what it knows (`state._renderMasterUtilitySeats`/`state._adminFleetSeats`).
+ * @returns {void}
+ */
+function repaintAdminFleetSeats() {
+  if (typeof state._renderMasterUtilitySeats !== 'function' || !state._adminFleetSeats) return;
+  state._renderMasterUtilitySeats(state._adminFleetSeats, state._masterSeatInfo || null);
+}
+
+/**
  * One-shot status probe at page load so the header dot reflects whether the
  * master session is already live before the panel is ever opened.
  *
@@ -11574,6 +11739,12 @@ function addAdvisorChatWorkspace() {
  * flips the access level shows a stale segment until something touches it. It
  * cannot ACT on that stale value — the bar re-fetches before every flip — and
  * that is the half that matters.
+ *
+ * #3541 PRR-B: its Admin Fleet seat row is the one exception to "nothing to
+ * poll for" above — it is additionally repainted (cheaply, no new fetch) by
+ * {@link repaintAdminFleetSeats} whenever `state.projects` or
+ * `state.advisorStatus` next change, so this function's own one-shot fetch
+ * is not the only moment that row can ever become correct.
  */
 async function refreshMasterDot() {
   // Nested, not top-level siblings (#3137): `test/master-unknown-frontend.test.js`
@@ -11598,9 +11769,13 @@ async function refreshMasterDot() {
    * additive entry point the pills use instead, closing the other panel
    * first so only one is ever visible from this row's own clicks.
    * @param {{name: string, wired: boolean, panel: (string|null)}[]} seats
+   * @param {{exists?: (boolean|null), settings?: {engine?: (string|null)}}|null} [masterInfo]
+   *   Admin-PM's own `GET /api/master/status` reading (#3541's lead-chip
+   *   badge) — omittable so every existing caller/test of this function
+   *   that does not pass it keeps rendering exactly as before.
    * @returns {void}
    */
-  function renderMasterUtilitySeats(seats) {
+  function renderMasterUtilitySeats(seats, masterInfo) {
     if (!Array.isArray(seats)) return;
 
     /**
@@ -11670,6 +11845,97 @@ async function refreshMasterDot() {
       }
     }
 
+    // Engine short codes for the compact badge (#3541), matching the same
+    // 2-letter convention the v6 sidebar's own member badges already use
+    // (public/v6-shell.js#ENGINE_CODES, out of this car's file envelope) so
+    // an operator reads the same shorthand in both places — duplicated as a
+    // tiny read-only table rather than imported, since the two files share
+    // no module for presentational constants like this one.
+    const SEAT_ENGINE_CODES = Object.freeze({
+      claude: 'CC', codex: 'CX', antigravity: 'AG', grok: 'GK', aider: 'AI'
+    });
+
+    /**
+     * Classify one seat's live state from REAL backend data only — never
+     * hardcoded or guessed (#3541 acceptance criteria). `project` is the
+     * seat's own enriched row from `GET /api/projects` (already kept fresh
+     * by the dashboard's existing poll — no new fetch added for the four
+     * real utility seats); `advisorInfo` is `GET /api/advisor/status`'s own
+     * reading (coarser: it has no `idle`/`wrapping` detail, only whether a
+     * session exists, so Admin-Advisor's badge is honestly less granular
+     * than the other four's — never backfilled with an invented state).
+     * @param {object|null} project
+     * @param {{exists?: (boolean|null)}|null} advisorInfo
+     * @returns {{state: string, color: string, label: string}}
+     */
+    function seatLiveState(project, advisorInfo) {
+      // amber/red/green/muted — never conveyed by color alone (#3541 AC2):
+      // every state also carries a non-color `label`, read into this pill's
+      // `aria-label`/`title`, and the dot itself is decoration alongside
+      // visible text, not the only carrier of the fact (WCAG 1.4.1).
+      const COLORS = { live: '#2ea043', wrapping: '#f0a020', degraded: '#f0a020', offline: '#8b8b8b', error: '#f85149' };
+      if (advisorInfo !== undefined) {
+        if (advisorInfo && advisorInfo.exists === true) return { state: 'live', color: COLORS.live, label: 'live' };
+        if (advisorInfo && advisorInfo.exists === null) return { state: 'degraded', color: COLORS.degraded, label: 'status unknown' };
+        return { state: 'offline', color: COLORS.offline, label: 'offline' };
+      }
+      const session = project && project.session;
+      if (!session) return { state: 'offline', color: COLORS.offline, label: project ? 'offline' : 'not yet started' };
+      if (session.active === null) return { state: 'degraded', color: COLORS.degraded, label: 'status unknown' };
+      if (!session.active) return { state: 'offline', color: COLORS.offline, label: 'offline' };
+      if (session.wrapping && session.wrapping.stale) return { state: 'error', color: COLORS.error, label: 'wrap stalled' };
+      if (session.wrapping) return { state: 'wrapping', color: COLORS.wrapping, label: 'wrapping' };
+      // No finer-grained activity signal exists on this payload: `GET
+      // /api/projects`'s real projection (`lib/projects.js#_liveSession`)
+      // carries `active`/`wrapping` and nothing like `idle` — that field
+      // lives only on a DIFFERENT route's shape
+      // (`lib/sessions.js#getSessionStatus`, `GET
+      // /api/sessions/:project/status`), which this seat row never fetches.
+      // An earlier version of this function read `session.idle` here, always
+      // `undefined` in production, so it silently always fell through to a
+      // fabricated "working" — exactly the "never hardcoded or guessed"
+      // acceptance criterion this function exists to satisfy. Same coarse
+      // `live` the Advisor/Admin-PM branches above already use when only
+      // presence, not activity detail, is known.
+      return { state: 'live', color: COLORS.live, label: 'live' };
+    }
+
+    /**
+     * The compact engine code + status dot prefixed onto one wired seat's
+     * visible name (#3541), plus an `aria-label`/`title` carrying the same
+     * facts in words — engine, model (when a project has one selected) and
+     * live state — so the fact never depends on seeing the dot's color.
+     * @param {{key: string, name: string}} seat
+     * @param {object|null} project - The seat's own project row, or null for
+     *   Admin-Advisor (which has none) or an unprovisioned utility seat.
+     * @param {object|null} [advisorInfo] - `GET /api/advisor/status`'s
+     *   reading, passed only for the Admin-Advisor seat.
+     * @returns {{badge: string, label: string}}
+     */
+    function seatIndicator(seat, project, advisorInfo) {
+      // `resolvedEngine`, never the raw stored pin (#3541 Dual-PRR): the pin
+      // alone can name an engine that is not installed or not the one that
+      // would actually run, and `_resolveAdvisorEngineId`/`_masterRuntime`
+      // already judge that for the real launch path — echoing the raw pin
+      // here would show an engine the seat cannot actually start with.
+      const engineId = advisorInfo !== undefined
+        ? (advisorInfo && advisorInfo.settings && advisorInfo.settings.resolvedEngine) || null
+        : (project && project.engine && project.engine.id) || null;
+      const model = advisorInfo !== undefined
+        ? (advisorInfo && advisorInfo.settings && advisorInfo.settings.model) || null
+        : (project && project.model) || null;
+      const code = engineId ? (SEAT_ENGINE_CODES[engineId] || engineId.slice(0, 2).toUpperCase()) : '--';
+      const live = seatLiveState(project, advisorInfo);
+      const engineText = engineId ? `engine ${engineId}${model ? ` (${model})` : ''}` : 'no engine selected';
+      const label = `${seat.name}: ${live.label}, ${engineText}`;
+      const badge = `<span class="master-seat-chip-badge" style="display:inline-flex;align-items:center;gap:3px;`
+        + `margin-right:4px;padding:0 3px;border:1px solid currentColor;border-radius:3px;font-size:10px;`
+        + `font-weight:600;opacity:0.85;" aria-hidden="true">${esc(code)}`
+        + `<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${live.color};"></span>`
+        + `</span>`;
+      return { badge, label };
+    }
+
     function paint() {
       const activeKey = state.advisorOpen ? 'admin-advisor' : (state.masterOpen ? 'admin-pm' : null);
       // PRR-A W1: active state must be exposed through `aria-pressed`, not
@@ -11677,14 +11943,22 @@ async function refreshMasterDot() {
       // pending, is a real `<button>` so all six carry it consistently. A
       // pending seat is additionally `disabled` (native, so it cannot be
       // clicked or focused by assistive tech) rather than a plain `<span>`.
+      // `masterInfo` is omittable (see this function's own @param doc) —
+      // when a caller has not passed it, the lead chip renders exactly as
+      // it did before this badge existed, rather than guessing a status
+      // for Admin-PM from data it was never given.
+      const leadBadge = masterInfo ? seatIndicator({ name: 'Admin-PM' }, null, masterInfo) : null;
       const leadChip = `<button type="button" class="master-seat-chip master-seat-chip-live master-seat-chip-lead`
         + `${activeKey === 'admin-pm' ? ' master-seat-chip-active' : ''}" data-seat="admin-pm" `
-        + `aria-pressed="${activeKey === 'admin-pm'}">Admin-PM</button>`;
+        + `aria-pressed="${activeKey === 'admin-pm'}"`
+        + `${leadBadge ? ` title="${esc(leadBadge.label)}" aria-label="${esc(leadBadge.label)}"` : ''}>`
+        + `${leadBadge ? leadBadge.badge : ''}Admin-PM</button>`;
       const seatChips = seats.map((seat) => {
         if (seat.wired && seat.panel === 'advisor') {
+          const { badge, label } = seatIndicator(seat, null, state.advisorStatus || null);
           return `<button type="button" class="master-seat-chip master-seat-chip-live`
             + `${activeKey === 'admin-advisor' ? ' master-seat-chip-active' : ''}" data-seat="${esc(seat.key)}" `
-            + `aria-pressed="${activeKey === 'admin-advisor'}">${esc(seat.name)}</button>`;
+            + `aria-pressed="${activeKey === 'admin-advisor'}" title="${esc(label)}" aria-label="${esc(label)}">${badge}${esc(seat.name)}</button>`;
         }
         // A real utility seat (#3443/#3467): `wired: true`, no panel of its
         // own — opening it navigates to its real session (see
@@ -11694,8 +11968,10 @@ async function refreshMasterDot() {
         // never to `switchSeat`) and no `aria-pressed` (it is an action, not
         // a toggle).
         if (seat.wired) {
+          const project = (state.projects || []).find((p) => p.name === seat.name) || null;
+          const { badge, label } = seatIndicator(seat, project, undefined);
           return `<button type="button" class="master-seat-chip master-seat-chip-utility" data-seat="${esc(seat.key)}" `
-            + `title="Open ${esc(seat.name)}'s live session">${esc(seat.name)}</button>`;
+            + `title="Open ${esc(seat.name)}'s live session (${esc(label)})" aria-label="${esc(label)}">${badge}${esc(seat.name)}</button>`;
         }
         return `<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="${esc(seat.key)}" `
           + `disabled aria-pressed="false" title="Utility seat — not yet wired to a live session">${esc(seat.name)}</button>`;
@@ -11740,8 +12016,36 @@ async function refreshMasterDot() {
       : `Admin-PM is low on context (${pct}% remaining).`;
   }
 
+  // #3541 Dual-PRR REVISE round 2: the identical overlapping-call race
+  // `refreshAdvisorDot`/`ensureAdvisorAttached` were just fixed for —
+  // `wrapAndRelaunchMaster()` re-invokes this whole function after its own
+  // action completes, which can resolve BEFORE an earlier, slower call of
+  // this same function (e.g. the page-load one) finishes, letting the
+  // earlier call's stale fetch overwrite the fresher repaint the moment it
+  // resolves. Ticket taken before the await, same shared-counter shape
+  // `refreshAdvisorDot` uses (see its own doc comment for the full
+  // reasoning); guards the WHOLE rest of this function, not just the seat
+  // row, since a stale `/api/master/status` read should affect nothing once
+  // superseded.
+  const myMasterStatusGeneration = (state._masterStatusGeneration = (state._masterStatusGeneration || 0) + 1);
   const status = await api('/api/master/status');
   if (!status) return;
+  if (myMasterStatusGeneration !== state._masterStatusGeneration) {
+    // #3541 PRR-B R5: superseded, so every LIVENESS fact in this payload is
+    // stale and is dropped — but the fleet's seat list is the row's shape,
+    // not its liveness. A newer `ensureMasterAttached()` that won the ticket
+    // writes only `state._masterSeatInfo`, and its repaint is a no-op while
+    // the renderer and seat list below are uncached; returning without them
+    // left both Admin Fleet rows empty until something else happened to
+    // fetch. So cache them if nothing newer already has, then paint from
+    // whatever newer liveness is cached — never from this read's own.
+    if (status.adminFleet && !state._adminFleetSeats) {
+      state._renderMasterUtilitySeats = renderMasterUtilitySeats;
+      state._adminFleetSeats = status.adminFleet.utilitySeats;
+      renderMasterUtilitySeats(state._adminFleetSeats, state._masterSeatInfo || null);
+    }
+    return;
+  }
   // The access controls paint from THIS fetch rather than issuing their own.
   // Two calls answering the same question is how the dashboard and the session
   // came to disagree about everything else the bar had to reunify.
@@ -11762,7 +12066,31 @@ async function refreshMasterDot() {
   // #3137 — painted unconditionally, before the liveness branches below:
   // the fleet shape and the low-context banner are both facts about THIS
   // fetch's payload, not about whether `exists` is currently true.
-  if (status.adminFleet) renderMasterUtilitySeats(status.adminFleet.utilitySeats);
+  // `resolvedEngine`, not `settings.engine`: what will actually run, same
+  // value `masterBar.loadModel` above already paints from, so Admin-PM's
+  // own seat badge (#3541) never disagrees with the control bar beside it.
+  const masterSeatInfo = {
+    exists: status.exists,
+    settings: {
+      resolvedEngine: (status.settings && status.settings.resolvedEngine) || null,
+      // #3541 Dual-PRR: the seat badge's model fact, already resolved by
+      // `_masterRuntime`/`masterSettings` server-side — `null` means
+      // "follow the effective engine's own default" honestly, never a guess.
+      model: (status.settings && status.settings.model) || null
+    }
+  };
+  if (status.adminFleet) {
+    // Cached so {@link repaintAdminFleetSeats} can repaint this row later,
+    // from triggers that are not themselves a fresh `/api/master/status`
+    // read (#3541 PRR-B) — `renderMasterUtilitySeats` itself is freshly
+    // declared, nested, on every call here, so the reference is only ever
+    // as current as this fetch; that is fine, since it closes over nothing
+    // that changes between fetches.
+    state._renderMasterUtilitySeats = renderMasterUtilitySeats;
+    state._adminFleetSeats = status.adminFleet.utilitySeats;
+    state._masterSeatInfo = masterSeatInfo;
+    renderMasterUtilitySeats(status.adminFleet.utilitySeats, masterSeatInfo);
+  }
   setMasterLowContextBanner(status.continuity || null);
   if (status.exists) {
     setMasterStatus('live');
@@ -11868,7 +12196,13 @@ masterBar = window.tcCreateMasterControlBar({
   // see `public/api-helper.js#tcCreateMasterControlBar`'s own comment at
   // these two wirings for why that beats a second copy inside the component.
   onWrap: wrapAndRelaunchMaster,
-  onUpload: uploadMasterAttachment
+  onUpload: uploadMasterAttachment,
+  // #3541 R15 (cross-car, W1-A provides the call site in
+  // public/api-helper.js#killMaster — out of this car's scope): the
+  // consumer half, prepared ahead of it. Inert against the CURRENT
+  // `tcCreateMasterControlBar` — an unread `deps.onKilled` is simply never
+  // called — and takes effect only once the provider half lands.
+  onKilled: onMasterKilled
 });
 masterBar.mount();
 addMasterRelaunchButton('masterPanel');
@@ -11885,7 +12219,11 @@ advisorBar = window.tcCreateAdvisorControlBar({
   api,
   apiMutate,
   esc,
-  onLaunch: ensureAdvisorAttached
+  onLaunch: ensureAdvisorAttached,
+  // #3541 R15 (cross-car, W1-A provides the call site in
+  // public/api-helper.js#killAdvisor — out of this car's scope): same
+  // inert-until-the-provider-lands preparation as `onMasterKilled` above.
+  onKilled: onAdvisorKilled
 });
 advisorBar.mount();
 addAdvisorFleetRow('advisorPanel');
@@ -12128,6 +12466,16 @@ if (typeof window.tcCreateV6Shell === 'function') {
     onChangeDelegate(nodeId, projectId) { v6Live.changeDelegate(nodeId, projectId); },
     // #3464: the chat header's Release Hold, one step at a time (request, confirm, cancel).
     onReleaseHold(step) { v6Live.releaseHold(step); },
+    // #3781: answering a decision from the shell. Guarded, unlike this
+    // option's siblings above — `v6Live.answerDecision` is a sibling car's
+    // (W1-A, public/v6-shell.js) own addition landing in a separate PR, and
+    // this W1-C PR merges first, so production must tolerate the window
+    // where this callback exists but the method it calls does not yet.
+    onAnswerDecision(id, answer, digest) {
+      return v6Live && typeof v6Live.answerDecision === 'function'
+        ? v6Live.answerDecision(id, answer, digest)
+        : undefined;
+    },
     // #3464: a sidebar fleet's gear opens Car 1's Fleet Settings panel for its real fleet (#3463).
     onOpenFleetSettings(groupId, name) { openFleetSettings(groupId, name); },
     onRefreshChat() { v6Live.refresh(); },

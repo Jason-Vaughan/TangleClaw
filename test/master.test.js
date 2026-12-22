@@ -774,6 +774,36 @@ describe('getMasterStatus', () => {
     assert.equal(s.enforcement, 'structural');
   });
 
+  it('#3541 — carries the Admin-PM seat badge\'s own model/effort pin, already resolved by _masterRuntime but never previously returned here', () => {
+    const config = store.config.load();
+    const saved = config.master;
+    try {
+      config.master = { accessLevel: 'read-only', engine: 'claude', model: 'claude-opus-5-5', effort: 'high', scope: 'all', autoStart: false };
+      store.config.save(config);
+      const s = master.getMasterStatus({ tmuxLib: fakeTmux(), enginesLib: availableEngines, home: NO_HOME }).settings;
+      assert.equal(s.model, 'claude-opus-5-5');
+      assert.equal(s.effort, 'high');
+    } finally {
+      config.master = saved;
+      store.config.save(config);
+    }
+  });
+
+  it('#3541 — an unpinned model/effort reports null (the effective engine\'s own default), never a guessed concrete value', () => {
+    const config = store.config.load();
+    const saved = config.master;
+    try {
+      config.master = { accessLevel: 'read-only', engine: 'claude', scope: 'all', autoStart: false };
+      store.config.save(config);
+      const s = master.getMasterStatus({ tmuxLib: fakeTmux(), enginesLib: availableEngines, home: NO_HOME }).settings;
+      assert.equal(s.model, null);
+      assert.equal(s.effort, null);
+    } finally {
+      config.master = saved;
+      store.config.save(config);
+    }
+  });
+
   it('an instructional master reports that a level change waits for the next ensure (#755)', () => {
     // THE MUTATION THIS CATCHES: hardcoding 'next-tool-call'. The hint copy
     // reads this field, so a constant here would put the structural promise in
