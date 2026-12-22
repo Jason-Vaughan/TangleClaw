@@ -21,6 +21,26 @@ const bridgeSchema = require('../lib/bridge-schema');
 let tmpDir = null;
 
 /**
+ * Current trigger DDL binds an outbound row to its route's surface_kind.
+ * Stores before bridge schema v64 had no such column, so historical rewind
+ * fixtures must restore the trigger shape those stores actually carried.
+ * @returns {string}
+ */
+function bridgeIndexDdlBeforeSurfaceKind() {
+  return bridgeSchema.bridgeIndexDdl().replace(
+    /CREATE TRIGGER IF NOT EXISTS bridge_outbound_needs_parents[\s\S]*?END;/,
+    `CREATE TRIGGER IF NOT EXISTS bridge_outbound_needs_parents
+      BEFORE INSERT ON bridge_outbound
+      WHEN (NEW.route_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bridge_routes WHERE route_id = NEW.route_id))
+        OR (NEW.candidate_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bridge_candidates WHERE candidate_id = NEW.candidate_id))
+      BEGIN SELECT RAISE(ABORT, 'bridge_outbound needs its route or candidate'); END;`
+  ).replace(
+    /\s*CREATE TRIGGER IF NOT EXISTS bridge_outbound_update_needs_parents[\s\S]*?END;/,
+    ''
+  );
+}
+
+/**
  * The SQL of every bridge object, by name.
  * @returns {Map<string, string>}
  */
@@ -364,7 +384,7 @@ describe('store: operator bridge schema (v52 to v54, #2031)', () => {
    * @returns {void}
    */
   function restoreIndexesBeforeV54(db) {
-    db.exec(bridgeSchema.bridgeIndexDdl().split(/;\s*\n/)
+    db.exec(bridgeIndexDdlBeforeSurfaceKind().split(/;\s*\n/)
       .filter((stmt) => !/bridge_outbound_(leases|claims|parts)|bridge_route_reply_context|bridge_config_circuit|bridge_questions|bridge_launches|bridge_project_optouts/.test(stmt)).join(';\n'));
     // And what those versions had that v54 retired, by the statement that made it.
     for (const object of bridgeSchema.RETIRED_SCHEMA_OBJECTS.filter((o) => o.retiredAt === 54)) db.exec(object.madeBy);
@@ -672,13 +692,17 @@ describe('store: the outbound queue admits lane-silent (v62, #2262)', () => {
     db.exec('INSERT INTO bridge_outbound SELECT * FROM bridge_outbound_v62');
     if (before.sequence) db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'bridge_outbound'").run(before.sequence);
     db.exec('DROP TABLE bridge_outbound_v62');
-    db.exec(bridgeSchema.bridgeIndexDdl());
+    db.exec(bridgeIndexDdlBeforeSurfaceKind());
     db.exec('DELETE FROM schema_version WHERE version >= 62');
     db.exec('INSERT INTO schema_version (version) VALUES (61)');
     db.exec('COMMIT');
     assert.deepEqual(queueSnapshot(db), before, 'reshaping the store as v61 changed no row');
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db, null, 61), [], 'a sound v61 store');
-    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db), ['table bridge_outbound in an unexpected shape'], 'and not yet a v62 one');
+    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db), [
+      'table bridge_outbound in an unexpected shape',
+      'trigger bridge_outbound_needs_parents in an unexpected shape',
+      'no trigger bridge_outbound_update_needs_parents'
+    ], 'and not yet a v62 one');
     assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 61);
     store.close();
   }
@@ -891,13 +915,17 @@ describe('store: the outbound queue admits gateway-down and gateway-recovered (v
     db.exec('INSERT INTO bridge_outbound SELECT * FROM bridge_outbound_v63');
     if (before.sequence) db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'bridge_outbound'").run(before.sequence);
     db.exec('DROP TABLE bridge_outbound_v63');
-    db.exec(bridgeSchema.bridgeIndexDdl());
+    db.exec(bridgeIndexDdlBeforeSurfaceKind());
     db.exec('DELETE FROM schema_version WHERE version >= 63');
     db.exec('INSERT INTO schema_version (version) VALUES (62)');
     db.exec('COMMIT');
     assert.deepEqual(queueSnapshot(db), before, 'reshaping the store as v62 changed no row');
     assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db, null, 62), [], 'a sound v62 store');
-    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db), ['table bridge_outbound in an unexpected shape'], 'and not yet a v63 one');
+    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db), [
+      'table bridge_outbound in an unexpected shape',
+      'trigger bridge_outbound_needs_parents in an unexpected shape',
+      'no trigger bridge_outbound_update_needs_parents'
+    ], 'and not yet a v63 one');
     assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_version').get().v, 62);
     store.close();
   }
@@ -1031,7 +1059,7 @@ describe('store: the outbound queue admits gateway-down and gateway-recovered (v
     raw.exec(sql.replace(",'lane-silent'", ''));
     raw.exec("INSERT INTO bridge_outbound SELECT * FROM bridge_outbound_was WHERE notify_type IS NOT 'lane-silent'");
     raw.exec('DROP TABLE bridge_outbound_was');
-    raw.exec(bridgeSchema.bridgeIndexDdl());
+    raw.exec(bridgeIndexDdlBeforeSurfaceKind());
     raw.exec('COMMIT');
     raw.close();
     store._setBasePath(tmpDir);
@@ -1131,7 +1159,7 @@ describe('store: a second pinned ingress surface, surface_kind (v64, #2433)', ()
     db.exec(`INSERT INTO bridge_outbound (${outboundCols.join(', ')}) SELECT ${outboundCols.join(', ')} FROM bridge_outbound_v64`);
     if (beforeQueue.sequence) db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'bridge_outbound'").run(beforeQueue.sequence);
     db.exec('DROP TABLE bridge_outbound_v64');
-    db.exec(bridgeSchema.bridgeIndexDdl());
+    db.exec(bridgeIndexDdlBeforeSurfaceKind());
     db.exec('DELETE FROM schema_version WHERE version >= 64');
     db.exec('INSERT INTO schema_version (version) VALUES (63)');
     db.exec('COMMIT');
@@ -1518,6 +1546,39 @@ describe('store: advisory-channel replies may omit released_generation (v67, #34
     reopen();
     assert.deepEqual(bridgeSchema.upgradeBridgeTables(store.getDb(), 67), [], 'a store already in the v67 shape has nothing to rebuild');
   });
+
+  it('rebuilds the legacy v67 parent trigger to bind outbound surface_kind', () => {
+    freshStore('v67-parent-trigger');
+    const db = store.getDb();
+    db.exec('DROP TRIGGER bridge_outbound_needs_parents');
+    const legacy = bridgeIndexDdlBeforeSurfaceKind().split(/;\s*\n/)
+      .find((statement) => /CREATE TRIGGER IF NOT EXISTS bridge_outbound_needs_parents/.test(statement));
+    db.exec(`${legacy};`);
+    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(db, ['trigger'], 67),
+      ['trigger bridge_outbound_needs_parents in an unexpected shape']);
+    store.close();
+
+    reopen();
+    assert.deepEqual(bridgeSchema.bridgeSchemaProblems(store.getDb(), ['trigger'], 67), []);
+  });
+
+  it('refuses rather than replacing an unrecognized malformed same-named parent trigger', () => {
+    freshStore('v67-malformed-parent-trigger');
+    const db = store.getDb();
+    db.exec('DROP TRIGGER bridge_outbound_needs_parents');
+    db.exec(`CREATE TRIGGER bridge_outbound_needs_parents
+      BEFORE INSERT ON bridge_outbound
+      WHEN NEW.route_id IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'malformed replacement must survive'); END;`);
+    store.close();
+
+    assert.throws(() => reopen(), /trigger bridge_outbound_needs_parents in an unexpected shape/);
+    const raw = new DatabaseSync(path.join(tmpDir, 'tangleclaw.db'));
+    const sql = raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'bridge_outbound_needs_parents'").get().sql;
+    assert.match(sql, /malformed replacement must survive/);
+    assert.doesNotMatch(sql, /matching surface_kind/);
+    raw.close();
+  });
 });
 
 describe('store: advisory metering storage (bridge v68, #3512)', () => {
@@ -1753,6 +1814,40 @@ describe('store: operator bridge constraints (#2031)', () => {
     assert.throws(() => db.prepare(
       "INSERT INTO bridge_candidate_receipts (candidate_id, receipt_kind, receipt_id, receipt_digest) VALUES ('none', 'workload', 'w1', ?)"
     ).run(digest), /needs its candidate/);
+  });
+
+  it('binds an outbound row surface_kind to the route it names', () => {
+    freshStore('outbound-route-surface');
+    const db = store.getDb();
+    db.prepare(
+      "INSERT INTO bridge_routes (route_id, external_id, author_id, space_id, channel_id, body_digest, surface_kind, state, version, created_at, updated_at) "
+      + "VALUES ('r-surface','e-surface','a','s','c', ?, 'guild-channel', 'awaiting-master', 1, ?, ?)"
+    ).run(digest, at, at);
+
+    const insert = db.prepare(
+      "INSERT INTO bridge_outbound (idem_key, kind, route_id, surface_kind, source_label, text, digest, state, released_generation, created_at, updated_at) "
+      + "VALUES (?, 'reply', 'r-surface', ?, 'Project Master', 'reply', ?, 'ready', ?, ?, ?)"
+    );
+    assert.throws(
+      () => insert.run('route:r-surface:spoofed', 'advisory-channel', digest, null, at, at),
+      /matching surface_kind/,
+      'an ordinary route cannot be made advisory by its outbound row'
+    );
+    insert.run('route:r-surface:matching', 'guild-channel', digest, 1, at, at);
+    assert.equal(db.prepare("SELECT surface_kind FROM bridge_outbound WHERE idem_key = 'route:r-surface:matching'").get().surface_kind,
+      'guild-channel');
+    assert.throws(
+      () => db.prepare(
+        "UPDATE bridge_outbound SET surface_kind = 'advisory-channel', released_generation = NULL WHERE idem_key = 'route:r-surface:matching'"
+      ).run(),
+      /matching surface_kind/,
+      'an insert-valid row cannot be made advisory later to evade generation binding'
+    );
+    const unchanged = db.prepare(
+      "SELECT surface_kind, released_generation FROM bridge_outbound WHERE idem_key = 'route:r-surface:matching'"
+    ).get();
+    assert.equal(unchanged.surface_kind, 'guild-channel');
+    assert.equal(unchanged.released_generation, 1);
   });
 
   it('binds a candidate to its receipts by id and digest, immutably', () => {
