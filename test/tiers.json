@@ -191,6 +191,7 @@
     "test/provenance.test.js",
     "test/pty-activity.test.js",
     "test/public-behavior-guard.test.js",
+    "test/qa-browser-helper-lock.test.js",
     "test/qa-browser-helper.test.js",
     "test/readme-version-pins.test.js",
     "test/reconnect-policy.test.js",

@@ -263,6 +263,70 @@ function writeState(state, io = {}) {
 }
 
 /**
+ * Serialize every mutation of `lockPath` itself (create, steal, release)
+ * behind a short-lived, non-stealable mutex at `<lockPath>.mut`. This is
+ * what makes those mutations atomic with respect to EACH OTHER: while one
+ * caller holds the mutex, no other caller can be running its own
+ * check-then-act sequence against `lockPath`, so the window where a
+ * steal's final "is this still the lock I inspected" read could go stale
+ * before the matching `unlinkSync` — the exact gap PRR-A, PRR-B and the
+ * Architect converged on in R3/R4 — can no longer open at all, for either
+ * a steal or a release. `fn` runs with that guarantee held; whatever it
+ * reads about `lockPath` is still true when it acts on it, because nothing
+ * else could have touched `lockPath` in between.
+ *
+ * The mutex is deliberately never stolen by staleness, unlike `lockPath`
+ * itself — its own critical section is meant to be a handful of
+ * synchronous `fs` calls, microseconds long. If one is ever left behind by
+ * a crash mid-section, every later acquirer fails closed with an explicit
+ * diagnostic naming the exact file to inspect and remove by hand, rather
+ * than inventing a second staleness heuristic that would just reopen the
+ * same class of race one level up.
+ * @param {string} lockPath
+ * @param {object} io
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ * @throws {Error} `QA_BROWSER_HELPER_MUTEX_TIMEOUT`
+ * @template T
+ */
+async function _withLockMutex(lockPath, io, fn) {
+  const mutPath = `${lockPath}.mut`;
+  const openSync = io.openSync || fs.openSync;
+  const closeSync = io.closeSync || fs.closeSync;
+  const unlinkSync = io.unlinkSync || fs.unlinkSync;
+  const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const now = io.now || (() => Date.now());
+  const mutexTimeoutMs = io.mutexTimeoutMs ?? 5000;
+  const deadline = now() + mutexTimeoutMs;
+
+  for (;;) {
+    try {
+      const fd = openSync(mutPath, 'wx');
+      closeSync(fd);
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      if (now() >= deadline) {
+        const timeoutErr = new Error(
+          `Timed out acquiring the lock mutex at ${mutPath} -- a prior holder may have crashed `
+          + `while holding it. After confirming no qa-browser-helper process is actually running `
+          + `against this state file, remove ${mutPath} by hand and retry.`
+        );
+        timeoutErr.code = 'QA_BROWSER_HELPER_MUTEX_TIMEOUT';
+        throw timeoutErr;
+      }
+      await wait(20);
+    }
+  }
+
+  try {
+    return await fn();
+  } finally {
+    try { unlinkSync(mutPath); } catch { /* already gone -- nothing more to do */ }
+  }
+}
+
+/**
  * Acquire an exclusive, cross-PROCESS lock on the state file before a
  * read-modify-write — this tool's every command is a separate CLI
  * invocation, so a concurrent `open`/`close`/`cleanup` running at the same
@@ -278,7 +342,9 @@ function writeState(state, io = {}) {
  * Each acquisition writes `<ownerPid>:<token>` into the lock file's own
  * contents. Two independent protections, both required (Architect Ruling
  * A6819-W1D-R1 Finding B2; PRR-A/PRR-B/Arc R3 converged Finding B1 —
- * "dead-owner-only, never merely on age"):
+ * "dead-owner-only, never merely on age"; Dual-PRR + Architect R4 FINAL
+ * converged Finding B1 — "a genuinely atomic primitive, not another
+ * read/stat then unlink sequence"):
  *
  * 1. **Takeover is dead-owner-only, never age-only.** A lock older than
  *    `staleMs` is a CANDIDATE for takeover, not an automatic one: its
@@ -289,22 +355,21 @@ function writeState(state, io = {}) {
  *    itself proved nothing about whether the holder is actually gone.
  *    Malformed lock contents (not `pid:token`) are equally never a basis
  *    for stealing; fail closed on uncertainty, every time.
- * 2. **Inspection and removal are the same read.** After confirming the
- *    owner dead, this re-reads the lock's exact bytes immediately before
- *    unlinking and only proceeds if they are UNCHANGED since the read that
- *    informed the steal decision — a different process may have already
- *    taken over (or the original owner may have finally released and a
- *    brand-new, unrelated holder already acquired) in the time between.
- *    Stealing on stale information would remove a GENUINELY live
- *    replacement's lock; this guarantees only the EXACT lock just
- *    inspected and confirmed dead-owned is ever removed.
+ * 2. **Every mutation of `lockPath` is serialized by {@link _withLockMutex}.**
+ *    The create-if-absent attempt, the steal-after-staleness-check, and
+ *    `release()` all run inside the same mutex gate, so at any moment at
+ *    most one of them can be acting on `lockPath`. That makes the earlier
+ *    "re-read immediately before unlinking" guard unnecessary rather than
+ *    insufficient: while the mutex is held, nothing else CAN have touched
+ *    `lockPath` since the read that informed the decision, so there is no
+ *    gap left for a replacement to land in.
  *
- * `release()` mirrors this: it only unlinks after confirming the file
- * STILL holds the exact `pid:token` this call wrote, so a holder that ran
- * past `staleMs` itself and had its lock legitimately stolen can never
- * erase the new holder's lock on its own (late) release.
- * @param {{path?: string, openSync?: typeof fs.openSync, closeSync?: typeof fs.closeSync, unlinkSync?: typeof fs.unlinkSync, statSync?: typeof fs.statSync, readFileSync?: typeof fs.readFileSync, writeSync?: typeof fs.writeSync, wait?: (ms: number) => Promise<void>, now?: () => number, isAlive?: (pid: number) => boolean, ownerPid?: number, timeoutMs?: number, staleMs?: number, token?: string}} [io]
- * @returns {Promise<() => void>} A release function — always call it, in a `finally`
+ * `release()` mirrors this: inside the same mutex, it only unlinks after
+ * confirming the file still holds the exact `pid:token` this call wrote,
+ * so a holder that ran past `staleMs` itself and had its lock legitimately
+ * stolen can never erase the new holder's lock on its own (late) release.
+ * @param {{path?: string, openSync?: typeof fs.openSync, closeSync?: typeof fs.closeSync, unlinkSync?: typeof fs.unlinkSync, statSync?: typeof fs.statSync, readFileSync?: typeof fs.readFileSync, writeSync?: typeof fs.writeSync, wait?: (ms: number) => Promise<void>, now?: () => number, isAlive?: (pid: number) => boolean, ownerPid?: number, timeoutMs?: number, staleMs?: number, mutexTimeoutMs?: number, token?: string}} [io]
+ * @returns {Promise<() => Promise<void>>} A release function — always await it, in a `finally`
  * @throws {Error} `QA_BROWSER_HELPER_LOCK_TIMEOUT`
  */
 async function _acquireStateLock(io = {}) {
@@ -335,14 +400,61 @@ async function _acquireStateLock(io = {}) {
   };
 
   for (;;) {
-    try {
-      const fd = openSync(lockPath, 'wx');
+    const outcome = await _withLockMutex(lockPath, io, async () => {
       try {
-        writeSync(fd, content);
-      } finally {
-        closeSync(fd);
+        const fd = openSync(lockPath, 'wx');
+        try {
+          writeSync(fd, content);
+        } finally {
+          closeSync(fd);
+        }
+        return 'acquired';
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+
+        let st;
+        try {
+          st = statSync(lockPath);
+        } catch {
+          return 'vanished'; // Vanished (released) between the failed open and here -- retry fresh.
+        }
+
+        if (now() - st.mtimeMs > staleMs) {
+          let raw;
+          try {
+            raw = readFile(lockPath, 'utf8');
+          } catch {
+            return 'vanished'; // Vanished again -- retry fresh.
+          }
+          const parsed = parseLock(raw);
+          // No concurrent mutator can be racing this check: every mutation
+          // of `lockPath` holds this same mutex, so what was just read is
+          // still exactly what is on disk right now -- no re-read-before-
+          // unlink guard is needed to make this safe.
+          if (parsed && !isAlive(parsed.pid)) {
+            try {
+              unlinkSync(lockPath);
+            } catch {
+              return 'contended'; // Unexpected -- back off and retry fresh rather than assume we won.
+            }
+            const fd2 = openSync(lockPath, 'wx');
+            try {
+              writeSync(fd2, content);
+            } finally {
+              closeSync(fd2);
+            }
+            return 'acquired';
+          }
+          // else: malformed ownership, or the owner's absence could not be
+          // positively confirmed (alive, or alive-but-unprovable) -- age
+          // alone is never sufficient; fail closed.
+        }
+        return 'contended';
       }
-      return () => {
+    });
+
+    if (outcome === 'acquired') {
+      return () => _withLockMutex(lockPath, io, async () => {
         try {
           if (readFile(lockPath, 'utf8') === content) unlinkSync(lockPath);
           // else: this lock was stolen out from under us while we held it
@@ -352,52 +464,15 @@ async function _acquireStateLock(io = {}) {
           // Already gone (released, or stolen then released by someone
           // else) -- nothing more to do.
         }
-      };
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-
-      let st;
-      try {
-        st = statSync(lockPath);
-      } catch {
-        continue; // Vanished (released) between the failed open and here -- retry fresh.
-      }
-
-      if (now() - st.mtimeMs > staleMs) {
-        let raw;
-        try {
-          raw = readFile(lockPath, 'utf8');
-        } catch {
-          continue; // Vanished again -- retry fresh.
-        }
-        const parsed = parseLock(raw);
-        if (parsed && !isAlive(parsed.pid)) {
-          let stillSame = false;
-          try { stillSame = readFile(lockPath, 'utf8') === raw; } catch { stillSame = false; }
-          if (stillSame) {
-            try {
-              unlinkSync(lockPath);
-              continue; // Stolen successfully -- retry the open immediately.
-            } catch {
-              // Raced with a concurrent steal/release -- fall through to
-              // the normal wait/retry below rather than assuming we won.
-            }
-          }
-          // else: a replacement landed between inspection and removal --
-          // never touch it; fall through, never steal.
-        }
-        // else: malformed ownership, or the owner's absence could not be
-        // positively confirmed (alive, or alive-but-unprovable) -- age
-        // alone is never sufficient; fail closed and fall through.
-      }
-
-      if (now() >= deadline) {
-        const timeoutErr = new Error(`Timed out acquiring the state lock at ${lockPath}`);
-        timeoutErr.code = 'QA_BROWSER_HELPER_LOCK_TIMEOUT';
-        throw timeoutErr;
-      }
-      await wait(50);
+      });
     }
+
+    if (now() >= deadline) {
+      const timeoutErr = new Error(`Timed out acquiring the state lock at ${lockPath}`);
+      timeoutErr.code = 'QA_BROWSER_HELPER_LOCK_TIMEOUT';
+      throw timeoutErr;
+    }
+    await wait(50);
   }
 }
 
@@ -740,7 +815,7 @@ async function launchChrome(opts = {}, io = {}) {
     await compensate();
     throw err;
   } finally {
-    release();
+    await release();
   }
   return { port, pid: child.pid };
 }
@@ -879,7 +954,7 @@ async function openTarget(port, url, opts = {}, io = {}) {
   } catch (err) {
     throw augmentIfUnconfirmed(err, await compensate());
   } finally {
-    release();
+    await release();
   }
 
   if (mobile) {
@@ -1123,14 +1198,17 @@ async function listTargets(io = {}) {
  * compensate() neither checked the close response's status nor confirmed
  * absence at all).
  *
- * A fetch exception or a non-2xx close response is NOT proof the target is
- * gone — it could be a transient failure while the target is still open —
- * so neither is treated as confirmation on its own. When the close itself
- * isn't clean, this checks `/json/list` on that port: target absent there
- * confirms it really is gone. If the whole port is unreachable, the
- * caller's `instancePid`/`isInstanceAlive` (when given) lets this confirm
- * absence anyway when that PID is confirmed dead — the instance, and
- * everything on it, is genuinely gone with it.
+ * Neither a fetch exception/non-2xx close response NOR a 2xx one is proof
+ * the target is gone on its own (Dual-PRR + Architect R4 FINAL converged
+ * Finding B2: a 2xx `/json/close` response was trusted outright, with no
+ * independent confirmation at all) — a close call can report success while
+ * the target is still genuinely open, same as it can report failure while
+ * the target is already gone. Either way, this independently confirms via
+ * `/json/list` on that port: target absent there confirms it really is
+ * gone, whichever way the close response read. If the whole port is
+ * unreachable, the caller's `instancePid`/`isInstanceAlive` (when given)
+ * lets this confirm absence anyway when that PID is confirmed dead — the
+ * instance, and everything on it, is genuinely gone with it.
  * @param {number} port
  * @param {string} targetId
  * @param {{fetchImpl?: typeof fetch, instancePid?: (number|null), isInstanceAlive?: (pid: number) => boolean}} [opts]
@@ -1145,7 +1223,6 @@ async function _attemptCloseConfirmed(port, targetId, opts = {}) {
   } catch {
     closeOk = false;
   }
-  if (closeOk) return 'closed';
 
   let listSaysAbsent = null; // true | false | null (list itself unreachable)
   try {
@@ -1155,8 +1232,8 @@ async function _attemptCloseConfirmed(port, targetId, opts = {}) {
   } catch {
     listSaysAbsent = null;
   }
-  if (listSaysAbsent === true) return 'absent';
-  if (listSaysAbsent === null && opts.instancePid != null && opts.isInstanceAlive && !opts.isInstanceAlive(opts.instancePid)) {
+  if (listSaysAbsent === true) return closeOk ? 'closed' : 'absent';
+  if (opts.instancePid != null && opts.isInstanceAlive && !opts.isInstanceAlive(opts.instancePid)) {
     return 'absent';
   }
   return null;
@@ -1230,7 +1307,7 @@ async function closeTarget(targetId, io = {}) {
         writeState(state, io);
       }
     } finally {
-      release();
+      await release();
     }
   }
 
@@ -1336,7 +1413,7 @@ async function shutdownInstance(port, io = {}) {
       fresh.targets = fresh.targets.filter((t) => !(t.port === port && targetIdsAtStart.has(t.targetId)));
       writeState(fresh, io);
     } finally {
-      release();
+      await release();
     }
   }
 
