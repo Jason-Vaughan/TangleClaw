@@ -11225,15 +11225,22 @@
       const project = mode === 'charter' && current && current.project ? current.project : null;
       const base = project ? `/api/v6/projects/${encodeURIComponent(project.id)}/charter` : null;
       const charter = base ? await read(base) : null;
-      // #3806: once it's known whether this load will need the sprint-wave-ui
-      // module (same gating condition the old code checked only at the very
-      // end), start loading it (`sprintWaveUi()`, up to a 10s timeout on a
-      // cold cache/slow connection) right away instead of after every other
-      // read below -- for Charter specifically, this now overlaps with the
-      // two independent startup-summary/export reads rather than waiting
-      // for them to finish first. A read that failed outright still loads
-      // no script at all, same as before.
-      const needsUi = Boolean(result.ok || (charter && charter.ok));
+      // #3806/R1 BLOCKING B1: once it's known whether this load will need the
+      // sprint-wave-ui module (same gating condition the old code checked
+      // only at the very end), start loading it (`sprintWaveUi()`, up to a
+      // 10s timeout on a cold cache/slow connection) right away instead of
+      // after every other read below -- for Charter specifically, this now
+      // overlaps with the two independent startup-summary/export reads
+      // rather than waiting for them to finish first. `result.ok` is a
+      // synthetic placeholder for Charter mode (`{ ok: true, data: {} }`
+      // above -- Charter has no waves/report read of its own), never a real
+      // success/failure signal there; gating on `result.ok || charter.ok`
+      // meant a FAILED charter read still unconditionally started the
+      // script load anyway, delaying the honest error/empty paint by up to
+      // that same 10s timeout. For every other mode `charter` stays null
+      // throughout, so this is exactly equivalent to the prior expression
+      // there -- only Charter's own gate changes.
+      const needsUi = mode === 'charter' ? Boolean(charter && charter.ok) : Boolean(result.ok);
       const uiPromise = needsUi ? sprintWaveUi() : null;
       // The charter row has no title or approvals: an active charter's startup summary carries its title,
       // mission and version, and the export its approved roles.

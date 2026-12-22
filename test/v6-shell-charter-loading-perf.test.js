@@ -121,8 +121,18 @@ describe('#3806: a failed sprint/kaizen read still loads no script at all (uncha
     assert.notEqual(start, -1);
     assert.notEqual(end, -1);
     const body = src.slice(start, end);
-    assert.match(body, /const needsUi = Boolean\(result\.ok \|\| \(charter && charter\.ok\)\);/,
-      'the gating condition itself is unchanged from the pre-#3806 code -- only WHEN it is awaited moved');
+    // #3806 R1 BLOCKING B1: Charter's own `result.ok` is a synthetic
+    // placeholder (`{ ok: true, data: {} }` two lines up -- Charter has no
+    // waves/report read of its own), never a real success/failure signal.
+    // Gating needsUi on `result.ok || charter.ok` meant a FAILED charter
+    // read still read as needsUi === true via that synthetic result.ok,
+    // starting the up-to-10s sprintWaveUi() script load anyway and
+    // delaying the honest error paint by exactly that timeout. Fixed:
+    // Charter now gates on its own real charter.ok only; every other mode
+    // (where charter stays null throughout) is untouched. Runtime proof in
+    // test/v6-shell-charter-failed-read.test.js.
+    assert.match(body, /const needsUi = mode === 'charter' \? Boolean\(charter && charter\.ok\) : Boolean\(result\.ok\);/,
+      'Charter now gates on its own real charter.ok, never the synthetic result.ok placeholder; every other mode is untouched');
     assert.match(body, /const uiPromise = needsUi \? sprintWaveUi\(\) : null;/,
       'sprintWaveUi() is only ever called when needsUi is true, exactly as before');
   });
