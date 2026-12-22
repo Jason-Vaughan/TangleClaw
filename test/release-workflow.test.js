@@ -362,6 +362,69 @@ describe('release.yml explains a repo-setting-blocked finalize PR instead of jus
   });
 });
 
+// #3714 (v6.8.19): while the repository setting stays off, an optional
+// RELEASE_PR_TOKEN secret can open the docs-only PR instead -- but only for
+// that exact refusal, only after GITHUB_TOKEN was tried first, and never by
+// printing the secret. Every outcome is written to the step summary.
+describe('release.yml retries a settings-blocked finalize PR with an optional RELEASE_PR_TOKEN (#3714)', () => {
+  const FINALIZE = 'Finalize the release doc\'s "Release state" section';
+
+  /**
+   * The body of one shell function defined inside the finalize step.
+   * @param {string} name
+   * @returns {string}
+   */
+  function fn(name) {
+    const body = step(FINALIZE);
+    const start = body.indexOf(`${name}() {`);
+    assert.ok(start >= 0, `finalize step defines ${name}()`);
+    const end = body.indexOf('\n          }', start);
+    return body.slice(start, end);
+  }
+
+  it('reads the secret only into this step\'s env, and keeps GITHUB_TOKEN as the step\'s default token', () => {
+    const raw = RELEASE_JOBS.get('release');
+    assert.equal((raw.match(/secrets\.RELEASE_PR_TOKEN/g) || []).length, 1, 'referenced exactly once');
+    const body = step(FINALIZE);
+    assert.match(body, /RELEASE_PR_TOKEN: \$\{\{ secrets\.RELEASE_PR_TOKEN \}\}/);
+    assert.match(body, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
+  });
+
+  it('retries only on the settings refusal, only when the secret is set, and only after GITHUB_TOKEN failed', () => {
+    const retry = fn('open_with_release_pr_token');
+    assert.match(retry, /grep -q "\$PR_BLOCKED_TEXT" \|\| return 1/, 'any other failure is never retried');
+    assert.match(retry, /if \[ -z "\$\{RELEASE_PR_TOKEN:-\}" \]; then[\s\S]*?return 1/, 'no secret, no retry');
+    assert.match(retry, /GH_TOKEN="\$RELEASE_PR_TOKEN" gh pr create --base main --head "\$branch"/, 'the retry is scoped to the one gh call');
+    const body = step(FINALIZE);
+    const sites = [...body.matchAll(/if ! open_with_release_pr_token "\$BRANCH"; then\s*\n\s*explain_pr_create_failure "\$PR_OUTPUT" "\$BRANCH"\s*\n\s*exit 1/g)];
+    assert.equal(sites.length, 2, 'both gh pr create sites try the fallback before explaining and failing');
+  });
+
+  it('never prints the secret itself', () => {
+    const body = step(FINALIZE);
+    assert.doesNotMatch(body, /(echo|printf|summary)[^\n]*\$\{?RELEASE_PR_TOKEN\b(?!:-)/, 'only its presence is ever reported');
+    assert.match(fn('token_state'), /\[ -n "\$\{RELEASE_PR_TOKEN:-\}" \]; then echo configured; else echo "not configured"; fi/);
+  });
+
+  it('a refused fallback reports itself and restores the original output for the explanation', () => {
+    const retry = fn('open_with_release_pr_token');
+    assert.match(retry, /::error::the RELEASE_PR_TOKEN fallback was refused too/);
+    assert.match(retry, /PR_OUTPUT="\$first_output"\s*\n\s*return 1/);
+  });
+
+  it('writes every outcome to the step summary, with all three remedies on a settings refusal', () => {
+    const body = step(FINALIZE);
+    assert.match(fn('summary'), /printf '%s\\n' "\$@" >> "\$\{GITHUB_STEP_SUMMARY:-\/dev\/null\}"/);
+    assert.match(body, /summary "### Release doc finalization \(v\$VERSION\)" "" "RELEASE_PR_TOKEN fallback: \$\(token_state\)\."/);
+    const explain = fn('explain_pr_create_failure');
+    assert.match(explain, /Allow GitHub Actions to create and approve pull requests\*\*/);
+    assert.match(explain, /Add a \*\*RELEASE_PR_TOKEN\*\* repository secret/);
+    assert.match(explain, /gh pr create --base main --head \$branch/);
+    assert.match(body, /Opened with the RELEASE_PR_TOKEN fallback/);
+    assert.match(body, /already finalized; no PR needed/);
+  });
+});
+
 describe('scripts/release-doc-finalize.js — pure decision logic (offline, no network)', () => {
   const finalize = require('../scripts/release-doc-finalize');
 

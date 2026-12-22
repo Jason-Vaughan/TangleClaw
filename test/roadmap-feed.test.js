@@ -482,3 +482,391 @@ describe('lib/roadmap-feed (#3665)', () => {
     });
   });
 });
+
+describe('#3803 — PR links through Fixes/Closes/Refs keywords, and live lane signals', () => {
+  const MS = [{ number: 1, title: 'v6.8.19: Leg 3', state: 'open', due_on: null, html_url: 'https://x/ms/1' }];
+  const issue = (number) => ({ number, title: `issue ${number}`, state: 'OPEN', milestone: { number: 1 }, url: `u${number}` });
+  const stateOf = (doc, n) => doc.releases[0].issues.find((i) => i.number === n);
+
+  describe('prIssueLinks', () => {
+    it('reads GitHub closing references, closing keywords and Refs keywords, and keeps them apart', () => {
+      const links = roadmapFeed.prIssueLinks({
+        closingIssuesReferences: [{ number: 1 }],
+        title: 'Fix the board (Fixes #2)',
+        body: 'Closes #3\nRefs #4\nrelated to #5'
+      });
+      assert.deepEqual([...links].sort((a, b) => a[0] - b[0]),
+        [[1, 'closes'], [2, 'closes'], [3, 'closes'], [4, 'refs'], [5, 'refs']]);
+    });
+
+    it('reads every issue in a list form — GitHub itself closes only the first of "Fixes #A, #B"', () => {
+      const links = roadmapFeed.prIssueLinks({ body: 'Fixes #3738, #3668 and #3635 / #3634' });
+      assert.deepEqual([...links.keys()].sort(), [3634, 3635, 3668, 3738]);
+      assert.ok([...links.values()].every((k) => k === 'closes'));
+    });
+
+    it('ignores a bare #N mention with no linking keyword', () => {
+      assert.equal(roadmapFeed.prIssueLinks({ body: 'Follow-up to #3627, see the discussion in #3631.' }).size, 0);
+    });
+
+    it('an issue named both ways reads closes', () => {
+      const links = roadmapFeed.prIssueLinks({ body: 'Refs #7. Fixes #7.' });
+      assert.equal(links.get(7), 'closes');
+    });
+
+    it('reads keywords from commit messages when the PR carries them', () => {
+      const links = roadmapFeed.prIssueLinks({
+        body: 'no links here',
+        commits: [{ messageHeadline: 'fix: thing', messageBody: 'Refs #3541' }, { messageHeadline: 'Fixes #3575' }]
+      });
+      assert.equal(links.get(3541), 'refs');
+      assert.equal(links.get(3575), 'closes');
+    });
+  });
+
+  describe('assembleRoadmapFeed with keyword links', () => {
+    it('an open PR whose BODY says Fixes #N puts N in review, even with no closingIssuesReferences', () => {
+      const pulls = [{ number: 3799, state: 'OPEN', isDraft: false, body: 'Fixes #3738, #3668', url: 'p3799' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(MS, [issue(3738), issue(3668)], pulls, 1);
+      assert.equal(stateOf(doc, 3738).state, 'in-review');
+      assert.equal(stateOf(doc, 3668).state, 'in-review', 'every issue of the list, not just the first');
+      assert.equal(stateOf(doc, 3668).openPrNumber, 3799);
+    });
+
+    it('a Refs-only open PR lifts a not-started issue to in-progress — never to in-review', () => {
+      const pulls = [{ number: 3798, state: 'OPEN', isDraft: false, body: 'Refs #3541', url: 'p3798' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(MS, [issue(3541)], pulls, 1);
+      assert.equal(stateOf(doc, 3541).state, 'in-progress');
+      assert.equal(stateOf(doc, 3541).label, 'In progress');
+      assert.equal(stateOf(doc, 3541).openPrNumber, 3798, 'the Refs PR is still where the work is');
+    });
+
+    it('a merged Refs-only PR reads in-progress, never deployed, even on a closed milestone', () => {
+      const closedMs = [{ ...MS[0], state: 'closed' }];
+      const pulls = [{ number: 3798, state: 'MERGED', isDraft: false, body: 'Refs #3541', url: 'p3798' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(closedMs, [issue(3541)], pulls, 1);
+      assert.equal(stateOf(doc, 3541).state, 'in-progress');
+    });
+
+    it('a Refs-only PR with changes requested does not mark the issue blocked', () => {
+      const pulls = [{ number: 1, state: 'OPEN', isDraft: false, reviewDecision: 'CHANGES_REQUESTED', body: 'Refs #9', url: 'p1' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(MS, [issue(9)], pulls, 1);
+      assert.equal(stateOf(doc, 9).state, 'in-progress');
+    });
+
+    it('a closing link still wins over a Refs link for the same issue', () => {
+      const pulls = [
+        { number: 1, state: 'OPEN', isDraft: false, body: 'Refs #9', url: 'p1' },
+        { number: 2, state: 'OPEN', isDraft: false, reviewDecision: 'CHANGES_REQUESTED', body: 'Fixes #9', url: 'p2' }
+      ];
+      const doc = roadmapFeed.assembleRoadmapFeed(MS, [issue(9)], pulls, 1);
+      assert.equal(stateOf(doc, 9).state, 'blocked');
+      assert.equal(stateOf(doc, 9).blockedReason, 'Changes requested on PR #2');
+    });
+  });
+
+  describe('fetchRoadmapFeed with open-PR commits', () => {
+    it('threads listOpenPullCommits onto the matching PR, so a commit-only Fixes links', async () => {
+      const doc = await roadmapFeed.fetchRoadmapFeed({
+        listMilestones: () => MS,
+        listIssues: () => [issue(3575)],
+        listPulls: () => [{ number: 3798, state: 'OPEN', isDraft: false, body: '', url: 'p' }],
+        listOpenPullCommits: () => [{ number: 3798, commits: [{ messageHeadline: 'fix: Fixes #3575' }] }]
+      });
+      assert.equal(stateOf(doc, 3575).state, 'in-review');
+    });
+
+    it('still assembles when deps omits listOpenPullCommits', async () => {
+      const doc = await roadmapFeed.fetchRoadmapFeed({
+        listMilestones: () => MS, listIssues: () => [issue(1)], listPulls: () => []
+      });
+      assert.equal(stateOf(doc, 1).state, 'open');
+    });
+  });
+
+  describe('applyLaneSignals', () => {
+    const base = (states) => ({
+      schema: roadmapFeed.SCHEMA,
+      releases: [{
+        version: 'v6.8.19',
+        issues: Object.entries(states).map(([n, state]) => ({ number: Number(n), state, label: roadmapFeed.STATE_LABELS[state] })),
+        pillCounts: {}
+      }]
+    });
+
+    it('a working lane moves a not-started issue to in-progress, naming the lane', () => {
+      const doc = roadmapFeed.applyLaneSignals(base({ 5: 'open' }), [{ issue: 5, state: 'working', lane: 'TC-Lane-E' }]);
+      assert.equal(stateOf(doc, 5).state, 'in-progress');
+      assert.equal(stateOf(doc, 5).label, 'In progress');
+      assert.equal(stateOf(doc, 5).lane, 'TC-Lane-E');
+      assert.equal(doc.releases[0].pillCounts['in-progress'], 1);
+    });
+
+    it('a working lane never downgrades an issue already in review', () => {
+      const doc = roadmapFeed.applyLaneSignals(base({ 5: 'in-review' }), [{ issue: 5, state: 'waiting-external', lane: 'L' }]);
+      assert.equal(stateOf(doc, 5).state, 'in-review');
+    });
+
+    it('a blocked, held or stopped lane marks an open or in-progress issue blocked, with a checkable reason naming the lane', () => {
+      const doc = roadmapFeed.applyLaneSignals(base({ 5: 'in-progress', 6: 'open', 7: 'open' }), [
+        { issue: 5, state: 'blocked', lane: 'TC-Lane-B', summary: 'waiting on schema number' },
+        { issue: 6, state: 'held', lane: 'TC-Lane-C' },
+        { issue: 7, state: 'stopped', lane: 'TC-Lane-D' }
+      ]);
+      assert.equal(stateOf(doc, 5).state, 'blocked');
+      assert.equal(stateOf(doc, 5).blockedReason, 'TC-Lane-B reports blocked: waiting on schema number');
+      assert.equal(stateOf(doc, 6).blockedReason, 'TC-Lane-C is held');
+      assert.equal(stateOf(doc, 7).blockedReason, 'TC-Lane-D is stopped');
+      assert.equal(doc.releases[0].pillCounts.blocked, 3);
+    });
+
+    it('never overrides live in-review precedence, even with a held or blocked lane (Architect A6819-G0-R3 condition 3)', () => {
+      const doc = roadmapFeed.applyLaneSignals(base({ 5: 'in-review', 6: 'deployed' }), [
+        { issue: 5, state: 'held', lane: 'TC-Lane-B' },
+        { issue: 6, state: 'blocked', lane: 'TC-Lane-B' }
+      ]);
+      assert.equal(stateOf(doc, 5).state, 'in-review');
+      assert.equal(stateOf(doc, 6).state, 'deployed');
+    });
+
+    it('never touches an issue GitHub already reads closed or dropped', () => {
+      const input = base({ 5: 'closed', 6: 'dropped' });
+      const doc = roadmapFeed.applyLaneSignals(input, [{ issue: 5, state: 'blocked', lane: 'L' }, { issue: 6, state: 'working', lane: 'L' }]);
+      assert.equal(stateOf(doc, 5).state, 'closed');
+      assert.equal(stateOf(doc, 6).state, 'dropped');
+    });
+
+    it('keeps a live CHANGES_REQUESTED reason rather than replacing it with a lane one', () => {
+      const input = base({ 5: 'blocked' });
+      input.releases[0].issues[0].blockedReason = 'Changes requested on PR #1';
+      const doc = roadmapFeed.applyLaneSignals(input, [{ issue: 5, state: 'held', lane: 'L' }]);
+      assert.equal(stateOf(doc, 5).blockedReason, 'Changes requested on PR #1');
+    });
+
+    it('ignores a complete lane and a malformed signal, and never mutates its input', () => {
+      const input = base({ 5: 'open' });
+      const before = JSON.parse(JSON.stringify(input));
+      const doc = roadmapFeed.applyLaneSignals(input, [{ issue: 5, state: 'complete', lane: 'L' }, { issue: '5', state: 'working' }, null]);
+      assert.equal(stateOf(doc, 5).state, 'open');
+      assert.deepEqual(input, before);
+    });
+  });
+
+  describe('getRoadmapFeed — lane signals applied when served, never frozen into the cache', () => {
+    let dir;
+    before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-roadmap-feed-lanes-')); });
+    after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+    it('applies readLaneSignals to a fresh fetch, but caches only the live GitHub projection', async () => {
+      const file = roadmapFeed.cachePath(dir);
+      const deps = { listMilestones: () => MS, listIssues: () => [issue(5)], listPulls: () => [] };
+      const result = await roadmapFeed.getRoadmapFeed({
+        cacheFile: file, deps, readLaneSignals: () => [{ issue: 5, state: 'blocked', lane: 'TC-Lane-B' }]
+      });
+      assert.equal(stateOf(result.doc, 5).state, 'blocked');
+      assert.equal(stateOf(roadmapFeed.readRoadmapFeedCache(file).doc, 5).state, 'open',
+        'a lane that unblocks later must not keep reading blocked from the cache');
+    });
+
+    it('applies the CURRENT lane signals to a stale cached document too', async () => {
+      const file = roadmapFeed.cachePath(dir);
+      const failing = { listMilestones: () => { throw new Error('rate limited'); }, listIssues: () => [], listPulls: () => [] };
+      const result = await roadmapFeed.getRoadmapFeed({
+        cacheFile: file, deps: failing, readLaneSignals: () => [{ issue: 5, state: 'working', lane: 'TC-Lane-E' }]
+      });
+      assert.equal(result.stale, true);
+      assert.equal(stateOf(result.doc, 5).state, 'in-progress');
+    });
+
+    it('a lane block survives the progress_audits overlay, which never overrides blocked', async () => {
+      const deps = { listMilestones: () => MS, listIssues: () => [issue(5)], listPulls: () => [] };
+      const result = await roadmapFeed.getRoadmapFeed({
+        deps,
+        readLaneSignals: () => [{ issue: 5, state: 'held', lane: 'L' }],
+        readProgressAudits: () => [{ version: '6.8.19', issues: { 5: { finding: 'deployed' } } }]
+      });
+      assert.equal(stateOf(result.doc, 5).state, 'blocked');
+    });
+
+    it('a throwing lane reader leaves the feed as the live facts alone produced it', async () => {
+      const deps = { listMilestones: () => MS, listIssues: () => [issue(5)], listPulls: () => [] };
+      const result = await roadmapFeed.getRoadmapFeed({ deps, readLaneSignals: () => { throw new Error('store down'); } });
+      assert.equal(result.ok, true);
+      assert.equal(stateOf(result.doc, 5).state, 'open');
+    });
+  });
+});
+
+describe('#3803 — live lane signals from the workload-fleet composition (Architect ruling A6819-G0-R3)', () => {
+  const MS = [{ number: 1, title: 'v6.8.19: Leg 3', state: 'open', due_on: null, html_url: 'https://x/ms/1' }];
+  const issue = (number) => ({ number, title: `issue ${number}`, state: 'OPEN', milestone: { number: 1 }, url: `u${number}` });
+  const stateOf = (doc, n) => doc.releases[0].issues.find((i) => i.number === n);
+  const receipt = (issues, summary) => ({ state: 'working', summary, refs: { issues, prs: [], tasks: [] } });
+
+  describe('laneSignalsFromFleet', () => {
+    it('a WORKING or WAITING lane with a current receipt signals each issue its receipt names', () => {
+      const signals = roadmapFeed.laneSignalsFromFleet([
+        { name: 'TC-Lane-E', availability: 'WORKING', receiptCurrent: true, receipt: receipt([3803, 3737], 'building') },
+        { name: 'TC-Lane-B', availability: 'WAITING', receiptCurrent: true, receipt: receipt([3802]) }
+      ]);
+      assert.deepEqual(signals, [
+        { issue: 3803, state: 'working', lane: 'TC-Lane-E', summary: 'building' },
+        { issue: 3737, state: 'working', lane: 'TC-Lane-E', summary: 'building' },
+        { issue: 3802, state: 'waiting-external', lane: 'TC-Lane-B', summary: null }
+      ]);
+    });
+
+    it('a HELD or STOPPED lane signals its live launch\'s newest receipt issues even though the HOLD made that receipt stale', () => {
+      const signals = roadmapFeed.laneSignalsFromFleet([
+        { name: 'TC-Lane-C', availability: 'HELD', receiptCurrent: false, receipt: receipt([10]) },
+        { name: 'TC-Lane-D', availability: 'STOPPED', receiptCurrent: false, receipt: receipt([11]) }
+      ]);
+      assert.deepEqual(signals.map((x) => [x.issue, x.state]), [[10, 'held'], [11, 'stopped']]);
+    });
+
+    it('infers nothing: a stale receipt, no receipt, no issue refs, or a non-signal availability adds no signal', () => {
+      const signals = roadmapFeed.laneSignalsFromFleet([
+        { name: 'a', availability: 'WORKING', receiptCurrent: false, receipt: receipt([1]) },
+        { name: 'b', availability: 'WORKING', receiptCurrent: true, receipt: null },
+        { name: 'c', availability: 'BLOCKED', receiptCurrent: true, receipt: receipt([]) },
+        { name: 'd', availability: 'AVAILABLE', receiptCurrent: true, receipt: receipt([2]) },
+        { name: 'e', availability: 'COMPLETE_NOT_CLEAR', receiptCurrent: true, receipt: receipt([3]) },
+        { name: 'f', availability: 'UNKNOWN', receiptCurrent: true, receipt: receipt([4]) },
+        null,
+        { name: 'g', availability: 'WORKING', receiptCurrent: true, receipt: { refs: { issues: ['5', 6.5, null] } } }
+      ]);
+      assert.deepEqual(signals, []);
+    });
+
+    it('is bounded in lanes and in issues per lane', () => {
+      const many = Array.from({ length: roadmapFeed.MAX_SIGNAL_LANES + 10 }, (_, i) => ({
+        name: `L${i}`, availability: 'WORKING', receiptCurrent: true, receipt: receipt([i])
+      }));
+      assert.equal(roadmapFeed.laneSignalsFromFleet(many).length, roadmapFeed.MAX_SIGNAL_LANES);
+      const wide = [{ name: 'W', availability: 'WORKING', receiptCurrent: true, receipt: receipt(Array.from({ length: 100 }, (_, i) => i + 1)) }];
+      assert.ok(roadmapFeed.laneSignalsFromFleet(wide).length < 100);
+    });
+
+    it('answers [] for a missing or malformed input, never throwing', () => {
+      assert.deepEqual(roadmapFeed.laneSignalsFromFleet(undefined), []);
+      assert.deepEqual(roadmapFeed.laneSignalsFromFleet({}), []);
+    });
+  });
+
+  describe('end to end through getRoadmapFeed', () => {
+    const deps = { listMilestones: () => MS, listIssues: () => [issue(20), issue(21), issue(22), issue(23)], listPulls: () => [] };
+
+    it('an injected live WORKING lane reads In progress; a HOLD and a STOP read Blocked with a checkable reason', async () => {
+      const lanes = [
+        { name: 'TC-Lane-E', availability: 'WORKING', receiptCurrent: true, receipt: receipt([20]) },
+        { name: 'TC-Lane-C', availability: 'HELD', receiptCurrent: false, receipt: receipt([21], 'merge gate hold') },
+        { name: 'TC-Lane-D', availability: 'STOPPED', receiptCurrent: false, receipt: receipt([22]) }
+      ];
+      const result = await roadmapFeed.getRoadmapFeed({ deps, readLaneSignals: () => roadmapFeed.laneSignalsFromFleet(lanes) });
+      assert.equal(stateOf(result.doc, 20).state, 'in-progress');
+      assert.equal(stateOf(result.doc, 20).label, 'In progress');
+      assert.equal(stateOf(result.doc, 21).state, 'blocked');
+      assert.equal(stateOf(result.doc, 21).blockedReason, 'TC-Lane-C is held: merge gate hold');
+      assert.equal(stateOf(result.doc, 22).blockedReason, 'TC-Lane-D is stopped');
+      assert.equal(stateOf(result.doc, 23).state, 'open', 'an issue no lane names is untouched');
+    });
+
+    for (const [label, reader] of [
+      ['absent', undefined],
+      ['returning null', () => null],
+      ['returning a non-array', () => ({ issue: 20, state: 'held' })],
+      ['throwing', () => { throw new Error('store unavailable'); }]
+    ]) {
+      it(`a lane reader that is ${label} leaves every issue as GitHub alone reads it, without failing the feed`, async () => {
+        const result = await roadmapFeed.getRoadmapFeed({ deps, readLaneSignals: reader });
+        assert.equal(result.ok, true);
+        assert.deepEqual(result.doc.releases[0].issues.map((i) => i.state), ['open', 'open', 'open', 'open']);
+      });
+    }
+  });
+
+  describe('server.js wiring is import-time inert (condition 4)', () => {
+    const SERVER_SRC = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+
+    it('readLaneSignals is wired exactly once, inside the isMainEntry block, beside readProgressAudits', () => {
+      const guard = SERVER_SRC.indexOf('if (isMainEntry) {');
+      const mount = SERVER_SRC.indexOf('const sprintWaves = createSprintWaveRouter(sprintWaveDeps);');
+      assert.ok(guard > 0 && mount > guard, 'the guarded mount block exists');
+      const occurrences = [...SERVER_SRC.matchAll(/readLaneSignals:/g)].map((m) => m.index);
+      assert.equal(occurrences.length, 1);
+      assert.ok(occurrences[0] > guard && occurrences[0] < mount, 'only a real `node server.js` ever reads lane state');
+      const audits = SERVER_SRC.indexOf('readProgressAudits:', guard);
+      assert.ok(audits > guard && audits < occurrences[0], 'beside the readProgressAudits reader it mirrors');
+    });
+
+    it('the reader composes lanes with workload-fleet and maps them only through laneSignalsFromFleet', () => {
+      const start = SERVER_SRC.indexOf('readLaneSignals:');
+      const block = SERVER_SRC.slice(start, SERVER_SRC.indexOf('const sprintWaves = createSprintWaveRouter', start));
+      assert.match(block, /workloadFleet\.laneFor\(session, \{ observer: activityObserver, projectName \}\)/);
+      assert.match(block, /roadmapFeed\.laneSignalsFromFleet\(store\.sessions\.listLiveAll\(\)\.slice\(0, roadmapFeed\.MAX_SIGNAL_LANES\)/);
+      assert.match(block, /receiptCurrent: lane\.workload\.provenance === 'explicit-receipt'/);
+      assert.doesNotMatch(block, /REVISE|reviewDecision|\.run\(|\.prepare\(|writeFile|insert/i, 'reads only; never records or infers a review verdict');
+    });
+  });
+});
+
+describe('#3737 — .github/workflows/roadmap-feed.yml builds the feed in Actions and publishes only on opt-in', () => {
+  const WF = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'roadmap-feed.yml'), 'utf8');
+  const code = WF.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+
+  /**
+   * One job's text, from its `  <name>:` line to the next job.
+   * @param {string} name
+   * @returns {string}
+   */
+  function job(name) {
+    const jobs = code.slice(code.indexOf('\njobs:'));
+    const start = jobs.indexOf(`\n  ${name}:`);
+    assert.ok(start >= 0, `workflow has a ${name} job`);
+    const next = jobs.slice(start + 1).search(/\n {2}[a-z][\w-]*:\n/);
+    return next < 0 ? jobs.slice(start) : jobs.slice(start, start + 1 + next);
+  }
+
+  it('builds from lib/roadmap-feed.js, validates the schema, and keeps the result as an artifact on every run', () => {
+    const build = job('build');
+    assert.match(build, /require\('\.\/lib\/roadmap-feed'\)/);
+    assert.match(build, /feed\.fetchRoadmapFeed\(\)/);
+    assert.match(build, /doc\.schema !== feed\.SCHEMA/);
+    assert.match(build, /feed\.writeRoadmapFeedCache\('out\/roadmap\.json', doc\)/, 'same size limit and atomic write as the server cache');
+    assert.match(build, /process\.exit\(1\)/, 'a failed build fails the run');
+    assert.match(build, /upload-artifact@[0-9a-f]{40} # v/);
+  });
+
+  it('the build job can read GitHub but never write to it', () => {
+    const build = job('build');
+    assert.match(build, /contents: read/);
+    assert.doesNotMatch(build, /: write/);
+    assert.match(build, /persist-credentials: false/);
+  });
+
+  it('publishes only when the Operator opted in with ROADMAP_FEED_PUBLISH, and only from main', () => {
+    assert.match(job('publish'), /if: vars\.ROADMAP_FEED_PUBLISH == 'true' && github\.ref == 'refs\/heads\/main'/);
+    assert.match(code, /^permissions:\n {2}contents: read$/m, 'read-only by default');
+    assert.equal((code.match(/contents: write/g) || []).length, 1, 'only the publish job can write');
+  });
+
+  it('writes only roadmap.json to gh-pages — never a file publish-public-roadmap.sh owns — and never force-pushes', () => {
+    const publish = job('publish');
+    assert.match(publish, /ref: gh-pages/);
+    assert.match(publish, /git add roadmap\.json\n/);
+    assert.doesNotMatch(publish, /git add (-A|\.|--all)|index\.html|roadmap-sync-status|reports\/|sprint-/);
+    assert.doesNotMatch(publish, /--force|push -f\b|\+HEAD/);
+    assert.match(publish, /git pull --quiet --rebase origin gh-pages/, 'rebases onto the other publisher instead of overwriting it');
+    assert.match(publish, /\[skip ci\] \[vercel skip\]/);
+  });
+
+  it('a rebuild that only changed generatedAt is not a commit', () => {
+    assert.match(job('publish'), /jq -S 'del\(\.generatedAt\)' roadmap\.json\) <\(jq -S 'del\(\.generatedAt\)' \.\.\/feed\/roadmap\.json\)/);
+  });
+
+  it('runs on issue, milestone and main-branch changes, hourly, and by hand — never on a privileged trigger', () => {
+    for (const trigger of ['push:', 'issues:', 'milestone:', 'schedule:', 'workflow_dispatch:']) assert.ok(code.includes(`\n  ${trigger}`), trigger);
+    assert.doesNotMatch(code, /pull_request_target|workflow_run|issue_comment/);
+    assert.match(code, /concurrency:\n {2}group: roadmap-feed\n {2}cancel-in-progress: true/);
+  });
+});

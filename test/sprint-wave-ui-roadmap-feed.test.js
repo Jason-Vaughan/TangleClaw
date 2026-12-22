@@ -314,6 +314,30 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
       assert.ok(html.includes('href="https://x/pr/42"') && html.includes('>#42<'));
     });
 
+    it('names the lane a live lane signal put on an issue, escaped, on its fallback card (#3803)', async () => {
+      const laneFeed = {
+        ...FEED_DOC,
+        releases: [{
+          version: 'v6.9.0', title: 'v6.9.0: Active', milestoneNumber: 1, state: 'open', shipped: false, dueOn: null, url: null,
+          issues: [
+            { number: 20, title: 'lane working', url: 'u20', state: 'in-progress', label: 'In progress', openPrNumber: null, prUrl: null, lane: 'TC-Lane-<E>' },
+            { number: 21, title: 'no lane', url: 'u21', state: 'open', label: 'Not started', openPrNumber: null, prUrl: null }
+          ],
+          pillCounts: { closed: 0, dropped: 0, blocked: 0, 'in-review': 0, deployed: 0, 'in-progress': 1, open: 1 }
+        }]
+      };
+      // eslint-disable-next-line global-require
+      const ui = require('../public/sprint-wave-ui.js');
+      ui.renderSprintWaveBoard(null, { dispatch: {} });
+      await flush();
+      resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: laneFeed }) });
+      await flush();
+      const html = ui.renderSprintWaveBoard(null, { dispatch: {} });
+      assert.ok(html.includes('<span class="sprint-wave-lane">TC-Lane-&lt;E&gt;</span>'), 'the lane name renders, escaped');
+      assert.ok(html.includes('<td class="sprint-gate-lane">TC-Lane-&lt;E&gt;</td>'));
+      assert.ok(html.includes('<td class="sprint-gate-lane">—</td>'), 'an issue no lane works on still reads no lane');
+    });
+
     it('derives the 4 KPI cards from the live feed when the car-based summary is empty (#3748 follow-up)', async () => {
       const multiReleaseFeed = {
         ...FEED_DOC,
