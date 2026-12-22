@@ -590,6 +590,40 @@ describe('async pane reads — judging an answer never blocks on tmux (#2086)', 
 });
 
 describe('async pane reads — two observations must be a tick apart (#2086)', () => {
+  it('an unsafe completed answer breaks continuous safe idle recovery (#3796 R1)', async () => {
+    const session = matrix.makeSession(1, 'idle-mail');
+    const idlePane = session.pane;
+    await withFleet([session], {}, async (world) => {
+      const workspaceId = session.status.workspaceId;
+      const attemptNonce = '123456789abc';
+      let negatives = 0;
+      let rearms = 0;
+      world.attempted.add(workspaceId);
+      wake._internal.awaitingReadiness = () => true;
+      wake._internal.unsettledAttemptNonce = () => attemptNonce;
+      wake._internal.recordWakeFacts = (id, fact, opts) => {
+        if (id === workspaceId && fact === 'wake_not_accepted' && opts.attemptNonce === attemptNonce) negatives += 1;
+        return 1;
+      };
+      wake._internal.rearmWorkspace = () => { rearms += 1; return 1; };
+
+      await tickAndSettle(world);
+      await tickAndSettle(world); // safe owned-idle clock starts here
+      await matrix.advance(world, world.clockMs + wake.UNCONFIRMED_IDLE_REARM_MS - matrix.INTERVAL_MS);
+
+      session.pane = TYPING_PANE;
+      await tickAndSettle(world); // completed async unsafe judgment must reset the clock
+      session.pane = idlePane;
+      await tickAndSettle(world);
+      await tickAndSettle(world);
+      assert.deepEqual([negatives, rearms], [0, 0], 'safe time before the draft cannot carry across it');
+
+      const ticksToBound = Math.ceil(wake.UNCONFIRMED_IDLE_REARM_MS / matrix.INTERVAL_MS) + 1;
+      for (let i = 0; i < ticksToBound; i += 1) await tickAndSettle(world);
+      assert.deepEqual([negatives, rearms], [1, 1], 'a fresh continuous safe interval still performs the bounded recovery');
+    });
+  });
+
   it('an answer late in one tick and early in the next are too close together to count as two', async () => {
     const session = matrix.makeSession(1, 'idle-mail');
     // The first read answers 2.9 s into its tick, the second 0.1 s into the next: 2.2 s apart.
