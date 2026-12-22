@@ -107,7 +107,12 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
     store.config.save(config);
   });
 
-  /** Same helper as Part 1's test — enable the grant, mint a token, return current-generation headers. */
+  /**
+   * Same helper as Part 1's test — enable the grant, mint a token, return
+   * current-generation headers AND the exact generation itself (PR #3799 R2
+   * PRR correction: a test asserting the admitted generation needs the real
+   * value to assert against, not merely that the audited field is a number).
+   */
   function provisioningMaster(launchId) {
     master.liveMasterLaunchId = () => ({ launchId, answered: true, cause: null });
     const config = store.config.load();
@@ -117,6 +122,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
     masterAuthority.ensureApiTokenWhenEnabled(config);
     store.config.save(config);
     return {
+      generation: next.generation,
       headers: {
         ...masterHeaders(launchId),
         Authorization: `Bearer ${config.master.apiToken}`,
@@ -265,7 +271,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
 
     it('session-rule-propose: Admin-PM may propose a (non-master) rule for a managed project under the grant, landing `proposed`/`ai`, with exactly one audit entry', async () => {
       const project = await createProject('p2-session-rule-target');
-      const { headers } = provisioningMaster('m-session-rule-propose');
+      const { headers, generation } = provisioningMaster('m-session-rule-propose');
       const res = await request(server, 'POST', '/api/session-rules',
         { content: 'Admin-PM proposed this startup rule.', projectId: project.id }, headers);
       assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -273,12 +279,16 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       assert.equal(res.body.createdBy, 'ai');
       // PR #3799 R1 PRR finding: the audit entry must reflect an ACTUAL
       // creation, not mere authorization — exactly one entry, for this
-      // exact rule's project, with honest master provenance.
+      // exact rule's project, with honest master provenance. R2 PRR
+      // correction: assert the EXACT admitted generation this request
+      // presented, not merely that the field is a number — a stale or
+      // unrelated generation value would still pass a bare `typeof` check.
       const entries = store.activity.query({ eventType: 'master.fleet-provisioning-mutation', limit: 50 })
         .filter((e) => e.detail && e.detail.action === 'session-rule-propose' && e.detail.projectId === project.id);
       assert.equal(entries.length, 1, 'expected exactly one audit entry for this successful proposal');
       assert.equal(entries[0].detail.actor, 'master');
-      assert.equal(typeof entries[0].detail.authorityGeneration, 'number');
+      assert.equal(entries[0].detail.authorityGeneration, generation,
+        'the audited generation must be the exact one this request\'s admission used');
     });
 
     it('session-rule-propose: a route-rejected proposal (empty content) under a valid grant creates neither a rule nor an audit entry', async () => {
