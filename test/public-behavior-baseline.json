@@ -108,6 +108,7 @@
     "test/v6-b1-shell-07.test.js",
     "test/v6-b1-shell-12.test.js",
     "test/v6-conversation-readability.test.js",
+    "test/v6-shell-charter-loading-perf.test.js",
     "test/v6-shell-decisions.test.js",
     "test/v6-shell-delegate-stability.test.js",
     "test/v6-shell-release-hold-and-fleet-settings.test.js",
