@@ -5728,6 +5728,13 @@
    * @param {Function} [deps.openPopout] - Called when Popout is pressed, in
    *   place of the default `window.open('?master=popout', ...)` — for a test,
    *   or a surface whose popout URL differs from the page's own.
+   * @param {Function} [deps.onKilled] - #3541: called with no arguments once
+   *   `killMaster` confirms an affirmative kill (`result.killed === true`) —
+   *   never on decline/cancel (the confirmation prompt returns false), a
+   *   refused/null/error mutate response, a kill that found nothing running
+   *   (`result.killed === false`), or a thrown/rejected `apiMutate` call
+   *   (which this never catches, so it propagates past this callback
+   *   entirely rather than silently swallowing it as a "kill").
    * @returns {{mount: Function, setStatus: Function, setModel: Function, setError: Function,
    *            setWarning: Function, setAccess: Function, loadAccess: Function, loadModel: Function}}
    */
@@ -6353,6 +6360,12 @@
         // discipline as the toggle. A repaint is also how the stale-identity
         // warning clears, since a fresh session reads the current instructions.
         await loadAccess();
+        // #3541: strictly `result.killed === true` — not merely "the mutate
+        // call succeeded" (a 200 with `killed: false` means nothing was
+        // running, so nothing to report as killed), and never reached at all
+        // on a decline, a refusal/null/error, or a thrown/rejected call,
+        // each of which already returned or propagated above this line.
+        if (result.killed === true && typeof deps.onKilled === 'function') deps.onKilled();
       } finally {
         busy = false;
         setBusy(false);
@@ -6626,6 +6639,9 @@
    * @param {string} [deps.surfaceId] - Id of the element Full screen expands.
    *   Defaults to `deps.prefix` — true for both surfaces this bar mounts on
    *   (`advisorPanel`, `advisorDrawer`), each the id of its own container.
+   * @param {Function} [deps.onKilled] - #3541: called with no arguments once
+   *   `killAdvisor` confirms an affirmative kill (`result.killed === true`) —
+   *   same contract as `tcCreateMasterControlBar`'s own `deps.onKilled`.
    * @returns {{mount: Function, setStatus: Function, setModel: Function,
    *            setError: Function, loadModel: Function, loadSettings: Function,
    *            openSettingsStrip: Function, killAdvisor: Function, toggleFullscreen: Function}}
@@ -6794,6 +6810,10 @@
           return;
         }
         setStatus('', result.killed ? 'Advisor stopped' : 'Advisor was not running');
+        // #3541: same contract as the Master bar's own onKilled above —
+        // strictly `result.killed === true`, never reached on a decline, a
+        // refusal/null/error, or a thrown/rejected call.
+        if (result.killed === true && typeof deps.onKilled === 'function') deps.onKilled();
       } finally {
         busy = false;
         if (kill) kill.disabled = false;

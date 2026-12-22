@@ -2513,3 +2513,123 @@ describe('Car V6510-W1-D: tcV6RenderEngineUsageCardMarkup (#3209)', () => {
     assert.doesNotMatch(html, /&amp;amp;/);
   });
 });
+
+// ── #3541 — the deferred-provider onKilled hook ──
+//
+// public/ui.js's own harmless R15 onKilled consumers (Refs #3541, Dual-PRR
+// reviewed on PR #3798) tolerate this callback existing before this provider
+// did; this is the provider side, landing after that PR merged. The property
+// under guard: `onKilled` fires exactly once, and ONLY when `killMaster`
+// confirms an affirmative kill (`result.killed === true`) — never on a
+// decline, a refusal/null/error response, a kill that found nothing running,
+// or a thrown/rejected `apiMutate` call.
+describe('#3541 tcCreateMasterControlBar: deps.onKilled fires only on an affirmative kill', () => {
+  /** Let every already-resolved promise in the kill chain settle. */
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  /**
+   * A minimal mounted bar, confirmation always accepted, with a controllable
+   * `apiMutate` for the kill route alone.
+   * @param {{killResult?: *}} [opts]
+   * @returns {{el: Function, onKilledCalls: number[]}}
+   */
+  function mountedKillBar(opts = {}) {
+    const prefix = 'masterPanel';
+    const { doc, ids } = makeDocument([prefix + 'Bar']);
+    withIdParsingInnerHTML(ids[prefix + 'Bar'], doc);
+    const api = async () => ({ settings: null });
+    const onKilledCalls = [];
+    const apiMutate = async (urlPath) => {
+      if (urlPath !== '/api/master/kill') return { ok: true };
+      return 'killResult' in opts ? opts.killResult : { killed: true, wasRunning: true };
+    };
+    const bar = G.tcCreateMasterControlBar({
+      doc, rootId: prefix + 'Bar', prefix, title: 'M', api, apiMutate,
+      confirm: () => true,
+      onKilled: () => onKilledCalls.push(1)
+    });
+    bar.mount();
+    return { el: (suffix) => doc.getElementById(prefix + suffix), onKilledCalls };
+  }
+
+  it('fires exactly once on an affirmative kill (killed: true)', async () => {
+    const { el, onKilledCalls } = mountedKillBar({ killResult: { killed: true, wasRunning: true } });
+    el('KillBtn').dispatch('click');
+    await flush();
+    assert.deepEqual(onKilledCalls, [1]);
+  });
+
+  it('never fires when the kill found nothing running (killed: false) -- a 200 is not the same as an affirmative kill', async () => {
+    const { el, onKilledCalls } = mountedKillBar({ killResult: { killed: false, wasRunning: false } });
+    el('KillBtn').dispatch('click');
+    await flush();
+    assert.deepEqual(onKilledCalls, []);
+  });
+
+  it('never fires on a refused/null mutate response', async () => {
+    const { el, onKilledCalls } = mountedKillBar({ killResult: null });
+    el('KillBtn').dispatch('click');
+    await flush();
+    assert.deepEqual(onKilledCalls, []);
+  });
+
+  it('never fires when the operator declines the confirmation', async () => {
+    const prefix = 'masterPanel';
+    const { doc, ids } = makeDocument([prefix + 'Bar']);
+    withIdParsingInnerHTML(ids[prefix + 'Bar'], doc);
+    const onKilledCalls = [];
+    const bar = G.tcCreateMasterControlBar({
+      doc, rootId: prefix + 'Bar', prefix, title: 'M',
+      api: async () => ({ settings: null }),
+      apiMutate: async () => ({ killed: true }),
+      confirm: () => false,
+      onKilled: () => onKilledCalls.push(1)
+    });
+    bar.mount();
+    doc.getElementById(prefix + 'KillBtn').dispatch('click');
+    await flush();
+    assert.deepEqual(onKilledCalls, [], 'declined -- apiMutate must never even be reached');
+  });
+
+  it('is never reached at all when apiMutate throws/rejects: the source has no catch between the await and the onKilled call', () => {
+    // A live dispatched click can't prove this cleanly in this harness:
+    // `killMaster` is an async function invoked as a plain event handler
+    // (test/_mini-dom.js's `dispatch` calls it and discards the returned
+    // promise, same as a real browser's `addEventListener` would), so a
+    // genuine throw from `apiMutate` surfaces as this PROCESS's own
+    // `unhandledRejection` -- which `node --test` attributes to the test as
+    // a crash regardless of any listener the test itself adds, before its
+    // own assertions ever run. The real guarantee is structural: `killMaster`
+    // has no `catch` block at all (only `try`/`finally`), so ANY rejection
+    // from `await deps.apiMutate(...)` unwinds straight past the `onKilled`
+    // line below it and out through the `finally` -- proven here by reading
+    // the shipped source directly, the same "never swallowed" property the
+    // #968 sibling test two describes above already pins for `apiMutate`
+    // returning null (a DIFFERENT, catchable-by-design path).
+    const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
+    const start = src.indexOf('async function killMaster()');
+    assert.notEqual(start, -1, 'killMaster must exist');
+    const end = src.indexOf('\n    async function loadAccess()', start);
+    assert.notEqual(end, -1);
+    const body = src.slice(start, end);
+    assert.doesNotMatch(body, /catch\s*\(/, 'no catch block -- a throw must propagate, never be swallowed');
+    assert.match(body, /try\s*\{[\s\S]*await deps\.apiMutate\([\s\S]*deps\.onKilled\(\)[\s\S]*\}\s*finally\s*\{/,
+      'exactly one try/finally, apiMutate awaited before onKilled, both inside the same unprotected try');
+  });
+
+  it('is simply absent (no-op, never throws) when the surface never provided one', async () => {
+    const prefix = 'masterPanel';
+    const { doc, ids } = makeDocument([prefix + 'Bar']);
+    withIdParsingInnerHTML(ids[prefix + 'Bar'], doc);
+    const bar = G.tcCreateMasterControlBar({
+      doc, rootId: prefix + 'Bar', prefix, title: 'M',
+      api: async () => ({ settings: null }),
+      apiMutate: async () => ({ killed: true }),
+      confirm: () => true
+      // no onKilled at all
+    });
+    bar.mount();
+    assert.doesNotThrow(() => doc.getElementById(prefix + 'KillBtn').dispatch('click'));
+    await flush();
+  });
+});
