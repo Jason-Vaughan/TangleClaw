@@ -261,6 +261,42 @@ describe('_acquireStateLock — #B1 concurrency (converged PRR-B finding)', () =
     release();
     assert.doesNotThrow(() => release());
   });
+
+  it('#B2 (Arc A6819-W1D-R1): a paused holder A cannot unlink a stealing holder B\'s lock on its own (late) release, which would wrongly admit a third holder C', async () => {
+    const lockPath = `${statePath}.lock`;
+    // A acquires, then "pauses" long enough to go stale -- simulated by
+    // directly backdating the lock file's mtime rather than a real wait.
+    const releaseA = await helper._acquireStateLock({ path: statePath, token: 'token-A' });
+    const past = Date.now() - 60000;
+    fs.utimesSync(lockPath, past / 1000, past / 1000);
+
+    // B sees A's lock as stale and steals it.
+    const releaseB = await helper._acquireStateLock({ path: statePath, token: 'token-B', staleMs: 10000, timeoutMs: 2000 });
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-B', 'B now genuinely holds the lock');
+
+    // A "resumes" with no idea it was stolen from, and releases what it
+    // still believes is its own lock.
+    releaseA();
+
+    // B's lock must have survived A's release untouched.
+    assert.equal(fs.existsSync(lockPath), true, 'B\'s lock must still be there -- A\'s release must not have removed it');
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), 'token-B');
+
+    // With B's lock intact, a third acquirer C must still be BLOCKED, not
+    // wrongly admitted because A's release looked like it freed the lock.
+    let cAcquired = false;
+    const cPromise = helper._acquireStateLock({
+      path: statePath, token: 'token-C', timeoutMs: 2000,
+      wait: () => new Promise((r) => queueMicrotask(r))
+    }).then((release) => { cAcquired = true; return release; });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    assert.equal(cAcquired, false, 'C must not be admitted while B still genuinely holds the lock');
+
+    releaseB();
+    const releaseC = await cPromise;
+    assert.equal(cAcquired, true);
+    releaseC();
+  });
 });
 
 describe('concurrency — #B1 (A6819-W1D, converged PRR-B finding): unlocked read-modify-write loses records', () => {
@@ -409,42 +445,78 @@ describe('launchChrome', () => {
     it('kills the process and removes its profile dir if readiness never comes, and still throws', async () => {
       const killed = [];
       const removed = [];
+      const fakeUserDataDir = '/fake/tc-qa-browser-profile-XYZ';
+      let aliveCalls = 0;
       await assert.rejects(
         helper.launchChrome({}, {
           path: statePath,
+          mkdtempSync: () => fakeUserDataDir,
           spawnImpl: () => ({ pid: 999, unref() {}, stderr: null }),
           resolveBinary: () => '/fake/chrome',
           waitPortFile: async () => 9222,
           waitReady: async () => { throw new Error('never became ready'); },
+          isAlive: () => { aliveCalls++; return aliveCalls === 1; }, // alive, then confirmed dead after the kill
+          readCmdline: () => `/fake/chrome --user-data-dir=${fakeUserDataDir}`,
           killImpl: (pid, signal) => killed.push([pid, signal]),
-          rmSync: (p) => removed.push(p)
+          rmSync: (p) => removed.push(p),
+          wait: async () => {}
         }),
         /never became ready/
       );
       assert.deepEqual(killed, [[999, 'SIGKILL']]);
-      assert.equal(removed.length, 1);
+      assert.deepEqual(removed, [fakeUserDataDir]);
       assert.deepEqual(helper.readState({ path: statePath }).instances, [], 'no record for a process that never got persisted');
     });
 
     it('kills the process and removes its profile dir if persisting the record fails, and still throws', async () => {
       const killed = [];
       const removed = [];
+      const fakeUserDataDir = '/fake/tc-qa-browser-profile-ABC';
+      let aliveCalls = 0;
       await assert.rejects(
         helper.launchChrome({}, {
           path: statePath,
+          mkdtempSync: () => fakeUserDataDir,
           spawnImpl: () => ({ pid: 998, unref() {}, stderr: null }),
           resolveBinary: () => '/fake/chrome',
           waitPortFile: async () => 9222,
           waitReady: async () => ({}),
           timeoutMs: 10,
           openSync: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); },
+          isAlive: () => { aliveCalls++; return aliveCalls === 1; }, // alive, then confirmed dead after the kill
+          readCmdline: () => `/fake/chrome --user-data-dir=${fakeUserDataDir}`,
           killImpl: (pid, signal) => killed.push([pid, signal]),
-          rmSync: (p) => removed.push(p)
+          rmSync: (p) => removed.push(p),
+          wait: async () => {}
         }),
         /EACCES/
       );
       assert.deepEqual(killed, [[998, 'SIGKILL']]);
-      assert.equal(removed.length, 1);
+      assert.deepEqual(removed, [fakeUserDataDir]);
+    });
+
+    it('#B3 (Arc A6819-W1D-R1): refuses to signal and records a durable orphan note when identity is unprovable', async () => {
+      const killed = [];
+      const orphanLogPath = `${statePath}.orphans.log`;
+      await assert.rejects(
+        helper.launchChrome({}, {
+          path: statePath,
+          mkdtempSync: () => '/fake/tc-qa-browser-profile-UNPROVABLE',
+          spawnImpl: () => ({ pid: 997, unref() {}, stderr: null }),
+          resolveBinary: () => '/fake/chrome',
+          waitPortFile: async () => 9222,
+          waitReady: async () => { throw new Error('never became ready'); },
+          isAlive: () => true,
+          readCmdline: () => null, // unprovable
+          killImpl: (pid, signal) => killed.push([pid, signal]),
+          wait: async () => {}
+        }),
+        /never became ready/
+      );
+      assert.deepEqual(killed, [], 'must never signal a process whose identity could not be confirmed');
+      const orphanLog = fs.readFileSync(orphanLogPath, 'utf8');
+      assert.match(orphanLog, /"pid":997/);
+      assert.match(orphanLog, /"reason":"identity-unprovable"/);
     });
   });
 });
@@ -662,6 +734,14 @@ describe('connectForAction / screenshotTarget', () => {
     );
   });
 
+  it('#B1 (Arc A6819-W1D-R1): refuses to report UNKNOWN_TARGET over known-corrupt state (never a normal-looking outcome)', async () => {
+    fs.writeFileSync(statePath, '{not json');
+    await assert.rejects(
+      helper.connectForAction('T1', { path: statePath }),
+      (err) => err.code === 'QA_BROWSER_HELPER_STATE_CORRUPT'
+    );
+  });
+
   it('throws QA_BROWSER_HELPER_TARGET_GONE when tracked but no longer live', async () => {
     seedTarget(false);
     await assert.rejects(
@@ -759,6 +839,14 @@ describe('listTargets', () => {
     const targets = await helper.listTargets({ path: statePath, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
     assert.equal(targets[0].live, false);
   });
+
+  it('#B1 (Arc A6819-W1D-R1): refuses to report an empty list over known-corrupt state', async () => {
+    fs.writeFileSync(statePath, '{not json');
+    await assert.rejects(
+      helper.listTargets({ path: statePath }),
+      (err) => err.code === 'QA_BROWSER_HELPER_STATE_CORRUPT'
+    );
+  });
 });
 
 describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () => {
@@ -769,7 +857,7 @@ describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () =
       path: statePath,
       fetchImpl: async (url) => { closedUrl = url; return fakeResponse({}); }
     });
-    assert.deepEqual(result, { closed: true, alreadyGone: false, ambiguous: false });
+    assert.deepEqual(result, { closed: true, alreadyGone: false, ambiguous: false, corrupt: false });
     assert.ok(closedUrl.includes('/json/close/T1'));
     assert.deepEqual(helper.readState({ path: statePath }).targets, []);
   });
@@ -778,7 +866,17 @@ describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () =
     helper.writeState({ instances: [], targets: [] }, { path: statePath });
     let fetchCalled = false;
     const result = await helper.closeTarget('nope', { path: statePath, fetchImpl: async () => { fetchCalled = true; return fakeResponse({}); } });
-    assert.deepEqual(result, { closed: false, alreadyGone: true, ambiguous: false });
+    assert.deepEqual(result, { closed: false, alreadyGone: true, ambiguous: false, corrupt: false });
+    assert.equal(fetchCalled, false);
+  });
+
+  it('#B1 (Arc A6819-W1D-R1): refuses to report alreadyGone over known-corrupt state, reports corrupt instead', async () => {
+    fs.writeFileSync(statePath, '{not json');
+    let fetchCalled = false;
+    const result = await helper.closeTarget('T1', { path: statePath, fetchImpl: async () => { fetchCalled = true; return fakeResponse({}); } });
+    assert.equal(result.corrupt, true);
+    assert.match(result.corruptReason, /invalid JSON/);
+    assert.equal(result.alreadyGone, false, 'must not claim the target is already gone -- it is genuinely unknown');
     assert.equal(fetchCalled, false);
   });
 
@@ -792,7 +890,7 @@ describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () =
         throw new Error('unexpected url');
       }
     });
-    assert.deepEqual(result, { closed: true, alreadyGone: true, ambiguous: false });
+    assert.deepEqual(result, { closed: true, alreadyGone: true, ambiguous: false, corrupt: false });
     assert.deepEqual(helper.readState({ path: statePath }).targets, []);
   });
 
@@ -806,7 +904,7 @@ describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () =
         throw new Error('unexpected url');
       }
     });
-    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true });
+    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true, corrupt: false });
     assert.deepEqual(helper.readState({ path: statePath }).targets, [{ port: 9222, targetId: 'T1', label: null, mobile: false }]);
   });
 
@@ -820,7 +918,7 @@ describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () =
       isAlive: () => true,
       fetchImpl: async () => { throw new Error('ECONNREFUSED'); }
     });
-    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true });
+    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true, corrupt: false });
     assert.equal(helper.readState({ path: statePath }).targets.length, 1, 'record must be retained, not dropped');
   });
 
@@ -834,14 +932,14 @@ describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () =
       isAlive: () => false,
       fetchImpl: async () => { throw new Error('ECONNREFUSED'); }
     });
-    assert.deepEqual(result, { closed: true, alreadyGone: true, ambiguous: false });
+    assert.deepEqual(result, { closed: true, alreadyGone: true, ambiguous: false, corrupt: false });
     assert.deepEqual(helper.readState({ path: statePath }).targets, []);
   });
 
   it('a close fetch EXCEPTION with the port unreachable and NO tracked instance for it stays ambiguous (unprovable)', async () => {
     helper.writeState({ instances: [], targets: [{ port: 9999, targetId: 'T1', label: null, mobile: false }] }, { path: statePath });
     const result = await helper.closeTarget('T1', { path: statePath, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
-    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true });
+    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true, corrupt: false });
     assert.equal(helper.readState({ path: statePath }).targets.length, 1);
   });
 });

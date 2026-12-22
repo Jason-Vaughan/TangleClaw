@@ -99,6 +99,14 @@ was added. A lock older than 10s is treated as abandoned (its holder
 crashed without releasing it) and stolen rather than waited out forever;
 waiting more than 5s for a live lock fails with `QA_BROWSER_HELPER_LOCK_TIMEOUT`.
 
+Each acquisition writes a unique owner token into the lock file itself, and
+releasing it only unlinks the file after confirming it still holds that
+exact token — otherwise a real three-party race is possible: a holder that
+pauses past the staleness window, has its lock stolen by a second holder,
+then resumes with no idea it was stolen from would otherwise unconditionally
+erase the SECOND holder's legitimate lock on its own (late) release,
+wrongly admitting a third holder concurrently with the second.
+
 If anything between creating a Chrome process/target and durably recording
 it fails (a locked-out state write, a readiness timeout), the just-created
 process/target is compensated — killed or closed — rather than left behind
@@ -107,7 +115,20 @@ Compensating a target applies the same confirmed-close rigor `close` itself
 does (a non-2xx close response alone is never treated as proof): if
 absence genuinely can't be confirmed, the original error is reported with
 an explicit, actionable addition naming the target and port to close
-manually, rather than silently swallowing the gap.
+manually, rather than silently swallowing the gap. Compensating a
+just-spawned Chrome PROCESS is identity-bound the same way `shutdown` is —
+it is never signaled unless its own command line still contains the exact
+`--user-data-dir` this launch just created, its profile directory is
+deleted only after death is actually confirmed (not merely attempted), and
+when death or identity can't be confirmed, a durable recovery note is
+appended to `<state file>.orphans.log` rather than the information being
+silently dropped.
+
+Liveness checks (`kill(pid, 0)`) only ever treat `ESRCH` ("no such
+process") as confirmed death. Any other failure — most notably `EPERM`,
+meaning the process exists but this tool lacks permission to signal it —
+is treated as alive-but-unprovable, never as dead: collapsing the two would
+risk deleting a still-live, merely-unsignalable process's files.
 
 Killing a tracked Chrome instance never erases a DIFFERENT, concurrent
 instance that happens to land on the same port while the shutdown's own
@@ -138,10 +159,14 @@ Shape:
 A genuinely MISSING state file reads as a legitimate empty first-run state.
 A file that EXISTS but fails to parse, or has the wrong shape, is never read
 as empty — it is quarantined (renamed aside to `<path>.corrupt-<timestamp>`,
-never deleted) and reported `corrupt: true`, so `cleanup`/`shutdown`/`open`/
-`launch` all refuse to proceed over it instead of silently losing track of
-real, untracked Chrome processes/targets or laundering the loss away with
-a fresh write.
+never deleted) and reported `corrupt: true`, so **every** operational
+function that reads state — `cleanup`, `shutdown`, `open`, `launch`,
+`close`, `list`, and `screenshot`/any other per-action command — refuses to
+proceed over it, centrally, rather than each guarding it ad hoc. None of
+them will report "nothing tracked," "already gone," or any other
+normal-looking outcome while the signal is live — that would be
+indistinguishable from the genuinely empty/healthy case and silently
+launder the loss away.
 
 **The corruption signal is durable, not one-shot.** A separate marker file
 (`<path>.corrupt-marker`) records the fact independently of the quarantined

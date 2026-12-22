@@ -167,6 +167,30 @@ function clearCorruptMarker(io = {}) {
 }
 
 /**
+ * Throw a consistent `QA_BROWSER_HELPER_STATE_CORRUPT` error when `state`
+ * (a {@link readState} result) is known-corrupt — the single check every
+ * operational function that reads state must apply BEFORE doing anything
+ * with what it read, so corrupt:true can never be misread as "nothing is
+ * tracked," "already gone," or any other normal-looking outcome (Architect
+ * Ruling A6819-W1D-R1 Finding B1: centralize the guard across every
+ * reader/mutator, not just the ones a prior round happened to touch).
+ * @param {{corrupt: boolean, corruptReason?: string}} state
+ * @param {{path?: string}} [io]
+ * @returns {void}
+ * @throws {Error} `QA_BROWSER_HELPER_STATE_CORRUPT`
+ */
+function _throwIfCorrupt(state, io = {}) {
+  if (!state.corrupt) return;
+  const err = new Error(
+    `State at ${io.path || statePath()} is known-corrupt (${state.corruptReason}); `
+    + 'refusing to report or act on it as though it were empty or normal. '
+    + 'Investigate the quarantined copy, then call clearCorruptMarker() explicitly.'
+  );
+  err.code = 'QA_BROWSER_HELPER_STATE_CORRUPT';
+  throw err;
+}
+
+/**
  * Read the state file. A genuinely MISSING file with no corruption marker
  * reads as a legitimate empty first-run state (`corrupt: false`). A file
  * that EXISTS but cannot be parsed as `{instances: [], targets: []}` —
@@ -252,7 +276,20 @@ function writeState(state, io = {}) {
  * check-then-create pair). A lock file older than `staleMs` is treated as
  * abandoned (its holder crashed without releasing it) and stolen rather
  * than waited out forever.
- * @param {{path?: string, openSync?: typeof fs.openSync, closeSync?: typeof fs.closeSync, unlinkSync?: typeof fs.unlinkSync, statSync?: typeof fs.statSync, wait?: (ms: number) => Promise<void>, now?: () => number, timeoutMs?: number, staleMs?: number}} [io]
+ *
+ * Each acquisition writes a unique OWNER TOKEN into the lock file's own
+ * contents, and `release()` only unlinks it after confirming the file
+ * STILL holds that exact token (Architect Ruling A6819-W1D-R1 Finding B2).
+ * Without this, a real three-party race is possible: holder A pauses for
+ * longer than `staleMs` (a GC pause, being descheduled) without releasing;
+ * holder B sees the lock as stale and steals it; A resumes with no idea
+ * its lock was stolen and, on its own eventual `release()`, unconditionally
+ * unlinks whatever lock file is THERE NOW — B's legitimate one — letting a
+ * third acquirer C be admitted while B still believes it holds exclusive
+ * access. Comparing the token before unlinking means A's stale release can
+ * only ever remove A's OWN (already-stolen, no-longer-present-under-that-
+ * token) lock, never B's.
+ * @param {{path?: string, openSync?: typeof fs.openSync, closeSync?: typeof fs.closeSync, unlinkSync?: typeof fs.unlinkSync, statSync?: typeof fs.statSync, readFileSync?: typeof fs.readFileSync, writeSync?: typeof fs.writeSync, wait?: (ms: number) => Promise<void>, now?: () => number, timeoutMs?: number, staleMs?: number, token?: string}} [io]
  * @returns {Promise<() => void>} A release function — always call it, in a `finally`
  * @throws {Error} `QA_BROWSER_HELPER_LOCK_TIMEOUT`
  */
@@ -262,16 +299,33 @@ async function _acquireStateLock(io = {}) {
   const closeSync = io.closeSync || fs.closeSync;
   const unlinkSync = io.unlinkSync || fs.unlinkSync;
   const statSync = io.statSync || fs.statSync;
+  const readFile = io.readFileSync || fs.readFileSync;
+  const writeSync = io.writeSync || fs.writeSync;
   const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const now = io.now || (() => Date.now());
   const timeoutMs = io.timeoutMs ?? 5000;
   const staleMs = io.staleMs ?? 10000;
+  const token = io.token || `${process.pid}-${now()}-${Math.random().toString(36).slice(2)}`;
   const deadline = now() + timeoutMs;
   for (;;) {
     try {
       const fd = openSync(lockPath, 'wx');
-      closeSync(fd);
-      return () => { try { unlinkSync(lockPath); } catch { /* already released or stolen */ } };
+      try {
+        writeSync(fd, token);
+      } finally {
+        closeSync(fd);
+      }
+      return () => {
+        try {
+          if (readFile(lockPath, 'utf8') === token) unlinkSync(lockPath);
+          // else: this lock was stolen out from under us while we held it
+          // (we ran past `staleMs` ourselves); whoever holds it now owns
+          // it, and we must not touch their lock.
+        } catch {
+          // Already gone (released, or stolen then released by someone
+          // else) -- nothing more to do.
+        }
+      };
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
       try {
@@ -352,6 +406,16 @@ function _which(name) {
  * nothing, it only probes. Shared by every function here that needs to
  * reason about a tracked process's liveness, so they agree on one notion
  * of "alive."
+ *
+ * Only `ESRCH` ("no such process") is treated as confirmed-dead. Any OTHER
+ * failure — most notably `EPERM`, meaning the process exists but this one
+ * lacks permission to signal it — means the process is still ALIVE, just
+ * unprovable BY THIS CHECK; collapsing both to "not alive" (the original
+ * behavior) could let a caller that gates a destructive action on "confirmed
+ * dead" wrongly delete a still-live process's files or erase its tracking
+ * record (Architect Ruling A6819-W1D-R1 Finding B3). Every caller here
+ * already treats "alive" as the safe default when uncertain, so returning
+ * `true` for EPERM is the conservative answer, not merely the literal one.
  * @param {number} pid
  * @returns {boolean}
  */
@@ -359,8 +423,8 @@ function _isAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    return err.code !== 'ESRCH';
   }
 }
 
@@ -388,6 +452,29 @@ function _readCmdline(pid, io = {}) {
     return execFile('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
   } catch {
     return null;
+  }
+}
+
+/**
+ * Append a durable recovery note for a process/resource compensation could
+ * not fully resolve (identity unprovable, or still alive after a forced
+ * kill) — a SEPARATE, simple append-only log, not the main state file,
+ * since the whole reason compensation is running is often that the normal
+ * state-file write already failed (Architect Ruling A6819-W1D-R1 Finding
+ * B3: "retain a durable recovery record" rather than silently dropping the
+ * information once a compensation attempt itself can't fully conclude).
+ * Best-effort: if even this append fails, there is no further fallback.
+ * @param {object} entry
+ * @param {{path?: string, appendFileSync?: typeof fs.appendFileSync}} [io]
+ * @returns {void}
+ */
+function _recordOrphan(entry, io = {}) {
+  const file = `${io.path || statePath()}.orphans.log`;
+  const append = io.appendFileSync || fs.appendFileSync;
+  try {
+    append(file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+  } catch {
+    // No further fallback.
   }
 }
 
@@ -480,7 +567,7 @@ async function waitForActivePortFile(userDataDir, options = {}) {
  * and removed) rather than left behind as an untracked, unreachable leak
  * no `cleanup`/`shutdown` can ever find, since nothing ever recorded it.
  * @param {{port?: number, headless?: boolean}} [opts]
- * @param {{spawnImpl?: typeof spawn, resolveBinary?: Function, waitReady?: Function, io?: object}} [io] - Test seams
+ * @param {{spawnImpl?: typeof spawn, resolveBinary?: Function, waitReady?: Function, mkdtempSync?: typeof fs.mkdtempSync, isAlive?: (pid: number) => boolean, readCmdline?: (pid: number) => (string|null), io?: object}} [io] - Test seams
  * @returns {Promise<{port: number, pid: number}>}
  */
 async function launchChrome(opts = {}, io = {}) {
@@ -491,7 +578,8 @@ async function launchChrome(opts = {}, io = {}) {
   const killImpl = io.killImpl || ((pid, signal) => process.kill(pid, signal));
   const rm = io.rmSync || fs.rmSync;
   const bin = resolveBinary();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-qa-browser-profile-'));
+  const mkdtemp = io.mkdtempSync || fs.mkdtempSync;
+  const userDataDir = mkdtemp(path.join(os.tmpdir(), 'tc-qa-browser-profile-'));
   const requestedPort = opts.port || 0;
   const args = [
     `--remote-debugging-port=${requestedPort}`,
@@ -501,8 +589,36 @@ async function launchChrome(opts = {}, io = {}) {
   ].filter(Boolean);
   const child = spawnImpl(bin, args, { stdio: 'ignore', detached: true });
   child.unref();
-  const compensate = () => {
-    try { killImpl(child.pid, 'SIGKILL'); } catch { /* already gone */ }
+  const isAlive = io.isAlive || _isAlive;
+  const readCmdline = io.readCmdline || ((p) => _readCmdline(p, io));
+  const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const now = io.now || (() => Date.now());
+  // Identity-bound, fail-closed compensation (Architect Ruling
+  // A6819-W1D-R1 Finding B3): confirms death before deleting the profile
+  // dir, never signals a PID whose identity can't be confirmed against
+  // `userDataDir`, and retains a durable recovery record (see
+  // `_recordOrphan`) rather than silently discarding the information when
+  // death or identity can't be confirmed.
+  const compensate = async () => {
+    if (!isAlive(child.pid)) {
+      try { rm(userDataDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+      return;
+    }
+    const cmdline = readCmdline(child.pid);
+    if (cmdline === null || !cmdline.includes(userDataDir)) {
+      _recordOrphan({
+        pid: child.pid, userDataDir,
+        reason: cmdline === null ? 'identity-unprovable' : 'pid-reused-before-compensation'
+      }, io);
+      return;
+    }
+    try { killImpl(child.pid, 'SIGKILL'); } catch { /* raced to exit on its own */ }
+    const deadline = now() + 2000;
+    while (isAlive(child.pid) && now() < deadline) await wait(100);
+    if (isAlive(child.pid)) {
+      _recordOrphan({ pid: child.pid, userDataDir, reason: 'still-alive-after-sigkill' }, io);
+      return;
+    }
     try { rm(userDataDir, { recursive: true, force: true }); } catch { /* best-effort */ }
   };
   let port;
@@ -510,27 +626,23 @@ async function launchChrome(opts = {}, io = {}) {
     port = requestedPort || await waitPortFile(userDataDir);
     await waitReady(port);
   } catch (err) {
-    compensate();
+    await compensate();
     throw err;
   }
   let release;
   try {
     release = await _acquireStateLock(io);
   } catch (err) {
-    compensate();
+    await compensate();
     throw err;
   }
   try {
     const state = readState(io);
-    if (state.corrupt) {
-      const err = new Error(`State at ${io.path || statePath()} is known-corrupt (${state.corruptReason}); refusing to record this launch over it`);
-      err.code = 'QA_BROWSER_HELPER_STATE_CORRUPT';
-      throw err;
-    }
+    _throwIfCorrupt(state, io);
     state.instances.push({ port, pid: child.pid, startedAt: new Date().toISOString(), headless: opts.headless !== false, userDataDir });
     writeState(state, io);
   } catch (err) {
-    compensate();
+    await compensate();
     throw err;
   } finally {
     release();
@@ -664,11 +776,7 @@ async function openTarget(port, url, opts = {}, io = {}) {
   }
   try {
     const state = readState(io);
-    if (state.corrupt) {
-      const err = new Error(`State at ${io.path || statePath()} is known-corrupt (${state.corruptReason}); refusing to record this target over it`);
-      err.code = 'QA_BROWSER_HELPER_STATE_CORRUPT';
-      throw err;
-    }
+    _throwIfCorrupt(state, io);
     state.targets.push({
       port, targetId: target.id, label: opts.label || null, mobile, createdAt: new Date().toISOString()
     });
@@ -709,10 +817,11 @@ async function openTarget(port, url, opts = {}, io = {}) {
  * @param {string} targetId
  * @param {{io?: object}} [io]
  * @returns {Promise<{conn: {send: Function, close: Function}, tracked: object}>}
- * @throws {Error} `QA_BROWSER_HELPER_UNKNOWN_TARGET` / `QA_BROWSER_HELPER_TARGET_GONE`
+ * @throws {Error} `QA_BROWSER_HELPER_STATE_CORRUPT` / `QA_BROWSER_HELPER_UNKNOWN_TARGET` / `QA_BROWSER_HELPER_TARGET_GONE`
  */
 async function connectForAction(targetId, io = {}) {
   const state = readState(io);
+  _throwIfCorrupt(state, io);
   const tracked = state.targets.find((t) => t.targetId === targetId);
   if (!tracked) {
     const err = new Error(`Target ${targetId} is not tracked`);
@@ -881,12 +990,17 @@ async function screenshotTarget(targetId, outPath, io = {}) {
  * List every tracked target, cross-referenced against what each tracked
  * port's Chrome instance actually reports live right now — so a caller can
  * tell "tracked and live" apart from "tracked but already gone" (the exact
- * ambiguity an orphaned-tab incident leaves behind) without guessing.
+ * ambiguity an orphaned-tab incident leaves behind) without guessing. Never
+ * reports an empty list when the underlying state is known-corrupt — that
+ * would be indistinguishable from "nothing is tracked" (Architect Ruling
+ * A6819-W1D-R1 Finding B1).
  * @param {{io?: object}} [io]
  * @returns {Promise<Array<{targetId: string, port: number, label: (string|null), mobile: boolean, live: boolean}>>}
+ * @throws {Error} `QA_BROWSER_HELPER_STATE_CORRUPT`
  */
 async function listTargets(io = {}) {
   const state = readState(io);
+  _throwIfCorrupt(state, io);
   const fetchImpl = io.fetchImpl || fetch;
   const liveByPort = new Map();
   for (const t of state.targets) {
@@ -975,12 +1089,19 @@ async function _attemptCloseConfirmed(port, targetId, opts = {}) {
  * A6819-W1D; concurrency finding converged from PRR-A/PRR-B).
  * @param {string} targetId
  * @param {{io?: object}} [io]
- * @returns {Promise<{closed: boolean, alreadyGone: boolean, ambiguous: boolean}>}
+ * @returns {Promise<{closed: boolean, alreadyGone: boolean, ambiguous: boolean, corrupt: boolean, corruptReason?: string}>}
  */
 async function closeTarget(targetId, io = {}) {
   const initial = readState(io);
+  if (initial.corrupt) {
+    // Never report "already gone" for a target we simply can't see because
+    // the whole record was lost — that is indistinguishable from a target
+    // this tool never knew about at all, which is a lie by omission here
+    // (Architect Ruling A6819-W1D-R1 Finding B1).
+    return { closed: false, alreadyGone: false, ambiguous: true, corrupt: true, corruptReason: initial.corruptReason };
+  }
   const idx0 = initial.targets.findIndex((t) => t.targetId === targetId);
-  if (idx0 === -1) return { closed: false, alreadyGone: true, ambiguous: false };
+  if (idx0 === -1) return { closed: false, alreadyGone: true, ambiguous: false, corrupt: false };
   const { port } = initial.targets[idx0];
   const fetchImpl = io.fetchImpl || fetch;
   const isAlive = io.isAlive || _isAlive;
@@ -1005,13 +1126,13 @@ async function closeTarget(targetId, io = {}) {
   });
   if (result === 'closed') {
     await removeRecord();
-    return { closed: true, alreadyGone: false, ambiguous: false };
+    return { closed: true, alreadyGone: false, ambiguous: false, corrupt: false };
   }
   if (result === 'absent') {
     await removeRecord();
-    return { closed: true, alreadyGone: true, ambiguous: false };
+    return { closed: true, alreadyGone: true, ambiguous: false, corrupt: false };
   }
-  return { closed: false, alreadyGone: false, ambiguous: true };
+  return { closed: false, alreadyGone: false, ambiguous: true, corrupt: false };
 }
 
 /**
