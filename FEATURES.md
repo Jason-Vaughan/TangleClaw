@@ -1,5 +1,14 @@
 # Feature Index
 
+## v6.8.19 — Roadmap Visibility, Browser QA, Launch Reliability, and Fleet UX
+
+- **Live roadmap and Sprint & Cars state (#3737, #3803, #3816)** — `.github/workflows/roadmap-feed.yml`, `lib/roadmap-feed.js`, `lib/routes/sprint-wave-routes.js`, and `public/sprint-wave-ui.js`: build a bounded GitHub-backed roadmap artifact, overlay live In progress/Blocked lane state, link conventional PR trailers without prose false positives, remove duplicate issue rows, and degrade optional commit enrichment without losing the feed.
+- **Crash-safe browser QA and deterministic migration tests (#3761, #3794)** — `scripts/qa-browser-helper.js`, `docs/qa-browser-tooling.md`, and `test/store-bridge-migration.test.js`: provide genuine mobile CDP emulation and durable tab cleanup with serialized state-lock recovery, while keeping the large SQLite migration test fast on pooled Linux runners through a safe tmpfs fallback.
+- **Launch, wake, and upgrade safety (#3762, #3796, #3802)** — `scripts/codex-upgrade-drain.js`, `lib/medusa-wake.js`, `lib/sessions.js`, and `docs/codex-upgrade.md`: drain Codex upgrades without replacing active app servers, recover swallowed Medusa wakes only after continuous safe idle, and admit Claude's launch-owned first turn without weakening model-mismatch refusal.
+- **Fleet workspace responsiveness and accessibility (#3801, #3806, #3807, #3808, #3809)** — `public/v6-shell.js`, `public/api-helper.js`, `public/ui.js`, and `public/style.css`: pin the workspace tab bar, load Charter/Reports/Kaizen data in parallel, name the answering fleet, avoid offline peek 404s, and close dashboard dialogs on Escape.
+- **Claude 5.6 model selection (#3810)** — `data/engines/claude.json` and `lib/usage-windows.js`: add Sonnet 5.6 and Opus 5.6 to the static model roster and usage-policy recommendations while retaining existing model IDs.
+- **Release-finalizer recovery (#3714)** — `.github/workflows/release.yml` and `docs/release-process.md`: retry a repository-setting-blocked documentation-finalizer PR with an optional `RELEASE_PR_TOKEN` and record actionable outcomes without exposing the secret.
+
 ## v6.8.18 — Decision Surfacing, Admin Fleet, Mobile Reliability, and Governance
 
 - **Actionable decision requests (#3781)** — `public/v6-shell.js` and `public/ui.js`: show governed Operator decisions in Waiting on: YOU, preserve the live conversation while an answer is submitted, and refresh the trustworthy outstanding-decision list afterward.

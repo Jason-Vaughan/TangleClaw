@@ -4,6 +4,70 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.19] - 2026-12-22
+
+### Added
+- A `Roadmap feed` GitHub Actions workflow builds `roadmap.json` from live
+  Milestones, Issues and PRs at once on every issue, milestone or `main`
+  change (merged PRs included) and hourly (an open PR's own changes arrive
+  with the hourly run), and keeps it as a run artifact. Publishing it to
+  `gh-pages` is opt-in through the `ROADMAP_FEED_PUBLISH` repository variable
+  and writes only `roadmap.json`, so the existing `publish-public-roadmap.sh`
+  keeps working unchanged (#3737).
+- Added `scripts/qa-browser-helper.js`, a lightweight, repo-contained CDP (DevTools Protocol)
+  helper for `TC-Lane-QA`: genuine `375x812` mobile viewport emulation (not merely a resized
+  window — `claude-in-chrome`'s own `resize_window` left `window.innerWidth` unchanged), and
+  durable, crash-proof tab-lifecycle tracking so an extension disconnect can no longer orphan QA
+  tabs outside Rule #535 cleanup (#3761).
+- Add Claude Sonnet 5.6 and Opus 5.6 to the selectable static model roster and
+  usage-policy recommendations while retaining existing model IDs (#3810).
+
+### Fixed
+- The release workflow's docs-finalization PR can now open while the
+  repository still blocks GitHub Actions from creating pull requests: it
+  retries once with an optional `RELEASE_PR_TOKEN` secret, and every outcome,
+  with the remedies when it cannot open, is written to the run's step summary
+  (#3714).
+- Add a read-only Codex upgrade drain preflight and procedure so package
+  replacement never force-kills or reuses an active old app-server (#3762).
+- Fixed `test/store-bridge-migration.test.js` timing out at 300s on the Testament pool's `monad-1`
+  runner — its ~90-step schema migration committed each step as its own `fsync`-backed transaction,
+  which a container's disk backend made two orders of magnitude slower than a developer's machine.
+  Moved the test's throwaway SQLite stores to `/dev/shm` (a RAM-backed tmpfs) where available,
+  falling back to the ordinary OS tempdir everywhere else (macOS, any Linux without it) — a location
+  change only, never a change to the migration itself or what the suite asserts. Verified on the
+  pool: 300s timeout → 4.6s, 77/77 passing (#3794).
+- Recover a swallowed Medusa wake through the capped watchdog after continuous
+  safe idle, without bypassing draft, busy-turn, or pane safety gates (#3796).
+- The Fleet Shell's tab bar now stays pinned at the top of the screen on every tab, with only the tab's own content scrolling underneath (#3801).
+- Allow Claude's launch-owned first turn while model verification is pending,
+  while continuing to refuse every observed model mismatch (#3802).
+- Roadmap and Sprint & Cars now show `In progress` and `Blocked` from live fleet
+  state, not only `Completed`/`In review`/`Not started`: a lane working on an
+  issue marks it In progress, and a lane reporting blocked or under a HOLD/STOP
+  marks an open or in-progress issue Blocked, naming the lane. PRs link to
+  issues through `Fixes`/`Closes`/`Refs #N` lines in their body and open-PR
+  commits (a keyword mid-sentence, quoted or in code is not a link), every
+  issue of a `Fixes #A, #B` list included. Sprint & Cars no
+  longer shows a `gh-<N>` row beside the `train-*` row that already holds the
+  same issue, and no row shows a closed issue as Not started (#3803).
+- Charter, Reports, and Kaizen Workspace Tabs no longer get stuck on "Loading…" for seconds longer than necessary — their data reads and the sprint-wave UI module now load in parallel instead of one after another (#3806).
+- Visiting a Fleet now clearly shows which Fleet its delegate is answering for, instead of a bare "Delegate" label (#3807).
+- Opening Under the Hood on a never-launched or killed session no longer fires a 404 request against that session's output (#3808).
+- Pressing Escape now closes the Edit Session modal (and every other dashboard dialog), matching its existing Tab-containment behavior (#3809).
+- The roadmap feed's live fetch no longer fails on GitHub's 500,000-node
+  GraphQL limit: open-PR commit messages are read with one bounded query that
+  never asks for commit authors, and if that lookup fails the feed still
+  builds from PR bodies and GitHub's own closing references (#3816).
+- Fixed the Medium and Large test tiers timing out at 300s on the Testament pool's `monad-1`
+  runner: migration-heavy test files were paying SQLite's default `fsync`-per-commit
+  (`PRAGMA synchronous = FULL`) over a slow overlayfs-backed `/tmp`. A test-only preload
+  (`test/helpers/sqlite-test-sync.js`) now sets `PRAGMA synchronous = OFF` on every writable,
+  file-backed `node:sqlite` database a test opens — never `:memory:`, never a read-only or
+  not-yet-open connection. Only the real server process (never a test process) keeps full
+  durability; `lib/store.js`'s own SQLite opens are intentionally sped up when they run inside
+  a test, which is the actual fix (#3819).
+
 ## [6.8.18] - 2026-12-22
 
 ### Added
