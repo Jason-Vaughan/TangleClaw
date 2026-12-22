@@ -544,14 +544,16 @@ describe('#2188 engine-models', () => {
       assert.ok(profileReconciler.getAdapter('aider'), 'aider needs a registered adapter or every selected launch would hold forever (#3214 R-Gate R2)');
     });
 
-    it('Claude offers its 3 current model tiers via a static-list roster, never account-queried', () => {
+    it('Claude offers its current and retained model tiers via a static-list roster, never account-queried', () => {
       const claude = bundled('claude');
       assert.deepEqual(models.selectionState(claude), { state: 'ok' });
-      assert.deepEqual(claude.models.offered, ['claude-sonnet-5', 'claude-opus-5-5', 'claude-fable-5-1']);
+      assert.deepEqual(claude.models.offered, ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5', 'claude-opus-5-5', 'claude-fable-5-1']);
       assert.equal(claude.models.flag, '--model');
       assert.equal(claude.models.roster.source, 'static-list');
       const avail = models.offeredWithAvailability(claude);
-      assert.deepEqual(avail.models.map((m) => m.id), ['claude-sonnet-5', 'claude-opus-5-5', 'claude-fable-5-1']);
+      assert.deepEqual(avail.models.map((m) => m.id), ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5', 'claude-opus-5-5', 'claude-fable-5-1']);
+      assert.deepEqual(models.checkSelection(claude, 'claude-sonnet-5-6'), { ok: true });
+      assert.deepEqual(models.checkSelection(claude, 'claude-opus-5-6'), { ok: true });
       assert.ok(avail.models.every((m) => m.available === true), 'a static list never reports a model unavailable');
     });
 

@@ -748,8 +748,16 @@ describe('medusa-wake — a folder the engine was told not to trust holds the nu
       const world = installWorld({ pane: CX_IDLE_PANE });
       world.facts = [];
       world.readiness = 0;
+      world.rearms = 0;
       world.rearm = false;
-      wake._internal.recordWakeFacts = (workspaceId, fact, opts) => { world.facts.push({ fact, code: opts && opts.code }); };
+      world.durableAttemptNonce = null;
+      wake._internal.recordWakeFacts = (workspaceId, fact, opts) => {
+        world.facts.push({ fact, code: opts && opts.code, attemptNonce: opts && opts.attemptNonce });
+        if (fact === 'wake_attempted') world.durableAttemptNonce = opts && opts.detail && opts.detail.nonce;
+        return 1;
+      };
+      wake._internal.unsettledAttemptNonce = () => world.durableAttemptNonce;
+      wake._internal.rearmWorkspace = () => { world.rearms += 1; return 1; };
       wake._internal.noteReadiness = () => { world.readiness += 1; return 1; };
       wake._internal.awaitingReadiness = () => true;
       wake._internal.rearmDue = () => { const due = world.rearm; world.rearm = false; return due; };
@@ -799,6 +807,62 @@ describe('medusa-wake — a folder the engine was told not to trust holds the nu
       world.activity = IDLE;
       await ticks(2 + wake.IDLE_TICKS_REQUIRED);
       assert.equal(world.injected.length, 2);
+    });
+
+    it('bounded recovery re-arms an unread attempt only after continuous safe idle (#3796)', async () => {
+      const world = await nudgedAndWatched();
+      world.facts.length = 0;
+      world.pane = CX_TYPING_PANE;
+      await ticks(Math.ceil(wake.UNCONFIRMED_IDLE_REARM_MS / INTERVAL_MS) + 2);
+      assert.equal(world.rearms, 0, 'a draft never advances the recovery clock');
+      assert.equal(world.facts.some((f) => f.fact === 'wake_not_accepted'), false);
+
+      world.pane = CX_IDLE_PANE;
+      await ticks(wake.IDLE_TICKS_REQUIRED + Math.ceil(wake.UNCONFIRMED_IDLE_REARM_MS / INTERVAL_MS) + 2);
+      assert.equal(world.rearms, 1);
+      assert.ok(world.facts.some((f) => f.fact === 'wake_not_accepted' && f.code === 'idle-unread-after-attempt'));
+      assert.ok(world.facts.some((f) => f.fact === 'wake_not_accepted' && f.attemptNonce === world.durableAttemptNonce));
+      assert.equal(world.injected.length, 1, 'the monitor records and requests a capped re-arm; it never retries directly');
+    });
+
+    it('after restart, binds recovery to the durable attempt and leaves newer mail untouched (#3796 R1)', async () => {
+      const world = await nudgedAndWatched();
+      const priorNonce = world.durableAttemptNonce;
+      assert.match(priorNonce, /^[0-9a-f]{12}$/);
+
+      wake.stop(); // process-local watermark and lastAttemptNonce are gone
+      world.facts.length = 0;
+      world.rearms = 0;
+      world.oldExchangeNegatives = 0;
+      world.newExchangeNegatives = 0;
+      wake._internal.alreadyAttempted = () => true; // durable old attempt restores ownership
+      wake._internal.unsettledAttemptNonce = () => {
+        // A new exchange arrives after this scan read the inbox but before the
+        // negative receipt write. It has no attempt and must not be touched.
+        world.newExchangeArrived = true;
+        return priorNonce;
+      };
+      wake._internal.recordWakeFacts = (workspaceId, fact, opts) => {
+        if (fact !== 'wake_not_accepted') return 1;
+        if (opts && opts.attemptNonce === priorNonce) world.oldExchangeNegatives += 1;
+        if (!opts || !opts.attemptNonce) world.newExchangeNegatives += 1;
+        world.facts.push({ fact, code: opts && opts.code, attemptNonce: opts && opts.attemptNonce });
+        return 1;
+      };
+
+      await ticks(wake.IDLE_TICKS_REQUIRED + Math.ceil(wake.UNCONFIRMED_IDLE_REARM_MS / INTERVAL_MS) + 3);
+      assert.equal(world.newExchangeArrived, true);
+      assert.equal(world.oldExchangeNegatives, 1);
+      assert.equal(world.newExchangeNegatives, 0, 'no recipient-wide unbound receipt can reach the newer exchange');
+      assert.equal(world.rearms, 1);
+
+      wake.stop();
+      world.facts.length = 0;
+      world.rearms = 0;
+      wake._internal.unsettledAttemptNonce = () => null;
+      await ticks(wake.IDLE_TICKS_REQUIRED + Math.ceil(wake.UNCONFIRMED_IDLE_REARM_MS / INTERVAL_MS) + 3);
+      assert.equal(world.facts.some((f) => f.fact === 'wake_not_accepted'), false, 'an absent or mismatched durable nonce fails closed');
+      assert.equal(world.rearms, 0);
     });
   });
 
@@ -1076,6 +1140,33 @@ describe('medusa-wake — a prolonged nudged edge alerts the operator (#3586)', 
     await runFor(world, wake.WAKE_STALL_ALERT_MS + 60 * 1000);
     const summary = wake.wakeStallSummary();
     assert.equal(summary.oldest.reasonCode, 'engine-thread-unknown');
+  });
+});
+
+describe('medusa-wake — durable attempt identity (#3796 R1)', () => {
+  const row = (exchangeId) => ({ exchange_id: exchangeId });
+  const attempt = (nonce, seq = 2) => [
+    { fact: 'arrived', fact_seq: 1, detail_json: null },
+    { fact: 'wake_attempted', fact_seq: seq, detail_json: JSON.stringify({ nonce }) }
+  ];
+
+  it('hydrates one exact nonce while ignoring newer mail that has no attempt', () => {
+    const facts = new Map([
+      ['old', attempt('abc123abc123')],
+      ['new', [{ fact: 'arrived', fact_seq: 3, detail_json: null }]]
+    ]);
+    assert.equal(wake._unsettledAttemptNonceFrom([row('old'), row('new')], (id) => facts.get(id)), 'abc123abc123');
+  });
+
+  it('fails closed for absent, invalid, or mismatched current attempt nonces', () => {
+    const missing = new Map([['old', attempt(null)]]);
+    assert.equal(wake._unsettledAttemptNonceFrom([row('old')], (id) => missing.get(id)), null);
+
+    const mismatched = new Map([
+      ['one', attempt('abc123abc123')],
+      ['two', attempt('def456def456')]
+    ]);
+    assert.equal(wake._unsettledAttemptNonceFrom([row('one'), row('two')], (id) => mismatched.get(id)), null);
   });
 });
 

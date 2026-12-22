@@ -2422,14 +2422,25 @@ describe('model admission (lib/sessions.js, PRR-A finding 1 round 2)', () => {
       assert.equal(allowed.ok, true);
     });
 
-    it('launchSend: true does not bypass a generic pending hold — only an UNOBSERVED Codex hold admits the first turn (#3727)', async () => {
+    it('admits Claude\'s launch-owned first turn while verification is pending (#3802)', async () => {
       const project = store.projects.create({ name: 'inject-admission-launchsend', path: path.join(tmpDir, 'inject-admission-launchsend'), engine: 'claude' });
       const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'inject-admission-launchsend' });
       reconciler.setDesiredProfile(`session:${session.id}`, { engine: 'claude', model: 'claude-opus-5-5' });
       const result = sessions.injectCommand('inject-admission-launchsend', 'hello', { launchSend: true });
+      assert.equal(result.ok, true);
+    });
+
+    it('keeps an observed Claude model mismatch fail-closed even for launchSend (#3802)', async () => {
+      const project = store.projects.create({ name: 'inject-admission-launchsend-mismatch', path: path.join(tmpDir, 'inject-admission-launchsend-mismatch'), engine: 'claude' });
+      const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'inject-admission-launchsend-mismatch' });
+      reconciler.setDesiredProfile(`session:${session.id}`, { engine: 'claude', model: 'claude-opus-5-5' });
+      await reconciler.reconcile(`session:${session.id}`, 'inject-admission-launchsend-mismatch', {
+        readTrustedActiveProfile: fakeObserved({ engine: 'claude', model: 'claude-sonnet-5' })
+      });
+      const result = sessions.injectCommand('inject-admission-launchsend-mismatch', 'hello', { launchSend: true });
       assert.equal(result.ok, false);
       assert.equal(result.code, 'MODEL_ADMISSION_HELD');
-      assert.equal(result.modelAdmission, 'model-verification-pending');
+      assert.equal(result.modelAdmission, 'model-unverified');
     });
   });
 });
