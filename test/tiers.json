@@ -874,6 +874,7 @@
     "test/provenance-engine-carriers.test.js",
     "test/provenance-reporting.test.js",
     "test/provenance-settings.test.js",
+    "test/qa-browser-helper-live-spawn.test.js",
     "test/recorded-launch-command.test.js",
     "test/recovery-default-launch.test.js",
     "test/release-certification-host-checks.test.js",

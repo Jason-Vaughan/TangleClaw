@@ -554,28 +554,12 @@ describe('launchChrome', () => {
       assert.match(orphanLog, /"reason":"identity-unprovable"/);
     });
 
-    it('#B3 (PRR-A R1 revise): a real async spawn ENOENT rejects cleanly instead of crashing the process with an unhandled \'error\' event', async () => {
-      // Verified live outside this suite: a genuinely missing/non-executable
-      // binary resolved by resolveChromeBinary killed the ENTIRE node
-      // process with `Unhandled 'error' event` before this fix, since
-      // nothing ever attached an 'error' listener to the spawned
-      // ChildProcess. This exercises the REAL `child_process.spawn` (not a
-      // fake stand-in) against a path that cannot possibly exist, so a
-      // regression here would crash this very test file, not just fail
-      // an assertion.
-      const removed = [];
-      await assert.rejects(
-        helper.launchChrome({}, {
-          path: statePath,
-          resolveBinary: () => '/definitely/does/not/exist/qa-browser-helper-test-chrome-binary',
-          waitPortFile: () => new Promise(() => {}), // would hang forever on its own -- must lose the race to the spawn error
-          waitReady: () => new Promise(() => {}),
-          rmSync: (p) => removed.push(p)
-        }),
-        (err) => err.code === 'ENOENT'
-      );
-      assert.equal(removed.length, 1, 'the profile dir created before the spawn attempt must still be cleaned up');
-    });
+    // The real-async-spawn-ENOENT regression for #B3 (PRR-A R1 revise)
+    // lives in test/qa-browser-helper-live-spawn.test.js, not here: it
+    // deliberately calls the REAL `child_process.spawn` (no `spawnImpl`
+    // override) to exercise Node's genuine async 'error' event, which this
+    // file's `small` tier forbids outright -- confirmed live against the
+    // Testament pool's own preload guard, not assumed.
 
     it('a spawnImpl that throws SYNCHRONOUSLY still cleans up the already-created profile dir', async () => {
       const removed = [];
