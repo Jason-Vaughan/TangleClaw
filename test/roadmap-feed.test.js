@@ -1210,6 +1210,64 @@ describe('#3816 — open-PR commit enrichment is cap-safe, bounded and fail-open
     assert.equal(stateOf(doc, 31).state, 'open');
   });
 
+  it('PRR-A B1: a HUNG enrichment cannot time out the feed — getRoadmapFeed answers at the enrichment budget with body links intact', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const deps = {
+      listMilestones: () => MS,
+      listIssues: () => [issue(9)],
+      listPulls: () => [{ number: 1, state: 'OPEN', isDraft: false, body: 'Fixes #9', url: 'p1' }],
+      listOpenPullCommits: () => new Promise(() => { /* never settles */ })
+    };
+    const resultPromise = roadmapFeed.getRoadmapFeed({ deps, timeoutMs: 30 });
+    t.mock.timers.tick(15); // the enrichment budget (half the deadline) — not the 30ms deadline
+    const result = await resultPromise;
+    assert.equal(result.ok, true, 'the required data was complete; a hung extra source must not fail the feed');
+    assert.equal(result.stale, false);
+    assert.equal(stateOf(result.doc, 9).state, 'in-review', 'the body trailer still links');
+  });
+
+  it('PRR-A B1: a slow enrichment that answers within its budget is still used', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const deps = {
+      listMilestones: () => MS,
+      listIssues: () => [issue(33)],
+      listPulls: () => [{ number: 2, state: 'OPEN', isDraft: false, body: '', url: 'p2' }],
+      listOpenPullCommits: () => new Promise((resolve) => setTimeout(() => resolve([{ number: 2, commits: [{ messageHeadline: 'x', messageBody: 'Fixes #33' }] }]), 5))
+    };
+    const resultPromise = roadmapFeed.getRoadmapFeed({ deps, timeoutMs: 30 });
+    // The lookup starts in a microtask; let it schedule its own 5ms timer
+    // (setImmediate is not mocked) before advancing the clock.
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(5);
+    const result = await resultPromise;
+    assert.equal(stateOf(result.doc, 33).state, 'in-review', 'the commit-only trailer arrived in time and links');
+  });
+
+  it('PRR-A B1: fetchRoadmapFeed bounds a pending enrichment by enrichmentTimeoutMs on its own', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const docPromise = roadmapFeed.fetchRoadmapFeed({
+      listMilestones: () => MS,
+      listIssues: () => [issue(9)],
+      listPulls: () => [{ number: 1, state: 'OPEN', isDraft: false, body: 'Fixes #9', url: 'p1' }],
+      listOpenPullCommits: () => new Promise(() => { /* never settles */ })
+    }, { enrichmentTimeoutMs: 40 });
+    t.mock.timers.tick(40);
+    const doc = await docPromise;
+    assert.equal(stateOf(doc, 9).state, 'in-review');
+  });
+
+  it('PRR-A B1: the real commit query runs under the shorter enrichment budget; the required reads keep the full deadline', async (t) => {
+    const seen = [];
+    const { feed } = withFakeGh(t, (file, args, opts, cb) => {
+      seen.push({ graphql: args[1] === 'graphql', timeout: opts.timeout });
+      cb(null, args[1] === 'graphql' ? JSON.stringify({ data: { repository: { pullRequests: { nodes: [] } } } }) : '[]');
+    });
+    const deps = feed.defaultDeps({ timeoutMs: 15000, enrichmentTimeoutMs: 7500 });
+    await deps.listOpenPullCommits();
+    await deps.listPulls();
+    assert.deepEqual(seen, [{ graphql: true, timeout: 7500 }, { graphql: false, timeout: 15000 }]);
+  });
+
   it('openPullCommitsFromGraphql never throws and honors its own bounds', () => {
     for (const bad of [undefined, null, {}, { data: null }, { data: { repository: null } }, { data: { repository: { pullRequests: { nodes: 'x' } } } }]) {
       assert.deepEqual(roadmapFeed.openPullCommitsFromGraphql(bad), []);
