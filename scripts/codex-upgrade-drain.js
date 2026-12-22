@@ -34,16 +34,21 @@ function parseProcessList(text) {
   return rows;
 }
 
-function isCodexProcess(row) {
+function isCheckerProcess(row, checkerPid = process.pid) {
+  if (!row || row.pid !== checkerPid || typeof row.command !== 'string') return false;
+  return /(?:^|[\/\s])codex-upgrade-drain\.js(?:[\s]|$)/i.test(row.command);
+}
+
+function isCodexProcess(row, checkerPid = process.pid) {
   const command = row && typeof row.command === 'string' ? row.command : '';
-  if (!command || command.includes('codex-upgrade-drain.js')) return false;
+  if (!command || isCheckerProcess(row, checkerPid)) return false;
   return /(^|[\/\s])codex(?:[\s]|$)/i.test(command)
     || /@openai[\/]codex(?:[\/\s]|$)/i.test(command)
     || /Codex\.app[\/]/i.test(command);
 }
 
-function buildReport(rows) {
-  const blockers = rows.filter(isCodexProcess);
+function buildReport(rows, checkerPid = process.pid) {
+  const blockers = rows.filter((row) => isCodexProcess(row, checkerPid));
   return {
     safeToUpgrade: blockers.length === 0,
     blockerCount: blockers.length,
@@ -55,11 +60,11 @@ function buildReport(rows) {
   };
 }
 
-function inspectProcesses(spawn = spawnSync) {
+function inspectProcesses(spawn = spawnSync, checkerPid = process.pid) {
   const result = spawn('ps', ['-axo', 'pid=,ppid=,etime=,command='], { encoding: 'utf8' });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`ps exited ${result.status}: ${String(result.stderr || '').trim()}`);
-  return buildReport(parseProcessList(result.stdout));
+  return buildReport(parseProcessList(result.stdout), checkerPid);
 }
 
 function main(argv = process.argv.slice(2), io = console, spawn = spawnSync) {
@@ -95,4 +100,4 @@ function main(argv = process.argv.slice(2), io = console, spawn = spawnSync) {
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { parseArgs, parseProcessList, isCodexProcess, buildReport, inspectProcesses, main };
+module.exports = { parseArgs, parseProcessList, isCheckerProcess, isCodexProcess, buildReport, inspectProcesses, main };
