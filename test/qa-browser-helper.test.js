@@ -48,7 +48,7 @@ function fakeResponse(body, { ok = true, status = 200 } = {}) {
  * @param {{resultFor?: (method: string, params: object) => object, errorFor?: (method: string) => ({code: number, message: string}|null), onSend?: (method: string, params: object) => void}} [behavior]
  */
 function makeFakeWebSocket(behavior = {}) {
-  const listeners = { open: [], message: [], error: [] };
+  const listeners = { open: [], message: [], error: [], close: [] };
   const sent = [];
   const ws = {
     addEventListener(name, fn) { listeners[name].push(fn); },
@@ -68,6 +68,12 @@ function makeFakeWebSocket(behavior = {}) {
       queueMicrotask(() => {
         for (const fn of listeners.message) fn({ data: JSON.stringify({ method, params }) });
       });
+    },
+    fireClose() {
+      queueMicrotask(() => { for (const fn of listeners.close) fn({}); });
+    },
+    fireError(err) {
+      queueMicrotask(() => { for (const fn of listeners.error) fn({ error: err }); });
     },
     close() {},
     _sent: sent
@@ -177,6 +183,75 @@ describe('state file (readState/writeState)', () => {
     helper.writeState(state, { path: statePath });
     const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
     assert.deepEqual(Object.keys(raw).sort(), ['instances', 'targets']);
+  });
+});
+
+describe('_acquireStateLock — #B1 concurrency (converged PRR-B finding)', () => {
+  it('a second acquirer waits (does not just barge in) until the first releases', async () => {
+    const release1 = await helper._acquireStateLock({ path: statePath });
+    let acquired2 = false;
+    const second = helper._acquireStateLock({
+      path: statePath,
+      timeoutMs: 2000,
+      wait: () => new Promise((r) => queueMicrotask(r)) // no real timer — retries via the microtask queue
+    }).then((release2) => {
+      acquired2 = true;
+      return release2;
+    });
+    // Let several fake-wait retry iterations actually run (microtask-based,
+    // no real timer) before checking that the second acquirer is still
+    // blocked — required by `scripts/test-soak-duration-guard.js`'s
+    // small/medium ratchet.
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    assert.equal(acquired2, false, 'the second acquirer must not have the lock yet');
+    release1();
+    const release2 = await second;
+    assert.equal(acquired2, true);
+    release2();
+  });
+
+  it('times out with QA_BROWSER_HELPER_LOCK_TIMEOUT rather than waiting forever on a live lock', async () => {
+    const release = await helper._acquireStateLock({ path: statePath });
+    try {
+      let fakeNow = 0;
+      await assert.rejects(
+        helper._acquireStateLock({ path: statePath, timeoutMs: 300, now: () => fakeNow, wait: async () => { fakeNow += 50; } }),
+        (err) => err.code === 'QA_BROWSER_HELPER_LOCK_TIMEOUT'
+      );
+    } finally {
+      release();
+    }
+  });
+
+  it('steals a stale lock (older than staleMs) rather than waiting it out forever', async () => {
+    const lockPath = `${statePath}.lock`;
+    fs.writeFileSync(lockPath, '');
+    const past = Date.now() - 60000;
+    fs.utimesSync(lockPath, past / 1000, past / 1000);
+    const release = await helper._acquireStateLock({ path: statePath, staleMs: 10000, timeoutMs: 2000 });
+    assert.equal(fs.existsSync(lockPath), true, 'a fresh lock now exists, held by this acquisition');
+    release();
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+
+  it('release() is idempotent-safe: calling it when the lock was already removed does not throw', async () => {
+    const release = await helper._acquireStateLock({ path: statePath });
+    release();
+    assert.doesNotThrow(() => release());
+  });
+});
+
+describe('concurrency — #B1 (A6819-W1D, converged PRR-B finding): unlocked read-modify-write loses records', () => {
+  it('8 concurrent openTarget calls against the same state file all survive — verified live to lose up to 6/8 without the lock', async () => {
+    // Each call gets a fresh target id via fetchImpl; `openTarget`'s own
+    // `await fetchImpl(...)` yields control back to the event loop between
+    // creating the target and committing its record, which is exactly the
+    // window the lock exists to protect — the same interleaving that, run
+    // as 8 real concurrent CLI processes against a real state file, lost
+    // up to 6 of 8 records before this fix (see docs/qa-browser-tooling.md).
+    const io = { path: statePath, fetchImpl: async () => fakeResponse({ id: `T-${Math.random()}`, webSocketDebuggerUrl: 'ws://x' }) };
+    await Promise.all(Array.from({ length: 8 }, (_, i) => helper.openTarget(9222, 'https://example.com', { label: `c${i}` }, io)));
+    assert.equal(helper.readState({ path: statePath }).targets.length, 8);
   });
 });
 
@@ -307,6 +382,49 @@ describe('launchChrome', () => {
     assert.equal(result.port, 7777);
     assert.equal(waitPortFileCalled, false);
   });
+
+  describe('compensating cleanup on post-spawn failure (converged PRR-A/PRR-B finding)', () => {
+    it('kills the process and removes its profile dir if readiness never comes, and still throws', async () => {
+      const killed = [];
+      const removed = [];
+      await assert.rejects(
+        helper.launchChrome({}, {
+          path: statePath,
+          spawnImpl: () => ({ pid: 999, unref() {}, stderr: null }),
+          resolveBinary: () => '/fake/chrome',
+          waitPortFile: async () => 9222,
+          waitReady: async () => { throw new Error('never became ready'); },
+          killImpl: (pid, signal) => killed.push([pid, signal]),
+          rmSync: (p) => removed.push(p)
+        }),
+        /never became ready/
+      );
+      assert.deepEqual(killed, [[999, 'SIGKILL']]);
+      assert.equal(removed.length, 1);
+      assert.deepEqual(helper.readState({ path: statePath }).instances, [], 'no record for a process that never got persisted');
+    });
+
+    it('kills the process and removes its profile dir if persisting the record fails, and still throws', async () => {
+      const killed = [];
+      const removed = [];
+      await assert.rejects(
+        helper.launchChrome({}, {
+          path: statePath,
+          spawnImpl: () => ({ pid: 998, unref() {}, stderr: null }),
+          resolveBinary: () => '/fake/chrome',
+          waitPortFile: async () => 9222,
+          waitReady: async () => ({}),
+          timeoutMs: 10,
+          openSync: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); },
+          killImpl: (pid, signal) => killed.push([pid, signal]),
+          rmSync: (p) => removed.push(p)
+        }),
+        /EACCES/
+      );
+      assert.deepEqual(killed, [[998, 'SIGKILL']]);
+      assert.equal(removed.length, 1);
+    });
+  });
 });
 
 describe('openTarget (non-mobile)', () => {
@@ -338,6 +456,25 @@ describe('openTarget (non-mobile)', () => {
       (err) => err.code === 'QA_BROWSER_HELPER_OPEN_FAILED'
     );
     assert.deepEqual(helper.readState({ path: statePath }).targets, []);
+  });
+
+  it('compensating cleanup (converged PRR-A/PRR-B finding): closes the just-created target if persisting its record fails, and still throws', async () => {
+    const closedUrls = [];
+    await assert.rejects(
+      helper.openTarget(9222, 'https://example.com', {}, {
+        path: statePath,
+        fetchImpl: async (url, opts) => {
+          if (opts && opts.method === 'PUT') return fakeResponse({ id: 'T1', webSocketDebuggerUrl: 'ws://x' });
+          closedUrls.push(url);
+          return fakeResponse({});
+        },
+        openSync: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); }
+      }),
+      /EACCES/
+    );
+    assert.equal(closedUrls.length, 1);
+    assert.ok(closedUrls[0].includes('/json/close/T1'));
+    assert.deepEqual(helper.readState({ path: statePath }).targets, [], 'no record for a target that never got persisted');
   });
 });
 
@@ -474,6 +611,58 @@ describe('connectForAction / screenshotTarget', () => {
     };
     await helper.screenshotTarget('T1', outPath, io);
     assert.deepEqual(fs.readFileSync(outPath), pngBytes);
+  });
+});
+
+describe('connectTarget — mid-command disconnect (converged PRR-A/PRR-B finding)', () => {
+  it('a close while a send() is still pending rejects it with QA_BROWSER_HELPER_CONNECTION_CLOSED, not a hang', async () => {
+    const ws = makeFakeWebSocket({ resultFor: () => null, onSend: () => {} });
+    // Override send to never answer, so the only way `send()` ever settles
+    // is via the disconnect handling under test.
+    ws.send = () => {};
+    const conn = await helper.connectTarget('ws://x', { wsFactory: () => ws });
+    const pending = conn.send('Page.enable');
+    ws.fireClose();
+    await assert.rejects(pending, (err) => err.code === 'QA_BROWSER_HELPER_CONNECTION_CLOSED');
+  });
+
+  it('a close while a waitForEvent() is still pending rejects it the same way', async () => {
+    const ws = makeFakeWebSocket();
+    const conn = await helper.connectTarget('ws://x', { wsFactory: () => ws });
+    const pending = conn.waitForEvent('Page.loadEventFired', 10000);
+    ws.fireClose();
+    await assert.rejects(pending, (err) => err.code === 'QA_BROWSER_HELPER_CONNECTION_CLOSED');
+  });
+
+  it('a send() made AFTER the connection already closed rejects immediately, never reaching the socket', async () => {
+    const ws = makeFakeWebSocket();
+    const conn = await helper.connectTarget('ws://x', { wsFactory: () => ws });
+    ws.fireClose();
+    await new Promise((r) => queueMicrotask(r));
+    const sentBefore = ws._sent.length;
+    await assert.rejects(conn.send('Page.enable'), (err) => err.code === 'QA_BROWSER_HELPER_CONNECTION_CLOSED');
+    assert.equal(ws._sent.length, sentBefore, 'must not attempt to send on a known-closed socket');
+  });
+
+  it('an error arriving AFTER open (not just the initial connect) also rejects every pending call', async () => {
+    // Never answers a send, so the command genuinely stays pending for the
+    // error to actually catch — the default fake WS answers every send
+    // immediately via its own queued microtask, which would resolve this
+    // call before the later-queued fireError ever got a chance to run.
+    const ws = makeFakeWebSocket();
+    ws.send = () => {};
+    const conn = await helper.connectTarget('ws://x', { wsFactory: () => ws });
+    const pending = conn.send('Page.enable');
+    ws.fireError(new Error('socket reset'));
+    await assert.rejects(pending, (err) => err.code === 'QA_BROWSER_HELPER_CONNECTION_CLOSED');
+  });
+
+  it('a normal connection with no disconnect is unaffected', async () => {
+    const ws = makeFakeWebSocket({ resultFor: () => ({ ok: true }) });
+    const conn = await helper.connectTarget('ws://x', { wsFactory: () => ws });
+    const result = await conn.send('Page.enable');
+    assert.deepEqual(result, { ok: true });
+    conn.close();
   });
 });
 

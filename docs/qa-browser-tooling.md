@@ -35,15 +35,36 @@ development:
 | default | `756` | `1` | `false` | `756×469` |
 | after `open ... --mobile` (this tool) | `375` | `2` | `true` | `750×1624` |
 
-**Important, verified live:** the emulation override does **not** survive the
-CDP connection that set it disconnecting — closing that WebSocket resets the
-target back to its default viewport. A one-shot CLI command cannot hold a
-connection open between separate `node scripts/qa-browser-helper.js ...`
-invocations, so every action that needs the emulated viewport (`screenshot`,
-and any future per-action command) re-applies the emulation on its **own**
-fresh connection, immediately before doing its real work, rather than trusting
-an earlier `open --mobile` call to have left it active. `open` only records
-the intent (`mobile: true`) in the state file for those later actions to read.
+**No command ever leaves a tab's emulation actively applied between separate
+CLI invocations — not even `open` itself.** `Emulation.setDeviceMetricsOverride`
+is scoped to the CDP connection that set it: the moment that WebSocket
+disconnects, Chrome reverts the target to its default viewport, verified live.
+A one-shot CLI command cannot hold a connection open past its own exit, so
+this is true of every command here, including `open`. What `open --mobile`
+actually does, and in this order, on the ONE connection it holds open for its
+own duration:
+
+1. Create the target **blank** (`about:blank`), never navigating to the real
+   `url` yet — `/json/new?<url>` navigates immediately, before this tool could
+   ever apply an override, which would leave load-time JS/CSS and any
+   server-side UA sniffing seeing desktop characteristics even though a later
+   read would report mobile values correctly.
+2. Apply the mobile device metrics, touch emulation, and UA override.
+3. **Only then** navigate to the real `url`, and wait for `Page.loadEventFired`
+   under that same override.
+4. Run a bounded probe (`Runtime.evaluate`) confirming the loaded page actually
+   reports `innerWidth`/`innerHeight`/`devicePixelRatio`/touch/`matchMedia`
+   matching the mobile device — failing loudly (`QA_BROWSER_HELPER_EMULATION_MISMATCH`)
+   if it does not.
+5. Close its connection and exit. The record this leaves behind is just
+   `{ mobile: true }` in the state file — an instruction for later commands,
+   not an active, still-emulated tab.
+
+Every LATER action against that same target (`screenshot`, and any future
+per-action command) reads `mobile: true` from the state file and **re-applies**
+the emulation fresh on its own new connection, immediately before doing its
+real work — never trusting a prior connection (including `open`'s own) to have
+left it active, because none of them do.
 
 ## Deterministic tab lifecycle, independent of any one process's liveness
 
@@ -56,6 +77,32 @@ still listening on the tracked port. This is exactly the scenario a
 `claude-in-chrome` extension disconnect leaves behind: whatever was managing
 the tab is gone, but the state file survives it, and a later `cleanup` call
 (from a completely fresh shell, run by anyone) still finds and closes it.
+
+If closing a target doesn't cleanly succeed (a transient failure, or the
+whole Chrome instance already gone), the record is never dropped on the
+strength of that failure alone — `cleanup`/`close` independently confirm
+absence via `/json/list` (or the owning Chrome process's PID being
+confirmed dead) before removing anything. An unconfirmable close is reported
+`ambiguous: true` and the record stays, so a tab that might still be open is
+never silently forgotten.
+
+### Concurrent invocations are safe
+
+Every command here is a separate CLI invocation, and nothing stops two from
+running at once (two parallel `open`s, an `open` racing a `cleanup`). Every
+read-modify-write against the state file is guarded by an exclusive,
+cross-process lock file (`<state file>.lock`), re-reading state fresh right
+before writing rather than trusting a value read earlier in the same call —
+an unlocked read-modify-write was verified live to lose up to 6 of 8
+concurrently-opened targets' records to a last-writer-wins race before this
+was added. A lock older than 10s is treated as abandoned (its holder
+crashed without releasing it) and stolen rather than waited out forever;
+waiting more than 5s for a live lock fails with `QA_BROWSER_HELPER_LOCK_TIMEOUT`.
+
+If anything between creating a Chrome process/target and durably recording
+it fails (a locked-out state write, a readiness timeout), the just-created
+process/target is compensated — killed or closed — rather than left behind
+as a resource nothing can ever find again, since nothing recorded it.
 
 ### State file
 
@@ -75,9 +122,12 @@ Shape:
 }
 ```
 
-A corrupt or missing state file reads as empty rather than throwing — `cleanup`
-is the command most likely to run after something else already went wrong, and
-it must never itself crash on that.
+A genuinely MISSING state file reads as a legitimate empty first-run state.
+A file that EXISTS but fails to parse, or has the wrong shape, is never read
+as empty — it is quarantined (renamed aside to `<path>.corrupt-<timestamp>`,
+never deleted) and reported `corrupt: true`, so `cleanup`/`shutdown` refuse
+to report false success instead of silently losing track of real, untracked
+Chrome processes/targets.
 
 ## CLI
 
@@ -109,6 +159,15 @@ node scripts/qa-browser-helper.js cleanup
 none is. `shutdown --port <n>` kills the Chrome process itself and removes
 its scratch profile directory — `cleanup` alone only closes targets, it never
 kills the browser process.
+
+### A mid-command CDP disconnect never hangs
+
+If the WebSocket to a target closes or errors while a `send()`/`waitForEvent()`
+call is still pending — Chrome crashed, the target was closed from elsewhere,
+the port became unreachable — every pending call rejects immediately with
+`QA_BROWSER_HELPER_CONNECTION_CLOSED`, and any call made after that point on
+the same connection rejects the same way right away rather than hanging
+forever waiting for a response that can never arrive.
 
 ### Chrome binary resolution
 

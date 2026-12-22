@@ -171,6 +171,62 @@ function writeState(state, io = {}) {
 }
 
 /**
+ * Acquire an exclusive, cross-PROCESS lock on the state file before a
+ * read-modify-write — this tool's every command is a separate CLI
+ * invocation, so a concurrent `open`/`close`/`cleanup` running at the same
+ * moment is a realistic scenario, not a hypothetical one, and an unlocked
+ * read-modify-write is a last-writer-wins race that can silently drop a
+ * target/instance another process just recorded.
+ *
+ * Uses an exclusive-create lock file (`<statePath>.lock`) as the mutex —
+ * `fs.openSync(path, 'wx')` fails with `EEXIST` iff the file already
+ * exists, which is what makes this atomic across processes (unlike a
+ * check-then-create pair). A lock file older than `staleMs` is treated as
+ * abandoned (its holder crashed without releasing it) and stolen rather
+ * than waited out forever.
+ * @param {{path?: string, openSync?: typeof fs.openSync, closeSync?: typeof fs.closeSync, unlinkSync?: typeof fs.unlinkSync, statSync?: typeof fs.statSync, wait?: (ms: number) => Promise<void>, now?: () => number, timeoutMs?: number, staleMs?: number}} [io]
+ * @returns {Promise<() => void>} A release function — always call it, in a `finally`
+ * @throws {Error} `QA_BROWSER_HELPER_LOCK_TIMEOUT`
+ */
+async function _acquireStateLock(io = {}) {
+  const lockPath = `${io.path || statePath()}.lock`;
+  const openSync = io.openSync || fs.openSync;
+  const closeSync = io.closeSync || fs.closeSync;
+  const unlinkSync = io.unlinkSync || fs.unlinkSync;
+  const statSync = io.statSync || fs.statSync;
+  const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const now = io.now || (() => Date.now());
+  const timeoutMs = io.timeoutMs ?? 5000;
+  const staleMs = io.staleMs ?? 10000;
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    try {
+      const fd = openSync(lockPath, 'wx');
+      closeSync(fd);
+      return () => { try { unlinkSync(lockPath); } catch { /* already released or stolen */ } };
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      try {
+        if (now() - statSync(lockPath).mtimeMs > staleMs) {
+          try { unlinkSync(lockPath); } catch { /* raced with its own holder releasing it */ }
+          continue;
+        }
+      } catch {
+        // The lock vanished between the failed open and this stat -- loop
+        // around and try to acquire it fresh.
+        continue;
+      }
+      if (now() >= deadline) {
+        const timeoutErr = new Error(`Timed out acquiring the state lock at ${lockPath}`);
+        timeoutErr.code = 'QA_BROWSER_HELPER_LOCK_TIMEOUT';
+        throw timeoutErr;
+      }
+      await wait(50);
+    }
+  }
+}
+
+/**
  * Resolve the Chrome/Chromium binary to launch. Checked in order: an
  * explicit override, the macOS app bundle, then the usual Linux binary
  * names on `PATH`. Throws a named error (never a bare ENOENT from `spawn`)
@@ -349,6 +405,12 @@ async function waitForActivePortFile(userDataDir, options = {}) {
  * after this CLI invocation exits, and holding open a pipe to a detached
  * child's stdout/stderr would hold this process's own event loop open
  * indefinitely waiting for a stream Chrome never closes (confirmed live).
+ *
+ * If anything fails AFTER the process is spawned but BEFORE its record is
+ * durably persisted — the readiness wait, the state lock, the write itself
+ * — the spawned process and its profile directory are compensated (killed
+ * and removed) rather than left behind as an untracked, unreachable leak
+ * no `cleanup`/`shutdown` can ever find, since nothing ever recorded it.
  * @param {{port?: number, headless?: boolean}} [opts]
  * @param {{spawnImpl?: typeof spawn, resolveBinary?: Function, waitReady?: Function, io?: object}} [io] - Test seams
  * @returns {Promise<{port: number, pid: number}>}
@@ -358,6 +420,8 @@ async function launchChrome(opts = {}, io = {}) {
   const resolveBinary = io.resolveBinary || resolveChromeBinary;
   const waitReady = io.waitReady || waitForDebuggerReady;
   const waitPortFile = io.waitPortFile || waitForActivePortFile;
+  const killImpl = io.killImpl || ((pid, signal) => process.kill(pid, signal));
+  const rm = io.rmSync || fs.rmSync;
   const bin = resolveBinary();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-qa-browser-profile-'));
   const requestedPort = opts.port || 0;
@@ -369,11 +433,35 @@ async function launchChrome(opts = {}, io = {}) {
   ].filter(Boolean);
   const child = spawnImpl(bin, args, { stdio: 'ignore', detached: true });
   child.unref();
-  const port = requestedPort || await waitPortFile(userDataDir);
-  await waitReady(port);
-  const state = readState(io);
-  state.instances.push({ port, pid: child.pid, startedAt: new Date().toISOString(), headless: opts.headless !== false, userDataDir });
-  writeState(state, io);
+  const compensate = () => {
+    try { killImpl(child.pid, 'SIGKILL'); } catch { /* already gone */ }
+    try { rm(userDataDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+  };
+  let port;
+  try {
+    port = requestedPort || await waitPortFile(userDataDir);
+    await waitReady(port);
+  } catch (err) {
+    compensate();
+    throw err;
+  }
+  let release;
+  try {
+    release = await _acquireStateLock(io);
+  } catch (err) {
+    compensate();
+    throw err;
+  }
+  try {
+    const state = readState(io);
+    state.instances.push({ port, pid: child.pid, startedAt: new Date().toISOString(), headless: opts.headless !== false, userDataDir });
+    writeState(state, io);
+  } catch (err) {
+    compensate();
+    throw err;
+  } finally {
+    release();
+  }
   return { port, pid: child.pid };
 }
 
@@ -474,11 +562,32 @@ async function openTarget(port, url, opts = {}, io = {}) {
     throw err;
   }
   const target = await res.json();
-  const state = readState(io);
-  state.targets.push({
-    port, targetId: target.id, label: opts.label || null, mobile, createdAt: new Date().toISOString()
-  });
-  writeState(state, io);
+  // Compensate (close the just-created target) if anything between here
+  // and a durable record existing fails — otherwise a lock timeout or a
+  // state-write error leaves a target genuinely open in Chrome with no
+  // record anywhere, outside what `cleanup`/`list` can ever find again.
+  const compensate = async () => {
+    try { await fetchImpl(`http://127.0.0.1:${port}/json/close/${target.id}`); } catch { /* best-effort */ }
+  };
+  let release;
+  try {
+    release = await _acquireStateLock(io);
+  } catch (err) {
+    await compensate();
+    throw err;
+  }
+  try {
+    const state = readState(io);
+    state.targets.push({
+      port, targetId: target.id, label: opts.label || null, mobile, createdAt: new Date().toISOString()
+    });
+    writeState(state, io);
+  } catch (err) {
+    await compensate();
+    throw err;
+  } finally {
+    release();
+  }
 
   if (mobile) {
     const conn = await connectTarget(target.webSocketDebuggerUrl, io);
@@ -541,6 +650,15 @@ async function connectForAction(targetId, io = {}) {
  * keyed by that id, not a one-request-per-socket protocol — and a
  * `waitForEvent(method, timeoutMs)` for CDP's `id`-less push EVENTS (like
  * `Page.loadEventFired`), which `send`'s id-keyed correlation cannot see.
+ *
+ * A disconnect — a `close`, or an `error` arriving AFTER the connection has
+ * already resolved once on `open` — rejects every still-pending `send()`
+ * and `waitForEvent()` call with `QA_BROWSER_HELPER_CONNECTION_CLOSED`,
+ * and any `send()`/`waitForEvent()` call made AFTER that point rejects the
+ * same way immediately. The original design only called the outer
+ * connection promise's own `reject` on `error` — a no-op once that promise
+ * had already settled on `open` — leaving any command sent after that
+ * point to hang forever if the socket then disconnected mid-flight.
  * @param {string} webSocketDebuggerUrl
  * @param {{wsFactory?: (url: string) => WebSocket, setTimeoutImpl?: typeof setTimeout, clearTimeoutImpl?: typeof clearTimeout}} [io] - Test seams
  * @returns {Promise<{send: (method: string, params?: object) => Promise<object>, waitForEvent: (method: string, timeoutMs?: number) => Promise<object>, close: () => void}>}
@@ -554,9 +672,24 @@ function connectTarget(webSocketDebuggerUrl, io = {}) {
     const pending = new Map();
     const eventWaiters = new Map();
     let nextId = 1;
+    let closed = false;
+    let closedError = null;
+
+    function rejectEverythingPending(err) {
+      closed = true;
+      closedError = err;
+      for (const { rej } of pending.values()) rej(err);
+      pending.clear();
+      for (const waiters of eventWaiters.values()) {
+        for (const w of waiters) { clearTimeoutImpl(w.timer); w.rej(err); }
+      }
+      eventWaiters.clear();
+    }
+
     ws.addEventListener('open', () => {
       resolve({
         send(method, params = {}) {
+          if (closed) return Promise.reject(closedError);
           const id = nextId++;
           return new Promise((res, rej) => {
             pending.set(id, { res, rej });
@@ -564,8 +697,9 @@ function connectTarget(webSocketDebuggerUrl, io = {}) {
           });
         },
         waitForEvent(method, timeoutMs = 10000) {
+          if (closed) return Promise.reject(closedError);
           return new Promise((res, rej) => {
-            const entry = { res: null };
+            const entry = { res: null, rej };
             const timer = setTimeoutImpl(() => {
               const arr = eventWaiters.get(method);
               if (arr) {
@@ -577,6 +711,7 @@ function connectTarget(webSocketDebuggerUrl, io = {}) {
               rej(err);
             }, timeoutMs);
             entry.res = (params) => { clearTimeoutImpl(timer); res(params); };
+            entry.timer = timer;
             if (!eventWaiters.has(method)) eventWaiters.set(method, []);
             eventWaiters.get(method).push(entry);
           });
@@ -603,7 +738,17 @@ function connectTarget(webSocketDebuggerUrl, io = {}) {
       if (msg.error) rej(new Error(`CDP error ${msg.error.code}: ${msg.error.message}`));
       else res(msg.result);
     });
-    ws.addEventListener('error', (event) => reject(event.error || new Error('CDP WebSocket error')));
+    ws.addEventListener('close', () => {
+      const err = new Error('CDP WebSocket closed');
+      err.code = 'QA_BROWSER_HELPER_CONNECTION_CLOSED';
+      rejectEverythingPending(err);
+    });
+    ws.addEventListener('error', (event) => {
+      const err = event.error || new Error('CDP WebSocket error');
+      err.code = err.code || 'QA_BROWSER_HELPER_CONNECTION_CLOSED';
+      reject(err); // no-op once already resolved on 'open' -- the real effect below
+      rejectEverythingPending(err);
+    });
   });
 }
 
@@ -686,17 +831,40 @@ async function listTargets(io = {}) {
  * reports `ambiguous: true` so a caller (notably `cleanup`) can retry or
  * surface a real failure instead of silently losing track of a tab that
  * may still be open.
+ * The actual record removal re-reads state fresh under the exclusive state
+ * lock, immediately before writing — not the same read used to route the
+ * network checks above, which runs unlocked (those checks can be slow,
+ * and holding the lock across them would block every other process doing
+ * unrelated state I/O for no reason). A concurrent process may have
+ * already removed or changed the same record by the time this re-reads
+ * it; re-validating under the lock, rather than blindly re-applying an
+ * index captured earlier, is what makes that safe (Architect Ruling
+ * A6819-W1D; concurrency finding converged from PRR-A/PRR-B).
  * @param {string} targetId
  * @param {{io?: object}} [io]
  * @returns {Promise<{closed: boolean, alreadyGone: boolean, ambiguous: boolean}>}
  */
 async function closeTarget(targetId, io = {}) {
-  const state = readState(io);
-  const idx = state.targets.findIndex((t) => t.targetId === targetId);
-  if (idx === -1) return { closed: false, alreadyGone: true, ambiguous: false };
-  const { port } = state.targets[idx];
+  const initial = readState(io);
+  const idx0 = initial.targets.findIndex((t) => t.targetId === targetId);
+  if (idx0 === -1) return { closed: false, alreadyGone: true, ambiguous: false };
+  const { port } = initial.targets[idx0];
   const fetchImpl = io.fetchImpl || fetch;
   const isAlive = io.isAlive || _isAlive;
+
+  async function removeRecord() {
+    const release = await _acquireStateLock(io);
+    try {
+      const state = readState(io);
+      const idx = state.targets.findIndex((t) => t.targetId === targetId);
+      if (idx !== -1) {
+        state.targets.splice(idx, 1);
+        writeState(state, io);
+      }
+    } finally {
+      release();
+    }
+  }
 
   let closeOk = false;
   try {
@@ -706,8 +874,7 @@ async function closeTarget(targetId, io = {}) {
     closeOk = false;
   }
   if (closeOk) {
-    state.targets.splice(idx, 1);
-    writeState(state, io);
+    await removeRecord();
     return { closed: true, alreadyGone: false, ambiguous: false };
   }
 
@@ -723,8 +890,7 @@ async function closeTarget(targetId, io = {}) {
   }
 
   if (listSaysAbsent === true) {
-    state.targets.splice(idx, 1);
-    writeState(state, io);
+    await removeRecord();
     return { closed: true, alreadyGone: true, ambiguous: false };
   }
 
@@ -732,10 +898,9 @@ async function closeTarget(targetId, io = {}) {
     // The whole port is unreachable. If the owning instance's PID is
     // confirmed dead, the instance (and everything on it) is genuinely
     // gone — safe to drop. Otherwise this is unprovable: retain the record.
-    const instance = state.instances.find((i) => i.port === port);
+    const instance = initial.instances.find((i) => i.port === port);
     if (instance && !isAlive(instance.pid)) {
-      state.targets.splice(idx, 1);
-      writeState(state, io);
+      await removeRecord();
       return { closed: true, alreadyGone: true, ambiguous: false };
     }
   }
@@ -811,10 +976,20 @@ async function shutdownInstance(port, io = {}) {
   const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const now = io.now || (() => Date.now());
 
+  async function dropRecords() {
+    const release = await _acquireStateLock(io);
+    try {
+      const fresh = readState(io);
+      fresh.instances = fresh.instances.filter((i) => i.port !== port);
+      fresh.targets = fresh.targets.filter((t) => t.port !== port);
+      writeState(fresh, io);
+    } finally {
+      release();
+    }
+  }
+
   if (!instance) {
-    state.instances = state.instances.filter((i) => i.port !== port);
-    state.targets = state.targets.filter((t) => t.port !== port);
-    writeState(state, io);
+    await dropRecords();
     return { shutdown: true, signaled: false, reason: 'not-tracked' };
   }
 
@@ -861,9 +1036,7 @@ async function shutdownInstance(port, io = {}) {
       }
     }
   }
-  state.instances = state.instances.filter((i) => i.port !== port);
-  state.targets = state.targets.filter((t) => t.port !== port);
-  writeState(state, io);
+  await dropRecords();
   return { shutdown: true, signaled: reason === 'terminated', reason };
 }
 
@@ -969,7 +1142,7 @@ async function main(argv, streams = {}) {
 
 module.exports = {
   MOBILE_VIEWPORT, MOBILE_USER_AGENT,
-  statePath, readState, writeState,
+  statePath, readState, writeState, _acquireStateLock,
   resolveChromeBinary, waitForDebuggerReady, waitForActivePortFile, launchChrome,
   openTarget, connectTarget, connectForAction, applyMobileEmulation,
   screenshotTarget, listTargets, closeTarget, cleanupAllTargets, shutdownInstance,
