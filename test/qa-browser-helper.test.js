@@ -844,6 +844,34 @@ describe('closeTarget — #B1 (A6819-W1D): fail-open removal is forbidden', () =
     assert.deepEqual(helper.readState({ path: statePath }).targets, []);
   });
 
+  it('#B2 (Dual-PRR + Arc R5 FINAL): 2xx close + a non-2xx /json/list whose body still parses to [] -> ambiguous/failure, never read as confirmed absent', async () => {
+    helper.writeState({ instances: [], targets: [{ port: 9222, targetId: 'T1', label: null, mobile: false }] }, { path: statePath });
+    const result = await helper.closeTarget('T1', {
+      path: statePath,
+      fetchImpl: async (url) => {
+        if (url.includes('/json/close/')) return fakeResponse({}); // 2xx
+        if (url.includes('/json/list')) return fakeResponse([], { ok: false, status: 500 }); // non-2xx, but a parseable []
+        throw new Error('unexpected url');
+      }
+    });
+    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true, corrupt: false });
+    assert.deepEqual(helper.readState({ path: statePath }).targets, [{ port: 9222, targetId: 'T1', label: null, mobile: false }], 'record must be retained -- a non-2xx list response is never confirmation, however it parses');
+  });
+
+  it('#B2 (Dual-PRR + Arc R5 FINAL): 2xx close + a 2xx /json/list whose body is not an array -> ambiguous/failure, never read as confirmed absent', async () => {
+    helper.writeState({ instances: [], targets: [{ port: 9222, targetId: 'T1', label: null, mobile: false }] }, { path: statePath });
+    const result = await helper.closeTarget('T1', {
+      path: statePath,
+      fetchImpl: async (url) => {
+        if (url.includes('/json/close/')) return fakeResponse({}); // 2xx
+        if (url.includes('/json/list')) return fakeResponse({}); // 2xx, but an object, not an array
+        throw new Error('unexpected url');
+      }
+    });
+    assert.deepEqual(result, { closed: false, alreadyGone: false, ambiguous: true, corrupt: false });
+    assert.deepEqual(helper.readState({ path: statePath }).targets, [{ port: 9222, targetId: 'T1', label: null, mobile: false }]);
+  });
+
   it('an untracked target with NO --port reports alreadyGone without touching the network', async () => {
     helper.writeState({ instances: [], targets: [] }, { path: statePath });
     let fetchCalled = false;

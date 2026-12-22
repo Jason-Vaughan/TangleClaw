@@ -1209,6 +1209,13 @@ async function listTargets(io = {}) {
  * unreachable, the caller's `instancePid`/`isInstanceAlive` (when given)
  * lets this confirm absence anyway when that PID is confirmed dead — the
  * instance, and everything on it, is genuinely gone with it.
+ *
+ * Absence is confirmed ONLY when `/json/list` itself responds `ok`, its
+ * body parses, AND that body is actually an array (Dual-PRR + Architect R5
+ * FINAL converged finding: a non-2xx list response, or a 2xx one whose
+ * body isn't an array, must never be read as "target absent" just because
+ * its JSON happened to parse) — any of those three conditions failing
+ * leaves confirmation unknown, same as an unreachable list.
  * @param {number} port
  * @param {string} targetId
  * @param {{fetchImpl?: typeof fetch, instancePid?: (number|null), isInstanceAlive?: (pid: number) => boolean}} [opts]
@@ -1224,11 +1231,15 @@ async function _attemptCloseConfirmed(port, targetId, opts = {}) {
     closeOk = false;
   }
 
-  let listSaysAbsent = null; // true | false | null (list itself unreachable)
+  let listSaysAbsent = null; // true | false | null (list itself unreachable, non-2xx, or not an array)
   try {
     const res = await fetchImpl(`http://127.0.0.1:${port}/json/list`);
-    const targets = await res.json();
-    listSaysAbsent = !targets.some((t) => t.id === targetId);
+    if (res.ok) {
+      const targets = await res.json();
+      if (Array.isArray(targets)) {
+        listSaysAbsent = !targets.some((t) => t.id === targetId);
+      }
+    }
   } catch {
     listSaysAbsent = null;
   }
