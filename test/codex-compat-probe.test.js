@@ -6,6 +6,39 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const probe = require('../lib/codex-compat-probe');
+const upgradeDrain = require('../scripts/codex-upgrade-drain');
+
+describe('Codex upgrade drain preflight (#3762)', () => {
+  const sample = [
+    '  101     1  01:23:45 /usr/local/bin/codex app-server --listen stdio',
+    '  202   101     02:10 node /usr/local/lib/node_modules/@openai/codex/bin/codex.js app-server',
+    '  303     1     00:04 node scripts/codex-upgrade-drain.js --json',
+    '  404     1     10:00 /usr/bin/other-service'
+  ].join('\n');
+
+  it('blocks while a Codex CLI or app-server remains and never sends a signal', () => {
+    const report = upgradeDrain.buildReport(upgradeDrain.parseProcessList(sample));
+    assert.equal(report.safeToUpgrade, false);
+    assert.equal(report.blockerCount, 2);
+    assert.deepEqual(report.blockers.map((row) => row.pid), [101, 202]);
+    assert.equal(report.signalsSent, 0);
+    assert.match(report.next, /Do not force-kill an active turn/);
+  });
+
+  it('reports the process-free boundary as safe', () => {
+    const report = upgradeDrain.buildReport(upgradeDrain.parseProcessList(' 404 1 10:00 /usr/bin/other-service'));
+    assert.equal(report.safeToUpgrade, true);
+    assert.equal(report.blockerCount, 0);
+    assert.equal(report.signalsSent, 0);
+  });
+
+  it('returns a blocking exit code and machine-readable evidence', () => {
+    const lines = [];
+    const status = upgradeDrain.main(['--json'], { log: (line) => lines.push(line), error: (line) => lines.push(line) }, () => ({ status: 0, stdout: sample, stderr: '' }));
+    assert.equal(status, 2);
+    assert.equal(JSON.parse(lines[0]).signalsSent, 0);
+  });
+});
 
 describe('digest-bound Codex compatibility receipts', () => {
   let dir;

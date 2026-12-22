@@ -748,8 +748,10 @@ describe('medusa-wake — a folder the engine was told not to trust holds the nu
       const world = installWorld({ pane: CX_IDLE_PANE });
       world.facts = [];
       world.readiness = 0;
+      world.rearms = 0;
       world.rearm = false;
-      wake._internal.recordWakeFacts = (workspaceId, fact, opts) => { world.facts.push({ fact, code: opts && opts.code }); };
+      wake._internal.recordWakeFacts = (workspaceId, fact, opts) => { world.facts.push({ fact, code: opts && opts.code }); return 1; };
+      wake._internal.rearmWorkspace = () => { world.rearms += 1; return 1; };
       wake._internal.noteReadiness = () => { world.readiness += 1; return 1; };
       wake._internal.awaitingReadiness = () => true;
       wake._internal.rearmDue = () => { const due = world.rearm; world.rearm = false; return due; };
@@ -799,6 +801,21 @@ describe('medusa-wake — a folder the engine was told not to trust holds the nu
       world.activity = IDLE;
       await ticks(2 + wake.IDLE_TICKS_REQUIRED);
       assert.equal(world.injected.length, 2);
+    });
+
+    it('bounded recovery re-arms an unread attempt only after continuous safe idle (#3796)', async () => {
+      const world = await nudgedAndWatched();
+      world.facts.length = 0;
+      world.pane = CX_TYPING_PANE;
+      await ticks(Math.ceil(wake.UNCONFIRMED_IDLE_REARM_MS / INTERVAL_MS) + 2);
+      assert.equal(world.rearms, 0, 'a draft never advances the recovery clock');
+      assert.equal(world.facts.some((f) => f.fact === 'wake_not_accepted'), false);
+
+      world.pane = CX_IDLE_PANE;
+      await ticks(wake.IDLE_TICKS_REQUIRED + Math.ceil(wake.UNCONFIRMED_IDLE_REARM_MS / INTERVAL_MS) + 2);
+      assert.equal(world.rearms, 1);
+      assert.ok(world.facts.some((f) => f.fact === 'wake_not_accepted' && f.code === 'idle-unread-after-attempt'));
+      assert.equal(world.injected.length, 1, 'the monitor records and requests a capped re-arm; it never retries directly');
     });
   });
 

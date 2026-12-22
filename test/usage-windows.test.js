@@ -157,10 +157,10 @@ describe('lib/usage-windows — windowKind policy', () => {
 
   it('recommendedPolicy reserves the higher tiers in conservation and offers them in use-it-or-lose-it', () => {
     const cons = uw.recommendedPolicy('conservation');
-    assert.deepEqual(cons.recommendedModels, ['claude-sonnet-5']);
-    assert.deepEqual(cons.reservedModels, ['claude-opus-5-5', 'claude-fable-5-1']);
+    assert.deepEqual(cons.recommendedModels, ['claude-sonnet-5-6']);
+    assert.deepEqual(cons.reservedModels, ['claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-1']);
     const useIt = uw.recommendedPolicy('use-it-or-lose-it');
-    assert.deepEqual(useIt.recommendedModels, ['claude-sonnet-5', 'claude-opus-5-5', 'claude-fable-5-1']);
+    assert.deepEqual(useIt.recommendedModels, ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-1']);
     assert.deepEqual(useIt.reservedModels, []);
   });
 });
