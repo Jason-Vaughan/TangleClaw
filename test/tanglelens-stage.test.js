@@ -308,6 +308,35 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     audience.stage.destroy();
   });
 
+  it('Enter and Space pick a presenter metric row; audience rows are no tab stop (#3856)', () => {
+    // The test DOM has no keys. A browser turns Enter or Space into a click on a native button only.
+    const press = (row) => row.tagName === 'BUTTON' && row.type === 'button' && !row.disabled && row.dispatch('click');
+    [['.tanglelens-bar', 0], ['.tanglelens-node', 1]].forEach(([sel, scene]) => {
+      const hub = channelHub();
+      const presenter = mount(G, 'presenter', { channelFactory: hub.factory });
+      const audience = mount(G, 'audience', { channelFactory: hub.factory });
+      const deck = presenter.stage.root;
+      for (let i = 0; i < scene; i += 1) deck.querySelector('.tanglelens-next').dispatch('click');
+      const rows = deck.querySelectorAll(sel);
+      const last = rows[rows.length - 1];
+      assert.ok(rows.length > 1, sel + ': the last row is not the default pick');
+      rows.forEach((row) => assert.ok(row.querySelector('.tanglelens-bar-label').textContent, 'a row is named by its label'));
+      assert.equal(press(last), true, sel);
+      deck.querySelector('.tanglelens-spotlight').dispatch('click');
+      const shown = audience.stage.root.querySelectorAll(sel);
+      assert.equal(audience.stage.root.querySelector('.is-spotlight').getAttribute('data-key'), last.getAttribute('data-key'));
+      assert.equal(shown.length, rows.length);
+      shown.forEach((row) => {
+        assert.equal(row.tagName, 'DIV');
+        assert.equal(row.getAttribute('tabindex'), null);
+        assert.equal(row.dispatch('click'), false);
+      });
+      assert.match(CSS, new RegExp('button\\' + sel + ':focus-visible[^{]*\\{\\s*outline: 3px solid'));
+      presenter.stage.destroy();
+      audience.stage.destroy();
+    });
+  });
+
   it('Prev, Next, and a thumbnail stay inside the scene list', () => {
     const { stage } = mount(G, 'presenter');
     const root = stage.root;

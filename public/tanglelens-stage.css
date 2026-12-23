@@ -82,6 +82,22 @@ body.tanglelens-active > :not(#tanglelensStage) {
   background: #182131;
 }
 
+/* A row the presenter can pick is a button. Undo the browser's button look so
+ * it matches the audience's plain row. */
+button.tanglelens-bar,
+button.tanglelens-node {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+button.tanglelens-bar {
+  border: 0;
+  background: none;
+}
+
 .tanglelens-bar-track {
   display: block;
   height: 18px;
@@ -98,6 +114,18 @@ body.tanglelens-active > :not(#tanglelensStage) {
 .tanglelens-node.is-spotlight {
   outline: 3px solid #ffc857;
   background: #2a2416;
+}
+
+/* Focus takes the outline, so a spotlighted row keeps its amber ring as a shadow. */
+button.tanglelens-bar:focus-visible,
+button.tanglelens-node:focus-visible {
+  outline: 3px solid #f4f7fb;
+  outline-offset: 3px;
+}
+
+button.tanglelens-bar.is-spotlight:focus-visible,
+button.tanglelens-node.is-spotlight:focus-visible {
+  box-shadow: 0 0 0 3px #ffc857;
 }
 
 .tanglelens-answer-card {
