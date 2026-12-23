@@ -5008,7 +5008,7 @@ let bridgeSettingsPanel = null;
  */
 const BRIDGE_NOTIFICATION_EVENT_KINDS = Object.freeze([
   'lane-silent', 'work-blocked', 'work-unblocked', 'operator-needed',
-  'operator-resolved', 'fleet-idle', 'gateway-down', 'gateway-recovered'
+  'operator-resolved', 'decision-waiting', 'fleet-idle', 'gateway-down', 'gateway-recovered'
 ]);
 
 /**
