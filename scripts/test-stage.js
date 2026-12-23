@@ -127,14 +127,15 @@ const GUARD_OF_TIER = Object.freeze({
 // #3819: every tier's own `--require`, which is NOT the same set as
 // `GUARD_OF_TIER` above — `large`'s entry is a preload, never a refusal
 // guard. It carries no spawn/exec/socket check (large keeps its guard-free
-// shape, #2691), only tmpfs-TMPDIR routing (test/helpers/tmpfs-tmpdir.js),
-// so the same `monad-1` overlayfs-/tmp timeout #3794 already fixed for one
-// Medium test is routed around for every Large file too, and for `stage
-// soak` below (soak files are the real-subprocess/I/O ones this fix is
-// for). `tierArgv()` is the only reader: the stage-5 label and
-// `scripts/audit-test-redundancy.js` both still key off `GUARD_OF_TIER`
-// directly, which is deliberately untouched here, so neither reads large as
-// guarded or inherits a tier timeout that was never meant for it.
+// shape, #2691), only disabling SQLite's fsync-per-commit
+// (`test/helpers/sqlite-test-sync.js`), so the same `monad-1`
+// overlayfs-/tmp timeout #3794 already fixed for one Medium test is routed
+// around for every Large file too, and for `stage soak` below (soak files
+// are the real-subprocess/I/O ones this fix is for). `tierArgv()` is the
+// only reader: the stage-5 label and `scripts/audit-test-redundancy.js`
+// both still key off `GUARD_OF_TIER` directly, which is deliberately
+// untouched here, so neither reads large as guarded or inherits a tier
+// timeout that was never meant for it.
 const PRELOAD_OF_TIER = Object.freeze({ ...GUARD_OF_TIER, large: './test/helpers/preload-large.js' });
 
 /** `--test-timeout` for each tier (#2691: every tier is now bounded, not just the guarded ones). */

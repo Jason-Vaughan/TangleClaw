@@ -63,10 +63,14 @@ beforeEach(() => {
 afterEach(() => {
   // #3819: close and remove THIS test's own store/root immediately, even on
   // assertion failure, rather than letting every test's directories pile up
-  // live until the single after() at the end of the file — on a
-  // size-capped tmpfs (TMPDIR routed to /dev/shm on Linux), that
-  // accumulation across all the tests in this file exhausted it partway
-  // through (SQLITE_FULL/ENOSPC).
+  // live, simultaneously open, until the single after() at the end of the
+  // file — up to 66 live store handles/directories across this file's own
+  // 33 tests, surfaced while investigating (and since abandoned in favor of
+  // disabling SQLite's fsync-per-commit, test/helpers/sqlite-test-sync.js)
+  // a tmpfs-capacity approach to #3819's monad-1 timeouts. The accumulation
+  // this fixes is real resource hygiene independent of that: it stands on
+  // its own regardless of which test-preload approach #3819 ultimately
+  // shipped with.
   try { store.close(); } catch { /* already closed */ }
   while (tmpDirs.length > 0) {
     const dir = tmpDirs.pop();

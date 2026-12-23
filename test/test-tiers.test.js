@@ -511,9 +511,10 @@ describe('formatTestament: one files suite per tier, from the ledger', () => {
     }
     assert.ok(tiers.testamentCommand('small').includes('./test/helpers/preload-small.js'));
     assert.ok(tiers.testamentCommand('medium').includes('./test/helpers/preload-medium.js'));
-    // #3819: large now gets its own preload too (tmpfs-TMPDIR routing, not a
-    // refusal guard) — scripts/test-stage.js's GUARD_OF_TIER is the source of
-    // truth for it, so this already falls out of the loop's deepEqual above.
+    // #3819: large now gets its own preload too (disables SQLite
+    // fsync-per-commit, not a refusal guard) — scripts/test-stage.js's
+    // PRELOAD_OF_TIER is the source of truth for it, so this already falls
+    // out of the loop's deepEqual above.
     assert.ok(tiers.testamentCommand('large').includes('./test/helpers/preload-large.js'));
   });
 

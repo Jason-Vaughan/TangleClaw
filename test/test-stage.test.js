@@ -116,11 +116,11 @@ describe('stages 3, 4 and 5: the ledger\'s tiers, guarded where the tier promise
       '--test', '--require', './test/helpers/preload-medium.js', `--test-timeout=${stage.GUARDED_TIMEOUT_MS}`,
       '--test-reporter=junit', '--test-reporter-destination=/tmp/j.xml', 'test/a.test.js'
     ]);
-    // #3819: large now also carries a --require, but it is tmpfs-TMPDIR
-    // routing (preload-large.js, from PRELOAD_OF_TIER), never a spawn/exec
-    // refusal — large has no GUARD_OF_TIER entry, so it still reads as
-    // unguarded everywhere that matters (the stage label below,
-    // scripts/audit-test-redundancy.js's own coverage-run timeout).
+    // #3819: large now also carries a --require, but it is SQLite
+    // fsync-per-commit disabling (preload-large.js, from PRELOAD_OF_TIER),
+    // never a spawn/exec refusal — large has no GUARD_OF_TIER entry, so it
+    // still reads as unguarded everywhere that matters (the stage label
+    // below, scripts/audit-test-redundancy.js's own coverage-run timeout).
     assert.deepEqual(stage.tierArgv('large', ['test/a.test.js', 'test/b.test.js'], '/tmp/j.xml'), [
       '--test', '--require', './test/helpers/preload-large.js', `--test-timeout=${stage.LARGE_TIMEOUT_MS}`,
       '--test-reporter=junit', '--test-reporter-destination=/tmp/j.xml', 'test/a.test.js', 'test/b.test.js'
@@ -486,7 +486,7 @@ describe('a real run on a fixture repository ends in the reconciliation', () => 
   fs.mkdirSync(path.join(root, 'test', 'helpers'), { recursive: true });
   // The guard shims load the repository's real guards, so the fixture's
   // `--require ./test/helpers/preload-<tier>.js` resolves from its own root.
-  // #3819: large now has one too (tmpfs-TMPDIR routing, not a refusal guard).
+  // #3819: large now has one too (disables SQLite fsync-per-commit, not a refusal guard).
   for (const tier of ['small', 'medium', 'large']) {
     fs.writeFileSync(path.join(root, 'test', 'helpers', `preload-${tier}.js`), `require(${JSON.stringify(path.join(REPO, 'test', 'helpers', `preload-${tier}.js`))});\n`);
   }

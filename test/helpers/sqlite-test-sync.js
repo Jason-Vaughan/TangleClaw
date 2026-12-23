@@ -8,10 +8,16 @@
  * `monad-1`'s overlayfs-backed `/tmp` at 300s (#3819, `A6819-REL-1`) — not disk
  * space, which two earlier (reverted) attempts at this car mistakenly chased.
  * Durability doesn't matter for a throwaway test database the process deletes
- * on exit; it matters a great deal for the real product, which this module
- * never touches — `lib/store.js`'s own `DatabaseSync` import is unaffected,
- * since this patches only the copy `node:sqlite` hands back to a process this
- * preload has already loaded into.
+ * on exit; it matters a great deal for the real product. The REAL product
+ * runtime is unaffected — this hook is installed only by the Medium/Large
+ * tiers' own test-process preloads, never by the server process a real
+ * deployment actually runs. But `lib/store.js`'s own `DatabaseSync` import,
+ * when its code runs INSIDE one of those test processes (which is the normal
+ * case: a test that calls `store.init()` does exactly this), is intentionally
+ * wrapped too — that is the actual target of this fix, not an accident to
+ * disclaim, since `lib/store.js#init()`'s `new DatabaseSync(_dbFile)` is
+ * precisely the call site whose default `fsync`-per-commit timed out tests
+ * on `monad-1` in the first place.
  *
  * Called explicitly by `preload-medium.js`/`preload-large.js` (not
  * auto-invoked on require), same convention as this suite's other tier
@@ -96,7 +102,11 @@ function installSqliteTestSync() {
   const originalLoad = Module._load;
   Module._load = function sqliteTestSyncLoad(request) {
     const mod = originalLoad.apply(this, arguments);
-    if (request === 'node:sqlite' || request === 'sqlite') return patchSqliteModule(mod);
+    // Only `node:sqlite` — the bare `'sqlite'` specifier is not this built-in
+    // at all (requiring it throws MODULE_NOT_FOUND unless some unrelated
+    // third-party package by that name is installed); treating it as an
+    // alias would silently hijack that package's own require instead.
+    if (request === 'node:sqlite') return patchSqliteModule(mod);
     return mod;
   };
 }
