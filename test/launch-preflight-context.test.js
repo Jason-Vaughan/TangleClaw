@@ -14,7 +14,7 @@
  * never dressed up as the first.
  */
 
-const { describe, it, beforeEach, after } = require('node:test');
+const { describe, it, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -60,7 +60,28 @@ beforeEach(() => {
   project = store.projects.create({ name: `p-${Math.random().toString(36).slice(2)}`, path: root, engine: 'claude' });
 });
 
+afterEach(() => {
+  // #3819: close and remove THIS test's own store/root immediately, even on
+  // assertion failure, rather than letting every test's directories pile up
+  // live, simultaneously open, until the single after() at the end of the
+  // file — up to 66 live store handles/directories across this file's own
+  // 33 tests, surfaced while investigating (and since abandoned in favor of
+  // disabling SQLite's fsync-per-commit, test/helpers/sqlite-test-sync.js)
+  // a tmpfs-capacity approach to #3819's monad-1 timeouts. The accumulation
+  // this fixes is real resource hygiene independent of that: it stands on
+  // its own regardless of which test-preload approach #3819 ultimately
+  // shipped with.
+  try { store.close(); } catch { /* already closed */ }
+  while (tmpDirs.length > 0) {
+    const dir = tmpDirs.pop();
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+});
+
 after(() => {
+  // Best-effort final sweep: afterEach above already drains tmpDirs after
+  // every test, so this only catches whatever a thrown/aborted test left
+  // behind before its own afterEach could run.
   try { store.close(); } catch { /* already closed */ }
   for (const dir of tmpDirs) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }

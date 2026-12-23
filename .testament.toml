@@ -572,6 +572,7 @@ files = [
   "test/soak-integrity.test.js",
   "test/soak-medusa-stub.test.js",
   "test/sprint-report-gate.test.js",
+  "test/sqlite-test-sync.test.js",
   "test/startup-control-codex.test.js",
   "test/startup-dialog-declarations.test.js",
   "test/startup-dialog-frames.test.js",
@@ -1062,5 +1063,5 @@ files = [
   "test/wrap-tc-owned-paths.test.js",
   "test/wrap-upstream-provenance.test.js",
 ]
-command = ["node", "--test", "--test-concurrency=1", "--test-timeout=1500000", "--test-reporter=junit", "--test-reporter-destination={junit}", "{files}"]
+command = ["node", "--test", "--test-concurrency=1", "--require", "./test/helpers/preload-large.js", "--test-timeout=1500000", "--test-reporter=junit", "--test-reporter-destination={junit}", "{files}"]
 one_file_per_process = true

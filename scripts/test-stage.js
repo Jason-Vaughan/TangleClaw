@@ -124,6 +124,20 @@ const GUARD_OF_TIER = Object.freeze({
   medium: './test/helpers/preload-medium.js'
 });
 
+// #3819: every tier's own `--require`, which is NOT the same set as
+// `GUARD_OF_TIER` above — `large`'s entry is a preload, never a refusal
+// guard. It carries no spawn/exec/socket check (large keeps its guard-free
+// shape, #2691), only disabling SQLite's fsync-per-commit
+// (`test/helpers/sqlite-test-sync.js`), so the same `monad-1`
+// overlayfs-/tmp timeout #3794 already fixed for one Medium test is routed
+// around for every Large file too, and for `stage soak` below (soak files
+// are the real-subprocess/I/O ones this fix is for). `tierArgv()` is the
+// only reader: the stage-5 label and `scripts/audit-test-redundancy.js`
+// both still key off `GUARD_OF_TIER` directly, which is deliberately
+// untouched here, so neither reads large as guarded or inherits a tier
+// timeout that was never meant for it.
+const PRELOAD_OF_TIER = Object.freeze({ ...GUARD_OF_TIER, large: './test/helpers/preload-large.js' });
+
 /** `--test-timeout` for each tier (#2691: every tier is now bounded, not just the guarded ones). */
 const TIMEOUT_OF_TIER = Object.freeze({
   small: GUARDED_TIMEOUT_MS,
@@ -346,7 +360,7 @@ function allArgv(junitPath, specPath = null) {
  */
 function tierArgv(tier, files, junitPath, specPath = null) {
   const argv = ['--test'];
-  if (GUARD_OF_TIER[tier]) argv.push('--require', GUARD_OF_TIER[tier]);
+  if (PRELOAD_OF_TIER[tier]) argv.push('--require', PRELOAD_OF_TIER[tier]);
   argv.push(`--test-timeout=${TIMEOUT_OF_TIER[tier]}`);
   argv.push('--test-reporter=junit', `--test-reporter-destination=${junitPath}`);
   if (specPath) argv.push('--test-reporter=spec', `--test-reporter-destination=${specPath}`);
@@ -688,7 +702,7 @@ function main(argv, io = {}) {
 }
 
 module.exports = {
-  STATIC_RING, GUARDED_TIMEOUT_MS, LARGE_TIMEOUT_MS, TIMEOUT_OF_TIER, TIER_OF_STAGE, GUARD_OF_TIER, DECLARED_SUITE, STAGES,
+  STATIC_RING, GUARDED_TIMEOUT_MS, LARGE_TIMEOUT_MS, TIMEOUT_OF_TIER, TIER_OF_STAGE, GUARD_OF_TIER, PRELOAD_OF_TIER, DECLARED_SUITE, STAGES,
   TESTAMENT_RUN_TIMEOUT_MS, SOAK_PATTERN,
   allArgv, tierArgv, syntaxCheck, trackedJs, staticSteps, runStatic, runSuite, parseArgs, main,
   testamentBypassReason, resolveTestamentBin, runTestament, offloadTier,

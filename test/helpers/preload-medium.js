@@ -14,6 +14,11 @@
  */
 
 const Module = require('node:module');
+const { installSqliteTestSync } = require('./sqlite-test-sync');
+
+// #3819: disable fsync-per-commit for this tier's temp SQLite databases —
+// see sqlite-test-sync.js for the full contract and why.
+installSqliteTestSync();
 
 /** The `child_process` functions that start a process. */
 const SPAWNERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'];

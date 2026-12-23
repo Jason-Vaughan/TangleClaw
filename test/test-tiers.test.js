@@ -511,7 +511,11 @@ describe('formatTestament: one files suite per tier, from the ledger', () => {
     }
     assert.ok(tiers.testamentCommand('small').includes('./test/helpers/preload-small.js'));
     assert.ok(tiers.testamentCommand('medium').includes('./test/helpers/preload-medium.js'));
-    assert.ok(!tiers.testamentCommand('large').includes('--require'));
+    // #3819: large now gets its own preload too (disables SQLite
+    // fsync-per-commit, not a refusal guard) — scripts/test-stage.js's
+    // PRELOAD_OF_TIER is the source of truth for it, so this already falls
+    // out of the loop's deepEqual above.
+    assert.ok(tiers.testamentCommand('large').includes('./test/helpers/preload-large.js'));
   });
 
   it('bounds a batch well above the per-test timeout of a guarded tier', () => {
