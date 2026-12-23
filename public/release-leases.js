@@ -29,7 +29,9 @@
     me: '/api/auth/me',
     policy: '/api/release-leases/policy',
     leases: '/api/release-leases',
-    revoke: (leaseId) => `/api/release-leases/${encodeURIComponent(String(leaseId))}/revoke`
+    revoke: (leaseId) => `/api/release-leases/${encodeURIComponent(String(leaseId))}/revoke`,
+    reviewerRoles: '/api/release-leases/reviewer-roles',
+    revokeReviewer: (projectId) => `/api/release-leases/reviewer-roles/${encodeURIComponent(String(projectId))}/revoke`
   });
 
   /**
@@ -51,6 +53,8 @@
     active: false,
     trustedBase: null,
     leases: [],
+    /** #3848: the Operator's PRR-A / PRR-B grants and whether both are in place. */
+    reviewerRoles: { grants: [], readiness: { ready: false, prrA: null, prrB: null } },
     notice: null,
     error: null,
     refreshTimer: null,
@@ -164,13 +168,18 @@
     state.loading = true;
     render();
     try {
-      const [policy, leases] = await Promise.all([readJson(ROUTES.policy), readJson(ROUTES.leases)]);
+      const [policy, leases, roles] = await Promise.all([readJson(ROUTES.policy), readJson(ROUTES.leases), readJson(ROUTES.reviewerRoles)]);
       if (!policy.ok) throw new Error(errorText(policy));
       if (!leases.ok) throw new Error(errorText(leases));
+      if (!roles.ok) throw new Error(errorText(roles));
       state.policy = policy.data.policy;
       state.active = policy.data.active === true;
       state.trustedBase = policy.data.trustedBase || null;
       state.leases = Array.isArray(leases.data.leases) ? leases.data.leases : [];
+      state.reviewerRoles = {
+        grants: Array.isArray(roles.data.grants) ? roles.data.grants : [],
+        readiness: roles.data.readiness || { ready: false, prrA: null, prrB: null }
+      };
       state.error = null;
     } catch (err) {
       state.error = err && err.message ? err.message : String(err);
@@ -201,11 +210,61 @@
           <span>Receipt: ${esc(p.ratificationReceipt || '—')}</span>
           <span>Enabled by: ${esc(p.enabledBy || '—')}${p.enabledAt ? ` at ${esc(p.enabledAt)}` : ''}</span>
         </div>
+        ${readinessHtml()}
         <div class="rl-row">
           <label>Ratified Rule #292 digest (hex)<input type="text" id="rlPolicyDigest" placeholder="sha256 of the ratified amendment" autocomplete="off"></label>
           <label>Ratification receipt (optional)<input type="text" id="rlPolicyReceipt" placeholder="where the Operator recorded ratification" autocomplete="off"></label>
           <button type="button" class="btn btn-primary" data-action="policy-enable">Enable policy</button>
           <button type="button" class="btn" data-action="policy-disable" ${state.policy && state.policy.policyEnabled ? '' : 'disabled'}>Disable policy</button>
+        </div>
+      </div>`;
+  }
+
+  /**
+   * The policy-enable precondition (#3848): both PRR roles granted. Said
+   * before the Enable button, so an Operator never enables a gate whose
+   * receipt legs nobody can yet sign.
+   * @returns {string}
+   */
+  function readinessHtml() {
+    const r = state.reviewerRoles.readiness || {};
+    const who = (g) => (g ? `<code>${esc(g.projectName || g.projectId)}</code>` : '<span class="rl-badge off">ungranted</span>');
+    return `
+      <div class="rl-row rl-notice ${r.ready ? 'ok' : 'error'}" data-rl="readiness" role="status" style="margin:4px 0;">
+        <span>${r.ready ? 'Precondition met:' : 'Precondition NOT met — grant both PRR roles before enabling the policy:'}</span>
+        <span>PRR-A ${who(r.prrA)}</span>
+        <span>PRR-B ${who(r.prrB)}</span>
+      </div>`;
+  }
+
+  /**
+   * The reviewer-role grants card (#3848): who holds PRR-A and PRR-B by the
+   * Operator's grant, a grant form, and a 1-click revoke per holder. A project
+   * name never confers a role; only these grants and an architect coordinator
+   * role do, and never both on one project.
+   * @returns {string}
+   */
+  function reviewerRolesHtml() {
+    const r = state.reviewerRoles.readiness || {};
+    const row = (role, g) => `
+      <tr data-reviewer-role="${esc(role)}">
+        <td><code>${esc(role)}</code></td>
+        <td>${g ? esc(g.projectName || g.projectId) : '<span class="rl-badge off">ungranted</span>'}</td>
+        <td>${g ? `${esc(g.createdByActor || g.createdBy)} at ${esc(g.createdAt)}${g.note ? ` — ${esc(g.note)}` : ''}` : '—'}</td>
+        <td>${g ? `<button type="button" class="btn" data-action="role-revoke" data-project-id="${esc(g.projectId)}" data-role="${esc(role)}">Revoke ${esc(role)}</button>` : ''}</td>
+      </tr>`;
+    return `
+      <div class="rl-card" data-rl="reviewer-roles">
+        <div class="rl-row"><strong>Release reviewer roles</strong> <span style="font-size:12px;">(#3848 — Operator grants only; a project name never confers a role; never on an Architect project)</span></div>
+        <div class="rl-table-wrap"><table aria-label="Release reviewer roles">
+          <thead><tr><th>Role</th><th>Holder</th><th>Granted</th><th></th></tr></thead>
+          <tbody>${row('prr-a', r.prrA)}${row('prr-b', r.prrB)}</tbody>
+        </table></div>
+        <div class="rl-row">
+          <label>Project name<input type="text" id="rlRoleProject" placeholder="e.g. TC-Lane-PRR-A" autocomplete="off"></label>
+          <label>Role<select id="rlRoleKind"><option value="prr-a">prr-a</option><option value="prr-b">prr-b</option></select></label>
+          <label>Note (optional)<input type="text" id="rlRoleNote" placeholder="why this project reviews" autocomplete="off"></label>
+          <button type="button" class="btn btn-primary" data-action="role-grant">Grant role</button>
         </div>
       </div>`;
   }
@@ -280,6 +339,7 @@
       </h3>
       ${notice}
       ${policyHtml()}
+      ${reviewerRolesHtml()}
       ${mintHtml()}
       ${leasesHtml()}`;
   }
@@ -367,6 +427,18 @@
     if (action === 'revoke') {
       const leaseId = button.getAttribute('data-lease-id');
       write(ROUTES.revoke(leaseId), 'POST', { reason: 'revoked from the dashboard' }, `Lease ${leaseId} revoked.`);
+      return;
+    }
+    if (action === 'role-grant') {
+      const role = val('rlRoleKind') || 'prr-a';
+      write(ROUTES.reviewerRoles, 'POST', { projectName: val('rlRoleProject'), role, note: val('rlRoleNote') || undefined },
+        `Reviewer role ${role} granted.`);
+      return;
+    }
+    if (action === 'role-revoke') {
+      const projectId = button.getAttribute('data-project-id');
+      const role = button.getAttribute('data-role');
+      write(ROUTES.revokeReviewer(projectId), 'POST', { reason: 'revoked from the dashboard' }, `Reviewer role ${role} revoked.`);
     }
   }
 
