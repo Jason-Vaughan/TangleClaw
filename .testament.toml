@@ -589,6 +589,7 @@ files = [
   "test/projects-dir-upgrade.test.js",
   "test/recovery-default.test.js",
   "test/release-recommendation.test.js",
+  "test/release-reviewer-roles.test.js",
   "test/remote-ca-plan-route.test.js",
   "test/reset-admin-store.test.js",
   "test/resource-leases.test.js",
