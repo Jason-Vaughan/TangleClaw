@@ -15,6 +15,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const tmux = require('../lib/tmux');
 const projectConfig = require('../lib/project-config');
 const helpIndex = require('../lib/help-index');
 const helpRoutes = require('../lib/routes/help');
@@ -43,8 +44,15 @@ describe('the read-only help routes (#3485 Part A)', () => {
   let bAlpha;
   let bBeta;
   let op;
+  let realReadSessionEnv;
 
   before(async () => {
+    // Every request carrying a launch id makes the server ask tmux whether it
+    // is the live Advisor's (advisor.isAdvisorRequest). That probe is a
+    // subprocess, which this Medium file never starts: answer "no Advisor"
+    // in-process, as test/bridge-principal.test.js does.
+    realReadSessionEnv = tmux.readSessionEnv;
+    tmux.readSessionEnv = () => ({ value: null, answered: true, cause: null });
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-help-routes-'));
     store._setBasePath(tmpDir);
     store.init();
@@ -71,6 +79,7 @@ describe('the read-only help routes (#3485 Part A)', () => {
     await new Promise((resolve) => server.close(resolve));
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    tmux.readSessionEnv = realReadSessionEnv;
   });
 
   const get = (url, headers) => sendAs(server, 'GET', url, undefined, headers);

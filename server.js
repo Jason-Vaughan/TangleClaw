@@ -13422,12 +13422,26 @@ function _v6KbContext(query) {
   return ctx;
 }
 
-// #3485 Part A (A690-LA-W2A-1): the canonical kb/* routes admit the same
-// callers as their /api/v6/help/* alias — the operator, the Project Master
-// and a launch-bound active session — through one gate, `helpRoutes.helpReadCaller`.
+/**
+ * The caller gate of the knowledge-base reads (#3485 Part A, A690-LA-W2A-1):
+ * the canonical kb/* routes admit the same callers as their /api/v6/help/*
+ * alias — the operator, the Project Master and a launch-bound active
+ * session — through ONE implementation, `lib/routes/help.js#helpReadCaller`.
+ * This bare name exists so the route-security scan
+ * (test/v6-master-release-qualification.test.js) reads the guard as the
+ * handler's first statement, exactly as it reads `operatorProjectCaller`.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {string} action - Completes a refusal sentence
+ * @returns {object|null} The caller's access, or null once a refusal was written
+ */
+function helpReadCaller(req, res, action) {
+  return helpRoutes.helpReadCaller(req, res, action);
+}
+
 route('GET', '/api/v6/kb/search', (req, res, _params) => {
   const query = parseQuery(reqUrl(req).search);
-  if (!helpRoutes.helpReadCaller(req, res, 'search the knowledge base')) return;
+  if (!helpReadCaller(req, res, 'search the knowledge base')) return;
   const kb = _v6GetKnowledgeBase();
   if (!kb) return errorResponse(res, 503, 'The knowledge base could not be built from docs/manual-manifest.json', 'KB_UNAVAILABLE');
   _v6Respond(res, f1Kb.search(kb, (query && query.q) || '', _v6KbContext(query)));
@@ -13435,7 +13449,7 @@ route('GET', '/api/v6/kb/search', (req, res, _params) => {
 
 route('GET', '/api/v6/kb/contextual-help', (req, res, _params) => {
   const query = parseQuery(reqUrl(req).search);
-  if (!helpRoutes.helpReadCaller(req, res, 'read contextual help')) return;
+  if (!helpReadCaller(req, res, 'read contextual help')) return;
   const kb = _v6GetKnowledgeBase();
   if (!kb) return errorResponse(res, 503, 'The knowledge base could not be built from docs/manual-manifest.json', 'KB_UNAVAILABLE');
   _v6Respond(res, f1Kb.contextualHelp(kb, (query && query.surface) || '', _v6KbContext(query)));
