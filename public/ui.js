@@ -9886,16 +9886,17 @@ function setMasterStatus(status, text, showRetry) {
 }
 
 /**
- * Hide the docked v6 project header while Admin Fleet or Advisor is open
- * (#3425). A chat re-render docks a fresh header; {@link dockChatHeader}
- * repeats this from the panels' `open` class. Outside the v6 shell the
- * dashboard bar is left alone.
+ * Hide or show the docked v6 project header after Admin Fleet or Advisor
+ * opens or closes (#3425), by the shell's own rule, so closing a drawer on a
+ * tab that hides the chat keeps the header hidden (#3843). Call it after the
+ * panel's `open` class changes: the rule reads that class. Outside the v6
+ * shell the dashboard bar is left alone.
  * @returns {void}
  */
 function syncV6DockedChatHeader() {
   if (!document.body || !document.body.classList || !document.body.classList.contains('v6-shell-active')) return;
   const docked = document.querySelector('.dash-bar .v6-chat-header');
-  if (docked) docked.hidden = Boolean(state.masterOpen || state.advisorOpen);
+  if (docked) docked.hidden = tcV6DockedChatHeaderHidden(document);
 }
 
 /**

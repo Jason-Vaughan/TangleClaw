@@ -9083,6 +9083,26 @@
   let dashStatsHome = null;
 
   /**
+   * Whether the chat header docked in the top bar is hidden: Admin Fleet or
+   * Advisor is open over the chat (#3425), or the workspace tab hides the
+   * chat (#3086). The one rule every place that sets the header's `hidden`
+   * asks (#3843), so closing a drawer on another tab, or redrawing the chat
+   * under an open drawer, cannot bring the header back. Read from the page
+   * itself: the panels' `open` class, and `#v6ShellDetail`, the chat's own
+   * region, which each tab shows or hides.
+   * @param {Document} doc
+   * @returns {boolean}
+   */
+  function dockedChatHeaderHidden(doc) {
+    const drawerOpen = ['masterPanel', 'advisorPanel'].some((id) => {
+      const panel = doc.getElementById(id);
+      return Boolean(panel && panel.classList && panel.classList.contains('open'));
+    });
+    const chat = doc.getElementById('v6ShellDetail');
+    return drawerOpen || Boolean(chat && chat.hidden);
+  }
+
+  /**
    * Put the chat's header into the dashboard's top bar, before its actions
    * (Ruling A764), so the v6 chat has one bar, not two. A header docked
    * earlier gives way to the one the shell just drew; leaving the shell, or
@@ -9103,16 +9123,9 @@
     const focus = doc.activeElement;
     if (actions && actions.parentNode === bar) bar.insertBefore(drawn, actions);
     else bar.appendChild(drawn);
-    // #3425: a re-render draws a fresh header. Keep it hidden while Admin
-    // Fleet or Advisor is open, or the docked project name sits above that
-    // drawer again. Closing the drawer clears `open`, so the next dock shows it.
-    const masterPanel = doc.getElementById('masterPanel');
-    const advisorPanel = doc.getElementById('advisorPanel');
-    const drawerOpen = Boolean(
-      (masterPanel && masterPanel.classList && masterPanel.classList.contains('open'))
-      || (advisorPanel && advisorPanel.classList && advisorPanel.classList.contains('open'))
-    );
-    drawn.hidden = drawerOpen;
+    // A re-render draws a fresh, shown header; it must not outrank an open
+    // drawer or the chosen tab.
+    drawn.hidden = dockedChatHeaderHidden(doc);
     if (focus && focus.id && typeof drawn.contains === 'function' && drawn.contains(focus) && typeof focus.focus === 'function') focus.focus();
   }
 
@@ -13595,13 +13608,14 @@
     /**
      * Hide the chat's header docked in the top bar (A764) while the mode
      * hides the chat, so its Start, delegate and rename buttons never act on
-     * a chat the operator cannot see (#3086); show it again on Chat.
+     * a chat the operator cannot see (#3086); show it again on Chat, unless
+     * a drawer still covers it ({@link dockedChatHeaderHidden}).
      */
     function syncDockedHeader() {
       if (typeof doc.querySelector !== 'function') return;
       const bar = doc.querySelector('.dash-bar');
       const header = bar && typeof bar.querySelector === 'function' ? bar.querySelector('.v6-chat-header') : null;
-      if (header) header.hidden = !workspaceVisibility(workspaceMode, Boolean(detail && detail.kind === 'conversation')).detail;
+      if (header) header.hidden = dockedChatHeaderHidden(doc);
     }
 
     /**
@@ -18412,6 +18426,7 @@
   global.tcV6WhatIfMarkup = whatIfMarkup;
   global.tcV6ViewToggleLabel = viewToggleLabel;
   global.tcV6TuckAdminControls = tuckAdminControls;
+  global.tcV6DockedChatHeaderHidden = dockedChatHeaderHidden;
   global.tcV6PickAttestation = pickAttestation;
   global.tcV6ResolveRouteProject = resolveRouteProject;
   global.tcV6ResolveDelegateProject = resolveDelegateProject;

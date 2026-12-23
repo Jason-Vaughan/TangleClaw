@@ -6748,6 +6748,14 @@ p.v6-history-secret {
   border: 0;
   background: transparent;
 }
+/* #3843: `display: flex` above outranks the browser's own rule for `[hidden]`,
+   which left the header's buttons on screen over a tab or drawer that hides
+   the chat. `visibility`, not `display: none`: it takes the buttons off the
+   screen, out of the tab order and away from clicks, but keeps the header's
+   room, so the top bar does not shrink and move everything below it (#3834). */
+.dash-bar .v6-chat-header[hidden] {
+  visibility: hidden;
+}
 /* The docked header sits outside #v6ShellRoot, so the shell's tokens and
    the chat's one-line telemetry pills (#3063) are restated for it. */
 .dash-bar .v6-chat-header {
