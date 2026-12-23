@@ -14,11 +14,6 @@ const os = require('node:os');
 const path = require('node:path');
 const folderTrust = require('../lib/folder-trust');
 const startupDialog = require('../lib/startup-dialog');
-const projects = require('../lib/projects');
-const store = require('../lib/store');
-const { setLevel } = require('../lib/logger');
-
-setLevel('error');
 
 let home;
 let project;
@@ -595,98 +590,6 @@ describe('ensureFolderTrust', () => {
     }
     fs.writeFileSync(path.join(home, '.claude.json'), '{}');
     assert.equal(folderTrust.ensureFolderTrust('claude', project, deps()).written, true);
-  });
-});
-
-describe('turning acceptFolderTrust on seeds the engine\'s store at save time (#3741)', () => {
-  let base;
-  let prevBase;
-  let savedEnv;
-  const claude = () => path.join(home, '.claude.json');
-  const codex = () => path.join(home, 'config.toml');
-  const events = () => store.activity.query({ eventType: 'project.folder_trust_preseeded' });
-
-  beforeEach(() => {
-    prevBase = store._getBasePath();
-    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-folder-trust-save-')));
-    store.close();
-    store._setBasePath(base);
-    store.init();
-    const config = store.config.load();
-    config.projectsDir = path.join(base, 'projects');
-    fs.mkdirSync(config.projectsDir);
-    store.config.save(config);
-    savedEnv = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME };
-    process.env.CLAUDE_CONFIG_DIR = home;
-    process.env.CODEX_HOME = home;
-    fs.writeFileSync(claude(), '{"theme":"dark"}');
-    fs.writeFileSync(codex(), 'model = "x"\n');
-  });
-
-  afterEach(() => {
-    for (const [key, value] of Object.entries(savedEnv)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    store.close();
-    store._setBasePath(prevBase);
-    fs.rmSync(base, { recursive: true, force: true });
-  });
-
-  /** A project of `engine` that has not opted in. @returns {object} */
-  function make(engine) {
-    const { project: made, errors } = projects.createProject({ name: 'seat', engine });
-    assert.ok(made, errors.join('; '));
-    const row = store.projects.get(made.id);
-    store.projectConfig.save(row.path, { ...store.projectConfig.load(row.path), acceptFolderTrust: false });
-    return row;
-  }
-
-  it('writes the entry before any launch, once, and records the write', async () => {
-    const row = make('claude');
-    const first = await projects.updateProject('seat', { acceptFolderTrust: true });
-    assert.deepEqual(first.errors, []);
-    const wrote = fs.readFileSync(claude(), 'utf8');
-    assert.deepEqual(JSON.parse(wrote), { theme: 'dark', projects: { [fs.realpathSync(row.path)]: { hasTrustDialogAccepted: true } } });
-    assert.equal(events().length, 1);
-    await projects.updateProject('seat', { acceptFolderTrust: true });
-    assert.equal(fs.readFileSync(claude(), 'utf8'), wrote, 'a second save changes nothing');
-    assert.equal(events().length, 1);
-  });
-
-  it('writes nothing when the option is turned off, or when another setting is saved', async () => {
-    make('claude');
-    const before = fs.readFileSync(claude(), 'utf8');
-    await projects.updateProject('seat', { acceptFolderTrust: false });
-    await projects.updateProject('seat', { medusaEnabled: true });
-    assert.equal(fs.readFileSync(claude(), 'utf8'), before);
-  });
-
-  it('never overrides a folder the operator marked untrusted', async () => {
-    const row = make('claude');
-    const denied = JSON.stringify({ projects: { [fs.realpathSync(row.path)]: { hasTrustDialogAccepted: false } } });
-    fs.writeFileSync(claude(), denied);
-    const out = await projects.updateProject('seat', { acceptFolderTrust: true });
-    assert.deepEqual(out.errors, []);
-    assert.equal(fs.readFileSync(claude(), 'utf8'), denied);
-  });
-
-  it('seeds the engine the same save switches the project to, not the one it leaves', async () => {
-    const row = make('claude');
-    const before = fs.readFileSync(claude(), 'utf8');
-    const out = await projects.updateProject('seat', { engine: 'codex', acceptFolderTrust: true });
-    assert.deepEqual(out.errors, []);
-    assert.match(fs.readFileSync(codex(), 'utf8'), new RegExp(`\\[projects\\."${fs.realpathSync(row.path)}"\\]\\ntrust_level = "trusted"`));
-    assert.equal(fs.readFileSync(claude(), 'utf8'), before);
-  });
-
-  it('saves the option even when the engine\'s store cannot be written', async () => {
-    const row = make('claude');
-    fs.writeFileSync(claude(), 'not json');
-    const out = await projects.updateProject('seat', { acceptFolderTrust: true });
-    assert.deepEqual(out.errors, []);
-    assert.equal(store.projectConfig.load(row.path).acceptFolderTrust, true);
-    assert.equal(fs.readFileSync(claude(), 'utf8'), 'not json');
   });
 });
 
