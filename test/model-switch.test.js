@@ -3035,6 +3035,222 @@ describe('assessTakeoverEligibility (#3514)', () => {
     });
   });
 
+  // #3845: a launch stuck at an engine startup dialog is waiting on a person,
+  // not working, so the fresh-working veto must not hold its lane.
+  describe('a starting launch held at a confirmed startup dialog (#3845)', () => {
+    const heldFor = (forMs, { activity = 'not-at-rest', code = 'trust_required', state = 'starting', ageMs = 5 * 1000, extra = {} } = {}) => ev({
+      readinessState: state, notReadySince: iso(forMs), receipt: stale(forMs),
+      observation: obs(activity, ageMs, forMs, { reason: 'startup-dialog', startupDialogCode: code, ...extra })
+    });
+
+    it('is eligible at exactly 300s, not one second before', () => {
+      const at = modelSwitch.assessTakeoverEligibility(heldFor(S));
+      assert.equal(at.eligible, true, at.reasons.join('; '));
+      assert.equal(at.path, 'startup-not-ready');
+      assert.match(at.reasons[0], /for 300s, held at a startup dialog \(trust_required\)/);
+      const under = modelSwitch.assessTakeoverEligibility(heldFor(S - 1000));
+      assert.equal(under.eligible, false);
+      assert.match(under.reasons.join(' '), /under 300s/);
+    });
+
+    it('covers every dialog the classifier declares, by code', () => {
+      assert.equal(modelSwitch.assessTakeoverEligibility(heldFor(S, { code: 'bypass_permissions_confirm' })).path, 'startup-not-ready');
+    });
+
+    it('busy is still vetoed, even if the observation names a dialog', () => {
+      const r = modelSwitch.assessTakeoverEligibility(heldFor(60 * MIN, { activity: 'busy' }));
+      assert.equal(r.eligible, false);
+      assert.match(r.reasons.join(' '), /working \(busy/);
+    });
+
+    it('not-at-rest without a confirmed dialog is still vetoed, whatever its reason says', () => {
+      for (const code of [null, '', true]) {
+        const r = modelSwitch.assessTakeoverEligibility(heldFor(60 * MIN, { code }));
+        assert.equal(r.eligible, false, String(code));
+        assert.match(r.reasons.join(' '), /working \(not-at-rest/);
+      }
+    });
+
+    it('any readiness but starting is still vetoed', () => {
+      for (const state of ['ready', 'needs-attention']) {
+        const r = modelSwitch.assessTakeoverEligibility(heldFor(60 * MIN, { state }));
+        assert.equal(r.eligible, false, state);
+        assert.match(r.reasons.join(' '), /working \(not-at-rest/, state);
+      }
+    });
+
+    /** An un-attested launch whose unready window passed `forMs` ago, still at the dialog. */
+    const unreadyFor = (forMs, over = {}) => ({
+      ...heldFor(forMs, { state: 'needs-attention' }), readinessBlocker: 'unready', readyAt: null, notReadyBasis: 'unready-at', ...over
+    });
+
+    it('needs-attention/unready is eligible at exactly 300s past unreadyAt, not one second before', () => {
+      const at = modelSwitch.assessTakeoverEligibility(unreadyFor(S));
+      assert.equal(at.eligible, true, at.reasons.join('; '));
+      assert.equal(at.path, 'startup-not-ready');
+      assert.match(at.reasons[0], /needs-attention\) for 300s, held at a startup dialog/);
+      const under = modelSwitch.assessTakeoverEligibility(unreadyFor(S - 1000));
+      assert.equal(under.eligible, false);
+      assert.match(under.reasons.join(' '), /under 300s/);
+    });
+
+    it('unready is still vetoed while busy, or with no confirmed dialog', () => {
+      const base = unreadyFor(60 * MIN);
+      for (const change of [{ activity: 'busy' }, { startupDialogCode: null }]) {
+        const r = modelSwitch.assessTakeoverEligibility({ ...base, observation: { ...base.observation, ...change } });
+        assert.equal(r.eligible, false, JSON.stringify(change));
+        assert.match(r.reasons.join(' '), /observation is working/);
+      }
+    });
+
+    it('needs-attention for any other blocker stays vetoed at a dialog', () => {
+      for (const readinessBlocker of ['recovery-required', 'model-unverified', 'launch-frozen', 'missing-launch-sequence', 'handoff-damaged', null]) {
+        const r = modelSwitch.assessTakeoverEligibility(unreadyFor(60 * MIN, { readinessBlocker }));
+        assert.equal(r.eligible, false, String(readinessBlocker));
+        assert.match(r.reasons.join(' '), /working \(not-at-rest/, String(readinessBlocker));
+      }
+    });
+
+    it('a launch that was READY, or whose readyAt is not stated, stays vetoed even when unready', () => {
+      for (const readyAt of [iso(90 * MIN), undefined]) {
+        const r = modelSwitch.assessTakeoverEligibility(unreadyFor(60 * MIN, { readyAt }));
+        assert.equal(r.eligible, false, String(readyAt));
+        assert.match(r.reasons.join(' '), /working \(not-at-rest/);
+      }
+    });
+
+    it('the stored launchBlocker never lifts the veto', () => {
+      const evidence = heldFor(60 * MIN, { code: null });
+      evidence.launchBlocker = { code: 'trust_required' };
+      evidence.observation.launchBlocker = { code: 'trust_required' };
+      assert.equal(modelSwitch.assessTakeoverEligibility(evidence).eligible, false);
+    });
+
+    it('a starting launch with no persisted onset does not qualify through the dialog', () => {
+      const evidence = { ...heldFor(60 * MIN), notReadySince: null, notReadyBasis: 'regressed-without-onset' };
+      assert.equal(modelSwitch.assessTakeoverEligibility(evidence).eligible, false);
+    });
+  });
+
+  // The whole path #3845 broke on: a pane capture, through the real observer,
+  // assessment, classifier and evidence gathering, to the verdict.
+  describe('pane capture to verdict, with the real observer and evidence (#3845)', () => {
+    const { createObserver } = require('../lib/activity-observer');
+    const launchSequence = require('../lib/launch-sequence');
+    let dir;
+    let project;
+    let session;
+
+    before(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-takeover-dialog-'));
+      store._setBasePath(dir);
+      store.init();
+      const projectPath = path.join(dir, 'lane');
+      fs.mkdirSync(projectPath);
+      project = store.projects.create({ name: 'takeover-dialog-lane', path: projectPath, engine: 'claude' });
+      const launch = launchSequence.buildSnapshot({
+        launchId: launchSequence.mintLaunchId(), project, engineProfile: store.engines.get('claude'),
+        applicability: { applicable: true, reason: null }, rules: [],
+        rendered: Object.fromEntries(store.LAUNCH_STEP_IDS.map((id) => [id, id])),
+        preflight: { verdict: 'ok', reason: 'nothing was left behind', requiresRecovery: false, requiresReconciliation: false, worktreeDirty: false, evaluationFailed: false, evaluationMissing: false }
+      });
+      session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'takeover-dialog', launchSequence: launch });
+    });
+    after(() => {
+      store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const FULL = [' Trust this folder?', ' /tmp/lane', ' Files here can run code without asking. Learn more', ' ❯ No, exit', '   Yes, I trust this folder'];
+
+    /** Judge the lane `forMs` after its launch began, with this frame on its pane. */
+    async function judge(lines, forMs) {
+      const createdAt = Date.parse(`${store.launchSequences.getBySession(session.id).createdAt.replace(' ', 'T')}Z`);
+      const clock = { t: createdAt + forMs - 20000 };
+      const observer = createObserver({
+        listSessions: () => [session], now: () => clock.t, checkRuleReceipts: async () => {},
+        capture: async () => ({ lines, cursor: null })
+      });
+      for (let k = 0; k < 3; k++) { await observer.tick(); if (k < 2) clock.t += 10000; }
+      const evidence = modelSwitch.gatherTakeoverEvidence(project, session, { observer, nowMs: clock.t });
+      return { evidence, verdict: modelSwitch.assessTakeoverEligibility(evidence) };
+    }
+
+    it('Claude\'s folder-trust dialog is takeover-eligible at 300s while starting', async () => {
+      const { evidence, verdict } = await judge(FULL, S);
+      assert.equal(evidence.readinessState, 'starting');
+      assert.equal(evidence.observation.activity, 'not-at-rest');
+      assert.equal(evidence.observation.reason, 'startup-dialog');
+      assert.equal(evidence.observation.startupDialogCode, 'trust_required');
+      assert.equal(verdict.eligible, true, verdict.reasons.join('; '));
+      assert.equal(verdict.path, 'startup-not-ready');
+    });
+
+    it('the same dialog one second earlier is refused', async () => {
+      const { verdict } = await judge(FULL, S - 1000);
+      assert.equal(verdict.eligible, false);
+    });
+
+    it('a partial frame is refused however long the launch has been starting', async () => {
+      const { evidence, verdict } = await judge(FULL.slice(0, 4), 60 * MIN);
+      assert.equal(evidence.observation.activity, 'not-at-rest');
+      assert.equal(evidence.observation.startupDialogCode, null);
+      assert.equal(verdict.eligible, false);
+      assert.match(verdict.reasons.join(' '), /working \(not-at-rest/);
+    });
+
+    /** Run `fn` with the launch's row changed, then put the row back. */
+    async function withRow(changes, fn) {
+      const db = store.getDb();
+      const { id } = store.launchSequences.getBySession(session.id);
+      const cols = Object.keys(changes);
+      const before = db.prepare(`SELECT ${cols.join(', ')} FROM launch_sequences WHERE id = ?`).get(id);
+      const write = (row) => db.prepare(`UPDATE launch_sequences SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => row[c]), id);
+      write(changes);
+      try { return await fn(); } finally { write(before); }
+    }
+    /** A SQLite timestamp `ms` after the launch began. */
+    const afterLaunch = (ms) => {
+      const createdAt = Date.parse(`${store.launchSequences.getBySession(session.id).createdAt.replace(' ', 'T')}Z`);
+      return new Date(createdAt + ms).toISOString().replace('T', ' ').slice(0, 19);
+    };
+
+    it('once the unready window passes, the dialog is eligible again 300s past unreadyAt, not one second before', async () => {
+      await withRow({ unready_at: afterLaunch(10 * MIN) }, async () => {
+        const at = await judge(FULL, 10 * MIN + S);
+        assert.equal(at.evidence.readinessState, 'needs-attention');
+        assert.equal(at.evidence.readinessBlocker, 'unready');
+        assert.equal(at.evidence.readyAt, null);
+        assert.equal(at.evidence.notReadyBasis, 'unready-at');
+        assert.equal(at.verdict.eligible, true, at.verdict.reasons.join('; '));
+        assert.equal(at.verdict.path, 'startup-not-ready');
+        assert.equal((await judge(FULL, 10 * MIN + S - 1000)).verdict.eligible, false);
+      });
+    });
+
+    it('a launch held for recovery stays vetoed at the dialog, even past its unready window', async () => {
+      // The hold takes effect at the task step; before it, the launch reads as any other.
+      const cursor = store.LAUNCH_STEP_IDS.indexOf('task');
+      await withRow({ recovery: 'required', cursor, unready_at: afterLaunch(10 * MIN) }, async () => {
+        const { evidence, verdict } = await judge(FULL, 60 * MIN);
+        assert.equal(evidence.readinessBlocker, 'recovery-required');
+        assert.equal(evidence.observation.startupDialogCode, 'trust_required');
+        assert.equal(verdict.eligible, false);
+        assert.match(verdict.reasons.join(' '), /working \(not-at-rest/);
+      });
+    });
+
+    it('a lane that was READY stays vetoed with the dialog on its pane, even past its unready window', async () => {
+      await withRow({ ready_at: afterLaunch(1 * MIN), unready_at: afterLaunch(10 * MIN) }, async () => {
+        const { evidence, verdict } = await judge(FULL, 60 * MIN);
+        assert.ok(evidence.readyAt, 'the evidence carries when it was READY');
+        assert.equal(evidence.observation.startupDialogCode, 'trust_required');
+        assert.equal(verdict.eligible, false);
+        assert.match(verdict.reasons.join(' '), /working \(not-at-rest/);
+      });
+    });
+  });
+
   it('reads SQLite datetime("now") timestamps as UTC, whatever the host timezone', () => {
     const sqlite = new Date(NOW - S).toISOString().replace('T', ' ').slice(0, 19);
     const r = modelSwitch.assessTakeoverEligibility(ev({ readinessState: 'starting', notReadySince: sqlite, receipt: { current: false, staleSince: sqlite } }));
