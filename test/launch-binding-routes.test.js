@@ -155,6 +155,7 @@ describe('launch-binding guard: every mutating route is guarded or listed (#2233
 // is a decision about what that shape may authorize. It is made here, in
 // review, and not by registering a route.
 const SIGNED_IN_OPERATOR = Object.freeze([
+  'DELETE /api/release-leases/:leaseId',
   'DELETE /api/session-rules/:id',
   'POST /api/caddy-drift/resolve',
   'POST /api/control/assignments/:id/close',
@@ -166,6 +167,12 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   'POST /api/merge-queue/:id/clear-halt',
   'POST /api/merge-queue/entries/:id/operator-gate',
   'POST /api/merge-queue/entries/:id/settle-landing',
+  // #3831: minting, revoking and enabling Operator-minted release leases
+  // grants a project the authority to approve a release cut — reviewed the
+  // same way any other authority-granting route here is. The DELETE and PUT
+  // spellings sit in their alphabetical places below.
+  'POST /api/release-leases',
+  'POST /api/release-leases/:leaseId/revoke',
   'POST /api/rules/global/reset',
   // #3366: rotates the TangleClaw service token — GET /api/service-token
   // is a non-mutating route and sits outside this list by construction
@@ -191,6 +198,7 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   'PUT /api/launch/isolation-overrides/install',
   'PUT /api/launch/isolation-overrides/projects/:id',
   'PUT /api/learnings/:id/tier',
+  'PUT /api/release-leases/policy',
   'PUT /api/rules/global',
   'PUT /api/session-rules/:id',
   'PUT /api/session-rules/:id/status',
