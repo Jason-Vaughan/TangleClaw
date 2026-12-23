@@ -4245,18 +4245,26 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     }
   });
 
-  for (const [name, arrange] of Object.entries({
-    'the receipt is unknown': () => {},
-    'the receipt check throws': () => receiptFrom(() => { throw new Error('verify'); }),
-    'the receipt check rejects': () => receiptFrom(async () => { throw new Error('verify'); }),
-    'there is no receipt': () => receiptFrom(async () => null),
-    'the receipt is malformed': () => receiptFrom(async () => ({ outcome: true })),
-    'a transport that cannot prove acceptance claims it': () => receiptFrom(async () => ({ outcome: 'accepted' }), 'negative'),
-    'the injection throws': () => {
+  for (const [name, [cause, arrange]] of Object.entries({
+    'the receipt is unknown': ['negative-receipt-transport', () => {}],
+    'the receipt is unknown and its reason reads like a failure': ['negative-receipt-transport',
+      () => receiptFrom(async () => ({ outcome: 'unknown', reason: 'the receipt check failed: verify-error' }), 'negative')],
+    'the receipt check throws': ['verify-error', () => receiptFrom(() => { throw new Error('verify'); })],
+    'the receipt check rejects on a transport with negative receipts': ['verify-error',
+      () => receiptFrom(async () => { throw new Error('verify'); }, 'negative')],
+    'the second look throws after the first proved nothing landed': ['verify-error', () => {
+      let looks = 0;
+      receiptFrom(async () => { if (looks++) throw new Error('verify'); return { outcome: 'not-accepted' }; }, 'negative');
+    }],
+    'there is no receipt': ['verify-error', () => receiptFrom(async () => null, 'negative')],
+    'the receipt is malformed': ['verify-error', () => receiptFrom(async () => ({ outcome: true }), 'negative')],
+    'a transport that cannot prove acceptance claims it': ['verify-error', () => receiptFrom(async () => ({ outcome: 'accepted' }), 'negative')],
+    'a transport that can prove acceptance does not': ['verify-error', () => receiptFrom(async () => ({ outcome: 'unknown' }))],
+    'the injection throws': ['inject-error', () => {
       const inject = wake._internal.injectCommand;
       wake._internal.injectCommand = (...args) => { inject(...args); throw new Error('half-way'); };
-    },
-    'the injection fails without saying why': (w) => { w.injectResult = { ok: false, error: 'tmux send-keys failed' }; }
+    }],
+    'the injection fails without saying why': ['inject-error', (w) => { w.injectResult = { ok: false, error: 'tmux send-keys failed' }; }]
   })) {
     it(`stays claimed, is reported once and is never typed again when ${name}`, async () => {
       const w = codexWorld({ unread: 0, threads: [root(OLD)] });
@@ -4266,9 +4274,60 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
       assert.equal(w.injected.length, 1);
       assert.equal(edges(w)[0].state, 'pending');
       assert.ok(edges(w)[0].attempted_at);
-      assert.deepEqual(reports(w).map((r) => r.detail.decisionId), [id]);
+      assert.deepEqual(reports(w).map((r) => [r.detail.decisionId, r.detail.cause]), [[id, cause]]);
     });
   }
+
+  it('an attempt that never recorded an outcome is reported as a silent claim, and a later answer does not relabel it', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+    const id = answeredDecision(w);
+    const ask = (at) => ledger.nextAnsweredDecision({ id: w.session.id, launchId: w.launchId }, at);
+    ask(w.clock);
+    ledger.claimDecisionResume(id, w.clock);
+    ask(w.clock + 60 * 1000);
+    ledger.settleDecisionResume(id, { outcome: 'unknown', cause: 'negative-receipt-transport' }, w.clock + 61 * 1000);
+    assert.deepEqual(reports(w).map((r) => r.detail.cause), ['silent-claim']);
+  });
+
+  it('a missing or unlisted cause is reported as unattributed, never as the expected one', async () => {
+    for (const cause of [undefined, null, '', 'expected', 'NEGATIVE_RECEIPT_TRANSPORT', {}]) {
+      const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+      const id = answeredDecision(w);
+      ledger.nextAnsweredDecision({ id: w.session.id, launchId: w.launchId }, w.clock);
+      ledger.claimDecisionResume(id, w.clock);
+      ledger.settleDecisionResume(id, { outcome: 'unknown', reason: 'negative-receipt-transport', cause }, w.clock);
+      assert.deepEqual(reports(w).map((r) => r.detail.cause), ['unattributed'], String(cause));
+    }
+  });
+
+  it('no cause changes what becomes of an edge', async () => {
+    for (const cause of [...Object.values(ledger.RESUME_UNCONFIRMED_CAUSES), 'nonsense', undefined]) {
+      for (const [outcome, state, claimed, reported] of [
+        ['accepted', 'consumed', true, 0], ['not-accepted', 'pending', false, 0], ['unknown', 'pending', true, 1]
+      ]) {
+        const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+        const id = answeredDecision(w);
+        ledger.nextAnsweredDecision({ id: w.session.id, launchId: w.launchId }, w.clock);
+        ledger.claimDecisionResume(id, w.clock);
+        ledger.settleDecisionResume(id, { outcome, cause }, w.clock);
+        const [edge] = edges(w);
+        assert.deepEqual([edge.state, edge.attempted_at !== null, reports(w).length], [state, claimed, reported], `${outcome} / ${cause}`);
+      }
+    }
+  });
+
+  it('one report per attempt: a line found not to have landed after its report may be reported again', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+    const id = answeredDecision(w);
+    ledger.nextAnsweredDecision({ id: w.session.id, launchId: w.launchId }, w.clock);
+    for (const cause of ['silent-claim', 'verify-error']) {
+      assert.equal(ledger.claimDecisionResume(id, w.clock), true);
+      ledger.settleDecisionResume(id, { outcome: 'unknown', cause }, w.clock);
+      ledger.settleDecisionResume(id, { outcome: 'unknown', cause }, w.clock);
+      ledger.settleDecisionResume(id, { outcome: 'not-accepted', cause }, w.clock);
+    }
+    assert.deepEqual(reports(w).map((r) => r.detail.cause).sort(), ['silent-claim', 'verify-error']);
+  });
 
   /** The world's edge rows, oldest first. */
   const edges = (w) => store.getDb().prepare('SELECT * FROM decision_resume_edges WHERE session_id = ? ORDER BY answered_at').all(w.session.id);

@@ -1976,8 +1976,8 @@ describe('tmux', () => {
         'old = termios.tcgetattr(fd)',
         'tty.setraw(fd)',
         'try:',
-        "    sys.stdout.write('\\x1b[?2004h'); sys.stdout.flush()",
         "    with open(sys.argv[1], 'w') as log:",
+        "        sys.stdout.write('\\x1b[?2004hPROBE-READY\\r\\n'); sys.stdout.flush()",
         '        start = time.time()',
         '        while time.time() - start < float(sys.argv[2]):',
         '            ready, _, _ = select.select([fd], [], [], 0.05)',
@@ -1994,10 +1994,12 @@ describe('tmux', () => {
       const payload = Array.from({ length: 15 }, (_, i) => `line ${i} of a multi-line payload for issue 192`).join('\n');
       try {
         tmux.createSession(probeSession, { command: `python3 ${shellWord(probeScript)} ${shellWord(logPath)} 3` });
-        // Give the probe time to set raw mode and advertise bracketed paste
-        // before anything is sent — the same margin `sendKeys` callers get in
-        // practice from engine-startup detection, not something under test here.
-        execSync('sleep 0.3');
+        // Nothing may be sent until the probe is ready: `setraw` discards input
+        // that arrived before it, and tmux adds the paste brackets only once it
+        // has read the request for them. The probe prints this line after both,
+        // on the stream tmux reads in order, so seeing it proves both are done
+        // however slowly Python started.
+        waitForPane(probeSession, (screen) => screen.includes('PROBE-READY'), 'the probe to be in raw mode with bracketed paste on');
         tmux.sendKeys(probeSession, payload);
         execSync('sleep 2');
       } finally {
