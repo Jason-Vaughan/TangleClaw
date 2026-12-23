@@ -18,8 +18,9 @@
  *      without calling is allowed; and a refusal the caller swallows still
  *      fails the file.
  *   4. The Testament manifest is the ledger, suite for suite, with the stage
- *      runner's own command line for each tier, and `--check` refuses one
- *      that is anything other than what `--testament` writes.
+ *      runner's own command line for each tier and the area map's product
+ *      areas, and `--check` refuses one that is anything other than what
+ *      `--testament` writes.
  */
 
 const { describe, it, after } = require('node:test');
@@ -523,6 +524,60 @@ describe('formatTestament: one files suite per tier, from the ledger', () => {
   });
 });
 
+describe('the areas a tier reports under, from docs/areas.json (#3820)', () => {
+  const areas = {
+    launch: { paths: ['lib/launch-*.js', 'lib/store/launch.js'] },
+    sessions: { paths: ['lib/sessions.js', 'lib/tmux.js', 'lib/session-finalize.js'] },
+    'session-rules': { paths: ['lib/session-rules-*.js'] },
+    ports: { paths: ['lib/porthub.js', 'lib/launch.js'] },
+    parity: { paths: ['lib/routes/sessions.js'] },
+    v6: { paths: ['lib/v6/**', 'lib/routes/_kernel.js'] }
+  };
+  const areaOf = (name) => tiers.areaOfTest(`test/${name}.test.js`, tiers.areaPrefixes(areas));
+
+  it('names a test for the module it tests: a file, a wildcard, a directory, or the area itself', () => {
+    assert.equal(areaOf('tmux'), 'sessions');
+    assert.equal(areaOf('tmux-send'), 'sessions');
+    assert.equal(areaOf('launch-reaper'), 'launch');
+    assert.equal(areaOf('v6-shell'), 'v6');
+    assert.equal(areaOf('kernel-errors'), 'v6');
+    assert.equal(areaOf('port-owner'), 'ports');
+  });
+
+  it('takes the longest match, on whole words only', () => {
+    assert.equal(areaOf('session-rules-delivery'), 'session-rules');
+    assert.equal(areaOf('session-rule-lifecycle'), 'session-rules');
+    assert.equal(areaOf('session-relaunch'), 'sessions');
+    assert.equal(areaOf('tmuxinator'), null);
+    assert.equal(areaOf('hygiene'), null);
+  });
+
+  it('sets aside api- and ui-, and prefers an area\'s own name, then the first declared', () => {
+    assert.equal(areaOf('api-porthub'), 'ports');
+    assert.equal(areaOf('ui-tmux'), 'sessions');
+    assert.equal(areaOf('sessions'), 'sessions', 'not parity, which owns a route file of that name');
+    assert.equal(areaOf('launch'), 'launch', 'not ports, which owns a file of that name');
+  });
+
+  it('writes the shortest globs that match no other area\'s test, and leaves an unclaimed test out', () => {
+    const files = ['tmux', 'tmux-send', 'session-end', 'session-rules-x', 'porthub', 'port', 'portable'].map((n) => `test/${n}.test.js`);
+    assert.deepEqual(tiers.tierAreas(files, areas), {
+      sessions: ['test/session-end*', 'test/tmux*'],
+      'session-rules': ['test/session-rules*'],
+      ports: ['test/port.test.js', 'test/porthub*']
+    });
+  });
+
+  it('is written as each suite\'s own table, and no table when nothing is claimed', () => {
+    const ledger = { small: ['test/tmux.test.js'], medium: ['test/other.test.js'], large: ['test/porthub.test.js'] };
+    const doc = readToml(tiers.formatTestament(ledger, { command: () => ['node'], areas }));
+    assert.deepEqual(doc.suites.small.areas, { sessions: ['test/tmux*'] });
+    assert.equal(Object.hasOwn(doc.suites.medium, 'areas'), false);
+    assert.deepEqual(doc.suites.large.areas, { ports: ['test/porthub*'] });
+    assert.deepEqual(doc.suites.small.files, ledger.small, 'areas never change what runs');
+  });
+});
+
 describe('checkManifest: the manifest is exactly what the ledger generates', () => {
   const ledger = { small: ['test/a.test.js'], medium: ['test/b.test.js'], large: ['test/c.test.js'] };
   const command = () => ['node', '{files}', '{junit}'];
@@ -534,7 +589,7 @@ describe('checkManifest: the manifest is exactly what the ledger generates', () 
   it('names a missing manifest, a changed one and an empty tier, each with the fix', () => {
     assert.deepEqual(tiers.checkManifest(ledger, null, { command }), ['.testament.toml is missing: run `node scripts/test-tiers.js --testament`']);
     const edited = tiers.formatTestament(ledger, { command }).replace('one_file_per_process = true', 'one_file_per_process = false');
-    assert.deepEqual(tiers.checkManifest(ledger, edited, { command }), ['.testament.toml is not what test/tiers.json generates: run `node scripts/test-tiers.js --testament`']);
+    assert.deepEqual(tiers.checkManifest(ledger, edited, { command }), ['.testament.toml is not what test/tiers.json and docs/areas.json generate: run `node scripts/test-tiers.js --testament`']);
     assert.match(tiers.checkManifest({ ...ledger, large: [] }, '', { command })[0], /the "large" tier is empty/);
   });
 });
@@ -556,6 +611,25 @@ describe('the tracked manifest (.testament.toml)', () => {
     for (const input of manifest.env_inputs) assert.ok(fs.existsSync(path.join(REPO, input)), input);
   });
 
+  it('groups each tier by areas of docs/areas.json, one area to a test, within Testament\'s limits', () => {
+    const areas = tiers.loadAreas();
+    const prefixes = tiers.areaPrefixes(areas);
+    for (const tier of tiers.TIERS) {
+      const { files, areas: declared } = manifest.suites[tier];
+      const names = Object.keys(declared);
+      assert.ok(names.length > 0 && names.length <= 64, `${tier}: ${names.length} areas`);
+      assert.deepEqual(names.filter((n) => !Object.hasOwn(areas, n)), [], tier);
+      for (const [name, globs] of Object.entries(declared)) assert.ok(globs.length <= 64, `${tier} ${name}: ${globs.length} globs`);
+      // Every glob is a literal path or one trailing `*`, so this is the match Testament makes.
+      const matches = (glob, file) => (glob.endsWith('*') ? file.startsWith(glob.slice(0, -1)) : file === glob);
+      for (const file of files) {
+        const claimed = names.filter((n) => declared[n].some((g) => matches(g, file)));
+        const expected = tiers.areaOfTest(file, prefixes);
+        assert.deepEqual(claimed, expected ? [expected] : [], `${tier} ${file}`);
+      }
+    }
+  });
+
   it('is refused by --check when edited, and rewritten by --testament', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-tier-manifest-'));
     try {
@@ -572,7 +646,7 @@ describe('the tracked manifest (.testament.toml)', () => {
       fs.appendFileSync(manifestPath, '# an edit by hand\n');
       out.length = 0;
       assert.equal(tiers.main(['--check'], io), 1);
-      assert.match(out.join(''), /\.testament\.toml is not what test\/tiers\.json generates/);
+      assert.match(out.join(''), /\.testament\.toml is not what test\/tiers\.json and docs\/areas\.json generate/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
