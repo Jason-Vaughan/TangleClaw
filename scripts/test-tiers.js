@@ -34,9 +34,10 @@
  *
  * The ledger also writes `.testament.toml`, the manifest Testament reads to
  * run the three tiers on a pool of machines: `--testament` generates it from
- * the ledger and the stage runner's own tier command lines, and `--check`
- * refuses a manifest that is not exactly what `--testament` would write, so
- * the two declarations cannot drift apart.
+ * the ledger, the stage runner's own tier command lines and the area map
+ * (`docs/areas.json`, which names the product area each test reports under),
+ * and `--check` refuses a manifest that is not exactly what `--testament`
+ * would write, so the declarations cannot drift apart.
  *
  * Usage: node scripts/test-tiers.js --check
  *        node scripts/test-tiers.js --list <small|medium|large>
@@ -57,6 +58,9 @@ const DEFAULT_LEDGER = path.join(TEST_DIR, 'tiers.json');
 
 /** The Testament manifest's path: the repository root, where `testament` looks for it. */
 const DEFAULT_MANIFEST = path.join(ROOT, '.testament.toml');
+
+/** The area map's path: which product area owns which source paths. */
+const AREA_MAP = path.join(ROOT, 'docs', 'areas.json');
 
 /** The tiers, fastest first. The index is the order `--check` compares by. */
 const TIERS = Object.freeze(['small', 'medium', 'large']);
@@ -325,22 +329,107 @@ function tomlString(value) {
 }
 
 /**
+ * Read the area map.
+ *
+ * @returns {Object<string, {paths: string[]}>} Each area's name and the source globs it owns
+ */
+function loadAreas() {
+  return JSON.parse(fs.readFileSync(AREA_MAP, 'utf8')).areas;
+}
+
+/**
+ * The names a test file can start with to belong to an area. A test is named
+ * for the module it tests, so an area answers to its own name (`sessions`,
+ * and `session`) and to each module it owns: the file's name, the part before
+ * a `*`, or the directory a `/**` spans. An area's own name beats a module of
+ * the same name in another area; between two modules, the first declared wins.
+ *
+ * @param {Object<string, {paths: string[]}>} areas - The area map
+ * @returns {Map<string, string>} Test-name prefix to area name
+ */
+function areaPrefixes(areas) {
+  const prefixes = new Map();
+  const add = (raw, area) => {
+    const prefix = raw.replace(/^_+|-+$/g, '');
+    if (prefix && !prefixes.has(prefix)) prefixes.set(prefix, area);
+  };
+  for (const area of Object.keys(areas)) add(area, area);
+  for (const area of Object.keys(areas)) add(area.replace(/s$/, ''), area);
+  for (const [area, { paths }] of Object.entries(areas)) {
+    for (const glob of paths) {
+      const segments = glob.split('/');
+      const last = segments.at(-1) === '**' ? segments.at(-2) : segments.at(-1);
+      add(last.replace(/\.js$/, '').replace(/\*.*$/, ''), area);
+    }
+  }
+  return prefixes;
+}
+
+/**
+ * The area a test file reports under, from its name alone: the longest run of
+ * its leading `-` separated words that is an area's prefix. A test of a
+ * module's route or page is named `api-<module>` or `ui-<module>`, so those
+ * two words are set aside when the whole name matches nothing.
+ *
+ * @param {string} rel - A test file, `test/<name>.test.js`
+ * @param {Map<string, string>} prefixes - From `areaPrefixes`
+ * @returns {string|null} The area's name, or null when the name says nothing
+ */
+function areaOfTest(rel, prefixes) {
+  const name = path.basename(rel, '.test.js');
+  for (const candidate of [name, name.replace(/^(?:api|ui)-/, '')]) {
+    const words = candidate.split('-');
+    for (let n = words.length; n > 0; n -= 1) {
+      const area = prefixes.get(words.slice(0, n).join('-'));
+      if (area) return area;
+    }
+  }
+  return null;
+}
+
+/**
+ * One tier's Testament areas. Each area's files are written as the shortest
+ * word-prefix globs that match no other file of the tier, because Testament
+ * allows an area 64 globs and one area here has nearly that many files. A
+ * file no area claims is left out, and Testament reports it `(unassigned)`.
+ *
+ * @param {string[]} files - The tier's test files
+ * @param {Object<string, {paths: string[]}>} areas - The area map
+ * @returns {Object<string, string[]>} Area name to globs, in the map's order, areas with no test omitted
+ */
+function tierAreas(files, areas) {
+  const prefixes = areaPrefixes(areas);
+  const areaOf = new Map(files.map((rel) => [rel, areaOfTest(rel, prefixes)]));
+  const globs = new Map(Object.keys(areas).map((area) => [area, new Set()]));
+  for (const [rel, area] of areaOf) {
+    if (!area) continue;
+    const words = rel.slice(0, -'.test.js'.length).split('-');
+    const prefix = words.map((_, i) => words.slice(0, i + 1).join('-'))
+      .find((p) => files.every((f) => !f.startsWith(p) || areaOf.get(f) === area));
+    globs.get(area).add(prefix ? `${prefix}*` : rel);
+  }
+  return Object.fromEntries([...globs].filter(([, set]) => set.size > 0).map(([area, set]) => [area, [...set].sort()]));
+}
+
+/**
  * Serialize the Testament manifest for a ledger: one `files` suite per tier,
  * each listing the tier's paths (a literal path is a glob that matches only
- * itself). Testament refuses a `files` suite with no files, so an empty tier
- * is refused here, by name, rather than written into a manifest that fails
- * on the pool.
+ * itself), with the product areas its tests report under. Testament refuses
+ * a `files` suite with no files, so an empty tier is refused here, by name,
+ * rather than written into a manifest that fails on the pool.
  *
  * @param {{small: string[], medium: string[], large: string[]}} ledger
- * @param {{command?: function(string): string[]}} [io] - Injection seam: the per-tier command
+ * @param {{command?: function(string): string[], areas?: Object<string, {paths: string[]}>}} [io] - Injection
+ *   seam: the per-tier command, and the area map
  * @returns {string} The manifest's text
  */
 function formatTestament(ledger, io = {}) {
   const command = io.command || testamentCommand;
+  const areas = io.areas || loadAreas();
   const lines = [
-    '# Generated from test/tiers.json by `node scripts/test-tiers.js --testament`; do not edit',
-    '# by hand. `node scripts/test-tiers.js --check` refuses this file when it differs from what',
-    '# that command writes. What it declares and how the pool is set up: docs/test-pyramid.md.',
+    '# Generated from test/tiers.json and docs/areas.json by `node scripts/test-tiers.js --testament`;',
+    '# do not edit by hand. `node scripts/test-tiers.js --check` refuses this file when it differs from',
+    '# what that command writes. What it declares and how the pool is set up: docs/test-pyramid.md.',
     '#',
     '# Container executor (#2733): the pool builds .devcontainer/Dockerfile, which gives every',
     '# tier tmux, git and the other CLIs the Large tier drives. No setup steps: the suite has no',
@@ -372,6 +461,10 @@ function formatTestament(ledger, io = {}) {
       `command = [${command(tier).map(tomlString).join(', ')}]`,
       'one_file_per_process = true'
     );
+    const grouped = Object.entries(tierAreas(ledger[tier], areas));
+    if (grouped.length > 0) {
+      lines.push('', `[suites.${tier}.areas]`, ...grouped.map(([area, globs]) => `${area} = [${globs.map(tomlString).join(', ')}]`));
+    }
   }
   return `${lines.join('\n')}\n`;
 }
@@ -381,7 +474,8 @@ function formatTestament(ledger, io = {}) {
  *
  * @param {{small: string[], medium: string[], large: string[]}} ledger
  * @param {string|null} text - The manifest's text, or null when the file does not exist
- * @param {{command?: function(string): string[]}} [io] - Injection seam, as for `formatTestament`
+ * @param {{command?: function(string): string[], areas?: Object<string, {paths: string[]}>}} [io] - Injection
+ *   seam, as for `formatTestament`
  * @returns {string[]} Every failure named; empty when the manifest is current
  */
 function checkManifest(ledger, text, io = {}) {
@@ -393,7 +487,7 @@ function checkManifest(ledger, text, io = {}) {
     return [err.message];
   }
   if (text === null) return [`.testament.toml is missing: ${fix}`];
-  if (text !== expected) return [`.testament.toml is not what test/tiers.json generates: ${fix}`];
+  if (text !== expected) return [`.testament.toml is not what test/tiers.json and docs/areas.json generate: ${fix}`];
   return [];
 }
 
@@ -488,7 +582,7 @@ function main(argv, io = {}) {
 module.exports = {
   TIERS, DEFAULT_LEDGER, DEFAULT_MANIFEST, LEDGER_COMMENT, TESTAMENT_BATCH_TIMEOUT_S, stripComments,
   classifyText, classifyFile, suiteFiles, loadLedger, checkLedger, buildLedger, formatLedger,
-  testamentCommand, formatTestament, checkManifest, parseArgs, main
+  testamentCommand, loadAreas, areaPrefixes, areaOfTest, tierAreas, formatTestament, checkManifest, parseArgs, main
 };
 
 if (require.main === module) {
