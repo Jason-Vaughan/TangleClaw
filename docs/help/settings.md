@@ -1,0 +1,29 @@
+# Settings
+
+Where TangleClaw's settings live, how to change them, and which ones need care. Every setting named here has an entry in `docs/settings-registry.json`, the single source of truth the in-product help searches; the [Configuration Reference](../configuration-reference.md) holds the long-form detail.
+
+## Global settings
+
+Global settings live in `config.json` under the TangleClaw home directory and apply to every project on the install. Read them with `GET /api/config` and change them with `PATCH /api/config`, or from the dashboard's gear menu (Settings). Most take effect at once; the port and binding settings (`serverPort`, `ttydPort`, `bindAllInterfaces`) take effect after a restart.
+
+The registry classifies each global setting by exposure: `ui` settings have a dashboard control, `api` settings are set through the routes only, and `internal` settings are written by TangleClaw itself and are listed for completeness, never as something to edit.
+
+## Project settings
+
+Project settings live in the project's own `.tangleclaw/project.json` and apply to that project's sessions. Read them with `GET /api/projects/:name` and change them with `PATCH /api/projects/:name`, or from Project Settings (the gear on a project card or the `#/settings` route in the Fleet Shell). A project's own session can read and write that file directly, so a project setting is never a security boundary against the project itself.
+
+## Secrets and internal values
+
+Three settings are secrets: the delete password, the admin password hash and the service token. The registry and the help never carry their values; the dashboard never returns them. Internal settings such as `setupComplete` and `loginOptOutAt` are records TangleClaw writes about itself. If a value looks wrong, correct it through the flow that writes it rather than by hand.
+
+## HTTPS and remote access
+
+Two ingress modes exist. In `direct` mode TangleClaw serves its own port and, when `httpsEnabled` is on with a certificate and key path, its own HTTPS. In `caddy` mode Caddy fronts the server on `caddyHttpsPort`, owns TLS, and carries the login gate; `publicDomain` adds an ACME site on 443 and `caddyTailnetHost` adds a gated site on the canonical tailnet name. Links TangleClaw builds for a remote operator use the configured public domain or tailnet host, never a request header. `bindAllInterfaces` opens the raw Node listener to every interface and is the deliberate opt-out from the secure default; prefer the Caddy gate.
+
+## Login and operator proof
+
+`authEnabled` turns the login gate on. While it is off the install is open: the dashboard is recognised by its request shape, and every action that grants or widens authority over sessions (approving rules, granting coordinator or reviewer roles, minting a release lease) is refused until a signed-in operator asks for it. Turn the login on, sign in, and send the request again. `serviceTokenEnabled` adds a bearer-token gate to the machine-to-machine routes.
+
+## Finding a setting
+
+Search the knowledge base for the setting's name or what it does; every registry entry is its own addressable section, so a query such as "change the default engine" returns the setting, its default and its routes alongside the guide that explains it.

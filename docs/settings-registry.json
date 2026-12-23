@@ -1,0 +1,1143 @@
+{
+  "schema": "tc.settings-registry/v1",
+  "description": "The single source of truth for every operator-facing setting: scope, exposure, routes, live default and help page. lib/help-index.js renders it into the knowledge base; test/settings-api-and-help-parity.test.js holds every default to the code.",
+  "exposures": {
+    "ui": "set from a dashboard control named by uiSurface",
+    "api": "set through the listed routes only; no dashboard control today",
+    "internal": "written by TangleClaw itself; metadata only, never a value"
+  },
+  "entries": [
+    {
+      "key": "serverPort",
+      "scope": "global",
+      "title": "Server port",
+      "summary": "The port TangleClaw's own HTTP(S) listener binds. The installer pins TANGLECLAW_PORT=3102 via launchd, so the effective installed default is 3102. Changing it needs a restart.",
+      "type": "number",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "restart": true,
+      "default": 3101
+    },
+    {
+      "key": "ttydPort",
+      "scope": "global",
+      "title": "Terminal (ttyd) port",
+      "summary": "The port the ttyd terminal emulator listens on, loopback only; in caddy ingress mode it is swapped for a Unix socket. Nothing addresses it directly.",
+      "type": "number",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "restart": true,
+      "default": 3100
+    },
+    {
+      "key": "defaultEngine",
+      "scope": "global",
+      "title": "Default engine",
+      "summary": "Preferred engine for new projects and for the Project Master when it pins none. Used only when that engine is installed; otherwise the first installed engine is substituted and the substitution is logged. Change the default engine from Settings or with PATCH /api/config.",
+      "type": "string",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-engines#change-the-default-engine",
+      "uiSurface": "public/ui.js",
+      "default": "claude"
+    },
+    {
+      "key": "defaultModel",
+      "scope": "global",
+      "title": "Default model",
+      "summary": "Model id new sessions launch with when the project and the launch name none; null lets the engine choose.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-models-and-quota#choosing-a-model",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "defaultEffort",
+      "scope": "global",
+      "title": "Default effort",
+      "summary": "Reasoning-effort setting new sessions launch with where the engine supports one; null lets the engine choose.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-models-and-quota#choosing-a-model",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "master",
+      "scope": "global",
+      "title": "Project Master settings",
+      "summary": "The fleet-wide Project Master: accessLevel (read-only, suggest, write), a pinned engine/model/effort, its launch mode and the engine that mode was chosen for, its scope, and whether it starts at boot. accessLevel is the switch that grants a persistent agent write access.",
+      "type": "object",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-fleets-and-roles#the-project-master",
+      "uiSurface": "public/ui.js",
+      "default": {
+        "accessLevel": "read-only",
+        "engine": null,
+        "model": null,
+        "effort": null,
+        "launchMode": "default",
+        "scope": "all",
+        "autoStart": false
+      }
+    },
+    {
+      "key": "projectsDir",
+      "scope": "global",
+      "title": "Projects directory",
+      "summary": "Root directory for managed projects. Defaults outside ~/Documents, ~/Desktop and ~/Downloads, which macOS protects; an install that chose a directory keeps it.",
+      "type": "string",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "uiSurface": "public/setup.js",
+      "default": "~/Projects"
+    },
+    {
+      "key": "deletePassword",
+      "scope": "global",
+      "title": "Delete password",
+      "summary": "Password required for destructive operations (killing sessions, deleting projects). Stored as a scrypt hash; never returned by any API.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": true,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-troubleshooting#password-prompts-and-refusals",
+      "uiSurface": "public/ui.js"
+    },
+    {
+      "key": "quickCommands",
+      "scope": "global",
+      "title": "Global quick commands",
+      "summary": "The quick command buttons every session page offers, as {label, command} pairs.",
+      "type": "array",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "uiSurface": "public/ui.js",
+      "default": [
+        {
+          "label": "git status",
+          "command": "git status"
+        },
+        {
+          "label": "git log",
+          "command": "git log --oneline -5"
+        },
+        {
+          "label": "ls",
+          "command": "ls -la"
+        }
+      ]
+    },
+    {
+      "key": "theme",
+      "scope": "global",
+      "title": "Theme",
+      "summary": "Dashboard theme: dark, light or high-contrast.",
+      "type": "string",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "uiSurface": "public/ui.js",
+      "default": "dark"
+    },
+    {
+      "key": "chimeEnabled",
+      "scope": "global",
+      "title": "Idle chime",
+      "summary": "Play a chime when a session goes idle.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "uiSurface": "public/ui.js",
+      "default": true
+    },
+    {
+      "key": "chimeMuted",
+      "scope": "global",
+      "title": "Chime muted",
+      "summary": "Temporarily silence the idle chime without turning it off.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "uiSurface": "public/ui.js",
+      "default": false
+    },
+    {
+      "key": "peekMode",
+      "scope": "global",
+      "title": "Peek mode",
+      "summary": "How a session peek opens: drawer, modal or alert.",
+      "type": "string",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "uiSurface": "public/ui.js",
+      "default": "drawer"
+    },
+    {
+      "key": "ignoredLeaseProjects",
+      "scope": "global",
+      "title": "Ignored port-lease projects",
+      "summary": "Project names the dashboard's port-lease import banner has been told to ignore (the \"Ignore\" / \"Not a project\" buttons).",
+      "type": "array",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "uiSurface": "public/landing.js",
+      "default": []
+    },
+    {
+      "key": "portScannerEnabled",
+      "scope": "global",
+      "title": "Port scanner",
+      "summary": "Whether PortHub scans this machine for listeners that no lease records.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-troubleshooting#port-conflicts",
+      "uiSurface": "public/ui.js",
+      "default": true
+    },
+    {
+      "key": "portScannerIntervalMs",
+      "scope": "global",
+      "title": "Port scanner interval",
+      "summary": "How often the port scanner runs, in milliseconds.",
+      "type": "number",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-troubleshooting#port-conflicts",
+      "default": 60000
+    },
+    {
+      "key": "diskWarningThresholdPercent",
+      "scope": "global",
+      "title": "Disk warning threshold",
+      "summary": "Disk-usage percentage at which the dashboard header shows a warning.",
+      "type": "number",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "uiSurface": "public/ui.js",
+      "default": 85
+    },
+    {
+      "key": "behindOriginCheckEnabled",
+      "scope": "global",
+      "title": "Behind-origin check",
+      "summary": "Whether the dashboard fetches origin/main to say when the live checkout is behind. A network call to GitHub, at most every 15 minutes while a dashboard polls; TC_BEHIND_ORIGIN_DISABLED=1 disables it from outside the config.",
+      "type": "boolean",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "default": true
+    },
+    {
+      "key": "setupComplete",
+      "scope": "global",
+      "title": "Setup complete",
+      "summary": "Whether the first-run wizard finished.",
+      "type": "boolean",
+      "exposure": "internal",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "internalReason": "Written by the setup wizard itself (PATCH /api/config from public/setup.js) and set true automatically for installs that predate it; not an operator choice."
+    },
+    {
+      "key": "httpsEnabled",
+      "scope": "global",
+      "title": "HTTPS on the server's own listener",
+      "summary": "Serve HTTPS from TangleClaw itself (direct ingress). No effect in caddy mode, where Caddy terminates TLS.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "uiSurface": "public/setup.js",
+      "default": true
+    },
+    {
+      "key": "httpsCertPath",
+      "scope": "global",
+      "title": "HTTPS certificate path",
+      "summary": "PEM certificate file for the server's own HTTPS listener.",
+      "type": "null",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "default": null
+    },
+    {
+      "key": "httpsKeyPath",
+      "scope": "global",
+      "title": "HTTPS key path",
+      "summary": "PEM private-key file for the server's own HTTPS listener. A path, not the key itself.",
+      "type": "null",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "default": null
+    },
+    {
+      "key": "ingressMode",
+      "scope": "global",
+      "title": "Ingress mode",
+      "summary": "direct: TangleClaw serves its own port. caddy: Caddy fronts it, owns TLS and the operator's front door (caddyHttpsPort).",
+      "type": "string",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "uiSurface": "public/setup.js",
+      "default": "direct"
+    },
+    {
+      "key": "bindAllInterfaces",
+      "scope": "global",
+      "title": "Bind all interfaces",
+      "summary": "Accept dashboard connections from every interface instead of loopback only. The deliberate opt-out from the secure default: the dashboard can open shells. null means never chosen on an install that predates the setting. Restart to apply.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "uiSurface": "public/ui.js",
+      "restart": true,
+      "default": false
+    },
+    {
+      "key": "publicDomain",
+      "scope": "global",
+      "title": "Public domain",
+      "summary": "Public hostname for an ACME (Let's Encrypt) site on 443/80 in caddy mode. Also the first choice for links TangleClaw builds for a remote operator.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "uiSurface": "public/setup.js",
+      "default": null
+    },
+    {
+      "key": "caddyHttpsPort",
+      "scope": "global",
+      "title": "Caddy HTTPS port",
+      "summary": "The port Caddy serves HTTPS on: the operator's front door in caddy mode.",
+      "type": "number",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "uiSurface": "public/setup.js",
+      "default": 8443
+    },
+    {
+      "key": "caddyHttpPort",
+      "scope": "global",
+      "title": "Caddy HTTP port",
+      "summary": "The port Caddy serves plain HTTP on; what a request there gets depends on caddyTailnetHost and caddyRemoteHttp.",
+      "type": "number",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "default": 8080
+    },
+    {
+      "key": "authEnabled",
+      "scope": "global",
+      "title": "Login required",
+      "summary": "The master switch for TangleClaw's login gate (and Caddy's, in caddy mode). Off means an open install: operator actions that grant authority are refused until a login is on.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#login-and-operator-proof",
+      "uiSurface": "public/ui.js",
+      "default": false
+    },
+    {
+      "key": "basicAuthUser",
+      "scope": "global",
+      "title": "Admin username",
+      "summary": "The admin account name behind the gate.",
+      "type": "null",
+      "exposure": "internal",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "internalReason": "Read-only from the API; changed only by deploy/reset-admin.js, since renaming re-hashes the matched line."
+    },
+    {
+      "key": "basicAuthHash",
+      "scope": "global",
+      "title": "Admin password hash",
+      "summary": "bcrypt hash of the admin password.",
+      "type": "null",
+      "exposure": "internal",
+      "secret": true,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "internalReason": "Never returned by any API and never logged; written by the password-setting routes and reset-admin.js."
+    },
+    {
+      "key": "loginOptOutAt",
+      "scope": "global",
+      "title": "Login opt-out time",
+      "summary": "When the operator last declined to turn the login on.",
+      "type": "null",
+      "exposure": "internal",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "internalReason": "Written by the dashboard's no-login notice when the operator dismisses it; a record, not a setting."
+    },
+    {
+      "key": "caddyRemoteHttp",
+      "scope": "global",
+      "title": "Caddy remote HTTP site",
+      "summary": "Emit an additional gated plain-HTTP catch-all site in caddy mode, for hosts that cannot trust the local certificate.",
+      "type": "boolean",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "default": false
+    },
+    {
+      "key": "caddyTailnetHost",
+      "scope": "global",
+      "title": "Canonical tailnet host",
+      "summary": "The tailnet FQDN Caddy serves an additional gated HTTPS site for; the name the certificate and served-Host allowlist carry, and the one TangleClaw builds remote links from.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "uiSurface": "public/setup.js",
+      "default": null
+    },
+    {
+      "key": "caddyAccessLogPath",
+      "scope": "global",
+      "title": "Caddy access log path",
+      "summary": "Absolute path for an access log on every generated Caddy site that proxies to TangleClaw.",
+      "type": "null",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "default": null
+    },
+    {
+      "key": "serviceTokenEnabled",
+      "scope": "global",
+      "title": "Service-token gate",
+      "summary": "Require a bearer service token on the machine-to-machine routes (ports, shared docs, group sync).",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#login-and-operator-proof",
+      "uiSurface": "public/ui.js",
+      "default": false
+    },
+    {
+      "key": "serviceToken",
+      "scope": "global",
+      "title": "Service token",
+      "summary": "The fleet service token itself.",
+      "type": "null",
+      "exposure": "internal",
+      "secret": true,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "internalReason": "Minted and rotated by POST /api/service-token/rotate and read through GET /api/service-token by a verified caller; never a value an operator types into config."
+    },
+    {
+      "key": "stripAiCoauthors",
+      "scope": "global",
+      "title": "Strip AI co-author trailers",
+      "summary": "Remove Co-Authored-By trailers that name an AI from commits the wrap makes.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "uiSurface": "public/ui.js",
+      "default": true
+    },
+    {
+      "key": "engine",
+      "scope": "project",
+      "title": "Engine",
+      "summary": "The engine this project launches with; null follows the global default engine.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-engines#choosing-an-engine-per-project",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "silentPrime",
+      "scope": "project",
+      "title": "Silent prime",
+      "summary": "Deliver the session prime silently rather than as typed input.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-continuity#launch-primes-and-handoffs",
+      "uiSurface": "public/ui.js",
+      "default": true
+    },
+    {
+      "key": "featureIndexEnabled",
+      "scope": "project",
+      "title": "Maintain FEATURES.md",
+      "summary": "Have the wrap keep FEATURES.md up to date.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": false
+    },
+    {
+      "key": "acceptFolderTrust",
+      "scope": "project",
+      "title": "Accept folder trust",
+      "summary": "Opt in to answering an engine's folder-trust dialog during launch, using the engine profile's declared keys only after the dialog is positively observed.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-troubleshooting#folder-trust-dialogs",
+      "uiSurface": "public/ui.js",
+      "default": false
+    },
+    {
+      "key": "projectMapEnabled",
+      "scope": "project",
+      "title": "Maintain PROJECT-MAP.md",
+      "summary": "Have the wrap keep PROJECT-MAP.md up to date.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": false
+    },
+    {
+      "key": "releaseMode",
+      "scope": "project",
+      "title": "Release mode",
+      "summary": "Whether a wrap may cut a release: off (never), agent (when release readiness is ready), operator (only when the operator asks). null falls back to versionBumpEnabled.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "versionBumpEnabled",
+      "scope": "project",
+      "title": "Version bump enabled (legacy)",
+      "summary": "The switch releaseMode replaces, still read when releaseMode is unset: false means off. A settings save carrying either key writes both.",
+      "type": "boolean",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "default": true
+    },
+    {
+      "key": "versionFilePath",
+      "scope": "project",
+      "title": "Version file path",
+      "summary": "Explicit version file relative to the project root; null probes version.json, then package.json, then pyproject.toml.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "wrapAutoPrEnabled",
+      "scope": "project",
+      "title": "Wrap opens a PR",
+      "summary": "After an auto-branched wrap commit, push and open a PR back to the original branch.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": true
+    },
+    {
+      "key": "wrapKeepSessionRunning",
+      "scope": "project",
+      "title": "Keep the session after a wrap",
+      "summary": "What a completed wrap does to the session when the caller did not say: true keeps it running, false ends it, null keeps the current behaviour.",
+      "type": "null",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "default": null
+    },
+    {
+      "key": "wrapSections",
+      "scope": "project",
+      "title": "Wrap summary sections",
+      "summary": "Which continuity wrap-summary sections render; null means all of them.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-continuity#wrapping-a-session",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "wrapStepOverrides",
+      "scope": "project",
+      "title": "Wrap step overrides",
+      "summary": "Per-step wrap overrides keyed by step id (enabled, blocker, prompt, coveragePaths). {} runs the full shipped pipeline.",
+      "type": "object",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-continuity#wrapping-a-session",
+      "uiSurface": "public/ui.js",
+      "default": {}
+    },
+    {
+      "key": "provenanceWatermark",
+      "scope": "project",
+      "title": "Provenance watermark",
+      "summary": "An opt-in provenance comment at the top of the private files TangleClaw generates for the project.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "defaultLaunchMode",
+      "scope": "project",
+      "title": "Default launch mode",
+      "summary": "The engine launch-mode key this project launches in by default; it belongs to the project's current engine and resets to default when the engine changes.",
+      "type": "string",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-engines#launch-modes",
+      "uiSurface": "public/ui.js",
+      "default": "default"
+    },
+    {
+      "key": "showLaunchModePicker",
+      "scope": "project",
+      "title": "Show the launch-mode picker",
+      "summary": "Offer the launch-mode picker instead of launching directly in the default mode.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-engines#launch-modes",
+      "uiSurface": "public/ui.js",
+      "default": true
+    },
+    {
+      "key": "orchestrationKeyRef",
+      "scope": "project",
+      "title": "Orchestration key reference",
+      "summary": "The name of a stored credential reference an orchestration profile uses; a reference, never the credential.",
+      "type": "null",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "default": null
+    },
+    {
+      "key": "rules",
+      "scope": "project",
+      "title": "Project rules",
+      "summary": "Core enforcement rules (always on) and opt-in extension rules, rendered into the engine's project instructions.",
+      "type": "object",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": {
+        "core": {
+          "changelogPerChange": true,
+          "jsdocAllFunctions": true,
+          "unitTestRequirements": true,
+          "sessionWrapProtocol": true,
+          "porthubRegistration": true
+        },
+        "extensions": {
+          "identitySentry": false,
+          "docsParity": false,
+          "decisionFramework": false,
+          "loggingLevel": "info",
+          "zeroDebtProtocol": false,
+          "independentCritic": false,
+          "adversarialTesting": false
+        }
+      }
+    },
+    {
+      "key": "ports",
+      "scope": "project",
+      "title": "Registered ports",
+      "summary": "Port assignments this project registered through PortHub, keyed by service name.",
+      "type": "object",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-troubleshooting#port-conflicts",
+      "default": {}
+    },
+    {
+      "key": "quickCommands",
+      "scope": "project",
+      "title": "Project quick commands",
+      "summary": "Project-specific quick command buttons, shown beside the global ones.",
+      "type": "array",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": []
+    },
+    {
+      "key": "tags",
+      "scope": "project",
+      "title": "Tags",
+      "summary": "Free-form tags for filtering the project list; the admin-fleet-utility-seat tag hides a utility seat from ordinary lists.",
+      "type": "array",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-fleets-and-roles#utility-seats-and-tags",
+      "uiSurface": "public/ui.js",
+      "default": []
+    },
+    {
+      "key": "evalAuditMode",
+      "scope": "project",
+      "title": "Eval audit mode",
+      "summary": "The session-quality judge: whether it runs, which judge model, sampling cadence, cost cap per session and retention.",
+      "type": "object",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-models-and-quota#eval-audit-mode-and-its-cost",
+      "uiSurface": "public/ui.js",
+      "default": {
+        "enabled": false,
+        "judgeModel": "claude-haiku-4-5",
+        "gateCascade": true,
+        "sampling": {
+          "enabled": true,
+          "routineInterval": 3,
+          "alwaysScoreFirst": 5,
+          "alwaysScoreLast": 3,
+          "alwaysScoreDisagreement": true,
+          "alwaysScoreLongResponses": true,
+          "longResponseThreshold": 500
+        },
+        "thinkingBlockAnalysis": true,
+        "bidirectionalScoring": false,
+        "wrapQualityScoring": true,
+        "costCapPerSession": 1,
+        "heartbeatInterval": 300000,
+        "baselineWindowDays": 14,
+        "retentionDays": 90
+      }
+    },
+    {
+      "key": "testCommand",
+      "scope": "project",
+      "title": "Test command",
+      "summary": "The command a wrap runs as the project's test suite; null skips the step.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "lintCommand",
+      "scope": "project",
+      "title": "Lint command",
+      "summary": "The command a wrap runs as the project's linter; null skips the step.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "launchSequence",
+      "scope": "project",
+      "title": "Launch sequence",
+      "summary": "Per-project launch settings: where a paste-only engine's rules come from (pasteRules), how long a launch may stay unready (unreadyWindowMinutes), and who clears a held launch (recoveryMode).",
+      "type": "object",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-continuity#launch-primes-and-handoffs",
+      "uiSurface": "public/ui.js",
+      "default": {
+        "pasteRules": "pull",
+        "unreadyWindowMinutes": 10,
+        "recoveryMode": "operator"
+      }
+    },
+    {
+      "key": "releasePrepareCommand",
+      "scope": "project",
+      "title": "Release prepare command",
+      "summary": "A command the wrap runs when it cuts a release, for files the release needs besides the version file and CHANGELOG.md.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "workloadNudge",
+      "scope": "project",
+      "title": "Workload nudge",
+      "summary": "Whether a session whose workload report expired is nudged, with what text, which coordinator is told, and after how many minutes it escalates.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-fleets-and-roles#workload-receipts-and-nudges",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "lifecyclePolicy",
+      "scope": "project",
+      "title": "Lifecycle policy",
+      "summary": "A coordinator's governed-refresh cadence: role refresh interval, the low-context threshold, and the longest deferral allowed.",
+      "type": "null",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-continuity#governed-refresh-and-rotation",
+      "uiSurface": "public/ui.js",
+      "default": null
+    },
+    {
+      "key": "replyGuidance",
+      "scope": "project",
+      "title": "Reply guidance",
+      "summary": "Extra guidance rendered into the project's switchboard reply instructions.",
+      "type": "null",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-advisor-and-discord#switchboard-messages",
+      "default": null
+    },
+    {
+      "key": "suppressNonActionableWakes",
+      "scope": "project",
+      "title": "Suppress non-actionable wakes",
+      "summary": "Do not wake an idle session for switchboard messages that need no action.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-advisor-and-discord#switchboard-messages",
+      "uiSurface": "public/ui.js",
+      "default": false
+    },
+    {
+      "key": "decisionAuthorityPolicy",
+      "scope": "project",
+      "title": "Decision authority policy",
+      "summary": "The authority class a decision request falls back to when it names none (human, architect, pm, role-based, autonomous-within-lease). Every class still answers through the Operator or a server-verified release lease.",
+      "type": "null",
+      "exposure": "api",
+      "secret": false,
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-advisor-and-discord#waiting-on-you-decisions",
+      "default": null
+    },
+    {
+      "key": "fleetCoordinator",
+      "scope": "project",
+      "title": "Fleet Coordinator / Decider",
+      "summary": "Whether this project may provision and govern its own sibling fleet. Granted by a signed-in Operator through POST /api/tc/fleet/coordinator, never by the project.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "routes": [
+        "GET /api/tc/fleet/coordinator",
+        "POST /api/tc/fleet/coordinator"
+      ],
+      "help": "help-fleets-and-roles#fleet-coordinators",
+      "uiSurface": "public/fleet-coordinator-ui.js",
+      "default": false
+    }
+  ]
+}
