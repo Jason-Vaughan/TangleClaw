@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const folderTrust = require('../lib/folder-trust');
 const startupDialog = require('../lib/startup-dialog');
+const medusaWake = require('../lib/medusa-wake');
 
 let home;
 let project;
@@ -605,7 +606,10 @@ describe('the boot-watch fallback on Claude Code 2.1.357 (#3741)', () => {
   const SEEDED = [' ▐▛███▛█   Claude Code v2.1.357', '▝▜██████▀  Opus 5.6 · API Usage Billing', ' ▝▝   ▝▝   /tmp/scratch/repoB', '',
     RULE, '❯ ', RULE, '  ⏵⏵ auto mode on (shift+tab to cycle)                       Not logged in · run /login'];
   const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'claude.json'), 'utf8'));
-  const { dialogs, wake } = startupDialog.resolve(profile);
+  const { dialogs } = startupDialog.resolve(profile);
+  // Built from the bundled profile: `resolve`'s own `wake` comes from the
+  // engine store installed on the machine, which a test must not lean on.
+  const wake = medusaWake._buildWakeProfiles([profile]).claude;
 
   it('recognises the dialog, whose declared keys move off "No, exit" before confirming', () => {
     const reading = startupDialog.assessBoot(DIALOG, dialogs, wake);
