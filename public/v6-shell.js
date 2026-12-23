@@ -17119,9 +17119,9 @@
 
     /**
      * What a full re-render would otherwise lose: the sidebar's scroll
-     * position, and which shell control had focus (with its caret), since
-     * replacing `innerHTML` replaces every element.
-     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, inputScrollTop: number|null}}
+     * position, the Settings page's, and which shell control had focus (with
+     * its caret), since replacing `innerHTML` replaces every element.
+     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null}}
      */
     function captureViewState() {
       const sidebar = doc.getElementById('v6ShellSidebar');
@@ -17132,8 +17132,13 @@
       const streamEl = doc.getElementById('v6ChatStream');
       const peekEl = doc.getElementById('v6ChatPeek');
       const inputEl = doc.getElementById('v6ChatInput');
+      // #3741: a folder-trust save redraws Settings. Back at the top, a phone
+      // would show neither the switch nor the reason it was not saved.
+      const settingsScroll = doc.getElementById('v6FolderTrustTitle')
+        ? Object.fromEntries(['v6ShellMain', 'v6ShellDetail'].map((id) => [id, (doc.getElementById(id) || {}).scrollTop || 0]))
+        : null;
       return {
-        scrollTop: (sidebar && sidebar.scrollTop) || 0, focusId, selection,
+        scrollTop: (sidebar && sidebar.scrollTop) || 0, focusId, selection, settingsScroll,
         // #3191: the exact position, not just an at-bottom boolean — a
         // pane the operator genuinely scrolled away from returns to where
         // they left it across a full render, instead of only ever
@@ -17152,6 +17157,12 @@
     function restoreViewState(saved) {
       const sidebar = doc.getElementById('v6ShellSidebar');
       if (sidebar && saved.scrollTop) sidebar.scrollTop = saved.scrollTop;
+      if (saved.settingsScroll && doc.getElementById('v6FolderTrustTitle')) {
+        Object.entries(saved.settingsScroll).forEach(([id, top]) => {
+          const el = doc.getElementById(id);
+          if (el) el.scrollTop = top;
+        });
+      }
       // A chat opens at its newest line (#3052); after that it follows new
       // lines only while the operator is reading the bottom. #3113: latch
       // scrolledChatKey only once the stream exists AND has something

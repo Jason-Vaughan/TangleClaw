@@ -599,7 +599,7 @@ describe('v6 Settings holds each project\'s folder-trust switch (#3741)', () => 
     await flush();
     /** Flip a project's switch as a click does. */
     const flip = (id, on) => { const box = doc.getElementById(`v6FolderTrust-${id}`); box.checked = on; box.dispatch('change'); };
-    return { root, live, win, calls, notices, flip };
+    return { root, doc, live, win, calls, notices, flip };
   }
 
   it('lists each project with its saved value, and no utility seat', async () => {
@@ -623,6 +623,23 @@ describe('v6 Settings holds each project\'s folder-trust switch (#3741)', () => 
     m.flip(1, true);
     await flush();
     assert.match(m.root.innerHTML, /id="v6FolderTrust-1">[\s\S]*?role="alert">Not saved: disk full</);
+  });
+
+  it('a save leaves the page where the operator scrolled to, so its result is on screen; another view starts at its top', async () => {
+    const m = await mountSettings(() => null);
+    // The mini-DOM keeps every id it ever drew; a real page has only the ones on it now.
+    const anyId = m.doc.getElementById.bind(m.doc);
+    m.doc.getElementById = (id) => (m.root.innerHTML.includes(`id="${id}"`) ? anyId(id) : null);
+    const scrollers = () => ['v6ShellMain', 'v6ShellDetail'].map((id) => m.doc.getElementById(id));
+    scrollers().forEach((el, i) => { el.scrollTop = [81, 209][i]; });
+    const drawn = scrollers();
+    m.flip(1, true);
+    await flush();
+    assert.notEqual(scrollers()[1], drawn[1], 'Settings was redrawn');
+    assert.deepEqual(scrollers().map((el) => el.scrollTop), [81, 209]);
+    m.win.location.hash = '#/overview';
+    await m.live.handleRoute({ view: 'overview' });
+    assert.deepEqual(scrollers().map((el) => el.scrollTop || 0), [0, 0]);
   });
 
   it('a save refused after leaving Settings is announced and never draws Settings over the new view', async () => {
