@@ -397,6 +397,70 @@ describe('tcRequestPressureBanner (#3515)', () => {
     assert.doesNotThrow(() => banner.onRelief(), 'relief with nothing shown is a no-op');
   });
 
+  /**
+   * `miniDoc` with a top bar whose bottom edge the test moves, a body the
+   * phone keyboard may have shifted, and a ResizeObserver it can fire.
+   * @param {{bottom: number, bodyTop?: number}} opts
+   * @returns {{doc: object, box: object, asked: string[], observers: object[]}}
+   */
+  function barDoc(opts) {
+    const doc = miniDoc();
+    const box = { bottom: opts.bottom };
+    const bar = { getBoundingClientRect: () => ({ bottom: box.bottom }) };
+    const asked = [];
+    const observers = [];
+    doc.querySelector = (sel) => { asked.push(sel); return bar; };
+    doc.body.getBoundingClientRect = () => ({ top: opts.bodyTop || 0 });
+    doc.defaultView = { ResizeObserver: class {
+      constructor(fn) { this.fire = fn; this.watching = null; observers.push(this); }
+      observe(el, o) { this.watching = el; this.box = o && o.box; }
+      disconnect() { this.watching = null; }
+    } };
+    return { doc, box, bar, asked, observers };
+  }
+  const shown = (doc) => doc.getElementById('tcRequestPressureBanner').style;
+
+  it('sits just under the top bar, never at the bottom over the footer readings and composer, and lets clicks through (#3846)', () => {
+    for (const bottom of [42, 94, 210]) {
+      const p = barDoc({ bottom });
+      helperGlobals().tcRequestPressureBanner(p.doc).onPressure({ slow: 1 });
+      assert.equal(shown(p.doc).top, `${bottom + 8}px`);
+      assert.doesNotMatch(shown(p.doc).cssText, /bottom\s*:/, 'nothing ties it to the bottom edge');
+      assert.match(shown(p.doc).cssText, /position:fixed;/, 'it takes no room, so nothing on the page moves');
+      assert.match(shown(p.doc).cssText, /pointer-events:none;/);
+      assert.match(shown(p.doc).cssText, /width:max-content;max-width:calc\(100vw - 32px\);/, 'a phone gets the full width, not the half right of `left:50%`');
+      assert.deepEqual(p.asked, ['.dash-bar, #banner'], 'the dashboard\'s bar, or the session page\'s');
+    }
+  });
+
+  it('follows the top bar while it is up, and stops when the server answers (#3846)', () => {
+    const p = barDoc({ bottom: 42 });
+    const banner = helperGlobals().tcRequestPressureBanner(p.doc);
+    banner.onPressure({ slow: 1 });
+    assert.equal(p.observers.length, 1);
+    assert.strictEqual(p.observers[0].watching, p.bar);
+    assert.equal(p.observers[0].box, 'border-box', 'padding, such as a phone\'s safe area, counts too');
+    p.box.bottom = 94;
+    p.observers[0].fire();
+    assert.equal(shown(p.doc).top, '102px', 'a chat header docking in the bar pushes the banner down with it');
+    banner.onRelief();
+    assert.equal(p.observers[0].watching, null);
+    banner.onPressure({ slow: 1 });
+    assert.equal(p.observers.length, 2, 'the next slow spell watches afresh');
+  });
+
+  it('counts from a body the phone keyboard has shifted, and from the window when there is no bar showing (#3846)', () => {
+    const shifted = barDoc({ bottom: 94, bodyTop: 60 });
+    helperGlobals().tcRequestPressureBanner(shifted.doc).onPressure({ slow: 1 });
+    assert.equal(shown(shifted.doc).top, '42px');
+    const gone = barDoc({ bottom: 0 });
+    helperGlobals().tcRequestPressureBanner(gone.doc).onPressure({ slow: 1 });
+    assert.equal(shown(gone.doc).top, 'calc(env(safe-area-inset-top, 0px) + 8px)');
+    const none = miniDoc();
+    helperGlobals().tcRequestPressureBanner(none).onPressure({ slow: 1 });
+    assert.equal(shown(none).top, 'calc(env(safe-area-inset-top, 0px) + 8px)');
+  });
+
   it('with no document body it does nothing and does not throw', () => {
     const w = helperGlobals();
     const banner = w.tcRequestPressureBanner(null);

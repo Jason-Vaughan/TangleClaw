@@ -1707,6 +1707,41 @@ describe('Admin Fleet utility seats open from the pills, not the project lists (
   });
 });
 
+describe('the docked chat header hides by one rule (#3843)', () => {
+  const V6_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
+
+  it('makes [hidden] on the docked header take its buttons away but keep its room, at every width (#3843, #3834)', () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    // Every rule whose subject is the chat header itself, media queries included.
+    const rules = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)]
+      .flatMap((m) => m[1].split(',').map((sel) => ({ sel: sel.trim(), body: m[2] })))
+      .filter((r) => /\.v6-chat-header(?:\[hidden\]|\.[\w-]+)*$/.test(r.sel));
+    const hiddenRules = rules.filter((r) => r.sel.includes('[hidden]'));
+    assert.deepEqual(hiddenRules.map((r) => [r.sel, r.body.trim()]), [['.dash-bar .v6-chat-header[hidden]', 'visibility: hidden;']],
+      'one rule, and it neither collapses the header (display) nor resizes it');
+    assert.ok(rules.some((r) => r.sel === 'body.v6-shell-active .dash-bar > .v6-chat-header'), 'the narrow-screen rules are among those read');
+    for (const r of rules.filter((x) => !x.sel.includes('[hidden]'))) {
+      assert.doesNotMatch(r.body, /(?:^|[;\s])visibility\s*:|display\s*:\s*none/, `${r.sel} does not undo or collapse it`);
+    }
+    // `visibility` is inherited, so one control inside setting it back would show and take clicks and Tab again.
+    assert.doesNotMatch(css, /visibility\s*:\s*visible/);
+  });
+
+  it('every place that sets the docked header\'s visibility asks the one rule', () => {
+    const callers = [
+      [V6_SRC, 'function syncDockedHeader()', /header\.hidden = dockedChatHeaderHidden\(doc\);/],
+      [V6_SRC, 'function dockChatHeader(doc, active)', /drawn\.hidden = dockedChatHeaderHidden\(doc\);/],
+      [UI_SRC, 'function syncV6DockedChatHeader()', /docked\.hidden = tcV6DockedChatHeaderHidden\(document\);/]
+    ];
+    for (const [src, decl, call] of callers) {
+      const body = liftDeclaration(src, decl);
+      assert.match(body, call, decl);
+      assert.equal(body.match(/\.hidden = /g).length, 1, `${decl} sets it once`);
+    }
+    assert.match(V6_SRC, /global\.tcV6DockedChatHeaderHidden = dockedChatHeaderHidden;/, 'ui.js reaches the same function');
+  });
+});
+
 describe('Edit Session takes focus, so the first Escape closes it (#3834)', () => {
   const API_HELPER = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
 
