@@ -2933,8 +2933,57 @@ describe('assessTakeoverEligibility (#3514)', () => {
     it('missing-launch-sequence is measured from the active session start', () => {
       assert.deepEqual(modelSwitch._notReadyOnset({ state: 'needs-attention', blocker: 'missing-launch-sequence' }, null, session), { since: session.startedAt, basis: 'session-start' });
     });
-    it('unready is measured from its persisted unreadyAt, never from launch creation', () => {
-      assert.deepEqual(modelSwitch._notReadyOnset({ state: 'needs-attention', blocker: 'unready' }, seq({ unreadyAt: '2026-12-03 11:58:00' }), session), { since: '2026-12-03 11:58:00', basis: 'unready-at' });
+    const UNREADY = { state: 'needs-attention', blocker: 'unready' };
+    const NO_ONSET = { since: null, basis: 'no-persisted-onset' };
+    /** Judge a launch by the onset its row really yields, with a fresh at-rest observation. */
+    const judge = (readiness, sequence) => {
+      const onset = modelSwitch._notReadyOnset(readiness, sequence, session);
+      const verdict = modelSwitch.assessTakeoverEligibility(ev({
+        readinessState: readiness.state, readinessBlocker: readiness.blocker, readyAt: sequence.readyAt,
+        notReadySince: onset.since, notReadyBasis: onset.basis, receipt: stale(1 * MIN)
+      }));
+      return { onset, verdict };
+    };
+
+    it('a never-READY launch is refused at 4 minutes and eligible from 5 on, with no gap when its unready window passes at 10 (#3864)', () => {
+      const at = (minutes) => {
+        const passed = minutes >= 10;
+        return judge(passed ? UNREADY : { state: 'starting', blocker: null },
+          { createdAt: iso(minutes * MIN), readyAt: null, unreadyAt: passed ? iso((minutes - 10) * MIN) : null });
+      };
+      assert.equal(at(4).verdict.eligible, false);
+      for (const minutes of [5, 9, 10, 12, 14.9, 15, 20]) {
+        const { onset, verdict } = at(minutes);
+        assert.deepEqual(onset, { since: iso(minutes * MIN), basis: 'launch-created' }, `${minutes} min`);
+        assert.equal(verdict.path, 'startup-not-ready', `${minutes} min: ${verdict.reasons.join('; ')}`);
+      }
+    });
+    it('a never-READY launch is never older than its creation: an unreadyAt before it is bad data and is not used (#3864)', () => {
+      for (const readyAt of [null, undefined]) {
+        const { onset, verdict } = judge(UNREADY, { createdAt: iso(4 * MIN), readyAt, unreadyAt: iso(30 * MIN) });
+        assert.deepEqual(onset, { since: iso(4 * MIN), basis: 'launch-created' }, String(readyAt));
+        assert.equal(verdict.eligible, false, String(readyAt));
+      }
+    });
+    it('a never-READY unready launch falls back to unreadyAt only without a readable creation time, and has no onset without either', () => {
+      const unusable = [null, undefined, '', 'not a time'];
+      for (const createdAt of unusable) {
+        assert.deepEqual(modelSwitch._notReadyOnset(UNREADY, seq({ createdAt, unreadyAt: '2026-12-03 11:58:00' }), session), { since: '2026-12-03 11:58:00', basis: 'unready-at' }, String(createdAt));
+        for (const unreadyAt of unusable) {
+          assert.deepEqual(modelSwitch._notReadyOnset(UNREADY, seq({ createdAt, unreadyAt }), session), NO_ONSET, `${createdAt} / ${unreadyAt}`);
+        }
+      }
+    });
+    it('a launch that was READY and is blocked as unready is measured from unreadyAt, never from its creation (#3514)', () => {
+      const regressed = (unreadyAt) => judge(UNREADY, { createdAt: iso(120 * MIN), readyAt: iso(119 * MIN), unreadyAt });
+      for (const [forMs, eligible] of [[4 * MIN, false], [S - 1000, false], [S, true], [10 * MIN, true]]) {
+        const { onset, verdict } = regressed(iso(forMs));
+        assert.deepEqual(onset, { since: iso(forMs), basis: 'unready-at' });
+        assert.equal(verdict.eligible, eligible, `${forMs / 1000}s`);
+      }
+      const { onset, verdict } = regressed(null);
+      assert.deepEqual(onset, NO_ONSET);
+      assert.equal(verdict.eligible, false);
     });
     it('a never-READY starting launch (and launch-frozen) is measured from its creation', () => {
       for (const r of [{ state: 'starting', blocker: null }, { state: 'starting', blocker: 'model-verification-pending' }, { state: 'needs-attention', blocker: 'launch-frozen' }]) {
@@ -3079,12 +3128,12 @@ describe('assessTakeoverEligibility (#3514)', () => {
       }
     });
 
-    /** An un-attested launch whose unready window passed `forMs` ago, still at the dialog. */
+    /** A never-READY launch created `forMs` ago whose unready window has passed, still at the dialog. */
     const unreadyFor = (forMs, over = {}) => ({
-      ...heldFor(forMs, { state: 'needs-attention' }), readinessBlocker: 'unready', readyAt: null, notReadyBasis: 'unready-at', ...over
+      ...heldFor(forMs, { state: 'needs-attention' }), readinessBlocker: 'unready', readyAt: null, notReadyBasis: 'launch-created', ...over
     });
 
-    it('needs-attention/unready is eligible at exactly 300s past unreadyAt, not one second before', () => {
+    it('needs-attention/unready is eligible at exactly 300s past its onset, not one second before', () => {
       const at = modelSwitch.assessTakeoverEligibility(unreadyFor(S));
       assert.equal(at.eligible, true, at.reasons.join('; '));
       assert.equal(at.path, 'startup-not-ready');
@@ -3215,17 +3264,15 @@ describe('assessTakeoverEligibility (#3514)', () => {
       return new Date(createdAt + ms).toISOString().replace('T', ' ').slice(0, 19);
     };
 
-    it('once the unready window passes, the dialog is eligible again 300s past unreadyAt, not one second before', async () => {
-      await withRow({ unready_at: afterLaunch(10 * MIN) }, async () => {
-        const at = await judge(FULL, 10 * MIN + S);
-        assert.equal(at.evidence.readinessState, 'needs-attention');
-        assert.equal(at.evidence.readinessBlocker, 'unready');
-        assert.equal(at.evidence.readyAt, null);
-        assert.equal(at.evidence.notReadyBasis, 'unready-at');
-        assert.equal(at.verdict.eligible, true, at.verdict.reasons.join('; '));
-        assert.equal(at.verdict.path, 'startup-not-ready');
-        assert.equal((await judge(FULL, 10 * MIN + S - 1000)).verdict.eligible, false);
-      });
+    it('the dialog stays eligible when the unready window passes: the clock runs from the launch and does not restart (#3864)', async () => {
+      for (const [minutes, state, blocker] of [[9, 'starting', null], [10, 'needs-attention', 'unready'], [12, 'needs-attention', 'unready'], [14.9, 'needs-attention', 'unready'], [20, 'needs-attention', 'unready']]) {
+        await withRow({ unready_at: blocker ? afterLaunch(10 * MIN) : null }, async () => {
+          const { evidence, verdict } = await judge(FULL, minutes * MIN);
+          assert.deepEqual([evidence.readinessState, evidence.readinessBlocker, evidence.readyAt], [state, blocker, null], `${minutes} min`);
+          assert.deepEqual([evidence.notReadySince, evidence.notReadyBasis], [evidence.launchStartedAt, 'launch-created'], `${minutes} min`);
+          assert.equal(verdict.path, 'startup-not-ready', `${minutes} min: ${verdict.reasons.join('; ')}`);
+        });
+      }
     });
 
     it('a launch held for recovery stays vetoed at the dialog, even past its unready window', async () => {
