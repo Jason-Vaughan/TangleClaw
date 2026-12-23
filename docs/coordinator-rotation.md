@@ -122,6 +122,29 @@ sequence, with the recorded thread still the prior one. It lives in
 `lib/startup-control-codex.js#rebindThread`, which is the only code allowed to move a recorded
 thread.
 
+### A `/clear` outside a rotation
+
+An ordinary session, one no rotation governs, is cleared without any of the above, and its channel
+is left naming a thread that is gone. Observation never adopts the new one: `observeActivity` keeps
+answering `thread-not-loaded`. The wake monitor (`lib/medusa-wake.js`) repairs the channel instead,
+and only on proof (#3830):
+
+- the launch's own app-server lists exactly one root thread for the project, and the recorded thread
+  is not among the loaded ones;
+- two reads at least 5 seconds apart find that same thread on the same channel, launch sequence,
+  app-server process and project path, with nothing else seen in between;
+- no rotation is open for the project, and no active rotation epoch is bound to the session or its
+  launch. This is a guard passed to `rebindThread` and read inside the same transaction as the
+  compare-and-set, so a rotation that begins at any moment before the write keeps its thread. The
+  guard can only refuse: the row checks still apply, and anything but an exact `true` binds nothing.
+
+Otherwise nothing is bound and the wake stays held as `engine-thread-unknown`. A rebind is recorded
+in the activity log as `post-clear-thread-rebound`, with the channel, sequence and both thread ids.
+It types nothing: the next idle answer has to settle and every pane gate has to pass before a nudge.
+
+A coordinator bound to a rotation epoch gets no such repair. After a `/clear` typed by hand it needs
+a managed rotation or a relaunch, as before.
+
 The re-entry turn carries a digest of the rotation and generation as its client id. It is read back
 from the thread before it is ever sent again, so a crash after sending never produces a duplicate.
 

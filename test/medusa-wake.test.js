@@ -3884,3 +3884,430 @@ describe('medusa-wake — a /clear starts the pane\'s observations again (#3830)
     }
   });
 });
+
+describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#3830)', () => {
+  const store = require('../lib/store');
+  const decisionRouting = require('../lib/decision-routing');
+  const codex = require('../lib/startup-control-codex');
+  const ledger = require('../lib/interactive-decision-routing');
+  const { CODEX_FIXTURE_SETS } = require('./_wake-fixtures');
+  const READY = CODEX_FIXTURE_SETS[0].panes.idle.lines;
+  const TYPING = CODEX_FIXTURE_SETS[0].panes.typing.lines;
+  const OLD = 'thread-before-clear';
+  const NEW = 'thread-after-clear';
+  const root = (id, over = {}) => ({ id, status: 'idle', subagent: false, ...over });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const real = { getByLaunchId: store.launchSequences.getByLaunchId };
+  let saved;
+  let n = 0;
+  beforeEach(() => { saved = { ...wake._internal }; wake.stop(); });
+  afterEach(() => {
+    wake.stop();
+    Object.assign(wake._internal, saved);
+    store.launchSequences.getByLaunchId = real.getByLaunchId;
+  });
+
+  /**
+   * One live Codex session on real rows (project, session, channel), whose
+   * channel answers as the adapter does from the threads its app-server has
+   * loaded: the recorded thread's status, or `thread-not-loaded`.
+   * @param {object} [o] - World overrides.
+   * @returns {object} The world, with `run(ticks)`, `bound()` and `verdicts`.
+   */
+  function codexWorld(o = {}) {
+    n += 1;
+    const name = `clear-3830-${n}`;
+    const project = store.projects.create({ name, path: `/tmp/${name}`, engine: 'codex' });
+    const session = store.sessions.start({ projectId: project.id, engineId: 'codex', tmuxSession: `tc-${name}` });
+    const launchId = `launch-${name}`;
+    // As `start()` does at boot; left to the first look, the floor would be this world's running-ahead clock.
+    ledger.ensureDecisionResumeLedger();
+    const channel = store.startupControlChannels.open({
+      sessionId: session.id, sequenceId: 1000 + n, engineId: 'codex', adapter: 'codex',
+      adapterState: { pid: 4242, birth: 'b', socketPath: '/x/a.sock', engineVersion: '0.156.1', threadId: OLD }
+    });
+    const w = installWorld({
+      sessions: [{ id: session.id, projectId: project.id, sessionMode: 'tmux', tmuxSession: `tc-${name}`, engineId: 'codex' }],
+      project, pane: READY, threads: [root(NEW)], launchSequence: { id: 1000 + n, sessionId: session.id, launchId, applicability: 'not-applicable' },
+      clock: Date.now(), reads: 0, held: null, receipt: 'unknown', verdicts: [], channelRow: channel, session, launchId, ...o
+    });
+    if (o.unread === 0) { w.status = { ...w.status, unread: 0 }; w.inbox = []; }
+    const s = wake._internal;
+    store.launchSequences.getByLaunchId = (id) => (id === launchId ? w.launchSequence : null);
+    s.declaresObserver = () => true;
+    s.now = () => w.clock;
+    s.controlBlocking = () => w.held;
+    s.verifySubmission = () => Promise.resolve({ outcome: w.receipt, reason: 'fixture' });
+    s.observeActivity = async ({ channel: row }) => {
+      const t = w.threads.find((x) => x.id === row.adapterState.threadId);
+      if (!t) return { channel: 'present', state: 'unknown', reasonCode: w.unknownCode || 'thread-not-loaded' };
+      return { channel: 'present', state: t.status === 'active' ? 'busy' : 'idle', reasonCode: 'thread' };
+    };
+    s.channelAdapter = () => ({
+      rotationThreads: async () => {
+        w.reads += 1;
+        if (w.onRead) w.onRead(w.reads);
+        return w.blocker ? { blocker: w.blocker } : { threads: w.threads };
+      },
+      rebindThread: codex.rebindThread
+    });
+    w.bound = () => store.startupControlChannels.get(channel.id).adapterState.threadId;
+    w.facts = () => store.activity.query({ sessionId: session.id, eventType: 'post-clear-thread-rebound' });
+    w.run = async (ticks) => {
+      for (let i = 0; i < ticks; i++) {
+        s.tick();
+        w.verdicts.push(wake.verdictFor(session.id).reason);
+        w.clock += 10;
+        await settle();
+        w.clock += wake.ENGINE_SETTLING_MS - 10;
+      }
+    };
+    return w;
+  }
+
+  /**
+   * A rotation row for the world's session.
+   * @param {object} w - The world.
+   * @param {string} state - The state to leave it in.
+   * @returns {void}
+   */
+  function rotation(w, state) {
+    const id = `rot-${w.session.id}`;
+    const now = new Date().toISOString();
+    store.coordinatorRotations.insert({
+      rotationId: id, attemptKey: `key-${id}`, projectId: w.project.id, sessionId: w.session.id, launchId: w.launchId, engineId: 'codex',
+      channelId: w.channelRow.id, sequenceId: w.channelRow.sequenceId, generation: 1, priorThreadId: OLD, checkpointSchema: 1,
+      checkpointDigest: 'd'.repeat(64), checkpoint: {}, inboxIds: [], roleId: 'role-3830', authorityVersion: 1, checkout: {}, now
+    });
+    if (state !== 'fenced') store.coordinatorRotations.updateIf(id, 'fenced', { state }, { now });
+  }
+
+  /**
+   * Record a real decision for the world's session and answer it.
+   * @param {object} w - The world.
+   * @returns {string} The decision id.
+   */
+  function answeredDecision(w) {
+    const made = decisionRouting.createDecisionRequest({
+      idemKey: `k-${n}-${w.clock}`, projectId: w.project.id, sessionId: w.session.id, launchId: w.launchId, prompt: 'SECRET PROMPT?',
+      choices: ['ship', 'wait'], requiredAuthority: 'human', gate: 'g', reversible: true, ttlMs: 60 * 60 * 1000
+    });
+    assert.equal(made.ok, true, made.message);
+    const done = decisionRouting.answerDecisionRequest(made.request.decisionId, {
+      answer: 'ship', answeredBySurface: 'operator', answeredByActor: 'operator', expectedPromptDigest: made.request.promptDigest
+    });
+    assert.equal(done.ok, true, done.message);
+    return made.request.decisionId;
+  }
+
+  it('mail: the one replacement thread is bound after two reads, settles, and only then is the mail nudged, once', async () => {
+    const w = codexWorld();
+    await w.run(1);
+    assert.equal(w.bound(), OLD, 'one read is not proof');
+    await w.run(12);
+    assert.equal(w.bound(), NEW);
+    assert.equal(w.injected.length, 1);
+    assert.match(w.injected[0].command, /unread Medusa message/);
+    const order = w.verdicts.filter((v, i) => v !== w.verdicts[i - 1]);
+    assert.deepEqual(order.slice(0, 4), ['engine-thread-unknown', 'engine-thread-settling', 'pane-at-prompt', 'nudged']);
+    assert.deepEqual(w.facts().map((f) => f.detail), [{
+      channelId: w.channelRow.id, sequenceId: w.channelRow.sequenceId, priorThreadId: OLD, replacementThreadId: NEW
+    }]);
+  });
+
+  it('a busy replacement is bound and still not typed into', async () => {
+    const w = codexWorld({ threads: [root(NEW, { status: 'active' })] });
+    await w.run(10);
+    assert.equal(w.bound(), NEW);
+    assert.equal(w.injected.length, 0);
+    assert.equal(w.verdicts.at(-1), 'engine-thread-busy');
+  });
+
+  it('another reader having made the same move already is agreement: nothing is written twice', async () => {
+    const w = codexWorld();
+    // Read as it was before the move, for as long as the proof takes.
+    let stale = true;
+    const openChannel = wake._internal.openChannel;
+    wake._internal.openChannel = (id) => (stale ? w.channelRow : openChannel(id));
+    w.onRead = (reads) => { if (reads === 2) codex.rebindThread(w.channelRow, { priorThreadId: OLD, replacementThreadId: NEW }); };
+    await w.run(4);
+    stale = false;
+    await w.run(8);
+    assert.equal(w.bound(), NEW);
+    assert.equal(w.facts().length, 0);
+    assert.equal(w.injected.length, 1);
+  });
+
+  it('a restart in the middle of the proof starts it again and still converges', async () => {
+    const w = codexWorld();
+    await w.run(1);
+    wake.stop();
+    await w.run(1);
+    assert.equal(w.bound(), OLD);
+    await w.run(10);
+    assert.equal(w.bound(), NEW);
+    assert.equal(w.facts().length, 1);
+  });
+
+  for (const [name, o] of Object.entries({
+    'no thread is loaded': { threads: [] },
+    'only a subagent is loaded': { threads: [root(NEW, { subagent: true })] },
+    'two root threads are loaded': { threads: [root(NEW), root('other')] },
+    'the threads are unreadable': { blocker: 'threads-unreadable' },
+    'the app-server is another process': { blocker: 'process-mismatch' },
+    'the app-server is another version': { blocker: 'version-mismatch' },
+    'the observation is unknown for any other reason': { unknownCode: 'thread-ambiguous' }
+  })) {
+    it(`binds nothing and types nothing when ${name}`, async () => {
+      const w = codexWorld(o);
+      answeredDecision(w);
+      await w.run(10);
+      assert.equal(w.bound(), OLD);
+      assert.equal(w.injected.length, 0);
+      assert.equal(w.verdicts.at(-1), 'engine-thread-unknown');
+    });
+  }
+
+  it('the real adapter refuses an app-server process that is not this launch\'s', async () => {
+    const w = codexWorld();
+    wake._internal.channelAdapter = () => codex;
+    store.startupControlChannels.setAdapterState(w.channelRow.id, { pid: 2 ** 30 });
+    await w.run(8);
+    assert.equal(w.bound(), OLD);
+    assert.equal(w.injected.length, 0);
+  });
+
+  it('a recorded thread that is still loaded is never replaced', async () => {
+    const w = codexWorld({ threads: [root(OLD), root(NEW)] });
+    await w.run(8);
+    assert.equal(w.bound(), OLD);
+    assert.equal(w.injected.length, 1);
+  });
+
+  it('one ambiguous read between two good ones starts the proof again', async () => {
+    const w = codexWorld();
+    w.onRead = (reads) => { w.threads = reads === 2 ? [root(NEW), root('other')] : [root(NEW)]; };
+    await w.run(3);
+    assert.equal(w.reads, 3);
+    assert.equal(w.bound(), OLD);
+    await w.run(3);
+    assert.equal(w.bound(), NEW);
+  });
+
+  it('a changed app-server identity starts the proof again', async () => {
+    const w = codexWorld();
+    await w.run(1);
+    store.startupControlChannels.setAdapterState(w.channelRow.id, { pid: 4343 });
+    await w.run(1);
+    assert.equal(w.bound(), OLD);
+  });
+
+  it('a channel closed or replaced during the last read is not written', async () => {
+    const w = codexWorld();
+    w.onRead = (reads) => {
+      if (reads >= 2) store.getDb().prepare('UPDATE startup_control_channels SET sequence_id = 9 WHERE id = ?').run(w.channelRow.id);
+    };
+    await w.run(2);
+    assert.equal(w.reads, 2);
+    assert.equal(w.bound(), OLD);
+  });
+
+  for (const state of ['fenced', 'rebinding', 'reconciling', 'active']) {
+    it(`a rotation that is ${state} for this session keeps its thread`, async () => {
+      const w = codexWorld();
+      rotation(w, state);
+      await w.run(8);
+      assert.equal(w.bound(), OLD);
+      assert.equal(w.injected.length, 0);
+    });
+  }
+
+  it('a rotation prepared while the last read was answering wins the race', async () => {
+    const w = codexWorld();
+    w.onRead = (reads) => { if (reads === 2) rotation(w, 'fenced'); };
+    await w.run(4);
+    assert.equal(w.bound(), OLD);
+    assert.equal(w.facts().length, 0);
+  });
+
+  it('answered decision, no mail: told once by id, with none of its text and no control exemption', async () => {
+    const w = codexWorld({ unread: 0 });
+    const id = answeredDecision(w);
+    await w.run(14);
+    assert.equal(w.injected.length, 1);
+    const { command, options } = w.injected[0];
+    assert.match(command, new RegExp(`tc decision show ${id}`));
+    assert.doesNotMatch(command, /SECRET|ship|Medusa/);
+    assert.equal(options.controlExempt, undefined);
+    assert.equal(w.recorded.length, 0, 'no mail is claimed in the delivery ledger');
+    assert.equal(wake.isOwnNudge(command), true, 'stranded, it is recognised as TangleClaw\'s line and not a draft');
+    assert.equal(wake.isOwnNudge(`${command} and my draft`), false);
+    wake.stop();
+    await w.run(10);
+    assert.equal(w.injected.length, 1, 'a restart does not replay it');
+  });
+
+  it('fresh mail goes first and the decision after it', async () => {
+    const w = codexWorld({ threads: [root(OLD)] });
+    answeredDecision(w);
+    await w.run(12);
+    assert.deepEqual(w.injected.map((i) => /Decision\]/.test(i.command)), [false, true]);
+  });
+
+  it('a draft, a busy thread and a HOLD each hold the decision without losing it', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)], pane: TYPING });
+    answeredDecision(w);
+    await w.run(8);
+    assert.equal(w.injected.length, 0, 'Rule #38: the operator\'s draft is not typed over');
+    w.pane = READY;
+    w.threads = [root(OLD, { status: 'active' })];
+    await w.run(8);
+    assert.equal(w.injected.length, 0, 'busy');
+    w.threads = [root(OLD)];
+    w.held = { kind: 'hold' };
+    await w.run(8);
+    assert.equal(w.injected.length, 0, 'held');
+    w.held = null;
+    await w.run(8);
+    assert.equal(w.injected.length, 1);
+  });
+
+  it('a draft holds the mail of a cleared session too', async () => {
+    const w = codexWorld({ pane: TYPING });
+    await w.run(12);
+    assert.equal(w.bound(), NEW);
+    assert.equal(w.injected.length, 0);
+  });
+
+  it('a superseded launch is not told', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+    answeredDecision(w);
+    store.launchSequences.getByLaunchId = () => null;
+    await w.run(8);
+    assert.equal(w.injected.length, 0);
+  });
+
+  it('a line the pane never accepted falls due again after its pause, not at once', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)], receipt: 'not-accepted' });
+    answeredDecision(w);
+    await w.run(20);
+    assert.equal(w.injected.length, 1);
+    w.receipt = 'unknown';
+    await w.run(30);
+    assert.equal(w.injected.length, 2);
+    await w.run(50);
+    assert.equal(w.injected.length, 2);
+  });
+
+  it('a decision that could not be typed stays due', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)], injectResult: { ok: false, error: 'tmux' } });
+    answeredDecision(w);
+    await w.run(5);
+    w.injectResult = { ok: true, error: null };
+    w.injected.length = 0;
+    await w.run(6);
+    assert.equal(w.injected.length, 1);
+  });
+
+  /** The world's edge rows, oldest first. */
+  const edges = (w) => store.getDb().prepare('SELECT * FROM decision_resume_edges WHERE session_id = ? ORDER BY answered_at').all(w.session.id);
+
+  it('the edge names the decision, session, launch and digest, waits pending through a hold, and ends consumed', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)], pane: TYPING });
+    const id = answeredDecision(w);
+    await w.run(6);
+    const decision = decisionRouting.getDecisionRequest(id);
+    const [edge] = edges(w);
+    assert.deepEqual([edge.decision_id, edge.session_id, edge.launch_id, edge.prompt_digest, edge.answered_at, edge.state, edge.attempted_at],
+      [id, w.session.id, w.launchId, decision.promptDigest, decision.answeredAt, 'pending', null]);
+    wake.stop(); // a restart mid-hold
+    await w.run(3);
+    w.pane = READY;
+    await w.run(8);
+    assert.equal(w.injected.length, 1);
+    assert.deepEqual(edges(w).map((e) => e.state), ['consumed']);
+  });
+
+  it('answering again makes no second edge and no second line', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+    const id = answeredDecision(w);
+    await w.run(8);
+    const again = decisionRouting.answerDecisionRequest(id, {
+      answer: 'ship', answeredBySurface: 'operator', answeredByActor: 'operator', expectedPromptDigest: decisionRouting.getDecisionRequest(id).promptDigest
+    });
+    assert.equal(again.replay, true);
+    await w.run(10);
+    assert.equal(edges(w).length, 1);
+    assert.equal(w.injected.length, 1);
+  });
+
+  it('an answer older than the ledger is never announced, and the floor is set once', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+    const floor = () => store.getDb().prepare('SELECT installed_at FROM decision_resume_floor').all().map((r) => r.installed_at);
+    answeredDecision(w);
+    wake.start({ intervalMs: 3600000 });
+    const [installed] = floor();
+    wake.stop();
+    store.getDb().prepare('UPDATE decision_requests SET answered_at = ? WHERE session_id = ?')
+      .run(new Date(Date.parse(installed) - 1).toISOString(), w.session.id);
+    await w.run(10);
+    assert.equal(w.injected.length, 0);
+    assert.equal(edges(w).length, 0);
+    wake.start({ intervalMs: 3600000 });
+    wake.stop();
+    ledger.ensureDecisionResumeLedger(Date.now() + 1000);
+    assert.deepEqual(floor(), [installed]);
+  });
+
+  it('one claim at a time: a second look cannot type the same line, and a restart mid-attempt does not either', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+    const id = answeredDecision(w);
+    const ask = (at) => ledger.nextAnsweredDecision({ id: w.session.id, launchId: w.launchId }, at);
+    assert.equal(ask(w.clock).decisionId, id);
+    assert.equal(ledger.claimDecisionResume(id, w.clock), true);
+    assert.equal(ledger.claimDecisionResume(id, w.clock), false);
+    await w.run(8); // the claimant stopped before it could settle
+    assert.equal(w.injected.length, 0);
+    assert.equal(edges(w)[0].state, 'pending');
+    ask(w.clock + 11 * 60 * 1000);
+    assert.equal(edges(w)[0].state, 'consumed');
+  });
+
+  it('an edge whose launch ended or whose decision changed is superseded, never typed', async () => {
+    for (const spoil of [
+      (w) => store.getDb().prepare("UPDATE sessions SET status = 'wrapped' WHERE id = ?").run(w.session.id),
+      () => { store.launchSequences.getByLaunchId = () => null; },
+      (w) => store.getDb().prepare('UPDATE decision_requests SET prompt_digest = ? WHERE session_id = ?').run('e'.repeat(64), w.session.id)
+    ]) {
+      const w = codexWorld({ unread: 0, threads: [root(OLD)], pane: TYPING });
+      answeredDecision(w);
+      await w.run(4);
+      assert.equal(edges(w)[0].state, 'pending');
+      spoil(w);
+      w.pane = READY;
+      await w.run(8);
+      assert.equal(edges(w)[0].state, 'superseded');
+      assert.equal(w.injected.length, 0);
+    }
+  });
+
+  it('rebindThread: a guard can only refuse, and anything but true refuses', () => {
+    const ids = { priorThreadId: OLD, replacementThreadId: NEW };
+    for (const guard of [
+      () => false, () => 1, () => undefined, async () => true, () => Promise.reject(new Error('late')),
+      () => { throw new Error('boom'); }, null, 'yes'
+    ]) {
+      const w = codexWorld();
+      assert.deepEqual([codex.rebindThread(w.channelRow, ids, guard)].map((r) => [r.written, r.bound]), [[false, false]], String(guard));
+      assert.equal(w.bound(), OLD);
+    }
+    const w = codexWorld();
+    let asked = 0;
+    const yes = () => { asked += 1; return true; };
+    assert.equal(codex.rebindThread({ ...w.channelRow, sequenceId: 1 }, ids, yes).written, false, 'the sequence still has to match');
+    assert.equal(codex.rebindThread(w.channelRow, { ...ids, priorThreadId: 'other' }, yes).written, false, 'and the prior thread');
+    assert.equal(asked, 0);
+    assert.equal(codex.rebindThread(w.channelRow, ids, yes).written, true);
+    assert.equal(codex.rebindThread(codexWorld().channelRow, ids).written, true, 'omitted, nothing is added');
+  });
+});
