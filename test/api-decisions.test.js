@@ -254,6 +254,11 @@ describe('decision-request routes (#2037)', () => {
       prrB = mkProject('Fixture-PRR-B');
       arc = mkProject('Fixture-Arc');
       store.coordinatorRoles.grant({ roleId: 'role_fixture_arc', projectId: arc.id, role: 'architect', note: null, now: new Date().toISOString() });
+      // #3848 (contract change authorized by Arc A6821-W2-2 d96e3b3b): the
+      // PRR roles come from the Operator's grant table, never from the
+      // `-PRR-A`/`-PRR-B` names these fixtures still carry.
+      assert.equal(releaseLeases.grantReviewerRole({ projectId: prrA.id, role: 'prr-a', actor: 'operator' }).ok, true);
+      assert.equal(releaseLeases.grantReviewerRole({ projectId: prrB.id, role: 'prr-b', actor: 'operator' }).ok, true);
       bPrrA = bindProject(prrA);
       bPrrB = bindProject(prrB);
       bArc = bindProject(arc);
@@ -341,6 +346,48 @@ describe('decision-request routes (#2037)', () => {
         assert.equal(res.status, 403, JSON.stringify(res.data));
         assert.equal(res.data.code, 'RELEASE_RECEIPT_ROLE_UNRECOGNIZED');
         assert.equal(releaseLeases.listQualificationReceipts().length, 0);
+      });
+
+      it('refuses a name-suffixed project with no Operator grant: a -PRR-A name supplies no leg (#3848)', async () => {
+        const spoof = mkProject('Spoof-Coordinator-PRR-A');
+        const bSpoof = bindProject(spoof);
+        const res = await receiptAs(bSpoof, { reviewerRole: 'prr-a' });
+        assert.equal(res.status, 403, JSON.stringify(res.data));
+        assert.equal(res.data.code, 'RELEASE_RECEIPT_ROLE_UNRECOGNIZED');
+        assert.match(res.data.recovery, /reviewer-roles/);
+        const spoofB = mkProject('Spoof-PRR-B');
+        const resB = await receiptAs(bindProject(spoofB), { reviewerRole: 'prr-b' });
+        assert.equal(resB.data.code, 'RELEASE_RECEIPT_ROLE_UNRECOGNIZED');
+        assert.equal(releaseLeases.listQualificationReceipts().length, 0);
+      });
+
+      it('reads the grants and readiness as the operator shape or a project launch; refuses nobody', async () => {
+        const asOperator = await sendAs(server, 'GET', '/api/release-leases/reviewer-roles', undefined, writeHeaders);
+        assert.equal(asOperator.status, 200, JSON.stringify(asOperator.data));
+        assert.deepEqual(asOperator.data.grants.map((g) => [g.role, g.projectId]), [['prr-a', prrA.id], ['prr-b', prrB.id]]);
+        assert.equal(asOperator.data.readiness.ready, true);
+        const asProject = await sendAs(server, 'GET', '/api/release-leases/reviewer-roles', undefined, binding.headers);
+        assert.equal(asProject.status, 200);
+        const asNobody = await sendAs(server, 'GET', '/api/release-leases/reviewer-roles');
+        assert.equal(asNobody.status, 403);
+        const policy = await sendAs(server, 'GET', '/api/release-leases/policy', undefined, writeHeaders);
+        assert.equal(policy.data.reviewerRoles.ready, true, 'the policy read carries the precondition');
+      });
+
+      it('refuses grant and revoke to the operator\'s shape on this open install (Class A) and to a project launch', async () => {
+        for (const [method, url, body] of [
+          ['POST', '/api/release-leases/reviewer-roles', { projectId: builder.id, role: 'prr-a' }],
+          ['POST', `/api/release-leases/reviewer-roles/${prrA.id}/revoke`, {}],
+          ['DELETE', `/api/release-leases/reviewer-roles/${prrA.id}`, undefined]
+        ]) {
+          const shape = await sendAs(server, method, url, body, writeHeaders);
+          assert.equal(shape.status, 403, `${method} ${url}: ${JSON.stringify(shape.data)}`);
+          assert.equal(shape.data.code, 'LOGIN_GATE_REQUIRED', `${method} ${url}`);
+          const launch = await sendAs(server, method, url, body, bApprover.headers);
+          assert.equal(launch.status, 403, `${method} ${url}: ${JSON.stringify(launch.data)}`);
+          assert.equal(launch.data.code, 'FORBIDDEN', `${method} ${url}`);
+        }
+        assert.equal(releaseLeases.resolveReviewerRole(prrA.id), 'prr-a', 'nothing changed');
       });
 
       it('records a receipt under the SERVER-resolved role, ignoring any role the body claims', async () => {
@@ -562,6 +609,58 @@ describe('decision-request routes (#2037)', () => {
         const missing = await sendAs(server, 'POST', `/api/decisions/${decisionId}/answer`, { ...answerBody, leaseId: 'lease_missing' }, bApprover.headers);
         assert.equal(missing.status, 404);
         assert.equal(missing.data.code, 'RELEASE_LEASE_NOT_FOUND');
+      });
+
+      it('grants and revokes reviewer roles over HTTP as a signed-in operator, with exclusivity and conflicts enforced (#3848)', async () => {
+        const taken = await sendAs(server, 'POST', '/api/release-leases/reviewer-roles', { projectName: 'Fixture-Builder', role: 'prr-a' }, session);
+        assert.equal(taken.status, 409, JSON.stringify(taken.data));
+        assert.equal(taken.data.code, 'RELEASE_REVIEWER_ROLE_TAKEN');
+        const exclusive = await sendAs(server, 'POST', '/api/release-leases/reviewer-roles', { projectId: arc.id, role: 'prr-b' }, session);
+        assert.equal(exclusive.status, 409);
+        assert.equal(exclusive.data.code, 'RELEASE_REVIEWER_ROLE_EXCLUSIVE');
+        const bad = await sendAs(server, 'POST', '/api/release-leases/reviewer-roles', { projectId: builder.id, role: 'architect' }, session);
+        assert.equal(bad.status, 400);
+        assert.equal(bad.data.code, 'RELEASE_REVIEWER_ROLE_INVALID');
+
+        const revoked = await sendAs(server, 'DELETE', `/api/release-leases/reviewer-roles/${prrA.id}`, undefined, session);
+        assert.equal(revoked.status, 200, JSON.stringify(revoked.data));
+        assert.equal(revoked.data.grant.status, 'revoked');
+        assert.equal(revoked.data.grant.revokedBy, 'operator');
+        const readiness = await sendAs(server, 'GET', '/api/release-leases/policy', undefined, session);
+        assert.equal(readiness.data.reviewerRoles.ready, false, 'one role is now ungranted');
+
+        // A receipt prrA recorded while granted lapses: a new release decision
+        // with the old three receipts cannot be exercised now.
+        const created = await createAs(binding.headers, { requestId: 'req-release-cut-4', gate: 'release-cut', choices: ['approve', 'hold'], releaseAction: { version: 'v6.8.21', prNumber: 100, headSha: HEAD, treeSha: TREE } });
+        await sendAs(server, 'PUT', '/api/release-leases/policy', { enabled: true, ratifiedRuleDigest: 'c0ffee00'.repeat(8) }, session);
+        const fresh = await sendAs(server, 'POST', '/api/release-leases', { approverProjectId: approver.id, allowedVersions: ['v6.8.21'], maxUses: 1, ttlMs: 60 * 60 * 1000 }, session);
+        assert.equal(fresh.status, 201, JSON.stringify(fresh.data));
+        const lapsed = await sendAs(server, 'POST', `/api/decisions/${created.data.request.decisionId}/answer`,
+          { answer: 'approve', expectedPromptDigest: created.data.request.promptDigest, leaseId: fresh.data.lease.leaseId, proof: proofOf(receiptIds) }, bApprover.headers);
+        assert.equal(lapsed.status, 403, JSON.stringify(lapsed.data));
+        assert.equal(lapsed.data.code, 'RELEASE_PROOF_RECEIPT_ROLE_LAPSED');
+        assert.equal((await sendAs(server, 'GET', `/api/release-leases/${fresh.data.lease.leaseId}`, undefined, session)).data.lease.uses, 0);
+        // And a receipt POST from the revoked project is refused outright.
+        const noLonger = await receiptAs(bPrrA);
+        assert.equal(noLonger.status, 403);
+        assert.equal(noLonger.data.code, 'RELEASE_RECEIPT_ROLE_UNRECOGNIZED');
+
+        // Re-grant by name, via the route; the idempotent re-grant replays.
+        const granted = await sendAs(server, 'POST', '/api/release-leases/reviewer-roles', { projectName: 'Fixture-PRR-A', role: 'prr-a', note: 'back on rotation' }, session);
+        assert.equal(granted.status, 201, JSON.stringify(granted.data));
+        assert.equal(granted.data.grant.projectId, prrA.id);
+        assert.equal(granted.data.grant.createdByActor, 'operator');
+        const replay = await sendAs(server, 'POST', '/api/release-leases/reviewer-roles', { projectId: prrA.id, role: 'prr-a' }, session);
+        assert.equal(replay.status, 200);
+        assert.equal(replay.data.replay, true);
+        const again = await sendAs(server, 'POST', `/api/decisions/${created.data.request.decisionId}/answer`,
+          { answer: 'approve', expectedPromptDigest: created.data.request.promptDigest, leaseId: fresh.data.lease.leaseId, proof: proofOf(receiptIds) }, bApprover.headers);
+        assert.equal(again.status, 201, JSON.stringify(again.data));
+        const history = await sendAs(server, 'GET', '/api/release-leases/reviewer-roles?includeRevoked=1', undefined, session);
+        assert.equal(history.data.grants.length, 3);
+        const missing = await sendAs(server, 'POST', `/api/release-leases/reviewer-roles/${builder.id}/revoke`, {}, session);
+        assert.equal(missing.status, 404);
+        assert.equal(missing.data.code, 'RELEASE_REVIEWER_ROLE_NOT_FOUND');
       });
 
       it('the Operator still answers any decision directly, under the operator surface', async () => {

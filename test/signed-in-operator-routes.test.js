@@ -175,7 +175,12 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       r('PUT', '/api/release-leases/policy', '/api/release-leases/policy', { enabled: true, ratifiedRuleDigest: 'deadbeefdeadbeef' }),
       r('POST', '/api/release-leases', '/api/release-leases', { approverProjectId: pm.id, allowedVersions: ['v99.0.1'], maxUses: 1, ttlMs: 60000 }),
       r('POST', '/api/release-leases/:leaseId/revoke', '/api/release-leases/lease_missing/revoke', { reason: 'test' }),
-      r('DELETE', '/api/release-leases/:leaseId', '/api/release-leases/lease_missing')
+      r('DELETE', '/api/release-leases/:leaseId', '/api/release-leases/lease_missing'),
+      // #3848: granting or revoking a release reviewer role decides who may
+      // sign a receipt leg — Class A, same as the lease routes above.
+      r('POST', '/api/release-leases/reviewer-roles', '/api/release-leases/reviewer-roles', { projectId: pm.id, role: 'prr-a' }),
+      r('POST', '/api/release-leases/reviewer-roles/:projectId/revoke', `/api/release-leases/reviewer-roles/${pm.id}/revoke`, {}),
+      r('DELETE', '/api/release-leases/reviewer-roles/:projectId', `/api/release-leases/reviewer-roles/${pm.id}`)
     ];
   }
 
@@ -251,7 +256,7 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       .sort();
     const tested = classA().map((r) => `${r.method} ${r.pattern}`).filter((k) => k !== 'PATCH /api/projects/:name').sort();
     assert.deepEqual(tested, registered);
-    assert.equal(classA().length, 30);
+    assert.equal(classA().length, 33);
   });
 
   describe('the release-lease routes (#3831) are Class A and fail closed behind their own policy gate', () => {
