@@ -3,6 +3,10 @@
 // Friction pings (#3551): schema v90, the /api/v6/kaizen/pings routes through
 // the real request handler over a scratch store, and the shell's Report
 // Friction dialog, mounted and submitted rather than read as source.
+//
+// Tier: `large`. The real handler works out this host's own names by starting
+// a child process, which the medium tier's guard forbids, so this file is
+// declared one tier slower than its static scan, as test/tiers.json allows.
 
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
