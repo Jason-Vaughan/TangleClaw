@@ -232,6 +232,9 @@ function insertType(db, type) {
   ).run(`notify:${type}:direct`, type, 'a'.repeat(64), T0, T0);
 }
 
+/** The real functions `testTmpRoot()` reads with, saved before any test stubs them. */
+const REAL_FS = { statSync: fs.statSync, accessSync: fs.accessSync, statfsSync: fs.statfsSync };
+
 describe('where this file keeps its stores (#3871)', () => {
   const MIB = 1024 * 1024;
 
@@ -242,6 +245,9 @@ describe('where this file keeps its stores (#3871)', () => {
    * @returns {string}
    */
   function rootWhen(t, statfs) {
+    // Node undoes stubs oldest first, so stubbing a method twice in one test
+    // would leave the first stub in place for the rest of the file.
+    t.mock.restoreAll();
     t.mock.method(fs, 'statSync', () => ({ isDirectory: () => true }));
     t.mock.method(fs, 'accessSync', () => {});
     t.mock.method(fs, 'statfsSync', statfs);
@@ -256,6 +262,16 @@ describe('where this file keeps its stores (#3871)', () => {
   it('uses the ordinary temp folder when /dev/shm is nearly full or cannot say', (t) => {
     assert.equal(rootWhen(t, () => ({ bavail: 31, bsize: MIB })), os.tmpdir());
     assert.equal(rootWhen(t, () => { throw new Error('statfs refused'); }), os.tmpdir());
+  });
+});
+
+describe('the tests below run on the real fs (#3871)', () => {
+  // A leaked stub fails nothing else: it only moves every later store off
+  // `/dev/shm` and back onto the slow disk #3794 avoided.
+  it('no stub from the tests above is left in place', () => {
+    for (const [name, real] of Object.entries(REAL_FS)) {
+      assert.equal(fs[name], real, `fs.${name} is still a stub`);
+    }
   });
 });
 
