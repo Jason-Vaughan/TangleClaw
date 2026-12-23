@@ -41,6 +41,79 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-23 — Codex wakes after `/clear`, and a resting session hears its decision was answered, v6.8.20 W1-C PR #3839
+
+<!-- prawduct: type=fix | scope=codex-postclear-wake-3830 -->
+
+- Fixed #3830. `/clear` gives Codex a new thread while the wake channel kept naming the old one, so
+  every wake was held until a relaunch. The channel now follows the replacement thread, only when it is
+  the launch's single root thread, the old one is gone, and two reads at least five seconds apart agree.
+  The rebind types nothing; every existing pane gate must still pass before a nudge.
+- `rebindThread` takes an optional guard, read inside its own transaction, so a coordinator rotation
+  cannot race the rebind. Without a guard it behaves as before.
+- Answered decisions go through a durable ledger, `decision_resume_edges`. The attempt is claimed before
+  anything is typed, and is released only on proof that the line never landed.
+- **Visible side effect, by design:** both wake transports can prove a failure but never a delivery, so
+  every normal announcement stays claimed and logs one `decision-resume-unconfirmed` activity event
+  (Architect ruling A6820-W1C). #3849 tracks a positive receipt.
+- Not yet tried against a live Codex pane; the threads and pane in the tests are stand-ins.
+
+## 2026-12-23 — Operator-minted Release Leases, off by default, v6.8.20 W1-E PR #3841
+
+<!-- prawduct: type=feature | scope=release-leases-3831 -->
+
+- Added #3831. A signed-in Operator can mint a lease that lets one named project answer another
+  project's release-cut decision, for exact forward-patch versions of the server's own `version.json`.
+  The answer, the use count and the audit row commit in one transaction, recorded as
+  `delegated_release_lease` and never as `operator`.
+- Five tables, not the four that the module comment, PR description and changelog fragment list. The
+  fifth, `release_decision_bindings`, is immutable and records which release a decision was raised for.
+- **Requester contract:** a release-cut decision must carry
+  `releaseAction {version, prNumber, headSha, treeSha}`, or a lease answer is refused
+  (`RELEASE_DECISION_UNBOUND`).
+- **Do not enable the policy yet.** It is off by default. The Architect's ruling A6820-W1E requires #3848
+  first, because the PRR reviewer roles are read from project names and a coordinator can create projects
+  with those names. The Operator must also ratify the Rule #292 amendment.
+- The signed-in enable, mint and revoke path through the panel is owed at Gate 4, after deploy.
+
+## 2026-12-23 — One call converts a project into a fleet, and folder trust applies on save, v6.8.20 W1-B PR #3840
+
+<!-- prawduct: type=feature | scope=fleet-convert-api-3742 -->
+
+- Added #3742: `POST /api/v6/fleets/convert`. It checks the whole plan before creating anything, then
+  names any seat that failed beside the ones that were made. Seats can be empty, a clone of the source's
+  own `origin`, or a git worktree. No field accepts a URL, path or git ref.
+- A failed checkout never deletes a branch. The error names the branch that was kept, and a retry under
+  the same seat name needs it removed first.
+- For #3741, saving "accept folder trust" now seeds the engine's trust store at once, for the engine the
+  same save leaves the project on, and never changes an existing answer.
+- The v6 Wizard still makes its own calls; moving it onto this route is not part of this change.
+
+## 2026-12-23 — Decision cards, folder-trust controls, and Admin seats out of project lists, v6.8.20 W1-A PR #3842
+
+<!-- prawduct: type=feature | scope=v6-ui-polish-3815 -->
+
+- #3815: decisions in Waiting on: YOU are cards with full-size buttons that show progress, then the
+  recorded answer or the reason it was refused.
+- #3741: v6 Settings has a folder-trust switch per project, and the trust card sends the keys each engine
+  expects, re-reading the pane before each one. It used to send a `y` or `n` the engines ignored.
+- #3834: Edit Session closes on the first Escape, phones use the full width, and the sidebar no longer
+  jumps while a chat loads.
+- #3545: Admin Fleet utility seats are hidden from project lists by tag, not by name.
+- The trust keys were checked against each engine's declared prompt text, not a live engine session.
+  #3843 tracks a docked chat header that stays visible on tabs that hide the chat; it predates this work.
+
+## 2026-12-23 — Testament results by product area, and the Caddy drift test's random failures, v6.8.20 W1-D PR #3838
+
+<!-- prawduct: type=chore | scope=testament-areas-3820 -->
+
+- #3820: `scripts/test-tiers.js --testament` writes an areas table for each tier from `docs/areas.json`,
+  and `--check` refuses a manifest out of date with it. The issue stays open: Testament 0.115.0 has no
+  `default_suite` key and refuses the whole manifest over it.
+- #3832: three separate causes, all in the test. It matched a port's digits inside a random digest, waited
+  for one of two reloads, and on Linux counted an unrelated status query as a reload.
+  `lib/caddy-drift.js` is unchanged.
+
 ## 2026-12-05 — native SSOT document repository tab and publishing, Car V687-HF-B
 
 <!-- prawduct: type=added | scope=v687-hf-b -->
