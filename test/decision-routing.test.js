@@ -84,7 +84,8 @@ function create(overrides = {}) {
     requiredAuthority: overrides.requiredAuthority ?? 'human',
     gate: overrides.gate ?? 'test-gate',
     reversible: overrides.reversible,
-    ttlMs: overrides.ttlMs ?? 10 * MINUTE
+    ttlMs: overrides.ttlMs ?? 10 * MINUTE,
+    releaseAction: overrides.releaseAction
   });
   return { result, session, launchId };
 }
@@ -526,7 +527,8 @@ function leaseWorld(opts = {}) {
     return r.receipt;
   };
   const receipts = { prrA: receipt(prrA), prrB: receipt(prrB), architect: receipt(arc) };
-  const { result } = create({ gate: 'release-cut', choices: ['approve', 'hold'], ttlMs: 60 * MINUTE });
+  const releaseAction = { version, prNumber: 100, headSha: HEAD, treeSha: TREE, ...(opts.releaseAction || {}) };
+  const { result, session, launchId } = create({ gate: 'release-cut', choices: ['approve', 'hold'], ttlMs: 60 * MINUTE, releaseAction });
   const proof = {
     action: 'release-cut:patch', version, prNumber: 100, headSha: HEAD, treeSha: TREE,
     receiptIds: { prrA: receipts.prrA.receiptId, prrB: receipts.prrB.receiptId, architect: receipts.architect.receiptId }
@@ -548,7 +550,7 @@ function leaseWorld(opts = {}) {
       proof: over.proof || proof
     }
   });
-  return { prrA, prrB, arc, lease: minted.lease, receipts, decision: result.request, proof, exercise, receipt, approverName };
+  return { prrA, prrB, arc, lease: minted.lease, receipts, decision: result.request, proof, exercise, receipt, approverName, releaseAction, session, launchId };
 }
 
 describe('release leases (#3831): semver and the trusted base', () => {
@@ -825,6 +827,8 @@ describe('answerDecisionRequest: delegated release-lease exercise (#3831)', () =
     assert.equal(answered.request.answeredBySurface, 'delegated_release_lease');
     assert.notEqual(answered.request.answeredBySurface, 'operator');
     assert.equal(answered.request.answeredByActor, `delegated:${w.approverName} (lease:${w.lease.leaseId}, grantedBy:operator)`);
+    assert.equal(answered.request.releaseAction.prNumber, 100, 'the decision carries its immutable release action');
+    assert.equal(answered.binding.decisionId, w.decision.decisionId);
     const events = store.getDb().prepare("SELECT * FROM decision_request_events WHERE decision_id = ? AND kind = 'answered'").all(w.decision.decisionId);
     assert.equal(events.length, 1);
     assert.equal(events[0].surface, 'delegated_release_lease');
@@ -891,7 +895,7 @@ describe('answerDecisionRequest: delegated release-lease exercise (#3831)', () =
     assert.equal(w2.exercise().code, 'RELEASE_LEASE_REVOKED');
     const w3 = leaseWorld();
     assert.equal(w3.exercise().ok, true);
-    const second = create({ gate: 'release-cut', choices: ['approve', 'hold'], ttlMs: 60 * MINUTE, idemKey: 'second-release-decision' });
+    const second = create({ gate: 'release-cut', choices: ['approve', 'hold'], ttlMs: 60 * MINUTE, idemKey: 'second-release-decision', releaseAction: w3.releaseAction });
     const spent = w3.exercise({ decisionId: second.result.request.decisionId, expectedPromptDigest: second.result.request.promptDigest });
     assert.equal(spent.code, 'RELEASE_LEASE_EXHAUSTED');
     assert.equal(decisionRouting.getDecisionRequest(second.result.request.decisionId).state, STATES.WAITING_DECISION);
@@ -1011,6 +1015,168 @@ describe('answerDecisionRequest: delegated release-lease exercise (#3831)', () =
     assert.equal(answered.request.answeredBySurface, 'operator');
     assert.equal(releaseLeases.getLease(w.lease.leaseId).uses, 0);
     assert.equal(releaseLeases.getLease(w.lease.leaseId).exercises.length, 0);
+  });
+});
+
+describe('release decision bindings (#3831, PRR-A B1): a lease answers only the release decision it was raised for', () => {
+  afterEach(() => {
+    releaseLeases._internal.appRoot = realAppRoot;
+    releaseLeases._internal.now = realLeaseNow;
+    releaseLeases._internal.resolveReviewerRole = null;
+  });
+
+  /**
+   * Everything a refused exercise must leave untouched, snapshotted.
+   * @param {object} w - A lease world
+   * @param {string} decisionId
+   * @returns {object}
+   */
+  function untouched(w, decisionId) {
+    const db = store.getDb();
+    return {
+      state: decisionRouting.getDecisionRequest(decisionId).state,
+      uses: releaseLeases.getLease(w.lease.leaseId).uses,
+      exercises: db.prepare('SELECT COUNT(*) AS n FROM release_lease_exercises').get().n,
+      answeredEvents: db.prepare("SELECT COUNT(*) AS n FROM decision_request_events WHERE kind = 'answered'").get().n
+    };
+  }
+
+  it('a fully valid lease + three valid receipts CANNOT answer an unrelated waiting decision, and changes nothing', () => {
+    bothClocksAt(0);
+    const w = leaseWorld();
+    // An ordinary, live, non-self decision of the same requester: the approver
+    // knows its id and digest, holds a live lease and three ACCEPTs — and is
+    // still refused, because the decision was never raised as a release cut.
+    // Raised by the SAME live requester session, so the original release
+    // decision stays current and the contrast below is purely the binding.
+    const unrelated = create({ session: w.session, launchId: w.launchId, gate: 'deploy-prod', choices: ['approve', 'hold'], ttlMs: 60 * MINUTE, idemKey: 'unrelated-decision' });
+    assert.equal(unrelated.result.request.releaseAction, null);
+    const before = untouched(w, unrelated.result.request.decisionId);
+    const refused = w.exercise({ decisionId: unrelated.result.request.decisionId, expectedPromptDigest: unrelated.result.request.promptDigest });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, 'RELEASE_DECISION_UNBOUND');
+    assert.deepEqual(untouched(w, unrelated.result.request.decisionId), before);
+    assert.equal(before.state, STATES.WAITING_DECISION);
+    assert.equal(before.uses, 0);
+    assert.equal(before.exercises, 0);
+    assert.equal(before.answeredEvents, 0);
+    assert.equal(w.exercise().ok, true, 'the decision actually raised for this release still answers');
+  });
+
+  it('a decision bound to a DIFFERENT release action (PR, version, HEAD or tree) refuses fail-closed and spends nothing', () => {
+    bothClocksAt(0);
+    const w = leaseWorld();
+    const cases = [
+      ['prNumber', { prNumber: 101 }],
+      ['version', { version: 'v6.8.22' }],
+      ['headSha', { headSha: 'e'.repeat(40) }],
+      ['treeSha', { treeSha: 'f'.repeat(40) }]
+    ];
+    for (const [label, over] of cases) {
+      const bound = create({
+        gate: 'release-cut', choices: ['approve', 'hold'], ttlMs: 60 * MINUTE, idemKey: `mismatch-${label}`,
+        releaseAction: { ...w.releaseAction, ...over }
+      });
+      assert.equal(bound.result.ok, true, label);
+      const before = untouched(w, bound.result.request.decisionId);
+      const refused = w.exercise({ decisionId: bound.result.request.decisionId, expectedPromptDigest: bound.result.request.promptDigest });
+      assert.equal(refused.code, 'RELEASE_DECISION_BINDING_MISMATCH', label);
+      assert.deepEqual(untouched(w, bound.result.request.decisionId), before, label);
+    }
+    assert.equal(releaseLeases.getLease(w.lease.leaseId).uses, 0);
+  });
+
+  it('a decision bound by a DIFFERENT requester launch than its own is refused (binding and decision must agree on who asked)', () => {
+    bothClocksAt(0);
+    const w = leaseWorld();
+    // Forge the one thing the server never lets a caller supply: write a
+    // binding row whose requester is not the decision's own launch.
+    const other = create({ gate: 'release-cut', choices: ['approve', 'hold'], ttlMs: 60 * MINUTE, idemKey: 'forged-requester' });
+    const bound = releaseLeases.bindReleaseDecision(store.getDb(), {
+      decisionId: other.result.request.decisionId, releaseAction: w.releaseAction,
+      requesterProjectId: other.result.request.projectId, requesterSessionId: other.result.request.sessionId,
+      requesterLaunchId: 'some-other-launch', now: releaseLeases._internal.now()
+    });
+    assert.equal(bound.ok, true);
+    const refused = w.exercise({ decisionId: other.result.request.decisionId, expectedPromptDigest: other.result.request.promptDigest });
+    assert.equal(refused.code, 'RELEASE_DECISION_BINDING_MISMATCH');
+  });
+
+  it('the binding is written with the decision, in one transaction, and is immutable', () => {
+    bothClocksAt(0);
+    appRootWith('6.8.20');
+    const { result } = create({ gate: 'release-cut', choices: ['approve', 'hold'], ttlMs: 60 * MINUTE, releaseAction: { version: 'v6.8.21', prNumber: 7, headSha: HEAD.toUpperCase(), treeSha: TREE } });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(
+      { ...result.request.releaseAction, createdAt: undefined },
+      { decisionId: result.request.decisionId, scope: 'release-cut:patch', version: 'v6.8.21', prNumber: 7, headSha: HEAD, treeSha: TREE,
+        requesterProjectId: result.request.projectId, requesterSessionId: result.request.sessionId, requesterLaunchId: result.request.launchId, createdAt: undefined }
+    );
+    const db = store.getDb();
+    assert.throws(() => db.prepare('UPDATE release_decision_bindings SET pr_number = 8 WHERE decision_id = ?').run(result.request.decisionId), /immutable/);
+    assert.throws(() => db.prepare('DELETE FROM release_decision_bindings WHERE decision_id = ?').run(result.request.decisionId), /immutable/);
+    assert.throws(() => releaseLeases.bindReleaseDecision(db, {
+      decisionId: result.request.decisionId, releaseAction: { version: 'v6.8.22', prNumber: 9, headSha: HEAD, treeSha: TREE },
+      requesterProjectId: 1, requesterSessionId: 1, requesterLaunchId: 'x', now: 'now'
+    }), /UNIQUE|PRIMARY KEY/i, 'a second binding for the same decision is refused by the schema');
+    const events = db.prepare("SELECT detail FROM decision_request_events WHERE decision_id = ? AND kind = 'created'").all(result.request.decisionId);
+    assert.match(events[0].detail, /release-cut:patch v6\.8\.21 PR #7/);
+  });
+
+  it('a malformed releaseAction refuses the whole decision: no row, no binding, no event', () => {
+    bothClocksAt(0);
+    const db = store.getDb();
+    decisionRouting.ensureDecisionSchema(db);
+    releaseLeases.ensureReleaseLeaseSchema(db);
+    const rows = () => db.prepare('SELECT COUNT(*) AS n FROM decision_requests').get().n;
+    const before = rows();
+    for (const bad of [
+      { version: '6.8.21', prNumber: 7, headSha: HEAD, treeSha: TREE },
+      { version: 'v6.8.21', prNumber: 0, headSha: HEAD, treeSha: TREE },
+      { version: 'v6.8.21', prNumber: 7, headSha: 'abc1234', treeSha: TREE },
+      { version: 'v6.8.21', prNumber: 7, headSha: HEAD, treeSha: 'b'.repeat(39) },
+      { version: 'v6.8.21', prNumber: 7, headSha: HEAD, treeSha: TREE, scope: 'deploy:prod' },
+      'not-an-object'
+    ]) {
+      const { result } = create({ gate: 'release-cut', choices: ['approve', 'hold'], releaseAction: bad });
+      assert.equal(result.ok, false, JSON.stringify(bad));
+      assert.equal(result.code, 'DECISION_REQUEST_INVALID', JSON.stringify(bad));
+    }
+    assert.equal(rows(), before, 'nothing was inserted');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM release_decision_bindings').get().n, 0);
+  });
+
+  it('a replayed create keeps the original binding, and an ordinary decision carries none', () => {
+    bothClocksAt(0);
+    const first = create({ idemKey: 'bind-once', gate: 'release-cut', choices: ['approve', 'hold'], releaseAction: { version: 'v6.8.21', prNumber: 7, headSha: HEAD, treeSha: TREE } });
+    const replay = decisionRouting.createDecisionRequest({
+      idemKey: 'bind-once', projectId: PROJECT_A, sessionId: first.session.id, launchId: first.launchId,
+      prompt: 'p', choices: ['a', 'b'], requiredAuthority: 'human', gate: 'g', ttlMs: 60000,
+      releaseAction: { version: 'v6.8.22', prNumber: 99, headSha: HEAD, treeSha: TREE }
+    });
+    assert.equal(replay.replay, true);
+    assert.equal(replay.request.releaseAction.prNumber, 7);
+    const plain = create({ idemKey: 'plain' });
+    assert.equal(plain.request === undefined ? plain.result.request.releaseAction : plain.request.releaseAction, null);
+  });
+
+  it('receipts and proofs take only FULL 40- or 64-hex object ids (PRR-B W1)', () => {
+    bothClocksAt(0);
+    const w = leaseWorld();
+    for (const bad of ['abc1234', 'a'.repeat(39), 'a'.repeat(41), 'a'.repeat(63), 'A'.repeat(12)]) {
+      const r = releaseLeases.recordQualificationReceipt({
+        senderProjectId: w.prrA.id, senderSessionId: 1, senderProjectName: 'p', reviewerRole: 'prr-a',
+        prNumber: 100, headSha: bad, treeSha: TREE, version: 'v6.8.21', verdict: 'ACCEPT'
+      });
+      assert.equal(r.code, 'RELEASE_RECEIPT_INVALID', bad);
+      assert.equal(w.exercise({ proof: { ...w.proof, treeSha: bad } }).code, 'RELEASE_PROOF_MALFORMED', bad);
+    }
+    const sha256 = '0123456789abcdef'.repeat(4);
+    const ok = releaseLeases.recordQualificationReceipt({
+      senderProjectId: w.prrA.id, senderSessionId: 1, senderProjectName: 'p', reviewerRole: 'prr-a',
+      prNumber: 100, headSha: sha256, treeSha: sha256.toUpperCase(), version: 'v6.8.21', verdict: 'ACCEPT'
+    });
+    assert.equal(ok.ok, true, 'a 64-hex SHA-256 id is accepted');
   });
 });
 

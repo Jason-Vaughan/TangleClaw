@@ -442,7 +442,33 @@ describe('decision-request routes (#2037)', () => {
         assert.equal(c.data.receipt.reviewerRole, 'architect');
         receiptIds = { prrA: a.data.receipt.receiptId, prrB: b.data.receipt.receiptId, architect: c.data.receipt.receiptId };
 
-        const created = await createAs(binding.headers, { requestId: 'req-release-cut-1', gate: 'release-cut', choices: ['approve', 'hold'] });
+        const releaseAction = { version: 'v6.8.21', prNumber: 100, headSha: HEAD, treeSha: TREE };
+        const malformed = await createAs(binding.headers, { requestId: 'req-release-cut-bad', gate: 'release-cut', choices: ['approve', 'hold'], releaseAction: { ...releaseAction, headSha: 'abc1234' } });
+        assert.equal(malformed.status, 400, JSON.stringify(malformed.data));
+        assert.equal(malformed.data.code, 'DECISION_REQUEST_INVALID');
+
+        const created = await createAs(binding.headers, { requestId: 'req-release-cut-1', gate: 'release-cut', choices: ['approve', 'hold'], releaseAction });
+        assert.equal(created.status, 201, JSON.stringify(created.data));
+        assert.equal(created.data.request.releaseAction.prNumber, 100);
+        assert.equal(created.data.request.releaseAction.requesterProjectId, project.id);
+
+        // PRR-A B1: an unrelated live decision of the same requester, no
+        // release binding — the approver's valid lease and receipts buy nothing.
+        const unrelated = await createAs(binding.headers, { requestId: 'req-unrelated-1', gate: 'deploy-prod', choices: ['approve', 'hold'] });
+        assert.equal(unrelated.data.request.releaseAction, null);
+        const unbound = await sendAs(server, 'POST', `/api/decisions/${unrelated.data.request.decisionId}/answer`,
+          { answer: 'approve', expectedPromptDigest: unrelated.data.request.promptDigest, leaseId, proof: proofOf(receiptIds) }, bApprover.headers);
+        assert.equal(unbound.status, 403, JSON.stringify(unbound.data));
+        assert.equal(unbound.data.code, 'RELEASE_DECISION_UNBOUND');
+        assert.equal((await sendAs(server, 'GET', `/api/decisions/${unrelated.data.request.decisionId}`, undefined, session)).data.request.state, 'waiting_decision');
+        assert.equal((await sendAs(server, 'GET', `/api/release-leases/${leaseId}`, undefined, session)).data.lease.uses, 0);
+
+        // And a decision bound to a different PR than the proof names.
+        const otherPr = await createAs(binding.headers, { requestId: 'req-release-cut-other-pr', gate: 'release-cut', choices: ['approve', 'hold'], releaseAction: { ...releaseAction, prNumber: 101 } });
+        const mismatch = await sendAs(server, 'POST', `/api/decisions/${otherPr.data.request.decisionId}/answer`,
+          { answer: 'approve', expectedPromptDigest: otherPr.data.request.promptDigest, leaseId, proof: proofOf(receiptIds) }, bApprover.headers);
+        assert.equal(mismatch.status, 403, JSON.stringify(mismatch.data));
+        assert.equal(mismatch.data.code, 'RELEASE_DECISION_BINDING_MISMATCH');
         assert.equal(created.status, 201);
         const decisionId = created.data.request.decisionId;
         const digest = created.data.request.promptDigest;
@@ -509,7 +535,7 @@ describe('decision-request routes (#2037)', () => {
       });
 
       it('refuses the exercise once the policy is disabled again, lease row and all, then once the lease is revoked', async () => {
-        const created = await createAs(binding.headers, { requestId: 'req-release-cut-2', gate: 'release-cut', choices: ['approve', 'hold'] });
+        const created = await createAs(binding.headers, { requestId: 'req-release-cut-2', gate: 'release-cut', choices: ['approve', 'hold'], releaseAction: { version: 'v6.8.21', prNumber: 100, headSha: HEAD, treeSha: TREE } });
         const decisionId = created.data.request.decisionId;
         const digest = created.data.request.promptDigest;
         const answerBody = { answer: 'approve', expectedPromptDigest: digest, leaseId, proof: proofOf(receiptIds) };
