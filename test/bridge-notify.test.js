@@ -140,7 +140,7 @@ describe('bridge notifications (#2031)', () => {
       bridgeStore.settings.set('enabled', 'false');
       reports(alpha, 'working');
       reports(alpha, 'blocked');
-      assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 0, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 0 }, 'nothing while disabled');
+      assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 0, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, decisionWaiting: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 0 }, 'nothing while disabled');
       later(60000);
       enable();
       assert.equal(bridgeNotify.reconcile().workBlocked, 0, 'and nothing afterwards for what happened while it was off');
@@ -995,7 +995,7 @@ describe('bridge notifications (#2031)', () => {
       enable();
       reports(alpha, 'blocked');
       bridgeNotify._deps.lanes = () => { throw new Error('the lane reader failed'); };
-      assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 1, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 0 });
+      assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 1, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, decisionWaiting: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 0 });
     });
 
     it('reads lanes through the fleet\'s own composition: only a fresh, finished, clear lane at rest is AVAILABLE', () => {
@@ -1198,7 +1198,7 @@ describe('bridge notifications (#2031)', () => {
       const realList = store.workloadNudgeFacts.listOperatorEscalations;
       store.workloadNudgeFacts.listOperatorEscalations = () => { throw new Error('database is locked'); };
       try {
-        assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 1, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 0 });
+        assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 1, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, decisionWaiting: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 0 });
       } finally {
         store.workloadNudgeFacts.listOperatorEscalations = realList;
       }
@@ -1739,7 +1739,7 @@ describe('bridge notifications (#2031)', () => {
       const alpha = liveSession('Alpha');
       reports(alpha, 'blocked');
       bridgeNotify._deps.discordReading = () => { throw new Error('the gateway could not be read'); };
-      assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 1, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 0 });
+      assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 1, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, decisionWaiting: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 0 });
       assert.deepEqual(notifications().map((x) => x.type), ['work-blocked']);
       // Delivered, so the suppression below is isolated to staleness, not to never having reached Discord.
       store.getDb().prepare("UPDATE bridge_outbound SET state = 'delivered', delivered_at = ?, updated_at = ? WHERE notify_type = 'work-blocked' AND state = 'ready'")
@@ -1754,7 +1754,7 @@ describe('bridge notifications (#2031)', () => {
       // between is suppressed (PR #2629 review C1) -- only the new block is announced.
       reports(alpha, 'working');
       reports(alpha, 'blocked');
-      assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 1, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 1 });
+      assert.deepEqual(bridgeNotify.reconcile(), { workBlocked: 1, workUnblocked: 0, operatorNeeded: 0, operatorResolved: 0, decisionWaiting: 0, fleetIdle: 0, laneSilent: 0, gatewayOutage: 1 });
     });
 
     it('reads the helper\'s report from the gateway itself when nothing else is supplied', () => {
@@ -1791,17 +1791,236 @@ describe('bridge notifications (#2031)', () => {
     });
   });
 
+  describe('decision-waiting (#3833 Car 1): a waiting interactive decision, metadata only', () => {
+    const decisionRouting = require('../lib/decision-routing');
+    const bridgeAwareness = require('../lib/bridge-awareness');
+    let realDecisionNow;
+
+    beforeEach(() => {
+      realDecisionNow = decisionRouting._internal.now;
+      decisionRouting._internal.now = () => clock;
+    });
+
+    afterEach(() => {
+      decisionRouting._internal.now = realDecisionNow;
+    });
+
+    /** The strings a notice must never carry: everything a session wrote into the decision. */
+    const SECRETS = ['SECRET-PROMPT', 'deploy prod', 'SECRET-YES', 'SECRET-NO', 'SECRET-RECOMMENDATION', 'SECRET-GATE'];
+
+    /**
+     * A session raises a decision at the current clock, with hostile prose in every free-text field.
+     * @param {object} session - From liveSession()
+     * @param {object} [over]
+     * @returns {object} The decision request
+     */
+    function raise(session, over = {}) {
+      later(1000);
+      const r = decisionRouting.createDecisionRequest({
+        idemKey: `dec-${++n}`, projectId: session.project.id, sessionId: session.sessionId, launchId: session.launchId,
+        prompt: 'SECRET-PROMPT: deploy prod now? @everyone', choices: ['SECRET-YES', 'SECRET-NO'],
+        recommendation: 'SECRET-RECOMMENDATION', requiredAuthority: 'human', gate: 'SECRET-GATE', ttlMs: over.ttlMs || 60 * 60000
+      });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      return r.request;
+    }
+
+    /** A served HTTPS origin, from configuration: publicDomain behind Caddy on 8443. */
+    function httpsConfig(extra = {}) {
+      store.config.save({ ...store.config.load(), publicDomain: 'tc.example.com', ingressMode: 'caddy', caddyHttpsPort: 8443, ...extra });
+    }
+
+    /** Only this kind's notices. */
+    const decisionNotices = () => notifications().filter((x) => x.key.startsWith('notify:decision-waiting:'));
+
+    /** Enable the bridge and run the pass that records the one-time cutover floor. */
+    function enableAndCutOver() {
+      enable();
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'the floor-writing pass announces nothing');
+      assert.equal(bridgeStore.settings.get(bridgeNotify.DECISION_NOTICE_CUTOVER_AT), clock, 'the floor is the clock of that pass');
+    }
+
+    it('announces a waiting decision once, under operator-needed, keyed by the decision, with the configured HTTPS link and no prose', () => {
+      httpsConfig();
+      const alpha = liveSession('Alpha');
+      enableAndCutOver();
+      const d = raise(alpha);
+      later(5 * 60000);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'a second pass finds it already made');
+      const list = decisionNotices();
+      assert.equal(list.length, 1);
+      const [notice] = list;
+      assert.equal(notice.type, 'operator-needed', 'rides under the admitted type; bridge-schema was not widened');
+      assert.equal(notice.key, `notify:decision-waiting:decision:${d.decisionId}`);
+      assert.equal(notice.label, 'TangleClaw');
+      assert.ok(notice.text.startsWith('A decision is waiting on you: Alpha (lane) raised decision '), notice.text);
+      assert.ok(notice.text.includes(d.decisionId));
+      assert.ok(notice.text.includes(', 5 minutes ago'), notice.text);
+      assert.ok(notice.text.includes('it expires at'), notice.text);
+      assert.ok(notice.text.includes('Open https://tc.example.com:8443/ to decide.'), notice.text);
+      assert.ok(notice.text.endsWith(bridgeNotify.DECISION_FOOTER));
+      assert.ok(notice.text.includes('Discord text replies do not answer or approve decisions'));
+      for (const secret of SECRETS) assert.ok(!notice.text.includes(secret), `leaked ${secret}: ${notice.text}`);
+      assert.ok(!notice.text.includes('@everyone'));
+    });
+
+    it('shows the canonical role from the coordinator-role grant, never from anything typed', () => {
+      httpsConfig();
+      const arc = liveSession('Arc');
+      store.coordinatorRoles.grant({ roleId: 'role_arc', projectId: arc.project.id, role: 'architect', note: 'SECRET-NOTE', now: clock });
+      enableAndCutOver();
+      raise(arc);
+      bridgeNotify.reconcile();
+      const [notice] = decisionNotices();
+      assert.ok(notice.text.includes('Arc (architect) raised'), notice.text);
+      assert.ok(!notice.text.includes('SECRET-NOTE'));
+    });
+
+    it('neutralizes mentions, markdown links and formatting in a hostile project name', () => {
+      httpsConfig();
+      const hostile = liveSession('Evil');
+      store.getDb().prepare('UPDATE projects SET name = ? WHERE id = ?')
+        .run('@everyone <@123> [link](https://evil.example) `rm` **Evil** _x_ ~y~ ||z|| #g <@&4> @here', hostile.project.id);
+      enableAndCutOver();
+      raise(hostile);
+      bridgeNotify.reconcile();
+      const [notice] = decisionNotices();
+      for (const bad of ['@everyone', '@here', '<@123>', '<@&4>', '](https://evil', 'https://evil', '`', '**', '_x_', '~y~', '||', '#g', '<', '>', '[', ']', '(https', '@']) {
+        assert.ok(!notice.text.includes(bad), `${bad} survived: ${notice.text}`);
+      }
+      assert.ok(notice.text.includes('Evil'), notice.text);
+      assert.equal(bridgeNotify.discordSafe('@everyone', 'a project'), 'everyone');
+      assert.equal(bridgeNotify.discordSafe('<@&1>[x](y)`*_~|#:', 'a project'), '1xy');
+      assert.equal(bridgeNotify.discordSafe('‮@@@', 'a project'), 'a project', 'nothing safe left falls back');
+    });
+
+    it('emits nothing for a decision that is answered, expired or superseded by the time of the pass (revalidated before enqueue)', () => {
+      httpsConfig();
+      const alpha = liveSession('Alpha');
+      const bravo = liveSession('Bravo');
+      const charlie = liveSession('Charlie');
+      enableAndCutOver();
+      const answered = raise(alpha);
+      decisionRouting.answerDecisionRequest(answered.decisionId, { answer: 'SECRET-YES', answeredBySurface: 'operator', answeredByActor: 'operator', expectedPromptDigest: answered.promptDigest });
+      raise(bravo, { ttlMs: 60000 });
+      raise(charlie);
+      bindProject(charlie.project); // a newer session: charlie's decision is superseded
+      later(2 * 60000); // bravo's deadline passes
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0);
+      assert.deepEqual(decisionNotices(), []);
+      assert.equal(store.getDb().prepare("SELECT COUNT(*) AS n FROM decision_requests WHERE state = 'waiting_decision'").get().n, 0, 'the pass itself applied the lazy transitions');
+    });
+
+    it('is durable across a restart: the key is the decision, so a fresh process cannot queue it twice', () => {
+      httpsConfig();
+      const alpha = liveSession('Alpha');
+      enableAndCutOver();
+      raise(alpha);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1);
+      bridgeNotify._reset(); // what a restart forgets
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0);
+      assert.equal(decisionNotices().length, 1);
+    });
+
+    it('one-time cutover floor: decisions raised before this build first ran are never announced, even after a restart', () => {
+      httpsConfig();
+      const alpha = liveSession('Alpha');
+      enable();
+      const before = raise(alpha); // exists when the feature first runs
+      later(60000);
+      const floorAt = clock;
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'the first pass records the floor and announces nothing');
+      assert.equal(bridgeStore.settings.get(bridgeNotify.DECISION_NOTICE_CUTOVER_AT), floorAt);
+      bridgeNotify._reset();
+      later(60000);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'still nothing after a restart: the floor is durable');
+      const after = raise(alpha);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1);
+      assert.deepEqual(decisionNotices().map((x) => x.key), [`notify:decision-waiting:decision:${after.decisionId}`]);
+      assert.ok(!decisionNotices().some((x) => x.key.endsWith(before.decisionId)));
+      assert.equal(bridgeStore.settings.get(bridgeNotify.DECISION_NOTICE_CUTOVER_AT), floorAt, 'written once, never moved');
+    });
+
+    it('also honours the bridge enable floor: a decision raised while the bridge was off is not announced when it comes on', () => {
+      httpsConfig();
+      const alpha = liveSession('Alpha');
+      bridgeStore.settings.set(bridgeNotify.DECISION_NOTICE_CUTOVER_AT, '2026-01-01T00:00:00.000Z'); // the feature cut over long ago
+      raise(alpha);
+      later(60000);
+      enable();
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0);
+      const d = raise(alpha);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1);
+      assert.equal(decisionNotices()[0].key, `notify:decision-waiting:decision:${d.decisionId}`);
+    });
+
+    it('omits the link cleanly when no safe HTTPS origin is configured, and never builds one from an IP, loopback or plain HTTP', () => {
+      const alpha = liveSession('Alpha');
+      enableAndCutOver();
+      raise(alpha);
+      bridgeNotify.reconcile();
+      const [notice] = decisionNotices();
+      assert.ok(notice.text.includes('Open the TangleClaw dashboard to decide.'), notice.text);
+      assert.ok(!notice.text.includes('http'), notice.text);
+      assert.ok(notice.text.endsWith(bridgeNotify.DECISION_FOOTER));
+
+      const base = store.config.load();
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base }), null, 'a fresh install: nothing configured');
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: '127.0.0.1', ingressMode: 'caddy', caddyHttpsPort: 8443 }), null, 'loopback');
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: '10.0.0.5', ingressMode: 'caddy', caddyHttpsPort: 8443 }), null, 'an IP literal');
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'localhost', ingressMode: 'caddy', caddyHttpsPort: 8443 }), null);
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'tc.example.com', ingressMode: 'direct', httpsEnabled: false }), null, 'plain HTTP is not remotely usable');
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'tc.example.com', ingressMode: 'caddy', caddyHttpsPort: 8443 }), 'https://tc.example.com:8443');
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'evil.example/@everyone', ingressMode: 'caddy', caddyHttpsPort: 8443 }), null, 'not a hostname');
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, caddyTailnetHost: 'box.tail123.ts.net', ingressMode: 'caddy', caddyHttpsPort: 9443 }), 'https://box.tail123.ts.net:9443', 'the configured canonical tailnet host');
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'Pub.Example.COM', caddyTailnetHost: 'box.tail123.ts.net', ingressMode: 'caddy', caddyHttpsPort: 8443 }), 'https://pub.example.com:8443', 'publicDomain wins, lowercased');
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'tc.example.com', ingressMode: 'direct', httpsEnabled: true, httpsCertPath: '/c', httpsKeyPath: '/k', serverPort: 3101 }), 'https://tc.example.com:3101', 'direct HTTPS uses the server port');
+    });
+
+    it('honours an opted-out project and the decision-waiting notification policy, per project and globally', () => {
+      httpsConfig();
+      const alpha = liveSession('Alpha');
+      const bravo = liveSession('Bravo');
+      enableAndCutOver();
+      bridgeStore.optouts.set(alpha.project.id);
+      raise(alpha);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'opted out');
+      bridgeAwareness.setProjectNotificationOverride(bravo.project.id, 'decision-waiting', false);
+      const b1 = raise(bravo);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'project policy off');
+      bridgeAwareness.setProjectNotificationOverride(bravo.project.id, 'decision-waiting', null);
+      bridgeAwareness.setGlobalNotificationPolicy('decision-waiting', false);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'global policy off');
+      bridgeAwareness.setGlobalNotificationPolicy('decision-waiting', true);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1, 'back on: the still-waiting decision is announced once');
+      assert.deepEqual(decisionNotices().map((x) => x.key), [`notify:decision-waiting:decision:${b1.decisionId}`]);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0);
+    });
+
+    it('does nothing while the bridge is disabled, and the pass never touches decision-routing prose', () => {
+      httpsConfig();
+      const alpha = liveSession('Alpha');
+      raise(alpha);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0);
+      assert.deepEqual(notifications(), []);
+      assert.equal(bridgeStore.settings.get(bridgeNotify.DECISION_NOTICE_CUTOVER_AT), null, 'no floor is written while the bridge is off');
+    });
+  });
+
   it('every notification text comes from a fixed template that takes no free text', () => {
     assert.deepEqual(Object.keys(bridgeNotify.TEMPLATES).sort(),
-      ['fleet-idle', 'gateway-down', 'gateway-recovered', 'lane-silent', 'operator-needed', 'operator-resolved', 'work-blocked', 'work-unblocked']);
-    // work-unblocked (#2141, Architect Ruling A475-W1A-R1) and operator-resolved (#2853, Architect
-    // Ruling A2853) are the two deliberate exceptions: each has its own template but is never a
-    // notify_type NOTIFICATION_TYPES admits, because _emit stores it under its paired type's own
-    // admitted type and retention instead of adding a new one.
+      ['decision-waiting', 'fleet-idle', 'gateway-down', 'gateway-recovered', 'lane-silent', 'operator-needed', 'operator-resolved', 'work-blocked', 'work-unblocked']);
+    // work-unblocked (#2141, Architect Ruling A475-W1A-R1), operator-resolved (#2853, Architect
+    // Ruling A2853) and decision-waiting (#3833 Car 1) are the three deliberate exceptions: each
+    // has its own template but is never a notify_type NOTIFICATION_TYPES admits, because _emit
+    // stores it under its paired type's own admitted type and retention instead of adding a new one.
+    const RIDES_UNDER_ANOTHER = new Set(['work-unblocked', 'operator-resolved', 'decision-waiting']);
     assert.deepEqual(
-      Object.keys(bridgeNotify.TEMPLATES).filter((t) => t !== 'work-unblocked' && t !== 'operator-resolved').sort(),
+      Object.keys(bridgeNotify.TEMPLATES).filter((t) => !RIDES_UNDER_ANOTHER.has(t)).sort(),
       [...bridgeSchema.NOTIFICATION_TYPES].sort(),
-      'every admitted type has a template, and no other does except the two deliberate exceptions'
+      'every admitted type has a template, and no other does except the three deliberate exceptions'
     );
     // A project name is the only string a template shows, and it is cleaned and bounded.
     // The store refuses such a name; this is one it would never have written.
