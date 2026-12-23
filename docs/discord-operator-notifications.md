@@ -146,9 +146,11 @@ decision is announced under `operator-needed` too, as the next section describes
 
 When a session raises an interactive decision (`POST /api/sessions/:project/decisions`,
 `lib/decision-routing.js`) and it is still waiting, the server queues one notice for it, so an
-operator away from the desk learns that something is waiting without opening the dashboard. The
-notice is **metadata only**, built by `lib/bridge-notify.js` from server records and nothing
-else:
+operator away from the desk learns that something is waiting without opening the dashboard. Only
+decisions with `human` authority are announced, the same ones the dashboard lists under **Waiting
+on: YOU**. A decision of any other class (`architect`, `pm`, `role-based` or
+`autonomous-within-lease`) gets no notice. The notice is **metadata only**, built by
+`lib/bridge-notify.js` from server records and nothing else:
 
 - fixed wording; the project name and its canonical role (`architect`, `project-manager` or
   `lane`, from the Operator's coordinator-role grants); the decision id; when it was raised and
@@ -156,9 +158,10 @@ else:
   **"Approve in TangleClaw Dashboard — Discord text replies do not answer or approve decisions."**
 - never the prompt, the choices, the recommendation, the `gate`, an answer, or any other field a
   session or agent wrote. The template is not handed those values at all.
-- every dynamic label is filtered to letters, digits, space, dot, dash and underscore before it
-  is shown, so a project name cannot produce an `@everyone`, `@here` or `<@…>` mention, a
-  `[text](url)` link, or any markdown; the decision id must match the shape the server mints.
+- every dynamic label is filtered to letters, digits, space, dot and dash before it is shown, so a
+  project name cannot produce an `@everyone`, `@here` or `<@…>` mention, a `[text](url)` link, or
+  any markdown. An underscore is removed too, so `my_app` reads as `myapp`. The decision id must
+  match the shape the server mints.
 
 How it is queued, and what gates it (none of this widened `lib/bridge-schema.js`):
 
@@ -177,9 +180,16 @@ How it is queued, and what gates it (none of this widened `lib/bridge-schema.js`
 - **The link comes from configuration alone.** The origin is `https://` plus `publicDomain`, or
   else the configured canonical tailnet host (`caddyTailnetHost`, the name the certificate and
   the served-Host allowlist carry), plus the configured HTTPS port (Caddy's under
-  `ingressMode: caddy`, otherwise the server's own only when it serves HTTPS itself). A request's
-  `Host` header, a prompt, and anything a caller sent are never used. An install with no such
-  origin gets the notice without a link ("Open the TangleClaw dashboard to decide").
+  `ingressMode: caddy`, otherwise the server's own, only when it serves HTTPS itself and listens
+  beyond its own machine). A request's `Host` header, a prompt, and anything a caller sent are
+  never used. An install with no such origin gets the notice without a link ("Open the TangleClaw
+  dashboard to decide").
+- **A direct install that listens only on its own machine gets no link**, even with a hostname
+  configured, because no other device could open it. It gets one when `bindAllInterfaces` is on, or
+  when the install predates that setting and is still open to the network. `tailscaleMode` does not
+  count: it changes the name the server advertises, not what it listens on. An install reached
+  through a forwarder such as Tailscale Serve gets no link either, because its configuration does
+  not show the forwarder.
 
 This is Car 1 of #3833: it tells you, with a link. Answering from Discord is Car 2 and is not
 built; a reply typed in Discord remains conversation and approves nothing.

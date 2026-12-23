@@ -1819,7 +1819,7 @@ describe('bridge notifications (#2031)', () => {
       const r = decisionRouting.createDecisionRequest({
         idemKey: `dec-${++n}`, projectId: session.project.id, sessionId: session.sessionId, launchId: session.launchId,
         prompt: 'SECRET-PROMPT: deploy prod now? @everyone', choices: ['SECRET-YES', 'SECRET-NO'],
-        recommendation: 'SECRET-RECOMMENDATION', requiredAuthority: 'human', gate: 'SECRET-GATE', ttlMs: over.ttlMs || 60 * 60000
+        recommendation: 'SECRET-RECOMMENDATION', requiredAuthority: over.requiredAuthority || 'human', gate: 'SECRET-GATE', ttlMs: over.ttlMs || 60 * 60000
       });
       assert.equal(r.ok, true, JSON.stringify(r));
       return r.request;
@@ -1892,7 +1892,7 @@ describe('bridge notifications (#2031)', () => {
       assert.ok(notice.text.includes('Evil'), notice.text);
       assert.equal(bridgeNotify.discordSafe('@everyone', 'a project'), 'everyone');
       assert.equal(bridgeNotify.discordSafe('<@&1>[x](y)`*_~|#:', 'a project'), '1xy');
-      assert.equal(bridgeNotify.discordSafe('‮@@@', 'a project'), 'a project', 'nothing safe left falls back');
+      assert.equal(bridgeNotify.discordSafe('\u202E@@@', 'a project'), 'a project', 'nothing safe left falls back');
     });
 
     it('emits nothing for a decision that is answered, expired or superseded by the time of the pass (revalidated before enqueue)', () => {
@@ -1976,7 +1976,66 @@ describe('bridge notifications (#2031)', () => {
       assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'evil.example/@everyone', ingressMode: 'caddy', caddyHttpsPort: 8443 }), null, 'not a hostname');
       assert.equal(bridgeNotify.dashboardOrigin({ ...base, caddyTailnetHost: 'box.tail123.ts.net', ingressMode: 'caddy', caddyHttpsPort: 9443 }), 'https://box.tail123.ts.net:9443', 'the configured canonical tailnet host');
       assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'Pub.Example.COM', caddyTailnetHost: 'box.tail123.ts.net', ingressMode: 'caddy', caddyHttpsPort: 8443 }), 'https://pub.example.com:8443', 'publicDomain wins, lowercased');
-      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'tc.example.com', ingressMode: 'direct', httpsEnabled: true, httpsCertPath: '/c', httpsKeyPath: '/k', serverPort: 3101 }), 'https://tc.example.com:3101', 'direct HTTPS uses the server port');
+      assert.equal(bridgeNotify.dashboardOrigin({ ...base, publicDomain: 'tc.example.com', ingressMode: 'direct', bindAllInterfaces: true, httpsEnabled: true, httpsCertPath: '/c', httpsKeyPath: '/k', serverPort: 3101 }), 'https://tc.example.com:3101', 'direct HTTPS uses the server port');
+    });
+
+    it('links to a direct HTTPS install only when it listens beyond its own machine (#3902)', () => {
+      const direct = { publicDomain: 'tc.example.com', ingressMode: 'direct', httpsEnabled: true, httpsCertPath: '/c', httpsKeyPath: '/k', serverPort: 3101 };
+      const byTailnetName = { publicDomain: null, caddyTailnetHost: 'box.tail123.ts.net', tailscaleMode: true };
+      const base = store.config.load();
+      for (const [name, over, expected] of [
+        ['loopback only, even with a public domain set', { bindAllInterfaces: false }, null],
+        ['loopback only with tailscaleMode, which names an address but opens nothing', { ...byTailnetName, bindAllInterfaces: false }, null],
+        ['opted in to every interface', { bindAllInterfaces: true }, 'https://tc.example.com:3101'],
+        ['opted in, by its tailnet name', { ...byTailnetName, bindAllInterfaces: true }, 'https://box.tail123.ts.net:3101'],
+        ['older than the setting, so still open', { bindAllInterfaces: null }, 'https://tc.example.com:3101'],
+        ['a hand-edited value that is not an opt-in', { bindAllInterfaces: 'true' }, null],
+        ['open, but on plain HTTP', { bindAllInterfaces: true, httpsEnabled: false }, null],
+        ['behind Caddy, which does the listening', { ingressMode: 'caddy', caddyHttpsPort: 8443, bindAllInterfaces: false }, 'https://tc.example.com:8443']
+      ]) assert.equal(bridgeNotify.dashboardOrigin({ ...base, ...direct, ...over }), expected, name);
+
+      const alpha = liveSession('Alpha');
+      enableAndCutOver();
+      for (const bindAllInterfaces of [false, true]) {
+        store.config.save({ ...store.config.load(), ...direct, bindAllInterfaces });
+        raise(alpha);
+        assert.equal(bridgeNotify.reconcile().decisionWaiting, 1);
+      }
+      const [closed, open] = decisionNotices().map((x) => x.text);
+      assert.ok(closed.includes('Open the TangleClaw dashboard to decide.') && !closed.includes('http'), closed);
+      assert.ok(open.includes('Open https://tc.example.com:3101/ to decide.'), open);
+    });
+
+    it('announces only what "Waiting on: YOU" lists: human decisions, and no other class (#3901)', () => {
+      httpsConfig();
+      const alpha = liveSession('Alpha');
+      enableAndCutOver();
+      for (const requiredAuthority of ['architect', 'pm', 'role-based', 'autonomous-within-lease']) {
+        raise(alpha, { requiredAuthority });
+        assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, requiredAuthority);
+      }
+      assert.deepEqual(decisionNotices(), []);
+      const mine = raise(alpha);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1, 'the same session, now asking the operator');
+      assert.deepEqual(decisionNotices().map((x) => x.key), [`notify:decision-waiting:decision:${mine.decisionId}`]);
+    });
+
+    it('checks the class twice: other classes are never re-read, and the re-read has the last word (#3901)', () => {
+      httpsConfig();
+      const alpha = liveSession('Alpha');
+      enableAndCutOver();
+      raise(alpha, { requiredAuthority: 'pm' });
+      const mine = raise(alpha);
+      const real = decisionRouting.getDecisionRequest;
+      const read = [];
+      decisionRouting.getDecisionRequest = (id) => { read.push(id); return { ...real(id), requiredAuthority: 'pm' }; };
+      try {
+        assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'the re-read says it is not the operator\'s');
+      } finally {
+        decisionRouting.getDecisionRequest = real;
+      }
+      assert.deepEqual(read, [mine.decisionId]);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1, 'the real re-read says it is');
     });
 
     it('honours an opted-out project and the decision-waiting notification policy, per project and globally', () => {
