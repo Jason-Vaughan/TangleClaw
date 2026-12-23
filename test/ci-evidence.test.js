@@ -919,7 +919,7 @@ describe('merge-preflight — runPreflight() end to end, against a real local re
     return {
       number: 7, state: 'OPEN', isDraft: false, headRefOid: head, headRefName: 'feature',
       baseRefName: 'main', baseRefOid: base, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
-      changedFiles: 1, files: [{ path: 'b.txt' }], closingIssuesReferences: [{ number: 9001 }],
+      changedFiles: 1, files: [{ path: 'b.txt' }], closingIssuesReferences: [{ number: 9001 }], statusCheckRollup: [],
       url: 'https://github.com/Jason-Vaughan/TangleClaw/pull/7', ...overrides
     };
   }
@@ -946,7 +946,11 @@ describe('merge-preflight — runPreflight() end to end, against a real local re
   async function withFakeNetwork(prData, checkAnswer, fn) {
     const realMpExec = mp._internal.exec;
     const realChecksExec = githubChecks._internal.exec;
-    mp._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify(prData), stderr: '' });
+    // Like `gh` itself, answer only the fields asked for: one dropped from PR_FIELDS is then missing here too.
+    mp._internal.exec = async (args) => {
+      const asked = args[args.indexOf('--json') + 1].split(',');
+      return { exitCode: 0, stdout: JSON.stringify(Object.fromEntries(asked.map((field) => [field, prData[field]]))), stderr: '' };
+    };
     githubChecks._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify({ ...checkAnswer, check_runs: checkAnswer.check_runs.map((r) => ({ ...r, head_sha: prData.headRefOid })) }), stderr: '' });
     try {
       return await fn();
@@ -1037,12 +1041,44 @@ describe('merge-preflight — runPreflight() end to end, against a real local re
     assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
   });
 
-  it('mergeStateStatus=UNSTABLE with the required check independently exact-head SUCCESS → passes (the #3563 carve-out)', async () => {
+  it('mergeStateStatus=UNSTABLE with a green \'test\' check from another app → HOLD: only the Actions app\'s own run counts', async () => {
     const { dir, base, head } = makeRepo();
-    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE' } }), GREEN_CHECK_ANSWER, () =>
+    const foreign = { ...GREEN_CHECK_ANSWER, check_runs: [{ ...GREEN_CHECK_ANSWER.check_runs[0], app: 'some-other-app' }] };
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE' } }), foreign, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'required-check').status, 'hold');
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
+  });
+
+  it('mergeStateStatus=UNSTABLE with the required check independently exact-head SUCCESS → passes, naming the checks that are not required and not passing', async () => {
+    const { dir, base, head } = makeRepo();
+    // The two shapes GitHub answers with: a check run, whose conclusion is empty until it finishes, and a commit status.
+    const checkRun = (name, conclusion, startedAt = '2026-01-01T00:00:00Z') => ({ __typename: 'CheckRun', name, status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion, startedAt });
+    const statusCheckRollup = [
+      checkRun('test', 'SUCCESS'), checkRun('test-records', 'SKIPPED'), checkRun('advice', 'NEUTRAL'),
+      { __typename: 'StatusContext', context: 'Vercel', state: 'FAILURE', startedAt: '2026-01-01T00:00:00Z' },
+      checkRun('Vercel Preview Comments', ''),
+      // A failure that a later run of the same name replaced, whichever order GitHub lists them in.
+      checkRun('test-small', 'FAILURE'), checkRun('test-small', 'SUCCESS', '2026-01-01T01:00:00Z'),
+      checkRun('test-large-1', 'SUCCESS', '2026-01-01T01:00:00Z'), checkRun('test-large-1', 'FAILURE')
+    ];
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE', statusCheckRollup } }), GREEN_CHECK_ANSWER, () =>
       mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
     assert.equal(report.checks.find((c) => c.name === 'required-check').status, 'pass');
-    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'pass');
+    const mergeable = report.checks.find((c) => c.name === 'mergeable');
+    assert.equal(mergeable.status, 'pass');
+    assert.match(mergeable.detail, /it fails when any test tier does, medium included \(#3870\) — not passing, and not required: "Vercel", "Vercel Preview Comments"$/);
+  });
+
+  it('mergeStateStatus=UNSTABLE passes on the required check alone: a rollup that is missing or names nothing changes only the wording', async () => {
+    const { dir, base, head } = makeRepo();
+    for (const statusCheckRollup of [undefined, null, []]) {
+      const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE', statusCheckRollup } }), GREEN_CHECK_ANSWER, () =>
+        mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+      const mergeable = report.checks.find((c) => c.name === 'mergeable');
+      assert.equal(mergeable.status, 'pass', String(statusCheckRollup));
+      assert.match(mergeable.detail, /not required: none that GitHub listed$/);
+    }
   });
 
   it('PR state is not OPEN (e.g. CLOSED) → HOLD on mergeable regardless of mergeable/mergeStateStatus', async () => {

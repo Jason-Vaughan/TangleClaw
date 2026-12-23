@@ -41,11 +41,9 @@
  * is a named refusal, not a silent fallback). The expected shard SET per mode
  * is read from `scripts/require-test-reports.js`'s `expectedReports(mode)` --
  * `.github/workflows/test.yml`'s own already-reviewed definition of what a run
- * produces -- never redefined here. #3563's medium tier is required to exist
- * and be a structurally coherent report, but never required to be green: its
- * real content, failures included, is merged in verbatim and visible, exactly
- * mirroring how `test.yml`'s own `test` job already excludes
- * `needs.test-medium.result` from what fails it closed.
+ * produces -- never redefined here. Every shard's report must be coherent and
+ * green, the medium tier's like the others (#3873): one red shard is a refusal,
+ * and nothing is written.
  *
  * `--explain` says which mode would run and why, running nothing: in ci mode
  * it reads the facts it can read without a run and names the first that
@@ -93,18 +91,20 @@ const LEGACY_ARTIFACT_NAME = 'test-results';
 /** Every real shard artifact's name starts with this, legacy name excepted. */
 const ARTIFACT_NAMESPACE_PREFIX = 'test-results-';
 
-/** #3563: required to exist and be structurally coherent, never required green. */
-const MEDIUM_ARTIFACT_NAME = 'test-results-medium';
-
 /**
- * The exemption policy's version, written as a binding fact so a downstream
- * consumer can recognize exactly which contract these numbers follow and
- * refuse rather than guess if it ever changes shape (#3573 post-merge).
+ * What every merged report says about exemptions: no shard was allowed to be
+ * red. It is written out rather than left out because these four properties are
+ * a versioned contract: `record-test-run.js` refuses a report that does not
+ * carry exactly these values, and evidence already recorded carries others,
+ * from when a red medium tier was let through. A form that means anything else
+ * needs a new policy string.
  */
-const EXEMPTION_POLICY = 'medium-tier-v1';
-
-/** The `exempt_red_source` value when no shard is exempt (docs mode: no medium shard exists). */
-const EXEMPTION_SOURCE_NONE = 'none';
+const NO_EXEMPTION = Object.freeze({
+  exempt_red_policy: 'none-v1',
+  exempt_red_source: 'none',
+  exempt_red_fail: '0',
+  exempt_red_cancelled: '0'
+});
 
 /** The name of the testsuite that carries the binding facts in the merged report. */
 const BINDING_SUITE = 'suite-evidence: binding';
@@ -348,9 +348,9 @@ function inferMode(namesInNamespace) {
 /**
  * Hold the run's artifacts to carrying every expected shard's report: each
  * expected name present exactly once, of this workflow run and this commit,
- * not expired, not empty. Applied identically to every shard, medium
- * included -- medium's EXEMPTION from being green is a content question,
- * decided later from its downloaded report, never from its identity here.
+ * not expired, not empty. Applied identically to every shard. Whether a shard
+ * is green is a content question, decided later from its downloaded report,
+ * never from its identity here.
  *
  * @param {object[]} artifacts - The flattened, already pagination-validated list
  * @param {{workflowRunId: string}} check - Output of `evidence.requireCheck`
@@ -382,40 +382,24 @@ function requireShardArtifacts(artifacts, check, head, expectedNames) {
 }
 
 /**
- * Hold a junit report to being the coherent report of one run, and -- unless
- * `allowRed` -- to carrying no failure.
- *
- * `allowRed` exists for exactly one caller: the medium shard (#3563), which
- * must be real, structurally coherent evidence (the identity holds, a real
- * summary exists) without being required green -- its disclosed failures
- * are preserved, never erased, normalized, or silently absorbed.
+ * Hold a junit report to being the whole, coherent, green report of one run.
+ * Every shard's report, the complement's and the merged one are held to it
+ * alike.
  *
  * @param {string} xml - The report's text
  * @param {string} what - Whose report, for the refusal
- * @param {{allowRed?: boolean}} [opts]
  * @returns {ReturnType<typeof results.reconcile>} The reconciliation
+ * @throws {Refusal} When the report is not coherent, or anything in it is red
  */
-function requireReport(xml, what, opts = {}) {
+function requireGreenReport(xml, what) {
   const verdict = results.reconcileText(xml);
   if (verdict.problems.length > 0) {
     throw new Refusal(`${what} is not the coherent report of one run:\n${results.formatReconciliation(verdict)}`);
   }
-  if (!opts.allowRed && verdict.red.length > 0) {
+  if (verdict.red.length > 0) {
     throw new Refusal(`${what} is not the whole green report of one run:\n${results.formatReconciliation(verdict)}`);
   }
   return verdict;
-}
-
-/**
- * Hold a junit report to being the whole, green report of one run (never
- * allows red). Kept as the strict-only entry point `requireReport` generalizes.
- *
- * @param {string} xml
- * @param {string} what
- * @returns {ReturnType<typeof results.reconcile>}
- */
-function requireGreenReport(xml, what) {
-  return requireReport(xml, what, { allowRed: false });
 }
 
 /**
@@ -465,12 +449,9 @@ function sha256(buf) {
  * every set of suites verbatim and in order, one more suite carrying the
  * binding facts as `<property>` elements, and one trailing summary that is
  * the sum of every part's, so the merged document obeys the same identity
- * each part does (testcases + testsuites == tests + suites). The merged
- * document itself is NOT required green by this function -- medium's real,
- * disclosed failures (#3563) are summed into the merged total exactly like
- * any other shard's, deliberately visible rather than hidden; the caller
- * decides success from each shard's own, already-checked verdict, not from
- * reconciling the merged whole.
+ * each part does (testcases + testsuites == tests + suites). It judges
+ * nothing: the caller holds every part to being green before the merge, and
+ * the merged document after it.
  *
  * @param {{name: string, xml: string, summary: object}[]} shards - Every shard's report and its reconciled summary, in order
  * @param {{xml: string, summary: object}} complement - The complement's report and its reconciled summary
@@ -592,10 +573,8 @@ async function runCi(parsed, seams) {
       }
       digests.push({ name: artifact.name, digest });
       const xml = buf.toString('utf8');
-      const allowRed = artifact.name === MEDIUM_ARTIFACT_NAME;
-      const verdict = requireReport(xml, `the \`${artifact.name}\` shard's report`, { allowRed });
-      out.write(`downloaded: \`${artifact.name}\`, ${verdict.canonical} tests (the runner's count), ${verdict.leaf} testcase leaves, `
-        + `${verdict.red.length > 0 ? `red (${verdict.red.join('; ')}, preserved as disclosed evidence, non-gating per #3563)` : 'green'}\n`);
+      const verdict = requireGreenReport(xml, `the \`${artifact.name}\` shard's report`);
+      out.write(`downloaded: \`${artifact.name}\`, ${verdict.canonical} tests (the runner's count), ${verdict.leaf} testcase leaves, green\n`);
       shardReports.push({ name: artifact.name, xml, summary: verdict.summary });
     }
 
@@ -610,19 +589,6 @@ async function runCi(parsed, seams) {
     if (after.head !== read.head || after.tree !== read.tree) throw new Refusal('HEAD moved while the complement ran');
     if (evidence.readLedger(ledgerPath) !== read.ledgerSha256) throw new Refusal('the skip ledger changed while the complement ran');
     out.write('fact 10 holds: the tree and the ledger are as they were\n');
-
-    // #3573 post-merge: the exemption a downstream consumer may tolerate is
-    // derived ONLY from the already-validated exact medium shard's own
-    // verdict (shardReports' own summary, computed above by requireReport
-    // against the real downloaded report) -- never a separate, independently
-    // asserted number. Docs mode, or medium itself green, both produce the
-    // explicit zero/no-exemption form, never an omitted property: a
-    // consumer must see a definite "0, source none/medium" fact, not infer
-    // zero from absence.
-    const mediumReport = shardReports.find((s) => s.name === MEDIUM_ARTIFACT_NAME);
-    const exemptRedFail = mediumReport ? mediumReport.summary.fail : 0;
-    const exemptRedCancelled = mediumReport ? mediumReport.summary.cancelled : 0;
-    const exemptRedSource = mediumReport ? MEDIUM_ARTIFACT_NAME : EXEMPTION_SOURCE_NONE;
 
     const binding = {
       repository: read.repository,
@@ -642,19 +608,13 @@ async function runCi(parsed, seams) {
       mode: read.mode,
       shard_artifact_names: read.shardArtifacts.map((a) => a.name).join(','),
       shard_artifact_ids: read.shardArtifacts.map((a) => a.id).join(','),
-      exempt_red_policy: EXEMPTION_POLICY,
-      exempt_red_source: exemptRedSource,
-      exempt_red_fail: String(exemptRedFail),
-      exempt_red_cancelled: String(exemptRedCancelled),
+      ...NO_EXEMPTION,
       complement_entries_ran: String(complement.entriesRan),
       complement_entries_total: String(complement.entriesTotal),
       read_at: seams.now().toISOString()
     };
     const mergedXml = mergeReports(shardReports, { xml: complementXml, summary: complementVerdict.summary }, binding);
-    // Not required green: a medium shard's real, disclosed failures (#3563)
-    // are summed into this total deliberately -- structural coherence is
-    // all this checks; command SUCCESS was already decided per shard above.
-    const merged = requireReport(mergedXml, 'the merged report', { allowRed: true });
+    const merged = requireGreenReport(mergedXml, 'the merged report');
 
     // Whole or not at all: a reader never meets a half-written report.
     fs.mkdirSync(path.dirname(parsed.junitPath), { recursive: true });
@@ -785,10 +745,9 @@ async function main(argv, io = {}) {
 }
 
 module.exports = {
-  MODE_ENV, CI_MODE, LEGACY_ARTIFACT_NAME, ARTIFACT_NAMESPACE_PREFIX, MEDIUM_ARTIFACT_NAME, BINDING_SUITE, FACTS,
-  EXEMPTION_POLICY, EXEMPTION_SOURCE_NONE,
+  MODE_ENV, CI_MODE, LEGACY_ARTIFACT_NAME, ARTIFACT_NAMESPACE_PREFIX, BINDING_SUITE, FACTS, NO_EXEMPTION,
   modeOf, parseArgs, shardArtifactNames, isInArtifactNamespace, flattenArtifactPages, readArtifacts, downloadArtifact,
-  inferMode, requireShardArtifacts, requireReport, requireGreenReport, childrenOf, mergeReports, sha256,
+  inferMode, requireShardArtifacts, requireGreenReport, childrenOf, mergeReports, sha256,
   readFacts, runCi, explainCi, main, _internal
 };
 

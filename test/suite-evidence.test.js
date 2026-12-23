@@ -8,12 +8,12 @@
  * mode hands node the declared `test_command` argument for argument; the
  * declaration itself still names `node --test …`, so a cutover cannot ride in
  * unnoticed; ci mode refuses, by name and writing nothing, on each of the ten
- * facts of `ci-evidence.js` and on every way a shard's report can be missing,
- * which is the state of every code-touching run today (#3488's tier sharding
- * retired the single `test-results` artifact this file originally expected);
- * and on fixtures of real node junit the merge holds every shard's report
- * whole, binds them with the facts, and obeys the identity `lib/test-results.js`
- * reads.
+ * facts of `ci-evidence.js`, on a red shard of any tier, and on every way a
+ * shard's report can be missing, which is the state of every code-touching run
+ * today (#3488's tier sharding retired the single `test-results` artifact this
+ * file originally expected); and on fixtures of real node junit the merge holds
+ * every shard's report whole, binds them with the facts, and obeys the identity
+ * `lib/test-results.js` reads.
  *
  * Every seam is faked: nothing here reaches git, GitHub or a test runner.
  */
@@ -26,6 +26,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const suite = require('../scripts/suite-evidence');
+const recorder = require('../scripts/record-test-run');
 const evidence = require('../scripts/ci-evidence');
 const results = require('../lib/test-results');
 
@@ -117,10 +118,6 @@ const SMALL_XML = junit(SUITE('alpha', 2, 0, [CASE('a1'), CASE('a2')].join('\n')
 const MEDIUM_SUMMARY = { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 200 };
 const MEDIUM_XML = junit(SUITE('beta', 1, 0, CASE('b1 &lt;quoted>')), MEDIUM_SUMMARY);
 
-/** #3563: medium's own real, disclosed failure -- never required green, always visible. */
-const MEDIUM_RED_SUMMARY = { tests: 2, suites: 1, pass: 1, fail: 1, cancelled: 0, skipped: 0, todo: 0, duration_ms: 210 };
-const MEDIUM_RED_XML = junit(SUITE('beta', 2, 1, [CASE('b1'), FAILED_CASE('b2 the known #3563 failure')].join('\n')), MEDIUM_RED_SUMMARY);
-
 const LARGE1_SUMMARY = { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 300 };
 const LARGE1_XML = junit(SUITE('gamma', 1, 0, CASE('c1')), LARGE1_SUMMARY);
 
@@ -132,6 +129,13 @@ const RECORDS_XML = junit(SUITE('records', 1, 0, CASE('r1')), RECORDS_SUMMARY);
 
 /** The default, all-green fixture map for every real shard name. */
 const DEFAULT_SHARD_XML = Object.freeze({ [SMALL]: SMALL_XML, [MEDIUM]: MEDIUM_XML, [LARGE1]: LARGE1_XML, [LARGE2]: LARGE2_XML, [RECORDS]: RECORDS_XML });
+
+/**
+ * What a merged report says about exemptions, as text and not as the module's
+ * own constant: whoever reads recorded evidence later relies on these exact
+ * values, so changing one must fail here.
+ */
+const NO_EXEMPTION = Object.freeze([['exempt_red_policy', 'none-v1'], ['exempt_red_source', 'none'], ['exempt_red_fail', '0'], ['exempt_red_cancelled', '0']]);
 
 /** The complement's report: one suite, one test, green. */
 const COMPLEMENT_SUMMARY = { tests: 1, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0, duration_ms: 50 };
@@ -431,10 +435,7 @@ describe('suite-evidence — ci mode writes the merged report when every fact ho
       ['base_branch', 'main'], ['base_tip', BASE_TIP], ['ledger_sha256', evidence.readLedger(path.join(r.dir, 'skip-ledger.json'))],
       ['mode', 'code'], ['shard_artifact_names', `${SMALL},${MEDIUM},${LARGE1},${LARGE2}`],
       ['shard_artifact_ids', `${SHARD_IDS[SMALL]},${SHARD_IDS[MEDIUM]},${SHARD_IDS[LARGE1]},${SHARD_IDS[LARGE2]}`],
-      // #3573 post-merge: medium is green in this fixture, so the explicit
-      // zero/no-exemption form is what a downstream consumer must see --
-      // never an omitted property standing in for an inferred zero.
-      ['exempt_red_policy', suite.EXEMPTION_POLICY], ['exempt_red_source', MEDIUM], ['exempt_red_fail', '0'], ['exempt_red_cancelled', '0'],
+      ...NO_EXEMPTION,
       ['complement_entries_ran', '1'], ['complement_entries_total', '1'], ['read_at', NOW]
     ]) {
       assert.ok(merged.includes(`<property name="${name}" value="${value}"/>`), `property ${name}=${value}`);
@@ -451,25 +452,14 @@ describe('suite-evidence — ci mode writes the merged report when every fact ho
     // regression here would mean the two real consumers of this file
     // disagree about how many leaves it carries.
     assert.equal(results.parseJunit(merged).total, expectedTotal);
+    assert.deepEqual(recorder.readExemption(merged), { ok: true }, 'record-test-run.js accepts what this command writes');
   });
 
-  it('medium red emits the real exemption (fail/cancelled matching its own disclosed count exactly)', async (t) => {
-    const mediumRedSummary = { ...MEDIUM_RED_SUMMARY };
-    const r = await run(t, { shardXml: { [MEDIUM]: MEDIUM_RED_XML } });
-    const merged = fs.readFileSync(r.junitPath, 'utf8');
-    assert.ok(merged.includes(`<property name="exempt_red_policy" value="${suite.EXEMPTION_POLICY}"/>`));
-    assert.ok(merged.includes(`<property name="exempt_red_source" value="${MEDIUM}"/>`));
-    assert.ok(merged.includes(`<property name="exempt_red_fail" value="${mediumRedSummary.fail}"/>`));
-    assert.ok(merged.includes(`<property name="exempt_red_cancelled" value="${mediumRedSummary.cancelled}"/>`));
-  });
-
-  it('docs mode emits the explicit no-exemption form (source "none", fail/cancelled "0")', async (t) => {
+  it('docs mode states that nothing was exempted too, in the form record-test-run.js accepts', async (t) => {
     const r = await run(t, { artifacts: DOCS_ARTIFACTS });
     const merged = fs.readFileSync(r.junitPath, 'utf8');
-    assert.ok(merged.includes(`<property name="exempt_red_policy" value="${suite.EXEMPTION_POLICY}"/>`));
-    assert.ok(merged.includes(`<property name="exempt_red_source" value="${suite.EXEMPTION_SOURCE_NONE}"/>`));
-    assert.ok(merged.includes('<property name="exempt_red_fail" value="0"/>'));
-    assert.ok(merged.includes('<property name="exempt_red_cancelled" value="0"/>'));
+    for (const [name, value] of NO_EXEMPTION) assert.ok(merged.includes(`<property name="${name}" value="${value}"/>`), `property ${name}=${value}`);
+    assert.deepEqual(recorder.readExemption(merged), { ok: true });
   });
 
   it('says what it did: each fact as it held, the downloads, the complement, and where the report is', async (t) => {
@@ -525,33 +515,38 @@ describe('suite-evidence — ci mode, docs-only mode', () => {
   });
 });
 
-describe('suite-evidence — #3563: medium is required to exist and be structurally coherent, never required green', () => {
-  it('medium\'s real, disclosed failure is preserved verbatim, counted in the merged summary, and the command still succeeds', async (t) => {
-    const r = await run(t, { shardXml: { [MEDIUM]: MEDIUM_RED_XML } });
-    assert.equal(r.code, 0, r.out, 'the command succeeds: medium is non-gating');
-    const merged = fs.readFileSync(r.junitPath, 'utf8');
-    // String-level: the exact <failure> element survives, verbatim.
-    assert.ok(merged.includes('<failure type="testCodeFailure" message="boom">'), 'the failure element itself is not stripped');
-    assert.ok(merged.includes('<testcase name="b2 the known #3563 failure"'), 'the failing testcase name is preserved');
-    // Count-level: the merged summary\'s own fail count is NOT zeroed.
-    const verdict = results.reconcileText(merged);
-    assert.ok(verdict.summary.fail >= 1, `merged summary must count the real failure, got fail=${verdict.summary.fail}`);
-    // All three together: a change that satisfied only one of these must fail this test.
-    assert.equal(r.code, 0);
-    assert.ok(merged.includes('<failure'));
-    assert.ok(verdict.summary.fail >= 1);
-    // The stdout line names it as disclosed, not silently green.
-    assert.match(r.out, new RegExp(`^downloaded: \`${MEDIUM}\`.*red \\(.*non-gating per #3563\\)$`, 'm'));
+describe('suite-evidence — every shard must be green, the medium tier like the others (#3873)', () => {
+  const COUNTS = { tests: 2, suites: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
+  /** A shard's report in which one of its two tests failed. */
+  const FAILED_XML = junit(SUITE('omega', 2, 1, [CASE('o1'), FAILED_CASE('o2')].join('\n')), { ...COUNTS, fail: 1 });
+
+  for (const [name, artifacts] of [[SMALL, CODE_ARTIFACTS], [MEDIUM, CODE_ARTIFACTS], [LARGE1, CODE_ARTIFACTS], [LARGE2, CODE_ARTIFACTS], [RECORDS, DOCS_ARTIFACTS]]) {
+    it(`a failing test in \`${name}\` refuses, naming the shard, and the complement is never started`, async (t) => {
+      const r = await run(t, { artifacts, shardXml: { [name]: FAILED_XML } });
+      refused(r, new RegExp(`the \\\`${name}\\\` shard's report is not the whole green report of one run[\\s\\S]*counts 1 failed and 0 cancelled`));
+      assert.equal(r.seen.complement, null);
+    });
+  }
+
+  it('a cancelled test in the medium shard refuses, though no failure element marks it', async (t) => {
+    const cancelled = junit(SUITE('beta', 2, 0, [CASE('b1'), CASE('b2')].join('\n')), { ...COUNTS, cancelled: 1 });
+    refused(await run(t, { shardXml: { [MEDIUM]: cancelled } }), /the `test-results-medium` shard's report is not the whole green report of one run[\s\S]*counts 0 failed and 1 cancelled/);
   });
 
-  it('a structurally incoherent medium report (no runner summary at all) still refuses -- "allowed to be red" is not "allowed to be garbage"', async (t) => {
+  it('a failure element the medium shard\'s own summary does not count refuses', async (t) => {
+    const uncounted = junit(SUITE('beta', 2, 0, [CASE('b1'), FAILED_CASE('b2')].join('\n')), { ...COUNTS, pass: 2 });
+    refused(await run(t, { shardXml: { [MEDIUM]: uncounted } }), /the `test-results-medium` shard's report is not the whole green report of one run[\s\S]*1 failure element\(s\) the summary does not count/);
+  });
+
+  it('a structurally incoherent medium report (no runner summary at all) refuses', async (t) => {
     refused(await run(t, { shardXml: { [MEDIUM]: junit(SUITE('beta', 1, 0, CASE('b1'))) } }), /the `test-results-medium` shard's report is not the coherent report of one run[\s\S]*no runner summary found/);
   });
 
-  it('every OTHER shard (small/large-1/large-2/records) still refuses outright on a real failure -- the carve-out is medium-only', async (t) => {
-    const redSmallSummary = { ...SMALL_SUMMARY, tests: 2, pass: 1, fail: 1 };
-    const redSmallXml = junit(SUITE('alpha', 2, 1, [CASE('a1'), FAILED_CASE('a2')].join('\n')), redSmallSummary);
-    refused(await run(t, { shardXml: { [SMALL]: redSmallXml } }), new RegExp(`the \\\`${SMALL}\\\` shard's report is not the whole green report`));
+  it('a result the merge would lose refuses: the merged report is held to the same rule as its parts', async (t) => {
+    // Coherent on its own, but one suite sits outside `<testsuites>`, where the merge does not look.
+    const stray = junit(SUITE('beta', 1, 0, CASE('b1')), { ...COUNTS, suites: 2, pass: 2 }).replace('<testsuites>', `${SUITE('stray', 1, 0, CASE('s1'))}\n<testsuites>`);
+    assert.equal(results.reconcileText(stray).ok, true, 'sanity: the shard passes by itself');
+    refused(await run(t, { shardXml: { [MEDIUM]: stray } }), /the merged report is not the coherent report of one run/);
   });
 });
 
@@ -881,19 +876,9 @@ describe('suite-evidence — the merge on fixtures', () => {
     assert.ok(merged.includes('<property name="odd" value="a &quot;b&quot; &lt;c&gt; &amp; d"/>'));
   });
 
-  it('requireReport: refuses a report that is not green by default, naming whose it is; allowRed lets a real failure through', () => {
-    assert.throws(() => suite.requireReport(junit(SUITE('a', 1, 0, CASE('x'))), 'CI\'s report'), /CI's report is not the coherent report of one run/);
-    const green = suite.requireReport(COMPLEMENT_XML, 'x');
-    assert.equal(green.canonical, 1);
-    const redSummary = { ...SMALL_SUMMARY, tests: 2, pass: 1, fail: 1 };
-    const redXml = junit(SUITE('a', 2, 1, [CASE('a1'), FAILED_CASE('a2')].join('\n')), redSummary);
-    assert.throws(() => suite.requireReport(redXml, 'x'), /x is not the whole green report of one run/);
-    const allowed = suite.requireReport(redXml, 'x', { allowRed: true });
-    assert.ok(allowed.red.length > 0);
-    assert.equal(allowed.canonical, 2);
-  });
-
-  it('requireGreenReport is requireReport with allowRed always false', () => {
+  it('requireGreenReport: refuses an incoherent report and a red one, each naming whose it is, and answers with a green one\'s reconciliation', () => {
+    assert.throws(() => suite.requireGreenReport(junit(SUITE('a', 1, 0, CASE('x'))), 'CI\'s report'), /CI's report is not the coherent report of one run/);
+    assert.equal(suite.requireGreenReport(COMPLEMENT_XML, 'x').canonical, 1);
     const redSummary = { ...SMALL_SUMMARY, tests: 2, pass: 1, fail: 1 };
     const redXml = junit(SUITE('a', 2, 1, [CASE('a1'), FAILED_CASE('a2')].join('\n')), redSummary);
     assert.throws(() => suite.requireGreenReport(redXml, 'x'), /x is not the whole green report of one run/);
