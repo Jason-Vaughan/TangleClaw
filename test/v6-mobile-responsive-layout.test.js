@@ -305,3 +305,52 @@ describe('chat message text never clips instead of wrapping on a narrow viewport
     assert.equal(decls['max-width'], '100%');
   });
 });
+
+describe('the stylesheet, not an inline style, decides the shell\'s columns (#3834)', () => {
+  const { mountShell, makeStorage } = require('./helpers/v6-shell');
+
+  it('the sidebar width is handed over as a custom property, and no inline column rule is written', () => {
+    const { root, shell } = mountShell({ storage: makeStorage({ tc_v6_sidebar_width: '340' }) });
+    const set = {};
+    root.style = { setProperty: (k, v) => { set[k] = v; } };
+    shell.setDetail(null);
+    assert.deepEqual(set, { '--v6-sidebar-width': '340px' });
+  });
+
+  it('the base rule reads that width, and the phone and collapsed rules still override it', () => {
+    assert.match(STYLE, /^\.v6-shell-root \{[^}]*grid-template-columns: var\(--v6-sidebar-width, 260px\) 1fr;/m);
+    expectOverride(STYLE, mediaBlocks(STYLE, PHONE_QUERY), PHONE_QUERY, '.v6-shell-root', { 'grid-template-columns': '1fr' });
+    const wide = '@media (min-width: 761px)';
+    assert.equal(ruleIn(mediaBlocks(STYLE, wide), wide, '.v6-shell-root--sidebar-collapsed').decls['grid-template-columns'], '0 1fr');
+  });
+});
+
+describe('decision cards read as cards with real buttons (#3815)', () => {
+  /**
+   * A top-level rule's declarations.
+   * @param {string} selector
+   * @returns {string}
+   */
+  const rule = (selector) => {
+    const m = new RegExp(`^${esc(selector)}\\s*\\{([^}]*)\\}`, 'm').exec(STYLE);
+    assert.ok(m, `${selector} must have a base rule`);
+    return m[1];
+  };
+
+  it('the numbers have room inside the panel, and each card its own border and padding', () => {
+    assert.match(rule('.v6-waiting-on-decision-list'), /padding: 0 0 0 26px/);
+    assert.match(rule('.v6-waiting-on-decision-item'), /padding: 10px 12px;\s*border: 1px solid/);
+  });
+
+  it('the choices sit on a wrapping row with a gap, each a 44px button that shows it can be pressed', () => {
+    const row = rule('.v6-waiting-on-decision-choices');
+    assert.match(row, /display: flex/);
+    assert.match(row, /flex-wrap: wrap/);
+    assert.match(row, /gap: 8px/);
+    const button = rule('.v6-waiting-on-decision-choice');
+    for (const want of [/min-height: 44px/, /max-width: 100%/, /padding: 8px 14px/, /cursor: pointer/, /overflow-wrap: anywhere/]) assert.match(button, want);
+    rule('.v6-waiting-on-decision-choice:hover:not(:disabled)');
+    assert.match(rule('.v6-waiting-on-decision-choice:focus-visible'), /outline: 2px solid/);
+    assert.match(rule('.v6-waiting-on-decision-choice:disabled'), /cursor: progress/);
+  });
+});
