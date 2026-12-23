@@ -23,6 +23,22 @@ const tmux = require('../lib/tmux');
 const { installTmuxGuard, removeTmuxGuard, reapFixtureSessions } = require('./_tmux-guard');
 
 /**
+ * The scratch root for a fixture whose directory `lib/tmux-guard.js`'s own
+ * `_isUnderVerifiedTestRoot()` must recognize as verified — that check's
+ * allowlist is literal `/tmp` (and macOS's `/var/folders`), never whatever
+ * `TMPDIR` happens to resolve to right now (#3819: `TMPDIR` is routed to
+ * `/dev/shm` on Linux, which the guard deliberately does NOT allowlist —
+ * `/dev/shm` is not a verified test-fixture root, so a fixture built under
+ * it would no longer prove what these tests exist to prove). Literal `/tmp`
+ * on Linux; `os.tmpdir()` elsewhere, since macOS's real default is
+ * `/var/folders`, which the guard already allows.
+ * @returns {string}
+ */
+function verifiedTestRoot() {
+  return process.platform === 'linux' ? '/tmp' : os.tmpdir();
+}
+
+/**
  * Tests for the #902 tmux guard itself.
  *
  * The guard in `test/_tmux-guard.js` protects the session suite, but once every
@@ -360,7 +376,7 @@ describe('tmux-guard: evaluateTmuxKillGuard (#2946)', () => {
     // A real directory, not a real tmux socket in it -- _isRealDefaultSocketDir
     // resolves the CANDIDATE's directory by realpath, which needs it to
     // actually exist; the socket FILE itself is never touched.
-    const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-some-test-root-'));
+    const scratchDir = fs.mkdtempSync(path.join(verifiedTestRoot(), 'tc-some-test-root-'));
     const scratchSockDir = path.join(scratchDir, `tmux-${process.getuid()}`);
     fs.mkdirSync(scratchSockDir);
     try {
@@ -468,7 +484,7 @@ describe('#2946: lib/merge-role-guard.js#createRoleGuardWrapperScripts also writ
 
   it('end-to-end: a fully re-rooted private server (its own TMUX_TMPDIR, basename "default") can be killed through the wrapper -- the exact test/tmux-named-paste-buffer.test.js shape', () => {
     mergeRoleGuard.createRoleGuardWrapperScripts(tmpDir);
-    const privateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-tmux-guard-rerooted-'));
+    const privateRoot = fs.mkdtempSync(path.join(verifiedTestRoot(), 'tc-tmux-guard-rerooted-'));
     const sessionName = uniqueSessionName('rerooted');
     const realEnv = { ...process.env, TMUX_TMPDIR: privateRoot };
     delete realEnv.TMUX;
