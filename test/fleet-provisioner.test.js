@@ -911,32 +911,55 @@ describe('convertFleet, the signed-in Operator (#3742)', () => {
       assert.deepEqual(dests.filter((dest) => fs.existsSync(dest)), [winner]);
     });
 
-    /** Put a `git` first on PATH that runs `onAdd` in place of `worktree add`. */
-    function interceptAdd(t, onAdd) {
+    /**
+     * Put a `git` first on PATH that logs every command, runs `onAdd` in place
+     * of `worktree add` and fails it, and runs `afterRead` once any command
+     * that reads the seat's branch has answered.
+     * @returns {() => string} Every git command line so far.
+     */
+    function interceptGit(t, { onAdd, afterRead = ':' }) {
       const real = execFileSync('/bin/sh', ['-c', 'command -v git']).toString().trim();
       const bin = path.join(tmpDir, 'bin');
+      const log = path.join(tmpDir, 'git.log');
       fs.mkdirSync(bin);
-      fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"worktree add"*) ${onAdd(real)}; exit 1;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(bin, 'git'), ['#!/bin/sh', `REAL="${real}"`, `echo "$*" >> "${log}"`, 'case "$*" in',
+        `*"worktree add"*) ${onAdd}; echo "fatal: no space" >&2; exit 1;;`,
+        `*"rev-parse --verify refs/heads/"*|*"for-each-ref"*|*"show-ref"*) "$REAL" "$@"; rc=$?; ${afterRead}; exit $rc;;`,
+        'esac', 'exec "$REAL" "$@"', ''].join('\n'), { mode: 0o755 });
       const was = process.env.PATH;
       process.env.PATH = `${bin}${path.delimiter}${was}`;
       t.after(() => { process.env.PATH = was; });
+      return () => fs.readFileSync(log, 'utf8');
     }
 
-    it('a failed checkout removes the branch and folder it made', async (t) => {
-      const source2 = from();
-      interceptAdd(t, () => 'echo "fatal: no space" >&2');
+    /** A commit on top of the source's HEAD that no branch holds yet. @returns {string} */
+    const newerCommit = () => git(source.path, 'commit-tree', '-p', 'HEAD', '-m', 'work', 'HEAD^{tree}');
+
+    it('a failed checkout removes its empty folder, keeps the branch, says so, and runs nothing that deletes', async (t) => {
+      const start = from();
+      const log = interceptGit(t, { onAdd: ':' });
       const dest = path.join(projectsDir, 'Monad-X');
-      await assert.rejects(fp._checkoutSeat(source2, dest), { code: 'CHECKOUT_FAILED', message: /no space$/ });
-      assert.throws(() => refOf('Monad-X'));
+      await assert.rejects(fp._checkoutSeat(start, dest), { code: 'CHECKOUT_FAILED', message: /no space; the branch "Monad-X" it made is still there/ });
+      assert.equal(refOf('Monad-X'), start.head);
       assert.equal(fs.existsSync(dest), false);
+      assert.match(log(), /worktree add/, 'the stand-in git was the one used');
+      assert.doesNotMatch(log(), /branch (-\S+ )*-[dD]|update-ref (-\S+ )*-d|worktree (remove|prune)/);
     });
 
-    it('a failed checkout keeps its branch once another worktree holds it', async (t) => {
-      const source2 = from();
-      const other = path.join(tmpDir, 'other-tree');
-      interceptAdd(t, (real) => `"${real}" worktree add --quiet "${other}" Monad-X`);
-      await assert.rejects(fp._checkoutSeat(source2, path.join(projectsDir, 'Monad-X')), { code: 'CHECKOUT_FAILED', message: /branch "Monad-X" was left in place/ });
-      assert.equal(git(other, 'rev-parse', 'HEAD'), refOf('Monad-X'));
+    it('commits somebody adds to the branch during the failure survive it, no worktree holding them', async (t) => {
+      const start = from();
+      const work = newerCommit();
+      interceptGit(t, { onAdd: `"$REAL" update-ref refs/heads/Monad-X ${work}` });
+      await assert.rejects(fp._checkoutSeat(start, path.join(projectsDir, 'Monad-X')), { code: 'CHECKOUT_FAILED' });
+      assert.equal(refOf('Monad-X'), work);
+    });
+
+    it('nor can a commit landing right after any look at the branch be lost (PRR-A round 2)', async (t) => {
+      const start = from();
+      const work = newerCommit();
+      interceptGit(t, { onAdd: ':', afterRead: `"$REAL" update-ref refs/heads/Monad-X ${work}` });
+      await assert.rejects(fp._checkoutSeat(start, path.join(projectsDir, 'Monad-X')), { code: 'CHECKOUT_FAILED' });
+      assert.ok([start.head, work].includes(refOf('Monad-X')), 'the branch is still there');
     });
   });
 
