@@ -522,6 +522,15 @@ describe('a process that launches through the fixture exits by itself (#2253)', 
   /** How long a child is given to exit by itself before it is killed and the check fails. */
   const EXIT_BOUND_MS = 20_000;
 
+  // The Large tier's own `--require` of this preload (installSqliteTestSync,
+  // #3819) only patches node:sqlite inside the process node --test itself
+  // runs in. A child spawned with `spawn(process.execPath, ['-e', script])`
+  // is a brand-new process that does not inherit CLI flags, so its own
+  // openTempStore()/launchInRecovery() SQLite writes ran with the real
+  // fsync-per-commit default — the same overlayfs slowness #3819 already
+  // fixed for the parent process, just never propagated into this one.
+  const SQLITE_TEST_SYNC_PRELOAD = path.join(__dirname, 'helpers', 'preload-large.js');
+
   /**
    * Run a script in a child `node` and kill it if it is still alive at the bound.
    * @param {string} script - The child's source, run with `node -e`
@@ -530,7 +539,7 @@ describe('a process that launches through the fixture exits by itself (#2253)', 
   function runChild(script) {
     return new Promise((resolve) => {
       const started = Date.now();
-      const child = spawn(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, ['--require', SQLITE_TEST_SYNC_PRELOAD, '-e', script], { cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (d) => { stdout += d; });
