@@ -4191,32 +4191,89 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     assert.equal(w.injected.length, 0);
   });
 
-  it('a line the pane never accepted falls due again after its pause, not at once', async () => {
+  /** Run until the ledger has had its say: restarts, and far past any pause or timeout. */
+  async function runLong(w) {
+    await w.run(30);
+    wake.stop();
+    w.clock += 24 * 60 * 60 * 1000;
+    await w.run(30);
+  }
+
+  /** The operator-visible reports of attempts nobody could settle. */
+  const reports = (w) => store.activity.query({ sessionId: w.session.id, eventType: 'decision-resume-unconfirmed' });
+
+  /** Give the world a transport whose receipt is `verify`'s answer. */
+  function receiptFrom(verify, receipts = 'positive') {
+    const real = require('../lib/wake-transports');
+    wake._internal.transportFor = (session) => ({ ...real.forSession(session), receipts, verify });
+  }
+
+  it('an explicit accepted receipt consumes the edge', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+    receiptFrom(async () => ({ outcome: 'accepted', reason: 'native ack' }));
+    answeredDecision(w);
+    await runLong(w);
+    assert.equal(w.injected.length, 1);
+    assert.equal(edges(w)[0].state, 'consumed');
+    assert.equal(reports(w).length, 0);
+  });
+
+  it('a line that provably never landed is released, and typed again after its pause', async () => {
     const w = codexWorld({ unread: 0, threads: [root(OLD)], receipt: 'not-accepted' });
     answeredDecision(w);
     await w.run(20);
-    assert.equal(w.injected.length, 1);
+    assert.equal(w.injected.length, 1, 'not at once');
+    assert.equal(edges(w)[0].attempted_at, null);
+    assert.ok(edges(w)[0].not_before > new Date(w.clock).toISOString());
     w.receipt = 'unknown';
     await w.run(30);
     assert.equal(w.injected.length, 2);
-    await w.run(50);
+    await runLong(w);
     assert.equal(w.injected.length, 2);
   });
 
-  it('a decision that could not be typed stays due', async () => {
-    const w = codexWorld({ unread: 0, threads: [root(OLD)], injectResult: { ok: false, error: 'tmux' } });
-    answeredDecision(w);
-    await w.run(5);
-    w.injectResult = { ok: true, error: null };
-    w.injected.length = 0;
-    await w.run(6);
-    assert.equal(w.injected.length, 1);
+  it('a refusal injectCommand names is released; HOLD, dialog, wrap and model hold alike', async () => {
+    for (const refusal of [{ controlRefusal: {} }, { startupDialog: {} }, { wrapRunning: {} }, { code: 'MODEL_ADMISSION_HELD' }]) {
+      const w = codexWorld({ unread: 0, threads: [root(OLD)], injectResult: { ok: false, error: 'refused', ...refusal } });
+      answeredDecision(w);
+      await w.run(8);
+      assert.equal(w.injected.length, 1);
+      assert.equal(edges(w)[0].attempted_at, null);
+      w.injectResult = { ok: true, error: null };
+      await w.run(45);
+      assert.equal(w.injected.length, 2);
+    }
   });
+
+  for (const [name, arrange] of Object.entries({
+    'the receipt is unknown': () => {},
+    'the receipt check throws': () => receiptFrom(() => { throw new Error('verify'); }),
+    'the receipt check rejects': () => receiptFrom(async () => { throw new Error('verify'); }),
+    'there is no receipt': () => receiptFrom(async () => null),
+    'the receipt is malformed': () => receiptFrom(async () => ({ outcome: true })),
+    'a transport that cannot prove acceptance claims it': () => receiptFrom(async () => ({ outcome: 'accepted' }), 'negative'),
+    'the injection throws': () => {
+      const inject = wake._internal.injectCommand;
+      wake._internal.injectCommand = (...args) => { inject(...args); throw new Error('half-way'); };
+    },
+    'the injection fails without saying why': (w) => { w.injectResult = { ok: false, error: 'tmux send-keys failed' }; }
+  })) {
+    it(`stays claimed, is reported once and is never typed again when ${name}`, async () => {
+      const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+      arrange(w);
+      const id = answeredDecision(w);
+      await runLong(w);
+      assert.equal(w.injected.length, 1);
+      assert.equal(edges(w)[0].state, 'pending');
+      assert.ok(edges(w)[0].attempted_at);
+      assert.deepEqual(reports(w).map((r) => r.detail.decisionId), [id]);
+    });
+  }
 
   /** The world's edge rows, oldest first. */
   const edges = (w) => store.getDb().prepare('SELECT * FROM decision_resume_edges WHERE session_id = ? ORDER BY answered_at').all(w.session.id);
 
-  it('the edge names the decision, session, launch and digest, waits pending through a hold, and ends consumed', async () => {
+  it('the edge names the decision, session, launch and digest, waits through a hold and a restart, and is claimed once', async () => {
     const w = codexWorld({ unread: 0, threads: [root(OLD)], pane: TYPING });
     const id = answeredDecision(w);
     await w.run(6);
@@ -4229,7 +4286,8 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     w.pane = READY;
     await w.run(8);
     assert.equal(w.injected.length, 1);
-    assert.deepEqual(edges(w).map((e) => e.state), ['consumed']);
+    assert.equal(edges(w)[0].state, 'pending', 'the pane cannot prove it was taken');
+    assert.ok(edges(w)[0].attempted_at, 'so it stays claimed');
   });
 
   it('answering again makes no second edge and no second line', async () => {
@@ -4270,11 +4328,23 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     assert.equal(ask(w.clock).decisionId, id);
     assert.equal(ledger.claimDecisionResume(id, w.clock), true);
     assert.equal(ledger.claimDecisionResume(id, w.clock), false);
-    await w.run(8); // the claimant stopped before it could settle
-    assert.equal(w.injected.length, 0);
-    assert.equal(edges(w)[0].state, 'pending');
+    await runLong(w); // the claimant stopped before it typed anything
     ask(w.clock + 11 * 60 * 1000);
-    assert.equal(edges(w)[0].state, 'consumed');
+    assert.equal(w.injected.length, 0);
+    assert.equal(edges(w)[0].state, 'pending', 'time never turns an attempt into a delivery');
+    assert.ok(edges(w)[0].attempted_at);
+    assert.equal(reports(w).length, 1);
+  });
+
+  it('a claimed edge whose launch ended is superseded', async () => {
+    const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+    answeredDecision(w);
+    await w.run(8);
+    assert.ok(edges(w)[0].attempted_at);
+    store.getDb().prepare("UPDATE sessions SET status = 'wrapped' WHERE id = ?").run(w.session.id);
+    await w.run(3);
+    assert.equal(edges(w)[0].state, 'superseded');
+    assert.equal(w.injected.length, 1);
   });
 
   it('an edge whose launch ended or whose decision changed is superseded, never typed', async () => {
