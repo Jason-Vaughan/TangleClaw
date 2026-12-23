@@ -316,16 +316,21 @@
    * @returns {Promise<void>}
    */
   async function write(url, method, body, doneText) {
-    state.notice = null;
-    state.error = null;
+    let notice = null;
+    let error = null;
     try {
       const res = await readJson(url, { method, headers: await operatorHeaders(), body: JSON.stringify(body) });
       if (!res.ok) throw new Error(errorText(res));
-      state.notice = doneText;
+      notice = doneText;
     } catch (err) {
-      state.error = err && err.message ? err.message : String(err);
+      error = err && err.message ? err.message : String(err);
     }
+    // Re-read first, then say what the write did: a refresh that fails has
+    // its own words, and must not erase what the server said about the write.
     await refresh();
+    if (error) state.error = error;
+    state.notice = error ? null : notice;
+    render();
   }
 
   /**
