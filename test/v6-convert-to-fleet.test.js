@@ -15,6 +15,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { loadV6Shell, plain, makeFakeWindow } = require('./helpers/v6-shell');
+const { planFleetSeats } = require('../lib/fleet-provisioner');
 
 const PROJECTS = [
   { id: 10, name: 'TC-Lane-A', model: null, engine: { id: 'claude', name: 'Claude Code' } },
@@ -331,5 +332,25 @@ describe('Convert to Fleet (#3114, #3683)', () => {
     await m.settle();
     assert.match(m.root.innerHTML, /class="v6-wizard-status is-error" role="status">Not converted: a fleet needs 2 or more Monad- members and only 0 were made/);
     assert.equal(m.writes.filter((w) => w.url === '/api/tc/fleet/coordinator').length, 0, 'no coordinator grant for a fleet that does not exist');
+  });
+
+  it('POST /api/v6/fleets/convert plans the very seats and rules this Wizard creates (#3742)', async () => {
+    const m = mountWizard(Object.assign({ '/api/session-rules': { id: 1 } }, COORDINATOR_OK));
+    await openConvert(m);
+    set(m, 'v6WizardConvertRole-Builder', '2');
+    set(m, 'v6WizardConvertRole-Architect', '1');
+    m.doc.getElementById('v6WizardCustomRoleAdd').dispatch('click');
+    await m.settle();
+    set(m, 'v6WizardCustomRoleName-0', 'RA');
+    set(m, 'v6WizardCustomRoleCount-0', '2');
+    set(m, 'v6WizardCustomRoleDesc-0', 'Finds sources.');
+    m.doc.getElementById('v6WizardConvertForm').dispatch('submit');
+    await m.settle();
+    const seats = planFleetSeats({
+      fleetName: 'Monad', engine: 'codex',
+      roles: [{ role: 'Architect' }, { role: 'Builder', count: 2 }, { role: 'RA', count: 2, description: 'Finds sources.' }]
+    });
+    assert.deepEqual(seats.map((s) => s.name), m.mutateCalls.filter((c) => c.method === 'POST').map((c) => c.body.name));
+    assert.deepEqual(seats.flatMap((s) => s.rules), m.writes.filter((w) => w.url === '/api/session-rules').map((w) => w.body.content));
   });
 });

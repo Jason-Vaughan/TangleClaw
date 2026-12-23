@@ -18,7 +18,9 @@ const store = require('../lib/store');
 const gateFallback = require('../lib/gate-fallback');
 const openInstallToken = require('../lib/open-install-token');
 const { _routePatterns } = require('../lib/routes/_kernel');
-const { handleRequest } = require('../server');
+const { handleRequest, createServer } = require('../server');
+const { createV6FleetsRouter } = require('../lib/routes/v6-fleets');
+const { bindProject, sendAs, signInOperator } = require('./_shared-docs-callers');
 
 const HOST = 'localhost:3102';
 
@@ -147,12 +149,13 @@ describe('fleet governance routes are mounted, operator-only (#3463 prerequisite
     return { groupId: group.id, ids };
   }
 
-  it('registers exactly the three governance routes, and none of the router\'s member routes', () => {
+  it('registers exactly the three governance routes and convert, and none of the router\'s member routes', () => {
     const patterns = _routePatterns();
     const has = (method, pattern) => patterns.some((p) => p.method === method && p.pattern === pattern);
     assert.ok(has('GET', '/api/v6/fleets/:groupId/settings'));
     assert.ok(has('PATCH', '/api/v6/fleets/:groupId/settings'));
     assert.ok(has('POST', '/api/v6/fleets/:groupId/bulk-config'));
+    assert.ok(has('POST', '/api/v6/fleets/convert'));
     assert.equal(has('GET', '/api/v6/fleets/:groupId/members'), false);
     assert.equal(has('POST', '/api/v6/fleets/:groupId/members'), false);
     assert.equal(has('DELETE', '/api/v6/fleets/:groupId/members/:legacyProjectId'), false);
@@ -250,5 +253,148 @@ describe('fleet governance routes are mounted, operator-only (#3463 prerequisite
     });
     assert.equal(del.statusCode, 404, del.body);
     assert.equal(store.projectGroups.listMembers(groupId).includes(outsider), false);
+  });
+});
+
+describe('POST /api/v6/fleets/convert: a signed-in operator or a Fleet Coordinator, nobody else (#3742)', () => {
+  const URL = '/api/v6/fleets/convert';
+  let home;
+  let prevBase;
+  let projectsDir;
+  let server;
+  let source;
+  let coordinator;
+
+  /** A registered project with its own folder. @param {string} name @returns {object} */
+  function project(name) {
+    const dir = path.join(home, 'elsewhere', name);
+    fs.mkdirSync(dir, { recursive: true });
+    return store.projects.create({ name, path: dir, engine: 'claude' });
+  }
+
+  const request = (fleetName) => ({ sourceProjectId: source.id, fleetName, roles: [{ role: 'Builder', count: 2 }] });
+  const count = () => store.projects.list().length;
+
+  before(async () => {
+    prevBase = store._getBasePath();
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-convert-'));
+    store.close();
+    store._setBasePath(home);
+    store.init();
+    projectsDir = path.join(home, 'projects');
+    fs.mkdirSync(projectsDir);
+    store.config.save({ ...store.config.load(), projectsDir, setupComplete: true, authEnabled: false, ingressMode: 'direct' });
+    gateFallback.removeMarker(gateFallback.markerPath());
+    source = project('Seed');
+    coordinator = project('Ariadne-PM');
+    server = createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    store._setBasePath(prevBase);
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('refuses the page token of an install with no login: activating rules needs a sign-in', async () => {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const page = { 'sec-fetch-site': 'same-origin', origin };
+    const me = await sendAs(server, 'GET', '/api/auth/me', undefined, page);
+    const was = count();
+    const res = await sendAs(server, 'POST', URL, request('Open'), { ...page, 'x-tc-open-token': me.data.openInstallToken });
+    assert.equal(res.status, 403, JSON.stringify(res.data));
+    assert.equal(res.data.code, 'LOGIN_GATE_REQUIRED');
+    assert.equal(count(), was);
+  });
+
+  it('refuses an unidentified local process, and a project that is no Fleet Coordinator', async () => {
+    const was = count();
+    const bare = await sendAs(server, 'POST', URL, request('Bare'));
+    assert.equal(bare.status, 403);
+    assert.equal(bare.data.code, 'LAUNCH_BINDING_REQUIRED');
+    const plainSession = await sendAs(server, 'POST', URL, { provision: 'clone', roles: [{ role: 'Arc' }] }, bindProject(source).headers);
+    assert.equal(plainSession.status, 403, JSON.stringify(plainSession.data));
+    assert.equal(plainSession.data.code, 'NOT_FLEET_COORDINATOR');
+    assert.equal(count(), was);
+  });
+
+  it('takes a Fleet Coordinator\'s identity from its launch, never from the body', async () => {
+    store.projectConfig.save(coordinator.path, { ...store.projectConfig.load(coordinator.path), fleetCoordinator: true });
+    store.coordinatorRoles.grant({ roleId: 'role_ariadne', projectId: coordinator.id, role: 'project-manager', note: null, now: new Date().toISOString() });
+    const { headers } = bindProject(coordinator);
+    const reach = await sendAs(server, 'POST', URL, { ...request('Seed'), provision: 'clone' }, headers);
+    assert.equal(reach.status, 403, JSON.stringify(reach.data));
+    assert.equal(reach.data.code, 'SOURCE_NOT_OWN');
+    // Its own fleet: past the authority checks, to the source's own state.
+    const own = await sendAs(server, 'POST', URL, { provision: 'clone', roles: [{ role: 'Arc' }] }, headers);
+    assert.equal(own.status, 422, JSON.stringify(own.data));
+    assert.equal(own.data.code, 'SOURCE_NOT_REPO');
+  });
+
+  it('a signed-in operator converts a project; without the CSRF token the same session is refused', async () => {
+    store.config.save({ ...store.config.load(), authEnabled: true, basicAuthUser: null, basicAuthHash: null });
+    const session = await signInOperator(server);
+    const noCsrf = Object.fromEntries(Object.entries(session).filter(([k]) => !/csrf/i.test(k)));
+    const was = count();
+    const refused = await sendAs(server, 'POST', URL, request('Monad'), noCsrf);
+    assert.equal(refused.status, 403, JSON.stringify(refused.data));
+    assert.equal(count(), was);
+
+    const made = await sendAs(server, 'POST', URL, request('Monad'), session);
+    assert.equal(made.status, 201, JSON.stringify(made.data));
+    assert.equal(made.data.ok, true);
+    assert.deepEqual(made.data.seats.map((s) => s.name), ['Monad-Builder-a', 'Monad-Builder-b']);
+    const again = await sendAs(server, 'POST', URL, request('Monad'), session);
+    assert.equal(again.status, 409);
+    assert.equal(again.data.code, 'NAME_COLLISION');
+    const [event] = store.activity.query({ eventType: 'fleet.converted' });
+    assert.match(event.detail.by, /^operator:/);
+  });
+
+  describe('the router on its own', () => {
+    /** Call convert on a router built with `deps`. @returns {Promise<{status: number, data: object}>} */
+    async function call(deps) {
+      const { endpoints } = createV6FleetsRouter(deps);
+      const { handler } = endpoints.find((e) => e.pattern === URL);
+      const out = {};
+      const res = {
+        setHeader() {}, writeHead(status) { out.status = status; }, end(chunk) { out.data = JSON.parse(String(chunk)); }
+      };
+      await handler({ method: 'POST', url: URL, headers: {} }, res, {}, {});
+      return out;
+    }
+    const seat = { name: 'F-A' };
+    const failure = { name: 'F-B', role: 'B', code: 'BRANCH_EXISTS', message: 'taken' };
+    const allow = (result) => ({
+      resolveCaller: () => ({ kind: 'project', projectId: 7 }), coordinatorRefused: () => false, convertFleet: async () => result
+    });
+
+    it('refuses everyone when built without a caller check, and the Project Master always', async () => {
+      const convertFleet = async () => { throw new Error('must not run'); };
+      assert.deepEqual((({ status, data }) => [status, data.code])(await call({ convertFleet })), [500, 'MISSING_DEPENDENCY']);
+      for (const access of [null, {}, { kind: 'master' }, { kind: 'invalid' }, { kind: 'project', projectId: null }]) {
+        const out = await call({ convertFleet, coordinatorRefused: () => false, resolveCaller: () => access });
+        assert.deepEqual([out.status, out.data.code], [403, 'FORBIDDEN'], JSON.stringify(access));
+      }
+    });
+
+    it('runs nothing once the coordinator\'s rotation epoch has refused it', async () => {
+      let ran = false;
+      const { endpoints } = createV6FleetsRouter({
+        resolveCaller: () => ({ kind: 'project', projectId: 7 }), coordinatorRefused: () => true, convertFleet: async () => { ran = true; }
+      });
+      await endpoints.find((e) => e.pattern === URL).handler({ headers: {} }, {}, {}, {});
+      assert.equal(ran, false);
+    });
+
+    it('answers 201 for all, 207 for some, and the first failure\'s status for none', async () => {
+      assert.equal((await call(allow({ seats: [seat], failed: [] }))).status, 201);
+      const some = await call(allow({ seats: [seat], failed: [failure] }));
+      assert.deepEqual([some.status, some.data.ok, some.data.failed.length], [207, false, 1]);
+      const none = await call(allow({ seats: [], failed: [failure] }));
+      assert.deepEqual([none.status, none.data.code], [409, 'BRANCH_EXISTS']);
+    });
   });
 });

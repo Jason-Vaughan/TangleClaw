@@ -13,6 +13,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const folderTrust = require('../lib/folder-trust');
+const startupDialog = require('../lib/startup-dialog');
+const projects = require('../lib/projects');
+const store = require('../lib/store');
+const { setLevel } = require('../lib/logger');
+
+setLevel('error');
 
 let home;
 let project;
@@ -589,5 +595,129 @@ describe('ensureFolderTrust', () => {
     }
     fs.writeFileSync(path.join(home, '.claude.json'), '{}');
     assert.equal(folderTrust.ensureFolderTrust('claude', project, deps()).written, true);
+  });
+});
+
+describe('turning acceptFolderTrust on seeds the engine\'s store at save time (#3741)', () => {
+  let base;
+  let prevBase;
+  let savedEnv;
+  const claude = () => path.join(home, '.claude.json');
+  const codex = () => path.join(home, 'config.toml');
+  const events = () => store.activity.query({ eventType: 'project.folder_trust_preseeded' });
+
+  beforeEach(() => {
+    prevBase = store._getBasePath();
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-folder-trust-save-')));
+    store.close();
+    store._setBasePath(base);
+    store.init();
+    const config = store.config.load();
+    config.projectsDir = path.join(base, 'projects');
+    fs.mkdirSync(config.projectsDir);
+    store.config.save(config);
+    savedEnv = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME };
+    process.env.CLAUDE_CONFIG_DIR = home;
+    process.env.CODEX_HOME = home;
+    fs.writeFileSync(claude(), '{"theme":"dark"}');
+    fs.writeFileSync(codex(), 'model = "x"\n');
+  });
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    store.close();
+    store._setBasePath(prevBase);
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  /** A project of `engine` that has not opted in. @returns {object} */
+  function make(engine) {
+    const { project: made, errors } = projects.createProject({ name: 'seat', engine });
+    assert.ok(made, errors.join('; '));
+    const row = store.projects.get(made.id);
+    store.projectConfig.save(row.path, { ...store.projectConfig.load(row.path), acceptFolderTrust: false });
+    return row;
+  }
+
+  it('writes the entry before any launch, once, and records the write', async () => {
+    const row = make('claude');
+    const first = await projects.updateProject('seat', { acceptFolderTrust: true });
+    assert.deepEqual(first.errors, []);
+    const wrote = fs.readFileSync(claude(), 'utf8');
+    assert.deepEqual(JSON.parse(wrote), { theme: 'dark', projects: { [fs.realpathSync(row.path)]: { hasTrustDialogAccepted: true } } });
+    assert.equal(events().length, 1);
+    await projects.updateProject('seat', { acceptFolderTrust: true });
+    assert.equal(fs.readFileSync(claude(), 'utf8'), wrote, 'a second save changes nothing');
+    assert.equal(events().length, 1);
+  });
+
+  it('writes nothing when the option is turned off, or when another setting is saved', async () => {
+    make('claude');
+    const before = fs.readFileSync(claude(), 'utf8');
+    await projects.updateProject('seat', { acceptFolderTrust: false });
+    await projects.updateProject('seat', { medusaEnabled: true });
+    assert.equal(fs.readFileSync(claude(), 'utf8'), before);
+  });
+
+  it('never overrides a folder the operator marked untrusted', async () => {
+    const row = make('claude');
+    const denied = JSON.stringify({ projects: { [fs.realpathSync(row.path)]: { hasTrustDialogAccepted: false } } });
+    fs.writeFileSync(claude(), denied);
+    const out = await projects.updateProject('seat', { acceptFolderTrust: true });
+    assert.deepEqual(out.errors, []);
+    assert.equal(fs.readFileSync(claude(), 'utf8'), denied);
+  });
+
+  it('seeds the engine the same save switches the project to, not the one it leaves', async () => {
+    const row = make('claude');
+    const before = fs.readFileSync(claude(), 'utf8');
+    const out = await projects.updateProject('seat', { engine: 'codex', acceptFolderTrust: true });
+    assert.deepEqual(out.errors, []);
+    assert.match(fs.readFileSync(codex(), 'utf8'), new RegExp(`\\[projects\\."${fs.realpathSync(row.path)}"\\]\\ntrust_level = "trusted"`));
+    assert.equal(fs.readFileSync(claude(), 'utf8'), before);
+  });
+
+  it('saves the option even when the engine\'s store cannot be written', async () => {
+    const row = make('claude');
+    fs.writeFileSync(claude(), 'not json');
+    const out = await projects.updateProject('seat', { acceptFolderTrust: true });
+    assert.deepEqual(out.errors, []);
+    assert.equal(store.projectConfig.load(row.path).acceptFolderTrust, true);
+    assert.equal(fs.readFileSync(claude(), 'utf8'), 'not json');
+  });
+});
+
+describe('the boot-watch fallback on Claude Code 2.1.357 (#3741)', () => {
+  // Frames captured from a real `claude` 2.1.357 pane on 2026-12-23, started
+  // with a throwaway CLAUDE_CONFIG_DIR: the first in a folder it had never
+  // seen, the second in a folder `ensureFolderTrust` had seeded. Its dialog
+  // is worded differently from the 2.1.283 one `test/startup-dialog.test.js`
+  // pins. Paths shortened; the rule lines trimmed.
+  const RULE = '─'.repeat(100);
+  const DIALOG = ['', RULE, ' Trust this folder?', '', ' /tmp/scratch/repoA', '', ' Files here can run code without asking. Learn more', '',
+    ' ❯ No, exit', '   Yes, I trust this folder', '', ' enter to confirm · esc to cancel', ''];
+  const SEEDED = [' ▐▛███▛█   Claude Code v2.1.357', '▝▜██████▀  Opus 5.6 · API Usage Billing', ' ▝▝   ▝▝   /tmp/scratch/repoB', '',
+    RULE, '❯ ', RULE, '  ⏵⏵ auto mode on (shift+tab to cycle)                       Not logged in · run /login'];
+  const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'claude.json'), 'utf8'));
+  const { dialogs, wake } = startupDialog.resolve(profile);
+
+  it('recognises the dialog, whose declared keys move off "No, exit" before confirming', () => {
+    const reading = startupDialog.assessBoot(DIALOG, dialogs, wake);
+    assert.equal(reading.state, 'dialog');
+    assert.equal(reading.dialog.code, 'trust_required');
+    assert.deepEqual(dialogs.find((d) => d.code === 'trust_required').acceptKeys, ['Down', 'Enter']);
+  });
+
+  it('never reads a half-drawn dialog as clear', () => {
+    for (let rows = 1; rows < DIALOG.length; rows++) {
+      assert.notEqual(startupDialog.assessBoot(DIALOG.slice(0, rows), dialogs, wake).state, 'clear', `${rows} rows drawn`);
+    }
+  });
+
+  it('reads a seeded folder\'s first screen as clear, with no dialog', () => {
+    assert.equal(startupDialog.assessBoot(SEEDED, dialogs, wake).state, 'clear');
   });
 });
