@@ -13225,18 +13225,25 @@ async function _v6SprintGithubActivity(scope = {}) {
 // own defaults (the real store, the real liveness probe, and
 // lib/projects.js#updateProject for each seat).
 //
-// ONLY these three. The same router also defines member add/remove/list
+// #3742 adds POST /api/v6/fleets/convert, whose two callers (a signed-in
+// operator, or a Fleet Coordinator's verified launch) the router tells apart
+// through `resolveCaller`; a coordinator is also held to its rotation epoch.
+//
+// ONLY these four. The same router also defines member add/remove/list
 // routes, which carry no operator check of their own; mounting them would
 // open an unauthenticated write to a fleet's roster. Membership stays on
 // /api/groups/:id/members, which is operator-gated, until those handlers
 // have one.
 const FLEET_GOVERNANCE_PATTERNS = new Set([
+  '/api/v6/fleets/convert',
   '/api/v6/fleets/:groupId/settings',
   '/api/v6/fleets/:groupId/bulk-config'
 ]);
 {
   const { createV6FleetsRouter } = require('./lib/routes/v6-fleets');
   const fleetGovernance = createV6FleetsRouter({
+    resolveCaller: (req) => sharedDocsAccess.resolveAccess(req),
+    coordinatorRefused: (req, res, projectId) => coordinatorGateRefused(req, res, projectId, 'control-mutate'),
     authorizeOperator: (req, res, action) => _requireOperatorWrite(req, res, {
       logEvent: 'Refused a fleet governance request',
       logContext: { action },

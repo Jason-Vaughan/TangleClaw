@@ -13,6 +13,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const folderTrust = require('../lib/folder-trust');
+const startupDialog = require('../lib/startup-dialog');
+const medusaWake = require('../lib/medusa-wake');
 
 let home;
 let project;
@@ -589,5 +591,40 @@ describe('ensureFolderTrust', () => {
     }
     fs.writeFileSync(path.join(home, '.claude.json'), '{}');
     assert.equal(folderTrust.ensureFolderTrust('claude', project, deps()).written, true);
+  });
+});
+
+describe('the boot-watch fallback on Claude Code 2.1.357 (#3741)', () => {
+  // Frames captured from a real `claude` 2.1.357 pane on 2026-12-23, started
+  // with a throwaway CLAUDE_CONFIG_DIR: the first in a folder it had never
+  // seen, the second in a folder `ensureFolderTrust` had seeded. Its dialog
+  // is worded differently from the 2.1.283 one `test/startup-dialog.test.js`
+  // pins. Paths shortened; the rule lines trimmed.
+  const RULE = '─'.repeat(100);
+  const DIALOG = ['', RULE, ' Trust this folder?', '', ' /tmp/scratch/repoA', '', ' Files here can run code without asking. Learn more', '',
+    ' ❯ No, exit', '   Yes, I trust this folder', '', ' enter to confirm · esc to cancel', ''];
+  const SEEDED = [' ▐▛███▛█   Claude Code v2.1.357', '▝▜██████▀  Opus 5.6 · API Usage Billing', ' ▝▝   ▝▝   /tmp/scratch/repoB', '',
+    RULE, '❯ ', RULE, '  ⏵⏵ auto mode on (shift+tab to cycle)                       Not logged in · run /login'];
+  const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'claude.json'), 'utf8'));
+  const { dialogs } = startupDialog.resolve(profile);
+  // Built from the bundled profile: `resolve`'s own `wake` comes from the
+  // engine store installed on the machine, which a test must not lean on.
+  const wake = medusaWake._buildWakeProfiles([profile]).claude;
+
+  it('recognises the dialog, whose declared keys move off "No, exit" before confirming', () => {
+    const reading = startupDialog.assessBoot(DIALOG, dialogs, wake);
+    assert.equal(reading.state, 'dialog');
+    assert.equal(reading.dialog.code, 'trust_required');
+    assert.deepEqual(dialogs.find((d) => d.code === 'trust_required').acceptKeys, ['Down', 'Enter']);
+  });
+
+  it('never reads a half-drawn dialog as clear', () => {
+    for (let rows = 1; rows < DIALOG.length; rows++) {
+      assert.notEqual(startupDialog.assessBoot(DIALOG.slice(0, rows), dialogs, wake).state, 'clear', `${rows} rows drawn`);
+    }
+  });
+
+  it('reads a seeded folder\'s first screen as clear, with no dialog', () => {
+    assert.equal(startupDialog.assessBoot(SEEDED, dialogs, wake).state, 'clear');
   });
 });

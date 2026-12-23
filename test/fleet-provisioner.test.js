@@ -730,3 +730,481 @@ describe('POST /api/tc/fleet/coordinator — coordinatorRule validation (PRR-A R
     }
   });
 });
+
+describe('planFleetSeats (#3742)', () => {
+  const plan = (roles, extra = {}) => fp.planFleetSeats({ fleetName: 'Monad', engine: 'claude', roles, ...extra });
+
+  it('names seats as the wizard does: one bare, preset roles lettered, custom roles numbered', () => {
+    assert.deepEqual(plan([{ role: 'Architect' }, { role: 'Builder', count: 2 }, { role: 'RA', count: 2, engine: 'codex' }])
+      .map((s) => [s.name, s.engine]),
+    [['Monad-Architect', 'claude'], ['Monad-Builder-a', 'claude'], ['Monad-Builder-b', 'claude'], ['Monad-RA-1', 'codex'], ['Monad-RA-2', 'codex']]);
+  });
+
+  it('uses a chosen seat name, and refuses one outside the fleet, one naming no seat, and two seats of one name', () => {
+    assert.deepEqual(plan([{ role: 'Builder', count: 2 }], { seatNames: { 'Monad-Builder-a': 'Monad-Lead' } }).map((s) => s.name),
+      ['Monad-Lead', 'Monad-Builder-b']);
+    assert.throws(() => plan([{ role: 'Builder' }], { seatNames: { 'Monad-Builder': 'Other-Builder' } }), { code: 'OUT_OF_NAMESPACE' });
+    assert.throws(() => plan([{ role: 'Builder' }], { seatNames: { 'Monad-Builder': 'Monad-' } }), { code: 'OUT_OF_NAMESPACE' });
+    assert.throws(() => plan([{ role: 'Builder' }], { seatNames: { 'Monad-Bulder': 'Monad-X' } }), { code: 'BAD_REQUEST', message: /Monad-Bulder/ });
+    assert.throws(() => plan([{ role: 'Builder', count: 2 }], { seatNames: { 'Monad-Builder-a': 'monad-x' } }), { code: 'OUT_OF_NAMESPACE' });
+    assert.throws(() => plan([{ role: 'Builder', count: 2 }], { seatNames: { 'Monad-Builder-a': 'Monad-BUILDER-b' } }), { code: 'BAD_REQUEST', message: /two seats/ });
+  });
+
+  it('puts the description\'s role overlay before any overlay text the caller supplies', () => {
+    const [seat] = plan([{ role: 'RA', description: ' Finds sources. ', roleOverlay: 'Never edits papers.' }]);
+    assert.equal(seat.rules.length, 2);
+    assert.match(seat.rules[0], /^ROLE OVERLAY — RA \(fleet Monad\)\n\nFinds sources\.\n\n/);
+    assert.equal(seat.rules[1], 'Never edits papers.');
+  });
+
+  it('refuses malformed rows, and names that would be a path or an option', () => {
+    for (const roles of [undefined, [], [null], ['Builder'], [{}], [{ role: '../x' }], [{ role: 'a/b' }], [{ role: 'a b' }], [{ role: 'x'.repeat(33) }],
+      [{ role: 'B', count: 0 }], [{ role: 'B', count: 10 }], [{ role: 'B', count: '2' }], [{ role: 'B', path: '/etc' }], [{ role: 'B' }, { role: 'b' }],
+      [{ role: 'B', description: 5 }], [{ role: 'B', roleOverlay: 5 }], [{ role: 'B', engine: '' }]]) {
+      assert.throws(() => plan(roles), { code: 'BAD_REQUEST' }, JSON.stringify(roles));
+    }
+    for (const name of ['Monad-../../x', 'Monad-a/b', 'Monad-$(id)', 'Monad-a\nb']) {
+      assert.throws(() => plan([{ role: 'B' }], { seatNames: { 'Monad-B': name } }), { code: 'BAD_REQUEST' }, name);
+    }
+  });
+});
+
+describe('convertFleet, the signed-in Operator (#3742)', () => {
+  const OPERATOR = { kind: 'operator', actor: 'operator:tester' };
+  let source;
+
+  /** What exists after a refusal must be what existed before it. @returns {object} */
+  const world = () => ({
+    projects: store.projects.list().map((p) => p.name).sort(), folders: fs.readdirSync(projectsDir).sort(), groups: store.projectGroups.list().length
+  });
+  const rulesOf = (id) => store.sessionRules.list({ projectId: id, status: 'active' }).filter((r) => r.content.startsWith('ROLE OVERLAY'));
+  const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { env: GIT_ENV, stdio: 'pipe' }).toString('utf8').trim();
+
+  beforeEach(() => {
+    source = makePmProject('Seed', { skipSharedGroup: true });
+  });
+
+  it('creates every seat as an ordinary project, seeds its role rule, and joins it to the source\'s groups', async () => {
+    const shared = store.projectGroups.create({ name: 'Docs' });
+    store.projectGroups.addMember(shared.id, source.id);
+    const out = await fp.convertFleet({
+      sourceProjectId: source.id, fleetName: 'Monad', roles: [{ role: 'Builder', count: 2 }, { role: 'RA', engine: 'codex', description: 'Finds sources.' }]
+    }, OPERATOR);
+    assert.deepEqual(out.failed, []);
+    assert.equal(out.mode, 'convert');
+    assert.deepEqual(out.seats.map((s) => [s.name, s.engine, s.governed, s.rulesSeeded]),
+      [['Monad-Builder-a', 'claude', false, 0], ['Monad-Builder-b', 'claude', false, 0], ['Monad-RA', 'codex', false, 1]]);
+    const ra = out.seats[2];
+    assert.equal(rulesOf(ra.projectId).length, 1);
+    assert.equal(rulesOf(ra.projectId)[0].createdBy, 'operator');
+    assert.equal(rulesOf(ra.projectId)[0].kind, 'startup');
+    assert.deepEqual(out.groups, [{ id: shared.id, name: 'Docs' }]);
+    for (const seat of out.seats) {
+      assert.ok(store.projectGroups.listMembers(shared.id).includes(seat.projectId));
+      assert.equal(store.control.getOpenForProject(seat.projectId), null, 'no control assignment is made in the Operator\'s name');
+    }
+    const [event] = store.activity.query({ eventType: 'fleet.converted' });
+    assert.equal(event.detail.by, 'operator:tester');
+  });
+
+  it('expands: a fleet that already has two members takes one more seat', async () => {
+    await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+    const out = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', roles: [{ role: 'PRR' }] }, OPERATOR);
+    assert.equal(out.mode, 'expand');
+    assert.deepEqual(out.seats.map((s) => s.name), ['Monad-PRR']);
+  });
+
+  it('dedicated groups: makes <Fleet>-Shared for the source and seats, reuses it, and keeps the source\'s groups only when asked', async () => {
+    const docs = store.projectGroups.create({ name: 'Docs' });
+    store.projectGroups.addMember(docs.id, source.id);
+    const first = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', groupMode: 'dedicated', roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+    assert.deepEqual(first.groups.map((g) => g.name), ['Monad-Shared']);
+    assert.deepEqual(store.projectGroups.listMembers(first.groups[0].id).sort(), [source.id, ...first.seats.map((s) => s.projectId)].sort());
+    const second = await fp.convertFleet({
+      sourceProjectId: source.id, fleetName: 'Monad', groupMode: 'dedicated', keepSourceGroups: true, roles: [{ role: 'PRR' }]
+    }, OPERATOR);
+    assert.deepEqual(second.groups.map((g) => g.name).sort(), ['Docs', 'Monad-Shared']);
+    assert.equal(store.projectGroups.list().filter((g) => g.name === 'Monad-Shared').length, 1);
+    const none = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', groupMode: 'none', roles: [{ role: 'Observer' }] }, OPERATOR);
+    assert.deepEqual(none.groups, []);
+  });
+
+  it('clone: each seat is a checkout of the source\'s own origin', async () => {
+    const out = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', provision: 'clone', engine: 'codex', roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+    assert.deepEqual(out.failed, []);
+    for (const seat of out.seats) {
+      const dir = path.join(projectsDir, seat.name);
+      assert.equal(git(dir, 'remote', 'get-url', 'origin'), upstreamDir);
+      assert.equal(git(dir, 'rev-parse', 'HEAD'), git(upstreamDir, 'rev-parse', 'HEAD'));
+      const cfg = store.projectConfig.load(dir);
+      assert.equal(cfg.engine, 'codex');
+      assert.equal(store.projects.get(seat.projectId).engineId, 'codex');
+      assert.equal(cfg.fleetCoordinator, false);
+    }
+  });
+
+  it('a checkout that tracks its own project.json never brings coordinator authority or another engine with it', async () => {
+    fs.mkdirSync(path.join(upstreamDir, '.tangleclaw'), { recursive: true });
+    fs.writeFileSync(path.join(upstreamDir, '.tangleclaw', 'project.json'), JSON.stringify({ engine: 'codex', fleetCoordinator: true }));
+    git(upstreamDir, 'add', '-f', '.');
+    git(upstreamDir, 'commit', '--quiet', '-m', 'track config');
+    const out = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', provision: 'clone', engine: 'claude', roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+    assert.deepEqual(out.failed, []);
+    const cfg = store.projectConfig.load(path.join(projectsDir, 'Monad-Builder-a'));
+    assert.equal(cfg.fleetCoordinator, false);
+    assert.equal(cfg.engine, 'claude');
+  });
+
+  it('worktree: each seat is a worktree of the source on its own branch, and needs no origin', async () => {
+    git(source.path, 'remote', 'remove', 'origin');
+    const out = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', provision: 'worktree', roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+    assert.deepEqual(out.failed, []);
+    const dir = path.join(projectsDir, 'Monad-Builder-a');
+    assert.equal(git(dir, 'rev-parse', '--abbrev-ref', 'HEAD'), 'Monad-Builder-a');
+    assert.equal(git(dir, 'rev-parse', 'HEAD'), git(source.path, 'rev-parse', 'HEAD'));
+    assert.match(git(source.path, 'worktree', 'list'), /Monad-Builder-b/);
+  });
+
+  it('never runs a hook of the source repository during a checkout', async () => {
+    const ran = path.join(tmpDir, 'hook-ran');
+    const hooks = path.join(source.path, '.git', 'hooks');
+    fs.mkdirSync(hooks, { recursive: true });
+    fs.writeFileSync(path.join(hooks, 'post-checkout'), `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 });
+    const out = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', provision: 'worktree', roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+    assert.equal(out.seats.length, 2);
+    assert.equal(fs.existsSync(ran), false);
+  });
+
+  it('a seat whose branch is taken fails alone; the others are made and the branch is untouched', async () => {
+    git(source.path, 'branch', 'Monad-Builder-a');
+    const out = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', provision: 'worktree', roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+    assert.deepEqual(out.seats.map((s) => s.name), ['Monad-Builder-b']);
+    assert.deepEqual(out.failed.map((f) => [f.name, f.code]), [['Monad-Builder-a', 'BRANCH_EXISTS']]);
+    assert.equal(fs.existsSync(path.join(projectsDir, 'Monad-Builder-a')), false);
+    assert.ok(git(source.path, 'rev-parse', '--verify', 'refs/heads/Monad-Builder-a'));
+  });
+
+  describe('a worktree seat\'s branch belongs to the call that made it (PRR-B B1)', () => {
+    const refOf = (branch) => git(source.path, 'rev-parse', '--verify', `refs/heads/${branch}`);
+    const from = () => ({ mode: 'worktree', path: source.path, originUrl: null, head: git(source.path, 'rev-parse', 'HEAD') });
+
+    it('two requests at once, for names a space and a dash tell apart, each keep their own branch', async () => {
+      const ask = (name) => fp.convertFleet({
+        sourceProjectId: source.id, fleetName: 'Monad', provision: 'worktree', roles: [{ role: 'X' }], seatNames: { 'Monad-X': name }
+      }, OPERATOR);
+      store.projects.create({ name: 'Monad-PM', path: path.join(tmpDir, 'monad-pm') });
+      const [spaced, dashed] = await Promise.all([ask('Monad-A B'), ask('Monad-A-B')]);
+      assert.deepEqual([...spaced.failed, ...dashed.failed], []);
+      for (const [name, branch] of [['Monad-A B', 'Monad-A+B'], ['Monad-A-B', 'Monad-A-B']]) {
+        assert.equal(git(path.join(projectsDir, name), 'symbolic-ref', '--short', 'HEAD'), branch);
+        assert.equal(git(path.join(projectsDir, name), 'rev-parse', 'HEAD'), refOf(branch));
+      }
+    });
+
+    it('of calls racing for one branch exactly one gets it, and the others leave it standing', async () => {
+      const dests = ['a', 'b', 'c', 'd'].map((d) => path.join(tmpDir, 'race', d, 'Monad-X'));
+      for (const dest of dests) fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const results = await Promise.allSettled(dests.map((dest) => fp._checkoutSeat(from(), dest)));
+      assert.deepEqual(results.filter((r) => r.status === 'rejected').map((r) => r.reason.code), ['BRANCH_EXISTS', 'BRANCH_EXISTS', 'BRANCH_EXISTS']);
+      const winner = dests[results.findIndex((r) => r.status === 'fulfilled')];
+      assert.equal(git(winner, 'rev-parse', 'HEAD'), refOf('Monad-X'));
+      assert.deepEqual(dests.filter((dest) => fs.existsSync(dest)), [winner]);
+    });
+
+    /**
+     * Put a `git` first on PATH that logs every command, runs `onAdd` in place
+     * of `worktree add` and fails it, and runs `afterRead` once any command
+     * that reads the seat's branch has answered.
+     * @returns {() => string} Every git command line so far.
+     */
+    function interceptGit(t, { onAdd, afterRead = ':' }) {
+      const real = execFileSync('/bin/sh', ['-c', 'command -v git']).toString().trim();
+      const bin = path.join(tmpDir, 'bin');
+      const log = path.join(tmpDir, 'git.log');
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, 'git'), ['#!/bin/sh', `REAL="${real}"`, `echo "$*" >> "${log}"`, 'case "$*" in',
+        `*"worktree add"*) ${onAdd}; echo "fatal: no space" >&2; exit 1;;`,
+        `*"rev-parse --verify refs/heads/"*|*"for-each-ref"*|*"show-ref"*) "$REAL" "$@"; rc=$?; ${afterRead}; exit $rc;;`,
+        'esac', 'exec "$REAL" "$@"', ''].join('\n'), { mode: 0o755 });
+      const was = process.env.PATH;
+      process.env.PATH = `${bin}${path.delimiter}${was}`;
+      t.after(() => { process.env.PATH = was; });
+      return () => fs.readFileSync(log, 'utf8');
+    }
+
+    /** A commit on top of the source's HEAD that no branch holds yet. @returns {string} */
+    const newerCommit = () => git(source.path, 'commit-tree', '-p', 'HEAD', '-m', 'work', 'HEAD^{tree}');
+
+    it('a failed checkout removes its empty folder, keeps the branch, says so, and runs nothing that deletes', async (t) => {
+      const start = from();
+      const log = interceptGit(t, { onAdd: ':' });
+      const dest = path.join(projectsDir, 'Monad-X');
+      await assert.rejects(fp._checkoutSeat(start, dest), { code: 'CHECKOUT_FAILED', message: /no space; the branch "Monad-X" it made is still there/ });
+      assert.equal(refOf('Monad-X'), start.head);
+      assert.equal(fs.existsSync(dest), false);
+      assert.match(log(), /worktree add/, 'the stand-in git was the one used');
+      assert.doesNotMatch(log(), /branch (-\S+ )*-[dD]|update-ref (-\S+ )*-d|worktree (remove|prune)/);
+    });
+
+    it('commits somebody adds to the branch during the failure survive it, no worktree holding them', async (t) => {
+      const start = from();
+      const work = newerCommit();
+      interceptGit(t, { onAdd: `"$REAL" update-ref refs/heads/Monad-X ${work}` });
+      await assert.rejects(fp._checkoutSeat(start, path.join(projectsDir, 'Monad-X')), { code: 'CHECKOUT_FAILED' });
+      assert.equal(refOf('Monad-X'), work);
+    });
+
+    it('nor can a commit landing right after any look at the branch be lost (PRR-A round 2)', async (t) => {
+      const start = from();
+      const work = newerCommit();
+      interceptGit(t, { onAdd: ':', afterRead: `"$REAL" update-ref refs/heads/Monad-X ${work}` });
+      await assert.rejects(fp._checkoutSeat(start, path.join(projectsDir, 'Monad-X')), { code: 'CHECKOUT_FAILED' });
+      assert.ok([start.head, work].includes(refOf('Monad-X')), 'the branch is still there');
+    });
+  });
+
+  it('a git failure is reported without the credentials in a remote URL', () => {
+    // Current git redacts most of its own messages; older ones and remote
+    // helpers do not, so the rule is held here rather than left to git.
+    const text = fp._gitFailure({ stderr: 'fatal: unable to access \'https://someone:s3cret@example.invalid/x.git/\': refused' });
+    assert.equal(text, 'fatal: unable to access \'https://example.invalid/x.git/\': refused');
+    assert.match(fp._gitFailure({ killed: true }), /stopped after 300 seconds/);
+  });
+
+  it('a failed clone leaves no folder, and its answer carries no credential from the remote URL', async () => {
+    git(source.path, 'remote', 'set-url', 'origin', 'https://someone:s3cret@127.0.0.1:1/none.git');
+    const out = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', provision: 'clone', roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+    assert.deepEqual(out.seats, []);
+    assert.deepEqual(out.failed.map((f) => f.code), ['CHECKOUT_FAILED', 'CHECKOUT_FAILED']);
+    assert.doesNotMatch(JSON.stringify(out), /s3cret/);
+    assert.deepEqual(fs.readdirSync(projectsDir), []);
+  });
+
+  it('an ext:: remote, which names a command, never runs it even where the user\'s own git config allows the protocol', async (t) => {
+    const ran = path.join(tmpDir, 'ext-ran');
+    git(source.path, 'remote', 'set-url', 'origin', `ext::touch ${ran}`);
+    // The server's own environment stands in for a ~/.gitconfig that allows it.
+    const allow = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.ext.allow', GIT_CONFIG_VALUE_0: 'always' };
+    Object.assign(process.env, allow);
+    t.after(() => { for (const key of Object.keys(allow)) delete process.env[key]; });
+    const out = await fp.convertFleet({ sourceProjectId: source.id, fleetName: 'Monad', provision: 'clone', roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+    assert.deepEqual(out.seats, []);
+    assert.equal(fs.existsSync(ran), false);
+  });
+
+  it('refuses the whole request, creating nothing, when any part of it cannot stand', async () => {
+    const taken = path.join(projectsDir, 'Monad-Taken');
+    fs.mkdirSync(taken);
+    store.projects.create({ name: 'monad-prr', path: path.join(tmpDir, 'elsewhere') });
+    const base = { sourceProjectId: source.id, fleetName: 'Monad', roles: [{ role: 'Builder', count: 2 }] };
+    const before = world();
+    const cases = [
+      ['no source', { ...base, sourceProjectId: undefined }, 'BAD_REQUEST'],
+      ['unknown source', { ...base, sourceProjectId: 99999 }, 'NOT_FOUND'],
+      ['a path as the fleet', { ...base, fleetName: '../x' }, 'BAD_REQUEST'],
+      ['a missing fleet name', { ...base, fleetName: undefined }, 'BAD_REQUEST'],
+      ['a client-supplied URL', { ...base, provision: 'clone', originUrl: 'https://evil.example/x' }, 'BAD_REQUEST'],
+      ['a client-supplied path', { ...base, path: '/etc' }, 'BAD_REQUEST'],
+      ['an unknown provisioning', { ...base, provision: 'copy' }, 'BAD_REQUEST'],
+      ['an unknown group mode', { ...base, groupMode: 'all' }, 'BAD_REQUEST'],
+      ['an unknown engine', { ...base, engine: 'no-such-engine' }, 'BAD_REQUEST'],
+      ['one seat only', { ...base, roles: [{ role: 'Builder' }] }, 'BAD_REQUEST'],
+      ['too many seats', { ...base, roles: [{ role: 'A', count: 9 }, { role: 'B', count: 8 }] }, 'BAD_REQUEST'],
+      ['a name taken in another case', { ...base, roles: [{ role: 'Builder' }, { role: 'PRR' }] }, 'NAME_COLLISION'],
+      ['a folder already there', { ...base, roles: [{ role: 'Builder' }, { role: 'Taken' }] }, 'DEST_DIR_EXISTS']
+    ];
+    for (const [what, request, code] of cases) {
+      await assert.rejects(fp.convertFleet(request, OPERATOR), { code }, what);
+      assert.deepEqual(world(), before, what);
+    }
+    for (const request of [null, [], 'x']) await assert.rejects(fp.convertFleet(request, OPERATOR), { code: 'BAD_REQUEST' });
+    for (const caller of [null, undefined, {}, { kind: 'master' }, { kind: 'constructor' }]) {
+      await assert.rejects(fp.convertFleet(base, caller), { code: 'CALLER_UNRESOLVED' }, JSON.stringify(caller));
+    }
+    assert.deepEqual(world(), before);
+  });
+
+  it('a source that is only a folder inside someone else\'s repository is not a checkout of its own', async () => {
+    const inner = path.join(source.path, 'inner');
+    fs.mkdirSync(inner);
+    const nested = store.projects.create({ name: 'Nested', path: inner });
+    const request = { sourceProjectId: nested.id, fleetName: 'Monad', roles: [{ role: 'Builder', count: 2 }] };
+    for (const provision of ['clone', 'worktree']) {
+      await assert.rejects(fp.convertFleet({ ...request, provision }, OPERATOR), { code: 'SOURCE_NOT_REPO' }, provision);
+    }
+  });
+
+  it('refuses a clone without an origin and a worktree without a commit, before creating anything', async () => {
+    const empty = path.join(tmpDir, 'empty');
+    fs.mkdirSync(empty);
+    _tcInitRepo(empty, ['-b', 'main'], { env: GIT_ENV });
+    const project = store.projects.create({ name: 'Empty', path: empty });
+    const request = { sourceProjectId: project.id, fleetName: 'Monad', roles: [{ role: 'Builder', count: 2 }] };
+    await assert.rejects(fp.convertFleet({ ...request, provision: 'clone' }, OPERATOR), { code: 'NO_ORIGIN' });
+    await assert.rejects(fp.convertFleet({ ...request, provision: 'worktree' }, OPERATOR), { code: 'SOURCE_HAS_NO_COMMIT' });
+    assert.deepEqual(fs.readdirSync(projectsDir), []);
+  });
+});
+
+describe('convertFleet, a Fleet Coordinator (#3742)', () => {
+  const controlGate = require('../lib/control-gate');
+  let pm;
+  let caller;
+
+  beforeEach(() => {
+    controlGate._resetForTests();
+    pm = makePmProject('Ariadne-PM');
+    makeCoordinator(pm);
+    caller = { kind: 'project', projectId: pm.id };
+  });
+  afterEach(() => controlGate._resetForTests());
+
+  for (const provision of ['clone', 'worktree']) {
+    it(`${provision}: makes governed seats in its own fleet and shared group, and a repeat resumes them`, async () => {
+      const request = { provision, roles: [{ role: 'Builder', count: 2, description: 'Builds.' }] };
+      const out = await fp.convertFleet(request, caller);
+      assert.deepEqual(out.failed, []);
+      assert.deepEqual(out.seats.map((s) => [s.name, s.created, s.governed]), [['Ariadne-Builder-a', true, true], ['Ariadne-Builder-b', true, true]]);
+      assert.deepEqual(out.groups.map((g) => g.name), ['Ariadne-Shared']);
+      for (const seat of out.seats) {
+        assert.ok(store.control.getOpenForProject(seat.projectId), 'an open control assignment');
+        assert.ok(store.projectGroups.listMembers(out.groups[0].id).includes(seat.projectId));
+        const overlay = store.sessionRules.list({ projectId: seat.projectId, status: 'active' }).filter((r) => r.content.startsWith('ROLE OVERLAY'));
+        assert.equal(overlay.length, 1);
+        assert.equal(overlay[0].createdBy, 'system', 'a delegate\'s rule is never recorded as the Operator\'s');
+      }
+      const again = await fp.convertFleet(request, caller);
+      assert.deepEqual(again.seats.map((s) => [s.projectId, s.created]), out.seats.map((s) => [s.projectId, false]));
+    });
+  }
+
+  it('resumes a worktree seat whose attach was cut off, by the repository it shares', async () => {
+    const dest = path.join(projectsDir, 'Ariadne-Arc');
+    execFileSync('git', ['-C', pm.path, 'worktree', 'add', '--quiet', '-b', 'Ariadne-Arc', dest], { env: GIT_ENV, stdio: 'pipe' });
+    fs.mkdirSync(path.join(dest, '.tangleclaw'), { recursive: true });
+    fs.writeFileSync(path.join(dest, '.tangleclaw', '.fleet-provisioner-marker.json'), JSON.stringify({ pmProjectId: pm.id }));
+    const row = store.projects.create({ name: 'Ariadne-Arc', path: dest });
+    const out = await fp.convertFleet({ provision: 'worktree', roles: [{ role: 'Arc' }] }, caller);
+    assert.deepEqual(out.failed, []);
+    assert.equal(out.seats[0].projectId, row.id);
+    assert.ok(store.control.getOpenForProject(row.id));
+  });
+
+  it('cannot reach past its own fleet, and nothing is created when it tries', async () => {
+    const other = makePmProject('Other-PM');
+    const roles = [{ role: 'Builder', count: 2 }];
+    const cases = [
+      [{ provision: 'clone', roles, sourceProjectId: other.id }, 'SOURCE_NOT_OWN'],
+      [{ provision: 'clone', roles, fleetName: 'Other' }, 'OUT_OF_NAMESPACE'],
+      [{ provision: 'clone', roles, seatNames: { 'Ariadne-Builder-a': 'Other-X' } }, 'OUT_OF_NAMESPACE'],
+      [{ provision: 'clone', roles: [{ role: 'B', count: 9 }] }, 'BAD_REQUEST'],
+      [{ provision: 'clone', roles, groupMode: 'none' }, 'BAD_REQUEST'],
+      [{ roles }, 'BAD_REQUEST'],
+      [{ provision: 'empty', roles }, 'BAD_REQUEST']
+    ];
+    for (const [request, code] of cases) await assert.rejects(fp.convertFleet(request, caller), { code }, JSON.stringify(request));
+    await assert.rejects(fp.convertFleet({ provision: 'clone', roles }, { kind: 'project', projectId: other.id }), { code: 'NOT_FLEET_COORDINATOR' });
+    assert.deepEqual(fs.readdirSync(projectsDir), []);
+  });
+
+  it('is refused while its own lane is held', async () => {
+    makeBoundAssignment(pm.id, pm.id);
+    store.getDb().prepare("UPDATE control_assignments SET state = 'held' WHERE project_id = ?").run(pm.id);
+    await assert.rejects(fp.convertFleet({ provision: 'clone', roles: [{ role: 'Arc' }] }, caller), { code: 'CONTROL_HELD' });
+    assert.deepEqual(fs.readdirSync(projectsDir), []);
+  });
+
+  it('stops making seats when its authority goes while an earlier seat is being made', async () => {
+    const request = { provision: 'clone', roles: [{ role: 'Builder', count: 2 }] };
+    const running = fp.convertFleet(request, caller);
+    // The first clone is under way off the event loop: revoke before it lands.
+    store.projectConfig.save(pm.path, { ...store.projectConfig.load(pm.path), fleetCoordinator: false });
+    const out = await running;
+    assert.deepEqual(out.seats.map((s) => s.name), ['Ariadne-Builder-a']);
+    assert.deepEqual(out.failed.map((f) => [f.name, f.code]), [['Ariadne-Builder-b', 'NOT_FLEET_COORDINATOR']]);
+  });
+});
+
+// Kept in this file, not `test/folder-trust.test.js`: these open a store, and
+// that file is in the small tier, which forbids one.
+describe('turning acceptFolderTrust on seeds the engine\'s store at save time (#3741)', () => {
+  const projects = require('../lib/projects');
+  let home;
+  let savedEnv;
+  const claude = () => path.join(home, '.claude.json');
+  const codex = () => path.join(home, 'config.toml');
+  const events = () => store.activity.query({ eventType: 'project.folder_trust_preseeded' });
+
+  beforeEach(() => {
+    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-folder-trust-save-')));
+    savedEnv = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME };
+    process.env.CLAUDE_CONFIG_DIR = home;
+    process.env.CODEX_HOME = home;
+    fs.writeFileSync(claude(), '{"theme":"dark"}');
+    fs.writeFileSync(codex(), 'model = "x"\n');
+  });
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  /** A project of `engine` that has not opted in. @returns {object} */
+  function make(engine) {
+    const { project: made, errors } = projects.createProject({ name: 'seat', engine });
+    assert.ok(made, errors.join('; '));
+    const row = store.projects.get(made.id);
+    store.projectConfig.save(row.path, { ...store.projectConfig.load(row.path), acceptFolderTrust: false });
+    return row;
+  }
+
+  it('writes the entry before any launch, once, and records the write', async () => {
+    const row = make('claude');
+    const first = await projects.updateProject('seat', { acceptFolderTrust: true });
+    assert.deepEqual(first.errors, []);
+    const wrote = fs.readFileSync(claude(), 'utf8');
+    assert.deepEqual(JSON.parse(wrote), { theme: 'dark', projects: { [fs.realpathSync(row.path)]: { hasTrustDialogAccepted: true } } });
+    assert.equal(events().length, 1);
+    await projects.updateProject('seat', { acceptFolderTrust: true });
+    assert.equal(fs.readFileSync(claude(), 'utf8'), wrote, 'a second save changes nothing');
+    assert.equal(events().length, 1);
+  });
+
+  it('writes nothing when the option is turned off, or when another setting is saved', async () => {
+    make('claude');
+    const before = fs.readFileSync(claude(), 'utf8');
+    await projects.updateProject('seat', { acceptFolderTrust: false });
+    await projects.updateProject('seat', { medusaEnabled: true });
+    assert.equal(fs.readFileSync(claude(), 'utf8'), before);
+  });
+
+  it('never overrides a folder the operator marked untrusted', async () => {
+    const row = make('claude');
+    const denied = JSON.stringify({ projects: { [fs.realpathSync(row.path)]: { hasTrustDialogAccepted: false } } });
+    fs.writeFileSync(claude(), denied);
+    const out = await projects.updateProject('seat', { acceptFolderTrust: true });
+    assert.deepEqual(out.errors, []);
+    assert.equal(fs.readFileSync(claude(), 'utf8'), denied);
+  });
+
+  it('seeds the engine the same save switches the project to, not the one it leaves', async () => {
+    const row = make('claude');
+    const before = fs.readFileSync(claude(), 'utf8');
+    const out = await projects.updateProject('seat', { engine: 'codex', acceptFolderTrust: true });
+    assert.deepEqual(out.errors, []);
+    assert.match(fs.readFileSync(codex(), 'utf8'), new RegExp(`\\[projects\\."${fs.realpathSync(row.path)}"\\]\\ntrust_level = "trusted"`));
+    assert.equal(fs.readFileSync(claude(), 'utf8'), before);
+  });
+
+  it('saves the option even when the engine\'s store cannot be written', async () => {
+    const row = make('claude');
+    fs.writeFileSync(claude(), 'not json');
+    const out = await projects.updateProject('seat', { acceptFolderTrust: true });
+    assert.deepEqual(out.errors, []);
+    assert.equal(store.projectConfig.load(row.path).acceptFolderTrust, true);
+    assert.equal(fs.readFileSync(claude(), 'utf8'), 'not json');
+  });
+});
