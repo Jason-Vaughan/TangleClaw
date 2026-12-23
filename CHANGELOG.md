@@ -68,6 +68,30 @@ All notable changes to TangleClaw are documented in this file.
   durability; `lib/store.js`'s own SQLite opens are intentionally sped up when they run inside
   a test, which is the actual fix (#3819).
 
+### Internal
+- Fixed `test/api-config.test.js`'s `(#755)` real-master-home safety check flaking under a
+  concurrent Testament pool run: it compared a before/after mtime fingerprint of the operator's
+  REAL `~/.tangleclaw/master`, which read as a failure whenever anything else on the host touched
+  that shared path during the run — not a defect in this suite's own code. Root-caused (not
+  assumed) by tracing every production call site of `applyMasterAccessLevel`/`refreshMasterIdentity`
+  reachable from this file and confirming, by instrumented run and 5x concurrent repro, that the
+  suite alone never touches the real path. Replaced the mechanism: `TANGLECLAW_HOME` now redirects
+  `masterHome()` into this suite's own tmp dir for the run's duration, and a real-fs-write guard
+  (not a mtime diff) proves no write ever targeted the real path — immune to concurrent/external
+  activity on the shared host path by construction. No production code changed; 175/175 tests still
+  pass, including 5x concurrently (#3822).
+- Fixed `test/update-applier-managed-carrier.test.js` genuinely contacting the real,
+  shared `~/.tangleclaw/tangleclaw.db` and writing real `VACUUM INTO` backup files on
+  every `discardDirty: true` test, instead of stubbing `lib/update-applier.js`'s
+  SQLite-backup and `repoDir` seams the way its sibling `test/update-applier.test.js`
+  already does — confirmed live: without the fix, a throwaway `TANGLECLAW_HOME`
+  picked up real `tangleclaw.db`/backup files from a single run. Concurrent Testament
+  pool runs sharing that real host file under #3819's `synchronous = OFF` test preload
+  caused a sub-millisecond flake (#3823). Added regression coverage for rapid,
+  identical-millisecond-pinned back-to-back calls, proving neither the real database
+  nor the real backup directory is ever touched.
+- Hardened two Large-tier flakes under concurrent pool load: `codex-compat-probe.test.js`'s scratch-dir leak checks now scan an isolated per-test directory instead of the shared system tmp, and `launch-recovery-held.test.js`'s exit-bound child process now inherits the Large tier's SQLite fsync-per-commit speedup so its own store writes aren't slowed by overlayfs (#3825).
+
 ## [6.8.18] - 2026-12-22
 
 ### Added
