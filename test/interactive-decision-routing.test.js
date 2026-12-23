@@ -492,3 +492,39 @@ describe('ACTIVITY_OBSERVER_REASON_FOR_ASK_USER_QUESTION (#3568) — declared co
     assert.deepEqual(verdict, { idle: false, reason: idr.ACTIVITY_OBSERVER_REASON_FOR_ASK_USER_QUESTION });
   });
 });
+
+describe('nextAnsweredDecision (#3830)', () => {
+  const NOW = Date.parse('2030-01-02T00:00:00.000Z');
+  const SESSION = { id: 5, launchId: 'l-5' };
+
+  /** An answered decision of SESSION, `agoMs` old. */
+  const answered = (decisionId, agoMs, over = {}) => ({
+    decisionId, sessionId: 5, launchId: 'l-5', state: 'answered', answeredAt: new Date(NOW - agoMs).toISOString(), ...over
+  });
+
+  /** Ask, over `rows`, with nothing announced yet unless said. */
+  const ask = (rows, deps = {}) => idr.nextAnsweredDecision(SESSION, { listAnswered: () => rows, resumedIds: () => new Set(), nowMs: NOW, ...deps });
+
+  it('answers the oldest one the session has not been told about', () => {
+    const rows = [answered('new', 1000), answered('old', 9000), answered('told', 20000), answered('skipped', 30000)];
+    const got = ask(rows, { resumedIds: () => new Set(['told']), skip: new Set(['skipped']) });
+    assert.equal(got.decisionId, 'old');
+  });
+
+  it('ignores another session, another launch and an unanswered request', () => {
+    assert.equal(ask([
+      answered('a', 1000, { sessionId: 6 }), answered('b', 1000, { launchId: 'l-4' }),
+      answered('c', 1000, { state: 'waiting_decision', answeredAt: null })
+    ]), null);
+  });
+
+  it('ignores one answered longer ago than the window', () => {
+    const w = idr.ANSWERED_RESUME_WINDOW_MS;
+    assert.equal(ask([answered('a', w + 1)]), null);
+    assert.equal(ask([answered('a', w)]).decisionId, 'a');
+  });
+
+  it('a session with no launch is told nothing', () => {
+    assert.equal(idr.nextAnsweredDecision({ id: 5, launchId: null }, { listAnswered: () => { throw new Error('read'); } }), null);
+  });
+});
