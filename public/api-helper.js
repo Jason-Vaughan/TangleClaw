@@ -433,11 +433,35 @@
    * The default slow-request presentation: one status banner, created on
    * first need, styled inline (it must look right on both the dashboard and
    * the session page, which load different stylesheets) and removed on relief.
+   * It sits just under the page's top bar, clear of the footer readings and
+   * the composer (#3846), and follows that bar if it changes height while the
+   * banner is up. Clicks pass through to whatever is beneath it.
    * @param {Document} doc
    * @returns {{onPressure: Function, onRelief: Function}}
    */
   function tcRequestPressureBanner(doc) {
     const ID = 'tcRequestPressureBanner';
+    const GAP_PX = 8;
+    let barWatch = null;
+
+    /**
+     * Put the banner just under the top bar: the dashboard's, or the one the
+     * session and OpenClaw pages share. A page without one, or whose bar is
+     * not showing, gets it at the top of the window.
+     * @param {HTMLElement} el
+     * @param {Element|null} bar
+     * @returns {void}
+     */
+    function place(el, bar) {
+      const below = bar && typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().bottom : 0;
+      // Measured from the body because the phone keyboard shifts the body
+      // (#1570), and a shifted body is what `position: fixed` counts from.
+      const origin = below > 0 && typeof doc.body.getBoundingClientRect === 'function' ? doc.body.getBoundingClientRect().top : 0;
+      el.style.top = below > 0
+        ? `${Math.round(below - origin) + GAP_PX}px`
+        : `calc(env(safe-area-inset-top, 0px) + ${GAP_PX}px)`;
+    }
+
     return {
       onPressure(info) {
         if (!doc || !doc.body) return;
@@ -447,16 +471,25 @@
           el.id = ID;
           el.setAttribute('role', 'status');
           el.setAttribute('aria-live', 'polite');
-          el.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;'
-            + 'max-width:calc(100vw - 32px);padding:8px 14px;border-radius:8px;font-size:13px;'
+          el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:9999;pointer-events:none;'
+            + 'box-sizing:border-box;width:max-content;max-width:calc(100vw - 32px);padding:8px 14px;border-radius:8px;font-size:13px;'
             + 'background:var(--amber, #e0a100);color:#1a1a1a;box-shadow:0 2px 8px rgba(0,0,0,.35);';
+          const bar = typeof doc.querySelector === 'function' ? doc.querySelector('.dash-bar, #banner') : null;
+          place(el, bar);
           doc.body.appendChild(el);
+          const Observer = doc.defaultView && doc.defaultView.ResizeObserver;
+          if (bar && typeof Observer === 'function') {
+            barWatch = new Observer(() => place(el, bar));
+            barWatch.observe(bar, { box: 'border-box' });
+          }
         }
         const n = info && info.slow ? info.slow : 1;
         el.textContent = `The server is slow to answer: ${n} request${n === 1 ? '' : 's'} waiting over `
           + `${Math.round(TC_REQUEST_PRESSURE_MS / 1000)}s. This page will update when it answers.`;
       },
       onRelief() {
+        if (barWatch) barWatch.disconnect();
+        barWatch = null;
         const el = doc && doc.getElementById(ID);
         if (el && el.parentNode) el.parentNode.removeChild(el);
       }
