@@ -783,6 +783,19 @@ Anything else is refused: `403 LAUNCH_BINDING_REQUIRED` when the request carries
 | `/api/update-status` | GET | Last update-check result, from cache — no network, no side effect. `checkedAt: null` means never measured (the window after every boot) and `checkOk: false` means the last attempt failed; neither is "you are up to date" |
 | `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin` |
 
+### Help and knowledge base (read-only)
+
+The in-product help: one knowledge base built from the manual manifest, the `docs/help/*.md` guides and the settings registry (`docs/settings-registry.json`, see `lib/help-index.js`). Every route here is a read; `/api/v6/kb/search` stays the canonical search and `/api/v6/help/search` is its alias in the same shape (#3485 Part A). All of them answer the signed-in operator, the Project Master and a launch-bound active project session; an unbound or invalid caller is refused with the project binding refusal (`403 PROJECT_BINDING_REQUIRED` / `PROJECT_BINDING_INVALID`).
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/api/v6/kb/search` | GET | Search the knowledge base: `q` (1–12 terms, ≤160 characters), `audience` (`human` default, `nhe`), `budgetTokens` (default 1024, at most 4096), `version`. Deterministic, budget-bounded results with stable `pageId#anchor` citations |
+| `/api/v6/kb/contextual-help` | GET | The sections of every page documenting a `surface` (a repo-relative path), packed into the budget |
+| `/api/v6/help/search` | GET | `kb/search`'s alias: `q` (≤256 characters; the knowledge base's own term bounds still apply), `budget` clamped to 64–4096, `audience`, `version`, and an optional `topic` slug that keeps only that page's results after packing |
+| `/api/v6/help/topics` | GET | Every topic the caller's audience may read: the help pages and the two virtual registry pages (`settings-registry-global`, `settings-registry-project`), with `slug`, `title`, `path`, `virtual`, `sectionCount` and a short `summary` |
+| `/api/v6/help/topic/:slug` | GET | One topic's sections (`citation`, `anchor`, `heading`, `text`) and a Markdown rendering of them. `400 SLUG_INVALID` for a slug outside `^[a-z0-9][a-z0-9-]{0,99}$`, `404 TOPIC_NOT_FOUND` for an unknown slug or one the audience may not read |
+| `/api/v6/help/setting/:key` | GET | A setting's registry metadata with its live value and provenance, `Cache-Control: no-store`. `entries` holds one answer per scope the key exists in. A **secret** entry answers metadata plus `{redacted: true, configured}`; an **internal** entry answers metadata only (no value, no default, no `configured`; internal wins where an entry is both); any other **global** entry answers its live `value` and `provenance` (`default` or `configured`), never more than `GET /api/config` exposes for the same key; a **project** entry answers metadata and default alone unless `?projectId=<id>` names a project, in which case the live value and `provenance` (`default` or `override`) are read from that project's `project.json`. The operator and the Master may name any `projectId`; a project session only its own, refused `403 PROJECT_SCOPE_FORBIDDEN` before any lookup. `400 KEY_INVALID` for a key outside the registry's charset, `404 SETTING_NOT_FOUND` for an unknown key, `404 PROJECT_NOT_FOUND` for an unknown project |
+
 ### Engines
 
 | Endpoint | Method | Description |
