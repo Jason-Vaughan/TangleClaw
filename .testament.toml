@@ -500,6 +500,7 @@ cwd = "."
 files = [
   "test/admin-credential.test.js",
   "test/admin-fleet-and-advisor-ui.test.js",
+  "test/admin-pm-self-learning-wrap.test.js",
   "test/advisory-metering.test.js",
   "test/api-ingress-door.test.js",
   "test/api-medusa-fleet-isolation.test.js",

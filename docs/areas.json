@@ -145,7 +145,7 @@
     },
     "sessions": {
       "label": "area:sessions",
-      "why": "Session lifecycle in tmux and ttyd, the Project Master, transcripts, continuity, workload receipts, engine error watching, host-level causes of an apparently-idle session (#1112: a blocking macOS GUI dialog no pane capture can see), and the secure clipboard / secret uploader (#1032): a project's private `.tangleclaw/secrets/` store and the tmux-paste delivery path, alongside its `lib/uploads*.js` sibling (the ordinary, unprotected uploads folder).",
+      "why": "Session lifecycle in tmux and ttyd, the Project Master, transcripts, continuity, workload receipts, engine error watching, host-level causes of an apparently-idle session (#1112: a blocking macOS GUI dialog no pane capture can see), and the secure clipboard / secret uploader (#1032): a project's private `.tangleclaw/secrets/` store and the tmux-paste delivery path, alongside its `lib/uploads*.js` sibling (the ordinary, unprotected uploads folder). Also Admin-PM's experiential memory (#3500, `lib/admin-learnings.js`): untrusted notes a wrap distils for the next Admin-PM, which never become rules, unlike `area:session-rules`' Operator-rule learnings store.",
       "paths": [
         "lib/routes/sessions.js",
         "lib/sessions.js",
@@ -171,6 +171,7 @@
         "lib/session-briefing.js",
         "lib/continuity.js",
         "lib/master-continuity.js",
+        "lib/admin-learnings.js",
         "lib/workload*.js",
         "lib/tick-meter.js",
         "lib/activity-observer.js",
