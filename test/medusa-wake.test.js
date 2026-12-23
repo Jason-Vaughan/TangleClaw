@@ -4278,6 +4278,40 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     });
   }
 
+  /** The real receipt check on a pane whose every capture returns `lines`. */
+  const realCheck = (lines) => (tmuxName, engineId, nonce) => {
+    let t = 0;
+    return require('../lib/wrap-delivery-receipt').verifySubmission(tmuxName, engineId, nonce,
+      { capturePane: () => ({ lines }), cursorInfo: () => null, now: () => t, sleep: async () => { t += 1000; } });
+  };
+
+  // #3885. The answers go through the real tmux transport, so a flag it dropped on the way would fail here too.
+  for (const [name, check, cause, level] of [
+    ['says it never read the pane', async () => ({ outcome: 'unknown', reason: 'fixture', paneRead: false }), 'verify-error', 'WARN'],
+    ['says it read the pane', async () => ({ outcome: 'unknown', reason: 'fixture', paneRead: true }), 'negative-receipt-transport', 'INFO'],
+    ['does not say whether it read the pane', async () => ({ outcome: 'unknown', reason: 'fixture' }), 'negative-receipt-transport', 'INFO'],
+    ['is the real one, with every capture failing', realCheck([]), 'verify-error', 'WARN'],
+    ['is the real one, on a readable pane', realCheck(['some transcript']), 'negative-receipt-transport', 'INFO']
+  ]) {
+    it(`an unproven check that ${name} is logged at ${level} as ${cause}`, async () => {
+      const logger = require('../lib/logger');
+      const lines = [];
+      const w = codexWorld({ unread: 0, threads: [root(OLD)] });
+      wake._internal.verifySubmission = check;
+      answeredDecision(w);
+      logger.setLevel('info');
+      logger.setConsoleStream({ write: (line) => lines.push(line) });
+      try { await runLong(w); } finally {
+        logger.setConsoleStream(null);
+        logger.setLevel('error');
+      }
+      assert.equal(w.injected.length, 1);
+      assert.deepEqual(reports(w).map((r) => r.detail.cause), [cause]);
+      const said = lines.filter((l) => l.includes('took the line saying its decision was answered'));
+      assert.deepEqual(said.map((l) => l.match(/\[(INFO|WARN)\]/)[1]), [level], lines.join(''));
+    });
+  }
+
   it('an attempt that never recorded an outcome is reported as a silent claim, and a later answer does not relabel it', async () => {
     const w = codexWorld({ unread: 0, threads: [root(OLD)] });
     const id = answeredDecision(w);
