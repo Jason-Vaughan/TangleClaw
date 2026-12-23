@@ -139,7 +139,50 @@ wrote, a delivery failure, and the typed server notifications `operator-needed`,
 `fleet-idle`, `lane-silent`, `gateway-down` and `gateway-recovered`. The last two are about the
 helper's own connection to Discord: the server queues the first once the helper has reported no
 connection for five minutes, and the second once when that outage ends
-([operator-bridge.md](operator-bridge.md), "Server notifications").
+([operator-bridge.md](operator-bridge.md), "Server notifications"). A waiting interactive
+decision is announced under `operator-needed` too, as the next section describes.
+
+### Waiting-decision notices (#3833, Car 1)
+
+When a session raises an interactive decision (`POST /api/sessions/:project/decisions`,
+`lib/decision-routing.js`) and it is still waiting, the server queues one notice for it, so an
+operator away from the desk learns that something is waiting without opening the dashboard. The
+notice is **metadata only**, built by `lib/bridge-notify.js` from server records and nothing
+else:
+
+- fixed wording; the project name and its canonical role (`architect`, `project-manager` or
+  `lane`, from the Operator's coordinator-role grants); the decision id; when it was raised and
+  how long ago; when it expires; a link to the dashboard; and the fixed closing line
+  **"Approve in TangleClaw Dashboard — Discord text replies do not answer or approve decisions."**
+- never the prompt, the choices, the recommendation, the `gate`, an answer, or any other field a
+  session or agent wrote. The template is not handed those values at all.
+- every dynamic label is filtered to letters, digits, space, dot, dash and underscore before it
+  is shown, so a project name cannot produce an `@everyone`, `@here` or `<@…>` mention, a
+  `[text](url)` link, or any markdown; the decision id must match the shape the server mints.
+
+How it is queued, and what gates it (none of this widened `lib/bridge-schema.js`):
+
+- It rides under the already-admitted `operator-needed` type, keyed
+  `notify:decision-waiting:decision:<decisionId>`, through `bridgeStore.outbound` like every other
+  notification: one notice per decision, and a server restart cannot queue a second.
+- Right before it is queued the decision is re-read through `decision-routing`'s own reader, which
+  applies expiry and launch supersession; a decision answered, expired or superseded by then is
+  not announced.
+- The bridge must be enabled, the project must not be opted out, and the per-project or global
+  notification policy may turn the `decision-waiting` kind off like any other kind.
+- **One-time cutover floor.** The first pass this build runs with the bridge on records
+  `decisionNotice.cutover.at` in the bridge settings. Decisions raised before that instant are
+  never announced, so deploying the feature does not page you about the backlog you already
+  know of. The bridge's own enable time still applies on top.
+- **The link comes from configuration alone.** The origin is `https://` plus `publicDomain`, or
+  else the configured canonical tailnet host (`caddyTailnetHost`, the name the certificate and
+  the served-Host allowlist carry), plus the configured HTTPS port (Caddy's under
+  `ingressMode: caddy`, otherwise the server's own only when it serves HTTPS itself). A request's
+  `Host` header, a prompt, and anything a caller sent are never used. An install with no such
+  origin gets the notice without a link ("Open the TangleClaw dashboard to decide").
+
+This is Car 1 of #3833: it tells you, with a link. Answering from Discord is Car 2 and is not
+built; a reply typed in Discord remains conversation and approves nothing.
 
 ### What carries over unchanged
 
