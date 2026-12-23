@@ -41,10 +41,11 @@ const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'u
 
 /**
  * Load the real module into a fresh sandbox.
+ * @param {object} [extra] - More sandbox globals.
  * @returns {object} The sandbox, whose globals are the module's exports.
  */
-function loadV6Shell() {
-  const sandbox = { console };
+function loadV6Shell(extra) {
+  const sandbox = Object.assign({ console }, extra);
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
@@ -128,6 +129,7 @@ function mountChat(opts) {
   };
   api.lastError = null;
   const timers = [];
+  const notices = [];
   let shell = null;
   const pending = [];
   const live = G.tcV6CreateLiveController({
@@ -138,6 +140,7 @@ function mountChat(opts) {
   shell = G.tcCreateV6Shell(doc, {
     root, window: win,
     onRender: (route) => pending.push(live.handleRoute(route)),
+    onNotice: (text, kind) => notices.push([kind, text]),
     // The exact one-line contract W1-C's own `public/ui.js` bridge forwards
     // to (TC-CHARTER-V6818-R7/R9) — calling `live.answerDecision` directly
     // here proves this car's own side of that boundary end to end.
@@ -145,7 +148,7 @@ function mountChat(opts) {
   });
   pending.push(live.handleRoute(shell.getRoute()));
   const settle = async () => { while (pending.length) await pending.shift(); await flush(); };
-  return { G, shell, root, doc, live, map, answerCalls, settle };
+  return { G, shell, root, doc, live, map, answerCalls, notices, timers, win, settle };
 }
 
 describe('waitingOnModel/waitingOnMarkup: open decisions in the YOU panel (#3781)', () => {
@@ -414,5 +417,241 @@ describe('the real poll cycle fetches and renders decisions (#3781, live runtime
     assert.match(m.root.innerHTML, /data-decision-id="dec_abc123"/,
       'still showing — a malformed refetch must preserve the last trustworthy list, not silently empty it');
     assert.equal(m.doc.getElementById('v6ChatWaitingOnYouCount').innerHTML, '1', 'the count itself was preserved too, not reset to 0');
+  });
+});
+
+describe('answering a decision is never silent (#3815)', () => {
+  const cards = (m) => m.doc.getElementById('v6ChatDecisionsWrap').innerHTML;
+  const CHOICE = 'Operator schedules the refresh now';
+
+  it('says Submitting… with every button disabled until the server answers, and a second click sends nothing', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const m = mountChat({ onAnswer: async () => { await gate; m.map['/api/sessions/TC-Lane-PM/decisions'] = { requests: [] }; return { ok: true }; } });
+    await m.settle();
+    const first = m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    await flush();
+    assert.match(cards(m), /id="v6DecisionChoice-dec_abc123-0"[^>]* disabled>Submitting…<\/button>/);
+    assert.match(cards(m), /id="v6DecisionChoice-dec_abc123-1"[^>]* disabled>Defer/);
+    assert.match(cards(m), /aria-busy="true"/);
+    await m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    assert.equal(m.answerCalls.length, 1);
+    assert.deepEqual(m.notices, []);
+    release();
+    await first;
+    assert.equal(cards(m), '');
+    assert.deepEqual(m.notices, [['ok', `Decision recorded: ${CHOICE}`]]);
+  });
+
+  it('a refusal shows the server\'s reason on the card, with its buttons usable again', async () => {
+    const m = mountChat({ onAnswer: () => null });
+    await m.settle();
+    const answer = m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    await answer;
+    assert.match(cards(m), /<p class="v6-waiting-on-decision-error" role="alert">Not recorded: [^<]+<\/p>/);
+    assert.doesNotMatch(cards(m), / disabled|Submitting…/);
+    assert.deepEqual(m.notices, [], 'the reason is on the card, not a second time in a toast');
+  });
+
+  it('a recorded card stays gone when the list read afterwards still carries it, but a new prompt under the same id shows', async () => {
+    const m = mountChat({ onAnswer: () => ({ ok: true }) });
+    await m.settle();
+    await m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    assert.equal(cards(m), '', 'the stale row is not drawn again');
+    m.map['/api/sessions/TC-Lane-PM/decisions'] = { requests: [decisionRow({ promptDigest: 'digest-2', prompt: 'Asked again?' })] };
+    await m.live.refresh();
+    await m.settle();
+    assert.match(m.root.innerHTML, /Asked again\?/);
+  });
+
+  it('a refusal that lands after the operator opened another chat is announced, not lost', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const m = mountChat({ onAnswer: async () => { await gate; return null; } });
+    await m.settle();
+    const answer = m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    await flush();
+    m.win.location.hash = '#/overview';
+    await m.live.handleRoute({ view: 'overview' });
+    release();
+    await answer;
+    assert.equal(m.notices.length, 1);
+    assert.match(m.notices[0].join(' '), /^warn Decision for TC-Lane-PM was not recorded: /);
+  });
+
+  it('the card names its kind and both times above the prompt, with the choices on their own row', () => {
+    const G = loadV6Shell();
+    const html = G.tcV6WaitingOnMarkup(G.tcV6WaitingOnModel(null, { decisions: [decisionRow()] }, null, [], null), new Set());
+    const at = ['v6-waiting-on-decision-gate', 'v6-waiting-on-decision-asked', 'v6-waiting-on-decision-deadline',
+      'v6-waiting-on-decision-prompt', 'v6-waiting-on-decision-choices'].map((c) => html.indexOf(`class="${c}"`));
+    assert.ok(at.every((i, n) => i > 0 && (n === 0 || i > at[n - 1])), String(at));
+    assert.match(html, /title="Asked 2026-12-21T16:00:00\.000Z">Asked Dec \d+, /);
+  });
+});
+
+describe('the folder-trust card answers the prompt the engine really shows (#3741)', () => {
+  const engineDialog = (id) => require(`../data/engines/${id}.json`).capabilities.startupDialogs.find((d) => d.code === 'trust_required');
+  const CLAUDE = ['Accessing workspace:', '/tmp/x', '❯ No, exit', '  Yes, I trust this folder', 'Enter to confirm · Esc to cancel'];
+  const CLAUDE_MOVED = ['  No, exit', '❯ Yes, I trust this folder', 'Enter to confirm · Esc to cancel'];
+  const AGY = ['Do you trust the contents of this project?', '> Yes, I trust this folder', '  No, exit', '↑/↓ Navigate · enter Confirm'];
+  const GROK = ['Do you trust the contents of this directory?', 'y Yes, proceed', 'n No, quit', 'Enter or y to trust · n or Esc to quit'];
+
+  /**
+   * The keys that answer `choice`, following the pane as each key moves it.
+   * @param {string[][]} panes - The pane before each key.
+   * @param {string} choice
+   * @returns {string[]}
+   */
+  const keysFor = (panes, choice) => panes.map((p) => loadV6Shell().tcV6TrustDialog(p).nextKey(choice).key);
+
+  it('sends exactly the accept keys each engine declares', () => {
+    assert.deepEqual(keysFor([CLAUDE, CLAUDE_MOVED], 'y'), engineDialog('claude').acceptKeys);
+    assert.deepEqual(keysFor([AGY], 'y'), engineDialog('antigravity').acceptKeys);
+    assert.deepEqual(keysFor([GROK], 'y'), engineDialog('grok').acceptKeys);
+    assert.deepEqual([keysFor([CLAUDE], 'n'), keysFor([CLAUDE_MOVED], 'n'), keysFor([GROK], 'n')], [['Enter'], ['Up'], ['n']]);
+  });
+
+  it('is recognised in the pane as a trust card, while quoted option text with no cursor is not', () => {
+    const G = loadV6Shell();
+    for (const pane of [CLAUDE, AGY, GROK]) assert.equal(G.tcV6ExtractCliGates(pane).kind, 'trust');
+    assert.equal(G.tcV6ExtractCliGates(['No, exit', 'Yes, I trust this folder']), null);
+    assert.equal(G.tcV6ExtractCliGates(CLAUDE, true), null, 'nor once the session is known to be at rest');
+  });
+
+  /**
+   * Click the trust card's "Yes" on a shell whose session shows `panes`, one per read.
+   * @param {string[][]} panes
+   * @param {(key: string) => boolean} [accept] - Whether the server takes a key.
+   * @returns {Promise<{keys: string[], notices: string[]}>}
+   */
+  async function clickYes(panes, accept = () => true) {
+    const G = loadV6Shell({ setTimeout: (fn) => setImmediate(fn) });
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const keys = [];
+    const notices = [];
+    let click = null;
+    const attrs = { 'data-gate-key': 'y', 'data-gate-kind': 'trust' };
+    const button = { dataset: {}, getAttribute: (k) => attrs[k], addEventListener: (type, fn) => { click = fn; } };
+    doc.querySelectorAll = (sel) => (sel === '.v6-chat-gate-action' ? [button] : []);
+    let read = 0;
+    const fetch = async (url, o) => {
+      if (/\/peek/.test(url)) return { ok: true, json: async () => ({ lines: panes[Math.min(read++, panes.length - 1)] }) };
+      const key = JSON.parse(o.body).rawKey;
+      keys.push(key);
+      return { ok: accept(key) };
+    };
+    const shell = G.tcCreateV6Shell(doc, { root, storage: null, fetch, onNotice: (t) => notices.push(t),
+      window: { location: { hash: '#/projects/12' }, addEventListener() {}, removeEventListener() {} } });
+    shell.setDetail({ kind: 'conversation', view: { project: { id: 12, name: 'P' }, sessionId: 1, events: [],
+      chat: { status: 'active', members: [], peek: { lines: CLAUDE }, live: { turns: [], raw: CLAUDE } } } });
+    assert.ok(click, 'the card\'s button is wired');
+    click();
+    click(); // a double click answers once
+    await flush();
+    await flush();
+    return { keys, notices };
+  }
+
+  it('moves to Yes, checks it got there, then confirms', async () => {
+    assert.deepEqual(await clickYes([CLAUDE, CLAUDE_MOVED]), { keys: ['Down', 'Enter'], notices: [] });
+  });
+
+  it('never confirms "No, exit": a refused or unmoving Down stops without an Enter, and says so', async () => {
+    const refused = await clickYes([CLAUDE], () => false);
+    assert.deepEqual(refused.keys, ['Down']);
+    assert.match(refused.notices[0], /the server refused the key/);
+    const stuck = await clickYes([CLAUDE]);
+    assert.ok(!stuck.keys.includes('Enter'), stuck.keys.join());
+    assert.match(stuck.notices[0], /did not move/);
+    const gone = await clickYes([['⏺ Ready.']]);
+    assert.deepEqual(gone.keys, []);
+    assert.match(gone.notices[0], /no longer showing/);
+  });
+});
+
+describe('v6 Settings holds each project\'s folder-trust switch (#3741)', () => {
+  /**
+   * A shell on `#/settings` over two projects and a utility seat.
+   * @param {(url: string, method: string, body: object) => object|null} patch
+   * @returns {Promise<object>}
+   */
+  async function mountSettings(patch) {
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const calls = [];
+    const notices = [];
+    const win = { location: { hash: '#/settings' }, addEventListener() {}, removeEventListener() {} };
+    const projects = [{ id: 1, name: 'My Site', acceptFolderTrust: false }, { id: 2, name: 'Ops', acceptFolderTrust: true },
+      { id: 91, name: 'Admin-Claude', tags: ['admin-fleet-utility-seat'] }];
+    const api = async (url) => (url === '/api/projects' ? { projects } : null);
+    api.lastError = 'disk full';
+    let shell = null;
+    const live = G.tcV6CreateLiveController({ getShell: () => shell, api, setInterval: () => 1, clearInterval() {},
+      apiMutate: async (url, method, body) => { calls.push([method, url, JSON.parse(JSON.stringify(body))]); return patch(url, method, body); } });
+    shell = G.tcCreateV6Shell(doc, { root, window: win, storage: null, onRender() {}, onNotice: (t, k) => notices.push([k, t]) });
+    await live.handleRoute({ view: 'settings', settingsPath: '' });
+    await flush();
+    /** Flip a project's switch as a click does. */
+    const flip = (id, on) => { const box = doc.getElementById(`v6FolderTrust-${id}`); box.checked = on; box.dispatch('change'); };
+    return { root, doc, live, win, calls, notices, flip };
+  }
+
+  it('lists each project with its saved value, and no utility seat', async () => {
+    const m = await mountSettings(() => ({}));
+    assert.match(m.root.innerHTML, /id="v6FolderTrust-1">\s*<span>My Site/);
+    assert.match(m.root.innerHTML, /id="v6FolderTrust-2" checked>/);
+    assert.doesNotMatch(m.root.innerHTML, /v6FolderTrust-91/);
+  });
+
+  it('saves only that setting for that project, and shows it saved', async () => {
+    const m = await mountSettings(() => ({ ok: true }));
+    m.flip(1, true);
+    assert.match(m.root.innerHTML, /id="v6FolderTrust-1" checked aria-busy="true">[\s\S]*?Saving…/);
+    await flush();
+    assert.deepEqual(m.calls, [['PATCH', '/api/projects/My%20Site', { acceptFolderTrust: true }]]);
+    assert.match(m.root.innerHTML, /id="v6FolderTrust-1" checked>[\s\S]*?role="status">Saved</);
+  });
+
+  it('a refused save puts the switch back and says why', async () => {
+    const m = await mountSettings(() => null);
+    m.flip(1, true);
+    await flush();
+    assert.match(m.root.innerHTML, /id="v6FolderTrust-1">[\s\S]*?role="alert">Not saved: disk full</);
+  });
+
+  it('a save leaves the page where the operator scrolled to, so its result is on screen; another view starts at its top', async () => {
+    const m = await mountSettings(() => null);
+    // The mini-DOM keeps every id it ever drew; a real page has only the ones on it now.
+    const anyId = m.doc.getElementById.bind(m.doc);
+    m.doc.getElementById = (id) => (m.root.innerHTML.includes(`id="${id}"`) ? anyId(id) : null);
+    const scrollers = () => ['v6ShellMain', 'v6ShellDetail'].map((id) => m.doc.getElementById(id));
+    scrollers().forEach((el, i) => { el.scrollTop = [81, 209][i]; });
+    const drawn = scrollers();
+    m.flip(1, true);
+    await flush();
+    assert.notEqual(scrollers()[1], drawn[1], 'Settings was redrawn');
+    assert.deepEqual(scrollers().map((el) => el.scrollTop), [81, 209]);
+    m.win.location.hash = '#/overview';
+    await m.live.handleRoute({ view: 'overview' });
+    assert.deepEqual(scrollers().map((el) => el.scrollTop || 0), [0, 0]);
+  });
+
+  it('a save refused after leaving Settings is announced and never draws Settings over the new view', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const m = await mountSettings(async () => { await gate; return null; });
+    m.flip(1, true);
+    m.win.location.hash = '#/overview';
+    await m.live.handleRoute({ view: 'overview' });
+    release();
+    await flush();
+    assert.doesNotMatch(m.root.innerHTML, /v6FolderTrustTitle/);
+    assert.deepEqual(m.notices, [['warn', 'Folder trust for My Site was not saved: disk full']]);
   });
 });

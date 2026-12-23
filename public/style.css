@@ -4076,7 +4076,9 @@ html[data-theme="light"] .tc-bg-watermark img {
   --v6-outline: #3d444d;
   --v6-surface: var(--card-bg, #0d0d0d);
   display: grid;
-  grid-template-columns: 260px 1fr;
+  /* #3834: the operator's own width arrives as a custom property, so the
+     phone and collapsed rules below still decide how many columns there are. */
+  grid-template-columns: var(--v6-sidebar-width, 260px) 1fr;
   /* #3046: explicit rows. With none, the sidebar's `grid-row: 1 / -1`
      spanned only the single explicit row 1, so row 1 grew to the full
      sidebar height and pushed the main view below the bottom of it. */
@@ -6244,6 +6246,120 @@ p.v6-history-secret {
 .v6-chat-choice-option:hover,
 .v6-chat-gate-hood:hover {
   border-color: #56d364;
+}
+/* #3815: each open decision is its own card: kind and times, the prompt,
+   then its choices as real buttons on a row of their own. */
+.v6-waiting-on-decision-list {
+  /* Room for the numbers, which otherwise hang outside the panel's edge. */
+  margin: 4px 0 0;
+  padding: 0 0 0 26px;
+}
+.v6-waiting-on-decision-item {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--v6-outline, #3d444d);
+  border-radius: 8px;
+  background: var(--v6-surface, var(--card-bg));
+}
+.v6-waiting-on-decision-item::marker {
+  font-weight: 600;
+}
+.v6-waiting-on-decision-item:focus {
+  outline: none;
+}
+.v6-waiting-on-decision-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 0.8em;
+}
+.v6-waiting-on-decision-gate {
+  padding: 1px 8px;
+  border: 1px solid #d4a72c;
+  border-radius: 999px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.v6-waiting-on-decision-asked,
+.v6-waiting-on-decision-deadline {
+  color: var(--text-muted);
+}
+.v6-waiting-on-decision-overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
+.v6-waiting-on-decision-prompt {
+  margin: 8px 0 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.v6-waiting-on-decision-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.v6-waiting-on-decision-choice {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 14px;
+  border: 1px solid #56d364;
+  border-radius: 6px;
+  background: rgba(86, 211, 100, 0.12);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.v6-waiting-on-decision-choice:hover:not(:disabled) {
+  background: rgba(86, 211, 100, 0.28);
+}
+.v6-waiting-on-decision-choice:focus-visible {
+  outline: 2px solid #56d364;
+  outline-offset: 2px;
+}
+.v6-waiting-on-decision-choice:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.v6-waiting-on-decision-error {
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* #3741: Settings' folder-trust switches, one 44px row per project. */
+.v6-folder-trust-hint {
+  max-width: 70ch;
+  color: var(--text-muted);
+}
+.v6-folder-trust-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.v6-folder-trust-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.v6-folder-trust-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.v6-folder-trust-note {
+  color: var(--text-muted);
+}
+.v6-folder-trust-note.is-error {
+  color: var(--danger);
+  font-weight: 600;
 }
 /* #3105 (PRR-A R1 C3): per-item dismiss on a 1-item Your ToDo, same shape
    as the AI queue's own per-item controls. */

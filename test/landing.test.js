@@ -145,3 +145,45 @@ describe('the #3029 race, reproduced end to end', () => {
     assert.doesNotMatch(body, /=\s*renderCard\s*;/, 'init() must not read the bare renderCard global itself');
   });
 });
+
+describe('the classic grid leaves out Admin Fleet utility seats (#3545)', () => {
+  const SHELL = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
+  const UI = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
+  const SEAT = 'admin-fleet-utility-seat';
+
+  /**
+   * The grid's own functions over `projects`, with the shell's real predicate.
+   * @param {object[]} projects
+   * @returns {object}
+   */
+  function grid(projects) {
+    const shell = { console };
+    shell.window = shell;
+    vm.createContext(shell);
+    vm.runInContext(SHELL, shell);
+    const row = { innerHTML: '', classList: { add() {}, remove() {}, toggle() {} } };
+    const ctx = vm.createContext({
+      state: { projects, showUnregistered: false, filterText: '', activeTag: null, activeEngine: null, allTags: [], config: { projectsDir: '/p' } },
+      tcListableProjects: shell.tcListableProjects,
+      document: { getElementById: () => row }, esc: String, renderTagRow() {}
+    });
+    vm.runInContext(['function collectTags(', 'function filterProjects('].map((d) => liftDeclaration(LANDING_SRC, d)).join('\n'), ctx);
+    return ctx;
+  }
+
+  const P = (name, extra) => Object.assign({ name, tags: [], registered: true, engine: { name: 'Claude Code' } }, extra);
+
+  it('hides a tagged seat from the list and its tag from the chips, and keeps an ordinary Admin-* project', () => {
+    const ctx = grid([P('Site', { tags: ['web'] }), P('Admin-Notes'), P('Admin-Claude', { tags: [SEAT] })]);
+    assert.deepEqual(Array.from(vm.runInContext('filterProjects()', ctx), (p) => p.name).sort(), ['Admin-Notes', 'Site']);
+    vm.runInContext('collectTags()', ctx);
+    assert.deepEqual(Array.from(ctx.state.allTags), ['web']);
+  });
+
+  it('the archived section, the empty state and the root counts all read the filtered list', () => {
+    const render = liftDeclaration(UI, 'function renderProjects(');
+    assert.match(render, /if \(listed\.length === 0\)/);
+    assert.match(render, /const archived = listed\.filter\(p => p\.archived\)/);
+    assert.match(liftDeclaration(UI, 'function renderRootPanel('), /const nonArchived = listed\.filter\(p => !p\.archived\)/);
+  });
+});
