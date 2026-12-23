@@ -1,6 +1,6 @@
-# Generated from test/tiers.json by `node scripts/test-tiers.js --testament`; do not edit
-# by hand. `node scripts/test-tiers.js --check` refuses this file when it differs from what
-# that command writes. What it declares and how the pool is set up: docs/test-pyramid.md.
+# Generated from test/tiers.json and docs/areas.json by `node scripts/test-tiers.js --testament`;
+# do not edit by hand. `node scripts/test-tiers.js --check` refuses this file when it differs from
+# what that command writes. What it declares and how the pool is set up: docs/test-pyramid.md.
 #
 # Container executor (#2733): the pool builds .devcontainer/Dockerfile, which gives every
 # tier tmux, git and the other CLIs the Large tier drives. No setup steps: the suite has no
@@ -430,6 +430,43 @@ files = [
 command = ["node", "--test", "--test-concurrency=1", "--require", "./test/helpers/preload-small.js", "--test-timeout=300000", "--test-reporter=junit", "--test-reporter-destination={junit}", "{files}"]
 one_file_per_process = true
 
+[suites.small.areas]
+audit = ["test/audit*", "test/scorecard-cache*", "test/scorecard-producer*"]
+wrap = ["test/changelog*", "test/release-readiness*", "test/wrap*"]
+openclaw = ["test/openclaw*", "test/remote-output*", "test/tunnel*"]
+bridge = ["test/bridge*", "test/escalation*"]
+medusa = ["test/medusa*"]
+control = ["test/check*", "test/control*", "test/interactive*", "test/merge-queue*"]
+launch = ["test/chunk*", "test/ecosystem*", "test/feature-index*", "test/handoff*", "test/launch*", "test/launchagent*", "test/managed*", "test/provenance*", "test/recovery*", "test/session-reentry*", "test/startup*"]
+session-rules = ["test/rule*", "test/session-rules*", "test/team*"]
+sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/workload*", "test/workspace*"]
+auth = ["test/auth-gate*", "test/auth-identity*", "test/auth-session*", "test/auth-status*", "test/bind-policy*", "test/gate*", "test/ingress*", "test/open-install*", "test/password*", "test/secret*", "test/service*", "test/setup-credential*", "test/ssh*"]
+setup = ["test/caddy*", "test/path*", "test/pidfile*", "test/remote-ca*", "test/scratch*", "test/setup-engine*", "test/setup-wizard*", "test/tailscale*"]
+projects = ["test/git-hooks*", "test/plan*", "test/project*", "test/projects*", "test/stranded*"]
+engines = ["test/engine*", "test/model*"]
+shared-docs = ["test/shared*"]
+update = ["test/update*", "test/upstream-observer*"]
+backup = ["test/backup*"]
+checkouts = ["test/ci-status*", "test/gh*", "test/git-probe*", "test/github*"]
+system = ["test/logger*"]
+tc = ["test/tc*"]
+dashboard-ux = ["test/public*"]
+tooling = ["test/release-certification*", "test/soak*", "test/test-results*"]
+external-code-security = ["test/untrusted*"]
+fleet-views = ["test/fleet-workload*", "test/switchboard*"]
+fleet-sdlc-policy = ["test/fleet-sdlc*"]
+terminal-chrome = ["test/terminal-chrome*", "test/terminal-identity*", "test/upload-pills*"]
+role-instruction-guard = ["test/role*"]
+merge-governance = ["test/merge-inbox*", "test/merge-role*"]
+adversarial = ["test/adversarial*"]
+roadmap = ["test/roadmap-admission*", "test/roadmap-sync*"]
+roadmap-feed = ["test/roadmap-feed*"]
+docs-manual = ["test/product*"]
+linux-systemd = ["test/linux*"]
+sprint-tracking = ["test/sprint-wave-routes*"]
+sprint-report-gate = ["test/kaizen*", "test/lane*", "test/sprint-dispatch*"]
+v6 = ["test/tanglelens-engine*", "test/ui-v6*", "test/v6*"]
+
 [suites.medium]
 adapter = "files"
 cwd = "."
@@ -651,6 +688,34 @@ files = [
 ]
 command = ["node", "--test", "--test-concurrency=1", "--require", "./test/helpers/preload-medium.js", "--test-timeout=300000", "--test-reporter=junit", "--test-reporter-destination={junit}", "{files}"]
 one_file_per_process = true
+
+[suites.medium.areas]
+store = ["test/store*"]
+audit = ["test/eval*", "test/sidecar*"]
+wrap = ["test/wrap*"]
+openclaw = ["test/clawbridge*", "test/openclaw*", "test/ws*"]
+bridge = ["test/advisory*", "test/bridge*"]
+medusa = ["test/api-medusa*", "test/medusa*"]
+control = ["test/check-watch*", "test/control*", "test/decision*", "test/merge*", "test/permission*"]
+launch = ["test/chunk*", "test/coordinator*", "test/handoff*", "test/launch*", "test/pane*", "test/recovery*", "test/startup*"]
+session-rules = ["test/session-rule*", "test/session-rules*"]
+sessions = ["test/lifecycle*", "test/master*", "test/orchestration*", "test/profile*", "test/session-wrapper*", "test/workload*"]
+auth = ["test/admin-credential*", "test/api-ingress*", "test/auth*"]
+setup = ["test/host*", "test/ingress*", "test/tailnet*"]
+projects = ["test/project*", "test/projects*", "test/stranded*", "test/tcc*"]
+engines = ["test/engine*", "test/engines*"]
+shared-docs = ["test/shared*"]
+ports = ["test/port*"]
+update = ["test/api-update*", "test/update*"]
+checkouts = ["test/behind*", "test/checkout*"]
+tc = ["test/primer*"]
+tooling = ["test/soak*"]
+fleet-provisioning = ["test/fleet-provisioning*"]
+delegate-assignment = ["test/delegate-assignment*"]
+delegate-succession = ["test/delegate-succession*"]
+resource-leases = ["test/resource*"]
+sprint-report-gate = ["test/sprint*"]
+v6 = ["test/tanglelens*", "test/v6*"]
 
 [suites.large]
 adapter = "files"
@@ -1065,3 +1130,30 @@ files = [
 ]
 command = ["node", "--test", "--test-concurrency=1", "--require", "./test/helpers/preload-large.js", "--test-timeout=1500000", "--test-reporter=junit", "--test-reporter-destination={junit}", "{files}"]
 one_file_per_process = true
+
+[suites.large.areas]
+store = ["test/fleet-governance*"]
+audit = ["test/api-audit*", "test/eval*", "test/sidecar*"]
+wrap = ["test/api-governed*", "test/api-wrap*", "test/changelog*", "test/governed*", "test/wrap*"]
+openclaw = ["test/api-openclaw*", "test/openclaw*", "test/tunnel*", "test/ui-openclaw*"]
+bridge = ["test/api-bridge*", "test/bridge*"]
+medusa = ["test/api-medusa*", "test/medusa*"]
+control = ["test/api-control*", "test/check-watch*", "test/control*", "test/merge*"]
+launch = ["test/api-chunk*", "test/api-coordinator*", "test/api-launch*", "test/api-recovery*", "test/codex-compat*", "test/handoff*", "test/launch*", "test/legacy*", "test/prime-hook*", "test/provenance*", "test/recorded*", "test/recovery*", "test/startup*"]
+session-rules = ["test/api-session-rules*", "test/rule-receipt*", "test/session-rule*", "test/session-rules*"]
+sessions = ["test/activity*", "test/advisor-discord*", "test/advisor.test.js", "test/api-continuity*", "test/api-lifecycle*", "test/api-session-finalize*", "test/api-sessions*", "test/api-uploads*", "test/condition*", "test/exec*", "test/http-settle*", "test/master*", "test/model-switch*", "test/profile*", "test/secure*", "test/session-clipboard*", "test/session-hierarchy*", "test/session-leftovers*", "test/session-lifecycle*", "test/session-model*", "test/session-ownership*", "test/session-status*", "test/sessions-launch*", "test/sessions-prime*", "test/sessions-retry*", "test/sessions-silent*", "test/sessions-standalone*", "test/sessions-switch*", "test/sessions-webui*", "test/sessions-wrap*", "test/tmux*", "test/ttyd*", "test/usage*", "test/workload*"]
+auth = ["test/api-auth*", "test/api-gate*", "test/api-service*", "test/auth-credential*", "test/auth-gate*", "test/bind*", "test/gate-fallback*", "test/setup-credential*"]
+setup = ["test/api-setup*", "test/caddy*", "test/host*", "test/https*", "test/port-scanner*", "test/setup-ingress*", "test/setup-provisioning*", "test/setup-scan*", "test/setup-wizard*", "test/tangleclaw*"]
+projects = ["test/actions*", "test/api-actions*", "test/api-plan*", "test/api-projects*", "test/api-stranded*", "test/dir*", "test/git-template*", "test/project*", "test/projects*", "test/ssot*", "test/stranded*", "test/workspace*"]
+engines = ["test/aider-agent*", "test/aider-task*", "test/engine*", "test/engines*", "test/subagent*"]
+shared-docs = ["test/shared*"]
+ports = ["test/api-ports*", "test/porthub*"]
+update = ["test/update*"]
+checkouts = ["test/branch*", "test/checkout*", "test/git-budget*", "test/git.test.js"]
+system = ["test/api-system*", "test/server-info*", "test/system*"]
+tc = ["test/tc*"]
+tooling = ["test/docs-parity*", "test/release-certification*", "test/roadmap*", "test/soak*"]
+config = ["test/api-config*"]
+fleet-provisioner = ["test/fleet-provisioner*"]
+sprint-tracking = ["test/native*"]
+v6 = ["test/v6*"]
