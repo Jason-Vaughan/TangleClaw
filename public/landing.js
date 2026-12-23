@@ -2413,7 +2413,9 @@ function wireStaleServerBanner() {
 
   function collectEngines() {
     const engines = new Set();
-    for (const p of state.projects) {
+    // #3545: `typeof`-guarded because tests run these functions on their own.
+    const listed = typeof tcListableProjects === 'function' ? tcListableProjects(state.projects) : state.projects;
+    for (const p of listed) {
       if (p.engine && p.engine.name) {
         engines.add(p.engine.name);
       }
@@ -2453,9 +2455,15 @@ function wireStaleServerBanner() {
     }
   }
 
+/**
+ * Collect the tags the filter row offers, from the projects the grid lists
+ * (#3545: an Admin Fleet utility seat's own tag is never offered).
+ * @returns {void}
+ */
 function collectTags() {
   const tags = new Set();
-  for (const p of state.projects) {
+  const listed = typeof tcListableProjects === 'function' ? tcListableProjects(state.projects) : state.projects;
+  for (const p of listed) {
     if (Array.isArray(p.tags)) p.tags.forEach(t => tags.add(t));
   }
   state.allTags = Array.from(tags).sort();
@@ -2470,11 +2478,13 @@ function collectTags() {
 // ── Filtering ──
 
 /**
- * Filter projects based on text, tag, and registered state.
+ * Filter projects based on text, tag, and registered state. Admin Fleet
+ * utility seats never list here (#3545); they open from the Admin Fleet pills.
  * @returns {object[]}
  */
 function filterProjects() {
-  let list = state.projects.filter(p => !p.archived);
+  const listed = typeof tcListableProjects === 'function' ? tcListableProjects(state.projects) : state.projects;
+  let list = listed.filter(p => !p.archived);
   if (!state.showUnregistered) {
     list = list.filter(p => p.registered !== false);
   }

@@ -268,6 +268,33 @@
   /** Logical project id of the catch-all group every ungrouped project lands in. */
   const WORKSPACE_PROJECT_ID = 'workspace';
 
+  /** The tag `lib/admin-utility-seats.js` puts on every Admin Fleet utility seat it provisions. */
+  const ADMIN_SEAT_TAG = 'admin-fleet-utility-seat';
+
+  /**
+   * Whether a project row is an Admin Fleet utility seat (#3545):
+   * TangleClaw's own `Admin-Claude`-style helper, never one of the
+   * operator's projects. Decided by the tag alone, so a project the
+   * operator happens to name `Admin-*` still lists normally.
+   * @param {{tags?: string[]}|null|undefined} project - A `GET /api/projects` row.
+   * @returns {boolean}
+   */
+  function isUtilitySeat(project) {
+    return Boolean(project) && Array.isArray(project.tags) && project.tags.includes(ADMIN_SEAT_TAG);
+  }
+
+  /**
+   * The rows a project list, filter or wizard offers the operator (#3545):
+   * everything but the utility seats. For what is LISTED only: resolving a
+   * route, a name or a session still reads the full rows, so a seat opened
+   * from the Admin Fleet pills or by its own link keeps working.
+   * @param {Array<object>|null|undefined} projects
+   * @returns {Array<object>}
+   */
+  function listableProjects(projects) {
+    return (Array.isArray(projects) ? projects : []).filter((p) => !isUtilitySeat(p));
+  }
+
   /**
    * The dash-separated prefix shared by every name in `names` — whole
    * segments only, so `TC-Lane-A` and `TC-Lane-PM` share `TC-Lane`, never a
@@ -296,7 +323,10 @@
    * common dash prefix, holding one Fleet of those projects as members;
    * every other project becomes a member of a single "Workspace Projects"
    * fleet. Each member's `seatId` is the project's own id, which the
-   * sidebar links to `#/resources/<id>/conversation`.
+   * sidebar links to `#/resources/<id>/conversation`. Admin Fleet utility
+   * seats are left out (#3545), which also keeps them out of everything
+   * built from this tree: the sidebar, Overview, Convert to Fleet and
+   * Fleet Spec export.
    *
    * Pure: groups and members are sorted by name, so the same rows always
    * yield the same tree.
@@ -305,9 +335,8 @@
    *   displayName: string, members: Array<{seatId: string, role: string}>}>}>}
    */
   function synthesizeTreeFromProjects(projects) {
-    const rows = (Array.isArray(projects) ? projects : [])
+    const rows = listableProjects(projects)
       .filter((p) => p && p.id != null && typeof p.name === 'string' && p.name)
-      .slice()
       .sort((a, b) => a.name.localeCompare(b.name));
     const byHead = new Map();
     for (const p of rows) {
@@ -6658,7 +6687,11 @@
    * thing ("Should we trust the files in this folder or review them
    * first?").
    */
-  const CLI_GATE_TRUST = /^(?:do you trust|trust) the files in this folder\??\s*$|^trust this (?:folder|directory)\??\s*$/i;
+  const CLI_GATE_TRUST = /^(?:do you trust|trust) the (?:files in this folder|contents of this (?:folder|directory|project))\??\s*$|^trust this (?:folder|directory)\??\s*$/i;
+  /** The trust dialog's accept row, as Claude Code and Antigravity draw it (`data/engines/*.json` startupDialogs). */
+  const TRUST_ACCEPT_ROW = /^([❯›>])?\s*Yes, I trust this folder$/;
+  /** The same dialog's refuse row. */
+  const TRUST_REFUSE_ROW = /^([❯›>])?\s*No, exit$/;
   /**
    * A CLI tool/bash permission prompt, spelled out as a bare phrase
    * (#3105/#3774/#3546) — anchored to the WHOLE trimmed line (plus an
@@ -6684,8 +6717,60 @@
   const CLI_GATE_SELECTOR = /[❯›>●]\s*1\.\s+(?:Yes|Allow|Proceed)/;
   /** How many of the pane's own most recent non-blank lines a CLI gate must appear within (#3774) — a real gate is always near the live bottom; the same words ten turns back in scrollback never are. */
   const CLI_GATE_SCAN_LINES = 6;
+  /** The most keys one trust answer may send (#3741): the arrow, the confirming key, and one arrow the pane was slow to draw. */
+  const TRUST_ANSWER_MAX_KEYS = 3;
+  /** The pause before the pane is re-read between those keys, the gap the launch path uses. */
+  const TRUST_ANSWER_KEY_GAP_MS = 500;
   /** How many lines of {@link CLI_GATE_SCAN_LINES}'s window may separate a trust/permission phrase from its own corroborating selector chrome (#3546 PRR round 1). */
   const CLI_GATE_CORROBORATION_SPAN = 2;
+
+  /**
+   * An engine's folder-trust dialog (#3741), and the one key that moves it
+   * toward an answer. The dialogs differ by engine, so `y`/`n` is right for
+   * only one of them (each measured in `data/engines/*.json`):
+   * - Claude Code and Antigravity draw two unnumbered rows and a cursor.
+   *   Enter confirms the row under the cursor, and Claude's cursor starts on
+   *   "No, exit", so accepting there is Down, then Enter.
+   * - Grok reads a bare `y` or `n`.
+   * - An older numbered dialog reads the row's number.
+   * `nextKey` answers from the rows as drawn, never from an assumed start:
+   * Enter only when the cursor is already on the wanted row, else the arrow
+   * toward it.
+   * @param {string[]|null} lines - Recent raw pane lines.
+   * @returns {{text: string, nextKey: (choice: string) => {key: string, final: boolean}}|null}
+   */
+  function trustDialog(lines) {
+    const recent = (Array.isArray(lines) ? lines : []).map((l) => String(l || '').trim()).filter(Boolean).slice(-CLI_GATE_SCAN_LINES);
+    const askedAt = recent.findIndex((l) => CLI_GATE_TRUST.test(l));
+    const asked = askedAt === -1 ? null : recent[askedAt];
+    const yes = recent.findIndex((l) => TRUST_ACCEPT_ROW.test(l));
+    const no = recent.findIndex((l) => TRUST_REFUSE_ROW.test(l));
+    if (yes !== -1 && no !== -1 && Math.abs(yes - no) === 1) {
+      const onYes = Boolean(TRUST_ACCEPT_ROW.exec(recent[yes])[1]);
+      const onNo = Boolean(TRUST_REFUSE_ROW.exec(recent[no])[1]);
+      // Exactly one row carries the cursor in a live dialog; quoted text has none.
+      if (onYes === onNo) return null;
+      return {
+        text: asked || 'Do you trust this folder?',
+        nextKey(choice) {
+          const want = choice === 'y' ? yes : no;
+          const at = onYes ? yes : no;
+          return want === at ? { key: 'Enter', final: true } : { key: want > at ? 'Down' : 'Up', final: false };
+        }
+      };
+    }
+    if (!asked) return null;
+    const near = (l, i) => Math.abs(i - askedAt) <= CLI_GATE_CORROBORATION_SPAN;
+    const numbered = recent.find((l, i) => near(l, i) && CLI_GATE_SELECTOR.test(l));
+    if (numbered) {
+      const refuse = recent.map((l) => /^(?:[❯›>●]\s*)?(\d)\.\s+No\b/.exec(l)).find(Boolean);
+      return { text: asked, nextKey: (choice) => ({ key: choice === 'y' ? '1' : (refuse ? refuse[1] : 'Escape'), final: true }) };
+    }
+    if (recent.some((l) => /\bYes, proceed\b/.test(l)) && recent.some((l) => /\bNo, quit\b/.test(l))) {
+      return { text: asked, nextKey: (choice) => ({ key: choice === 'y' ? 'y' : 'n', final: true }) };
+    }
+    return null;
+  }
 
   /**
    * A CLI-level gate waiting on the operator (#3105): folder-trust, a
@@ -6715,6 +6800,10 @@
   function extractCliGates(lines, atRest) {
     if (atRest) return null;
     const list = Array.isArray(lines) ? lines : [];
+    const trust = trustDialog(list);
+    if (trust) {
+      return { kind: 'trust', text: trust.text, options: [{ key: 'y', label: 'Yes, trust this folder' }, { key: 'n', label: 'No, exit' }] };
+    }
     const recent = [];
     for (let i = list.length - 1; i >= 0 && recent.length < CLI_GATE_SCAN_LINES; i--) {
       const line = String(list[i] || '').trim();
@@ -6724,9 +6813,6 @@
       && Math.abs(j - i) <= CLI_GATE_CORROBORATION_SPAN && CLI_GATE_SELECTOR.test(other));
     for (let i = 0; i < recent.length; i++) {
       const line = recent[i];
-      if (CLI_GATE_TRUST.test(line) && corroborated(i)) {
-        return { kind: 'trust', text: line, options: [{ key: 'y', label: 'y' }, { key: 'n', label: 'n' }] };
-      }
       if (CLI_GATE_PERMISSION_YN_SUFFIX.test(line)
         || (CLI_GATE_PERMISSION_PHRASE.test(line) && corroborated(i))) {
         return {
@@ -6992,7 +7078,7 @@
   function cliGateMarkup(gate) {
     if (!gate) return '';
     const chips = (gate.options || []).map((o) => (
-      `<button type="button" class="v6-chat-gate-action" data-gate-key="${escapeHtml(o.key)}">${escapeHtml(o.label)}</button>`
+      `<button type="button" class="v6-chat-gate-action" data-gate-key="${escapeHtml(o.key)}"${gate.kind === 'trust' ? ' data-gate-kind="trust"' : ''}>${escapeHtml(o.label)}</button>`
     )).join('');
     return `<p class="v6-chat-gate-card"><span class="v6-chat-question-text">${escapeHtml(gate.text)}</span>
       <span class="v6-chat-gate-actions">${chips}<button type="button" class="v6-chat-gate-hood">🔧 Under the Hood</button>
@@ -7019,23 +7105,45 @@
   }
 
   /**
-   * One open decision request's card (#3781): its prompt, gate badge and
-   * deadline, and one button per declared choice — each button submits the
-   * exact choice text bound to this decision's own `promptDigest`, so an
-   * answer can never silently apply to a newer prompt reusing the same id.
+   * A decision's time as an operator reads one ("Dec 23, 3:10 PM"), in the
+   * browser's own timezone; the stored text when it is not a date.
+   * @param {string} iso
+   * @returns {string}
+   */
+  function decisionTime(iso) {
+    const at = new Date(iso);
+    if (Number.isNaN(at.getTime())) return String(iso);
+    return at.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  /** @param {object} decision @returns {string} The key an answer's state is held under: this prompt, not only its id. */
+  const decisionKey = (decision) => `${decision && decision.decisionId}\u0000${(decision && decision.promptDigest) || ''}`;
+
+  /**
+   * One open decision request's card (#3781, #3815): a row naming its kind
+   * and times, its prompt, then one button per declared choice on a row of
+   * their own. Each button submits the exact choice text bound to this
+   * decision's own `promptDigest`, so an answer can never silently apply to
+   * a newer prompt reusing the same id. While an answer is being sent every
+   * button is disabled and the chosen one reads "Submitting…"; a refused
+   * answer says why, on the card.
    * @param {object} decision - One {@link openHumanDecisions} entry.
+   * @param {{state: 'submitting'|'error', answer: string, message?: string}|null} [status]
    * @returns {string} HTML.
    */
-  function decisionCardMarkup(decision) {
+  function decisionCardMarkup(decision, status) {
+    const submitting = Boolean(status && status.state === 'submitting');
     const choices = (Array.isArray(decision.choices) ? decision.choices : []).map((c, i) => (
-      `<button type="button" id="v6DecisionChoice-${escapeHtml(decision.decisionId)}-${i}" class="v6-waiting-on-decision-choice" data-decision-id="${escapeHtml(decision.decisionId)}" data-decision-digest="${escapeHtml(decision.promptDigest || '')}" data-decision-answer="${escapeHtml(c)}">${escapeHtml(c)}</button>`
+      `<button type="button" id="v6DecisionChoice-${escapeHtml(decision.decisionId)}-${i}" class="v6-waiting-on-decision-choice" data-decision-id="${escapeHtml(decision.decisionId)}" data-decision-digest="${escapeHtml(decision.promptDigest || '')}" data-decision-answer="${escapeHtml(c)}"${submitting ? ' disabled' : ''}>${submitting && status.answer === c ? 'Submitting…' : escapeHtml(c)}</button>`
     )).join('');
-    return `<li class="v6-waiting-on-decision-item" data-decision-card="${escapeHtml(decision.decisionId)}">
-        ${decision.gate ? `<span class="v6-waiting-on-decision-gate">${escapeHtml(decision.gate)}</span>` : ''}
-        <span class="v6-chat-question-text">${escapeHtml(decision.prompt || '')}</span>
+    return `<li class="v6-waiting-on-decision-item" id="v6DecisionCard-${escapeHtml(decision.decisionId)}" tabindex="-1" data-decision-card="${escapeHtml(decision.decisionId)}"${submitting ? ' aria-busy="true"' : ''}>
+        <div class="v6-waiting-on-decision-meta">${decision.gate ? `<span class="v6-waiting-on-decision-gate">${escapeHtml(decision.gate)}</span>` : ''}
+        ${decision.createdAt ? `<span class="v6-waiting-on-decision-asked" title="Asked ${escapeHtml(decision.createdAt)}">Asked ${escapeHtml(decisionTime(decision.createdAt))}</span>` : ''}
         ${decision.isOverdue ? '<span class="v6-waiting-on-decision-overdue">Overdue</span>'
-          : (decision.deadlineAt ? `<span class="v6-waiting-on-decision-deadline">Due ${escapeHtml(decision.deadlineAt)}</span>` : '')}
-        <span class="v6-waiting-on-decision-choices">${choices}</span>
+          : (decision.deadlineAt ? `<span class="v6-waiting-on-decision-deadline" title="Due ${escapeHtml(decision.deadlineAt)}">Due ${escapeHtml(decisionTime(decision.deadlineAt))}</span>` : '')}</div>
+        <p class="v6-waiting-on-decision-prompt">${escapeHtml(decision.prompt || '')}</p>
+        <div class="v6-waiting-on-decision-choices">${choices}</div>
+        ${status && status.state === 'error' ? `<p class="v6-waiting-on-decision-error" role="alert">Not recorded: ${escapeHtml(status.message)}</p>` : ''}
       </li>`;
   }
 
@@ -7043,12 +7151,14 @@
    * The decision list alone (#3781) — shared between the full render and
    * the poll-time repaint, same reason {@link todoWrapMarkup} is shared.
    * @param {Array<object>} decisions
+   * @param {Object<string, object>|null} [statuses] - Answers under way or refused, by {@link decisionKey}.
    * @returns {string} HTML for inside `#v6ChatDecisionsWrap`.
    */
-  function decisionsWrapMarkup(decisions) {
+  function decisionsWrapMarkup(decisions, statuses) {
     if (!decisions.length) return '';
     return `<span class="v6-waiting-on-subhead">Decisions</span>
-        <ol id="v6ChatDecisions" class="v6-waiting-on-decision-list">${decisions.map(decisionCardMarkup).join('')}</ol>`;
+        <ol id="v6ChatDecisions" class="v6-waiting-on-decision-list">${decisions.map((d) => (
+          decisionCardMarkup(d, (statuses && statuses[decisionKey(d)]) || null))).join('')}</ol>`;
   }
 
   /**
@@ -7155,7 +7265,8 @@
       todo,
       ai: openQueuedPrompts(c.queuedPrompts, c.pending, events, liveTurns),
       fleet,
-      decision: openHumanDecisions(c.decisions)
+      decision: openHumanDecisions(c.decisions),
+      decisionStatus: c.decisionStatus || null
     };
   }
 
@@ -7310,7 +7421,7 @@
         ${chatQuestionMarkup(model.direct)}
         <span id="v6WaitingOnYouClearWrap">${youClearMarkup(model.direct.length)}</span>
         <div id="v6ChatTodoWrap" class="v6-waiting-on-todo">${todoWrapMarkup(model.todo)}</div>
-        <div id="v6ChatDecisionsWrap" class="v6-waiting-on-decisions">${decisionsWrapMarkup(model.decision)}</div>`;
+        <div id="v6ChatDecisionsWrap" class="v6-waiting-on-decisions">${decisionsWrapMarkup(model.decision, model.decisionStatus)}</div>`;
     const you = waitingOnSectionMarkup('you', `YOU (<span id="v6ChatWaitingOnYouCount">${youCount}</span>)`,
       folded.has('you'), youBody, 'you', youCount > 0, 'you');
     const aiBody = `<div id="v6ChatAiWrap">${aiWrapMarkup(model.ai)}</div>`;
@@ -8359,12 +8470,38 @@
   }
 
   /**
+   * Settings' folder-trust switches (#3741), one per project: whether
+   * TangleClaw answers the engine's "Do you trust this folder?" prompt at
+   * launch. The same `acceptFolderTrust` the Edit Session dialog holds.
+   * @param {Array<{id: *, name?: string, acceptFolderTrust?: boolean}>|null} projects
+   * @param {Object<string, {state: 'saving'|'saved'|'error', on: boolean, message?: string}>|null} [saves] -
+   *   Each project's last save, by id; a save under way shows the value being saved.
+   * @returns {string} HTML.
+   */
+  function folderTrustSettingsMarkup(projects, saves) {
+    const rows = listableProjects(projects).map((pr) => {
+      const save = (saves && saves[String(pr.id)]) || null;
+      const saving = Boolean(save && save.state === 'saving');
+      const on = saving ? save.on : pr.acceptFolderTrust === true;
+      const note = !save ? '' : save.state === 'error'
+        ? `<span class="v6-folder-trust-note is-error" role="alert">Not saved: ${escapeHtml(save.message)}</span>`
+        : `<span class="v6-folder-trust-note" role="status">${saving ? 'Saving…' : 'Saved'}</span>`;
+      return `<li class="v6-folder-trust-row"><label class="v6-folder-trust-label">
+          <input type="checkbox" id="v6FolderTrust-${escapeHtml(pr.id)}"${on ? ' checked' : ''}${saving ? ' aria-busy="true"' : ''}>
+          <span>${escapeHtml(pr.name || pr.id)}</span></label>${note}</li>`;
+    }).join('');
+    return `<h2 class="v6-detail-title" id="v6FolderTrustTitle">Project settings: folder trust</h2>
+      <p class="v6-folder-trust-hint">When this is on, TangleClaw answers the engine's "Do you trust this folder?" prompt for that project at launch. Turn it on only for a folder whose contents you trust.</p>
+      ${rows ? `<ul class="v6-folder-trust-list" aria-labelledby="v6FolderTrustTitle">${rows}</ul>` : '<p class="v6-detail-empty">No projects yet.</p>'}`;
+  }
+
+  /**
    * The Settings & Profiles view (v6.1.0, Car V61-W2-ROUTES): the three
    * operating profiles with their shared safety floor (#2992), the
    * settings catalog (#2995), the walkthroughs (#3000), and links into the
    * contextual-help and per-project recovery-console sub-views.
    * @param {{profiles?: object|null, catalog?: object|null, walkthroughs?: object|null,
-   *   projects?: Array<{id: *, name?: string}>,
+   *   projects?: Array<{id: *, name?: string, acceptFolderTrust?: boolean}>, folderTrust?: object|null,
    *   medusaHub?: {status: string, data?: object|null}|null}} view - `medusaHub` (#3610): see
    *   {@link medusaHubSettingsMarkup}.
    * @returns {string} HTML.
@@ -8384,7 +8521,7 @@
       ? `<dl class="v6-settings-catalog">${Object.keys(catalog).map((key) =>
         `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(catalog[key] && catalog[key].description)}</dd>`).join('')}</dl>`
       : '<p class="v6-detail-error" role="alert">Could not load the settings catalog.</p>';
-    const projects = Array.isArray(v.projects) ? v.projects : [];
+    const projects = listableProjects(v.projects);
     const recoveryHtml = projects.length
       ? `<ul class="v6-recovery-links">${projects.map((pr) => {
         const hash = routeHash({ view: 'settings', settingsPath: `recovery/${pr.id}` });
@@ -8397,6 +8534,7 @@
       <h2 class="v6-detail-title">Operating profiles</h2>
       ${profilesHtml}
       ${medusaHubSettingsMarkup(v.medusaHub)}
+      ${folderTrustSettingsMarkup(v.projects, v.folderTrust)}
       <h2 class="v6-detail-title">Settings</h2>
       ${catalogHtml}
       <h2 class="v6-detail-title">Walkthroughs</h2>
@@ -9229,6 +9367,18 @@
     const getShell = deps.getShell;
     const api = deps.api;
     const apiMutate = deps.apiMutate;
+    /**
+     * Say an outcome on the page's own toast (#3815, #3741): the one place it
+     * shows when the card or view it belongs to has gone.
+     * @param {string} text
+     * @param {'ok'|'warn'} kind
+     */
+    const notify = (text, kind) => {
+      const shell = getShell();
+      if (shell && typeof shell.notice === 'function') shell.notice(text, kind);
+    };
+    // #3741: projects whose folder-trust switch is being saved.
+    const folderTrustSaving = new Set();
     const prefs = makePrefs(deps.storage !== undefined ? deps.storage
       : defaultStorage(typeof window !== 'undefined' ? window : null));
     const startTimer = deps.setInterval || (typeof setInterval === 'function' ? setInterval : null);
@@ -9274,6 +9424,8 @@
     // #3610: the Settings view as last drawn (so the Medusa Hub readout can
     // repaint it), and a counter that lets only the newest Hub read paint.
     let settingsView = null;
+    // #3741: the route generation Settings was last drawn under; it is still on screen only while that is current.
+    let settingsSeq = null;
     let medusaHubReadSeq = 0;
     // #3407: lives for this controller's whole lifetime, not per-route --
     // tracked here (not the shell) since the shell has no idea what a poll
@@ -10086,7 +10238,8 @@
       if (mine !== seq) return;
       chat.peek = peekView(peekEarly);
       chat.live = liveView(peekEarly, project, events && events.events);
-      chat.decisions = decisionsEarly && Array.isArray(decisionsEarly.requests) ? decisionsEarly.requests : [];
+      chat.decisions = unansweredDecisions(decisionsEarly && Array.isArray(decisionsEarly.requests) ? decisionsEarly.requests : []);
+      chat.decisionStatus = decisionStatus;
       chat.lastSent = lastSentFor(project);
       releaseThumbs(String(project.id));
       chat.thumbs = thumbsFor(project, events && events.events, chat.live);
@@ -10180,7 +10333,7 @@
             // the composer-rebuilding path `showChat`/`setDetail` use.
             const clearSendWarning = Boolean(current.view.chat.send && current.view.chat.send.autoClearOnPoll);
             const nextSend = clearSendWarning ? null : current.view.chat.send;
-            const decisions = nextDecisions && Array.isArray(nextDecisions.requests) ? nextDecisions.requests : current.view.chat.decisions;
+            const decisions = nextDecisions && Array.isArray(nextDecisions.requests) ? unansweredDecisions(nextDecisions.requests) : current.view.chat.decisions;
             current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, send: nextSend, decisions }) });
             const sh = getShell();
             if (sh && typeof sh.setLive === 'function') sh.setLive({ peek: next, live: nextLive, medusa: nextMedusa, lastSent, thumbs, statusBusy, statusAtRest, clearSendWarning, decisions });
@@ -10403,15 +10556,48 @@
       await refreshChatControl(project, { notice: 'Hold released.' });
     }
 
+    // #3815: answers under way or refused, by decisionKey, and the prompts
+    // the server has recorded an answer to. Held here rather than on the
+    // chat, so a poll or a reload of the same chat keeps showing them.
+    let decisionStatus = null;
+    const recordedDecisions = new Set();
+
+    /**
+     * Leave out prompts already answered here: a list read before the answer
+     * landed must not bring its card back.
+     * @param {Array<object>} requests
+     * @returns {Array<object>}
+     */
+    function unansweredDecisions(requests) {
+      return requests.filter((r) => !recordedDecisions.has(decisionKey(r)));
+    }
+
+    /**
+     * Show an answer's state on its card.
+     * @param {string} key - {@link decisionKey}.
+     * @param {{state: string, answer: string, message?: string}|null} status - null clears it.
+     * @param {Array<object>} [decisions] - The list to show, when it changed too.
+     */
+    function showDecisionStatus(key, status, decisions) {
+      const next = Object.assign({}, decisionStatus);
+      if (status) next[key] = status; else delete next[key];
+      decisionStatus = next;
+      if (!current || !current.view) return;
+      const change = decisions ? { decisionStatus, decisions } : { decisionStatus };
+      current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, change) });
+      const shell = getShell();
+      if (shell && typeof shell.setLive === 'function') shell.setLive(change);
+    }
+
     /**
      * Answer one open decision request (#3781): the Operator's choice,
      * bound to the exact prompt it was asked against via `promptDigest` —
      * the server refuses a stale digest (`DECISION_PROMPT_MISMATCH`)
      * rather than silently applying the answer to a prompt that changed
-     * since this card was drawn. Always refetches this project's own
-     * decisions afterward, win or lose: a refusal leaves the real,
-     * unanswered row in that list, so the card simply stays (the honest
-     * outcome) rather than needing its own separate error surface.
+     * since this card was drawn. Never silent (#3815): the card says the
+     * answer is being sent, then either leaves with a "Decision recorded"
+     * message or stays and says why not. The project's own decisions are
+     * read again either way, so the list is the server's.
      * @param {string} decisionId
      * @param {string} answer
      * @param {string} digest
@@ -10421,29 +10607,38 @@
       if (!current || !current.project) return;
       const project = current.project;
       const name = encodeURIComponent(project.name);
-      let headers;
+      const key = decisionKey({ decisionId, promptDigest: digest });
+      if (decisionStatus && decisionStatus[key] && decisionStatus[key].state === 'submitting') return;
+      showDecisionStatus(key, { state: 'submitting', answer });
+      let recorded = null;
+      let why = null;
       try {
-        headers = await operatorHeaders();
-      } catch (err) { // prawduct:allow prawduct/broad-except -- a proof that cannot be made still falls through to the refetch below, which leaves the real (unanswered) row showing
-        headers = null;
-      }
-      if (headers) {
-        await api(`/api/decisions/${encodeURIComponent(decisionId)}/answer`, {
+        const headers = await operatorHeaders();
+        recorded = await api(`/api/decisions/${encodeURIComponent(decisionId)}/answer`, {
           method: 'POST', headers, body: JSON.stringify({ answer, expectedPromptDigest: digest })
         });
+        if (!recorded) why = api.lastError || 'the server refused it';
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a proof that cannot be made or a failed request is shown on the card as the reason, never an unhandled rejection
+        why = (err && err.message) || 'the answer could not be sent';
       }
+      if (recorded) {
+        recordedDecisions.add(key);
+        notify(`Decision recorded: ${answer}`, 'ok');
+      }
+      const onProject = () => Boolean(current && current.project && String(current.project.id) === String(project.id));
+      const listNow = () => (current.view && current.view.chat && current.view.chat.decisions) || [];
+      if (!recorded && !onProject()) notify(`Decision for ${project.name} was not recorded: ${why}`, 'warn');
+      showDecisionStatus(key, recorded ? null : { state: 'error', answer, message: why },
+        onProject() ? unansweredDecisions(listNow()) : undefined);
       const fresh = await api(`/api/sessions/${name}/decisions`);
-      if (!current || !current.project || String(current.project.id) !== String(project.id)) return;
-      // #3793 R1 (PRR-B): a null/malformed/failed refetch here must preserve
+      // #3793: a null/malformed/failed refetch here must preserve
       // the last trustworthy list, same as the ordinary poll tick's own
       // `nextDecisions && Array.isArray(...) ? ... : current.view.chat.decisions`
       // — collapsing to `[]` on a transient failure silently hid every
       // still-open decision, not just the one just answered.
-      const priorDecisions = (current.view && current.view.chat && current.view.chat.decisions) || [];
-      const decisions = fresh && Array.isArray(fresh.requests) ? fresh.requests : priorDecisions;
-      current.view = current.view
-        ? Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { decisions }) })
-        : current.view;
+      if (!onProject() || !current.view || !fresh || !Array.isArray(fresh.requests)) return;
+      const decisions = unansweredDecisions(fresh.requests);
+      current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { decisions }) });
       const shell = getShell();
       if (shell && typeof shell.setLive === 'function') shell.setLive({ decisions });
     }
@@ -10821,6 +11016,7 @@
       ]);
       if (mine !== seq) return;
       settingsView = { profiles, catalog, walkthroughs, projects: projects || [], medusaHub: { status: 'loading' } };
+      settingsSeq = mine;
       shell.setDetail({ kind: 'settings', view: settingsView });
       // #3610: the Hub's status is read AFTER the page shows, so a slow or
       // offline Medusa never holds Settings up.
@@ -10844,6 +11040,38 @@
       settingsView = Object.assign({}, settingsView, { medusaHub: { status: 'ready', data: data || null } });
       const sh = getShell();
       if (sh) sh.setDetail({ kind: 'settings', view: settingsView });
+    }
+
+    /**
+     * Save one project's folder-trust switch (#3741) and show the outcome
+     * beside it. A switch flipped again while its save is under way is
+     * redrawn at the value being saved. A refusal puts the switch back, and
+     * is still announced if the operator has left Settings by then.
+     * @param {*} projectId
+     * @param {boolean} on
+     * @returns {Promise<void>}
+     */
+    async function setFolderTrust(projectId, on) {
+      const id = String(projectId);
+      const project = (projects || []).find((p) => p && String(p.id) === id);
+      if (!project) return;
+      const onSettings = () => Boolean(settingsView) && settingsSeq === seq;
+      const show = (save) => {
+        if (!onSettings()) return;
+        const folderTrust = Object.assign({}, settingsView.folderTrust, save ? { [id]: save } : {});
+        settingsView = Object.assign({}, settingsView, { projects: projects || [], folderTrust });
+        const sh = getShell();
+        if (sh) sh.setDetail({ kind: 'settings', view: settingsView });
+      };
+      if (folderTrustSaving.has(id)) { show(null); return; }
+      folderTrustSaving.add(id);
+      show({ state: 'saving', on });
+      const saved = await apiMutate(`/api/projects/${encodeURIComponent(project.name)}`, 'PATCH', { acceptFolderTrust: on });
+      const why = saved ? '' : (api.lastError || 'the server refused it');
+      folderTrustSaving.delete(id);
+      if (saved) projects = (projects || []).map((p) => (p && String(p.id) === id ? Object.assign({}, p, { acceptFolderTrust: on }) : p));
+      else if (!onSettings()) notify(`Folder trust for ${project.name} was not saved: ${why}`, 'warn');
+      show(saved ? { state: 'saved', on } : { state: 'error', on: !on, message: why });
     }
 
     /** The Settings view's Refresh (#3610): show "Refreshing…", then a forced fresh read. */
@@ -11639,6 +11867,7 @@
           });
         }
         if (typeof shell.setMedusaHubRefresher === 'function') shell.setMedusaHubRefresher(refreshMedusaHub);
+        if (typeof shell.setFolderTrustSetter === 'function') shell.setFolderTrustSetter(setFolderTrust);
         if (typeof shell.setMemberLifecycleActions === 'function') {
           shell.setMemberLifecycleActions({
             start: startMemberSession, wrap: wrapMember, wrapAndRelaunch: wrapAndRelaunchMember, kill: killMember, killAndRelaunch: killAndRelaunchMember
@@ -13136,6 +13365,8 @@
     let sidebarCollapsed = prefs.get('tc_v6_sidebar_collapsed', false, isBoolean);
     // #3133: drag-resizable width, independent of collapse (which still wins
     // when both apply — see applySidebarWidthStyle).
+    // #3834: the chat header's last measured room in the top bar (rememberChatHeaderBox).
+    let chatHeaderBox = prefs.get('tc_v6_chat_header_box', null, (v) => Boolean(v) && isFiniteNumber(v.at) && isFiniteNumber(v.height) && isFiniteNumber(v.width));
     let sidebarWidth = clampSidebarWidth(prefs.get('tc_v6_sidebar_width', V6_SIDEBAR_DEFAULT_WIDTH, isFiniteNumber));
     let collapsedNodes = new Set(prefs.get('tc_v6_collapsed_nodes', [], isStringArray));
     // #3414 Part 2: the same cached snapshot seeds projectRows too, built
@@ -13194,6 +13425,10 @@
     let hoodTerminal = null;
     // #3610: the live controller's Medusa Hub refresher (setMedusaHubRefresher).
     let medusaHubRefresher = null;
+    // #3741: the live controller's folder-trust setter (setFolderTrustSetter).
+    let folderTrustSetter = null;
+    // #3741: one trust answer at a time, so a second click never sends a second set of keys.
+    let trustAnswering = false;
     // #3082: which switchboard-triggered replies the chat shows, kept
     // across visits. #3361: VERBOSITY_DEFAULT first, then the stored
     // value on top — a pre-#3361 stored object has no `thoughts` key at
@@ -14921,12 +15156,12 @@
      * leaves the gate card showing, still waiting.
      * @param {string} name - The chat target's project name.
      * @param {string} key - The gate option's key.
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} Whether the server accepted the key.
      */
     async function sendGateKey(name, key) {
       const fetchImpl = typeof options.fetch === 'function' ? options.fetch
         : (typeof fetch === 'function' ? fetch : null);
-      if (!fetchImpl) return;
+      if (!fetchImpl) return false;
       let headers = { 'Content-Type': 'application/json' };
       try {
         if (typeof global.tcOperatorProofHeaders === 'function') {
@@ -14937,11 +15172,66 @@
         }
         const csrf = typeof global.tcCsrfToken === 'function' ? global.tcCsrfToken() : null;
         if (csrf) headers['X-CSRF-Token'] = csrf;
-        await fetchImpl(`/api/sessions/${encodeURIComponent(name)}/command`, {
+        const res = await fetchImpl(`/api/sessions/${encodeURIComponent(name)}/command`, {
           method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ rawKey: key })
         });
+        return Boolean(res && res.ok);
       } catch (err) { // prawduct:allow prawduct/broad-except -- a gate answer that fails to send leaves the gate card up, still waiting on the operator
         if (typeof console !== 'undefined' && console.warn) console.warn('CLI gate answer not sent:', (err && err.message) || err);
+        return false;
+      }
+    }
+
+    /**
+     * Hand the page an outcome to show on its toast (#3815, #3741).
+     * @param {string} text
+     * @param {'ok'|'warn'} kind
+     */
+    function showNotice(text, kind) {
+      if (typeof options.onNotice === 'function') options.onNotice(text, kind);
+    }
+
+    /**
+     * Answer an engine's folder-trust dialog (#3741): read the pane, send
+     * the one key {@link trustDialog} says is next, and read again until the
+     * confirming key has gone. The pane is re-read before every key because
+     * Enter confirms whatever row the cursor is on, and on Claude Code that
+     * row starts as "No, exit": an Enter sent after a Down that never landed
+     * would end the session. A refused key or a dialog that has gone stops
+     * it there, and the operator is told.
+     * @param {string} name - The chat target's project name.
+     * @param {string} choice - `y` to trust the folder, `n` to refuse.
+     * @returns {Promise<void>}
+     */
+    async function answerTrustGate(name, choice) {
+      if (trustAnswering) return;
+      const fetchImpl = typeof options.fetch === 'function' ? options.fetch
+        : (typeof fetch === 'function' ? fetch : null);
+      const tell = (text) => showNotice(text, 'warn');
+      if (!fetchImpl) return;
+      trustAnswering = true;
+      try {
+        for (let step = 0; step < TRUST_ANSWER_MAX_KEYS; step++) {
+          if (step > 0) await new Promise((done) => { setTimeout(done, TRUST_ANSWER_KEY_GAP_MS); });
+          const res = await fetchImpl(`/api/sessions/${encodeURIComponent(name)}/peek?lines=40`, { credentials: 'same-origin' });
+          const body = res && res.ok ? await res.json() : null;
+          const dialog = trustDialog(body && body.lines);
+          if (!dialog) {
+            tell(`Trust answer not sent to ${name}: the trust prompt is no longer showing.`);
+            return;
+          }
+          const next = dialog.nextKey(choice);
+          if (!(await sendGateKey(name, next.key))) {
+            tell(`Trust answer not sent to ${name}: the server refused the key. Answer it in the session's own pane.`);
+            return;
+          }
+          if (next.final) return;
+        }
+        tell(`Trust answer not confirmed for ${name}: the prompt did not move. Answer it in the session's own pane.`);
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a pane that cannot be read stops the answer with its reason, never an unhandled rejection
+        tell(`Trust answer not sent to ${name}: ${(err && err.message) || 'the session could not be read'}.`);
+      } finally {
+        trustAnswering = false;
       }
     }
 
@@ -15544,6 +15834,13 @@
       // #3610: the Settings view's Medusa Hub Refresh.
       const medusaHubRefresh = doc.getElementById('v6SettingsMedusaHubRefresh');
       if (medusaHubRefresh) medusaHubRefresh.addEventListener('click', () => { if (medusaHubRefresher) medusaHubRefresher(); });
+      // #3741: the Settings view's folder-trust switches.
+      if (detail && detail.kind === 'settings' && detail.view) {
+        listableProjects(detail.view.projects).forEach((pr) => {
+          const box = doc.getElementById(`v6FolderTrust-${pr.id}`);
+          if (box) box.addEventListener('change', () => { if (folderTrustSetter) folderTrustSetter(pr.id, Boolean(box.checked)); });
+        });
+      }
       const peek = doc.getElementById('v6ChatPeek');
       if (peek) {
         // #3135: double-click activates it (the ✎-style "click to edit" a
@@ -15807,6 +16104,39 @@
       return true;
     }
 
+    /** The answer states {@link paintDecisions} last drew. */
+    let paintedDecisionStatus = null;
+
+    /**
+     * Repaint the decision cards (#3815). An ordinary poll leaves them alone
+     * while the operator has text selected in them ({@link paintIfChanged}),
+     * but the outcome of a click is always drawn. The clicked button is
+     * replaced by this, so focus goes to the same button, or to the card
+     * while its buttons are disabled.
+     * @param {string} html
+     * @param {object|null} status - `chat.decisionStatus`.
+     */
+    function paintDecisions(html, status) {
+      const wrap = doc.getElementById('v6ChatDecisionsWrap');
+      if (!wrap) return;
+      const answered = status !== paintedDecisionStatus;
+      paintedDecisionStatus = status;
+      const active = doc.activeElement;
+      const focusId = active && active.id && /^v6Decision(?:Choice|Card)-/.test(active.id) ? active.id : null;
+      // Compared with what was drawn, not with innerHTML, which the browser
+      // rewrites: a redraw of the same cards between a press and its release
+      // would lose the click.
+      if (wrap.v6DrawnHtml === html) return;
+      if (answered) wrap.innerHTML = html;
+      else if (!paintIfChanged(wrap, html) && wrap.innerHTML !== html) return;
+      wrap.v6DrawnHtml = html;
+      if (!focusId) return;
+      const same = doc.getElementById(focusId);
+      const next = same && !same.disabled ? same
+        : doc.getElementById(focusId.replace(/^v6DecisionChoice-(.*)-\d+$/, 'v6DecisionCard-$1')) || doc.getElementById('v6ChatInput');
+      if (next && typeof next.focus === 'function') next.focus({ preventScroll: true });
+    }
+
     /**
      * Keep the CLI-gate/multi-choice card, the Your ToDo list, the AI
      * queue, and the YOU category's own count fresh on every poll (#3105)
@@ -15851,7 +16181,7 @@
       paintIfChanged(doc.getElementById('v6WaitingOnYouClearWrap'), youClearMarkup(model.direct.length));
       setSectionClass('you', waitingOnYouCount(model) > 0);
       paintIfChanged(doc.getElementById('v6ChatTodoWrap'), todoWrapMarkup(model.todo));
-      paintIfChanged(doc.getElementById('v6ChatDecisionsWrap'), decisionsWrapMarkup(model.decision));
+      paintDecisions(decisionsWrapMarkup(model.decision, model.decisionStatus), chat.decisionStatus || null);
       paintIfChanged(doc.getElementById('v6ChatAiWrap'), aiWrapMarkup(model.ai));
       setSectionClass('ai', model.ai.length > 0);
       paintIfChanged(doc.getElementById('v6ChatWaitingOnFleet'), fleetSectionsMarkup(model.fleet, folded));
@@ -15913,7 +16243,9 @@
           const key = btn.getAttribute('data-gate-key');
           const project = detail && detail.kind === 'conversation' && detail.view ? detail.view.project : null;
           const name = project ? String(project.name || '') : '';
-          if (key && name) sendGateKey(name, key);
+          if (!key || !name) return;
+          if (btn.getAttribute('data-gate-kind') === 'trust') answerTrustGate(name, key);
+          else sendGateKey(name, key);
         });
       });
       each('.v6-chat-gate-hood', (btn) => btn.addEventListener('click', openHood));
@@ -16787,9 +17119,9 @@
 
     /**
      * What a full re-render would otherwise lose: the sidebar's scroll
-     * position, and which shell control had focus (with its caret), since
-     * replacing `innerHTML` replaces every element.
-     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, inputScrollTop: number|null}}
+     * position, the Settings page's, and which shell control had focus (with
+     * its caret), since replacing `innerHTML` replaces every element.
+     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null}}
      */
     function captureViewState() {
       const sidebar = doc.getElementById('v6ShellSidebar');
@@ -16800,8 +17132,13 @@
       const streamEl = doc.getElementById('v6ChatStream');
       const peekEl = doc.getElementById('v6ChatPeek');
       const inputEl = doc.getElementById('v6ChatInput');
+      // #3741: a folder-trust save redraws Settings. Back at the top, a phone
+      // would show neither the switch nor the reason it was not saved.
+      const settingsScroll = doc.getElementById('v6FolderTrustTitle')
+        ? Object.fromEntries(['v6ShellMain', 'v6ShellDetail'].map((id) => [id, (doc.getElementById(id) || {}).scrollTop || 0]))
+        : null;
       return {
-        scrollTop: (sidebar && sidebar.scrollTop) || 0, focusId, selection,
+        scrollTop: (sidebar && sidebar.scrollTop) || 0, focusId, selection, settingsScroll,
         // #3191: the exact position, not just an at-bottom boolean — a
         // pane the operator genuinely scrolled away from returns to where
         // they left it across a full render, instead of only ever
@@ -16820,6 +17157,12 @@
     function restoreViewState(saved) {
       const sidebar = doc.getElementById('v6ShellSidebar');
       if (sidebar && saved.scrollTop) sidebar.scrollTop = saved.scrollTop;
+      if (saved.settingsScroll && doc.getElementById('v6FolderTrustTitle')) {
+        Object.entries(saved.settingsScroll).forEach(([id, top]) => {
+          const el = doc.getElementById(id);
+          if (el) el.scrollTop = top;
+        });
+      }
       // A chat opens at its newest line (#3052); after that it follows new
       // lines only while the operator is reading the bottom. #3113: latch
       // scrolledChatKey only once the stream exists AND has something
@@ -16881,6 +17224,41 @@
       }
     }
 
+    /**
+     * Note the room the chat's header takes in the top bar (#3834), for
+     * {@link heldChatHeaderMarkup}: its height, and its natural width, which
+     * is what decides where the bar's rows break. Kept with the window width
+     * it was measured at, because it wraps differently at another.
+     * @param {Element} header - The chat header docked in the bar.
+     */
+    function rememberChatHeaderBox(header) {
+      const height = Number(header.offsetHeight) || 0;
+      // Read first: the wide measurement below makes a phone browser report a wider window.
+      const at = win && win.innerWidth;
+      if (!height || !at || !header.style || (header.classList && header.classList.contains('is-held'))) return;
+      header.style.flex = '0 0 auto';
+      header.style.width = 'max-content';
+      const box = { at, height, width: Number(header.offsetWidth) || 0 };
+      if (chatHeaderBox && chatHeaderBox.at === box.at && chatHeaderBox.height === box.height && chatHeaderBox.width === box.width) return;
+      chatHeaderBox = box;
+      prefs.set('tc_v6_chat_header_box', box);
+    }
+
+    /**
+     * An empty stand-in for the chat's header while a chat loads (#3834). It
+     * docks in the top bar like the real one and takes the same room, so the
+     * sidebar below does not jump up and back down under a click. It is
+     * empty rather than the last chat's header, whose buttons would act on a
+     * chat no longer shown.
+     * @returns {string} HTML, '' unless a chat is loading and a header has been measured at this width.
+     */
+    function heldChatHeaderMarkup() {
+      // Settings has a loading view too, and no chat header to wait for.
+      if (!detail || detail.kind !== 'loading' || !currentRoute || currentRoute.view === 'settings') return '';
+      if (!chatHeaderBox || !win || chatHeaderBox.at !== win.innerWidth) return '';
+      return `<div class="v6-chat-header is-held" aria-hidden="true" style="height:${chatHeaderBox.height}px;width:${chatHeaderBox.width}px"></div>`;
+    }
+
     function render() {
       const previousRoute = currentRoute;
       currentRoute = parseRoute(readHash());
@@ -16893,7 +17271,11 @@
       returnDashStats(doc);
       const bar = typeof doc.querySelector === 'function' ? doc.querySelector('.dash-bar') : null;
       const oldHeader = bar && typeof bar.querySelector === 'function' ? bar.querySelector('.v6-chat-header') : null;
-      if (oldHeader) oldHeader.remove();
+      if (oldHeader) {
+        // Measured only as a chat leaves the screen; it is about to be removed.
+        if (!detail || detail.kind !== 'conversation') rememberChatHeaderBox(oldHeader);
+        oldHeader.remove();
+      }
       // #3117 (PRR-A R1 C1): the drawer toggle is docked into .dash-bar the
       // same way the chat header is — it needs the same "take it out before
       // the redraw" step, or the fresh one `root.innerHTML` is about to draw
@@ -17067,7 +17449,7 @@
               data-action="toggle-sidebar-drawer" aria-controls="v6ShellSidebar" aria-expanded="false">» Show Fleet</button>` : ''}
             <h1 class="v6-shell-title">${escapeHtml(title)}</h1>
           </div>
-          <div id="v6ShellDetail" role="tabpanel" aria-labelledby="v6WorkspaceMode-chat"${shown.detail ? '' : ' hidden'}>${detailMarkup(detail, {
+          <div id="v6ShellDetail" role="tabpanel" aria-labelledby="v6WorkspaceMode-chat"${shown.detail ? '' : ' hidden'}>${heldChatHeaderMarkup()}${detailMarkup(detail, {
             draft: chatDrafts.get(chatTargetKey()) || '', hoodOpen: chatHoodOpen, hoodFullScreen, hoodInteractive, streamPinned,
             fleetArmed: fleetArmedKey != null && fleetArmedKey === chatTargetKey(),
             rename: renameOpenKey != null && renameOpenKey === chatTargetKey()
@@ -17147,16 +17529,14 @@
     }
 
     /**
-     * Apply the sidebar's current width as an inline override of
-     * `.v6-shell-root`'s own `grid-template-columns` (#3133) — an inline
-     * style always wins over the stylesheet's class rule, which is exactly
-     * why this clears it to `''` while collapsed instead of also setting
-     * `0 1fr` itself: clearing lets the existing `.v6-shell-root--sidebar-
-     * collapsed` rule (that inline style would otherwise always shadow)
-     * keep doing the collapsing.
+     * Give the stylesheet the operator's sidebar width (#3133), as a custom
+     * property that `.v6-shell-root`'s own `grid-template-columns` reads. The
+     * columns themselves are never written inline: an inline value beats
+     * every class rule, so it kept the desktop's two columns on a phone
+     * (#3834) where the stylesheet asks for one.
      */
     function applySidebarWidthStyle() {
-      if (root && root.style) root.style.setProperty('grid-template-columns', sidebarCollapsed ? '' : `${sidebarWidth}px 1fr`);
+      if (root && root.style) root.style.setProperty('--v6-sidebar-width', `${sidebarWidth}px`);
     }
 
     /**
@@ -17175,10 +17555,10 @@
       render();
     }
 
-    /** @returns {string[]} Every engine id a known project runs, sorted, for the engine select. */
+    /** @returns {string[]} Every engine id a listed project runs, sorted, for the engine select. */
     function engineIds() {
       const ids = new Set();
-      projectRows.forEach((row) => { if (row && row.engine && row.engine.id) ids.add(String(row.engine.id)); });
+      listableProjects([...projectRows.values()]).forEach((row) => { if (row && row.engine && row.engine.id) ids.add(String(row.engine.id)); });
       return [...ids].sort();
     }
 
@@ -17592,6 +17972,7 @@
         // answer submission mid-poll, say) must not wipe the list a more
         // recent fetch already placed here.
         const decisions = update && 'decisions' in update ? update.decisions : (detail.view.chat && detail.view.chat.decisions);
+        const decisionStatus = update && 'decisionStatus' in update ? update.decisionStatus : (detail.view.chat && detail.view.chat.decisionStatus);
         // #3360: the one narrow, explicit exception to this method's own
         // "never the composer" rule — a recordUserEvent-failure warning
         // marked `autoClearOnPoll` clears itself once a poll succeeds,
@@ -17601,7 +17982,7 @@
         const priorSend = detail.view.chat && detail.view.chat.send;
         const send = update && update.clearSendWarning ? null : priorSend;
         detail = Object.assign({}, detail, {
-          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, statusAtRest, send, decisions }) })
+          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, statusAtRest, send, decisions, decisionStatus }) })
         });
         if (update && update.clearSendWarning) {
           const statusEl = doc.getElementById('v6ChatStatus');
@@ -17929,6 +18310,10 @@
        * @param {function(): void} fn
        */
       setMedusaHubRefresher(fn) { medusaHubRefresher = typeof fn === 'function' ? fn : null; },
+      /** Show an outcome on the page's toast, `(text, 'ok'|'warn')` (#3815, #3741). */
+      notice(text, kind) { showNotice(text, kind); },
+      /** The live controller's folder-trust setter, `(projectId, on)` (#3741). */
+      setFolderTrustSetter(fn) { folderTrustSetter = typeof fn === 'function' ? fn : null; },
       /**
        * Keep a data mode's panel content (#3086), and paint it when that mode
        * is the one shown; a mode the operator has left keeps it for next time.
@@ -18014,9 +18399,11 @@
   global.tcV6ModelAttestationMarkup = modelAttestationMarkup;
   global.tcV6WatermarkFooterMarkup = watermarkFooterMarkup;
   global.tcV6SynthesizeTreeFromProjects = synthesizeTreeFromProjects;
+  global.tcListableProjects = listableProjects;
   global.tcV6FleetPlanMarkup = fleetPlanMarkup;
   global.tcV6ConversationViewMarkup = conversationViewMarkup;
   global.tcV6SettingsViewMarkup = settingsViewMarkup;
+  global.tcV6TrustDialog = trustDialog;
   global.tcV6MedusaHubSettingsMarkup = medusaHubSettingsMarkup;
   global.tcV6WalkthroughsMarkup = walkthroughsMarkup;
   global.tcV6RecoveryConsoleMarkup = recoveryConsoleMarkup;

@@ -147,3 +147,79 @@ describe('#3807: the fleet route (view=fleet, its own ?tab=<x>) survives async d
       'the mode chip now names the Fleet directly, making the delegate relationship unambiguous at a glance');
   });
 });
+
+describe('the top bar keeps the chat header\'s room while the next chat loads (#3834)', () => {
+  /**
+   * A mounted shell whose document has a dashboard bar holding `header`.
+   * @param {object} header - The docked chat header.
+   * @param {number} [innerWidth]
+   * @returns {object}
+   */
+  function mountWithBar(header, innerWidth = 1280) {
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const win = Object.assign(makeFakeWindow('#/projects/12'), { innerWidth });
+    const slot = { header };
+    const bar = { querySelector: (sel) => (sel === '.v6-chat-header' ? slot.header : null) };
+    doc.querySelector = (sel) => (sel === '.dash-bar' ? bar : null);
+    const data = {};
+    const storage = { data, getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); } };
+    const shell = G.tcCreateV6Shell(doc, { root, window: win, storage });
+    return { shell, root, win, slot, storage };
+  }
+  const header = () => ({ offsetHeight: 94, offsetWidth: 1330, style: {}, removed: false, remove() { this.removed = true; } });
+
+  it('draws an empty header of the last one\'s size, holding none of its buttons', () => {
+    const h = header();
+    const m = mountWithBar(h);
+    h.removed = false;
+    m.shell.setDetail({ kind: 'loading', label: 'Loading chat' });
+    assert.equal(h.removed, true, 'the last chat\'s own header is gone, so nothing on it can be pressed');
+    assert.match(m.root.innerHTML, /<div class="v6-chat-header is-held" aria-hidden="true" style="height:94px;width:1330px"><\/div>/);
+  });
+
+  it('holds nothing once the window is another width, nor for the Settings loading view', () => {
+    const m = mountWithBar(header());
+    m.shell.setDetail({ kind: 'loading', label: 'Loading chat' });
+    m.slot.header = null;
+    m.win.innerWidth = 900;
+    m.shell.setDetail({ kind: 'loading', label: 'Loading chat' });
+    assert.doesNotMatch(m.root.innerHTML, /is-held/);
+    m.win.innerWidth = 1280;
+    m.win.location.hash = '#/settings';
+    m.shell.setDetail({ kind: 'loading', label: 'Loading settings' });
+    assert.doesNotMatch(m.root.innerHTML, /is-held/);
+  });
+});
+
+describe('Admin Fleet utility seats stay out of the shell\'s lists but still open directly (#3545)', () => {
+  const G = loadV6Shell();
+  const rows = [
+    { id: 11, name: 'TC-Lane-A', engine: { id: 'claude' }, tags: [] },
+    { id: 5, name: 'Admin-Notes', engine: { id: 'claude' }, tags: [] },
+    { id: 91, name: 'Admin-Claude', engine: { id: 'claude' }, tags: ['admin-fleet-utility-seat'] },
+    { id: 92, name: 'Admin-Codex', engine: { id: 'codex' }, tags: ['admin-fleet-utility-seat'] }
+  ];
+
+  it('the sidebar tree, which the Convert and Fleet Spec pickers list from, has the ordinary Admin-* project and no seat', () => {
+    const tree = G.tcV6SynthesizeTreeFromProjects(rows);
+    const text = JSON.stringify(tree);
+    assert.match(text, /Admin-Notes/);
+    assert.doesNotMatch(text, /Admin-Claude|Admin-Codex/);
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const shell = G.tcCreateV6Shell(doc, { root, window: makeFakeWindow('#/overview?tab=wizard'), storage: null });
+    shell.setTree(tree);
+    assert.doesNotMatch(root.innerHTML, /Admin-Claude|Admin-Codex/);
+  });
+
+  it('a direct link to a seat still resolves to it', () => {
+    const got = G.tcV6ResolveRouteProject({ view: 'conversation', resourceId: '91' }, rows, {}, []);
+    assert.equal(got && got.name, 'Admin-Claude');
+  });
+});
