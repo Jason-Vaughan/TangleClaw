@@ -234,6 +234,21 @@ describe('signed-in operator routes: the reviewed list is the route table (#2378
     }
   });
 
+  it('keeps the release-qualification receipt write launch-bound, never operator-listed (#3831, charter R7)', () => {
+    // A reviewer's verdict comes from that reviewer's own verified launch:
+    // the route is mutating, carries no signedInOperator mark (an operator's
+    // shape must not be able to author a receipt), and sits on no guard
+    // exception list, so the launch-binding guard judges every caller.
+    const listed = 'POST /api/release-qualification-receipts';
+    const r = MUTATING.find((x) => key(x) === listed);
+    assert.ok(r, `${listed} is not a registered mutating route`);
+    assert.ok(!r.options.signedInOperator, `${listed} must not be an operator-listed route`);
+    assert.ok(!SIGNED_IN_OPERATOR.includes(listed), `${listed} must not be in the reviewed operator list`);
+    const skipping = new Set([...Object.keys(guard.EXCEPTIONS), ...guard.SERVICE_TOKEN_ROUTES, ...guard.ENDED_LAUNCH_ROUTES]);
+    assert.ok(!skipping.has(listed), `${listed} must not sit on a guard exception list`);
+    assert.equal(guard.exceptionFor(r.method, r.pattern, r.options), null, `${listed} must carry no route-option exception`);
+  });
+
   it('keeps the branch-level route registered, mutating and unmarked', () => {
     for (const listed of SIGNED_IN_OPERATOR_BRANCH) {
       const r = MUTATING.find((x) => key(x) === listed);
