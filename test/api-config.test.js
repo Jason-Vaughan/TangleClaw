@@ -78,30 +78,58 @@ function request(server, method, urlPath, body, as) {
 describe('API endpoints', () => {
   let tmpDir;
   let server;
-  let liveMasterFingerprint;
+  let realTangleclawHome;
+  let realMasterWrites;
+  let restoreFsGuards;
 
-  /** Snapshot of the OPERATOR's real master home — the one thing in this file
-   *  that `store._setBasePath(tmpDir)` does NOT redirect. `masterHome()`
-   *  resolves to `~/.tangleclaw/master` unconditionally, so any route that
-   *  reaches the real applier re-postures the live master while the suite runs.
-   *  That has now happened twice; this turns it from something a reviewer has
-   *  to notice into something the suite reports. */
-  function liveMasterState() {
-    const home = path.join(os.homedir(), '.tangleclaw', 'master');
-    return ['.access-level', path.join('.claude', 'settings.json'), path.join('.claude', 'hooks', 'guard-writes.js')]
-      .map((rel) => {
-        const f = path.join(home, rel);
-        try {
-          return `${rel}:${fs.statSync(f).mtimeMs}:${fs.readFileSync(f, 'utf8').length}`;
-        } catch {
-          return `${rel}:absent`;
+  /** The operator's real master home — `~/.tangleclaw/master`, unconditionally,
+   *  regardless of any override this suite sets. @type {string} */
+  const REAL_MASTER_HOME = path.join(os.homedir(), '.tangleclaw', 'master');
+
+  /**
+   * Record (never block) any fs write whose target falls under the operator's
+   * REAL master home — never under this suite's own `TANGLECLAW_HOME`
+   * redirect below, which is exactly where this suite's own writes belong.
+   *
+   * The prior version of this guard compared a before/after mtime fingerprint
+   * of the real path. That is unsound under a concurrent pool run (#3822): it
+   * reads as a failure whenever anything ELSE on the host — a sibling test
+   * process, or the operator's own live TangleClaw server — touches the same
+   * shared path while this suite happens to be running, which neither suite
+   * caused and neither can control. Watching this PROCESS's own fs calls has
+   * no such exposure: it can only ever report what this suite's own code did.
+   * @returns {() => void} Restores the originals.
+   */
+  function guardRealMasterHome() {
+    const names = ['writeFileSync', 'mkdirSync', 'appendFileSync', 'renameSync', 'unlinkSync', 'rmSync'];
+    const originals = {};
+    for (const name of names) {
+      originals[name] = fs[name];
+      fs[name] = (target, ...rest) => {
+        if (typeof target === 'string' && (target === REAL_MASTER_HOME || target.startsWith(REAL_MASTER_HOME + path.sep))) {
+          realMasterWrites.push(`${name}:${target}`);
         }
-      }).join('|');
+        return originals[name](target, ...rest);
+      };
+    }
+    return () => {
+      for (const name of names) fs[name] = originals[name];
+    };
   }
 
   before(async () => {
-    liveMasterFingerprint = liveMasterState();
+    realMasterWrites = [];
+    restoreFsGuards = guardRealMasterHome();
+
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-api-'));
+    // Isolate `masterHome()` (`lib/master.js`) into this suite's own tmp dir —
+    // it derives via `tangleclawHome.baseDir()`, which re-reads this env var on
+    // every call (unlike `store`, which has its own `_setBasePath` seam below).
+    // Set before `createServer()` so every route this suite exercises, known
+    // or not yet written, resolves master-home effects here rather than at the
+    // real operator home.
+    realTangleclawHome = process.env.TANGLECLAW_HOME;
+    process.env.TANGLECLAW_HOME = tmpDir;
     store._setBasePath(tmpDir);
     store.init();
 
@@ -112,6 +140,9 @@ describe('API endpoints', () => {
   after(async () => {
     await new Promise((resolve) => server.close(resolve));
     store.close();
+    if (realTangleclawHome === undefined) delete process.env.TANGLECLAW_HOME;
+    else process.env.TANGLECLAW_HOME = realTangleclawHome;
+    restoreFsGuards();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -2234,9 +2265,10 @@ describe('API endpoints', () => {
   // Verified before relying on it. Runs last within this describe, which is what
   // makes it a whole-file check.
   it('did not touch the operator\'s real master home (#755)', () => {
-    assert.equal(liveMasterState(), liveMasterFingerprint,
-      'this suite rewrote the operator\'s real ~/.tangleclaw/master — a route test reached '
-      + 'master.applyMasterAccessLevel without stubbing it (see the accessLevel tests)');
+    assert.deepEqual(realMasterWrites, [],
+      'this suite must never write under the operator\'s real ~/.tangleclaw/master — a route '
+      + 'reached the real applier/refresher unstubbed, or TANGLECLAW_HOME did not reach '
+      + 'masterHome() before it resolved (see the accessLevel tests, and this describe\'s before())');
   });
 
 });
