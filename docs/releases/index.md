@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.19 — Roadmap Visibility, Browser QA, Launch Reliability, and Fleet UX](v6.8.19.md)
+
 - [v6.8.18 — Decision Surfacing, Admin Fleet, Mobile Reliability, and Governance](v6.8.18.md)
 
 - [v6.8.17 — Fleet UX, tmux Resilience, Accessibility, and CI Hygiene](v6.8.17.md)
