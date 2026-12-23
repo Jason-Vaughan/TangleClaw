@@ -884,6 +884,62 @@ describe('convertFleet, the signed-in Operator (#3742)', () => {
     assert.ok(git(source.path, 'rev-parse', '--verify', 'refs/heads/Monad-Builder-a'));
   });
 
+  describe('a worktree seat\'s branch belongs to the call that made it (PRR-B B1)', () => {
+    const refOf = (branch) => git(source.path, 'rev-parse', '--verify', `refs/heads/${branch}`);
+    const from = () => ({ mode: 'worktree', path: source.path, originUrl: null, head: git(source.path, 'rev-parse', 'HEAD') });
+
+    it('two requests at once, for names a space and a dash tell apart, each keep their own branch', async () => {
+      const ask = (name) => fp.convertFleet({
+        sourceProjectId: source.id, fleetName: 'Monad', provision: 'worktree', roles: [{ role: 'X' }], seatNames: { 'Monad-X': name }
+      }, OPERATOR);
+      store.projects.create({ name: 'Monad-PM', path: path.join(tmpDir, 'monad-pm') });
+      const [spaced, dashed] = await Promise.all([ask('Monad-A B'), ask('Monad-A-B')]);
+      assert.deepEqual([...spaced.failed, ...dashed.failed], []);
+      for (const [name, branch] of [['Monad-A B', 'Monad-A+B'], ['Monad-A-B', 'Monad-A-B']]) {
+        assert.equal(git(path.join(projectsDir, name), 'symbolic-ref', '--short', 'HEAD'), branch);
+        assert.equal(git(path.join(projectsDir, name), 'rev-parse', 'HEAD'), refOf(branch));
+      }
+    });
+
+    it('of calls racing for one branch exactly one gets it, and the others leave it standing', async () => {
+      const dests = ['a', 'b', 'c', 'd'].map((d) => path.join(tmpDir, 'race', d, 'Monad-X'));
+      for (const dest of dests) fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const results = await Promise.allSettled(dests.map((dest) => fp._checkoutSeat(from(), dest)));
+      assert.deepEqual(results.filter((r) => r.status === 'rejected').map((r) => r.reason.code), ['BRANCH_EXISTS', 'BRANCH_EXISTS', 'BRANCH_EXISTS']);
+      const winner = dests[results.findIndex((r) => r.status === 'fulfilled')];
+      assert.equal(git(winner, 'rev-parse', 'HEAD'), refOf('Monad-X'));
+      assert.deepEqual(dests.filter((dest) => fs.existsSync(dest)), [winner]);
+    });
+
+    /** Put a `git` first on PATH that runs `onAdd` in place of `worktree add`. */
+    function interceptAdd(t, onAdd) {
+      const real = execFileSync('/bin/sh', ['-c', 'command -v git']).toString().trim();
+      const bin = path.join(tmpDir, 'bin');
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"worktree add"*) ${onAdd(real)}; exit 1;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+      const was = process.env.PATH;
+      process.env.PATH = `${bin}${path.delimiter}${was}`;
+      t.after(() => { process.env.PATH = was; });
+    }
+
+    it('a failed checkout removes the branch and folder it made', async (t) => {
+      const source2 = from();
+      interceptAdd(t, () => 'echo "fatal: no space" >&2');
+      const dest = path.join(projectsDir, 'Monad-X');
+      await assert.rejects(fp._checkoutSeat(source2, dest), { code: 'CHECKOUT_FAILED', message: /no space$/ });
+      assert.throws(() => refOf('Monad-X'));
+      assert.equal(fs.existsSync(dest), false);
+    });
+
+    it('a failed checkout keeps its branch once another worktree holds it', async (t) => {
+      const source2 = from();
+      const other = path.join(tmpDir, 'other-tree');
+      interceptAdd(t, (real) => `"${real}" worktree add --quiet "${other}" Monad-X`);
+      await assert.rejects(fp._checkoutSeat(source2, path.join(projectsDir, 'Monad-X')), { code: 'CHECKOUT_FAILED', message: /branch "Monad-X" was left in place/ });
+      assert.equal(git(other, 'rev-parse', 'HEAD'), refOf('Monad-X'));
+    });
+  });
+
   it('a git failure is reported without the credentials in a remote URL', () => {
     // Current git redacts most of its own messages; older ones and remote
     // helpers do not, so the rule is held here rather than left to git.
