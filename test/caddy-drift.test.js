@@ -1425,14 +1425,17 @@ describe('POST /api/caddy-drift/resolve (#1415, W2-A route)', () => {
   }
 
   /**
-   * Wait until the reload stub has recorded `count` invocations, or 20 seconds.
+   * Wait until the stub has recorded `count` Caddy reloads, or 20 seconds. Only
+   * reloads count: on Linux the same `systemctl` stub also records server-info's
+   * background query of TangleClaw's own unit (#3832).
    * @param {number} count - How many reloads to wait for.
    * @returns {Promise<string[]>} The arguments of each one recorded, in order.
    */
   async function loggedReloads(count) {
     const deadline = Date.now() + 20000;
     for (;;) {
-      const lines = fs.readFileSync(caddyStub.launchctlLog, 'utf8').split('\n').filter(Boolean);
+      const lines = fs.readFileSync(caddyStub.launchctlLog, 'utf8').split('\n')
+        .filter((line) => CADDY_RELOAD_ARGS_RE.test(line));
       if (lines.length >= count || Date.now() > deadline) return lines;
       await new Promise((r) => setTimeout(r, 25));
     }
@@ -1494,6 +1497,9 @@ describe('POST /api/caddy-drift/resolve (#1415, W2-A route)', () => {
   it('restore-baseline overwrites the live Caddyfile with a generator-authored baseline and defers the Caddy reload', async () => {
     const handEdited = FIXTURE_CADDYFILES['hand-edited'];
     fs.writeFileSync(caddy.getCaddyfilePath(), handEdited, { mode: 0o600 });
+    // What an earlier test's server-info query leaves in this log on Linux when
+    // it finishes late. It is not a reload and must not be counted as one (#3832).
+    fs.appendFileSync(caddyStub.launchctlLog, '--user show tangleclaw.service -p LoadState\n');
     const res = await asOperator('POST', '/api/caddy-drift/resolve', { action: 'restore-baseline' });
     assert.equal(res.status, 200, JSON.stringify(res.data));
     assert.equal(res.data.ok, true);
@@ -1527,10 +1533,7 @@ describe('POST /api/caddy-drift/resolve (#1415, W2-A route)', () => {
     // remove the stub, and a reload still pending then finds no stub to run,
     // or the machine's own `launchctl` (#3832).
     const reloads = await loggedReloads(2);
-    assert.equal(reloads.length, 2, 'one reload for each restore');
-    for (const args of reloads) {
-      assert.match(args, CADDY_RELOAD_ARGS_RE, 'the reload must still happen — just after the response, not before it');
-    }
+    assert.equal(reloads.length, 2, 'one reload for each restore, after its response rather than before it');
   });
 
   it("a baseline whose header digest happens to contain the stray port's digits is not read as serving it (#3832)", () => {
