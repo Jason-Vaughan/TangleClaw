@@ -193,7 +193,11 @@ function renderProjects() {
   // claim, and the wrong one.
   const rootHtml = renderRootPanel();
 
-  if (state.projects.length === 0) {
+  // #3545: utility seats are not the operator's projects, so an install that
+  // has only those still gets the "create your first project" invitation.
+  const listed = typeof tcListableProjects === 'function' ? tcListableProjects(state.projects) : state.projects;
+
+  if (listed.length === 0) {
     // Only the emptiness is in doubt, and only when the scan came up short.
     // With a complete scan this is still a genuinely empty machine and the
     // original invitation is exactly right.
@@ -221,7 +225,7 @@ function renderProjects() {
   }
 
   // Archived projects section (collapsed by default)
-  const archived = state.projects.filter(p => p.archived);
+  const archived = listed.filter(p => p.archived);
   let archivedHtml = '';
   if (archived.length > 0) {
     // #3515: kept open across the poll's re-render, and opening it refreshes
@@ -272,7 +276,8 @@ function onArchivedSectionToggle(el) {
  */
 function renderRootPanel() {
   if (!state.config || !state.config.projectsDir) return '';
-  const nonArchived = state.projects.filter(p => !p.archived);
+  const listed = typeof tcListableProjects === 'function' ? tcListableProjects(state.projects) : state.projects;
+  const nonArchived = listed.filter(p => !p.archived);
   const totalCount = nonArchived.length;
   const registered = nonArchived.filter(p => p.registered !== false).length;
 
@@ -2559,7 +2564,16 @@ function openSettings(name, options) {
     });
   }
 
+  // #3834: focus goes into the dialog as it opens, so the first Escape closes
+  // it (the page's shared modal keys act only on the dialog holding focus),
+  // and `closeSettings` puts it back on the control that opened it.
+  const dialogEl = typeof modal.querySelector === 'function' ? modal.querySelector('[role="dialog"]') : null;
+  if (dialogEl && !modal.classList.contains('open')) modal._tcReturnFocus = document.activeElement || null;
   modal.classList.add('open');
+  if (dialogEl && typeof dialogEl.focus === 'function') {
+    dialogEl.setAttribute('tabindex', '-1');
+    dialogEl.focus({ preventScroll: true });
+  }
 }
 
 /**
@@ -3478,8 +3492,19 @@ function renderAiderSettings(engineId, values) {
   };
 }
 
+/**
+ * Close the project Settings dialog and give focus back to whatever opened it.
+ * @returns {void}
+ */
 function closeSettings() {
-  document.getElementById('settingsModal').classList.remove('open');
+  const modal = document.getElementById('settingsModal');
+  modal.classList.remove('open');
+  // #3834: back to the control that opened the dialog. A redraw behind it may
+  // have replaced that control, so it is looked up again by id.
+  const opener = modal._tcReturnFocus || null;
+  modal._tcReturnFocus = null;
+  const back = opener && !opener.isConnected && opener.id ? document.getElementById(opener.id) : opener;
+  if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
   settingsTarget = null;
   settingsOfferLaunch = false;
   settingsAiderBaseline = null;
@@ -12459,6 +12484,8 @@ if (typeof window.tcCreateV6Shell === 'function') {
   v6Shell = window.tcCreateV6Shell(document, {
     root: v6ShellRoot,
     onLaunchTemplate(templateId) { v6Live.launchTemplate(templateId); },
+    // #3815, #3741: an outcome the operator must see even once its card has gone.
+    onNotice(text, kind) { showToast(text, kind, kind === 'ok' ? 5000 : 10000); },
     // #3047: the Project Delegate Chat's controls.
     onSendChat(text) { v6Live.sendChat(text); },
     // #3539: Send Immediately (Alt+M)'s force-flush of a CLI-queued prompt.

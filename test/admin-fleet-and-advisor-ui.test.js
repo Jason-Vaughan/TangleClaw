@@ -1688,3 +1688,57 @@ describe('lib/advisor.js CURATED_KNOWLEDGE: operator tips file (#3419)', () => {
     }
   });
 });
+
+describe('Admin Fleet utility seats open from the pills, not the project lists (#3545)', () => {
+  const { loadV6Shell, plain } = require('./helpers/v6-shell');
+  const SHELL_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
+  const ADMIN_FLEET_SEAT_TAG = /ADMIN_SEAT_TAG = '([^']+)'/.exec(SHELL_SRC)[1];
+
+  it('the tag the page filters on is the one the server writes on a seat', () => {
+    const lib = path.join(__dirname, '..', 'lib');
+    assert.ok(fs.readdirSync(lib).some((f) => f.endsWith('.js') && fs.readFileSync(path.join(lib, f), 'utf8').includes(`'${ADMIN_FLEET_SEAT_TAG}'`)));
+  });
+
+  it('decides by the tag alone: an untagged Admin-* project stays, a tagged seat of any name goes, bad rows are tolerated', () => {
+    const G = loadV6Shell();
+    const rows = [{ name: 'Admin-Notes', tags: [] }, { name: 'Admin-Old' }, { name: 'Renamed', tags: ['x', ADMIN_FLEET_SEAT_TAG] }];
+    assert.deepEqual(plain(G.tcListableProjects(rows)).map((p) => p.name), ['Admin-Notes', 'Admin-Old']);
+    assert.deepEqual(plain(G.tcListableProjects(null)), []);
+  });
+});
+
+describe('Edit Session takes focus, so the first Escape closes it (#3834)', () => {
+  const API_HELPER = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
+
+  it('opening moves focus into the dialog; Escape then closes it and returns focus, to a redrawn opener too', () => {
+    const start = UI_SRC.indexOf("const dialogEl = typeof modal.querySelector === 'function'");
+    const open = UI_SRC.slice(start, UI_SRC.indexOf('\n}\n', start));
+    const doc = { activeElement: null };
+    const el = (id) => ({ id, isConnected: true, focus() { doc.activeElement = this; }, setAttribute(k, v) { this[k] = v; } });
+    const opener = el('v6ChatSettings');
+    const redrawn = el('v6ChatSettings');
+    const dialog = Object.assign(el(''), { contains: (n) => n === dialog });
+    const classes = new Set();
+    let ctx = null;
+    const modal = {
+      id: 'settingsModal', classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+      matches: () => false, querySelector: () => dialog, click() { vm.runInContext('closeSettings()', ctx); }
+    };
+    doc.getElementById = (id) => (id === 'settingsModal' ? modal : id === 'v6ChatSettings' ? redrawn : { classList: { add() {} } });
+    doc.querySelectorAll = () => (classes.has('open') ? [modal] : []);
+    ctx = vm.createContext({ document: doc, modal, settingsTarget: 'x' });
+    ctx.global = ctx;
+    vm.runInContext(`${liftDeclaration(UI_SRC, 'function closeSettings()')}
+      ${liftDeclaration(API_HELPER, 'function _tcModalBackdropKeydown(e)')}
+      function open() { ${open} }`, ctx);
+
+    doc.activeElement = opener;
+    vm.runInContext('open()', ctx);
+    assert.equal(doc.activeElement, dialog, 'focus is in the dialog as soon as it opens');
+    assert.equal(dialog.tabindex, '-1');
+    opener.isConnected = false; // the chat behind redrew its header meanwhile
+    vm.runInContext("_tcModalBackdropKeydown({ key: 'Escape', preventDefault() {} })", ctx);
+    assert.equal(classes.has('open'), false, 'one Escape closed it');
+    assert.equal(doc.activeElement, redrawn);
+  });
+});
