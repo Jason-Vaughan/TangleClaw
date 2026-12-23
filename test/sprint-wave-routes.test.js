@@ -674,3 +674,128 @@ describe('sprint-wave-routes: #3803 — Sprint & Cars rows synced with the live 
     assert.deepEqual(Object.keys(json().dispatch), ['V1-W1-C']);
   });
 });
+
+describe('sprint-wave-routes: #3835 — shipped releases and live issues come only from the roadmap\'s own repo', () => {
+  const emptySprintData = { version: null, cars: [], lanes: [], pullRequests: [], waves: [] };
+  const SHIPPED = Array.from({ length: 20 }, (_, i) => `6.8.${i}`);
+  // The PM checkout's own list, which stops before any v6.8 release.
+  const STALE_CHECKOUT = ['6.7.4', '6.7.5'];
+  const roadmapData = {
+    releases: [
+      { version: '6.7.5', trains: [] },
+      ...SHIPPED.map((version) => ({ version, trains: version === '6.8.10' ? [{ cars: [1] }, { cars: [2] }, { cars: [3282] }] : [] })),
+      { version: '6.9.0', trains: [{ cars: [10] }] }
+    ]
+  };
+  const feedDoc = {
+    schema: 'tc.roadmap-feed/v1',
+    repo: 'jason-vaughan/tangleclaw',
+    shippedVersions: ['6.7.5', ...SHIPPED],
+    // #3282 is deliberately absent: it is older than the feed's issue window.
+    releases: [
+      { version: 'v6.8.10', shipped: true, issues: [{ number: 2, title: 'left open', url: 'u2', state: 'open', label: 'Not started' }] },
+      { version: 'v6.9.0', shipped: false, issues: [
+        { number: 10, title: 'in review', url: 'u10', state: 'in-review', label: 'In review' },
+        { number: 11, title: 'new', url: 'u11', state: 'open', label: 'Not started' }
+      ] }
+    ]
+  };
+
+  /**
+   * One board, answered through the real router with a warm feed.
+   * @param {*} repo - The `repo` the resolved roadmap names.
+   * @param {{doc?: object, sprintData?: object, shipped?: (string[]|undefined)}} [over]
+   * @returns {Promise<object>} The response body.
+   */
+  async function board(repo, over = {}) {
+    const deps = {
+      getSprintData: async () => over.sprintData || emptySprintData,
+      getRoadmapData: async () => ({ data: roadmapData, repo, source: 'roadmap2-data.json' }),
+      getRoadmapFeed: async () => ({ ok: true, doc: over.doc || feedDoc })
+    };
+    if (!('shipped' in over) || over.shipped) deps.getShippedVersions = async () => over.shipped || STALE_CHECKOUT;
+    const router = createSprintWaveRouter(deps);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    return json();
+  }
+  const versions = (list) => list.map((r) => r.version);
+  const row = (body, id) => body.snapshot.cars.find((c) => c.id === id);
+
+  it('a stale checkout with a warm feed groups v6.8.0-v6.8.19 as shipped and leaves only unshipped releases planned', async () => {
+    const { snapshot } = await board('Jason-Vaughan/TangleClaw');
+    assert.deepEqual(versions(snapshot.releases.planned), ['v6.9.0']);
+    assert.deepEqual(versions(snapshot.releases.shipped).sort(), ['v6.7.5', ...SHIPPED.map((v) => `v${v}`)].sort());
+  });
+
+  it('a closed issue outside the feed\'s window reads Completed once its release is known to have shipped (#3282)', async () => {
+    const train = row(await board('Jason-Vaughan/TangleClaw'), 'v6.8.10-train-3');
+    assert.deepEqual(train.pill, { code: 'closed', label: 'Completed' });
+    assert.equal(train.status, 'closed');
+    assert.deepEqual(train.issues.map((i) => [i.id, i.pill.code]), [[3282, 'closed']]);
+  });
+
+  it('an issue still open in a shipped release keeps its live state instead of reading Completed', async () => {
+    const body = await board('Jason-Vaughan/TangleClaw');
+    assert.deepEqual(row(body, 'v6.8.10-train-2').issues[0].pill, { code: 'open', label: 'Not started' });
+    assert.equal(row(body, 'v6.8.10-train-2').status, 'unassigned');
+    assert.equal(row(body, 'v6.8.10-train-1').pill.code, 'closed', 'an issue the feed does not hold keeps its release\'s answer');
+  });
+
+  it('works for a board with real cars too, and when no checkout list is configured', async () => {
+    const sprintData = { ...emptySprintData, version: '6.9.0', cars: [{ id: 'V1-W1-C', version: '6.9.0', issues: [{ id: 10, state: 'open' }] }] };
+    const withCars = await board('Jason-Vaughan/TangleClaw', { sprintData });
+    assert.deepEqual(versions(withCars.snapshot.releases.planned), []);
+    assert.deepEqual(versions(withCars.snapshot.releases.active), ['v6.9.0']);
+    const noList = await board('Jason-Vaughan/TangleClaw', { shipped: undefined });
+    assert.deepEqual(versions(noList.snapshot.releases.planned), ['v6.9.0']);
+  });
+
+  it('compares repos without regard to case or surrounding space', async () => {
+    for (const [scopeRepo, feedRepo] of [['  JASON-VAUGHAN/tangleclaw \n', 'jason-vaughan/tangleclaw'], ['jason-vaughan/tangleclaw', ' Jason-Vaughan/TangleClaw']]) {
+      const body = await board(scopeRepo, { doc: { ...feedDoc, repo: feedRepo } });
+      assert.deepEqual(versions(body.snapshot.releases.planned), ['v6.9.0'], JSON.stringify([scopeRepo, feedRepo]));
+      assert.deepEqual(Object.keys(body.dispatch).sort(), ['gh-10', 'gh-11']);
+    }
+  });
+
+  // `42` cannot come from this server's own reader, but a dep may answer it.
+  for (const repo of ['example/other', 'jason-vaughan/tangleclaw-fork', 'not a slug', 'tangleclaw', 'a/b/c', 'https://github.com/jason-vaughan/tangleclaw', 'jason-vaughan/..', '', 42]) {
+    it(`a roadmap naming ${JSON.stringify(repo)} takes neither release tags nor issues from the feed`, async () => {
+      const { dispatch, snapshot } = await board(repo);
+      assert.deepEqual(versions(snapshot.releases.shipped), ['v6.7.5'], 'only its own checkout says what shipped');
+      assert.equal(snapshot.releases.planned.length, 21);
+      assert.deepEqual(dispatch, {}, 'no gh-<N> dispatch entry');
+      assert.ok(!snapshot.cars.some((c) => String(c.id).startsWith('gh-')), 'no gh-<N> row');
+      assert.equal(row({ snapshot }, 'v6.9.0-train-1').pill.code, 'open', 'issue 10 is this repo\'s own, not the feed\'s');
+    });
+  }
+
+  it('a feed that names no repo reaches no roadmap that does', async () => {
+    const { repo: _repo, ...unnamed } = feedDoc;
+    const { dispatch, snapshot } = await board('Jason-Vaughan/TangleClaw', { doc: unnamed });
+    assert.deepEqual(versions(snapshot.releases.shipped), ['v6.7.5']);
+    assert.deepEqual(dispatch, {});
+  });
+
+  it('a roadmap that names no repo keeps the live issues as before, and takes no release tags', async () => {
+    const { dispatch, snapshot } = await board(null, { shipped: [...STALE_CHECKOUT, '6.8.10'] });
+    assert.deepEqual(versions(snapshot.releases.shipped), ['v6.8.10', 'v6.7.5']);
+    assert.deepEqual(Object.keys(dispatch).sort(), ['gh-10', 'gh-11']);
+    assert.equal(row({ snapshot }, 'v6.9.0-train-1').pill.code, 'in-review');
+    assert.equal(row({ snapshot }, 'v6.8.10-train-2').pill.code, 'closed', 'a completed row is not reopened by a feed that may be another repo\'s');
+  });
+
+  it('a malformed repo never waits on a cold feed it could not use', async () => {
+    const router = createSprintWaveRouter({
+      getSprintData: async () => emptySprintData,
+      getRoadmapData: async () => ({ data: roadmapData, repo: 'not a slug', source: 'x' }),
+      getRoadmapFeed: () => new Promise(() => { /* never settles */ }),
+      coldFeedTimeoutMs: 60000
+    });
+    const { res, status } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    assert.equal(status(), 200);
+  });
+});
