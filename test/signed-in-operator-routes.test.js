@@ -166,7 +166,16 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       // com.medusa.hub. Its real git/HTTP/exec calls are neutralized for
       // this whole file (see origMedusaDriftInternal above); its own
       // behavior is covered by test/medusa-drift.test.js, not here.
-      r('POST', '/api/system/medusa-drift/apply', '/api/system/medusa-drift/apply', {})
+      r('POST', '/api/system/medusa-drift/apply', '/api/system/medusa-drift/apply', {}),
+      // #3831: the release-lease policy toggle, mint and revoke grant a
+      // project the authority to approve a release cut — Class A, every one.
+      // Each is ALSO refused by its own fail-closed policy gate while the
+      // policy is off (RELEASE_LEASE_POLICY_DISABLED / NOT_FOUND), which are
+      // distinct from this file's two codes and never interfere with its loops.
+      r('PUT', '/api/release-leases/policy', '/api/release-leases/policy', { enabled: true, ratifiedRuleDigest: 'deadbeefdeadbeef' }),
+      r('POST', '/api/release-leases', '/api/release-leases', { approverProjectId: pm.id, allowedVersions: ['v99.0.1'], maxUses: 1, ttlMs: 60000 }),
+      r('POST', '/api/release-leases/:leaseId/revoke', '/api/release-leases/lease_missing/revoke', { reason: 'test' }),
+      r('DELETE', '/api/release-leases/:leaseId', '/api/release-leases/lease_missing')
     ];
   }
 
@@ -242,7 +251,28 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       .sort();
     const tested = classA().map((r) => `${r.method} ${r.pattern}`).filter((k) => k !== 'PATCH /api/projects/:name').sort();
     assert.deepEqual(tested, registered);
-    assert.equal(classA().length, 26);
+    assert.equal(classA().length, 30);
+  });
+
+  describe('the release-lease routes (#3831) are Class A and fail closed behind their own policy gate', () => {
+    it('refuses to mint while the policy is off, even to the operator, with a code distinct from this file\'s check', async () => {
+      // On an open install the operator is the dashboard's shape; this file's
+      // check refuses the Class A route first (LOGIN_GATE_REQUIRED), so the
+      // policy gate is observed through the module directly here, and over
+      // HTTP in test/api-decisions.test.js.
+      const releaseLeases = require('../lib/release-leases');
+      const minted = releaseLeases.mintLease({ approverProjectId: pm.id, allowedVersions: ['v99.0.1'], maxUses: 1, ttlMs: 60000 });
+      assert.equal(minted.ok, false);
+      assert.equal(minted.code, 'RELEASE_LEASE_POLICY_DISABLED');
+      assert.ok(!REFUSED_BY_THIS_CHECK.has(minted.code));
+    });
+
+    it('refuses the qualification-receipt write to the operator\'s shape: it is a project-launch route, not an operator one', async () => {
+      const res = await sendAs(server, 'POST', '/api/release-qualification-receipts',
+        { prNumber: 1, headSha: 'a'.repeat(40), treeSha: 'b'.repeat(40), version: 'v99.0.1', verdict: 'ACCEPT' }, operatorHeaders(server));
+      assert.equal(res.status, 403, JSON.stringify(res.data));
+      assert.equal(res.data.code, 'FORBIDDEN');
+    });
   });
 
   describe('with no login in force (open)', () => {

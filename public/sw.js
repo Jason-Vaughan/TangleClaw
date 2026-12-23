@@ -43,6 +43,11 @@ const STATIC_ASSETS = [
   // the mount, so a worker that has not learned this file yet degrades to an
   // empty Recovery panel, never a ReferenceError.
   '/fleet-recovery-panel.js',
+  // release-leases.js (#3831) is a plain <script src> on index.html beside
+  // fleet-recovery-panel.js and dual-listed the same way: precached here for
+  // offline coherence of '/', network-first below so an Operator never acts
+  // on a stale copy of the lease panel.
+  '/release-leases.js',
   // reconnect-policy.js is dual-listed for the same reason, with a sharper
   // failure mode: a network-first MISS while the network is down returns the
   // synthetic JSON 503, and a `<script src>` served a 503 leaves both pages
@@ -273,6 +278,7 @@ const NETWORK_FIRST_PATHS = new Set([
   // (#2049). A stale copy behind an active worker could word an outcome the
   // server has since changed, so it is fetched network-first.
   '/fleet-recovery-panel.js',
+  '/release-leases.js',
   // reconnect-policy.js is a shared frontend base like api-helper.js: both page
   // scripts call `tcCreateReconnectPolicy` at load, so a stale copy served
   // against a fresh landing.js or session.js is not a cosmetic skew but a

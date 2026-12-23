@@ -155,6 +155,7 @@ describe('launch-binding guard: every mutating route is guarded or listed (#2233
 // is a decision about what that shape may authorize. It is made here, in
 // review, and not by registering a route.
 const SIGNED_IN_OPERATOR = Object.freeze([
+  'DELETE /api/release-leases/:leaseId',
   'DELETE /api/session-rules/:id',
   'POST /api/caddy-drift/resolve',
   'POST /api/control/assignments/:id/close',
@@ -166,6 +167,12 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   'POST /api/merge-queue/:id/clear-halt',
   'POST /api/merge-queue/entries/:id/operator-gate',
   'POST /api/merge-queue/entries/:id/settle-landing',
+  // #3831: minting, revoking and enabling Operator-minted release leases
+  // grants a project the authority to approve a release cut — reviewed the
+  // same way any other authority-granting route here is. The DELETE and PUT
+  // spellings sit in their alphabetical places below.
+  'POST /api/release-leases',
+  'POST /api/release-leases/:leaseId/revoke',
   'POST /api/rules/global/reset',
   // #3366: rotates the TangleClaw service token — GET /api/service-token
   // is a non-mutating route and sits outside this list by construction
@@ -191,6 +198,7 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   'PUT /api/launch/isolation-overrides/install',
   'PUT /api/launch/isolation-overrides/projects/:id',
   'PUT /api/learnings/:id/tier',
+  'PUT /api/release-leases/policy',
   'PUT /api/rules/global',
   'PUT /api/session-rules/:id',
   'PUT /api/session-rules/:id/status',
@@ -224,6 +232,21 @@ describe('signed-in operator routes: the reviewed list is the route table (#2378
       assert.equal(typeof action, 'string', key(r));
       assert.ok(action.trim().length > 0, key(r));
     }
+  });
+
+  it('keeps the release-qualification receipt write launch-bound, never operator-listed (#3831, charter R7)', () => {
+    // A reviewer's verdict comes from that reviewer's own verified launch:
+    // the route is mutating, carries no signedInOperator mark (an operator's
+    // shape must not be able to author a receipt), and sits on no guard
+    // exception list, so the launch-binding guard judges every caller.
+    const listed = 'POST /api/release-qualification-receipts';
+    const r = MUTATING.find((x) => key(x) === listed);
+    assert.ok(r, `${listed} is not a registered mutating route`);
+    assert.ok(!r.options.signedInOperator, `${listed} must not be an operator-listed route`);
+    assert.ok(!SIGNED_IN_OPERATOR.includes(listed), `${listed} must not be in the reviewed operator list`);
+    const skipping = new Set([...Object.keys(guard.EXCEPTIONS), ...guard.SERVICE_TOKEN_ROUTES, ...guard.ENDED_LAUNCH_ROUTES]);
+    assert.ok(!skipping.has(listed), `${listed} must not sit on a guard exception list`);
+    assert.equal(guard.exceptionFor(r.method, r.pattern, r.options), null, `${listed} must carry no route-option exception`);
   });
 
   it('keeps the branch-level route registered, mutating and unmarked', () => {
