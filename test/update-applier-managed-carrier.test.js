@@ -22,9 +22,10 @@
  * costs the operator the old refusal; a wrong `true` costs them their work.
  */
 
-const { describe, it } = require('node:test');
+const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
@@ -262,6 +263,46 @@ describe('the carrier list tracks its source of truth', () => {
  * behaviour. Only driving `applyUpdate` itself pins the wiring.
  */
 describe('applyUpdate wires the containment test in (#1241)', () => {
+  // #3823: isolate the SQLite backup + repoDir seams from any real host
+  // state. `_backupOrReconcile` (step 4.5 of `applyUpdate`) runs for every
+  // `discardDirty: true` call below, and — before this — nothing here stubbed
+  // `getDbPath`/`vacuumDb`/`integrityCheck`/`readBackupFile`/`chmodBackupFile`,
+  // so each one genuinely ran `VACUUM INTO` against the real live
+  // `~/.tangleclaw/tangleclaw.db` and wrote under the real backups directory.
+  // Concurrent Testament-pool runs hitting that same real, shared file caused
+  // the sub-millisecond flake this isolates against. Same no-op/fixed-value
+  // convention `test/update-applier.test.js` already uses for the DB seams,
+  // extended to `backupDir`/`repoDir` too so `_backupSqlite`'s own direct
+  // `fs.mkdirSync(backupDir())` (not itself a seam) only ever touches this
+  // test's own disposable scratch directory.
+  let scratchDir;
+  let origSeams;
+
+  beforeEach(() => {
+    scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-managed-carrier-'));
+    origSeams = {
+      getDbPath: applier._internal.getDbPath,
+      vacuumDb: applier._internal.vacuumDb,
+      integrityCheck: applier._internal.integrityCheck,
+      readBackupFile: applier._internal.readBackupFile,
+      chmodBackupFile: applier._internal.chmodBackupFile,
+      backupDir: applier._internal.backupDir,
+      repoDir: applier._internal.repoDir
+    };
+    applier._internal.getDbPath = () => path.join(scratchDir, 'stub-tangleclaw.db');
+    applier._internal.vacuumDb = () => {};
+    applier._internal.integrityCheck = () => ['ok'];
+    applier._internal.readBackupFile = () => Buffer.from('stub-backup-content');
+    applier._internal.chmodBackupFile = () => {};
+    applier._internal.backupDir = () => path.join(scratchDir, 'backups');
+    applier._internal.repoDir = scratchDir;
+  });
+
+  afterEach(() => {
+    Object.assign(applier._internal, origSeams);
+    fs.rmSync(scratchDir, { recursive: true, force: true });
+  });
+
   // Mirrors the stub table in test/update-applier.test.js — the same git calls
   // applyUpdate really makes, so this drives the production path rather than a
   // shape invented here.
@@ -423,5 +464,26 @@ describe('applyUpdate wires the containment test in (#1241)', () => {
     assert.equal(result.ok, true);
     assert.ok(calls.includes('checkout HEAD -- CLAUDE.md'),
       'an unstaged managed-region-only edit is still restored, and from HEAD');
+  });
+
+  it('#3823: rapid back-to-back applyUpdate({ discardDirty: true }) calls, pinned to the identical millisecond, each succeed deterministically', (t) => {
+    t.mock.timers.enable({ apis: ['Date'] });
+    const first = run(CONTAINED_WORK, { discardDirty: true });
+    const second = run(CONTAINED_WORK, { discardDirty: true });
+    assert.equal(first.result.ok, true, JSON.stringify(first.result));
+    assert.equal(second.result.ok, true, JSON.stringify(second.result));
+  });
+
+  it('#3823: repeated applyUpdate({ discardDirty: true }) calls never contact a real SQLite db or write a real backup file', () => {
+    run(CONTAINED_WORK, { discardDirty: true });
+    run(CONTAINED_WORK, { discardDirty: true });
+    run(CONTAINED_WORK, { discardDirty: true });
+    // _backupSqlite's own fs.mkdirSync(backupDir()) still runs for real (it is
+    // not itself a seam), but every DB seam stubbed in beforeEach above is a
+    // complete no-op -- if any of them had silently fallen back to the real
+    // implementation, a genuine backup file would show up here.
+    const backups = path.join(scratchDir, 'backups');
+    const files = fs.existsSync(backups) ? fs.readdirSync(backups) : [];
+    assert.deepEqual(files, [], 'no real backup file written -- the DB seams are complete no-ops');
   });
 });
