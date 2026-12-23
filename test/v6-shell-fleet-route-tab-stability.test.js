@@ -37,6 +37,8 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { loadV6Shell, makeFakeWindow, plain } = require('./helpers/v6-shell');
@@ -181,17 +183,126 @@ describe('the top bar keeps the chat header\'s room while the next chat loads (#
     assert.match(m.root.innerHTML, /<div class="v6-chat-header is-held" aria-hidden="true" style="height:94px;width:1330px"><\/div>/);
   });
 
-  it('holds nothing once the window is another width, nor for the Settings loading view', () => {
+  it('copies no size measured at another width (#3877: the stand-in is still drawn, sized by the stylesheet), and holds nothing for the Settings loading view', () => {
     const m = mountWithBar(header());
     m.shell.setDetail({ kind: 'loading', label: 'Loading chat' });
     m.slot.header = null;
     m.win.innerWidth = 900;
     m.shell.setDetail({ kind: 'loading', label: 'Loading chat' });
-    assert.doesNotMatch(m.root.innerHTML, /is-held/);
+    assert.match(m.root.innerHTML, /<div class="v6-chat-header is-held" aria-hidden="true"><\/div>/, 'a bare stand-in: the 1280px measurement is not a 900px window\'s');
+    assert.doesNotMatch(m.root.innerHTML, /is-held" aria-hidden="true" style=/);
     m.win.innerWidth = 1280;
     m.win.location.hash = '#/settings';
     m.shell.setDetail({ kind: 'loading', label: 'Loading settings' });
     assert.doesNotMatch(m.root.innerHTML, /is-held/);
+  });
+});
+
+describe('#3877: the top bar keeps one header row across fleet <-> member chats and the first load', () => {
+  const CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  /**
+   * The declarations of every rule for `selector` inside the desktop media
+   * block, keyed by property; a later declaration of a property wins.
+   * @param {string} selector
+   * @returns {Object<string, string>}
+   */
+  function desktopRule(selector) {
+    const start = CSS.indexOf('@media (min-width: 761px) {\n  body.v6-shell-active .dash-bar {');
+    assert.ok(start >= 0, 'the #3877 desktop block exists');
+    let depth = 0;
+    let end = start;
+    for (; end < CSS.length; end++) {
+      if (CSS[end] === '{') depth++;
+      else if (CSS[end] === '}' && --depth === 0) break;
+    }
+    const block = CSS.slice(CSS.indexOf('{', start) + 1, end);
+    const decls = {};
+    for (const m of block.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      if (!m[1].split(',').map((x) => x.trim()).includes(selector)) continue;
+      for (const d of m[2].split(';')) {
+        const [prop, ...rest] = d.split(':');
+        if (rest.length) decls[prop.trim()] = rest.join(':').trim();
+      }
+    }
+    return decls;
+  }
+
+  it('the stylesheet puts the header last, on a row of its own, one row tall, on every desktop width (A6820-G4 C2)', () => {
+    const header = desktopRule('body.v6-shell-active .dash-bar > .v6-chat-header');
+    assert.equal(header.order, '2');
+    assert.equal(header.flex, '1 1 100%', 'its own row: the pills never move with the header\'s content width');
+    assert.equal(header['min-height'], 'var(--v6-docked-chat-header-min)');
+    assert.equal(desktopRule('body.v6-shell-active .dash-bar')['--v6-docked-chat-header-min'], '44px', 'the project\'s 44px control height, .btn-small\'s floor');
+    assert.equal(desktopRule('body.v6-shell-active .dash-bar > .dash-actions').order, '1');
+    assert.equal(desktopRule('body.v6-shell-active .dash-bar > .dash-brand').order, '0');
+    const identity = desktopRule('body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity');
+    assert.equal(identity.flex, '1 1 0', 'a zero basis never wraps the actions onto a second row');
+    assert.equal(identity['min-width'], '0');
+    assert.equal(identity['flex-wrap'], 'nowrap');
+    const talkingTo = desktopRule('body.v6-shell-active .dash-bar > .v6-chat-header .v6-chat-talking-to');
+    assert.equal(talkingTo['white-space'], 'nowrap');
+    assert.equal(talkingTo['text-overflow'], 'ellipsis');
+    assert.equal(desktopRule('body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions').flex, '0 0 auto', 'the actions keep their width; the identity gives way');
+    // #3843 is untouched: the hidden header still keeps its room.
+    assert.match(CSS, /\.dash-bar \.v6-chat-header\[hidden\] \{\s*visibility: hidden;\s*\}/);
+  });
+
+  /**
+   * A mounted shell on a chat route whose top bar holds `header` (or nothing).
+   * @param {object|null} header
+   * @param {string} [hash]
+   * @returns {object}
+   */
+  function mount(header, hash = '#/projects/12') {
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const win = Object.assign(makeFakeWindow(hash), { innerWidth: 1280 });
+    const slot = { header };
+    const bar = { querySelector: (sel) => (sel === '.v6-chat-header' ? slot.header : null) };
+    doc.querySelector = (sel) => (sel === '.dash-bar' ? bar : null);
+    const data = {};
+    const storage = { data, getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); } };
+    const shell = G.tcCreateV6Shell(doc, { root, window: win, storage });
+    return { shell, root, win, slot };
+  }
+  const BARE = /<div class="v6-chat-header is-held" aria-hidden="true"><\/div>/;
+
+  it('the first chat after a page load reserves its row from the very first render, with nothing measured yet', () => {
+    const m = mount(null);
+    assert.match(m.root.innerHTML, BARE, 'the chat route\'s first render, before any detail, already docks a stand-in');
+    m.shell.setDetail({ kind: 'loading', label: 'Loading chat' });
+    assert.match(m.root.innerHTML, BARE, 'and so does the loading view');
+    m.shell.setDetail({ kind: 'error', message: 'nope' });
+    assert.doesNotMatch(m.root.innerHTML, /is-held/, 'a chat that is not loading holds nothing');
+  });
+
+  for (const [label, hash] of [['a fleet route', '#/projects/demo/fleets/demo'], ['a conversation route', '#/resources/9/conversation']]) {
+    it(`${label} reserves the row too; Settings and the overview do not`, () => {
+      assert.match(mount(null, hash).root.innerHTML, BARE);
+    });
+  }
+  it('Settings and the overview dock no stand-in', () => {
+    assert.doesNotMatch(mount(null, '#/settings').root.innerHTML, /is-held/);
+    assert.doesNotMatch(mount(null, '#/overview').root.innerHTML, /is-held/);
+  });
+
+  it('a fleet header and a member header leave the same single-row stand-in behind, so the next chat docks into the same room', () => {
+    // On a desktop both headers measure the one row the stylesheet gives
+    // them; the stand-in copies that row, never a taller one.
+    const row = () => ({ offsetHeight: 44, offsetWidth: 1248, style: {}, removed: false, remove() { this.removed = true; } });
+    const m = mount(row());
+    m.shell.setDetail({ kind: 'loading', label: 'Loading chat' });
+    assert.match(m.root.innerHTML, /is-held" aria-hidden="true" style="height:44px;width:1248px"/);
+    // The member chat arrives; then a fleet chat is asked for: its stand-in is the same 44px row.
+    m.slot.header = row();
+    m.win.location.hash = '#/projects/demo/fleets/demo';
+    m.shell.setDetail({ kind: 'loading', label: 'Loading chat' });
+    assert.match(m.root.innerHTML, /is-held" aria-hidden="true" style="height:44px;width:1248px"/);
+    assert.equal(m.slot.header.removed, true);
   });
 });
 

@@ -6756,6 +6756,68 @@ p.v6-history-secret {
 .dash-bar .v6-chat-header[hidden] {
   visibility: hidden;
 }
+
+/* #3877: on a desktop the docked chat header's room never depends on which
+   chat is shown, so the sidebar under the bar stays put when a fleet chat
+   gives way to a member chat (or back), and while the first chat loads.
+   Three rules make that true from 761px up (the 761-1180px tier above
+   already orders the bar this way for the Galaxy Fold; it is restated here
+   because it now holds at every desktop width):
+   1. `order`: the dashboard's own pills ride row 1 beside the brand, and
+      the header comes last on a row of its own (`flex: 1 1 100%`), so the
+      header's content width never decides where the pills break (at 1440
+      a fleet header pushed them onto a third row, 30px a member header
+      did not have).
+   2. The header is one row tall: the identity, and any telemetry chips,
+      start from a zero flex basis and shrink with an ellipsis instead of
+      wrapping the actions onto a second row (at 1280 a fleet header was
+      94px against a member header's 44px). The actions keep their natural
+      width; only where they alone exceed the row does the header grow.
+   3. The empty stand-in drawn while a chat loads (`.is-held`,
+      `heldChatHeaderMarkup` in v6-shell.js) shares the real header's floor,
+      the project's 44px control height (`.btn-small`), so the first chat
+      after a page load, which has no measurement to copy, still reserves
+      its row. #3843's `[hidden]` rule above keeps the room with
+      `visibility: hidden`, so a hidden-chat tab is unchanged by this. */
+@media (min-width: 761px) {
+  body.v6-shell-active .dash-bar {
+    --v6-docked-chat-header-min: 44px;
+  }
+  body.v6-shell-active .dash-bar > .dash-brand {
+    order: 0;
+  }
+  body.v6-shell-active .dash-bar > .dash-actions {
+    order: 1;
+    margin-left: auto;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header {
+    order: 2;
+    flex: 1 1 100%;
+    box-sizing: border-box;
+    min-height: var(--v6-docked-chat-header-min);
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity,
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-telemetry-header {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity {
+    flex-grow: 3;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header .v6-chat-talking-to {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions {
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+}
 /* The docked header sits outside #v6ShellRoot, so the shell's tokens and
    the chat's one-line telemetry pills (#3063) are restated for it. */
 .dash-bar .v6-chat-header {

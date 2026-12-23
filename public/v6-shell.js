@@ -17258,19 +17258,36 @@
       prefs.set('tc_v6_chat_header_box', box);
     }
 
+    /** The route views whose detail pane is a chat, and so docks a header in the top bar. */
+    const CHAT_HEADER_VIEWS = new Set(['project', 'fleet', 'conversation']);
+
     /**
      * An empty stand-in for the chat's header while a chat loads (#3834). It
      * docks in the top bar like the real one and takes the same room, so the
      * sidebar below does not jump up and back down under a click. It is
      * empty rather than the last chat's header, whose buttons would act on a
      * chat no longer shown.
-     * @returns {string} HTML, '' unless a chat is loading and a header has been measured at this width.
+     *
+     * #3877: drawn for every chat that is not yet on screen -- the loading
+     * view, and the first render of a chat route before anything has
+     * loaded -- not only once a header has been measured at this width.
+     * The last header's measured size is copied when it was taken at this
+     * width (a narrow window wraps the header, so its height is content-
+     * dependent there); otherwise the stand-in carries no size of its own
+     * and the stylesheet's desktop floor (`--v6-docked-chat-header-min`,
+     * the row every docked header is on a desktop) reserves the row. That
+     * is what keeps the very first chat after a page load, which has no
+     * measurement to copy, from pushing the sidebar down as it docks.
+     * @returns {string} HTML, '' unless a chat is loading.
      */
     function heldChatHeaderMarkup() {
       // Settings has a loading view too, and no chat header to wait for.
-      if (!detail || detail.kind !== 'loading' || !currentRoute || currentRoute.view === 'settings') return '';
-      if (!chatHeaderBox || !win || chatHeaderBox.at !== win.innerWidth) return '';
-      return `<div class="v6-chat-header is-held" aria-hidden="true" style="height:${chatHeaderBox.height}px;width:${chatHeaderBox.width}px"></div>`;
+      if (!currentRoute || currentRoute.view === 'settings') return '';
+      const loadingChat = detail ? detail.kind === 'loading' : CHAT_HEADER_VIEWS.has(currentRoute.view);
+      if (!loadingChat) return '';
+      const measured = chatHeaderBox && win && chatHeaderBox.at === win.innerWidth ? chatHeaderBox : null;
+      const size = measured ? ` style="height:${measured.height}px;width:${measured.width}px"` : '';
+      return `<div class="v6-chat-header is-held" aria-hidden="true"${size}></div>`;
     }
 
     function render() {
