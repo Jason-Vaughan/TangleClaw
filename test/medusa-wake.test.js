@@ -4070,9 +4070,13 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
 
   it('the real adapter refuses an app-server process that is not this launch\'s', async () => {
     const w = codexWorld();
-    wake._internal.channelAdapter = () => codex;
-    store.startupControlChannels.setAdapterState(w.channelRow.id, { pid: 2 ** 30 });
+    let asked = 0;
+    const psCommand = () => { asked += 1; return '/usr/bin/some-other-process --listen /x/a.sock'; };
+    wake._internal.channelAdapter = () => ({
+      ...codex, rotationThreads: (channel, project) => codex.rotationThreads(channel, project, { psCommand, psBirth: () => 'b' })
+    });
     await w.run(8);
+    assert.ok(asked > 0, 'the process was really asked about');
     assert.equal(w.bound(), OLD);
     assert.equal(w.injected.length, 0);
   });
