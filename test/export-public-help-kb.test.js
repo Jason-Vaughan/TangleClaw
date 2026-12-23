@@ -1,0 +1,356 @@
+'use strict';
+
+// #3487 (v6.9.0 look-ahead, Car V690-W2-C): the static public help KB
+// exporter. Unit cases over its allowlists and validators, end-to-end exports
+// of a synthetic repository into a temp directory (so leaks can be injected
+// without touching the real docs), one export of THIS repository (proving its
+// docs are clean), and the CLI's exit codes.
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const exporter = require('../scripts/export-public-help-kb');
+const helpIndex = require('../lib/help-index');
+const f1 = require('../lib/v6/f1-knowledge-base');
+
+const ROOT = path.join(__dirname, '..');
+const SCRIPT = path.join(ROOT, 'scripts/export-public-help-kb.js');
+const REAL_REGISTRY = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/settings-registry.json'), 'utf8'));
+
+/** A fresh temp directory outside the checkout. */
+function tmp(prefix = 'tc-help-kb-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+/**
+ * A synthetic repository: a manifest with two help pages and one private
+ * page outside docs/help/, a registry (the real one by default), and a
+ * version.json.
+ * @param {{pages?: Record<string, string>, extraManifestPages?: object[], registry?: object}} [o]
+ * @returns {string} The repo root
+ */
+function fixtureRepo(o = {}) {
+  const root = tmp('tc-help-kb-repo-');
+  fs.mkdirSync(path.join(root, 'docs/help'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'version.json'), JSON.stringify({ version: '6.9.0' }));
+  const pages = o.pages || {
+    'getting-around.md': '# Getting around\n\nOpen the dashboard at http://localhost:3102 or https://tc.example.com:8443.\n\n## The header\n\nThe header shows CPU and memory.\n\n## Settings\n\nThe gear opens Settings; the default engine lives there.\n',
+    'ports.md': '# Ports\n\n## Ranges\n\nBind 127.0.0.1 or 192.0.2.10 in examples; the project file is `.tangleclaw/project.json`.\n'
+  };
+  for (const [name, md] of Object.entries(pages)) fs.writeFileSync(path.join(root, 'docs/help', name), md);
+  fs.writeFileSync(path.join(root, 'docs/private-charter.md'), '# Private charter\n\n## Lanes\n\nTC-Lane-E owns /Users/someone/secret with token=sk-ant-abcdefghijklmnop.\n');
+  const manifest = {
+    schema: 'tc.manual-manifest/v1',
+    pages: [
+      { id: 'private-charter', path: 'docs/private-charter.md', title: 'Private charter', audience: ['nhe'], surfaces: [], sectionDepth: 2, sections: [{ anchor: 'private-charter', heading: 'Private charter' }, { anchor: 'lanes', heading: 'Lanes' }] },
+      ...Object.keys(pages).map((name) => {
+        const md = pages[name];
+        const heads = require('../lib/product-manual').extractHeadings(md).filter((h) => h.level <= 2);
+        return { id: `help-${name.replace(/\.md$/, '')}`, path: `docs/help/${name}`, title: heads[0] ? heads[0].text : name, audience: ['human', 'nhe'], surfaces: [], sectionDepth: 2, sections: heads.map((h) => ({ anchor: h.anchor, heading: h.text })) };
+      }),
+      ...(o.extraManifestPages || [])
+    ]
+  };
+  fs.writeFileSync(path.join(root, 'docs/manual-manifest.json'), JSON.stringify(manifest, null, 2));
+  fs.writeFileSync(path.join(root, 'docs/settings-registry.json'), JSON.stringify(o.registry || REAL_REGISTRY, null, 2));
+  return root;
+}
+
+/** Run the CLI as a child process. */
+function cli(args, opts = {}) {
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', ...opts });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+describe('allowlists and validators', () => {
+  it('allows only loopback and the RFC 5737 documentation ranges as IPs, and example hosts', () => {
+    for (const ok of ['127.0.0.1', '192.0.2.1', '192.0.2.255', '198.51.100.7', '203.0.113.42']) assert.ok(exporter.isAllowlistedIp(ok), ok);
+    for (const bad of ['10.0.0.5', '192.168.1.1', '100.74.90.65', '8.8.8.8', '192.0.3.1', '172.16.0.1']) assert.ok(!exporter.isAllowlistedIp(bad), bad);
+    for (const ok of ['localhost', 'example.com', 'docs.example.com', 'EXAMPLE.ORG']) assert.ok(exporter.isPublicExampleHost(ok), ok);
+    assert.ok(!exporter.isPublicExampleHost('cursatory.tail123678.ts.net'));
+  });
+
+  it('findLeaks: fails closed on every leak class the ruling names, and passes the documented public examples', () => {
+    const leaks = (text) => exporter.findLeaks(text).map((l) => l.detector);
+    assert.deepEqual(leaks('Open http://localhost:3102, 127.0.0.1, ::1, 192.0.2.10 or https://docs.example.com; see `.tangleclaw/project.json` and `.tangleclaw/plans/`.'), []);
+    assert.ok(leaks('TC-Lane-E owns this').includes('fleet-lane-id'));
+    assert.ok(leaks('workspace tc-lane-pm-13f33a6b').includes('fleet-lane-id'));
+    assert.ok(leaks('from operator-bridge-7c2d9e1a').includes('bridge-id'));
+    assert.ok(leaks('the project-master-1ad424e1 workspace').includes('bridge-id'));
+    assert.deepEqual(leaks('The project-master-settings card'), [], 'a prose slug is not a workspace id');
+    assert.ok(leaks('lives in /Users/jason/Documents/x').includes('home-path'));
+    assert.ok(leaks('on /home/alice/project').includes('home-path'));
+    assert.ok(leaks('at cursatory.tail123678.ts.net').includes('tailnet-host'));
+    assert.ok(leaks('bind 10.0.0.5 here').includes('ipv4'));
+    assert.ok(leaks('bind 100.74.90.65 here').includes('ipv4'));
+    assert.ok(leaks('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdefgh.ijklmnop').includes('bearer'));
+    assert.ok(leaks('sk-ant-abcdefghijklmnopqrstuvwxyz').includes('api-key'));
+    assert.ok(leaks('token=ghp_abcdefghijklmnopqrstuvwxyz0123').includes('github-token'));
+    assert.ok(leaks('the database at .tangleclaw/tangleclaw.db').includes('tangleclaw-path'));
+    assert.ok(leaks('read .tangleclaw/run/claude-tmp/x').includes('tangleclaw-path'));
+    assert.ok(leaks('mail me at someone@corp.internal').includes('email'));
+    assert.deepEqual(leaks('mail support@example.com'), []);
+    assert.ok(leaks('host fe80::1ff:fe23:4567:890a').includes('ipv6'));
+    assert.deepEqual(leaks('at 13:03:22 today'), [], 'a clock time is not an address');
+  });
+
+  it('isStructuralAllowance covers exactly the bundle\'s own fixed shapes and nothing credential-like', () => {
+    assert.ok(exporter.isStructuralAllowance('key-value', '"secret": false,'));
+    assert.ok(exporter.isStructuralAllowance('key-value', '"secret": true'));
+    assert.ok(exporter.isStructuralAllowance('key-value', 'Secret: the value is never shown, returned or logged'));
+    assert.ok(exporter.isStructuralAllowance('key-value', 'Secret: the value is never shown, returned or logged\\n- Routes: `GET /api/config`\\n- Read more: help-settings#x'));
+    assert.ok(!exporter.isStructuralAllowance('key-value', 'Secret: the value is never shown, returned or logged\\ntoken=abc'));
+    assert.ok(!exporter.isStructuralAllowance('key-value', '"secret": "hunter2"'));
+    assert.ok(!exporter.isStructuralAllowance('key-value', 'secret: hunter2'));
+    assert.ok(exporter.isStructuralAllowance('bearer', 'bearer service'));
+    assert.ok(!exporter.isStructuralAllowance('bearer', 'Bearer abc123def456'));
+    assert.ok(!exporter.isStructuralAllowance('bearer', 'Bearer eyJhbGciOiJIUzI1NiJ9.abc.def'));
+    assert.ok(!exporter.isStructuralAllowance('home-path', '/Users/x'));
+    // The bundle is pretty-printed, one key per line: that is the shape the allowance admits.
+    assert.deepEqual(exporter.findLeaks('{\n  "secret": false,\n  "key": "theme"\n}'), []);
+    assert.ok(exporter.findLeaks('{"secret": false, "key": "theme"}').length > 0, 'a one-line object is NOT the bundle\'s shape and still fails closed');
+    assert.ok(exporter.findLeaks('{\n  "secret": "hunter2"\n}').length > 0);
+  });
+
+  it('validateVideoUrl accepts https:// and safe relative paths, refuses javascript:, data:, protocol-relative and climbing paths', () => {
+    assert.equal(exporter.validateVideoUrl('https://videos.example.com/intro.mp4'), 'https://videos.example.com/intro.mp4');
+    assert.equal(exporter.validateVideoUrl('videos/intro.mp4'), 'videos/intro.mp4');
+    assert.equal(exporter.validateVideoUrl('/docs/videos/intro.mp4'), '/docs/videos/intro.mp4');
+    for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html;base64,AAAA', 'http://videos.example.com/x.mp4', '//evil.example/x.mp4', '../x.mp4', 'videos/../../x.mp4', 'https://', 'file:///etc/passwd', ' https://ok.example.com', 'a b.mp4', '', 42]) {
+      assert.throws(() => exporter.validateVideoUrl(bad), (e) => e instanceof exporter.ExportRefused && e.code === 'BAD_VIDEO_URL', String(bad));
+    }
+  });
+
+  it('sanitizeRegistryEntry keeps metadata only for secret and internal entries and fails closed on a value they carry', () => {
+    const secret = REAL_REGISTRY.entries.find((e) => e.key === 'serviceToken');
+    const internal = REAL_REGISTRY.entries.find((e) => e.exposure === 'internal');
+    const plain = REAL_REGISTRY.entries.find((e) => e.key === 'theme');
+    assert.ok(!('default' in exporter.sanitizeRegistryEntry(secret)));
+    assert.ok(!('default' in exporter.sanitizeRegistryEntry(internal)));
+    assert.equal(exporter.sanitizeRegistryEntry(internal).internalReason, internal.internalReason);
+    assert.equal(exporter.sanitizeRegistryEntry(plain).default, 'dark');
+    for (const field of ['default', 'value', 'exampleSecret']) {
+      assert.throws(() => exporter.sanitizeRegistryEntry({ ...secret, [field]: 'tok_123' }), (e) => e.code === 'REGISTRY_SECRET_VALUE', field);
+      assert.throws(() => exporter.sanitizeRegistryEntry({ ...internal, [field]: 'x' }), (e) => e.code === 'REGISTRY_SECRET_VALUE', field);
+    }
+  });
+});
+
+describe('output target vetting (Arc §5)', () => {
+  it('requires --out, refuses the checkout, docs/, website/ and any TangleClaw-Website path, and allows those only with --force-tmp-target inside the OS temp dir', () => {
+    const opts = { root: ROOT };
+    assert.throws(() => exporter.resolveOutDir(undefined, opts), (e) => e.code === 'USAGE');
+    assert.throws(() => exporter.resolveOutDir('', opts), (e) => e.code === 'USAGE');
+    for (const inside of [ROOT, path.join(ROOT, 'docs'), path.join(ROOT, 'website'), path.join(ROOT, 'docs/help/out'), path.join(ROOT, 'public/kb')]) {
+      assert.throws(() => exporter.resolveOutDir(inside, opts), (e) => e.code === 'BAD_TARGET', inside);
+      assert.throws(() => exporter.resolveOutDir(inside, { ...opts, forceTmpTarget: true }), (e) => e.code === 'BAD_TARGET', `${inside} even forced: not in tmp`);
+    }
+    const sibling = path.join(path.dirname(ROOT), 'TangleClaw-Website', 'docs');
+    assert.throws(() => exporter.resolveOutDir(sibling, opts), (e) => e.code === 'BAD_TARGET' && /TangleClaw-Website/.test(e.message));
+    const tmpSite = path.join(tmp(), 'TangleClaw-Website', 'docs');
+    assert.throws(() => exporter.resolveOutDir(tmpSite, opts), (e) => e.code === 'BAD_TARGET');
+    assert.equal(path.basename(exporter.resolveOutDir(tmpSite, { ...opts, forceTmpTarget: true })), 'docs', 'forced, and inside tmp');
+    const plain = path.join(tmp(), 'bundle');
+    assert.equal(path.basename(exporter.resolveOutDir(plain, opts)), 'bundle');
+    const file = path.join(tmp(), 'a-file');
+    fs.writeFileSync(file, 'x');
+    assert.throws(() => exporter.resolveOutDir(file, opts), (e) => e.code === 'BAD_TARGET');
+  });
+
+  it('sees through a symlinked parent into the checkout', () => {
+    const dir = tmp();
+    const link = path.join(dir, 'link-to-repo');
+    fs.symlinkSync(ROOT, link);
+    assert.throws(() => exporter.resolveOutDir(path.join(link, 'kb-out'), { root: ROOT }), (e) => e.code === 'BAD_TARGET');
+  });
+});
+
+describe('end to end over a synthetic repository', () => {
+  it('exports only the manifest\'s docs/help pages plus the registry; the private page is never in the bundle', () => {
+    const root = fixtureRepo();
+    const out = path.join(tmp(), 'bundle');
+    const result = exporter.exportPublicHelpKb({ out, root, version: '6.9.0' });
+    assert.deepEqual(result.files, ['bundle.json', 'manifest.json', 'pages/help-getting-around.md', 'pages/help-ports.md', 'pages/settings-registry-global.md', 'pages/settings-registry-project.md', 'search-index.json', 'settings-registry.json']);
+    const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
+    assert.deepEqual(manifest.pages.map((p) => p.id), ['help-getting-around', 'help-ports', 'settings-registry-global', 'settings-registry-project']);
+    assert.ok(!manifest.pages.some((p) => p.id === 'private-charter'));
+    const everything = result.files.map((f) => fs.readFileSync(path.join(out, f), 'utf8')).join('\n');
+    assert.ok(!/Private charter|TC-Lane-E|sk-ant-|\/Users\/someone/.test(everything), 'nothing from outside docs/help reaches the bundle');
+    assert.equal(manifest.pages.find((p) => p.id === 'help-ports').videoUrl, undefined);
+    assert.equal(manifest.pages.find((p) => p.id === 'settings-registry-global').virtual, true);
+  });
+
+  it('search-index.json is in parity with lib/help-index.js: same sections, same citations, same slugs, same order (Arc §4)', () => {
+    const root = fixtureRepo();
+    const out = path.join(tmp(), 'bundle');
+    exporter.exportPublicHelpKb({ out, root, version: '6.9.0' });
+    const index = JSON.parse(fs.readFileSync(path.join(out, 'search-index.json'), 'utf8'));
+    const manifest = require('../lib/product-manual').readManualManifest(path.join(root, 'docs/manual-manifest.json'));
+    const helpOnly = { ...manifest, pages: manifest.pages.filter((p) => p.path.startsWith('docs/help/')) };
+    const contents = {};
+    for (const p of helpOnly.pages) contents[p.path] = fs.readFileSync(path.join(root, p.path), 'utf8');
+    const expected = helpIndex.buildHelpSnapshot(helpOnly, contents, helpIndex.loadRegistry(path.join(root, 'docs/settings-registry.json')), '6.9.0');
+    assert.deepEqual(index.sections.map((s) => s.citation), expected.sections.map((s) => s.citation));
+    assert.deepEqual(index.sections.map((s) => [s.anchor, s.heading, s.text]), expected.sections.map((s) => [s.anchor, s.heading, s.text]));
+    // The slugs are f1's own: re-deriving them with sectionsOf agrees.
+    for (const p of helpOnly.pages) {
+      const anchors = f1.sectionsOf(contents[p.path], 2).map((s) => `${p.id}#${s.anchor}`);
+      assert.deepEqual(index.sections.filter((s) => s.pageId === p.id).map((s) => s.citation), anchors);
+    }
+    const registrySections = index.sections.filter((s) => s.pageId.startsWith('settings-registry-'));
+    assert.ok(registrySections.length >= REAL_REGISTRY.entries.length);
+    assert.ok(registrySections.some((s) => s.citation === 'settings-registry-global#default-engine-defaultengine'));
+  });
+
+  it('is deterministic byte for byte across two exports, and carries no timestamp unless --stamp asks', () => {
+    const root = fixtureRepo();
+    const a = path.join(tmp(), 'a');
+    const b = path.join(tmp(), 'b');
+    const first = exporter.exportPublicHelpKb({ out: a, root, version: '6.9.0' });
+    exporter.exportPublicHelpKb({ out: b, root, version: '6.9.0' });
+    for (const f of first.files) assert.equal(fs.readFileSync(path.join(a, f), 'utf8'), fs.readFileSync(path.join(b, f), 'utf8'), f);
+    assert.ok(!('generatedAt' in JSON.parse(fs.readFileSync(path.join(a, 'bundle.json'), 'utf8'))));
+    const c = path.join(tmp(), 'c');
+    exporter.exportPublicHelpKb({ out: c, root, version: '6.9.0', stamp: true });
+    assert.match(JSON.parse(fs.readFileSync(path.join(c, 'bundle.json'), 'utf8')).generatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('video slots: from a --videos map or a page marker, validated; a bad URL refuses the export', () => {
+    const root = fixtureRepo({ pages: { 'tour.md': '# Tour\n\n<!-- tc:video https://videos.example.com/tour.mp4 -->\n\n## Start\n\nWatch the tour.\n', 'plain.md': '# Plain\n\n## One\n\nText.\n' } });
+    const out = path.join(tmp(), 'bundle');
+    exporter.exportPublicHelpKb({ out, root, version: '6.9.0', videos: { 'help-plain': 'videos/plain.mp4' } });
+    const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.pages.find((p) => p.id === 'help-tour').videoUrl, 'https://videos.example.com/tour.mp4');
+    assert.equal(manifest.pages.find((p) => p.id === 'help-plain').videoUrl, 'videos/plain.mp4');
+    assert.throws(() => exporter.exportPublicHelpKb({ out: path.join(tmp(), 'x'), root, version: '6.9.0', videos: { 'help-plain': 'javascript:alert(1)' } }), (e) => e.code === 'BAD_VIDEO_URL');
+    const evil = fixtureRepo({ pages: { 'tour.md': '# Tour\n\n<!-- tc:video data:text/html,x -->\n\n## Start\n\nText.\n' } });
+    const target = path.join(tmp(), 'y');
+    assert.throws(() => exporter.exportPublicHelpKb({ out: target, root: evil, version: '6.9.0' }), (e) => e.code === 'BAD_VIDEO_URL');
+    assert.ok(!fs.existsSync(path.join(target, 'manifest.json')), 'nothing was written');
+  });
+
+  it('refuses a symlinked help page and a manifest path that escapes docs/help/ (Arc §1)', () => {
+    const root = fixtureRepo();
+    fs.symlinkSync(path.join(root, 'docs/private-charter.md'), path.join(root, 'docs/help/sneaky.md'));
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'docs/manual-manifest.json'), 'utf8'));
+    manifest.pages.push({ id: 'help-sneaky', path: 'docs/help/sneaky.md', title: 'Sneaky', audience: ['human'], surfaces: [], sectionDepth: 2, sections: [{ anchor: 'private-charter', heading: 'Private charter' }, { anchor: 'lanes', heading: 'Lanes' }] });
+    fs.writeFileSync(path.join(root, 'docs/manual-manifest.json'), JSON.stringify(manifest));
+    assert.throws(() => exporter.resolveInputs(root), (e) => e.code === 'BAD_INPUT' && /symlink/.test(e.message));
+    const root2 = fixtureRepo();
+    const m2 = JSON.parse(fs.readFileSync(path.join(root2, 'docs/manual-manifest.json'), 'utf8'));
+    m2.pages.push({ id: 'help-escape', path: 'docs/help/../private-charter.md', title: 'Escape', audience: ['human'], surfaces: [], sectionDepth: 2, sections: [] });
+    fs.writeFileSync(path.join(root2, 'docs/manual-manifest.json'), JSON.stringify(m2));
+    assert.throws(() => exporter.resolveInputs(root2), (e) => e.code === 'BAD_INPUT');
+    const root3 = fixtureRepo();
+    fs.mkdirSync(path.join(root3, 'docs/help/sub'));
+    fs.writeFileSync(path.join(root3, 'docs/help/sub/deep.md'), '# Deep\n## A\nx');
+    const m3 = JSON.parse(fs.readFileSync(path.join(root3, 'docs/manual-manifest.json'), 'utf8'));
+    m3.pages.push({ id: 'help-deep', path: 'docs/help/sub/deep.md', title: 'Deep', audience: ['human'], surfaces: [], sectionDepth: 2, sections: [] });
+    fs.writeFileSync(path.join(root3, 'docs/manual-manifest.json'), JSON.stringify(m3));
+    assert.throws(() => exporter.resolveInputs(root3), (e) => e.code === 'BAD_INPUT' && /plain file name/.test(e.message));
+  });
+
+  it('fails closed, never scrubs: a leak in a help page or in the registry aborts the whole export and writes nothing', () => {
+    const cases = [
+      ['a lane id', '# Fleet\n\n## Lanes\n\nTC-Lane-E does the work.\n', 'fleet-lane-id'],
+      ['a home path', '# Paths\n\n## Where\n\nLook in /Users/jason/Documents/Projects.\n', 'home-path'],
+      ['a tailnet host', '# Hosts\n\n## Which\n\nOpen https://cursatory.tail123678.ts.net:8443/.\n', 'tailnet-host'],
+      ['a private IP', '# IPs\n\n## Bind\n\nBind to 10.0.0.5 instead.\n', 'ipv4'],
+      ['a bearer token', '# Auth\n\n## Header\n\nSend Authorization: Bearer abc123DEF456ghi789.\n', 'bearer'],
+      ['a tangleclaw secret path', '# Files\n\n## Where\n\nThe database is .tangleclaw/tangleclaw.db.\n', 'tangleclaw-path'],
+      ['a workspace id', '# Bridge\n\n## Who\n\nThe operator-bridge-7c2d9e1a workspace relays.\n', 'bridge-id']
+    ];
+    for (const [label, md, detector] of cases) {
+      const root = fixtureRepo({ pages: { 'leaky.md': md } });
+      const out = path.join(tmp(), 'bundle');
+      assert.throws(() => exporter.exportPublicHelpKb({ out, root, version: '6.9.0' }), (e) => {
+        return e instanceof exporter.ExportRefused && e.code === 'LEAK' && e.details.leaks.some((l) => l.detector === detector && l.file === 'pages/help-leaky.md');
+      }, label);
+      assert.ok(!fs.existsSync(path.join(out, 'manifest.json')), `${label}: nothing was written`);
+      // The original text was not altered either: no scrubbing in place.
+      assert.equal(fs.readFileSync(path.join(root, 'docs/help/leaky.md'), 'utf8'), md);
+    }
+    // The registry too: a summary that names a lane id.
+    const leakyRegistry = JSON.parse(JSON.stringify(REAL_REGISTRY));
+    leakyRegistry.entries.find((e) => e.key === 'theme').summary = 'Set by TC-Lane-PM for everyone.';
+    const root = fixtureRepo({ registry: leakyRegistry });
+    assert.throws(() => exporter.exportPublicHelpKb({ out: path.join(tmp(), 'bundle'), root, version: '6.9.0' }), (e) => e.code === 'LEAK' && e.details.leaks.some((l) => l.file === 'settings-registry.json'));
+  });
+
+  it('fails closed on a registry whose secret or internal entry carries a value (Arc §2), using the registry\'s real fields', () => {
+    for (const [key, field] of [['serviceToken', 'default'], ['basicAuthHash', 'value'], ['setupComplete', 'default'], ['loginOptOutAt', 'exampleSecret']]) {
+      const registry = JSON.parse(JSON.stringify(REAL_REGISTRY));
+      const entry = registry.entries.find((e) => e.key === key);
+      assert.ok(entry.secret === true || entry.exposure === 'internal', `${key} is guarded by the registry's own fields`);
+      entry[field] = 'leaked-value';
+      const root = fixtureRepo({ registry });
+      const out = path.join(tmp(), 'bundle');
+      // #3484's own validator refuses such a registry at load; and should a
+      // registry ever get past it, sanitizeRegistryEntry refuses again.
+      assert.throws(() => exporter.exportPublicHelpKb({ out, root, version: '6.9.0' }), (e) => e instanceof helpIndex.HelpIndexError || e.code === 'REGISTRY_SECRET_VALUE', `${key}.${field}`);
+      assert.ok(!fs.existsSync(path.join(out, 'manifest.json')));
+    }
+    const root = fixtureRepo();
+    const out = path.join(tmp(), 'bundle');
+    exporter.exportPublicHelpKb({ out, root, version: '6.9.0' });
+    const exported = JSON.parse(fs.readFileSync(path.join(out, 'settings-registry.json'), 'utf8'));
+    for (const e of exported.entries.filter((x) => x.secret || x.exposure === 'internal')) {
+      assert.ok(!('default' in e) && !('value' in e) && !('exampleSecret' in e), e.key);
+    }
+    assert.equal(exported.entries.find((e) => e.key === 'theme').default, 'dark');
+    assert.equal(exported.entries.length, REAL_REGISTRY.entries.length);
+  });
+});
+
+describe('this repository\'s own help KB exports cleanly', () => {
+  let out;
+  before(() => { out = path.join(tmp(), 'bundle'); });
+  after(() => { fs.rmSync(path.dirname(out), { recursive: true, force: true }); });
+
+  it('exports docs/help/*.md and the registry with zero leaks, and the bundle search index matches the in-product index for those pages', () => {
+    const result = exporter.exportPublicHelpKb({ out, root: ROOT, version: '6.9.0' });
+    assert.equal(result.pages, 9, 'seven help pages + two virtual registry pages');
+    const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
+    assert.deepEqual(manifest.pages.filter((p) => !p.virtual).map((p) => p.id).sort(),
+      ['help-advisor-and-discord', 'help-continuity', 'help-engines', 'help-fleets-and-roles', 'help-models-and-quota', 'help-settings', 'help-troubleshooting']);
+    const index = JSON.parse(fs.readFileSync(path.join(out, 'search-index.json'), 'utf8'));
+    const product = helpIndex.buildHelpKnowledgeBase({ version: '6.9.0' }).snapshot;
+    const productCitations = new Set(product.sections.filter((s) => s.pageId.startsWith('help-') || s.pageId.startsWith('settings-registry-')).map((s) => s.citation));
+    assert.deepEqual(new Set(index.sections.map((s) => s.citation)), productCitations);
+    for (const f of result.files) assert.deepEqual(exporter.findLeaks(fs.readFileSync(path.join(out, f), 'utf8')), [], f);
+  });
+});
+
+describe('the command line', () => {
+  it('exits 2 on usage errors, 3 on a refusal, 0 on success, and prints what it wrote', () => {
+    assert.equal(cli([]).status, exporter.EXIT.USAGE);
+    assert.equal(cli(['--bogus']).status, exporter.EXIT.USAGE);
+    assert.equal(cli(['--help']).status, exporter.EXIT.OK);
+    const inside = cli(['--out', path.join(ROOT, 'docs', 'kb-out')]);
+    assert.equal(inside.status, exporter.EXIT.REFUSED);
+    assert.match(inside.stderr, /BAD_TARGET/);
+    const root = fixtureRepo({ pages: { 'leaky.md': '# L\n\n## X\n\nSee /Users/jason/x.\n' } });
+    const leaky = cli(['--out', path.join(tmp(), 'bundle'), '--root', root]);
+    assert.equal(leaky.status, exporter.EXIT.REFUSED);
+    assert.match(leaky.stderr, /LEAK[\s\S]*home-path/);
+    const ok = cli(['--out', path.join(tmp(), 'bundle'), '--root', fixtureRepo(), '--version', '6.9.0']);
+    assert.equal(ok.status, exporter.EXIT.OK, ok.stderr);
+    assert.match(ok.stdout, /exported 4 page\(s\)/);
+    assert.match(ok.stdout, /search-index\.json/);
+    const videosFile = path.join(tmp(), 'videos.json');
+    fs.writeFileSync(videosFile, JSON.stringify({ 'help-ports': 'javascript:alert(1)' }));
+    const badVideo = cli(['--out', path.join(tmp(), 'bundle'), '--root', fixtureRepo(), '--version', '6.9.0', '--videos', videosFile]);
+    assert.equal(badVideo.status, exporter.EXIT.REFUSED);
+    assert.match(badVideo.stderr, /BAD_VIDEO_URL/);
+  });
+
+  it('parseArgs reads every flag and refuses a flag with no value', () => {
+    const parsed = exporter.parseArgs(['--out', 'x', '--root', 'r', '--version', '1.2.3', '--videos', 'v.json', '--stamp', '--force-tmp-target']);
+    assert.deepEqual(parsed, { out: 'x', root: 'r', version: '1.2.3', videosFile: 'v.json', stamp: true, forceTmpTarget: true, help: false });
+    assert.throws(() => exporter.parseArgs(['--out']), (e) => e.code === 'USAGE');
+  });
+});

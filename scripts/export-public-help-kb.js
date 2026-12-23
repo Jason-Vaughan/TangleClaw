@@ -1,0 +1,561 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Export the public help knowledge base as a static bundle (#3487, v6.9.0
+ * look-ahead car `V690-W2-C`, Architect `A690-LA-W1B R1`).
+ *
+ * The bundle is what a public site (TangleClaw-Website's `/docs`) serves:
+ * the `docs/help/*.md` guides, the sanitized settings registry, and a
+ * client-side `search-index.json` whose sections and slugs are exactly the
+ * ones the in-product knowledge base uses. It is built from an **allowlist of
+ * inputs** and nothing else, and it **fails closed**: a leak is a reason to
+ * fix the source document, never something this script scrubs on the way out.
+ *
+ * Inputs (the allowlist, resolved by realpath; a symlink is refused):
+ * - `docs/manual-manifest.json`, but only its pages whose path resolves inside
+ *   `docs/help/`; every other page (user guide, configuration reference, CLI
+ *   reference, release notes) is neither read nor walked.
+ * - those `docs/help/*.md` files.
+ * - `docs/settings-registry.json` (#3484).
+ * Nothing under `.tangleclaw/`, `data/`, plans, charters, roadmaps, sprint
+ * reports or git history is ever opened.
+ *
+ * Protection (Arc conditions 2 and 3):
+ * - A registry entry with `secret: true` or `exposure: 'internal'` — the
+ *   registry's own fields, from #3484 — exports metadata only. An input entry
+ *   that carries a `default`, `value` or `exampleSecret` for such a setting
+ *   fails the export (exit 3).
+ * - Every output text is checked with `lib/v6/f3-support-diagnostic-scrubber.js#findSecrets`
+ *   plus this script's own detectors (fleet/lane identifiers, `.tangleclaw/`
+ *   paths outside the documented product paths). Any hit outside the
+ *   documented allowlist ({@link PUBLIC_EXAMPLE_HOSTS}, {@link isAllowlistedIp})
+ *   aborts the export (exit 3) naming the file, the detector and a sample.
+ *
+ * One parser, one slug source (Arc condition 4): sections and anchors come
+ * from `lib/help-index.js#buildHelpSnapshot` over `lib/v6/f1-knowledge-base.js`,
+ * the same call the in-product search uses; this script derives no slug of
+ * its own.
+ *
+ * Output (Arc condition 5): `--out <dir>` is required; a target inside the
+ * repository checkout, under `docs/` or `website/`, or on any
+ * `TangleClaw-Website` path is refused (exit 3) unless the test-only
+ * `--force-tmp-target` flag is set AND the target is inside the OS temp
+ * directory. Nothing is published. Output is deterministic by default:
+ * no timestamps unless `--stamp` asks for one, and then only in
+ * `bundle.json`. A `videoUrl` is accepted only as `https://…` or a relative
+ * path with no `..`, `//` or scheme; `javascript:` and `data:` are refused.
+ *
+ * Usage:
+ *   node scripts/export-public-help-kb.js --out <dir> [--root <repo>] [--version X.Y.Z]
+ *     [--videos <json>] [--stamp] [--force-tmp-target]
+ * Exit: 0 exported · 2 usage · 3 refused (leak, secret value, bad target, bad video) · 1 unexpected.
+ *
+ * @module scripts/export-public-help-kb
+ */
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const productManual = require('../lib/product-manual');
+const helpIndex = require('../lib/help-index');
+const f3 = require('../lib/v6/f3-support-diagnostic-scrubber');
+
+/** The bundle's schema id. */
+const BUNDLE_SCHEMA = 'tc.public-help-kb/v1';
+
+/** Exit codes, named once. */
+const EXIT = Object.freeze({ OK: 0, UNEXPECTED: 1, USAGE: 2, REFUSED: 3 });
+
+/** The one directory help pages may live in, repo-relative. */
+const HELP_DIR = 'docs/help';
+
+/** Hostnames public documentation may name. Subdomains of `example.com` count. */
+const PUBLIC_EXAMPLE_HOSTS = Object.freeze(['localhost', 'example.com', 'example.org', 'example.net']);
+
+/**
+ * `.tangleclaw/` paths the product documents publicly. Any other
+ * `.tangleclaw/...` reference in an output text is a leak.
+ */
+const PUBLIC_TANGLECLAW_PATHS = Object.freeze(['project.json', 'plans', 'priming', 'memories']);
+
+/**
+ * The detectors this script adds to `f3.findSecrets`: instance identifiers a
+ * fleet leaves in prose, and `.tangleclaw/` paths that are not product paths.
+ * Each has a `name`, a global `pattern`, and an `allow` predicate for a match
+ * that is public documentation rather than a leak.
+ */
+const EXPORT_DETECTORS = Object.freeze([
+  { name: 'fleet-lane-id', pattern: /\b(?:TC-Lane|tc-lane)-[A-Za-z0-9-]+\b/g, allow: () => false },
+  // A bridge workspace id is `operator-bridge-<hex>` / `project-master-<hex>`
+  // (eight or more hex characters). A prose slug such as
+  // `project-master-settings` is the product's own vocabulary, not an id.
+  { name: 'bridge-id', pattern: /\b(?:operator-bridge|project-master)-[0-9a-f]{6,}\b/gi, allow: () => false },
+  {
+    name: 'tangleclaw-path',
+    pattern: /\.tangleclaw\/[A-Za-z0-9._/-]*/g,
+    allow: (m) => {
+      const rest = m.slice('.tangleclaw/'.length).replace(/\/$/, '');
+      if (rest === '') return true;
+      return PUBLIC_TANGLECLAW_PATHS.some((p) => rest === p || rest.startsWith(`${p}/`) || rest.startsWith(`${p}#`));
+    }
+  }
+]);
+
+/** Thrown for every refusal this script makes on purpose. */
+class ExportRefused extends Error {
+  /**
+   * @param {string} code - A short code such as `LEAK` or `BAD_TARGET`
+   * @param {string} message
+   * @param {object} [details]
+   */
+  constructor(code, message, details) {
+    super(message);
+    this.name = 'ExportRefused';
+    this.code = code;
+    this.details = details || null;
+  }
+}
+
+/**
+ * Whether an IPv4 literal is one public documentation may show: loopback or
+ * the three RFC 5737 documentation ranges.
+ * @param {string} ip
+ * @returns {boolean}
+ */
+function isAllowlistedIp(ip) {
+  if (ip === '127.0.0.1') return true;
+  return /^192\.0\.2\.\d{1,3}$/.test(ip) || /^198\.51\.100\.\d{1,3}$/.test(ip) || /^203\.0\.113\.\d{1,3}$/.test(ip);
+}
+
+/**
+ * Whether a hostname is a documented public example.
+ * @param {string} host
+ * @returns {boolean}
+ */
+function isPublicExampleHost(host) {
+  const h = String(host).toLowerCase();
+  return PUBLIC_EXAMPLE_HOSTS.some((x) => h === x || h.endsWith(`.${x}`));
+}
+
+/**
+ * The documented structural allowances for the scrubber's credential-shape
+ * detectors, each a fixed form this bundle emits by construction and that no
+ * credential can take. Anything else those detectors find is a leak.
+ *
+ * - `key-value` / `key-value-quoted` on the registry's own `secret` field
+ *   with a JSON boolean value (`"secret": true` / `"secret": false`): the
+ *   field says WHETHER a setting is secret; it is never a secret.
+ * - `key-value` on the fixed sentence `lib/help-index.js` renders for a
+ *   secret entry, `Secret: the value is never shown, returned or logged`.
+ * - `bearer` on prose: `Bearer` / `bearer` followed by one plain lowercase
+ *   word of fewer than 16 letters and no digits (`a bearer service token`).
+ *   A real bearer credential is longer, mixed-case or carries digits and
+ *   punctuation; those still fail closed.
+ * @param {string} detector
+ * @param {string} match
+ * @returns {boolean}
+ */
+function isStructuralAllowance(detector, match) {
+  if (detector === 'key-value' || detector === 'key-value-quoted') {
+    if (/^"?secret"?\s*:\s*(?:true|false)\s*,?$/.test(match.trim())) return true;
+    // The same fixed sentence as JSON text, where the detector's match runs
+    // on through the escaped newline into the bullet lines that follow it in
+    // the rendered section. Allowed only when every following escaped line
+    // is a bullet of that rendering (`- Routes: ...`, `- Read more: ...`).
+    const lines = match.trim().split('\\n');
+    if (lines[0] === 'Secret: the value is never shown, returned or logged' && lines.slice(1).every((l) => l === '' || l.startsWith('- '))) return true;
+    return false;
+  }
+  if (detector === 'bearer') return /^bearer\s+[a-z]{1,15}$/i.test(match.trim());
+  return false;
+}
+
+/**
+ * Every leak in one text: `f3.findSecrets`' detector hits, re-examined
+ * against the allowlist where a detector has a documented public form
+ * ({@link isAllowlistedIp}, {@link isPublicExampleHost},
+ * {@link isStructuralAllowance}), plus this script's own detectors. Each
+ * finding names the detector and a short sample so the source document can
+ * be fixed.
+ * @param {string} text
+ * @returns {Array<{detector: string, sample: string}>}
+ */
+function findLeaks(text) {
+  const s = String(text);
+  const findings = [];
+  for (const name of f3.findSecrets(s)) {
+    const detector = f3.DETECTORS.find((d) => d.name === name);
+    detector.pattern.lastIndex = 0;
+    const matches = [...s.matchAll(detector.pattern)].map((m) => m[0]);
+    for (const m of matches) {
+      if (name === 'ipv4' && isAllowlistedIp(m)) continue;
+      if (name === 'email' && isPublicExampleHost(m.split('@')[1] || '')) continue;
+      if (isStructuralAllowance(name, m)) continue;
+      findings.push({ detector: name, sample: m.slice(0, 60) });
+    }
+  }
+  for (const d of EXPORT_DETECTORS) {
+    d.pattern.lastIndex = 0;
+    for (const m of s.matchAll(d.pattern)) {
+      if (d.allow(m[0])) continue;
+      findings.push({ detector: d.name, sample: m[0].slice(0, 60) });
+    }
+  }
+  // IPv6 loopback is allowed; any other IPv6 literal in prose is a leak. The
+  // scrubber has no IPv6 detector, so this one is the exporter's.
+  for (const m of s.matchAll(/\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\b/gi)) {
+    if (m[0] === '::1') continue;
+    if (/^(?:\d{1,2}:){2}\d{1,2}$/.test(m[0])) continue; // a clock time, not an address
+    findings.push({ detector: 'ipv6', sample: m[0].slice(0, 60) });
+  }
+  return findings;
+}
+
+/**
+ * Validate a video URL: `https://` with a host, or a relative path with no
+ * `..` segment, no leading `//`, and no scheme. Everything else is refused,
+ * `javascript:` and `data:` by name.
+ * @param {*} url
+ * @returns {string} The URL as given, when acceptable
+ * @throws {ExportRefused} `BAD_VIDEO_URL`
+ */
+function validateVideoUrl(url) {
+  if (typeof url !== 'string' || url.trim() === '' || url !== url.trim() || /[\s<>"'\\]/.test(url)) {
+    throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must be a non-empty string with no whitespace or quotes: ${JSON.stringify(url)}`);
+  }
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url);
+  if (scheme) {
+    if (scheme[1].toLowerCase() !== 'https') {
+      throw new ExportRefused('BAD_VIDEO_URL', `videoUrl scheme "${scheme[1]}:" is refused; only https:// or a relative path is accepted`);
+    }
+    let parsed;
+    try { parsed = new URL(url); } catch { throw new ExportRefused('BAD_VIDEO_URL', `videoUrl is not a valid URL: ${url}`); }
+    if (parsed.protocol !== 'https:' || !parsed.hostname) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must be https:// with a host: ${url}`);
+    return url;
+  }
+  if (url.startsWith('//')) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must not be protocol-relative: ${url}`);
+  if (url.split(/[\\/]/).includes('..')) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must not climb with "..": ${url}`);
+  return url;
+}
+
+/**
+ * The realpath of a file that must exist and must not be a symlink.
+ * @param {string} file - Absolute path
+ * @param {string} what - For the refusal
+ * @returns {string}
+ * @throws {ExportRefused} `BAD_INPUT`
+ */
+function _realFile(file, what) {
+  let st;
+  try { st = fs.lstatSync(file); } catch { throw new ExportRefused('BAD_INPUT', `${what} is missing: ${file}`); }
+  if (st.isSymbolicLink()) throw new ExportRefused('BAD_INPUT', `${what} is a symlink and is refused: ${file}`);
+  if (!st.isFile()) throw new ExportRefused('BAD_INPUT', `${what} is not a file: ${file}`);
+  return fs.realpathSync(file);
+}
+
+/**
+ * Whether `child` is inside `parent` (both absolute, both real).
+ * @param {string} child
+ * @param {string} parent
+ * @returns {boolean}
+ */
+function _inside(child, parent) {
+  const rel = path.relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * Resolve the allowlisted inputs: the help pages the manifest names, each
+ * proven to live inside `docs/help/` by realpath, and the registry. Pages of
+ * the manifest outside `docs/help/` are dropped here and never read.
+ * @param {string} root - The repository checkout (absolute)
+ * @returns {{manifest: object, helpManifest: object, pages: Array<{id: string, path: string, file: string}>, registry: object}}
+ * @throws {ExportRefused} `BAD_INPUT`
+ */
+function resolveInputs(root) {
+  const realRoot = fs.realpathSync(root);
+  const helpDir = path.join(realRoot, HELP_DIR);
+  let realHelpDir;
+  try { realHelpDir = fs.realpathSync(helpDir); } catch { throw new ExportRefused('BAD_INPUT', `${HELP_DIR} is missing under ${realRoot}`); }
+  const manifestFile = _realFile(path.join(realRoot, helpIndex.MANIFEST_PATH), 'the manual manifest');
+  const manifest = productManual.readManualManifest(manifestFile);
+  const pages = [];
+  for (const page of manifest.pages) {
+    if (!page.path.startsWith(`${HELP_DIR}/`)) continue;
+    const base = path.basename(page.path);
+    if (page.path !== `${HELP_DIR}/${base}` || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(base)) {
+      throw new ExportRefused('BAD_INPUT', `help page path is not a plain file name under ${HELP_DIR}/: ${page.path}`);
+    }
+    const file = _realFile(path.join(realRoot, page.path), `help page ${page.id}`);
+    if (!_inside(file, realHelpDir) || path.dirname(file) !== realHelpDir) {
+      throw new ExportRefused('BAD_INPUT', `help page ${page.id} resolves outside ${HELP_DIR}/: ${file}`);
+    }
+    pages.push({ id: page.id, path: page.path, file });
+  }
+  if (pages.length === 0) throw new ExportRefused('BAD_INPUT', `the manifest names no page under ${HELP_DIR}/`);
+  const registryFile = _realFile(path.join(realRoot, helpIndex.REGISTRY_PATH), 'the settings registry');
+  if (!_inside(registryFile, realRoot)) throw new ExportRefused('BAD_INPUT', `the settings registry resolves outside the checkout: ${registryFile}`);
+  const registry = helpIndex.loadRegistry(registryFile);
+  const helpManifest = { ...manifest, pages: manifest.pages.filter((p) => pages.some((x) => x.id === p.id)) };
+  return { manifest, helpManifest, pages, registry };
+}
+
+/**
+ * The public form of one registry entry: metadata for every entry, and the
+ * default only for an entry that is neither secret nor internal.
+ * @param {object} entry
+ * @returns {object}
+ * @throws {ExportRefused} `REGISTRY_SECRET_VALUE` when a guarded entry carries a value
+ */
+function sanitizeRegistryEntry(entry) {
+  const guarded = entry.secret === true || entry.exposure === 'internal';
+  const forbidden = ['default', 'value', 'exampleSecret'].filter((k) => Object.prototype.hasOwnProperty.call(entry, k));
+  if (guarded && forbidden.length > 0) {
+    throw new ExportRefused('REGISTRY_SECRET_VALUE',
+      `registry entry ${entry.scope}.${entry.key} is ${entry.secret ? 'secret' : 'internal'} but carries ${forbidden.join(', ')}; fix docs/settings-registry.json`);
+  }
+  const out = {
+    key: entry.key, scope: entry.scope, title: entry.title, summary: entry.summary, type: entry.type,
+    exposure: entry.exposure, secret: entry.secret === true, routes: [...entry.routes], help: entry.help
+  };
+  if (entry.uiSurface) out.uiSurface = entry.uiSurface;
+  if (entry.restart) out.restart = true;
+  if (entry.exposure === 'internal') out.internalReason = entry.internalReason;
+  if (!guarded) out.default = entry.default;
+  return out;
+}
+
+/**
+ * The video slot for a page, from an explicit map first, else from a
+ * `<!-- tc:video <url> -->` marker in the page itself. Validated either way.
+ * @param {string} pageId
+ * @param {string} markdown
+ * @param {Record<string, string>} videos - pageId -> url
+ * @returns {string|null}
+ */
+function _videoFor(pageId, markdown, videos) {
+  if (videos && Object.prototype.hasOwnProperty.call(videos, pageId)) return validateVideoUrl(videos[pageId]);
+  const marker = /<!--\s*tc:video\s+(\S+)\s*-->/.exec(markdown);
+  return marker ? validateVideoUrl(marker[1]) : null;
+}
+
+/**
+ * Build the whole bundle in memory. Nothing is written here, so a refusal
+ * anywhere leaves no partial bundle behind.
+ * @param {{root: string, version: string, videos?: Record<string, string>, stamp?: boolean}} options
+ * @returns {{files: Record<string, string>, snapshot: object, leaks: never[]}} `files` maps bundle-relative path -> contents
+ * @throws {ExportRefused} `LEAK`, `REGISTRY_SECRET_VALUE`, `BAD_VIDEO_URL`, `BAD_INPUT`
+ */
+function buildBundle(options) {
+  const { manifest, helpManifest, pages, registry } = resolveInputs(options.root);
+  const contents = {};
+  for (const page of pages) contents[page.path] = fs.readFileSync(page.file, 'utf8');
+  // One snapshot, through #3484's own composition: help pages + the registry's virtual pages.
+  const snapshot = helpIndex.buildHelpSnapshot(helpManifest, contents, registry, options.version);
+  if (snapshot.missingPages.length > 0) throw new ExportRefused('BAD_INPUT', `pages without text: ${snapshot.missingPages.join(', ')}`);
+
+  const sanitizedRegistry = {
+    schema: registry.schema,
+    description: registry.description || null,
+    exposures: registry.exposures || null,
+    entries: registry.entries.map(sanitizeRegistryEntry)
+  };
+  const pageFileName = (id) => `pages/${id}.md`;
+  const outManifest = {
+    schema: BUNDLE_SCHEMA,
+    version: options.version,
+    pages: snapshot.pages.map((p) => {
+      const isVirtual = Object.values(helpIndex.VIRTUAL_PAGES).some((v) => v.id === p.id);
+      const source = isVirtual ? null : pages.find((x) => x.id === p.id);
+      const entry = {
+        id: p.id,
+        title: p.title,
+        file: pageFileName(p.id),
+        virtual: isVirtual,
+        audience: [...p.audience],
+        sections: snapshot.sections.filter((s) => s.pageId === p.id).map((s) => ({ anchor: s.anchor, heading: s.heading, citation: s.citation }))
+      };
+      const videoUrl = isVirtual ? null : _videoFor(p.id, contents[source.path], options.videos || {});
+      if (videoUrl) entry.videoUrl = videoUrl;
+      return entry;
+    })
+  };
+  const searchIndex = {
+    schema: BUNDLE_SCHEMA,
+    version: options.version,
+    sections: snapshot.sections.map((s) => ({
+      citation: s.citation, pageId: s.pageId, pageTitle: s.pageTitle, anchor: s.anchor, heading: s.heading, text: s.text, audience: [...s.audience]
+    }))
+  };
+  const files = {};
+  for (const page of pages) files[pageFileName(page.id)] = contents[page.path];
+  const rendered = helpIndex.renderRegistryPages(registry);
+  for (const scope of helpIndex.SCOPES) files[pageFileName(helpIndex.VIRTUAL_PAGES[scope].id)] = rendered.contentsByPath[helpIndex.VIRTUAL_PAGES[scope].path];
+  files['manifest.json'] = `${JSON.stringify(outManifest, null, 2)}\n`;
+  files['settings-registry.json'] = `${JSON.stringify(sanitizedRegistry, null, 2)}\n`;
+  files['search-index.json'] = `${JSON.stringify(searchIndex, null, 2)}\n`;
+  const bundle = { schema: BUNDLE_SCHEMA, version: options.version, files: Object.keys(files).sort(), source: { manualManifestPages: manifest.pages.length, helpPages: pages.length, registryEntries: registry.entries.length } };
+  if (options.stamp) bundle.generatedAt = new Date().toISOString();
+  files['bundle.json'] = `${JSON.stringify(bundle, null, 2)}\n`;
+
+  // Fail closed: every byte that would be published is checked, and one hit
+  // anywhere refuses the whole bundle.
+  const leaks = [];
+  for (const [file, text] of Object.entries(files)) {
+    for (const hit of findLeaks(text)) leaks.push({ file, ...hit });
+  }
+  if (leaks.length > 0) {
+    throw new ExportRefused('LEAK',
+      `refusing to export: ${leaks.length} possible leak(s); fix the source document, this script never scrubs\n`
+      + leaks.map((l) => `  ${l.file}: ${l.detector}: ${l.sample}`).join('\n'), { leaks });
+  }
+  return { files, snapshot, leaks: [] };
+}
+
+/**
+ * Resolve and vet the output directory. Refuses a target inside the
+ * repository checkout, under `docs/` or `website/`, or on any path that
+ * names `TangleClaw-Website`, unless `forceTmpTarget` is set and the target
+ * is inside the OS temp directory.
+ * @param {string|undefined} out - As given on the command line
+ * @param {{root: string, forceTmpTarget?: boolean}} options
+ * @returns {string} The absolute target
+ * @throws {ExportRefused} `USAGE` when missing, `BAD_TARGET` when refused
+ */
+function resolveOutDir(out, options) {
+  if (typeof out !== 'string' || out.trim() === '') throw new ExportRefused('USAGE', '--out <dir> is required');
+  const target = path.resolve(out);
+  // Realpath the nearest existing ancestor so a symlinked parent cannot hide the checkout.
+  let probe = target;
+  while (!fs.existsSync(probe)) probe = path.dirname(probe);
+  const realProbe = fs.realpathSync(probe);
+  const realTarget = path.join(realProbe, path.relative(probe, target));
+  const realRoot = fs.realpathSync(options.root);
+  const realTmp = fs.realpathSync(os.tmpdir());
+  const inTmp = _inside(realTarget, realTmp);
+  const namesWebsite = /(^|[\\/])TangleClaw-Website([\\/]|$)/i.test(realTarget) || /(^|[\\/])TangleClaw-Website([\\/]|$)/i.test(target);
+  const insideRepo = _inside(realTarget, realRoot);
+  const refusedWhy = insideRepo ? 'inside the repository checkout' : namesWebsite ? 'on a TangleClaw-Website path' : null;
+  if (refusedWhy) {
+    if (options.forceTmpTarget && inTmp) return realTarget;
+    throw new ExportRefused('BAD_TARGET', `refusing to write ${refusedWhy}: ${target} (this script never publishes; export to a directory outside the checkout${options.forceTmpTarget ? '' : ', or use --force-tmp-target against a temp directory in tests'})`);
+  }
+  if (fs.existsSync(realTarget) && !fs.statSync(realTarget).isDirectory()) throw new ExportRefused('BAD_TARGET', `--out is not a directory: ${target}`);
+  return realTarget;
+}
+
+/**
+ * Write a built bundle to disk, creating `pages/`.
+ * @param {string} outDir - A vetted absolute directory
+ * @param {Record<string, string>} files
+ * @returns {string[]} The bundle-relative paths written, sorted
+ */
+function writeBundle(outDir, files) {
+  fs.mkdirSync(path.join(outDir, 'pages'), { recursive: true });
+  for (const [rel, text] of Object.entries(files)) fs.writeFileSync(path.join(outDir, rel), text);
+  return Object.keys(files).sort();
+}
+
+/**
+ * The whole export: resolve inputs, build, vet the target, write.
+ * @param {{out: string, root?: string, version?: string, videos?: Record<string, string>, stamp?: boolean, forceTmpTarget?: boolean}} options
+ * @returns {{outDir: string, files: string[], sections: number, pages: number}}
+ */
+function exportPublicHelpKb(options) {
+  const root = options.root || path.join(__dirname, '..');
+  const version = options.version || JSON.parse(fs.readFileSync(path.join(root, 'version.json'), 'utf8')).version;
+  const outDir = resolveOutDir(options.out, { root, forceTmpTarget: options.forceTmpTarget === true });
+  const built = buildBundle({ root, version, videos: options.videos, stamp: options.stamp === true });
+  const files = writeBundle(outDir, built.files);
+  return { outDir, files, sections: built.snapshot.sections.length, pages: built.snapshot.pages.length };
+}
+
+/**
+ * Parse the command line.
+ * @param {string[]} argv - Arguments after the script name
+ * @returns {{out?: string, root?: string, version?: string, videosFile?: string, stamp: boolean, forceTmpTarget: boolean, help: boolean}}
+ * @throws {ExportRefused} `USAGE`
+ */
+function parseArgs(argv) {
+  const opts = { stamp: false, forceTmpTarget: false, help: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    const val = () => { if (i + 1 >= argv.length) throw new ExportRefused('USAGE', `${a} needs a value`); i += 1; return argv[i]; };
+    if (a === '--out') opts.out = val();
+    else if (a === '--root') opts.root = val();
+    else if (a === '--version') opts.version = val();
+    else if (a === '--videos') opts.videosFile = val();
+    else if (a === '--stamp') opts.stamp = true;
+    else if (a === '--force-tmp-target') opts.forceTmpTarget = true;
+    else if (a === '--help' || a === '-h') opts.help = true;
+    else throw new ExportRefused('USAGE', `unknown argument: ${a}`);
+  }
+  return opts;
+}
+
+/** The usage text. */
+const USAGE = 'usage: node scripts/export-public-help-kb.js --out <dir> [--root <repo>] [--version X.Y.Z] [--videos <json>] [--stamp] [--force-tmp-target]';
+
+/**
+ * CLI entry.
+ * @param {string[]} argv
+ * @param {{stdout: function(string): void, stderr: function(string): void}} io
+ * @returns {number} Exit code
+ */
+function main(argv, io) {
+  let opts;
+  try {
+    opts = parseArgs(argv);
+  } catch (err) {
+    io.stderr(`${err.message}\n${USAGE}\n`);
+    return EXIT.USAGE;
+  }
+  if (opts.help) { io.stdout(`${USAGE}\n`); return EXIT.OK; }
+  try {
+    let videos;
+    if (opts.videosFile) {
+      const parsed = JSON.parse(fs.readFileSync(path.resolve(opts.videosFile), 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new ExportRefused('USAGE', '--videos must be a JSON object of pageId -> url');
+      videos = parsed;
+    }
+    const result = exportPublicHelpKb({ out: opts.out, root: opts.root, version: opts.version, videos, stamp: opts.stamp, forceTmpTarget: opts.forceTmpTarget });
+    io.stdout(`exported ${result.pages} page(s), ${result.sections} section(s) to ${result.outDir}\n${result.files.map((f) => `  ${f}`).join('\n')}\n`);
+    return EXIT.OK;
+  } catch (err) {
+    if (err instanceof ExportRefused) {
+      io.stderr(`export refused [${err.code}]: ${err.message}\n`);
+      return err.code === 'USAGE' ? EXIT.USAGE : EXIT.REFUSED;
+    }
+    io.stderr(`export failed: ${err && err.stack ? err.stack : err}\n`);
+    return EXIT.UNEXPECTED;
+  }
+}
+
+if (require.main === module) {
+  process.exitCode = main(process.argv.slice(2), { stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s) });
+}
+
+module.exports = {
+  BUNDLE_SCHEMA,
+  EXIT,
+  HELP_DIR,
+  PUBLIC_EXAMPLE_HOSTS,
+  PUBLIC_TANGLECLAW_PATHS,
+  EXPORT_DETECTORS,
+  ExportRefused,
+  isAllowlistedIp,
+  isPublicExampleHost,
+  isStructuralAllowance,
+  findLeaks,
+  validateVideoUrl,
+  resolveInputs,
+  sanitizeRegistryEntry,
+  buildBundle,
+  resolveOutDir,
+  writeBundle,
+  exportPublicHelpKb,
+  parseArgs,
+  main
+};
