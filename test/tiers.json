@@ -301,6 +301,7 @@
     "test/theme-contrast.test.js",
     "test/tick-meter.test.js",
     "test/timer-duration-guard.test.js",
+    "test/tmpfs-tmpdir.test.js",
     "test/transcript.test.js",
     "test/ttyd-attach-sync.test.js",
     "test/ttyd-attach.test.js",

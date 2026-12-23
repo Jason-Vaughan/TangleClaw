@@ -311,6 +311,7 @@ files = [
   "test/theme-contrast.test.js",
   "test/tick-meter.test.js",
   "test/timer-duration-guard.test.js",
+  "test/tmpfs-tmpdir.test.js",
   "test/transcript.test.js",
   "test/ttyd-attach-sync.test.js",
   "test/ttyd-attach.test.js",
@@ -1062,5 +1063,5 @@ files = [
   "test/wrap-tc-owned-paths.test.js",
   "test/wrap-upstream-provenance.test.js",
 ]
-command = ["node", "--test", "--test-concurrency=1", "--test-timeout=1500000", "--test-reporter=junit", "--test-reporter-destination={junit}", "{files}"]
+command = ["node", "--test", "--test-concurrency=1", "--require", "./test/helpers/preload-large.js", "--test-timeout=1500000", "--test-reporter=junit", "--test-reporter-destination={junit}", "{files}"]
 one_file_per_process = true

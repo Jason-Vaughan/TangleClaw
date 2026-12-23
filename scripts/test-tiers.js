@@ -302,6 +302,13 @@ const TESTAMENT_BATCH_TIMEOUT_S = 1800;
  * included), with Testament's placeholders where the files and the report
  * path go, and one file at a time because the pool is the parallelism.
  *
+ * #3819: the stage runner's own `GUARD_OF_TIER` has no `large` entry (large
+ * carries no tier guard, unlike small/medium) and is outside this change's
+ * file envelope, so the large tier's own tmpfs-TMPDIR preload (#3819,
+ * `test/helpers/preload-large.js`) is spliced in here instead, after the
+ * stage runner's own argv, matching how `GUARD_OF_TIER` already puts
+ * `--require, preload-medium.js` ahead of medium's files.
+ *
  * @param {string} tier - `small` | `medium` | `large`
  * @returns {string[]} The command, starting with `node`
  */
@@ -309,6 +316,7 @@ function testamentCommand(tier) {
   // Required here, not at the top: the stage runner requires this module.
   const stage = require('./test-stage');
   const argv = stage.tierArgv(tier, ['{files}'], '{junit}');
+  if (tier === 'large') argv.splice(1, 0, '--require', './test/helpers/preload-large.js');
   argv.splice(1, 0, '--test-concurrency=1');
   return ['node', ...argv];
 }

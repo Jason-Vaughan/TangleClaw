@@ -14,6 +14,12 @@
  */
 
 const Module = require('node:module');
+const { configureTmpfsTmpdir } = require('./tmpfs-tmpdir');
+
+// #3819: route this tier's temp SQLite databases off the pool's
+// overlayfs-backed /tmp onto a tmpfs /dev/shm directory, on Linux only, when
+// it is safe to — see tmpfs-tmpdir.js for the full fail-safe contract.
+configureTmpfsTmpdir();
 
 /** The `child_process` functions that start a process. */
 const SPAWNERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'];
