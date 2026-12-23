@@ -236,7 +236,7 @@ const UNRELATED_OPTIONS = '--max-old-space-size=4096 --no-warnings';
 function preloadLargeHelpers() {
   const saved = process.env.NODE_OPTIONS;
   try {
-    return require(PRELOAD_LARGE);
+    return require('./helpers/preload-large');
   } finally {
     if (saved === undefined) delete process.env.NODE_OPTIONS;
     else process.env.NODE_OPTIONS = saved;
