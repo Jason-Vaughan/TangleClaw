@@ -1174,6 +1174,8 @@
   }
 
   /**
+   * A row that can be picked is a native button, so the browser gives it a tab
+   * stop and Enter and Space. Without `onPick` it stays plain, with no tab stop.
    * @param {Document} doc
    * @param {object} chart
    * @param {object|null} spotlight
@@ -1191,7 +1193,7 @@
       : [];
     const max = items.reduce((highest, item) => Math.max(highest, Number(item.value) || 0), 0) || 1;
     items.forEach((item) => {
-      const row = el(doc, 'div', kind === 'architecture' ? 'tanglelens-node' : 'tanglelens-bar');
+      const row = el(doc, onPick ? 'button' : 'div', kind === 'architecture' ? 'tanglelens-node' : 'tanglelens-bar');
       const key = item && item.key != null ? String(item.key) : '';
       row.setAttribute('data-key', key);
       const lit = spotlight && spotlight.key === key && (!spotlight.chartId || spotlight.chartId === chartId);
@@ -1205,7 +1207,10 @@
         track.appendChild(fill);
         row.appendChild(track);
       }
-      if (onPick) row.addEventListener('click', () => onPick(chartId, key));
+      if (onPick) {
+        row.type = 'button';
+        row.addEventListener('click', () => onPick(chartId, key));
+      }
       box.appendChild(row);
     });
     if (spotlight && spotlight.caption) {
