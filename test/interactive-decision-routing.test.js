@@ -492,3 +492,16 @@ describe('ACTIVITY_OBSERVER_REASON_FOR_ASK_USER_QUESTION (#3568) — declared co
     assert.deepEqual(verdict, { idle: false, reason: idr.ACTIVITY_OBSERVER_REASON_FOR_ASK_USER_QUESTION });
   });
 });
+
+describe('nextAnsweredDecision (#3830)', () => {
+  // The durable ledger behind it is tested on a real store in
+  // `test/medusa-wake.test.js`; this file opens none.
+  it('a session with no launch, and no session at all, is owed nothing and reads no store', () => {
+    assert.equal(idr.nextAnsweredDecision({ id: 5, launchId: null }), null);
+    assert.equal(idr.nextAnsweredDecision(null), null);
+  });
+
+  it('refuses to run without a store rather than answer that nothing is owed', () => {
+    assert.throws(() => idr.nextAnsweredDecision({ id: 5, launchId: 'l-5' }), /not initialized/);
+  });
+});
