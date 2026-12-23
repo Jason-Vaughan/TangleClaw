@@ -14,6 +14,9 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 
 const {
   VERIFICATION_STATUSES, SURFACE_STATES, GLOSSARY, WALKTHROUGHS,
@@ -29,8 +32,40 @@ const SUBVERBS = {
   message: tcVerbs.MESSAGE_SUBVERBS,
   workload: tcVerbs.WORKLOAD_SUBVERBS,
   branch: tcVerbs.BRANCH_SUBVERBS,
-  rotation: tcVerbs.ROTATION_SUBVERBS
+  rotation: tcVerbs.ROTATION_SUBVERBS,
+  kaizen: tcVerbs.KAIZEN_SUBVERBS
 };
+
+/**
+ * The v6 shell's exported functions, run from the shipped source.
+ * @returns {object}
+ */
+function loadV6Shell() {
+  const sandbox = { console };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8'), sandbox);
+  return sandbox;
+}
+
+/** The step ids each quickstart had before #3549 extended it, in order. */
+const ORIGINAL_STEPS = {
+  'install-to-first-chat': ['fixture', 'add-project', 'launch', 'whoami', 'first-chat'],
+  'fleet-setup': ['preview-small', 'preview-configurable', 'launch-fleet', 'identities', 'workload']
+};
+
+/**
+ * One step of a walkthrough, failing the test when it is missing.
+ * @param {string} walkthroughId
+ * @param {string} stepId
+ * @returns {object}
+ */
+function step(walkthroughId, stepId) {
+  const found = getWalkthrough(walkthroughId).steps.find((s) => s.id === stepId);
+  assert.ok(found, `${walkthroughId}/${stepId}`);
+  return found;
+}
 
 /**
  * A walkthrough's verification record marked verified on `build` for every step.
@@ -123,6 +158,81 @@ describe('truth checks against the real product', () => {
   it('a reply is always taught before its acknowledgement', () => {
     const steps = getWalkthrough('charter-to-wave-execution').steps.map((s) => s.command).filter(Boolean);
     assert.ok(steps.indexOf('tc message send') < steps.indexOf('tc message ack'));
+  });
+
+  it('the tab warning comes on at the number of tabs the quickstart names', () => {
+    const shell = loadV6Shell();
+    const warns = (openTabCount) => shell.tcV6ConnectionSaturationReason({ openTabCount, consecutivePollTimeouts: 0 });
+    assert.deepEqual([warns(5), warns(6)], [null, 'tabs']);
+    assert.match(step('install-to-first-chat', 'single-tab').expect, /six or more TangleClaw tabs/);
+  });
+
+  it('the places the quickstarts send a learner to are on the page', () => {
+    const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(page.includes('>Rules &amp; Wrap</button>'));
+    assert.match(step('install-to-first-chat', 'rules-hygiene').instruction, /open Rules & Wrap/);
+    assert.match(loadV6Shell().tcV6WorkspaceModeBarMarkup('chat'), /Reports/);
+    assert.match(step('fleet-setup', 'gate-4').expect, /The Reports tab/);
+  });
+});
+
+describe('the two quickstarts (#3549 Part A)', () => {
+  it('extend the existing walkthroughs: every earlier step keeps its id and place, and new steps follow', () => {
+    for (const [id, original] of Object.entries(ORIGINAL_STEPS)) {
+      const ids = getWalkthrough(id).steps.map((s) => s.id);
+      assert.deepEqual(ids.slice(0, original.length), original, id);
+      assert.ok(ids.length > original.length, id);
+    }
+    assert.equal(WALKTHROUGHS.length, 5, 'no walkthrough was added beside them');
+  });
+
+  it('first single project: covers rules, secrets, one tab, and stop, /clear and wrap in that order', () => {
+    const ids = getWalkthrough('install-to-first-chat').steps.map((s) => s.id);
+    assert.deepEqual(ids.slice(5), ['rules-hygiene', 'secret-safety', 'single-tab', 'stop-reply', 'clear-context', 'wrap-session']);
+  });
+
+  it('stop, /clear and wrap each say what happens to the session', () => {
+    const [stop, clear, wrap] = ['stop-reply', 'clear-context', 'wrap-session'].map((id) => step('install-to-first-chat', id));
+    assert.match(stop.instruction, /not Kill, which ends the session without a wrap/);
+    assert.match(stop.expect, /still live and still remembers/);
+    assert.match(clear.expect, /no longer remembers.*same session is still live/);
+    assert.equal(clear.command, 'tc start review', 'a cleared session re-reads its launch, it does not start a new one');
+    assert.match(wrap.expect, /ends the session.*blocked leaves the session running/);
+  });
+
+  it('secret advice never promises that TangleClaw removes a secret', () => {
+    assert.match(step('install-to-first-chat', 'secret-safety').instruction, /flags likely secrets.*does not remove or block them/);
+  });
+
+  it('first fleet: covers the fleet boundary, seat duties, the switchboard and Gate 4', () => {
+    const ids = getWalkthrough('fleet-setup').steps.map((s) => s.id);
+    assert.deepEqual(ids.slice(5), ['domain-boundary', 'seat-duties', 'start-builder', 'switchboard-assign', 'switchboard-read', 'switchboard-reply', 'switchboard-ack', 'gate-4']);
+    assert.match(step('fleet-setup', 'domain-boundary').expect, /authority stops at that prefix/);
+    assert.equal(step('fleet-setup', 'switchboard-reply').command, 'tc message send --in-reply-to');
+  });
+
+  it('every role the fleet quickstart names is a seat in small-4-seat', () => {
+    const roles = c2.getFleetTemplate('small-4-seat').seats.map((s) => s.role);
+    const text = JSON.stringify(getWalkthrough('fleet-setup').steps);
+    for (const role of roles) assert.ok(text.includes(role), role);
+    for (const role of c2.ROLES.filter((r) => !roles.includes(r))) assert.ok(!text.includes(role), `${role} has no seat in this fleet`);
+  });
+
+  it('Gate 4 stays proposed: nothing in the product enforces it yet, so it blocks publication by name', () => {
+    const fleet = getWalkthrough('fleet-setup');
+    assert.equal(fleet.surfaces.gate4Report, 'proposed');
+    const { publishable, reasons } = publicationGate(verifiedCopy(fleet, '6.9.0'), { buildVersion: '6.9.0', confirmedSurfaces: ['templatePreview', 'fleetLaunch'] });
+    assert.deepEqual({ publishable, reasons }, { publishable: false, reasons: ['SURFACES_UNSHIPPED:gate4Report'] });
+  });
+
+  it('verifying only the earlier steps does not publish the new ones', () => {
+    for (const [id, original] of Object.entries(ORIGINAL_STEPS)) {
+      const w = getWalkthrough(id);
+      const partial = verifiedCopy(w, '6.9.0');
+      partial.verification = { ...partial.verification, verifiedSteps: original };
+      const added = w.steps.slice(original.length).map((s) => s.id).join(',');
+      assert.deepEqual(publicationGate(partial, { buildVersion: '6.9.0', confirmedSurfaces: Object.keys(w.surfaces) }).reasons, [`STEPS_UNVERIFIED:${added}`], id);
+    }
   });
 });
 
