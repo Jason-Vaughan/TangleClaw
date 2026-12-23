@@ -41,6 +41,17 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-23 — v6.8.20 release candidate, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6820 -->
+
+- Compiled 10 changelog fragments, bumped `version.json` to 6.8.20, and staged the release records.
+- The release text adds what the fragments left out: the fifth lease table and the `releaseAction` requester
+  contract (#3831), the `decision-resume-unconfirmed` event (#3830), and that folder-trust seeding on save is
+  best effort (#3741).
+- Correction to the W1-E entry below: the module comment and the PR #3841 body list four tables;
+  `changelog.d/3831.release-leases.added.md` names no table count (Architect ruling A6820-W1REC).
+
 ## 2026-12-23 — Codex wakes after `/clear`, and a resting session hears its decision was answered, v6.8.20 W1-C PR #3839
 
 <!-- prawduct: type=fix | scope=codex-postclear-wake-3830 -->

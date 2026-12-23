@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.20 — Fleet Conversion API, Release Leases, Codex Wake Recovery, and Folder Trust](v6.8.20.md)
+
 - [v6.8.19 — Roadmap Visibility, Browser QA, Launch Reliability, and Fleet UX](v6.8.19.md)
 
 - [v6.8.18 — Decision Surfacing, Admin Fleet, Mobile Reliability, and Governance](v6.8.18.md)
