@@ -503,13 +503,7 @@ describe('formatTestament: one files suite per tier, from the ledger', () => {
   it('builds each tier command from the stage runner, one file at a time, with the placeholders once each', () => {
     for (const tier of tiers.TIERS) {
       const cmd = tiers.testamentCommand(tier);
-      const base = stage.tierArgv(tier, ['{files}'], '{junit}').slice(1);
-      // #3819: the stage runner's own GUARD_OF_TIER carries no 'large' entry
-      // (large has no tier guard), so testamentCommand() splices large's
-      // tmpfs-TMPDIR preload in itself — the one case `base` does not
-      // already carry it for.
-      const rest = tier === 'large' ? ['--require', './test/helpers/preload-large.js', ...base] : base;
-      assert.deepEqual(cmd, ['node', '--test', '--test-concurrency=1', ...rest], tier);
+      assert.deepEqual(cmd, ['node', '--test', '--test-concurrency=1', ...stage.tierArgv(tier, ['{files}'], '{junit}').slice(1)], tier);
       assert.equal(cmd.filter((a) => a === '{files}').length, 1, tier);
       assert.equal(cmd.filter((a) => a.includes('{files}')).length, 1, tier);
       assert.equal(cmd.join('\n').split('{junit}').length - 1, 1, tier);
@@ -517,6 +511,9 @@ describe('formatTestament: one files suite per tier, from the ledger', () => {
     }
     assert.ok(tiers.testamentCommand('small').includes('./test/helpers/preload-small.js'));
     assert.ok(tiers.testamentCommand('medium').includes('./test/helpers/preload-medium.js'));
+    // #3819: large now gets its own preload too (tmpfs-TMPDIR routing, not a
+    // refusal guard) — scripts/test-stage.js's GUARD_OF_TIER is the source of
+    // truth for it, so this already falls out of the loop's deepEqual above.
     assert.ok(tiers.testamentCommand('large').includes('./test/helpers/preload-large.js'));
   });
 

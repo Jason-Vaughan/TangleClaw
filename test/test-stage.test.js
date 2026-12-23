@@ -107,7 +107,7 @@ describe('stages 3, 4 and 5: the ledger\'s tiers, guarded where the tier promise
     assert.deepEqual(stage.TIER_OF_STAGE, { 3: 'small', 4: 'medium', 5: 'large' });
   });
 
-  it('runs a guarded tier with its spawn/exec guard, and every tier (including Large, bare) with the measured timeout (#2691)', () => {
+  it('runs a guarded tier with its spawn/exec guard, and every tier (including Large, spawn/exec-unguarded) with the measured timeout (#2691)', () => {
     assert.deepEqual(stage.tierArgv('small', ['test/a.test.js'], '/tmp/j.xml', 'stdout'), [
       '--test', '--require', './test/helpers/preload-small.js', `--test-timeout=${stage.GUARDED_TIMEOUT_MS}`,
       '--test-reporter=junit', '--test-reporter-destination=/tmp/j.xml', '--test-reporter=spec', '--test-reporter-destination=stdout', 'test/a.test.js'
@@ -116,10 +116,17 @@ describe('stages 3, 4 and 5: the ledger\'s tiers, guarded where the tier promise
       '--test', '--require', './test/helpers/preload-medium.js', `--test-timeout=${stage.GUARDED_TIMEOUT_MS}`,
       '--test-reporter=junit', '--test-reporter-destination=/tmp/j.xml', 'test/a.test.js'
     ]);
+    // #3819: large now also carries a --require, but it is tmpfs-TMPDIR
+    // routing (preload-large.js, from PRELOAD_OF_TIER), never a spawn/exec
+    // refusal — large has no GUARD_OF_TIER entry, so it still reads as
+    // unguarded everywhere that matters (the stage label below,
+    // scripts/audit-test-redundancy.js's own coverage-run timeout).
     assert.deepEqual(stage.tierArgv('large', ['test/a.test.js', 'test/b.test.js'], '/tmp/j.xml'), [
-      '--test', `--test-timeout=${stage.LARGE_TIMEOUT_MS}`,
+      '--test', '--require', './test/helpers/preload-large.js', `--test-timeout=${stage.LARGE_TIMEOUT_MS}`,
       '--test-reporter=junit', '--test-reporter-destination=/tmp/j.xml', 'test/a.test.js', 'test/b.test.js'
     ]);
+    assert.ok(!('large' in stage.GUARD_OF_TIER), 'large keeps its guard-free shape (#2691) — GUARD_OF_TIER never grows a large entry');
+    assert.equal(stage.PRELOAD_OF_TIER.large, './test/helpers/preload-large.js');
     assert.equal(stage.GUARDED_TIMEOUT_MS, 300000, 'the value measured when the ledger was written; re-measure before lowering');
     // test/soak-guest.test.js measured ~804s alone before a fix to two real
     // slowness causes, ~270s alone after — all 208 tests green both times.
@@ -129,7 +136,9 @@ describe('stages 3, 4 and 5: the ledger\'s tiers, guarded where the tier promise
     // shared-host slowdown, not a tight fit to the current fixed timing.
     assert.ok(stage.LARGE_TIMEOUT_MS > stage.GUARDED_TIMEOUT_MS, 'the Large tier needs a more generous budget than Medium');
     assert.ok(stage.LARGE_TIMEOUT_MS > 804000, 'must clear the slowest known Large file pre-fix (test/soak-guest.test.js, ~804s alone) with margin');
-    for (const guard of Object.values(stage.GUARD_OF_TIER)) assert.ok(fs.existsSync(path.join(REPO, guard)), guard);
+    // #3819: every registered preload file must actually exist — the
+    // superset (small+medium+large), not just the refusal-guard subset.
+    for (const preload of Object.values(stage.PRELOAD_OF_TIER)) assert.ok(fs.existsSync(path.join(REPO, preload)), preload);
   });
 });
 
@@ -182,6 +191,10 @@ describe('#3488: soak filtering, sharding, and the soak stage', () => {
     fs.mkdirSync(path.join(root, 'test', 'helpers'), { recursive: true });
     fs.writeFileSync(path.join(root, 'test', 'helpers', 'preload-small.js'),
       `require(${JSON.stringify(path.join(REPO, 'test', 'helpers', 'preload-small.js'))});\n`);
+    // #3819: the soak stage below runs the large tier for real (tiers.json's
+    // own `large` entry), which now carries a --require too.
+    fs.writeFileSync(path.join(root, 'test', 'helpers', 'preload-large.js'),
+      `require(${JSON.stringify(path.join(REPO, 'test', 'helpers', 'preload-large.js'))});\n`);
     for (const name of ['a', 'soak-b', 'c', 'soak-d']) {
       fs.writeFileSync(path.join(root, 'test', `${name}.test.js`),
         `'use strict';\nconst { test } = require('node:test');\ntest('ran-${name}', () => {});\n`);
@@ -473,7 +486,8 @@ describe('a real run on a fixture repository ends in the reconciliation', () => 
   fs.mkdirSync(path.join(root, 'test', 'helpers'), { recursive: true });
   // The guard shims load the repository's real guards, so the fixture's
   // `--require ./test/helpers/preload-<tier>.js` resolves from its own root.
-  for (const tier of ['small', 'medium']) {
+  // #3819: large now has one too (tmpfs-TMPDIR routing, not a refusal guard).
+  for (const tier of ['small', 'medium', 'large']) {
     fs.writeFileSync(path.join(root, 'test', 'helpers', `preload-${tier}.js`), `require(${JSON.stringify(path.join(REPO, 'test', 'helpers', `preload-${tier}.js`))});\n`);
   }
   // Small: a test with subtests (a test to the runner, a suite to the report)
