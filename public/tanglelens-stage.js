@@ -1916,6 +1916,33 @@
     }
 
     /**
+     * True when this snapshot is the one already on screen. The relay moves its
+     * clock on every publish, so an equal clock carries equal content. Polling
+     * brings the same snapshot back each second, and a redraw would drop the
+     * presenter's pick and keyboard focus. It must also be the last snapshot
+     * adopted from the server. An unforced equal clock is refused before this.
+     * @param {{epoch: number, revision: number, lamport: number, writerId: string}} clock
+     * @returns {boolean}
+     */
+    function alreadyApplied(clock) {
+      const applied = model.applied;
+      if (clock.epoch !== applied.epoch || clock.revision !== applied.revision) return false;
+      if (clock.lamport !== applied.lamport || clock.writerId !== applied.writerId) return false;
+      return Boolean(canonicalSeen) && canonicalSeen.epoch === clock.epoch && canonicalSeen.revision === clock.revision;
+    }
+
+    /**
+     * @returns {boolean} Whether the picked metric is still on the current scene's chart.
+     */
+    function pickOnChart() {
+      if (!model.picked) return false;
+      const chart = current().chart || {};
+      if (String(chart.id || '') !== model.picked.chartId) return false;
+      const items = (chart.kind === 'architecture' ? chart.nodes : chart.series) || [];
+      return items.some((item) => String(item.key) === model.picked.key);
+    }
+
+    /**
      * @param {object} state
      * @param {boolean} [force] - Adopt a server canonical snapshot even when its tuple does not win.
      * @param {boolean} [trustedFirst] - This body is the generation's trusted relay read, not a POST ack.
@@ -1931,6 +1958,10 @@
       if (force && canonicalOlder(clock)) return false;
       if (!force && clock.epoch > model.applied.epoch + 1) return false;
       if (!force && !newer(clock, model.applied)) return false;
+      if (force && alreadyApplied(clock)) {
+        if (trustedFirst === true) generationAdopted = true;
+        return false;
+      }
       const sameEpoch = clock.epoch === model.epoch;
       model.epoch = clock.epoch;
       model.revision = clock.revision;
@@ -1963,7 +1994,7 @@
         pushed.sceneId = scene ? scene.id : '';
       }
       model.pushedAnswer = pushed;
-      model.picked = null;
+      if (!pickOnChart()) model.picked = null;
       if (Object.prototype.hasOwnProperty.call(state, 'qaSession')) {
         model.qaSession = publicQaSession(state.qaSession, pageUrl);
       }

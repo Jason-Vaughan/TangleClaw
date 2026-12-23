@@ -1,7 +1,7 @@
 'use strict';
 
 /*
- * TangleLens stage Q&A overlay (#3433). The shipped script runs in a vm.
+ * TangleLens stage Q&A overlay (#3433) and relay polling (#3863). The shipped script runs in a vm.
  * A mounted stage uses test/_mini-dom.js. No browser is required.
  */
 
@@ -477,6 +477,122 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
     assert.equal(stage.getState().revision, 4);
     assert.equal(text(stage.root, '.tanglelens-qa-question'), 'Newer question');
     assert.equal(stage.root.text.includes('Older question'), false);
+    stage.destroy();
+  });
+});
+
+describe('TangleLens relay polling keeps the presenter pick (#3863)', () => {
+  const G = loadStage();
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+  /**
+   * A presenter that polls because it has no event stream. `relay.state` is what
+   * the next poll returns. The demo's second scene, an architecture chart, is up.
+   * @returns {Promise<{doc: object, root: object, stage: object, relay: object, poll: function(): Promise<void>, rows: function(): object[], spotlit: function(): string}>}
+   */
+  async function polling() {
+    const relay = { state: null };
+    const timers = [];
+    const at = (epoch, revision, extra) => Object.assign({
+      epoch: epoch, revision: revision, lamport: revision, writerId: 'tanglelens-relay', sceneIndex: 1
+    }, extra);
+    relay.at = at;
+    relay.state = at(0, 3);
+    const { doc, stage } = mount(G, 'presenter', {
+      every(ms, fn) { timers.push(fn); return timers.length; },
+      relayFetch(url, init) {
+        if (init.method !== 'GET') return Promise.resolve({ ok: false });
+        const body = JSON.parse(JSON.stringify({ authoritative: true, state: relay.state }));
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+      }
+    });
+    await stage.ready;
+    const root = stage.root;
+    return {
+      doc, root, stage, relay,
+      async poll() { timers[timers.length - 1](); await tick(); },
+      rows: () => root.querySelectorAll('.tanglelens-node'),
+      spotlit() {
+        root.querySelector('.tanglelens-spotlight').dispatch('click');
+        return root.querySelector('.is-spotlight').getAttribute('data-key');
+      }
+    };
+  }
+
+  it('a poll that returns the snapshot on screen redraws nothing and keeps focus and the pick', async () => {
+    const p = await polling();
+    const before = p.rows();
+    const last = before[before.length - 1];
+    assert.ok(before.length > 1, 'the last row is not the default pick');
+    last.focus();
+    last.dispatch('click');
+    for (let i = 0; i < 3; i += 1) await p.poll();
+    // Compare nodes as booleans: a failed assert.equal would print the whole linked tree.
+    assert.ok(p.rows().every((row, i) => row === before[i]), 'the same row nodes are still mounted');
+    assert.ok(p.doc.activeElement === last, 'focus stays on the picked row');
+    assert.equal(p.stage.getState().revision, 3);
+    assert.equal(p.spotlit(), last.getAttribute('data-key'));
+    p.stage.destroy();
+  });
+
+  it('a newer snapshot redraws and keeps the pick while its metric is on the chart', async () => {
+    const p = await polling();
+    const last = p.rows()[p.rows().length - 1];
+    last.dispatch('click');
+    p.relay.state = p.relay.at(0, 4);
+    await p.poll();
+    assert.ok(p.rows()[p.rows().length - 1] !== last, 'a new clock redraws the chart');
+    assert.equal(p.spotlit(), last.getAttribute('data-key'));
+    p.stage.destroy();
+  });
+
+  it('the pick clears when its metric or its chart leaves the scene', async () => {
+    const scenes = G.tcTangleLensDemoScenes();
+    const nodes = scenes[1].chart.nodes;
+    const key = nodes[nodes.length - 1].key;
+    const without = JSON.parse(JSON.stringify(scenes));
+    without[1].chart.nodes.pop();
+    const renamed = JSON.parse(JSON.stringify(scenes));
+    renamed[1].chart.id = 'another-chart';
+    for (const [why, changed] of [['metric gone', without], ['chart replaced', renamed]]) {
+      const p = await polling();
+      p.rows()[nodes.length - 1].dispatch('click');
+      p.relay.state = p.relay.at(0, 4, { scenes: changed });
+      await p.poll();
+      p.relay.state = p.relay.at(0, 5, { scenes: scenes });
+      await p.poll();
+      assert.equal(p.rows()[nodes.length - 1].getAttribute('data-key'), String(key), why);
+      assert.equal(p.spotlit(), String(nodes[0].key), why + ': Spotlight falls back to the first metric');
+      p.stage.destroy();
+    }
+  });
+
+  it('an identical first read after a dropped stream still closes the generation to another epoch', async () => {
+    let source = null;
+    let onStage = null;
+    const timers = [];
+    const state = { epoch: 0, revision: 3, lamport: 3, writerId: 'tanglelens-relay', sceneIndex: 1 };
+    let served = state;
+    const { stage } = mount(G, 'presenter', {
+      every(ms, fn) { timers.push(fn); return timers.length; },
+      relayFetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ authoritative: true, state: served }) }),
+      eventSource: function RelaySource() {
+        source = this;
+        this.addEventListener = (type, fn) => { onStage = fn; };
+        this.close = () => {};
+      }
+    });
+    await stage.ready;
+    onStage({ data: JSON.stringify({ authoritative: true, state: state }) });
+    source.onerror();
+    const poll = timers[timers.length - 1];
+    poll();
+    await tick();
+    served = Object.assign({}, state, { epoch: 2, revision: 1, lamport: 1, sceneIndex: 2 });
+    poll();
+    await tick();
+    assert.equal(stage.getState().epoch, 0);
+    assert.equal(stage.getState().sceneIndex, 1);
     stage.destroy();
   });
 });
