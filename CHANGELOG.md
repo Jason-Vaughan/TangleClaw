@@ -4,6 +4,36 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.20] - 2026-12-23
+
+### Added
+- v6 Settings has a folder-trust switch for each project, saying beside it whether the change was saved. The "Do you trust this folder?" card in "Waiting on: YOU" now appears for the prompts Claude Code, Antigravity and Grok really show, and its buttons send the keys that engine expects, checking the prompt before each one, instead of a `y` or `n` it ignored. (#3741)
+- **One backend call turns a project into a fleet, or adds seats to one** (#3742). `POST /api/v6/fleets/convert` takes the roles, how many of each, their engines, your own seat names and a short description per role, and makes every seat with its startup role rule and shared groups. It checks the whole plan before creating anything, and names any seat that fails afterwards. A seat can be an empty project, a clone of the source's own `origin`, or a git worktree of it. It answers only a signed-in operator, or a Fleet Coordinator adding seats to its own fleet.
+- Operator-minted scoped Release Leases (#3831): a signed-in Operator can enable the fail-closed Rule #292 release-lease policy, mint a lease naming which project may approve a `release-cut:patch` for exact forward-patch versions of the server-trusted root `version.json`, and revoke it, from a new Release Leases panel on the dashboard. A verified launch of that project can then answer another project's release-cut decision through the existing decision answer route with a canonical proof the server verifies against its own append-only release-qualification receipts (PRR-A, PRR-B and Architect `ACCEPT`s on the same PR, HEAD, tree and version), recorded honestly as `delegated_release_lease`, never as `operator`, in one atomic transaction. Existing databases are migrated in place to admit the new surface. The feature keeps five tables: the policy, leases, exercises, append-only reviewer receipts, and the immutable `release_decision_bindings`, which records the release a decision was raised for. A release-cut decision must be raised with `releaseAction {version, prNumber, headSha, treeSha}`; without it no lease can answer it (`RELEASE_DECISION_UNBOUND`). The policy is off by default and should stay off until the Operator ratifies the Rule #292 amendment and #3848 replaces reviewer roles read from project names. The signed-in check of the Leases panel is still owed after deploy.
+
+### Changed
+- Admin Fleet utility seats (Admin-Claude, Admin-Codex and the rest) no longer appear among your projects: not in the Classic grid, its archived section, counts or tag chips, nor in the v6 sidebar, the Convert-to-Fleet and Fleet Spec pickers, or Settings. They open from the Admin Fleet pills as before, and an ordinary project that happens to be named `Admin-…` still lists. (#3545)
+- Decisions in "Waiting on: YOU" are now cards: the kind, when it was asked and when it is due, the question, then full-size buttons on a row of their own, with the list numbers no longer cut off. Pressing one shows "Submitting…" at once, then either "Decision recorded: …" as the card leaves, or the reason it was not recorded, on the card. (#3815)
+
+### Fixed
+- **Turning on "accept folder trust" now takes effect when you save it** (#3741). TangleClaw records the trust in the engine's own settings at once, instead of waiting for the next launch, and still never changes a folder you marked untrusted. This is best effort: it never creates a Claude Code or Codex settings file that does not exist yet, a failure does not fail the save, and the next launch tries again.
+- A Codex session left Ready by `/clear` is woken again. Its wake channel now
+  follows the thread that replaced the old one, once that thread is proved to be
+  the only candidate, and unread mail the cleared context never handled is
+  nudged once more. A session at rest is also told, once, when the Operator
+  answers a decision it asked for; until now nothing woke it. A draft in the
+  composer, a HOLD or a coordinator rotation still withholds the wake (#3830).
+  Answered-decision notices need `medusaWake` on and a listening Medusa listener.
+  A notice lands at most once: it is typed again only on proof that the line was
+  never submitted. Current wake transports can prove a failure but not a
+  delivery, so each normal notice stays claimed and logs one
+  `decision-resume-unconfirmed` activity event per answered decision (#3849).
+- Three v6 layout and focus fixes. Escape closes Edit Session on the first press, and focus returns to the button that opened it. On a phone the page uses the full width instead of a 260px column. The sidebar no longer jumps up and back down while a chat loads. (#3834)
+
+### Internal
+- **Testament reports group tests by product area (#3820).** `scripts/test-tiers.js --testament` now writes an areas table for each tier, derived from `docs/areas.json` by each test file's name, and `--check` refuses a manifest that is out of date with either file. A test whose name matches no area is reported as `(unassigned)`. `default_suite` is left out: Testament 0.115.0 has no such key and refuses the whole manifest over it (`unknown keys ['default_suite']`).
+- **The Caddy drift restore test no longer fails at random (#3832).** `restore-baseline overwrites the live Caddyfile` looked for the stray port's digits anywhere in the restored file, and the generated header's sha256 contains them about once in a thousand runs, because the file it hashes names a random temp directory. It now looks for the stray site itself. The same test waited half a second for one of its two deferred reloads, too little on a loaded machine; it now waits for both, which also means none is still starting when the `launchctl` stub is removed. On Linux it also counted server-info's own `systemctl --user show` query, recorded by the same stub, as a reload; it now counts only Caddy reloads. The product code was not at fault and is unchanged.
+
 ## [6.8.19] - 2026-12-22
 
 ### Added
