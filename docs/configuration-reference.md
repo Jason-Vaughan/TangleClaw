@@ -781,7 +781,7 @@ Anything else is refused: `403 LAUNCH_BINDING_REQUIRED` when the request carries
 | `/api/config` | PATCH | Update config fields. The `200` answer is `{ok, config, requiresRestart, warnings}`. `warnings` is a list of sentences about settings the save changed that the request did not name, and is empty when there are none; today its sources are a Project Master launch mode reset by a change of engine, and one sent back that belongs to another engine (#2197, see `master.launchMode`) |
 | `/api/models/status` | GET | Upstream API status for all engines |
 | `/api/update-status` | GET | Last update-check result, from cache — no network, no side effect. `checkedAt: null` means never measured (the window after every boot) and `checkOk: false` means the last attempt failed; neither is "you are up to date" |
-| `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin` |
+| `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin`. A query that fails, or has no answer after 8 seconds, is still answered with `200`, and `checkOk: false` says so |
 
 ### Engines
 
