@@ -3,7 +3,8 @@ name: Roadmap feed
 # Builds the GitHub-direct roadmap feed (`roadmap.json`, schema
 # tc.roadmap-feed/v1, `lib/roadmap-feed.js`) from live Milestones, Issues and
 # PRs (#3737, follow-up to #3665). When it runs: on every issue or milestone
-# change and every push to main (a merged PR included), at once; and hourly.
+# change and every push to main (a merged PR included), at once or right after
+# the run before it; and hourly.
 # An OPEN PR's own changes (opened, marked ready, a review requesting changes)
 # reach the feed with the next hourly run, not at once: a pull_request run is
 # read-only and never on main, so it could not publish anything sooner.
@@ -35,10 +36,13 @@ on:
 permissions:
   contents: read
 
-# A burst of issue edits collapses into the newest run.
+# One run at a time, and a run that has started always finishes: GitHub shows a
+# merge as failed when the run it started is cancelled part-way (#4040). A burst
+# still collapses into the newest run. The others are cancelled while they wait,
+# before any job starts, and that leaves no mark on the commit.
 concurrency:
   group: roadmap-feed
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:

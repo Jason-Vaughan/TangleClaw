@@ -1082,7 +1082,11 @@ describe('#3737 — .github/workflows/roadmap-feed.yml builds the feed in Action
   it('runs on issue, milestone and main-branch changes, hourly, and by hand — never on a privileged trigger', () => {
     for (const trigger of ['push:', 'issues:', 'milestone:', 'schedule:', 'workflow_dispatch:']) assert.ok(code.includes(`\n  ${trigger}`), trigger);
     assert.doesNotMatch(code, /pull_request_target|workflow_run|issue_comment/);
-    assert.match(code, /concurrency:\n {2}group: roadmap-feed\n {2}cancel-in-progress: true/);
+  });
+
+  it('runs one at a time and lets a started run finish: GitHub shows a merge as failed when its run is cancelled part-way (#4040)', () => {
+    assert.match(code, /^concurrency:\n {2}group: roadmap-feed\n {2}cancel-in-progress: false$/m);
+    assert.equal(code.match(/cancel-in-progress/g).length, 1, 'no job cancels one either');
   });
 });
 
