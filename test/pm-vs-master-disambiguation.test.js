@@ -170,6 +170,18 @@ describe('the switchboard roster and inbox (#3584)', () => {
     assert.deepEqual([...seen.values()].map((entry) => entry.roleLabel), [null, null, null]);
   });
 
+  it('gives no label to a workspace that a project of another kind registered too, as in a copied folder', async () => {
+    const [own, shared] = [project(1, 'TC-Lane-PM'), project(2, 'TA-PM')];
+    project(3, 'TC-Lane-D');
+    const copyTo = (at) => registry.ensureWorkspaceId(projects[at].path, 'copied', 'copied', shared);
+    assert.equal(copyTo(0), shared);
+    assert.equal((await roster([{ id: shared }])).get(shared).roleLabel, FLEET_PM, 'two Project Managers: either way it is one');
+
+    assert.equal(copyTo(2), shared);
+    const seen = await roster([{ id: own }, { id: shared }]);
+    assert.deepEqual([seen.get(own).roleLabel, seen.get(shared).roleLabel], [FLEET_PM, null]);
+  });
+
   it('names a sender in the inbox, and no sender can name itself', () => {
     const manager = project(1, 'TC-Lane-PM');
     const { workspaceId: host } = listen('master', 'Project Master');

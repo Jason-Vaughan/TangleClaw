@@ -163,8 +163,9 @@ From a pane: `tc message send --priority blocking --reason awaiting-ruling <work
   running listener. A Project Manager is known by the project on this host that
   registered the workspace: the role recorded for it, or a name ending in
   `-PM`. A workspace's own name, id or message never sets a label, so a peer on
-  another host has none. The label is for the reader: nothing is allowed or
-  refused because of it.
+  another host has none. Neither has a workspace that a project of another kind
+  registered too, as happens when a project folder is copied. The label is for
+  the reader: nothing is allowed or refused because of it.
 - **Closing:** the original sender closes an exchange with
   `POST <base>/medusa/exchanges/<exchange-id>/close` (`tc message close`).
   For the Project Master that is its own mount,
