@@ -1,7 +1,8 @@
 'use strict';
 
 /*
- * TangleLens stage Q&A overlay (#3433) and relay polling (#3863). The shipped script runs in a vm.
+ * TangleLens stage Q&A overlay (#3433), relay polling (#3863) and the presenter's answer box (#3896).
+ * The shipped script runs in a vm.
  * A mounted stage uses test/_mini-dom.js. No browser is required.
  */
 
@@ -594,5 +595,211 @@ describe('TangleLens relay polling keeps the presenter pick (#3863)', () => {
     assert.equal(stage.getState().epoch, 0);
     assert.equal(stage.getState().sceneIndex, 1);
     stage.destroy();
+  });
+});
+
+describe('TangleLens presenter answer box (#3896)', () => {
+  const G = loadStage();
+  const demo = G.tcTangleLensDemoScenes();
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+  /**
+   * A presenter window on a relay that answers as the server does: every publish
+   * gets a new revision and the relay's own writer id, so the reply to a push is
+   * a snapshot this window has not seen. The box turns CRLF into LF, like a real
+   * textarea, and counts the times it is written.
+   * @param {object} [start] - State already on the relay. Omitted means a fresh server.
+   * @param {boolean} [stream] - Follow the event stream. Otherwise the window polls.
+   * @param {Promise<void>} [slow] - The first read waits for this, and fails if it rejects.
+   * @returns {Promise<object>}
+   */
+  async function presenter(start, stream, slow) {
+    const relay = { state: null, revision: 0 };
+    const frames = [];
+    const timers = [];
+    const body = () => JSON.parse(JSON.stringify({ authoritative: true, state: relay.state }));
+    const publish = (state) => {
+      relay.revision += 1;
+      relay.state = Object.assign({}, state, { epoch: 0, revision: relay.revision, lamport: relay.revision, writerId: 'tanglelens-relay' });
+      frames.forEach((fn) => fn({ data: JSON.stringify(body()) }));
+    };
+    if (start) publish(start);
+    const { doc } = makeDocument();
+    const create = doc.createElement;
+    let writes = 0;
+    doc.createElement = (tag) => {
+      const node = create(tag);
+      if (tag !== 'textarea') return node;
+      let held = '';
+      return Object.defineProperty(node, 'value', {
+        get: () => held,
+        set(next) { writes += 1; held = String(next).replace(/\r\n?/g, '\n'); }
+      });
+    };
+    const stage = G.tcTangleLensCreateStage(doc, {
+      mode: 'presenter',
+      pageUrl: 'https://example.test/app',
+      now: () => 0,
+      every(ms, fn) { timers.push(fn); return timers.length; },
+      cancel() {},
+      eventSource: stream ? function RelaySource() { this.addEventListener = (type, fn) => frames.push(fn); this.close = () => {}; } : undefined,
+      relayFetch(url, init) {
+        if (init.method === 'POST') publish(JSON.parse(init.body).state);
+        const reply = body();
+        return Promise.resolve(init.method === 'GET' && slow).then(() => ({ ok: true, json: () => Promise.resolve(reply) }));
+      }
+    });
+    if (!slow) await stage.ready;
+    const box = stage.root.querySelector('.tanglelens-answer-input');
+    const idle = async () => { if (!stream) timers[timers.length - 1](); await tick(); };
+    return {
+      doc, stage, relay, box, idle,
+      writes: () => writes,
+      async click(sel, n) { stage.root.querySelectorAll(sel)[n || 0].dispatch('click'); await tick(); },
+      async elsewhere(change) { publish(Object.assign({}, relay.state, change)); await idle(); }
+    };
+  }
+
+  it('opens and reopens with the answer of the scene on stage, and Push sends it at once', async () => {
+    for (const [why, start, scene] of [['a fresh server', undefined, demo[0]], ['scene 2 on the relay', { scenes: demo, sceneIndex: 1 }, demo[1]]]) {
+      const p = await presenter(start);
+      assert.equal(p.box.value, scene.answer, why);
+      await p.click('.tanglelens-push');
+      assert.equal(p.relay.state.pushedAnswer.text, scene.answer, why);
+      assert.equal(p.relay.state.pushedAnswer.sceneId, scene.id, why);
+      p.stage.destroy();
+    }
+  });
+
+  it('until the first relay read ends the box is empty, so Push cannot move the audience to another scene', async () => {
+    const words = 'my own words';
+    for (const [why, meanwhile, fails, wanted] of [
+      ['it brings scene 3', () => {}, false, demo[2].answer],
+      ['it fails', () => {}, true, demo[0].answer],
+      ['text typed meanwhile', (p) => { p.box.value = words; }, false, words],
+      ['text pushed meanwhile', (p) => { p.box.value = words; return p.click('.tanglelens-push'); }, false, words]
+    ]) {
+      let end;
+      const slow = new Promise((resolve, reject) => { end = () => (fails ? reject(new Error('relay down')) : resolve()); });
+      const p = await presenter({ scenes: demo, sceneIndex: 2 }, false, slow);
+      const before = p.relay.revision;
+      await p.click('.tanglelens-push');
+      assert.equal(p.box.value, '', why);
+      assert.equal(p.relay.revision, before, why);
+      await meanwhile(p);
+      end();
+      await p.stage.ready;
+      assert.equal(p.box.value, wanted, why);
+      p.stage.destroy();
+    }
+  });
+
+  it('the presenter\'s own scene switch or deck load always brings that scene\'s answer', async () => {
+    const p = await presenter();
+    p.box.value = 'typed';
+    await p.click('.tanglelens-thumb', 1);
+    assert.equal(p.box.value, demo[1].answer);
+    await p.elsewhere({ sceneIndex: 2 });
+    assert.equal(p.box.value, demo[2].answer, 'the switch left the box free to follow the stage');
+    p.box.value = 'typed';
+    await p.click('.tanglelens-preset');
+    const meetup = G.tcTangleLensMeetupPreset();
+    assert.equal(p.box.value, meetup[0].answer);
+    await p.elsewhere({ sceneIndex: 3 });
+    assert.equal(p.box.value, meetup[3].answer, 'the deck load left the box free to follow the stage');
+    p.stage.destroy();
+  });
+
+  it('a poll that brings nothing new leaves the box, the pick and focus alone', async () => {
+    const p = await presenter({ scenes: demo, sceneIndex: 1 });
+    const untouched = p.writes();
+    await p.idle();
+    assert.equal(p.writes(), untouched, 'an untouched box is not written again');
+    p.box.value = 'typed';
+    p.box.focus();
+    const rows = p.stage.root.querySelectorAll('.tanglelens-node');
+    const last = rows[rows.length - 1];
+    last.dispatch('click');
+    const typed = p.writes();
+    for (let i = 0; i < 3; i += 1) await p.idle();
+    assert.equal(p.writes(), typed);
+    assert.equal(p.box.value, 'typed');
+    assert.ok(p.doc.activeElement === p.box, 'focus stays in the box');
+    await p.click('.tanglelens-spotlight');
+    assert.equal(p.stage.getState().spotlight.key, last.getAttribute('data-key'));
+    p.stage.destroy();
+  });
+
+  it('a change elsewhere that keeps the scene never writes the box', async () => {
+    const p = await presenter({ scenes: demo, sceneIndex: 1 });
+    const quiet = async (key, why) => {
+      const writes = p.writes();
+      await p.elsewhere({ spotlight: { chartId: 'x', key: key } });
+      assert.equal(p.stage.getState().spotlight.key, key, why);
+      assert.equal(p.writes(), writes, why);
+    };
+    await quiet('one', 'an untouched box');
+    p.box.value = 'my own words';
+    await quiet('two', 'typed text');
+    await p.click('.tanglelens-push');
+    await quiet('three', 'pushed text');
+    p.stage.destroy();
+  });
+
+  it('typed text stays when another window changes the scene, and an emptied box sends nothing', async () => {
+    const p = await presenter({ scenes: demo, sceneIndex: 1 });
+    p.box.value = 'my own words';
+    await p.elsewhere({ sceneIndex: 2 });
+    assert.equal(p.stage.getState().sceneIndex, 2);
+    assert.equal(p.box.value, 'my own words');
+    p.box.value = '';
+    await p.elsewhere({ sceneIndex: 0 });
+    assert.equal(p.box.value, '');
+    const before = p.relay.revision;
+    await p.click('.tanglelens-push');
+    assert.equal(p.relay.revision, before);
+    p.stage.destroy();
+  });
+
+  // The third scene repeats the second scene's answer, so only its id tells them apart.
+  const deck = demo.map((scene, i) => (i === 2 ? Object.assign({}, scene, { answer: demo[1].answer }) : scene));
+  [true, false].forEach((stream) => {
+    const feed = stream ? 'stream' : 'polling';
+
+    it(`pushed text stays through the relay's reply, so Push can send it again, until the scene changes (${feed})`, async () => {
+      const p = await presenter({ scenes: deck, sceneIndex: 1 }, stream);
+      // The push is trimmed. The line break at the end must not make the box look typed.
+      p.box.value = 'my own words\n';
+      for (let i = 0; i < 2; i += 1) {
+        await p.click('.tanglelens-push');
+        assert.equal(p.stage.getState().writerId, 'tanglelens-relay', 'the reply was adopted');
+        assert.equal(p.relay.state.pushedAnswer.text, 'my own words');
+        assert.equal(p.box.value, 'my own words\n');
+      }
+      await p.elsewhere({ sceneIndex: 2, pushedAnswer: null });
+      assert.equal(p.box.value, deck[2].answer);
+      p.stage.destroy();
+    });
+
+    it(`typed text stays through the relay's reply to Reset, until the scene changes (${feed})`, async () => {
+      const p = await presenter({ scenes: deck, sceneIndex: 1 }, stream);
+      p.box.value = 'my own words';
+      await p.click('.tanglelens-reset');
+      assert.equal(p.stage.getState().writerId, 'tanglelens-relay', 'the reply was adopted');
+      assert.equal(p.box.value, 'my own words');
+      await p.elsewhere({ sceneIndex: 2 });
+      assert.equal(p.box.value, deck[2].answer);
+      p.stage.destroy();
+    });
+  });
+
+  it('a new prepared answer for the same scene reaches an untouched box, line breaks and all', async () => {
+    const p = await presenter({ scenes: demo, sceneIndex: 1 });
+    const edited = (answer) => ({ scenes: demo.map((scene, i) => (i === 1 ? Object.assign({}, scene, { answer: answer }) : scene)) });
+    await p.elsewhere(edited('one\r\ntwo'));
+    assert.equal(p.box.value, 'one\ntwo');
+    await p.elsewhere(edited('three'));
+    assert.equal(p.box.value, 'three', 'the box did not look typed after the line break changed');
+    p.stage.destroy();
   });
 });
