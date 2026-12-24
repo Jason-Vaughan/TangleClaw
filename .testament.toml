@@ -230,6 +230,7 @@ files = [
   "test/secret-scan.test.js",
   "test/select-mode-mouse.test.js",
   "test/server-listen-protocol.test.js",
+  "test/server-spawn-env-guard.test.js",
   "test/service-token.test.js",
   "test/session-banner-phone-actions.test.js",
   "test/session-checkout-chip.test.js",
