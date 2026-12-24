@@ -1399,6 +1399,19 @@ describe('#4003: Codex\'s start screen, composer and footer are never messages',
     shell.endSend(12, 'Is it done?', 's1');
     assert.equal(line.hidden, false, 'it was not sent after all');
     assert.doesNotMatch(G.tcV6ConversationViewMarkup(view({ pending: { id: 's1', text: 'Is it done?' } })), /No conversation events recorded/);
+    // Recorded, no longer on its way, and not on the pane yet. The page redraws the chat for it; a view that
+    // gains it in place hides the line too, whether it is drawn after the live turns or before them.
+    for (const [lastSent, tail] of [[{ id: 's1', text: 'Is it done?' }, true], [null, false]]) {
+      const sent = view({ lastSent });
+      shell.setDetail({ kind: 'conversation', view: sent });
+      const drawn = doc.getElementById('v6ChatEmpty');
+      assert.ok(drawn && !drawn.hidden, 'nothing is recorded yet');
+      sent.events.push({ role: 'user', content: 'Is it done?' });
+      shell.setLive({ peek: null, live: fresh });
+      assert.deepEqual([drawn.hidden, /Is it done\?/.test(doc.getElementById('v6ChatRecordedTail').innerHTML)], [true, tail]);
+      shell.setDetail({ kind: 'conversation', view: sent });
+      assert.doesNotMatch(root.innerHTML, /No conversation events recorded/);
+    }
   });
 
   it('A4-R2 (c): an unsent draft and the status line under it are in no turn, so the chat never says Working for one', () => {

@@ -16960,9 +16960,10 @@
       const pending = pendingMarkup(pendingSends.filter((p) => p.key === chatTargetKey()), chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, view.events);
       paintIfChanged(doc.getElementById('v6ChatPending'), pending);
       // A chat first drawn with nothing in it says so. A new Codex chat is one,
-      // its start screen being no message (#4003): the line goes with the first.
+      // its start screen being no message (#4003). The line shows exactly when
+      // conversationViewMarkup would draw it, so it goes with the first message.
       const empty = doc.getElementById('v6ChatEmpty');
-      if (empty) empty.hidden = Boolean(liveTurns.length || pending);
+      if (empty) empty.hidden = Boolean(parts.head.length || parts.tail.length || liveTurns.length || pending);
       wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): same reason as paintTucked's own call.
       // #3191: recorded/pending content grows #v6ChatStream — re-pin it
       // (and the peek group, harmlessly, if it also stayed pinned).
