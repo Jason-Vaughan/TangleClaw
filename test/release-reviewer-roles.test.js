@@ -2,8 +2,9 @@
 
 // #3886: what `reviewerRolesReadiness()` tells the Operator before the
 // release-lease policy is enabled. A PRR grant can stop counting without being
-// revoked: its project becomes an Architect, or is deleted. A lease exercise
-// already refuses that holder's receipts, so readiness must not say "ready".
+// revoked: its project becomes an Architect, is archived (#3904) or is deleted.
+// A lease exercise already refuses that holder's receipts, so readiness must
+// not say "ready".
 // Every case runs on the real store in a temporary database.
 
 const { describe, it, beforeEach, afterEach } = require('node:test');
@@ -105,12 +106,62 @@ describe('release-lease readiness checks that each PRR grant still counts (#3886
       assert.equal(releaseLeases.grantReviewerRole({ projectId: createProject('Replacement').id, role }).ok, true);
       assert.equal(releaseLeases.reviewerRolesReadiness().ready, true);
     });
+
+    it(`is not ready while the ${role} holder is archived, and is again once it is unarchived, with nothing lost (#3904)`, () => {
+      store.projects.archive(holders[slot].id);
+      assert.equal(releaseLeases.resolveReviewerRole(holders[slot].id), null, 'the one check receipts and lease exercises share');
+      const readiness = releaseLeases.reviewerRolesReadiness();
+      assert.equal(readiness.ready, false);
+      assert.deepEqual(readiness[slot], { ...releaseLeases.getReviewerForRole(role), verified: false, problem: 'project-archived' });
+      assert.equal(readiness[slot].projectName, holders[slot].name, 'the grant is kept, so the Operator sees which project to unarchive');
+      assert.equal(readiness[other].verified, true, 'the other holder is not blamed');
+
+      store.projects.unarchive(holders[slot].id);
+      assert.equal(releaseLeases.resolveReviewerRole(holders[slot].id), role);
+      assert.deepEqual(releaseLeases.reviewerRolesReadiness()[slot], { ...releaseLeases.getReviewerForRole(role), verified: true, problem: null });
+      assert.equal(releaseLeases.reviewerRolesReadiness().ready, true);
+    });
   }
 
   it('reports a deleted project as missing even when it was also an Architect', () => {
     setCoordinatorRole(holders.prrA.id, 'architect');
     store.projects.delete(holders.prrA.id);
     assert.equal(releaseLeases.reviewerRolesReadiness().prrA.problem, 'project-missing');
+  });
+
+  it('reports an archived project as archived before any role question, and as missing once it is deleted (#3904)', () => {
+    setCoordinatorRole(holders.prrA.id, 'architect');
+    store.projects.archive(holders.prrA.id);
+    assert.equal(releaseLeases.reviewerRolesReadiness().prrA.problem, 'project-archived');
+    store.projects.delete(holders.prrA.id);
+    assert.equal(releaseLeases.reviewerRolesReadiness().prrA.problem, 'project-missing');
+  });
+
+  it('refuses to grant a role to an archived project, records nothing, and grants it once the project is unarchived (#3904)', () => {
+    const parked = createProject('Parked');
+    store.projects.archive(parked.id);
+    assert.equal(releaseLeases.revokeReviewerRole(holders.prrA.id).ok, true, 'prr-a is free, so only the archive can refuse');
+    const refused = releaseLeases.grantReviewerRole({ projectId: parked.id, role: 'prr-a' });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, 'RELEASE_REVIEWER_ROLE_ARCHIVED');
+    assert.equal(refused.projectId, parked.id);
+    assert.match(refused.message, /"Parked" is archived/);
+    assert.match(refused.recovery, /unarchive/);
+    assert.equal(releaseLeases.getActiveReviewerRole(parked.id), null, 'nothing was recorded');
+    assert.equal(releaseLeases.reviewerRolesReadiness().prrA, null, 'the slot stays ungranted');
+
+    store.projects.unarchive(parked.id);
+    assert.equal(releaseLeases.grantReviewerRole({ projectId: parked.id, role: 'prr-a' }).ok, true);
+    assert.equal(releaseLeases.reviewerRolesReadiness().ready, true);
+  });
+
+  it('refuses an archived project before asking whether the role is taken or the project is an Architect (#3904)', () => {
+    const parked = createProject('Parked');
+    setCoordinatorRole(parked.id, 'architect');
+    store.projects.archive(parked.id);
+    const refused = releaseLeases.grantReviewerRole({ projectId: parked.id, role: 'prr-a' });
+    assert.equal(refused.code, 'RELEASE_REVIEWER_ROLE_ARCHIVED', 'not TAKEN, not EXCLUSIVE: the project itself is the problem');
+    assert.equal(releaseLeases.grantReviewerRole({ projectId: 999999, role: 'prr-a' }).code, 'RELEASE_REVIEWER_ROLE_INVALID', 'a missing project is still invalid, not archived');
   });
 
   it('still counts a holder that is a project-manager: only the Architect role is exclusive', () => {
