@@ -2,14 +2,60 @@
 
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { execSync } = require('node:child_process');
 const { initRepo, cloneRepo } = require('./_temp-repo');
 const git = require('../lib/git');
+
+/**
+ * Budget for a read that is meant to finish. Far above the default, because the
+ * tests that pass it check what a repository answers, not how fast the host is
+ * (#3908). Each `git` call still has its own cap in `lib/git.js`.
+ */
+const AMPLE_BUDGET_MS = 30000;
 
 describe('git', () => {
   afterEach(() => {
     git.clearCache();
   });
+
+  const made = [];
+  afterEach(() => {
+    while (made.length) {
+      const dir = made.pop();
+      // Some fixtures deliberately remove read permission; restore it or the
+      // cleanup fails and leaks the directory.
+      try { execSync(`chmod -R u+rwX ${JSON.stringify(dir)}`); } catch { /* best effort */ }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * Build a repository fixture and return its path.
+   *
+   * Made through `initRepo`, so no template is read: the default template
+   * installs sample hooks, and a fixture that ships hooks is a fixture that
+   * can run them. Identity is set locally because CI runners have no global
+   * git user.
+   *
+   * @param {string} label - Directory prefix, for readable failures.
+   * @param {string[]} steps - Shell commands run in the fixture, in order.
+   * @returns {string} The fixture path.
+   */
+  function repo(label, steps) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `tc-git-${label}-`));
+    made.push(dir);
+    initRepo(dir, ['-b', 'main']);
+    const setup = [
+      'git config user.email t@example.com',
+      'git config user.name Test',
+      ...steps
+    ];
+    execSync(setup.join(' && '), { cwd: dir, encoding: 'utf8', stdio: 'pipe' });
+    return dir;
+  }
 
   describe('isGitRepo', () => {
     it('should return true for a git repository', () => {
@@ -42,9 +88,9 @@ describe('git', () => {
     });
 
     it('should cache results', () => {
-      const dir = path.join(__dirname, '..');
-      const info1 = git.getInfo(dir);
-      const info2 = git.getInfo(dir);
+      const dir = repo('cached', ['git commit --allow-empty -qm s']);
+      const info1 = git.getInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
+      const info2 = git.getInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
       // Same object reference since it's cached
       assert.equal(info1, info2);
     });
@@ -89,46 +135,6 @@ describe('git', () => {
   // would assert the author's model of what git prints, which is precisely the
   // thing under test.
   describe('one repository read costs three invocations, not seven (#895)', () => {
-    const fs = require('node:fs');
-    const os = require('node:os');
-    const { execSync } = require('node:child_process');
-
-    const made = [];
-    afterEach(() => {
-      while (made.length) {
-        const dir = made.pop();
-        // Some fixtures deliberately remove read permission; restore it or the
-        // cleanup fails and leaks the directory.
-        try { execSync(`chmod -R u+rwX ${JSON.stringify(dir)}`); } catch { /* best effort */ }
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    });
-
-    /**
-     * Build a repository fixture and return its path.
-     *
-     * Made through `initRepo`, so no template is read: the default template
-     * installs sample hooks, and a fixture that ships hooks is a fixture that
-     * can run them. Identity is set locally because CI runners have no global
-     * git user.
-     *
-     * @param {string} label - Directory prefix, for readable failures.
-     * @param {string[]} steps - Shell commands run in the fixture, in order.
-     * @returns {string} The fixture path.
-     */
-    function repo(label, steps) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), `tc-git-${label}-`));
-      made.push(dir);
-      initRepo(dir, ['-b', 'main']);
-      const setup = [
-        'git config user.email t@example.com',
-        'git config user.name Test',
-        ...steps
-      ];
-      execSync(setup.join(' && '), { cwd: dir, encoding: 'utf8', stdio: 'pipe' });
-      return dir;
-    }
-
     /**
      * Count the `git` invocations one read makes, by wrapping the module's own
      * exec seam. Counting is the claim: the seven calls cost tens of milliseconds
@@ -148,7 +154,7 @@ describe('git', () => {
         commands.push(command);
         return git._exec(command, cwd, timeout);
       };
-      return { info: git._fetchInfo(dir, { execFn }), commands };
+      return { info: git._fetchInfo(dir, { execFn, budgetMs: AMPLE_BUDGET_MS }), commands };
     }
 
     it('reads a healthy repository in three invocations', () => {
@@ -206,7 +212,7 @@ describe('git', () => {
       const dir = repo('unreadable', ['echo a > a.txt', 'git add a.txt', 'git commit -qm s']);
       fs.chmodSync(path.join(dir, '.git', 'index'), 0o000);
 
-      const info = git._fetchInfo(dir);
+      const info = git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
 
       assert.ok(info !== null, 'a repository we cannot read is still a repository');
       assert.equal(info.dirty, null, 'unknown dirtiness must never render as clean');
@@ -263,7 +269,7 @@ describe('git', () => {
       ]);
       fs.chmodSync(path.join(dir, '.git', 'index'), 0o000);
 
-      const info = git._fetchInfo(dir);
+      const info = git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
 
       assert.ok(info !== null, 'a repository we cannot status is still a repository');
       assert.equal(info.branch, 'main', 'the branch is still answerable without the index');
@@ -290,7 +296,7 @@ describe('git', () => {
       // truthiness must not be handed one when the read was fine.
       const dir = repo('cause-none', ['echo a > a.txt', 'git add a.txt', 'git commit -qm s']);
 
-      const info = git._fetchInfo(dir);
+      const info = git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
 
       assert.deepEqual(info.incomplete, []);
       assert.equal(info.cause, null, 'null, not the string "complete"');
