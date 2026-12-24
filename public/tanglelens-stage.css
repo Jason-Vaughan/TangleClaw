@@ -319,6 +319,13 @@ button.tanglelens-node.is-spotlight:focus-visible {
   width: min(52vh, 420px);
 }
 
+/* That size follows the window. The presenter's preview is lower than its
+ * window, so there the code also has to fit the space left in its box. */
+.tanglelens-deck .tanglelens-stage-slot .tanglelens-qr.is-bumper .tanglelens-qr-svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+
 .tanglelens-qa-card {
   position: absolute;
   left: 24px;

@@ -1110,14 +1110,17 @@
   }
 
   /**
+   * Every part is made in the SVG namespace. `createElement('svg')` would make
+   * an unknown HTML element: no height, and nothing drawn (#3933).
    * @param {Document} doc
    * @param {{size: number, modules: number[][]}} matrix
    * @returns {SVGElement}
    */
   function renderQrSvg(doc, matrix) {
+    const svgNs = 'http://www.w3.org/2000/svg';
     const quiet = 4;
     const n = matrix.size + (quiet * 2);
-    const svg = doc.createElement('svg');
+    const svg = doc.createElementNS(svgNs, 'svg');
     setClass(svg, 'tanglelens-qr-svg');
     svg.setAttribute('viewBox', '0 0 ' + n + ' ' + n);
     svg.setAttribute('role', 'img');
@@ -1129,12 +1132,12 @@
         path += 'M' + (x + quiet) + ' ' + (y + quiet) + 'h1v1h-1z';
       }
     }
-    const bg = doc.createElement('rect');
+    const bg = doc.createElementNS(svgNs, 'rect');
     bg.setAttribute('width', String(n));
     bg.setAttribute('height', String(n));
     bg.setAttribute('fill', '#ffffff');
     svg.appendChild(bg);
-    const ink = doc.createElement('path');
+    const ink = doc.createElementNS(svgNs, 'path');
     ink.setAttribute('d', path);
     ink.setAttribute('fill', '#000000');
     svg.appendChild(ink);
