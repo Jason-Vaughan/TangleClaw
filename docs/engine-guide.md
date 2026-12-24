@@ -497,7 +497,7 @@ Claude Code asks whether to trust a folder the first time it opens a repository,
 under its cursor is "No, exit". A line ending in Enter typed into that screen ends the session
 (#2128). So a launch on an engine that declares dialogs reads the pane before it types:
 
-- **A declared dialog is up.** Nothing is typed: no pre-key, no prime, no kickoff. The session
+- **A declared dialog is up.** Nothing of the launch's own is typed: no pre-key, no prime, no kickoff. The session
   records a blocker under the entry's `code`, served as `launchBlocker` in session status and kept
   on the session after it ends, so a pane that dies at the dialog leaves a `crashed` session that
   says why. The launch keeps reading for 15 minutes; when the operator answers and the prompt
@@ -625,9 +625,23 @@ same way whenever tmux has confirmed the pane, and a pane tmux could not answer 
 record. While it stands, the project card shows a "needs you" badge and the session page a
 banner.
 
-**TangleClaw never answers the dialog.** Accepting a trust prompt lets the folder's own hooks, MCP
-servers and permission rules run, which is the operator's decision. It also writes nothing to the
-engine's own state files.
+**TangleClaw answers a project's folder-trust dialog only when that project's `acceptFolderTrust`
+setting is on.** Accepting the dialog lets the folder's own hooks, MCP servers and permission rules
+run, which is the operator's decision, so the setting belongs to one project and never to the whole
+install. It is off unless something turns it on. Creating a project in TangleClaw does, unless told
+otherwise (#3342), and so does provisioning a fleet seat (#3331). Attaching a repository does not.
+
+- **Off:** TangleClaw types nothing into the dialog by itself, and writes nothing to the engine's
+  own trust files.
+- **On:** the launch writes the engine's own trust record for the folder before the pane starts
+  (#3702, `lib/folder-trust.js`, recorded as `launch.folder_trust_preseeded`). Saving the setting
+  writes it too, at once (#3741, recorded as `project.folder_trust_preseeded`). If the dialog is
+  still drawn, TangleClaw sends the `acceptKeys` the engine's profile declares, and only after it
+  has positively seen that exact `trust_required` dialog in this session (#2168,
+  `lib/sessions.js#_acceptsFolderTrust`, recorded as `launch.folder_trust_accepted`).
+
+Every other startup dialog is left to the operator. The files and the rules for writing them are in
+`docs/configuration-reference.md`, `acceptFolderTrust`.
 
 A dialog matches only when **every** marker is on screen and **no row led by the prompt glyph sits below its last marker**. One
 marker alone can be another dialog's option. The second condition is what tells a dialog from a
