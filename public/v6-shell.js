@@ -4804,6 +4804,10 @@
     // own stored text is unaffected; only {@link lastReplyTrailingBlock}
     // (read once this reply flushes) narrows to the last one.
     let replyBlockStart = 0;
+    // #4027: a blank row only MAY start a new paragraph. The CLIs also draw
+    // one between a finished reply and the composer, so the mark above moves
+    // when the next reply line arrives, never on the blank row itself.
+    let paragraphBreakPending = false;
     // The most recently flushed assistant turn's own trailing paragraph
     // alone (#3131) — reassigned at every flush, so once the loop ends it
     // holds the LAST turn's, which is what an open-question scan actually
@@ -5176,7 +5180,11 @@
           && !/^[({["']/.test(glueTxt)
           && (mdLinkOpen || prevUrlLooksOpen || URL_CONTINUATION_START.test(glueTxt));
         reply[reply.length - 1] = gluePrev ? `${prev}${glueTxt}` : `${prev} ${glueTxt}`;
-      } else reply.push(txt);
+      } else {
+        if (paragraphBreakPending) replyBlockStart = reply.length;
+        reply.push(txt);
+      }
+      paragraphBreakPending = false;
       replyLineLen = txt.length;
       if (isFenceDelim) inFence = !inFence;
     };
@@ -5366,7 +5374,7 @@
         // within an ongoing reply (#3131) — never reached from inside tool
         // output, which is dropped before this point regardless.
         if (block === 'wake') block = null;
-        if (block === 'reply') { replyBlockStart = reply.length; replyLineLen = 0; }
+        if (block === 'reply') { paragraphBreakPending = true; replyLineLen = 0; }
         // #3199: a blank line ends a multi-line prompt's continuation too —
         // genuine multi-PARAGRAPH operator echoes are still caught by the
         // `echo`/`isOperatorEcho` machinery below, which neither reads nor
