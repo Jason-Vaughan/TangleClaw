@@ -146,15 +146,17 @@ decision is announced under `operator-needed` too, as the next section describes
 
 When a session raises an interactive decision (`POST /api/sessions/:project/decisions`,
 `lib/decision-routing.js`) and it is still waiting, the server queues one notice for it, so an
-operator away from the desk learns that something is waiting without opening the dashboard. Only
-decisions with `human` authority are announced, the same ones the dashboard lists under **Waiting
-on: YOU**. A decision of any other class (`architect`, `pm`, `role-based` or
-`autonomous-within-lease`) gets no notice. The notice is **metadata only**, built by
+operator away from the desk learns that something is waiting without opening the dashboard. Every
+waiting decision is announced, whichever authority class it carries (`human`, `architect`, `pm`,
+`role-based` or `autonomous-within-lease`): only the Operator can answer a decision today
+(#2037), and the dashboard lists the same set under **Waiting on: YOU**, each non-`human` one
+labelled with its class (#3910, Architect ruling W8-4). The notice is **metadata only**, built by
 `lib/bridge-notify.js` from server records and nothing else:
 
 - fixed wording; the project name and its canonical role (`architect`, `project-manager` or
   `lane`, from the Operator's coordinator-role grants); the decision id; when it was raised and
-  how long ago; when it expires; a link to the dashboard; and the fixed closing line
+  how long ago; for a non-`human` class, who it was asked of, from a fixed set of words ("the
+  Architect", "the PM", "a role", "a lease"); when it expires; a link to the dashboard; and the fixed closing line
   **"Approve in TangleClaw Dashboard — Discord text replies do not answer or approve decisions."**
 - never the prompt, the choices, the recommendation, the `gate`, an answer, or any other field a
   session or agent wrote. The template is not handed those values at all.
