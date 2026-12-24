@@ -20,6 +20,8 @@ const logger = require('../lib/logger');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject, sendAs, signInOperator, attemptUnidentified, DEFAULT_OPERATOR } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const overrides = store.launchIsolationOverrides;
 const AT = '2026-10-12T05:00:00.000Z';
 const NOT_ALLOWED = (reason) => ({ allowed: false, scope: null, setAt: null, setBy: null, reason });

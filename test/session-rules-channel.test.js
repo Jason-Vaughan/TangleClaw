@@ -12,6 +12,8 @@ const { setLevel } = require('../lib/logger');
 
 const channel = require('../lib/session-rules-channel');
 
+require('./_tmux-guard').installTmuxGuard();
+
 setLevel('error');
 
 /** Rules with predictable sizes, in a deliberately non-sorted id order. */

@@ -28,6 +28,8 @@ setLevel('error');
 const store = require('../lib/store');
 const rulesChannel = require('../lib/session-rules-channel');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const HOOK = path.join(__dirname, '..', 'data', 'hooks', 'sessionstart-rules-claude.sh');
 
 // #2778 — on the Testament remote pool, five cases below failed with opaque

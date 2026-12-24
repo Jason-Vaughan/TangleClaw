@@ -27,6 +27,8 @@ const profileReconciler = require('../lib/profile-reconciler');
 const continuity = require('../lib/continuity');
 const engineModels = require('../lib/engine-models');
 
+require('./_tmux-guard').installTmuxGuard();
+
 // #3440 PRR-A/PRR-B R-Gate BLOCKING 1/3 follow-up: `checkSelectionAsync`'s
 // `agy-models-cli` reader caches a read for AGY_MODELS_CACHE_TTL_MS keyed
 // only on the command/args, never on the injected `runAgyModels` stub or

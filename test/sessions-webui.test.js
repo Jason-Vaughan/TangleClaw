@@ -11,6 +11,8 @@ setLevel('error');
 
 const store = require('../lib/store');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('Web UI session lifecycle', () => {
   let tmpDir;
   let projectsDir;
@@ -266,7 +268,7 @@ describe('Web UI session lifecycle', () => {
       });
 
       const result = sessions.launchSession('ssh-proj');
-      // Should NOT have webui marker — continues to tmux path (which may fail, but not our concern here)
+      // Should NOT have webui marker — continues to the tmux path, where the guard stops it
       assert.notEqual(result.webui, true);
 
       store.openclawConnections.delete(sshConn.id);

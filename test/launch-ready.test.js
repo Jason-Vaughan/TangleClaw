@@ -27,6 +27,8 @@ const launchSequence = require('../lib/launch-sequence');
 const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('launch sequence attestation (Train 21, Chunk 02)', () => {
   let tmpDir;
   let projectsDir;

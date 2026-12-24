@@ -23,6 +23,8 @@ const sharedDocs = require('../lib/shared-docs');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject, sendAs } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 /**
  * A fake Bridge: who is listening, what was sent, each inbox, and a switch to
  * hold every send until released, so overlapping batches can be observed.

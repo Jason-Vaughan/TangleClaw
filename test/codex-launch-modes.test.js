@@ -29,6 +29,8 @@ const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 const tcVerbs = require('../lib/tc-verbs');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const codex = JSON.parse(
   fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8')
 );

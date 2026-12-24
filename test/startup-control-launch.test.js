@@ -29,6 +29,8 @@ const launchKickoff = require('../lib/launch-kickoff');
 const wrapRunRegistry = require('../lib/wrap-run-registry');
 const { twoCodexInstalls } = require('./_codex-launchable');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('startupControl at launch and teardown (codex)', () => {
   let tempDir;
   let prevBase;

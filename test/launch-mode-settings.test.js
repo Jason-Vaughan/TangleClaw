@@ -20,6 +20,8 @@ const projects = require('../lib/projects');
 const { setLevel } = require('../lib/logger');
 const { standInCodex, detectWithCodex } = require('./_codex-launchable');
 
+require('./_tmux-guard').installTmuxGuard();
+
 setLevel('error');
 
 describe('launch-mode settings', () => {

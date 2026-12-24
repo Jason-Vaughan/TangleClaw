@@ -31,6 +31,7 @@ const masterAuthority = require('../lib/master-authority');
 const advisor = require('../lib/advisor');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
+require('./_tmux-guard').installTmuxGuard();
 
 function request(server, method, urlPath, body, callerHeaders = {}) {
   return new Promise((resolve, reject) => {
@@ -105,6 +106,8 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  require('./_tmux-guard').standInForTmux(); // an admitted request here runs the real launch (#4008)
 
   beforeEach(() => {
     master.liveMasterLaunchId = realLiveMasterLaunchId;
@@ -387,9 +390,7 @@ describe('session-lifecycle caller-identity enforcement (#2129)', () => {
    * @returns {object} Project row
    */
   function newProject(name, engine = 'claude') {
-    return store.projects.create({
-      name, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3716-')), engine
-    });
+    return store.projects.create({ name, path: fs.mkdtempSync(path.join(tmpDir, 'tc-3716-')), engine });
   }
 
   function assertNotCallerIdentityRefusal(res) {

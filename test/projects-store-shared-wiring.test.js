@@ -36,6 +36,8 @@ const sessionBriefing = require('../lib/session-briefing');
 const masterAuthority = require('../lib/master-authority');
 const coordinatorRotation = require('../lib/coordinator-rotation');
 
+require('./_tmux-guard').installTmuxGuard();
+
 let tmpDir;
 
 beforeEach(() => {

@@ -16,6 +16,8 @@ const serverModule = require('../server');
 const { createServer } = serverModule;
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 /**
  * Make an HTTP request to the test server.
  * @param {http.Server} server
@@ -2992,9 +2994,8 @@ describe('api-sessions', () => {
       const realKill = tmux.killSession;
       // `answered: true, live: false` is the ordinary "no Master running"
       // reading — ensureMasterSession's relaunch path then falls straight
-      // into the plain launch branch (no kill), which this sandboxed store
-      // has no installed engine for, so it errors out before any
-      // tmux.createSession call. The throwing killSession stub is a
+      // into the plain launch branch (no kill), which the tmux guard at the
+      // top of this file stops. The throwing killSession stub is a
       // tripwire: if that reasoning is ever wrong, the test fails loudly
       // instead of silently touching this machine's real `tangleclaw-master`
       // session (same discipline test/master.test.js's own top comment states).
