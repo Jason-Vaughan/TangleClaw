@@ -172,6 +172,13 @@ or `unknown` with a reason. The ttyd row's `reading` also carries the counts as 
 could not be measured, so a program can compare them without reading the `detail` text. Off macOS
 the row also carries `applicable: false`.
 
+The same answer says in `pauses` how late the server itself ran in the last minute, in milliseconds.
+`p99Ms` is the delay that 99 of 100 samples stayed within, `maxMs` is the longest, and `pausedMs` adds
+up the pauses of a second or more, during which nothing was answered. `pauses` is `null` until
+something was measured. After such a pause the footer's Health in the Fleet View reads, for example,
+`server paused 2.6 s in the last minute`, and `~/.tangleclaw/logs/tangleclaw.log` has a
+`Server paused` line for each one.
+
 ### PortHub Lease Import Banner
 
 If TangleClaw detects an existing PortHub installation with active leases that haven't been imported yet, a banner appears at the top of the landing page offering to import those leases into TangleClaw's built-in port registry. This is a one-time migration convenience — once imported, TangleClaw manages ports directly.

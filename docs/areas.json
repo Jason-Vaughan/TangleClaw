@@ -310,6 +310,7 @@
       "paths": [
         "lib/system*.js",
         "lib/server-info.js",
+        "lib/server-pauses.js",
         "lib/governance-state.js",
         "lib/logger.js"
       ]

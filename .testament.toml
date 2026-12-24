@@ -232,6 +232,7 @@ files = [
   "test/secret-scan.test.js",
   "test/select-mode-mouse.test.js",
   "test/server-listen-protocol.test.js",
+  "test/server-pauses.test.js",
   "test/server-spawn-env-guard.test.js",
   "test/service-token.test.js",
   "test/session-banner-phone-actions.test.js",
@@ -452,7 +453,7 @@ shared-docs = ["test/shared*"]
 update = ["test/update*", "test/upstream-observer*"]
 backup = ["test/backup*"]
 checkouts = ["test/ci-status*", "test/gh*", "test/git-probe*", "test/github*"]
-system = ["test/logger*"]
+system = ["test/logger*", "test/server-pauses*"]
 tc = ["test/tc*"]
 dashboard-ux = ["test/public*"]
 tooling = ["test/release-certification*", "test/soak*", "test/test-results*"]
@@ -992,6 +993,7 @@ files = [
   "test/rule-receipt-redelivery.test.js",
   "test/secure-clipboard.test.js",
   "test/server-info.test.js",
+  "test/server-pauses-live.test.js",
   "test/server.test.js",
   "test/session-clipboard.test.js",
   "test/session-hierarchy.test.js",
@@ -1156,7 +1158,7 @@ shared-docs = ["test/shared*"]
 ports = ["test/api-ports*", "test/porthub*"]
 update = ["test/update*"]
 checkouts = ["test/branch*", "test/checkout*", "test/git-budget*", "test/git.test.js"]
-system = ["test/api-system*", "test/server-info*", "test/system*"]
+system = ["test/api-system*", "test/server-info*", "test/server-pauses*", "test/system*"]
 tc = ["test/tc*"]
 tooling = ["test/docs-parity*", "test/release-certification*", "test/roadmap*", "test/soak*"]
 config = ["test/api-config*"]
