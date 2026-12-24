@@ -41,6 +41,15 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-23 — v6.8.21 release candidate, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6821 -->
+
+- Compiled 13 changelog fragments, bumped `version.json` to 6.8.21, and staged the release records.
+- The release text departs from the fragments where review asked: the #3901 known issue beside #3833, the
+  #3845 sentence limited to what the takeover itself does, the ordered steps before the Release Lease policy
+  may be enabled (#3848), and the limits tracked in #3864 and #3885.
+
 ## 2026-12-23 — The v6 sidebar holds still between fleet and member chats, v6.8.21 W3-C PR #3906
 
 <!-- prawduct: type=fix | scope=sidebar-height-3877 -->
