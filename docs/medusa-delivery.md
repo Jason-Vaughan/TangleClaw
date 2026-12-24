@@ -280,6 +280,26 @@ with no trigger stays unconfirmed and escalates by age instead. Re-arms back
 off (2, 4, then 8 minutes) up to 3 times. The count and the next eligible time
 are stored, so duplicate ticks and restarts re-arm nothing twice.
 
+**An answered decision is announced by the same monitor (#3830).** When a
+decision a session recorded with `tc decision ask` is answered, the monitor
+types one line naming the decision and the command that shows the answer. Like
+mail, it needs the project's `medusaWake` setting on and a listening listener,
+and it passes every gate a nudge passes.
+
+- **A HOLD or STOP withholds it**, and so does a control record that cannot be
+  read. The answer waits through restarts and is announced once the lane is
+  released, however long that took. The decision's deadline limits how long it
+  can be answered, not how long the answer stands.
+- **It is typed once.** The attempt is recorded before anything is typed, and
+  the line is typed again only on proof that it was never submitted.
+- **Only the launch that asked is told.** An answer for a launch that has ended
+  or been replaced is dropped.
+- **Answers from before announcing worked are not announced (#4033).** v6.8.20
+  to v6.8.22 withheld every answer. The first start of a later version records
+  its time in `decision_resume_floor`, once per database, drops the answers
+  still waiting and names them in the log. If a session still needs one of
+  them, tell it yourself.
+
 ## What a held wake means
 
 Every wake the monitor withholds has a reason code. A code says what was
@@ -545,6 +565,10 @@ rollback does not clear open exchanges, and a re-upgrade resumes supervising
 them. Setting `medusaWatchdog.enabled: false` stops re-arms and escalation
 without a rollback.
 
+v6.8.20 to v6.8.22 can read the answered-decision tables of a later version,
+and announce nothing. Upgrading again drops nothing more: an answer given in
+between is announced if the launch that asked is still running.
+
 ## Shared-document revisions and notices
 
 TangleClaw records each distinct content digest it observes of a shared doc as one revision
@@ -618,6 +642,9 @@ told `gap: true`.
 `test/medusa-exchanges.test.js`, `test/api-medusa-exchanges.test.js`,
 `test/medusa-watchdog.test.js`, `test/medusa-escalation.test.js`,
 `test/medusa-watchdog-e2e.test.js`, `test/store-medusa-exchange-migration.test.js`.
+Answered decisions: `lib/medusa-wake.js` (when to announce one),
+`lib/interactive-decision-routing.js` (`decision_resume_edges`, `decision_resume_floor`); test
+`test/medusa-wake.test.js`.
 Shared-document revisions and notices: `lib/shared-docs.js`, `lib/store.js` (`sharedDocEvents`, v67;
 `sharedDocNoticePrefs`, `sharedDocDeliveries`, v68), `server.js` (`POST /api/shared-docs/:id/attest`,
 `/notify`, `GET /api/shared-docs/:id/events`, the `notices` routes, the boot sweep), `lib/tc-verbs.js`
