@@ -50,7 +50,8 @@ function fixtureRoot() {
 }
 
 /**
- * Register the routes against in-memory responders.
+ * Register the routes against in-memory responders. The stage clock starts at
+ * epoch 0, revision 0 unless a test names another, so counts stay literal here.
  * @param {object} options
  * @returns {{hit: function}}
  */
@@ -72,7 +73,7 @@ function harness(options) {
     reportsRoot: options.reportsRoot,
     liveDemoToken: options.liveDemoToken || '',
     repo: 'Jason-Vaughan/TangleClaw',
-    stageClock: options.stageClock
+    stageClock: options.stageClock || { epoch: 0, revision: 0 }
   });
   return {
     table,

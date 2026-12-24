@@ -4,6 +4,7 @@
  * Audience Q&A: ephemeral code, sandboxed mobile page, rate-limited submit,
  * grounded pre-draft, and operator moderation. Moderation does not write the
  * stage relay. A stage publish copies the server session and an approved card.
+ * The relay's clock keeps rising when the server restarts.
  */
 
 const { describe, it, before, after } = require('node:test');
@@ -11,10 +12,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const engine = require('../lib/tanglelens-engine');
 const routes = require('../lib/tanglelens-routes');
 const guard = require('../lib/launch-binding-guard');
+const { makeDocument } = require('./_mini-dom');
 
 const HTML = `<!DOCTYPE html>
 <html><body>
@@ -41,7 +44,7 @@ function fixtureRoot() {
 }
 
 /**
- * Register one isolated Q&A door.
+ * Register one isolated Q&A door. Naming no `stageClock` is what production does.
  * @param {object} [options]
  * @returns {{hit: function, calls: object[]}}
  */
@@ -64,6 +67,8 @@ function harness(options = {}) {
     reportsRoot: options.reportsRoot,
     liveDemoToken: options.liveDemoToken || '',
     repo: 'Jason-Vaughan/TangleClaw',
+    stageClock: options.stageClock,
+    stageNow: options.stageNow,
     qaNow: options.now,
     qaRandomInt: options.randomInt,
     qaNextId: options.nextId,
@@ -1059,6 +1064,151 @@ describe('tanglelens audience Q&A (#3431)', () => {
       method: 'POST',
       pattern: '/api/v6/tanglelens/qa/session'
     }, unbound).allowed, false);
+  });
+});
+
+describe('stage relay clock across a server restart (#3905)', () => {
+  const STAGE = '/api/v6/tanglelens/stage-state';
+  const STARTED = 1_800_000_000_000;
+  let root;
+
+  before(() => {
+    root = fixtureRoot();
+  });
+  after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  /**
+   * One server's relay, from its start until the next `serve` replaces it.
+   * @param {object} [options]
+   * @returns {{post: function(object): object, publish: function(string): object, read: function(): object}}
+   */
+  function serve(options) {
+    const door = harness(Object.assign({ reportsRoot: root }, options));
+    const post = (state) => door.hit('POST', STAGE, null, {}, { state }).body;
+    return {
+      post,
+      publish: (title) => post({ sceneIndex: 0, scenes: [{ id: 'only', title, headline: title, answer: title }] }),
+      read: () => door.hit('GET', STAGE).body
+    };
+  }
+
+  /**
+   * A stage window running the shipped page script. It has no channel, so only
+   * the relay can change it.
+   * @param {{up: object}} server - `up` is the relay that answers right now.
+   * @param {object} [extra] - Window options over these defaults.
+   * @returns {{stage: object, tick: function(): Promise<void>}}
+   */
+  function openWindow(server, extra) {
+    const page = { console, URL, URLSearchParams };
+    page.window = page;
+    vm.createContext(page);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'tanglelens-stage.js'), 'utf8'), page);
+    const timers = [];
+    const stage = page.tcTangleLensCreateStage(makeDocument().doc, Object.assign({
+      mode: 'audience',
+      pageUrl: 'https://example.test/app',
+      now: () => 0,
+      every: (_ms, fn) => timers.push(fn),
+      cancel() {},
+      channelFactory: () => null,
+      relayFetch: async (_url, init) => {
+        const body = init.method === 'POST' ? server.up.post(JSON.parse(init.body).state) : server.up.read();
+        return { ok: true, json: async () => structuredClone(body) };
+      }
+    }, extra));
+    return {
+      stage,
+      async tick() {
+        timers.forEach((fn) => fn());
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+  }
+
+  it('puts the first publish above everything the old server sent, still in epoch 0', () => {
+    const old = serve({ stageNow: () => STARTED });
+    const sent = ['one', 'two', 'three'].map((title) => old.publish(title));
+    assert.deepEqual(sent.map((body) => body.revision), [STARTED + 1, STARTED + 2, STARTED + 3]);
+    // Three publishes in three milliseconds is the fastest pace the start time covers.
+    const next = serve({ stageNow: () => STARTED + 3 }).publish('after the restart');
+    assert.equal(next.revision, STARTED + 4);
+    for (const body of [...sent, next]) {
+      assert.equal(body.epoch, 0);
+      assert.equal(body.state.epoch, 0);
+      assert.equal(body.lamport, body.revision);
+      assert.equal(body.state.revision, body.revision);
+      assert.equal(body.state.lamport, body.revision);
+    }
+  });
+
+  it('starts from the system clock when nothing is named, and at 0/0 when the time is unusable', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: STARTED });
+    const production = serve().publish('production');
+    assert.deepEqual([production.epoch, production.revision], [0, STARTED + 1]);
+    for (const time of [undefined, NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER]) {
+      const body = serve({ stageNow: () => time }).publish('unusable time');
+      assert.deepEqual([body.epoch, body.revision], [0, 1], String(time));
+    }
+  });
+
+  it('uses a named clock as given, or 0/0 when it is invalid, and never reads the time', () => {
+    const stageNow = () => { throw new Error('a named clock must not read the time'); };
+    const named = serve({ stageClock: { epoch: 4, revision: 9 }, stageNow }).publish('named');
+    assert.deepEqual([named.epoch, named.revision], [4, 10]);
+    const zero = serve({ stageClock: { epoch: 0, revision: 0 }, stageNow }).publish('zero');
+    assert.deepEqual([zero.epoch, zero.revision], [0, 1]);
+    for (const stageClock of [
+      null, false, 0, '', 'soon', {}, { epoch: 4 }, { revision: 9 },
+      { epoch: 4, revision: -1 }, { epoch: 4, revision: 1.5 }, { epoch: -1, revision: 9 },
+      { epoch: 4, revision: Number.MAX_SAFE_INTEGER }
+    ]) {
+      const body = serve({ stageClock, stageNow }).publish('invalid');
+      assert.deepEqual([body.epoch, body.revision], [0, 1], JSON.stringify(stageClock));
+    }
+  });
+
+  it('a window left open shows the first publish after the restart, polling or once its stream drops', async () => {
+    const streams = [];
+    const listeners = {
+      'polling only': {},
+      'stream drops': { eventSource: function Stream() { streams.push(this); } }
+    };
+    for (const [label, extra] of Object.entries(listeners)) {
+      const server = { up: serve({ stageNow: () => STARTED }) };
+      ['one', 'two', 'three'].forEach((title) => server.up.publish(title));
+      const open = openWindow(server, extra);
+      await open.stage.ready;
+      assert.equal(open.stage.getState().scenes[0].title, 'three', label);
+
+      server.up = serve({ stageNow: () => STARTED + 60_000 });
+      streams.splice(0).forEach((stream) => stream.onerror());
+      await open.tick();
+      assert.equal(open.stage.getState().scenes[0].title, 'three', `${label}: nothing published yet`);
+      server.up.publish('after the restart');
+      await open.tick();
+      assert.equal(open.stage.getState().scenes[0].title, 'after the restart', label);
+      open.stage.destroy();
+    }
+  });
+
+  it('a presenter left open takes the restarted server\'s copy of what it publishes', async () => {
+    const server = { up: serve({ stageNow: () => STARTED }) };
+    ['one', 'two', 'three'].forEach((title) => server.up.publish(title));
+    const presenter = openWindow(server, { mode: 'presenter', writerId: 'presenter' });
+    await presenter.stage.ready;
+
+    server.up = serve({ stageNow: () => STARTED + 60_000 });
+    presenter.stage.root.querySelector('.tanglelens-reset').dispatch('click');
+    assert.equal(presenter.stage.getState().writerId, 'presenter');
+    await new Promise((resolve) => setImmediate(resolve));
+    const held = presenter.stage.getState();
+    assert.equal(held.writerId, 'tanglelens-relay');
+    assert.equal(held.revision, STARTED + 60_001);
+    assert.equal(held.revision, server.up.read().revision);
+    presenter.stage.destroy();
   });
 });
 
