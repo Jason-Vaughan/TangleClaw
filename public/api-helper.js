@@ -5311,6 +5311,8 @@
             aria-label="Master access level">${TC_MASTER_ACCESS_SEGMENTS.map((seg) =>
     `<button type="button" class="master-access-seg" id="${p}${seg.suffix}" aria-pressed="false">${seg.label}</button>`).join('')}<span class="master-access-other" id="${p}AccessOther" hidden></span>
       </span>
+      <button type="button" class="banner-btn master-token-btn hidden" id="${p}TokenBtn"
+              title="Give the Project Master a new API token. The old one stops working at once.">Replace token</button>
       <button type="button" class="banner-btn" id="${p}PasteBtn"
               aria-label="Paste into Master terminal" title="Paste clipboard text into the Master terminal">Paste</button>
       <button type="button" class="banner-btn" id="${p}FullscreenBtn" aria-pressed="false"
@@ -5329,7 +5331,8 @@
       <button type="button" class="banner-btn btn-kill" id="${p}KillBtn"
               title="Stop the Master session. Its memory/ files survive; the conversation does not.">Kill</button>
       <span class="master-bar-error" id="${p}Error" role="status" hidden></span>
-      <span class="master-bar-warn" id="${p}Warn" role="status" hidden></span>`;
+      <span class="master-bar-warn" id="${p}Warn" role="status" hidden></span>
+      <span class="master-bar-warn" id="${p}TokenNote" role="status" hidden></span>`;
   }
 
   /** The safe-filename grammar `lib/secure-clipboard.js#SAFE_FILENAME_RE` admits — mirrored here so a name this helper produces is guaranteed to clear it. */
@@ -5822,6 +5825,10 @@
     // could not be read must stay inert.
     let access = null;
     let busy = false;
+    // True after a "Replace token" that worked on THIS bar, until the next press
+    // (#3978). It speaks only where the server's status has nothing to say: the
+    // token was replaced and there is no running Master to restart.
+    let tokenReplaced = false;
 
     const el = (suffix) => doc.getElementById(p + suffix);
 
@@ -5921,6 +5928,8 @@
         const seg = el(spec.suffix);
         if (seg) seg.addEventListener('click', () => flip(spec.level));
       }
+      const tokenBtn = el('TokenBtn');
+      if (tokenBtn) tokenBtn.addEventListener('click', replaceToken);
       const launch = el('LaunchBtn');
       if (launch && deps.onRetry) launch.addEventListener('click', deps.onRetry);
       const kill = el('KillBtn');
@@ -6122,6 +6131,7 @@
 
       const level = settings ? settings.accessLevel : null;
       access = settings || null;
+      paintToken(settings);
 
       for (const spec of TC_MASTER_ACCESS_SEGMENTS) {
         const btn = el(spec.suffix);
@@ -6219,6 +6229,113 @@
           : 'A change here applies the next time the master session starts.');
       } else {
         setWarning('');
+      }
+    }
+
+    /**
+     * Paint "Replace token" and the notice that goes with it (#3978), from the
+     * same status payload as the toggle beside it.
+     *
+     * The button is there only while the server says there is a token to
+     * replace. A status that could not be read changes neither what is shown nor
+     * what is said, since it says nothing about the token; it only makes the
+     * button inert.
+     *
+     * @param {object|null} settings - As `setAccess`.
+     * @returns {void}
+     */
+    function paintToken(settings) {
+      const btn = el('TokenBtn');
+      if (btn) {
+        if (settings) btn.classList.toggle('hidden', settings.apiTokenReplaceable !== true);
+        btn.disabled = !settings || busy;
+      }
+      if (settings) paintTokenNote(settings.apiTokenStale, settings.apiTokenReplacedAt);
+    }
+
+    /**
+     * Say what a replaced token still asks of the operator.
+     *
+     * The condition is the server's, not the press's: a Master that was running
+     * does not get the new token until it is restarted, and that is still true
+     * after a reload and on the other surface. It ends with the restart. A line
+     * of its own, because it is true beside any of the conditions `setWarning`
+     * ranks and must not be hidden behind one of them.
+     *
+     * @param {boolean|null|undefined} restart - Whether the running Master has to
+     *   be restarted to get the current token; `null` when nobody could tell.
+     * @param {string|null} [replacedAt] - When the token was replaced.
+     * @returns {void}
+     */
+    function paintTokenNote(restart, replacedAt) {
+      const note = el('TokenNote');
+      if (!note) return;
+      const when = replacedAt ? ` (${_tcShortDate(replacedAt)})` : '';
+      let text = '';
+      if (restart === true) {
+        text = `Restart needed: the API token was replaced${when} after the running Master started, so it does not `
+          + 'have the new one. Until you restart it, it cannot start, stop or wrap sessions.';
+      } else if (restart === null) {
+        text = `The API token was replaced${when}, and tmux did not answer, so it is not known whether the running `
+          + 'Master has the new one. If it was already running then, restart it.';
+      } else if (tokenReplaced) {
+        text = 'Token replaced. The old one no longer works.';
+      }
+      note.textContent = text;
+      note.hidden = !text;
+    }
+
+    /**
+     * Put a new API token in place of the Master's stored one (#3978).
+     *
+     * For a token that may have been seen. The new one is never shown, here or
+     * anywhere: the Master is handed it when it starts, so a page that displayed
+     * it would only make another copy to lose.
+     *
+     * Confirmed first, because it takes something away from the running Master:
+     * its own calls are refused from this moment until it is restarted.
+     *
+     * The status is read back after a refusal too. An answer that was lost on the
+     * way looks like one, and only the status can say that the token is replaced.
+     *
+     * @returns {Promise<void>}
+     */
+    async function replaceToken() {
+      if (busy || !deps.api) return;
+      busy = true;
+      setBusy(true);
+      try {
+        setError('');
+        const ask = deps.confirm || global.confirm;
+        // NO CONFIRMATION MEANS NO REPLACEMENT, the fail-closed shape the write
+        // grant and Kill use, for the reason stated there.
+        if (typeof ask !== 'function') {
+          setError('The token was not replaced: this page cannot show the confirmation that requires.');
+          return;
+        }
+        if (!ask('Replace the Project Master’s API token?\n\n'
+          + 'The old token stops working at once. A Project Master that is running does not get the new one until '
+          + 'you restart it, and until then it cannot start, stop or wrap sessions.\n\n'
+          + 'Its access level does not change. The new token is never shown: the Project Master is given it '
+          + 'when it starts with write access.')) return;
+
+        const answer = await deps.api('/api/master/api-token/rotate', {
+          method: 'POST',
+          headers: await tcOperatorProofHeaders(deps.api),
+          body: '{}'
+        });
+        if (answer) {
+          tokenReplaced = true;
+          // From the answer first, so the notice is up even if the status that
+          // is read back next does not come.
+          paintTokenNote(answer.restartNeeded, answer.replacedAt);
+        } else {
+          setError(deps.api.lastError || 'The token could not be replaced.');
+        }
+        await loadAccess();
+      } finally {
+        busy = false;
+        setBusy(false);
       }
     }
 
@@ -6351,6 +6468,7 @@
      * @returns {void}
      */
     function setBusy(on) {
+      if (on) tokenReplaced = false;
       const group = el('Access');
       if (group) group.classList.toggle('is-busy', on);
       for (const spec of TC_MASTER_ACCESS_SEGMENTS) {
@@ -6366,6 +6484,8 @@
       if (kill) kill.disabled = on;
       const launch = el('LaunchBtn');
       if (launch) launch.disabled = on;
+      const token = el('TokenBtn');
+      if (token) token.disabled = on || !access;
     }
 
     /**

@@ -489,6 +489,15 @@
 }
 .master-access-toggle.is-busy { opacity: 0.6; }
 
+/* "Replace token", beside the toggle (#3978). ≥44px high for the reason the
+   segments are: this bar is used from a phone. Two classes, so that a page
+   sheet's own `.banner-btn` rule, loaded after this one, cannot shrink it. */
+.banner-btn.master-token-btn {
+  flex-shrink: 0;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
 /* The readout for a level the two segments cannot express — `suggest` today.
    Not a button and never pressable: the gear is the complete access-level
    control and this is the fast path, so a third pressable segment would make
@@ -555,7 +564,7 @@
    opening the gear clears an error and does not fix a degraded guard. */
 .master-bar-warn {
   flex-basis: 100%;
-  color: var(--amber, #FFA726);
+  color: var(--warning, #ffb300); /* not --amber, which is 1.8:1 on the light theme's background */
   font-size: 11px;
   line-height: 1.4;
   margin-top: 6px;
