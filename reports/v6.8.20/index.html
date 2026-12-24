@@ -587,8 +587,8 @@
         <!-- TANGLECLAW_ADE_KPI_START -->
         <div class="kpi-card">
           <div class="kpi-label">Autonomous Delivery Efficiency (ADE)</div>
-          <div class="kpi-value" style="color:var(--cyan,#38bdf8)">2.03/hr · ADE 0.19</div>
-          <div class="kpi-meta kpi-sub">Throughput: <code>2.03 closed/hr</code> (<code>T_eng=4.43h</code>) · Allocated: <code>$1.21/issue</code> (<code>$10.90</code> pool · <code>$1.43/kLOC</code>) · Legacy ADE_v1: <code>0.19</code></div>
+          <div class="kpi-value" style="color:var(--cyan)">2.03/hr · ADE 0.19</div>
+          <div class="kpi-meta">9 issues closed over <code>4.43h</code>. Allocated cost $1.21 per issue. Formula estimates, not a bill.</div>
         </div>
         <!-- TANGLECLAW_ADE_KPI_END -->
         <div class="kpi-card">
@@ -743,16 +743,13 @@
 
     <section class="section" id="velocity">
       <!-- TANGLECLAW_ADE_BANNER_START -->
-      <div id="ade-efficiency-card" class="subcard" style="margin:18px 0;padding:18px 22px;border:1.5px solid rgba(56,189,248,0.45);background:linear-gradient(135deg,rgba(15,23,42,0.95),rgba(14,116,144,0.16));border-radius:12px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
-          <span style="color:#38bdf8;font-weight:700;font-size:0.82rem;letter-spacing:0.06em;">📐 AUTONOMOUS DELIVERY EFFICIENCY (ADE) · ORTHOGONAL THROUGHPUT, ALLOCATED COST &amp; LEGACY ADE_v1</span>
-          <span class="badge badge-green" style="font-size:0.78rem;">Throughput = 2.03 Issues/Hr · Allocated = $1.21/Issue ($1.43/kLOC) · Legacy ADE_v1 = 0.19</span>
-        </div>
-        <div style="font-size:0.90rem;color:#e2e8f0;line-height:1.56;">
-          <strong>1. Orthogonal Efficiency Metrics (Primary Standard):</strong> <strong>Throughput</strong> = <code>W_closed / T_eng = 9 / 4.43h = <strong>2.03 closed issues/hr</strong></code> · <strong>Unit Allocated Cost</strong> = <code>C_alloc / W_closed = $10.90 / 9 = <strong>$1.21/closed issue</strong></code> (<code>$1.43/kLOC</code> across <code>+7,637</code> insertions) · <strong>Quality</strong> = <code>100% True Merges</code>.<br/>
-          <strong>2. Disclosed Legacy Composite Index (<code>ADE_v1</code>):</strong> <code>ADE_v1 = W_closed / (T_eng × C_alloc) = 9 / (4.43h × $10.90) = <strong>0.19</strong></code>. <em>Dimensional Note:</em> Because <code>C_alloc = $2.46/hr × T_eng</code>, <code>ADE_v1 = W / (2.46 × T_eng²)</code> scales as <code>1/T²</code> (units: <code>issues · hr⁻² · $⁻¹</code>); therefore <code>ADE_v1</code> is always evaluated on the full engineering window (<code>T_eng = 4.43h</code>, never a pipelined merge tail) alongside scale-invariant Throughput (<code>2.03 issues/hr</code>).<br/>
-          <strong>3. 3-Tier Operating Cost Basis:</strong> <strong>Tier 1 (Measured Marginal Cash):</strong> <code>$0.00</code> per-run API fee + <code>~$0.11</code> M3 Ultra wall power · <strong>Tier 2 (Allocated Subscription Pool):</strong> <code>$10.90</code> pro-rata allocation (<code>$440/mo ÷ 178.8 active hrs = $2.46/hr × 4.43h</code>; calendar-hour reference <code>$2.71</code> @ <code>$0.611/hr</code>) · <strong>Tier 3 (Hypothetical API Shadow Estimate):</strong> <code>~$129</code> (unmetered estimate across <code>~8.9M</code> tokens → <code>11.8×</code> subscription compression).
-        </div>
+      <div id="ade-efficiency-card" class="subcard" style="margin:0 0 1.4rem;">
+        <span class="pillar-num">AUTONOMOUS DELIVERY EFFICIENCY (ADE)</span>
+        <h3 style="margin-top:0.4rem;">2.03 issues closed per hour, $1.21 allocated per issue</h3>
+        <p><strong>Throughput:</strong> 9 closed issues over <code>4.43h</code> is 2.03 per hour. <strong>Allocated cost:</strong> 4.43h at the $2.46 hourly subscription share is $10.90, or $1.43 per thousand lines added.</p>
+        <p><strong>Legacy ADE_v1:</strong> 9 / (4.43h × $10.90) = 0.19. It falls with the square of the hours, so compare it only between sprints of similar length.</p>
+        <p><strong>Not measured:</strong> token use. The formula gives about 8.9M tokens, or about $129 at API prices, but no meter confirms either number.</p>
+        <p style="margin:0;"><strong>Quality:</strong> 7 of 7 true merges, 7 of 7 post-merge CI runs green, and 1 medium defect found by Gate 4 QA (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3877">#3877</a>).</p>
       </div>
       <!-- TANGLECLAW_ADE_BANNER_END -->
       <div class="section-header">

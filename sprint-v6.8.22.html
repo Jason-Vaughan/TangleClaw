@@ -3,28 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TangleClaw Sprint v6.8.22 — Live Sprint Progress &amp; Telemetry Report</title>
+  <title>TangleClaw Sprint v6.8.22: Live Report</title>
   <!-- TANGLECLAW_OG_META_START -->
-  <meta name="description" content="Sprint v6.8.22 ( &quot;Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet&quot; ) is currently in progress (IN PROGRESS). This live interactive sprint report is automatically generated and..." />
+  <meta name="description" content="6 of 24 pull requests are merged and 7 of 26 issues are closed. Next to merge: #3930 . #3946 is being fixed after review. This page is updated while the sprint runs, so its numbers will change." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="TangleClaw Autonomous Sprint Reports" />
-  <meta property="og:title" content="TangleClaw Sprint v6.8.22 — Live Sprint Progress &amp; Telemetry Report" />
-  <meta property="og:description" content="Sprint v6.8.22 ( &quot;Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet&quot; ) is currently in progress (IN PROGRESS). This live interactive sprint report is automatically generated and..." />
+  <meta property="og:title" content="TangleClaw Sprint v6.8.22: Live Report" />
+  <meta property="og:description" content="6 of 24 pull requests are merged and 7 of 26 issues are closed. Next to merge: #3930 . #3946 is being fixed after review. This page is updated while the sprint runs, so its numbers will change." />
   <meta property="og:url" content="https://jason-vaughan.github.io/TangleClaw/reports/v6.8.22/" />
   <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
   <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="TangleClaw Sprint v6.8.22 — Live Sprint Progress &amp; Telemetry Report" />
+  <meta property="og:image:alt" content="TangleClaw Sprint v6.8.22: Live Report" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="TangleClaw Sprint v6.8.22 — Live Sprint Progress &amp; Telemetry Report" />
-  <meta name="twitter:description" content="Sprint v6.8.22 ( &quot;Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet&quot; ) is currently in progress (IN PROGRESS). This live interactive sprint report is automatically generated and..." />
+  <meta name="twitter:title" content="TangleClaw Sprint v6.8.22: Live Report" />
+  <meta name="twitter:description" content="6 of 24 pull requests are merged and 7 of 26 issues are closed. Next to merge: #3930 . #3946 is being fixed after review. This page is updated while the sprint runs, so its numbers will change." />
   <meta name="twitter:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
   <link rel="icon" type="image/png" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/logo-icon.png" />
   <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
   <!-- TANGLECLAW_OG_META_END -->
-  <meta property="og:title" content="TangleClaw Sprint v6.8.22 — Live Sprint Progress" />
-  <meta property="og:description" content="Live wave and gate telemetry for TangleClaw v6.8.22." />
+  <meta property="og:title" content="TangleClaw Sprint v6.8.22: Live Report" />
+  <meta property="og:description" content="6 of 24 pull requests merged and 7 of 26 issues closed. Live progress for the TangleClaw v6.8.22 repair release." />
   <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
@@ -480,23 +480,62 @@
       border-radius: 5px;
       font-size: 0.78rem;
     }
+      .badge { white-space: nowrap; }
+    @media (max-width: 720px) { .table-wrap table:has(tr > :nth-child(4)) { min-width: 620px; } .table-wrap table:has(tr > :nth-child(5)) { min-width: 760px; } }
+  </style>
+  <style>
+    /* Classes the shared page markup uses but the shared stylesheet does not define. */
+    :root { --text-dim: #94a3b8; --accent2: #38bdf8; }
+    .topnav-inner { width: 100%; max-width: 1220px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; }
+    .brand-badge { background: linear-gradient(135deg, #0284c7, #2563eb); border-radius: 8px; padding: 0.3rem 0.5rem; font-size: 0.85rem; }
+    .hero-top { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem; }
+    .hero-top > div:first-child { flex: 1 1 520px; min-width: 0; }
+    .eyebrow, .section-tag, .pillar-num { font-size: 0.76rem; font-weight: 700; color: var(--green); }
+    .section-tag, .pillar-num { color: var(--cyan); }
+    .hero-subtitle { margin: 0; color: #cbd5e1; font-size: 1.02rem; max-width: 880px; }
+    .status-pill { background: rgba(52, 211, 153, 0.14); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.4); border-radius: 999px; padding: 0.4rem 0.9rem; font-size: 0.8rem; font-weight: 700; }
+    .kpi-value { font-size: 1.55rem; font-weight: 800; margin: 0.25rem 0 0.2rem; letter-spacing: -0.02em; }
+    .kpi-meta { font-size: 0.82rem; color: #cbd5e1; overflow-wrap: anywhere; }
+    .svg-wrap { background: var(--bg-card-alt); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; margin-bottom: 1.25rem; overflow-x: auto; }
+    .svg-caption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; font-size: 0.84rem; color: var(--text-muted); margin-bottom: 0.7rem; }
+    .svg-caption span:first-child { color: var(--text); font-weight: 700; }
+    .table-wrap { margin-bottom: 1.4rem; }
+    .explorer-controls { display: grid; gap: 0.8rem; margin-bottom: 1.2rem; }
+    .filter-group { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .filter-btn { min-height: 44px; }
+    .search-input { width: 100%; max-width: 460px; min-height: 44px; }
+    .wave-card-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.65rem; }
+    .wave-card h3 { margin: 0.4rem 0 0; font-size: 1rem; }
+    .wave-card p { font-size: 0.88rem; color: #cbd5e1; margin: 0.6rem 0 0; }
+    .subcard h4, .pm-item h4 { margin: 0.35rem 0 0.4rem; font-size: 0.98rem; }
+    .subcard p, .pm-item p { margin: 0 0 0.5rem; font-size: 0.88rem; color: #cbd5e1; }
+    .pm-item { margin-bottom: 0.85rem; }
+    .pm-item strong { display: inline; margin: 0; font-size: inherit; }
+    .grid-2 { grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); }
+    .pr-table td:first-child strong { white-space: nowrap; }
+    h3.block { margin: 1.6rem 0 0.6rem; font-size: 1.08rem; }
+    .container, .section, .subcard, .wave-card { min-width: 0; overflow-wrap: break-word; }
+    .filter-btn:focus-visible, .search-input:focus-visible, .btn:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+    @media (max-width: 640px) { .section, .hero { padding: 1.15rem 1rem; } .topnav { position: static; } .section-title { font-size: 1.15rem; } }
+    @media print { .topnav, .explorer-controls { display: none; } }
   </style>
 </head>
 <body>
   <!-- AUTO_GENERATED_LIVE_SPRINT_REPORT -->
+  <script type="application/json" id="observer-live-state">{"version": "6.8.22", "merged": 6, "total": 24, "ready": 18, "updatedAt": "2026-12-24 09:21 UTC", "summary": "6 of 24 pull requests are merged and 7 of 26 issues are closed. Next to merge: #3930. #3946 is being fixed after review."}</script>
   <header class="topnav">
     <div class="topnav-inner">
       <div class="brand">
         <div class="brand-badge">TC</div>
         <div>
-          <div style="font-size:0.94rem;">TangleClaw Live Sprint Tracker</div>
-          <div style="font-size:0.72rem;color:var(--text-dim);font-weight:500;">v6.8.22 · Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet · Live Sync 2026-12-24 09:19:02 UTC</div>
+          <div style="font-size:0.94rem;">TangleClaw Sprint Report</div>
+          <div style="font-size:0.74rem;color:var(--text-dim);font-weight:500;">v6.8.22 · Live · 2026-12-24 09:21 UTC</div>
         </div>
       </div>
-      <nav class="nav-links" id="navLinks">
-        <a href="../" style="color:var(--accent2);font-weight:700;">← All Sprint Reports</a>
+      <nav class="nav-links" id="navLinks" aria-label="Report sections">
+        <a href="../">← All Sprint Reports</a>
         <a href="#overview" class="active">Overview</a>
-        <a href="#plain-english" style="color:var(--green);font-weight:700;">Plain-English</a>
+        <a href="#plain-english">Plain-English</a>
         <a href="#architecture">Architecture</a>
         <a href="#velocity">Velocity</a>
         <a href="#deliverables">Deliverables</a>
@@ -506,8 +545,7 @@
         <a href="#next-sprint">Next Sprint</a>
       </nav>
       <div class="nav-actions">
-        <button class="btn" id="themeBtn" onclick="toggleTheme()" title="Toggle Light/Dark Mode">☀️ Light Mode</button>
-        <button class="btn btn-primary" onclick="window.print()">🖨️ Export PDF</button>
+        <button type="button" class="btn" onclick="window.print()">Print or save PDF</button>
       </div>
     </div>
   </header>
@@ -516,89 +554,81 @@
     <section class="hero" id="overview">
       <div class="hero-top">
         <div>
-          <div class="eyebrow">📡 LIVE SPRINT IN PROGRESS · AUTO-SYNCED FROM LANE_QUEUE.MD (2026-12-24 09:19:02 UTC)</div>
-          <h1>v6.8.22: Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet — Live Multi-Agent Wave &amp; Gate Tracker</h1>
-          <p class="hero-subtitle">
-            Sprint <strong>v6.8.22</strong> (<em>"Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet"</em>) is currently <strong>in progress</strong> (IN PROGRESS).
-            This live interactive sprint report is automatically generated and updated by <code>sync-live-sprint.py</code> on every roadmap sync cycle as waves are dispatched, reviewed, and merged in <code>LANE_QUEUE.md</code>.
-            Currently tracking <strong>4 wave rows</strong>: <strong>0 merged</strong>, <strong>0 in review</strong>, and <strong>0 in progress / queued</strong>.
-            At <code>W4-REL</code> release preparation, <code>TC-Lane-Obsr</code> finalizes the complete post-sprint empirical report and 16-point <code>Rule #283</code> evaluation.
-          </p>
+          <div class="eyebrow">LIVE REPORT · UPDATED 2026-12-24 09:21 UTC</div>
+          <h1>TangleClaw Sprint v6.8.22: Bug Fixes, Safer Tests &amp; a Simpler Release</h1>
+          <p class="hero-subtitle">6 of 24 pull requests are merged and 7 of 26 issues are closed. Next to merge: <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3930">#3930</a>. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3946">#3946</a> is being fixed after review. This page is updated while the sprint runs, so its numbers will change.</p>
         </div>
-        <div class="status-pill">
-          ● Live Sprint v6.8.22 (0/4 Merged · 0 In Review)
-        </div>
+        <div class="status-pill" style="background:rgba(251,191,36,0.14);color:var(--amber);border-color:rgba(251,191,36,0.4);">● LIVE TRACKING · 6 OF 24 MERGED</div>
       </div>
-
-      <div id="plain-english" class="subcard" style="margin:22px 0;padding:22px 24px;border:1.5px solid rgba(56,189,248,0.45);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));border-radius:14px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-          <span class="pillar-num" style="color:var(--accent2);font-size:0.8rem;letter-spacing:0.08em;">📖 PLAIN-ENGLISH SUMMARY · WHAT WE ARE BUILDING &amp; LIVE SPRINT PROGRESS (NO JARGON)</span>
-          <span class="badge badge-cyan">Live Sprint Tracker · Updated 2026-12-24 09:19:02 UTC</span>
-        </div>
-        <h3 style="margin:0 0 12px;font-size:1.22rem;color:var(--text);">What Sprint v6.8.22 Is Building — and Where Each Wave Stands Right Now</h3>
-        <div class="grid-2" style="gap:18px;">
-          <div style="background:rgba(15,23,42,0.65);border:1px solid var(--border);border-radius:10px;padding:15px 17px;">
-            <h4 style="margin:0 0 8px;color:var(--accent2);font-size:0.98rem;">🛠️ What Sprint v6.8.22 Delivers</h4>
-            <ul style="margin:0;padding-left:18px;font-size:0.9rem;line-height:1.55;color:var(--text-muted);">
-              <li>Leg 6 (Operator-approved bugfix/hygiene packet — 24 PRs / 26 issues): medium-tier evidence gate (#3873), Release Lease readiness &amp; reverse exclusivity (#3886, #3887), bot finalizer PR removal (#3867), live-home &amp; gitconfig test isolation (#3943, #3944, #3945, #3929), scratch tmux teardown (#3913), host-load git test determinism (#3892, #3908), Codex multi-paragraph paste fix (#3883), usage-probe isolated workdir (#3931), Discord decision-notice human filter &amp; origin guard (#3901, #3902), outage-takeover onset continuity (#3864), wake verify pane-read flag (#3885), slow-banner &amp; Settings 375px mobile polish (#3891, #3879), TangleLens answer prefill / relay restart epoch / narrow layout (#3896, #3905, #3900), QA crashpad cleanup &amp; cold-feed test (#3878, #3882), and folder-trust/bridge docs &amp; hint alignment (#3917, #3932).</li>
+      <div id="plain-english" class="subcard" style="margin-bottom:1.4rem;">
+        <span class="pillar-num">PLAIN-ENGLISH SUMMARY</span>
+        <h3 style="margin-top:0.4rem;">Plain-English Summary: a repair release, with no new features</h3>
+        <p>v6.8.22 fixes faults found while using and testing v6.8.21. It also stops the test suite from touching a live install, and removes a manual step from every release. Nothing here is released yet.</p>
+        <div class="grid-2">
+          <div>
+            <h4>Merged most recently</h4>
+            <ul>
+              <li><strong>Test isolation.</strong> Tests that create git repositories no longer read the machine's own git settings. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3939">#3939</a></li>
+              <li><strong>Test isolation.</strong> A new scan refuses any test that starts the server without passing on the redirected home folder. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3950">#3950</a></li>
+              <li><strong>Test isolation.</strong> The external advisor keeps its files under the TangleClaw home folder, so moving that folder moves them too. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3948">#3948</a></li>
+              <li><strong>CI and release.</strong> The release workflow no longer opens its own pull request after publishing. Someone had to approve the checks on that one. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3955">#3955</a></li>
+              <li><strong>CI and release.</strong> Release readiness now checks that each reviewer's grant still counts. A release reviewer can no longer also be made an Architect. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3897">#3897</a></li>
+              <li><strong>CI and release.</strong> A failing test in the medium group is refused as evidence again, the same as in the small and large groups. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3888">#3888</a></li>
             </ul>
           </div>
-          <div style="background:rgba(15,23,42,0.65);border:1px solid var(--border);border-radius:10px;padding:15px 17px;">
-            <h4 style="margin:0 0 8px;color:var(--green);font-size:0.98rem;">⚡ Live Wave Progress (0 of 4 Cars Merged)</h4>
-            <p style="margin:0;font-size:0.9rem;line-height:1.55;color:var(--text-muted);">
-              The fleet is actively executing <strong>Active Sprint — `v6.8.22` Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet (`Milestone #170`, `24` PRs / `26` Issues)</strong>. So far, <strong>0</strong> wave item(s) have merged to <code>main</code>, <strong>0</strong> are in active PR review with <code>TC-Lane-PRR-A/B</code> and <code>TC-Lane-Arc</code>, and <strong>0</strong> are in build or queued for the next wave. Between every wave, active Builder and Reviewer lanes run a clean session reset so context stays fresh and never over-compacts.
-            </p>
+          <div>
+            <h4>Still to come</h4>
+            <ul>
+              <li><strong>Lanes and notices.</strong> Discord announces only decisions that are the Operator's to make, and adds a link only when other devices can open it. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3911">#3911</a></li>
+              <li><strong>Screens.</strong> A long message pasted into a Codex chat no longer reappears at the top of the reply. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3919">#3919</a></li>
+              <li><strong>Screens.</strong> The slow-server banner no longer covers the workspace tabs. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3912">#3912</a></li>
+              <li><strong>Screens.</strong> On a phone, the Settings screens have space at each side instead of starting at the edge. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3922">#3922</a></li>
+              <li><strong>TangleLens.</strong> The presenter's answer box opens with the scene's prepared answer already in it. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3927">#3927</a></li>
+              <li><strong>Lanes and notices.</strong> A lane that never finished starting can be taken over for as long as it is stuck. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3898">#3898</a></li>
+            </ul>
           </div>
         </div>
       </div>
-
       <div class="kpi-grid">
-        <!-- TANGLECLAW_ADE_KPI_START -->
         <div class="kpi-card">
-          <div class="kpi-label">Autonomous Delivery Efficiency (ADE)</div>
-          <div class="kpi-value" style="color:var(--cyan,#38bdf8)">5.33/hr · ADE 1.45</div>
-          <div class="kpi-meta kpi-sub">Throughput: <code>5.33 closed/hr</code> (<code>T_eng=1.50h</code>) · Allocated: <code>$0.46/issue</code> (<code>$3.69</code> pool · <code>$1.03/kLOC</code>) · Legacy ADE_v1: <code>1.45</code></div>
-        </div>
-        <!-- TANGLECLAW_ADE_KPI_END -->
-        <div class="kpi-card">
-          <div class="kpi-label">Sprint Version</div>
-          <div class="kpi-value" style="color:var(--accent2)">v6.8.22</div>
-          <div class="kpi-meta">Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet · Live Sprint in Progress</div>
+          <div class="kpi-label">Pull requests merged</div>
+          <div class="kpi-value" style="color:var(--green)">6 of 24</div>
+          <div class="kpi-meta">All 18 still open have passed CI.</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Chartered Wave Rows</div>
-          <div class="kpi-value" style="color:var(--green)">0 / 4</div>
-          <div class="kpi-meta">0 Merged · 0 In Review · 0 In Progress/Queued</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Sprint State</div>
-          <div class="kpi-value" style="color:var(--accent)">IN PROGRESS</div>
-          <div class="kpi-meta">Synced directly from <code>Shared/TangleClaw-Shared/LANE_QUEUE.md</code></div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Wave Reset Guardrail</div>
-          <div class="kpi-value" style="color:var(--green)">Active</div>
-          <div class="kpi-meta">Inter-wave <code>tc finalize</code> + fresh launch prevents compaction drift</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Builder Mode</div>
-          <div class="kpi-value" style="color:var(--accent2)">bypass</div>
-          <div class="kpi-meta"><code>TC-Lane-A..D</code> running in <code>bypassPermissions</code> mode</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Codex Effort Tier</div>
-          <div class="kpi-value" style="color:var(--green)">medium</div>
-          <div class="kpi-meta"><code>TC-Lane-INT</code>, <code>PRR-A</code>, <code>PRR-B</code> calibrated to <code>medium</code> effort</div>
+          <div class="kpi-label">Milestone #170</div>
+          <div class="kpi-value" style="color:var(--green)">7 of 26 issues closed</div>
+          <div class="kpi-meta"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/170">Milestone on GitHub</a>.</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Total Run Time (Start → Finish)</div>
-          <div class="kpi-value" style="color:var(--green)">Live (In Progress)</div>
-          <div class="kpi-meta">v6.8.22 Autonomous Sprint Train · Updated 2026-12-24 09:19:02 UTC</div>
+          <div class="kpi-value" style="color:var(--amber)">Still running</div>
+          <div class="kpi-meta">10h 56m 32s so far. First commit 23 Dec 22:25:17 UTC; the finish is the release.</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">4-Gate Governance</div>
-          <div class="kpi-value" style="color:var(--green)">Enforced</div>
-          <div class="kpi-meta"><code>I-Gate</code> · <code>B-Gate</code> · <code>A-Gate</code> · <code>O-Gate</code> active on all waves</div>
+          <div class="kpi-label">CI on <code>main</code></div>
+          <div class="kpi-value" style="color:var(--amber)">4 of 6 green</div>
+          <div class="kpi-meta">One full test run after every merge. 2 still running.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">CI on pull requests</div>
+          <div class="kpi-value" style="color:var(--green)">51 of 53 green</div>
+          <div class="kpi-meta">2 runs failed while the cars were being built. Every current version is green.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Code merged</div>
+          <div class="kpi-value" style="color:var(--cyan)">+1,310 / -1,764</div>
+          <div class="kpi-meta">Lines added and removed in the merged pull requests. All 24 together: +4,435 / -2,085.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Next to merge</div>
+          <div class="kpi-value" style="color:var(--amber)"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3930">#3930</a></div>
+          <div class="kpi-meta">Stop the scratch server's tmux server and its panes at teardown (#3913)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Autonomous Delivery Efficiency (ADE)</div>
+          <div class="kpi-value" style="color:var(--cyan)">LIVE TRACKING</div>
+          <div class="kpi-meta">Not calculated until the sprint is finished and its hours are known.</div>
         </div>
       </div>
     </section>
@@ -606,107 +636,377 @@
     <section class="section" id="architecture">
       <div class="section-header">
         <div>
-          <span class="section-tag">Section 01 · Multi-Agent Fleet Topology &amp; Wave Architecture</span>
-          <h2 class="section-title">Sprint v6.8.22 Multi-Agent Execution Topology</h2>
-          <p class="section-desc">
-            Four parallel Builder lanes (<code>TC-Lane-A..D</code>), two dedicated PR Reviewer lanes (<code>TC-Lane-PRR-A..B</code>), Architect (<code>TC-Lane-Arc</code>), Release Integrator (<code>TC-Lane-INT</code>), Observer (<code>TC-Lane-Obsr</code>), and Project Manager (<code>TC-Lane-PM</code>) coordinate through <code>LANE_QUEUE.md</code> and Medusa switchboard exchanges.
-          </p>
-        </div>
-      </div>
-      <div class="grid-3" style="margin-bottom:20px;">
-        <div class="subcard">
-          <span class="pillar-num">PILLAR 01 · PARALLEL FILE-DISJOINT BUILDER WAVES</span>
-          <h4>Zero-Conflict Scoped Cars Across TC-Lane-A..D</h4>
-          <p>Each Builder car in <code>LANE_QUEUE.md</code> carries an explicit signed file scope and branch name verified at the Integrator Start Gate before edits begin.</p>
-        </div>
-        <div class="subcard">
-          <span class="pillar-num">PILLAR 02 · EXACT-HEAD 4-GATE VERIFICATION</span>
-          <h4>PRR I/B-Gate, Architect A/R-Gate, Integrator CI-Gate &amp; Observer O-Gate</h4>
-          <p>Every PR requires exact-head GitHub Actions <code>Tests</code> CI green, PRR review acceptance, Architect invariant sign-off, and Integrator scope/freshness verification before merge.</p>
-        </div>
-        <div class="subcard">
-          <span class="pillar-num">PILLAR 03 · INTER-WAVE SESSION CONTINUITY &amp; RESET</span>
-          <h4>Deterministic Wave Reset Prevents Mid-Sprint Compaction</h4>
-          <p>After each wave merges and branches are retired on clean <code>main</code>, lanes finalize and relaunch fresh sessions so no agent ever stalls or degrades from context compaction.</p>
+          <span class="section-tag">Section 01 · Architecture</span>
+          <h2 class="section-title">How the work is ordered</h2>
+          <p class="section-desc">The Integrator merges one pull request at a time, in an order fixed before the sprint opened. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3946">#3946</a> waits while a review finding is fixed, so the next ones go first.</p>
         </div>
       </div>
       <div class="svg-wrap">
-        <div class="svg-caption">
-          <span>Figure 1.1 — TangleClaw 10-Lane Autonomous Fleet Architecture (Sprint v6.8.22)</span>
-          <span>Live Sync: 2026-12-24 09:19:02 UTC</span>
+        <div class="svg-caption"><span>All 24 pull requests, in merge order</span><span>As of 2026-12-24 09:21 UTC</span></div>
+<svg viewBox="0 0 1080 306" role="img" aria-label="6 of 24 pull requests merged, shown as tiles in three waves" class="w-full" style="min-width:820px">
+<text x="10.0" y="34.0" font-size="15" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Wave 1</text>
+<text x="10.0" y="53.0" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">3 of 3 merged</text>
+<rect x="132.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="144.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3888</text>
+<text x="246.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-A</text>
+<text x="144.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 08:39</text>
+<rect x="267.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="279.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3897</text>
+<text x="381.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-D</text>
+<text x="279.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 08:42</text>
+<rect x="402.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="414.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3955</text>
+<text x="516.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-Z</text>
+<text x="414.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 08:58</text>
+<text x="10.0" y="110.0" font-size="15" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Wave 2</text>
+<text x="10.0" y="129.0" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">3 of 7 merged</text>
+<rect x="132.0" y="86.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="144.0" y="109.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3946</text>
+<text x="246.0" y="109.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-U</text>
+<text x="144.0" y="129.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Being fixed</text>
+<rect x="267.0" y="86.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="279.0" y="109.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3948</text>
+<text x="381.0" y="109.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-V</text>
+<text x="279.0" y="129.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 09:14</text>
+<rect x="402.0" y="86.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="414.0" y="109.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3950</text>
+<text x="516.0" y="109.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-W</text>
+<text x="414.0" y="129.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 09:17</text>
+<rect x="537.0" y="86.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="549.0" y="109.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3939</text>
+<text x="651.0" y="109.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-P</text>
+<text x="549.0" y="129.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 09:20</text>
+<rect x="672.0" y="86.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#fbbf24" stroke-width="2.5"/>
+<text x="684.0" y="109.0" font-size="14" fill="#fbbf24" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3930</text>
+<text x="786.0" y="109.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-O</text>
+<text x="684.0" y="129.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Next to merge</text>
+<rect x="807.0" y="86.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="819.0" y="109.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3909</text>
+<text x="921.0" y="109.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-G</text>
+<text x="819.0" y="129.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Steadier tests</text>
+<rect x="942.0" y="86.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="954.0" y="109.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3920</text>
+<text x="1056.0" y="109.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-N</text>
+<text x="954.0" y="129.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Steadier tests</text>
+<text x="10.0" y="186.0" font-size="15" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Wave 3</text>
+<text x="10.0" y="205.0" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 14 merged</text>
+<rect x="132.0" y="162.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="144.0" y="185.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3919</text>
+<text x="246.0" y="185.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-J</text>
+<text x="144.0" y="205.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Screens</text>
+<rect x="267.0" y="162.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="279.0" y="185.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3938</text>
+<text x="381.0" y="185.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-S</text>
+<text x="279.0" y="205.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Lanes and notices</text>
+<rect x="402.0" y="162.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="414.0" y="185.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3911</text>
+<text x="516.0" y="185.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-H</text>
+<text x="414.0" y="205.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Lanes and notices</text>
+<rect x="537.0" y="162.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="549.0" y="185.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3898</text>
+<text x="651.0" y="185.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-F</text>
+<text x="549.0" y="205.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Lanes and notices</text>
+<rect x="672.0" y="162.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="684.0" y="185.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3895</text>
+<text x="786.0" y="185.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-E</text>
+<text x="684.0" y="205.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Lanes and notices</text>
+<rect x="807.0" y="162.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="819.0" y="185.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3912</text>
+<text x="921.0" y="185.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-I</text>
+<text x="819.0" y="205.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Screens</text>
+<rect x="942.0" y="162.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="954.0" y="185.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3922</text>
+<text x="1056.0" y="185.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-K</text>
+<text x="954.0" y="205.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Screens</text>
+<rect x="132.0" y="228.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="144.0" y="251.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3927</text>
+<text x="246.0" y="251.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-L</text>
+<text x="144.0" y="271.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">TangleLens</text>
+<rect x="267.0" y="228.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="279.0" y="251.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3921</text>
+<text x="381.0" y="251.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-M</text>
+<text x="279.0" y="271.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">TangleLens</text>
+<rect x="402.0" y="228.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="414.0" y="251.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3941</text>
+<text x="516.0" y="251.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-R</text>
+<text x="414.0" y="271.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">TangleLens</text>
+<rect x="537.0" y="228.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="549.0" y="251.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3889</text>
+<text x="651.0" y="251.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-B</text>
+<text x="549.0" y="271.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">CI and release</text>
+<rect x="672.0" y="228.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="684.0" y="251.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3884</text>
+<text x="786.0" y="251.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-C</text>
+<text x="684.0" y="271.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Steadier tests</text>
+<rect x="807.0" y="228.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="819.0" y="251.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3940</text>
+<text x="921.0" y="251.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-Q</text>
+<text x="819.0" y="271.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Docs</text>
+<rect x="942.0" y="228.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="954.0" y="251.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3942</text>
+<text x="1056.0" y="251.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">LA-T</text>
+<text x="954.0" y="271.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Docs</text>
+<rect x="132.0" y="308.0" width="12.0" height="12.0" rx="3" fill="#34d399" />
+<text x="150.0" y="319.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged</text>
+<rect x="282.0" y="308.0" width="12.0" height="12.0" rx="3" fill="#fbbf24" />
+<text x="300.0" y="319.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Next to merge</text>
+<rect x="432.0" y="308.0" width="12.0" height="12.0" rx="3" fill="#38bdf8" />
+<text x="450.0" y="319.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Waiting its turn</text>
+</svg>
+      </div>
+      <div class="grid-3">
+        <div class="subcard">
+          <span class="pillar-num">WAVE 1 · 3 OF 3 MERGED</span>
+          <h4>Release checks</h4>
+          <p>These go first because the release depends on them.</p>
+          <p>Reviewer grants, honest test evidence, and a release workflow that needs no follow-up pull request.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3873">#3873</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3886">#3886</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3887">#3887</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3867">#3867</a>.</p>
         </div>
-        <svg viewBox="0 0 980 330" width="100%" height="auto" role="img" aria-label="Multi-Agent Fleet Topology">
-          <rect x="0" y="0" width="980" height="330" rx="12" fill="#0b1120" />
-          <rect x="30" y="30" width="200" height="270" rx="10" fill="#111827" stroke="#38bdf8" stroke-width="1.5" />
-          <text x="48" y="60" fill="#38bdf8" font-size="12" font-weight="800">COORDINATORS &amp; GATES</text>
-          <text x="48" y="95" fill="#e2e8f0" font-size="11.5">• TC-Lane-PM (Charter)</text>
-          <text x="48" y="125" fill="#e2e8f0" font-size="11.5">• TC-Lane-Arc (A/R-Gate)</text>
-          <text x="48" y="155" fill="#e2e8f0" font-size="11.5">• TC-Lane-INT (Merge/CI)</text>
-          <text x="48" y="185" fill="#e2e8f0" font-size="11.5">• TC-Lane-Obsr (O-Gate)</text>
-          <rect x="270" y="30" width="380" height="270" rx="10" fill="#111827" stroke="#22c55e" stroke-width="1.5" />
-          <text x="290" y="60" fill="#22c55e" font-size="12" font-weight="800">BUILDER LANES (BYPASS MODE)</text>
-          <text x="290" y="95" fill="#e2e8f0" font-size="11.5">• TC-Lane-A · Workstream A</text>
-          <text x="290" y="125" fill="#e2e8f0" font-size="11.5">• TC-Lane-B · Workstream B</text>
-          <text x="290" y="155" fill="#e2e8f0" font-size="11.5">• TC-Lane-C · Workstream C</text>
-          <text x="290" y="185" fill="#e2e8f0" font-size="11.5">• TC-Lane-D · Workstream D</text>
-          <rect x="690" y="30" width="260" height="270" rx="10" fill="#111827" stroke="#a855f7" stroke-width="1.5" />
-          <text x="710" y="60" fill="#a855f7" font-size="12" font-weight="800">PR REVIEWERS (CODEX MEDIUM)</text>
-          <text x="710" y="95" fill="#e2e8f0" font-size="11.5">• TC-Lane-PRR-A (I/B-Gate)</text>
-          <text x="710" y="125" fill="#e2e8f0" font-size="11.5">• TC-Lane-PRR-B (I/B-Gate)</text>
-          <text x="710" y="165" fill="#94a3b8" font-size="11">Exact-SHA review &amp; Prawduct</text>
-        </svg>
+        <div class="subcard">
+          <span class="pillar-num">WAVE 2 · 3 OF 7 MERGED</span>
+          <h4>Test isolation and steadier tests</h4>
+          <p>These come next, so that later test runs are safe and steady.</p>
+          <p>Tests stop touching the live install, and stop failing on a busy machine.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3943">#3943</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3944">#3944</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3945">#3945</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3929">#3929</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3913">#3913</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3892">#3892</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3908">#3908</a>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">WAVE 3 · 0 OF 14 MERGED</span>
+          <h4>Screens, notices, TangleLens and docs</h4>
+          <p>The fixes people will notice.</p>
+          <p>Chat, Settings, Discord notices, TangleLens, stuck lanes and two guides.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3883">#3883</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3931">#3931</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3901">#3901</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3902">#3902</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3864">#3864</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3885">#3885</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3891">#3891</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3879">#3879</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3896">#3896</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3905">#3905</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3900">#3900</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3878">#3878</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3882">#3882</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3917">#3917</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3932">#3932</a>.</p>
+        </div>
+      </div>
+      <h3 class="block">What happens after the last merge</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Step</th>
+              <th scope="col">What it does</th>
+              <th scope="col">State</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Records</td><td>One pull request updates the feature index, a QA guide and the change log for all 24 cars</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Release</td><td>One pull request prepares v6.8.22. Both reviewers and the Architect must accept it, then the Operator approves the release</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Live check</td><td>QA tests the released version and the Architect decides whether to accept it</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Release Leases</td><td>In one sitting, the Operator turns on the policy that lets later patch releases go out within set limits</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
     <section class="section" id="velocity">
-      <!-- TANGLECLAW_ADE_BANNER_START -->
-      <div id="ade-efficiency-card" class="subcard" style="margin:18px 0;padding:18px 22px;border:1.5px solid rgba(56,189,248,0.45);background:linear-gradient(135deg,rgba(15,23,42,0.95),rgba(14,116,144,0.16));border-radius:12px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
-          <span style="color:#38bdf8;font-weight:700;font-size:0.82rem;letter-spacing:0.06em;">📐 AUTONOMOUS DELIVERY EFFICIENCY (ADE) · ORTHOGONAL THROUGHPUT, ALLOCATED COST &amp; LEGACY ADE_v1</span>
-          <span class="badge badge-green" style="font-size:0.78rem;">Throughput = 5.33 Issues/Hr · Allocated = $0.46/Issue ($1.03/kLOC) · Legacy ADE_v1 = 1.45</span>
-        </div>
-        <div style="font-size:0.90rem;color:#e2e8f0;line-height:1.56;">
-          <strong>1. Orthogonal Efficiency Metrics (Primary Standard):</strong> <strong>Throughput</strong> = <code>W_closed / T_eng = 8 / 1.50h = <strong>5.33 closed issues/hr</strong></code> · <strong>Unit Allocated Cost</strong> = <code>C_alloc / W_closed = $3.69 / 8 = <strong>$0.46/closed issue</strong></code> (<code>$1.03/kLOC</code> across <code>+3,600</code> insertions) · <strong>Quality</strong> = <code>100% True Merges</code>.<br/>
-          <strong>2. Disclosed Legacy Composite Index (<code>ADE_v1</code>):</strong> <code>ADE_v1 = W_closed / (T_eng × C_alloc) = 8 / (1.50h × $3.69) = <strong>1.45</strong></code>. <em>Dimensional Note:</em> Because <code>C_alloc = $2.46/hr × T_eng</code>, <code>ADE_v1 = W / (2.46 × T_eng²)</code> scales as <code>1/T²</code> (units: <code>issues · hr⁻² · $⁻¹</code>); therefore <code>ADE_v1</code> is always evaluated on the full engineering window (<code>T_eng = 1.50h</code>, never a pipelined merge tail) alongside scale-invariant Throughput (<code>5.33 issues/hr</code>).<br/>
-          <strong>3. 3-Tier Operating Cost Basis:</strong> <strong>Tier 1 (Measured Marginal Cash):</strong> <code>$0.00</code> per-run API fee + <code>~$0.04</code> M3 Ultra wall power · <strong>Tier 2 (Allocated Subscription Pool):</strong> <code>$3.69</code> pro-rata allocation (<code>$440/mo ÷ 178.8 active hrs = $2.46/hr × 1.50h</code>; calendar-hour reference <code>$0.92</code> @ <code>$0.611/hr</code>) · <strong>Tier 3 (Hypothetical API Shadow Estimate):</strong> <code>~$74</code> (unmetered estimate across <code>~5.1M</code> tokens → <code>20.1×</code> subscription compression).
-        </div>
-      </div>
-      <!-- TANGLECLAW_ADE_BANNER_END -->
       <div class="section-header">
         <div>
-          <span class="section-tag">Section 02 · Live Wave Velocity &amp; Execution Timeline</span>
-          <h2 class="section-title">Sprint v6.8.22 Wave Execution Matrix</h2>
-          <p class="section-desc">Live wave status synced directly from <code>Shared/TangleClaw-Shared/LANE_QUEUE.md</code>.</p>
+          <span class="section-tag">Section 02 · Velocity</span>
+          <h2 class="section-title">Where the time goes</h2>
+          <p class="section-desc">All times are UTC, taken from GitHub. Times without a date are on 24 December.</p>
         </div>
+      </div>
+
+      <div id="ade-efficiency-card" data-ade-locked="true" class="subcard" style="margin:0 0 1.4rem;">
+        <span class="pillar-num">AUTONOMOUS DELIVERY EFFICIENCY (ADE)</span>
+        <h3 style="margin-top:0.4rem;">Autonomous Delivery Efficiency (ADE): LIVE TRACKING</h3>
+        <p style="margin:0;">This score divides closed issues by hours and cost, so it means nothing until the sprint ends. The final report will show it.</p>
       </div>
       <div class="svg-wrap">
-        <div class="svg-caption">
-          <span>Figure 2.1 — Live Wave Progress Bar (v6.8.22)</span>
-          <span>0 of 4 Chartered Wave Rows Merged</span>
-        </div>
-        <svg viewBox="0 0 960 180" width="100%" height="auto" role="img" aria-label="Sprint Velocity Chart">
-          <rect x="0" y="0" width="960" height="180" rx="10" fill="#0b1120" />
-          <text x="30" y="45" fill="#38bdf8" font-size="13" font-weight="700">Sprint v6.8.22 Live Wave Progress (0/4 Merged · 0 In Review)</text>
-          <rect x="30" y="70" width="900" height="32" rx="8" fill="#1e293b" />
-          <rect x="30" y="70" width="24" height="32" rx="8" fill="#22c55e" />
-          <text x="30" y="135" fill="#94a3b8" font-size="11.5">Last synced from LANE_QUEUE.md at 2026-12-24 09:19:02 UTC</text>
-        </svg>
+        <div class="svg-caption"><span>Each pull request from opened to merged</span><span>As of 2026-12-24 09:21 UTC</span></div>
+<svg viewBox="0 0 1080 682" role="img" aria-label="Timeline of each pull request from opened to merged, or to 2026-12-24 09:21 UTC if still open" class="w-full" style="min-width:820px">
+<line x1="76.0" y1="34" x2="76.0" y2="622" stroke="#1e293b"/>
+<text x="76.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">22:00</text>
+<line x1="153.0" y1="34" x2="153.0" y2="622" stroke="#1e293b"/>
+<text x="153.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">23:00</text>
+<line x1="230.0" y1="34" x2="230.0" y2="622" stroke="#1e293b"/>
+<text x="230.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">00:00</text>
+<line x1="307.0" y1="34" x2="307.0" y2="622" stroke="#1e293b"/>
+<text x="307.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">01:00</text>
+<line x1="384.0" y1="34" x2="384.0" y2="622" stroke="#1e293b"/>
+<text x="384.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">02:00</text>
+<line x1="461.0" y1="34" x2="461.0" y2="622" stroke="#1e293b"/>
+<text x="461.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">03:00</text>
+<line x1="538.0" y1="34" x2="538.0" y2="622" stroke="#1e293b"/>
+<text x="538.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">04:00</text>
+<line x1="615.0" y1="34" x2="615.0" y2="622" stroke="#1e293b"/>
+<text x="615.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">05:00</text>
+<line x1="692.0" y1="34" x2="692.0" y2="622" stroke="#1e293b"/>
+<text x="692.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">06:00</text>
+<line x1="769.0" y1="34" x2="769.0" y2="622" stroke="#1e293b"/>
+<text x="769.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">07:00</text>
+<line x1="846.0" y1="34" x2="846.0" y2="622" stroke="#1e293b"/>
+<text x="846.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">08:00</text>
+<line x1="923.0" y1="34" x2="923.0" y2="622" stroke="#1e293b"/>
+<text x="923.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">09:00</text>
+<line x1="1000.0" y1="34" x2="1000.0" y2="622" stroke="#1e293b"/>
+<text x="1000.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">10:00</text>
+<text x="68.0" y="55.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3888</text>
+<rect x="116.4" y="42.0" width="780.7" height="16.0" rx="3" fill="#34d399" />
+<text x="903.2" y="55.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">08:39</text>
+<text x="68.0" y="79.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3897</text>
+<rect x="162.3" y="66.0" width="738.3" height="16.0" rx="3" fill="#34d399" />
+<text x="906.6" y="79.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">08:42</text>
+<text x="68.0" y="103.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3955</text>
+<rect x="783.2" y="90.0" width="138.0" height="16.0" rx="3" fill="#34d399" />
+<text x="927.1" y="103.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">08:58</text>
+<text x="68.0" y="127.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3946</text>
+<rect x="654.0" y="114.0" width="297.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="127.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="151.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3948</text>
+<rect x="692.3" y="138.0" width="249.4" height="16.0" rx="3" fill="#34d399" />
+<text x="947.7" y="151.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">09:14</text>
+<text x="68.0" y="175.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3950</text>
+<rect x="750.2" y="162.0" width="195.0" height="16.0" rx="3" fill="#34d399" />
+<text x="951.2" y="175.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">09:17</text>
+<text x="68.0" y="199.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3939</text>
+<rect x="591.4" y="186.0" width="357.6" height="16.0" rx="3" fill="#34d399" />
+<text x="955.1" y="199.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">09:20</text>
+<text x="68.0" y="223.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3930</text>
+<rect x="544.4" y="210.0" width="406.6" height="16.0" rx="3" fill="#fbbf24" opacity="0.55"/>
+<text x="957.0" y="223.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="247.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3909</text>
+<rect x="192.9" y="234.0" width="758.1" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="247.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="271.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3920</text>
+<rect x="472.5" y="258.0" width="478.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="271.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="295.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3919</text>
+<rect x="472.4" y="282.0" width="478.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="295.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="319.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3938</text>
+<rect x="589.7" y="306.0" width="361.3" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="319.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="343.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3911</text>
+<rect x="212.3" y="330.0" width="738.7" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="343.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="367.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3898</text>
+<rect x="174.5" y="354.0" width="776.5" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="367.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="391.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3895</text>
+<rect x="157.4" y="378.0" width="793.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="391.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="415.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3912</text>
+<rect x="231.9" y="402.0" width="719.1" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="415.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="439.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3922</text>
+<rect x="475.8" y="426.0" width="475.2" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="439.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="463.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3927</text>
+<rect x="484.2" y="450.0" width="466.7" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="463.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="487.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3921</text>
+<rect x="472.7" y="474.0" width="478.3" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="487.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="511.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3941</text>
+<rect x="593.9" y="498.0" width="357.1" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="511.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="535.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3889</text>
+<rect x="120.8" y="522.0" width="830.2" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="535.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="559.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3884</text>
+<rect x="109.2" y="546.0" width="841.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="559.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="583.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3940</text>
+<rect x="592.0" y="570.0" width="359.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="583.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="607.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3942</text>
+<rect x="599.9" y="594.0" width="351.1" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="957.0" y="607.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<line x1="867.8" y1="34" x2="867.8" y2="626" stroke="#c084fc" stroke-width="2"/>
+<text x="867.8" y="642.0" font-size="12" fill="#c084fc" text-anchor="middle" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Gate 0 accepted 08:17</text>
+<rect x="76.0" y="660.0" width="12.0" height="12.0" rx="3" fill="#34d399" />
+<text x="94.0" y="671.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Opened to merged</text>
+<rect x="246.0" y="660.0" width="12.0" height="12.0" rx="3" fill="#fbbf24" />
+<text x="264.0" y="671.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Next to merge</text>
+<rect x="416.0" y="660.0" width="12.0" height="12.0" rx="3" fill="#38bdf8" />
+<text x="434.0" y="671.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Open, waiting its turn</text>
+</svg>
       </div>
+      <h3 class="block">Merged so far</h3>
       <div class="table-wrap">
-        <table>
+        <table class="pr-table">
           <thead>
             <tr>
-              <th>Car / Wave</th>
-              <th>Assigned Builder &amp; Reviewer</th>
-              <th>Scoped Issues &amp; Branch</th>
-              <th>Live Status &amp; Gate Receipts</th>
+              <th scope="col">PR</th>
+              <th scope="col">Car</th>
+              <th scope="col">Opened</th>
+              <th scope="col">Merged</th>
+              <th scope="col">Time open</th>
+              <th scope="col">Wait after Gate 0</th>
+              <th scope="col">Merge commit</th>
+              <th scope="col">Tests on main</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td><strong>W1-A</strong></td><td><code>TC-Lane-A / PRR-A</code></td><td>v6.8.22 Wave 1 Car A</td><td><span class="badge badge-amber">Awaiting wave dispatch</span></td></tr>
-            <tr><td><strong>W1-B</strong></td><td><code>TC-Lane-B / PRR-B</code></td><td>v6.8.22 Wave 1 Car B</td><td><span class="badge badge-amber">Awaiting wave dispatch</span></td></tr>
-            <tr><td><strong>W2-REC</strong></td><td><code>TC-Lane-INT / PRR-A</code></td><td>FEATURES.md &amp; change-log reconciliation</td><td><span class="badge badge-amber">Pending Wave 1 completion</span></td></tr>
-            <tr><td><strong>W3-REL</strong></td><td><code>TC-Lane-INT + Obsr</code></td><td>v6.8.22 Release prep &amp; O-Gate</td><td><span class="badge badge-amber">Pending Wave 2 completion</span></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3888">#3888</a></td><td>LA-A</td>
+                <td>23 Dec 22:31:30</td>
+                <td>08:39:52</td>
+                <td>10h 08m 22s</td>
+                <td>22m 52s</td>
+                <td><code>6c68685b2</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51547588058">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3897">#3897</a></td><td>LA-D</td>
+                <td>23 Dec 23:07:14</td>
+                <td>08:42:31</td>
+                <td>9h 35m 17s</td>
+                <td>25m 31s</td>
+                <td><code>b2da1f430</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51548025586">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3955">#3955</a></td><td>LA-Z</td>
+                <td>07:11:02</td>
+                <td>08:58:33</td>
+                <td>1h 47m 31s</td>
+                <td>41m 33s</td>
+                <td><code>ba9d17465</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51550610487">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3948">#3948</a></td><td>LA-V</td>
+                <td>06:00:13</td>
+                <td>09:14:32</td>
+                <td>3h 14m 19s</td>
+                <td>57m 32s</td>
+                <td><code>edb11bac9</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51553325924">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3950">#3950</a></td><td>LA-W</td>
+                <td>06:45:19</td>
+                <td>09:17:16</td>
+                <td>2h 31m 57s</td>
+                <td>24m 55s</td>
+                <td><code>5da349c43</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51553802965">running</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3939">#3939</a></td><td>LA-P</td>
+                <td>04:41:38</td>
+                <td>09:20:19</td>
+                <td>4h 38m 41s</td>
+                <td>1h 03m 19s</td>
+                <td><code>831930373</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51554319170">running</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">“Wait after Gate 0” runs from Gate 0, or from the last green CI run if that came later, to the merge. It covers both reviews, the Architect's acceptance and the merge itself.</p>
+      <h3 class="block">Stretches of the sprint</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Stretch</th>
+              <th scope="col">Time</th>
+              <th scope="col">What happened</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>First commit to Gate 0 accepted</td><td>9h 51m 43s</td>
+                <td>All 24 pull requests were built and opened, while v6.8.21 was being released</td></tr>
+            <tr><td>Gate 0 accepted to first merge</td><td>22m 52s</td>
+                <td>Reviews and the Architect's acceptance of <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3888">#3888</a></td></tr>
+            <tr><td>First merge to latest merge</td><td>40m 27s</td>
+                <td>6 pull requests merged</td></tr>
+            <tr><td>Last merge to release</td><td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Records, release approval and publishing</td></tr>
           </tbody>
         </table>
       </div>
@@ -715,39 +1015,230 @@
     <section class="section" id="deliverables">
       <div class="section-header">
         <div>
-          <span class="section-tag">Section 03 · Chartered Deliverables &amp; File Scope</span>
-          <h2 class="section-title">Sprint v6.8.22 Deliverables Matrix</h2>
-          <p class="section-desc">Each car’s exact issue assignment, branch, file scope, and current review/merge state.</p>
+          <span class="section-tag">Section 03 · Deliverables</span>
+          <h2 class="section-title">The 24 pull requests</h2>
+          <p class="section-desc">In merge order. Together they close exactly the 26 issues on the milestone.</p>
         </div>
       </div>
       <div class="svg-wrap">
-        <div class="svg-caption">
-          <span>Figure 3.1 — Deliverables Breakdown by Wave State (v6.8.22)</span>
-          <span>Updated 2026-12-24 09:19:02 UTC</span>
-        </div>
-        <svg viewBox="0 0 960 180" width="100%" height="auto" role="img" aria-label="Deliverables Status Chart">
-          <rect x="0" y="0" width="960" height="180" rx="10" fill="#0b1120" />
-          <text x="30" y="50" fill="#22c55e" font-size="13" font-weight="700">Merged Cars: 0</text>
-          <text x="320" y="50" fill="#38bdf8" font-size="13" font-weight="700">In Review: 0</text>
-          <text x="610" y="50" fill="#f59e0b" font-size="13" font-weight="700">In Progress / Queued: 0</text>
-          <text x="30" y="110" fill="#94a3b8" font-size="11.5">All deliverables are verified against exact signed file scopes and CI gates before merge.</text>
-        </svg>
+        <div class="svg-caption"><span>Issues closed, by area</span><span>7 of 26</span></div>
+<svg viewBox="0 0 1080 280" role="img" aria-label="Issues closed out of planned, by area" class="w-full" style="min-width:640px">
+<text x="176.0" y="27.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">CI and release</text>
+<rect x="190.0" y="8.0" width="720.0" height="28.0" rx="5" fill="#1e3a5f" />
+<rect x="190.0" y="8.0" width="576.0" height="28.0" rx="5" fill="#34d399" />
+<text x="922.0" y="27.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">4 of 5 closed</text>
+<text x="176.0" y="65.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Test isolation</text>
+<rect x="190.0" y="46.0" width="720.0" height="28.0" rx="5" fill="#1e3a5f" />
+<rect x="190.0" y="46.0" width="432.0" height="28.0" rx="5" fill="#34d399" />
+<text x="922.0" y="65.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">3 of 5 closed</text>
+<text x="176.0" y="103.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Steadier tests</text>
+<rect x="190.0" y="84.0" width="432.0" height="28.0" rx="5" fill="#1e3a5f" />
+<text x="634.0" y="103.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 3 closed</text>
+<text x="176.0" y="141.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Screens</text>
+<rect x="190.0" y="122.0" width="432.0" height="28.0" rx="5" fill="#1e3a5f" />
+<text x="634.0" y="141.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 3 closed</text>
+<text x="176.0" y="179.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">TangleLens</text>
+<rect x="190.0" y="160.0" width="432.0" height="28.0" rx="5" fill="#1e3a5f" />
+<text x="634.0" y="179.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 3 closed</text>
+<text x="176.0" y="217.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Lanes and notices</text>
+<rect x="190.0" y="198.0" width="720.0" height="28.0" rx="5" fill="#1e3a5f" />
+<text x="922.0" y="217.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 5 closed</text>
+<text x="176.0" y="255.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Docs</text>
+<rect x="190.0" y="236.0" width="288.0" height="28.0" rx="5" fill="#1e3a5f" />
+<text x="490.0" y="255.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 2 closed</text>
+</svg>
       </div>
       <div class="table-wrap">
-        <table>
+        <table class="pr-table">
           <thead>
             <tr>
-              <th>Car</th>
-              <th>Owner / Reviewer</th>
-              <th>Signed Scope &amp; Issues</th>
-              <th>Current State</th>
+              <th scope="col">#</th>
+              <th scope="col">PR</th>
+              <th scope="col">Title</th>
+              <th scope="col">Closes</th>
+              <th scope="col">Lines</th>
+              <th scope="col">Files</th>
+              <th scope="col">Status</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td><strong>W1-A</strong></td><td><code>TC-Lane-A / PRR-A</code></td><td>v6.8.22 Wave 1 Car A</td><td>Awaiting wave dispatch</td></tr>
-            <tr><td><strong>W1-B</strong></td><td><code>TC-Lane-B / PRR-B</code></td><td>v6.8.22 Wave 1 Car B</td><td>Awaiting wave dispatch</td></tr>
-            <tr><td><strong>W2-REC</strong></td><td><code>TC-Lane-INT / PRR-A</code></td><td>FEATURES.md &amp; change-log reconciliation</td><td>Pending Wave 1 completion</td></tr>
-            <tr><td><strong>W3-REL</strong></td><td><code>TC-Lane-INT + Obsr</code></td><td>v6.8.22 Release prep &amp; O-Gate</td><td>Pending Wave 2 completion</td></tr>
+            <tr><td>1</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3888">#3888</a></td>
+                <td>Stop excusing a red medium test tier in the evidence and merge checks (#3873)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3873">#3873</a></td>
+                <td>+380 / -621</td>
+                <td>7</td>
+                <td><span class="badge badge-green">Merged</span> <code>6c68685b2</code></td></tr>
+            <tr><td>2</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3897">#3897</a></td>
+                <td>Stop calling a lapsed PRR grant ready, and refuse Architect to a PRR reviewer (#3886, #3887)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3886">#3886</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3887">#3887</a></td>
+                <td>+252 / -9</td>
+                <td>9</td>
+                <td><span class="badge badge-green">Merged</span> <code>b2da1f430</code></td></tr>
+            <tr><td>3</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3955">#3955</a></td>
+                <td>Stop the Release workflow opening a pull request after each release</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3867">#3867</a></td>
+                <td>+265 / -1,126</td>
+                <td>7</td>
+                <td><span class="badge badge-green">Merged</span> <code>ba9d17465</code></td></tr>
+            <tr><td>4</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3946">#3946</a></td>
+                <td>Keep a test run out of the real ~/.tangleclaw and ~/.gitconfig (#3943)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3943">#3943</a></td>
+                <td>+336 / -38</td>
+                <td>8</td>
+                <td><span class="badge badge-amber">Being fixed</span></td></tr>
+            <tr><td>5</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3948">#3948</a></td>
+                <td>Derive the external advisor's default root from TangleClaw's base directory (#3944)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3944">#3944</a></td>
+                <td>+63 / -8</td>
+                <td>3</td>
+                <td><span class="badge badge-green">Merged</span> <code>edb11bac9</code></td></tr>
+            <tr><td>6</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3950">#3950</a></td>
+                <td>Add a suite scan that refuses a server.js spawn with a hand-built env (#3945)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3945">#3945</a></td>
+                <td>+210 / -0</td>
+                <td>4</td>
+                <td><span class="badge badge-green">Merged</span> <code>5da349c43</code></td></tr>
+            <tr><td>7</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3939">#3939</a></td>
+                <td>Keep the machine's git settings out of the tests (#3929)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3929">#3929</a></td>
+                <td>+140 / -0</td>
+                <td>3</td>
+                <td><span class="badge badge-green">Merged</span> <code>831930373</code></td></tr>
+            <tr><td>8</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3930">#3930</a></td>
+                <td>Stop the scratch server's tmux server and its panes at teardown (#3913)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3913">#3913</a></td>
+                <td>+476 / -14</td>
+                <td>5</td>
+                <td><span class="badge badge-amber">Next to merge</span></td></tr>
+            <tr><td>9</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3909">#3909</a></td>
+                <td>Stop six git-budget tests from failing when the host is busy (#3892)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3892">#3892</a></td>
+                <td>+39 / -14</td>
+                <td>2</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>10</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3920">#3920</a></td>
+                <td>Stop the git tests from failing when the host is busy (#3908)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3908">#3908</a></td>
+                <td>+74 / -66</td>
+                <td>2</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>11</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3919">#3919</a></td>
+                <td>Keep a multi-paragraph Codex paste in the USER turn (#3883)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3883">#3883</a></td>
+                <td>+325 / -9</td>
+                <td>11</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>12</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3938">#3938</a></td>
+                <td>Run the Claude and Antigravity usage checks in their own folder</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3931">#3931</a></td>
+                <td>+195 / -10</td>
+                <td>3</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>13</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3911">#3911</a></td>
+                <td>fix(bridge-notify): announce only human decisions, link only where it opens (#3901, #3902)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3901">#3901</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3902">#3902</a></td>
+                <td>+107 / -25</td>
+                <td>5</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>14</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3898">#3898</a></td>
+                <td>Keep a lane that never became READY eligible for takeover while it stays stuck (#3864)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3864">#3864</a></td>
+                <td>+75 / -21</td>
+                <td>3</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>15</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3895">#3895</a></td>
+                <td>fix(wake): say when the pane was never read, so a failed check is not logged as normal (#3885)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3885">#3885</a></td>
+                <td>+121 / -18</td>
+                <td>7</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>16</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3912">#3912</a></td>
+                <td>Keep the slow-server banner off the workspace tabs (#3891)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3891">#3891</a></td>
+                <td>+149 / -24</td>
+                <td>3</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>17</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3922">#3922</a></td>
+                <td>Give the Settings screens a side gutter on a phone (#3879)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3879">#3879</a></td>
+                <td>+64 / -0</td>
+                <td>3</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>18</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3927">#3927</a></td>
+                <td>Fill the TangleLens presenter answer box when the window opens or reloads</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3896">#3896</a></td>
+                <td>+242 / -4</td>
+                <td>3</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>19</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3921">#3921</a></td>
+                <td>fix(tanglelens): keep the stage relay's clock rising across a restart (#3905)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3905">#3905</a></td>
+                <td>+175 / -8</td>
+                <td>4</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>20</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3941">#3941</a></td>
+                <td>fix(tanglelens): stack the presenter window on narrow screens (#3900)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3900">#3900</a></td>
+                <td>+156 / -0</td>
+                <td>5</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>21</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3889">#3889</a></td>
+                <td>End everything a QA browser started when it shuts down</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3878">#3878</a></td>
+                <td>+466 / -39</td>
+                <td>3</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>22</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3884">#3884</a></td>
+                <td>Make the malformed-repo cold-feed test prove its guard (#3882)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3882">#3882</a></td>
+                <td>+54 / -4</td>
+                <td>2</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>23</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3940">#3940</a></td>
+                <td>Say when TangleClaw answers a folder-trust dialog, and list two bridge notices (#3917)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3917">#3917</a></td>
+                <td>+29 / -10</td>
+                <td>3</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+            <tr><td>24</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3942">#3942</a></td>
+                <td>Correct the folder-trust setting's hint and docs: when it starts on and what TangleClaw writes (#3932)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3932">#3932</a></td>
+                <td>+42 / -17</td>
+                <td>5</td>
+                <td><span class="badge badge-cyan">Open, CI green</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Release facts</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Item</th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Tag and GitHub release</td><td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Live install</td><td><span class="badge badge-amber">LIVE TRACKING</span> The live install still runs v6.8.21</td></tr>
+            <tr><td>Release Lease policy</td><td>Off, and it stays off until v6.8.22 is released</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Open early: not part of v6.8.22</h3>
+      <p class="section-desc">These pull requests are being built for later versions. They do not count toward this sprint's numbers.</p>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Version</th>
+              <th scope="col">Pull requests</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Not scheduled</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3956">#3956</a></td></tr>
+            <tr><td>v6.8.23</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3969">#3969</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3970">#3970</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3971">#3971</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3972">#3972</a></td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3865">#3865</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3868">#3868</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3869">#3869</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3872">#3872</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3876">#3876</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3880">#3880</a></td></tr>
           </tbody>
         </table>
       </div>
@@ -756,188 +1247,377 @@
     <section class="section" id="telemetry">
       <div class="section-header">
         <div>
-          <span class="section-tag">Section 04 · Live Wave &amp; Gate Telemetry</span>
-          <h2 class="section-title">Real-Time Car Completion &amp; Guardrail Telemetry</h2>
-          <p class="section-desc">Live progress bars for each chartered car and active sprint guardrail.</p>
+          <span class="section-tag">Section 04 · Telemetry</span>
+          <h2 class="section-title">Waits, CI and reviews</h2>
+          <p class="section-desc">Bars are scaled to the longest value in each chart.</p>
         </div>
       </div>
-      <div class="bar-chart" style="margin-bottom:24px;">
+      <div class="grid-2">
+        <div class="bar-chart">
+          <h3 class="block">Wait after Gate 0, merged pull requests</h3>
         <div class="bar-row">
           <div class="bar-label-row">
-            <span><strong><code>W1-A (TC-Lane-A / PRR-A)</code></strong> — Awaiting wave dispatch</span>
-            <span style="color:var(--green)"><strong>30%</strong></span>
+            <span><strong>#3888</strong> · LA-A</span>
+            <span style="color:var(--green)"><strong>22m 52s</strong></span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:36.1%;background:var(--green);"></div></div>
         </div>
         <div class="bar-row">
           <div class="bar-label-row">
-            <span><strong><code>W1-B (TC-Lane-B / PRR-B)</code></strong> — Awaiting wave dispatch</span>
-            <span style="color:var(--green)"><strong>30%</strong></span>
+            <span><strong>#3897</strong> · LA-D</span>
+            <span style="color:var(--green)"><strong>25m 31s</strong></span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:40.3%;background:var(--green);"></div></div>
         </div>
         <div class="bar-row">
           <div class="bar-label-row">
-            <span><strong><code>W2-REC (TC-Lane-INT / PRR-A)</code></strong> — Pending Wave 1 completion</span>
-            <span style="color:var(--green)"><strong>30%</strong></span>
+            <span><strong>#3955</strong> · LA-Z</span>
+            <span style="color:var(--amber)"><strong>41m 33s</strong></span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:65.6%;background:var(--amber);"></div></div>
         </div>
         <div class="bar-row">
           <div class="bar-label-row">
-            <span><strong><code>W3-REL (TC-Lane-INT + Obsr)</code></strong> — Pending Wave 2 completion</span>
-            <span style="color:var(--green)"><strong>30%</strong></span>
+            <span><strong>#3948</strong> · LA-V</span>
+            <span style="color:var(--amber)"><strong>57m 32s</strong></span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:30%;background:linear-gradient(90deg,#f59e0b,#d97706);"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:90.9%;background:var(--amber);"></div></div>
         </div>
         <div class="bar-row">
           <div class="bar-label-row">
-            <span><strong><code>Live Telemetry Checkpoint #5</code></strong> — Automated LANE_QUEUE.md + GitHub PR sync active</span>
-            <span style="color:var(--accent2)"><strong>Active</strong></span>
+            <span><strong>#3950</strong> · LA-W</span>
+            <span style="color:var(--green)"><strong>24m 55s</strong></span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:50%;background:linear-gradient(90deg,#38bdf8,#2563eb);"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:39.4%;background:var(--green);"></div></div>
         </div>
         <div class="bar-row">
           <div class="bar-label-row">
-            <span><strong><code>Live Telemetry Checkpoint #6</code></strong> — Automated LANE_QUEUE.md + GitHub PR sync active</span>
-            <span style="color:var(--accent2)"><strong>Active</strong></span>
+            <span><strong>#3939</strong> · LA-P</span>
+            <span style="color:var(--rose)"><strong>1h 03m 19s</strong></span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:50%;background:linear-gradient(90deg,#38bdf8,#2563eb);"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:100.0%;background:var(--rose);"></div></div>
+        </div>
+          <p class="section-desc">Green: 30 minutes or less. Amber: up to an hour. Red: over an hour.</p>
+        </div>
+        <div class="bar-chart">
+          <h3 class="block">Pull requests per Builder lane</h3>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Lane A</strong> · 2 merged</span>
+            <span style="color:var(--cyan)"><strong>5 pull requests</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:71.4%;background:var(--cyan);"></div></div>
         </div>
         <div class="bar-row">
           <div class="bar-label-row">
-            <span><strong><code>Live Telemetry Checkpoint #7</code></strong> — Automated LANE_QUEUE.md + GitHub PR sync active</span>
-            <span style="color:var(--accent2)"><strong>Active</strong></span>
+            <span><strong>Lane B</strong> · 2 merged</span>
+            <span style="color:var(--cyan)"><strong>5 pull requests</strong></span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:50%;background:linear-gradient(90deg,#38bdf8,#2563eb);"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:71.4%;background:var(--cyan);"></div></div>
         </div>
         <div class="bar-row">
           <div class="bar-label-row">
-            <span><strong><code>Live Telemetry Checkpoint #8</code></strong> — Automated LANE_QUEUE.md + GitHub PR sync active</span>
-            <span style="color:var(--accent2)"><strong>Active</strong></span>
+            <span><strong>Lane C</strong> · 0 merged</span>
+            <span style="color:var(--cyan)"><strong>5 pull requests</strong></span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:50%;background:linear-gradient(90deg,#38bdf8,#2563eb);"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:71.4%;background:var(--cyan);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Lane D</strong> · 0 merged</span>
+            <span style="color:var(--cyan)"><strong>2 pull requests</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:28.6%;background:var(--cyan);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Lane E</strong> · 2 merged</span>
+            <span style="color:var(--cyan)"><strong>7 pull requests</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100.0%;background:var(--cyan);"></div></div>
+        </div>
+          <p class="section-desc">Lanes A to D run Claude Opus 5.6 and lane E runs Claude Fable 5.1.</p>
         </div>
       </div>
+      <h3 class="block">Longitudinal Sprint Comparison</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Measure</th>
+              <th scope="col">v6.8.20</th>
+              <th scope="col">v6.8.21</th>
+              <th scope="col">v6.8.22 so far</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Milestone issues closed</td><td>9 of 10 when its report was locked</td>
+                <td>13 of 13</td>
+                <td>7 of 26</td></tr>
+            <tr><td>Pull requests merged</td><td>7</td>
+                <td>12</td>
+                <td>6 of 24</td></tr>
+            <tr><td>Failed CI attempts on pull requests</td><td>2 of 18</td>
+                <td>1 of 26</td>
+                <td>2 of 53</td></tr>
+            <tr><td>Hours from first commit to release</td><td>4.43</td>
+                <td>12.46</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Release merged to published</td><td>5m 35s</td>
+                <td>4m 57s</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Published to live</td><td>57m 39s</td>
+                <td>16m 23s</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Review findings at the merged version</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">PR</th>
+              <th scope="col">Reviewer A: blocking / warning / note</th>
+              <th scope="col">Reviewer B: blocking / warning / note</th>
+              <th scope="col">Full test run</th>
+              <th scope="col">Worth knowing</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3888">#3888</a></td><td>0 / 0 / 3</td>
+                <td>0 / 0 / 2</td>
+                <td>37,305 passed, 0 failed</td>
+                <td>The record first gave the wrong number of local test runs. It was corrected after the merge.</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3897">#3897</a></td><td>0 / 0 / 3</td>
+                <td>0 / 0 / 1</td>
+                <td>37,317 passed, 0 failed</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3964">#3964</a> carries a related gap into v6.8.23: a lease can still name a project that may not use it.</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3955">#3955</a></td><td>0 / 1 / 3</td>
+                <td>0 / 0 / 2</td>
+                <td>37,254 passed, 0 failed</td>
+                <td>The first full test run had one failure in a test this change does not touch (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3965">#3965</a>). The repeat run passed.</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3948">#3948</a></td><td>0 / 0 / 3</td>
+                <td>0 / 0 / 1</td>
+                <td>37,306 passed, 0 failed</td>
+                <td>It merged ahead of <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3946">#3946</a>. The Architect confirmed that either order is safe.</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3950">#3950</a></td><td>0 / 1 / 3</td>
+                <td>0 / 0 / 2</td>
+                <td>37,329 passed, 0 failed</td>
+                <td>The warning is about tests that find the home folder another way, which this scan cannot see (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3967">#3967</a>).</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3939">#3939</a></td><td>0 / 0 / 2</td>
+                <td>0 / 0 / 2</td>
+                <td>37,310 passed, 0 failed</td>
+                <td>Reviewer A ran it on a copy of a machine with commit signing and git hooks switched on.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">Across the 6 records read so far: 0 blocking findings, 2 warnings and 27 notes. Counts come from the Architect's merge receipts.</p>
+      <h3 class="block">CI runs that failed on a pull request</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">PR</th>
+              <th scope="col">Run</th>
+              <th scope="col">Started</th>
+              <th scope="col">State now</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3946">#3946</a></td><td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51518235961">51518235961</a></td>
+                <td>05:30:27</td>
+                <td>The current version is green</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3930">#3930</a></td><td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51505931409">51505931409</a></td>
+                <td>04:05:05</td>
+                <td>The current version is green</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">GitHub can show a red mark beside a merge commit on <code>main</code> even when its tests passed. It counts cancelled runs of the roadmap feed, which a newer run replaces. The table in Section 02 reads the test run itself.</p>
     </section>
 
     <section class="section" id="postmortem">
       <div class="section-header">
         <div>
-          <span class="section-tag">Section 05 · Live Governance Audit &amp; 16-Point Rule #283 Tracker</span>
-          <h2 class="section-title">What Worked, Active Risk Watch &amp; 4-Gate Verification Matrix</h2>
-          <p class="section-desc">Tracked continuously during the sprint and finalized by <code>TC-Lane-Obsr</code> at <code>W4-REL O-Gate</code>.</p>
+          <span class="section-tag">Section 05 · Post-Mortem</span>
+          <h2 class="section-title">What Worked, What Didn't, and the audit so far</h2>
+          <p class="section-desc">Early notes; the final version comes after the live check. The Observer takes part in this sprint, so read this as an insider's account. Every lane may read it.</p>
         </div>
       </div>
-      <div class="grid-2" style="margin-bottom:22px;">
+      <div class="grid-2">
         <div>
-          <h3 style="margin-bottom:12px;color:var(--green);">✅ What Worked Exceptionally Well (Active Guardrails)</h3>
+          <h3 class="block" style="color:var(--green);">What Worked</h3>
           <div class="pm-item">
-            <h4>1. Deterministic Pre-Sprint Fleet Reset &amp; Clean Clones</h4>
-            <p>All 10 fleet clones verified on clean <code>main</code> with 1 branch and 1 worktree prior to Wave 1 dispatch, with <code>LANE_QUEUE.md</code> archived and reset below 6 KB.</p>
+            <h4>1. Everything was built before the start</h4>
+            <p>All 24 pull requests were open, and green in CI, when Gate 0 was accepted at 08:17 UTC. The sprint is now mostly review and merging.</p>
           </div>
           <div class="pm-item">
-            <h4>2. Automatic Real-Time Sprint Report &amp; Roadmap Board Tracking</h4>
-            <p><code>reconcile-milestones.py</code> and <code>sync-live-sprint.py</code> automatically update both the Roadmap Board and this live Sprint Report as waves move from Dispatched to In Review to Merged.</p>
+            <h4>2. The first wave landed quickly</h4>
+            <p>All three Wave 1 pull requests merged within 18m 41s of each other. Each was reviewed three times: by both reviewers and the Architect.</p>
           </div>
           <div class="pm-item">
-            <h4>3. Builder Bypass Mode &amp; Calibrated Codex Medium Effort</h4>
-            <p><code>TC-Lane-A..D</code> run in <code>bypassPermissions</code> mode to prevent interactive prompt stalls, while Codex lanes run on <code>medium</code> effort to preserve quota longevity.</p>
+            <h4>3. The milestone matches the work</h4>
+            <p>The 24 pull requests close exactly the 26 issues on the milestone, with none missing and none extra.</p>
           </div>
           <div class="pm-item">
-            <h4>4. Inter-Wave Session Reset Guardrail</h4>
-            <p>Active lanes run <code>tc finalize</code> + fresh session launch at wave boundaries so no session accumulates stale context or hits mid-wave auto-compaction.</p>
+            <h4>4. Reviews are finding real gaps</h4>
+            <p>Reviews and their test runs led to four new issues: <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3964">#3964</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3965">#3965</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3966">#3966</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3967">#3967</a>. All four are filed for v6.8.23. A reviewer also stopped <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3946">#3946</a> before it merged, because it would have made a check of the live setup skip itself.</p>
           </div>
         </div>
         <div>
-          <h3 style="margin-bottom:12px;color:var(--amber);">⚠️ What Didn't Work Previously &amp; Feed-Forward Fixes in v6.8.22</h3>
+          <h3 class="block" style="color:var(--amber);">What Didn't Work</h3>
           <div class="pm-item warn">
-            <h4>1. Per-Version Chartering &amp; Non-Boilerplate Sprint Reports (v6.8.22)</h4>
-            <p>Each version in the 5-version autonomous train (<code>v5.57.0 → v5.61.0</code>) authors and co-signs a dedicated version charter (<code>A494–A498</code>). <strong>Fix / Guardrail:</strong> Gate 0/Gate 4 enforces a co-signed charter incorporating the prior version's empirical post-mortem and feed-forward plan.</p>
+            <h4>1. A timing race held up a merge</h4>
+            <p>One full test run for <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3955">#3955</a> failed in a test it does not touch, so the run had to be repeated. <strong>Fix:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3965">#3965</a>, planned for v6.8.23.</p>
           </div>
           <div class="pm-item warn">
-            <h4>2. Deterministic Inter-Version Drain, Clone Reset &amp; Double-Enter /clear</h4>
-            <p>At every version boundary, all Medusa queues drain to zero and idle clones reset to <code>main</code>. <strong>Fix / Guardrail:</strong> Codex/Claude/AGY lanes run <code>/clear</code> (with double-<code>Enter</code> on Codex TUI panes) verified at <code>contextRemainingPct: 100</code>.</p>
+            <h4>2. A wrong count reached a review record</h4>
+            <p>The record for <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3888">#3888</a> said one local test run when there had been three. It was corrected four minutes after the merge. <strong>Guardrail:</strong> one test run must now cover all three groups.</p>
           </div>
           <div class="pm-item warn">
-            <h4>3. True Merge Commits Only (Rule #282) &amp; Remote Testament 0.34.0 Pool (Guardrail 10)</h4>
-            <p>100% of PRs merge via <code>gh pr merge --merge</code> (verified 2-parent merge commit) by <code>TC-Lane-INT</code> after passing Remote Testament <code>0.34.0</code> pool execution.</p>
+            <h4>3. Some tests can still touch the live install</h4>
+            <p>Ten test files replace the live command-line tool even when the home folder is redirected, and this sprint does not fix that. <strong>Fix:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3967">#3967</a>, planned for v6.8.23.</p>
           </div>
           <div class="pm-item warn">
-            <h4>4. Cross-Version Builder Pipelining (Guardrail 06)</h4>
-            <p>Idle Builder lanes (<code>TC-Lane-A..D</code>) immediately pipeline file-disjoint Wave 1 cars from Version N+1 while Version N completes Gate 3/4 release and report verification.</p>
+            <h4>4. This page first showed invented numbers</h4>
+            <p>Its first version listed four placeholder cars and a made-up efficiency score. <strong>Fix:</strong> the Observer now builds it from GitHub, and marks anything not yet measured as LIVE TRACKING.</p>
           </div>
         </div>
       </div>
-
-      <h3 style="margin:20px 0 10px;">4-Gate Release Verification Matrix (Rule #283.5)</h3>
-      <div class="table-wrap" style="margin-bottom:22px;">
-        <table>
+      <h3 class="block">Release gates</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
           <thead>
             <tr>
-              <th>Gate</th>
-              <th>Owner</th>
-              <th>Verification Scope</th>
-              <th>Live Status</th>
+              <th scope="col">Gate</th>
+              <th scope="col">Owner</th>
+              <th scope="col">Result</th>
+              <th scope="col">Evidence</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td><strong>Gate 1 · I-Gate (PRR Code &amp; Contract Review)</strong></td>
-              <td><code>TC-Lane-PRR-A</code> / <code>PRR-B</code></td>
-              <td>Exact-SHA diff review, unit/integration test coverage, and charter scope compliance</td>
-              <td><span class="badge badge-cyan">ACTIVE</span> Reviewing Wave PRs as opened (0 in review, 0 merged).</td>
-            </tr>
-            <tr>
-              <td><strong>Gate 2 · B-Gate (Integrator Verification &amp; CI Gate)</strong></td>
-              <td><code>TC-Lane-INT</code></td>
-              <td>Exact-head GitHub Actions <code>Tests</code> CI + scope/ancestry/Prawduct verification before merge</td>
-              <td><span class="badge badge-cyan">ACTIVE</span> Start-Gate &amp; Merge-Gate enforced on every wave.</td>
-            </tr>
-            <tr>
-              <td><strong>Gate 3 · A-Gate / R-Gate (Architect Invariant &amp; Records Gate)</strong></td>
-              <td><code>TC-Lane-Arc</code></td>
-              <td>Architectural invariant sign-off on sensitive cars, <code>FEATURES.md</code> reconciliation, and release R-Gate</td>
-              <td><span class="badge badge-cyan">ACTIVE</span> Co-signing charter and reviewing architectural cars.</td>
-            </tr>
-            <tr>
-              <td><strong>Gate 4 · O-Gate (Observer Canonical Report &amp; Release Audit)</strong></td>
-              <td><code>TC-Lane-Obsr</code></td>
-              <td>Live telemetry tracking during sprint + final 8-section empirical report at W4-REL</td>
-              <td><span class="badge badge-cyan">LIVE TRACKING</span> Live report active and passing <code>validate-sprint-report.py</code>.</td>
-            </tr>
+            <tr><td><strong>Gate 0</strong> · Charter and scope</td><td>Observer, Architect</td>
+                <td><span class="badge badge-green">PASSED</span></td>
+                <td>The Observer passed the charter and the Architect accepted it at 08:17 UTC</td></tr>
+            <tr><td><strong>Gate 1</strong> · Code review</td><td>Reviewers A and B</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>6 of 24 merged with both reviewers accepting</td></tr>
+            <tr><td><strong>Gate 2</strong> · Integration and CI</td><td>Integrator</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>6 true merge commits, 4 green test runs on <code>main</code></td></tr>
+            <tr><td><strong>Gate 3</strong> · Architecture and records</td><td>Architect</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>6 of 24 accepted at the merge. The records and release pull requests come later</td></tr>
+            <tr><td><strong>Gate 4</strong> · Live QA and final report</td><td>QA, Architect, Observer</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Starts after the release</td></tr>
           </tbody>
         </table>
       </div>
-
-      <h3 style="margin:20px 0 10px;">Rule #283 16-Point Governance &amp; Process Audit (Live In-Sprint View)</h3>
+      <h3 class="block">Rule #283 16-Point Governance &amp; Process Audit (so far)</h3>
       <div class="table-wrap">
-        <table>
+        <table class="pr-table">
           <thead>
             <tr>
-              <th>#</th>
-              <th>Rule #283 Audit Dimension</th>
-              <th>Verdict</th>
-              <th>Live Sprint v6.8.22 Telemetry</th>
+              <th scope="col">#</th>
+              <th scope="col">Measure</th>
+              <th scope="col">Verdict</th>
+              <th scope="col">Expected and measured</th>
+              <th scope="col">One suggested change</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td>1</td><td>Operator Interventions &amp; Causes</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>2</td><td>Dispatch-to-Merge Timing Breakdown</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>3</td><td>Active vs Allowed Builders &amp; Parallelism</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>4</td><td>Forced Re-Syncs / Rebases When main Moves</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>5</td><td>Open PR Age Since Current main</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>6</td><td>CI Red After Ready (#2595 Pre-Push Hook)</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>7</td><td>PRR Review Rounds &amp; Findings by Severity</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>8</td><td>Post-Merge Defects on main</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>9</td><td>Clears, Retries &amp; Stalls</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>10</td><td>Wrong Triage / Scope Fields</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>11</td><td>Rule Breaches &amp; Governance Discipline</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>12</td><td>Unlabelled PRs, Dirty Clones &amp; Worktrees</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>13</td><td>Release-Status Lag &amp; Finish-Line Honesty</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>14</td><td>Conflict Resolution Time</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>15</td><td>Wakes, Tokens &amp; Turns by Role &amp; Model</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>16</td><td>4 End-of-Sprint Maintenance Gates</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v6.8.22</code> (0/4 cars merged as of 2026-12-24 09:19:02 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>1</td><td>Operator Interventions &amp; Causes</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>One so far: the go for this sprint, at 06:52 UTC. The release approval is still to come.</td>
+                <td>Open the release approval early in the Operator's day.</td></tr>
+            <tr><td>2</td><td>Dispatch-to-Merge Timing Breakdown</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>6 merged. The wait after Gate 0 ran from 22m 52s to 1h 03m 19s. Reviewer time is not recorded separately.</td>
+                <td>Record when each review starts and ends.</td></tr>
+            <tr><td>3</td><td>Active vs Allowed Builders &amp; Parallelism</td>
+                <td><span class="badge badge-green">MEASURED</span></td>
+                <td>Expected: 5 Builders at work.<br/>All 5 Builders have cars: A 5, B 5, C 5, D 2, E 7.</td>
+                <td>Give Lane D more of the next sprint's work.</td></tr>
+            <tr><td>4</td><td>Forced Re-Syncs / Rebases When main Moves</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: one planned rebase per early PR.<br/>23 of 24 were rebased after v6.8.21 was released, as planned. 1 changed again after the charter was signed: <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3950">#3950</a>. The charter planned that for two of them.</td>
+                <td>Update the queue whenever a pull request changes after sign-off.</td></tr>
+            <tr><td>5</td><td>Open PR Age Since Current main</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: none left open at the end.<br/>18 are open. The oldest is <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3884">#3884</a>, opened 23 Dec 22:25:51 UTC.</td>
+                <td>Merge the longest-waiting tests first.</td></tr>
+            <tr><td>6</td><td>CI Red After Ready (#2595 Pre-Push Hook)</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0 red.<br/>2 of 53 runs failed, on <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3946">#3946</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3930">#3930</a>. Each now has a green run.</td>
+                <td>Note the cause of each red run in the pull request.</td></tr>
+            <tr><td>7</td><td>PRR Review Rounds &amp; Findings by Severity</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>At the merged versions read so far: 0 blocking, 2 warnings, 27 notes. Rounds are not counted yet.</td>
+                <td>Put the round number in every review receipt.</td></tr>
+            <tr><td>8</td><td>Post-Merge Defects on main</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0.<br/>4 of 6 test runs on <code>main</code> passed; 2 still running. Live QA has not run yet, so this stays open.</td>
+                <td>Judge this only after the live check.</td></tr>
+            <tr><td>9</td><td>Clears, Retries &amp; Stalls</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>One full test run was repeated, for <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3955">#3955</a>. Clears per lane are not counted yet.</td>
+                <td>Fix the timing race in <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3965">#3965</a>.</td></tr>
+            <tr><td>10</td><td>Wrong Triage / Scope Fields</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0.<br/>6 issues were filed since Gate 0. All have a milestone.</td>
+                <td>Give each new issue a milestone the day it is filed.</td></tr>
+            <tr><td>11</td><td>Rule Breaches &amp; Governance Discipline</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0.<br/>No merge has skipped a gate. One review record gave a wrong number of test runs, and it was corrected after the merge (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3888">#3888</a>).</td>
+                <td>Read counts from the test tool, not from a message.</td></tr>
+            <tr><td>12</td><td>Unlabelled PRs, Dirty Clones &amp; Worktrees</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 100% labelled; clean clones.<br/>24 of 24 are labelled. Clones are checked at the end.</td>
+                <td>Prune merged branches right after the release.</td></tr>
+            <tr><td>13</td><td>Release-Status Lag &amp; Finish-Line Honesty</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: records current at release.<br/>Starts at the release. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3955">#3955</a> already removes the step that kept v6.8.21's records waiting.</td>
+                <td>Write the release document so it stays true after publishing.</td></tr>
+            <tr><td>14</td><td>Conflict Resolution Time</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0.<br/>The Integrator reports no conflict between any two of the 24. All 6 merges are true merge commits. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3946">#3946</a> lost its place in the order while it is fixed, and the Architect confirmed that <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3948">#3948</a> could go first.</td>
+                <td>Re-check for conflicts after each wave.</td></tr>
+            <tr><td>15</td><td>Wakes, Tokens &amp; Turns by Role &amp; Model</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>No source records these yet.</td>
+                <td>Export turns and tokens from the engine logs, or drop this measure.</td></tr>
+            <tr><td>16</td><td>4 End-of-Sprint Maintenance Gates</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: all 4 met at the end.<br/>Checked when the sprint closes.</td>
+                <td>Define a clean finish for lanes that hold early work.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Issues filed since Gate 0</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Issue</th>
+              <th scope="col">Title</th>
+              <th scope="col">Planned for</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3963">#3963</a></td><td>[chore] Normalize 28 legacy kaizen_items rows with bare numeric logical_project_id ('114' -&gt; 'lp-114', '74' -&gt; 'lp-74')</td>
+                <td>v6.8.23</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3964">#3964</a></td><td>[bug] Release lease minting allows targeting a project that holds a PRR or Architect role (unusable lease)</td>
+                <td>v6.8.23</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3965">#3965</a></td><td>[bug] Two tests in test/landing-projects-load.test.js fail when the folder scanner answers slowly</td>
+                <td>v6.8.23</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3966">#3966</a></td><td>[chore] Pin literal '6.8.22' and '6.8.5' floor assertions in test/release-prepare-script.test.js</td>
+                <td>v6.8.23</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3967">#3967</a></td><td>[bug] Ten test files still overwrite ~/.tangleclaw/tc-cli-staged and append to live merge-role-guard log via os.homedir()</td>
+                <td>v6.8.23</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3968">#3968</a></td><td>[docs] CI evidence page and scripts still say CI-backed evidence is not in force, but the lane rules now require it</td>
+                <td>v6.8.23</td></tr>
           </tbody>
         </table>
       </div>
@@ -946,90 +1626,418 @@
     <section class="section" id="waves">
       <div class="section-header">
         <div>
-          <span class="section-tag">Section 06 · Interactive Wave &amp; Deliverable Explorer</span>
-          <h2 class="section-title">Filter &amp; Inspect Every Chartered Wave Car in Sprint v6.8.22</h2>
-          <p class="section-desc">Search by car ID, issue number, lane, or status.</p>
+          <span class="section-tag">Section 06 · Wave Explorer</span>
+          <h2 class="section-title">Look up any pull request</h2>
+          <p class="section-desc">Filter the 24, or search by number, lane, issue or file.</p>
         </div>
       </div>
       <div class="explorer-controls">
-        <input type="text" id="waveSearch" class="search-input" placeholder="Search car (W1-A), issue, lane (TC-Lane-A), or status..." oninput="filterWaves()" />
+        <input type="text" id="waveSearch" class="search-input" aria-label="Search pull requests" placeholder="Search by number, lane, issue or file" />
         <div class="filter-group">
-          <button class="filter-btn active" onclick="setWaveFilter('all', this)">All Wave Cars (4)</button>
-          <button class="filter-btn" onclick="setWaveFilter('w1', this)">Wave 1</button>
-          <button class="filter-btn" onclick="setWaveFilter('w2', this)">Wave 2</button>
-          <button class="filter-btn" onclick="setWaveFilter('w3', this)">Wave 3 / Release</button>
-          <button class="filter-btn" onclick="setWaveFilter('live', this)">Live Tracked</button>
-          <button class="filter-btn" onclick="setWaveFilter('all', this)">Builder A</button>
-          <button class="filter-btn" onclick="setWaveFilter('all', this)">Builder B</button>
-          <button class="filter-btn" onclick="setWaveFilter('all', this)">Builder C</button>
-          <button class="filter-btn" onclick="setWaveFilter('all', this)">Builder D</button>
-          <button class="filter-btn" onclick="setWaveFilter('all', this)">Integrator / PRR</button>
+          <button type="button" class="filter-btn active" data-filter="all">All 24</button>
+          <button type="button" class="filter-btn" data-filter="merged">Merged</button>
+          <button type="button" class="filter-btn" data-filter="open">Still open</button>
+          <button type="button" class="filter-btn" data-filter="wave-1">Wave 1</button>
+          <button type="button" class="filter-btn" data-filter="wave-2">Wave 2</button>
+          <button type="button" class="filter-btn" data-filter="wave-3">Wave 3</button>
+          <button type="button" class="filter-btn" data-filter="ci">CI and release</button>
+          <button type="button" class="filter-btn" data-filter="iso">Test isolation</button>
+          <button type="button" class="filter-btn" data-filter="test">Steadier tests</button>
+          <button type="button" class="filter-btn" data-filter="ui">Screens</button>
+          <button type="button" class="filter-btn" data-filter="lens">TangleLens</button>
+          <button type="button" class="filter-btn" data-filter="lane">Lanes and notices</button>
+          <button type="button" class="filter-btn" data-filter="docs">Docs</button>
+          <button type="button" class="filter-btn" data-filter="lane-a">Lane A</button>
+          <button type="button" class="filter-btn" data-filter="lane-b">Lane B</button>
+          <button type="button" class="filter-btn" data-filter="lane-c">Lane C</button>
+          <button type="button" class="filter-btn" data-filter="lane-d">Lane D</button>
+          <button type="button" class="filter-btn" data-filter="lane-e">Lane E</button>
         </div>
       </div>
       <div class="wave-grid" id="waveGrid">
-        <div class="wave-card" data-tags="w1 w2 w3 live">
+        <div class="wave-card" data-tags="wave-1 lane-b ci merged">
           <div class="wave-card-header">
             <div>
-              <span class="badge badge-amber">W1-A · Live Status</span>
-              <h3>W1-A — v6.8.22 Wave 1 Car A</h3>
+              <span class="badge badge-green">LA-A · Wave 1</span>
+              <h3>Stop excusing a red medium test tier in the evidence and merge checks (#3873)</h3>
             </div>
-            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
-              <div>Lane: <code>TC-Lane-A / PRR-A</code></div>
-              <div>Updated: <code>2026-12-24 09:19:02 UTC</code></div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-B</div>
+              <div>Merged 08:39:52 UTC as <code>6c68685b2</code></div>
             </div>
           </div>
-          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
-            <strong>Scope &amp; Files:</strong> v6.8.22 Wave 1 Car A<br/>
-            <strong>Current Gate &amp; Wave Status:</strong> Awaiting wave dispatch
-          </p>
+          <p>A failing test in the medium group is refused as evidence again, the same as in the small and large groups.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3873">#3873</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3888">#3888</a>, <code>81570c354</code>. <strong>Labels:</strong> chore.</p>
+          <p><strong>Files:</strong> 7 changed, including <code>scripts/merge-preflight.js</code>, <code>scripts/record-test-run.js</code>, <code>scripts/suite-evidence.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 5 notes. Architect receipt <code>6c242217</code>. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51535771846">51535771846</a>.</p>
         </div>
-        <div class="wave-card" data-tags="w1 w2 w3 live">
+        <div class="wave-card" data-tags="wave-1 lane-a ci merged">
           <div class="wave-card-header">
             <div>
-              <span class="badge badge-amber">W1-B · Live Status</span>
-              <h3>W1-B — v6.8.22 Wave 1 Car B</h3>
+              <span class="badge badge-green">LA-D · Wave 1</span>
+              <h3>Stop calling a lapsed PRR grant ready, and refuse Architect to a PRR reviewer (#3886, #3887)</h3>
             </div>
-            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
-              <div>Lane: <code>TC-Lane-B / PRR-B</code></div>
-              <div>Updated: <code>2026-12-24 09:19:02 UTC</code></div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-A</div>
+              <div>Merged 08:42:31 UTC as <code>b2da1f430</code></div>
             </div>
           </div>
-          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
-            <strong>Scope &amp; Files:</strong> v6.8.22 Wave 1 Car B<br/>
-            <strong>Current Gate &amp; Wave Status:</strong> Awaiting wave dispatch
-          </p>
+          <p>Release readiness now checks that each reviewer's grant still counts. A release reviewer can no longer also be made an Architect.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3886">#3886</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3887">#3887</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3897">#3897</a>, <code>17d238dcf</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 9 changed, including <code>docs/coordinator-rotation.md</code>, <code>lib/coordinator-rotation.js</code>, <code>lib/release-leases.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 4 notes. Architect receipt <code>3e43429c</code>. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51535554194">51535554194</a>.</p>
         </div>
-        <div class="wave-card" data-tags="w1 w2 w3 live">
+        <div class="wave-card" data-tags="wave-1 lane-a ci merged">
           <div class="wave-card-header">
             <div>
-              <span class="badge badge-amber">W2-REC · Live Status</span>
-              <h3>W2-REC — FEATURES.md &amp; change-log reconciliation</h3>
+              <span class="badge badge-green">LA-Z · Wave 1</span>
+              <h3>Stop the Release workflow opening a pull request after each release</h3>
             </div>
-            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
-              <div>Lane: <code>TC-Lane-INT / PRR-A</code></div>
-              <div>Updated: <code>2026-12-24 09:19:02 UTC</code></div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-A</div>
+              <div>Merged 08:58:33 UTC as <code>ba9d17465</code></div>
             </div>
           </div>
-          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
-            <strong>Scope &amp; Files:</strong> FEATURES.md &amp; change-log reconciliation<br/>
-            <strong>Current Gate &amp; Wave Status:</strong> Pending Wave 1 completion
-          </p>
+          <p>The release workflow no longer opens its own pull request after publishing. Someone had to approve the checks on that one.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3867">#3867</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3955">#3955</a>, <code>6b89d2901</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 7 changed, including <code>.github/workflows/release.yml</code>, <code>docs/release-process.md</code>, <code>scripts/release-doc-finalize.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 1 warning and 5 notes. Architect receipt <code>beedf5c3</code>. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51533404813">51533404813</a>.</p>
         </div>
-        <div class="wave-card" data-tags="w1 w2 w3 live">
+        <div class="wave-card" data-tags="wave-2 lane-e iso open">
           <div class="wave-card-header">
             <div>
-              <span class="badge badge-amber">W3-REL · Live Status</span>
-              <h3>W3-REL — v6.8.22 Release prep &amp; O-Gate</h3>
+              <span class="badge badge-cyan">LA-U · Wave 2</span>
+              <h3>Keep a test run out of the real ~/.tangleclaw and ~/.gitconfig (#3943)</h3>
             </div>
-            <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
-              <div>Lane: <code>TC-Lane-INT + Obsr</code></div>
-              <div>Updated: <code>2026-12-24 09:19:02 UTC</code></div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-E</div>
+              <div>Being fixed</div>
             </div>
           </div>
-          <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
-            <strong>Scope &amp; Files:</strong> v6.8.22 Release prep &amp; O-Gate<br/>
-            <strong>Current Gate &amp; Wave Status:</strong> Pending Wave 2 completion
-          </p>
+          <p>Test runs stop changing the live TangleClaw folder and the machine's git settings.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3943">#3943</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3946">#3946</a>, <code>a0a55d3c8</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 8 changed, including <code>CONTRIBUTING.md</code>, <code>lib/git-template.js</code>, <code>lib/tangleclaw-home.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51533683911">51533683911</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-2 lane-e iso merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">LA-V · Wave 2</span>
+              <h3>Derive the external advisor's default root from TangleClaw's base directory (#3944)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-E</div>
+              <div>Merged 09:14:32 UTC as <code>edb11bac9</code></div>
+            </div>
+          </div>
+          <p>The external advisor keeps its files under the TangleClaw home folder, so moving that folder moves them too.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3944">#3944</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3948">#3948</a>, <code>055b46092</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>lib/v6/g4-external-advisor.js</code>, <code>test/v6-g4-external-advisor.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 4 notes. Architect receipt <code>7ea20254</code>. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51533532209">51533532209</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-2 lane-e iso merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">LA-W · Wave 2</span>
+              <h3>Add a suite scan that refuses a server.js spawn with a hand-built env (#3945)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-E</div>
+              <div>Merged 09:17:16 UTC as <code>5da349c43</code></div>
+            </div>
+          </div>
+          <p>A new scan refuses any test that starts the server without passing on the redirected home folder.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3945">#3945</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3950">#3950</a>, <code>2dc78d26a</code>. <strong>Labels:</strong> chore.</p>
+          <p><strong>Files:</strong> 4 changed, including <code>test/server-spawn-env-guard.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 1 warning and 5 notes. Architect receipt <code>531e7a0f</code>. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51548931467">51548931467</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-2 lane-b iso merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">LA-P · Wave 2</span>
+              <h3>Keep the machine's git settings out of the tests (#3929)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-B</div>
+              <div>Merged 09:20:19 UTC as <code>831930373</code></div>
+            </div>
+          </div>
+          <p>Tests that create git repositories no longer read the machine's own git settings.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3929">#3929</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3939">#3939</a>, <code>75e304a65</code>. <strong>Labels:</strong> chore.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>test/_temp-repo.js</code>, <code>test/temp-repo.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 4 notes. Architect receipt <code>ec7dbdcb</code>. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51537604921">51537604921</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-2 lane-e iso open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">LA-O · Wave 2</span>
+              <h3>Stop the scratch server's tmux server and its panes at teardown (#3913)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-E</div>
+              <div>Next to merge</div>
+            </div>
+          </div>
+          <p>Closing a scratch server also closes the terminal sessions it started. One engine had kept running for hours.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3913">#3913</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3930">#3930</a>, <code>3630786e9</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 5 changed, including <code>scripts/with-scratch-server.js</code>, <code>test/tmux-guard.test.js</code>, <code>test/tmux-session-names.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51532445367">51532445367</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-2 lane-b test open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-G · Wave 2</span>
+              <h3>Stop six git-budget tests from failing when the host is busy (#3892)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-B</div>
+              <div>Waiting, number 9 in the order</div>
+            </div>
+          </div>
+          <p>Six git tests no longer fail just because the machine is busy.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3892">#3892</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3909">#3909</a>, <code>4c9824fca</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 2 changed, including <code>test/git-budget.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51537736156">51537736156</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-2 lane-b test open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-N · Wave 2</span>
+              <h3>Stop the git tests from failing when the host is busy (#3908)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-B</div>
+              <div>Waiting, number 10 in the order</div>
+            </div>
+          </div>
+          <p>The other main group of git tests also stops failing on a busy machine.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3908">#3908</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3920">#3920</a>, <code>68535f34e</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 2 changed, including <code>test/git.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51536392085">51536392085</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-e ui open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-J · Wave 3</span>
+              <h3>Keep a multi-paragraph Codex paste in the USER turn (#3883)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-E</div>
+              <div>Waiting, number 11 in the order</div>
+            </div>
+          </div>
+          <p>A long message pasted into a Codex chat no longer reappears at the top of the reply.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3883">#3883</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3919">#3919</a>, <code>ee9e5211b</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 11 changed, including <code>public/v6-shell.js</code>, <code>test/fixtures/codex-paste-echo/README.md</code>, <code>test/fixtures/codex-paste-echo/claude-multiparagraph-paste.known.json</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51531613094">51531613094</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-a lane open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-S · Wave 3</span>
+              <h3>Run the Claude and Antigravity usage checks in their own folder</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-A</div>
+              <div>Waiting, number 12 in the order</div>
+            </div>
+          </div>
+          <p>The usage check runs in a folder of its own and leaves no session transcript behind.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3931">#3931</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3938">#3938</a>, <code>6ec0a83be</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>lib/usage-windows.js</code>, <code>test/usage-windows.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51537157945">51537157945</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-c lane open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-H · Wave 3</span>
+              <h3>fix(bridge-notify): announce only human decisions, link only where it opens (#3901, #3902)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Waiting, number 13 in the order</div>
+            </div>
+          </div>
+          <p>Discord announces only decisions that are the Operator's to make, and adds a link only when other devices can open it.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3901">#3901</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3902">#3902</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3911">#3911</a>, <code>734096920</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 5 changed, including <code>docs/discord-operator-notifications.md</code>, <code>lib/bridge-notify.js</code>, <code>test/bridge-notify.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51534058181">51534058181</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-b lane open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-F · Wave 3</span>
+              <h3>Keep a lane that never became READY eligible for takeover while it stays stuck (#3864)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-B</div>
+              <div>Waiting, number 14 in the order</div>
+            </div>
+          </div>
+          <p>A lane that never finished starting can be taken over for as long as it is stuck.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3864">#3864</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3898">#3898</a>, <code>ecac8cf04</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>lib/model-switch.js</code>, <code>test/model-switch.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51536261481">51536261481</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-c lane open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-E · Wave 3</span>
+              <h3>fix(wake): say when the pane was never read, so a failed check is not logged as normal (#3885)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Waiting, number 15 in the order</div>
+            </div>
+          </div>
+          <p>If TangleClaw cannot read a session to confirm a delivery, the log now shows a failed check with a warning.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3885">#3885</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3895">#3895</a>, <code>37a1984ab</code>. <strong>Labels:</strong> chore.</p>
+          <p><strong>Files:</strong> 7 changed, including <code>lib/interactive-decision-routing.js</code>, <code>lib/medusa-wake.js</code>, <code>lib/wake-transports.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51533588039">51533588039</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-a ui open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-I · Wave 3</span>
+              <h3>Keep the slow-server banner off the workspace tabs (#3891)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-A</div>
+              <div>Waiting, number 16 in the order</div>
+            </div>
+          </div>
+          <p>The slow-server banner no longer covers the workspace tabs.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3891">#3891</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3912">#3912</a>, <code>47a593af0</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>public/api-helper.js</code>, <code>test/frontend-api-errors.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51536134785">51536134785</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-d ui open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-K · Wave 3</span>
+              <h3>Give the Settings screens a side gutter on a phone (#3879)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-D</div>
+              <div>Waiting, number 17 in the order</div>
+            </div>
+          </div>
+          <p>On a phone, the Settings screens have space at each side instead of starting at the edge.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3879">#3879</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3922">#3922</a>, <code>153a2a846</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>public/style.css</code>, <code>test/v6-mobile-responsive-layout.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51531732464">51531732464</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-a lens open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-L · Wave 3</span>
+              <h3>Fill the TangleLens presenter answer box when the window opens or reloads</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-A</div>
+              <div>Waiting, number 18 in the order</div>
+            </div>
+          </div>
+          <p>The presenter's answer box opens with the scene's prepared answer already in it.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3896">#3896</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3927">#3927</a>, <code>e240e4a8d</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>public/tanglelens-stage.js</code>, <code>test/tanglelens-stage-qa.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51536495624">51536495624</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-c lens open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-M · Wave 3</span>
+              <h3>fix(tanglelens): keep the stage relay's clock rising across a restart (#3905)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Waiting, number 19 in the order</div>
+            </div>
+          </div>
+          <p>A stage window left open during a TangleClaw restart shows the next change straight away.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3905">#3905</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3921">#3921</a>, <code>4a429c7f6</code>. <strong>Labels:</strong> chore.</p>
+          <p><strong>Files:</strong> 4 changed, including <code>lib/tanglelens-routes.js</code>, <code>test/tanglelens-engine.test.js</code>, <code>test/tanglelens-qa.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51533969061">51533969061</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-c lens open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-R · Wave 3</span>
+              <h3>fix(tanglelens): stack the presenter window on narrow screens (#3900)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Waiting, number 20 in the order</div>
+            </div>
+          </div>
+          <p>On a narrow screen, the presenter's notes and answer box sit below the stage preview. Before, the preview ran over them.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3900">#3900</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3941">#3941</a>, <code>1a932568a</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 5 changed, including <code>public/tanglelens-stage.css</code>, <code>test/tanglelens-stage-layout.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51533994944">51533994944</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-c ci open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-B · Wave 3</span>
+              <h3>End everything a QA browser started when it shuts down</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Waiting, number 21 in the order</div>
+            </div>
+          </div>
+          <p>Shutting down a QA browser now ends everything that browser started.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3878">#3878</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3889">#3889</a>, <code>741561bc9</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>scripts/qa-browser-helper.js</code>, <code>test/qa-browser-helper.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51532547720">51532547720</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-e test open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-C · Wave 3</span>
+              <h3>Make the malformed-repo cold-feed test prove its guard (#3882)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-E</div>
+              <div>Waiting, number 22 in the order</div>
+            </div>
+          </div>
+          <p>A roadmap test that still passed with its feature broken now fails when it should.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3882">#3882</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3884">#3884</a>, <code>63d0daaa2</code>. <strong>Labels:</strong> chore.</p>
+          <p><strong>Files:</strong> 2 changed, including <code>test/sprint-wave-routes.test.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51537173783">51537173783</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-d docs open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-Q · Wave 3</span>
+              <h3>Say when TangleClaw answers a folder-trust dialog, and list two bridge notices (#3917)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-D</div>
+              <div>Waiting, number 23 in the order</div>
+            </div>
+          </div>
+          <p>Two guides now match the code on folder trust and Discord notices.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3917">#3917</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3940">#3940</a>, <code>063ed6591</code>. <strong>Labels:</strong> documentation.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>docs/engine-guide.md</code>, <code>docs/operator-bridge.md</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51532450032">51532450032</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-3 lane-e docs open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">LA-T · Wave 3</span>
+              <h3>Correct the folder-trust setting's hint and docs: when it starts on and what TangleClaw writes (#3932)</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-E</div>
+              <div>Waiting, number 24 in the order</div>
+            </div>
+          </div>
+          <p>The help text and docs for the folder-trust setting now say what it really does.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3932">#3932</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3942">#3942</a>, <code>9f659f10b</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 5 changed, including <code>docs/configuration-reference.md</code>, <code>docs/user-guide.md</code>, <code>public/ui.js</code>.</p>
+          <p><strong>Checks:</strong> Review: LIVE TRACKING. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51537773143">51537773143</a>.</p>
         </div>
       </div>
     </section>
@@ -1037,56 +2045,57 @@
     <section class="section" id="next-sprint">
       <div class="section-header">
         <div>
-          <span class="section-tag">Section 07 · Active Sprint Guardrails &amp; Wave Reset Protocol</span>
-          <h2 class="section-title">6 Enforced Operational Guardrails During Sprint v6.8.22</h2>
+          <span class="section-tag">Section 07 · Next Sprint</span>
+          <h2 class="section-title">What v6.8.23 may take on</h2>
+          <p class="section-desc"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/171">Milestone #171</a> holds 21 open issues. Its scope is not final, and it cannot open until v6.8.22 is released and checked.</p>
         </div>
       </div>
       <div class="grid-3">
         <div class="subcard">
-          <span class="pillar-num">GUARDRAIL 01 · PER-VERSION CHARTER CO-SIGN (A494–A498)</span>
-          <h4>Dedicated Version Charter Co-Signed by PM &amp; Architect at Gate 0</h4>
-          <p>Every leg of the <code>v5.57.0 → v5.61.0</code> train starts from a co-signed charter on verified <code>main</code> HEAD.</p>
+          <span class="pillar-num">SIGN-IN FOR QA</span>
+          <h4>Check signed-in screens live</h4>
+          <p>QA still has no approved way to sign in to the live install, so main screens are proven only on a scratch copy. It needs the Operator's approval and a security review.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3836">#3836</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">GUARDRAIL 02 · INTER-WAVE SESSION RESET (RULE #291 CL. 5)</span>
-          <h4>Finalize &amp; Relaunch Active Lanes Between Waves</h4>
-          <p>After a wave merges and branches are deleted on clean <code>main</code>, active Builder/PRR lanes run <code>tc finalize</code> + fresh launch so context never over-compacts.</p>
+          <span class="pillar-num">TEST SAFETY</span>
+          <h4>Finish keeping tests out of the live install</h4>
+          <p>Ten test files still replace the live command-line tool. A few others can fail when nothing is wrong, and one group misses a changed version number.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3967">#3967</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3965">#3965</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3966">#3966</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3962">#3962</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">GUARDRAIL 03 · LIVE ROADMAP &amp; SPRINT REPORT AUTO-SYNC</span>
-          <h4>Update LANE_QUEUE.md at Every Dispatch, PR Open &amp; Merge</h4>
-          <p>Every wave transition in <code>LANE_QUEUE.md</code> immediately updates both the Roadmap Board and this live Sprint Report.</p>
+          <span class="pillar-num">RELEASE LEASES</span>
+          <h4>Close the gaps reviewers found</h4>
+          <p>A lease can name a project that is not allowed to use it, and the panel does not say why a reviewer's grant stopped counting.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3964">#3964</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3903">#3903</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3904">#3904</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3960">#3960</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">GUARDRAIL 04 · SUBSYSTEM SIBLING TEST EXECUTION</span>
-          <h4>Run All Touched Subsystem Tests Locally Before Push</h4>
-          <p>Builders run all sibling tests for touched modules before pushing PR heads or review fixes.</p>
+          <span class="pillar-num">SCREENS</span>
+          <h4>Fix what live QA saw</h4>
+          <p>The chat header buttons scroll back on narrow screens, the footer always says the server is healthy, and the sidebar still shifts in one case.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3957">#3957</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3958">#3958</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3915">#3915</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">GUARDRAIL 05 · SINGLE HOST SUITE_SLOT COORDINATION</span>
-          <h4>One Full Local Suite at a Time via TC-Lane-INT</h4>
-          <p>Builders run targeted/staged tests while <code>TC-Lane-INT</code> serializes full pre-deploy local suite runs under <code>SUITE_SLOT</code>.</p>
+          <span class="pillar-num">TANGLELENS</span>
+          <h4>Draw the audience QR code</h4>
+          <p>The space for the code can stay blank, and the presenter page logs one missing address.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3933">#3933</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3961">#3961</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">GUARDRAIL 06 · THREE HONEST FINISH LINES AT W4-REL</span>
-          <h4>Code Released, Production Updated &amp; Feature Activated</h4>
-          <p>Release status documents report each finish line honestly with exact commit SHAs, backup hashes, and live readback receipts.</p>
+          <span class="pillar-num">OPERATOR CONTROLS</span>
+          <h4>Approve from Discord, and stop a lane</h4>
+          <p>Two larger pieces: opt-in approvals from Discord, and a guarded stop button in the Fleet view.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3833">#3833</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3847">#3847</a>.</p>
         </div>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    <div class="container">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-        <div>
-          <strong>TangleClaw Sprint v6.8.22 Live Progress &amp; Telemetry Report</strong> · Auto-Synced by <code>sync-live-sprint.py</code> (2026-12-24 09:19:02 UTC)
-        </div>
-        <div>
-          <a href="../" style="color:var(--accent2);">← All Sprint Reports</a>
-        </div>
-      </div>
+    <div>
+      <strong>TangleClaw Sprint v6.8.22 · Live Report</strong> · Written by TC-Lane-Obsr, 2026-12-24 09:21 UTC
     </div>
+    <div style="margin-top:0.5rem;"><a href="../">← All Sprint Reports</a></div>
   </footer>
   <script>
     (function () {
