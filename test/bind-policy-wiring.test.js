@@ -94,7 +94,7 @@ describe('server.js binds through the policy, not around it', () => {
 
   it('publishes the bound config to the browser-facing endpoint, which asks with the request\'s gate state', () => {
     assert.match(SERVER_SRC, /serverInfo\.setBindConfig\(config\)/);
-    assert.match(SERVER_SRC, /serverInfo\.getServerInfo\(\{ gateState: _req\.tcGateState \}\)/,
+    assert.match(SERVER_SRC, /serverInfo\.getServerInfo\(\{ gateState: _req\.tcGateState, disk: await serverInfo\.readDiskCommit\(\) \}\)/,
       'the notice must agree with the authStatus the same response carries');
   });
 
