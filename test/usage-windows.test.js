@@ -1901,7 +1901,30 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       assert.equal(parsed.weeklyRemainingPct, 90);
     });
 
+    it('reads a date written with a comma, as Claude Code 2.1.283 prints it on Windows (#3990)', () => {
+      const text = [
+        'Current session: 4% used · resets Sep 26, 12:10pm (America/Los_Angeles)',
+        'Current week (all models): 64% used · resets Sep 28, 11am (America/Los_Angeles)',
+        'Current week (Fable): 88% used · resets Sep 28, 11am (America/Los_Angeles)'
+      ].join('\n');
+      const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 8, 26, 8, 0));
+      assert.equal(parsed.fiveHourResetAt, new Date(Date.UTC(2026, 8, 26, 19, 10)).toISOString()); // 12:10pm PDT = UTC-7
+      assert.equal(parsed.weeklyResetAt, new Date(Date.UTC(2026, 8, 28, 18, 0)).toISOString()); // 11am PDT
+      assert.equal(parsed.subTiers.fable.weeklyResetAt, parsed.weeklyResetAt);
+    });
+
     describe('5-hour session line (#3174/Car V654-W1-B)', () => {
+      it('parses "Current session: NN% used · resets ...", the label Claude Code prints (#3990)', () => {
+        const text = 'Current session: 42% used · resets Nov 17 at 2:30pm (America/Los_Angeles)';
+        const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 10, 16, 12, 0));
+        assert.equal(parsed.fiveHourRemainingPct, 58); // 100 - 42
+        assert.equal(parsed.fiveHourResetAt, new Date(Date.UTC(2026, 10, 17, 22, 30)).toISOString()); // 2:30pm PST = UTC-8
+      });
+
+      it('does not take one model\'s session line for the 5-hour limit (#3990)', () => {
+        assert.equal(uw._parseClaudeUsageCli('Current session (Fable): 42% used', Date.now()), null);
+      });
+
       it('parses "Current session (5h): NN% used · resets ..."', () => {
         const text = [
           'Current week (all models): 82% used · resets Nov 19 at 4:59am (America/Los_Angeles)',
