@@ -356,6 +356,121 @@ describe('#3877: the top bar keeps one header row across fleet <-> member chats 
   });
 });
 
+describe('#3957: a redraw leaves the chat header\'s button row where the operator scrolled it', () => {
+  /**
+   * A mounted shell over a page that scrolls as a phone's browser does: each
+   * drawing makes a new header, its button row scrolls only inside the top
+   * bar, moving the header resets the row, and so does stretching the header
+   * to measure it (`rememberChatHeaderBox`). The row's last button, given the
+   * focus, scrolls the row to itself unless told not to.
+   * @returns {object}
+   */
+  function mountPhone() {
+    const G = loadV6Shell();
+    const { doc } = makeDocument([]);
+    const bar = doc.createElement('header');
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    const drawn = Object.getOwnPropertyDescriptor(root, 'innerHTML');
+    const MAX = 74;
+    const header = (withRow) => {
+      const el = doc.createElement('header');
+      let left = 0;
+      el.className = 'v6-chat-header';
+      Object.assign(el, { offsetHeight: 44, offsetWidth: 465, moved() { left = 0; }, style: { set width(v) { left = 0; } } });
+      if (withRow) {
+        const row = el.appendChild(doc.createElement('div'));
+        row.className = 'v6-chat-actions';
+        Object.defineProperty(row, 'scrollLeft', { get: () => left, set(v) { left = el.parentNode === bar ? Math.min(Math.max(v, 0), MAX) : 0; } });
+        const button = row.appendChild(doc.createElement('button'));
+        button.id = 'v6ChatSettings';
+        doc._register(button);
+        button.focus = (opts) => { doc.activeElement = button; if (!opts || !opts.preventScroll) row.scrollLeft = MAX; };
+        el.contains = (other) => other === button;
+      }
+      return el;
+    };
+    Object.defineProperty(root, 'innerHTML', {
+      get: drawn.get,
+      set(html) {
+        drawn.set.call(root, html);
+        if (html.includes('class="v6-chat-header')) doc.getElementById('v6ShellMain').appendChild(header(html.includes('class="v6-chat-actions"')));
+      }
+    });
+    const append = bar.appendChild;
+    bar.appendChild = (el) => { append(el); if (el.moved) el.moved(); return el; };
+    doc.querySelector = (sel) => (sel === '.dash-bar' ? bar : null);
+    const page = { redrawWhileDocking: false };
+    page.shell = G.tcCreateV6Shell(doc, {
+      root, window: Object.assign(makeFakeWindow('#/projects/12'), { innerWidth: 465 }), storage: null,
+      onRender() {
+        G.tcV6TuckAdminControls(doc, true);
+        if (!page.redrawWhileDocking) return;
+        page.redrawWhileDocking = false;
+        page.redraw();
+      }
+    });
+    page.redraw = () => page.shell.setTelemetry(null);
+    page.load = () => page.shell.setDetail({ kind: 'loading', label: 'Loading chat' });
+    page.chat = (id) => page.shell.setDetail({ kind: 'conversation', view: { project: { id, name: `TC-Lane-${id}` }, sessionId: 1, events: [], chat: { draft: '' } } });
+    page.row = () => bar.querySelector('.v6-chat-actions');
+    page.editSession = () => doc.getElementById('v6ChatSettings');
+    page.focused = () => doc.activeElement;
+    return page;
+  }
+
+  it('through any number of background redraws of the same chat', () => {
+    const page = mountPhone();
+    page.chat(12);
+    const first = page.row();
+    assert.equal(first.scrollLeft, 0, 'a chat opens at its first button');
+    first.scrollLeft = 26;
+    for (let i = 0; i < 3; i++) page.redraw();
+    assert.notEqual(page.row(), first, 'the redraws made a new row');
+    assert.equal(page.row().scrollLeft, 26);
+  });
+
+  it('through a redraw that hands the focus back to a button scrolled out of sight', () => {
+    const page = mountPhone();
+    page.chat(12);
+    page.editSession().focus({ preventScroll: true });
+    page.redraw();
+    assert.equal(page.focused(), page.editSession(), 'the new row\'s button has the focus');
+    assert.equal(page.row().scrollLeft, 0);
+  });
+
+  it('through a reload of the same chat, which passes through a loading view with no buttons', () => {
+    const page = mountPhone();
+    page.chat(12);
+    page.row().scrollLeft = 26;
+    page.load();
+    assert.equal(page.row(), null);
+    page.chat(12);
+    assert.equal(page.row().scrollLeft, 26);
+  });
+
+  it('through a second redraw that starts while the first is still docking its header, as a route change makes', () => {
+    const page = mountPhone();
+    page.chat(12);
+    page.row().scrollLeft = 26;
+    page.redrawWhileDocking = true;
+    page.redraw();
+    assert.equal(page.redrawWhileDocking, false, 'the second redraw ran');
+    assert.equal(page.row().scrollLeft, 26);
+  });
+
+  it('but another chat starts at its first button', () => {
+    const page = mountPhone();
+    page.chat(12);
+    page.row().scrollLeft = 26;
+    page.load();
+    page.chat(14);
+    assert.equal(page.row().scrollLeft, 0);
+    page.redraw();
+    assert.equal(page.row().scrollLeft, 0);
+  });
+});
+
 describe('Admin Fleet utility seats stay out of the shell\'s lists but still open directly (#3545)', () => {
   const G = loadV6Shell();
   const rows = [

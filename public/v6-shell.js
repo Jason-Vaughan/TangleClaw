@@ -13498,6 +13498,9 @@
     // it once more would move the sidebar on the first chat after an
     // upgrade, so that key is left unread and the new one starts empty.
     let chatHeaderBox = prefs.get('tc_v6_chat_header_box_v2', null, (v) => Boolean(v) && isFiniteNumber(v.at) && isFiniteNumber(v.height) && isFiniteNumber(v.width));
+    // #3957: the chat header's button row, which scrolls sideways on a phone:
+    // the chat it belongs to, how far it is scrolled, and the row itself.
+    let headerRow = { key: null, left: 0, el: null };
     let sidebarWidth = clampSidebarWidth(prefs.get('tc_v6_sidebar_width', V6_SIDEBAR_DEFAULT_WIDTH, isFiniteNumber));
     let collapsedNodes = new Set(prefs.get('tc_v6_collapsed_nodes', [], isStringArray));
     // #3414 Part 2: the same cached snapshot seeds projectRows too, built
@@ -17376,6 +17379,39 @@
       prefs.set('tc_v6_chat_header_box_v2', box);
     }
 
+    /** @returns {Element|null} The button row of the chat header docked in the top bar; null while a chat loads. */
+    function dockedHeaderRow() {
+      const bar = typeof doc.querySelector === 'function' ? doc.querySelector('.dash-bar') : null;
+      return (bar && typeof bar.querySelector === 'function' && bar.querySelector('.v6-chat-actions')) || null;
+    }
+
+    /**
+     * Note how far the header's button row is scrolled (#3957), before a
+     * redraw replaces it. Only a row {@link restoreHeaderRowScroll} has
+     * already set counts: a route change redraws a second time while the
+     * first redraw is still docking its header, whose row stands at 0.
+     */
+    function rememberHeaderRowScroll() {
+      const row = dockedHeaderRow();
+      if (row && row === headerRow.el) headerRow.left = row.scrollLeft;
+    }
+
+    /**
+     * Scroll the header's button row back to where the operator left it
+     * (#3957), so Edit Session stays in reach on a phone. Called once the
+     * header is docked: the row scrolls only there, moving it resets it, and
+     * giving a button in it the focus back may scroll it too.
+     * Another chat starts at its first button. A chat that is loading has no
+     * row, so a reload of the same chat finds its position again.
+     */
+    function restoreHeaderRowScroll() {
+      const row = dockedHeaderRow();
+      if (!row) return;
+      const key = chatTargetKey();
+      headerRow = { key, left: key === headerRow.key ? headerRow.left : 0, el: row };
+      row.scrollLeft = headerRow.left;
+    }
+
     /** The route views whose detail pane is a chat, and so docks a header in the top bar. */
     const CHAT_HEADER_VIEWS = new Set(['project', 'fleet', 'conversation']);
 
@@ -17415,6 +17451,7 @@
       currentRoute = parseRoute(readHash());
       if (!root) return;
       const saved = captureViewState();
+      rememberHeaderRowScroll();
       // A764/A765: the header docked in the dashboard bar and the stats moved
       // into the footer belong to the drawing about to be replaced; take the
       // header out and send the stats home first, so the redraw loses
@@ -17652,6 +17689,7 @@
       restoreViewState(saved);
       if (typeof options.onRender === 'function') options.onRender(currentRoute);
       syncDockedHeader();
+      restoreHeaderRowScroll();
       // #3135/#3191: re-applied again here, AFTER the header is docked out
       // of the stream's own flow (moving it can change the stream's and
       // the Under the Hood group's own scrollHeight) — restoreViewState's
