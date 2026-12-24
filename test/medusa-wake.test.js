@@ -3890,7 +3890,9 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
   const decisionRouting = require('../lib/decision-routing');
   const codex = require('../lib/startup-control-codex');
   const ledger = require('../lib/interactive-decision-routing');
+  const control = require('../lib/control-state');
   const { CODEX_FIXTURE_SETS } = require('./_wake-fixtures');
+  const OPERATOR = { principal: 'operator', operatorProof: 'verified-session' };
   const READY = CODEX_FIXTURE_SETS[0].panes.idle.lines;
   const TYPING = CODEX_FIXTURE_SETS[0].panes.typing.lines;
   const OLD = 'thread-before-clear';
@@ -3929,14 +3931,13 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     const w = installWorld({
       sessions: [{ id: session.id, projectId: project.id, sessionMode: 'tmux', tmuxSession: `tc-${name}`, engineId: 'codex' }],
       project, pane: READY, threads: [root(NEW)], launchSequence: { id: 1000 + n, sessionId: session.id, launchId, applicability: 'not-applicable' },
-      clock: Date.now(), reads: 0, held: null, receipt: 'unknown', verdicts: [], channelRow: channel, session, launchId, ...o
+      clock: Date.now(), reads: 0, receipt: 'unknown', verdicts: [], channelRow: channel, session, launchId, ...o
     });
     if (o.unread === 0) { w.status = { ...w.status, unread: 0 }; w.inbox = []; }
     const s = wake._internal;
     store.launchSequences.getByLaunchId = (id) => (id === launchId ? w.launchSequence : null);
     s.declaresObserver = () => true;
     s.now = () => w.clock;
-    s.controlBlocking = () => w.held;
     s.verifySubmission = () => Promise.resolve({ outcome: w.receipt, reason: 'fixture' });
     s.observeActivity = async ({ channel: row }) => {
       const t = w.threads.find((x) => x.id === row.adapterState.threadId);
@@ -3980,6 +3981,37 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
       checkpointDigest: 'd'.repeat(64), checkpoint: {}, inboxIds: [], roleId: 'role-3830', authorityVersion: 1, checkout: {}, now
     });
     if (state !== 'fenced') store.coordinatorRotations.updateIf(id, 'fenced', { state }, { now });
+  }
+
+  /**
+   * The same world with a Claude session in it. Claude has no channel to ask, so
+   * its pane alone says whether it is at rest.
+   * @returns {object} The world.
+   */
+  function claudeWorld() {
+    const w = codexWorld({ unread: 0, pane: IDLE_PANE });
+    w.sessions[0].engineId = 'claude';
+    wake._internal.declaresObserver = () => false;
+    return w;
+  }
+
+  /**
+   * Put the world's project under a real control assignment, which the monitor
+   * then reads through its production seam (#4033). A stand-in here once had a
+   * shape the real one never has, and hid that every answer was withheld.
+   * @param {object} w - The world.
+   * @returns {{hold: Function, release: Function, stop: Function}} What the Operator may do to it.
+   */
+  function assign(w) {
+    const { assignmentId } = control.create({ projectId: w.project.id, requestId: `create-${w.project.id}` }, OPERATOR).assignment;
+    let held;
+    return {
+      hold: () => { held = control.hold({ assignmentId, requestId: 'hold', reasonCode: 'boundary' }, OPERATOR); },
+      release: () => control.release({
+        assignmentId, holdIds: [held.holdId], expectedGeneration: held.assignment.stateGeneration, requestId: 'release', reasonCode: 'resolved'
+      }, OPERATOR),
+      stop: () => control.stop({ assignmentId, requestId: 'stop', reasonCode: 'operator-directive' }, OPERATOR)
+    };
   }
 
   /**
@@ -4160,6 +4192,7 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
 
   it('a draft, a busy thread and a HOLD each hold the decision without losing it', async () => {
     const w = codexWorld({ unread: 0, threads: [root(OLD)], pane: TYPING });
+    const lane = assign(w);
     answeredDecision(w);
     await w.run(8);
     assert.equal(w.injected.length, 0, 'Rule #38: the operator\'s draft is not typed over');
@@ -4168,12 +4201,74 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     await w.run(8);
     assert.equal(w.injected.length, 0, 'busy');
     w.threads = [root(OLD)];
-    w.held = { kind: 'hold' };
+    lane.hold();
     await w.run(8);
     assert.equal(w.injected.length, 0, 'held');
-    w.held = null;
+    lane.release();
     await w.run(8);
     assert.equal(w.injected.length, 1);
+  });
+
+  for (const [name, arrange, told] of [
+    ['has no assignment', () => {}, true],
+    ['has an active assignment', (w) => { assign(w); }, true],
+    ['is held', (w) => { assign(w).hold(); }, false],
+    ['was held and released', (w) => { const lane = assign(w); lane.hold(); lane.release(); }, true],
+    ['is stopped', (w) => { assign(w).stop(); }, false]
+  ]) {
+    it(`a resting Claude session whose lane ${name} is ${told ? 'told' : 'not told'} its decision was answered (#4033)`, async () => {
+      const w = claudeWorld();
+      arrange(w);
+      const id = answeredDecision(w);
+      await w.run(8);
+      assert.deepEqual(w.injected.map((i) => i.command.includes(`tc decision show ${id}`)), told ? [true] : []);
+    });
+  }
+
+  /**
+   * The lines logged at `level` or above while `work` runs.
+   * @param {string} level
+   * @param {Function} work - May be async.
+   * @returns {Promise<string[]>}
+   */
+  async function logged(level, work) {
+    const logger = require('../lib/logger');
+    const lines = [];
+    logger.setLevel(level);
+    logger.setConsoleStream({ write: (line) => lines.push(line) });
+    try { await work(); } finally {
+      logger.setConsoleStream(null);
+      logger.setLevel('error');
+    }
+    return lines;
+  }
+
+  it('an unreadable control record withholds the answer, says so once, and loses nothing', async () => {
+    const w = claudeWorld();
+    answeredDecision(w);
+    const readable = store.control.getOpenForProject;
+    store.control.getOpenForProject = () => { throw new Error('control store locked'); };
+    let lines;
+    try { lines = await logged('warn', () => w.run(8)); } finally { store.control.getOpenForProject = readable; }
+    assert.equal(w.injected.length, 0);
+    assert.equal(lines.filter((l) => l.includes('control store locked')).length, 1, lines.join(''));
+    await w.run(8);
+    assert.equal(w.injected.length, 1);
+  });
+
+  it('a control lookup that does not say the lane is free withholds the answer, and says so once', async () => {
+    const real = wake._internal.controlBlocking;
+    for (const said of [null, undefined, {}, { blocked: null }, { blocked: 'no' }, { code: null, stopped: false }]) {
+      const w = claudeWorld();
+      answeredDecision(w);
+      wake._internal.controlBlocking = () => said;
+      const lines = await logged('warn', () => w.run(8));
+      wake._internal.controlBlocking = real;
+      assert.equal(w.injected.length, 0, JSON.stringify(said));
+      assert.equal(lines.filter((l) => l.includes('the control record gave no answer')).length, 1, JSON.stringify(said));
+      await w.run(8);
+      assert.equal(w.injected.length, 1, JSON.stringify(said));
+    }
   });
 
   it('a draft holds the mail of a cleared session too', async () => {
@@ -4412,6 +4507,115 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     wake.stop();
     ledger.ensureDecisionResumeLedger(Date.now() + 1000);
     assert.deepEqual(floor(), [installed]);
+  });
+
+  /**
+   * Leave the ledger as v6.8.20 to v6.8.22 did: a floor older than the world's
+   * answers, on a table that records no repair, and those answers an hour old.
+   * Then reopen the store, as a restart does. The world's clock goes back an
+   * hour, so the floor recorded next is not ahead of the real time in which
+   * later tests answer.
+   * @param {object} w - The world, its decisions already answered.
+   * @returns {string} When that ledger was installed.
+   */
+  function ledgerFromBeforeAnnouncing(w) {
+    w.clock -= 60 * 60 * 1000;
+    const ago = (hours) => new Date(w.clock - hours * 60 * 60 * 1000).toISOString();
+    const db = store.getDb();
+    db.exec(`DROP TABLE decision_resume_floor;
+      CREATE TABLE decision_resume_floor (id INTEGER PRIMARY KEY CHECK (id = 1), installed_at TEXT NOT NULL)`);
+    db.prepare('INSERT INTO decision_resume_floor (id, installed_at) VALUES (1, ?)').run(ago(2));
+    for (const table of ['decision_requests', 'decision_resume_edges']) {
+      db.prepare(`UPDATE ${table} SET answered_at = ? WHERE session_id = ?`).run(ago(1), w.session.id);
+    }
+    reopenStore();
+    return ago(2);
+  }
+
+  /** Close and reopen the store: the database is the same and the process has forgotten it. */
+  function reopenStore() {
+    store.close();
+    store.init();
+  }
+
+  const floors = () => store.getDb().prepare('SELECT * FROM decision_resume_floor').all().map((r) => ({ ...r }));
+
+  it('the first start able to announce supersedes what earlier versions withheld, records that, and does it once (#4033)', async () => {
+    const w = claudeWorld();
+    const waiting = answeredDecision(w);
+    ledger.nextAnsweredDecision({ id: w.session.id, launchId: w.launchId }, w.clock);
+    w.clock += 1;
+    answeredDecision(w); // and one that no look ever found
+    const installed = ledgerFromBeforeAnnouncing(w);
+    const repaired = [{ id: 1, installed_at: installed, repaired_at: new Date(w.clock).toISOString(), repaired_for: '#4033' }];
+    const lines = await logged('info', () => wake.start({ intervalMs: 3600000 }));
+    assert.deepEqual(lines.filter((l) => l.includes('#4033')).map((l) => [l.includes('[INFO]'), l.includes('count=1'), l.includes(waiting)]), [[true, true, true]]);
+    await w.run(8);
+    assert.equal(w.injected.length, 0, 'neither old answer is typed into the session that is still on the same launch');
+    assert.deepEqual(edges(w).map((e) => [e.decision_id, e.state]), [[waiting, 'superseded']]);
+    assert.deepEqual(floors(), repaired);
+
+    w.pane = TYPING_PANE;
+    const later = answeredDecision(w);
+    await w.run(3);
+    wake.stop();
+    reopenStore();
+    wake.start({ intervalMs: 3600000 });
+    w.pane = IDLE_PANE;
+    await w.run(8);
+    assert.deepEqual(w.injected.map((i) => i.command.includes(later)), [true], 'an answer that waits through a later start is still owed');
+    assert.deepEqual(floors(), repaired);
+  });
+
+  it('a new database needs no repair: an answer that waits through its second start is still owed', async () => {
+    const w = claudeWorld();
+    w.pane = TYPING_PANE;
+    w.clock -= 60 * 60 * 1000;
+    store.getDb().exec('DROP TABLE decision_resume_floor; DROP TABLE decision_resume_edges');
+    reopenStore();
+    wake.start({ intervalMs: 3600000 });
+    const [first] = floors();
+    assert.equal(first.repaired_at, first.installed_at);
+    const id = answeredDecision(w);
+    await w.run(3);
+    wake.stop();
+    reopenStore();
+    wake.start({ intervalMs: 3600000 });
+    w.pane = IDLE_PANE;
+    await w.run(8);
+    assert.deepEqual(w.injected.map((i) => i.command.includes(id)), [true]);
+    assert.deepEqual(floors(), [first]);
+  });
+
+  it('the repair leaves an edge somebody tried to its own evidence', () => {
+    const w = claudeWorld();
+    const tried = answeredDecision(w);
+    ledger.nextAnsweredDecision({ id: w.session.id, launchId: w.launchId }, w.clock);
+    ledger.claimDecisionResume(tried, w.clock);
+    const before = edges(w)[0].updated_at;
+    ledgerFromBeforeAnnouncing(w);
+    ledger.ensureDecisionResumeLedger(w.clock);
+    const [edge] = edges(w);
+    assert.deepEqual([edge.state, edge.updated_at], ['pending', before]);
+    assert.ok(edge.attempted_at);
+  });
+
+  it('a start that cannot finish the repair changes nothing and types nothing, and the next one makes it', async () => {
+    const w = claudeWorld();
+    answeredDecision(w);
+    ledger.nextAnsweredDecision({ id: w.session.id, launchId: w.launchId }, w.clock);
+    const installed = ledgerFromBeforeAnnouncing(w);
+    store.getDb().exec("CREATE TEMP TRIGGER part_way BEFORE UPDATE ON decision_resume_edges BEGIN SELECT RAISE(ABORT, 'part-way'); END");
+    wake.start({ intervalMs: 3600000 });
+    await w.run(8);
+    assert.equal(w.injected.length, 0);
+    assert.deepEqual(floors(), [{ id: 1, installed_at: installed }]);
+    assert.equal(edges(w)[0].state, 'pending');
+    store.getDb().exec('DROP TRIGGER part_way');
+    await w.run(8);
+    assert.equal(w.injected.length, 0);
+    assert.equal(edges(w)[0].state, 'superseded');
+    assert.equal(floors()[0].repaired_for, '#4033');
   });
 
   it('one claim at a time: a second look cannot type the same line, and a restart mid-attempt does not either', async () => {
