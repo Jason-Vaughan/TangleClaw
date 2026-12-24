@@ -166,9 +166,10 @@ describe('test/_temp-repo — loading it takes the machine\'s git settings away 
     // In the temp folder, so it is never the machine's own ~/.gitconfig.
     assert.match(path.relative(os.tmpdir(), String(file)), /^tc-temp-repo-gitconfig-[^/\\]+[/\\]gitconfig$/);
     assert.ok(fs.statSync(file).isFile());
-    // Only now is a write safe. TangleClaw's server makes one when it starts,
-    // and on /dev/null it would fail, which is why this is a real file.
-    git(scratch, process.env, 'config', '--global', 'tangleclaw.probe', 'written');
+    // TangleClaw's server makes such a write when it starts, and on /dev/null
+    // it would fail, which is why this is a real file. The throwaway HOME is
+    // for a git older than 2.32: it ignores the variable and writes there.
+    git(scratch, { ...process.env, HOME: scratch }, 'config', '--global', 'tangleclaw.probe', 'written');
     assert.match(fs.readFileSync(file, 'utf8'), /probe = written/);
   });
 

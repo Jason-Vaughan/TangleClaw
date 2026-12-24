@@ -54,9 +54,10 @@
  * (`lib/git-template.js`), so a test that starts one needs a file that takes
  * the write. It names no author, because tests bring their own.
  *
- * Two things still get through. git reads the default ignore and attributes
- * files in `~/.config/git/` without any setting. And a test that gives git an
- * environment without these two variables is back on the machine's settings.
+ * What still gets through: the default ignore and attributes files in
+ * `~/.config/git/`, which git reads without any setting; settings passed in
+ * the environment itself (`GIT_CONFIG_COUNT`); and all of the machine's
+ * settings, once a test gives git an environment without these two variables.
  */
 
 const fs = require('node:fs');
@@ -64,8 +65,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-// Set over any inherited value: a machine can name its settings in the
-// environment too, and those must not reach the suite either.
+// Set over any inherited value: it may name the machine's own settings file,
+// and that one must not reach the suite either.
 const gitConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-temp-repo-gitconfig-'));
 const gitConfigFile = path.join(gitConfigDir, 'gitconfig');
 fs.writeFileSync(gitConfigFile, '');
