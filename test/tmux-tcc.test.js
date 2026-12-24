@@ -130,6 +130,14 @@ after(() => {
 // isolated per-test socket with no other test code needing to change.
 beforeEach(() => {
   tmux.TCC_SOCKET = uniqueSessionName('tcc_sock');
+  // On a slow host the authorized server's probe can time out, and the code
+  // under test then bootstraps. Without a stand-in that is the real step,
+  // which opens a Terminal.app window and leaves a tmux server in the user's
+  // own tmux folder (#3962). A test that expects a bootstrap sets its own
+  // stand-in over this one.
+  tmux.bootstrapTccAuthorizedServer = () => {
+    throw new Error('no bootstrap was expected here: the authorized server is absent, or its probe timed out on a slow host');
+  };
 });
 
 afterEach(() => {
@@ -289,6 +297,34 @@ function waitForHasSession(name, wantPresent = true, timeoutMs = 10000) {
     }
     execFileSync('sleep', ['0.1']);
   }
+}
+
+/**
+ * A pane command that signals the channel `name` as soon as it runs, then
+ * stays (#3962). `new-session` answers once tmux has forked the pane's
+ * process, and that process moves to the pane's folder by itself, later.
+ * Until then `#{pane_current_path}` names the folder the SERVER was started
+ * in, or nothing, so a test that read it at once got the checkout's path on a
+ * busy CI host. tmux runs this command only after the move. It ends in one
+ * plain process because, on macOS, the folder also reads as nothing while the
+ * short commands of a starting shell come and go.
+ * @param {string} name - tmux session name, used as the channel too
+ * @returns {string}
+ */
+function signalWhenRunning(name) {
+  return `tmux wait-for -S '${name}'; exec sleep 600`;
+}
+
+/**
+ * Block until the pane created with {@link signalWhenRunning} runs its
+ * command, and is therefore in its folder. A signal sent before this call is
+ * kept by tmux, so the order does not matter.
+ * @param {string} name - tmux session name
+ * @param {string[]} [server] - Flags for the server that holds the pane; the default server when omitted
+ * @returns {void}
+ */
+function waitUntilRunning(name, server = []) {
+  execFileSync('tmux', [...server, 'wait-for', name], { stdio: 'ignore', timeout: 10000 });
 }
 
 /**
@@ -460,7 +496,7 @@ describe('sessionSocketFlags (#2929)', () => {
 describe('_tccBootstrapCommand (#3148)', () => {
   it('uses new-session -A so a pre-existing tc-tcc-anchor session never fails with "duplicate session"', () => {
     let captured = null;
-    tmux.bootstrapTccAuthorizedServer({ execFn: (command) => { captured = command; return ''; } });
+    realBootstrap({ execFn: (command) => { captured = command; return ''; } });
     assert.match(captured, /new-session -A -d -s/);
   });
 });
@@ -1148,8 +1184,9 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
       createdDefault.push(name);
       startAuthorizedAnchor();
       withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
-        assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
+        assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd, command: signalWhenRunning(name) }), true);
       });
+      waitUntilRunning(name, ['-L', tmux.TCC_SOCKET]);
       // Realpath: macOS routinely symlinks tmpdir-rooted paths (e.g. `/tmp`
       // -> `/private/tmp`), and tmux reports the resolved path.
       assert.equal(tmux.paneCurrentPath(name), fs.realpathSync(cwd));
@@ -1163,14 +1200,16 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
     // server internally — see the `sessionSocketFlags` describe block above
     // for why this entry point is used instead of `tmux.createSession(`
     // directly.
-    tmux.createSessionWithTccBootstrap(name, { cwd: os.tmpdir() });
+    tmux.createSessionWithTccBootstrap(name, { cwd: os.tmpdir(), command: signalWhenRunning(name) });
+    waitUntilRunning(name);
     assert.equal(tmux.paneCurrentPath(name), fs.realpathSync(os.tmpdir()));
   });
 
   it('paneCurrentPath finds a session that lives ONLY on TCC_SOCKET, with no default-server proxy at all (R2 Round 3, PRR-A R-Gate HOLD)', () => {
     const name = uniqueSessionName('tcc_pane_path_tcc_only');
     startAuthorizedAnchor();
-    execFileSync('tmux', ['-L', tmux.TCC_SOCKET, ['new', 'session'].join('-'), '-d', '-s', name, '-c', '/tmp'], { stdio: 'ignore' });
+    execFileSync('tmux', ['-L', tmux.TCC_SOCKET, ['new', 'session'].join('-'), '-d', '-s', name, '-c', '/tmp', signalWhenRunning(name)], { stdio: 'ignore' });
+    waitUntilRunning(name, ['-L', tmux.TCC_SOCKET]);
     // A prior version of this fix checked `hasSession` (default server
     // only) BEFORE ever trying TCC_SOCKET, so a session that exists only
     // there — no attach proxy at all — returned null immediately.
