@@ -211,6 +211,7 @@ files = [
   "test/release-certification-isolation.test.js",
   "test/release-certification-scorecard.test.js",
   "test/release-certification-state-machine.test.js",
+  "test/release-leases-panel.test.js",
   "test/release-readiness.test.js",
   "test/release-workflow.test.js",
   "test/remote-ca-installer.test.js",
@@ -438,7 +439,7 @@ wrap = ["test/changelog*", "test/release-readiness*", "test/wrap*"]
 openclaw = ["test/openclaw*", "test/remote-output*", "test/tunnel*"]
 bridge = ["test/bridge*", "test/escalation*"]
 medusa = ["test/medusa*"]
-control = ["test/check*", "test/control*", "test/interactive*", "test/merge-queue*"]
+control = ["test/check*", "test/control*", "test/interactive*", "test/merge-queue*", "test/release-leases*"]
 launch = ["test/chunk*", "test/ecosystem*", "test/feature-index*", "test/handoff*", "test/launch*", "test/launchagent*", "test/managed*", "test/provenance*", "test/recovery*", "test/session-reentry*", "test/startup*"]
 session-rules = ["test/rule*", "test/session-rules*", "test/team*"]
 sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/workload*", "test/workspace*"]

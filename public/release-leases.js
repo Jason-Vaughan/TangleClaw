@@ -1,9 +1,9 @@
 'use strict';
 /* ── TangleClaw — the Release Leases panel (#3831, v6.8.20 W1-E) ── */
-/* The signed-in Operator's view of the Rule #292 release-lease policy gate,  */
-/* every Operator-minted Release Lease (trusted base version, allowed patch   */
-/* versions, remaining uses, UTC expiry countdown, exercised audit trail) and */
-/* the one-click Revoke Lease control.                                        */
+/* The signed-in Operator's view of the Rule #541 (replaces #292)            */
+/* release-lease policy gate, every Operator-minted Release Lease (trusted    */
+/* base version, allowed patch versions, remaining uses, UTC expiry           */
+/* countdown, exercised audit trail) and the one-click Revoke Lease control.  */
 /*                                                                            */
 /* Self-contained: loaded as a plain script after api-helper.js on            */
 /* index.html, it injects its own header button next to the Recovery toggle, */
@@ -11,9 +11,16 @@
 /* other page script and no stylesheet. Where the anchors it mounts beside    */
 /* are absent (session.html), it does nothing at all.                         */
 /*                                                                            */
-/* It calls the release-lease routes and /api/auth/me, and no others. Every   */
-/* write is refused server-side unless the caller is a signed-in Operator;    */
-/* the panel adds nothing to that — on a refusal it shows the server's words. */
+/* It calls the release-lease routes, /api/projects, /api/coordinator-roles   */
+/* (for the seat dropdowns) and /api/auth/me, and no others. Every write is   */
+/* refused server-side unless the caller is a signed-in Operator; the panel   */
+/* adds nothing to that — on a refusal it shows the server's words.           */
+/*                                                                            */
+/* #4036: the forms are built ONCE and never rebuilt. A refresh — the 30 s    */
+/* poll or the re-read after a write — repaints only the read-only parts      */
+/* (status, readiness, the roles and leases tables, the dropdowns' options),  */
+/* so what the Operator is typing, has selected or has focused is never       */
+/* wiped; a form is cleared only after its own write succeeds.                */
 
 (function (global) {
   const TOGGLE_ID = 'releaseLeasesToggle';
@@ -23,20 +30,24 @@
   const STYLE_ID = 'releaseLeasesStyles';
   const REFRESH_MS = 30000;
   const TICK_MS = 1000;
+  const TOAST_OK_MS = 3500;
+  const TOAST_WARN_MS = 7000;
+  const RULE_LABEL = 'Rule #541 (replaces #292)';
 
-  /** The routes this panel calls, and no others. */
   const ROUTES = Object.freeze({
     me: '/api/auth/me',
     policy: '/api/release-leases/policy',
     leases: '/api/release-leases',
     revoke: (leaseId) => `/api/release-leases/${encodeURIComponent(String(leaseId))}/revoke`,
     reviewerRoles: '/api/release-leases/reviewer-roles',
-    revokeReviewer: (projectId) => `/api/release-leases/reviewer-roles/${encodeURIComponent(String(projectId))}/revoke`
+    revokeReviewer: (projectId) => `/api/release-leases/reviewer-roles/${encodeURIComponent(String(projectId))}/revoke`,
+    projects: '/api/projects',
+    coordinatorRoles: '/api/coordinator-roles'
   });
 
   /**
-   * HTML-escape a value for interpolation into markup.
-   * @param {*} value - Anything; coerced to a string
+   * HTML-escape a value for the read-only containers.
+   * @param {*} value
    * @returns {string}
    */
   function esc(value) {
@@ -45,7 +56,6 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  /** The panel's state: what the server last said, and what the panel is doing. */
   const state = {
     open: false,
     loading: false,
@@ -53,20 +63,20 @@
     active: false,
     trustedBase: null,
     leases: [],
-    /** #3848: the Operator's PRR-A / PRR-B grants and whether both are in place. */
     reviewerRoles: { grants: [], readiness: { ready: false, prrA: null, prrB: null } },
+    seats: [],
+    coordinatorRoles: [],
+    seatsError: null,
     notice: null,
     error: null,
+    pending: null,
     refreshTimer: null,
     tickTimer: null
   };
 
-  /**
-   * Inject the panel's stylesheet once. Mirrors the Recovery panel's
-   * collapsed/open behaviour so the two read as one family, and keeps every
-   * table scrollable so a 320px viewport never overflows the page.
-   * @returns {void}
-   */
+  /** The form controls and read-only containers, built once by buildSkeleton(). */
+  const ui = {};
+
   function injectStyles() {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
@@ -75,10 +85,11 @@
       .release-leases-panel { max-height: 0; overflow: hidden; transition: max-height 0.3s ease, padding 0.3s ease; padding: 0 16px; }
       .release-leases-panel.open { max-height: 80vh; padding-top: 4px; padding-bottom: 12px; overflow-y: auto; }
       .release-leases-panel h3 { font-size: 14px; margin: 8px 0 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .release-leases-panel .rl-card { border: 1px solid var(--border, #333); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: var(--card-bg, rgba(255,255,255,0.03)); }
+      .release-leases-panel .rl-card { border: 1px solid var(--border, #333); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: var(--card-bg, #111); }
       .release-leases-panel .rl-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
       .release-leases-panel .rl-row label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 140px; flex: 1 1 140px; }
-      .release-leases-panel input, .release-leases-panel textarea { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 4px; border: 1px solid var(--border, #444); background: var(--input-bg, transparent); color: inherit; max-width: 100%; }
+      .release-leases-panel input, .release-leases-panel textarea, .release-leases-panel select { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 4px; border: 1px solid var(--border, #333); background: var(--input-bg, #0d0d0d); color: inherit; min-height: 32px; }
+      .release-leases-panel select option:disabled { opacity: 0.55; }
       .release-leases-panel .rl-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; }
       .release-leases-panel .rl-badge.on { color: #3fb950; }
       .release-leases-panel .rl-badge.off { color: #f0883e; }
@@ -91,8 +102,11 @@
       .release-leases-panel .rl-notice { font-size: 12px; margin: 6px 0; }
       .release-leases-panel .rl-notice.error { color: #f85149; }
       .release-leases-panel .rl-notice.ok { color: #3fb950; }
+      .release-leases-panel .rl-notice:empty { display: none; }
       .release-leases-panel .rl-audit { margin: 4px 0 0 0; padding-left: 16px; font-size: 11px; }
+      .release-leases-panel .rl-hint { font-size: 11px; opacity: 0.75; }
       .release-leases-panel button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .release-leases-panel button.is-busy { opacity: 0.8; cursor: progress; }
     `;
     document.head.appendChild(style);
   }
@@ -111,10 +125,9 @@
   }
 
   /**
-   * The headers an Operator write needs on this install: JSON, plus the
-   * open-install page token when `/api/auth/me` reports one (on an armed
-   * install `tcFetch`'s own CSRF header is what the route reads instead).
-   * @returns {Promise<Record<string, string>>}
+   * The headers an Operator write carries: JSON, plus the open-install token
+   * where the install is open (the route decides what that is worth).
+   * @returns {Promise<object>}
    */
   async function operatorHeaders() {
     const headers = { 'Content-Type': 'application/json' };
@@ -128,7 +141,7 @@
   }
 
   /**
-   * The server's own error text for a refused response, or a generic line.
+   * The server's words for a refused request, code first, recovery last.
    * @param {{status: number, data: *}} res
    * @returns {string}
    */
@@ -140,9 +153,9 @@
   }
 
   /**
-   * Format a UTC expiry as a countdown plus the exact instant.
-   * @param {string} expiresAt - ISO instant
-   * @param {number} [nowMs] - Defaults to Date.now()
+   * "Xd Yh Zm left (until <UTC>)" for a lease's expiry.
+   * @param {string} expiresAt - ISO timestamp
+   * @param {number} [nowMs]
    * @returns {string}
    */
   function formatCountdown(expiresAt, nowMs) {
@@ -161,14 +174,33 @@
   }
 
   /**
-   * Fetch the policy and the leases, then redraw. Errors are shown, never thrown.
+   * A toast on the dashboard, when the page has one (`showToast` lives in
+   * ui.js); the inline notice says the same thing and stays.
+   * @param {string} text
+   * @param {'ok'|'warn'} kind
+   * @returns {void}
+   */
+  function toast(text, kind) {
+    if (typeof global.showToast !== 'function') return;
+    try { global.showToast(text, kind, kind === 'ok' ? TOAST_OK_MS : TOAST_WARN_MS); } catch { /* a toast is a courtesy */ }
+  }
+
+  /**
+   * Re-read everything the panel shows. Never touches the forms: paint()
+   * repaints the read-only containers and the dropdowns' options only.
+   * The seat list and coordinator roles feed the dropdowns; a failure there
+   * is said beside the dropdowns and does not fail the panel.
    * @returns {Promise<void>}
    */
   async function refresh() {
     state.loading = true;
-    render();
+    paint();
     try {
-      const [policy, leases, roles] = await Promise.all([readJson(ROUTES.policy), readJson(ROUTES.leases), readJson(ROUTES.reviewerRoles)]);
+      const [policy, leases, roles, projects, coordinators] = await Promise.all([
+        readJson(ROUTES.policy), readJson(ROUTES.leases), readJson(ROUTES.reviewerRoles),
+        readJson(ROUTES.projects).catch((err) => ({ ok: false, status: 0, data: { error: String(err && err.message || err) } })),
+        readJson(ROUTES.coordinatorRoles).catch((err) => ({ ok: false, status: 0, data: { error: String(err && err.message || err) } }))
+      ]);
       if (!policy.ok) throw new Error(errorText(policy));
       if (!leases.ok) throw new Error(errorText(leases));
       if (!roles.ok) throw new Error(errorText(roles));
@@ -180,28 +212,203 @@
         grants: Array.isArray(roles.data.grants) ? roles.data.grants : [],
         readiness: roles.data.readiness || { ready: false, prrA: null, prrB: null }
       };
+      if (projects.ok && projects.data && Array.isArray(projects.data.projects)) {
+        state.seats = projects.data.projects;
+        state.seatsError = null;
+      } else {
+        state.seatsError = `Seat list unavailable: ${errorText(projects)}`;
+      }
+      state.coordinatorRoles = coordinators.ok && coordinators.data && Array.isArray(coordinators.data.roles) ? coordinators.data.roles : [];
       state.error = null;
     } catch (err) {
       state.error = err && err.message ? err.message : String(err);
     } finally {
       state.loading = false;
-      render();
+      paint();
     }
   }
 
+  // ── Seats (the fleet's lanes) and who holds which role ──────────────────
+
   /**
-   * The policy card's markup: status, what it is bound to, and the controls.
+   * The longest dash-separated prefix every name shares (`TC-Lane` for
+   * `TC-Lane-PM` and `TC-Lane-PRR-A`).
+   * @param {string[]} names
    * @returns {string}
    */
-  function policyHtml() {
+  function commonDashPrefix(names) {
+    const parts = names.map((n) => String(n).split('-'));
+    const out = [];
+    for (let i = 0; i < parts[0].length; i++) {
+      const seg = parts[0][i];
+      if (!parts.every((p) => p[i] === seg)) break;
+      out.push(seg);
+    }
+    return out.join('-');
+  }
+
+  /**
+   * Each seat's fleet name, by the rule the Fleet View's sidebar uses when
+   * it synthesizes fleets from project names (`synthesizeTreeFromProjects`
+   * in v6-shell.js): seats whose names share the segment before the first
+   * `-` form a fleet when there are at least two of them, named by their
+   * longest common dash prefix (`TC-Lane` for `TC-Lane-PM`, `TC-Lane-A`,
+   * `TC-Lane-PRR-A`). A name nobody shares a head with belongs to no fleet.
+   * @param {Array<{name: string}>} seats
+   * @returns {Map<string, string>} seat name → fleet name
+   */
+  function fleetOf(seats) {
+    const byHead = new Map();
+    for (const s of seats) {
+      const name = String(s.name);
+      const head = name.includes('-') ? name.split('-')[0] : null;
+      if (!head) continue;
+      if (!byHead.has(head)) byHead.set(head, []);
+      byHead.get(head).push(name);
+    }
+    const out = new Map();
+    for (const names of byHead.values()) {
+      if (names.length < 2) continue;
+      const prefix = commonDashPrefix(names) || names[0].split('-')[0];
+      for (const name of names) out.set(name, prefix);
+    }
+    return out;
+  }
+
+  /**
+   * Every seat's roles, from the records the panel already holds: the active
+   * reviewer grant (prr-a / prr-b) and the active coordinator role.
+   * @returns {Map<string, {reviewer: (string|null), coordinator: (string|null)}>}
+   */
+  function rolesBySeat() {
+    const map = new Map();
+    const at = (id) => {
+      const key = String(id);
+      if (!map.has(key)) map.set(key, { reviewer: null, coordinator: null });
+      return map.get(key);
+    };
+    for (const g of state.reviewerRoles.grants || []) {
+      if (g && g.projectId != null && (g.status === undefined || g.status === 'active') && !g.revokedAt) at(g.projectId).reviewer = g.role || null;
+    }
+    const r = state.reviewerRoles.readiness || {};
+    if (r.prrA && r.prrA.projectId != null) at(r.prrA.projectId).reviewer = 'prr-a';
+    if (r.prrB && r.prrB.projectId != null) at(r.prrB.projectId).reviewer = 'prr-b';
+    for (const c of state.coordinatorRoles || []) {
+      if (c && c.projectId != null && c.status === 'active') at(c.projectId).coordinator = c.role || null;
+    }
+    return map;
+  }
+
+  /**
+   * The dropdown entries for one form, from the live seat list (#4036): one
+   * per seat that is not archived, grouped by fleet, named exactly as the
+   * database names it, with its roles beside it and the seats a write would
+   * be refused for disabled with the reason.
+   * - `role`: a seat with an active Architect coordinator role, or one that
+   *   holds the OTHER PRR role, cannot be granted (RELEASE_REVIEWER_ROLE_EXCLUSIVE /
+   *   _CONFLICT); the seat that already holds the chosen role is marked.
+   * - `approver`: a PRR reviewer or an Architect cannot approve its own gate.
+   * @param {'role'|'approver'} kind
+   * @param {string} [role] - For `role`: the role being granted
+   * @returns {Array<{value: string, label: string, group: (string|null), disabled: boolean, title: string}>}
+   */
+  function seatOptions(kind, role) {
+    const seats = (state.seats || []).filter((p) => p && p.id != null && p.name && !p.archived);
+    const fleets = fleetOf(seats);
+    const roles = rolesBySeat();
+    const out = seats.map((s) => {
+      const held = roles.get(String(s.id)) || { reviewer: null, coordinator: null };
+      const fleet = fleets.get(String(s.name)) || null;
+      const tags = [];
+      let disabled = false;
+      let why = '';
+      if (held.coordinator) tags.push(held.coordinator === 'architect' ? 'Architect' : held.coordinator === 'pm' ? 'PM' : held.coordinator);
+      if (held.reviewer) tags.push(held.reviewer.toUpperCase());
+      if (kind === 'role') {
+        if (held.coordinator === 'architect') { disabled = true; why = 'an Architect may not also be a PRR reviewer'; }
+        else if (held.reviewer && role && held.reviewer !== role) { disabled = true; why = `holds ${held.reviewer}; revoke it first`; }
+        else if (held.reviewer && role && held.reviewer === role) { why = `already holds ${role}`; }
+      } else if (kind === 'approver') {
+        if (held.coordinator === 'architect') { disabled = true; why = 'an Architect may not approve its own gate'; }
+        else if (held.reviewer) { disabled = true; why = `a ${held.reviewer.toUpperCase()} reviewer may not approve its own gate`; }
+      }
+      const suffix = tags.length ? ` (${tags.join(', ')}${disabled ? ' — ineligible' : ''})` : '';
+      return {
+        value: String(s.id),
+        label: `${s.name}${suffix}`,
+        group: fleet ? `${fleet} Fleet` : null,
+        disabled,
+        title: [fleet ? `Fleet ${fleet}` : 'No fleet', `seat ${s.name}`, why].filter(Boolean).join(' · ')
+      };
+    });
+    // Fleets first (ICU collation would put the no-fleet marker before letters), then by fleet, then by seat.
+    out.sort((a, b) => ((a.group ? 0 : 1) - (b.group ? 0 : 1)) || (a.group || '').localeCompare(b.group || '') || a.label.localeCompare(b.label));
+    return out;
+  }
+
+  /**
+   * Empty a node, on a real DOM or a double without removeChild.
+   * @param {object} node
+   * @returns {void}
+   */
+  function clearChildren(node) {
+    while (node.firstChild && typeof node.removeChild === 'function') node.removeChild(node.firstChild);
+    if (Array.isArray(node.childNodes) && node.childNodes.length) node.childNodes.length = 0;
+  }
+
+  /**
+   * Rebuild a dropdown's options in place, keeping the Operator's selection
+   * when that seat is still offered and still eligible. The `<select>` node
+   * itself is never replaced, so focus and the selection survive a refresh.
+   * @param {HTMLSelectElement} select
+   * @param {Array<{value: string, label: string, group: (string|null), disabled: boolean, title: string}>} options
+   * @param {string} placeholder
+   * @returns {void}
+   */
+  function fillSelect(select, options, placeholder) {
+    if (!select) return;
+    const previous = select.value || '';
+    const doc = select.ownerDocument || document;
+    clearChildren(select);
+    const first = doc.createElement('option');
+    first.value = '';
+    first.textContent = options.length ? placeholder : (state.seatsError || 'No seats to choose from');
+    select.appendChild(first);
+    const groups = new Map();
+    for (const o of options) {
+      let parent = select;
+      if (o.group) {
+        if (!groups.has(o.group)) {
+          const og = doc.createElement('optgroup');
+          og.label = o.group;
+          og.setAttribute('label', o.group);
+          select.appendChild(og);
+          groups.set(o.group, og);
+        }
+        parent = groups.get(o.group);
+      }
+      const opt = doc.createElement('option');
+      opt.value = o.value;
+      opt.textContent = o.label;
+      opt.title = o.title;
+      opt.setAttribute('title', o.title);
+      if (o.disabled) { opt.disabled = true; opt.setAttribute('disabled', ''); }
+      parent.appendChild(opt);
+    }
+    const keep = options.find((o) => o.value === previous && !o.disabled);
+    select.value = keep ? previous : '';
+  }
+
+  // ── Read-only containers ────────────────────────────────────────────────
+
+  function policyStatusHtml() {
     const p = state.policy || {};
     const base = state.trustedBase && state.trustedBase.version
       ? `<code>${esc(state.trustedBase.version)}</code> (root version.json)`
       : `<span class="rl-badge off">unavailable${state.trustedBase && state.trustedBase.error ? `: ${esc(state.trustedBase.error)}` : ''}</span>`;
     return `
-      <div class="rl-card" data-rl="policy">
         <div class="rl-row">
-          <strong>Rule #292 policy gate</strong>
+          <strong>${esc(RULE_LABEL)} policy gate</strong>
           <span class="rl-badge ${state.active ? 'on' : 'off'}">${state.active ? 'ENABLED' : 'DISABLED (fail-closed)'}</span>
           <span>Trusted base: ${base}</span>
         </div>
@@ -209,15 +416,7 @@
           <span>Ratified digest: <code>${esc(p.ratifiedRuleDigest || '—')}</code></span>
           <span>Receipt: ${esc(p.ratificationReceipt || '—')}</span>
           <span>Enabled by: ${esc(p.enabledBy || '—')}${p.enabledAt ? ` at ${esc(p.enabledAt)}` : ''}</span>
-        </div>
-        ${readinessHtml()}
-        <div class="rl-row">
-          <label>Ratified Rule #292 digest (hex)<input type="text" id="rlPolicyDigest" placeholder="sha256 of the ratified amendment" autocomplete="off"></label>
-          <label>Ratification receipt (optional)<input type="text" id="rlPolicyReceipt" placeholder="where the Operator recorded ratification" autocomplete="off"></label>
-          <button type="button" class="btn btn-primary" data-action="policy-enable">Enable policy</button>
-          <button type="button" class="btn" data-action="policy-disable" ${state.policy && state.policy.policyEnabled ? '' : 'disabled'}>Disable policy</button>
-        </div>
-      </div>`;
+        </div>`;
   }
 
   /**
@@ -238,54 +437,26 @@
   }
 
   /**
-   * The reviewer-role grants card (#3848): who holds PRR-A and PRR-B by the
-   * Operator's grant, a grant form, and a 1-click revoke per holder. A project
-   * name never confers a role; only these grants and an architect coordinator
-   * role do, and never both on one project.
+   * The reviewer-role table (#3848): which seat holds PRR-A and PRR-B by the
+   * Operator's grant, and a 1-click revoke per holder. A seat's name never
+   * confers a role; only these grants and an Architect coordinator role do,
+   * and never both on one seat.
    * @returns {string}
    */
-  function reviewerRolesHtml() {
+  function rolesTableHtml() {
     const r = state.reviewerRoles.readiness || {};
     const row = (role, g) => `
       <tr data-reviewer-role="${esc(role)}">
         <td><code>${esc(role)}</code></td>
         <td>${g ? esc(g.projectName || g.projectId) : '<span class="rl-badge off">ungranted</span>'}</td>
         <td>${g ? `${esc(g.createdByActor || g.createdBy)} at ${esc(g.createdAt)}${g.note ? ` — ${esc(g.note)}` : ''}` : '—'}</td>
-        <td>${g ? `<button type="button" class="btn" data-action="role-revoke" data-project-id="${esc(g.projectId)}" data-role="${esc(role)}">Revoke ${esc(role)}</button>` : ''}</td>
+        <td>${g ? `<button type="button" class="btn" data-action="role-revoke" data-project-id="${esc(g.projectId)}" data-role="${esc(role)}"${state.pending ? ' disabled' : ''}>${state.pending === `role-revoke:${g.projectId}` ? 'Revoking…' : `Revoke ${esc(role)}`}</button>` : ''}</td>
       </tr>`;
     return `
-      <div class="rl-card" data-rl="reviewer-roles">
-        <div class="rl-row"><strong>Release reviewer roles</strong> <span style="font-size:12px;">(#3848 — Operator grants only; a project name never confers a role; never on an Architect project)</span></div>
         <div class="rl-table-wrap"><table aria-label="Release reviewer roles">
-          <thead><tr><th>Role</th><th>Holder</th><th>Granted</th><th></th></tr></thead>
+          <thead><tr><th>Role</th><th>Seat (lane)</th><th>Granted</th><th></th></tr></thead>
           <tbody>${row('prr-a', r.prrA)}${row('prr-b', r.prrB)}</tbody>
-        </table></div>
-        <div class="rl-row">
-          <label>Project name<input type="text" id="rlRoleProject" placeholder="e.g. TC-Lane-PRR-A" autocomplete="off"></label>
-          <label>Role<select id="rlRoleKind"><option value="prr-a">prr-a</option><option value="prr-b">prr-b</option></select></label>
-          <label>Note (optional)<input type="text" id="rlRoleNote" placeholder="why this project reviews" autocomplete="off"></label>
-          <button type="button" class="btn btn-primary" data-action="role-grant">Grant role</button>
-        </div>
-      </div>`;
-  }
-
-  /**
-   * The mint form's markup.
-   * @returns {string}
-   */
-  function mintHtml() {
-    return `
-      <div class="rl-card" data-rl="mint">
-        <div class="rl-row"><strong>Mint a Release Lease</strong> <span style="font-size:12px;">(Operator only; forward patches of the trusted base, same major and minor)</span></div>
-        <div class="rl-row">
-          <label>Approver project name<input type="text" id="rlMintApprover" placeholder="e.g. TangleClaw-ProjectManager" autocomplete="off"></label>
-          <label>Allowed versions (comma-separated, vX.Y.Z)<input type="text" id="rlMintVersions" placeholder="v6.8.21, v6.8.22" autocomplete="off"></label>
-          <label>Max uses<input type="number" id="rlMintUses" min="1" max="100" value="1"></label>
-          <label>TTL (hours)<input type="number" id="rlMintTtl" min="1" max="720" value="24"></label>
-          <label>Note (optional)<input type="text" id="rlMintNote" placeholder="why this lease exists" autocomplete="off"></label>
-          <button type="button" class="btn btn-primary" data-action="mint" ${state.active ? '' : 'disabled'}>Mint lease</button>
-        </div>
-      </div>`;
+        </table></div>`;
   }
 
   /**
@@ -296,7 +467,7 @@
   function auditHtml(lease) {
     const items = Array.isArray(lease.exercises) ? lease.exercises : [];
     if (items.length === 0) return '<div style="font-size:11px;opacity:.7;">no exercises yet</div>';
-    return `<ul class="rl-audit">${items.map((x) => `<li>${esc(x.recordedAt)} — <code>${esc(x.version)}</code> PR #${esc(x.prNumber)} head <code>${esc(String(x.headSha).slice(0, 12))}</code> tree <code>${esc(String(x.treeSha).slice(0, 12))}</code> by project ${esc(x.callerProjectId)} for decision <code>${esc(x.decisionId)}</code> (receipts ${esc(x.receiptIds.prrA)}, ${esc(x.receiptIds.prrB)}, ${esc(x.receiptIds.architect)})</li>`).join('')}</ul>`;
+    return `<ul class="rl-audit">${items.map((x) => `<li>${esc(x.recordedAt)} — <code>${esc(x.version)}</code> PR #${esc(x.prNumber)} head <code>${esc(String(x.headSha).slice(0, 12))}</code> by ${esc(x.exercisedByActor || x.exercisedBy)}</li>`).join('')}</ul>`;
   }
 
   /**
@@ -313,44 +484,238 @@
         <td>${(l.allowedVersions || []).map((v) => `<code>${esc(v)}</code>`).join(' ')}</td>
         <td>${esc(l.uses)} / ${esc(l.maxUses)} (${esc(l.remainingUses)} left)</td>
         <td data-expires="${esc(l.expiresAt)}">${esc(formatCountdown(l.expiresAt))}</td>
-        <td>${l.state === 'active' ? `<button type="button" class="btn" data-action="revoke" data-lease-id="${esc(l.leaseId)}">Revoke lease</button>` : esc(l.revokedAt ? `revoked ${l.revokedAt}${l.revokeReason ? ` — ${l.revokeReason}` : ''}` : '—')}</td>
+        <td>${l.state === 'active' ? `<button type="button" class="btn" data-action="revoke" data-lease-id="${esc(l.leaseId)}"${state.pending ? ' disabled' : ''}>${state.pending === `revoke:${l.leaseId}` ? 'Revoking…' : 'Revoke lease'}</button>` : esc(l.revokedAt ? `revoked ${l.revokedAt}` : '')}</td>
       </tr>
       <tr><td colspan="7">${auditHtml(l)}</td></tr>`).join('');
     return `
       <div class="rl-table-wrap"><table aria-label="Release leases">
-        <thead><tr><th>Lease</th><th>Approver</th><th>Base</th><th>Allowed versions</th><th>Uses</th><th>Expiry (UTC)</th><th></th></tr></thead>
+        <thead><tr><th>Lease</th><th>Approver seat</th><th>Base</th><th>Allowed versions</th><th>Uses</th><th>Expiry (UTC)</th><th></th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>`;
   }
 
+  // ── The skeleton: built once, forms included ────────────────────────────
+
   /**
-   * Redraw the whole panel from `state`.
+   * Make an element with attributes, text and children.
+   * @param {Document} doc
+   * @param {string} tag
+   * @param {object} [attrs] - Attributes; `text` sets textContent, `className` the class.
+   * @param {Array<Node>} [children]
+   * @returns {HTMLElement}
+   */
+  function make(doc, tag, attrs, children) {
+    const node = doc.createElement(tag);
+    const a = attrs || {};
+    for (const [key, value] of Object.entries(a)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === 'text') node.textContent = String(value);
+      else if (key === 'className') node.className = String(value);
+      else if (key === 'html') node.innerHTML = String(value);
+      else {
+        node.setAttribute(key, value === true ? '' : String(value));
+        if (key === 'id' || key === 'type' || key === 'value' || key === 'placeholder' || key === 'min' || key === 'max' || key === 'title') {
+          try { node[key] = value === true ? '' : String(value); } catch { /* read-only on some doubles */ }
+        }
+      }
+    }
+    for (const child of children || []) if (child) node.appendChild(child);
+    return node;
+  }
+
+  /**
+   * A labelled control in a form row.
+   * @param {Document} doc
+   * @param {string} text
+   * @param {HTMLElement} control
+   * @returns {HTMLElement}
+   */
+  function labelled(doc, text, control) {
+    return make(doc, 'label', { text }, [control]);
+  }
+
+  /**
+   * Build the panel's structure once: headings, the read-only containers, and
+   * the three forms. Nothing here is rebuilt by a refresh.
+   * @param {HTMLElement} panel
+   * @returns {void}
+   */
+  function buildSkeleton(panel) {
+    const doc = panel.ownerDocument || document;
+    ui.refreshBtn = make(doc, 'button', { type: 'button', className: 'btn', 'data-action': 'refresh', text: 'Refresh' });
+    ui.title = make(doc, 'h3', {}, [
+      make(doc, 'span', { text: 'Release Leases ' }),
+      make(doc, 'span', { style: 'font-weight:normal;font-size:12px;', text: '(#3831 — Operator-minted, scoped, fail-closed)' }),
+      ui.refreshBtn
+    ]);
+    ui.notice = make(doc, 'div', { className: 'rl-notice', role: 'status', 'aria-live': 'polite', 'data-rl': 'notice' });
+
+    // Policy card: status + readiness (repainted), then the enable/disable form.
+    ui.policyStatus = make(doc, 'div', { 'data-rl': 'policy-status' });
+    ui.readiness = make(doc, 'div', { 'data-rl': 'readiness-wrap' });
+    ui.policyDigest = make(doc, 'input', { type: 'text', id: 'rlPolicyDigest', placeholder: 'sha256 of the ratified amendment', autocomplete: 'off' });
+    ui.policyReceipt = make(doc, 'input', { type: 'text', id: 'rlPolicyReceipt', placeholder: 'where the Operator recorded ratification', autocomplete: 'off' });
+    ui.policyEnable = make(doc, 'button', { type: 'button', className: 'btn btn-primary', 'data-action': 'policy-enable', text: 'Enable policy' });
+    ui.policyDisable = make(doc, 'button', { type: 'button', className: 'btn', 'data-action': 'policy-disable', text: 'Disable policy' });
+    ui.policyCard = make(doc, 'div', { className: 'rl-card', 'data-rl': 'policy' }, [
+      ui.policyStatus,
+      ui.readiness,
+      make(doc, 'div', { className: 'rl-row' }, [
+        labelled(doc, `Ratified ${RULE_LABEL} digest (hex)`, ui.policyDigest),
+        labelled(doc, 'Ratification receipt (optional)', ui.policyReceipt),
+        ui.policyEnable,
+        ui.policyDisable
+      ])
+    ]);
+
+    // Reviewer roles card: the table (repainted), then the grant form.
+    ui.rolesTable = make(doc, 'div', { 'data-rl': 'roles-table' });
+    ui.roleSeat = make(doc, 'select', { id: 'rlRoleProject', 'aria-label': 'Seat (lane) to grant the role to' });
+    ui.roleKind = make(doc, 'select', { id: 'rlRoleKind' }, [
+      make(doc, 'option', { value: 'prr-a', text: 'prr-a' }),
+      make(doc, 'option', { value: 'prr-b', text: 'prr-b' })
+    ]);
+    ui.roleNote = make(doc, 'input', { type: 'text', id: 'rlRoleNote', placeholder: 'why this seat reviews', autocomplete: 'off' });
+    ui.roleGrant = make(doc, 'button', { type: 'button', className: 'btn btn-primary', 'data-action': 'role-grant', text: 'Grant role' });
+    ui.rolesHint = make(doc, 'div', { className: 'rl-hint', 'data-rl': 'roles-hint' });
+    ui.rolesCard = make(doc, 'div', { className: 'rl-card', 'data-rl': 'reviewer-roles' }, [
+      make(doc, 'div', { className: 'rl-row' }, [
+        make(doc, 'strong', { text: 'Release reviewer roles' }),
+        make(doc, 'span', { style: 'font-size:12px;', text: '(#3848 — Operator grants only; a seat\'s name never confers a role; never on an Architect; one role per seat)' })
+      ]),
+      ui.rolesTable,
+      make(doc, 'div', { className: 'rl-row' }, [
+        labelled(doc, 'Seat (lane)', ui.roleSeat),
+        labelled(doc, 'Role', ui.roleKind),
+        labelled(doc, 'Note (optional)', ui.roleNote),
+        ui.roleGrant
+      ]),
+      ui.rolesHint
+    ]);
+
+    // Mint card: the form only.
+    ui.mintApprover = make(doc, 'select', { id: 'rlMintApprover', 'aria-label': 'Approver seat (lane)' });
+    ui.mintVersions = make(doc, 'input', { type: 'text', id: 'rlMintVersions', placeholder: 'v6.8.21, v6.8.22', autocomplete: 'off' });
+    ui.mintUses = make(doc, 'input', { type: 'number', id: 'rlMintUses', min: '1', max: '100', value: '1' });
+    ui.mintTtl = make(doc, 'input', { type: 'number', id: 'rlMintTtl', min: '1', max: '720', value: '24' });
+    ui.mintNote = make(doc, 'input', { type: 'text', id: 'rlMintNote', placeholder: 'why this lease exists', autocomplete: 'off' });
+    ui.mintBtn = make(doc, 'button', { type: 'button', className: 'btn btn-primary', 'data-action': 'mint', text: 'Mint lease' });
+    ui.mintHint = make(doc, 'div', { className: 'rl-hint', 'data-rl': 'mint-hint' });
+    ui.mintCard = make(doc, 'div', { className: 'rl-card', 'data-rl': 'mint' }, [
+      make(doc, 'div', { className: 'rl-row' }, [
+        make(doc, 'strong', { text: 'Mint a Release Lease' }),
+        make(doc, 'span', { style: 'font-size:12px;', text: '(Operator only; forward patches of the trusted base, same major and minor)' })
+      ]),
+      make(doc, 'div', { className: 'rl-row' }, [
+        labelled(doc, 'Approver seat (lane)', ui.mintApprover),
+        labelled(doc, 'Allowed versions (comma-separated, vX.Y.Z)', ui.mintVersions),
+        labelled(doc, 'Max uses', ui.mintUses),
+        labelled(doc, 'TTL (hours)', ui.mintTtl),
+        labelled(doc, 'Note (optional)', ui.mintNote),
+        ui.mintBtn
+      ]),
+      ui.mintHint
+    ]);
+
+    ui.leases = make(doc, 'div', { 'data-rl': 'leases' });
+
+    for (const node of [ui.title, ui.notice, ui.policyCard, ui.rolesCard, ui.mintCard, ui.leases]) panel.appendChild(node);
+    ui.built = true;
+    ui.roleKind.addEventListener('change', () => paintDropdowns());
+  }
+
+  /**
+   * The form controls a write disables while it is in flight.
+   * @returns {HTMLElement[]}
+   */
+  function formControls() {
+    return [ui.policyDigest, ui.policyReceipt, ui.policyEnable, ui.policyDisable, ui.roleSeat, ui.roleKind, ui.roleNote, ui.roleGrant,
+      ui.mintApprover, ui.mintVersions, ui.mintUses, ui.mintTtl, ui.mintNote, ui.mintBtn].filter(Boolean);
+  }
+
+  /**
+   * Set or clear `disabled` on a control, without touching it when unchanged.
+   * @param {HTMLElement} node
+   * @param {boolean} disabled
+   * @returns {void}
+   */
+  function setDisabled(node, disabled) {
+    if (!node || Boolean(node.disabled) === disabled) return;
+    node.disabled = disabled;
+    if (disabled) node.setAttribute('disabled', '');
+    else if (typeof node.removeAttribute === 'function') node.removeAttribute('disabled');
+  }
+
+  /**
+   * Repaint the two seat dropdowns from the live seat list, keeping selections.
+   * @returns {void}
+   */
+  function paintDropdowns() {
+    if (!ui.built) return;
+    fillSelect(ui.roleSeat, seatOptions('role', ui.roleKind.value || 'prr-a'), 'Choose a seat…');
+    fillSelect(ui.mintApprover, seatOptions('approver'), 'Choose the approver seat…');
+    const n = seatOptions('approver').length;
+    ui.rolesHint.textContent = state.seatsError || (n ? 'Seats come from the live project list, grouped by fleet; a seat the server would refuse is greyed with the reason.' : '');
+    ui.mintHint.textContent = state.seatsError || (n ? 'A PRR reviewer or an Architect cannot approve its own gate; those seats are greyed.' : '');
+  }
+
+  /**
+   * Bring the read-only parts of the panel in step with `state`. The forms
+   * are left exactly as the Operator has them.
+   * @returns {void}
+   */
+  function paint() {
+    if (!ui.built) return;
+    ui.refreshBtn.textContent = state.loading ? 'Loading…' : 'Refresh';
+    setDisabled(ui.refreshBtn, Boolean(state.loading || state.pending));
+    ui.notice.className = `rl-notice${state.error ? ' error' : state.notice ? ' ok' : ''}`;
+    ui.notice.setAttribute('role', state.error ? 'alert' : 'status');
+    ui.notice.textContent = state.error || state.notice || '';
+    ui.policyStatus.innerHTML = policyStatusHtml();
+    ui.readiness.innerHTML = readinessHtml();
+    ui.rolesTable.innerHTML = rolesTableHtml();
+    ui.leases.innerHTML = leasesHtml();
+    paintDropdowns();
+    const busy = Boolean(state.pending);
+    for (const node of formControls()) setDisabled(node, busy);
+    if (!busy) {
+      setDisabled(ui.policyDisable, !(state.policy && state.policy.policyEnabled));
+      setDisabled(ui.mintBtn, !state.active);
+    }
+    const labels = {
+      'policy-enable': [ui.policyEnable, 'Enable policy', 'Applying…'],
+      'policy-disable': [ui.policyDisable, 'Disable policy', 'Applying…'],
+      'role-grant': [ui.roleGrant, 'Grant role', 'Granting…'],
+      mint: [ui.mintBtn, 'Mint lease', 'Minting…']
+    };
+    for (const [action, [node, idle, working]] of Object.entries(labels)) {
+      const active = state.pending === action;
+      node.textContent = active ? working : idle;
+      node.className = node.className.replace(/\s*\bis-busy\b/, '') + (active ? ' is-busy' : '');
+      if (active) node.setAttribute('aria-busy', 'true');
+      else if (typeof node.removeAttribute === 'function') node.removeAttribute('aria-busy');
+    }
+  }
+
+  /**
+   * Redraw the whole panel from `state`: build the skeleton the first time,
+   * repaint the read-only parts every time.
    * @returns {void}
    */
   function render() {
     const panel = document.getElementById(PANEL_ID);
     if (!panel) return;
-    const notice = state.error
-      ? `<div class="rl-notice error" role="alert">${esc(state.error)}</div>`
-      : state.notice ? `<div class="rl-notice ok" role="status">${esc(state.notice)}</div>` : '';
-    panel.innerHTML = `
-      <h3>Release Leases <span style="font-weight:normal;font-size:12px;">(#3831 — Operator-minted, scoped, fail-closed)</span>
-        <button type="button" class="btn" data-action="refresh" ${state.loading ? 'disabled' : ''}>${state.loading ? 'Loading…' : 'Refresh'}</button>
-      </h3>
-      ${notice}
-      ${policyHtml()}
-      ${reviewerRolesHtml()}
-      ${mintHtml()}
-      ${leasesHtml()}`;
+    if (!ui.built) buildSkeleton(panel);
+    paint();
   }
 
   /**
-   * Update only the countdown cells, once a second while the panel is open.
+   * Every second: the expiry countdowns, in place.
    * @returns {void}
    */
   function tick() {
     const panel = document.getElementById(PANEL_ID);
-    if (!panel) return;
+    if (!panel || typeof panel.querySelectorAll !== 'function') return;
     const now = Date.now();
     panel.querySelectorAll('[data-expires]').forEach((cell) => {
       cell.textContent = formatCountdown(cell.getAttribute('data-expires'), now);
@@ -358,24 +723,46 @@
   }
 
   /**
-   * Read a text input's trimmed value by id, or ''.
-   * @param {string} id
+   * A control's trimmed value.
+   * @param {HTMLElement} node
    * @returns {string}
    */
-  function val(id) {
-    const el = document.getElementById(id);
-    return el && typeof el.value === 'string' ? el.value.trim() : '';
+  function val(node) {
+    return node && typeof node.value === 'string' ? node.value.trim() : '';
   }
 
   /**
-   * Run one Operator write and report its outcome, then refresh.
+   * Clear one form after its write succeeded — the only time a form is cleared.
+   * @param {string} action
+   * @returns {void}
+   */
+  function clearForm(action) {
+    const fields = {
+      'policy-enable': [ui.policyDigest, ui.policyReceipt],
+      'role-grant': [ui.roleSeat, ui.roleNote],
+      mint: [ui.mintApprover, ui.mintVersions, ui.mintNote]
+    }[action] || [];
+    for (const node of fields) if (node) node.value = '';
+  }
+
+  /**
+   * One Operator write: the pressed control shows it is in flight and every
+   * form control is disabled until the answer; success clears that form,
+   * says so inline and in a toast, and re-reads the panel; a refusal shows
+   * the server's words inline and in a toast and leaves the form as typed.
+   * @param {string} action - The `data-action` (plus `:id` for a per-row revoke)
    * @param {string} url
    * @param {string} method
    * @param {object} body
-   * @param {string} doneText - What to say on success
+   * @param {string} doneText
    * @returns {Promise<void>}
    */
-  async function write(url, method, body, doneText) {
+  async function write(action, url, method, body, doneText) {
+    if (state.pending) return;
+    state.pending = action;
+    state.error = null;
+    state.notice = null;
+    paint();
     let notice = null;
     let error = null;
     try {
@@ -385,74 +772,100 @@
     } catch (err) {
       error = err && err.message ? err.message : String(err);
     }
+    if (!error) clearForm(action.split(':')[0]);
+    state.pending = null;
     // Re-read first, then say what the write did: a refresh that fails has
     // its own words, and must not erase what the server said about the write.
     await refresh();
     if (error) state.error = error;
     state.notice = error ? null : notice;
-    render();
+    paint();
+    if (error) toast(error, 'warn');
+    else toast(notice, 'ok');
   }
 
   /**
-   * Handle a click on one of the panel's controls.
-   * @param {MouseEvent} event
+   * The nearest ancestor-or-self carrying `data-action`.
+   * @param {object} target
+   * @returns {object|null}
+   */
+  function actionButton(target) {
+    let cur = target;
+    while (cur) {
+      if (typeof cur.getAttribute === 'function' && cur.getAttribute('data-action')) return cur;
+      cur = cur.parentNode || null;
+    }
+    return null;
+  }
+
+  /**
+   * Say, inline and in a toast, why a form was not sent.
+   * @param {string} text
    * @returns {void}
    */
+  function refuseLocally(text) {
+    state.error = text;
+    state.notice = null;
+    paint();
+    toast(text, 'warn');
+  }
+
   function onClick(event) {
-    const button = event.target && event.target.closest ? event.target.closest('[data-action]') : null;
-    if (!button) return;
+    const button = actionButton(event && event.target);
+    if (!button || button.disabled) return;
     const action = button.getAttribute('data-action');
     if (action === 'refresh') { refresh(); return; }
     if (action === 'policy-enable') {
-      write(ROUTES.policy, 'PUT', { enabled: true, ratifiedRuleDigest: val('rlPolicyDigest'), ratificationReceipt: val('rlPolicyReceipt') || undefined },
+      write('policy-enable', ROUTES.policy, 'PUT', { enabled: true, ratifiedRuleDigest: val(ui.policyDigest), ratificationReceipt: val(ui.policyReceipt) || undefined },
         'Release-lease policy enabled against the ratified digest.');
       return;
     }
     if (action === 'policy-disable') {
-      write(ROUTES.policy, 'PUT', { enabled: false }, 'Release-lease policy disabled. No lease may be minted or exercised.');
+      write('policy-disable', ROUTES.policy, 'PUT', { enabled: false }, 'Release-lease policy disabled. No lease may be minted or exercised.');
       return;
     }
     if (action === 'mint') {
-      const versions = val('rlMintVersions').split(',').map((v) => v.trim()).filter(Boolean);
-      const hours = Number(val('rlMintTtl'));
-      write(ROUTES.leases, 'POST', {
-        approverProjectName: val('rlMintApprover'),
+      const approverProjectId = Number(val(ui.mintApprover));
+      if (!Number.isInteger(approverProjectId) || approverProjectId <= 0) { refuseLocally('Choose the approver seat (lane) first.'); return; }
+      const versions = val(ui.mintVersions).split(',').map((v) => v.trim()).filter(Boolean);
+      const hours = Number(val(ui.mintTtl));
+      const approver = (state.seats || []).find((s) => String(s.id) === String(approverProjectId));
+      write('mint', ROUTES.leases, 'POST', {
+        approverProjectId,
         allowedVersions: versions,
-        maxUses: Number(val('rlMintUses')) || 1,
+        maxUses: Number(val(ui.mintUses)) || 1,
         ttlMs: Number.isFinite(hours) && hours > 0 ? hours * 3600 * 1000 : undefined,
-        note: val('rlMintNote') || undefined
-      }, 'Release lease minted.');
+        note: val(ui.mintNote) || undefined
+      }, `Release lease minted for ${approver ? approver.name : `seat ${approverProjectId}`}.`);
       return;
     }
     if (action === 'revoke') {
       const leaseId = button.getAttribute('data-lease-id');
-      write(ROUTES.revoke(leaseId), 'POST', { reason: 'revoked from the dashboard' }, `Lease ${leaseId} revoked.`);
+      write(`revoke:${leaseId}`, ROUTES.revoke(leaseId), 'POST', { reason: 'revoked from the dashboard' }, `Lease ${leaseId} revoked.`);
       return;
     }
     if (action === 'role-grant') {
-      const role = val('rlRoleKind') || 'prr-a';
-      write(ROUTES.reviewerRoles, 'POST', { projectName: val('rlRoleProject'), role, note: val('rlRoleNote') || undefined },
-        `Reviewer role ${role} granted.`);
+      const role = val(ui.roleKind) || 'prr-a';
+      const projectId = Number(val(ui.roleSeat));
+      if (!Number.isInteger(projectId) || projectId <= 0) { refuseLocally('Choose the seat (lane) to grant the role to.'); return; }
+      const seat = (state.seats || []).find((s) => String(s.id) === String(projectId));
+      write('role-grant', ROUTES.reviewerRoles, 'POST', { projectId, role, note: val(ui.roleNote) || undefined },
+        `Reviewer role ${role} granted to ${seat ? seat.name : `seat ${projectId}`}.`);
       return;
     }
     if (action === 'role-revoke') {
       const projectId = button.getAttribute('data-project-id');
       const role = button.getAttribute('data-role');
-      write(ROUTES.revokeReviewer(projectId), 'POST', { reason: 'revoked from the dashboard' }, `Reviewer role ${role} revoked.`);
+      write(`role-revoke:${projectId}`, ROUTES.revokeReviewer(projectId), 'POST', { reason: 'revoked from the dashboard' }, `Reviewer role ${role} revoked.`);
     }
   }
 
-  /**
-   * Open or close the panel, starting and stopping its timers with it.
-   * @param {boolean} open
-   * @returns {void}
-   */
   function setOpen(open) {
     const panel = document.getElementById(PANEL_ID);
     const toggle = document.getElementById(TOGGLE_ID);
     if (!panel || !toggle) return;
     state.open = open;
-    panel.classList.toggle('open', open);
+    panel.classList[open ? 'add' : 'remove']('open');
     toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (state.refreshTimer) { clearInterval(state.refreshTimer); state.refreshTimer = null; }
     if (state.tickTimer) { clearInterval(state.tickTimer); state.tickTimer = null; }
@@ -464,10 +877,19 @@
   }
 
   /**
-   * Mount the toggle and the panel beside the Recovery ones. A no-op where
-   * either anchor is missing or the panel already exists.
-   * @returns {boolean} Whether the panel was mounted by this call
+   * Put `node` right after `anchor`, on a real DOM or a double.
+   * @param {HTMLElement} anchor
+   * @param {HTMLElement} node
+   * @returns {void}
    */
+  function placeAfter(anchor, node) {
+    if (typeof anchor.insertAdjacentElement === 'function') { anchor.insertAdjacentElement('afterend', node); return; }
+    const parent = anchor.parentNode;
+    if (!parent) return;
+    if (typeof parent.insertBefore === 'function') parent.insertBefore(node, anchor.nextSibling || null);
+    else parent.appendChild(node);
+  }
+
   function mount() {
     const anchorToggle = document.getElementById(ANCHOR_TOGGLE_ID);
     const anchorPanel = document.getElementById(ANCHOR_PANEL_ID);
@@ -479,22 +901,25 @@
     toggle.id = TOGGLE_ID;
     toggle.setAttribute('aria-expanded', 'false');
     toggle.setAttribute('aria-controls', PANEL_ID);
-    toggle.title = 'Release Leases — Operator-minted scoped leases that let a named project approve a patch release cut (#3831)';
+    toggle.title = 'Release Leases — Operator-minted scoped leases that let a named seat (lane) approve a patch release cut (#3831)';
     toggle.textContent = 'Leases';
-    anchorToggle.insertAdjacentElement('afterend', toggle);
+    placeAfter(anchorToggle, toggle);
     const panel = document.createElement('div');
     panel.id = PANEL_ID;
     panel.className = 'release-leases-panel';
     panel.setAttribute('aria-label', 'Release leases');
-    anchorPanel.insertAdjacentElement('afterend', panel);
+    placeAfter(anchorPanel, panel);
+    if (typeof document._register === 'function') { document._register(toggle); document._register(panel); }
     toggle.addEventListener('click', () => setOpen(!state.open));
     panel.addEventListener('click', onClick);
     render();
     return true;
   }
 
-  /** The small surface a test or another script may drive. */
-  global.tcReleaseLeasesPanel = Object.freeze({ mount, refresh, render, setOpen, formatCountdown, _state: state });
+  global.tcReleaseLeasesPanel = Object.freeze({
+    mount, refresh, render, setOpen, formatCountdown, seatOptions, fleetOf, commonDashPrefix,
+    _state: state, _ui: ui, _onClick: onClick, _paint: paint
+  });
 
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);

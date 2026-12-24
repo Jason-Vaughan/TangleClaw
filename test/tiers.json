@@ -201,6 +201,7 @@
     "test/release-certification-isolation.test.js",
     "test/release-certification-scorecard.test.js",
     "test/release-certification-state-machine.test.js",
+    "test/release-leases-panel.test.js",
     "test/release-readiness.test.js",
     "test/release-workflow.test.js",
     "test/remote-ca-installer.test.js",
