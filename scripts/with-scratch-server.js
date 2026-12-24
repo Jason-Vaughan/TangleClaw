@@ -61,7 +61,7 @@ const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
-const { spawn } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
 const SERVER_ENTRY = path.join(ROOT, 'server.js');
@@ -72,6 +72,17 @@ const READY_TIMEOUT_MS = 15000;
 const READY_POLL_MS = 100;
 /** How long to wait for a graceful SIGTERM exit before escalating to SIGKILL. */
 const SHUTDOWN_GRACE_MS = 3000;
+/** How long one tmux call may take before it is abandoned (#3913, A1). */
+const TMUX_CALL_TIMEOUT_MS = 3000;
+/** The synchronous last-chance `kill-server` on `'exit'` (#3913, A4): no waiting, so shorter. */
+const TMUX_EXIT_KILL_TIMEOUT_MS = 2000;
+/** The socket walk's bounds (#3913, A1): production is `tmux-<uid>/{default,…}` at depth 2. */
+const TMUX_WALK_MAX_DEPTH = 4;
+const TMUX_WALK_MAX_ENTRIES = 256;
+/** How often the teardown polls a pid it is waiting on. */
+const REAP_POLL_MS = 50;
+/** The last wait after SIGKILL before a pid is reported as surviving. */
+const REAP_FINAL_WAIT_MS = 1000;
 
 /**
  * Find a free TCP port by letting the OS assign one, then releasing it.
@@ -159,15 +170,204 @@ function sanitizeEnv(env) {
 }
 
 /**
- * Spawn an isolated TangleClaw server, run `fn` against it, and tear it
- * down — killing the process and removing both temp directories whether
- * `fn` resolves or throws.
+ * The real process and filesystem calls the tmux teardown makes, each
+ * replaceable from `opts.io` for a test (#3913, A5/A6) -- the same pattern as
+ * `freePort(io)` and `waitForReady(io)`.
+ * @param {object} [io]
+ * @returns {{execFile: Function, execFileSync: Function, kill: Function, ps: function(string[]): string,
+ *   readdirSync: Function, lstatSync: Function}}
+ */
+function teardownIo(io = {}) {
+  const sync = io.execFileSync || execFileSync;
+  return {
+    execFile: io.execFile || execFile,
+    execFileSync: sync,
+    kill: io.kill || ((pid, signal) => process.kill(pid, signal)),
+    // `ps(args)` -> stdout, '' when ps fails or the pid is gone.
+    ps: io.ps || ((args) => {
+      try { return String(sync('ps', args, { encoding: 'utf8', timeout: TMUX_CALL_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] })).trim(); } catch { return ''; }
+    }),
+    readdirSync: io.readdirSync || fs.readdirSync,
+    lstatSync: io.lstatSync || fs.lstatSync
+  };
+}
+
+/**
+ * Every unix socket under the harness's own tmux directory (#3913, A1): a
+ * bounded `lstat` walk from `root` that never follows a symbolic link (a
+ * link is skipped even when it points back inside), collects only
+ * `isSocket()` entries, builds every path with `path.join` from the root
+ * (never from a link's target), and stops at {@link TMUX_WALK_MAX_DEPTH}
+ * levels or {@link TMUX_WALK_MAX_ENTRIES} entries. The live fleet's tmux
+ * sockets live elsewhere and can never be reached from here.
+ * @param {string} root - The harness's `tmuxTmpdir`.
+ * @param {{readdirSync: Function, lstatSync: Function}} io
+ * @returns {string[]} Socket paths, in walk order.
+ */
+function discoverScratchTmuxSockets(root, io) {
+  const sockets = [];
+  let seen = 0;
+  const walk = (dir, depth) => {
+    let entries;
+    try { entries = io.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (++seen > TMUX_WALK_MAX_ENTRIES) return;
+      const full = path.join(dir, entry.name);
+      let st;
+      try { st = io.lstatSync(full); } catch { continue; }
+      if (st.isSymbolicLink()) continue;
+      if (st.isSocket()) sockets.push(full);
+      else if (st.isDirectory() && depth < TMUX_WALK_MAX_DEPTH) walk(full, depth + 1);
+    }
+  };
+  walk(root, 1);
+  return sockets;
+}
+
+/**
+ * One bounded tmux call against one socket, by bare name on the inherited
+ * PATH so it goes through the lane's role-guard wrapper (#3913, A2), as an
+ * argv array with `-S <sock>` first and a timeout (A1); never a shell
+ * string, never `-L`, never the caller's `$TMUX`. Never throws: a refused,
+ * failed, timed-out or absent tmux resolves `{ok: false}`.
+ * @param {{execFile: Function}} io
+ * @param {string} sock
+ * @param {string[]} args
+ * @returns {Promise<{ok: boolean, stdout: string}>}
+ */
+function tmuxCall(io, sock, args) {
+  const env = { ...process.env };
+  delete env.TMUX;
+  return new Promise((resolve) => {
+    try {
+      io.execFile('tmux', ['-S', sock, ...args], { timeout: TMUX_CALL_TIMEOUT_MS, env, encoding: 'utf8' }, (err, stdout) => {
+        resolve({ ok: !err, stdout: String(stdout || '') });
+      });
+    } catch {
+      resolve({ ok: false, stdout: '' });
+    }
+  });
+}
+
+/** @returns {boolean} Whether `pid` is alive, by signal 0 through the seam. */
+function alive(io, pid) {
+  try { io.kill(pid, 0); return true; } catch { return false; }
+}
+
+/** @returns {Promise<void>} */
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Wait until none of `pids` is alive, or `graceMs` has passed.
+ * @param {object} io
+ * @param {number[]} pids
+ * @param {number} graceMs
+ * @returns {Promise<number[]>} The pids still alive.
+ */
+async function waitForExit(io, pids, graceMs) {
+  const deadline = Date.now() + graceMs;
+  let left = pids.filter((pid) => alive(io, pid));
+  while (left.length && Date.now() < deadline) {
+    await sleep(REAP_POLL_MS);
+    left = left.filter((pid) => alive(io, pid));
+  }
+  return left;
+}
+
+/**
+ * Stop the scratch tmux server(s) and every process in their panes
+ * (#3913). `tmux` daemonises into its own session when it starts, so the
+ * scratch server's own process-group kill never reached it; once its socket
+ * directory was removed, nothing could, and a `claude` started from a
+ * scratch Admin Fleet page ran on for hours.
  *
- * @param {function({baseUrl: string, homeDir: string, projectsDir: string}): Promise<any>} fn
- * @param {{readyTimeoutMs?: number, env?: object}} [opts]
+ * Order (Architect A6822-LA-WAVE6 A3): one bounded `list-panes -a` per
+ * socket collects the server pid and each pane pid with its start time
+ * (`ps -o lstart=`) -> `kill-server` through the role-guard wrapper (a
+ * refusal is not an error, A2) -> wait up to the grace for them to exit ->
+ * for each survivor, re-confirm it is alive AND its start time is unchanged
+ * (a changed start time means the pid was reused: skipped, never signalled)
+ * -> SIGTERM to its process group (`-pid`) when `ps -o pgid=` says the pid
+ * leads one (tmux gives each pane its own session, so that reaches a
+ * `sh -c` child's descendants), else to the pid -> wait -> re-confirm ->
+ * SIGKILL the same way -> a final short wait. A pid at or below 1, this
+ * process, the scratch server child and this process's own group leader
+ * are never candidates. No socket under the directory means tmux is never
+ * invoked at all. POSIX only. Silent on the clean path; one stderr line
+ * when a pid survived SIGKILL or was skipped.
+ * @param {{tmuxTmpdir: string, tmuxTmpdirReal?: string, childPid: number|undefined, io: object, graceMs: number}} input -
+ *   `tmuxTmpdirReal` is the directory's real path, computed once when it was
+ *   made; the walk starts from the created path and falls back to the real
+ *   one only if the created path cannot be read.
+ * @returns {Promise<{sockets: number, pids: number[], survivors: number[], skipped: number[]}>}
+ */
+async function reapScratchTmux({ tmuxTmpdir, tmuxTmpdirReal, childPid, io, graceMs }) {
+  const result = { sockets: 0, pids: [], survivors: [], skipped: [] };
+  if (process.platform === 'win32') return result;
+  let sockets = discoverScratchTmuxSockets(tmuxTmpdir, io);
+  if (!sockets.length && tmuxTmpdirReal && tmuxTmpdirReal !== tmuxTmpdir) sockets = discoverScratchTmuxSockets(tmuxTmpdirReal, io);
+  result.sockets = sockets.length;
+  if (!sockets.length) return result;
+  const ownPgid = Number.parseInt(io.ps(['-o', 'pgid=', '-p', String(process.pid)]), 10);
+  const never = new Set([process.pid, childPid, ownPgid].filter((n) => Number.isInteger(n)));
+  const lstartOf = (pid) => io.ps(['-o', 'lstart=', '-p', String(pid)]);
+  /** @type {Map<number, string>} pid -> start time at collection */
+  const started = new Map();
+  for (const sock of sockets) {
+    const listed = await tmuxCall(io, sock, ['list-panes', '-a', '-F', '#{pid} #{pane_pid}']);
+    if (!listed.ok) continue;
+    for (const line of listed.stdout.split('\n')) {
+      for (const token of line.trim().split(/\s+/)) {
+        if (!/^\d+$/.test(token)) continue;
+        const pid = Number.parseInt(token, 10);
+        if (pid <= 1 || never.has(pid) || started.has(pid)) continue;
+        started.set(pid, lstartOf(pid));
+      }
+    }
+  }
+  result.pids = [...started.keys()];
+  for (const sock of sockets) await tmuxCall(io, sock, ['kill-server']);
+  let left = await waitForExit(io, result.pids, graceMs);
+  const same = (pid) => started.get(pid) !== '' && lstartOf(pid) === started.get(pid);
+  const signal = (pid, name) => {
+    const pgid = Number.parseInt(io.ps(['-o', 'pgid=', '-p', String(pid)]), 10);
+    try { io.kill(pgid === pid ? -pid : pid, name); } catch { /* already gone */ }
+  };
+  for (const name of ['SIGTERM', 'SIGKILL']) {
+    if (!left.length) break;
+    const targets = [];
+    for (const pid of left) {
+      if (!alive(io, pid)) continue;
+      if (!same(pid)) { if (!result.skipped.includes(pid)) result.skipped.push(pid); continue; }
+      signal(pid, name);
+      targets.push(pid);
+    }
+    left = await waitForExit(io, targets, name === 'SIGKILL' ? REAP_FINAL_WAIT_MS : graceMs);
+  }
+  result.survivors = left.filter((pid) => !result.skipped.includes(pid));
+  if (result.survivors.length || result.skipped.length) {
+    process.stderr.write(`scratch tmux teardown: ${result.survivors.length} pid(s) survived SIGKILL [${result.survivors.join(', ')}], `
+      + `${result.skipped.length} skipped because the pid was reused [${result.skipped.join(', ')}]\n`);
+  }
+  return result;
+}
+
+/**
+ * Spawn an isolated TangleClaw server, run `fn` against it, and tear it
+ * down — killing the process, stopping any tmux server it started (#3913),
+ * and removing every temp directory whether `fn` resolves or throws.
+ *
+ * @param {function({baseUrl: string, homeDir: string, projectsDir: string, tmuxTmpdir: string}): Promise<any>} fn -
+ *   #3913 (A5): `tmuxTmpdir` is the isolated `TMUX_TMPDIR` the scratch server
+ *   runs with, so a caller can address a scratch tmux server by its full
+ *   socket path and never a live one.
+ * @param {{readyTimeoutMs?: number, env?: object, io?: {execFile?: Function, execFileSync?: Function,
+ *   kill?: Function, ps?: function(string[]): string, readdirSync?: Function, lstatSync?: Function}}} [opts] -
+ *   `io` replaces the process and filesystem calls the tmux teardown makes (tests).
  * @returns {Promise<any>} Whatever `fn` resolves to
  */
 async function withScratchServer(fn, opts = {}) {
+  const io = teardownIo(opts.io);
   const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-home-'));
   const projectsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-projects-'));
   // Isolated stand-ins for the child's own OS-level identity (#3666) --
@@ -176,6 +376,11 @@ async function withScratchServer(fn, opts = {}) {
   // paths like os.homedir() or the live fleet's tmux server socket.
   const osHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-os-home-'));
   const tmuxTmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-tmux-'));
+  // #3913 (A1): the teardown's discovery root, and its real path (macOS
+  // gives temp directories under /var/folders, a link to /private/var)
+  // computed once, here, so no later read of a link decides where to look.
+  let tmuxTmpdirReal = tmuxTmpdir;
+  try { tmuxTmpdirReal = fs.realpathSync(tmuxTmpdir); } catch { /* the created path stands */ }
   seedConfig(homeDir, projectsDir);
 
   const port = await freePort();
@@ -202,9 +407,24 @@ async function withScratchServer(fn, opts = {}) {
   // graceful SIGTERM/SIGINT, which already reach `cleanup` below) --
   // 'exit' cannot run async work or stop the exit, so this is a last,
   // synchronous attempt, same spirit as `cleanup`'s own kill.
+  //
+  // #3913 (A4): the same last chance for a scratch tmux server -- a
+  // synchronous `kill-server` per socket through the role-guard wrapper,
+  // bounded, no waiting and no pid signalling ('exit' cannot await). Known
+  // gap, outside this file: a harness that is SIGKILLed fires no 'exit' at
+  // all; server.js's #3315 watchdog then exits the scratch server, but
+  // nothing reaps its tmux server (the Rule #46 follow-up: #3928).
   const onParentExit = () => {
     if (child.exitCode === null && child.signalCode === null) {
       try { process.kill(-child.pid, 'SIGKILL'); } catch (_err) { try { child.kill('SIGKILL'); } catch (_err2) { /* best effort */ } }
+    }
+    if (process.platform === 'win32') return;
+    let sockets = [];
+    try { sockets = discoverScratchTmuxSockets(tmuxTmpdir, io); } catch { /* best effort */ }
+    const env = { ...process.env };
+    delete env.TMUX;
+    for (const sock of sockets) {
+      try { io.execFileSync('tmux', ['-S', sock, 'kill-server'], { timeout: TMUX_EXIT_KILL_TIMEOUT_MS, stdio: 'ignore', env }); } catch { /* refused, failed or absent: best effort */ }
     }
   };
   process.once('exit', onParentExit);
@@ -241,6 +461,16 @@ async function withScratchServer(fn, opts = {}) {
           try { process.kill(-child.pid, 'SIGKILL'); } catch (_err) { child.kill('SIGKILL'); }
         }
       }
+      // #3913: stop the scratch tmux server and everything in its panes
+      // BEFORE the directories go -- once the socket directory is removed
+      // nothing can address that server again. Inside this memoised
+      // promise, so SIGINT/SIGTERM and the #3754 double-signal case reach it
+      // with no new listeners; never throws.
+      try {
+        await reapScratchTmux({ tmuxTmpdir, tmuxTmpdirReal, childPid: child.pid, io, graceMs: SHUTDOWN_GRACE_MS });
+      } catch (err) {
+        process.stderr.write(`scratch tmux teardown failed: ${err && err.message}\n`);
+      }
       // Remove the signal listeners LAST, after every fs.rmSync below, not
       // before: dropping the only remaining 'SIGINT'/'SIGTERM' listener
       // reverts this process's disposition for that signal to the OS
@@ -276,21 +506,21 @@ async function withScratchServer(fn, opts = {}) {
       waitForReady(port, opts.readyTimeoutMs || READY_TIMEOUT_MS),
       exited.then((exit) => { throw new Error(`scratch server exited before answering (code ${exit.code}, signal ${exit.signal}): ${stderr.slice(-2000)}`); })
     ]);
-    return await fn({ baseUrl: `http://127.0.0.1:${port}`, homeDir, projectsDir });
+    return await fn({ baseUrl: `http://127.0.0.1:${port}`, homeDir, projectsDir, tmuxTmpdir });
   } finally {
     await cleanup();
   }
 }
 
-module.exports = { withScratchServer, freePort, waitForReady, seedConfig, sanitizeEnv };
+module.exports = { withScratchServer, freePort, waitForReady, seedConfig, sanitizeEnv, discoverScratchTmuxSockets, reapScratchTmux };
 
 if (require.main === module) {
   // #3754: `withScratchServer` itself now owns SIGINT/SIGTERM teardown and
   // exits the process once cleanup finishes -- this callback just parks
   // until that happens, rather than racing its own separate SIGINT listener
   // against the library's.
-  withScratchServer(async ({ baseUrl, homeDir, projectsDir }) => {
-    process.stdout.write(`scratch server: ${baseUrl}\nhome: ${homeDir}\nprojects: ${projectsDir}\nPress Ctrl-C to stop.\n`);
+  withScratchServer(async ({ baseUrl, homeDir, projectsDir, tmuxTmpdir }) => {
+    process.stdout.write(`scratch server: ${baseUrl}\nhome: ${homeDir}\nprojects: ${projectsDir}\ntmux: ${tmuxTmpdir}\nPress Ctrl-C to stop.\n`);
     await new Promise(() => {});
   }).then(() => process.exit(0)).catch((err) => { process.stderr.write(`${err.stack || err}\n`); process.exitCode = 1; });
 }

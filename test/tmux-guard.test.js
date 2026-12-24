@@ -532,7 +532,8 @@ describe('static scan: every real tmux kill-server invocation in the suite is an
     'tmux-tcc.test.js': 'every kill-server targets `-L <socket>` where <socket> is tmux.TCC_SOCKET or a sibling, both set per-test from uniqueSessionName() (the __tc_test_ convention)',
     'tmux-pane-start-commands.test.js': 'its onSocket() helper always injects `-L socket` where socket = `tc-test-panes-${process.pid}`, never the default',
     'tmux-named-paste-buffer.test.js': 'its t() helper always injects `-S privateSocket`, where privateSocket is realpath-verified (before/after hooks) to live under this file\'s own fresh mkdtemp root, never the real default directory',
-    'tmux.test.js': 'its t() helper follows the identical realpath-verified-private-root pattern as tmux-named-paste-buffer.test.js'
+    'tmux.test.js': 'its t() helper follows the identical realpath-verified-private-root pattern as tmux-named-paste-buffer.test.js',
+    'with-scratch-server.test.js': 'its tmuxAt() helper always injects `-S <sock>`, where sock is `<tmuxTmpdir>/tmux-<uid>/default` under the harness\'s own fresh mkdtemp root (the production-equivalent scratch socket, which the wrapper allows) or `<tc-scratch-probe-*>/default` under the test\'s own fresh mkdtemp root; its seam-driven tests never run tmux at all (the literal appears only in the fake execFile\'s argv matching and in assertions)'
   });
 
   it('knows every test file that invokes kill-server for real, and each one is on the verified-safe list', () => {
