@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { setLevel } = require('../lib/logger');
+const { setLevel, setConsoleStream } = require('../lib/logger');
 
 setLevel('error');
 
@@ -1797,9 +1797,24 @@ function fakeProbeStore() {
 }
 
 describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
+  // A probe creates the folder it starts its CLI in, under the TangleClaw
+  // home, even when the CLI itself is stubbed. Point the home at a temp
+  // directory so no test here writes to this machine's real one (#3931).
+  let probeHome;
+  let savedTangleclawHome;
+
+  beforeEach(() => {
+    savedTangleclawHome = process.env.TANGLECLAW_HOME;
+    probeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-usage-probe-unit-'));
+    process.env.TANGLECLAW_HOME = probeHome;
+  });
+
   afterEach(() => {
     uw._stopUsageProbeSchedulerForTests();
     uw._resetInFlightProbesForTests();
+    if (savedTangleclawHome === undefined) delete process.env.TANGLECLAW_HOME;
+    else process.env.TANGLECLAW_HOME = savedTangleclawHome;
+    fs.rmSync(probeHome, { recursive: true, force: true });
   });
 
   describe('_parseClaudeUsageCli (fixtures: `claude -p "/usage"`, verified live 2026-11-16)', () => {
@@ -1987,11 +2002,11 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
   });
 
   describe('refreshUsageProbe — claude/antigravity (cli-print probers)', () => {
-    it('runs claude via "-p /usage", parses the result, and persists it', async () => {
+    it('runs claude via "-p /usage" with no transcript saved, parses the result, and persists it', async () => {
       const probeStore = fakeProbeStore();
       const execFileAsync = (cmd, args) => {
         assert.equal(cmd, 'claude');
-        assert.deepEqual(args, ['-p', '/usage']);
+        assert.deepEqual(args, ['-p', '/usage', '--no-session-persistence']);
         return Promise.resolve('Current week (all models): 70% used');
       };
       const result = await uw.refreshUsageProbe('claude', { probeStore, execFileAsync });
@@ -2032,6 +2047,129 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
 
     it('rejects an unknown provider', async () => {
       await assert.rejects(() => uw.refreshUsageProbe('bogus', {}), /unknown provider/);
+    });
+  });
+
+  // #3931: started without a folder of its own, claude opened a session in
+  // whatever checkout this process runs in, ran that checkout's SessionStart
+  // hooks and saved a transcript of it.
+  describe('refreshUsageProbe — where claude and antigravity start (#3931)', () => {
+    const READING = {
+      claude: 'Current week (all models): 70% used',
+      antigravity: 'Gemini Models\tWeekly Limit Remaining\t50%\t2026-12-01T00:00:00Z'
+    };
+
+    /**
+     * An `execFileAsync` that records every run and answers each with the next
+     * reply, repeating the last one: an Error rejects, a string is the stdout.
+     * @param {...(string|Error)} replies
+     * @returns {{runs: object[], execFileAsync: function(string, string[], object): Promise<string>}}
+     */
+    function recordingExec(...replies) {
+      const runs = [];
+      const execFileAsync = (cmd, args, { cwd }) => {
+        runs.push({ cmd, args, cwd, folderExists: typeof cwd === 'string' && fs.existsSync(cwd) });
+        const reply = replies[Math.min(runs.length, replies.length) - 1];
+        return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
+      };
+      return { runs, execFileAsync };
+    }
+
+    /**
+     * The error Node reports for a claude run that exits 1. Its message
+     * repeats the whole command line, `--no-session-persistence` included.
+     * @param {string} stderr
+     * @returns {Error}
+     */
+    function claudeExit(stderr) {
+      return Object.assign(new Error(`Command failed: claude -p /usage --no-session-persistence\n${stderr}\n`), { code: 1, stderr: `${stderr}\n` });
+    }
+
+    for (const provider of ['claude', 'antigravity']) {
+      it(`starts ${provider} in its own folder under the TangleClaw home, never the current directory`, async () => {
+        const { runs, execFileAsync } = recordingExec(READING[provider]);
+        const result = await uw.refreshUsageProbe(provider, { probeStore: fakeProbeStore(), execFileAsync });
+        assert.equal(result.status, 'configured');
+        assert.equal(runs.length, 1);
+        assert.equal(runs[0].cwd, path.join(probeHome, 'usage-probe', provider));
+        assert.notEqual(runs[0].cwd, process.cwd());
+        assert.ok(runs[0].folderExists, 'the folder is there before the CLI starts');
+      });
+
+      it(`starts ${provider} in deps.workdir when one is given`, async () => {
+        const workdir = path.join(probeHome, 'elsewhere');
+        const { runs, execFileAsync } = recordingExec(READING[provider]);
+        await uw.refreshUsageProbe(provider, { probeStore: fakeProbeStore(), execFileAsync, workdir });
+        assert.deepEqual(runs.map((r) => r.cwd), [workdir]);
+      });
+
+      it(`never starts ${provider} in a folder that is not an absolute path`, async () => {
+        for (const workdir of ['usage-probe', '.', 42]) {
+          const { runs, execFileAsync } = recordingExec(READING[provider]);
+          const result = await uw.refreshUsageProbe(provider, { probeStore: fakeProbeStore(), execFileAsync, workdir });
+          assert.equal(runs.length, 0, `nothing starts for ${JSON.stringify(workdir)}`);
+          assert.equal(result.status, 'not-configured');
+          assert.match(result.error, /must be an absolute path/);
+        }
+      });
+
+      it(`reports a folder it cannot create for ${provider} instead of throwing or starting elsewhere`, async () => {
+        const notAFolder = path.join(probeHome, 'a-file');
+        fs.writeFileSync(notAFolder, '');
+        process.env.TANGLECLAW_HOME = notAFolder;
+        const { runs, execFileAsync } = recordingExec(READING[provider]);
+        const result = await uw.refreshUsageProbe(provider, { probeStore: fakeProbeStore(), execFileAsync });
+        assert.equal(runs.length, 0);
+        assert.equal(result.status, 'not-configured');
+        assert.match(result.error, /ENOTDIR|EEXIST/);
+      });
+    }
+
+    it('runs a claude too old for --no-session-persistence once more without it, and logs that at debug only', async () => {
+      const { runs, execFileAsync } = recordingExec(claudeExit("error: unknown option '--no-session-persistence'"), READING.claude);
+      const lines = [];
+      setConsoleStream({ write: (line) => lines.push(line) });
+      setLevel('debug');
+      let result;
+      try {
+        result = await uw.refreshUsageProbe('claude', { probeStore: fakeProbeStore(), execFileAsync });
+      } finally {
+        setLevel('error');
+        setConsoleStream(null);
+      }
+      assert.equal(result.weeklyRemainingPct, 30);
+      assert.deepEqual(runs.map((r) => r.args), [['-p', '/usage', '--no-session-persistence'], ['-p', '/usage']]);
+      assert.equal(runs[1].cwd, runs[0].cwd, 'the second run stays in the same folder');
+      const own = lines.filter((line) => line.includes('[usage-windows]'));
+      assert.equal(own.length, 1);
+      assert.match(own[0], /\[DEBUG\].*--no-session-persistence/);
+    });
+
+    it('never starts a third run when the second one fails too', async () => {
+      const { runs, execFileAsync } = recordingExec(claudeExit("error: unknown option '--no-session-persistence'"));
+      const result = await uw.refreshUsageProbe('claude', { probeStore: fakeProbeStore(), execFileAsync });
+      assert.equal(runs.length, 2);
+      assert.equal(result.status, 'not-configured');
+    });
+
+    it('starts claude only once for any other failure, though each one repeats the command line', async () => {
+      const failures = [
+        claudeExit("error: unknown option '-p'"),
+        claudeExit('Not logged in'),
+        Object.assign(claudeExit(''), { code: null, killed: true, signal: 'SIGTERM' })
+      ];
+      for (const failure of failures) {
+        const { runs, execFileAsync } = recordingExec(failure);
+        const result = await uw.refreshUsageProbe('claude', { probeStore: fakeProbeStore(), execFileAsync });
+        assert.equal(runs.length, 1, failure.message);
+        assert.equal(result.error, failure.message);
+      }
+    });
+
+    it('never starts antigravity a second time, whatever it says', async () => {
+      const { runs, execFileAsync } = recordingExec(claudeExit("error: unknown option '--no-session-persistence'"));
+      await uw.refreshUsageProbe('antigravity', { probeStore: fakeProbeStore(), execFileAsync });
+      assert.equal(runs.length, 1);
     });
   });
 
@@ -2683,10 +2821,10 @@ describe('HTTP routes — GET /api/usage/probe, POST /api/usage/refresh, POST /a
   });
 
   beforeEach(async () => {
-    // Isolates _defaultProbeStore's flat file AND the Codex utility
-    // session's fixed work directory from this machine's REAL TangleClaw
-    // home — a route test must never read or write the operator's own
-    // real probe history.
+    // Isolates _defaultProbeStore's flat file AND the fixed folder every
+    // provider's CLI starts in from this machine's REAL TangleClaw home — a
+    // route test must never read or write the operator's own real probe
+    // history.
     probeHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-usage-probe-home-'));
     process.env.TANGLECLAW_HOME = probeHomeDir;
     server = createServer();
@@ -2759,6 +2897,10 @@ describe('HTTP routes — GET /api/usage/probe, POST /api/usage/refresh, POST /a
     // route's own job is the plumbing, already proven not to crash either way.
     assert.ok(uw.USAGE_PROBE_STATUSES.includes(res.body.usage.claude.status));
     assert.equal(res.body.interval, uw.DEFAULT_USAGE_PROBE_INTERVAL);
+    // #3931: where a real `claude` starts on a machine that has one. Without
+    // it this test opened a session in the checkout running the tests, whose
+    // SessionStart hooks reset the notes of any session at work there.
+    assert.ok(fs.existsSync(path.join(probeHomeDir, 'usage-probe', 'claude')), 'claude starts in its own folder under the temp home');
   });
 
   it('POST /api/usage/probe/interval persists a valid interval, readable back from GET /api/usage/probe', async () => {
