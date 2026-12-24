@@ -38,9 +38,42 @@
  * The one sanctioned exception is `test/git-template.test.js`'s end-to-end
  * case, which exists to prove the template mechanism works and sandboxes its
  * own global config to do so.
+ *
+ * ## Why loading it also replaces git's settings
+ *
+ * A repository made here started clean, but every later `git` call in it still
+ * read the machine's own settings. Where those sign every commit with a key
+ * nobody is there to unlock, or name a hooks folder whose hook fails, tests
+ * failed although the code was fine (#3929). So loading this file points the
+ * whole test process, and every program it starts, at an empty settings file
+ * of its own. A test file that loads it reads none of this machine's git
+ * settings, and a `--global` write made under it lands in that file.
+ *
+ * It is a real file, not `os.devNull`, because git cannot write its settings
+ * to `/dev/null`. TangleClaw's server runs `git config --global` when it starts
+ * (`lib/git-template.js`), so a test that starts one needs a file that takes
+ * the write. It names no author, because tests bring their own.
+ *
+ * Two things still get through. git reads the default ignore and attributes
+ * files in `~/.config/git/` without any setting. And a test that gives git an
+ * environment without these two variables is back on the machine's settings.
  */
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+
+// Set over any inherited value: a machine can name its settings in the
+// environment too, and those must not reach the suite either.
+const gitConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-temp-repo-gitconfig-'));
+const gitConfigFile = path.join(gitConfigDir, 'gitconfig');
+fs.writeFileSync(gitConfigFile, '');
+process.env.GIT_CONFIG_GLOBAL = gitConfigFile;
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+process.on('exit', () => {
+  try { fs.rmSync(gitConfigDir, { recursive: true, force: true }); } catch { /* best effort */ }
+});
 
 /**
  * Run `git init` in `dir` with template inheritance disabled.
