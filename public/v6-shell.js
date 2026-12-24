@@ -8346,7 +8346,16 @@
     // of its own until the server's next poll catches up, and a refusal
     // (`launchStatus.status === 'failed'`) has no session-row signal at
     // all; `memberIndicators` has no other native way to surface either.
-    const launchStatus = r.launchStatus || null;
+    // #4059: that override holds only while the server has NOT yet seen
+    // the session live. A row whose `session.active === true` is the
+    // server's own word that the launch landed (a timed-out or CONFLICT
+    // "already active" Start left `launchState` saying 'failed' for a
+    // member that was running all along), so the live reading wins and
+    // the stale verdict is ignored here even before `showProjects` drops
+    // it from `launchState`. `active === null` (#3405's transient unknown)
+    // is not that confirmation, so it leaves the override in place.
+    const serverSaysLive = Boolean(s && s.active === true);
+    const launchStatus = !serverSaysLive && r.launchStatus ? r.launchStatus : null;
     let launchFailureMessage = '';
     if (launchStatus && launchStatus.status === 'starting') state = 'starting';
     else if (launchStatus && launchStatus.status === 'failed') {
@@ -10917,7 +10926,9 @@
      * since this card was drawn. Never silent (#3815): the card says the
      * answer is being sent, then either leaves with a "Decision recorded"
      * message or stays and says why not. The project's own decisions are
-     * read again either way, so the list is the server's.
+     * read again either way, so the list is the server's. A refusal whose
+     * request that list no longer holds open is announced outside the card
+     * (#4053), since the card leaves with the list.
      * @param {string} decisionId
      * @param {string} answer
      * @param {string} digest
@@ -10958,6 +10969,20 @@
       // still-open decision, not just the one just answered.
       if (!onProject() || !current.view || !fresh || !Array.isArray(fresh.requests)) return;
       const decisions = unansweredDecisions(fresh.requests);
+      // #4053: the refusal was written on the card, but the fresh list may
+      // no longer hold this request open (its deadline passed, the asking
+      // session was replaced, #4034 closed it after an update), so the card
+      // is about to leave and would take the reason with it. That looked
+      // exactly like a recorded answer. Say it outside the card instead, the
+      // same way #3815 already does when the Operator has moved to another
+      // project, and drop the card's own status with it so a later prompt
+      // under the same id and digest starts clean.
+      const stillOpen = decisions.some((r) => String(r && r.decisionId) === String(decisionId) && r.state === 'waiting_decision');
+      if (!recorded && !stillOpen) {
+        notify(`Decision for ${project.name} was not recorded: ${why}`, 'warn');
+        showDecisionStatus(key, null, decisions);
+        return;
+      }
       current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { decisions }) });
       const shell = getShell();
       if (shell && typeof shell.setLive === 'function') shell.setLive({ decisions });
@@ -12514,12 +12539,36 @@
       if (membersChanged && current && current.mine === seq && current.view) {
         shell.setDetail({ kind: 'conversation', view: current.view });
       }
+      settleLaunchStateFromRows();
       const withLaunchStatus = projects.map((p) => {
         const launchStatus = p && p.name != null ? launchState.get(String(p.name)) : null;
         return launchStatus ? Object.assign({}, p, { launchStatus }) : p;
       });
       if (typeof shell.setProjects === 'function') shell.setProjects(withLaunchStatus);
       shell.setTree(synthesizeTreeFromProjects(withLaunchStatus));
+    }
+
+    /**
+     * Retire every `launchState` entry for a project whose freshly polled
+     * row says `session.active === true` (#4059). A Start this UI sent can
+     * time out, or be refused CONFLICT because the session was already
+     * coming up, and leave 'failed' (or a never-settled 'starting') in
+     * `launchState`; until now only a full page reload cleared it, so the
+     * sidebar kept a red "failed" badge on a member that was live and
+     * working. The server's live row is the authoritative word that the
+     * launch landed, so the client-side verdict has nothing left to say.
+     * `active === null` (#3405's transient tmux-timeout unknown) is NOT that
+     * word, so it leaves the entry alone. Runs from `showProjects`, the one
+     * place rows are enriched with `launchStatus`, so every path that
+     * repaints the sidebar from a fresh poll (`refreshSidebarStatus`,
+     * `refresh`) clears it the moment the poll lands.
+     */
+    function settleLaunchStateFromRows() {
+      if (!launchState.size || !Array.isArray(projects)) return;
+      projects.forEach((p) => {
+        if (!p || p.name == null || !p.session || p.session.active !== true) return;
+        launchState.delete(String(p.name));
+      });
     }
 
     /**

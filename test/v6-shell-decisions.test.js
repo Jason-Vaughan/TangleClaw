@@ -509,6 +509,37 @@ describe('answering a decision is never silent (#3815)', () => {
     assert.match(m.notices[0].join(' '), /^warn Decision for TC-Lane-PM was not recorded: /);
   });
 
+  // #4053: the refusal was written on the card, but the list read afterwards
+  // no longer held the request open, so the card left and took the reason
+  // with it -- indistinguishable from a recorded answer.
+  it('a refusal whose request has since closed is announced outside the card, which is gone (#4053)', async () => {
+    const m = mountChat({ onAnswer: () => { m.map['/api/sessions/TC-Lane-PM/decisions'] = { requests: [] }; return null; } });
+    await m.settle();
+    await m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    assert.equal(cards(m), '', 'the closed request has no card left');
+    assert.deepEqual(m.notices, [['warn', 'Decision for TC-Lane-PM was not recorded: not found']]);
+    assert.doesNotMatch(m.root.innerHTML, /Not recorded:/, 'and no card-bound error lingers in the view');
+  });
+
+  it('the same when the list still carries the request, closed as superseded (#4053)', async () => {
+    const m = mountChat({ onAnswer: () => {
+      m.map['/api/sessions/TC-Lane-PM/decisions'] = { requests: [decisionRow({ state: 'superseded' })] };
+      return null;
+    } });
+    await m.settle();
+    await m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    assert.equal(cards(m), '');
+    assert.deepEqual(m.notices, [['warn', 'Decision for TC-Lane-PM was not recorded: not found']]);
+  });
+
+  it('a refusal on a request still open is said once, on the card, never also as a toast (#4053 guard)', async () => {
+    const m = mountChat({ onAnswer: () => null });
+    await m.settle();
+    await m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    assert.match(cards(m), /Not recorded: not found/);
+    assert.deepEqual(m.notices, []);
+  });
+
   it('the card names its kind and both times above the prompt, with the choices on their own row', () => {
     const G = loadV6Shell();
     const html = G.tcV6WaitingOnMarkup(G.tcV6WaitingOnModel(null, { decisions: [decisionRow()] }, null, [], null), new Set());
