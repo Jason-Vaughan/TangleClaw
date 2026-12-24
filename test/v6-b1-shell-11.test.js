@@ -1236,6 +1236,11 @@ describe('#3883: a multi-paragraph paste into Codex stays one USER turn (Archite
   });
 
   it('A4-R2: in every captured Codex frame, the USER turns are exactly the prompts as drawn — a › row and the indented rows directly under it', () => {
+    // Two limits. A dialog's option row counts as a USER turn because the chat
+    // reads it as one, not because that is right (#4002). And indented rows
+    // directly under a WHOLE copy of a prompt would count as the prompt's here,
+    // while the chat gives them to the reply, as it should: no captured frame
+    // shows that, so the tests for #4001 below draw their own.
     assert.ok(FRAMES.length > 500, `${FRAMES.length} frames`);
     for (const { id, lines } of FRAMES) {
       const dialog = lines.some((r) => /^› 1\. /.test(r));
@@ -1373,6 +1378,27 @@ describe('#4003: Codex\'s start screen, composer and footer are never messages',
       fresh.push({ id: 'dots', lines: ['  >_ OpenAI Codex (v0.178.0)', '  ~/code/demo', '  permissions: YOLO mode', '', '  What should we build?', '⠁      ⠂', '› Ask Codex to do anything   ⠈', '   ⠄       ⡀', ...footer] });
     }
     for (const { id, lines } of fresh) assert.deepEqual([read(lines).turns, read(lines).question], [[], null], id);
+  });
+
+  it('a new chat says nothing is recorded yet only until its first message shows, on the pane or on its way there', () => {
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const shell = G.tcCreateV6Shell(doc, { root, window: { location: { hash: '#/projects/x' }, addEventListener: () => {} }, storage: null });
+    const start = ['  >_ OpenAI Codex (v0.178.0)', '     ~/code/demo', '', ''];
+    const [fresh, talk] = [read([...start, ...IDLE_COMPOSER]), read([...start, '› Is it done?', '', '', '• Yes.', ...IDLE_COMPOSER])];
+    const view = (chat) => ({ project: { id: 12, name: 'P' }, sessionId: 1, events: [], chat: { status: 'active', members: [], live: fresh, ...chat } });
+    shell.setDetail({ kind: 'conversation', view: view() });
+    assert.match(root.innerHTML, /<p id="v6ChatEmpty"[^>]*>No conversation events recorded/);
+    const line = doc.getElementById('v6ChatEmpty');
+    const hiddenOnceRead = (live) => { shell.setLive({ peek: null, live }); return line.hidden; };
+    assert.deepEqual([fresh, talk, fresh].map(hiddenOnceRead), [false, true, false]);
+    shell.beginSend(12, 'Is it done?', 's1');
+    assert.equal(line.hidden, true, 'the first message is on its way');
+    shell.endSend(12, 'Is it done?', 's1');
+    assert.equal(line.hidden, false, 'it was not sent after all');
+    assert.doesNotMatch(G.tcV6ConversationViewMarkup(view({ pending: { id: 's1', text: 'Is it done?' } })), /No conversation events recorded/);
   });
 
   it('A4-R2 (c): an unsent draft and the status line under it are in no turn, so the chat never says Working for one', () => {

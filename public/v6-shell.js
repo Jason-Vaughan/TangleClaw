@@ -3901,6 +3901,7 @@
     const liveSession = status !== 'offline';
     const live = chat.live || null;
     const liveTurns = live && Array.isArray(live.turns) ? live.turns : [];
+    const pending = pendingMarkup(chat.pending, chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, v.events);
     let stream;
     let tail = '';
     if (v.error) {
@@ -3916,8 +3917,8 @@
       const parts = arrangeRecorded(v.events, liveTurns, chat.lastSent);
       stream = parts.head.length
         ? `<ol class="v6-conversation-stream" id="v6ChatRecorded">${recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls)}</ol>`
-        : (liveTurns.length || parts.tail.length ? '<ol class="v6-conversation-stream" id="v6ChatRecorded"></ol>'
-          : '<p class="v6-conversation-empty">No conversation events recorded for this session yet.</p>');
+        : (liveTurns.length || parts.tail.length || pending ? '<ol class="v6-conversation-stream" id="v6ChatRecorded"></ol>'
+          : '<p id="v6ChatEmpty" class="v6-conversation-empty">No conversation events recorded for this session yet.</p>');
       tail = recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls);
     }
     // #3052: the replies the session's live output shows, after what is
@@ -3925,7 +3926,7 @@
     stream = `<div id="v6ChatStream" class="v6-chat-stream" tabindex="0">${stream}
       <ol id="v6ChatLive" class="v6-conversation-stream v6-chat-live-turns" aria-label="Live replies">${liveTurnsMarkup(liveTurns, name, chat.verbosity, chat.thumbs, chat.unfurls)}</ol>
       <ol id="v6ChatRecordedTail" class="v6-conversation-stream v6-chat-recorded-tail">${tail}</ol>
-      <ol id="v6ChatPending" class="v6-conversation-stream v6-chat-pending">${pendingMarkup(chat.pending, chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, v.events)}</ol>
+      <ol id="v6ChatPending" class="v6-conversation-stream v6-chat-pending">${pending}</ol>
       <button type="button" id="v6ChatJumpLatest" class="v6-chat-jump-latest"${chat.streamPinned === false ? '' : ' hidden'}
         style="position:sticky;bottom:8px;left:100%;transform:translateX(-100%);z-index:5;white-space:nowrap;"
         aria-label="Jump to newest messages">↓ Newest</button>
@@ -16956,7 +16957,12 @@
       const parts = arrangeRecorded(view.events, liveTurns, chat.lastSent);
       paintIfChanged(doc.getElementById('v6ChatRecorded'), recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls));
       paintIfChanged(doc.getElementById('v6ChatRecordedTail'), recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls));
-      paintIfChanged(doc.getElementById('v6ChatPending'), pendingMarkup(pendingSends.filter((p) => p.key === chatTargetKey()), chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, view.events));
+      const pending = pendingMarkup(pendingSends.filter((p) => p.key === chatTargetKey()), chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, view.events);
+      paintIfChanged(doc.getElementById('v6ChatPending'), pending);
+      // A chat first drawn with nothing in it says so. A new Codex chat is one,
+      // its start screen being no message (#4003): the line goes with the first.
+      const empty = doc.getElementById('v6ChatEmpty');
+      if (empty) empty.hidden = Boolean(liveTurns.length || pending);
       wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): same reason as paintTucked's own call.
       // #3191: recorded/pending content grows #v6ChatStream — re-pin it
       // (and the peek group, harmlessly, if it also stayed pinned).
