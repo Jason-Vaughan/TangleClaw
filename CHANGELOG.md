@@ -4,6 +4,42 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.21] - 2026-12-23
+
+### Added
+- Discord bridge: a waiting interactive decision is now announced to the operator once, as a metadata-only `operator-needed` notice (project, canonical role, decision id, when raised, when it expires, a dashboard link built from configuration alone, and the fixed line "Approve in TangleClaw Dashboard — Discord text replies do not answer or approve decisions"). The prompt, choices, recommendation and gate are never forwarded; mentions and markdown in names are neutralized; answered, expired or superseded decisions emit nothing; a one-time cutover floor keeps a deployment from announcing the existing backlog (Refs #3833, Car 1 of 2).
+  - **Known issue (#3901):** v6.8.21 announces waiting decisions of every authority class, so a notice can point to one that "Waiting on: YOU" does not list. Announcing only the decisions that need the Operator, to match that panel, is tracked as a v6.8.22 Wave 1 fix in #3901.
+- Release leases: PRR-A and PRR-B reviewer roles now come from an Operator grant table (`release_reviewer_roles`, with Class A grant/revoke routes and controls in the Release Leases panel), never from a project's name; one holder per role, one role per project, and never a project that is also the Architect. Every receipt is rechecked against the live grant at exercise time, so a receipt from a project that lost or never had the role no longer counts. **Grant both PRR roles before enabling the Release Lease policy** — the panel's policy card says whether that precondition is met (#3848). The policy is off by default and stays off through and after v6.8.21. Before the policy is enabled, in this order: #3886 lands; a signed-in Operator grants both PRR roles; the Operator ratifies the Rule #292 amendment; and a signed-in Operator runs a live enable, mint and revoke check that leaves the panel reading DISABLED.
+
+### Fixed
+- The Roadmap tab no longer lists shipped releases under "Upcoming Planned Releases", and
+  their finished work no longer reads "Not started", when the selected project's checkout is
+  behind: releases now also count as shipped from their published GitHub tags. An issue still
+  open in a shipped release shows its live state. Issues in open milestones appear however old
+  they are, and a fleet whose roadmap names another repo no longer shows this repo's issues
+  (#3835).
+- The chat header in the v6 top bar now disappears on tabs that hide the chat (Sprint & Cars, Charter, Roadmap and the others) and while Admin Fleet or Advisor is open, so its buttons can no longer act on a chat you cannot see. The top bar keeps its height, so nothing below it moves. (#3843)
+- **A lane stuck at Claude's "Trust this folder?" question can now be taken over** (#3845). TangleClaw mistook the question for a lane that was working, so a coordinator's outage takeover was refused for as long as the question stayed on screen. It is now recognized for what it is, and a launch that has been starting for five minutes behind it can be taken over. The takeover itself never answers the question or types into the pane. With default settings such a lane can be taken over from 5 to 10 minutes after launch, not from 10 to 15, and again after that (see #3864).
+- The "server is slow to answer" banner now appears just under the top bar instead of over the footer readings and the message box, uses the full width of a phone screen, and lets clicks through to whatever is beneath it. (#3846)
+- The `decision-resume-unconfirmed` activity event now says why the delivery
+  could not be confirmed, in a `cause` field with a fixed set of values.
+  `negative-receipt-transport` is the normal result, because a terminal pane
+  cannot prove that a line was taken; every other value points to a real problem.
+  Until #3885, a pane that could not be read is also reported under the normal
+  value.
+  The normal result is also logged as information rather than a warning. What
+  happens to the announcement is unchanged (#3849).
+- The test that checks a multi-line paste and its Enter arrive separately no
+  longer fails when Python starts slowly. It waits for its probe to say it is
+  ready instead of sleeping for 0.3 seconds. Product code is unchanged (#3853).
+- TangleLens chart metrics can be picked from the keyboard. In the presenter window each chart row is now a button: Tab reaches it, Enter or Space picks it for Spotlight, and the focused row has a visible ring. The audience window's rows stay plain, with no tab stops. (#3856)
+- The TangleLens presenter window no longer forgets the picked chart metric when its live stream is down. A once-a-second poll that brings back the state already on screen now changes nothing, so the pick and keyboard focus stay, and Spotlight lights the metric you picked. When the stage does change, the pick stays as long as its metric is still on the chart. (#3863)
+- The v6 sidebar no longer shifts when a fleet chat gives way to a member chat (or back), nor while the first chat after a page load docks its header. On a desktop the top bar keeps the dashboard's pills on the brand's row and gives the chat header a row of its own with a fixed floor; above 1180px the header's identity shrinks with an ellipsis so the header stays one row whenever its buttons fit, and a wider set of buttons (a hold-release confirmation, a rename) wraps inside the header instead of running off the edge; the empty stand-in drawn while a chat loads reserves the row before any header has been measured, and a measurement taken before this release is no longer reused. Measured 0px at 1280px, 1440px and 1920px, where it was 50px, 30px and 0px before (#3877).
+
+### Internal
+- **A failing medium tier fails the required `test` check again (#3870).** The exemption added while #3563 was open is gone from both workflows: the aggregate job reads `test-medium` like every other shard, no step uses `continue-on-error`, and a release can no longer opt out of the medium tier.
+- **The bridge migration tests clean up every store they make (#3871).** Tests that opened more than one store removed only the last, leaving about 9 MB per run in `/dev/shm`, which could fill a reused pool container. All are removed now, a final check fails the file if any remain, and it uses the ordinary temp folder when `/dev/shm` has less than 32 MiB free.
+
 ## [6.8.20] - 2026-12-23
 
 ### Added
