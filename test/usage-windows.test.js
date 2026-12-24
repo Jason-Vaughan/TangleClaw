@@ -2086,6 +2086,52 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
     });
   });
 
+  // These run a real program in place of claude: the code that starts it is
+  // what the other tests replace.
+  describe('refreshUsageProbe — the program it starts (#3937)', () => {
+    let binDir;
+    let savedPath;
+
+    beforeEach(() => {
+      savedPath = process.env.PATH;
+      binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-usage-probe-bin-'));
+      process.env.PATH = `${binDir}${path.delimiter}${savedPath}`;
+    });
+
+    afterEach(() => {
+      process.env.PATH = savedPath;
+      fs.rmSync(binDir, { recursive: true, force: true });
+    });
+
+    /**
+     * Run the Claude usage check with a shell script as `claude`.
+     * @param {string} script
+     * @param {object} [deps]
+     * @returns {Promise<object>}
+     */
+    function checkWith(script, deps = {}) {
+      fs.writeFileSync(path.join(binDir, 'claude'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      return uw.refreshUsageProbe('claude', { probeStore: fakeProbeStore(), ...deps });
+    }
+
+    it('closes its input, so a program that reads to the end of it is not kept waiting', async () => {
+      const result = await checkWith("while read -r line; do :; done; echo 'Current week (all models): 70% used'");
+      assert.equal(result.error, null);
+      assert.equal(result.weeklyRemainingPct, 30);
+    });
+
+    it('still reports what a failing program wrote to its error output', async () => {
+      const result = await checkWith("echo 'not signed in' >&2; exit 3");
+      assert.equal(result.status, 'not-configured');
+      assert.match(result.error, /not signed in/);
+    });
+
+    it('still stops a program that is not done at the time limit', async () => {
+      const result = await checkWith('exec sleep 60', { timeoutMs: 200 });
+      assert.equal(result.status, 'not-configured');
+    });
+  });
+
   // #3931: started without a folder of its own, claude opened a session in
   // whatever checkout this process runs in, ran that checkout's SessionStart
   // hooks and saved a transcript of it.
