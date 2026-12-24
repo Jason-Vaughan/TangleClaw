@@ -344,6 +344,7 @@
     "test/v6-b1-shell-10.test.js",
     "test/v6-b1-shell-11.test.js",
     "test/v6-b1-shell-12.test.js",
+    "test/v6-b1-shell-13.test.js",
     "test/v6-b3-settings-assistant.test.js",
     "test/v6-b4-telemetry-header.test.js",
     "test/v6-c2-fleet-templates.test.js",
