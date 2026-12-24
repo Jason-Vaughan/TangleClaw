@@ -306,6 +306,50 @@ describe('chat message text never clips instead of wrapping on a narrow viewport
   });
 });
 
+describe('every Settings screen keeps a gutter on a phone, and only on a phone (#3879)', () => {
+  const ROOTS = ['.v6-settings', '.v6-kb', '.v6-platform', '.v6-whatif', '.v6-recovery'];
+  const phone = mediaBlocks(STYLE, PHONE_QUERY).map((b) => b.body).join('\n');
+
+  /**
+   * The rules that style `root` itself, not something inside it.
+   * @param {string} css
+   * @param {string} root - `.v6-settings` does not match `.v6-settings-medusa-hub`.
+   * @returns {string[]} Each rule's declarations.
+   */
+  const rulesFor = (css, root) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((m) => m[1].split(',').some((s) => new RegExp(`${esc(root)}(?![\\w-])[^\\s>+~]*$`).test(s.trim())))
+    .map((m) => m[2]);
+
+  it('these are the roots the five screens really draw: with no shared wrapper, each has to be named', () => {
+    const shell = require('./helpers/v6-shell').loadV6Shell();
+    const drawn = [
+      shell.tcV6SettingsViewMarkup({}),
+      shell.tcV6KnowledgeBaseMarkup({ results: [{}] }),
+      shell.tcV6PlatformViewMarkup({}),
+      shell.tcV6WhatIfMarkup({ result: { makespan: 1 } }),
+      shell.tcV6RecoveryConsoleMarkup({ projectId: 1, console: { circuit: { state: 'closed', failures: 0 } } })
+    ];
+    assert.deepEqual(drawn.map((html) => `.${/^<section class="([\w-]+)"/.exec(html)[1]}`), ROOTS);
+  });
+
+  it('the phone rule leaves 12px at each side, taken out of the width the pane gives it', () => {
+    for (const root of ROOTS) {
+      const rules = rulesFor(phone, root);
+      assert.equal(rules.length, 1, `${root} must have one rule inside ${PHONE_QUERY}`);
+      for (const want of [/padding: 0 12px;/, /box-sizing: border-box;/, /min-width: 0;/, /max-width: 100%;/]) assert.match(rules[0], want, root);
+    }
+  });
+
+  it('a project name with nowhere to break wraps instead of scrolling the pane sideways', () => {
+    for (const root of ROOTS) assert.match(rulesFor(phone, root).join(''), /overflow-wrap: anywhere;/, root);
+  });
+
+  it('no padding rule outside the phone block reaches them, so a wider screen keeps its layout', () => {
+    const padded = (css, root) => rulesFor(css, root).filter((d) => /(?<![\w-])padding[\w-]*:/.test(d)).length;
+    for (const root of ROOTS) assert.equal(padded(STYLE, root), padded(phone, root), root);
+  });
+});
+
 describe('the stylesheet, not an inline style, decides the shell\'s columns (#3834)', () => {
   const { mountShell, makeStorage } = require('./helpers/v6-shell');
 
