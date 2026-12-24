@@ -446,6 +446,8 @@
     // The dashboard's top bar, or the one the session and OpenClaw pages share.
     const TOP_BAR = '.dash-bar, #banner';
     const V6_TABS = '.v6-workspace-bar';
+    // The pane that holds the tabs and scrolls them.
+    const V6_PANE = '.v6-shell-view';
     // Changes size when a panel or notice above it moves the tabs, and when
     // the operator switches to or from Classic.
     const V6_PAGE = '#v6ShellRoot';
@@ -456,9 +458,10 @@
 
     /**
      * Put the banner just under the top bar, or under the v6 workspace tabs
-     * when those are lower. The tabs scroll away with the pane that holds
-     * them, and once they are above the top bar it is the top bar that counts.
-     * A page with neither showing gets the banner at the top of the window.
+     * when those are lower and there is room for it there. The tabs scroll
+     * away with their pane, and once they are above the top bar it is the top
+     * bar that counts. A page with neither showing gets the banner at the top
+     * of the window.
      * @param {HTMLElement} el
      * @returns {void}
      */
@@ -468,12 +471,10 @@
         .map((sel) => (typeof doc.querySelector === 'function' ? doc.querySelector(sel) : null));
       const bottom = (part) => (part ? part.getBoundingClientRect().bottom : 0);
       const underTopBar = Math.max(0, bottom(topBar));
-      let below = Math.max(underTopBar, bottom(tabs));
       // A tall panel above the tabs can push them so low that the banner would
-      // land on the footer or off the screen. It goes above them then, if it fits.
-      const needs = GAP_PX + el.offsetHeight;
-      if (tabs && below + needs > bottom(tabs.parentElement)
-        && underTopBar + needs <= tabs.getBoundingClientRect().top) below = underTopBar;
+      // land on the footer or off the screen. It stays under the top bar then.
+      const room = tabs ? Math.min(bottom(tabs.closest(V6_PANE)), doc.defaultView.innerHeight) - bottom(tabs) : 0;
+      const below = room >= GAP_PX + el.offsetHeight ? Math.max(underTopBar, bottom(tabs)) : underTopBar;
       // Measured from the body because the phone keyboard shifts the body
       // (#1570), and a shifted body is what `position: fixed` counts from.
       const origin = below > 0 && typeof doc.body.getBoundingClientRect === 'function' ? doc.body.getBoundingClientRect().top : 0;
