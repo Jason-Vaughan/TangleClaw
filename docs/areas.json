@@ -181,6 +181,7 @@
         "lib/http-settle.js",
         "lib/orchestration.js",
         "lib/profile-reconciler.js",
+        "lib/jsonl-ends.js",
         "lib/folder-trust.js",
         "lib/usage-windows.js",
         "lib/model-switch.js"
@@ -309,6 +310,7 @@
       "paths": [
         "lib/system*.js",
         "lib/server-info.js",
+        "lib/server-pauses.js",
         "lib/governance-state.js",
         "lib/logger.js"
       ]

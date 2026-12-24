@@ -99,6 +99,7 @@ function refreshSharedDocWatchers() {
 
 const system = require('./lib/system');
 const systemHealth = require('./lib/system-health');
+const serverPauses = require('./lib/server-pauses');
 const ptyActivity = require('./lib/pty-activity');
 const engines = require('./lib/engines');
 const engineModels = require('./lib/engine-models');
@@ -11137,7 +11138,8 @@ route('GET', '/api/v6/conversation/adapter-tier/:adapter', (req, res, params) =>
 //
 // #3022 supplies the readings this server already holds: the live session
 // count and the running version are read directly (`observed`); health is
-// `estimated` — this request being answered is the only evidence behind it.
+// `estimated` — this request being answered is the only evidence behind it —
+// unless the server measured that it stood still in the last minute (#4035).
 // Tokens, quota window, context use and pending Medusa messages still have
 // no collector wired here (lib/usage-windows.js #2599, lib/medusa-drift.js
 // #2956, … — see lib/v6/b4-telemetry-header.js's own doc comment), so they
@@ -11150,9 +11152,10 @@ route('GET', '/api/v6/conversation/adapter-tier/:adapter', (req, res, params) =>
  * @returns {Record<string, {value: *, confidence: string}>}
  */
 function _v6LiveTelemetryMetrics() {
+  const paused = serverPauses.pausedText(serverPauses.read());
   return {
     activeSessions: { value: store.sessions.listLiveAll().length, confidence: 'observed' },
-    health: { value: 'healthy', confidence: 'estimated' },
+    health: paused ? { value: paused, confidence: 'observed' } : { value: 'healthy', confidence: 'estimated' },
     versionDrift: { value: _getVersion(), confidence: 'observed' }
   };
 }
@@ -14655,6 +14658,9 @@ if (require.main === module) {
     // First ttyd health reading (#345), so the dashboard's first poll after a
     // restart finds a measurement. Fire-and-forget; the route never awaits one.
     systemHealth.warm();
+    // Measure from here on how long the server stands still (#4035), for the
+    // health route and the footer.
+    serverPauses.start();
     // Start OpenClaw tunnel liveness monitor (#294) — auto-recreates tunnels
     // that die out from under an open Web UI so they self-heal without a
     // manual re-launch.

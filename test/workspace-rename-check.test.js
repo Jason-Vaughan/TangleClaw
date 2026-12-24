@@ -83,6 +83,16 @@ describe('detectOrphanedEngineState', () => {
     assert.equal(r.orphanedPaths[0].fileCount, 1);
   });
 
+  it('finds Claude Code state of a path with a space in it, which the directory name spells as a dash (#4035)', () => {
+    const ws = path.join(tmp, 'my project');
+    const written = writeClaudeTranscript(ws);
+    const asClaudeNamesIt = path.join(claudeHome, 'projects', `${transcript._encodeDir(tmp)}-my-project`);
+    assert.equal(path.dirname(written), asClaudeNamesIt);
+    const r = wrc.detectOrphanedEngineState(ws, { claudeHome, codexHome });
+    assert.deepEqual(r.affectedEngines, ['claude']);
+    assert.deepEqual(r.orphanedPaths.map((o) => o.path), [asClaudeNamesIt]);
+  });
+
   it('finds Codex state by its own RECORDED cwd, not a directory name', () => {
     const ws = path.join(tmp, 'my-project');
     writeCodexRollout(ws);

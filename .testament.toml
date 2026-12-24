@@ -25,6 +25,7 @@ cwd = "."
 files = [
   "test/account-self-service-ui.test.js",
   "test/account-setup-page.test.js",
+  "test/active-model-bounded-read.test.js",
   "test/admin-fleet-utility-seats.test.js",
   "test/adr-0026-contract.test.js",
   "test/adversarial.test.js",
@@ -116,6 +117,7 @@ files = [
   "test/inline-handler-args.test.js",
   "test/interactive-decision-routing.test.js",
   "test/isolation-override-banner.test.js",
+  "test/jsonl-ends.test.js",
   "test/kaizen-provenance.test.js",
   "test/landing-unreachable-state.test.js",
   "test/landing-wake-hold-badge.test.js",
@@ -230,6 +232,7 @@ files = [
   "test/secret-scan.test.js",
   "test/select-mode-mouse.test.js",
   "test/server-listen-protocol.test.js",
+  "test/server-pauses.test.js",
   "test/server-spawn-env-guard.test.js",
   "test/service-token.test.js",
   "test/session-banner-phone-actions.test.js",
@@ -441,7 +444,7 @@ medusa = ["test/medusa*"]
 control = ["test/check*", "test/control*", "test/interactive*", "test/merge-queue*"]
 launch = ["test/chunk*", "test/ecosystem*", "test/feature-index*", "test/handoff*", "test/launch*", "test/launchagent*", "test/managed*", "test/provenance*", "test/recovery*", "test/session-reentry*", "test/startup*"]
 session-rules = ["test/rule*", "test/session-rules*", "test/team*"]
-sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/workload*", "test/workspace*"]
+sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/jsonl*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/workload*", "test/workspace*"]
 auth = ["test/auth-gate*", "test/auth-identity*", "test/auth-session*", "test/auth-status*", "test/bind-policy*", "test/gate*", "test/ingress*", "test/open-install*", "test/password*", "test/secret*", "test/service*", "test/setup-credential*", "test/ssh*"]
 setup = ["test/caddy*", "test/path*", "test/pidfile*", "test/remote-ca*", "test/scratch*", "test/setup-engine*", "test/setup-wizard*", "test/tailscale*"]
 projects = ["test/git-hooks*", "test/plan*", "test/project*", "test/projects*", "test/stranded*"]
@@ -450,7 +453,7 @@ shared-docs = ["test/shared*"]
 update = ["test/update*", "test/upstream-observer*"]
 backup = ["test/backup*"]
 checkouts = ["test/ci-status*", "test/gh*", "test/git-probe*", "test/github*"]
-system = ["test/logger*"]
+system = ["test/logger*", "test/server-pauses*"]
 tc = ["test/tc*"]
 dashboard-ux = ["test/public*"]
 tooling = ["test/release-certification*", "test/soak*", "test/test-results*"]
@@ -647,6 +650,7 @@ files = [
   "test/tanglelens-qa.test.js",
   "test/tcc-folders.test.js",
   "test/update-applier.test.js",
+  "test/usage-sessions-refresh.test.js",
   "test/v6-a1-iso-host-sandboxing.test.js",
   "test/v6-a2b-self-healing-remediator.test.js",
   "test/v6-adversarial-security-boundary-torture.test.js",
@@ -989,6 +993,7 @@ files = [
   "test/rule-receipt-redelivery.test.js",
   "test/secure-clipboard.test.js",
   "test/server-info.test.js",
+  "test/server-pauses-live.test.js",
   "test/server.test.js",
   "test/session-clipboard.test.js",
   "test/session-hierarchy.test.js",
@@ -1153,7 +1158,7 @@ shared-docs = ["test/shared*"]
 ports = ["test/api-ports*", "test/porthub*"]
 update = ["test/update*"]
 checkouts = ["test/branch*", "test/checkout*", "test/git-budget*", "test/git.test.js"]
-system = ["test/api-system*", "test/server-info*", "test/system*"]
+system = ["test/api-system*", "test/server-info*", "test/server-pauses*", "test/system*"]
 tc = ["test/tc*"]
 tooling = ["test/docs-parity*", "test/release-certification*", "test/roadmap*", "test/soak*"]
 config = ["test/api-config*"]
