@@ -4676,6 +4676,22 @@ body::-webkit-scrollbar-thumb:active,
     grid-column: 1;
     grid-row: auto;
   }
+  /* #3879: on a phone the pane reaches the screen edge, and the Settings
+     screens are plain text and checkboxes with no space of their own. Each
+     draws its own root, so each is named here. The gutter is not on the
+     pane, which also holds the chat. `anywhere` is for a project name: 64
+     characters with nowhere to break would scroll the pane sideways. */
+  .v6-settings,
+  .v6-kb,
+  .v6-platform,
+  .v6-whatif,
+  .v6-recovery {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 12px;
+    overflow-wrap: anywhere;
+  }
   /* #3133: removed the `grid-template-rows: none` override that used to
      sit here — it collapsed the explicit `auto 1fr auto` row template to
      implicit auto-sized rows, so the header/footer no longer stayed
