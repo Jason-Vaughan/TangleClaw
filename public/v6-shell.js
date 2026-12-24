@@ -4803,6 +4803,88 @@
     // `block === 'prompt'` is still true leaves this stale but harmless,
     // since nothing reads it unless `block === 'prompt'` too).
     let promptTurn = null;
+    // #3883 (Architect A6822-LA-WAVE5 A1, A1-R2): on Codex, every indented row
+    // under a SENT `›` prompt row ({@link isSentCodexPrompt}), and every blank
+    // row whose next non-blank row is indented, is the operator's own turn
+    // whatever its text, until the first non-blank row at column 0 (a `• `
+    // reply or tool row, the `Working…` row, the composer's rule). Codex draws
+    // a pasted prompt as rendered Markdown, so a row with `**bold**` in it
+    // loses its asterisks and no longer matches the recorded text: the content
+    // test (`echo.includes`) failed on the first such row, and every later
+    // indented row was read as a reply, putting the operator's own paragraphs
+    // at the top of the ASSISTANT bubble. Structural, not content-tolerant
+    // (A2): the rule reads the shape Codex always draws, never the words.
+    // Keyed on the ENGINE and the GLYPH, both required (A3): Claude's `❯`/`>`
+    // keeps #3199's blank-row rule, and Antigravity's indented reply prose and
+    // Grok's fixed indent are untouched.
+    let codexPromptRows = false;
+    /**
+     * A row as the pane draws it: escape codes and trailing spaces gone, its
+     * indent kept. Anything that is not a string reads as blank.
+     * @param {number} idx
+     * @returns {string}
+     */
+    const drawnAt = (idx) => {
+      const row = linesArr[idx];
+      // eslint-disable-next-line no-control-regex
+      return typeof row === 'string' ? row.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\s+$/, '') : '';
+    };
+    // Codex's own prompt glyph at the left edge of a row.
+    const CODEX_PROMPT_ROW = /^(?:│\s*)?›/;
+    /**
+     * Whether the Codex `›` row at `idx` is a prompt the operator has sent
+     * (#3883, A1-R2). Codex draws three other rows with the same glyph, and
+     * the indented rows under those are not the operator's. Both tests read
+     * only where the row is drawn, never its words:
+     * - A blank row is directly above it. Codex draws one above every sent
+     *   prompt. The one-line copy of an earlier prompt that it pins to the
+     *   pane's top row while a long reply scrolls has no row above it, and
+     *   what is under that copy is the reply. The server trims the capture,
+     *   so a sent prompt with only blank rows left above it arrives on the
+     *   first row too, where position cannot tell it from that copy; it is
+     *   read as the copy.
+     * - Another `›` row is below it, at the left edge. Codex keeps its
+     *   composer at the bottom of the pane, or a dialog's menu in its place,
+     *   so the last `›` row is unsent text or a menu option, and what is
+     *   under it is the status bar or the rest of the menu.
+     * A row that fails either test reads as it did before #3883.
+     * @param {number} idx
+     * @returns {boolean}
+     */
+    const isSentCodexPrompt = (idx) => {
+      if (idx === 0 || drawnAt(idx - 1)) return false;
+      for (let j = idx + 1; j < linesArr.length; j++) {
+        if (CODEX_PROMPT_ROW.test(drawnAt(j))) return true;
+      }
+      return false;
+    };
+    /**
+     * Whether the first non-blank row after `idx` is indented: a blank row
+     * inside a Codex paste echo is a paragraph break, not the end of the
+     * operator's turn (#3883).
+     * @param {number} idx
+     * @returns {boolean}
+     */
+    const nextNonBlankIndented = (idx) => {
+      for (let j = idx + 1; j < linesArr.length; j++) {
+        const row = drawnAt(j);
+        if (row) return /^\s/.test(row);
+      }
+      return false;
+    };
+    /**
+     * Append one more pane row to the unrecorded prompt turn being tracked
+     * (#3199), keeping the live record of what the operator said in step.
+     * @param {string} rowText - The row, trimmed.
+     */
+    const appendPromptRow = (rowText) => {
+      promptTurn.text += `\n${rowText}`;
+      const squashedLine = squash(rowText);
+      if (squashedLine) {
+        liveSent.push(squashedLine);
+        liveKnownLines.add(rowText.trim());
+      }
+    };
     const flush = () => {
       if (reply.length) {
         lastReplyTrailingBlock = reply.slice(replyBlockStart).join('\n');
@@ -5120,8 +5202,16 @@
         // #3199: a blank line ends a multi-line prompt's continuation too —
         // genuine multi-PARAGRAPH operator echoes are still caught by the
         // `echo`/`isOperatorEcho` machinery below, which neither reads nor
-        // sets `block`.
-        if (block === 'prompt') block = null;
+        // sets `block`. #3883 (A1): not on Codex, where a blank row whose
+        // next non-blank row is indented is a paragraph break inside the
+        // operator's own paste — the turn keeps the break and goes on.
+        if (block === 'prompt') {
+          if (codexPromptRows && promptTurn && nextNonBlankIndented(idx)) {
+            if (!promptTurn.text.endsWith('\n')) promptTurn.text += '\n';
+          } else {
+            block = null;
+          }
+        }
         return;
       }
       // #3661: the boxed composer at the bottom of the read holds unsent input
@@ -5174,6 +5264,10 @@
         return;
       }
       const indented = /^\s/.test(line);
+      // #3883 (A1): the first non-blank column-0 row ends the Codex paste
+      // echo, whatever it is (a `• ` reply, a tool row, the status bar, the
+      // composer, the next `›` prompt row, which sets it again below).
+      if (codexPromptRows && !indented) codexPromptRows = false;
       // #3374 follow-up (Operator-reported live grok-test capture): Grok
       // indents EVERYTHING it draws by a fixed number of spaces — its own
       // echoed prompt, its empty composer box, and its real replies —
@@ -5256,6 +5350,9 @@
           menuActive = false;
           answered = true;
           woken = false;
+          // #3883 (A1/A3): Codex AND its own `›` glyph, both required, and
+          // only for a prompt already sent (A1-R2).
+          codexPromptRows = engine === 'codex' && CODEX_PROMPT_ROW.test(text) && isSentCodexPrompt(idx);
           echo = recordedAs(said);
           echoCut = Boolean(echo) && /\[Full prompt \(\d+ chars\) saved to: /.test(original(echo));
           // #3079 item 6: a recorded prompt keeps its place among the
@@ -5283,7 +5380,10 @@
           // prose, bulleted or not), so a long prompt followed directly by
           // ordinary unbulleted assistant text always starts its own
           // `assistant` turn instead of being merged into the user's.
-          if (!echo && said.length >= WRAP_WIDTH_THRESHOLD) {
+          // #3883 (A1): the length gate does not apply to a sent Codex
+          // prompt — an indented row directly under it can only be the
+          // prompt, because Codex's replies start at column 0 with `• `.
+          if (!echo && (said.length >= WRAP_WIDTH_THRESHOLD || codexPromptRows)) {
             block = 'prompt';
             promptTurn = turn;
           }
@@ -5298,6 +5398,19 @@
           }
         }
         return;
+      }
+      // #3883 (A1): an indented row under a sent Codex `›` prompt row is the
+      // operator's turn whatever its text — checked ahead of every content
+      // test, tool marker and noise rule below, so a pasted bullet, URL or
+      // hashtag row is never read as the assistant's. A row that is itself a
+      // whole line of ANOTHER recorded message is left to #3355 below (two
+      // queued messages coalesced under one prompt row).
+      if (codexPromptRows && indented && !knownLines.has(text)) {
+        if (echo) return;
+        if (block === 'prompt' && promptTurn) {
+          appendPromptRow(text);
+          return;
+        }
       }
       // The rest of a recorded message the pane is still echoing.
       // A prompt recorded only in part goes on, indented, past what the
@@ -5455,12 +5568,7 @@
       // tell apart from a genuine continuation) — excluded outright rather
       // than risked.
       if (block === 'prompt' && promptTurn && indented && engine !== 'antigravity') {
-        promptTurn.text += `\n${text}`;
-        const squashedLine = squash(text);
-        if (squashedLine) {
-          liveSent.push(squashedLine);
-          liveKnownLines.add(text.trim());
-        }
+        appendPromptRow(text);
         return;
       }
       block = 'reply';

@@ -1047,3 +1047,228 @@ describe('#3415: wrapped URL/Markdown-link stitching across blockquote bars, ind
     });
   });
 });
+
+describe('#3883: a multi-paragraph paste into Codex stays one USER turn (Architect A6822-LA-WAVE5 A1-A5, A1-R2)', () => {
+  const G = loadV6Shell();
+  const FIXTURES = path.join(__dirname, 'fixtures', 'codex-paste-echo');
+  // As the chat gets a pane: the server trims every capture (`_exec` in
+  // lib/tmux.js), so blank rows at the top never reach the reader.
+  const served = (text) => text.trim().split('\n');
+  const rows = (file) => served(fs.readFileSync(path.join(FIXTURES, file), 'utf8'));
+  const known = (file) => JSON.parse(fs.readFileSync(path.join(FIXTURES, file), 'utf8'));
+  const extract = (lines, engine, knownTexts) => plain(G.tcV6ExtractLiveTurns(lines, engine, knownTexts || []));
+  const PASTE = known('multiparagraph-paste.known.json');
+  const PARAGRAPHS = PASTE[0].split('\n\n');
+  const REPLY = 'The draft is clear and reads well.';
+  // An earlier turn's last row above a prompt, and the idle composer, status bar
+  // and footer at the bottom, both as the real pane draws them.
+  const ABOVE = ['▸ Worked for 4s • 15:02', '', ''];
+  const IDLE_COMPOSER = ['', '', ...rows('ta-pm-codex-pane-200x49.txt').slice(-5)];
+
+  /**
+   * Every frame captured from a real Codex pane in `fixtures/codex-panes`
+   * (read only, four Codex versions). Some were captured with their escape
+   * codes; those come off here, since the app captures without them.
+   * @returns {Array<{id: string, lines: string[]}>} `id` is `<file>/<part>/<name or index>`.
+   */
+  function codexFrames() {
+    const dir = path.join(__dirname, 'fixtures', 'codex-panes');
+    const found = [];
+    // eslint-disable-next-line no-control-regex
+    const text = (row) => row.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '');
+    const walk = (node, id) => {
+      if (!node || typeof node !== 'object') return;
+      for (const [key, value] of Object.entries(node)) {
+        if ((key === 'lines' || key === 'rows') && Array.isArray(value)) found.push({ id, lines: served(value.map(text).join('\n')) });
+        else walk(value, `${id}/${key}`);
+      }
+    };
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
+      const doc = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+      for (const part of ['panes', 'channelPanes', 'turnFrames', 'watchTimeline']) walk(doc[part], `${file}/${part}`);
+    }
+    return found;
+  }
+  const FRAMES = codexFrames();
+
+  // Codex re-draws the paste under its › row: every later row indented by two,
+  // a blank row between paragraphs, `**bold**` without its asterisks. Before
+  // #3883 the first row that no longer matched the recorded text cleared the
+  // echo, and every indented row after it was read as the assistant's.
+  it('(i) recorded, mid-turn: the USER turn holds the recorded paste; nothing is an ASSISTANT turn while Codex is still Working', () => {
+    const out = extract(rows('multiparagraph-paste-midturn.txt'), 'codex', PASTE);
+    assert.deepEqual(out.turns, [{ role: 'user', text: PASTE[0], recorded: true }]);
+  });
+
+  it('(i) a row cut at the pane\'s edge does not match the recorded text, and is still the operator\'s', () => {
+    const lines = rows('multiparagraph-paste-midturn.txt');
+    const cut = lines.find((r) => r.startsWith('  #'));
+    assert.equal(cut.length, 200, 'the row fills the 200-column pane');
+    assert.ok(PARAGRAPHS[7].length > 198, 'the hashtag line is wider than the pane');
+    assert.ok(!PASTE[0].includes(cut.trim()), 'cut short, the row is not part of the recorded text');
+    // This recorded text has no asterisks to lose, so the cut row is the only one that differs from it.
+    const unmarked = PASTE[0].replace(/\*\*/g, '');
+    assert.deepEqual(extract(lines, 'codex', [unmarked]).turns, [{ role: 'user', text: unmarked, recorded: true }]);
+  });
+
+  it('(ii) recorded, after the reply: the `• ` reply and its own indented continuation and bullets are the ASSISTANT turn; nothing leaked, nothing swallowed', () => {
+    const out = extract(rows('multiparagraph-paste-replied.txt'), 'codex', PASTE);
+    assert.equal(out.turns.length, 2);
+    assert.deepEqual(out.turns[0], { role: 'user', text: PASTE[0], recorded: true });
+    const reply = out.turns[1];
+    assert.equal(reply.role, 'assistant');
+    assert.ok(reply.text.startsWith(REPLY), reply.text.slice(0, 80));
+    assert.ok(reply.text.includes('thanks so people see them before the credits.'), 'the reply\'s indented continuation stays with the reply');
+    assert.ok(reply.text.includes('Suggested first sentence:') && reply.text.includes('Keep the hashtags to six'), 'the reply\'s own indented • bullets stay with the reply');
+    assert.ok(!reply.text.includes(PARAGRAPHS[2]) && !reply.text.includes('#OpenSource') && !reply.text.includes('first public release'), 'no paragraph of the paste leaks into the reply');
+  });
+
+  it('(iii) unrecorded: the USER turn keeps every paragraph break, as Codex drew them', () => {
+    const lines = rows('multiparagraph-paste-replied.txt');
+    const out = extract(lines, 'codex', []);
+    assert.equal(out.turns.length, 2);
+    const drawn = lines.slice(3, 18).filter(Boolean).map((r) => r.slice(2));
+    assert.equal(drawn.length, 8);
+    assert.deepEqual(out.turns[0], { role: 'user', text: drawn.join('\n\n') }, 'eight paragraphs, separated by blank lines');
+    assert.ok(!out.turns[0].text.includes('**'), 'as drawn: Codex rendered the bold without its asterisks');
+    assert.equal(out.turns[1].role, 'assistant');
+    assert.ok(out.turns[1].text.startsWith(REPLY));
+  });
+
+  it('(iv) Claude regression guard: a ❯ paste reads exactly as on main — #3199\'s blank row still ends the continuation', () => {
+    const lines = rows('claude-multiparagraph-paste.txt');
+    const claudeKnown = known('claude-multiparagraph-paste.known.json');
+    // The Claude shape of the same paste: ❯ row, three indented paragraphs
+    // behind blank rows, a ⏺ reply. Expected values are main's own output,
+    // derived from the fixture rows so the guard reads as a contract.
+    const body = (r) => r.replace(/^(?:❯|⏺) ?/, '').replace(/^ {2}/, '');
+    const paragraphs = lines.filter((r) => /^ {2}\S/.test(r)).map(body);
+    const reply = body(lines.find((r) => r.startsWith('⏺ ')));
+    const recorded = extract(lines, 'claude', claudeKnown);
+    assert.deepEqual(recorded.turns, [{ role: 'user', text: claudeKnown[0], recorded: true }, { role: 'assistant', text: reply }]);
+    const unrecorded = extract(lines, 'claude', []);
+    assert.deepEqual(unrecorded.turns, [
+      { role: 'user', text: body(lines[0]) },
+      { role: 'assistant', text: [...paragraphs, reply].join('\n') }
+    ], 'unchanged on main: after the first blank row the rest is read as the reply (Claude keeps #3199)');
+  });
+
+  it('(v) a short first row ("Hi team,") followed by indented paragraphs is one USER turn: the 55-character gate does not apply to a sent Codex prompt', () => {
+    const out = extract(rows('short-first-row.txt'), 'codex', []);
+    assert.deepEqual(out.turns, [{ role: 'user', text: ['Hi team,', 'The announcement draft is below; please review the wording before I post it.', PARAGRAPHS[2]].join('\n\n') }]);
+    assert.match(String(out.activity), /^Working/);
+  });
+
+  it('a real Codex pane (tmux capture-pane, 200x49): the `Attached:` row under a blank row is the USER turn, and the • reply starts the ASSISTANT turn', () => {
+    const lines = rows('ta-pm-codex-pane-200x49.txt');
+    const at = lines.findIndex((r) => r.startsWith('  Attached: '));
+    const [first, second, , attached, , , reply] = lines.slice(at - 3);
+    assert.ok(first.startsWith('› ') && reply.startsWith('• '), 'the pane\'s own shape');
+    const prompt = `${first.slice(2).trim()}\n${second.trim()}\n\n${attached.trim()}`;
+    // Typed into the terminal, then the same rows sent from the chat and recorded.
+    for (const [knownTexts, turn] of [[[], { role: 'user', text: prompt }], [[prompt], { role: 'user', text: prompt, recorded: true }]]) {
+      const { turns } = extract(lines, 'codex', knownTexts);
+      const user = turns.findIndex((t) => t.text === prompt);
+      assert.deepEqual(turns[user], turn, 'the whole prompt, its attachment row included, is one USER turn');
+      assert.equal(turns[user + 1].role, 'assistant');
+      assert.ok(turns[user + 1].text.startsWith(reply.slice(2).trim()));
+      assert.ok(!turns.some((t) => t.role === 'assistant' && t.text.includes('Attached: ')), 'the attachment row is never the assistant\'s');
+      // The later reply keeps its OWN indented bullets: the boundary ended at the first column-0 row.
+      const bullets = lines.filter((r) => /^ {2}• /.test(r)).map((r) => r.trim().slice(2));
+      assert.equal(bullets.length, 4);
+      assert.ok(turns.some((t) => t.role === 'assistant' && bullets.every((b) => t.text.includes(b))));
+    }
+  });
+
+  it('A3: keyed on Codex AND its › glyph — without either, the paste reads as it did before #3883', () => {
+    const lines = rows('multiparagraph-paste-replied.txt');
+    // Only the paste's own row changes glyph; the composer below keeps its ›.
+    const otherGlyph = lines.map((r) => r.replace(`› ${PARAGRAPHS[0]}`, `❯ ${PARAGRAPHS[0]}`));
+    const before = extract(otherGlyph, 'claude', PASTE);
+    assert.ok(before.turns.some((t) => t.role === 'assistant' && t.text.includes(PARAGRAPHS[2])), 'the pre-#3883 reading: the later paragraphs leak');
+    assert.deepEqual(extract(otherGlyph, 'codex', PASTE).turns, before.turns, 'Codex without the › glyph gets no structural boundary');
+    for (const engine of ['claude', 'antigravity', 'grok', 'aider']) {
+      for (const knownTexts of [PASTE, []]) {
+        assert.deepEqual(extract(lines, engine, knownTexts), extract(otherGlyph, engine, knownTexts), `${engine} showing a › row gets none either`);
+      }
+    }
+  });
+
+  // A1-R2: Codex draws the same › glyph on an earlier prompt it pins to the
+  // top row, on its composer and on a dialog's selected option. The indented
+  // rows under those are not the operator's.
+  it('A1-R2: only a sent prompt takes the rows under it — a blank row directly above, and another › row below at the left edge', () => {
+    const paste = ['› First paragraph.', '', '  Second paragraph.'];
+    const second = (lines) => extract(served(lines.join('\n')), 'codex').turns.find((t) => t.text.includes('Second paragraph.')).role;
+    assert.equal(second([...ABOVE, ...paste, ...IDLE_COMPOSER]), 'user');
+    assert.equal(second([...paste, ...IDLE_COMPOSER]), 'assistant', 'nothing above it: the copy pinned to the top row');
+    assert.equal(second(['', '', ...paste, ...IDLE_COMPOSER]), 'assistant', 'only blank rows above it: they are trimmed off, so it arrives as the pinned copy does');
+    assert.equal(second(['• A row of a reply', ...paste, ...IDLE_COMPOSER]), 'assistant', 'text directly above it');
+    assert.equal(second([...ABOVE, ...paste]), 'assistant', 'the last › row: an unsent draft or a menu option');
+    assert.equal(second([...ABOVE, ...paste, '', '  › 1. An option of a question Codex asks']), 'assistant', 'an indented › belongs to the text around it');
+    assert.deepEqual(extract([...ABOVE, '› One.', '', '› Two.', '', '  More of two.', ...IDLE_COMPOSER], 'codex').turns,
+      [{ role: 'user', text: 'One.' }, { role: 'user', text: 'Two.\n\nMore of two.' }], 'two prompts in a row share one blank row');
+  });
+
+  it('A4-R2 (a): under a prompt Codex pinned to the top row, the rows stay the ASSISTANT\'s and a question in them is still asked', () => {
+    const { lines } = FRAMES.find(({ id }) => id === 'codex-0.161.0.json/watchTimeline/frames/47');
+    assert.ok(lines[0].startsWith('› ') && !lines[1] && lines[2].startsWith('  Worked for '), 'a pinned prompt, a blank row, an indented row');
+    const pinned = { role: 'user', text: lines[0].slice(2).trim() };
+    assert.deepEqual(extract(lines, 'codex').turns.slice(0, 2), [pinned, { role: 'assistant', text: lines[2].trim() }]);
+    // The same pinned prompt, with the reply's last paragraph under it asking something.
+    const asking = extract([...lines.slice(0, 2), '  Shall I go on with the rest?', ...IDLE_COMPOSER], 'codex');
+    assert.deepEqual(asking.turns, [pinned, { role: 'assistant', text: 'Shall I go on with the rest?' }]);
+    assert.equal(asking.question, 'Shall I go on with the rest?');
+  });
+
+  it('A4-R2 (b): the folder-trust and update dialogs read as on main — the other options and the key hints are never the operator\'s', () => {
+    const dialogs = FRAMES.filter(({ id }) => /\/(?:trustDialog|updateDialog)\b/.test(id));
+    assert.equal(new Set(dialogs.map(({ id }) => id.replace(/\.json\/\w+/, '').replace(/\/visible$/, ''))).size, 8, 'both dialogs in all four versions');
+    for (const { id, lines } of dialogs) {
+      const option = lines.findIndex((r) => r.startsWith('› 1. '));
+      assert.deepEqual(extract(lines, 'codex').turns.slice(-2), [
+        { role: 'user', text: lines[option].slice(2).trim() },
+        { role: 'assistant', text: lines.slice(option + 1).map((r) => r.trim()).filter(Boolean).join('\n') }
+      ], id);
+    }
+  });
+
+  it('A4-R2 (c): an unsent draft reads as on main — the status bar under it is never the operator\'s', () => {
+    const drafts = FRAMES.filter(({ id }) => /\/typing\b/.test(id));
+    assert.equal(new Set(drafts.map(({ id }) => id.split('/')[0])).size, 4, 'all four versions');
+    for (const { id, lines } of drafts) {
+      const draft = lines.findIndex((r) => /^› (?:half typed|typed but not sent)/.test(r));
+      const status = lines.slice(draft + 1).find((r) => r.trim());
+      assert.deepEqual(extract(lines, 'codex').turns.slice(-2), [{ role: 'user', text: lines[draft].slice(2).trim() }, { role: 'assistant', text: status.trim() }], id);
+    }
+  });
+
+  it('A4-R2: no captured Codex frame reads differently because of the boundary', () => {
+    // The boundary never applies to a ❯ row (A3), and nothing else tells the
+    // two glyphs apart, so the ❯ copy of a frame is its reading without it.
+    assert.ok(FRAMES.length > 500, `${FRAMES.length} frames`);
+    const changed = FRAMES.filter(({ lines }) => JSON.stringify(extract(lines, 'codex')) !== JSON.stringify(extract(lines.map((r) => r.replace(/^›/, '❯')), 'codex')));
+    assert.deepEqual(changed.map(({ id }) => id), []);
+  });
+
+  it('A4-R2 (d): pasted rows that look like a tool call, its output, a busy row or a switchboard command stay in the USER turn', () => {
+    const pasted = ['$ git push', '└ Everything up-to-date', '• Ran npm test', 'esc to interrupt', 'tc message read', 'Worked for 2m 9s'];
+    const out = extract([...ABOVE, '› What does this log mean?', '', ...pasted.map((r) => `  ${r}`), '', '', '• The push had nothing to send.', ...IDLE_COMPOSER], 'codex');
+    assert.deepEqual(out.turns, [{ role: 'user', text: `What does this log mean?\n\n${pasted.join('\n')}` }, { role: 'assistant', text: 'The push had nothing to send.' }]);
+    assert.deepEqual([out.activity, out.switchboard], [null, []], 'and none of them is acted on');
+  });
+
+  it('A4-R2 (d): a second recorded message drawn under the same › row keeps its own turn (#3355)', () => {
+    const queued = ['Please check the build first.', 'Then post the release notes.'];
+    const out = extract([...ABOVE, `› ${queued[0]}`, `  ${queued[1]}`, '', '', '• On it.', ...IDLE_COMPOSER], 'codex', queued);
+    assert.deepEqual(out.turns, [...queued.map((text) => ({ role: 'user', text, recorded: true })), { role: 'assistant', text: 'On it.' }]);
+  });
+
+  it('A4-R2 (d): the first row at the left edge ends the operator\'s turn — a reply that opens with their own words keeps the rows under it', () => {
+    const asked = 'Please check these two:\n• Login page\n• Search page';
+    const out = extract([...ABOVE, '› Please check these two:', '  • Login page', '  • Search page', '', '',
+      '• Login page', '  Loads, and signs in with the test account.', ...IDLE_COMPOSER], 'codex', [asked]);
+    assert.deepEqual(out.turns, [{ role: 'user', text: asked, recorded: true }, { role: 'assistant', text: 'Loads, and signs in with the test account.' }],
+      'its first row matches the recorded message and is taken for its echo, as on main; the rest of the reply is not');
+  });
+});
