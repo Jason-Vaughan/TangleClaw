@@ -12,6 +12,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const tangleclawHome = require('../lib/tangleclaw-home');
+
 describe('projectsDir across the #880 default change', () => {
   let tmpDir;
   let store;
@@ -59,8 +61,21 @@ describe('projectsDir across the #880 default change', () => {
   });
 
   it('gives a new install, which has no config file, the new default', () => {
-    assert.equal(fs.existsSync(configFile), false);
-    assert.equal(store.config.load().projectsDir, store.DEFAULT_CONFIG.projectsDir);
+    // #3943: under the test runner an UNSET TANGLECLAW_HOME means a temporary
+    // base, which lib/scratch-home-defaults.js reads as scratch and answers
+    // '<base>/projects' for. The new install this test speaks for is an
+    // ordinary one, so the canonical path is named explicitly -- the module's
+    // own framing: an operator who explicitly sets it to the canonical path
+    // is not scratch.
+    const saved = process.env.TANGLECLAW_HOME;
+    process.env.TANGLECLAW_HOME = tangleclawHome.canonicalBaseDir();
+    try {
+      assert.equal(fs.existsSync(configFile), false);
+      assert.equal(store.config.load().projectsDir, store.DEFAULT_CONFIG.projectsDir);
+    } finally {
+      if (saved === undefined) delete process.env.TANGLECLAW_HOME;
+      else process.env.TANGLECLAW_HOME = saved;
+    }
   });
 
   it('never changes the default object while answering for an old install', () => {
