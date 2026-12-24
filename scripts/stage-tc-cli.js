@@ -54,7 +54,7 @@ function defaultRepoRoot() {
 /**
  * Under TangleClaw's base directory, so a process given its own
  * `TANGLECLAW_HOME` (a scratch server, a test) stages there and never over the
- * copy live panes run (#3967).
+ * live install's copy (#3967).
  * @returns {string} The default staging target.
  */
 function defaultStagedDir() {

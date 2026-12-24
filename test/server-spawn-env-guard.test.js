@@ -8,7 +8,7 @@
 // `~/.tangleclaw` and writes there. This scan finds every spawn of `server.js`
 // or `bin/tc` under `test/` and refuses that shape (Arc A6822-LA-WAVE8, W1).
 // `bin/tc` counts because starting it is enough to write: it refreshes the
-// staged copy of itself that live panes run (#3967). Modeled on
+// install's staged copy of itself (#3967). Modeled on
 // `test/tmux-session-names.test.js`; the sanctioned map follows the
 // `VERIFIED_SAFE` shape in `test/tmux-guard.test.js`.
 
