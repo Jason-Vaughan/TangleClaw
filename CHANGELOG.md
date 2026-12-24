@@ -4,6 +4,66 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.22] - 2026-12-24
+
+### Changed
+- Publishing a release no longer opens a second pull request to rewrite the release document. From v6.8.22 the document is
+  written once, in the release-cut pull request, with a closing section that is true both before and after the release. The
+  release workflow can no longer open pull requests, and the optional `RELEASE_PR_TOKEN` secret is no longer used (#3867).
+
+### Fixed
+- **A lane that never finished starting can be taken over for as long as it stays stuck** (#3864). A coordinator may take over a lane that has not become ready five minutes after launch. When such a lane also passed its startup window, ten minutes by default, TangleClaw started counting again and refused takeover for another five minutes. It now counts from the launch throughout. Nothing changes for a lane that had already become ready.
+- `qa-browser-helper.js shutdown` now ends everything its browser started. A QA browser
+  open for more than about 20 seconds used to leave a `chrome_crashpad_handler` process
+  running while the helper reported `terminated`. The receipt now also lists what it ended
+  and anything it could not, and success is reported only when nothing is left. QA crash
+  reports go into the throwaway profile instead of the operator's own Chrome folder (#3878).
+- On a phone, the Settings screens no longer sit against the edge of the screen: text,
+  checkboxes and buttons now have 12px of space at each side, on the main page and on
+  Help, Platform, What-if and Recovery console. A long project name with no spaces wraps
+  instead of making the page scroll sideways (#3879).
+- **A multi-paragraph message to a Codex session no longer shows up again in the ASSISTANT bubble** (#3883). Codex draws a sent message as formatted text, so from the first formatted paragraph on the chat no longer recognised it and showed the rest above the assistant's reply. The chat now goes by where Codex draws the rows: everything indented under a sent prompt is the operator's. The whole message stays in the USER bubble with its paragraphs, whether it was sent from the chat or typed in the terminal. Other engines read as before. Two cases remain, as before this change, and #4002 tracks both: once a long reply has pushed everything above the message off the screen, part of it still shows in the ASSISTANT bubble until it scrolls off too; and while a Codex question or form hides the message box, part of it can show there until the question closes.
+- When TangleClaw tells a session that its decision was answered and then cannot read that
+  session's pane at all, it now reports a failed check (`verify-error`), with a warning in the
+  log. It used to report the expected case (`negative-receipt-transport`) at info level, so a
+  failed check looked like a normal one (#3885).
+- **The Release Leases panel no longer says "Precondition met" for a reviewer
+  whose grant has stopped counting** (#3886). If a PRR-A or PRR-B project became
+  an Architect or was deleted, the panel still reported both roles ready, although
+  a lease would have been refused. Readiness now makes the same check a lease
+  makes. The API also says which reviewer is the problem and why, in new
+  `verified` and `problem` fields.
+- **A project that holds a PRR reviewer role can no longer be made an Architect**
+  (#3887). The grant is refused with `409 ROLE_EXCLUSIVE_PRR`, and the message
+  names the role it holds and how to revoke it. Granting a reviewer role to an
+  Architect was already refused; now both directions are.
+- The "server is slow to answer" banner no longer covers the workspace tabs (Chat, Sprint & Cars, Charter and the rest). It sits under them, and stays clear of them when you scroll, open a panel or change page while it is up. (#3891)
+- The TangleLens presenter window now has the current scene's prepared answer in its answer box when it opens or reloads, so **Push Answer to Stage** works straight away instead of doing nothing. The box also follows the stage when another window changes the scene, without replacing text you are typing. (#3896)
+- The TangleLens presenter window now fits narrow screens. At 760 px and below, the private
+  notes and the answer box sit under the stage preview instead of being covered by it. Wider
+  presenter windows and the audience window look the same as before (#3900).
+- Discord now announces a waiting decision only when it is yours to make: the same decisions the
+  dashboard lists under **Waiting on: YOU**. Decisions marked for the Architect, the PM, another role
+  or a lease used to send you to a dashboard that showed nothing to answer (#3901).
+- A Discord decision notice no longer carries a link that cannot open. If TangleClaw serves HTTPS
+  itself but listens only on its own machine, the notice now asks you to open the dashboard and
+  leaves the link out (#3902).
+- A TangleLens stage window left open while TangleClaw restarts now shows the first change the restarted server sends. Before, it ignored the server until the new one had sent more changes than the old one, so it could stay on an old scene. Known limit: reload open TangleLens windows if TangleClaw was rolled back to a version before this one, or if the server's clock was set back by more than the old server had been running. (#3905)
+- The scratch server harness (`scripts/with-scratch-server.js`) now stops the tmux server it started, and every process running in its panes, before it removes its temporary directories, whether the check finished, threw, or was interrupted. `tmux` daemonises into its own session, so the harness's process-group kill never reached it, and once its socket directory was gone nothing could: an AI engine started from a scratch page kept running for hours. The teardown addresses each scratch socket by its full path under the harness's own `TMUX_TMPDIR` (never a live tmux server), asks it to quit through the role-guard wrapper, and only then signals a surviving process after confirming it is still the same one. The callback now also receives `tmuxTmpdir` (#3913).
+- The usage check no longer starts Claude in the server's own checkout. Every check ran that folder's `SessionStart` hooks, which could reset the notes of a session working there, and saved a transcript. The Claude and Antigravity checks now start in folders of their own under the TangleClaw home, as the Codex and Grok checks already did, and current versions of Claude no longer save a transcript of the check. (#3931)
+- **The folder-trust setting's help text and docs now match what TangleClaw does** (#3932). The hint under **Accept the folder-trust dialog at launch**, the configuration reference and the user guide said the setting was off by default and that TangleClaw never wrote an engine's own trust file. In fact a project created in TangleClaw or provisioned as a fleet seat starts with it on (an attached repository starts with it off), and TangleClaw writes the engine's trust record before the engine starts (#3702) and the moment the setting is turned on (#3741). All three now say so, name Antigravity beside Claude Code, Codex and Grok, say which engines' files are created when missing, and name the save-time activity event `project.folder_trust_preseeded`.
+- **Running the tests no longer replaces the live session-start hook scripts, the `commit-msg` git template or the Project Master's folder, and no longer changes your git settings** (#3943). On a machine that runs TangleClaw, a test run replaced the live session-start hook scripts and the `commit-msg` git template with the checkout's versions, set `init.templateDir` in `~/.gitconfig`, and one file rewrote the live Project Master's folder. While Node's test runner is in charge, TangleClaw's base directory is now a temporary folder of its own, handed to every child process and removed at exit, and `git config --global` is pointed at a file inside it. Set `TANGLECLAW_HOME` or `GIT_CONFIG_GLOBAL` to choose where instead. The staged `tc` CLI copy and the merge-role-guard log still derive the home directly and are #3967.
+- **The external advisor's storage root follows `TANGLECLAW_HOME`** (#3944). Its default root was derived from the home directory directly, so an install relocated with `TANGLECLAW_HOME` (a rehearsed second install, a scratch server, or the test runner's temporary base) kept the advisor's workspaces in the real `~/.tangleclaw/advisor`, the half-relocation #828 exists to prevent. The root is now `<base>/advisor`, read from TangleClaw's one base directory each time it is needed.
+
+### Internal
+- **Evidence and merge checks no longer excuse a red medium test tier (#3873).** In CI mode `scripts/suite-evidence.js` refuses a red medium shard like any other, and `scripts/record-test-run.js` accepts a report only when it states that nothing was exempted. `scripts/merge-preflight.js` still lets an optional check such as Vercel fail, and now names the ones that are not passing.
+- The malformed-repo cold-feed test in `test/sprint-wave-routes.test.js` now proves the guard it covers: with the cold-feed budget kept at 60 seconds, `GET /api/sprint-waves` must answer inside two seconds, so a request that ever reached the bounded feed wait fails fast instead of passing slowly; and a malformed roadmap repo paired with a feed that names no repo is pinned to take no feed rows and no shipped versions from a warm feed (#3882).
+- **The `git-budget` tests no longer fail when the machine is busy** (#3892). Four of them read the whole TangleClaw checkout under a four-second limit, so a heavily loaded host could fail them. They now read a tiny repository of their own, with a thirty-second limit. Nothing in the product changed.
+- **The tests in `test/git.test.js` no longer fail when the machine is busy** (#3908). They expected complete answers from `git` within four seconds, so a heavily loaded host could fail them. They now allow thirty seconds, and the cache test reads a tiny repository instead of the whole TangleClaw checkout. Nothing in the product changed.
+- **Two guides match the code again (#3917).** `docs/engine-guide.md` now says when TangleClaw answers a project's folder-trust dialog and writes the engine's own trust record, instead of saying it never does either. `docs/operator-bridge.md` now lists the `work-unblocked` and `operator-resolved` notices.
+- **Tests that make git repositories no longer read the machine's git settings (#3929).** On a machine where commit signing or a global git hook fails, up to 56 test files failed although the code was fine. `test/_temp-repo.js` now gives every test file that loads it an empty settings file of its own. Nothing in the product changed.
+- **A new suite-wide scan refuses a test that spawns `server.js` with a hand-built environment** (#3945). Since the test runner's base directory is redirected through `TANGLECLAW_HOME` (#3943), a child that inherits the test's environment is redirected too, but one spawned with an environment built from scratch would still write to the real `~/.tangleclaw`. `test/server-spawn-env-guard.test.js` finds every spawn of `server.js` under `test/` and fails on one that neither spreads `process.env` nor names `TANGLECLAW_HOME`; nothing in the suite does today.
+
 ## [6.8.21] - 2026-12-23
 
 ### Added
