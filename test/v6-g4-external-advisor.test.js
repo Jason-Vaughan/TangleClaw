@@ -17,6 +17,10 @@ const {
   DEFAULT_ADVISOR_ROOT, SLUG_PATTERN, DEFAULT_MAX_FILE_BYTES, DEFAULT_LIMITS, INTERNAL_SCOPE_FIELDS, AdvisorError,
   ensureSchema, readRepoFile, resolveRepoRoot, resolveWorkspace, pinWorkspace, verifyWorkspace, createAdvisorLedger, advise
 } = require('../lib/v6/g4-external-advisor');
+// The namespace handle, for the one test that must read the live getter
+// rather than the snapshot the destructuring above took when this file loaded.
+const advisor = require('../lib/v6/g4-external-advisor');
+const tangleclawHome = require('../lib/tangleclaw-home');
 
 /**
  * Assert `fn` throws an AdvisorError with `code`.
@@ -51,12 +55,42 @@ afterEach(() => {
 const read = (rel, extra = {}) => readRepoFile({ repoRoot: repo, relativePath: rel, protectedRoots: [protectedRoot], ...extra });
 
 describe('constants', () => {
-  it('defaults the advisor root under ~/.tangleclaw/advisor and publishes its caps', () => {
-    assert.equal(DEFAULT_ADVISOR_ROOT, path.join(os.homedir(), '.tangleclaw', 'advisor'));
+  it('defaults the advisor root under TangleClaw\'s base directory and publishes its caps', () => {
+    // #3944: derived from lib/tangleclaw-home.js#baseDir(), never from the
+    // home directory directly; the destructured value and baseDir() are read
+    // under the same environment, so this holds with or without an override.
+    assert.equal(DEFAULT_ADVISOR_ROOT, path.join(tangleclawHome.baseDir(), 'advisor'));
     assert.equal(DEFAULT_MAX_FILE_BYTES, 256 * 1024);
     assert.deepEqual({ ...DEFAULT_LIMITS }, { maxRequests: 30, windowMs: 60000, dailyTokens: 200000, dailyUsd: 5 });
     assert.ok(SLUG_PATTERN.test('acme-repo') && !SLUG_PATTERN.test('Acme'));
     assert.ok(INTERNAL_SCOPE_FIELDS.includes('projectId') && INTERNAL_SCOPE_FIELDS.includes('medusaWorkspaceId'));
+  });
+});
+
+describe('#3944: the default advisor root follows TANGLECLAW_HOME, read live through the export', () => {
+  it('the getter, pinWorkspace and resolveWorkspace with no root all land under <TANGLECLAW_HOME>/advisor', () => {
+    // The override is set BEFORE any default-root create: on a main without
+    // #3946 that is the only thing keeping this test out of the real
+    // ~/.tangleclaw/advisor. Medium tier: nothing is spawned.
+    const saved = process.env.TANGLECLAW_HOME;
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'v6-g4-home-')));
+    process.env.TANGLECLAW_HOME = home;
+    try {
+      const expected = path.join(home, 'advisor');
+      // The namespace read, never the destructured binding: that was a
+      // snapshot taken when this file loaded, and would not move.
+      assert.equal(advisor.DEFAULT_ADVISOR_ROOT, expected);
+      const handle = advisor.pinWorkspace({ tenantId: 'acme', repoSlug: 'widget', create: true });
+      assert.equal(handle.path, path.join(expected, 'acme', 'widget'));
+      assert.ok(handle.exists && fs.statSync(handle.path).isDirectory(), 'created under the overridden base');
+      assert.equal(advisor.resolveWorkspace({ tenantId: 'acme', repoSlug: 'widget' }), handle.path);
+      assert.equal(advisor.resolveWorkspace({ tenantId: 'acme', repoSlug: 'gadget', create: true }), path.join(expected, 'acme', 'gadget'));
+      assert.ok(fs.statSync(path.join(expected, 'acme', 'gadget')).isDirectory(), 'resolveWorkspace created under the overridden base too');
+    } finally {
+      if (saved === undefined) delete process.env.TANGLECLAW_HOME;
+      else process.env.TANGLECLAW_HOME = saved;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
