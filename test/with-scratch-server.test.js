@@ -201,6 +201,17 @@ describe('withScratchServer: a real isolated server, start to finish', () => {
     assert.equal(fs.existsSync(seenHomeDir), false, 'homeDir must still be removed after a thrown callback');
   });
 
+  it('a seed that throws starts no server and leaves no directory behind (#4034)', async () => {
+    let seen;
+    await assert.rejects(
+      scratch.withScratchServer(async () => assert.fail('the server must not start'), {
+        seed: (dirs) => { seen = dirs; throw new Error('deliberate seed failure'); }
+      }),
+      /deliberate seed failure/
+    );
+    assert.deepEqual([fs.existsSync(seen.homeDir), fs.existsSync(seen.projectsDir)], [false, false]);
+  });
+
   it('each run gets its own fresh, distinct temp directories', async () => {
     const seen = [];
     for (let i = 0; i < 2; i++) {
