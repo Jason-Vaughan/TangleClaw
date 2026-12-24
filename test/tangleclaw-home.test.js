@@ -17,11 +17,41 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const tangleclawHome = require('../lib/tangleclaw-home');
 
 const REPO_ROOT = path.join(__dirname, '..');
+
+// The derivation sites (#828): each used to derive the base for itself. Every
+// expression is evaluated in a child process so the environment is in place
+// before any module loads. The acceptance criterion for #828 is that an
+// override relocates ALL of them or none; #3943 adds that the test runner's
+// temporary base relocates all of them too.
+const SITES = [
+  ['store (database)', 'require("./lib/store")._getBasePath()', ''],
+  ['master state', 'require("./lib/master").masterHome()', 'master'],
+  ['git template', 'require("./lib/git-template").templateDir()', 'git-template'],
+  ['ttyd attach script', 'require("./lib/ttyd-attach").attachScriptPath()', 'deploy/ttyd-attach.sh']
+];
+
+/**
+ * Every regular file under `root`, as sorted root-relative paths.
+ * @param {string} root
+ * @returns {string[]}
+ */
+function listFiles(root) {
+  const out = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else out.push(path.relative(root, full));
+    }
+  };
+  walk(root);
+  return out.sort();
+}
 
 describe('lib/tangleclaw-home', () => {
   let savedOverride, savedHome;
@@ -39,9 +69,10 @@ describe('lib/tangleclaw-home', () => {
   });
 
   describe('baseDir', () => {
-    it('is the home directory plus .tangleclaw when nothing overrides it', () => {
-      delete process.env[tangleclawHome.HOME_ENV];
-      assert.equal(tangleclawHome.baseDir(), path.join(tangleclawHome.userHome(), '.tangleclaw'));
+    it('the canonical derivation is the home directory plus .tangleclaw', () => {
+      // Under the test runner `baseDir()` itself answers a temporary base
+      // (#3943, below); the derivation an ordinary install gets is this one.
+      assert.equal(tangleclawHome.canonicalBaseDir(), path.join(tangleclawHome.userHome(), '.tangleclaw'));
     });
 
     it('TANGLECLAW_HOME names the base directory itself, with no .tangleclaw appended', () => {
@@ -59,8 +90,10 @@ describe('lib/tangleclaw-home', () => {
       // script would silently move every install onto whatever directory the
       // process happened to start in.
       for (const blank of ['', '   ']) {
+        delete process.env[tangleclawHome.HOME_ENV];
+        const unset = tangleclawHome.baseDir();
         process.env[tangleclawHome.HOME_ENV] = blank;
-        assert.equal(tangleclawHome.baseDir(), path.join(tangleclawHome.userHome(), '.tangleclaw'));
+        assert.equal(tangleclawHome.baseDir(), unset, 'blank must read exactly as unset');
       }
     });
 
@@ -83,6 +116,9 @@ describe('lib/tangleclaw-home', () => {
       const childEnv = { ...process.env };
       delete childEnv.HOME;
       delete childEnv[tangleclawHome.HOME_ENV];
+      // Production semantics: under the test runner the default is a
+      // temporary base (#3943), and this is about the canonical one.
+      delete childEnv.NODE_TEST_CONTEXT;
       childEnv.USERPROFILE = '';
       const r = require('node:child_process').spawnSync(process.execPath, [
         '-e',
@@ -131,18 +167,107 @@ describe('lib/tangleclaw-home', () => {
   });
 });
 
-describe('one base directory across every derivation site (#828)', () => {
-  // The acceptance criterion: the override relocates ALL of it or none of it,
-  // never half. Each entry names a site that used to derive the base for
-  // itself; the expression is evaluated in a child process so the override is
-  // in place before any module loads.
-  const SITES = [
-    ['store (database)', 'require("./lib/store")._getBasePath()', ''],
-    ['master state', 'require("./lib/master").masterHome()', 'master'],
-    ['git template', 'require("./lib/git-template").templateDir()', 'git-template'],
-    ['ttyd attach script', 'require("./lib/ttyd-attach").attachScriptPath()', 'deploy/ttyd-attach.sh']
-  ];
+describe('#3943: under the test runner, an un-overridden base directory is a temporary one', () => {
+  // Node sets NODE_TEST_CONTEXT in every test-file process; the redirect keys
+  // on it, so these tests state that precondition instead of assuming it.
+  const TMP_ROOT = fs.realpathSync(os.tmpdir());
+  let savedOverride;
 
+  beforeEach(() => {
+    assert.ok(process.env.NODE_TEST_CONTEXT, 'this file runs under node --test, which sets NODE_TEST_CONTEXT');
+    savedOverride = process.env[tangleclawHome.HOME_ENV];
+  });
+
+  afterEach(() => {
+    if (savedOverride === undefined) delete process.env[tangleclawHome.HOME_ENV];
+    else process.env[tangleclawHome.HOME_ENV] = savedOverride;
+  });
+
+  /**
+   * @param {string} p
+   * @param {string} root
+   * @returns {boolean} Whether `p` is `root` or lies beneath it.
+   */
+  function under(p, root) {
+    return p === root || p.startsWith(root + path.sep);
+  }
+
+  it('(1) answers one directory under the system temp dir, never under the home, and writes it back to TANGLECLAW_HOME', () => {
+    delete process.env[tangleclawHome.HOME_ENV];
+    const got = tangleclawHome.baseDir();
+    assert.ok(under(got, TMP_ROOT), `${got} is not under ${TMP_ROOT}`);
+    assert.ok(!under(got, tangleclawHome.userHome()), `${got} is under the real home`);
+    assert.match(path.basename(got), /^tc-test-home-/);
+    assert.ok(fs.statSync(got).isDirectory(), 'the test base exists');
+    assert.equal(tangleclawHome.baseDir(), got, 'a second call answers the same directory');
+    assert.equal(process.env[tangleclawHome.HOME_ENV], got, 'the directory was written back for children to inherit');
+  });
+
+  it('(2) a child spawned with this process\'s env derives the same base: the write-back is what reaches it', () => {
+    delete process.env[tangleclawHome.HOME_ENV];
+    const got = tangleclawHome.baseDir();
+    const out = execFileSync(process.execPath, ['-e', 'process.stdout.write(require("./lib/tangleclaw-home").baseDir())'],
+      { cwd: REPO_ROOT, env: { ...process.env }, encoding: 'utf8' });
+    assert.equal(out, got);
+  });
+
+  it('(3) a child with neither NODE_TEST_CONTEXT nor TANGLECLAW_HOME derives the canonical base: production is unchanged', () => {
+    const childEnv = { ...process.env };
+    delete childEnv.NODE_TEST_CONTEXT;
+    delete childEnv[tangleclawHome.HOME_ENV];
+    const out = execFileSync(process.execPath, ['-e', 'process.stdout.write(require("./lib/tangleclaw-home").baseDir())'],
+      { cwd: REPO_ROOT, env: childEnv, encoding: 'utf8' });
+    assert.equal(out, tangleclawHome.canonicalBaseDir());
+    assert.equal(out, path.join(tangleclawHome.userHome(), '.tangleclaw'));
+  });
+
+  it('(4) every derivation site lands under the one temporary base, none under the home', () => {
+    const childEnv = { ...process.env };
+    delete childEnv[tangleclawHome.HOME_ENV];
+    // One child for all four sites: the first derivation makes the base and
+    // writes it back, and every later module must land under the same root.
+    const script = 'const r = {}; '
+      + SITES.map(([label, expr]) => `r[${JSON.stringify(label)}] = String(${expr});`).join(' ')
+      + ' r.base = require("./lib/tangleclaw-home").baseDir(); process.stdout.write(JSON.stringify(r));';
+    const got = JSON.parse(execFileSync(process.execPath, ['-e', script], { cwd: REPO_ROOT, env: childEnv, encoding: 'utf8' }));
+    assert.ok(under(got.base, TMP_ROOT), `${got.base} is not under ${TMP_ROOT}`);
+    for (const [label] of SITES) {
+      assert.ok(under(got[label], got.base), `${label} resolved to ${got[label]}, outside the test base ${got.base}`);
+      assert.ok(!under(got[label], tangleclawHome.userHome()), `${label} resolved under the real home: ${got[label]}`);
+    }
+  });
+
+  it('(5) the #3943 repro: test/default-engine-wiring.test.js run in a throwaway HOME leaves it exactly as seeded', () => {
+    // That one file exercises all three write classes the issue names: the
+    // hook scripts (syncAllProjects), the commit-msg template and
+    // init.templateDir (createProject/attachProject). A plain `node --test`,
+    // no --require, as a developer would run it.
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3943-home-'));
+    try {
+      const hooks = path.join(home, '.tangleclaw', 'data', 'hooks');
+      fs.mkdirSync(hooks, { recursive: true });
+      const marker = path.join(hooks, 'sessionstart-prime-claude.sh');
+      const seeded = '# the live version\n';
+      fs.writeFileSync(marker, seeded);
+      const childEnv = { ...process.env, HOME: home };
+      delete childEnv[tangleclawHome.HOME_ENV];
+      delete childEnv.GIT_CONFIG_GLOBAL;
+      delete childEnv.NODE_TEST_CONTEXT; // a shell has none; the inner runner sets its own
+      const r = spawnSync(process.execPath, ['--test', 'test/default-engine-wiring.test.js'],
+        { cwd: REPO_ROOT, env: childEnv, encoding: 'utf8', timeout: 180000 });
+      assert.equal(r.status, 0, `the inner run must pass, since a crashing run proves nothing:\n${String(r.stdout || '').slice(-1500)}\n${String(r.stderr || '').slice(-1500)}`);
+      assert.equal(fs.readFileSync(marker, 'utf8'), seeded, 'the live hook script was replaced');
+      assert.equal(fs.existsSync(path.join(home, '.gitconfig')), false, 'init.templateDir was written to ~/.gitconfig');
+      assert.equal(fs.existsSync(path.join(home, '.tangleclaw', 'git-template')), false, 'the commit-msg template was written to the real base');
+      assert.equal(fs.existsSync(path.join(home, '.tangleclaw', 'master')), false, 'the Project Master folder was written to the real base');
+      assert.deepEqual(listFiles(home), [path.relative(home, marker)], 'something other than the seeded marker is under the throwaway HOME');
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('one base directory across every derivation site (#828)', () => {
   /**
    * Evaluate an expression in a fresh node process with the base-directory
    * override set, returning its trimmed stdout.
