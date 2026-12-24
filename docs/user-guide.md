@@ -1388,21 +1388,26 @@ curl -s http://localhost:3100
 ### A New Session Sits at "Do You Trust This Folder?"
 
 The first time Claude Code opens a repository it asks whether to trust the folder. TangleClaw sees
-that dialog and, by default, types nothing into it, because its default option is "No, exit" and
-one Enter would end the session. The session status shows the blocker `trust_required` while it waits.
+that dialog and, unless the project's setting below is on, types nothing into it, because its
+default option is "No, exit" and one Enter would end the session. The session status shows the
+blocker `trust_required` while it waits.
 
-For a project folder you trust, open the project's **Settings** and turn on **Accept the folder-trust
-dialog at launch**. This is a per-project opt-in, off by default. On a later launch of Claude Code,
-Codex or Grok, TangleClaw first writes the engine's own record that you trust the folder, before the
-engine starts, so the dialog is not drawn at all (#3702). It writes `~/.claude.json`, Codex's
-`config.toml` or Grok's `trusted_folders.toml`, only when that file already exists and can be read,
-never changes an entry it already has for the folder (a folder you marked untrusted stays untrusted),
-and records each write in the project's activity log as `launch.folder_trust_preseeded`. If the
-dialog still appears, TangleClaw answers it only if the engine declares an answer and its own
-folder-trust dialog is positively visible in that live session. It checks again before each key, and
-records a completed acceptance as `launch.folder_trust_accepted`. Other startup dialogs still need
-your answer. Use this setting only for a folder whose contents you trust: accepting lets its hooks,
-MCP servers and permission rules run.
+Whether TangleClaw answers is the per-project setting **Accept the folder-trust dialog at launch** in
+the project's **Settings**. It is off unless something turns it on: a project created in TangleClaw
+or provisioned as a fleet seat starts with it on, and an attached repository starts with it off. The
+moment you turn it on, and again before each launch of Claude Code, Codex, Grok or Antigravity,
+TangleClaw writes the engine's own record that you trust the folder, so the dialog is not drawn at
+all (#3702, #3741). Claude Code's `~/.claude.json` and Codex's `config.toml` are written only when
+they already exist and can be read; Grok's `trusted_folders.toml` and Antigravity's
+`trustedFolders.json` hold nothing but folder decisions and are created if they are missing. No
+write changes an entry the file already has for the folder (a folder you marked untrusted stays
+untrusted), and each write is recorded in the project's activity log: `project.folder_trust_preseeded`
+when saving the setting wrote it, `launch.folder_trust_preseeded` when a launch did. If the dialog
+still appears, TangleClaw answers it only if the engine declares an answer and its own folder-trust
+dialog is positively visible in that live session. It checks again before each key, and records a
+completed acceptance as `launch.folder_trust_accepted`. Other startup dialogs still need your
+answer. Use this setting only for a folder whose contents you trust: accepting lets its hooks, MCP
+servers and permission rules run.
 
 - With the setting off, open the session and answer the dialog in the terminal. Choose "Yes, I trust
   this folder" only for a folder whose contents you trust.
