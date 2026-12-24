@@ -1782,6 +1782,24 @@ async function loadSystemHealth() {
   window.tcRenderHealthPanel(panel, data, { omit: ['stale-server'] });
 }
 
+// ── Fleet workload panel (#3844) ──
+// Which live sessions have a current workload report. Drawn by
+// public/fleet-workload-panel.js; this block only fetches and hands over.
+
+/**
+ * Fetch `/api/tc/sessions` and render the panel. Unlike the health panel, a
+ * failed fetch is handed over too: the panel then says that its rows are old.
+ * A missing renderer (an older cached shell) leaves the panel hidden rather
+ * than throwing.
+ * @returns {Promise<void>}
+ */
+async function loadFleetWorkload() {
+  const data = await api('/api/tc/sessions');
+  const panel = document.getElementById('fleetWorkloadPanel');
+  if (!panel || typeof window.tcRenderFleetWorkloadPanel !== 'function') return;
+  window.tcRenderFleetWorkloadPanel(panel, data);
+}
+
 async function loadStats() {
   const data = await api('/api/system');
   if (!data) return;
@@ -3514,6 +3532,7 @@ async function init() {
       return null;
     }),
     loadSystemHealth(),
+    loadFleetWorkload(),
     loadServerInfo()]);
   checkPortImports();
   maybeShowFilter();
@@ -3550,6 +3569,9 @@ function startPolling() {
   // shells out on the server and the Full Disk Access probe reads a directory
   // in the scanner child, so a faster poll buys nothing.
   loop(loadSystemHealth, 60000);
+  // Fleet workload (#3844): a report expires after 30 minutes at the earliest,
+  // and the monitor that nudges an expired one checks every 30 s.
+  loop(() => loadFleetWorkload(), 30000);
   // The pill was previously decided once, at page load, and could never
   // change its mind. It now re-asks, because two of its answers are provisional
   // by construction: a restart resets the server's in-memory check to "not

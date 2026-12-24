@@ -89,6 +89,7 @@ files = [
   "test/feature-index-prime.test.js",
   "test/features-index.test.js",
   "test/fleet-sdlc-policy.test.js",
+  "test/fleet-workload-panel.test.js",
   "test/fleet-workload-view.test.js",
   "test/folder-trust.test.js",
   "test/frontend-api-errors.test.js",
@@ -453,7 +454,7 @@ tc = ["test/tc*"]
 dashboard-ux = ["test/public*"]
 tooling = ["test/release-certification*", "test/soak*", "test/test-results*"]
 external-code-security = ["test/untrusted*"]
-fleet-views = ["test/fleet-workload*", "test/switchboard*"]
+fleet-views = ["test/fleet-workload-view*", "test/switchboard*"]
 fleet-sdlc-policy = ["test/fleet-sdlc*"]
 terminal-chrome = ["test/terminal-chrome*", "test/terminal-identity*", "test/upload-pills*"]
 role-instruction-guard = ["test/role*"]

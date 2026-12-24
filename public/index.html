@@ -482,6 +482,9 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
     <!-- System health panel (#345). Hidden until /api/system/health reports a
          condition that fired or could not be measured; rendered by health-panel.js. -->
     <div id="systemHealthPanel" class="system-health hidden" role="alert" aria-label="System health"></div>
+    <!-- Fleet workload panel (#3844): which live sessions have a current workload report.
+         Hidden until /api/tc/sessions has been asked once; rendered by fleet-workload-panel.js. -->
+    <div id="fleetWorkloadPanel" class="fleet-workload-panel hidden" role="region" aria-label="Fleet workload" aria-live="polite"></div>
     <!-- Stale-server banner (#199). Hidden until /api/server-info reports isStale. -->
     <!-- Restart button (#235) is rendered only when /api/server-info reports a
          non-null restartMechanism; otherwise the banner shows text only. -->
@@ -935,6 +938,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
   <script src="/reconnect-policy.js"></script>
   <script src="/update-beacon.js"></script>
   <script src="/health-panel.js"></script>
+  <script src="/fleet-workload-panel.js"></script>
   <script src="/operator-bridge-panel.js"></script>
   <!-- Loaded before ui.js: openGlobalSettings() mounts both into the Global
        Settings modal, beside the operator bridge panel above (#2884). -->

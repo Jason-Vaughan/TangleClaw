@@ -73,6 +73,8 @@ Each live lane carries three separate blocks, and a fourth when it was nudged or
 
 Ordinary messages supersede nothing. A typed assignment-dispatch will, once it exists (ADR 0020 §4).
 
+The classic dashboard draws this same read as its **Fleet workload** panel: one line counting the live sessions whose report is current, overdue or missing, then one row per session, overdue first. It only reads, every 30 seconds. **Hide** folds the rows away in that browser and keeps the counts. When a read fails, the last rows stay and the line says when they were last good.
+
 ## Nudging a lane whose report expired
 
 Off by default. A project turns it on in its own config, with [`workloadNudge`](configuration-reference.md) (`{"enabled": true}`); there is no settings screen for it.
