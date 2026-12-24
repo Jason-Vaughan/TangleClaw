@@ -2,18 +2,18 @@
 'use strict';
 
 /**
- * The suite command a gate could be pointed at (#2371, proposed; #2498 W4-03).
+ * The suite command the lanes declare (#2371; #2498 W4-03).
  *
- * Declared nowhere today. `.prawduct/project-state.yaml` still names
- * `node --test …` as `test_command`, and a test pins that it does. This file
- * is written so that it COULD be declared instead, at an Operator-held cutover
- * described in the activation packet, and so that declaring it changes nothing
- * until the environment says otherwise:
+ * A lane checkout names it as `test_command` in its own
+ * `.prawduct/project-state.yaml`, and the lane rules require its ci mode on a
+ * pull request's exact head: docs/lane-ci-evidence.md, "What is in force".
+ * Declaring it changes nothing by itself, because the environment picks the
+ * mode:
  *
  *   local mode (the default, with no `TANGLECLAW_SUITE_EVIDENCE` set): runs
- *   exactly today's command, `node --test --test-reporter=junit
+ *   the whole suite here, `node --test --test-reporter=junit
  *   --test-reporter-destination=<junit> test/*.test.js`, argument for argument,
- *   and exits with its code. The gate records what it records today.
+ *   and exits with its code. The gate records that run.
  *
  *   ci mode (`TANGLECLAW_SUITE_EVIDENCE=ci`): the green CI run on the exact
  *   head commit is the suite, and this command is what establishes it. Every
@@ -28,10 +28,9 @@
  *   facts as `<property>` elements, and the command exits 0.
  *
  * It fails closed. Any fact that does not hold, and a shard artifact that does
- * not exist, which is the state of every run until the Operator lands the
- * workflow step the packet carries, is a named refusal: nothing is written at
- * <junit>, and the gate reads red. There is no synthetic report in any path: a
- * report whose structure is invented is not evidence.
+ * not exist, is a named refusal: nothing is written at <junit>, and the gate
+ * reads red. There is no synthetic report in any path: a report whose structure
+ * is invented is not evidence.
  *
  * #3573: `.github/workflows/test.yml` (#3488) uploads one artifact PER TIER
  * SHARD -- `test-results-small`, `test-results-medium`, `test-results-large-1`,
@@ -363,7 +362,7 @@ function requireShardArtifacts(artifacts, check, head, expectedNames) {
   return expectedNames.map((name) => {
     const named = artifacts.filter((a) => a && a.name === name);
     if (named.length === 0) {
-      throw new Refusal(`no artifact named \`${name}\` on ${at}: the workflow uploads none until the Operator lands the packet's upload step, `
+      throw new Refusal(`no artifact named \`${name}\` on ${at}: the job that uploads it did not finish, or its upload failed, `
         + 'so that shard\'s report cannot be read and nothing stands in for it');
     }
     if (named.length > 1) throw new Refusal(`${named.length} artifacts named \`${name}\` on ${at}: which is that shard's report is not decidable`);
