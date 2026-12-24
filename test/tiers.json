@@ -283,6 +283,7 @@
     "test/switchboard-swarm-stats.test.js",
     "test/tailscale-ingress.test.js",
     "test/tanglelens-engine.test.js",
+    "test/tanglelens-presenter-poll.test.js",
     "test/tanglelens-presenter-qa.test.js",
     "test/tanglelens-stage-layout.test.js",
     "test/tanglelens-stage-qa.test.js",
