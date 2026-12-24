@@ -249,7 +249,7 @@ function tmuxCall(io, sock, args) {
   });
 }
 
-/** @returns {boolean} Whether `pid` is alive, by signal 0 through the seam. */
+/** @returns {boolean} Whether `pid` (or, when negative, any member of that process group) is alive, by signal 0 through the seam. */
 function alive(io, pid) {
   try { io.kill(pid, 0); return true; } catch { return false; }
 }
@@ -272,6 +272,31 @@ async function waitForExit(io, pids, graceMs) {
     left = left.filter((pid) => alive(io, pid));
   }
   return left;
+}
+
+/**
+ * Stop whatever the scratch server left running in its process group, and
+ * wait until it is gone (#3997). The server starts programs of its own, `gh`
+ * for the roadmap feed among them. One that starts just after the teardown's
+ * SIGTERM misses it, outlives the server, and creates the scratch home again
+ * by writing into it after it was removed.
+ *
+ * SIGTERM comes first, so that a `git` at work in this checkout can still
+ * remove its lock files; SIGKILL is for what is left after the grace. Call
+ * this as soon as the server has exited: the group's id cannot be reused
+ * while a member is left, and the first "no such process" ends it. A program
+ * the server put in a group of its own is out of reach here.
+ * @param {number} pgid - The server's pid, which is also its group's id.
+ * @param {number} graceMs - How long a program may take to end after SIGTERM.
+ * @returns {Promise<boolean>} Whether the group is empty.
+ */
+async function stopServerGroup(pgid, graceMs) {
+  const io = teardownIo();
+  for (const [signal, waitMs] of [['SIGTERM', graceMs], ['SIGKILL', REAP_FINAL_WAIT_MS]]) {
+    try { io.kill(-pgid, signal); } catch { return true; } // nobody left to signal
+    if (!(await waitForExit(io, [-pgid], waitMs)).length) return true;
+  }
+  return false;
 }
 
 /**
@@ -354,8 +379,9 @@ async function reapScratchTmux({ tmuxTmpdir, tmuxTmpdirReal, childPid, io, grace
 
 /**
  * Spawn an isolated TangleClaw server, run `fn` against it, and tear it
- * down — killing the process, stopping any tmux server it started (#3913),
- * and removing every temp directory whether `fn` resolves or throws.
+ * down — killing the process and the programs it left running (#3997),
+ * stopping any tmux server it started (#3913), and removing every temp
+ * directory whether `fn` resolves or throws.
  *
  * @param {function({baseUrl: string, homeDir: string, projectsDir: string, tmuxTmpdir: string}): Promise<any>} fn -
  *   #3913 (A5): `tmuxTmpdir` is the isolated `TMUX_TMPDIR` the scratch server
@@ -402,6 +428,9 @@ async function withScratchServer(fn, opts = {}) {
   let stderr = '';
   child.stderr.on('data', (d) => { stderr += d.toString(); });
   const exited = new Promise((resolve) => { child.once('exit', (code, signal) => resolve({ code, signal })); });
+  // #3997: from the moment the server ends, however it ends, and not only at
+  // teardown: once the group is empty its id may go to a stranger.
+  const groupStopped = exited.then(() => stopServerGroup(child.pid, SHUTDOWN_GRACE_MS));
 
   // #3315: best-effort group kill if THIS process is itself killed (not a
   // graceful SIGTERM/SIGINT, which already reach `cleanup` below) --
@@ -459,7 +488,15 @@ async function withScratchServer(fn, opts = {}) {
         await Promise.race([exited, new Promise((r) => setTimeout(r, SHUTDOWN_GRACE_MS))]);
         if (child.exitCode === null && child.signalCode === null) {
           try { process.kill(-child.pid, 'SIGKILL'); } catch (_err) { child.kill('SIGKILL'); }
+          await Promise.race([exited, sleep(REAP_FINAL_WAIT_MS)]);
         }
+      }
+      // #3997: nothing the server started may still run when the directories
+      // go, or it can create them again. Before the tmux step, because a late
+      // program can also be a `tmux` that is about to start a server.
+      const serverGone = child.exitCode !== null || child.signalCode !== null;
+      if (serverGone && !(await groupStopped)) {
+        process.stderr.write('scratch server teardown: a program the server started survived SIGKILL\n');
       }
       // #3913: stop the scratch tmux server and everything in its panes
       // BEFORE the directories go -- once the socket directory is removed
@@ -512,7 +549,7 @@ async function withScratchServer(fn, opts = {}) {
   }
 }
 
-module.exports = { withScratchServer, freePort, waitForReady, seedConfig, sanitizeEnv, discoverScratchTmuxSockets, reapScratchTmux };
+module.exports = { withScratchServer, freePort, waitForReady, seedConfig, sanitizeEnv, stopServerGroup, discoverScratchTmuxSockets, reapScratchTmux };
 
 if (require.main === module) {
   // #3754: `withScratchServer` itself now owns SIGINT/SIGTERM teardown and

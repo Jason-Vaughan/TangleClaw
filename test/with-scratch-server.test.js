@@ -378,7 +378,9 @@ describe('withScratchServer: orphan self-termination (#3315)', () => {
       '}).catch(() => {});'
     ].join('\n'));
 
-    const helper = spawn(process.execPath, [helperFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+    // A harness killed with SIGKILL cannot remove its directories, so they are
+    // made inside this test's own, which the `finally` below removes (#3997).
+    const helper = spawn(process.execPath, [helperFile], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TMPDIR: helperDir } });
     let helperOut = '';
     helper.stdout.on('data', (d) => { helperOut += d.toString(); });
 
@@ -415,6 +417,89 @@ describe('withScratchServer: orphan self-termination (#3315)', () => {
       }
       fs.rmSync(helperDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('withScratchServer: programs the server left running are stopped before its directories go (#3997)', () => {
+  /**
+   * Run the harness with a server that starts one more program, too late for
+   * the teardown's own SIGTERM. That program is slow to end: it ignores
+   * SIGTERM and runs on for half a second. Then it writes into the scratch
+   * home the way `gh` does when it starts, which creates the directory again
+   * if it is gone by then.
+   * @param {string} when - Code run inside the server; it calls `startLate()`.
+   * @param {function({env: object}): Promise<any>} run - Runs the harness with these options.
+   * @returns {Promise<{pid: number, home: string}>} The late program, and the scratch home it was given.
+   */
+  async function runWithLateProgram(when, run) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-late-program-'));
+    const report = path.join(dir, 'late.json');
+    const preload = path.join(dir, 'preload.js');
+    const program = 'trap "" TERM; sleep 0.5; mkdir -p "$HOME/.local/state/gh" && : > "$HOME/.local/state/gh/device-id"';
+    fs.writeFileSync(preload, [
+      "if (/server\\.js$/.test(process.argv[1] || '')) {",
+      '  const startLate = () => {',
+      `    const late = require('node:child_process').spawn('sh', ['-c', ${JSON.stringify(program)}], { stdio: 'ignore' });`,
+      `    require('node:fs').writeFileSync(${JSON.stringify(report)}, JSON.stringify({ pid: late.pid, home: process.env.HOME }));`,
+      '  };',
+      `  ${when}`,
+      '}'
+    ].join('\n'));
+    const nodeOptions = [process.env.NODE_OPTIONS, `--require ${JSON.stringify(preload)}`].filter(Boolean).join(' ');
+    try {
+      await run({ env: { ...process.env, NODE_OPTIONS: nodeOptions } });
+      return JSON.parse(fs.readFileSync(report, 'utf8'));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('a program the server starts after the stop signal is gone once the harness resolves, and the scratch home stays removed', async () => {
+    const late = await runWithLateProgram("process.prependListener('SIGTERM', startLate);",
+      (opts) => scratch.withScratchServer(async () => {}, opts));
+    assert.equal(isAlive(late.pid), false, 'the harness waited until the late program had ended');
+    assert.equal(fs.existsSync(late.home), false, 'the scratch home is gone');
+  });
+
+  it('the same when the server ends by itself before it answers', async () => {
+    const late = await runWithLateProgram('startLate(); process.exit(3);',
+      (opts) => assert.rejects(scratch.withScratchServer(async () => {}, opts), /exited before answering \(code 3/));
+    assert.equal(isAlive(late.pid), false);
+    assert.equal(fs.existsSync(late.home), false);
+  });
+
+  /**
+   * Start a shell script in a process group of its own, wait until it says
+   * `ready`, and hand it to `stopServerGroup`.
+   * @param {string} script
+   * @param {number} graceMs
+   * @returns {Promise<{pid: number, stopped: boolean, out: string}>} What it printed after `ready` is in `out`.
+   */
+  async function stopScript(script, graceMs) {
+    const child = spawn('sh', ['-c', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    const closed = new Promise((resolve) => { child.once('close', resolve); });
+    try {
+      await new Promise((resolve) => { child.stdout.on('data', (d) => { out += d; if (out.includes('ready')) resolve(); }); });
+      const stopped = await scratch.stopServerGroup(child.pid, graceMs);
+      if (stopped) await closed;
+      return { pid: child.pid, stopped, out: out.replace('ready\n', '') };
+    } finally {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+  }
+
+  it('SIGTERM comes first, so a program can still clean up after itself', async () => {
+    const { pid, stopped, out } = await stopScript('trap "echo cleaned up; exit" TERM; echo ready; while :; do sleep 0.05; done', 5000);
+    assert.equal(stopped, true);
+    assert.equal(out, 'cleaned up\n');
+    assert.equal(isAlive(pid), false);
+  });
+
+  it('a program that ignores SIGTERM is killed after the grace', async () => {
+    const { pid, stopped } = await stopScript('trap "" TERM; echo ready; while :; do sleep 0.05; done', 100);
+    assert.equal(stopped, true);
+    assert.equal(isAlive(pid), false);
   });
 });
 
