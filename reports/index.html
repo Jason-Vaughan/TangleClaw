@@ -256,8 +256,8 @@
     <div class="nav-links" style="align-items:center;gap:0.75rem;">
       <label for="topnav-report-picker" style="color:var(--text-muted);font-size:0.82rem;font-weight:700;">Jump to Report (88):</label>
       <select id="topnav-report-picker" aria-label="Select a Sprint Report" onchange="if(this.value)window.location.href=this.value" style="background:var(--bg-card-alt);color:var(--text);border:1px solid var(--cyan);border-radius:8px;padding:0.38rem 0.65rem;font-size:0.84rem;font-weight:600;max-width:390px;cursor:pointer;">
-          <option value="./v6.8.22/">📡 [Live Sprint] v6.8.22 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.8.21/" selected>🟢 [Latest Release] v6.8.21 — Pre-v6.9.0 Leg 5: Release Leases, Desktop &amp; Mobile Shell Polish &amp; Usage Reliability</option>
+          <option value="./v6.8.22/" selected>🟢 [Latest Release] v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
+          <option value="./v6.8.21/">📄 v6.8.21 — Pre-v6.9.0 Leg 5: Release Leases, Desktop &amp; Mobile Shell Polish &amp; Usage Reliability</option>
           <option value="./v6.8.20/">📄 v6.8.20 — Pre-v6.9.0 Leg 4: Bridge Reliability, Wake Receipts, Mobile Layout &amp; CI Stabilization</option>
           <option value="./v6.8.19/">📄 v6.8.19 — Pre-v6.9.0 Leg 3: Operator Bridge Approvals, Mobile QA Tooling &amp; Fleet Hygiene</option>
           <option value="./v6.8.18/">📄 v6.8.18 — Pre-v6.9.0 Leg 2: Decision Surfacing, Admin-Fleet, Live-QA &amp; Control Authority</option>
@@ -376,7 +376,7 @@
           <option value="./v5.35.0/">📄 v5.35.0  Autonomous Multi-Agent Sprint Report</option>
           <option value="./v5.34.0/">📄 v5.34.0  Autonomous Multi-Agent Sprint Report</option>
       </select>
-      <a class="btn btn-primary" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.8.21/">v6.8.21 (Latest) →</a>
+      <a class="btn btn-primary" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.8.22/">v6.8.22 (Latest) →</a>
       <a class="btn" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.5.8-v6.6.0-retrospective/">v6.5.8–v6.6.0 Train Retro</a>
       <a href="https://jason-vaughan.github.io/TangleClaw/">Public Roadmap</a>
       <a href="https://github.com/Jason-Vaughan/TangleClaw/releases" target="_blank" rel="noopener">GitHub Releases</a>
@@ -408,8 +408,8 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Latest Release Report</div>
-          <div class="kpi-val" style="color:var(--green);">v6.8.21</div>
-          <div class="kpi-sub">Tag <code>v6.8.21 @ a8d05796</code> (<code>PR #3918</code> + finalizer <code>#3949</code>) · Milestone <code>#169</code> 0 open (13/13) · Gate 4 accepted (<code>A6821-G4</code>) &amp; live.</div>
+          <div class="kpi-val" style="color:var(--green);">v6.8.22</div>
+          <div class="kpi-sub">Tag <code>v6.8.22 @ 29c54e16</code> (<code>PR #4018</code>, zero finalizer PR) · Milestone <code>#170</code> 0 open (26/26) · Live on <code>:3102</code> / <code>:8443</code> · Gate 4 accepted with tracked carryovers (<code>A6822-G4</code>).</div>
         </div>
       </div>
       <!-- Quick Report Picker Bar Inside Hero -->
@@ -420,8 +420,8 @@
         </div>
         <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;flex:1;max-width:560px;justify-content:flex-end;">
           <select id="hero-report-picker" aria-label="Quick Report Picker" onchange="if(this.value)window.location.href=this.value" style="flex:1;min-width:260px;background:var(--bg-card);color:var(--text);border:1px solid var(--border-hi);border-radius:10px;padding:0.55rem 0.8rem;font-size:0.9rem;font-weight:600;cursor:pointer;">
-          <option value="./v6.8.22/">📡 [Live Sprint] v6.8.22 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.8.21/" selected>🟢 [Latest Release] v6.8.21 — Pre-v6.9.0 Leg 5: Release Leases, Desktop &amp; Mobile Shell Polish &amp; Usage Reliability</option>
+          <option value="./v6.8.22/" selected>🟢 [Latest Release] v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
+          <option value="./v6.8.21/">📄 v6.8.21 — Pre-v6.9.0 Leg 5: Release Leases, Desktop &amp; Mobile Shell Polish &amp; Usage Reliability</option>
           <option value="./v6.8.20/">📄 v6.8.20 — Pre-v6.9.0 Leg 4: Bridge Reliability, Wake Receipts, Mobile Layout &amp; CI Stabilization</option>
           <option value="./v6.8.19/">📄 v6.8.19 — Pre-v6.9.0 Leg 3: Operator Bridge Approvals, Mobile QA Tooling &amp; Fleet Hygiene</option>
           <option value="./v6.8.18/">📄 v6.8.18 — Pre-v6.9.0 Leg 2: Decision Surfacing, Admin-Fleet, Live-QA &amp; Control Authority</option>
@@ -546,35 +546,27 @@
     </section>
 
     <div class="report-list">
-      <!-- LIVE_SPRINT_CARD_START -->
-      <article class="report-card" style="border-color:rgba(56,189,248,0.65);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));">
+      <!-- v6.8.22 Card -->
+      <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-cyan">● Live Sprint In Progress · Updated 2026-12-24 16:45 UTC</span>
-            <h2 class="report-title"><a href="./v6.8.22/">TangleClaw <code>v6.8.22</code> — Live Wave &amp; Gate Tracker</a></h2>
+            <span class="badge badge-green">● Latest Release · Dec 24, 2026 (A6822-G4 ACCEPTED WITH CARRYOVERS)</span>
+            <h2 class="report-title"><a href="./v6.8.22/">TangleClaw <code>v6.8.22</code>: “Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet”</a></h2>
           </div>
-          <span class="badge badge-purple">24/24 Cars Merged · 0 In Review</span>
+          <span class="badge badge-cyan">Tag v6.8.22 → 29c54e16 · Milestone #170 (26/26 Closed, 0 Open) · Gate 4 QA Scoped Pass</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          <strong>Live Sprint Telemetry (Measured by the Sprint Observer from GitHub):</strong> Active Sprint — `v6.8.22` Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet (`Milestone #170`, `24` PRs / `26` Issues).
-          Current wave status: <code>24 of 24 pull requests are merged and 26 of 26 issues are closed. The release is merged. GitHub is running the full tests again before it publishes v6.8.22.</code>.
-          Open the live interactive report below to inspect real-time car progress, Builder/PRR lane assignments, and gate statuses as waves progress.
+          Leg 6 merged <strong>24 feature PRs</strong> plus reconciliation (<code>PR #4012</code>) and release (<code>PR #4018</code>, <code>29c54e16</code>) with <strong>zero bot finalizer PR</strong> under <code>#3867</code>, closing Milestone <code>#170</code> (<code>26/26</code> closed, <code>0</code> open). Deployed live on <code>:3102</code> / <code>:8443</code> with <code>global-rules.md</code> preserved. Gate 4 QA signed a <strong>scoped pass</strong> for all <code>v6.8.22</code> changes while recording two live-host failures outside the <code>v6.8.22</code> diff — server pauses (<code>#4035</code>, P1, scheduled Wave 0 Car 1 of <code>v6.8.23</code>) and four <code>502</code> errors (QA F2, P3) — plus an unstyled presenter block (QA F3, P4). Formal Architect Gate 4 verdict (<code>A6822-G4</code>) issued <strong>ACCEPT WITH TRACKED CARRYOVERS</strong>.
         </p>
-        <div class="meta-pills">
-          <span class="badge badge-cyan">24 Chartered Wave Rows</span>
-          <span class="badge badge-green">24 Merged · 0 In Review</span>
-          <span class="badge badge-purple">State: IN PROGRESS</span>
-        </div>
         <div class="actions">
-          <a class="btn btn-primary" href="./v6.8.22/">📡 Open v6.8.22 Live Sprint Tracker →</a>
+          <a class="btn btn-primary" href="./v6.8.22/">📄 Open v6.8.22 Sprint Report →</a>
         </div>
       </article>
-      <!-- LIVE_SPRINT_CARD_END -->
       <!-- v6.8.21 Card -->
       <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-green">● Latest Release · Dec 24, 2026 (A6821-G4 ACCEPTED)</span>
+            <span class="badge badge-blue">● Shipped · Dec 24, 2026 (A6821-G4 ACCEPTED)</span>
             <h2 class="report-title"><a href="./v6.8.21/">TangleClaw <code>v6.8.21</code>: “Pre-v6.9.0 Leg 5: Release Leases, Desktop &amp; Mobile Shell Polish &amp; Usage Reliability”</a></h2>
           </div>
           <span class="badge badge-cyan">Tag v6.8.21 → a8d05796 · Milestone #169 (13/13 Closed, 0 Open) · Gate 4 SCOPED PASS</span>
@@ -583,7 +575,7 @@
           Leg 5 shipped <strong>Release Leases</strong> (<code>#3831</code>, held OFF by default pending <code>v6.8.22</code> preconditions), desktop/mobile shell and chat-header polish, TangleLens relay resilience, usage-probe hardening, release <code>PR #3918</code> (<code>a8d05796</code>), and finalizer <code>PR #3949</code> (<code>1974a341</code>). Deployed live on <code>:3102</code> / <code>:8443</code> with <code>global-rules.md</code> preserved, independently audited by Gate 4 QA (SCOPED PASS, 0 P0/P1/P2; P3 follow-ups <code>#3957–#3962</code> tracked into <code>v6.8.23</code>), and accepted under <code>A6821-G4</code>.
         </p>
         <div class="actions">
-          <a class="btn btn-primary" href="./v6.8.21/">📄 Open v6.8.21 Sprint Report →</a>
+          <a class="btn" href="./v6.8.21/">📄 Open v6.8.21 Sprint Report →</a>
         </div>
       </article>
       <!-- v6.8.20 Card -->
@@ -1646,7 +1638,7 @@
           <span class="badge badge-cyan">Milestones #55–#58: 20/20 Issues Closed (0 Open · 0 Deferred)</span>
           <span class="badge badge-purple">16/16 True Merges (+13,297 / -1,076 Net LOC · 99 Files)</span>
           <span class="badge badge-amber">Throughput: 2.87 Closed/Hr · $0.86/Closed Issue ($1.29/kLOC) · Legacy ADE_v1 = 0.17</span>
-          <span class="badge badge-green">Kaizen Retros #1–#4 Complete · 0 Post-Merge Regressions</span>
+          <span class="badge badge-green">Kaizen Retros #1–#4 Complete</span>
         </div>
         <div class="card-footer">
           <div class="url-box">https://jason-vaughan.github.io/TangleClaw/reports/v5.68.0-v5.71.0-retrospective/</div>
@@ -1696,7 +1688,6 @@
           <span class="badge badge-cyan">14 Closed + 4 Slice 2 → #54 = 18 Addressed (16 Total Closures in #50–#51)</span>
           <span class="badge badge-purple">9/9 True Merges (+7,116 / -106 Net LOC · 47 Files)</span>
           <span class="badge badge-amber">Throughput: 4.53 Closed/Hr · $0.54/Closed Issue · Legacy ADE_v1 = 0.60</span>
-          <span class="badge badge-green">0 Post-Merge Regressions</span>
         </div>
         <div class="card-footer">
           <div class="url-box">https://jason-vaughan.github.io/TangleClaw/reports/v5.65.0-v5.66.0-retrospective/</div>
@@ -2338,7 +2329,7 @@
           <span class="badge badge-cyan">Tag v5.45.0 @ 04d77afd</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          Four execution waves merged <strong>8 PRs (#2678–#2680, #2682–#2686) in 2 hours 33 minutes</strong> (with an all-time record <strong>32.1-minute mean Builder build time</strong> and <strong>6.0-minute Wave 3 reconciliation</strong>) across 4 parallel Claude Sonnet 5 Builder lanes and closed Milestone <code>#30</code> (<strong>10/10 issues: 100%</strong>). Shipped shared <code>lib/tangleclaw-home.js</code> leading-tilde expansion across 12 runtime/deploy files (<code>#1284</code>), fail-closed unknown-key rejection on <code>store.projects.add()</code> / <code>update()</code> (<code>#1225</code>), strict <code>quickCommands</code> validation and <code>validateProjectName()</code> in batch setup attach &amp; bulk import (<code>#1339, #2180</code>), two-phase pre-validated <code>PUT /api/projects/:name</code> with <code>409 PROJECT_CONFIG_UNREADABLE</code>, <code>404 NOT_FOUND</code>, and <code>400 BAD_REQUEST</code> semantics (<code>#1289, #1288, #2216</code>), atomic <code>stagedWrite.writeAtomic</code> engine-config replacement with hop-by-hop symlink-chain preservation &amp; read-only <code>resolveProjectEngine()</code> (<code>#1291, #2232</code>), and guarded <code>loadConfigForWrite()</code> across all 8 <code>.tangleclaw/project.json</code> writers + shared creation/update validation + exclusive <code>createProject</code> directory/config creation (<code>#2232, #1374</code>). Achieved <strong>0 rebases in Wave 2</strong> and delivered an <strong>11th consecutive zero-regression release</strong>.
+          Four execution waves merged <strong>8 PRs (#2678–#2680, #2682–#2686) in 2 hours 33 minutes</strong> (with an all-time record <strong>32.1-minute mean Builder build time</strong> and <strong>6.0-minute Wave 3 reconciliation</strong>) across 4 parallel Claude Sonnet 5 Builder lanes and closed Milestone <code>#30</code> (<strong>10/10 issues: 100%</strong>). Shipped shared <code>lib/tangleclaw-home.js</code> leading-tilde expansion across 12 runtime/deploy files (<code>#1284</code>), fail-closed unknown-key rejection on <code>store.projects.add()</code> / <code>update()</code> (<code>#1225</code>), strict <code>quickCommands</code> validation and <code>validateProjectName()</code> in batch setup attach &amp; bulk import (<code>#1339, #2180</code>), two-phase pre-validated <code>PUT /api/projects/:name</code> with <code>409 PROJECT_CONFIG_UNREADABLE</code>, <code>404 NOT_FOUND</code>, and <code>400 BAD_REQUEST</code> semantics (<code>#1289, #1288, #2216</code>), atomic <code>stagedWrite.writeAtomic</code> engine-config replacement with hop-by-hop symlink-chain preservation &amp; read-only <code>resolveProjectEngine()</code> (<code>#1291, #2232</code>), and guarded <code>loadConfigForWrite()</code> across all 8 <code>.tangleclaw/project.json</code> writers + shared creation/update validation + exclusive <code>createProject</code> directory/config creation (<code>#2232, #1374</code>). Achieved <strong>0 rebases in Wave 2</strong>.
         </p>
         <div class="meta-pills">
           <span class="badge badge-cyan">4 Waves · 8 PRs · 2h 33m Wall Time (32.1m Mean Build)</span>
@@ -2364,7 +2355,7 @@
           <span class="badge badge-cyan">Tag v5.44.0 @ e814e948</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          Four execution waves merged <strong>8 PRs (#2670–#2677) in 3 hours 01 minute</strong> (with a <strong>36.5-minute mean Builder build time</strong> and <strong>6.9-minute Wave 3 reconciliation</strong>) across 4 parallel Claude Sonnet 5 Builder lanes and closed Milestone <code>#29</code> (<strong>9/9 issues: 100%</strong>). Shipped <code>~/Projects</code> default follow-ups with blank <code>projectsDir</code> agreement, shared Full Disk Access hint &amp; keyless-config boot log (<code>#2145</code>), managed-carrier staged-index containment refusal &amp; <code>git checkout HEAD --</code> restore (<code>#1246</code>), active process-manager restart ownership detection &amp; failed-vs-slow poll diagnostics (<code>#1555</code>), startup <code>PUBLIC_DIR</code> readable-file health guard, startup LaunchAgent path audit &amp; non-blocking restart exec (<code>#1368, #1369, #2140</code>), live bundled engine-profile sync without server restart (<code>#737</code>), and the behind-origin banner copy/paste command (escaped via canonical <code>lib/shell-word.js</code>) + operator-only safe fast-forward <code>POST /api/update/pull</code> action (<code>#1367, #1223</code>). Achieved <strong>0 same-wave rebases</strong> across all 6 Builder cars and delivered a <strong>10th consecutive zero-regression release</strong>.
+          Four execution waves merged <strong>8 PRs (#2670–#2677) in 3 hours 01 minute</strong> (with a <strong>36.5-minute mean Builder build time</strong> and <strong>6.9-minute Wave 3 reconciliation</strong>) across 4 parallel Claude Sonnet 5 Builder lanes and closed Milestone <code>#29</code> (<strong>9/9 issues: 100%</strong>). Shipped <code>~/Projects</code> default follow-ups with blank <code>projectsDir</code> agreement, shared Full Disk Access hint &amp; keyless-config boot log (<code>#2145</code>), managed-carrier staged-index containment refusal &amp; <code>git checkout HEAD --</code> restore (<code>#1246</code>), active process-manager restart ownership detection &amp; failed-vs-slow poll diagnostics (<code>#1555</code>), startup <code>PUBLIC_DIR</code> readable-file health guard, startup LaunchAgent path audit &amp; non-blocking restart exec (<code>#1368, #1369, #2140</code>), live bundled engine-profile sync without server restart (<code>#737</code>), and the behind-origin banner copy/paste command (escaped via canonical <code>lib/shell-word.js</code>) + operator-only safe fast-forward <code>POST /api/update/pull</code> action (<code>#1367, #1223</code>). Achieved <strong>0 same-wave rebases</strong> across all 6 Builder cars.
         </p>
         <div class="meta-pills">
           <span class="badge badge-cyan">4 Waves · 8 PRs · 3h 01m Wall Time (36.5m Mean Build)</span>
@@ -2390,7 +2381,7 @@
           <span class="badge badge-cyan">Tag v5.43.0 @ 3d75f435</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          Four execution waves merged <strong>8 PRs (#2661, #2662, #2664, #2665, #2666, #2667, #2668, #2669) in 3 hours 15 minutes</strong> (with Wave 1 &amp; Wave 2 completing in <strong>2 hours 11 minutes</strong>) across 4 parallel Claude Sonnet 5 Builder lanes and closed Milestone <code>#28</code> (<strong>10/10 issues: 100%</strong>). Shipped bound handoff launch preflight identity by <code>projectId</code> alone &amp; staged test runner per-stage log (<code>#1611, #1682</code>), operator-proof launch/readiness UI helpers &amp; route auth matrix negative coverage + <code>W1-F3_v542</code> Linux/IPC test hardening (<code>#2148, #2021</code>), Medusa sender launch authentication &amp; ordinary send launch binding (<code>#1865, #1875</code>), verified scoped caller identity &amp; compound <code>(project, sessionId)</code> watchdog keys on <code>POST /api/audit/heartbeat</code> (<code>#2239</code>), <code>scripts/reset-admin.js --disable</code> with atomic <code>BEGIN IMMEDIATE</code> last-account safeguard &amp; <code>--dry-run</code> exit code 1 (<code>#1458, #1286</code>), and hardened <code>POST /api/sessions/:project/command</code> with operator-only leading-slash gate, non-forgeable sender stamp + receipt, <code>replyGuidance</code>, and <code>suppressNonActionableWakes</code> (<code>#2402</code>). Validated <code>W1-F1_v542</code> disjoint merge pipelining across all 5 post-first cars with <strong>0 ancestor rebases</strong> and delivered a <strong>9th consecutive zero-regression release</strong>.
+          Four execution waves merged <strong>8 PRs (#2661, #2662, #2664, #2665, #2666, #2667, #2668, #2669) in 3 hours 15 minutes</strong> (with Wave 1 &amp; Wave 2 completing in <strong>2 hours 11 minutes</strong>) across 4 parallel Claude Sonnet 5 Builder lanes and closed Milestone <code>#28</code> (<strong>10/10 issues: 100%</strong>). Shipped bound handoff launch preflight identity by <code>projectId</code> alone &amp; staged test runner per-stage log (<code>#1611, #1682</code>), operator-proof launch/readiness UI helpers &amp; route auth matrix negative coverage + <code>W1-F3_v542</code> Linux/IPC test hardening (<code>#2148, #2021</code>), Medusa sender launch authentication &amp; ordinary send launch binding (<code>#1865, #1875</code>), verified scoped caller identity &amp; compound <code>(project, sessionId)</code> watchdog keys on <code>POST /api/audit/heartbeat</code> (<code>#2239</code>), <code>scripts/reset-admin.js --disable</code> with atomic <code>BEGIN IMMEDIATE</code> last-account safeguard &amp; <code>--dry-run</code> exit code 1 (<code>#1458, #1286</code>), and hardened <code>POST /api/sessions/:project/command</code> with operator-only leading-slash gate, non-forgeable sender stamp + receipt, <code>replyGuidance</code>, and <code>suppressNonActionableWakes</code> (<code>#2402</code>). Validated <code>W1-F1_v542</code> disjoint merge pipelining across all 5 post-first cars with <strong>0 ancestor rebases</strong>.
         </p>
         <div class="meta-pills">
           <span class="badge badge-cyan">4 Waves · 8 PRs · 3h 15m Wall Time (2h 11m W1+W2)</span>
@@ -2416,7 +2407,7 @@
           <span class="badge badge-cyan">Tag v5.42.0 @ ccfaf342</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          Four execution waves merged <strong>8 PRs (#2651–#2654, #2656–#2659) in 5 hours 08 minutes</strong> across 4 parallel Claude Sonnet 5 Builder lanes and closed Milestone <code>#27</code> (<strong>10/10 issues: 100%</strong>). Shipped shared launch pane-writer extraction (<code>#1669</code>), post-<code>READY</code> additive drift reconciliation &amp; idempotent durable readiness receipts on Schema <code>v71</code> (<code>#2191, #1877</code>), pull-pointer <code>prime-paste</code> outcome ledger &amp; readiness panel row (<code>#1597</code>), authoritative Medusa workspace binding in <code>tc capabilities</code> / <code>tc whoami</code> (<code>#2153</code>), single launch opening-order owner &amp; frozen recovery mode gate record (<code>#1693, #2150</code>), unready nudge verdict persistence (<code>#1596</code>), sequence-less damaged-handoff warning surface (<code>#1623</code>), and the startup task-admission gate holding ordinary input &amp; task wakes until <code>READY</code> (<code>#1633</code>). Achieved a <strong>51.6m mean Wave 1 build time</strong>, verified <strong>16/16 <code>Tests:</code> anchors</strong> in <code>W3-REC</code> via <code>P1</code>, and delivered an <strong>8th consecutive zero-regression release</strong>.
+          Four execution waves merged <strong>8 PRs (#2651–#2654, #2656–#2659) in 5 hours 08 minutes</strong> across 4 parallel Claude Sonnet 5 Builder lanes and closed Milestone <code>#27</code> (<strong>10/10 issues: 100%</strong>). Shipped shared launch pane-writer extraction (<code>#1669</code>), post-<code>READY</code> additive drift reconciliation &amp; idempotent durable readiness receipts on Schema <code>v71</code> (<code>#2191, #1877</code>), pull-pointer <code>prime-paste</code> outcome ledger &amp; readiness panel row (<code>#1597</code>), authoritative Medusa workspace binding in <code>tc capabilities</code> / <code>tc whoami</code> (<code>#2153</code>), single launch opening-order owner &amp; frozen recovery mode gate record (<code>#1693, #2150</code>), unready nudge verdict persistence (<code>#1596</code>), sequence-less damaged-handoff warning surface (<code>#1623</code>), and the startup task-admission gate holding ordinary input &amp; task wakes until <code>READY</code> (<code>#1633</code>). Achieved a <strong>51.6m mean Wave 1 build time</strong> and verified <strong>16/16 <code>Tests:</code> anchors</strong> in <code>W3-REC</code> via <code>P1</code>.
         </p>
         <div class="meta-pills">
           <span class="badge badge-cyan">4 Waves · 8 PRs · 5h 08m Wall Time</span>
@@ -2442,7 +2433,7 @@
           <span class="badge badge-cyan">Tag v5.41.0 @ e71e1104</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          Four execution waves merged <strong>7 PRs in 2 hours 57 minutes</strong> across 4 parallel Claude Sonnet 5 Builder lanes (<code>0%</code> Opus) and closed Milestone <code>#26</code> (<strong>13/13 issues</strong> plus <code>#2642, #2643, #2645</code>). Shipped process-group termination in <code>execShell</code> (<code>#1503</code>), mid-wrap server restart checkpoint persistence (<code>#1816</code>), stale-slot takeover confirmation (<code>#1805</code>), Medusa mail preservation across wrap session teardown (<code>#1806</code>), mid-wrap <code>injectCommand</code> refusal (<code>#2269</code>), <code>.prawduct/.handoff-notes.md</code> wrap continuity mirror (<code>#1733</code>), transactional <code>publishHandoff</code> check (<code>#1651</code>), <code>priming-roll</code> single-file shipped filter &amp; stale <code>activePlan</code> cleanup (<code>#1522, #1757</code>), legacy <code>.claude/plans</code> retirement across 12 local repos (<code>#1050</code>), and heavy-repo wrap timeout scaling (<code>#1782, #670</code>). Validated disjoint merge pipelining (<code>#2647</code> &amp; <code>#2646</code> merged <strong>5m 18s apart</strong> without rebase), passed <code>W3-REC</code> in <strong>39s</strong> and <code>W4-REL</code> in <strong>38s</strong>, and achieved a <strong>7th consecutive zero-regression release</strong>.
+          Four execution waves merged <strong>7 PRs in 2 hours 57 minutes</strong> across 4 parallel Claude Sonnet 5 Builder lanes (<code>0%</code> Opus) and closed Milestone <code>#26</code> (<strong>13/13 issues</strong> plus <code>#2642, #2643, #2645</code>). Shipped process-group termination in <code>execShell</code> (<code>#1503</code>), mid-wrap server restart checkpoint persistence (<code>#1816</code>), stale-slot takeover confirmation (<code>#1805</code>), Medusa mail preservation across wrap session teardown (<code>#1806</code>), mid-wrap <code>injectCommand</code> refusal (<code>#2269</code>), <code>.prawduct/.handoff-notes.md</code> wrap continuity mirror (<code>#1733</code>), transactional <code>publishHandoff</code> check (<code>#1651</code>), <code>priming-roll</code> single-file shipped filter &amp; stale <code>activePlan</code> cleanup (<code>#1522, #1757</code>), legacy <code>.claude/plans</code> retirement across 12 local repos (<code>#1050</code>), and heavy-repo wrap timeout scaling (<code>#1782, #670</code>). Validated disjoint merge pipelining (<code>#2647</code> &amp; <code>#2646</code> merged <strong>5m 18s apart</strong> without rebase), and passed <code>W3-REC</code> in <strong>39s</strong> and <code>W4-REL</code> in <strong>38s</strong>.
         </p>
         <div class="meta-pills">
           <span class="badge badge-cyan">4 Waves · 7 PRs · 2h 57m Wall Time</span>
@@ -2468,7 +2459,7 @@
           <span class="badge badge-cyan">Tag v5.40.0 @ 26d14a80</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          Four execution waves merged <strong>10 PRs</strong> across 4 parallel Claude Sonnet 5 Builder lanes (<code>0%</code> Opus) and closed Milestone <code>#25</code> (<strong>13/13 issues</strong> plus <code>P1 / #2632</code> and <code>#2636</code>). Shipped Project Master Medusa <code>inReplyTo</code> &amp; wake alignment, Operator Bridge pinned bot DM ingress &amp; durable scoped permission requests (Schema v68 &rarr; v70), TCC-authorized tmux server bootstrap, local-commit release rebase, and the <code>P1</code> records-only <code>Tests:</code> verifier. Achieved a <strong>59.3m mean Builder build time</strong> with <strong>0 <code>AskUserQuestion</code> TUI freezes</strong>, validated <code>Rule #275.3</code> headless Chrome + Node 22 WebSocket CDP browser verification (catching a real <code>403 OPEN_INSTALL_TOKEN_INVALID</code> bug pre-merge), and passed <code>W3-REC</code> in <strong>39s</strong> and <code>W4-REL</code> in <strong>30s</strong> with <strong>10/10 PRs 1st-pass CI green</strong> and <strong>0 post-merge regressions</strong>.
+          Four execution waves merged <strong>10 PRs</strong> across 4 parallel Claude Sonnet 5 Builder lanes (<code>0%</code> Opus) and closed Milestone <code>#25</code> (<strong>13/13 issues</strong> plus <code>P1 / #2632</code> and <code>#2636</code>). Shipped Project Master Medusa <code>inReplyTo</code> &amp; wake alignment, Operator Bridge pinned bot DM ingress &amp; durable scoped permission requests (Schema v68 &rarr; v70), TCC-authorized tmux server bootstrap, local-commit release rebase, and the <code>P1</code> records-only <code>Tests:</code> verifier. Achieved a <strong>59.3m mean Builder build time</strong> with <strong>0 <code>AskUserQuestion</code> TUI freezes</strong>, validated <code>Rule #275.3</code> headless Chrome + Node 22 WebSocket CDP browser verification (catching a real <code>403 OPEN_INSTALL_TOKEN_INVALID</code> bug pre-merge), and passed <code>W3-REC</code> in <strong>39s</strong> and <code>W4-REL</code> in <strong>30s</strong> with <strong>10/10 PRs 1st-pass CI green</strong>.
         </p>
         <div class="meta-pills">
           <span class="badge badge-cyan">4 Waves · 10 PRs (100% 1st-Pass CI)</span>
@@ -2544,7 +2535,7 @@
           <span class="badge badge-cyan">Tag v5.37.0 @ 87778ad2</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          Autonomous 5-wave multi-agent sprint running a controlled <strong>Claude Sonnet 4.6 Builder evaluation across <code>TC-Lane-A</code> + <code>TC-Lane-B</code></strong> alongside <strong>Integrator (Codex GPT-5.4)</strong>, <strong>Observer (Antigravity)</strong>, and <strong>Architect</strong>: merged <strong>13 PRs (<code>#2580</code>–<code>#2587</code>, <code>#2589</code>, <code>#2591</code>–<code>#2594</code>)</strong> with <strong>0 code merge conflicts</strong> and <strong>0 post-merge regressions</strong>. Completed Milestone <code>#22</code> (<strong>16/16 closed, 0 open</strong>), delivered session-scoped wrap file ownership (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2076" target="_blank">#2076</a>) and Ask-Mode bump-level selection (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/1497" target="_blank">#1497</a>), shipped automatic pre-update SQLite snapshots (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2577" target="_blank">#2577</a>), OpenClaw boolean secret projection (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2571" target="_blank">#2571</a>), and pre-launch <code>tmux</code> macOS TCC probing (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2576" target="_blank">#2576</a>), proved the <a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2371" target="_blank">#2371</a> CI-as-suite-evidence pilot with <strong>0s local <code>SUITE_SLOT</code> wait</strong>, and retired <strong>53 dead exports</strong> (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2573" target="_blank">#2573</a> Batch 2: <code>192 → 139</code>) with <strong>22,527 passing runner tests (22,528 total, 1 skip, 0 fail)</strong>.
+          Autonomous 5-wave multi-agent sprint running a controlled <strong>Claude Sonnet 4.6 Builder evaluation across <code>TC-Lane-A</code> + <code>TC-Lane-B</code></strong> alongside <strong>Integrator (Codex GPT-5.4)</strong>, <strong>Observer (Antigravity)</strong>, and <strong>Architect</strong>: merged <strong>13 PRs (<code>#2580</code>–<code>#2587</code>, <code>#2589</code>, <code>#2591</code>–<code>#2594</code>)</strong> with <strong>0 code merge conflicts</strong>. Completed Milestone <code>#22</code> (<strong>16/16 closed, 0 open</strong>), delivered session-scoped wrap file ownership (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2076" target="_blank">#2076</a>) and Ask-Mode bump-level selection (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/1497" target="_blank">#1497</a>), shipped automatic pre-update SQLite snapshots (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2577" target="_blank">#2577</a>), OpenClaw boolean secret projection (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2571" target="_blank">#2571</a>), and pre-launch <code>tmux</code> macOS TCC probing (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2576" target="_blank">#2576</a>), proved the <a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2371" target="_blank">#2371</a> CI-as-suite-evidence pilot with <strong>0s local <code>SUITE_SLOT</code> wait</strong>, and retired <strong>53 dead exports</strong> (<a href="https://github.com/Jason-Vaughan/TangleClaw/issues/2573" target="_blank">#2573</a> Batch 2: <code>192 → 139</code>) with <strong>22,527 passing runner tests (22,528 total, 1 skip, 0 fail)</strong>.
         </p>
         <div class="meta-pills">
           <span class="badge badge-cyan">5 Waves · 13 PRs</span>
