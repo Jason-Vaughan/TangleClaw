@@ -220,6 +220,27 @@ function textOf(node) {
   return `${node.textContent || ''}${(node.children || []).map((child) => textOf(child)).join('')}`;
 }
 
+/** What the server answers while no audience session exists. */
+const NO_SESSION = { status: 404, body: { code: 'NO_SESSION' } };
+
+/**
+ * A browser store that several decks can share, as windows of one browser do.
+ * @param {object} [note] - The session note already stored.
+ * @returns {{storage: object, note: function(): object|null}}
+ */
+function sharedStore(note) {
+  const key = 'tanglelens-qa-session';
+  const held = new Map(note ? [[key, JSON.stringify(note)]] : []);
+  return {
+    storage: {
+      getItem: (name) => (held.has(name) ? held.get(name) : null),
+      setItem: (name, value) => { held.set(name, String(value)); },
+      removeItem: (name) => { held.delete(name); }
+    },
+    note: () => (held.has(key) ? JSON.parse(held.get(key)) : null)
+  };
+}
+
 describe('presenter Q&A console (#3432)', () => {
   /**
    * @param {function(string, string, object=): Promise<object>} request
@@ -623,6 +644,43 @@ describe('presenter Q&A console (#3432)', () => {
     await deck.refresh();
     assert.equal(Object.prototype.hasOwnProperty.call(saved, key), false);
     assert.equal(body.querySelector('[data-qa-session]').textContent.includes('ABCDEF'), false);
+  });
+
+  it('keeps a QR mode picked before any session, through polls and a reload (#3961)', async () => {
+    const { storage, note } = sharedStore();
+    const { deck, body } = await mount(async () => NO_SESSION, null, { storage });
+    await deck.refresh();
+    await deck.setQrMode('corner');
+    assert.match(body.querySelector('[data-qa-status]').textContent, /^QR mode is saved\./);
+    await deck.refresh();
+    await deck.refresh();
+    assert.equal(note() && note().qrMode, 'corner');
+    const reloaded = await mount(async () => NO_SESSION, null, { storage });
+    assert.equal(reloaded.body.querySelector('[data-qa-qr-mode="corner"]').getAttribute('aria-pressed'), 'true');
+  });
+
+  it('forgets a dead code that was stored for another report (#3961)', async () => {
+    const { storage, note } = sharedStore({ code: 'OLDCOD', status: 'open', reportId: 'stale-report', qrMode: 'corner' });
+    const { deck } = await mount(async () => NO_SESSION, null, { storage });
+    await deck.refresh();
+    assert.equal(note(), null);
+  });
+
+  it('does not delete a code another window stored while this poll was out (#3961)', async () => {
+    const { storage, note } = sharedStore();
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const idle = await mount(async () => { await gate; return NO_SESSION; }, null, { storage });
+    const late = idle.deck.refresh();
+    const opener = await mount(async (method, url, payload) => {
+      if (method === 'POST' && url.endsWith('/qa/session')) return { status: 201, body: { code: 'ABCDEF', status: 'open' } };
+      if (url.endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
+      return { status: 200, body: { questions: [] } };
+    }, null, { storage });
+    await opener.deck.toggleSession();
+    release();
+    await late;
+    assert.equal(note() && note().code, 'ABCDEF');
   });
 
   it('uses the page request for writes and keeps the token out of the body', async () => {
