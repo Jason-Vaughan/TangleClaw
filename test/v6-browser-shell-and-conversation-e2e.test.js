@@ -25,6 +25,7 @@
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const os = require('node:os');
 const vm = require('node:vm');
@@ -237,6 +238,18 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
     pending.push(live.handleRoute(shell.getRoute()));
     const settle = async () => { while (pending.length) await pending.shift(); };
     return { G, shell, root, win, live, calls, settle, doc };
+  }
+
+  /**
+   * The footer once the server's readings are in it. Health connects to the
+   * terminal server (#3958), so they land after the shell's first draw.
+   * @param {object} root
+   * @returns {Promise<string>} HTML from the footer on.
+   */
+  async function footerWithReadings(root) {
+    const footer = () => root.innerHTML.slice(root.innerHTML.indexOf('<footer class="v6-shell-watermark has-status">'));
+    for (let i = 0; i < 200 && !/title="Health: /.test(footer()); i++) await new Promise((r) => setTimeout(r, 25));
+    return footer();
   }
 
   /**
@@ -535,6 +548,7 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       const { root, settle, calls } = mountShell(`#/resources/${pid}/conversation`);
       await settle();
       assert.ok(calls.some((c) => /\/api\/v6\/projects\/[^/]+\/telemetry\?scope=global$/.test(c)), JSON.stringify(calls));
+      await footerWithReadings(root);
       const html = root.innerHTML;
       assert.equal((html.match(/class="v6-telemetry-header"/g) || []).length, 1, 'one bar');
       const header = html.slice(html.indexOf('<header class="v6-chat-header">'), html.indexOf('</header>'));
@@ -546,10 +560,31 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       assert.ok(footer.length > 0 && footer.includes('id="v6ShellStatusBar"'), 'the footer is the status bar');
       assert.match(footer, /<span class="v6-telemetry-chip is-observed" title="Active sessions: \d+ — live sessions on this TangleClaw server \(observed\)">/);
       assert.match(footer, new RegExp(`<span class="v6-telemetry-chip is-observed" title="Version: ${version.replace(/\./g, '\\.')} — the TangleClaw version this server runs \\(observed\\)">`));
-      assert.match(footer, /<span class="v6-telemetry-chip is-estimated" title="Health: [^"]+ — server health \(estimated\)">/);
+      // Restated by #3958: Health is measured, so it is no longer marked an estimate.
+      assert.match(footer, /<span class="v6-telemetry-chip is-observed" title="Health: [^"]+ — server health \(observed\)">/);
       assert.doesNotMatch(header, /title="(Active sessions|Health|Version):/);
       assert.match(header, /<span class="v6-telemetry-chip is-unavailable" title="Tokens: no reading yet — model tokens used \(unavailable\)">/);
       assert.ok(root.classList.contains('v6-shell-root--chat'), 'so the unavailable chips are hidden by the chat-scoped rule');
+    });
+
+    it('the footer\'s Health says what the server measures, not a fixed word (#3958)', async () => {
+      const pid = seedProject('e2e-health');
+      const terminal = net.createServer((socket) => socket.destroy());
+      await new Promise((resolve) => terminal.listen(0, '127.0.0.1', resolve));
+      try {
+        // Nothing listens on port 1, so with it the terminal server reads as down.
+        for (const [ttydPort, value] of [[terminal.address().port, 'healthy'], [1, 'degraded (terminal)']]) {
+          store.config.save(Object.assign(store.config.load(), { ttydPort }));
+          const { root, settle } = mountShell(`#/resources/${pid}/conversation`);
+          await settle();
+          const chip = /<span class="[^"]*" title="Health: ([^"]*)">\s*<span class="v6-telemetry-label">Health<\/span>\s*<span class="v6-telemetry-value">([^<]*)<\/span>/
+            .exec(await footerWithReadings(root));
+          assert.ok(chip, 'the footer draws a Health chip');
+          assert.deepEqual([chip[2], chip[1]], [value, `${value} — server health (observed)`]);
+        }
+      } finally {
+        await new Promise((resolve) => terminal.close(resolve));
+      }
     });
 
     it('the 3-engine usage meter reads the real usage route and always shows Claude, Codex and AGY (#3085)', async () => {

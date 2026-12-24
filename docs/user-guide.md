@@ -177,7 +177,8 @@ The same answer says in `pauses` how late the server itself ran in the last minu
 up the pauses of a second or more, during which nothing was answered. `pauses` is `null` until
 something was measured. After such a pause the footer's Health in the Fleet View reads, for example,
 `server paused 2.6 s in the last minute`, and `~/.tangleclaw/logs/tangleclaw.log` has a
-`Server paused` line for each one.
+`Server paused` line for each one. A part of TangleClaw that is down comes first there, for example
+`degraded (terminal)`.
 
 ### PortHub Lease Import Banner
 

@@ -3,11 +3,13 @@
 const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const os = require('node:os');
 const { DatabaseSync } = require('node:sqlite');
 const store = require('../lib/store');
-const { handleRequest, _v6PinnedLookup } = require('../server');
+const caddy = require('../lib/caddy');
+const { handleRequest, _v6PinnedLookup, _setPublicDir } = require('../server');
 const { bindProject } = require('./_shared-docs-callers');
 const { _reportFreshness } = require('../lib/native-sprint-tracker');
 const serverInfo = require('../lib/server-info');
@@ -333,6 +335,21 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
   });
 
   describe('B4: Telemetry Header routes (#2983)', () => {
+    // Health connects to ttyd, the terminal server (#3958), so every test here
+    // says whether one is listening instead of inheriting the host's.
+    const NO_TERMINAL_PORT = 1; // nothing listens there, and a listener would need root
+    let terminal;
+    const useTerminalPort = (ttydPort) => store.config.save(Object.assign(store.config.load(), { ttydPort }));
+    const health = async () => json(await get('/api/v6/projects/1/telemetry')).metrics.health;
+
+    beforeEach(async () => {
+      terminal = net.createServer((socket) => socket.destroy());
+      await new Promise((resolve) => terminal.listen(0, '127.0.0.1', resolve));
+      useTerminalPort(terminal.address().port);
+    });
+
+    afterEach(() => new Promise((resolve) => terminal.close(resolve)));
+
     it('assembles a telemetry bar from the live readings the server holds, leaving uncollected metrics unavailable (#3022)', async () => {
       const projectId = await seedProject('b4-route-project');
       const res = await get(`/api/v6/projects/${projectId}/telemetry`);
@@ -346,7 +363,7 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.equal(bar.metrics.versionDrift.confidence, 'observed');
       assert.equal(typeof bar.metrics.versionDrift.value, 'string');
       assert.ok(bar.metrics.versionDrift.value.length > 0);
-      assert.deepEqual(bar.metrics.health, { value: 'healthy', confidence: 'estimated' });
+      assert.deepEqual(bar.metrics.health, { value: 'healthy', confidence: 'observed' }); // #3958: measured, no longer assumed
       for (const key of ['tokens', 'quotaWindow', 'contextUtilization', 'pendingMedusaMessages']) {
         assert.deepEqual(bar.metrics[key], { value: null, confidence: 'unavailable' }, key);
       }
@@ -358,6 +375,86 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       await seedSession(projectId);
       const after = json(await get(`/api/v6/projects/${projectId}/telemetry`)).metrics.activeSessions.value;
       assert.equal(after, before + 1);
+    });
+
+    it('says the server is degraded, and what is down, when the terminal server does not answer (#3958)', async () => {
+      useTerminalPort(NO_TERMINAL_PORT);
+      assert.deepEqual(await health(), { value: 'degraded (terminal)', confidence: 'observed' });
+    });
+
+    it('gives the verdict GET /api/health gives, measured again on every read (#3958)', async () => {
+      const seen = [];
+      for (const port of [terminal.address().port, NO_TERMINAL_PORT, terminal.address().port]) {
+        useTerminalPort(port);
+        seen.push([json(await get('/api/health')).status, (await health()).value]);
+      }
+      assert.deepEqual(seen, [['ok', 'healthy'], ['degraded', 'degraded (terminal)'], ['ok', 'healthy']]);
+    });
+
+    it('finds the terminal server on its socket when TangleClaw runs behind Caddy (#3958)', async () => {
+      store.config.save(Object.assign(store.config.load(), { ingressMode: 'caddy' }));
+      assert.equal((await health()).value, 'degraded (terminal)', 'the port is ignored, and nothing listens on the socket');
+      const { socketPath } = caddy.ttydConnectTarget({ ingressMode: 'caddy' });
+      fs.mkdirSync(path.dirname(socketPath), { recursive: true });
+      const onSocket = net.createServer((socket) => socket.destroy());
+      await new Promise((resolve, reject) => onSocket.once('error', reject).listen(socketPath, resolve));
+      try {
+        assert.equal((await health()).value, 'healthy');
+      } finally {
+        await new Promise((resolve) => onSocket.close(resolve));
+      }
+    });
+
+    it('names every part that is down, the page files included (#3958)', async () => {
+      const broken = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-v6-t2-no-page-files-'));
+      _setPublicDir(broken);
+      try {
+        assert.equal((await health()).value, 'degraded (page files)');
+        useTerminalPort(NO_TERMINAL_PORT);
+        assert.equal((await health()).value, 'degraded (terminal, page files)');
+      } finally {
+        _setPublicDir(null);
+        fs.rmSync(broken, { recursive: true, force: true });
+      }
+    });
+
+    it('keeps every reading when the terminal port is one that cannot exist (#3958)', async () => {
+      useTerminalPort(70000);
+      const { metrics } = json(await get('/api/v6/projects/1/telemetry'));
+      assert.deepEqual(metrics.health, { value: 'degraded (terminal)', confidence: 'observed' });
+      assert.equal(metrics.activeSessions.confidence, 'observed');
+      assert.equal(json(await get('/api/health')).services.ttyd, 'unavailable');
+    });
+
+    it('gives up on a terminal server that never answers (#3958)', async () => {
+      const connect = net.Socket.prototype.connect;
+      net.Socket.prototype.connect = function neverAnswered() { return this; };
+      try {
+        assert.equal((await health()).value, 'degraded (terminal)');
+      } finally {
+        net.Socket.prototype.connect = connect;
+      }
+    });
+
+    it('does not call a working terminal server down because this server stalled (#3958)', async () => {
+      const connect = net.Socket.prototype.connect;
+      let stalls = 0;
+      net.Socket.prototype.connect = function connectThenStall(...args) {
+        // Two ticks later the connection is under way. Block the event loop past
+        // the check's deadline there, as a slow synchronous handler does.
+        process.nextTick(() => process.nextTick(() => {
+          stalls += 1;
+          for (const until = Date.now() + 700; Date.now() < until;);
+        }));
+        return connect.apply(this, args);
+      };
+      try {
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.deepEqual(await health(), { value: 'healthy', confidence: 'observed' });
+        assert.equal(stalls, 1, 'the check connected once, and the stall fell inside it');
+      } finally {
+        net.Socket.prototype.connect = connect;
+      }
     });
   });
 

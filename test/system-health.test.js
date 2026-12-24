@@ -1110,6 +1110,16 @@ describe('GET /api/health — public assets (#1368)', () => {
         fs.rmSync(brokenDir, { recursive: true, force: true });
       }
     });
+
+    it('answers 503 and degraded while the database is closed (#3958)', async () => {
+      store.close();
+      try {
+        const { status, data } = await getHealth();
+        assert.deepEqual([status, data.status, data.services.database], [503, 'degraded', 'unavailable']);
+      } finally {
+        store.init();
+      }
+    });
   });
 
   describe('the degraded verdict and the boot warning reach the operator (source probes)', () => {
