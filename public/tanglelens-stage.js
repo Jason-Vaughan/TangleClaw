@@ -2075,10 +2075,28 @@
     }
 
     /**
+     * The caller's clock the relay carried back on its copy (`state.origin`,
+     * #3899): the relay stamps its own writer and clock on every snapshot, so
+     * this is the only way a window can recognise the relay's copy of a change
+     * as its own, or as its peer's.
+     * @param {object} state
+     * @returns {{epoch: number, revision: number, writerId: string}|null}
+     */
+    function originOf(state) {
+      const origin = state.origin;
+      if (!origin || typeof origin !== 'object') return null;
+      const epoch = safeInt(origin.epoch);
+      const revision = safeInt(origin.revision);
+      const writerId = sanitizeWriterId(origin.writerId);
+      if (epoch === null || revision === null || !writerId) return null;
+      return { epoch: epoch, revision: revision, writerId: writerId };
+    }
+
+    /**
      * #3899 (W8-1a): an authoritative snapshot in the same epoch, from this
      * window's own writer, older than the newest clock still in flight: the
      * relay's delayed copy of a change this window has already superseded.
-     * @param {{epoch: number, revision: number, writerId: string}} clock
+     * @param {{epoch: number, revision: number, writerId: string}} clock - The snapshot's origin clock, else its own
      * @returns {boolean}
      */
     function delayedOwnEcho(clock) {
@@ -2091,7 +2109,7 @@
      * #3899 (W8-1b): within RELAY_SETTLE_MS of adopting a tuple from the peer
      * channel, an older authoritative snapshot in the same epoch from the same
      * writer is the relay still catching up; after that window authority wins.
-     * @param {{epoch: number, revision: number, writerId: string}} clock
+     * @param {{epoch: number, revision: number, writerId: string}} clock - The snapshot's origin clock, else its own
      * @returns {boolean}
      */
     function withinPeerSettle(clock) {
@@ -2108,8 +2126,11 @@
       if (force && clock.epochOmitted && model.applied.epoch > 0) clock.epoch = model.applied.epoch;
       if (clockWouldStick(clock)) return false;
       if (force && canonicalEpochClosed(clock, trustedFirst)) return false;
-      if (force && delayedOwnEcho(clock)) return false;
-      if (force && withinPeerSettle(clock)) return false;
+      // The two in-flight guards read the writer's own clock, which the relay
+      // carries back as `origin`; a snapshot without one is judged by its own.
+      const origin = force ? (originOf(state) || clock) : clock;
+      if (force && delayedOwnEcho(origin)) return false;
+      if (force && withinPeerSettle(origin)) return false;
       if (force && canonicalOlder(clock)) return false;
       if (!force && clock.epoch > model.applied.epoch + 1) return false;
       if (!force && !newer(clock, model.applied)) return false;

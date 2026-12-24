@@ -697,6 +697,43 @@ describe('tanglelens stage relay (#3430)', () => {
     assert.equal(latest.body.state.scenes[0].id, 'next');
   });
 
+  it('carries the caller\'s own clock back as origin, bounded, beside the relay\'s unchanged stamp (#3899)', () => {
+    const operator = stageHarness(() => ({ kind: 'operator' }));
+    const scenes = [{ id: 'open', title: 'T', headline: 'H', answer: 'A', epistemicStatus: 'verified' }];
+    const post = (state) => operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, { state });
+    const first = post({ epoch: 0, revision: 7, lamport: 7, writerId: 'jstwej1jxg', sceneIndex: 0, scenes });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.revision, 1, 'the relay clock is still the relay\'s');
+    assert.equal(first.body.writerId, 'tanglelens-relay');
+    assert.equal(first.body.state.writerId, 'tanglelens-relay');
+    assert.equal(first.body.state.revision, 1);
+    assert.deepEqual(first.body.state.origin, { epoch: 0, revision: 7, writerId: 'jstwej1jxg' });
+    const latest = operator.hit('GET', '/api/v6/tanglelens/stage-state', { headers: { accept: 'application/json' } });
+    assert.deepEqual(latest.body.state.origin, { epoch: 0, revision: 7, writerId: 'jstwej1jxg' }, 'the served snapshot carries it too');
+    assert.equal(canonicalState(first.body).state.origin.writerId, 'jstwej1jxg');
+    // No usable writer id, or an unbounded clock: no origin at all, never a partial one.
+    assert.equal(Object.hasOwn(post({ revision: 8, sceneIndex: 0, scenes }).body.state, 'origin'), false, 'no writer id');
+    assert.equal(Object.hasOwn(post({ epoch: 0, revision: 8, writerId: 'a'.repeat(65), scenes }).body.state, 'origin'), false, '65 characters');
+    assert.equal(Object.hasOwn(post({ epoch: 0, revision: 8, writerId: 'speaker secret <b>', scenes }).body.state, 'origin'), false, 'characters outside the class');
+    assert.equal(Object.hasOwn(post({ epoch: 0, revision: 8, writerId: 'a.b:c', scenes }).body.state, 'origin'), false, 'dots and colons are outside the class too');
+    assert.equal(Object.hasOwn(post({ epoch: 0, revision: 8, writerId: 42, scenes }).body.state, 'origin'), false, 'not a string');
+    assert.deepEqual(post({ epoch: 0, revision: 8, writerId: 'a'.repeat(64), scenes }).body.state.origin.writerId, 'a'.repeat(64), '64 characters are the ceiling');
+    // An unusable clock is bounded the way the server's own is: epoch 0, revision 0.
+    assert.deepEqual(post({ epoch: 0, revision: -1, writerId: 'ok', scenes }).body.state.origin, { epoch: 0, revision: 0, writerId: 'ok' }, 'negative revision');
+    assert.deepEqual(post({ epoch: 1.5, revision: 1, writerId: 'ok', scenes }).body.state.origin, { epoch: 0, revision: 0, writerId: 'ok' }, 'fractional epoch');
+    assert.deepEqual(post({ epoch: 0, revision: Number.MAX_SAFE_INTEGER, writerId: 'ok', scenes }).body.state.origin, { epoch: 0, revision: 0, writerId: 'ok' }, 'over the clock ceiling');
+    // Nothing is inherited: a change with no usable writer id after one with it has no origin.
+    assert.equal(Object.hasOwn(post({ revision: 10, sceneIndex: 0, scenes }).body.state, 'origin'), false, 'not inherited from the previous snapshot');
+    const packed = JSON.stringify(post({ epoch: 0, revision: 9, writerId: 'speaker secret', notes: 'speaker secret', scenes }).body);
+    assert.equal(packed.includes('speaker secret'), false, 'a writer id is not a way to reach the audience');
+    assert.deepEqual(post({ epoch: 2, revision: 3, writerId: 'presenter_1-A', scenes }).body.state.origin, { epoch: 2, revision: 3, writerId: 'presenter_1-A' });
+    const stamped = post({ epoch: 2, revision: 3, writerId: 'presenter_1-A', scenes }).body;
+    assert.equal(stamped.state.writerId, 'tanglelens-relay', 'the relay\'s own stamp is untouched');
+    assert.equal(stamped.state.revision, stamped.revision);
+    assert.equal(stamped.state.lamport, stamped.revision);
+    assert.equal(stamped.state.epoch, 0);
+  });
+
   it('rejects a missing state and a body over the size cap', () => {
     const operator = stageHarness(() => ({ kind: 'operator' }));
     const seeded = operator.hit('POST', '/api/v6/tanglelens/stage-state', { headers: {} }, {}, {

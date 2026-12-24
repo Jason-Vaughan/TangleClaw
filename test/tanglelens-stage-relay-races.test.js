@@ -112,42 +112,86 @@ function text(root, sel) {
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
- * The relay's authoritative copy of a state this window POSTed: the same clock
- * and writer, exactly what a slow relay answers late (#3899).
- * @param {object} posted - The `state` the window sent
- * @returns {object} A fetch response double
+ * What the real relay answers and streams for a state a window POSTed: its
+ * OWN clock and writer stamp (lib/tanglelens-routes.js publish() ignores the
+ * caller's), with the caller's clock carried back as `state.origin` (#3899).
+ * `relayRevision` is the server clock, seeded far from any window's revision
+ * the way the live relay's Date.now() seed is.
  */
-function echoOf(posted) {
+let relayRevision = 1798116000000;
+
+/**
+ * @param {object} posted - The `state` the window sent
+ * @returns {object} The envelope body the relay answers and streams
+ */
+function relayCopyOf(posted) {
+  relayRevision += 1;
+  const state = Object.assign({}, posted, {
+    revision: relayRevision,
+    lamport: relayRevision,
+    epoch: 0,
+    writerId: 'tanglelens-relay',
+    origin: { epoch: posted.epoch, revision: posted.revision, writerId: posted.writerId }
+  });
+  return { authoritative: true, canonical: true, epoch: 0, revision: relayRevision, lamport: relayRevision, writerId: 'tanglelens-relay', state };
+}
+
+/**
+ * The relay as the stage sees it: a first read that holds nothing, POSTs
+ * answered only when the test releases them (in any order), and a stream to
+ * every window that gets each released copy, as the live relay's SSE does.
+ * @returns {{relayFetch: function, eventSource: function, posts: Array<{state: object, release: function}>}}
+ */
+function fakeRelay() {
+  const posts = [];
+  const streams = [];
+  function RelaySource() {
+    const listeners = [];
+    this.addEventListener = (type, fn) => { if (type === 'stage') listeners.push(fn); };
+    this.close = () => {};
+    streams.push(listeners);
+  }
   return {
-    ok: true,
-    json: () => Promise.resolve({
-      authoritative: true,
-      epoch: posted.epoch,
-      revision: posted.revision,
-      state: posted
-    })
+    posts,
+    eventSource: RelaySource,
+    __streams: () => streams,
+    relayFetch(url, init) {
+      if (!init || init.method !== 'POST') return Promise.resolve({ ok: false });
+      const state = JSON.parse(init.body).state;
+      let resolve;
+      const pending = new Promise((done) => { resolve = done; });
+      posts.push({
+        state,
+        release() {
+          const body = relayCopyOf(state);
+          streams.forEach((listeners) => listeners.forEach((fn) => fn({ data: JSON.stringify(body) })));
+          resolve({ ok: true, json: () => Promise.resolve(body) });
+        }
+      });
+      return pending;
+    }
   };
 }
 
 /**
- * A relay whose first read says it holds nothing and whose POSTs are answered
- * only when the test releases them, in any order, with the echo of what was
- * posted.
- * @returns {{relayFetch: function, posts: Array<{state: object, release: function}>}}
+ * A relay copy in the ruling's literal shape: the window's own clock and
+ * writer echoed back with no `origin`. The live relay never sends this; the
+ * guards still read such a snapshot by its own clock.
+ * @param {object} posted
+ * @returns {object}
  */
-function slowRelay() {
-  const posts = [];
-  return {
-    posts,
-    relayFetch(url, init) {
-      if (!init || init.method !== 'POST') return Promise.resolve({ ok: false });
-      const state = JSON.parse(init.body).state;
-      let release;
-      const pending = new Promise((done) => { release = done; });
-      posts.push({ state, release: () => release(echoOf(state)) });
-      return pending;
-    }
-  };
+function literalEchoOf(posted) {
+  return { authoritative: true, epoch: posted.epoch, revision: posted.revision, state: posted };
+}
+
+/**
+ * Stream one relay copy to every window on a fake relay, as the live relay does.
+ * @param {{eventSource: function}} relay
+ * @param {object} body
+ * @returns {void}
+ */
+function mountStream(relay, body) {
+  relay.__streams().forEach((listeners) => listeners.forEach((fn) => fn({ data: JSON.stringify(body) })));
 }
 
 const SCENES = (() => loadStage().tcTangleLensDemoScenes())();
@@ -169,9 +213,9 @@ describe('W8-1 (#3899): a delayed relay echo never moves a window back past its 
 
   it('the issue\'s race: two quick Next presses with a slow relay, and neither window shows the earlier scene after the later one', async () => {
     const hub = channelHub();
-    const relay = slowRelay();
-    const presenter = mount(G, 'presenter', { channelFactory: hub.factory, writerId: 'presenter', relayFetch: relay.relayFetch });
-    const audience = mount(G, 'audience', { channelFactory: hub.factory, writerId: 'audience', relayFetch: () => Promise.resolve({ ok: false }) });
+    const relay = fakeRelay();
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory, writerId: 'presenter', relayFetch: relay.relayFetch, eventSource: relay.eventSource });
+    const audience = mount(G, 'audience', { channelFactory: hub.factory, writerId: 'audience', relayFetch: relay.relayFetch, eventSource: relay.eventSource });
     await Promise.all([presenter.stage.ready, audience.stage.ready]);
     presenter.stage.root.querySelector('.tanglelens-next').dispatch('click');
     await flush();
@@ -179,16 +223,70 @@ describe('W8-1 (#3899): a delayed relay echo never moves a window back past its 
     await flush();
     assert.equal(relay.posts.length, 2);
     assert.deepEqual([sceneOn(presenter.stage), sceneOn(audience.stage)], [2, 2]);
-    // The relay answers the FIRST change only now, after the second one went out.
+    // The relay answers the FIRST change only now, after the second one went
+    // out: its copy reaches both streams and the presenter's POST ack.
     relay.posts[0].release();
     await flush();
-    assert.deepEqual([sceneOn(presenter.stage), sceneOn(audience.stage)], [2, 2], 'the delayed echo of scene 2 is not adopted over scene 3');
+    assert.deepEqual([sceneOn(presenter.stage), sceneOn(audience.stage)], [2, 2], 'the delayed copy of scene 2 is not adopted over scene 3 in either window');
     assert.equal(presenter.stage.getState().revision, 2);
     relay.posts[1].release();
     await flush();
     assert.deepEqual([sceneOn(presenter.stage), sceneOn(audience.stage)], [2, 2]);
+    assert.equal(presenter.stage.getState().revision, relayRevision, 'with nothing in flight the relay\'s copy of the newest change is adopted');
     presenter.stage.destroy();
     audience.stage.destroy();
+  });
+
+  it('a relay copy WITHOUT origin is judged by the relay\'s own clock, whose writer is never a window\'s: the guards stay silent and the copy is adopted, as before this fix', async () => {
+    const posts = [];
+    const { stage } = mount(G, 'presenter', {
+      writerId: 'presenter',
+      relayFetch(url, init) {
+        if (!init || init.method !== 'POST') return Promise.resolve({ ok: false });
+        const state = JSON.parse(init.body).state;
+        let release;
+        const pending = new Promise((done) => { release = done; });
+        posts.push({ state, release: () => { const body = relayCopyOf(state); delete body.state.origin; release({ ok: true, json: () => Promise.resolve(body) }); } });
+        return pending;
+      }
+    });
+    await stage.ready;
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await flush();
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await flush();
+    posts[0].release();
+    await flush();
+    assert.equal(sceneOn(stage), 1, 'without origin the relay\'s copy of the first change wins over the local tuple (the W8-1 fallback, intended)');
+    posts[1].release();
+    await flush();
+    assert.equal(sceneOn(stage), 2);
+    stage.destroy();
+  });
+
+  it('a relay copy in the ruling\'s literal shape (the window\'s own clock echoed, no origin) is judged by its own clock', async () => {
+    const posts = [];
+    const { stage } = mount(G, 'presenter', {
+      writerId: 'presenter',
+      relayFetch(url, init) {
+        if (!init || init.method !== 'POST') return Promise.resolve({ ok: false });
+        const state = JSON.parse(init.body).state;
+        let release;
+        const pending = new Promise((done) => { release = done; });
+        posts.push({ state, release: () => release({ ok: true, json: () => Promise.resolve(literalEchoOf(state)) }) });
+        return pending;
+      }
+    });
+    await stage.ready;
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await flush();
+    stage.root.querySelector('.tanglelens-next').dispatch('click');
+    await flush();
+    posts[0].release();
+    await flush();
+    assert.equal(sceneOn(stage), 2);
+    assert.equal(stage.getState().revision, 2);
+    stage.destroy();
   });
 
   it('a metric picked between quick scene changes survives the delayed echoes, so Spotlight lights it and not the first one', async () => {
@@ -196,8 +294,8 @@ describe('W8-1 (#3899): a delayed relay echo never moves a window back past its 
     // scene 1 (three metrics). The relay's late echo of the SECOND change (scene 2)
     // used to pull the window to a scene whose chart has no such metric, which
     // cleared the pick.
-    const relay = slowRelay();
-    const { stage } = mount(G, 'presenter', { writerId: 'presenter', relayFetch: relay.relayFetch });
+    const relay = fakeRelay();
+    const { stage } = mount(G, 'presenter', { writerId: 'presenter', relayFetch: relay.relayFetch, eventSource: relay.eventSource });
     await stage.ready;
     for (const sel of ['.tanglelens-next', '.tanglelens-next', '.tanglelens-prev']) {
       stage.root.querySelector(sel).dispatch('click');
@@ -250,18 +348,16 @@ describe('W8-1 (#3899): a delayed relay echo never moves a window back past its 
   });
 
   it('another writer\'s authoritative snapshot is adopted as today, even while this window\'s own POST is still in flight', async () => {
-    const relay = slowRelay();
-    let onStage = null;
-    function RelaySource() {
-      this.addEventListener = (type, fn) => { if (type === 'stage') onStage = fn; };
-      this.close = () => {};
-    }
-    const { stage } = mount(G, 'presenter', { writerId: 'presenter', relayFetch: relay.relayFetch, eventSource: RelaySource });
+    const relay = fakeRelay();
+    const { stage } = mount(G, 'presenter', { writerId: 'presenter', relayFetch: relay.relayFetch, eventSource: relay.eventSource });
     await stage.ready;
     stage.root.querySelector('.tanglelens-next').dispatch('click');
     await flush();
     assert.equal(relay.posts.length, 1);
-    onStage({ data: JSON.stringify({ authoritative: true, revision: 40, state: { revision: 40, lamport: 40, writerId: 'other-presenter', sceneIndex: 2 } }) });
+    const theirs = relayCopyOf({ epoch: 0, revision: 1, lamport: 1, writerId: 'other-presenter', sceneIndex: 2 });
+    relay.posts.length = 0;
+    // Another presenter's change reaches the stream while this window's own POST is still in flight.
+    mountStream(relay, theirs);
     assert.equal(sceneOn(stage), 2);
     stage.destroy();
   });
@@ -285,7 +381,7 @@ describe('W8-1 (#3899): a delayed relay echo never moves a window back past its 
   it('W8-1b: an audience that just adopted a tuple from the peer ignores an older same-writer authoritative snapshot for 2 s, then lets authority win', async () => {
     const hub = channelHub();
     let now = 0;
-    const presenter = mount(G, 'presenter', { channelFactory: hub.factory, writerId: 'presenter', relayFetch: slowRelay().relayFetch });
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory, writerId: 'presenter', relayFetch: fakeRelay().relayFetch });
     const gets = [];
     const audience = mount(G, 'audience', {
       channelFactory: hub.factory,
@@ -305,7 +401,9 @@ describe('W8-1 (#3899): a delayed relay echo never moves a window back past its 
     presenter.stage.root.querySelector('.tanglelens-next').dispatch('click');
     presenter.stage.root.querySelector('.tanglelens-next').dispatch('click');
     assert.equal(sceneOn(audience.stage), 2, 'adopted from the peer channel');
-    const older = () => ({ ok: true, json: () => Promise.resolve({ authoritative: true, epoch: 0, revision: 1, state: { epoch: 0, revision: 1, lamport: 1, writerId: 'presenter', sceneIndex: 1 } }) });
+    // The relay's copy of the presenter's FIRST change, in the live relay's shape.
+    const copy = relayCopyOf({ epoch: 0, revision: 1, lamport: 1, writerId: 'presenter', sceneIndex: 1 });
+    const older = () => ({ ok: true, json: () => Promise.resolve(copy) });
     now = 1500;
     audience.timers[audience.timers.length - 1]();
     await flush();
