@@ -434,32 +434,69 @@
    * first need, styled inline (it must look right on both the dashboard and
    * the session page, which load different stylesheets) and removed on relief.
    * It sits just under the page's top bar, clear of the footer readings and
-   * the composer (#3846), and follows that bar if it changes height while the
-   * banner is up. Clicks pass through to whatever is beneath it.
+   * the composer (#3846), or under the v6 workspace tabs where the page shows
+   * them (#3891), and follows them while it is up. Clicks pass through to
+   * whatever is beneath it.
    * @param {Document} doc
    * @returns {{onPressure: Function, onRelief: Function}}
    */
   function tcRequestPressureBanner(doc) {
     const ID = 'tcRequestPressureBanner';
     const GAP_PX = 8;
+    // The dashboard's top bar, or the one the session and OpenClaw pages share.
+    const TOP_BAR = '.dash-bar, #banner';
+    const V6_TABS = '.v6-workspace-bar';
+    // The pane that holds the tabs and scrolls them.
+    const V6_PANE = '.v6-shell-view';
+    // Changes size when a panel or notice above it moves the tabs, and when
+    // the operator switches to or from Classic.
+    const V6_PAGE = '#v6ShellRoot';
+    const ON_SCROLL = { capture: true, passive: true };
     let barWatch = null;
+    let watched = [];
+    let follow = null;
 
     /**
-     * Put the banner just under the top bar: the dashboard's, or the one the
-     * session and OpenClaw pages share. A page without one, or whose bar is
-     * not showing, gets it at the top of the window.
+     * Put the banner just under the top bar, or under the v6 workspace tabs
+     * when those are lower and there is room for it there. The tabs scroll
+     * away with their pane, and once they are above the top bar it is the top
+     * bar that counts. A page with neither showing gets the banner at the top
+     * of the window.
      * @param {HTMLElement} el
-     * @param {Element|null} bar
      * @returns {void}
      */
-    function place(el, bar) {
-      const below = bar && typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().bottom : 0;
+    function place(el) {
+      // Looked up every time: a v6 redraw replaces the tabs with a new element.
+      const [topBar, tabs, page] = [TOP_BAR, V6_TABS, V6_PAGE]
+        .map((sel) => (typeof doc.querySelector === 'function' ? doc.querySelector(sel) : null));
+      const bottom = (part) => (part ? part.getBoundingClientRect().bottom : 0);
+      const underTopBar = Math.max(0, bottom(topBar));
+      // A tall panel above the tabs can push them so low that the banner would
+      // land on the footer or off the screen. It stays under the top bar then.
+      const room = tabs ? Math.min(bottom(tabs.closest(V6_PANE)), doc.defaultView.innerHeight) - bottom(tabs) : 0;
+      const below = room >= GAP_PX + el.offsetHeight ? Math.max(underTopBar, bottom(tabs)) : underTopBar;
       // Measured from the body because the phone keyboard shifts the body
       // (#1570), and a shifted body is what `position: fixed` counts from.
       const origin = below > 0 && typeof doc.body.getBoundingClientRect === 'function' ? doc.body.getBoundingClientRect().top : 0;
       el.style.top = below > 0
         ? `${Math.round(below - origin) + GAP_PX}px`
         : `calc(env(safe-area-inset-top, 0px) + ${GAP_PX}px)`;
+      watch([topBar, tabs, page].filter(Boolean));
+    }
+
+    /**
+     * Watch these for a size change, and stop watching any that a redraw
+     * replaced: leaving the page counts as a size change, which is how the
+     * redraw is noticed. Only the difference is touched, because watching the
+     * top bar again from inside the observer's own callback is a page error.
+     * @param {Element[]} parts
+     * @returns {void}
+     */
+    function watch(parts) {
+      if (!barWatch) return;
+      for (const part of watched) if (!parts.includes(part)) barWatch.unobserve(part);
+      for (const part of parts) if (!watched.includes(part)) barWatch.observe(part, { box: 'border-box' });
+      watched = parts;
     }
 
     return {
@@ -474,22 +511,26 @@
           el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:9999;pointer-events:none;'
             + 'box-sizing:border-box;width:max-content;max-width:calc(100vw - 32px);padding:8px 14px;border-radius:8px;font-size:13px;'
             + 'background:var(--amber, #e0a100);color:#1a1a1a;box-shadow:0 2px 8px rgba(0,0,0,.35);';
-          const bar = typeof doc.querySelector === 'function' ? doc.querySelector('.dash-bar, #banner') : null;
-          place(el, bar);
           doc.body.appendChild(el);
           const Observer = doc.defaultView && doc.defaultView.ResizeObserver;
-          if (bar && typeof Observer === 'function') {
-            barWatch = new Observer(() => place(el, bar));
-            barWatch.observe(bar, { box: 'border-box' });
-          }
+          follow = () => place(el);
+          if (typeof Observer === 'function') barWatch = new Observer(follow);
+          // A ResizeObserver never reports a scroll, and the pane that scrolls
+          // is inside the page, so this listens on the way down (capture).
+          if (typeof doc.addEventListener === 'function') doc.addEventListener('scroll', follow, ON_SCROLL);
         }
         const n = info && info.slow ? info.slow : 1;
         el.textContent = `The server is slow to answer: ${n} request${n === 1 ? '' : 's'} waiting over `
           + `${Math.round(TC_REQUEST_PRESSURE_MS / 1000)}s. This page will update when it answers.`;
+        // Once it has its words, so its height is known.
+        place(el);
       },
       onRelief() {
         if (barWatch) barWatch.disconnect();
+        if (follow && typeof doc.removeEventListener === 'function') doc.removeEventListener('scroll', follow, ON_SCROLL);
         barWatch = null;
+        follow = null;
+        watched = [];
         const el = doc && doc.getElementById(ID);
         if (el && el.parentNode) el.parentNode.removeChild(el);
       }

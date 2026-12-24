@@ -399,24 +399,48 @@ describe('tcRequestPressureBanner (#3515)', () => {
 
   /**
    * `miniDoc` with a top bar whose bottom edge the test moves, a body the
-   * phone keyboard may have shifted, and a ResizeObserver it can fire.
-   * @param {{bottom: number, bodyTop?: number}} opts
-   * @returns {{doc: object, box: object, asked: string[], observers: object[]}}
+   * phone keyboard may have shifted, a ResizeObserver it can fire, and the
+   * document's own listeners. `tabs` makes it the v6 page: the bottom edges of
+   * the workspace tabs and of the pane that holds them, both movable too.
+   * `high` is the banner's height once it has its words.
+   * @param {{bottom: number, bodyTop?: number, tabs?: {bottom: number, pane: number}, high?: number, windowHeight?: number}} opts
+   * @returns {{doc: object, box: object, bar: object, page: object, showTabs: Function, asked: string[], observers: object[], listeners: object[]}}
    */
   function barDoc(opts) {
     const doc = miniDoc();
     const box = { bottom: opts.bottom };
     const bar = { getBoundingClientRect: () => ({ bottom: box.bottom }) };
+    const page = {};
+    const parts = { '.dash-bar, #banner': bar, '#v6ShellRoot': opts.tabs ? page : null };
+    /** Draw the workspace tabs, as a new element each time, the way the v6 page does. */
+    const showTabs = (at) => {
+      const pane = { getBoundingClientRect: () => ({ bottom: tabs.at.pane }) };
+      const tabs = { at, getBoundingClientRect: () => ({ bottom: tabs.at.bottom }), closest: (sel) => (sel === '.v6-shell-view' ? pane : null) };
+      parts['.v6-workspace-bar'] = tabs;
+      return tabs;
+    };
+    if (opts.tabs) showTabs(opts.tabs);
     const asked = [];
     const observers = [];
-    doc.querySelector = (sel) => { asked.push(sel); return bar; };
+    const listeners = [];
+    const same = (l, type, fn, o) => l.type === type && l.fn === fn && Boolean(l.o && l.o.capture) === Boolean(o && o.capture);
+    doc.querySelector = (sel) => { asked.push(sel); return parts[sel] || null; };
+    doc.addEventListener = (type, fn, o) => { listeners.push({ type, fn, o }); };
+    doc.removeEventListener = (type, fn, o) => {
+      const i = listeners.findIndex((l) => same(l, type, fn, o));
+      if (i >= 0) listeners.splice(i, 1);
+    };
+    const make = doc.createElement;
+    doc.createElement = (tag) => Object.defineProperty(make(tag), 'offsetHeight', { get() { return this.textContent ? opts.high || 32 : 16; } });
     doc.body.getBoundingClientRect = () => ({ top: opts.bodyTop || 0 });
-    doc.defaultView = { ResizeObserver: class {
-      constructor(fn) { this.fire = fn; this.watching = null; observers.push(this); }
-      observe(el, o) { this.watching = el; this.box = o && o.box; }
-      disconnect() { this.watching = null; }
+    doc.defaultView = { innerHeight: opts.windowHeight || 800, ResizeObserver: class {
+      constructor(fn) { this.fire = fn; this.targets = []; this.observed = []; observers.push(this); }
+      get watching() { return this.targets[this.targets.length - 1] || null; }
+      observe(el, o) { this.targets.push(el); this.observed.push(el); this.box = o && o.box; }
+      unobserve(el) { this.targets = this.targets.filter((x) => x !== el); }
+      disconnect() { this.targets = []; }
     } };
-    return { doc, box, bar, asked, observers };
+    return { doc, box, bar, page, showTabs, asked, observers, listeners };
   }
   const shown = (doc) => doc.getElementById('tcRequestPressureBanner').style;
 
@@ -429,7 +453,7 @@ describe('tcRequestPressureBanner (#3515)', () => {
       assert.match(shown(p.doc).cssText, /position:fixed;/, 'it takes no room, so nothing on the page moves');
       assert.match(shown(p.doc).cssText, /pointer-events:none;/);
       assert.match(shown(p.doc).cssText, /width:max-content;max-width:calc\(100vw - 32px\);/, 'a phone gets the full width, not the half right of `left:50%`');
-      assert.deepEqual(p.asked, ['.dash-bar, #banner'], 'the dashboard\'s bar, or the session page\'s');
+      assert.deepEqual(p.asked, ['.dash-bar, #banner', '.v6-workspace-bar', '#v6ShellRoot'], 'the dashboard\'s bar, or the session page\'s, which has no v6 page');
     }
   });
 
@@ -459,6 +483,65 @@ describe('tcRequestPressureBanner (#3515)', () => {
     const none = miniDoc();
     helperGlobals().tcRequestPressureBanner(none).onPressure({ slow: 1 });
     assert.equal(shown(none).top, 'calc(env(safe-area-inset-top, 0px) + 8px)');
+  });
+
+  /** Where the banner goes on a v6 page laid out like this. */
+  const topOn = (opts) => {
+    const p = barDoc(opts);
+    helperGlobals().tcRequestPressureBanner(p.doc).onPressure({ slow: 1 });
+    return shown(p.doc).top;
+  };
+
+  it('sits under the v6 workspace tabs, and under the top bar when they are not showing (#3891)', () => {
+    assert.equal(topOn({ bottom: 115, tabs: { bottom: 160, pane: 740 } }), '168px', 'a chat, where the tabs touch the top bar');
+    assert.equal(topOn({ bottom: 332, tabs: { bottom: 377, pane: 636 }, high: 64, windowHeight: 640 }), '385px', 'the same on a 320px phone');
+    assert.equal(topOn({ bottom: 37, tabs: { bottom: 57, pane: 711 } }), '65px', 'scrolled part of the way under the top bar');
+    assert.equal(topOn({ bottom: 115, tabs: { bottom: 85, pane: 740 } }), '123px', 'scrolled out of sight under it');
+    assert.equal(topOn({ bottom: 115, tabs: { bottom: -35, pane: 740 } }), '123px', 'scrolled off the top of the window');
+    assert.equal(topOn({ bottom: 67, tabs: { bottom: 0, pane: 0 } }), '75px', 'Classic view: the v6 page is there but hidden');
+  });
+
+  it('comes down again when the pane that holds the tabs scrolls back to the top (#3891)', () => {
+    const p = barDoc({ bottom: 115, tabs: { bottom: 85, pane: 740 } });
+    const banner = helperGlobals().tcRequestPressureBanner(p.doc);
+    banner.onPressure({ slow: 1 });
+    banner.onPressure({ slow: 2 });
+    assert.deepEqual(p.listeners.map((l) => [l.type, l.o.capture, l.o.passive]), [['scroll', true, true]],
+      'one listener, however often it is told: capture, because a nested pane\'s scroll does not bubble');
+    p.doc.querySelector('.v6-workspace-bar').at = { bottom: 160, pane: 740 };
+    p.listeners[0].fn();
+    assert.equal(shown(p.doc).top, '168px');
+    banner.onRelief();
+    assert.deepEqual(p.listeners, [], 'nothing left listening once the server answers');
+    assert.deepEqual(p.observers[0].targets, []);
+  });
+
+  it('keeps clear of the tabs when the v6 page redraws them, and when a panel above moves them (#3891)', () => {
+    const p = barDoc({ bottom: 37, tabs: { bottom: 152, pane: 711 } });
+    helperGlobals().tcRequestPressureBanner(p.doc).onPressure({ slow: 1 });
+    const first = p.doc.querySelector('.v6-workspace-bar');
+    const [watch] = p.observers;
+    const times = (list, parts) => parts.map((part) => list.filter((el) => el === part).length);
+    assert.deepEqual(times(watch.targets, [p.bar, p.page, first]), [1, 1, 1]);
+    // A redraw takes the old tabs off the page, which the observer reports.
+    const redrawn = p.showTabs({ bottom: 202, pane: 711 });
+    watch.fire();
+    assert.equal(shown(p.doc).top, '210px', 'measured from the tabs on the page now');
+    assert.deepEqual(times(watch.targets, [p.bar, p.page, first, redrawn]), [1, 1, 0, 1], 'the new tabs are watched in place of the old');
+    assert.deepEqual(times(watch.observed, [p.bar, p.page]), [1, 1], 'watching the top bar again here would be a page error');
+    // A panel opening moves the tabs without resizing them; the page shrinks.
+    redrawn.at = { bottom: 233, pane: 711 };
+    watch.fire();
+    assert.equal(shown(p.doc).top, '241px');
+    assert.equal(p.observers.length, 1);
+  });
+
+  it('stays under the top bar when there is no room under the tabs, not on the footer or off the screen (#3891)', () => {
+    assert.equal(topOn({ bottom: 115, tabs: { bottom: 716, pane: 740 } }), '123px', 'Global Rules open over a chat at 1280px: under the tabs is the footer');
+    assert.equal(topOn({ bottom: 182, tabs: { bottom: 805, pane: 760 }, high: 64, windowHeight: 640 }), '190px', 'Admin Fleet open on a 320px phone: under the tabs is off the screen');
+    assert.equal(topOn({ bottom: 37, tabs: { bottom: 708, pane: 748 } }), '716px', 'it just fits under them');
+    assert.equal(topOn({ bottom: 37, tabs: { bottom: 708, pane: 900 }, windowHeight: 747 }), '45px', 'the pane runs on past the bottom of the window');
+    assert.equal(topOn({ bottom: 165, tabs: { bottom: 210, pane: 240 } }), '173px', 'a window too short to fit it anywhere');
   });
 
   it('with no document body it does nothing and does not throw', () => {
