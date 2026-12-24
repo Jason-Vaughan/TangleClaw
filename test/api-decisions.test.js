@@ -462,6 +462,20 @@ describe('decision-request routes (#2037)', () => {
         assert.deepEqual(listed.data.leases, [], 'nothing was minted');
       });
 
+      it('refuses to mint for an approver that holds a PRR or Architect role: 409, nothing minted (#3964)', async () => {
+        const asPrr = await sendAs(server, 'POST', '/api/release-leases', { approverProjectId: prrA.id, allowedVersions: ['v6.8.21'], ttlMs: 60000 }, session);
+        assert.equal(asPrr.status, 409, JSON.stringify(asPrr.data));
+        assert.equal(asPrr.data.code, 'RELEASE_LEASE_APPROVER_HOLDS_REVIEWER_ROLE');
+        assert.match(asPrr.data.error, /holds an active prr-a role/, 'the HTTP body carries the message as error');
+        assert.match(asPrr.data.recovery, /reviewer-roles\/:projectId\/revoke/);
+        const asArc = await sendAs(server, 'POST', '/api/release-leases', { approverProjectName: 'Fixture-Arc', allowedVersions: ['v6.8.21'], ttlMs: 60000 }, session);
+        assert.equal(asArc.status, 409, JSON.stringify(asArc.data));
+        assert.equal(asArc.data.code, 'RELEASE_LEASE_APPROVER_HOLDS_REVIEWER_ROLE');
+        assert.match(asArc.data.error, /holds an active architect role/);
+        const listed = await sendAs(server, 'GET', '/api/release-leases', undefined, session);
+        assert.deepEqual(listed.data.leases, [], 'nothing was minted');
+      });
+
       it('mints a lease by approver name, and reads it back with its trusted base', async () => {
         const res = await sendAs(server, 'POST', '/api/release-leases',
           { approverProjectName: 'Fixture-PM', allowedVersions: ['v6.8.21', 'v6.8.22'], maxUses: 2, ttlMs: 60 * 60 * 1000, note: 'overnight look-ahead' }, session);
