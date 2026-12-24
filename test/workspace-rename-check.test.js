@@ -363,6 +363,148 @@ describe('migrateEngineStateOnRename (#3196)', () => {
   });
 });
 
+// #4058: Claude names a project's folder after its path with every character
+// but letters and digits turned into `-` (#4035 made TangleClaw follow that
+// rule in full), so `my_app`, `my-app` and `my app` in one parent share ONE
+// folder. The folder's name cannot say whose a transcript is; each file's own
+// recorded `cwd` can. Before this, renaming `my_app` moved the whole shared
+// folder (taking `my-app`'s history along) and renaming `my_app` -> `my-app`
+// was refused as a "target directory already exists" collision with itself.
+describe('names that differ only by punctuation share one Claude folder (#4058)', () => {
+  /** The one folder `my_app` and `my-app` share under the fake `~/.claude`. */
+  const sharedDir = (ws) => path.join(claudeHome, 'projects', transcript._encodeDir(ws));
+
+  it('detectOrphanedEngineState counts only the transcripts recorded for THIS path, never the sibling\'s in the same folder', () => {
+    const underscore = path.join(tmp, 'my_app');
+    const dash = path.join(tmp, 'my-app');
+    assert.equal(sharedDir(underscore), sharedDir(dash), 'the fixture really does share one folder');
+    writeClaudeTranscript(underscore, 'sess-underscore');
+    assert.deepEqual(wrc.detectOrphanedEngineState(dash, { claudeHome, codexHome }).hasOrphanRisk, false, 'my-app has no history of its own yet');
+    writeClaudeTranscript(dash, 'sess-dash');
+    const u = wrc.detectOrphanedEngineState(underscore, { claudeHome, codexHome });
+    const d = wrc.detectOrphanedEngineState(dash, { claudeHome, codexHome });
+    assert.equal(u.orphanedPaths[0].fileCount, 1);
+    assert.equal(d.orphanedPaths[0].fileCount, 1);
+    assert.equal(u.orphanedPaths[0].shared, true);
+  });
+
+  it('a folder with no other project\'s transcripts still counts an unattributed file as this project\'s (unchanged from before)', () => {
+    const ws = path.join(tmp, 'solo');
+    writeClaudeTranscript(ws, 'sess-1');
+    fs.writeFileSync(path.join(sharedDir(ws), 'sess-no-cwd.jsonl'), `${JSON.stringify({ type: 'summary' })}\n`);
+    const r = wrc.detectOrphanedEngineState(ws, { claudeHome, codexHome });
+    assert.equal(r.orphanedPaths[0].fileCount, 2);
+    assert.equal(r.orphanedPaths[0].shared, false);
+  });
+
+  it('renaming one of the pair moves only its own transcripts (with their companion directories); the sibling keeps its history and the folder', () => {
+    const underscore = path.join(tmp, 'my_app');
+    const dash = path.join(tmp, 'my-app');
+    const other = path.join(tmp, 'other');
+    const mine = writeClaudeTranscript(underscore, 'sess-underscore');
+    fs.mkdirSync(mine.slice(0, -'.jsonl'.length)); // Claude's per-session companion dir
+    fs.writeFileSync(path.join(mine.slice(0, -'.jsonl'.length), 'tool-result.txt'), 'x');
+    writeClaudeTranscript(dash, 'sess-dash');
+    fs.writeFileSync(path.join(sharedDir(dash), 'sess-no-cwd.jsonl'), `${JSON.stringify({ type: 'summary' })}\n`);
+    fs.mkdirSync(path.join(sharedDir(dash), 'memory'));
+
+    const decision = wrc.decideWorkspaceRename(underscore, other, { claudeHome, codexHome });
+    assert.deepEqual(decision, { allowed: true, requiresConfirmation: false, warning: null, autoMigratable: ['claude'] });
+    const impact = wrc.inspectWorkspaceRenameImpact(underscore, other, { claudeHome, codexHome });
+    assert.match(impact.migrationSteps[0], /^mkdir -p .* && mv .*sess-underscore\.jsonl.* .*\/$/, 'the manual step moves the file, never the shared folder');
+
+    const result = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
+    const targetDir = sharedDir(other);
+    assert.deepEqual(result, { migrated: [{ engine: 'claude', from: sharedDir(underscore), to: targetDir, status: 'migrated', files: 1 }], warnings: [] });
+    assert.equal(fs.existsSync(path.join(targetDir, 'sess-underscore.jsonl')), true);
+    assert.equal(fs.existsSync(path.join(targetDir, 'sess-underscore', 'tool-result.txt')), true, 'the companion directory travelled with its transcript');
+    assert.equal(fs.existsSync(path.join(sharedDir(dash), 'sess-dash.jsonl')), true, 'my-app keeps its transcript');
+    assert.equal(fs.existsSync(path.join(sharedDir(dash), 'sess-no-cwd.jsonl')), true, 'an unattributed file in a shared folder is not moved on a guess');
+    assert.equal(fs.existsSync(path.join(sharedDir(dash), 'memory')), true, 'the shared memory directory stays');
+    // Afterwards each folder is one project's: `other`'s holds the moved
+    // transcript (still recording its OLD cwd, which Claude never rewrites),
+    // and the no-longer-shared folder's unattributed file now counts as
+    // my-app's, as it would have before #4058.
+    assert.equal(wrc.detectOrphanedEngineState(other, { claudeHome, codexHome }).orphanedPaths[0].fileCount, 1);
+    assert.equal(wrc.detectOrphanedEngineState(dash, { claudeHome, codexHome }).orphanedPaths[0].fileCount, 2);
+  });
+
+  it('a transcript an earlier rename moved in (its recorded cwd is the old path) is still the folder\'s own project\'s, so a later rename takes it along', () => {
+    const oldName = path.join(tmp, 'old name');
+    const renamed = path.join(tmp, 'renamed');
+    const later = path.join(tmp, 'later');
+    writeClaudeTranscript(oldName, 'sess-1');
+    assert.equal(wrc.migrateEngineStateOnRename(oldName, renamed, { claudeHome, codexHome }).migrated[0].status, 'migrated');
+    const own = wrc.detectOrphanedEngineState(renamed, { claudeHome, codexHome });
+    assert.equal(own.orphanedPaths[0].fileCount, 1, 'the moved transcript still says cwd "old name", and is renamed\'s all the same');
+    assert.equal(own.orphanedPaths[0].shared, false);
+    const again = wrc.migrateEngineStateOnRename(renamed, later, { claudeHome, codexHome });
+    assert.equal(again.migrated[0].status, 'migrated');
+    assert.equal(fs.existsSync(path.join(sharedDir(later), 'sess-1.jsonl')), true);
+  });
+
+  it('renaming between two names Claude spells the same is allowed with no warning, and the migration moves nothing', () => {
+    const underscore = path.join(tmp, 'my_app');
+    const dash = path.join(tmp, 'my-app');
+    const file = writeClaudeTranscript(underscore, 'sess-1');
+
+    const decision = wrc.decideWorkspaceRename(underscore, dash, { claudeHome, codexHome });
+    assert.equal(decision.allowed, true);
+    assert.equal(decision.requiresConfirmation, false);
+    assert.equal(decision.warning, null);
+    const impact = wrc.inspectWorkspaceRenameImpact(underscore, dash, { claudeHome, codexHome });
+    assert.match(impact.migrationSteps[0], /nothing to move/);
+    assert.doesNotMatch(impact.migrationSteps[0], /^mv /);
+
+    const result = wrc.migrateEngineStateOnRename(underscore, dash, { claudeHome, codexHome });
+    assert.deepEqual(result, { migrated: [{ engine: 'claude', from: sharedDir(underscore), to: sharedDir(dash), status: 'unchanged', reason: 'the new name encodes to the same directory; nothing to move' }], warnings: [] });
+    assert.equal(fs.existsSync(file), true);
+  });
+
+  it('a partly failed per-file move reports failed, says how many moved, and leaves a manual step for the rest (never throws)', () => {
+    const underscore = path.join(tmp, 'my_app');
+    const dash = path.join(tmp, 'my-app');
+    const other = path.join(tmp, 'other');
+    writeClaudeTranscript(underscore, 'sess-a');
+    writeClaudeTranscript(underscore, 'sess-b');
+    writeClaudeTranscript(dash, 'sess-dash');
+    const targetDir = sharedDir(other);
+    fs.mkdirSync(targetDir, { recursive: true }); // target exists -> the collision refusal still applies to a shared source
+    fs.writeFileSync(path.join(targetDir, 'existing.jsonl'), 'already here');
+    const collided = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
+    assert.equal(collided.migrated[0].status, 'failed');
+    assert.equal(collided.migrated[0].reason, 'target directory already exists');
+    assert.match(collided.warnings[0], /mkdir -p .* && mv .*sess-a\.jsonl/, 'the manual step for a shared source names the files, not the folder');
+    fs.rmSync(targetDir, { recursive: true, force: true });
+
+    const projectsDir = path.join(claudeHome, 'projects');
+    fs.chmodSync(projectsDir, 0o555); // mkdir of the target itself is what fails
+    try {
+      assert.doesNotThrow(() => {
+        const result = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
+        assert.equal(result.migrated[0].status, 'failed');
+        assert.equal(result.migrated[0].files, 0);
+        assert.match(result.warnings[0], /0 of 2 transcripts moved/);
+        assert.match(result.warnings[0], /mv .*sess-a\.jsonl.*sess-b\.jsonl/);
+      });
+    } finally {
+      fs.chmodSync(projectsDir, 0o755);
+    }
+    assert.equal(fs.existsSync(path.join(sharedDir(underscore), 'sess-a.jsonl')), true);
+  });
+
+  it('findOrphanedSibling sees a fresh my-app beside a my_app whose history sits in their shared folder', () => {
+    const underscore = path.join(tmp, 'my_app');
+    const dash = path.join(tmp, 'my-app');
+    fs.mkdirSync(underscore);
+    fs.mkdirSync(dash);
+    writeClaudeTranscript(underscore, 'sess-underscore');
+    const found = wrc.findOrphanedSibling(dash, [], { claudeHome, codexHome });
+    assert.equal(found.hasOrphanedSibling, true, 'my-app has no history of its own; the shared folder\'s files are my_app\'s');
+    assert.equal(found.sibling, underscore);
+  });
+});
+
 describe('findOrphanedSibling', () => {
   it('finds nothing when the workspace itself already has engine state (not freshly renamed)', () => {
     const ws = path.join(tmp, 'ws');

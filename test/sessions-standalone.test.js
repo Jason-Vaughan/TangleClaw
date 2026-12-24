@@ -10,6 +10,8 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+// #4066: the one source of truth for Claude's project-folder encoding; never hand-spelled here.
+const transcript = require('../lib/transcript');
 
 require('./_tmux-guard').installTmuxGuard();
 
@@ -1544,7 +1546,7 @@ describe('#3216 R5: snapshotExistingSessionIdsAsync matches the sync version exa
 
   it('colliding: the project\'s own encoded directory also holds a DIFFERENT project\'s session (a different cwd) — only the real match is included, by either version', async () => {
     const projectPath = '/Users/jasonvaughan/colliding-project';
-    const dir = path.join(claudeHome, 'projects', projectPath.replace(/[/.]/g, '-'));
+    const dir = path.join(claudeHome, 'projects', transcript._encodeDir(projectPath));
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'session-mine.jsonl'), `${JSON.stringify({ cwd: projectPath })}\n`);
     fs.writeFileSync(path.join(dir, 'session-other.jsonl'), `${JSON.stringify({ cwd: '/Users/jasonvaughan/a-different-real-path' })}\n`);
@@ -1556,7 +1558,7 @@ describe('#3216 R5: snapshotExistingSessionIdsAsync matches the sync version exa
 
   it('alternate/split: this project\'s own real history is split between its expected encoded directory and a totally differently-named one (e.g. an older Claude Code encoding scheme) — BOTH ids are found, by either version', async () => {
     const projectPath = '/Users/jasonvaughan/split-history-project';
-    const expectedDir = path.join(claudeHome, 'projects', projectPath.replace(/[/.]/g, '-'));
+    const expectedDir = path.join(claudeHome, 'projects', transcript._encodeDir(projectPath));
     fs.mkdirSync(expectedDir, { recursive: true });
     fs.writeFileSync(path.join(expectedDir, 'session-A.jsonl'), `${JSON.stringify({ cwd: projectPath })}\n`);
     const altDir = path.join(claudeHome, 'projects', 'totally-unrelated-old-encoding');
