@@ -222,6 +222,10 @@ describe('a release lease is refused for an approver that holds a reviewer or Ar
     assert.equal(plain.ok, true, JSON.stringify(plain));
     assert.equal(plain.lease.approverProjectId, approver.id);
     setCoordinatorRole(approver.id, 'project-manager');
+    // The same shape minted again while `plain` is live is a twin, which
+    // #4048 refuses (RELEASE_LEASE_DUPLICATE); revoke it first so what this
+    // case proves is the role check alone.
+    assert.equal(releaseLeases.revokeLease(plain.lease.leaseId, { reason: 'role check continues' }).ok, true);
     assert.equal(mintFor(approver.id).ok, true, 'a project-manager role is not a receipt leg');
   });
 

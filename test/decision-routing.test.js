@@ -518,6 +518,10 @@ function leaseWorld(opts = {}) {
   for (const g of releaseLeases.listReviewerRoles()) releaseLeases.revokeReviewerRole(g.projectId, { reason: 'next fixture world' });
   assert.equal(releaseLeases.grantReviewerRole({ projectId: prrA.id, role: 'prr-a', actor: 'operator' }).ok, true);
   assert.equal(releaseLeases.grantReviewerRole({ projectId: prrB.id, role: 'prr-b', actor: 'operator' }).ok, true);
+  // #4048: one live lease per (approver, allowed versions, max uses). A prior
+  // world's live lease is revoked first, the way its reviewer grants are above;
+  // no case here exercises an earlier world's lease after minting the next.
+  for (const l of releaseLeases.listLeases({ state: 'active' })) releaseLeases.revokeLease(l.leaseId, { reason: 'next fixture world' });
   const minted = releaseLeases.mintLease({
     approverProjectId: PROJECT_B, allowedVersions: opts.allowedVersions || ['v6.8.21'], maxUses: opts.maxUses || 1, ttlMs: opts.ttlMs || 60 * MINUTE, note: 'fixture'
   });
