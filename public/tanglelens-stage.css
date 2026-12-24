@@ -361,3 +361,50 @@ button.tanglelens-node.is-spotlight:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .tanglelens-qa-card { animation: none; }
 }
+
+/* The presenter's two columns need more room than this (#3900): the preview
+ * shrank and its content covered the private notes. Stack them, preview first.
+ * Every rule here starts at the deck, so none can match in the audience window. */
+@media (max-width: 760px) {
+  .tanglelens-deck-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* As tall as its content. Held to 16:9 or 100vh, a long scene would run out
+   * of the canvas and over the private panel below it. */
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-canvas {
+    aspect-ratio: auto;
+    min-height: 0;
+    max-height: none;
+    gap: 10px;
+    padding: 16px 18px;
+    overflow-wrap: anywhere;
+  }
+
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-canvas .tanglelens-headline {
+    min-width: 0;
+    font-size: clamp(20px, 6vw, 28px);
+  }
+
+  /* The label sits above its bar, closer to it than to the bar before. */
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-canvas .tanglelens-bar,
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-canvas .tanglelens-node {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  /* The full-size QR covers the preview, so it has to fit the preview. */
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-qr.is-bumper {
+    gap: 10px;
+    padding: 16px;
+    overflow: hidden;
+  }
+
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-qr.is-bumper .tanglelens-qr-caption {
+    font-size: 18px;
+  }
+
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-qr.is-bumper .tanglelens-qr-svg {
+    width: min(100%, 160px);
+  }
+}
