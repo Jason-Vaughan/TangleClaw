@@ -41,6 +41,16 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-24 — v6.8.22 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6822 -->
+
+- Compiled 26 changelog fragments, bumped `version.json` to 6.8.22, and wrote the release records.
+- First release document written once (#3867): it ends with the fixed release-state text, and no finalizer follows.
+- It names the rollback step for open TangleLens windows (#3905) and the limits tracked in #4002, #3967
+  and #3910. It also corrects a sentence of the v6.8.21 document (#3934).
+- The #3943 entry below now states the full local-run rule, including the seven files that must not run locally.
+
 ## 2026-12-24 — A multi-paragraph Codex message stays in the USER bubble, v6.8.22 W3 LA-J PR #3919
 
 <!-- prawduct: type=fix | scope=codex-paste-echo-3883 -->
@@ -61,7 +71,8 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 - Fixed #3932. The hint and two docs said the setting is off by default and that TangleClaw never writes an
   engine's trust file. A created project or a fleet seat starts with it on, an attached repository with it off,
   and the trust record is written before the engine starts and when the setting is turned on.
-- The new hint text was checked by a test that reads the markup. No one has yet looked at it in a browser.
+- The new hint text was checked by a test that reads the markup. A reviewer checked it in
+  headless Chrome; the Operator has not looked at it yet.
 
 ## 2026-12-24 — The engine guide and the bridge guide match the code, v6.8.22 W3 LA-Q PR #3940
 
@@ -83,8 +94,8 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 <!-- prawduct: type=fix | scope=qa-crashpad-3878 -->
 
 - Fixed #3878. `qa-browser-helper.js shutdown` left a `chrome_crashpad_handler` running and still reported
-  success. It now signals only processes proven to belong to that browser, lists them in `reaped`, and reports
-  success only when none is left.
+  success. It now signals only processes proven to belong to that browser, and reports success only when
+  none is left. `reaped` counts what it ended and lists any that would not stop.
 - `test/qa-browser-helper.test.js` is four lines under its size cap: the next addition has to split it.
 
 ## 2026-12-24 — TangleLens windows follow the stage across a server restart, v6.8.22 W3 LA-M PR #3921
@@ -168,7 +179,8 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   `git config --global` writes to a file inside it. Running the tests used to replace the live session-start
   scripts and the `commit-msg` template, and set `init.templateDir` in `~/.gitconfig`.
 - **Still open, #3967:** the staged `tc` copy and the merge-role-guard log derive the home directly. Until it
-  lands, a full local run needs a throwaway `HOME` as well as `TANGLECLAW_HOME`.
+  lands, a local run needs a throwaway `HOME` as well as `TANGLECLAW_HOME`, and the seven test files that start
+  `bin/tc` run only on the Testament pool and hosted CI, because they reach the live folder even so.
 
 ## 2026-12-24 — The git tests pass on a busy machine, v6.8.22 W2 LA-N PR #3920
 
