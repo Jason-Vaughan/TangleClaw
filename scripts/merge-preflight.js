@@ -65,8 +65,11 @@ const { readFragments } = require('../lib/changelog-fragments');
 const CHECK_NAME = 'test';
 const GH_TIMEOUT_MS = 15000;
 const SHA_SHAPE = /^[0-9a-f]{40}$/;
-const PR_FIELDS = 'number,state,isDraft,headRefOid,headRefName,baseRefName,baseRefOid,mergeable,mergeStateStatus,changedFiles,files,closingIssuesReferences,url';
+const PR_FIELDS = 'number,state,isDraft,headRefOid,headRefName,baseRefName,baseRefOid,mergeable,mergeStateStatus,changedFiles,files,closingIssuesReferences,statusCheckRollup,url';
 const GOVERNANCE_GATES = Object.freeze(['prrA', 'prrB', 'arcGate']);
+
+/** The check-run conclusions and commit-status states GitHub counts as passing. */
+const PASSING = Object.freeze(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 
 /** A usage/environment refusal thrown by argument parsing; `main` reports it as exit 2. */
 class Hold extends Error {
@@ -113,6 +116,26 @@ async function readPr(repo, pr) {
   } catch {
     return { ok: false, reason: 'gh pr view answered with something that is not JSON' };
   }
+}
+
+/**
+ * Name the checks on the PR's head that are not passing, so an UNSTABLE that
+ * is let through says what it is letting through. The newest run of each name
+ * counts, so a re-run replaces the run it re-ran. One still running carries no
+ * conclusion, and reads as not passing.
+ * @param {*} rollup - `statusCheckRollup` as `gh pr view` answers it: check
+ *   runs (`name`, `conclusion`) and commit statuses (`context`, `state`)
+ * @returns {string[]} Names, in the order GitHub first lists them
+ */
+function notPassing(rollup) {
+  const newest = new Map();
+  for (const check of Array.isArray(rollup) ? rollup : []) {
+    const name = check && (check.name || check.context);
+    if (!name) continue;
+    const seen = newest.get(name);
+    if (!seen || String(check.startedAt) >= String(seen.startedAt)) newest.set(name, check);
+  }
+  return [...newest].filter(([, check]) => !PASSING.includes(check.conclusion || check.state)).map(([name]) => name);
 }
 
 /**
@@ -261,13 +284,13 @@ async function runPreflight({ cwd, pr, head, attestations, expectedFiles }) {
 
   // Fail-closed allowlist, not a DIRTY-only denylist: CLEAN passes; UNSTABLE
   // passes ONLY when the required check above is independently exact-head
-  // SUCCESS from the expected Actions app -- #3563 is a known, pre-existing,
-  // non-gating medium-tier test-stage baseline failure (reproduces on a
-  // clean main, unrelated to any PR's own correctness), so a non-required
-  // check failing must not block here when the required aggregate this
-  // command already verified is genuinely green. Every other named state
-  // (BLOCKED, BEHIND, DIRTY, DRAFT, HAS_HOOKS, UNKNOWN), an empty value, and
-  // anything not recognized at all, all hold.
+  // SUCCESS from the expected Actions app. GitHub says UNSTABLE when any check
+  // on the head is not passing, and branch protection does not require all of
+  // them: the Vercel ones fail for reasons of their own, and must not block a
+  // PR here. A failing test tier cannot pass this way, because the required
+  // check fails with it, the medium tier's included (#3870). Every other named
+  // state (BLOCKED, BEHIND, DIRTY, DRAFT, HAS_HOOKS, UNKNOWN), an empty value,
+  // and anything not recognized at all, all hold.
   const requiredCheckGreen = check.status === 'concluded' && check.conclusion === 'success' && check.app === ACTIONS_APP;
   const mergeState = String(data.mergeStateStatus || '').toUpperCase();
   if (data.state !== 'OPEN') {
@@ -277,7 +300,8 @@ async function runPreflight({ cwd, pr, head, attestations, expectedFiles }) {
   } else if (mergeState === 'CLEAN') {
     hold(entry('mergeable', 'pass', `mergeable=MERGEABLE, mergeStateStatus=CLEAN`));
   } else if (mergeState === 'UNSTABLE' && requiredCheckGreen) {
-    hold(entry('mergeable', 'pass', `mergeable=MERGEABLE, mergeStateStatus=UNSTABLE, but the required '${CHECK_NAME}' check is independently exact-head SUCCESS (run ${check.runId}, app ${check.app}) — UNSTABLE here is a non-required check, e.g. the #3563 pre-existing medium-tier baseline failure, not the gate this command enforces`));
+    const others = notPassing(data.statusCheckRollup).map((name) => JSON.stringify(name));
+    hold(entry('mergeable', 'pass', `mergeable=MERGEABLE, mergeStateStatus=UNSTABLE, but the required '${CHECK_NAME}' check is independently exact-head SUCCESS (run ${check.runId}, app ${check.app}), and it fails when any test tier does, medium included (#3870) — not passing, and not required: ${others.join(', ') || 'none that GitHub listed'}`));
   } else {
     hold(entry('mergeable', 'hold', `mergeable=${data.mergeable}, mergeStateStatus=${data.mergeStateStatus} is not in the fail-closed allowlist (CLEAN; or UNSTABLE with the required check independently exact-head SUCCESS)`));
   }
