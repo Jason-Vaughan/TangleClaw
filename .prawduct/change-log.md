@@ -41,6 +41,206 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-24 — A multi-paragraph Codex message stays in the USER bubble, v6.8.22 W3 LA-J PR #3919
+
+<!-- prawduct: type=fix | scope=codex-paste-echo-3883 -->
+
+- Fixed #3883. On Codex the chat goes by where a row is drawn, not by its words: every indented row under a sent
+  prompt is the operator's. A `›` row counts as a sent prompt only with a blank row above it and another `›` row
+  below it, which leaves out the pinned copy of a prompt, an unsent draft and dialog options.
+- **Two cases remain, both #4002 and both as before:** once a long reply has pushed everything above the message
+  off the screen, part of it still shows in the ASSISTANT bubble until it scrolls off too. The same can happen
+  while a Codex question (`request_user_input`) or MCP form hides the composer, until it closes.
+- Found here and left open: #4001 and #4003. Checked in a browser against a stand-in for Codex; no live Codex
+  session was used.
+
+## 2026-12-24 — The folder-trust hint and docs say what the setting does, v6.8.22 W3 LA-T PR #3942
+
+<!-- prawduct: type=fix | scope=folder-trust-docs-3932 -->
+
+- Fixed #3932. The hint and two docs said the setting is off by default and that TangleClaw never writes an
+  engine's trust file. A created project or a fleet seat starts with it on, an attached repository with it off,
+  and the trust record is written before the engine starts and when the setting is turned on.
+- The new hint text was checked by a test that reads the markup. No one has yet looked at it in a browser.
+
+## 2026-12-24 — The engine guide and the bridge guide match the code, v6.8.22 W3 LA-Q PR #3940
+
+<!-- prawduct: type=docs | scope=docs-trust-bridge-3917 -->
+
+- Fixed #3917. `docs/engine-guide.md` says when TangleClaw answers a folder-trust dialog, and
+  `docs/operator-bridge.md` lists the `work-unblocked` and `operator-resolved` notices.
+- The wording of the v6.8.21 release document is separate and stays open as #3934.
+
+## 2026-12-24 — The malformed-repo test proves its guard, v6.8.22 W3 LA-C PR #3884
+
+<!-- prawduct: type=test | scope=malformed-repo-feed-3882 -->
+
+- #3882, test only. `GET /api/sprint-waves` must answer inside two seconds while the cold-feed budget stays at
+  60, so a request that reaches the wait now fails at once instead of passing slowly.
+
+## 2026-12-24 — Closing a QA browser ends everything it started, v6.8.22 W3 LA-B PR #3889
+
+<!-- prawduct: type=fix | scope=qa-crashpad-3878 -->
+
+- Fixed #3878. `qa-browser-helper.js shutdown` left a `chrome_crashpad_handler` running and still reported
+  success. It now signals only processes proven to belong to that browser, lists them in `reaped`, and reports
+  success only when none is left.
+- `test/qa-browser-helper.test.js` is four lines under its size cap: the next addition has to split it.
+
+## 2026-12-24 — TangleLens windows follow the stage across a server restart, v6.8.22 W3 LA-M PR #3921
+
+<!-- prawduct: type=fix | scope=tanglelens-epoch-3905 -->
+
+- Fixed #3905. A new relay starts its revision count from the current time, so a window left open no longer
+  ignores a restarted server until it has caught up with the old count.
+- **Limit:** reload open TangleLens windows after a rollback to a version before v6.8.22, or if the clock was set
+  back by more than the old server had been running.
+
+## 2026-12-24 — The TangleLens answer box is filled when the window opens, v6.8.22 W3 LA-L PR #3927
+
+<!-- prawduct: type=fix | scope=tanglelens-answer-3896 -->
+
+- Fixed #3896. The box takes the current scene's prepared answer once the first read of the stage settles, and
+  follows scene changes made in other windows without replacing text being typed.
+- Found here and left open: a button pressed before that first read can act on the wrong scene (#3926).
+
+## 2026-12-24 — The TangleLens presenter window fits narrow screens, v6.8.22 W3 LA-R PR #3941
+
+<!-- prawduct: type=fix | scope=tanglelens-narrow-3900 -->
+
+- Fixed #3900. At 760px and below, the private notes and the answer box sit under the stage preview. Wider
+  presenter windows and the audience window are unchanged.
+
+## 2026-12-24 — Settings screens have a side margin on a phone, v6.8.22 W3 LA-K PR #3922
+
+<!-- prawduct: type=fix | scope=settings-gutter-3879 -->
+
+- Fixed #3879. Settings, Help, Platform, What-if and the Recovery console get 12px at each side at 760px and
+  below, and a long project name wraps instead of scrolling the page sideways.
+
+## 2026-12-24 — The slow-server banner stays off the workspace tabs, v6.8.22 W3 LA-I PR #3912
+
+<!-- prawduct: type=fix | scope=slow-banner-tabs-3891 -->
+
+- Fixed #3891. The banner sits under the workspace tabs and follows them on scroll, panel moves and redraws.
+- **Limit:** in a window too short to fit it anywhere, it goes under the top bar and may cover the tabs.
+
+## 2026-12-24 — Usage checks run in their own folder, v6.8.22 W3 LA-S PR #3938
+
+<!-- prawduct: type=fix | scope=usage-probe-workdir-3931 -->
+
+- Fixed #3931. The Claude and Antigravity checks started in the server's own checkout, where Claude ran that
+  folder's `SessionStart` hooks and could reset a working session's notes. Each now runs in
+  `<TANGLECLAW_HOME>/usage-probe/<provider>`.
+- Claude runs with `--no-session-persistence`, and once more without it if a version does not know the option.
+  Where Antigravity keeps its own transcripts was not measured.
+
+## 2026-12-24 — A decision check that never read the pane is a failed check, v6.8.22 W3 LA-E PR #3895
+
+<!-- prawduct: type=fix | scope=pane-read-flag-3885 -->
+
+- Fixed #3885. `verifySubmission` returns `paneRead`. When it is false the event cause is `verify-error` with a
+  warning, no longer `negative-receipt-transport` at info level.
+
+## 2026-12-24 — A lane stuck while starting stays open to takeover, v6.8.22 W3 LA-F PR #3898
+
+<!-- prawduct: type=fix | scope=takeover-onset-3864 -->
+
+- Fixed #3864. For a lane that never became ready, the five-minute wait runs from the launch throughout. It used
+  to start again when the lane passed its startup window, which refused takeover for five more minutes.
+- A lane that had been ready is still measured from when it stopped being ready.
+
+## 2026-12-24 — Discord announces only decisions that are the Operator's, v6.8.22 W3 LA-H PR #3911
+
+<!-- prawduct: type=fix | scope=decision-notice-human-3901 -->
+
+- Fixed #3901. Only a decision whose authority is `human` is announced. Decisions for the Architect, the PM,
+  another role or a lease are announced to nobody; #3910 tracks that gap.
+- Fixed #3902. The dashboard link is left out when TangleClaw serves HTTPS itself but listens only on its own
+  machine, because the link could not open.
+- #3833 stays open for answering from Discord.
+
+## 2026-12-24 — A test run stays out of the live TangleClaw home and git settings, v6.8.22 W2 LA-U PR #3946
+
+<!-- prawduct: type=fix | scope=test-live-home-3943 -->
+
+- Fixed #3943. Under Node's test runner `baseDir()` is a temporary folder handed to every child process, and
+  `git config --global` writes to a file inside it. Running the tests used to replace the live session-start
+  scripts and the `commit-msg` template, and set `init.templateDir` in `~/.gitconfig`.
+- **Still open, #3967:** the staged `tc` copy and the merge-role-guard log derive the home directly. Until it
+  lands, a full local run needs a throwaway `HOME` as well as `TANGLECLAW_HOME`.
+
+## 2026-12-24 — The git tests pass on a busy machine, v6.8.22 W2 LA-N PR #3920
+
+<!-- prawduct: type=test | scope=git-test-load-3908 -->
+
+- #3908, test only. Reads in `test/git.test.js` that must finish get 30 seconds instead of four, and the cache
+  test reads a tiny repository. The tests of an exhausted budget keep their limits.
+
+## 2026-12-24 — The git-budget tests pass on a busy machine, v6.8.22 W2 LA-G PR #3909
+
+<!-- prawduct: type=test | scope=git-budget-load-3892 -->
+
+- #3892, test only. Six tests that need a complete answer get 30 seconds, and those that read the whole checkout
+  read a tiny repository of their own.
+
+## 2026-12-24 — A scratch server takes its tmux server with it, v6.8.22 W2 LA-O PR #3930
+
+<!-- prawduct: type=fix | scope=scratch-tmux-3913 -->
+
+- Fixed #3913. `scripts/with-scratch-server.js` stops the tmux server it started and every process in its panes
+  before removing its folders. It addresses each socket by full path and signals a survivor only after confirming
+  it is the same process.
+- **Limit:** a harness that is itself killed outright cannot clean up (#3928).
+
+## 2026-12-24 — Test repositories ignore the machine's git settings, v6.8.22 W2 LA-P PR #3939
+
+<!-- prawduct: type=test | scope=temp-repo-gitconfig-3929 -->
+
+- #3929, test only. `test/_temp-repo.js` gives each file that loads it an empty git settings file. Up to 56 test
+  files failed on a machine where commit signing or a global hook fails.
+- #3935 tracks removing the per-file signing settings this makes unnecessary.
+
+## 2026-12-24 — A scan refuses a server started with a hand-built environment, v6.8.22 W2 LA-W PR #3950
+
+<!-- prawduct: type=test | scope=server-spawn-env-3945 -->
+
+- #3945, test only. `test/server-spawn-env-guard.test.js` fails on a spawn of `server.js` that neither passes
+  `process.env` on nor names `TANGLECLAW_HOME`. Nothing in the suite did so when it landed.
+
+## 2026-12-24 — The external advisor follows TANGLECLAW_HOME, v6.8.22 W2 LA-V PR #3948
+
+<!-- prawduct: type=fix | scope=advisor-home-3944 -->
+
+- Fixed #3944. The default root is `<base>/advisor`, read each time, so a relocated install no longer keeps
+  advisor workspaces in the real `~/.tangleclaw`.
+
+## 2026-12-24 — Releases no longer open a second pull request, v6.8.22 W1 LA-Z PR #3955
+
+<!-- prawduct: type=chore | scope=release-finalizer-3867 -->
+
+- Fixed #3867. The release workflow's finalizer step, its script and the `pull-requests: write` permission are
+  gone. Each bot-opened pull request needed its tests approved by hand on GitHub.
+- From v6.8.22 the release document is written once, ending with `steadySection` from
+  `scripts/release-doc-state.js`, whose text is true before and after the release.
+- The repository setting that lets Actions open pull requests is still on. No workflow needs it.
+
+## 2026-12-24 — PRR readiness checks the holder, and an Architect cannot be a reviewer, v6.8.22 W1 LA-D PR #3897
+
+<!-- prawduct: type=fix | scope=prr-readiness-3886 -->
+
+- Fixed #3886. Readiness makes the same check a lease makes, so a reviewer that became an Architect or was
+  deleted no longer reads as ready. The API adds `verified` and `problem`.
+- Fixed #3887. Granting Architect to a project that holds a PRR role is refused with `409 ROLE_EXCLUSIVE_PRR`.
+- Code only: the Release Lease policy stays off. #3904 (an archived project keeps its role) is open.
+
+## 2026-12-24 — Evidence and merge checks stop excusing a red medium tier, v6.8.22 W1 LA-A PR #3888
+
+<!-- prawduct: type=chore | scope=medium-evidence-3873 -->
+
+- #3873 finishes what #3870 began: `suite-evidence.js` and `record-test-run.js` no longer accept a red medium
+  shard, and `merge-preflight.js` names the optional checks that are not passing.
+
 ## 2026-12-23 — v6.8.21 release candidate, W-REL
 
 <!-- prawduct: type=chore | scope=release-v6821 -->

@@ -223,9 +223,11 @@ node scripts/qa-browser-helper.js cleanup
 
 `open` reuses the most recently launched instance if one is tracked and no
 `--port` is given, or launches a fresh headless instance automatically if
-none is. `shutdown --port <n>` kills the Chrome process itself and removes
-its scratch profile directory — `cleanup` alone only closes targets, it never
-kills the browser process.
+none is. `shutdown --port <n>` ends the browser and everything it
+started, including its crash handler, then removes its scratch profile
+directory. It reports `shutdown: true` only when nothing is left; `reaped`
+counts what it ended and lists any pid that would not stop. `cleanup` alone only
+closes targets, it never kills the browser process.
 
 ### A mid-command CDP disconnect never hangs
 
