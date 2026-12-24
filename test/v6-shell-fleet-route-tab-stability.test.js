@@ -256,9 +256,12 @@ describe('#3877: the top bar keeps one header row across fleet <-> member chats 
     assert.equal(identity.flex, '1 1 200px', 'the name and status keep 200px before anything wraps; never a zero basis');
     assert.equal(identity['min-width'], '0');
     assert.equal(identity['flex-wrap'], 'nowrap');
+    assert.equal(identity.overflow, undefined, '#3914: the identity clips nothing, so Show Fleet, the rename pencil, Save and Cancel keep their focus rings whole');
+    assert.ok(!Object.keys(identity).some((k) => k.startsWith('overflow')), 'no overflow declaration of any kind on the identity');
     assert.equal(ruleIn('min-width: 1181px', `${HEADER} > .v6-telemetry-header`).flex, '0 1 auto', 'telemetry chips take their own width, nothing more');
     const talkingTo = ruleIn('min-width: 1181px', `${HEADER} .v6-chat-talking-to`);
     assert.equal(talkingTo['white-space'], 'nowrap');
+    assert.equal(talkingTo.overflow, 'hidden', 'the text alone is what gives way');
     assert.equal(talkingTo['text-overflow'], 'ellipsis');
     assert.equal(ruleIn('min-width: 1181px', `${HEADER} > .v6-chat-actions`).flex, '0 1 auto', 'a set of buttons wider than the row wraps inside itself instead of running off the edge');
     // The 761-1180px Galaxy Fold tier (#3117) keeps its own identity/actions layout: nothing here reaches into it.

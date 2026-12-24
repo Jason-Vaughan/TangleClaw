@@ -6800,13 +6800,15 @@ p.v6-history-secret {
    width. The actions can still shrink (`flex: 0 1 auto`), so a set wider
    than the row (a hold-release confirmation, a long rename) wraps inside
    itself and grows the header instead of running off the right edge --
-   the header is taller then, never clipped. */
+   the header is taller then, never clipped. The identity itself clips
+   nothing (#3914): its focusable controls (Show Fleet, the rename pencil,
+   Save and Cancel) keep their focus rings whole; the text that must give
+   way is clipped by `.v6-chat-talking-to` alone, which holds no control. */
 @media (min-width: 1181px) {
   body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity {
     flex: 1 1 200px;
     min-width: 0;
     flex-wrap: nowrap;
-    overflow: hidden;
   }
   body.v6-shell-active .dash-bar > .v6-chat-header > .v6-telemetry-header {
     flex: 0 1 auto;
