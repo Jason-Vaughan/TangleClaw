@@ -15,6 +15,7 @@
   "small": [
     "test/account-self-service-ui.test.js",
     "test/account-setup-page.test.js",
+    "test/active-model-bounded-read.test.js",
     "test/admin-fleet-utility-seats.test.js",
     "test/adr-0026-contract.test.js",
     "test/adversarial.test.js",
@@ -106,6 +107,7 @@
     "test/inline-handler-args.test.js",
     "test/interactive-decision-routing.test.js",
     "test/isolation-override-banner.test.js",
+    "test/jsonl-ends.test.js",
     "test/kaizen-provenance.test.js",
     "test/landing-unreachable-state.test.js",
     "test/landing-wake-hold-badge.test.js",
@@ -594,6 +596,7 @@
     "test/tanglelens-qa.test.js",
     "test/tcc-folders.test.js",
     "test/update-applier.test.js",
+    "test/usage-sessions-refresh.test.js",
     "test/v6-a1-iso-host-sandboxing.test.js",
     "test/v6-a2b-self-healing-remediator.test.js",
     "test/v6-adversarial-security-boundary-torture.test.js",

@@ -108,6 +108,11 @@ describe('transcript (CC-4b #376, Codex #2074)', () => {
   });
 
   describe('resolve (Claude adapter)', () => {
+    it('names a project\'s folder as Claude Code does: every character but letters and digits is a dash (#4035)', () => {
+      assert.equal(transcript._encodeDir('/Users/someone/Documents/Projects/TiLT v2/tilt-v2'), '-Users-someone-Documents-Projects-TiLT-v2-tilt-v2');
+      assert.equal(transcript._encodeDir('/home/me/my_app.v2 (old)'), '-home-me-my-app-v2--old-');
+    });
+
     it('resolves the cwd-matching transcript in the encoded dir', () => {
       const enc = transcript._encodeDir(projectPath);
       const file = writeTranscript(enc, 'aaaaaaaa-1111', projectPath);
