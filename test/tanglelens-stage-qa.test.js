@@ -610,9 +610,10 @@ describe('TangleLens presenter answer box (#3896)', () => {
    * textarea, and counts the times it is written.
    * @param {object} [start] - State already on the relay. Omitted means a fresh server.
    * @param {boolean} [stream] - Follow the event stream. Otherwise the window polls.
+   * @param {Promise<void>} [slow] - The first read waits for this, and fails if it rejects.
    * @returns {Promise<object>}
    */
-  async function presenter(start, stream) {
+  async function presenter(start, stream, slow) {
     const relay = { state: null, revision: 0 };
     const frames = [];
     const timers = [];
@@ -645,10 +646,10 @@ describe('TangleLens presenter answer box (#3896)', () => {
       relayFetch(url, init) {
         if (init.method === 'POST') publish(JSON.parse(init.body).state);
         const reply = body();
-        return Promise.resolve({ ok: true, json: () => Promise.resolve(reply) });
+        return Promise.resolve(init.method === 'GET' && slow).then(() => ({ ok: true, json: () => Promise.resolve(reply) }));
       }
     });
-    await stage.ready;
+    if (!slow) await stage.ready;
     const box = stage.root.querySelector('.tanglelens-answer-input');
     const idle = async () => { if (!stream) timers[timers.length - 1](); await tick(); };
     return {
@@ -666,6 +667,29 @@ describe('TangleLens presenter answer box (#3896)', () => {
       await p.click('.tanglelens-push');
       assert.equal(p.relay.state.pushedAnswer.text, scene.answer, why);
       assert.equal(p.relay.state.pushedAnswer.sceneId, scene.id, why);
+      p.stage.destroy();
+    }
+  });
+
+  it('until the first relay read ends the box is empty, so Push cannot move the audience to another scene', async () => {
+    const words = 'my own words';
+    for (const [why, meanwhile, fails, wanted] of [
+      ['it brings scene 3', () => {}, false, demo[2].answer],
+      ['it fails', () => {}, true, demo[0].answer],
+      ['text typed meanwhile', (p) => { p.box.value = words; }, false, words],
+      ['text pushed meanwhile', (p) => { p.box.value = words; return p.click('.tanglelens-push'); }, false, words]
+    ]) {
+      let end;
+      const slow = new Promise((resolve, reject) => { end = () => (fails ? reject(new Error('relay down')) : resolve()); });
+      const p = await presenter({ scenes: demo, sceneIndex: 2 }, false, slow);
+      const before = p.relay.revision;
+      await p.click('.tanglelens-push');
+      assert.equal(p.box.value, '', why);
+      assert.equal(p.relay.revision, before, why);
+      await meanwhile(p);
+      end();
+      await p.stage.ready;
+      assert.equal(p.box.value, wanted, why);
       p.stage.destroy();
     }
   });

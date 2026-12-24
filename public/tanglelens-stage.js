@@ -1343,7 +1343,9 @@
     if (channel && typeof channel.addEventListener === 'function') {
       channel.addEventListener('message', (event) => applyRemote(event && event.data));
     }
-    const ready = pull().then(() => undefined);
+    // The box stays empty until the first relay read ends. Before that this window
+    // shows its own first scene, and pushing it would move the audience there.
+    const ready = pull().then(() => { if (answerInput && !answerInput.value) fillAnswer(); });
     watchRelay();
 
     /**
@@ -1380,7 +1382,7 @@
       priv.appendChild(notesNode);
       priv.appendChild(cuesNode);
       answerInput = el(owner, 'textarea', 'tanglelens-answer-input');
-      fillAnswer();
+      answerInput.value = '';
       priv.appendChild(answerInput);
       body.appendChild(priv);
       deck.appendChild(body);
