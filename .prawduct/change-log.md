@@ -41,6 +41,118 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-23 — The v6 sidebar holds still between fleet and member chats, v6.8.21 W3-C PR #3906
+
+<!-- prawduct: type=fix | scope=sidebar-height-3877 -->
+
+- Fixed #3877, the shift left after #3834: 50px at 1280px and 30px at 1440px when a fleet chat gave way to
+  a member chat. Measured 0px at 1280px, 1440px and 1920px in headless Chrome.
+- On a desktop the chat header has a row of its own with a fixed floor, and a loading chat reserves that
+  row before any header has been measured. Measurements stored by earlier versions are not reused.
+- **Limit:** above 1180px the header stays one row whenever its buttons fit. A wider set, such as a
+  hold-release confirmation or a rename, wraps inside the header, so the sidebar can still move then.
+- #3914, a clipped keyboard focus ring found in review, was fixed in the same PR and never reached `main`.
+  #3915 carries the remaining polish.
+
+## 2026-12-23 — TangleLens keeps the picked metric when its live stream is down, v6.8.21 W3-A PR #3874
+
+<!-- prawduct: type=fix | scope=tanglelens-poll-3863 -->
+
+- Fixed #3863. Without a live stream the presenter polls once a second, and every poll cleared the picked
+  metric, redrew the chart and dropped keyboard focus. A poll that brings back the stage already on screen
+  now changes nothing.
+- When the stage does change, the pick stays while its metric is still on the chart. The chart is redrawn,
+  so focus on a row is still lost then.
+- #3893 (a pick shows no mark until Spotlight is pressed) and #3896 (the answer box is empty on open) were
+  found here, predate this work and stay open.
+
+## 2026-12-23 — A waiting decision is announced through the Discord bridge, metadata only, v6.8.21 W1-C PR #3854
+
+<!-- prawduct: type=feature | scope=discord-decision-notice-3833 -->
+
+- Car 1 of 2 for #3833, which stays open: answering from Discord is not built, and a reply approves nothing.
+- A waiting decision queues one `decision-waiting` notice under the already-admitted `operator-needed` type,
+  so `lib/bridge-schema.js` is unchanged. It never holds the prompt, choices, recommendation, gate or answer.
+- The dashboard link is built from configuration alone. An install with no HTTPS origin configured gets the
+  notice without a link. A cutover time written on the first pass keeps the backlog from being announced.
+- **Known issue, #3901:** the notice fires for every waiting decision, while Waiting on: YOU lists only those
+  that need the Operator, so a notice can point to a decision the panel does not show. The same issue corrects
+  the documentation's claim that underscores in names are kept; they are removed.
+
+## 2026-12-23 — TangleLens chart metrics can be picked from the keyboard, v6.8.21 W2-E PR #3861
+
+<!-- prawduct: type=fix | scope=tanglelens-keyboard-3856 -->
+
+- Fixed #3856. Presenter chart rows are native buttons, so Tab reaches them, Enter or Space picks one for
+  Spotlight, and the focused row has a visible ring. Audience rows stay plain, with no tab stops.
+- Found here and left alone: the presenter window does not fit a phone.
+
+## 2026-12-23 — The v6 chat header hides with its chat, and the slow-server banner leaves the footer, v6.8.21 W1-B PR #3852
+
+<!-- prawduct: type=fix | scope=v6-header-banner-3843 -->
+
+- Fixed #3843. A stylesheet rule outranked `[hidden]`, so the docked header's buttons could act on a chat
+  the operator could not see. Three functions also set the attribute by two different rules; all three now
+  call `dockedChatHeaderHidden`. The top bar keeps its height, which leaves an empty strip on phones.
+- Fixed #3846. The "server is slow to answer" banner sits under the top bar and lets clicks through. It can
+  cover the workspace tab names while it shows; #3891 tracks that.
+
+## 2026-12-23 — The medium test tier blocks merges and releases again, v6.8.21 W3-B PR #3875
+
+<!-- prawduct: type=chore | scope=medium-tier-3870 -->
+
+- #3870: removed the exemption added for #3563, which closed on 2026-12-08. A failing or cancelled medium
+  tier fails the required `test` check, and `release.yml` no longer passes `allow-medium-failure`.
+- #3871: `test/store-bridge-migration.test.js` removes every store it makes. Leftovers of about 9 MB per run
+  could fill a reused pool container. It uses `/dev/shm` only with at least 32 MiB free.
+- Old leftovers already on `monad-1` are not removed by this. #3873 covers three scripts that still exempt
+  medium failures.
+
+## 2026-12-23 — Release reviewer roles come from an Operator grant, never a project name, v6.8.21 W2-C PR #3862
+
+<!-- prawduct: type=feature | scope=release-reviewer-roles-3848 -->
+
+- Added #3848. PRR-A and PRR-B were read from project names, and a coordinator can create projects with those
+  names. They now come from a sixth release-lease table, `release_reviewer_roles`: one holder per role, one
+  role per project, never an Architect project. Nothing is backfilled from names.
+- Every receipt is checked against the live grant when a lease is used, so a receipt from a project that lost
+  or never had the role no longer counts (`RELEASE_PROOF_RECEIPT_ROLE_LAPSED`).
+- **The policy stays off.** Before it is enabled, #3886 must land, because the readiness check can still say
+  the precondition is met when a holder has since become an Architect or been deleted. The Operator must also
+  grant both roles and ratify the Rule #292 amendment.
+
+## 2026-12-23 — Unconfirmed decision announcements say why, and the paste test stops racing, v6.8.21 W2-B PR #3860
+
+<!-- prawduct: type=fix | scope=decision-resume-cause-3849 -->
+
+- #3849: `decision-resume-unconfirmed` events carry a `cause`. `negative-receipt-transport` is the normal
+  result and is logged as information; the others still warn. What happens to the announcement is unchanged.
+- **Limit until #3885:** a pane that could not be read is reported under that same normal cause.
+- #3853: the multi-line paste test waits for its probe to say it is ready instead of sleeping 0.3 seconds.
+  Product code is unchanged.
+
+## 2026-12-23 — A lane stuck at the folder-trust question can be taken over, v6.8.21 W2-A PR #3859
+
+<!-- prawduct: type=fix | scope=trust-dialog-takeover-3845 -->
+
+- Fixed #3845. Claude's "Trust this folder?" question was read as a working lane, so an outage takeover was
+  refused for as long as it stayed up. The observer now names the dialog, and a launch that was never READY
+  can be taken over after five minutes behind it. TangleClaw still never answers the question.
+- **Limit (see #3864):** the clock restarts when the launch passes its unready window, so with the default
+  settings such a lane is eligible from 5 to 10 minutes, refused from 10 to 15, and eligible again after that.
+- Tested on captured frames; no live dialog or live takeover was run.
+
+## 2026-12-23 — Shipped releases leave the Roadmap tab's planned list, v6.8.21 W1-A PR #3851
+
+<!-- prawduct: type=fix | scope=roadmap-shipped-3835 -->
+
+- Fixed #3835. What had shipped was decided from the selected project's own `CHANGELOG.md`, so a checkout that
+  was behind listed finished releases as planned. GitHub release tags now count too.
+- One extra query adds every issue in an open milestone; the feed used to read only the newest 300 issues. A
+  roadmap that names another repo takes neither tags nor issues from this one.
+- **Limit:** just after a server restart, a board that already has cars can show the old grouping until the
+  feed loads.
+
 ## 2026-12-23 — v6.8.20 release candidate, W-REL
 
 <!-- prawduct: type=chore | scope=release-v6820 -->

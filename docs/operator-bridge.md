@@ -700,9 +700,11 @@ the operator asked for, not what any one pane was told.
 
 ## Server notifications
 
-Four typed notifications go straight to the helper's mailbox, without the Master. They are
-transport control the server writes: each comes from a fixed template that takes only a project
-name, a count or a reason code the server resolved, never anything a session or the operator
+Four typed notifications go straight to the helper's mailbox, without the Master, and so does a
+fifth kind, `decision-waiting`, which is sent under the `operator-needed` type. They are transport
+control the server writes: each comes from a fixed template that takes only values the server
+resolved (a project name, a count, a reason code; for `decision-waiting` also a role, a decision
+id, times and a dashboard link), never a message, prompt or answer that a session or the operator
 typed.
 
 | Type | Raised when | Bound to |
@@ -711,6 +713,7 @@ typed.
 | `operator-needed` | the Medusa watchdog raises an exchange between sessions to its operator rung. Since #2086 that includes ordinary mail left long enough. The sentence says why it was raised (unread, read and unanswered, held by configuration, stalled), from the watchdog's own reason. Never the bridge's own send to a project. | that exchange |
 | `fleet-idle` | the fleet is seen to become idle: every live lane finished and clear | the episode: when it began and which lanes were in it |
 | `lane-silent` | the workload nudge monitor escalated a lane's expired workload report and had no coordinator it could tell, so it recorded the escalation on the operator route ([fleet-workload.md](fleet-workload.md), "When the nudge goes unanswered"). An escalation that reached a coordinator raises nothing. | that record: the `workload_nudge_facts` row |
+| `decision-waiting` (sent as `operator-needed`) | a session's interactive decision is waiting for an answer (#3833). One notice per decision, holding metadata only, and none for a decision raised before the feature first ran with the bridge on. It is raised whoever the decision is for, so it can name one that "Waiting on: YOU" does not list (#3901). A reply in Discord does not answer it ([discord-operator-notifications.md](discord-operator-notifications.md), "Waiting-decision notices"). | that decision |
 
 Two more types are about the chat helper itself: `gateway-down` and `gateway-recovered` (#2272;
 ADR 0023 Decision 9 as amended 2026-10-11). A helper that has lost its connection to Discord's
@@ -724,7 +727,7 @@ chat while the operator's own messages cannot, and it is what tells them so.
 
 Both come from the helper's report of its connection, which it sends with every claim and the
 server holds in memory ("The helper's Discord connection", below). The same pass that raises the
-other four reads it, so nothing is raised while the bridge is disabled.
+others reads it, so nothing is raised while the bridge is disabled.
 
 - **Five minutes, counted from the latest of three times:** when the helper says the outage
   began, when this server process first read it as down, and when the bridge was enabled. A
