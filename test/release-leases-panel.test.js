@@ -395,14 +395,28 @@ describe('Release Leases panel (#4036) — wording, dropdowns, feedback, refresh
 });
 
 describe('Rule #541 (replaces #292) — the prose rename (#4036, A6822-G4 C5)', () => {
-  const files = ['public/release-leases.js', 'lib/release-leases.js', 'lib/decision-routing.js', 'FEATURES.md', 'docs/releases/v6.8.20.md', 'docs/releases/v6.8.21.md', 'docs/releases/v6.8.22.md'];
-  for (const f of files) {
+  const NOTE = 'ratified as Rule #541, replacing #292';
+  for (const f of ['public/release-leases.js', 'lib/release-leases.js', 'lib/decision-routing.js']) {
     it(`${f} says "${RULE}" and never a bare Rule #292`, () => {
       const text = read(...f.split('/'));
       assert.ok(text.includes(RULE), `${f} carries the new wording`);
       assert.doesNotMatch(text.replace(/replaces #292/g, ''), /Rule #292|#292 (?:policy|gate|amendment|digest)/);
     });
   }
+  // Release notes are history: their "Rule #292" wording stays as it shipped,
+  // and a ratification note sits beside it (Architect pre-R-Gate note).
+  for (const f of ['docs/releases/v6.8.20.md', 'docs/releases/v6.8.21.md', 'docs/releases/v6.8.22.md']) {
+    it(`${f} keeps its historical Rule #292 wording and carries the ratification note`, () => {
+      const text = read(...f.split('/'));
+      assert.match(text, /Rule #292 amendment/, 'the shipped wording is untouched');
+      assert.ok(text.includes(NOTE), `${f} carries "${NOTE}"`);
+      assert.ok(text.includes('2026-12-24'), 'the note is dated');
+    });
+  }
+  it('FEATURES.md is not edited on a lane branch (A-CHANGELOG-1): its note travels in the PR description', () => {
+    // The branch leaves the file as main has it; the one-line rename is pasted into the PR for W-REC.
+    assert.match(read('FEATURES.md'), /Operator-minted Release Leases, off by default \(#3831\)/);
+  });
   it('the gate\'s logic is untouched: the policy field names and refusal codes are as before', () => {
     const lib = read('lib', 'release-leases.js');
     assert.match(lib, /ratifiedRuleDigest/);
