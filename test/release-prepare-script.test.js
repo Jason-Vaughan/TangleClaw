@@ -309,7 +309,9 @@ describe('docs/releases/*.md "## Release state" byte-exact parity (Records Gate,
 });
 
 describe('scripts/release-doc-state.js (#3867)', () => {
-  const FLOOR = docState.STEADY_FLOOR;
+  // Both floors are written out in these tests, not read from the module: a
+  // test that reads a constant moves with it, and never sees it change (#3966).
+  const FLOOR = '6.8.22';
   const steady = docState.steadySection(FLOOR);
   const pending = docState.legacyPendingSection();
   const finalized = (version) => `## Release state\n\nThis release is merged, tagged, and published: commit ${'a'.repeat(40)}, `
@@ -347,7 +349,7 @@ describe('scripts/release-doc-state.js (#3867)', () => {
   });
 
   it('from the adoption floor to the steady floor, accepts only the two older shapes', () => {
-    for (const version of [docState.ADOPTION_FLOOR, '6.8.6', '6.8.21']) {
+    for (const version of ['6.8.5', '6.8.6', '6.8.21']) {
       assert.equal(docState.isRecognizedSection(version, pending), true, version);
       assert.equal(docState.isRecognizedSection(version, finalized(version)), true, version);
       for (const [label, text] of Object.entries({
