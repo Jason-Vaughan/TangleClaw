@@ -2023,6 +2023,27 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       });
     });
 
+    it('keeps a limit with no reset time, as agy 1.6.4 prints one at 100% (#3991)', () => {
+      const parsed = uw._parseAntigravityUsageCli([
+        'Gemini Models\tWeekly Limit Remaining\t100%\t',
+        'Gemini Models\tFive Hour Limit Remaining\t88%\t2026-12-24T10:45:57Z',
+        'Claude and GPT models\tWeekly Limit Remaining\t100%\t',
+        'Claude and GPT models\tFive Hour Limit Remaining\t100%\t',
+        ''
+      ].join('\n'));
+      assert.deepEqual(parsed, {
+        weeklyRemainingPct: 100,
+        weeklyResetAt: null,
+        fiveHourRemainingPct: 88,
+        fiveHourResetAt: '2026-12-24T10:45:57.000Z',
+        subTiers: {
+          'claude-and-gpt-models': {
+            weeklyRemainingPct: 100, weeklyResetAt: null, fiveHourRemainingPct: 100, fiveHourResetAt: null
+          }
+        }
+      });
+    });
+
     it('returns null on unrecognized output (no tab-separated rows at all)', () => {
       assert.equal(uw._parseAntigravityUsageCli('I am a prose response, not a table.'), null);
     });
