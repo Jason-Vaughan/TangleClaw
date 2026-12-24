@@ -51,8 +51,9 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   row before any header has been measured. Measurements stored by earlier versions are not reused.
 - **Limit:** above 1180px the header stays one row whenever its buttons fit. A wider set, such as a
   hold-release confirmation or a rename, wraps inside the header, so the sidebar can still move then.
+  From 761px to 1180px (foldables and tablets) the sidebar still moves by about 50px, as in v6.8.20 (#3915).
 - #3914, a clipped keyboard focus ring found in review, was fixed in the same PR and never reached `main`.
-  #3915 carries the remaining polish.
+  #3915 also carries the remaining polish.
 
 ## 2026-12-23 — TangleLens keeps the picked metric when its live stream is down, v6.8.21 W3-A PR #3874
 
@@ -63,8 +64,8 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   now changes nothing.
 - When the stage does change, the pick stays while its metric is still on the chart. The chart is redrawn,
   so focus on a row is still lost then.
-- #3893 (a pick shows no mark until Spotlight is pressed) and #3896 (the answer box is empty on open) were
-  found here, predate this work and stay open.
+- #3896 (the answer box is empty on open) was found here and #3893 (a pick shows no mark until Spotlight is
+  pressed) in the review of #3861. Both predate this work and stay open.
 
 ## 2026-12-23 — A waiting decision is announced through the Discord bridge, metadata only, v6.8.21 W1-C PR #3854
 
@@ -85,7 +86,7 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 - Fixed #3856. Presenter chart rows are native buttons, so Tab reaches them, Enter or Space picks one for
   Spotlight, and the focused row has a visible ring. Audience rows stay plain, with no tab stops.
-- Found here and left alone: the presenter window does not fit a phone.
+- Found here and left alone: the presenter window does not fit narrow screens (#3900).
 
 ## 2026-12-23 — The v6 chat header hides with its chat, and the slow-server banner leaves the footer, v6.8.21 W1-B PR #3852
 
@@ -118,8 +119,9 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 - Every receipt is checked against the live grant when a lease is used, so a receipt from a project that lost
   or never had the role no longer counts (`RELEASE_PROOF_RECEIPT_ROLE_LAPSED`).
 - **The policy stays off.** Before it is enabled, #3886 must land, because the readiness check can still say
-  the precondition is met when a holder has since become an Architect or been deleted. The Operator must also
-  grant both roles and ratify the Rule #292 amendment.
+  the precondition is met when a holder has since become an Architect or been deleted. A signed-in
+  Operator must then grant both roles and run one live enable, mint and revoke that leaves the panel reading
+  DISABLED (A6820-G4 C1). The Operator must also ratify the Rule #292 amendment.
 
 ## 2026-12-23 — Unconfirmed decision announcements say why, and the paste test stops racing, v6.8.21 W2-B PR #3860
 
@@ -137,7 +139,8 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 - Fixed #3845. Claude's "Trust this folder?" question was read as a working lane, so an outage takeover was
   refused for as long as it stayed up. The observer now names the dialog, and a launch that was never READY
-  can be taken over after five minutes behind it. TangleClaw still never answers the question.
+  can be taken over after five minutes behind it. The takeover itself never answers the question or types
+  into the pane.
 - **Limit (see #3864):** the clock restarts when the launch passes its unready window, so with the default
   settings such a lane is eligible from 5 to 10 minutes, refused from 10 to 15, and eligible again after that.
 - Tested on captured frames; no live dialog or live takeover was run.

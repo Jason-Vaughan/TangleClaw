@@ -700,9 +700,9 @@ the operator asked for, not what any one pane was told.
 
 ## Server notifications
 
-Four typed notifications go straight to the helper's mailbox, without the Master, and so does a
-fifth kind, `decision-waiting`, which is sent under the `operator-needed` type. They are transport
-control the server writes: each comes from a fixed template that takes only values the server
+Four typed notifications go straight to the helper's mailbox, without the Master, and so does
+`decision-waiting`, which is sent under the `operator-needed` type. They are transport control the
+server writes: each comes from a fixed template that takes only values the server
 resolved (a project name, a count, a reason code; for `decision-waiting` also a role, a decision
 id, times and a dashboard link), never a message, prompt or answer that a session or the operator
 typed.
