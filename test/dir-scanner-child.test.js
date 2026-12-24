@@ -78,8 +78,8 @@ function allowSlowGit(t) {
 /**
  * Does the scanner child load the server's database, once `work` is done?
  *
- * Asked in a FRESH process, because the test runner loaded lib/store.js long
- * before any assertion here.
+ * Asked in a FRESH process. There the module cache holds what the child loaded,
+ * and nothing that this suite or another test in it has loaded.
  *
  * The answer is DELIMITED, and that is not decoration. The child's logger writes
  * to the same stdout, and what it writes depends on more than the code under
@@ -748,7 +748,7 @@ describe('dir-scanner child — uploads ops (#889)', () => {
     // from this child may not reach the database by ANY path, deferred requires
     // included — and it names `lib/uploads-fs.js` as a member. A roster entry is
     // a claim; this is the only thing that checks it, and only a FRESH process
-    // can: the test runner loaded lib/store.js long before any assertion here.
+    // can: its module cache holds nothing that another test has loaded.
     //
     // Both ops, because they pull different trees: the write reaches
     // `lib/secret-scan.js` and `lib/staged-write.js`, the listing reaches

@@ -220,7 +220,8 @@ describe('lib/dir-scanner — failures that are not hangs', () => {
     }
   });
 
-  test('a child that closed its channel is written off, not forked past', async () => {
+  test('a child that closed its channel is written off, not forked past', async (t) => {
+    useLoopClock(t);
     const { EventEmitter } = require('node:events');
     const made = [];
     const forkFn = () => {
@@ -269,7 +270,8 @@ describe('lib/dir-scanner — failures that are not hangs', () => {
     }
   });
 
-  test('a fork that emits an error fails the request rather than hanging it', async () => {
+  test('a fork that emits an error fails the request rather than hanging it', async (t) => {
+    useLoopClock(t);
     const { EventEmitter } = require('node:events');
 
     // A fork can fail without ever producing a process — EMFILE, a spawn the OS
@@ -303,7 +305,8 @@ describe('lib/dir-scanner — failures that are not hangs', () => {
     }
   });
 
-  test('a request whose send fails is rejected, not left outstanding', async () => {
+  test('a request whose send fails is rejected, not left outstanding', async (t) => {
+    useLoopClock(t);
     const { EventEmitter } = require('node:events');
 
     const forkFn = () => {
@@ -559,8 +562,8 @@ describe('lib/dir-scanner — a genuinely blocked REAL production child survives
 });
 
 describe('lib/dir-scanner — the failure backoff (#883 chunk 3)', () => {
-  // The deadlines and intervals here are a few hundred milliseconds or less, and
-  // no child is real, so nothing but the scanner's own timers has to be waited for.
+  // No child is real here, so these tests wait on nothing but the scanner's own
+  // timers, and most of those are shorter than a pause on a busy host.
   beforeEach((t) => useLoopClock(t));
 
   /**
