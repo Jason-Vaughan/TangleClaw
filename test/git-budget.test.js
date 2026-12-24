@@ -279,7 +279,7 @@ describe('git info budget (#891)', () => {
     });
 
     it('still returns null for a directory that is not a repository', () => {
-      assert.equal(git._fetchInfo(os.tmpdir()), null);
+      assert.equal(git._fetchInfo(os.tmpdir(), { budgetMs: HEALTHY_BUDGET_MS }), null);
     });
   });
 
@@ -460,7 +460,7 @@ describe('git info budget — an empty budget never becomes an unbounded spawn (
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-git-nocommit-'));
     try {
       initRepo(empty);
-      const info = git._fetchInfo(empty);
+      const info = git._fetchInfo(empty, { budgetMs: HEALTHY_BUDGET_MS });
 
       assert.ok(info !== null, 'an initialised repository is a repository');
       assert.deepEqual(info.incomplete, [],
