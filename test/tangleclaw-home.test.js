@@ -265,6 +265,29 @@ describe('#3943: under the test runner, an un-overridden base directory is a tem
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
+
+  // (6) and (7) are in test/git-template.test.js.
+
+  it('(8) hostBaseDir() answers the host\'s own base even after baseDir() has put the temporary one in TANGLECLAW_HOME', () => {
+    delete process.env[tangleclawHome.HOME_ENV];
+    const testBase = tangleclawHome.baseDir();
+    assert.equal(process.env[tangleclawHome.HOME_ENV], testBase, 'premise: the write-back happened, so the variable names the temporary base');
+    assert.equal(tangleclawHome.hostBaseDir(), tangleclawHome.canonicalBaseDir());
+    assert.notEqual(tangleclawHome.hostBaseDir(), testBase);
+    process.env[tangleclawHome.HOME_ENV] = '   ';
+    assert.equal(tangleclawHome.hostBaseDir(), tangleclawHome.canonicalBaseDir(), 'a blank override must read exactly as unset');
+  });
+
+  it('(9) hostBaseDir() follows a TANGLECLAW_HOME that names another install', () => {
+    const second = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3943-second-install-'));
+    try {
+      process.env[tangleclawHome.HOME_ENV] = second;
+      assert.equal(tangleclawHome.hostBaseDir(), path.resolve(second));
+      assert.notEqual(tangleclawHome.hostBaseDir(), tangleclawHome.canonicalBaseDir());
+    } finally {
+      fs.rmSync(second, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('one base directory across every derivation site (#828)', () => {
