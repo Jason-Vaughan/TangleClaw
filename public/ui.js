@@ -2376,7 +2376,7 @@ function openSettings(name, options) {
               <input type="checkbox" id="settingsAcceptFolderTrust" ${initialAcceptFolderTrustChecked ? 'checked' : ''}>
               <span class="toggle-switch"></span>
             </label>
-            <div class="form-hint">For a directory TangleClaw itself created and manages, answer the engine's first-run "Do you trust this folder?" dialog automatically instead of waiting for you to click through it. Off by default — a global "always accept" is too broad for a repository you did not create. Only acts on a dialog the engine positively shows and declares an answer for; an engine with no such dialog, or a different one, is unaffected. Never types anything blind, and never writes the engine's own trust file directly.</div>
+            <div class="form-hint">Answer the engine's first-run "Do you trust this folder?" dialog for this project. Before the engine starts, and again the moment this is turned on, TangleClaw writes the engine's own trust record for the folder, so the dialog is not drawn; if the engine still draws it, TangleClaw sends the engine's declared answer only after positively seeing that dialog, never blind. A project created in TangleClaw or provisioned as a fleet seat starts with this on; an attached repository starts with it off. Accepting lets the folder's own hooks, MCP servers and permission rules run, so turn it off for a repository you do not trust.</div>
           </div>
           <div class="form-group">
             <label class="gs-toggle-label">
