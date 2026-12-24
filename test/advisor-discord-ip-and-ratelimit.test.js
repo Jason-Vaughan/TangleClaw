@@ -32,6 +32,8 @@ const gateway = require('../lib/bridge-gateway');
 const api = require('../lib/bridge-api');
 const advisor = require('../lib/advisor');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const ALLOWED = { authorId: 'author1', spaceId: 'space1', channelId: 'chan1' };
 const ADVISORY_ID = 'advisory-chan-1';
 const PEER_ID = 'peer-1';

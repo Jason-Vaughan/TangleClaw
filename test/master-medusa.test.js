@@ -76,6 +76,8 @@ const controlApi = require('../lib/control-api');
 const { createServer, _exchangeCaller } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const NO_FLEET = async () => ({ refreshed: false, count: 0 });
 const OPEN = 1;
 

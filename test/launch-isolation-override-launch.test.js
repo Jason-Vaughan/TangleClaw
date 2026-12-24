@@ -31,6 +31,8 @@ const verbs = require('../lib/tc-verbs');
 const { createServer } = require('../server');
 const { operatorHeaders, sendAs } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const CODEX_BIN = '/opt/fake/bin/codex';
 const UNLISTED = '0.170.0';
 

@@ -24,6 +24,8 @@ const advisor = require('../lib/advisor');
 const { createServer } = require('../server');
 const { operatorHeaders } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 /**
  * One JSON request against a listening test server.
  * @param {import('node:http').Server} server

@@ -32,6 +32,8 @@ const launchSequence = require('../lib/launch-sequence');
 const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const tmpDirs = [];
 
 /**

@@ -16,6 +16,9 @@ const sessions = require('../lib/sessions');
 const launchKickoff = require('../lib/launch-kickoff');
 const launchBootstrap = require('../lib/launch-bootstrap');
 const fixtures = require('./_startup-dialog-fixtures');
+
+require('./_tmux-guard').installTmuxGuard();
+
 const { CLAUDE, ESC, styled, TRUST_DIALOG, at, cursorOf, served, QUOTING_SESSION, DIALOGS, WAKE, REAL_SEAMS } = fixtures;
 
 describe('startup dialogs — only the composer at rest is a prompt: session & pane writer (#2128, A160)', () => {

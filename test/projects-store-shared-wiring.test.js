@@ -37,6 +37,8 @@ const masterAuthority = require('../lib/master-authority');
 const coordinatorRotation = require('../lib/coordinator-rotation');
 const transcript = require('../lib/transcript');
 
+require('./_tmux-guard').installTmuxGuard();
+
 let tmpDir;
 
 beforeEach(() => {

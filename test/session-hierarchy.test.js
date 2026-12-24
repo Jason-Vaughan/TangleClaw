@@ -27,6 +27,8 @@ const medusa = require('../lib/medusa');
 const serverModule = require('../server');
 const { bindProject, sendAs, operatorOf } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('#1578 session hierarchy', () => {
   let prevBase;
   let tempDir;

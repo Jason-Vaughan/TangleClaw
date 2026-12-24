@@ -11,6 +11,8 @@ setLevel('error');
 
 const store = require('../lib/store');
 
+require('./_tmux-guard').installTmuxGuard();
+
 
 describe('stored launch blockers are kept true when nothing reads them (#2451)', () => {
   const sessions = require('../lib/sessions');

@@ -25,6 +25,8 @@ setLevel('error');
 
 const store = require('../lib/store');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('startup session-rule delivery (#595)', () => {
   let tmpDir;
   let projectsDir;

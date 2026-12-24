@@ -30,6 +30,8 @@ const codexAdapter = require('../lib/startup-control-codex');
 const { standInCodex, detectWithCodex } = require('./_codex-launchable');
 const { handleRequest } = require('../server');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const PASSWORD = 'correct-horse-battery';
 const HOST = 'localhost:3102';
 

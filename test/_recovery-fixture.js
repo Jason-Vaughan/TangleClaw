@@ -33,6 +33,8 @@ const startupDialog = require('../lib/startup-dialog');
 const projectHeal = require('../lib/project-heal');
 const passwordHashing = require('../lib/password');
 
+require('./_tmux-guard').installTmuxGuard();
+
 /**
  * Stand in for the work a launch defers until after its call returns, all of
  * which would otherwise wait on a pane that does not exist.

@@ -15,6 +15,8 @@ const engineModels = require('../lib/engine-models');
 const { spawn } = require('node:child_process');
 const { standInCodex, detectWithCodex } = require('./_codex-launchable');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('projects — launchSession folder-trust & model-selection dialogs', () => {
   let tmpDir;
   let projectsDir;
@@ -49,6 +51,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
     let realSendRawKey;
     let realDetectEngine;
     let realHasSession;
+    let realCreateSession;
     let sentKeys;
 
     beforeEach(() => {
@@ -57,24 +60,19 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       realSendRawKey = tmux.sendRawKey;
       realDetectEngine = engines.detectEngine;
       realHasSession = tmux.hasSession;
+      realCreateSession = tmux.createSession;
       sentKeys = [];
       engines.detectEngine = () => ({ available: true });
-      // `stillOurs()` (inside `_deferEngineInit`) asks the REAL
-      // `tmux.hasSession`, same as `engines.detectEngine` is stubbed above
-      // for the same reason: this test's tmux pane runs whatever shell
-      // command the (stubbed-available, not actually installed) "claude"
-      // engine resolves to, which on a CI runner with no `claude` binary on
-      // PATH exits immediately (command not found), so the real pane closes
-      // within milliseconds — before even the first staggered key's 0ms
-      // `setTimeout` fires — and every send is wrongly withheld (PM's exact
-      // diagnosis of PR #2712's CI run 40915606769: passed on macOS, where
-      // `claude` is installed and the pane stays open, failed on Ubuntu CI).
-      // This describe block tests `_deferEngineInit`'s WIRING around the
-      // session/pane check, not whether a real shell command keeps a real
-      // pane alive, so the liveness half of `stillOurs()` is stubbed to
-      // always say "yes" — the DB row's own ACTIVE status (the other half,
-      // and the actual fix for PRR-B's original tmux-name-reuse finding)
-      // still decides the mid-sequence-kill tests below.
+      // No pane is started: where `claude` is installed, a real one would run
+      // it for real (#4008).
+      tmux.createSession = () => true;
+      // `stillOurs()` (inside `_deferEngineInit`) asks `tmux.hasSession`
+      // before each staggered key. This describe block tests
+      // `_deferEngineInit`'s WIRING around the session/pane check, not whether
+      // a real pane stays alive, so the liveness half of `stillOurs()` is
+      // stubbed to always say "yes" — the DB row's own ACTIVE status (the
+      // other half, and the actual fix for the tmux-name-reuse finding) still
+      // decides the mid-sequence-kill tests below.
       tmux.hasSession = () => true;
       // Fires onDialog synchronously with the scripted trust dialog, same
       // seam test/startup-dialog.test.js's own suite uses — the boot watch
@@ -88,8 +86,8 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       // showing (via `startupDialog.check`) immediately before each
       // staggered key (PRR-B/Arc A-Gate HOLD, PR #2712 round 3). This
       // describe block tests the WIRING around that confirmation, not the
-      // real pane classifier underneath it (the real tmux pane behind this
-      // test's session is a bare shell, never the scripted dialog) — so the
+      // real pane classifier underneath it (this test's session has no pane
+      // to classify, and so never shows the scripted dialog) — so the
       // confirmation itself is stubbed to agree with the scripted dialog,
       // the same way `watch` already is. The real classifier path is
       // covered separately, below.
@@ -103,6 +101,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       tmux.sendRawKey = realSendRawKey;
       engines.detectEngine = realDetectEngine;
       tmux.hasSession = realHasSession;
+      tmux.createSession = realCreateSession;
     });
 
     /**
@@ -320,6 +319,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
     let realSendRawKey;
     let realDetectEngine;
     let realHasSession;
+    let realCreateSession;
     let sentKeys;
 
     beforeEach(() => {
@@ -329,16 +329,14 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       realSendRawKey = tmux.sendRawKey;
       realDetectEngine = engines.detectEngine;
       realHasSession = tmux.hasSession;
+      realCreateSession = tmux.createSession;
       sentKeys = [];
       engines.detectEngine = () => ({ available: true });
-      // Same reason as the wiring describe block above: `stillOurs()` asks
-      // the REAL `tmux.hasSession`, and on a CI runner with no `claude`
-      // binary on PATH, the real pane's shell command exits immediately,
-      // closing the pane within milliseconds — before the first staggered
-      // key's 0ms `setTimeout` fires — and withholding every send (PM's
-      // diagnosis of PR #2712's CI run 40915606769). Stubbed to always say
-      // "yes"; this block's own point is the real dialog CLASSIFIER
-      // (`capturePaneSync`/`cursorInfoSync` above), not real pane liveness.
+      // No pane, and one that always counts as live, for the same reasons as
+      // the wiring describe block above; this block's own point is the real
+      // dialog CLASSIFIER (`capturePaneSync`/`cursorInfoSync` below), not real
+      // pane liveness.
+      tmux.createSession = () => true;
       tmux.hasSession = () => true;
       // The dialog's own cursor is hidden (#2128 evidence) — null is the
       // real answer `tmux.cursorInfo` gives for this exact captured frame.
@@ -362,6 +360,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       tmux.sendRawKey = realSendRawKey;
       engines.detectEngine = realDetectEngine;
       tmux.hasSession = realHasSession;
+      tmux.createSession = realCreateSession;
     });
 
     it('detects the real dialog through the real boot watch and sends the real declared keys, when opted in', async () => {

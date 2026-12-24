@@ -22,6 +22,8 @@ const store = require('../lib/store');
 const { createServer } = require('../server');
 const { bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('API — coordinator rotation routes (#2032)', () => {
   let tempDir;
   let server;

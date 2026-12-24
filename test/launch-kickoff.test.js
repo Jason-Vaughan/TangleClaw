@@ -23,6 +23,8 @@ setLevel('error');
 
 const launchKickoff = require('../lib/launch-kickoff');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const REAL_SEAMS = { ...launchKickoff._internal };
 
 /** A launch that SHOULD be kicked off, so each test names only its own deviation. */
