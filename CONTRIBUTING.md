@@ -85,6 +85,8 @@ node --test 'test/*.test.js'
 
 The test suite uses `node:test` (built into Node.js 22+). Tests create temporary directories and in-memory SQLite databases — no external services needed.
 
+A test run keeps TangleClaw's state and git's global configuration in a temporary folder of its own (#3943). While Node's test runner is in charge (it sets `NODE_TEST_CONTEXT`), `lib/tangleclaw-home.js#baseDir()` answers a fresh `tc-test-home-*` directory under the system temp dir instead of `~/.tangleclaw`, hands it to every child process through `TANGLECLAW_HOME`, and removes it when the process exits, and `lib/git-template.js` points `git config --global` at a `test-gitconfig` file inside it. So running one file with a plain `node --test` on a machine that runs TangleClaw changes neither the live hook scripts, the live Project Master nor your `~/.gitconfig`. Set `TANGLECLAW_HOME` or `GIT_CONFIG_GLOBAL` only to choose where that state goes.
+
 The same suite runs in stages ([docs/test-pyramid.md](docs/test-pyramid.md)): every test file is declared `small`, `medium` or `large` in `test/tiers.json`, and one entry point runs a stage, or the whole suite, and ends every run by reconciling the junit report with the runner's own summary:
 
 ```bash

@@ -29,6 +29,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const tangleclawHome = require('../lib/tangleclaw-home');
 const projects = require('../lib/projects');
 const launchSequence = require('../lib/launch-sequence');
 const sessionBriefing = require('../lib/session-briefing');
@@ -411,9 +412,21 @@ describe('#2871: lib/medusa-toggle-sync.js wired into enrichProject (read) and _
 
 describe('#2871: lib/scratch-home-defaults.js wired into store.config.load()\'s no-file default', () => {
   it('a canonical (non-scratch) TANGLECLAW_HOME still defaults to ~/Projects -- unchanged for every ordinary install', () => {
-    fs.rmSync(path.join(tmpDir, 'tangleclaw', 'config.json'), { force: true });
-    const config = store.config.load();
-    assert.equal(config.projectsDir, '~/Projects');
+    // #3943: under the test runner an UNSET override now means a temporary
+    // base, which lib/scratch-home-defaults.js reads as scratch. The ordinary
+    // install this test speaks for is the canonical path, named explicitly --
+    // the module's own framing: an operator who explicitly sets it to the
+    // canonical path is not scratch.
+    const saved = process.env.TANGLECLAW_HOME;
+    process.env.TANGLECLAW_HOME = tangleclawHome.canonicalBaseDir();
+    try {
+      fs.rmSync(path.join(tmpDir, 'tangleclaw', 'config.json'), { force: true });
+      const config = store.config.load();
+      assert.equal(config.projectsDir, '~/Projects');
+    } finally {
+      if (saved === undefined) delete process.env.TANGLECLAW_HOME;
+      else process.env.TANGLECLAW_HOME = saved;
+    }
   });
 
   // #2871 I-Gate PRR-B Round 1 (#issuecomment-6651783501): the test above

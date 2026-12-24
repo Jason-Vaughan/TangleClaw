@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const caddy = require('../lib/caddy');
+const tangleclawHome = require('../lib/tangleclaw-home');
 
 // Exactly 53 chars of [./A-Za-z0-9] after the `$2a$14$` prefix — the real bcrypt
 // shape that CREDENTIAL_LINE_RE matches. A fixture of any other length silently
@@ -186,7 +187,12 @@ describe('classifyIngressState', () => {
   });
 
   it('classifies THIS machine\'s live Caddyfile as protected, when one is present', (t) => {
-    const live = caddy.getCaddyfilePath();
+    // Not `caddy.getCaddyfilePath()`: it follows the store, which under the test
+    // runner sits in this process's own empty base (#3943), so the test would
+    // skip on the very machine it is for. The twin of this line is the
+    // `caddyfile:live` measurement in `scripts/ci-complement.js`, which decides
+    // whether this test is expected to run here. Both must look at the same file.
+    const live = path.join(tangleclawHome.hostBaseDir(), 'Caddyfile');
     if (!fs.existsSync(live)) {
       t.skip('no live Caddyfile on this machine');
       return;
