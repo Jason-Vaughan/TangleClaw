@@ -716,6 +716,28 @@ describe('presenter Q&A console (#3432)', () => {
     assert.equal(note() && note().code, 'ABCDEF');
   });
 
+  it('keeps the session it just opened when an idle poll answers late (#3961)', async () => {
+    const { storage, note } = sharedStore();
+    const server = qaServer();
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let late = null;
+    const { deck, body } = await mount(async (method, url, payload) => {
+      const answer = await server.request(method, url, payload);
+      if (answer === NO_SESSION) await gate;
+      if (url.endsWith('/stage-state')) {
+        release();
+        await late;
+      }
+      return answer;
+    }, null, { storage });
+    late = deck.refresh();
+    await deck.toggleSession();
+    assert.equal(note() && note().code, 'ABCDEF');
+    assert.match(body.querySelector('[data-qa-session]').textContent, /ABCDEF is open/);
+    assert.match(body.querySelector('[data-qa-status]').textContent, /ABCDEF is on the stage/);
+  });
+
   it('uses the page request for writes and keeps the token out of the body', async () => {
     const qa = loadQa();
     const seen = [];

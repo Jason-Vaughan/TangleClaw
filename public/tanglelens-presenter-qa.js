@@ -873,6 +873,8 @@
       }
       recoverOpen = false;
       session = { code: opened.body.code, status: 'open', reportId, qrMode: session.qrMode };
+      // A poll sent before this session existed would answer that there is none.
+      bumpQueue();
       const stored = remember();
       const ok = await publish();
       if (ok && stored) setStatus(`Audience code ${session.code} is on the stage as ${QR_LABELS[session.qrMode]}.`);
