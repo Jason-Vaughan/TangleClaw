@@ -1330,6 +1330,7 @@
     let thumbsNode = null;
     let timerNode = null;
     let answerInput = null;
+    let answerPrefill = '';
 
     if (mode === 'audience') {
       const frame = el(doc, 'div', 'tanglelens-audience-frame');
@@ -1379,7 +1380,7 @@
       priv.appendChild(notesNode);
       priv.appendChild(cuesNode);
       answerInput = el(owner, 'textarea', 'tanglelens-answer-input');
-      answerInput.value = '';
+      fillAnswer();
       priv.appendChild(answerInput);
       body.appendChild(priv);
       deck.appendChild(body);
@@ -1407,6 +1408,25 @@
     function current() {
       const index = clampIndex(model.sceneIndex);
       return model.scenes[index];
+    }
+
+    /**
+     * Put the current scene's prepared answer in the presenter's box.
+     * @returns {void}
+     */
+    function fillAnswer() {
+      answerInput.value = current().answer || '';
+      releaseAnswer();
+    }
+
+    /**
+     * Let the next new scene replace the text now in the box. Text typed after
+     * this is the presenter's and stays. The box is read back because a textarea
+     * turns CRLF into LF, so it can hold something other than what it was given.
+     * @returns {void}
+     */
+    function releaseAnswer() {
+      answerPrefill = answerInput.value;
     }
 
     /**
@@ -1506,7 +1526,7 @@
       if (!followingClock()) return;
       model.sceneIndex = next;
       model.pushedAnswer = null;
-      if (answerInput) answerInput.value = current().answer || '';
+      fillAnswer();
       publish();
     }
 
@@ -1532,6 +1552,7 @@
         epistemicStatus: 'unverified',
         sceneId: clip(current().id, MAX_ID)
       };
+      releaseAnswer();
       publish();
     }
 
@@ -1565,6 +1586,7 @@
       model.pushedAnswer = null;
       model.picked = null;
       model.qaSpotlight = null;
+      releaseAnswer();
       publish();
     }
 
@@ -1585,7 +1607,7 @@
       model.picked = null;
       model.qaSpotlight = null;
       model.qaSession = null;
-      if (answerInput) answerInput.value = current().answer || '';
+      fillAnswer();
       publish();
     }
 
@@ -1962,6 +1984,7 @@
         if (trustedFirst === true) generationAdopted = true;
         return false;
       }
+      const before = current();
       const sameEpoch = clock.epoch === model.epoch;
       model.epoch = clock.epoch;
       model.revision = clock.revision;
@@ -2001,6 +2024,11 @@
       if (Object.prototype.hasOwnProperty.call(state, 'qaSpotlight')) {
         model.qaSpotlight = publicQaSpotlight(state.qaSpotlight, pageUrl);
       }
+      // The relay's reply to our own push or reset lands here too, on the same
+      // scene. Only a new scene or a new prepared answer may refill the box.
+      const after = current();
+      const changed = after.id !== before.id || after.answer !== before.answer;
+      if (answerInput && changed && answerInput.value === answerPrefill) fillAnswer();
       render();
       return true;
     }
