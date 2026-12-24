@@ -110,7 +110,7 @@ describe('#1861 exit: a queued HOLD blocks the next governed mutation before the
     const repoDir = path.join(tmpDir, 'builder');
     fs.mkdirSync(repoDir);
     initRepo(repoDir);
-    execSync('git config user.email t@example.com && git config user.name Test && git config commit.gpgsign false', { cwd: repoDir, shell: '/bin/sh' });
+    execSync('git config user.email t@example.com && git config user.name Test', { cwd: repoDir, shell: '/bin/sh' });
     fs.writeFileSync(path.join(repoDir, 'work.txt'), 'v0\n');
     execSync('git add work.txt && git commit -q -m init && git branch -M main', { cwd: repoDir, shell: '/bin/sh' });
     fs.writeFileSync(path.join(repoDir, 'work.txt'), 'the Builder\'s uncommitted work\n');
