@@ -23,6 +23,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const bridgeNotify = require('../lib/bridge-notify');
+const { baseDir } = require('../lib/tangleclaw-home');
 
 const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
 const SINCE = '2026-10-11T05:03:00.000Z';
@@ -57,7 +58,7 @@ describe('tc bridge status: the Discord line (#2313)', () => {
     await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve));
     try {
       const env = {
-        PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_ROLE: 'master',
+        PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_HOME: baseDir(), TANGLECLAW_ROLE: 'master',
         TANGLECLAW_BRIDGE_CREDENTIAL: 'stub', TANGLECLAW_API: `http://127.0.0.1:${stub.address().port}`
       };
       const shown = await new Promise((resolve) => {

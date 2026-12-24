@@ -22,6 +22,7 @@ const store = require('../lib/store');
 const master = require('../lib/master');
 const sharedDocsAccess = require('../lib/shared-docs-access');
 const { createServer } = require('../server');
+const { baseDir } = require('../lib/tangleclaw-home');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 const { outsidePane } = require('./_tc-env');
 
@@ -63,7 +64,7 @@ function get(server, urlPath, headers = {}) {
  */
 function runTc(args, env) {
   return new Promise((resolve) => {
-    execFile(TC_BIN, args, { env, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(TC_BIN, args, { env: { TANGLECLAW_HOME: baseDir(), ...env }, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });
   });

@@ -31,7 +31,7 @@ const { execFile, spawnSync } = require('node:child_process');
  */
 function runTc(args, env) {
   return new Promise((resolve) => {
-    execFile(TC_BIN, args, { env, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(TC_BIN, args, { env: { TANGLECLAW_HOME: baseDir(), ...env }, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });
   });
@@ -43,6 +43,7 @@ setLevel('error');
 const store = require('../lib/store');
 const medusaRegistry = require('../lib/medusa-registry');
 const { createServer } = require('../server');
+const { baseDir } = require('../lib/tangleclaw-home');
 const { outsidePane } = require('./_tc-env');
 const { bindProject } = require('./_shared-docs-callers');
 
@@ -338,8 +339,10 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
     });
 
     it('fails LOUDLY with no TangleClaw environment (exit 1, says what is missing)', () => {
+      // A home of the test's own and not one TangleClaw variable: starting `tc`
+      // refreshes its staged copy under whatever home it finds (#3967).
       const res = spawnSync(TC_BIN, ['whoami'], {
-        env: { PATH: process.env.PATH }, encoding: 'utf8'
+        env: { PATH: process.env.PATH, HOME: tmpDir }, encoding: 'utf8'
       });
       assert.equal(res.status, 1);
       assert.match(res.stderr, /TANGLECLAW_API is not set/);
@@ -348,7 +351,7 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
 
     it('fails LOUDLY when the server is unreachable (exit 2, names the URL, warns against improvising)', () => {
       const res = spawnSync(TC_BIN, ['whoami'], {
-        env: { PATH: process.env.PATH, TANGLECLAW_API: 'http://127.0.0.1:1', TANGLECLAW_PROJECT_ID: '1' },
+        env: { PATH: process.env.PATH, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: 'http://127.0.0.1:1', TANGLECLAW_PROJECT_ID: '1' },
         encoding: 'utf8'
       });
       assert.equal(res.status, 2);
@@ -366,7 +369,7 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
 
     it('an unknown verb exits 1 with usage', () => {
       const res = spawnSync(TC_BIN, ['frobnicate'], {
-        env: { PATH: process.env.PATH, TANGLECLAW_API: apiOrigin }, encoding: 'utf8'
+        env: { PATH: process.env.PATH, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: apiOrigin }, encoding: 'utf8'
       });
       assert.equal(res.status, 1);
       assert.match(res.stderr, /unknown verb 'frobnicate'/);

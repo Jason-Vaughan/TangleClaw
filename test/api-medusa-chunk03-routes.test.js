@@ -11,6 +11,7 @@ const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 const store = require('../lib/store');
 const medusa = require('../lib/medusa');
 const sessions = require('../lib/sessions');
+const { baseDir } = require('../lib/tangleclaw-home');
 const { FakeWS, makeFakeBridge, installBridgeProbeReset } = require('./helpers/medusa-test-harness');
 
 installBridgeProbeReset();
@@ -686,7 +687,7 @@ describe('API — Medusa Chunk 03 routes (send / roster)', () => {
       const run = (text) => new Promise((resolve) => {
         execFile(path.join(__dirname, '..', 'bin', 'tc'), ['message', 'send', 'live-ws', text], {
           env: {
-            PATH: process.env.PATH, TANGLECLAW_API: `http://127.0.0.1:${port}`,
+            PATH: process.env.PATH, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: `http://127.0.0.1:${port}`,
             TANGLECLAW_PROJECT_ID: String(project.id), TANGLECLAW_LAUNCH_ID: pane.launchId
           },
           encoding: 'utf8'
