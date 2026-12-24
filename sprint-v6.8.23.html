@@ -522,14 +522,14 @@
 </head>
 <body>
   <!-- AUTO_GENERATED_LIVE_SPRINT_REPORT -->
-  <script type="application/json" id="observer-live-state">{"version": "6.8.23", "merged": 0, "total": 42, "ready": 39, "updatedAt": "2026-12-24 22:42 UTC", "summary": "The sprint started at 19:59 UTC. 0 of 42 pull requests are merged and 0 of 49 issues are closed. Next to merge: #4057, the fix for the server pauses."}</script>
+  <script type="application/json" id="observer-live-state">{"version": "6.8.23", "merged": 0, "total": 42, "ready": 40, "updatedAt": "2026-12-24 22:59 UTC", "summary": "The sprint started at 19:59 UTC. 0 of 42 pull requests are merged and 0 of 49 issues are closed. Next to merge: #4057, the fix for the server pauses."}</script>
   <header class="topnav">
     <div class="topnav-inner">
       <div class="brand">
         <div class="brand-badge">TC</div>
         <div>
           <div style="font-size:0.94rem;">TangleClaw Sprint Report</div>
-          <div style="font-size:0.74rem;color:var(--text-dim);font-weight:500;">v6.8.23 · Live · 2026-12-24 22:42 UTC</div>
+          <div style="font-size:0.74rem;color:var(--text-dim);font-weight:500;">v6.8.23 · Live · 2026-12-24 22:59 UTC</div>
         </div>
       </div>
       <nav class="nav-links" id="navLinks" aria-label="Report sections">
@@ -554,7 +554,7 @@
     <section class="hero" id="overview">
       <div class="hero-top">
         <div>
-          <div class="eyebrow">LIVE REPORT · UPDATED 2026-12-24 22:42 UTC</div>
+          <div class="eyebrow">LIVE REPORT · UPDATED 2026-12-24 22:59 UTC</div>
           <h1>TangleClaw Sprint v6.8.23: Fixing the Server Pauses, Fleet on a Phone &amp; Release Leases</h1>
           <p class="hero-subtitle">The sprint started at 19:59 UTC. 0 of 42 pull requests are merged and 0 of 49 issues are closed. Next to merge: <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4057">#4057</a>, the fix for the server pauses. This page is updated while the sprint runs, so its numbers will change.</p>
         </div>
@@ -588,7 +588,7 @@
         <div class="kpi-card">
           <div class="kpi-label">Pull requests merged</div>
           <div class="kpi-value" style="color:var(--amber)">0 of 42</div>
-          <div class="kpi-meta">39 of the 41 open ones have passed CI and do not conflict with <code>main</code>. 1 more has no pull request yet.</div>
+          <div class="kpi-meta">40 of the 41 open ones have passed CI and do not conflict with <code>main</code>. 1 more has no pull request yet.</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Milestone #171</div>
@@ -598,7 +598,7 @@
         <div class="kpi-card">
           <div class="kpi-label">Total Run Time (Start → Finish)</div>
           <div class="kpi-value" style="color:var(--amber)">Still running</div>
-          <div class="kpi-meta">13h 38m 19s so far. First commit 09:04:09 UTC; the finish is the release.</div>
+          <div class="kpi-meta">13h 55m 12s so far. First commit 09:04:09 UTC; the finish is the release.</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">CI on <code>main</code></div>
@@ -607,8 +607,8 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-label">CI on pull requests</div>
-          <div class="kpi-value" style="color:var(--green)">46 of 47 green</div>
-          <div class="kpi-meta">1 run failed while the changes were being built. Some open pull requests are not green yet.</div>
+          <div class="kpi-value" style="color:var(--green)">47 of 48 green</div>
+          <div class="kpi-meta">1 run failed while the changes were being built. Every open pull request is green now.</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Code merged</div>
@@ -637,7 +637,7 @@
         </div>
       </div>
       <div class="svg-wrap">
-        <div class="svg-caption"><span>All 42 planned pull requests, in merge order</span><span>As of 2026-12-24 22:42 UTC</span></div>
+        <div class="svg-caption"><span>All 42 planned pull requests, in merge order</span><span>As of 2026-12-24 22:59 UTC</span></div>
 <svg viewBox="0 0 1080 690" role="img" aria-label="0 of 42 pull requests merged, shown as tiles in six waves" class="w-full" style="min-width:820px">
 <text x="10.0" y="34.0" font-size="15" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Wave 0</text>
 <text x="10.0" y="53.0" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 1 merged</text>
@@ -876,7 +876,7 @@
       </div>
       <h3 class="block">How we will know the pauses are gone</h3>
       <p class="section-desc">An open Chat page asks the server how much each session has used, about every 90 seconds. For each live Claude session, the server then reads whole session records, and it answers nobody else while it reads. QA measured v6.8.22 for an hour, from 18:46 to 19:46 UTC on 24 December, with 14 live Claude sessions. It will repeat the check on v6.8.23, with at least 10 live Claude sessions and a Chat page open.</p>
-      <p class="section-desc"><strong>The &ldquo;before&rdquo; numbers may change.</strong> The Mac that runs the server had been up for 56 days, and at 20:11 UTC, 25 minutes after that hour, it had moved 35.6 GB of memory out to disk. That can slow a server down. The Operator restarted the Mac at 21:05 UTC, and at 22:41 UTC none was on disk. QA is measuring v6.8.22 again on the restarted Mac, from 22:43 to 23:43 UTC. That run will look better for another reason too: every session was also restarted, so the records the server reads are short again. In nine lanes they went from 747 MB to 19 MB. Both sets of &ldquo;before&rdquo; numbers will be kept, each with the size of the records. The check on v6.8.23 will wait until the records have grown again. If they are still short, a test with long records on a scratch server decides.</p>
+      <p class="section-desc"><strong>The &ldquo;before&rdquo; numbers may change.</strong> The Mac that runs the server had been up for 56 days, and at 20:11 UTC, 25 minutes after that hour, it had moved 35.6 GB of memory out to disk. That can slow a server down. The Operator restarted the Mac at 21:05 UTC, and at 22:41 UTC none was on disk. QA is measuring v6.8.22 again on the restarted Mac, from 22:59 to 23:59 UTC. It started over after a stray test run on the same Mac fell into its first try. That run will look better for another reason too: every session was also restarted, so the records the server reads are short again. In nine lanes they went from 747 MB to 19 MB. Both sets of &ldquo;before&rdquo; numbers will be kept, each with the size of the records. The check on v6.8.23 will wait until the records have grown again. If they are still short, a test with long records on a scratch server decides.</p>
       <div class="table-wrap">
         <table class="pr-table">
           <thead>
@@ -947,8 +947,8 @@
         <p style="margin:0;">This score divides closed issues by hours and cost, so it means nothing until the sprint ends. The final report will show it.</p>
       </div>
       <div class="svg-wrap">
-        <div class="svg-caption"><span>Each pull request from opened to merged</span><span>As of 2026-12-24 22:42 UTC</span></div>
-<svg viewBox="0 0 1080 1114" role="img" aria-label="Timeline of each pull request from opened to merged, or to 2026-12-24 22:42 UTC if still open" class="w-full" style="min-width:820px">
+        <div class="svg-caption"><span>Each pull request from opened to merged</span><span>As of 2026-12-24 22:59 UTC</span></div>
+<svg viewBox="0 0 1080 1114" role="img" aria-label="Timeline of each pull request from opened to merged, or to 2026-12-24 22:59 UTC if still open" class="w-full" style="min-width:820px">
 <line x1="76.0" y1="34" x2="76.0" y2="1054" stroke="#1e293b"/>
 <text x="76.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">09:00</text>
 <line x1="142.0" y1="34" x2="142.0" y2="1054" stroke="#1e293b"/>
@@ -980,128 +980,128 @@
 <line x1="1000.0" y1="34" x2="1000.0" y2="1054" stroke="#1e293b"/>
 <text x="1000.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">23:00</text>
 <text x="68.0" y="55.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4057</text>
-<rect x="794.2" y="42.0" width="186.5" height="16.0" rx="3" fill="#fbbf24" opacity="0.55"/>
-<text x="986.7" y="55.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="794.2" y="42.0" width="205.1" height="16.0" rx="3" fill="#fbbf24" opacity="0.55"/>
+<text x="1005.3" y="55.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="79.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4037</text>
-<rect x="643.3" y="66.0" width="337.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="79.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="643.3" y="66.0" width="356.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="79.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="103.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4006</text>
-<rect x="235.8" y="90.0" width="744.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="103.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="235.8" y="90.0" width="763.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="103.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="127.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4019</text>
-<rect x="311.3" y="114.0" width="669.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="127.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="311.3" y="114.0" width="688.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="127.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="151.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3972</text>
-<rect x="98.9" y="138.0" width="881.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="151.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="98.9" y="138.0" width="900.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="151.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="175.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3998</text>
-<rect x="216.0" y="162.0" width="764.7" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="175.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="216.0" y="162.0" width="783.3" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="175.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="199.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4045</text>
-<rect x="712.3" y="186.0" width="268.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="199.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="712.3" y="186.0" width="287.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="199.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="223.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3996</text>
-<rect x="196.5" y="210.0" width="784.2" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="223.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="196.5" y="210.0" width="802.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="223.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="247.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4007</text>
-<rect x="240.8" y="234.0" width="739.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="247.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="240.8" y="234.0" width="758.5" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="247.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="271.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3975</text>
-<rect x="108.4" y="258.0" width="872.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="271.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="108.4" y="258.0" width="890.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="271.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="295.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3988</text>
-<rect x="163.8" y="282.0" width="817.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="295.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="163.8" y="282.0" width="835.5" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="295.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="319.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4050</text>
-<rect x="741.0" y="306.0" width="239.7" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="319.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="741.0" y="306.0" width="258.2" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="319.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="343.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3993</text>
-<rect x="179.8" y="330.0" width="800.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="343.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="179.8" y="330.0" width="819.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="343.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="367.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3980</text>
-<rect x="126.9" y="354.0" width="853.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="367.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="126.9" y="354.0" width="872.3" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="367.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="391.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4038</text>
-<rect x="648.1" y="378.0" width="332.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="391.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="648.1" y="378.0" width="351.2" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="391.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="415.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3971</text>
-<rect x="87.4" y="402.0" width="893.3" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="415.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="87.4" y="402.0" width="911.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="415.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="439.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3989</text>
-<rect x="165.1" y="426.0" width="815.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="439.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="165.1" y="426.0" width="834.2" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="439.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="463.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4047</text>
-<rect x="727.7" y="450.0" width="253.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="463.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="727.7" y="450.0" width="271.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="463.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="487.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3982</text>
-<rect x="131.7" y="474.0" width="849.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="487.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="131.7" y="474.0" width="867.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="487.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="511.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4029</text>
-<rect x="357.5" y="498.0" width="623.2" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="511.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="357.5" y="498.0" width="641.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="511.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="535.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4021</text>
-<rect x="319.9" y="522.0" width="660.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="535.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="319.9" y="522.0" width="679.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="535.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="559.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3986</text>
-<rect x="156.9" y="546.0" width="823.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="559.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="156.9" y="546.0" width="842.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="559.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="583.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3992</text>
-<rect x="171.6" y="570.0" width="809.1" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="583.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="171.6" y="570.0" width="827.7" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="583.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="607.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4046</text>
-<rect x="724.8" y="594.0" width="255.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="607.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="724.8" y="594.0" width="274.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="607.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="631.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4026</text>
-<rect x="344.9" y="618.0" width="635.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="631.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="344.9" y="618.0" width="654.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="631.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="655.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4030</text>
-<rect x="362.9" y="642.0" width="617.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="655.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="362.9" y="642.0" width="636.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="655.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="679.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4009</text>
-<rect x="254.9" y="666.0" width="725.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="679.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="254.9" y="666.0" width="744.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="679.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="703.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4005</text>
-<rect x="234.8" y="690.0" width="745.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="703.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="234.8" y="690.0" width="764.5" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="703.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="727.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3994</text>
-<rect x="181.7" y="714.0" width="799.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="727.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="181.7" y="714.0" width="817.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="727.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="751.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4025</text>
-<rect x="341.3" y="738.0" width="639.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="751.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="341.3" y="738.0" width="658.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="751.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="775.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3977</text>
-<rect x="117.9" y="762.0" width="862.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="775.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="117.9" y="762.0" width="881.4" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="775.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="799.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3969</text>
-<rect x="84.8" y="786.0" width="895.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="799.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="84.8" y="786.0" width="914.5" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="799.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="823.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3970</text>
-<rect x="87.4" y="810.0" width="893.3" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="823.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="87.4" y="810.0" width="911.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="823.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="847.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3981</text>
-<rect x="131.0" y="834.0" width="849.7" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="847.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="131.0" y="834.0" width="868.3" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="847.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="871.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3984</text>
-<rect x="144.3" y="858.0" width="836.5" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="871.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="144.3" y="858.0" width="855.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="871.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="895.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#3985</text>
-<rect x="148.1" y="882.0" width="832.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="895.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="148.1" y="882.0" width="851.1" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="895.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="919.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4004</text>
-<rect x="233.0" y="906.0" width="747.7" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="919.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="233.0" y="906.0" width="766.3" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="919.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="943.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4011</text>
-<rect x="271.8" y="930.0" width="708.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="943.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="271.8" y="930.0" width="727.5" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="943.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="967.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4051</text>
-<rect x="761.7" y="954.0" width="219.0" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="967.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="761.7" y="954.0" width="237.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="967.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="991.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4054</text>
-<rect x="789.5" y="978.0" width="191.2" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="991.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="789.5" y="978.0" width="209.8" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="991.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="1015.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4052</text>
-<rect x="781.2" y="1002.0" width="199.5" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
-<text x="986.7" y="1015.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<rect x="781.2" y="1002.0" width="218.1" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="1005.3" y="1015.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
 <text x="68.0" y="1039.0" font-size="12" fill="#c084fc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4044</text>
 <text x="84.0" y="1039.0" font-size="11" fill="#c084fc" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Being built. The number is its issue.</text>
 <line x1="801.9" y1="34" x2="801.9" y2="1058" stroke="#f472b6" stroke-width="2"/>
@@ -1500,6 +1500,7 @@
           <tbody>
             <tr><td>Not scheduled</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3956">#3956</a></td></tr>
             <tr><td>Replaced by <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4038">#4038</a>, and closes when that merges</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4024">#4024</a></td></tr>
+            <tr><td>v6.8.24</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4060">#4060</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4061">#4061</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4062">#4062</a></td></tr>
             <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3865">#3865</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3868">#3868</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3869">#3869</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3872">#3872</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3876">#3876</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3880">#3880</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4017">#4017</a></td></tr>
           </tbody>
         </table>
@@ -1625,7 +1626,7 @@
                 <td>0 of 44</td></tr>
             <tr><td>Failed CI attempts on pull requests</td><td>1 of 26</td>
                 <td>2 of 58</td>
-                <td>1 of 47</td></tr>
+                <td>1 of 48</td></tr>
             <tr><td>Share of time the live server was paused</td><td>Not measured the same way</td>
                 <td>27% of its first 49 minutes</td>
                 <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
@@ -1728,7 +1729,7 @@
           </div>
           <div class="pm-item warn">
             <h4>4. The first change in line came last</h4>
-            <p>Every other merge waits for <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4035">#4035</a>. Its pull request opened at 19:52 UTC on 24 December, after 40 of the other 41. <strong>Fix:</strong> it should be checked and reviewed first, because nothing else can merge before it. A small correction to its tests was added at 22:40 UTC, so it needs a new CI run and new reviews.</p>
+            <p>Every other merge waits for <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4035">#4035</a>. Its pull request opened at 19:52 UTC on 24 December, after 40 of the other 41. <strong>Fix:</strong> it should be checked and reviewed first, because nothing else can merge before it. A small correction to its tests was added at 22:40 UTC, so it needs new reviews. CI has passed on the corrected version.</p>
           </div>
         </div>
       </div>
@@ -1797,7 +1798,7 @@
                 <td>Merge the changes that others build on first.</td></tr>
             <tr><td>6</td><td>CI Red After Ready (#2595 Pre-Push Hook)</td>
                 <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0 red.<br/>1 of 47 runs failed, on <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4011">#4011</a>. Each now has a green run.</td>
+                <td>Expected: 0 red.<br/>1 of 48 runs failed, on <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4011">#4011</a>. Each now has a green run.</td>
                 <td>Note the cause of each red run in the pull request.</td></tr>
             <tr><td>7</td><td>PRR Review Rounds &amp; Findings by Severity</td>
                 <td><span class="badge badge-amber">LIVE TRACKING</span></td>
@@ -1813,12 +1814,12 @@
                 <td>Restart the Mac between sprints, before memory runs short.</td></tr>
             <tr><td>10</td><td>Wrong Triage / Scope Fields</td>
                 <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0.<br/>1 issue filed since the sprint started. All have a milestone.</td>
+                <td>Expected: 0.<br/>2 issues filed since the sprint started. All have a milestone.</td>
                 <td>Give each new issue a milestone the day it is filed.</td></tr>
             <tr><td>11</td><td>Rule Breaches &amp; Governance Discipline</td>
                 <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0.<br/>None found so far. The plan was corrected before the start (see What Didn't Work).</td>
-                <td>Send every new version of the plan with a full list of its changes.</td></tr>
+                <td>Expected: 0.<br/>One, reported by Lane C itself. At 22:49 UTC its script passed an empty file name to the test runner, which then started every test, including some that may not run on this Mac for now. Two of those ran before the lane stopped it, about three minutes later. They ran in throwaway folders, and the Observer found no harm to the live server.</td>
+                <td>Make every test script refuse to run without a file that exists.</td></tr>
             <tr><td>12</td><td>Unlabelled PRs, Dirty Clones &amp; Worktrees</td>
                 <td><span class="badge badge-amber">LIVE TRACKING</span></td>
                 <td>Expected: 100% labelled; clean clones.<br/>41 of 41 open or merged pull requests are labelled. Clones are checked at the end.</td>
@@ -1854,6 +1855,8 @@
           </thead>
           <tbody>
             <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4058">#4058</a></td><td>[bug] Renaming a project can move another project's Claude conversations when their names differ only by punctuation</td>
+                <td>v6.8.24</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4059">#4059</a></td><td>[bug] Fleet sidebar keeps showing a red 'failed' badge even after the session is live</td>
                 <td>v6.8.24</td></tr>
           </tbody>
         </table>
@@ -2574,7 +2577,7 @@
         <div>
           <span class="section-tag">Section 07 · Next Sprint</span>
           <h2 class="section-title">What v6.8.24 may take on</h2>
-          <p class="section-desc"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/172">Milestone #172</a> holds 27 open issues. Its scope is not final.</p>
+          <p class="section-desc"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/172">Milestone #172</a> holds 28 open issues. Its scope is not final.</p>
         </div>
       </div>
       <div class="grid-3">
@@ -2620,7 +2623,7 @@
 
   <footer class="footer">
     <div>
-      <strong>TangleClaw Sprint v6.8.23 · Live Report</strong> · Written by TC-Lane-Obsr, 2026-12-24 22:42 UTC
+      <strong>TangleClaw Sprint v6.8.23 · Live Report</strong> · Written by TC-Lane-Obsr, 2026-12-24 22:59 UTC
     </div>
     <div style="margin-top:0.5rem;"><a href="../">← All Sprint Reports</a></div>
   </footer>
