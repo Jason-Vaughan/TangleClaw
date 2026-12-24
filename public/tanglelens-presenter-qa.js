@@ -730,7 +730,9 @@
       const generation = bumpQueue();
       const queued = await ask('GET', '/api/v6/tanglelens/qa/queue');
       if (generation !== queueGeneration) return;
-      if (!queued || queued.status === 404) {
+      // The code says it, not the status: a server not yet restarted after an
+      // update still answers 404 here.
+      if (!queued || (queued.body && queued.body.code === 'NO_SESSION')) {
         questions = [];
         session.code = '';
         session.status = 'closed';

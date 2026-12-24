@@ -221,7 +221,7 @@ function textOf(node) {
 }
 
 /** What the server answers while no audience session exists. */
-const NO_SESSION = { status: 404, body: { code: 'NO_SESSION' } };
+const NO_SESSION = { status: 200, body: { questions: [], code: 'NO_SESSION' } };
 
 /**
  * A browser store that several decks can share, as windows of one browser do.
@@ -238,6 +238,26 @@ function sharedStore(note) {
       removeItem: (name) => { held.delete(name); }
     },
     note: () => (held.has(key) ? JSON.parse(held.get(key)) : null)
+  };
+}
+
+/**
+ * A server with no audience session until a deck opens one. `restart` loses it,
+ * because the real server keeps the session in memory only.
+ * @returns {{request: function(string, string, object=): Promise<object>, restart: function(): void}}
+ */
+function qaServer() {
+  let open = false;
+  return {
+    restart: () => { open = false; },
+    request: async (method, url, payload) => {
+      if (method === 'POST' && url.endsWith('/qa/session')) {
+        open = true;
+        return { status: 201, body: { code: 'ABCDEF', status: 'open' } };
+      }
+      if (url.endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
+      return open ? { status: 200, body: { questions: [] } } : NO_SESSION;
+    }
   };
 }
 
@@ -659,11 +679,28 @@ describe('presenter Q&A console (#3432)', () => {
     assert.equal(reloaded.body.querySelector('[data-qa-qr-mode="corner"]').getAttribute('aria-pressed'), 'true');
   });
 
-  it('forgets a dead code that was stored for another report (#3961)', async () => {
-    const { storage, note } = sharedStore({ code: 'OLDCOD', status: 'open', reportId: 'stale-report', qrMode: 'corner' });
+  it('forgets a code it stored itself once the server has lost the session (#3961)', async () => {
+    const { storage, note } = sharedStore();
+    const server = qaServer();
+    const { deck, body } = await mount(server.request, null, { storage });
+    await deck.toggleSession();
+    await deck.refresh();
+    assert.equal(note() && note().code, 'ABCDEF');
+    server.restart();
+    await deck.refresh();
+    assert.equal(note(), null);
+    assert.equal(body.querySelector('[data-qa-session]').textContent, 'No audience session is open.');
+  });
+
+  it('forgets a dead code for another report, then leaves what another window stores (#3961)', async () => {
+    const { storage, note } = sharedStore({ code: 'OLDCOD', status: 'open', reportId: 'stale-report', qrMode: 'hidden' });
     const { deck } = await mount(async () => NO_SESSION, null, { storage });
     await deck.refresh();
     assert.equal(note(), null);
+    const other = await mount(async () => NO_SESSION, null, { storage });
+    await other.deck.setQrMode('corner');
+    await deck.refresh();
+    assert.equal(note() && note().qrMode, 'corner');
   });
 
   it('does not delete a code another window stored while this poll was out (#3961)', async () => {
@@ -672,11 +709,7 @@ describe('presenter Q&A console (#3432)', () => {
     const gate = new Promise((resolve) => { release = resolve; });
     const idle = await mount(async () => { await gate; return NO_SESSION; }, null, { storage });
     const late = idle.deck.refresh();
-    const opener = await mount(async (method, url, payload) => {
-      if (method === 'POST' && url.endsWith('/qa/session')) return { status: 201, body: { code: 'ABCDEF', status: 'open' } };
-      if (url.endsWith('/stage-state')) return { status: 200, body: { state: payload.state } };
-      return { status: 200, body: { questions: [] } };
-    }, null, { storage });
+    const opener = await mount(qaServer().request, null, { storage });
     await opener.deck.toggleSession();
     release();
     await late;
