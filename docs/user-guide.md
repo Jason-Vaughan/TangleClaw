@@ -1359,6 +1359,10 @@ outside `~/Documents`, `~/Desktop` and `~/Downloads`. While a folder stays unrea
 TangleClaw backs off and retries at most once every 30 seconds, widening to 5 minutes — so
 the pile-up is slow, not runaway.
 
+The usage totals have a helper of their own, `usage-scan-child`, which reads the coding
+engines' logs in your home folder. One is normal. It can be busy for a minute after the server
+starts, while it reads this month's logs for the first time. All of the above applies to it too.
+
 To clear the ones already there, restart the server. Nothing else releases them:
 
 ```bash
