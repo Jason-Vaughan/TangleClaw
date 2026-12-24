@@ -1841,6 +1841,42 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       assert.equal(parsed.weeklyResetAt, new Date(Date.UTC(2026, 10, 19, 13, 0)).toISOString());
     });
 
+    it('reads the reset time past the "day N of N" part, as Claude Code 2.1.358 prints it (#3936)', () => {
+      const text = [
+        'You are currently using your subscription to power your Claude Code usage',
+        '',
+        'Current week (all models): 40% used · day 3 of 7 · resets Dec 28 at 5am (America/Los_Angeles)',
+        'Current week (Fable): 2% used · resets Dec 28 at 5am (America/Los_Angeles)',
+        ''
+      ].join('\n');
+      const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 11, 24, 12, 0));
+      assert.equal(parsed.weeklyRemainingPct, 60); // 100 - 40
+      assert.equal(parsed.weeklyResetAt, new Date(Date.UTC(2026, 11, 28, 13, 0)).toISOString()); // 5am PST = UTC-8
+      assert.equal(parsed.subTiers.fable.weeklyResetAt, parsed.weeklyResetAt);
+    });
+
+    it('skips any other parts before the reset time, on each of the three lines (#3936)', () => {
+      const read = (label, parts) => uw._parseClaudeUsageCli(
+        `${label}: 40% used · ${parts}resets Dec 28 at 5am (America/Los_Angeles)`, Date.UTC(2026, 11, 24, 12, 0));
+      const resetAt = new Date(Date.UTC(2026, 11, 28, 13, 0)).toISOString();
+      for (const parts of ['', 'day 3 of 7 · ', 'day 3 of 7 · on track · ']) {
+        assert.equal(read('Current week (all models)', parts).weeklyResetAt, resetAt, parts);
+        assert.equal(read('Current week (Fable)', parts).subTiers.fable.weeklyResetAt, resetAt, parts);
+        assert.equal(read('Current session (5h)', parts).fiveHourResetAt, resetAt, parts);
+      }
+    });
+
+    it('never takes the next line\'s reset time for a line that has none (#3936)', () => {
+      const text = [
+        'Current week (all models): 40% used · day 3 of 7',
+        'Current week (Fable): 2% used · resets Dec 28 at 5am (America/Los_Angeles)'
+      ].join('\n');
+      const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 11, 24, 12, 0));
+      assert.equal(parsed.weeklyRemainingPct, 60);
+      assert.equal(parsed.weeklyResetAt, null);
+      assert.notEqual(parsed.subTiers.fable.weeklyResetAt, null);
+    });
+
     it('returns null when neither line is present (a CLI revision that changed the wording)', () => {
       assert.equal(uw._parseClaudeUsageCli('nothing recognizable here', Date.now()), null);
     });
