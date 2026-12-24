@@ -640,6 +640,7 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
           // response, which this stub omitted before that wiring existed.
           headers,
           resume() {},
+          destroy() {},
           on(event, fn) {
             if (event === 'data') chunks.forEach((c) => fn(c));
             if (event === 'end') fn();
@@ -700,9 +701,27 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
     it('refuses a public-looking hostname whose DNS answer rebinds to a private address — the fetch-time check the literal-host check cannot see', async () => {
       dns.promises.lookup = async () => [{ address: '127.0.0.1', family: 4 }];
       const res = await get('/api/v6/unfurl?url=https%3A%2F%2Ftotally-public-looking.example%2Fpage');
-      assert.equal(res.statusCode, 502, res.body);
-      assert.equal(json(res).code, 'UNFURL_FETCH_FAILED');
+      assert.equal(res.statusCode, 400, res.body);
+      assert.equal(json(res).code, 'UNFURL_TARGET_UNSAFE', 'the same refusal as for an address written into the link (#4041)');
       assert.match(json(res).error, /RESOLVED_LOOPBACK/);
+    });
+
+    it('#4041: refuses a redirect to a private address as unsafe, from the cache too', async () => {
+      dns.promises.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+      let requestCalls = 0;
+      stubRequest(https, { statusCode: 302, headers: { location: 'http://169.254.169.254/latest/meta-data' } });
+      const stubbed = https.request;
+      https.request = (opts, cb) => { requestCalls += 1; return stubbed(opts, cb); };
+      http.request = () => { throw new Error('the refused target must never be fetched'); };
+      const url = 'https://redirects-inward-4041.example/page';
+      for (const cached of [undefined, true]) {
+        const res = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+        assert.equal(res.statusCode, 400, res.body);
+        assert.equal(json(res).code, 'UNFURL_TARGET_UNSAFE');
+        assert.match(json(res).error, /LINK_LOCAL/);
+        assert.equal(json(res).cached, cached);
+      }
+      assert.equal(requestCalls, 1);
     });
 
     it('fetches, parses Open Graph tags, and caches the result for the next identical request', async () => {
@@ -726,12 +745,36 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.equal(requestCalls, 1, 'the second request answered from cache, never re-fetched');
     });
 
-    it('answers 502 when the fetch itself errors (no og: tags to parse either way)', async () => {
-      dns.promises.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
-      https.request = (_opts, _cb) => ({ on(event, fn) { if (event === 'error') fn(new Error('boom')); }, end() {}, destroy() {} });
-      const res = await get(`/api/v6/unfurl?url=${encodeURIComponent('https://some-other-public-host.example/')}`);
-      assert.equal(res.statusCode, 502, res.body);
-      assert.equal(json(res).code, 'UNFURL_FETCH_FAILED');
+    // #4041: what failed here is a page somewhere else, and this server served
+    // its own request. A 502 said otherwise, in every browser console.
+    describe('#4041: a link that gives no preview is an answer, not an error of this server', () => {
+      /** A request that stays silent until its own time limit fires, the way Node reports one. */
+      const silent = () => {
+        const req = new (require('node:events').EventEmitter)();
+        req.destroy = () => process.nextTick(() => req.emit('error', new Error('socket hang up')));
+        req.end = () => process.nextTick(() => req.emit('timeout'));
+        return req;
+      };
+      const misses = [
+        ['the connection fails', 'FETCH_ERROR', () => { https.request = () => ({ on(event, fn) { if (event === 'error') fn(new Error('ECONNRESET')); }, end() {}, destroy() {} }); }],
+        ['the page never answers', 'TIMEOUT', () => { https.request = silent; }],
+        ['the name does not resolve', 'DNS_LOOKUP_FAILED', () => { dns.promises.lookup = async () => { throw new Error('ENOTFOUND'); }; }],
+        ['the page answers with an error', 'HTTP_503', () => stubRequest(https, { statusCode: 503 })],
+        ['the target is not a page', 'NOT_HTML', () => stubRequest(https, { headers: { 'content-type': 'application/pdf' }, body: '%PDF-1.7' })]
+      ];
+      for (const [what, reason, arrange] of misses) {
+        it(`answers 200 with no preview and the reason when ${what}`, async () => {
+          dns.promises.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+          arrange();
+          const url = `https://no-preview-4041.example/${reason}`;
+          const first = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+          assert.equal(first.statusCode, 200, first.body);
+          assert.deepEqual(json(first), { ok: false, preview: null, reason });
+          const second = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+          assert.equal(second.statusCode, 200, second.body);
+          assert.deepEqual(json(second), { ok: false, preview: null, reason, cached: true });
+        });
+      }
     });
 
     it('#3657: skips internal /plans and /api links and API endpoints with no DNS lookup or fetch at all', async () => {
@@ -762,13 +805,12 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       };
       const url = 'https://failing-host-3657.example/page';
       const first = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
-      assert.equal(first.statusCode, 502, first.body);
-      assert.match(json(first).error, /FETCH_ERROR/);
+      assert.equal(first.statusCode, 200, first.body);
+      assert.equal(json(first).reason, 'FETCH_ERROR');
       assert.equal(json(first).cached, undefined);
       const second = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
-      assert.equal(second.statusCode, 502, second.body);
-      assert.equal(json(second).code, 'UNFURL_FETCH_FAILED');
-      assert.match(json(second).error, /FETCH_ERROR/);
+      assert.equal(second.statusCode, 200, second.body);
+      assert.equal(json(second).reason, 'FETCH_ERROR');
       assert.equal(json(second).cached, true);
       assert.equal(requestCalls, 1, 'the second request never reached the network');
     });
@@ -779,7 +821,7 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       const url = 'https://rebinding-host-3657.example/page';
       for (let i = 0; i < 2; i += 1) {
         const res = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
-        assert.equal(res.statusCode, 502, res.body);
+        assert.equal(res.statusCode, 400, res.body);
         assert.match(json(res).error, /RESOLVED_LOOPBACK/);
         assert.equal(json(res).cached, undefined);
       }

@@ -13905,6 +13905,25 @@ function _v6PinnedLookup(pinned) {
     : cb(null, pinned.address, pinned.family));
 }
 
+/**
+ * Answer for a link that gave no preview (#4041).
+ *
+ * A miss is 200 with `ok: false` and the reason: the request was served, and
+ * what failed is a page somewhere else. It used to be 502, which every browser
+ * console and every check of the server's own errors counted against this
+ * server. A refusal by the safety check stays a 4xx, whether it refused the
+ * link, an address the link's name resolves to, or a redirect.
+ * @param {http.ServerResponse} res
+ * @param {string} reason - The failed `b2.safeUnfurlFetch`'s own `reason`.
+ * @param {boolean} [cached] - Whether {@link _v6UnfurlFailureCache} answered.
+ * @returns {void}
+ */
+function _v6UnfurlNoPreview(res, reason, cached) {
+  const extra = cached ? { cached: true } : {};
+  if (b2.isUnfurlRefusal(reason)) return errorResponse(res, 400, `Refused: ${reason}`, 'UNFURL_TARGET_UNSAFE', extra);
+  jsonResponse(res, 200, { ok: false, preview: null, reason, ...extra });
+}
+
 route('GET', '/api/v6/unfurl', async (req, res) => {
   if (!operatorProjectCaller(req, res, 'unfurl a chat link preview')) return;
   const query = parseQuery(reqUrl(req).search);
@@ -13941,9 +13960,7 @@ route('GET', '/api/v6/unfurl', async (req, res) => {
   const cached = _v6UnfurlCache.get(url);
   if (cached && cached.expiresAt > Date.now()) return jsonResponse(res, 200, { ok: true, preview: cached.preview, cached: true });
   const failed = _v6UnfurlFailureCache.get(url);
-  if (failed && failed.expiresAt > Date.now()) {
-    return errorResponse(res, 502, `Could not unfurl this link: ${failed.reason}`, 'UNFURL_FETCH_FAILED', { cached: true });
-  }
+  if (failed && failed.expiresAt > Date.now()) return _v6UnfurlNoPreview(res, failed.reason, true);
 
   // #3139: delegate to `b2.safeUnfurlFetch` — this route used to reimplement
   // its own single-hop, no-video-awareness fetch (`_v6PinnedLookup`'s old
@@ -13959,7 +13976,7 @@ route('GET', '/api/v6/unfurl', async (req, res) => {
       if (_v6UnfurlFailureCache.size >= V6_UNFURL_CACHE_MAX) _v6UnfurlFailureCache.delete(_v6UnfurlFailureCache.keys().next().value);
       _v6UnfurlFailureCache.set(url, { expiresAt: Date.now() + V6_UNFURL_FAILURE_TTL_MS, reason: fetched.reason });
     }
-    return errorResponse(res, 502, `Could not unfurl this link: ${fetched.reason}`, 'UNFURL_FETCH_FAILED');
+    return _v6UnfurlNoPreview(res, fetched.reason);
   }
   _v6UnfurlFailureCache.delete(url);
 

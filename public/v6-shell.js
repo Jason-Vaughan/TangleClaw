@@ -15607,7 +15607,7 @@
         // #3757: the app's own root page is never worth auto-unfurling —
         // fetching it from itself always loops back to itself, so without
         // this it retries forever on the backoff cadence below, each
-        // attempt a fresh UNFURL_FETCH_FAILED console error. Only the
+        // attempt a request that can only fail again. Only the
         // AUTOMATIC path is suppressed; a manual click (above) is unaffected.
         if (isSelfOriginRootLink(url, win)) return;
         const unfurls = unfurlsNow();
