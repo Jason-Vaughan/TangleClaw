@@ -1048,48 +1048,50 @@ describe('#3415: wrapped URL/Markdown-link stitching across blockquote bars, ind
   });
 });
 
+// The committed Codex panes, for the three groups below. As the chat gets a
+// pane: the server trims every capture (`_exec` in lib/tmux.js), so blank rows
+// at the top never reach the reader.
+const FIXTURES = path.join(__dirname, 'fixtures', 'codex-paste-echo');
+const served = (text) => text.trim().split('\n');
+const rows = (file) => served(fs.readFileSync(path.join(FIXTURES, file), 'utf8'));
+// An earlier turn's last row above a prompt, and the idle composer, status bar
+// and footer at the bottom, both as the real pane draws them.
+const ABOVE = ['▸ Worked for 4s • 15:02', '', ''];
+const IDLE_COMPOSER = ['', '', ...rows('ta-pm-codex-pane-200x49.txt').slice(-5)];
+
+/**
+ * Every frame captured from a real Codex pane in `fixtures/codex-panes`
+ * (read only, four Codex versions). Some were captured with their escape
+ * codes; those come off here, since the app captures without them.
+ * @returns {Array<{id: string, lines: string[]}>} `id` is `<file>/<part>/<name or index>`.
+ */
+function codexFrames() {
+  const dir = path.join(__dirname, 'fixtures', 'codex-panes');
+  const found = [];
+  // eslint-disable-next-line no-control-regex
+  const text = (row) => row.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '');
+  const walk = (node, id) => {
+    if (!node || typeof node !== 'object') return;
+    for (const [key, value] of Object.entries(node)) {
+      if ((key === 'lines' || key === 'rows') && Array.isArray(value)) found.push({ id, lines: served(value.map(text).join('\n')) });
+      else walk(value, `${id}/${key}`);
+    }
+  };
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
+    const doc = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    for (const part of ['panes', 'channelPanes', 'turnFrames', 'watchTimeline']) walk(doc[part], `${file}/${part}`);
+  }
+  return found;
+}
+const FRAMES = codexFrames();
+
 describe('#3883: a multi-paragraph paste into Codex stays one USER turn (Architect A6822-LA-WAVE5 A1-A5, A1-R2)', () => {
   const G = loadV6Shell();
-  const FIXTURES = path.join(__dirname, 'fixtures', 'codex-paste-echo');
-  // As the chat gets a pane: the server trims every capture (`_exec` in
-  // lib/tmux.js), so blank rows at the top never reach the reader.
-  const served = (text) => text.trim().split('\n');
-  const rows = (file) => served(fs.readFileSync(path.join(FIXTURES, file), 'utf8'));
   const known = (file) => JSON.parse(fs.readFileSync(path.join(FIXTURES, file), 'utf8'));
   const extract = (lines, engine, knownTexts) => plain(G.tcV6ExtractLiveTurns(lines, engine, knownTexts || []));
   const PASTE = known('multiparagraph-paste.known.json');
   const PARAGRAPHS = PASTE[0].split('\n\n');
   const REPLY = 'The draft is clear and reads well.';
-  // An earlier turn's last row above a prompt, and the idle composer, status bar
-  // and footer at the bottom, both as the real pane draws them.
-  const ABOVE = ['▸ Worked for 4s • 15:02', '', ''];
-  const IDLE_COMPOSER = ['', '', ...rows('ta-pm-codex-pane-200x49.txt').slice(-5)];
-
-  /**
-   * Every frame captured from a real Codex pane in `fixtures/codex-panes`
-   * (read only, four Codex versions). Some were captured with their escape
-   * codes; those come off here, since the app captures without them.
-   * @returns {Array<{id: string, lines: string[]}>} `id` is `<file>/<part>/<name or index>`.
-   */
-  function codexFrames() {
-    const dir = path.join(__dirname, 'fixtures', 'codex-panes');
-    const found = [];
-    // eslint-disable-next-line no-control-regex
-    const text = (row) => row.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '');
-    const walk = (node, id) => {
-      if (!node || typeof node !== 'object') return;
-      for (const [key, value] of Object.entries(node)) {
-        if ((key === 'lines' || key === 'rows') && Array.isArray(value)) found.push({ id, lines: served(value.map(text).join('\n')) });
-        else walk(value, `${id}/${key}`);
-      }
-    };
-    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
-      const doc = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
-      for (const part of ['panes', 'channelPanes', 'turnFrames', 'watchTimeline']) walk(doc[part], `${file}/${part}`);
-    }
-    return found;
-  }
-  const FRAMES = codexFrames();
 
   // Codex re-draws the paste under its › row: every later row indented by two,
   // a blank row between paragraphs, `**bold**` without its asterisks. Before
@@ -1233,22 +1235,22 @@ describe('#3883: a multi-paragraph paste into Codex stays one USER turn (Archite
     }
   });
 
-  it('A4-R2 (c): an unsent draft reads as on main — the status bar under it is never the operator\'s', () => {
-    const drafts = FRAMES.filter(({ id }) => /\/typing\b/.test(id));
-    assert.equal(new Set(drafts.map(({ id }) => id.split('/')[0])).size, 4, 'all four versions');
-    for (const { id, lines } of drafts) {
-      const draft = lines.findIndex((r) => /^› (?:half typed|typed but not sent)/.test(r));
-      const status = lines.slice(draft + 1).find((r) => r.trim());
-      assert.deepEqual(extract(lines, 'codex').turns.slice(-2), [{ role: 'user', text: lines[draft].slice(2).trim() }, { role: 'assistant', text: status.trim() }], id);
-    }
-  });
-
-  it('A4-R2: no captured Codex frame reads differently because of the boundary', () => {
-    // The boundary never applies to a ❯ row (A3), and nothing else tells the
-    // two glyphs apart, so the ❯ copy of a frame is its reading without it.
+  it('A4-R2: in every captured Codex frame, the USER turns are exactly the prompts as drawn — a › row and the indented rows directly under it', () => {
     assert.ok(FRAMES.length > 500, `${FRAMES.length} frames`);
-    const changed = FRAMES.filter(({ lines }) => JSON.stringify(extract(lines, 'codex')) !== JSON.stringify(extract(lines.map((r) => r.replace(/^›/, '❯')), 'codex')));
-    assert.deepEqual(changed.map(({ id }) => id), []);
+    for (const { id, lines } of FRAMES) {
+      const dialog = lines.some((r) => /^› 1\. /.test(r));
+      const composer = dialog ? -1 : lines.findLastIndex((r) => r.startsWith('›'));
+      const drawn = [];
+      lines.forEach((r, i) => {
+        // Not the operator's: the composer, its placeholder above a dialog, a wake.
+        if (!r.startsWith('› ') || i === composer || /^› (?:Ask Codex to do anything|\[TangleClaw Switchboard\])/.test(r)) return;
+        const under = lines.slice(i + 1);
+        // Nothing under a dialog's option, or under a copy Codex cut short (#4001), belongs to it.
+        const rest = dialog || r.endsWith('…') ? [] : under.slice(0, under.findIndex((row) => !/^\s/.test(row)));
+        drawn.push([r.slice(2), ...rest].map((row) => row.trim()).join('\n'));
+      });
+      assert.deepEqual(extract(lines, 'codex').turns.filter((t) => t.role === 'user').map((t) => t.text), drawn, id);
+    }
   });
 
   it('A4-R2 (d): pasted rows that look like a tool call, its output, a busy row or a switchboard command stay in the USER turn', () => {
@@ -1270,5 +1272,166 @@ describe('#3883: a multi-paragraph paste into Codex stays one USER turn (Archite
       '• Login page', '  Loads, and signs in with the test account.', ...IDLE_COMPOSER], 'codex', [asked]);
     assert.deepEqual(out.turns, [{ role: 'user', text: asked, recorded: true }, { role: 'assistant', text: 'Loads, and signs in with the test account.' }],
       'its first row matches the recorded message and is taken for its echo, as on main; the rest of the reply is not');
+  });
+});
+
+describe('#4001: under the copy of the last prompt that Codex pins to the top row, every row is the ASSISTANT\'s', () => {
+  const G = loadV6Shell();
+  const turnsOf = (lines, known) => plain(G.tcV6ExtractLiveTurns(served(lines.join('\n')), 'codex', known || [])).turns;
+  const ASKED = 'Please check whether the release notes mention the two new settings, then list every page that still names the old ones.\nKeep it to 10 rows.';
+  /**
+   * The copy as Codex draws it: the prompt in one line, cut with `…` when it
+   * would reach the pane's last column.
+   * @param {string} prompt
+   * @param {number} columns - The pane's width.
+   * @returns {string}
+   */
+  const copyOf = (prompt, columns) => {
+    const line = `› ${prompt.replace(/\s+/g, ' ')}`;
+    return line.length < columns ? line : `${line.slice(0, columns - 2)}…`;
+  };
+
+  it('in every captured frame whose copy is cut short, the rows under it open the ASSISTANT\'s first turn', () => {
+    const cut = FRAMES.filter(({ lines }) => /^› .*…$/.test(lines[0]) && !lines[0].startsWith('› [TangleClaw Switchboard]'));
+    assert.ok(cut.length > 250, `${cut.length} frames`);
+    const flat = (t) => t.replace(/\s+/g, ' ').trim();
+    for (const { id, lines } of cut) {
+      const under = lines.slice(1);
+      const [copy, reply] = turnsOf(lines);
+      assert.deepEqual(copy, { role: 'user', text: lines[0].slice(2) }, id);
+      // Codex's own `└ Tip:` row is not shown anywhere.
+      const own = flat(under.slice(0, under.findIndex((r) => /^\S/.test(r))).filter((r) => !/^ *└/.test(r)).join(' '));
+      if (own) assert.ok(reply.role === 'assistant' && flat(reply.text).startsWith(own), `${id}: ${own.slice(0, 80)}`);
+    }
+  });
+
+  it('cut short or whole, recorded or not: the copy is the USER turn, and the reply keeps its short rows and the rows the prompt holds too', () => {
+    const rest = ['  1', '  OK', '  Keep it to 10 rows.', '', '  The other pages are fine.'];
+    for (const [columns, isCut] of [[80, true], [200, false]]) {
+      const copy = copyOf(ASKED, columns);
+      assert.equal(copy.endsWith('…'), isCut);
+      const reply = { role: 'assistant', text: rest.filter(Boolean).map((r) => r.trim()).join('\n') };
+      assert.deepEqual(turnsOf([copy, ...rest, ...IDLE_COMPOSER], [ASKED]), [{ role: 'user', text: ASKED, recorded: true }, reply], `${columns} columns, recorded`);
+      assert.deepEqual(turnsOf([copy, ...rest, ...IDLE_COMPOSER]), [{ role: 'user', text: copy.slice(2) }, reply], `${columns} columns, typed in the terminal`);
+      // The next prompt, or the reply's next paragraph, right after the reply's last row on screen.
+      assert.deepEqual(turnsOf([copy, '', ...rest, '', '', '› Thanks.', '', '', '• Welcome.', ...IDLE_COMPOSER]).slice(0, 2), [{ role: 'user', text: copy.slice(2) }, reply]);
+      assert.deepEqual(turnsOf([copy, '  1', '', '• Done.', ...IDLE_COMPOSER]).slice(1), [{ role: 'assistant', text: '1\nDone.' }]);
+    }
+    // The end of a proposed plan leaves the two blank rows a sent prompt leaves; the … still tells.
+    assert.deepEqual(turnsOf([copyOf(ASKED, 80), '  3. Publish the notes.', '', '', '• Shall I start?', ...IDLE_COMPOSER]).slice(1), [{ role: 'assistant', text: '3. Publish the notes.\nShall I start?' }]);
+  });
+
+  it('a prompt sent at the very top is not that copy: the server trims the blank rows above it, and it keeps the rows directly under it', () => {
+    const sent = ['› Please check the two release pages for me, and the links on them as well.', '  Do not change anything.'];
+    const turn = { role: 'user', text: sent.map((r) => r.slice(2)).join('\n') };
+    assert.deepEqual(turnsOf([...sent, '', '', '• Both are fine.', ...IDLE_COMPOSER]), [turn, { role: 'assistant', text: 'Both are fine.' }]);
+    assert.deepEqual(turnsOf([...sent, '', '', '', '› Thanks.', '', '', '• Welcome.', ...IDLE_COMPOSER])[0], turn, 'one more blank row above the next prompt');
+    assert.deepEqual(turnsOf([...sent, '', ...IDLE_COMPOSER]), [turn], 'and one more above the composer');
+  });
+
+  it('a sent message that really ends in … is matched whole with its record', () => {
+    const later = 'I will come back to the second part of this later…';
+    assert.deepEqual(turnsOf([`› ${later}`, '', '', '• Fine.', ...IDLE_COMPOSER], [later, `${later.slice(0, -1)} today.`]),
+      [{ role: 'user', text: later, recorded: true }, { role: 'assistant', text: 'Fine.' }]);
+  });
+});
+
+describe('#4003: Codex\'s start screen, composer and footer are never messages', () => {
+  const G = loadV6Shell();
+  /** Every field of a read, the ones a plain copy drops included. */
+  const read = (lines, composer, engine) => {
+    const out = G.tcV6ExtractLiveTurns(served(lines.join('\n')), engine || 'codex', [], composer);
+    return { ...plain(out), composerDraft: out.composerDraft, suggestedPrompt: out.suggestedPrompt };
+  };
+  const TITLE = /^\s*(?:│\s*)?>_ OpenAI Codex \(v/;
+  const STATUS = '  gpt-5.4 high · ~/code/demo';
+  const TALK = ['• Hello.', '', '', '› Is the build green?', '', '', '• Yes. Shall I merge it?', '', ''];
+  const TURNS = [{ role: 'assistant', text: 'Hello.' }, { role: 'user', text: 'Is the build green?' }, { role: 'assistant', text: 'Yes. Shall I merge it?' }];
+
+  it('no captured frame shows a row of its start screen, composer or footer in a turn', () => {
+    for (const { id, lines } of FRAMES) {
+      const dialog = lines.some((r) => /^› 1\. /.test(r));
+      const title = lines.findIndex((r) => TITLE.test(r) || r.startsWith('>_ OpenAI Codex'));
+      const first = (from, re) => { const at = lines.slice(from).findIndex((r) => re.test(r)); return at < 0 ? lines.length : from + at; };
+      // The start screen is every row above the first one at the left edge.
+      // Above a dialog, only the title's own rows are: the rest can be its question.
+      const head = title < 0 ? [] : lines.slice(0, dialog ? first(title, /^$/) : first(title + 1, /^[^\s│╰]/));
+      const foot = dialog ? [] : lines.slice(lines.findLastIndex((r) => r.startsWith('›')));
+      const chrome = new Set([...head, ...foot].map((r) => r.replace(/^›/, '').trim()).filter(Boolean));
+      const shown = read(lines).turns.flatMap((t) => t.text.split('\n'));
+      assert.deepEqual(shown.filter((r) => chrome.has(r) || TITLE.test(r)), [], id);
+      // What is left of the start screen once its title has scrolled off.
+      assert.deepEqual(shown.filter((r, i) => /^\/(?:init|status|permissions|model|review) - /.test(r) || (i === 0 && /^[~/]\S*$/.test(r))), [], id);
+    }
+  });
+
+  it('a new session has no turn and asks nothing, whatever greeting or picture Codex draws', () => {
+    const fresh = FRAMES.filter(({ id }) => /\/startScreen\b/.test(id));
+    assert.equal(new Set(fresh.map(({ id }) => id.split('/')[0])).size, 4, 'all four versions');
+    // Codex 0.178 sprinkles dots over the blank cells around the composer.
+    for (const footer of [[STATUS, '  ? for shortcuts'], ['  ? for shortcuts']]) {
+      fresh.push({ id: 'dots', lines: ['  >_ OpenAI Codex (v0.178.0)', '  ~/code/demo', '  permissions: YOLO mode', '', '  What should we build?', '⠁      ⠂', '› Ask Codex to do anything   ⠈', '   ⠄       ⡀', ...footer] });
+    }
+    for (const { id, lines } of fresh) assert.deepEqual([read(lines).turns, read(lines).question], [[], null], id);
+  });
+
+  it('A4-R2 (c): an unsent draft and the status line under it are in no turn, so the chat never says Working for one', () => {
+    const drafts = FRAMES.filter(({ id }) => /\/typing\b/.test(id));
+    assert.equal(new Set(drafts.map(({ id }) => id.split('/')[0])).size, 4, 'all four versions');
+    for (const { id, lines } of drafts) {
+      const draft = lines.find((r) => /^› (?:half typed|typed but not sent)/.test(r)).slice(2).trim();
+      const live = read(lines);
+      assert.deepEqual([live.turns, G.tcV6ChatBusyLabel({ live })], [[], null], id);
+      assert.equal(read(lines, { state: 'draft', text: draft }).composerDraft, draft, `${id}: known as unsent when the server says so`);
+    }
+    // An open question stays open while the answer is typed, and typed words are not acted on.
+    const typing = read([...TALK, '› Yes, then run', '  tc message read', '', STATUS]);
+    assert.deepEqual([typing.turns, typing.question, typing.switchboard], [TURNS, 'Yes. Shall I merge it?', []]);
+    assert.equal(read([...TALK, '›', '', STATUS], { state: 'draft', text: 'Yes' }).composerDraft, null, 'an empty composer holds no draft');
+  });
+
+  it('the status line is known by its place, not its words: the default one, a longer one, and a thread named after a command', () => {
+    const rule = '─'.repeat(60);
+    for (const footer of [[STATUS], [STATUS, '  ? for shortcuts'], [`${STATUS} · tc message read`, '  ← for agents · ? for shortcuts'], ['  100% context left'], ['  any text at all, ', '  over two rows']]) {
+      for (const composer of [['› Ask Codex to do anything', ''], [rule, '› Ask Codex to do anything', rule], [rule, '› Yes, but first', '  run the tests', rule]]) {
+        const { turns, switchboard } = read([...TALK, ...composer, ...footer]);
+        assert.deepEqual([turns, switchboard], [TURNS, []], [...composer, ...footer].join(' / '));
+      }
+    }
+    // An idle footer still ends what the pane last looked busy with.
+    const picture = [...TALK.slice(0, 6), '• Here is the logo:', '', '  ⣀⣤⣶⣿⣶⣤⣀', '', '', '› Ask Codex to do anything', '', STATUS];
+    assert.deepEqual([read(picture).activity, read([...picture, '  ? for shortcuts']).activity], ['Working…', null]);
+  });
+
+  it('a shell command being typed: Codex draws ! in place of its ›', () => {
+    for (const shell of [['! git status', '', STATUS, '                    Shell mode'], ['─'.repeat(60), '! git status', '─'.repeat(60), STATUS]]) {
+      assert.deepEqual(read([...TALK, ...shell]).turns, TURNS);
+    }
+  });
+
+  it('what only reads like chrome stays: a reply may quote the title, the status line or a path, and a dialog keeps its question', () => {
+    const quoted = ['• Codex opens like this:', '', '  >_ OpenAI Codex (v0.178.0)', '  ~/code/demo', '', STATUS, '', ''];
+    assert.deepEqual(read([...TALK, '› How does it look?', '', '', ...quoted, ...IDLE_COMPOSER]).turns.at(-1),
+      { role: 'assistant', text: `Codex opens like this:\n>_ OpenAI Codex (v0.178.0)\n~/code/demo\n${STATUS.trim()}` });
+    // The end of an old reply at the top of the pane, where the rest of a start screen would be.
+    for (const tail of [['/clear resets the session.'], ['/init - create an AGENTS.md file', '  is what I would run first.']]) {
+      assert.equal(read([...tail, '', '', '› Thanks.', '', '', '• Welcome.', ...IDLE_COMPOSER]).turns[0].text, tail.map((r) => r.trim()).join('\n'));
+    }
+    const { lines } = FRAMES.find(({ id }) => id === 'codex-0.156.1.json/panes/trustDialog');
+    assert.ok(lines.some((r) => TITLE.test(r)));
+    assert.deepEqual(read(lines).turns.map((t) => t.text.split('\n')[0]), ['Folder access', '1. Trust and continue', '2. Quit']);
+    // A picker opened on a new session, and a form that is taller than any footer.
+    const head = ['  >_ OpenAI Codex (v0.178.0)', '  ~/code/demo', ''];
+    assert.deepEqual(read([...head, '  Select Model', '', '› 1. gpt-5.4 (current)', '  2. gpt-5.4-mini', '', '  Press enter to confirm or esc to go back']).turns.map((t) => t.text),
+      ['Select Model', '1. gpt-5.4 (current)', '2. gpt-5.4-mini\nPress enter to confirm or esc to go back']);
+    const form = ['  Folder access', '  Codex can edit files here.', '  It can run commands here.', '  Do you trust this folder?', '  Press enter to continue.'];
+    assert.deepEqual(read(['› Ask Codex to do anything', '', ...form]).turns, [{ role: 'assistant', text: form.map((r) => r.trim()).join('\n') }]);
+  });
+
+  it('keyed on Codex: another engine showing the same rows reads as before', () => {
+    const { lines } = FRAMES.find(({ id }) => id === 'codex-0.161.0.json/panes/idleDefaultLayout');
+    for (const engine of ['claude', 'antigravity', 'grok', 'aider']) {
+      assert.match(JSON.stringify(read(lines, undefined, engine).turns), /OpenAI Codex.*GPT-6\.1-Sol default/, engine);
+    }
   });
 });
