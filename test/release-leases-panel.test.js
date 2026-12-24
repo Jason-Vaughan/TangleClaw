@@ -332,6 +332,60 @@ describe('Release Leases panel (#4036) — wording, dropdowns, feedback, refresh
     assert.match(ui.notice.textContent, /Lease L7 revoked/);
   });
 
+  it('bare X.Y.Z versions get their v before the POST, the hint previews it as typed, and anything else is left for the server (addendum #2)', async () => {
+    const { panel, ui, server, click } = loadPanel({
+      'GET /api/release-leases/policy': { ok: true, status: 200, data: { policy: { policyEnabled: true }, active: true, trustedBase: { version: '6.8.22' } } }
+    });
+    // Arrays cross the vm realm: compare their contents, not their prototype.
+    const norm = (raw) => Array.from(panel.normalizeVersionTokens(raw));
+    assert.deepEqual(norm('6.8.23, v6.8.24 ,6.8.23  6.8.25'), ['v6.8.23', 'v6.8.24', 'v6.8.25']);
+    assert.deepEqual(norm(' 6.8 , v6.8.26-rc1, ,'), ['6.8', 'v6.8.26-rc1'], 'what is not a bare X.Y.Z is sent as typed');
+    assert.deepEqual(norm(''), []);
+    panel.setOpen(true);
+    await settle(); await settle();
+    assert.match(ui.versionsHint.textContent, /Versions as vX\.Y\.Z/);
+    ui.mintVersions.value = '6.8.23, v6.8.24';
+    ui.mintVersions.dispatch('input');
+    assert.equal(ui.versionsHint.textContent, 'Will send: v6.8.23, v6.8.24 (a bare X.Y.Z gets its v)');
+    ui.mintVersions.value = 'v6.8.23';
+    ui.mintVersions.dispatch('input');
+    assert.equal(ui.versionsHint.textContent, 'Will send: v6.8.23');
+    ui.mintVersions.value = '6.8.23, 6.8.24';
+    ui.mintApprover.value = '2';
+    click(ui.mintBtn);
+    await settle(); await settle(); await settle();
+    const post = server.calls.find((c) => c.method === 'POST' && c.url === '/api/release-leases');
+    assert.deepEqual(post.body.allowedVersions, ['v6.8.23', 'v6.8.24'], 'the server receives vX.Y.Z');
+    // A token the server will refuse is sent as typed; the refusal is the server's.
+    const refused = loadPanel({
+      'GET /api/release-leases/policy': { ok: true, status: 200, data: { policy: { policyEnabled: true }, active: true, trustedBase: { version: '6.8.22' } } },
+      'POST /api/release-leases': { ok: false, status: 400, data: { error: 'Refused allowed version: "6.8" is not an exact vX.Y.Z version.', code: 'RELEASE_LEASE_VERSION_REFUSED' } }
+    });
+    refused.panel.setOpen(true);
+    await settle(); await settle();
+    refused.ui.mintVersions.value = '6.8';
+    refused.ui.mintApprover.value = '2';
+    refused.click(refused.ui.mintBtn);
+    await settle(); await settle(); await settle();
+    const bad = refused.server.calls.find((c) => c.method === 'POST' && c.url === '/api/release-leases');
+    assert.deepEqual(bad.body.allowedVersions, ['6.8']);
+    assert.match(refused.ui.notice.textContent, /RELEASE_LEASE_VERSION_REFUSED/);
+    assert.equal(refused.ui.mintVersions.value, '6.8', 'kept for correction');
+  });
+
+  it('every seat picker on the panel is a select; the only text inputs are the non-picker fields (reinforcement)', () => {
+    const { doc } = loadPanel();
+    const panelNode = doc.getElementById('releaseLeasesPanel');
+    const inputs = [];
+    const walk = (n) => { for (const c of n.childNodes || []) { if (c.tagName === 'INPUT') inputs.push(c.getAttribute('id') || c.getAttribute('type')); walk(c); } };
+    walk(panelNode);
+    assert.deepEqual(inputs.sort(), ['rlMintNote', 'rlMintTtl', 'rlMintUses', 'rlMintVersions', 'rlPolicyDigest', 'rlPolicyReceipt', 'rlRoleNote'].sort());
+    const selects = [];
+    const walkS = (n) => { for (const c of n.childNodes || []) { if (c.tagName === 'SELECT') selects.push(c.getAttribute('id')); walkS(c); } };
+    walkS(panelNode);
+    assert.deepEqual(selects.sort(), ['rlMintApprover', 'rlRoleKind', 'rlRoleProject']);
+  });
+
   it('the page script never names the old rule alone, and reads seats from the two routes the panel declares', () => {
     assert.doesNotMatch(SRC.replace(/replaces #292/g, ''), /#292/);
     assert.match(SRC, /'\/api\/projects'/);

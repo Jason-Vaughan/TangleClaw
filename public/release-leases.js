@@ -174,6 +174,27 @@
   }
 
   /**
+   * The versions a Mint form will send (#4036 addendum): comma- or
+   * space-separated tokens, trimmed, a bare `X.Y.Z` given its `v` (the
+   * Operator types `6.8.23`; the server wants `v6.8.23`), duplicates dropped,
+   * and anything else left exactly as typed so the server's strict
+   * validation still has the last word.
+   * @param {string} raw
+   * @returns {string[]}
+   */
+  function normalizeVersionTokens(raw) {
+    const seen = new Set();
+    const out = [];
+    for (const piece of String(raw === undefined || raw === null ? '' : raw).split(/[,\s]+/)) {
+      const t = piece.trim();
+      if (!t) continue;
+      const v = /^\d+\.\d+\.\d+$/.test(t) ? `v${t}` : t;
+      if (!seen.has(v)) { seen.add(v); out.push(v); }
+    }
+    return out;
+  }
+
+  /**
    * A toast on the dashboard, when the page has one (`showToast` lives in
    * ui.js); the inline notice says the same thing and stays.
    * @param {string} text
@@ -601,6 +622,7 @@
     ui.mintNote = make(doc, 'input', { type: 'text', id: 'rlMintNote', placeholder: 'why this lease exists', autocomplete: 'off' });
     ui.mintBtn = make(doc, 'button', { type: 'button', className: 'btn btn-primary', 'data-action': 'mint', text: 'Mint lease' });
     ui.mintHint = make(doc, 'div', { className: 'rl-hint', 'data-rl': 'mint-hint' });
+    ui.versionsHint = make(doc, 'div', { className: 'rl-hint', 'data-rl': 'versions-preview', 'aria-live': 'polite' });
     ui.mintCard = make(doc, 'div', { className: 'rl-card', 'data-rl': 'mint' }, [
       make(doc, 'div', { className: 'rl-row' }, [
         make(doc, 'strong', { text: 'Mint a Release Lease' }),
@@ -614,6 +636,7 @@
         labelled(doc, 'Note (optional)', ui.mintNote),
         ui.mintBtn
       ]),
+      ui.versionsHint,
       ui.mintHint
     ]);
 
@@ -622,6 +645,22 @@
     for (const node of [ui.title, ui.notice, ui.policyCard, ui.rolesCard, ui.mintCard, ui.leases]) panel.appendChild(node);
     ui.built = true;
     ui.roleKind.addEventListener('change', () => paintDropdowns());
+    ui.mintVersions.addEventListener('input', () => paintVersionsHint());
+  }
+
+  /**
+   * Say what the Mint form will send for its versions, as it is typed.
+   * @returns {void}
+   */
+  function paintVersionsHint() {
+    if (!ui.built) return;
+    const raw = val(ui.mintVersions);
+    const tokens = normalizeVersionTokens(raw);
+    const typed = raw.split(/[,\s]+/).map((t) => t.trim()).filter(Boolean);
+    const added = typed.some((t) => /^\d+\.\d+\.\d+$/.test(t));
+    ui.versionsHint.textContent = tokens.length
+      ? `Will send: ${tokens.join(', ')}${added ? ' (a bare X.Y.Z gets its v)' : ''}`
+      : 'Versions as vX.Y.Z — a bare X.Y.Z gets its v when sent.';
   }
 
   /**
@@ -676,6 +715,7 @@
     ui.rolesTable.innerHTML = rolesTableHtml();
     ui.leases.innerHTML = leasesHtml();
     paintDropdowns();
+    paintVersionsHint();
     const busy = Boolean(state.pending);
     for (const node of formControls()) setDisabled(node, busy);
     if (!busy) {
@@ -827,7 +867,7 @@
     if (action === 'mint') {
       const approverProjectId = Number(val(ui.mintApprover));
       if (!Number.isInteger(approverProjectId) || approverProjectId <= 0) { refuseLocally('Choose the approver seat (lane) first.'); return; }
-      const versions = val(ui.mintVersions).split(',').map((v) => v.trim()).filter(Boolean);
+      const versions = normalizeVersionTokens(val(ui.mintVersions));
       const hours = Number(val(ui.mintTtl));
       const approver = (state.seats || []).find((s) => String(s.id) === String(approverProjectId));
       write('mint', ROUTES.leases, 'POST', {
@@ -917,7 +957,7 @@
   }
 
   global.tcReleaseLeasesPanel = Object.freeze({
-    mount, refresh, render, setOpen, formatCountdown, seatOptions, fleetOf, commonDashPrefix,
+    mount, refresh, render, setOpen, formatCountdown, seatOptions, fleetOf, commonDashPrefix, normalizeVersionTokens,
     _state: state, _ui: ui, _onClick: onClick, _paint: paint
   });
 
