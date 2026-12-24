@@ -51,6 +51,13 @@
 (function (root) {
   const CHANNEL = 'tanglelens_stage';
   const RELAY_URL = '/api/v6/tanglelens/stage-state';
+  // #3899 (W8-1b): how long after adopting a tuple from the peer channel an
+  // older authoritative snapshot from the same writer is read as the relay
+  // still catching up, rather than as the relay's correction.
+  const RELAY_SETTLE_MS = 2000;
+  // #3926 (W8-2): the first relay read is bounded; after this the window is
+  // its own deck and says so.
+  const FIRST_READ_TIMEOUT_MS = 8000;
   const BADGES = Object.freeze({
     verified: 'Verified',
     inferred: 'Inferred',
@@ -1269,7 +1276,8 @@
    * @param {{mode?: string, search?: string, scenes?: object[], relayFetch?: function,
    *   channelFactory?: function(): object, eventSource?: function,
    *   now?: function(): number, every?: function(number, function): any,
-   *   cancel?: function(any): void, openWindow?: function(string): void,
+   *   cancel?: function(any): void, after?: function(number, function): any,
+   *   clearAfter?: function(any): void, openWindow?: function(string): void,
    *   pageUrl?: string, writerId?: string}} [opts]
    * @returns {object|null} Null when the page is not a stage window.
    */
@@ -1299,18 +1307,40 @@
     };
     const pageUrl = options.pageUrl || (typeof location !== 'undefined' ? location.href : '/');
     const reducedMotion = options.reducedMotion === true;
-    const started = typeof options.now === 'function' ? options.now() : Date.now();
+    const nowMs = () => (typeof options.now === 'function' ? options.now() : Date.now());
+    const started = nowMs();
     const relayFetch = typeof options.relayFetch === 'function'
       ? options.relayFetch
       : (typeof fetch === 'function' ? fetch : null);
     const every = typeof options.every === 'function' ? options.every : (ms, fn) => setInterval(fn, ms);
     const cancel = typeof options.cancel === 'function' ? options.cancel : (id) => clearInterval(id);
+    // One-shot timers (the bounded first read, #3926), separate from the
+    // intervals above so a test can fire one without counting it as a poll.
+    const after = typeof options.after === 'function'
+      ? options.after
+      : (typeof setTimeout === 'function' ? (ms, fn) => setTimeout(fn, ms) : null);
+    const clearAfter = typeof options.clearAfter === 'function'
+      ? options.clearAfter
+      : (typeof clearTimeout === 'function' ? (id) => clearTimeout(id) : () => {});
     let timerHandle = null;
     let pollHandle = null;
     let stream = null;
     let canonicalSeen = null;
     let relayGeneration = 1;
     let generationAdopted = false;
+    // #3899 (W8-1a): the clocks this window has POSTed that the relay has not
+    // answered yet. An authoritative echo older than the newest of them is a
+    // delayed copy of a change this window already superseded.
+    const pendingPublishes = [];
+    // #3899 (W8-1b): when this window last adopted a tuple from the peer channel.
+    let peerAdoptedAt = null;
+    // #3926 (W8-2): until the first relay read settles this window shows its
+    // own first scene, and nothing it publishes may reach the audience.
+    let relaySettled = false;
+    let relayUnanswered = false;
+    let firstReadHandle = null;
+    let statusNode = null;
+    const publishControls = [];
     const channel = openChannel(options);
 
     const root = el(doc, 'div', 'tanglelens-stage tanglelens-stage-' + mode);
@@ -1341,11 +1371,22 @@
     }
     render();
     if (channel && typeof channel.addEventListener === 'function') {
-      channel.addEventListener('message', (event) => applyRemote(event && event.data));
+      channel.addEventListener('message', (event) => {
+        if (applyRemote(event && event.data)) peerAdoptedAt = nowMs();
+      });
     }
+    // No relay: nothing to wait for, the controls are live at once (#3926).
+    if (!relayFetch) relaySettled = true;
+    paintControls();
     // The box stays empty until the first relay read ends. Before that this window
-    // shows its own first scene, and pushing it would move the audience there.
-    const ready = pull().then(() => { if (answerInput && !answerInput.value) fillAnswer(); });
+    // shows its own first scene, and pushing it would move the audience there; the
+    // same read gates every publishing control (#3926, W8-2) and is bounded, so a
+    // relay that never answers leaves a usable local deck that says so.
+    const ready = firstRead().then(() => {
+      relaySettled = true;
+      paintControls();
+      if (answerInput && !answerInput.value) fillAnswer();
+    });
     watchRelay();
 
     /**
@@ -1367,6 +1408,9 @@
       bar.appendChild(actionButton(owner, 'tanglelens-qr-hidden', 'QR Hidden', () => setQrMode('hidden')));
       bar.appendChild(actionButton(owner, 'tanglelens-qr-corner', 'QR Corner', () => setQrMode('corner')));
       bar.appendChild(actionButton(owner, 'tanglelens-qr-bumper', 'QR Bumper', () => setQrMode('bumper')));
+      statusNode = el(owner, 'p', 'tanglelens-deck-status', '');
+      statusNode.setAttribute('role', 'status');
+      bar.appendChild(statusNode);
       deck.appendChild(bar);
       thumbsNode = el(owner, 'div', 'tanglelens-thumbs');
       deck.appendChild(thumbsNode);
@@ -1401,7 +1445,39 @@
       const node = el(owner, 'button', className, label);
       node.type = 'button';
       node.addEventListener('click', onClick);
+      // Every button but the audience-window launcher publishes the stage.
+      if (className !== 'tanglelens-launch') publishControls.push(node);
       return node;
+    }
+
+    /**
+     * A publishing control is disabled until the first relay read settles (#3926).
+     * @param {HTMLElement} node
+     * @returns {void}
+     */
+    function gateControl(node) {
+      node.disabled = !relaySettled;
+      node.setAttribute('aria-disabled', relaySettled ? 'false' : 'true');
+    }
+
+    /**
+     * Paint the settle state onto the deck: the controls and the bar's status line.
+     * @returns {void}
+     */
+    function paintControls() {
+      publishControls.forEach(gateControl);
+      if (thumbsNode) Array.prototype.forEach.call(thumbsNode.querySelectorAll ? thumbsNode.querySelectorAll('.tanglelens-thumb') : [], gateControl);
+      paintStatus();
+    }
+
+    /**
+     * @returns {void}
+     */
+    function paintStatus() {
+      if (!statusNode) return;
+      if (!relaySettled) statusNode.textContent = 'Syncing with the stage…';
+      else if (relayUnanswered) statusNode.textContent = 'Stage relay not answering — changes may not reach the audience';
+      else statusNode.textContent = '';
     }
 
     /**
@@ -1497,6 +1573,7 @@
         thumb.setAttribute('data-index', String(index));
         if (index === clampIndex(model.sceneIndex)) thumb.classList.add('is-active');
         thumb.addEventListener('click', () => go(index));
+        gateControl(thumb);
         thumbsNode.appendChild(thumb);
       });
     }
@@ -1754,6 +1831,9 @@
      * @returns {{epoch: number, revision: number, lamport: number, writerId: string}|null}
      */
     function followingClock() {
+      // #3926 (W8-2): before the first relay read settles there is no next tuple:
+      // every control and a direct publish() are no-ops, and the model stays put.
+      if (!relaySettled) return null;
       const next = steppedClock(model.epoch, model.revision, model.lamport);
       if (!next || clockWouldStick(next)) return null;
       return { epoch: next.epoch, revision: next.revision, lamport: next.lamport, writerId: model.writerId };
@@ -1776,6 +1856,8 @@
       };
       const state = announce();
       render();
+      // #3899 (W8-1a): remembered until the relay answers this POST.
+      pendingPublishes.push({ epoch: clock.epoch, revision: clock.revision });
       postRelay(state);
       return true;
     }
@@ -1825,6 +1907,11 @@
     function postRelay(state) {
       if (!relayFetch) return Promise.resolve();
       const generation = relayGeneration;
+      // The POST has settled (ack, non-ok or error): this clock is pending no more.
+      const settled = () => {
+        const at = pendingPublishes.findIndex((p) => p.epoch === state.epoch && p.revision === state.revision);
+        if (at !== -1) pendingPublishes.splice(at, 1);
+      };
       const headers = { 'content-type': 'application/json', accept: 'application/json' };
       const token = csrfToken(doc);
       if (token) headers['X-CSRF-Token'] = token;
@@ -1836,8 +1923,9 @@
         if (!res || !res.ok || typeof res.json !== 'function') return null;
         return res.json();
       }).then((body) => {
+        settled();
         if (readCanonical(body, generation, false)) announce();
-      }).catch(() => undefined);
+      }).catch(() => { settled(); });
     }
 
     /**
@@ -1972,6 +2060,47 @@
      * @param {boolean} [trustedFirst] - This body is the generation's trusted relay read, not a POST ack.
      * @returns {boolean} Whether the model changed.
      */
+    /**
+     * #3899 (W8-1a): the newest revision this window has POSTed in `epoch` and
+     * not yet heard back about, or null when nothing is pending there.
+     * @param {number} epoch
+     * @returns {number|null}
+     */
+    function newestPendingRevision(epoch) {
+      let newest = null;
+      pendingPublishes.forEach((p) => {
+        if (p.epoch === epoch && (newest === null || p.revision > newest)) newest = p.revision;
+      });
+      return newest;
+    }
+
+    /**
+     * #3899 (W8-1a): an authoritative snapshot in the same epoch, from this
+     * window's own writer, older than the newest clock still in flight: the
+     * relay's delayed copy of a change this window has already superseded.
+     * @param {{epoch: number, revision: number, writerId: string}} clock
+     * @returns {boolean}
+     */
+    function delayedOwnEcho(clock) {
+      if (clock.writerId !== model.writerId) return false;
+      const newest = newestPendingRevision(clock.epoch);
+      return newest !== null && clock.revision < newest;
+    }
+
+    /**
+     * #3899 (W8-1b): within RELAY_SETTLE_MS of adopting a tuple from the peer
+     * channel, an older authoritative snapshot in the same epoch from the same
+     * writer is the relay still catching up; after that window authority wins.
+     * @param {{epoch: number, revision: number, writerId: string}} clock
+     * @returns {boolean}
+     */
+    function withinPeerSettle(clock) {
+      if (peerAdoptedAt == null) return false;
+      if (clock.epoch !== model.applied.epoch || clock.writerId !== model.applied.writerId) return false;
+      if (clock.revision >= model.applied.revision) return false;
+      return nowMs() - peerAdoptedAt < RELAY_SETTLE_MS;
+    }
+
     function applyRemote(state, force, trustedFirst) {
       if (!state || typeof state !== 'object') return false;
       const clock = clockOf(state);
@@ -1979,6 +2108,8 @@
       if (force && clock.epochOmitted && model.applied.epoch > 0) clock.epoch = model.applied.epoch;
       if (clockWouldStick(clock)) return false;
       if (force && canonicalEpochClosed(clock, trustedFirst)) return false;
+      if (force && delayedOwnEcho(clock)) return false;
+      if (force && withinPeerSettle(clock)) return false;
       if (force && canonicalOlder(clock)) return false;
       if (!force && clock.epoch > model.applied.epoch + 1) return false;
       if (!force && !newer(clock, model.applied)) return false;
@@ -2000,6 +2131,8 @@
       if (force) {
         canonicalSeen = { epoch: clock.epoch, revision: clock.revision };
         if (trustedFirst === true) generationAdopted = true;
+        // A trusted read that adopts the relay ends the "not answering" state (#3926).
+        if (trustedFirst === true && relayUnanswered) { relayUnanswered = false; paintStatus(); }
       }
       if (Array.isArray(state.scenes) && state.scenes.length) {
         const previous = model.scenes;
@@ -2038,13 +2171,41 @@
     /**
      * @returns {Promise<void>}
      */
-    function pull() {
+    /**
+     * The first relay read, bounded (#3926, W8-2): after FIRST_READ_TIMEOUT_MS the
+     * request is aborted where the host allows and the read settles as a failure,
+     * so the deck becomes usable as this window's own and says so. Only the first
+     * read is bounded; the polls and the stream after it are not.
+     * @returns {Promise<void>}
+     */
+    function firstRead() {
+      if (!relayFetch) return Promise.resolve();
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      let giveUp = null;
+      const bound = new Promise((resolve) => { giveUp = resolve; });
+      // Without a one-shot timer (a host with no setTimeout) the first read is simply not bounded.
+      firstReadHandle = after ? after(FIRST_READ_TIMEOUT_MS, () => {
+        firstReadHandle = null;
+        relayUnanswered = true;
+        if (controller) { try { controller.abort(); } catch (err) { /* already settled */ } }
+        giveUp();
+      }) : null;
+      const read = pull(controller ? controller.signal : null).then(() => {
+        if (firstReadHandle != null) { clearAfter(firstReadHandle); firstReadHandle = null; }
+      });
+      return Promise.race([read, bound]);
+    }
+
+    /**
+     * @param {AbortSignal|null} [signal] - Bounds the first read only.
+     * @returns {Promise<void>}
+     */
+    function pull(signal) {
       if (!relayFetch) return Promise.resolve();
       const generation = relayGeneration;
-      return Promise.resolve().then(() => relayFetch(RELAY_URL, {
-        method: 'GET',
-        headers: { accept: 'application/json' }
-      })).then((res) => {
+      const init = { method: 'GET', headers: { accept: 'application/json' } };
+      if (signal) init.signal = signal;
+      return Promise.resolve().then(() => relayFetch(RELAY_URL, init)).then((res) => {
         if (!res || !res.ok || typeof res.json !== 'function') return null;
         return res.json();
       }).then((body) => {
@@ -2102,6 +2263,7 @@
       destroy() {
         if (timerHandle != null) cancel(timerHandle);
         if (pollHandle != null) cancel(pollHandle);
+        if (firstReadHandle != null) clearAfter(firstReadHandle);
         if (stream && typeof stream.close === 'function') stream.close();
         if (channel && typeof channel.close === 'function') channel.close();
       }
