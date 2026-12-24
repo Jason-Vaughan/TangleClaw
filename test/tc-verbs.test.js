@@ -28,6 +28,7 @@ setLevel('error');
 const store = require('../lib/store');
 const tmux = require('../lib/tmux');
 const { createServer } = require('../server');
+const { baseDir } = require('../lib/tangleclaw-home');
 const {
   VERB_ROSTER,
   renderUsage,
@@ -59,7 +60,7 @@ const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
  */
 function runTc(args, env) {
   return new Promise((resolve) => {
-    execFile(TC_BIN, args, { env, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(TC_BIN, args, { env: { TANGLECLAW_HOME: baseDir(), ...env }, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });
   });
@@ -2355,6 +2356,15 @@ describe('tc verb surface against a live server (ambient-awareness Chunk 03)', (
       assert.equal(newest.verb, 'message.send');
     });
 
+    it('starting tc refreshes its staged copy under TANGLECLAW_HOME, never under the home folder (#3967)', async () => {
+      const home = fs.mkdtempSync(path.join(tmpDir, 'home-'));
+      const base = fs.mkdtempSync(path.join(tmpDir, 'base-'));
+      const res = await runTc(['--help'], { PATH: process.env.PATH, HOME: home, TANGLECLAW_HOME: base });
+      assert.equal(res.code, 0, res.stderr);
+      assert.ok(fs.existsSync(path.join(base, 'tc-cli-staged', 'bin', 'tc')), 'staged where the environment says TangleClaw lives');
+      assert.deepEqual(fs.readdirSync(home), [], 'and nothing went to the home folder');
+    });
+
     it('the usage text lists the whole roster — requested help is an answer, on stdout with exit 0', async () => {
       const res = await runTc(['--help'], paneEnv);
       assert.equal(res.code, 0);
@@ -2769,6 +2779,17 @@ describe('scripts/stage-tc-cli.js', () => {
     assert.equal(fs.existsSync(path.join(stagedDir, 'lib', 'new-file.js')), true);
   });
 
+  it('stages under TangleClaw\'s base directory when no target is given (#3967)', () => {
+    const own = baseDir();
+    assert.equal(stageTcCli.defaultStagedDir(), path.join(own, 'tc-cli-staged'));
+    process.env.TANGLECLAW_HOME = tmpDir;
+    try {
+      assert.equal(stageTcCli.defaultStagedDir(), path.join(tmpDir, 'tc-cli-staged'), 'asked for on every call, so a scratch server stages into its own');
+    } finally {
+      process.env.TANGLECLAW_HOME = own;
+    }
+  });
+
   it('force restages even when nothing changed', () => {
     stageTcCli.stageTcCli({ repoRoot, stagedDir });
     const result = stageTcCli.stageTcCli({ repoRoot, stagedDir, force: true });
@@ -2859,6 +2880,17 @@ describe('_autoStageBestEffort (#3347 R2)', () => {
     assert.equal(result.ran, false);
     assert.equal(result.reason, 'is-staged-copy');
     assert.equal(calls.length, 0, 'stageTcCli must never be called from the staged copy\'s own lib/');
+  });
+
+  it('knows the staged copy by the base directory in force, not by the account\'s home (#3967)', () => {
+    const calls = [];
+    const result = _autoStageBestEffort({
+      mainFilename: '/some/path/bin/tc',
+      ownDir: path.join(baseDir(), 'tc-cli-staged', 'lib'),
+      stageTcCli: (opts) => calls.push(opts)
+    });
+    assert.equal(result.reason, 'is-staged-copy');
+    assert.equal(calls.length, 0);
   });
 
   it('calls stageTcCli with repoRoot resolved from ownDir, when running as the real CLI from a live checkout', () => {

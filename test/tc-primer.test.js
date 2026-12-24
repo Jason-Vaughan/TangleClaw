@@ -8,8 +8,10 @@
  * fails a test rather than leaving a role's primer silently stale.
  */
 
-const { describe, it } = require('node:test');
+const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { VERB_ROSTER } = require('../lib/tc-verbs');
@@ -21,6 +23,14 @@ const {
 const ROOT = path.join(__dirname, '..');
 const TC_BIN = path.join(ROOT, 'bin', 'tc');
 const VERB_IDS = new Set(VERB_ROSTER.map((v) => v.id));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-primer-home-'));
+after(() => fs.rmSync(home, { recursive: true, force: true }));
+/**
+ * "No environment" below: not one TangleClaw variable, and no `PATH`. Only an
+ * empty home folder, because starting `tc` refreshes its staged copy there, and
+ * without one Node finds the home of whoever runs the suite (#3967).
+ */
+const BARE_ENV = { HOME: home };
 
 describe('buildOperatingPrimer — role parity against the live VERB_ROSTER', () => {
   for (const role of Object.keys(ROLE_VERB_IDS)) {
@@ -196,12 +206,13 @@ describe('the sandbox note matches bin/tc\'s own real error text', () => {
 describe('tc help --json', () => {
   /** Run `tc help --json` with no environment, same as `tc --help` needs none. */
   function run() {
-    return spawnSync(process.execPath, [TC_BIN, 'help', '--json'], { env: {}, encoding: 'utf8' });
+    return spawnSync(process.execPath, [TC_BIN, 'help', '--json'], { env: BARE_ENV, encoding: 'utf8' });
   }
 
   it('answers 0 with no TangleClaw environment at all', () => {
     const r = run();
     assert.equal(r.status, 0, `tc help --json exited ${r.status}: ${r.stderr}`);
+    assert.ok(fs.existsSync(path.join(home, '.tangleclaw', 'tc-cli-staged', 'bin', 'tc')), 'an install that sets no TANGLECLAW_HOME stages where it always did');
   });
 
   it('is valid JSON listing every VERB_ROSTER entry by id, usage and summary', () => {
@@ -226,7 +237,7 @@ describe('tc help --json', () => {
   });
 
   it('refuses a malformed call without touching the network', () => {
-    const r = spawnSync(process.execPath, [TC_BIN, 'help', '--not-json'], { env: {}, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [TC_BIN, 'help', '--not-json'], { env: BARE_ENV, encoding: 'utf8' });
     assert.equal(r.status, 1);
   });
 });
@@ -234,8 +245,8 @@ describe('tc help --json', () => {
 describe('tc --help --json / -h --json -- the same manifest form, named explicitly by Architect Ruling A2070 (PRR-B I-Gate Round 2)', () => {
   for (const flag of ['--help', '-h']) {
     it(`tc ${flag} --json answers the exact same JSON tc help --json does, with no environment`, () => {
-      const viaHelp = spawnSync(process.execPath, [TC_BIN, 'help', '--json'], { env: {}, encoding: 'utf8' });
-      const viaFlag = spawnSync(process.execPath, [TC_BIN, flag, '--json'], { env: {}, encoding: 'utf8' });
+      const viaHelp = spawnSync(process.execPath, [TC_BIN, 'help', '--json'], { env: BARE_ENV, encoding: 'utf8' });
+      const viaFlag = spawnSync(process.execPath, [TC_BIN, flag, '--json'], { env: BARE_ENV, encoding: 'utf8' });
       assert.equal(viaFlag.status, 0, `tc ${flag} --json exited ${viaFlag.status}: ${viaFlag.stderr}`);
       assert.equal(viaFlag.stdout, viaHelp.stdout, `tc ${flag} --json must answer identically to tc help --json`);
       // Parses as JSON, not the prose tc --help alone prints.
@@ -244,7 +255,7 @@ describe('tc --help --json / -h --json -- the same manifest form, named explicit
   }
 
   it('bare tc --help / -h (no --json) still answers the prose roster, unchanged', () => {
-    const r = spawnSync(process.execPath, [TC_BIN, '--help'], { env: {}, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [TC_BIN, '--help'], { env: BARE_ENV, encoding: 'utf8' });
     assert.equal(r.status, 0);
     assert.throws(() => JSON.parse(r.stdout), 'the prose roster is not valid JSON');
     assert.match(r.stdout, /^usage: tc <verb>/);
@@ -253,7 +264,7 @@ describe('tc --help --json / -h --json -- the same manifest form, named explicit
 
 describe('family help -- tc <verb> --help', () => {
   it('answers with that verb\'s own usage and summary, needing no environment', () => {
-    const r = spawnSync(process.execPath, [TC_BIN, 'message', '--help'], { env: {}, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [TC_BIN, 'message', '--help'], { env: BARE_ENV, encoding: 'utf8' });
     assert.equal(r.status, 0, `tc message --help exited ${r.status}: ${r.stderr}`);
     const entry = VERB_ROSTER.find((v) => v.id === 'message');
     assert.ok(r.stdout.includes(entry.usage));
@@ -261,7 +272,7 @@ describe('family help -- tc <verb> --help', () => {
   });
 
   it('works the same way for -h', () => {
-    const r = spawnSync(process.execPath, [TC_BIN, 'workload', '-h'], { env: {}, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [TC_BIN, 'workload', '-h'], { env: BARE_ENV, encoding: 'utf8' });
     assert.equal(r.status, 0);
     const entry = VERB_ROSTER.find((v) => v.id === 'workload');
     assert.ok(r.stdout.includes(entry.usage));
@@ -269,7 +280,7 @@ describe('family help -- tc <verb> --help', () => {
 
   it('every VERB_ROSTER verb answers its own family help the same way', () => {
     for (const entry of VERB_ROSTER) {
-      const r = spawnSync(process.execPath, [TC_BIN, entry.id, '--help'], { env: {}, encoding: 'utf8' });
+      const r = spawnSync(process.execPath, [TC_BIN, entry.id, '--help'], { env: BARE_ENV, encoding: 'utf8' });
       assert.equal(r.status, 0, `tc ${entry.id} --help exited ${r.status}: ${r.stderr}`);
       assert.ok(r.stdout.includes(entry.summary), `tc ${entry.id} --help is missing its own summary`);
     }
