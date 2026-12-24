@@ -6760,20 +6760,15 @@ p.v6-history-secret {
 /* #3877: on a desktop the docked chat header's room never depends on which
    chat is shown, so the sidebar under the bar stays put when a fleet chat
    gives way to a member chat (or back), and while the first chat loads.
-   Three rules make that true from 761px up (the 761-1180px tier above
-   already orders the bar this way for the Galaxy Fold; it is restated here
-   because it now holds at every desktop width):
+   From 761px up (the 761-1180px tier above already orders the bar this way
+   for the Galaxy Fold; it is restated here because it now holds at every
+   desktop width, and that tier's own identity/actions layout is left to it):
    1. `order`: the dashboard's own pills ride row 1 beside the brand, and
       the header comes last on a row of its own (`flex: 1 1 100%`), so the
       header's content width never decides where the pills break (at 1440
       a fleet header pushed them onto a third row, 30px a member header
       did not have).
-   2. The header is one row tall: the identity, and any telemetry chips,
-      start from a zero flex basis and shrink with an ellipsis instead of
-      wrapping the actions onto a second row (at 1280 a fleet header was
-      94px against a member header's 44px). The actions keep their natural
-      width; only where they alone exceed the row does the header grow.
-   3. The empty stand-in drawn while a chat loads (`.is-held`,
+   2. The empty stand-in drawn while a chat loads (`.is-held`,
       `heldChatHeaderMarkup` in v6-shell.js) shares the real header's floor,
       the project's 44px control height (`.btn-small`), so the first chat
       after a page load, which has no measurement to copy, still reserves
@@ -6796,15 +6791,28 @@ p.v6-history-secret {
     box-sizing: border-box;
     min-height: var(--v6-docked-chat-header-min);
   }
-  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity,
-  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-telemetry-header {
-    flex: 1 1 0;
+}
+/* #3877, above the Fold tier: the header keeps to one row whenever its
+   action buttons fit the row. The identity asks for 200px and then grows
+   into what the actions leave, shrinking its text with an ellipsis rather
+   than wrapping the actions onto a second row (at 1280 a fleet header was
+   94px against a member header's 44px); telemetry chips keep their own
+   width. The actions can still shrink (`flex: 0 1 auto`), so a set wider
+   than the row (a hold-release confirmation, a long rename) wraps inside
+   itself and grows the header instead of running off the right edge --
+   the header is taller then, never clipped. */
+@media (min-width: 1181px) {
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity {
+    flex: 1 1 200px;
     min-width: 0;
     flex-wrap: nowrap;
     overflow: hidden;
   }
-  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity {
-    flex-grow: 3;
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-telemetry-header {
+    flex: 0 1 auto;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow: hidden;
   }
   body.v6-shell-active .dash-bar > .v6-chat-header .v6-chat-talking-to {
     flex: 0 1 auto;
@@ -6814,7 +6822,7 @@ p.v6-history-secret {
     text-overflow: ellipsis;
   }
   body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     margin-left: auto;
   }
 }

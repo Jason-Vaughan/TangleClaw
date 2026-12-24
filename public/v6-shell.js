@@ -13348,6 +13348,12 @@
     let wizardFleetSpecExport = null;
     let attestation = options.attestation || null;
     let detail = options.detail || null;
+    // #3877: whether this shell is still waiting for its first detail. A
+    // chat route's first render, before the projects have loaded and the
+    // route has resolved, reserves the chat header's row; once anything has
+    // been set -- a loading view, a conversation, or null for a route that
+    // resolved to no project -- null means "nothing to show", not "pending".
+    let detailPending = !options.detail;
     // #3629 PR 2 (Architect Gate 0 A-V6811-G0-W2-A): Overview's read-only
     // Fleet lifecycle audit section. Owned entirely here rather than by
     // `createLiveController` -- a plain operator-only GET with no mutation
@@ -13379,7 +13385,11 @@
     // #3133: drag-resizable width, independent of collapse (which still wins
     // when both apply — see applySidebarWidthStyle).
     // #3834: the chat header's last measured room in the top bar (rememberChatHeaderBox).
-    let chatHeaderBox = prefs.get('tc_v6_chat_header_box', null, (v) => Boolean(v) && isFiniteNumber(v.at) && isFiniteNumber(v.height) && isFiniteNumber(v.width));
+    // #3877: `_v2`. The key before it may hold a two-row desktop measurement
+    // (94px at 1280) taken before the header was held to one row; copying
+    // it once more would move the sidebar on the first chat after an
+    // upgrade, so that key is left unread and the new one starts empty.
+    let chatHeaderBox = prefs.get('tc_v6_chat_header_box_v2', null, (v) => Boolean(v) && isFiniteNumber(v.at) && isFiniteNumber(v.height) && isFiniteNumber(v.width));
     let sidebarWidth = clampSidebarWidth(prefs.get('tc_v6_sidebar_width', V6_SIDEBAR_DEFAULT_WIDTH, isFiniteNumber));
     let collapsedNodes = new Set(prefs.get('tc_v6_collapsed_nodes', [], isStringArray));
     // #3414 Part 2: the same cached snapshot seeds projectRows too, built
@@ -17255,7 +17265,7 @@
       const box = { at, height, width: Number(header.offsetWidth) || 0 };
       if (chatHeaderBox && chatHeaderBox.at === box.at && chatHeaderBox.height === box.height && chatHeaderBox.width === box.width) return;
       chatHeaderBox = box;
-      prefs.set('tc_v6_chat_header_box', box);
+      prefs.set('tc_v6_chat_header_box_v2', box);
     }
 
     /** The route views whose detail pane is a chat, and so docks a header in the top bar. */
@@ -17269,8 +17279,10 @@
      * chat no longer shown.
      *
      * #3877: drawn for every chat that is not yet on screen -- the loading
-     * view, and the first render of a chat route before anything has
-     * loaded -- not only once a header has been measured at this width.
+     * view, and a chat route's first render while the shell still waits for
+     * its first detail -- not only once a header has been measured at this
+     * width. A route that resolved to no project (`setDetail(null)` after
+     * the projects loaded) holds nothing: there is no header on its way.
      * The last header's measured size is copied when it was taken at this
      * width (a narrow window wraps the header, so its height is content-
      * dependent there); otherwise the stand-in carries no size of its own
@@ -17278,12 +17290,12 @@
      * the row every docked header is on a desktop) reserves the row. That
      * is what keeps the very first chat after a page load, which has no
      * measurement to copy, from pushing the sidebar down as it docks.
-     * @returns {string} HTML, '' unless a chat is loading.
+     * @returns {string} HTML, '' unless a chat is loading or the first detail is still pending on a chat route.
      */
     function heldChatHeaderMarkup() {
       // Settings has a loading view too, and no chat header to wait for.
       if (!currentRoute || currentRoute.view === 'settings') return '';
-      const loadingChat = detail ? detail.kind === 'loading' : CHAT_HEADER_VIEWS.has(currentRoute.view);
+      const loadingChat = detail ? detail.kind === 'loading' : (detailPending && CHAT_HEADER_VIEWS.has(currentRoute.view));
       if (!loadingChat) return '';
       const measured = chatHeaderBox && win && chatHeaderBox.at === win.innerWidth ? chatHeaderBox : null;
       const size = measured ? ` style="height:${measured.height}px;width:${measured.width}px"` : '';
@@ -17948,6 +17960,7 @@
           nextDetail = Object.assign({}, nextDetail, { view: Object.assign({}, nextDetail.view, { chat: Object.assign({}, nextDetail.view.chat, { unfurls: detail.view.chat.unfurls }) }) });
         }
         detail = nextDetail || null;
+        detailPending = false;
         // #3066: an open history panel follows the chat to another member (or
         // this one renamed); a reload of the same chat, which passes through a
         // loading view, keeps the list and any snapshot open.
