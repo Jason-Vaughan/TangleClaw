@@ -337,6 +337,7 @@ files = [
   "test/uploads.test.js",
   "test/upstream-drift-workflow.test.js",
   "test/upstream-observer.test.js",
+  "test/usage-scan-child.test.js",
   "test/v6-a3-operating-profiles.test.js",
   "test/v6-b1-shell-01.test.js",
   "test/v6-b1-shell-02.test.js",
@@ -444,7 +445,7 @@ medusa = ["test/medusa*"]
 control = ["test/check*", "test/control*", "test/interactive*", "test/merge-queue*"]
 launch = ["test/chunk*", "test/ecosystem*", "test/feature-index*", "test/handoff*", "test/launch*", "test/launchagent*", "test/managed*", "test/provenance*", "test/recovery*", "test/session-reentry*", "test/startup*"]
 session-rules = ["test/rule*", "test/session-rules*", "test/team*"]
-sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/jsonl*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/workload*", "test/workspace*"]
+sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/jsonl*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/usage*", "test/workload*", "test/workspace*"]
 auth = ["test/auth-gate*", "test/auth-identity*", "test/auth-session*", "test/auth-status*", "test/bind-policy*", "test/gate*", "test/ingress*", "test/open-install*", "test/password*", "test/secret*", "test/service*", "test/setup-credential*", "test/ssh*"]
 setup = ["test/caddy*", "test/path*", "test/pidfile*", "test/remote-ca*", "test/scratch*", "test/setup-engine*", "test/setup-wizard*", "test/tailscale*"]
 projects = ["test/git-hooks*", "test/plan*", "test/project*", "test/projects*", "test/stranded*"]
@@ -1090,6 +1091,7 @@ files = [
   "test/update-applier-managed-carrier.test.js",
   "test/update-checker.test.js",
   "test/update-release-link.test.js",
+  "test/usage-windows-serving.test.js",
   "test/usage-windows.test.js",
   "test/v5670-car67a-control-roadmap-merge-gate.test.js",
   "test/v6-browser-shell-and-conversation-e2e.test.js",

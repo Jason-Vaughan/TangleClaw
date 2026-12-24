@@ -175,6 +175,7 @@ const checkWatch = require('./lib/check-watch');
 // #2885 (#2838 Slice 3): one daemon instance for this process, same factory-
 // instantiated-once-at-require pattern as activityObserver above.
 const lifecycleHandoffDaemon = require('./lib/lifecycle-handoff-daemon').createLifecycleHandoffDaemon();
+const usageWindows = require('./lib/usage-windows');
 const authIdentity = require('./lib/auth-identity');
 const authSession = require('./lib/auth-session');
 const authGate = require('./lib/auth-gate');
@@ -14789,6 +14790,9 @@ if (require.main === module) {
     // reconcile-startup/takeover calls, mounted above in lib/routes/
     // sessions.js, drive everything past that.
     lifecycleHandoffDaemon.start();
+    // Read the usage windows from now on (#4044), so that the first dashboard
+    // finds them. The transcript logs are read in a process of their own.
+    usageWindows.startUsageWarmer();
     // Arm the scheduled scorecard-cache refresh (#2883). Opt-in and inert
     // by default (scheduleScorecardRefresh's own contract): no config field
     // exists for this yet (lib/store.js is out of this car's envelope), so
@@ -14885,6 +14889,7 @@ if (require.main === module) {
     coordinatorRotation.stopRefreshMonitor();
     checkWatch.stop();
     lifecycleHandoffDaemon.stop();
+    usageWindows.stopUsageWarmer();
     if (scorecardRefreshTimer) clearInterval(scorecardRefreshTimer);
     // Each startupControl adapter's reaper timer (#1825): the timers are unref'd,
     // so this is bookkeeping symmetry with `start`, not what lets the process exit.

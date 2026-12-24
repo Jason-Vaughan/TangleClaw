@@ -1712,8 +1712,9 @@ async function renderUsagePanel() {
   const nothingParsed = providers.every((provider) => Object.keys(data.byProviderModel[provider]).length === 0);
   let html = '';
   if (nothingParsed) {
-    html = '<div class="usage-empty">No usage parsed from any local transcript log.</div>';
+    html = `<div class="usage-empty">${data.complete === false ? 'The local transcript logs are still being read. Open this again in a moment.' : 'No usage parsed from any local transcript log.'}</div>`;
   } else {
+    if (data.complete === false) html = '<div class="usage-empty">The local transcript logs are still being read. These are the totals so far. Open this again in a moment.</div>';
     for (const provider of providers) {
       html += `<div class="usage-provider-name">${esc(provider)}</div>`;
       for (const [model, windows] of Object.entries(data.byProviderModel[provider])) {

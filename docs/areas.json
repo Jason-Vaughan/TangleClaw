@@ -184,6 +184,7 @@
         "lib/jsonl-ends.js",
         "lib/folder-trust.js",
         "lib/usage-windows.js",
+        "lib/usage-scan-child.js",
         "lib/model-switch.js"
       ]
     },
