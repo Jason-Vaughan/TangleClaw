@@ -19,6 +19,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { createSprintWaveRouter } = require('../lib/routes/sprint-wave-routes');
+const roadmapFeed = require('../lib/roadmap-feed');
 
 /** @returns {{res: object, status: () => (number|null), json: () => (*|null)}} */
 function fakeRes() {
@@ -787,15 +788,63 @@ describe('sprint-wave-routes: #3835 — shipped releases and live issues come on
     assert.equal(row({ snapshot }, 'v6.8.10-train-2').pill.code, 'closed', 'a completed row is not reopened by a feed that may be another repo\'s');
   });
 
-  it('a malformed repo never waits on a cold feed it could not use', async () => {
+  it('a malformed repo never waits on a cold feed it could not use', async (t) => {
+    // #3882 (PRR-A W1 on PR #3851, Arc A6): `coldFeedTimeoutMs` stays at
+    // 60000 on purpose. The feed never settles, so a request that reaches
+    // `awaitWarm` can come back only once that whole budget has run out;
+    // answering well inside it is therefore proof that the guard skipped the
+    // feed for a repo no feed could match, not that a short budget happened
+    // to expire. The timer is mocked and never advanced (a real wait is what
+    // the soak-duration ratchet keeps out of this tier): a request that does
+    // reach `awaitWarm` parks on the mocked timer, and the status assertion
+    // below fails at once, naming the cause, instead of the test passing (as
+    // before #3882) or failing a minute later.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const router = createSprintWaveRouter({
       getSprintData: async () => emptySprintData,
       getRoadmapData: async () => ({ data: roadmapData, repo: 'not a slug', source: 'x' }),
       getRoadmapFeed: () => new Promise(() => { /* never settles */ }),
       coldFeedTimeoutMs: 60000
     });
-    const { res, status } = fakeRes();
-    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
-    assert.equal(status(), 200);
+    const { res, status, json } = fakeRes();
+    const started = Date.now();
+    const answered = router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    // One macrotask turn drains every microtask the handler's awaits need;
+    // only a timer could keep it waiting past this point.
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.equal(status(), 200, 'GET /api/sprint-waves is still waiting: a malformed repo reached awaitWarm and parked on the 60000ms cold-feed timer');
+    await answered;
+    const elapsedMs = Date.now() - started;
+    assert.ok(elapsedMs < 2000, `expected an answer well inside the 60000ms cold-feed budget, took ${elapsedMs}ms`);
+    const { dispatch, snapshot } = json();
+    assert.deepEqual(dispatch, {}, 'nothing was waited for, so nothing from the feed is on the board');
+    assert.deepEqual(snapshot.releases.shipped, [], 'no checkout list and no feed: nothing has shipped');
+  });
+
+  it('a malformed repo paired with an UNNAMED feed (repo: null) takes 0 feed rows and 0 shipped versions, even from a warm feed (#3882)', async () => {
+    // Only the first guard protects this pairing. `_roadmapRepoIdentity`
+    // gives a malformed repo a null slug, and `normalizeRepoSlug(null)` is
+    // null too, so the second check ("the feed's repo is not this
+    // roadmap's") would read null === null and let the feed through. The
+    // cache is warm here (the eager warm-up resolved before the request), so
+    // a loosened first guard would land the unnamed feed's rows and release
+    // tags on this board; and with no checkout list configured, every
+    // shipped version could only have come from the feed.
+    const unnamed = { ...feedDoc, repo: null };
+    for (const repo of ['not a slug', 'tangleclaw', 'a/b/c', 'https://github.com/jason-vaughan/tangleclaw', 'jason-vaughan/..', '', 42]) {
+      const label = JSON.stringify(repo);
+      assert.equal(roadmapFeed.normalizeRepoSlug(repo), null, `${label} is malformed: the fixture tests the first guard, not the repo comparison`);
+      const { dispatch, snapshot } = await board(repo, { doc: unnamed, shipped: undefined });
+      assert.deepEqual(snapshot.releases.shipped, [], `${label}: 0 shipped versions`);
+      assert.equal(snapshot.releases.planned.length, 22, `${label}: every roadmap release is still planned`);
+      assert.deepEqual(dispatch, {}, `${label}: 0 feed rows in dispatch`);
+      assert.equal(snapshot.cars.filter((c) => String(c.id).startsWith('gh-')).length, 0, `${label}: 0 gh-<N> rows`);
+      assert.equal(row({ snapshot }, 'v6.9.0-train-1').pill.code, 'open', `${label}: issue 10 keeps its own state, not the feed's in-review`);
+    }
+    // The zeros are the guard's doing, not the fixture's: the same unnamed
+    // feed does reach a roadmap that names no repo at all (as before #3835).
+    const control = await board(null, { doc: unnamed, shipped: undefined });
+    assert.deepEqual(Object.keys(control.dispatch).sort(), ['gh-10', 'gh-11']);
+    assert.deepEqual(control.snapshot.releases.shipped, [], 'and still takes no release tags from a feed that names no repo');
   });
 });
