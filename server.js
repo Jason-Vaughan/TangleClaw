@@ -14048,6 +14048,22 @@ function warnUnbindablePortEnv(portInUse, env, logger) {
 }
 
 /**
+ * How long an idle connection stays open (#4041). It has to outlast the time a
+ * proxy in front of this server reuses one, which for Caddy is two minutes.
+ *
+ * Node's own five seconds do not, and that lost requests. If this server stands
+ * still while a request arrives on an idle connection, the idle timer fires
+ * first once the server goes on, and closes the connection with the request
+ * still unread in it. Caddy sends a lost GET again by itself. A lost POST it
+ * answers with a 502, for an action that never reached this server.
+ *
+ * `headersTimeout` and `requestTimeout`, which cut off a client that never
+ * finishes its request, stay at Node's values: they do not count while a
+ * connection is idle, so neither has to be longer than this.
+ */
+const IDLE_CONNECTION_TIMEOUT_MS = 5 * 60 * 1000;
+
+/**
  * Create and configure the HTTP/HTTPS server (does not start listening).
  * @param {object} [options]
  * @param {boolean} [options.httpsEnabled] - Use HTTPS
@@ -14080,6 +14096,7 @@ function createServer(options = {}) {
     }
     server = http.createServer(handleRequest);
   }
+  server.keepAliveTimeout = IDLE_CONNECTION_TIMEOUT_MS;
   server.on('upgrade', handleUpgrade);
   return server;
 }

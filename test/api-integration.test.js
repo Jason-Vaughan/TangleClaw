@@ -158,6 +158,13 @@ describe('Landing Page API Integration', () => {
     });
   });
 
+  describe('idle connections (#4041)', () => {
+    it('stay open for five minutes, and every answer says so', async () => {
+      const res = await request('/api/version');
+      assert.equal(res.headers['keep-alive'], 'timeout=300');
+    });
+  });
+
   describe('GET /api/config', () => {
     it('should return config with expected shape', async () => {
       const res = await request('/api/config');

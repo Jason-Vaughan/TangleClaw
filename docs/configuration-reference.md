@@ -364,6 +364,12 @@ actions are being added in parallel (#1415). The check is boot-time only: a
 port registered or fronted after boot is not re-checked until the next
 restart.
 
+> **If you put another proxy in front, or change Caddy's `keepalive`.** TangleClaw keeps an idle
+> connection open for 5 minutes, and Caddy reuses one for 2. Keep the proxy's time the shorter of the
+> two. A proxy that reuses connections for longer can send a request into one that TangleClaw is just
+> closing, and that request is lost. Caddy repeats a lost GET by itself, but answers a lost POST with
+> `502` (#4041).
+
 > **Reaching the dashboard from another device.** A gated caddy-mode install serves the machine's
 > own mDNS name (`<hostname>.local`) alongside `localhost`, so a phone or laptop on the same network
 > can reach it at `https://<hostname>.local:8443` and is asked for the password (#863). This is
