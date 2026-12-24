@@ -348,6 +348,7 @@
     "test/v6-b4-telemetry-header.test.js",
     "test/v6-c2-fleet-templates.test.js",
     "test/v6-c3-merge-queue.test.js",
+    "test/v6-codex-pane-turns.test.js",
     "test/v6-conversation-readability.test.js",
     "test/v6-convert-to-fleet.test.js",
     "test/v6-e1-doc-planes-context-compiler.test.js",
