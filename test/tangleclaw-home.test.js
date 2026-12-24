@@ -32,7 +32,8 @@ const SITES = [
   ['store (database)', 'require("./lib/store")._getBasePath()', ''],
   ['master state', 'require("./lib/master").masterHome()', 'master'],
   ['git template', 'require("./lib/git-template").templateDir()', 'git-template'],
-  ['ttyd attach script', 'require("./lib/ttyd-attach").attachScriptPath()', 'deploy/ttyd-attach.sh']
+  ['ttyd attach script', 'require("./lib/ttyd-attach").attachScriptPath()', 'deploy/ttyd-attach.sh'],
+  ['advisor root', 'require("./lib/v6/g4-external-advisor").DEFAULT_ADVISOR_ROOT', 'advisor']
 ];
 
 /**
