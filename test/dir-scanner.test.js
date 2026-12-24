@@ -1,6 +1,6 @@
 'use strict';
 
-const { test, describe, before, after } = require('node:test');
+const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -9,6 +9,7 @@ const { execFile, execFileSync } = require('node:child_process');
 
 const dirScanner = require('../lib/dir-scanner');
 const { _plainError } = require('../lib/dir-scanner-child');
+const { useLoopClock } = require('./_loop-clock');
 
 const HANG_CHILD = path.join(__dirname, '_dir-scanner-hang-child.js');
 const POOL_DEMO = path.join(__dirname, '_dir-scanner-pool-demo.js');
@@ -18,7 +19,8 @@ const POOL_DEMO = path.join(__dirname, '_dir-scanner-pool-demo.js');
 // budget has to cover booting a node process, which takes well over the 300 ms
 // the deadline tests use when the machine is busy. Those tests keep the short
 // deadline for the request meant to hang, and give their healthy requests this
-// one.
+// one. The scanner's own default of five seconds is not enough for it on a very
+// busy host, so no request to a real child relies on that default (#4043).
 const COLD_START_MS = 10000;
 
 let tmpRoot;
@@ -101,7 +103,7 @@ async function rejection(promise) {
 
 describe('lib/dir-scanner — the healthy round trip', () => {
   test('answers, and reuses ONE child across requests', async () => {
-    const scanner = dirScanner.createScanner();
+    const scanner = dirScanner.createScanner({ timeoutMs: COLD_START_MS });
     try {
       const first = await scanner.request('ping');
       const second = await scanner.request('ping');
@@ -151,7 +153,7 @@ describe('lib/dir-scanner — the healthy round trip', () => {
     fs.mkdirSync(path.join(dir, 'a-project'));
     fs.writeFileSync(path.join(dir, 'a-file.txt'), 'x');
 
-    const scanner = dirScanner.createScanner();
+    const scanner = dirScanner.createScanner({ timeoutMs: COLD_START_MS });
     try {
       const { unregistered, truncated } = await scanner.request(
         'listUnregistered', { dir, skipNames: [], budgetMs: 4000 }
@@ -172,7 +174,7 @@ describe('lib/dir-scanner — the healthy round trip', () => {
 
 describe('lib/dir-scanner — failures that are not hangs', () => {
   test('preserves the error code across the process boundary', async () => {
-    const scanner = dirScanner.createScanner();
+    const scanner = dirScanner.createScanner({ timeoutMs: COLD_START_MS });
     try {
       const err = await rejection(
         scanner.request('scanEntries',
@@ -188,7 +190,7 @@ describe('lib/dir-scanner — failures that are not hangs', () => {
   });
 
   test('refuses an unknown operation instead of hanging on it', async () => {
-    const scanner = dirScanner.createScanner();
+    const scanner = dirScanner.createScanner({ timeoutMs: COLD_START_MS });
     try {
       const err = await rejection(scanner.request('rmdir-everything'));
       assert.equal(err.code, 'ENOSYS');
@@ -200,7 +202,7 @@ describe('lib/dir-scanner — failures that are not hangs', () => {
   test('a child that cannot even start fails the request instead of hanging it', async () => {
     const scanner = dirScanner.createScanner({
       childPath: path.join(tmpRoot, 'no-such-child.js'),
-      timeoutMs: 4000
+      timeoutMs: COLD_START_MS
     });
     try {
       // A broken install is the realistic cause. The request must come back on
@@ -212,7 +214,7 @@ describe('lib/dir-scanner — failures that are not hangs', () => {
       const err = await rejection(scanner.request('ping'));
       assert.ok(err.tcAborted, 'a child that never started is not a timed-out path');
       assert.ok(!err.tcTimedOut);
-      assert.ok(Date.now() - started < 3000, 'should fail on exit, not on the deadline');
+      assert.ok(Date.now() - started < COLD_START_MS, 'should fail on exit, not on the deadline');
     } finally {
       await scanner.shutdown();
     }
@@ -330,7 +332,7 @@ describe('lib/dir-scanner — failures that are not hangs', () => {
   });
 
   test('a child that dies is replaced on the next request', async () => {
-    const scanner = dirScanner.createScanner({ childPath: HANG_CHILD });
+    const scanner = dirScanner.createScanner({ childPath: HANG_CHILD, timeoutMs: COLD_START_MS });
     try {
       const before = await scanner.request('ping');
       await rejection(scanner.request('crash'));
@@ -449,7 +451,7 @@ describe('lib/dir-scanner — the deadline kills, it does not merely give up', (
     // process rather than by inspecting handles.
     const script = `
       const s = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'dir-scanner'))});
-      s.request('ping').then(() => {});
+      s.request('ping', {}, { timeoutMs: ${COLD_START_MS} }).then(() => {});
     `;
     const exited = await new Promise((resolve) => {
       const child = execFile(process.execPath, ['-e', script], { timeout: 15000 },
@@ -460,7 +462,7 @@ describe('lib/dir-scanner — the deadline kills, it does not merely give up', (
   });
 
   test('shutdown kills the child and refuses further work', async () => {
-    const scanner = dirScanner.createScanner();
+    const scanner = dirScanner.createScanner({ timeoutMs: COLD_START_MS });
     await scanner.request('ping');
     const pid = scanner.childPid();
 
@@ -557,6 +559,10 @@ describe('lib/dir-scanner — a genuinely blocked REAL production child survives
 });
 
 describe('lib/dir-scanner — the failure backoff (#883 chunk 3)', () => {
+  // The deadlines and intervals here are a few hundred milliseconds or less, and
+  // no child is real, so nothing but the scanner's own timers has to be waited for.
+  beforeEach((t) => useLoopClock(t));
+
   /**
    * A fork stand-in whose children answer according to a script.
    *

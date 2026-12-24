@@ -25,8 +25,17 @@ const fsp = require('node:fs').promises;
 const { execFileSync } = require('node:child_process');
 const { initRepo } = require('./_temp-repo');
 const { canForceRefusal } = require('./_eacces');
+const { useLoopClock } = require('./_loop-clock');
 
+const git = require('../lib/git');
 const { HANDLERS, PROJECT_MARKERS } = require('../lib/dir-scanner-child');
+
+/**
+ * Budget for a walk or a git reading that is meant to finish. Far above what
+ * either needs, because those tests check what the answer is, not how fast the
+ * host is (#4043). Each `git` call still has its own cap in `lib/git.js`.
+ */
+const AMPLE_BUDGET_MS = 30000;
 
 let tmpRoot;
 
@@ -49,6 +58,51 @@ function scratch(name) {
   return p;
 }
 
+/**
+ * Let `git` be slow for the length of one test.
+ *
+ * `projectFacts` names no limit for its git reading, so it gets the four seconds
+ * of `lib/git.js`. On a busy host that cuts the reading short, and the answer is
+ * then "not established" instead of what these tests ask for. `git` still runs
+ * for real, and a limit the caller does name is kept.
+ *
+ * @param {import('node:test').TestContext} t - The test's context, which undoes
+ *   this when the test ends.
+ * @returns {void}
+ */
+function allowSlowGit(t) {
+  const getInfo = git.getInfo;
+  t.mock.method(git, 'getInfo', (dir, options) => getInfo(dir, { budgetMs: AMPLE_BUDGET_MS, ...options }));
+}
+
+/**
+ * Does the scanner child load the server's database, once `work` is done?
+ *
+ * Asked in a FRESH process, because the test runner loaded lib/store.js long
+ * before any assertion here.
+ *
+ * The answer is DELIMITED, and that is not decoration. The child's logger writes
+ * to the same stdout, and what it writes depends on more than the code under
+ * test: `lib/uploads-fs.js` logs a line per save, and `lib/git.js` warns when a
+ * busy host cuts a reading short (#4043). Comparing the whole capture with
+ * "false" fails a healthy tree on any such line.
+ *
+ * @param {string} [work] - Source of an expression to wait for, with the child's
+ *   module as `c`. Left out, the question is about loading the child alone.
+ * @returns {boolean} Whether lib/store.js was loaded.
+ */
+function loadsDatabase(work = 'null') {
+  const probe = 'const c = require("./lib/dir-scanner-child.js");'
+    + `Promise.resolve(${work}).then(() => process.stdout.write("<<db:" + String(`
+    + 'Object.keys(require.cache).some(k => k.endsWith("/lib/store.js"))) + ">>"))';
+  const out = execFileSync(process.execPath, ['-e', probe], {
+    cwd: path.join(__dirname, '..'), encoding: 'utf8'
+  });
+  const verdict = /<<db:(true|false)>>/.exec(out);
+  assert.ok(verdict, `the probe must reach its own verdict (stdout was: ${out})`);
+  return verdict[1] === 'true';
+}
+
 describe('dir-scanner child — scanEntries (the wizard walk)', () => {
   test('classifies a marker-bearing directory as detected and a bare one as not', async () => {
     const root = scratch('classify');
@@ -58,7 +112,7 @@ describe('dir-scanner child — scanEntries (the wizard walk)', () => {
     fs.mkdirSync(path.join(root, '.hidden'));
     fs.writeFileSync(path.join(root, 'loose-file.txt'), 'x');
 
-    const { projects } = await HANDLERS.scanEntries({ dir: root, budgetMs: 5000 });
+    const { projects } = await HANDLERS.scanEntries({ dir: root, budgetMs: AMPLE_BUDGET_MS });
     const names = projects.map(p => p.name).sort();
 
     assert.deepEqual(names, ['bare', 'with-marker'],
@@ -79,7 +133,7 @@ describe('dir-scanner child — scanEntries (the wizard walk)', () => {
     fs.mkdirSync(repo);
     initRepo(repo);
 
-    const { projects } = await HANDLERS.scanEntries({ dir: root, budgetMs: 5000 });
+    const { projects } = await HANDLERS.scanEntries({ dir: root, budgetMs: AMPLE_BUDGET_MS });
     const found = projects.find(p => p.name === 'a-repo');
 
     assert.ok(found.git, 'a git directory reports a git object');
@@ -105,7 +159,7 @@ describe('dir-scanner child — scanEntries (the wizard walk)', () => {
       return realAccess(p, ...rest);
     };
     try {
-      const { projects } = await HANDLERS.scanEntries({ dir: root, budgetMs: 5000 });
+      const { projects } = await HANDLERS.scanEntries({ dir: root, budgetMs: AMPLE_BUDGET_MS });
       assert.equal(projects[0].detected, true);
       // The TangleClaw config probe, then package.json — first in the marker
       // list, and the last thing that should have been looked at.
@@ -122,7 +176,8 @@ describe('dir-scanner child — scanEntries (the wizard walk)', () => {
     assert.equal(PROJECT_MARKERS[0], 'package.json');
   });
 
-  test('abandons the walk at the deadline instead of running it to the end', async () => {
+  test('abandons the walk at the deadline instead of running it to the end', async (t) => {
+    useLoopClock(t);
     // A walk left running keeps issuing filesystem calls into a path already
     // known not to answer, long after nobody is waiting — and each holds a libuv
     // threadpool slot in THIS process until the kernel returns. That the process
@@ -221,7 +276,7 @@ describe('dir-scanner child — listUnregistered (the dashboard walk)', () => {
     fs.writeFileSync(path.join(root, 'loose.txt'), 'x');
 
     const { unregistered, truncated } = await HANDLERS.listUnregistered({
-      dir: root, skipNames: ['known'], budgetMs: 5000
+      dir: root, skipNames: ['known'], budgetMs: AMPLE_BUDGET_MS
     });
 
     assert.deepEqual(unregistered.map(u => u.name), ['unknown']);
@@ -230,7 +285,8 @@ describe('dir-scanner child — listUnregistered (the dashboard walk)', () => {
       'the dashboard renders these alongside registered projects and must tell them apart');
   });
 
-  test('TRUNCATES rather than throwing when the budget runs out', async () => {
+  test('TRUNCATES rather than throwing when the budget runs out', async (t) => {
+    useLoopClock(t);
     // This walk backs the dashboard's project list, and the caller degrades a
     // failure to the registered projects alone. Throwing would turn "the list
     // took a while" into "the list is empty", silently, for a slow disk.
@@ -268,7 +324,8 @@ describe('dir-scanner child — listUnregistered (the dashboard walk)', () => {
     }
   });
 
-  test('one unresponsive directory among many healthy ones is bounded to its own share of the budget, not the whole walk\'s (#3130)', async () => {
+  test('one unresponsive directory among many healthy ones is bounded to its own share of the budget, not the whole walk\'s (#3130)', async (t) => {
+    useLoopClock(t);
     // Before #3130, the deadline check ran only BETWEEN iterations, and
     // `_exists` had no timeout of its own — so a single directory whose
     // `.tangleclaw/project.json` probe never answers (a TCC-protected or
@@ -413,14 +470,8 @@ describe('dir-scanner child — projectFacts (#884)', () => {
     // `./governance-state` to reach `governanceState`. That is the obvious edit,
     // it passes every other test in this file, and it gives a process the
     // supervisor kills mid-syscall an open handle on the SQLite database the
-    // server depends on. Asserted on a FRESH child process because this suite's
-    // own requires have long since loaded `store` into this one.
-    const probe = 'require("./lib/dir-scanner-child.js");'
-      + 'process.stdout.write(String(Object.keys(require.cache).some(k => k.endsWith("/lib/store.js"))))';
-    const loaded = execFileSync(process.execPath, ['-e', probe], {
-      cwd: path.join(__dirname, '..'), encoding: 'utf8'
-    });
-    assert.equal(loaded, 'false',
+    // server depends on.
+    assert.equal(loadsDatabase(), false,
       'the scanner child must not load lib/store.js — see lib/governance-state.js');
   });
 });
@@ -428,7 +479,8 @@ describe('dir-scanner child — projectFacts (#884)', () => {
 describe('dir-scanner child — projectFacts carries git and config (#884, chunk 02a)', () => {
   const { execFileSync } = require('node:child_process');
 
-  test('reports the branch of a real repository', () => {
+  test('reports the branch of a real repository', (t) => {
+    allowSlowGit(t);
     // A real repo, not a stub: `git.getInfo` shells out, and the entire reason
     // this read moved here is that shelling out blocks the caller's event loop.
     // A stub would test the plumbing and not the thing that made it necessary.
@@ -453,7 +505,8 @@ describe('dir-scanner child — projectFacts carries git and config (#884, chunk
     });
   });
 
-  test('a directory that is not a repository reports null git rather than failing', async () => {
+  test('a directory that is not a repository reports null git rather than failing', async (t) => {
+    allowSlowGit(t);
     const facts = await HANDLERS.projectFacts({ dir: scratch('facts-nogit'), engineId: 'claude' });
     assert.equal(facts.git, null);
     assert.ok(facts.config, 'and still answers for everything else');
@@ -572,13 +625,10 @@ describe('dir-scanner child — projectFacts carries git and config (#884, chunk
     // mutation was run against a cwd-based probe and it passed.
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-child-vprobe-'));
     try {
-      const probe = 'const c = require("./lib/dir-scanner-child.js");'
-        + `c.HANDLERS.projectFacts({ dir: ${JSON.stringify(empty)}, engineId: "claude" }).then(() => `
-        + 'process.stdout.write(String(Object.keys(require.cache).some(k => k.endsWith("/lib/store.js")))))';
-      const loaded = execFileSync(process.execPath, ['-e', probe], {
-        cwd: path.join(__dirname, '..'), encoding: 'utf8'
-      });
-      assert.equal(loaded, 'false',
+      const loaded = loadsDatabase(
+        `c.HANDLERS.projectFacts({ dir: ${JSON.stringify(empty)}, engineId: "claude" })`
+      );
+      assert.equal(loaded, false,
         'the scanner child must not load lib/store.js, even walking the whole version ladder');
     } finally {
       fs.rmSync(empty, { recursive: true, force: true });
@@ -591,13 +641,23 @@ describe('dir-scanner child — projectFacts carries git and config (#884, chunk
     // `require('./store').projectConfig.load`, and `lib/project-version.js`
     // reached for exactly that, lazily, so the import appeared only on first
     // CALL. A fresh process is the only place this is observable.
-    const probe = 'const c = require("./lib/dir-scanner-child.js");'
-      + 'c.HANDLERS.projectFacts({ dir: process.cwd(), engineId: "claude" }).then(() => '
-      + 'process.stdout.write(String(Object.keys(require.cache).some(k => k.endsWith("/lib/store.js")))))';
-    const loaded = execFileSync(process.execPath, ['-e', probe], {
-      cwd: path.join(__dirname, '..'), encoding: 'utf8'
-    });
-    assert.equal(loaded, 'false',
+    //
+    // A small project with a config of its own, not this checkout. The op also
+    // WRITES, to the version cache of the project it reads, and the config of
+    // this checkout is not in git, so only some hosts have one.
+    const root = scratch('facts-dbprobe');
+    fs.mkdirSync(path.join(root, '.tangleclaw'));
+    fs.writeFileSync(path.join(root, '.tangleclaw', 'project.json'),
+      JSON.stringify({ versionBumpEnabled: false }));
+    fs.writeFileSync(path.join(root, 'CHANGELOG.md'), '# Changelog\n\n## [4.2.0] - 2026-05-01\n');
+    initRepo(root);
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+      'commit', '--allow-empty', '-q', '-m', 'init'], { cwd: root, stdio: 'ignore' });
+
+    const loaded = loadsDatabase(
+      `c.HANDLERS.projectFacts({ dir: ${JSON.stringify(root)}, engineId: "claude" })`
+    );
+    assert.equal(loaded, false,
       'the scanner child must not load lib/store.js, even after answering a real request');
   });
 
@@ -694,26 +754,12 @@ describe('dir-scanner child — uploads ops (#889)', () => {
     // `lib/secret-scan.js` and `lib/staged-write.js`, the listing reaches
     // `lib/continuity.js`. A probe that ran only one would cover half the roster.
     const dir = scratch('uploads-dbprobe');
-    // The verdict is DELIMITED, and that is not decoration. `lib/uploads-fs.js`
-    // logs an unconditional info line per save (and a warn for a flagged one),
-    // and the logger's default sink is stdout — so reading the whole capture
-    // compares "<two log lines>false" against "false" and fails a healthy tree.
-    // Silencing the logger fixes today's lines; the marker means a future one
-    // cannot quietly turn this assertion back into a string comparison nobody
-    // meant to make.
-    const probe = 'require("./lib/logger").setLevel("error");'
-      + 'const c = require("./lib/dir-scanner-child.js");'
-      + `c.HANDLERS.saveUpload({ projectPath: ${JSON.stringify(dir)}, filename: "n.txt", `
+    const loaded = loadsDatabase(
+      `c.HANDLERS.saveUpload({ projectPath: ${JSON.stringify(dir)}, filename: "n.txt", `
       + 'base64Data: Buffer.from("api_key=AKIAIOSFODNN7EXAMPLE").toString("base64"), sid: 1 })'
       + `.then(() => c.HANDLERS.listUploads({ projectPath: ${JSON.stringify(dir)} }))`
-      + '.then(() => process.stdout.write("<<db:" + String('
-      + 'Object.keys(require.cache).some(k => k.endsWith("/lib/store.js"))) + ">>"))';
-    const out = execFileSync(process.execPath, ['-e', probe], {
-      cwd: path.join(__dirname, '..'), encoding: 'utf8'
-    });
-    const verdict = /<<db:(true|false)>>/.exec(out);
-    assert.ok(verdict, `the probe must reach its own verdict (stdout was: ${out})`);
-    assert.equal(verdict[1], 'false',
+    );
+    assert.equal(loaded, false,
       'the uploads ops must not drag lib/store.js into the process built to be killed');
   });
 
