@@ -146,10 +146,10 @@ describe('transcript (CC-4b #376, Codex #2074)', () => {
       assert.equal(transcript.resolve('claude', projectPath, {}), null);
     });
 
-    it('returns null for non-Claude harnesses still backed by a stub (#2074: codex has its own real adapter, tested separately)', () => {
+    it('returns null for harnesses with no adapter of their own (#2074: codex, #3367: grok, #3700: antigravity and aider each have a real one, tested separately)', () => {
       const enc = transcript._encodeDir(projectPath);
       writeTranscript(enc, 'x-1', projectPath); // present, but harness has no adapter impl
-      for (const h of ['gemini', 'aider', 'openclaw', 'unknown']) {
+      for (const h of ['gemini', 'openclaw', 'unknown']) {
         assert.equal(transcript.resolve(h, projectPath, {}), null, `${h} must resolve null`);
       }
     });
@@ -402,7 +402,8 @@ describe('transcript (CC-4b #376, Codex #2074)', () => {
     });
 
     it('a stub harness reads as "not supported yet", distinct from an implemented harness finding no match (#2074)', async () => {
-      const stubResult = await transcript.snapshot({ name: 'proj', path: projectPath }, { engineId: 'aider' }, 2);
+      // OpenClaw is the one remaining stub (#3700 gave antigravity and aider real adapters).
+      const stubResult = await transcript.snapshot({ name: 'proj', path: projectPath }, { engineId: 'openclaw:remote' }, 2);
       assert.match(stubResult.reason, /does not support transcript capture yet/);
 
       const noMatchResult = await transcript.snapshot({ name: 'proj', path: projectPath }, { engineId: 'codex', startedAt: '2026-06-01T12:00:00.000Z' }, 3);

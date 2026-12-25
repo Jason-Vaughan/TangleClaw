@@ -428,6 +428,25 @@ When `deletePassword` is set, the following operations require the password:
 
 The password is hashed with scrypt before storage. Plaintext passwords from v2 are auto-upgraded on first verification.
 
+### Searching history by meaning (`historyRecall`)
+
+Absent, and so off, by default: `tc history search` then finds records by the words they hold. With a local embedding endpoint it also finds records that say the same thing in other words. Add this to `config.json` by hand; the settings page and `PATCH /api/config` do not change it.
+
+```json
+"historyRecall": { "enabled": true, "endpoint": "http://localhost:11434/api/embed", "model": "nomic-embed-text" }
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `enabled` | `false` | Must be `true`; anything else is off. |
+| `endpoint` | none | The full URL. Ollama's `/api/embed` and an OpenAI-style `/v1/embeddings` both work. The host must be this machine, a private or tailnet address, a bare machine name, or a name under `.local`, `.internal`, `.home.arpa` or `.ts.net`. A public host, a URL holding a login, and a redirect are refused. |
+| `model` | none | The embedding model's name, as the endpoint knows it. Changing it prepares every record again. |
+| `minSimilarity` | `0.5` | How alike (0 to 1) a record must be to join results that have other support. |
+| `minSimilarityAlone` | `0.65` | How alike the best record must be when no record holds the query's words. Raise it if unrelated questions get answers; lower it if a reworded question finds nothing. It plays no part in telling that a name was never recorded. |
+| `poolSize` | by history size | How many candidates to take from each list: by default the square root of the number of records, from 10 to 60. More candidates in a small history push linked records down. |
+
+The two limits are starting points: how alike two texts score differs from model to model, so check them against yours. The endpoint is sent the start of each record (2,000 characters) and each query, with secrets already replaced by markers. Records are prepared in the background after a search, newest first; the answer says how many are ready. Their vectors are kept in TangleClaw's database and go when the record does. If the endpoint fails, searches use words alone for a minute before asking it again.
+
 ## Global Rules (`data/global-rules.md`)
 
 Editable markdown rules that apply to all projects across all engines. When an engine config is generated (e.g., `CLAUDE.md`, `.codex.yaml`), global rules are included as a `## Global Rules` section.

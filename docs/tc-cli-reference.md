@@ -39,6 +39,7 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 | `candidate` | Submit a verified notice candidate to the Project Master. |
 | `bridge` | Let the authorized Project Master route operator messages and decide notice candidates. |
 | `ports`, `docs`, `rules`, `learnings` | Discover leases and project context. |
+| `history` | Search the project's recorded history across sessions, with lineage. |
 | `usage` | Multi-provider usage & quota window telemetry, and an operator's calibration of it. |
 | `model` | A governed model/engine switch for a live session. |
 
@@ -372,6 +373,33 @@ Only exit `0` means safe. Exit `3` means preserve; exit `4` means unknown. Neith
 | `tc capture <session-name> --lines <N>` | Same, with up to `N` lines (capped at 500 -- a bound dump cannot crash the capturing agent's own context window). |
 
 Scoped (#1774, Ruling A505-R3.1): permitted for Master, for a project session capturing its own project's pane, or for a project session holding an active `architect`/`project-manager` coordinator role capturing a different session's pane. A plain, non-coordinator session capturing another session's pane is refused (`403 CAPTURE_FORBIDDEN`) -- this was never meant to become a universal read. The server redacts secret-shaped substrings (bearer tokens, GitHub/Anthropic/OpenAI key patterns, the launch-id header) before the text leaves it, and logs a structured audit entry on every attempt, permitted or refused.
+
+## History search
+
+| Command | What it does |
+| --- | --- |
+| `tc history search '<query>' [--project <name>] [--since <iso>] [--limit <n>] [--include-superseded]` | Ranked full-text search across the project's recorded history: conversation events, wrapped transcripts (Claude, Codex, Grok, Antigravity, Aider), published handoffs, rules and learnings. Query words are OR-joined and ranked once by bm25, so the record matching more of them ranks first and one matching a single word still appears. Words that only join or ask (`what`, `the`, `about`) are left out, unless quoted, written with a trailing `*`, or all there is. A record one lineage hop from one of the three best hits (a learning a decision cites, a rule derived from it) gains half that hit's score, but never passes it, and is marked `via`; it need not hold any word of the query. Every hit is secret-redacted and carries its lineage (superseded-by, supersedes, derived-from, mentions). Superseded and retired entries are hidden unless `--include-superseded`, and when shown rank after every current entry, however often they repeat the words. A query naming an entity the index never recorded (`#4036`, `rule 493`, `session 1924`, `learning 12`) abstains and says so instead of returning a fuzzy neighbour; one naming a known entity but asking something no record says about it abstains as `absent-attribute`. `--project <name>` reaches another project only when it shares a project group with yours or sits inside your verified Fleet Coordinator namespace; anything else is refused (`HISTORY_SCOPE_REFUSED`). |
+
+Scoped (#3700): your own project always; another project only when it shares a project group with yours or lies inside your verified Fleet Coordinator namespace. Any other name, known or not, is refused with `HISTORY_SCOPE_REFUSED`, and a caller with no verified launch binding with `HISTORY_CALLER_UNBOUND`. The first search indexes the project; later searches index only what changed. An abstention is an answer (exit `0`): `absent-entity` names the issue, PR, rule, session or learning number nothing recorded; `no-match`, `empty-query` and `unindexed` say the rest.
+
+The operator can also turn on recall by meaning, which finds records that say the same thing in other words ([Searching history by meaning](configuration-reference.md#searching-history-by-meaning-historyrecall)). The answer then starts with a line on it: how many records are ready, how many linked records were added, and three rates over the searches since the server started. Each result says how it was found:
+
+| Found by | Meaning |
+| --- | --- |
+| `text` | It holds the words of the query. |
+| `meaning` | It says something alike. |
+| `lineage` | It is in force in place of a replaced record that fits the query. It takes that record's rank, however much better the old wording matches. |
+| `link` | One of the three best records names it, or it names one of them, as in the search by words. A page of three or more keeps a place for the best one. |
+
+With recall on, `absent-entity` and `absent-attribute` cover names as well as numbers: a capitalised word inside a sentence, a file name or identifier, or quoted text. A name counts as recorded when a record in scope holds it as a whole word.
+
+| Rate | Meaning |
+| --- | --- |
+| `gate_rate` | Share of searches where links were not followed, because the query only looks up a name or number. |
+| `hop_applied_rate` | Share of searches where at least one linked record entered the page. |
+| `rank_churn` | Share of searches whose page is not the same, in the same order, as without following links. |
+
+The retrieval ideas and these three measures come from Anton Dziatkovskii's `sqlite-graph-memory` ([paper](https://doi.org/10.5281/zenodo.22639718), [v0.5](https://doi.org/10.5281/zenodo.24497428), [package](https://pypi.org/project/sqlite-graph-memory/), [repository](https://github.com/tonydzi/sqlite-graph-memory)). The implementation here is independent.
 
 ## Exit codes and failure posture
 
