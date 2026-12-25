@@ -561,12 +561,17 @@ never used.
   untracked, and protected priorities are refused.
 - **Some genuine senders cannot be confirmed.** `GET <base>/medusa/messages`
   marks a message `fromConfiguredSuperior` only when a send on this host's own
-  record confirms it (`docs/session-hierarchy.md`). Besides broadcasts and loop
-  rounds, which make no exchange, three kinds of message read `false` and stay
-  so: one whose Hub answer was lost (`send_unknown`), because its exchange never
-  learned the Hub id; one still in the inbox after its exchange was removed as
-  history; and one sent from another host. `false` means "not confirmed by our
-  record", never "forged": ask the sender back.
+  record confirms it (`docs/session-hierarchy.md`). Broadcasts and loop rounds make
+  no exchange, so they read `false`. So does, for example, a message
+  - whose Hub answer was lost (`send_unknown`): its exchange never learned the
+    Hub id;
+  - still in the inbox after its exchange was removed as history;
+  - sent from another host;
+  - sent to a workspace's name instead of its id: the exchange keeps the name;
+  - sent by the operator from the superior's page while no login is in force.
+
+  `false` means "not confirmed by our record", never "forged": ask the sender
+  back.
 - **Finished exchanges are kept for a limited time**, by age and by count per
   project (`EXCHANGE_RETENTION` in `lib/medusa-exchanges.js`). An exchange that
   is still open is never removed.
