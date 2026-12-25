@@ -471,6 +471,21 @@ describe('end to end over a synthetic repository', () => {
     }
   });
 
+  it('judges a long line of placeholders in time, and still finds the one real value at its end', () => {
+    const forms = ['TOKEN="$TOKEN"', "TOKEN='$TOKEN'", 'TOKEN=$TOKEN', 'token: `<your token>`'];
+    const lines = Array.from({ length: 200 }, (_, i) => `NAME${i}_${forms[i % forms.length]}`);
+    for (const text of [Array(200).fill(forms[0]).join('\n'), lines.join('\n'), lines.join(', ')]) {
+      for (const form of [text, JSON.stringify(text), JSON.stringify(JSON.stringify(text))]) {
+        const started = performance.now();
+        assert.deepEqual(exporter.findLeaks(form), []);
+        assert.ok(performance.now() - started < 1000, `took ${Math.round(performance.now() - started)} ms`);
+      }
+      for (const end of ['\nTOKEN="q8Zr71LmXw2"', ', password=q8Zr71LmXw2']) {
+        for (const form of [text + end, JSON.stringify(text + end)]) assert.notDeepEqual(exporter.findLeaks(form), []);
+      }
+    }
+  });
+
   it('refuses private names that name nothing to look for', () => {
     const root = fixtureRepo();
     for (const privateNames of [[], ['TangleClaw', 'PortHub'], null, undefined]) {

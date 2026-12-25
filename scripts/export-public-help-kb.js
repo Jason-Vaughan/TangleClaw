@@ -347,16 +347,48 @@ const KEY_VALUE_DETECTORS = Object.freeze(f3.DETECTORS.filter((d) => ['key-value
 
 /**
  * Whether a match of {@link KEY_VALUE_DETECTORS} shows a placeholder and no
- * credential. Such a match can run on to the end of the line, so what follows
- * the placeholder is checked again by itself.
+ * credential. Such a match can run on to the end of the line, and in a JSON
+ * file a whole section is one line, so what follows the placeholder is checked
+ * again by itself. Every match found there is judged once: two detectors can
+ * find the same rest, and judging it for each would double the work with every
+ * placeholder.
+ *
+ * Not covered: a value that follows the placeholder without a credential's name
+ * beside it (`TOKEN=<your token> q8Zr71`). It cannot be told from prose; a key
+ * of a known form is still found there by its own detector.
  * @param {string} match
  * @returns {boolean}
  */
 function isPlaceholderShown(match) {
-  const shown = PLACEHOLDER_VALUE_RE.exec(match);
-  if (!shown) return false;
-  const rest = match.slice(shown[0].length);
-  return KEY_VALUE_DETECTORS.every((d) => [...rest.matchAll(d.pattern)].every((m) => isStructuralAllowance(d.name, m[0])));
+  const matches = new Set([match]);
+  // A Set hands out what is added while it is walked, each value once.
+  for (const text of matches) {
+    const shown = PLACEHOLDER_VALUE_RE.exec(text);
+    if (!shown) return false;
+    const rest = text.slice(shown[0].length);
+    for (const { name, pattern } of KEY_VALUE_DETECTORS) {
+      for (const [found] of rest.matchAll(pattern)) if (!isBundleForm(name, found)) matches.add(found);
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether a key-value match is one of the two forms this bundle emits by
+ * construction, described at {@link isStructuralAllowance}.
+ * @param {string} detector
+ * @param {string} match
+ * @returns {boolean}
+ */
+function isBundleForm(detector, match) {
+  if (detector !== 'key-value' && detector !== 'key-value-quoted') return false;
+  if (/^"?secret"?\s*:\s*(?:true|false)\s*,?$/.test(match.trim())) return true;
+  // The same fixed sentence as JSON text, where the detector's match runs
+  // on through the escaped newline into the bullet lines that follow it in
+  // the rendered section. Allowed only when every following escaped line
+  // is a bullet of that rendering (`- Routes: ...`, `- Read more: ...`).
+  const lines = match.trim().split('\\n');
+  return lines[0] === 'Secret: the value is never shown, returned or logged' && lines.slice(1).every((l) => l === '' || l.startsWith('- '));
 }
 
 /**
@@ -380,17 +412,7 @@ function isPlaceholderShown(match) {
  * @returns {boolean}
  */
 function isStructuralAllowance(detector, match) {
-  if (KEY_VALUE_DETECTORS.some((d) => d.name === detector) && isPlaceholderShown(match)) return true;
-  if (detector === 'key-value' || detector === 'key-value-quoted') {
-    if (/^"?secret"?\s*:\s*(?:true|false)\s*,?$/.test(match.trim())) return true;
-    // The same fixed sentence as JSON text, where the detector's match runs
-    // on through the escaped newline into the bullet lines that follow it in
-    // the rendered section. Allowed only when every following escaped line
-    // is a bullet of that rendering (`- Routes: ...`, `- Read more: ...`).
-    const lines = match.trim().split('\\n');
-    if (lines[0] === 'Secret: the value is never shown, returned or logged' && lines.slice(1).every((l) => l === '' || l.startsWith('- '))) return true;
-    return false;
-  }
+  if (KEY_VALUE_DETECTORS.some((d) => d.name === detector)) return isBundleForm(detector, match) || isPlaceholderShown(match);
   if (detector === 'bearer') return /^[Bb]earer\s+[a-z]{1,15}$/.test(match.trim());
   return false;
 }
