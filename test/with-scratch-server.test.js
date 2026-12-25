@@ -758,6 +758,16 @@ describe('reapScratchTmux: what it says on stderr (#4095)', () => {
     }
   });
 
+  it('looks up neither the pid nor the terminal of a dead pane, which others may have by now', async (t) => {
+    const looked = [];
+    const { result } = await reapWith(t, {
+      execFile: (file, args, opts, cb) => cb(null, args.includes('list-panes') ? '4242 5001 0 /dev/ttys901\n4242 5002 1 /dev/ttys902\n' : ''),
+      ps: (args) => { if (args.includes('-t')) looked.push(args.at(-1)); return args.includes('-t') ? '5001\n5003' : ''; },
+      kill: () => { throw new Error('ESRCH'); }
+    });
+    assert.deepEqual([result.pids, looked], [[4242, 5001, 5003], ['/dev/ttys901']]);
+  });
+
   it('a process that ends while the teardown looks at it is not reported as a reused pid', async (t) => {
     const signals = [];
     let looks = 0;
@@ -790,8 +800,10 @@ describe('reapScratchTmux: what it says on stderr (#4095)', () => {
 
 describe('the harness as a command (#4095)', () => {
   /**
-   * Start `node scripts/with-scratch-server.js` with every directory in a
+   * Start `node scripts/with-scratch-server.js` with its directories in a
    * folder of its own, act on it once its server is ready, and wait for its end.
+   * The tmux folder may be elsewhere, because a socket path has a length limit,
+   * so it is counted by the path the command prints.
    * @param {function(import('node:child_process').ChildProcess): void} act
    * @returns {Promise<{code: number|null, stderr: string, left: string[]}>} `left`: the directories still there.
    */
@@ -800,18 +812,21 @@ describe('the harness as a command (#4095)', () => {
     const harness = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'with-scratch-server.js')],
       { env: { ...process.env, TMPDIR: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
     const kill = setTimeout(() => harness.kill('SIGKILL'), 30000);
+    let tmuxTmpdir;
+    const left = () => [...new Set([...fs.readdirSync(dir).map((name) => path.join(dir, name)), tmuxTmpdir])].filter((entry) => entry && fs.existsSync(entry));
     try {
       let stderr = '';
       harness.stderr.on('data', (d) => { stderr += d; });
-      harness.stdout.once('data', () => {
-        assert.equal(fs.readdirSync(dir).length, 4, 'the harness made its four directories');
+      harness.stdout.once('data', (said) => {
+        [, tmuxTmpdir] = /^tmux: (.+)$/m.exec(said);
+        assert.equal(left().length, 4, 'the harness made its four directories');
         act(harness);
       });
       const code = await new Promise((resolve) => harness.once('close', resolve));
-      return { code, stderr, left: fs.readdirSync(dir) };
+      return { code, stderr, left: left() };
     } finally {
       clearTimeout(kill);
-      fs.rmSync(dir, { recursive: true, force: true });
+      for (const entry of [dir, tmuxTmpdir].filter(Boolean)) fs.rmSync(entry, { recursive: true, force: true });
     }
   }
 

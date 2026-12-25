@@ -311,7 +311,8 @@ async function stopServerGroup(pgid, graceMs) {
  * socket collects the server pid, each pane pid and every other process on a
  * pane's terminal, with its start time (`ps -o lstart=`); the terminal is
  * what a background job still has in common with its pane once the shell that
- * started it has ended (#4095) -> `kill-server` through the role-guard wrapper (a
+ * started it has ended (#4095); a dead pane, which tmux can keep on show, has
+ * neither any more -> `kill-server` through the role-guard wrapper (a
  * refusal is not an error, A2) -> wait up to the grace for them to exit ->
  * for each survivor, re-confirm it is alive AND its start time is unchanged
  * (a changed start time means the pid was reused: skipped, never signalled)
@@ -354,11 +355,13 @@ async function reapScratchTmux({ tmuxTmpdir, tmuxTmpdirReal, childPid, io, grace
   const unlisted = new Set();
   const unanswered = [];
   for (const sock of sockets) {
-    const listed = await tmuxCall(io, sock, ['list-panes', '-a', '-F', '#{pid} #{pane_pid} #{pane_tty}']);
+    const listed = await tmuxCall(io, sock, ['list-panes', '-a', '-F', '#{pid} #{pane_pid} #{pane_dead} #{pane_tty}']);
     if (!listed.ok) { unlisted.add(sock); continue; }
     for (const line of listed.stdout.split('\n')) {
-      const [serverPid, panePid, tty] = line.trim().split(/\s+/);
-      collect([serverPid, panePid]);
+      const [serverPid, panePid, dead, tty] = line.trim().split(/\s+/);
+      collect([serverPid]);
+      if (dead === '1') continue; // tmux still names a pid and a terminal that the system may have given to others since
+      collect([panePid]);
       if (tty) collect(io.ps(['-o', 'pid=', '-t', tty]).split(/\s+/));
     }
   }
