@@ -64,7 +64,7 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 <!-- prawduct: type=fix | scope=support-scrubber-secret-names-4252 -->
 
 - The support scrubber recognises more key names and more kinds of token, and the project advisor does not read `.env`
-  files and key files.
+  files and key files (#4252).
 
 ## 2026-12-25 — Answer a request whose address or page cannot be read, v6.8.25 W2 PR #4249
 
@@ -89,7 +89,7 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 <!-- prawduct: type=fix | scope=view-only-approval-log-4246 -->
 
 - When view-only access is refused because of a wrong password, the server log now also says that it was this action,
-  and which request.
+  and which request (#4246).
 
 ## 2026-12-25 — Say what happened when view-only access refuses, v6.8.25 W1 PR #4235
 
@@ -128,7 +128,7 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 - **Codex and Grok usage totals count cached tokens once (#4233)** — the input count of these two engines already
   includes the cached tokens, and the total added them again. The Codex and Grok totals in the usage panel, the usage
   meter and `tc usage windows` drop to about half and now equal the engines' own totals. That is the correction, no
-  usage data is lost. The Claude and Antigravity totals were right and stay as they are.
+  usage data is lost. This fault did not affect the Claude and Antigravity totals.
 
 ## 2026-12-25 — Count a Claude reply once in the usage totals, v6.8.25 W0 PR #4229
 
