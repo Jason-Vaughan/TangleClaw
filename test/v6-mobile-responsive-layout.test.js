@@ -233,14 +233,23 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     }
   });
 
-  it('#4160: on a phone the breakdown\'s "Set % left" inputs take a line of their own instead of running off its side', () => {
-    P('.v6-usage-table', { display: 'grid', 'grid-template-columns': 'repeat(6, auto)' });
-    P('.v6-usage-table td:last-child', { 'grid-column': '1 / -1' });
-    assert.equal(ruleIn(phone, PHONE_QUERY, '.v6-usage-table tr').decls.display, 'contents');
+  it('#4160, #4173: at every width the breakdown\'s "Set % left" inputs take a line of their own instead of running off its side', () => {
+    const B = (selector) => {
+      const at = baseRuleOffset(STYLE, selector);
+      assert.notEqual(at, null, `${selector} needs a rule outside every media query`);
+      return STYLE.slice(at, STYLE.indexOf('}', at));
+    };
+    assert.match(B('.v6-usage-table'), /display: grid;\s*grid-template-columns: repeat\(6, auto\);/);
+    assert.match(B('.v6-usage-table td:last-child'), /grid-column: 1 \/ -1;/);
+    assert.match(B('.v6-usage-table tr'), /display: contents;/);
+    // And an engine's reset times wrap, so real readings cannot widen it.
+    assert.match(B('.v6-usage-table .v6-usage-probe-reset'), /white-space: normal;/);
+    // The wider boxes are for wider windows only: a phone keeps its own size.
+    assert.match(B('.v6-usage-input'), /width: 7\.5em;/);
+    P('.v6-usage-input', { width: '6.5em' });
   });
 
-  it('#4160: on a phone an engine\'s reset times wrap, so a breakdown with real readings is no wider than the screen', () => {
-    P('.v6-usage-table .v6-usage-probe-reset', { 'white-space': 'normal' });
+  it('#4160: on a phone a quota\'s reset time has a line of its own, which wraps', () => {
     P('.v6-usage-window-row .v6-usage-reset', { 'grid-column': '1 / -1', 'white-space': 'normal' });
   });
 

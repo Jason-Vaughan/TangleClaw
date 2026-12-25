@@ -17030,6 +17030,7 @@
       const back = focusId ? doc.getElementById(focusId) : null;
       if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
       wireUsage();
+      fitUsageBreakdown();
       restoreUsageScroll(down);
     }
 
@@ -17045,6 +17046,38 @@
     function restoreUsageScroll(top) {
       const popover = top ? doc.getElementById('v6EngineUsagePopover') : null;
       if (popover) popover.scrollTop = top;
+    }
+
+    /** Watches the shell's size while the usage breakdown is open (#4173), or null. */
+    let usageRoomObserver = null;
+
+    /**
+     * Start or stop measuring when the shell changes size without a redraw: a
+     * smaller window, or a banner that appears above it (#4173).
+     * @param {boolean} on
+     */
+    function watchUsageRoom(on) {
+      if (!on && usageRoomObserver) { usageRoomObserver.disconnect(); usageRoomObserver = null; }
+      if (!on || usageRoomObserver || !win || typeof win.ResizeObserver !== 'function') return;
+      usageRoomObserver = new win.ResizeObserver(fitUsageBreakdown);
+      usageRoomObserver.observe(root);
+    }
+
+    /**
+     * Tell the stylesheet how much height an open usage breakdown has
+     * (#4173): from the top of the shell, which clips it, down to the footer
+     * it opens above. Both move when their own text wraps. A phone places the
+     * breakdown from the screen and does not read this.
+     */
+    function fitUsageBreakdown() {
+      const popover = usageOpen ? doc.getElementById('v6EngineUsagePopover') : null;
+      watchUsageRoom(!!popover);
+      const footer = popover ? doc.getElementById('v6ShellFooter') : null;
+      if (!footer || !popover.style || typeof popover.style.setProperty !== 'function') return;
+      if (typeof footer.getBoundingClientRect !== 'function' || typeof root.getBoundingClientRect !== 'function') return;
+      // 6px to the footer, as in the stylesheet, and 8px clear at the top.
+      const room = Math.floor(footer.getBoundingClientRect().top - root.getBoundingClientRect().top - 14);
+      if (room > 0) popover.style.setProperty('--v6-usage-room', `${room}px`);
     }
 
     /**
@@ -18224,8 +18257,9 @@
       // expanding one of them has usually settled.
       pinIfPinned();
       restoreSidewaysScroll(saved.sideways); // after onRender, which moves the stats into the status bar
-      restoreUsageScroll(saved.usageScroll);
       restoreWorkspacePanelScroll(doc.getElementById('v6WorkspacePanel'), doc.getElementById('v6ShellMain'), panelState);
+      fitUsageBreakdown(); // last: the header docked above can have changed how much height is left
+      restoreUsageScroll(saved.usageScroll);
     }
 
     function toggleDrawer(force) {
@@ -19095,6 +19129,7 @@
         if (tickerId != null) { stopTicker(tickerId); tickerId = null; }
         busy = null;
         if (win && typeof win.removeEventListener === 'function') win.removeEventListener('hashchange', handleHashChange);
+        watchUsageRoom(false);
         // #3287: no controller may keep listening for selection changes past shell teardown.
         if (doc && typeof doc.removeEventListener === 'function') doc.removeEventListener('selectionchange', handleSelectionChange);
         // #3206/#3209 R5: no controller may keep ticking past shell teardown.
