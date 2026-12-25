@@ -137,6 +137,31 @@ Stages 3, 4 and 5 together are exactly `test/*.test.js` (pinned by `test/test-st
 runs nothing and says so, because `node --test` with no files discovers its own, which would be
 the whole suite.
 
+## Running a few files yourself: `scripts/run-tests.js`
+
+```bash
+node scripts/run-tests.js test/exec.test.js test/exec-timeout.test.js
+node scripts/run-tests.js --timeout 120 --test-name-pattern='group' test/exec.test.js
+```
+
+It runs `node --test` on the files you name, and is the safer of the two in a script (#4162):
+
+- **It runs those files or nothing.** `node --test` without a file looks for test files itself, which
+  here is the whole suite, and it leaves out a missing file without a word when another one exists.
+  This refuses no file, an empty name, a missing file, a folder and a pattern the shell did not
+  expand, with every reason and exit code 2, before anything starts.
+- **It leaves nothing running.** The run has a process group of its own, and the whole group is
+  ended when the tests finish, when the time is up (`--timeout`, in seconds; 600 if you don't say)
+  and when Ctrl-C, SIGTERM or SIGHUP stops it. It says when it had to end something the tests left.
+
+Any `--test-…` option goes to Node unchanged; write its value with `=`. The exit code is the test
+runner's own, or 124 when the time was up, 128 plus the signal's number when it was stopped, and 1
+when the tests passed but what they left could not be ended.
+
+It can't help with two things. After a `kill -9` of the script itself the tests run on. And a
+process that a test puts in a group of its own (`detached: true`, a tmux server) is outside the
+run's group, so that test has to end it. It takes no turn (below, #3959) and is not suite evidence.
+
 ## A documentation-only pull request: Stage 1 and CI, no suite slot
 
 A pull request that changes only documentation does not take `SUITE_SLOT` or run `all` locally.
