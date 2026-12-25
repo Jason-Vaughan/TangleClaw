@@ -353,6 +353,12 @@ engine supports the requested launch mode or silent prime and whether tags are v
 with the chosen name appears while creation is in progress, TangleClaw refuses to write into it;
 choose another name or inspect the folder before trying again.
 
+### Renaming a Project
+
+Rename a project in its Settings while none of its sessions is running. Its Claude conversations come along.
+
+Claude keeps a project's conversations in a folder named after the project's path, with every character but letters and digits turned into `-`. Two projects side by side can therefore share one Claude folder: `my_app` and `my-app` do, and so do `My_App` and `my-app` where the disk ignores letter case, as a Mac's normally does. TangleClaw then moves only the renamed project's own conversations. If it cannot tell whose a conversation is, it leaves it in place and gives you the command to move it yourself.
+
 ### Deleting a Project
 
 Tap the delete button on a project card. If a `deletePassword` is configured, you'll need to enter it. Deletion releases registered ports and removes the project from TangleClaw's database. The project directory itself is preserved on disk.
