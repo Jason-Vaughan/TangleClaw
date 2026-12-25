@@ -8,8 +8,9 @@
  * which did not answer is never read as "no panes".
  */
 
-const { describe, it, afterEach } = require('node:test');
+const { describe, it, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 
 const tmux = require('../lib/tmux');
 const logger = require('../lib/logger');
@@ -173,7 +174,12 @@ describe('tmux.listPaneStartCommands against a real tmux, run as the server runs
   // every control and non-ASCII character as an underscore. A developer's
   // shell usually has a pane, a UTF-8 locale or both, so both are taken away.
   const { TMUX: _tmux, TMUX_PANE: _pane, LANG: _lang, LC_CTYPE: _ctype, ...rest } = process.env;
-  const outside = { ...rest, LC_ALL: 'C' };
+  // tmux leaves a socket file behind when its server ends, so this server has a
+  // folder of its own, removed at the end (#4015). Under `/tmp`, because the
+  // temp root's path can be too long for a socket.
+  const tmuxTmpdir = fs.mkdtempSync('/tmp/tc-test-panes-');
+  after(() => fs.rmSync(tmuxTmpdir, { recursive: true, force: true }));
+  const outside = { ...rest, LC_ALL: 'C', TMUX_TMPDIR: tmuxTmpdir };
   let available = true;
   try {
     execFileSync('tmux', ['-V'], { stdio: 'ignore' });
