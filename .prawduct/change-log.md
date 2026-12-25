@@ -49,6 +49,8 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 - The `CHANGELOG.md` section now links to its release document, so the GitHub Release page reaches the known limits.
 - Corrected notes from the records review: which answers the log names (#4033), two wave labels, and that the Release Lease
   policy is off by default.
+- The phone shell's test (#4032) read its own changelog fragment, which a release deletes. It now reads the same entry in
+  `CHANGELOG.md` once the fragment is compiled.
 - The document names what to do before the deploy: a checked database backup, because #4048 adds a column and #3963
   rewrites older project ids in place.
 
