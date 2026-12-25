@@ -1777,6 +1777,8 @@ async function loadUpdateStatus(opts) {
 async function loadSystemHealth() {
   const data = await api('/api/system/health');
   if (!data) return;
+  // #3973: the Fleet View hides this panel, so its footer names what has fired.
+  window.dispatchEvent(new CustomEvent('tc-system-health', { detail: data }));
   const panel = document.getElementById('systemHealthPanel');
   if (!panel || typeof window.tcRenderHealthPanel !== 'function') return;
   window.tcRenderHealthPanel(panel, data, { omit: ['stale-server'] });

@@ -180,6 +180,11 @@ something was measured. After such a pause the footer's Health in the Fleet View
 `Server paused` line for each one. A part of TangleClaw that is down comes first there, for example
 `degraded (terminal)`.
 
+In the Fleet View this panel is not shown, so the footer's Health names each condition that has fired,
+for example `degraded (low disk space)`; open Classic View for the details and the fix. Health turns
+amber when it is anything but `healthy`. The footer refreshes about every 12 seconds and the conditions
+once a minute, while the tab is in view.
+
 ### PortHub Lease Import Banner
 
 If TangleClaw detects an existing PortHub installation with active leases that haven't been imported yet, a banner appears at the top of the landing page offering to import those leases into TangleClaw's built-in port registry. This is a one-time migration convenience — once imported, TangleClaw manages ports directly.

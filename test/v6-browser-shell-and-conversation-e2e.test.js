@@ -561,7 +561,8 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       assert.match(footer, /<span class="v6-telemetry-chip is-observed" title="Active sessions: \d+ — live sessions on this TangleClaw server \(observed\)">/);
       assert.match(footer, new RegExp(`<span class="v6-telemetry-chip is-observed" title="Version: ${version.replace(/\./g, '\\.')} — the TangleClaw version this server runs \\(observed\\)">`));
       // Restated by #3958: Health is measured, so it is no longer marked an estimate.
-      assert.match(footer, /<span class="v6-telemetry-chip is-observed" title="Health: [^"]+ — server health \(observed\)">/);
+      // Restated by #3973: a reading that is not healthy is marked as well.
+      assert.match(footer, /<span class="v6-telemetry-chip is-observed(?: is-attention)?" title="Health: [^"]+ — server health \(observed\)">/);
       assert.doesNotMatch(header, /title="(Active sessions|Health|Version):/);
       assert.match(header, /<span class="v6-telemetry-chip is-unavailable" title="Tokens: no reading yet — model tokens used \(unavailable\)">/);
       assert.ok(root.classList.contains('v6-shell-root--chat'), 'so the unavailable chips are hidden by the chat-scoped rule');

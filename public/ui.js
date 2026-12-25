@@ -12469,6 +12469,8 @@ if (typeof window.tcCreateV6Shell === 'function') {
   const v6Live = window.tcV6CreateLiveController({
     getShell: () => v6Shell, api, apiMutate, fleetStartDelayMs: window.tcV6StaggerFleetStartMs
   });
+  // #3973: loadSystemHealth (landing.js) has a new answer, for the shell's footer.
+  window.addEventListener('tc-system-health', (event) => { v6Live.setSystemHealth(event.detail); });
   // #3425: a sidebar project click must leave Admin Fleet and Advisor.
   // The callback below stays the one-line handoff the shell wiring test
   // locks; this wrapper is what that handoff calls.

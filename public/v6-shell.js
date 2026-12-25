@@ -2739,9 +2739,40 @@
 
   /**
    * The server-wide readings shown in the footer status bar, not the header
-   * (#3079): they say nothing about the chat on screen.
+   * (#3079): they say nothing about the chat on screen. Health comes first,
+   * because a narrow phone cuts the row off after the first one (#3973).
    */
-  const TELEMETRY_FOOTER_KEYS = Object.freeze(['activeSessions', 'health', 'versionDrift']);
+  const TELEMETRY_FOOTER_KEYS = Object.freeze(['health', 'activeSessions', 'versionDrift']);
+
+  /**
+   * What the footer calls each condition of the System health panel (#3973),
+   * by its id in `lib/system-health.js`. One without a name here goes by its title.
+   */
+  const HEALTH_CONDITION_NAMES = Object.freeze({
+    'disk-space': 'low disk space',
+    'full-disk-access': 'no Full Disk Access',
+    'ttyd-leak': 'terminal leak',
+    'stale-server': 'old code running',
+    'medusa-bridge': 'Medusa Bridge'
+  });
+
+  /**
+   * A telemetry bar whose Health also names the conditions that have fired
+   * (#3973): the System health panel lists them, but only the classic view
+   * shows it. They come after a part of the server that is down, and replace
+   * a pause that is over. A condition nobody could check is not named.
+   * @param {{metrics: object}} bar - From `GET /api/v6/projects/:id/telemetry`.
+   * @param {{conditions?: Array<{id: string, title: string, state: string}>}|null} systemHealth - From `GET /api/system/health`.
+   * @returns {{metrics: object}} `bar` itself when nothing has fired.
+   */
+  function withSystemHealth(bar, systemHealth) {
+    const conditions = systemHealth && Array.isArray(systemHealth.conditions) ? systemHealth.conditions : [];
+    const fired = conditions.filter((c) => c.state === 'fired').map((c) => HEALTH_CONDITION_NAMES[c.id] || c.title);
+    if (!fired.length) return bar;
+    const down = /^degraded \((.*)\)$/.exec(String((bar.metrics.health || {}).value));
+    const value = `degraded (${(down ? [down[1]] : []).concat(fired).join(', ')})`;
+    return Object.assign({}, bar, { metrics: Object.assign({}, bar.metrics, { health: { value, confidence: 'observed' } }) });
+  }
 
   /**
    * One telemetry chip, the same markup wherever it is drawn, header or
@@ -2756,7 +2787,10 @@
     const valueText = metric.value == null ? '—' : escapeHtml(String(metric.value));
     // #3063: the tip says what the metric is and how sure the reading is.
     const tip = `${label}: ${metric.value == null ? 'no reading yet' : String(metric.value)} — ${TELEMETRY_METRIC_HELP[key]} (${metric.confidence})`;
-    return `<span class="v6-telemetry-chip is-${escapeHtml(metric.confidence)}" title="${escapeHtml(tip)}">
+    // #3973: the border says how sure a reading is, so a sure one is green
+    // even when it is bad news. Health that is anything but healthy says so.
+    const attention = key === 'health' && metric.value != null && metric.value !== 'healthy' ? ' is-attention' : '';
+    return `<span class="v6-telemetry-chip is-${escapeHtml(metric.confidence)}${attention}" title="${escapeHtml(tip)}">
         <span class="v6-telemetry-label">${escapeHtml(label)}</span>
         <span class="v6-telemetry-value">${valueText}</span>
       </span>`;
@@ -3191,7 +3225,7 @@
    * reading or deciding the policy itself.
    *
    * Given a telemetry bar, the footer is also the shell's status bar
-   * (#3079): Active sessions, Health and Version sit here, announced, while
+   * (#3079): Health, Active sessions and Version sit here, announced, while
    * the watermark word stays hidden from assistive tech. The status bar
    * shows whatever the branding policy says about the word.
    * @param {boolean} showWatermark
@@ -10004,6 +10038,13 @@
     // it on the same tick cadence, so a slow refresh still in flight must not
     // be joined by a second, concurrently-running one.
     let sidebarRefreshing = false;
+    // #3973: the footer's readings. The last ones the server gave, the System
+    // health panel's last answer, what the footer was last given (serialized),
+    // and the number of the newest request, so an older answer never wins.
+    let telemetryBar = null;
+    let systemHealth = null;
+    let telemetryShown = null;
+    let telemetryAsk = 0;
     // #3201: the standalone ~12s sidebar-only timer, for a route with no
     // chat poll of its own to piggyback on (Overview, Settings, no project
     // resolved) — independent of `pollId`, since the two can never both be
@@ -10211,8 +10252,9 @@
 
     /**
      * The consolidated Fleet Sidebar refresh (#3201): reloads the project
-     * rows and engine health, and hands both to the shell. Each setter
-     * (`setProjects`/`setTree`/`setEngineHealth`) re-renders through the
+     * rows, engine health and the footer's readings (#3973), and hands them
+     * to the shell. Each setter
+     * (`setProjects`/`setTree`/`setEngineHealth`/`setTelemetry`) re-renders through the
      * shell's own `render()`, which already wraps every redraw in
      * `captureViewState()`/`restoreViewState()` — so this never resets the
      * chat composer draft, focus/caret, open dropdowns, or scroll
@@ -10225,10 +10267,12 @@
       if (sidebarRefreshing) return;
       sidebarRefreshing = true;
       try {
+        const readings = loadTelemetry();
         await loadProjects();
         if (mine !== seq) return;
         showProjects(shell);
         await loadEngineHealth(shell);
+        await readings;
       } finally {
         sidebarRefreshing = false;
       }
@@ -12456,12 +12500,7 @@
         loadEngineHealth(shell);
       }
 
-      if (entering) {
-        const scopeId = encodeURIComponent(route.projectId || route.resourceId || 'global');
-        api(`/api/v6/projects/${scopeId}/telemetry?scope=global`).then((bar) => {
-          if (mine === seq) shell.setTelemetry(bar);
-        });
-      }
+      if (entering) loadTelemetry();
       if (!templatesLoaded) {
         api('/api/v6/fleet-templates').then((res) => {
           if (mine !== seq) return;
@@ -12654,6 +12693,47 @@
       if (typeof shell.setEngineHealth !== 'function') return;
       const res = await api('/api/models/status');
       if (res && res.status && typeof res.status === 'object') shell.setEngineHealth(res.status);
+    }
+
+    /**
+     * Ask for the server-wide readings and show them in the footer (#3973).
+     * They belong to no route, so an answer that arrives after the operator
+     * has moved on still counts. A request that fails leaves the last
+     * readings in place: the page says by itself that the connection is lost.
+     * @returns {Promise<void>}
+     */
+    async function loadTelemetry() {
+      const ask = ++telemetryAsk;
+      const route = JSON.parse(lastRouteKey) || {};
+      const scopeId = encodeURIComponent(route.projectId || route.resourceId || 'global');
+      const bar = await api(`/api/v6/projects/${scopeId}/telemetry?scope=global`);
+      if (ask !== telemetryAsk || !bar || !bar.metrics) return;
+      telemetryBar = bar;
+      showTelemetry();
+    }
+
+    /**
+     * Give the footer its readings (#3973), but only when they changed: the
+     * shell redraws the whole page for them.
+     */
+    function showTelemetry() {
+      const shell = getShell();
+      if (!shell || !telemetryBar || lastRouteKey === null) return;
+      const bar = withSystemHealth(telemetryBar, systemHealth);
+      const shown = JSON.stringify(bar.metrics);
+      if (shown === telemetryShown) return;
+      telemetryShown = shown;
+      shell.setTelemetry(bar);
+    }
+
+    /**
+     * Take the System health panel's newest answer (#3973), which the page
+     * asks for once a minute, so that the footer names what has fired.
+     * @param {{conditions?: Array<object>}|null} health - From `GET /api/system/health`.
+     */
+    function setSystemHealth(health) {
+      systemHealth = health;
+      showTelemetry();
     }
 
     /**
@@ -13799,7 +13879,7 @@
 
     return {
       handleRoute, launchTemplate, enterHash, sendChat, sendQueuedImmediately, changeDelegate, refresh, attachFiles, removeAttachment,
-      startSession, startFleet, treeLinkClicked, renameProject, changeEngine, loadHistory, openHistorySession,
+      startSession, startFleet, treeLinkClicked, renameProject, changeEngine, loadHistory, openHistorySession, setSystemHealth,
       viewOfflineHistory, returnToStartCard, startFleetMembers, releaseHold, answerDecision, refreshChatControl,
       createWorkspaceProject, convertToFleet, provisionFleet, requestUnfurl,
       loadBundledFleetSpecs, requestValidateFleetSpec, applyFleetSpec, exportFleetSpec,
@@ -16939,7 +17019,9 @@
       }));
       const active = doc.activeElement;
       const focusId = active && typeof active.id === 'string' && /^v6(Usage|EngineUsage)/.test(active.id) ? active.id : null;
+      const sideways = captureSidewaysScroll();
       slot.innerHTML = usageMarkupNow();
+      restoreSidewaysScroll(sideways);
       Object.keys(typed).forEach((id) => {
         const el = doc.getElementById(id);
         if (el) el.value = typed[id];
@@ -17691,11 +17773,31 @@
       render();
     }
 
+    /** The rows a phone scrolls sideways (#4023): the workspace tabs, the status bar and its usage line. */
+    const SIDEWAYS_ROWS = ['v6WorkspaceModeBar', 'v6ShellStatusBar', 'v6EngineUsageMeter'];
+
+    /** @returns {Array<[string, number]>} How far each of {@link SIDEWAYS_ROWS} is scrolled. */
+    function captureSidewaysScroll() {
+      return SIDEWAYS_ROWS.map((id) => [id, (doc.getElementById(id) || {}).scrollLeft || 0]);
+    }
+
+    /**
+     * Scroll the rows back to where they were (#4023). A row scrolls no
+     * further than what is in it, so this waits until it is filled again.
+     * @param {Array<[string, number]>} saved - From {@link captureSidewaysScroll}.
+     */
+    function restoreSidewaysScroll(saved) {
+      saved.forEach(([id, left]) => {
+        const row = left ? doc.getElementById(id) : null;
+        if (row) row.scrollLeft = left;
+      });
+    }
+
     /**
      * What a full re-render would otherwise lose: the sidebar's scroll
      * position, the Settings page's, and which shell control had focus (with
      * its caret), since replacing `innerHTML` replaces every element.
-     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null}}
+     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null, sideways: Array<[string, number]>}}
      */
     function captureViewState() {
       const sidebar = doc.getElementById('v6ShellSidebar');
@@ -17723,7 +17825,8 @@
         // #3451: captured unconditionally (not just while focused) — a
         // long draft's scroll position must survive a background repoll
         // whether or not the composer currently has focus.
-        inputScrollTop: inputEl ? inputEl.scrollTop : null
+        inputScrollTop: inputEl ? inputEl.scrollTop : null,
+        sideways: captureSidewaysScroll()
       };
     }
 
@@ -18101,6 +18204,7 @@
       // more on the next frame, by when a thumbnail or unfurl card still
       // expanding one of them has usually settled.
       pinIfPinned();
+      restoreSidewaysScroll(saved.sideways); // after onRender, which moves the stats into the status bar
       restoreWorkspacePanelScroll(doc.getElementById('v6WorkspacePanel'), doc.getElementById('v6ShellMain'), panelState);
     }
 

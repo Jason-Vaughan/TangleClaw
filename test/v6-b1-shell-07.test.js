@@ -540,7 +540,7 @@ describe('the footer status bar (#3079)', () => {
   it('carries Active sessions, Health and Version, announced, beside the hidden watermark word', () => {
     const html = G.tcV6WatermarkFooterMarkup(true, bar);
     assert.match(html, /^<footer class="v6-shell-watermark has-status"><div id="v6ShellStatusBar" class="v6-shell-status-bar" role="status" aria-label="Server status">/);
-    assert.deepEqual([...html.matchAll(/title="([A-Za-z ]+):/g)].map((x) => x[1]), ['Active sessions', 'Health', 'Version']);
+    assert.deepEqual([...html.matchAll(/title="([A-Za-z ]+):/g)].map((x) => x[1]), ['Health', 'Active sessions', 'Version']); // #3973: Health first, a phone cuts the row off
     assert.match(html, /<span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw<\/span><\/footer>$/);
     assert.doesNotMatch(html, /<footer[^>]*aria-hidden/);
   });

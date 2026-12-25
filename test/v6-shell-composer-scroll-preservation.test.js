@@ -208,3 +208,34 @@ describe('composer scrollTop survives a background repoll re-render (#3451)', ()
     assert.equal(after.scrollTop, 0);
   });
 });
+
+describe('the rows a phone scrolls sideways keep their place across a redraw (#4023)', () => {
+  const WINDOWS = { windows: {} };
+  const ROWS = { v6WorkspaceModeBar: 608, v6ShellStatusBar: 419, v6EngineUsageMeter: 399 };
+
+  it('the workspace tabs, the status bar and the usage line', async () => {
+    const m = mountChat();
+    await m.settle();
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    const before = Object.keys(ROWS).map((id) => m.doc.getElementById(id));
+    before.forEach((row) => { row.scrollLeft = ROWS[row.id]; });
+    m.shell.setTelemetry({ k: 6 });
+    const after = Object.keys(ROWS).map((id) => m.doc.getElementById(id));
+    after.forEach((row, i) => assert.notEqual(row, before[i], 'the redraw made a new row'));
+    assert.deepEqual(Object.fromEntries(after.map((row) => [row.id, row.scrollLeft])), ROWS);
+  });
+
+  it('the usage line, when only the meter is redrawn', async () => {
+    const m = mountChat();
+    await m.settle();
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    withIdParsingInnerHTML(m.doc.getElementById('v6EngineUsageSlot'), m.doc);
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    const before = m.doc.getElementById('v6EngineUsageMeter');
+    before.scrollLeft = 399;
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    const after = m.doc.getElementById('v6EngineUsageMeter');
+    assert.notEqual(after, before);
+    assert.equal(after.scrollLeft, 399);
+  });
+});
