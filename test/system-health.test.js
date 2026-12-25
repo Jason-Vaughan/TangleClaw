@@ -22,7 +22,8 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const childProcess = require('node:child_process');
+const { execFileSync } = childProcess;
 const { setLevel } = require('../lib/logger');
 const lift = require('./helpers/lift');
 
@@ -43,6 +44,9 @@ function STATFS(usedPct, blocks = 1000) {
 
 const DARWIN = {
   platform: () => 'darwin', homedir: () => '/Users/op',
+  // #3974: the real probe runs up to three blocking `tmux` calls against this
+  // machine's own tmux server. A test about that server overrides this.
+  tccSocketHealth: () => ({ socket: 'tangleclaw-tcc-authorized', running: false, anchorAlive: false, readable: null }),
   // #3318: deterministic "nothing to see here" defaults so every test in
   // this file that spreads DARWIN gets a fixed, clear disk-space reading
   // (10% used, well under the 85% default threshold) rather than this test
@@ -79,6 +83,27 @@ function healthyLeak(overrides) {
     lastReceipt: null,
     ...overrides
   };
+}
+
+/**
+ * How long a test waits before it calls something hung. It only turns a hang
+ * into a failure and is never a claim about speed (#3974): a busy host may need
+ * many times longer than an idle one for the same work.
+ */
+const HANG_MS = 30000;
+
+/**
+ * Wait until something has happened, however long this host takes for it.
+ * @param {() => boolean} happened - Checked every 20 ms.
+ * @param {string} missing - What never happened; the failure when it does not.
+ * @returns {Promise<void>}
+ */
+async function waitUntil(happened, missing) {
+  const giveUpAt = Date.now() + HANG_MS;
+  while (!happened()) {
+    assert.ok(Date.now() < giveUpAt, `${missing} (gave up after ${HANG_MS} ms)`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 /** A restart-impact probe that classifies the range as code the server loads. */
@@ -969,17 +994,20 @@ describe('the Medusa Bridge condition (#1130)', () => {
     });
 
     /**
-     * GET a path from the test server.
+     * GET a path from the test server. The time limit is only a hang detector:
+     * a route that never answers fails its test instead of stalling the run.
      * @param {string} urlPath - Request path.
      * @returns {Promise<{status: number, data: object}>}
      */
     function get(urlPath) {
       return new Promise((resolve, reject) => {
-        http.get({ hostname: '127.0.0.1', port, path: urlPath }, (res) => {
+        const req = http.get({ hostname: '127.0.0.1', port, path: urlPath, timeout: HANG_MS }, (res) => {
           const chunks = [];
           res.on('data', (c) => chunks.push(c));
           res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
-        }).on('error', reject);
+        });
+        req.on('timeout', () => req.destroy(new Error(`GET ${urlPath} never answered (gave up after ${HANG_MS} ms)`)));
+        req.on('error', reject);
       });
     }
 
@@ -999,13 +1027,25 @@ describe('the Medusa Bridge condition (#1130)', () => {
       assert.equal(data.conditions[2].hint, systemHealth.FDA_HINT);
     });
 
-    it('answers promptly while the ttyd measurement never completes', async () => {
-      // THE MUTATION THIS CATCHES: any `await` of the measurement on the route.
-      systemHealth._setProbes({ ...DARWIN, measureLeak: () => new Promise(() => {}), serverInfo: () => syncedInfo(), probeDir: async () => ({ entries: 0 }) });
-      const started = Date.now();
+    it('answers promptly while the ttyd measurement never completes', async (t) => {
+      // THE MUTATION THIS CATCHES: any `await` of the measurement on the route,
+      // with or without a deadline of its own.
+      //
+      // The measurement never ends and no timer fires, so a route that waited,
+      // for the reading or for a while, could never answer: answering at all is
+      // the proof. No elapsed time is checked, because a busy host is slow for
+      // reasons that are not the route's (#3974).
+      t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+      let measuring = false;
+      systemHealth._setProbes({
+        ...DARWIN,
+        measureLeak: () => { measuring = true; return new Promise(() => {}); },
+        serverInfo: () => syncedInfo(),
+        probeDir: async () => ({ entries: 0 })
+      });
       const { status, data } = await get('/api/system/health');
       assert.equal(status, 200);
-      assert.ok(Date.now() - started < 1000, 'the response did not wait on the probe');
+      assert.equal(measuring, true, 'the measurement was started, so answering is not vacuous');
       assert.equal(data.conditions[0].state, 'unknown');
     });
 
@@ -1247,7 +1287,9 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
 
   function request(method, urlPath) {
     return new Promise((resolve, reject) => {
-      const req = http.request({ hostname: '127.0.0.1', port, path: urlPath, method, headers: operatorHeaders(server) }, (res) => {
+      // Its own connection: after a long stall the server closes an idle one,
+      // and the test would report a reset instead of the stall.
+      const req = http.request({ hostname: '127.0.0.1', port, path: urlPath, method, agent: false, headers: operatorHeaders(server) }, (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
@@ -1266,23 +1308,27 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
     // process (the test runner) was started by launchd (#1555) — never true
     // here — so it must be stubbed alongside detectRestartMechanism.
     serverInfo.confirmRestartMechanism = () => ({ ok: true, reason: null });
-    // Long enough that a blocking execSync would still be holding the event
-    // loop when the concurrent GET below is sent.
-    serverInfo.buildRestartCommand = () => 'sleep 2';
+    // The command runs until this test tells it to finish, after the answer is
+    // in. An execSync holds the loop that would tell it, so the command gives up
+    // by itself first and is over before anything is answered. It ignores
+    // SIGTERM, so that a slow host does not run into the route's own 5s kill.
+    const [started, finish, ended] = ['started', 'finish', 'ended'].map((step) => path.join(tempDir, `restart-${step}`));
+    serverInfo.buildRestartCommand = () => `trap '' TERM; touch "${started}"; giveUpAt=$(($(date +%s) + ${HANG_MS / 1000})); `
+      + `until [ -e "${finish}" ] || [ $(date +%s) -ge $giveUpAt ]; do sleep 0.05; done; touch "${ended}"`;
     try {
       const { status } = await request('POST', '/api/server/restart');
       assert.equal(status, 202);
-      await new Promise((resolve) => setTimeout(resolve, 350)); // past the route's 300ms delay; the exec is now running
-      const started = Date.now();
+      await waitUntil(() => fs.existsSync(started), 'the restart command never started');
       const version = await request('GET', '/api/version');
       assert.equal(version.status, 200);
-      assert.ok(Date.now() - started < 500, 'a concurrent request must not wait on the pending restart exec');
+      assert.equal(fs.existsSync(ended), false, 'a concurrent request must not wait on the pending restart exec');
     } finally {
       serverInfo.detectRestartMechanism = origDetect;
       serverInfo.confirmRestartMechanism = origConfirm;
       serverInfo.buildRestartCommand = origBuild;
-      await new Promise((resolve) => setTimeout(resolve, 1700)); // drain the sleep before after() tears the server down
+      fs.writeFileSync(finish, '');
     }
+    await waitUntil(() => fs.existsSync(ended), 'the restart command never ended'); // before after() removes its files
   });
 
   it('does not log an exec-failed line when the child dies to the process\'s own SIGTERM (the expected successful-restart path)', async () => {
@@ -1290,6 +1336,7 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
     const origConfirm = serverInfo.confirmRestartMechanism;
     const origBuild = serverInfo.buildRestartCommand;
     const origError = console.error;
+    const origExec = childProcess.exec;
     const logged = [];
     serverInfo.detectRestartMechanism = () => 'launchctl';
     serverInfo.confirmRestartMechanism = () => ({ ok: true, reason: null });
@@ -1297,15 +1344,23 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
     // SIGTERM to the child exec spawned, without the child ever reporting a
     // non-zero exit for any OTHER reason.
     serverInfo.buildRestartCommand = () => 'kill -TERM $$; sleep 1';
+    // Look only after the route's own callback has run. A fixed wait would look
+    // too early on a slow host and find nothing logged, whatever the route does.
+    let decided = false;
+    childProcess.exec = (command, options, callback) => origExec(command, options, (...result) => {
+      callback(...result);
+      decided = true;
+    });
     console.error = (...args) => { logged.push(args.join(' ')); };
     try {
       const { status } = await request('POST', '/api/server/restart');
       assert.equal(status, 202);
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await waitUntil(() => decided, 'the restart command never came back to the route');
       assert.ok(!logged.some((l) => l.includes('[server-restart] exec failed')),
         `a SIGTERM-killed child must not be logged as a failure, got: ${JSON.stringify(logged)}`);
     } finally {
       console.error = origError;
+      childProcess.exec = origExec;
       serverInfo.detectRestartMechanism = origDetect;
       serverInfo.confirmRestartMechanism = origConfirm;
       serverInfo.buildRestartCommand = origBuild;
@@ -1331,10 +1386,10 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
     try {
       const { status } = await request('POST', '/api/server/restart');
       assert.equal(status, 202);
-      // Past the route's 300ms delay plus the exec's own 5000ms timeout.
-      await new Promise((resolve) => setTimeout(resolve, 5600));
-      const line = logged.find((l) => l.includes('[server-restart] exec failed'));
-      assert.ok(line, `a node-enforced timeout kill must still be logged, got: ${JSON.stringify(logged)}`);
+      // Node kills it after the route's 300ms delay and the exec's own 5000ms
+      // timeout, and the line follows whenever this host gets to it.
+      await waitUntil(() => logged.some((l) => l.includes('[server-restart] exec failed')),
+        'a node-enforced timeout kill must still be logged');
     } finally {
       console.error = origError;
       serverInfo.detectRestartMechanism = origDetect;
