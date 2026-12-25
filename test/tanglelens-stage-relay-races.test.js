@@ -515,6 +515,106 @@ describe('W8-2 (#3926): nothing publishes until the first relay read settles', (
     stage.destroy();
   });
 
+  const NOT_ANSWERING = 'Stage relay not answering — changes may not reach the audience';
+  // What the live relay answers until somebody publishes (lib/tanglelens-routes.js stageEnvelope).
+  const EMPTY_BODY = { revision: 0, lamport: 0, writerId: 'tanglelens-relay', epoch: 0, authoritative: true, canonical: true, state: null };
+  const RELAY_BODY = { authoritative: true, revision: 9, state: { revision: 9, lamport: 9, writerId: 'tanglelens-relay', sceneIndex: 2 } };
+
+  for (const [name, fail] of [
+    ['a 502', () => Promise.resolve({ ok: false, status: 502 })],
+    ['a 401', () => Promise.resolve({ ok: false, status: 401 })],
+    ['a refused connection', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['an answer that is not JSON', () => Promise.resolve({ ok: true, json: () => Promise.reject(new SyntaxError('Unexpected token <')) })]
+  ]) {
+    it(`a first read that fails at once with ${name} says the relay is not answering, until a trusted read is answered (#4082)`, async () => {
+      let answer = fail;
+      const { stage, timers } = mount(G, 'presenter', { relayFetch: () => answer() });
+      assert.equal(text(stage.root, '.tanglelens-deck-status'), 'Syncing with the stage…');
+      await stage.ready;
+      expectControls(stage, false);
+      assert.equal(text(stage.root, '.tanglelens-deck-status'), NOT_ANSWERING);
+      timers[timers.length - 1]();
+      await flush();
+      assert.equal(text(stage.root, '.tanglelens-deck-status'), NOT_ANSWERING, 'a poll that fails too changes nothing');
+      answer = () => Promise.resolve({ ok: true, json: () => Promise.resolve(EMPTY_BODY) });
+      timers[timers.length - 1]();
+      await flush();
+      assert.equal(text(stage.root, '.tanglelens-deck-status'), '', 'an answer ends the warning, also from a relay that holds no state yet');
+      assert.equal(sceneOn(stage), 0, 'which leaves the deck where it was');
+      stage.destroy();
+    });
+  }
+
+  it('a first read that fails, or runs out of time, raises no warning once the stream is open (#4082)', async () => {
+    // An empty relay opens the stream and sends no frame, so one case has none.
+    for (const [how, frame] of [['fails', RELAY_BODY], ['runs out of time', RELAY_BODY], ['fails', null]]) {
+      let settleGet = null;
+      const on = {};
+      const { stage, afters } = mount(G, 'presenter', {
+        relayFetch: () => new Promise((resolve) => { settleGet = resolve; }),
+        eventSource: function Stream() {
+          this.addEventListener = (type, fn) => { on[type] = fn; };
+          this.close = () => {};
+        }
+      });
+      await flush();
+      on.open();
+      if (frame) on.stage({ data: JSON.stringify(frame) });
+      if (how === 'fails') settleGet({ ok: false, status: 502 });
+      else afters[0].fn();
+      await stage.ready;
+      expectControls(stage, false);
+      assert.equal(sceneOn(stage), frame ? 2 : 0, how);
+      assert.equal(text(stage.root, '.tanglelens-deck-status'), '', `the relay is answering: ${how}`);
+      stage.destroy();
+    }
+  });
+
+  it('a first read that fails after the stream has opened and dropped does warn (#4082)', async () => {
+    let settleGet = null;
+    let stream = null;
+    const on = {};
+    const { stage } = mount(G, 'presenter', {
+      relayFetch: () => new Promise((resolve) => { settleGet = settleGet || resolve; }),
+      eventSource: function Stream() {
+        stream = this;
+        this.addEventListener = (type, fn) => { on[type] = fn; };
+        this.close = () => {};
+      }
+    });
+    await flush();
+    on.open();
+    stream.onerror();
+    settleGet({ ok: false, status: 502 });
+    await stage.ready;
+    assert.equal(text(stage.root, '.tanglelens-deck-status'), NOT_ANSWERING);
+    stage.destroy();
+  });
+
+  it('the stream opening ends a warning that is already on screen (#4082)', async () => {
+    const on = {};
+    const { stage } = mount(G, 'presenter', {
+      relayFetch: () => Promise.resolve({ ok: false, status: 502 }),
+      eventSource: function Stream() {
+        this.addEventListener = (type, fn) => { on[type] = fn; };
+        this.close = () => {};
+      }
+    });
+    await stage.ready;
+    assert.equal(text(stage.root, '.tanglelens-deck-status'), NOT_ANSWERING);
+    on.open();
+    assert.equal(text(stage.root, '.tanglelens-deck-status'), '');
+    stage.destroy();
+  });
+
+  it('a first read that is answered without a state raises no warning: the relay did answer (#4082)', async () => {
+    const { stage } = mount(G, 'presenter', { relayFetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve(EMPTY_BODY) }) });
+    await stage.ready;
+    expectControls(stage, false);
+    assert.equal(text(stage.root, '.tanglelens-deck-status'), '');
+    stage.destroy();
+  });
+
   it('the audience window has no deck and needs no gate', async () => {
     const { stage } = mount(G, 'audience', { relayFetch: () => new Promise(() => {}) });
     assert.equal(stage.root.querySelector('.tanglelens-deck-status'), null);

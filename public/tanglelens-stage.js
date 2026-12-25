@@ -1341,6 +1341,8 @@
     // own first scene, and nothing it publishes may reach the audience.
     let relaySettled = false;
     let relayUnanswered = false;
+    // #4082: a trusted read got an answer since the start, or since the stream dropped.
+    let relayHeard = false;
     let firstReadHandle = null;
     let statusNode = null;
     const publishControls = [];
@@ -1955,6 +1957,7 @@
     function beginRecovery() {
       relayGeneration += 1;
       generationAdopted = false;
+      relayHeard = false;
     }
 
     /**
@@ -2155,8 +2158,6 @@
       if (force) {
         canonicalSeen = { epoch: clock.epoch, revision: clock.revision };
         if (trustedFirst === true) generationAdopted = true;
-        // A trusted read that adopts the relay ends the "not answering" state (#3926).
-        if (trustedFirst === true && relayUnanswered) { relayUnanswered = false; paintStatus(); }
       }
       if (Array.isArray(state.scenes) && state.scenes.length) {
         const previous = model.scenes;
@@ -2198,8 +2199,9 @@
     /**
      * The first relay read, bounded (#3926, W8-2): after FIRST_READ_TIMEOUT_MS the
      * request is aborted where the host allows and the read settles as a failure,
-     * so the deck becomes usable as this window's own and says so. Only the first
-     * read is bounded; the polls and the stream after it are not.
+     * so the deck becomes usable as this window's own and says so. A read that
+     * fails before that (a refused connection, a 502, a 401) says so too (#4082).
+     * Only the first read is bounded; the polls and the stream after it are not.
      * @returns {Promise<void>}
      */
     function firstRead() {
@@ -2210,22 +2212,43 @@
       // Without a one-shot timer (a host with no setTimeout) the first read is simply not bounded.
       firstReadHandle = after ? after(FIRST_READ_TIMEOUT_MS, () => {
         firstReadHandle = null;
-        relayUnanswered = true;
+        firstReadFailed();
         if (controller) { try { controller.abort(); } catch (err) { /* already settled */ } }
         giveUp();
       }) : null;
-      const read = pull(controller ? controller.signal : null).then(() => {
+      const read = pull(controller ? controller.signal : null).then((answered) => {
         if (firstReadHandle != null) { clearAfter(firstReadHandle); firstReadHandle = null; }
+        if (!answered) firstReadFailed();
       });
       return Promise.race([read, bound]);
     }
 
     /**
+     * The first read got no answer, so the bar says so, unless the stream, opened
+     * at the same time, is already open: then the relay is there (#4082).
+     * @returns {void}
+     */
+    function firstReadFailed() {
+      if (!relayHeard) relayUnanswered = true;
+    }
+
+    /**
+     * A trusted read got an answer (a GET, or the stream opening), which ends the "not answering" line (#3926).
+     * An answer without a state counts: the relay has none until somebody
+     * publishes, and the line would otherwise outlast the failure (#4082).
+     * @returns {void}
+     */
+    function relayAnswered() {
+      relayHeard = true;
+      if (relayUnanswered) { relayUnanswered = false; paintStatus(); }
+    }
+
+    /**
      * @param {AbortSignal|null} [signal] - Bounds the first read only.
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} Whether the relay answered with a body; never rejects.
      */
     function pull(signal) {
-      if (!relayFetch) return Promise.resolve();
+      if (!relayFetch) return Promise.resolve(false);
       const generation = relayGeneration;
       const init = { method: 'GET', headers: { accept: 'application/json' } };
       if (signal) init.signal = signal;
@@ -2233,8 +2256,11 @@
         if (!res || !res.ok || typeof res.json !== 'function') return null;
         return res.json();
       }).then((body) => {
+        if (body === null) return false;
+        relayAnswered();
         readCanonical(body, generation, true);
-      }).catch(() => undefined);
+        return true;
+      }).catch(() => false);
     }
 
     /**
@@ -2257,6 +2283,9 @@
       }
       const generation = relayGeneration;
       if (stream && typeof stream.addEventListener === 'function') {
+        // An open stream is an answer by itself: a relay that holds no state yet
+        // sends no frame until somebody publishes (#4082).
+        stream.addEventListener('open', () => { if (generation === relayGeneration) relayAnswered(); });
         stream.addEventListener('stage', (event) => {
           if (generation !== relayGeneration) return;
           try {
