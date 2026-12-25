@@ -19,6 +19,7 @@ const store = require('../lib/store');
 const medusa = require('../lib/medusa');
 const medusaExchanges = require('../lib/medusa-exchanges');
 const sessionHierarchy = require('../lib/session-hierarchy');
+const master = require('../lib/master');
 const gateFallback = require('../lib/gate-fallback');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
@@ -895,6 +896,33 @@ describe('API — Medusa exchanges (#1839)', () => {
         assert.deepEqual(facts(handOver(bBuilder.sessionId)), expected, 'and for mail carried over to the next session');
       } finally {
         medusa._fleetDeps.projectManagerIds = savedManagers;
+      }
+    });
+
+    it('names the Project Master for a message it sent, and not for one that only claims its id (#3584)', async () => {
+      const launchId = 'the-live-master-launch';
+      const real = { liveMasterLaunchId: master.liveMasterLaunchId, masterLiveness: master.masterLiveness, masterMedusaTarget: master.masterMedusaTarget };
+      const config = store.config.load();
+      const target = { projectPath: path.join(tmpDir, 'master-home'), sessionId: master.MASTER_MEDUSA_KEY, name: master.MASTER_MEDUSA_NAME };
+      fs.mkdirSync(target.projectPath, { recursive: true });
+      master.liveMasterLaunchId = () => ({ launchId, answered: true, cause: null });
+      master.masterLiveness = () => ({ live: true, answered: true, cause: null });
+      master.masterMedusaTarget = () => target;
+      store.config.save({ ...config, master: { ...master.masterSettings(config), accessLevel: 'write' } });
+      const { workspaceId: from } = listen({ path: target.projectPath, name: target.name }, { sessionId: target.sessionId });
+      try {
+        const sent = await call(server, 'POST', '/api/master/medusa/send', { to: builderWs, message: 'please wrap' },
+          { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': launchId });
+        assert.equal(sent.status, 200, JSON.stringify(sent.data));
+        for (const id of [sent.data.id, 'hub-claims-to-be-the-master']) {
+          builderSocket.recv({ type: 'new_message', messageId: id, message: { id, from, message: 'please wrap' } });
+        }
+        assert.deepEqual(medusa.getMessages(bBuilder.sessionId).map((m) => [m.id, m.fromRoleLabel]),
+          [[sent.data.id, 'Host Master (Project Master)'], ['hub-claims-to-be-the-master', null]]);
+      } finally {
+        medusa.stopSession(target.sessionId);
+        Object.assign(master, real);
+        store.config.save(config);
       }
     });
 
