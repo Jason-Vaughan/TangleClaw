@@ -636,6 +636,23 @@ describe('decision-request routes (#2037)', () => {
         assert.equal(bad.status, 400);
         assert.equal(bad.data.code, 'RELEASE_REVIEWER_ROLE_INVALID');
 
+        // #3904: an archived project cannot review, so it is not granted a role,
+        // and an archived holder's grant stops counting until it is unarchived.
+        const parked = mkProject('Fixture-Archived');
+        store.projects.archive(parked.id);
+        const archived = await sendAs(server, 'POST', '/api/release-leases/reviewer-roles', { projectId: parked.id, role: 'prr-a' }, session);
+        assert.equal(archived.status, 409, JSON.stringify(archived.data));
+        assert.equal(archived.data.code, 'RELEASE_REVIEWER_ROLE_ARCHIVED');
+        assert.match(archived.data.error, /"Fixture-Archived" is archived/);
+        assert.match(archived.data.recovery, /unarchive/);
+        store.projects.archive(prrA.id);
+        const parkedReadiness = await sendAs(server, 'GET', '/api/release-leases/reviewer-roles', undefined, session);
+        assert.equal(parkedReadiness.data.readiness.ready, false, 'an archived holder cannot review');
+        assert.equal(parkedReadiness.data.readiness.prrA.problem, 'project-archived');
+        store.projects.unarchive(prrA.id);
+        const restored = await sendAs(server, 'GET', '/api/release-leases/reviewer-roles', undefined, session);
+        assert.equal(restored.data.readiness.ready, true, 'unarchiving restores the grant with nothing lost');
+
         const revoked = await sendAs(server, 'DELETE', `/api/release-leases/reviewer-roles/${prrA.id}`, undefined, session);
         assert.equal(revoked.status, 200, JSON.stringify(revoked.data));
         assert.equal(revoked.data.grant.status, 'revoked');
