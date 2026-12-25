@@ -995,6 +995,7 @@
     "test/tmux-draft-capture.test.js",
     "test/tmux-guard.test.js",
     "test/tmux-named-paste-buffer.test.js",
+    "test/tmux-off-server-thread.test.js",
     "test/tmux-pane-start-commands.test.js",
     "test/tmux-read-pane-async.test.js",
     "test/tmux-sandbox.test.js",

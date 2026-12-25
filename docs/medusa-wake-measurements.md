@@ -190,8 +190,11 @@ A read's answer arrives after the tick that asked for it, so nothing that tick d
   a second or two apart, and a pane that only paused is not at rest.
 - **A read is bounded.** tmux is run without a shell, and a read that outlives 4 s is killed.
 
-What still blocks, as it did before: a tick probes the Master's pane once with one tmux command,
-and typing a nudge is synchronous.
+A tick does not wait to learn whether the Master runs either (#4055). It asks tmux in the
+background, one question at a time, and scans the Master when the answer comes. The projects of
+that tick do not wait for it, and the tick's own measurements leave the Master out.
+
+What still blocks, as it did before: typing a nudge is synchronous.
 
 Since #4129 typing a nudge no longer blocks. tmux is asked in the background, and Enter follows
 the paste on a timer. "Typing does not hold the server either" in

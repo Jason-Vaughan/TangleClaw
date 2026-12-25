@@ -1202,22 +1202,11 @@ async function _readServerHealth() {
 
 // GET /api/health
 route('GET', '/api/health', async (_req, res) => {
-  // tmux is reported here but does not count towards the verdict. The check is
-  // synchronous, so it runs before the ttyd connection starts its clock.
-  let tmuxStatus = 'unavailable';
-  try {
-    require('node:child_process').execSync('tmux list-sessions 2>/dev/null', { timeout: 2000 });
-    tmuxStatus = 'ok';
-  } catch {
-    try {
-      require('node:child_process').execSync('which tmux', { timeout: 1000 });
-      tmuxStatus = 'ok';
-    } catch {
-      tmuxStatus = 'unavailable';
-    }
-  }
-
-  const { status, services } = await _readServerHealth();
+  // tmux is reported here but does not count towards the verdict.
+  const [{ status, services }, tmuxStatus] = await Promise.all([
+    _readServerHealth(),
+    tmux.canRunAsync().then((ok) => (ok ? 'ok' : 'unavailable'))
+  ]);
   jsonResponse(res, services.database === 'ok' ? 200 : 503, {
     status,
     version: _getVersion(),
@@ -1320,7 +1309,7 @@ route('POST', '/api/dashboard/boot', (_req, res, _params, body) => {
 // #2120 — `remainingPercent` (0-100), or `usedBytes`+`capacityBytes` as a
 // pane-buffer-size estimate, are optional continuity-handoff inputs; omitted
 // entirely, the continuity signal reads `unmeasured` rather than a false `ok`.
-route('GET', '/api/master/status', (req, res) => {
+route('GET', '/api/master/status', async (req, res) => {
   const query = parseQuery(reqUrl(req).search);
   const continuityReading = {};
   const remainingPercent = Number(query.remainingPercent);
@@ -1333,7 +1322,7 @@ route('GET', '/api/master/status', (req, res) => {
     && Number.isFinite(usedBytes) && Number.isFinite(capacityBytes)) {
     continuityReading.paneBuffer = { usedBytes, capacityBytes };
   }
-  jsonResponse(res, 200, master.getMasterStatus({ continuityReading }));
+  jsonResponse(res, 200, await master.getMasterStatusAsync({ continuityReading }));
 });
 
 // POST /api/master/ensure — idempotent create-or-noop. Regenerates the
@@ -1413,8 +1402,8 @@ route('POST', '/api/master/command', async (req, res, _params, body) => {
 
 // GET /api/advisor/status — is the Advisor session alive? Truth from tmux,
 // same discipline as GET /api/master/status.
-route('GET', '/api/advisor/status', (req, res) => {
-  jsonResponse(res, 200, advisor.getAdvisorStatus());
+route('GET', '/api/advisor/status', async (req, res) => {
+  jsonResponse(res, 200, await advisor.getAdvisorStatusAsync());
 });
 
 // GET /api/advisor/settings — the stored engine/model/autoStart, for the
@@ -3533,7 +3522,7 @@ route('GET', '/api/checkouts', (req, res) => {
 // unverified / no-rules / unaware) with a `basis` saying in words what the state rests
 // on. The dashboard polls it; the Project Master queries it — the surface the
 // 2026-08-18 carrier regression lacked.
-route('GET', '/api/awareness', (req, res) => {
+route('GET', '/api/awareness', async (req, res) => {
   const perRaw = Number(reqUrl(req).searchParams.get('sessionsPerProject'));
   const projects = store.awarenessReceipts.fleetAwareness(
     Number.isInteger(perRaw) && perRaw > 0 ? { sessionsPerProject: perRaw } : {}
@@ -3549,7 +3538,7 @@ route('GET', '/api/awareness', (req, res) => {
       'not-running': 'no Master session is running — nothing launched, nothing to be aware (master only)',
       unknown: 'tmux could not answer for the Master — said so rather than guessed (master only)'
     },
-    master: master.getMasterAwareness(),
+    master: await master.getMasterAwarenessAsync(),
     projects
   });
 });
