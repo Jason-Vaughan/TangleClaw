@@ -155,12 +155,12 @@ describe('tc branch check (bin/tc against a real repository)', () => {
     git(dir, 'checkout', '-q', '-b', 'main');
     fs.writeFileSync(path.join(dir, 'README.md'), 'x\n');
     git(dir, 'add', '.');
-    git(dir, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init');
+    git(dir, 'commit', '-q', '-m', 'init');
     git(dir, 'push', '-q', '-u', 'origin', 'main');
     git(dir, 'checkout', '-q', '-b', 'feat');
     fs.writeFileSync(path.join(dir, 'wrap.md'), 'wrap\n');
     git(dir, 'add', '.');
-    git(dir, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'wrap');
+    git(dir, 'commit', '-q', '-m', 'wrap');
     const wrap = git(dir, 'rev-parse', 'HEAD');
     git(dir, 'checkout', '-q', 'main');
 

@@ -162,7 +162,7 @@ describe('branch-retire-safety: against real git', () => {
   function commit(dir, file, msg) {
     fs.writeFileSync(path.join(dir, file), `${msg}\n`);
     git(dir, 'add', file);
-    git(dir, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', msg);
+    git(dir, 'commit', '-q', '-m', msg);
     return git(dir, 'rev-parse', 'HEAD');
   }
 
@@ -264,7 +264,7 @@ describe('branch-retire-safety: against real git', () => {
     git(dir, 'checkout', '-q', '-b', 'feat');
     fs.writeFileSync(path.join(dir, '.gitignore'), 'local.env\n');
     git(dir, 'add', '.gitignore');
-    git(dir, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'ignore local.env');
+    git(dir, 'commit', '-q', '-m', 'ignore local.env');
     git(dir, 'push', '-q', '-u', 'origin', 'feat');
     fs.writeFileSync(path.join(dir, 'local.env'), 'SECRET=1\n');
 
@@ -434,7 +434,7 @@ describe('branch-retire-safety: against real git', () => {
     // not a reason for git to refuse, and it is gone with the tree.
     fs.writeFileSync(path.join(linked, '.gitignore'), 'local.env\n');
     git(linked, 'add', '.gitignore');
-    git(linked, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'ignore local.env');
+    git(linked, 'commit', '-q', '-m', 'ignore local.env');
     git(linked, 'push', '-q');
     fs.writeFileSync(path.join(linked, 'local.env'), 'SECRET=1\n');
     assert.match(git(linked, 'status', '--porcelain', '--untracked-files=all', '--ignored'), /!! local\.env/);
@@ -665,7 +665,7 @@ describe('branch-retire-safety: worktree & branch retirement (#1267)', () => {
   function commit(dir, file, content, msg) {
     fs.writeFileSync(path.join(dir, file), `${content}\n`);
     git(dir, 'add', file);
-    git(dir, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', msg);
+    git(dir, 'commit', '-q', '-m', msg);
     return git(dir, 'rev-parse', 'HEAD');
   }
 
@@ -1307,7 +1307,7 @@ describe('scripts/retire-stale-worktrees.js: default live-session/active-branch 
     function commit(dir, file, content, msg) {
       fs.writeFileSync(path.join(dir, file), `${content}\n`);
       git(dir, 'add', file);
-      git(dir, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', msg);
+      git(dir, 'commit', '-q', '-m', msg);
       return git(dir, 'rev-parse', 'HEAD');
     }
     function makeClone() {
