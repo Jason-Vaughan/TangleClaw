@@ -174,7 +174,7 @@ describe('typing without holding the thread types the same (#4129)', () => {
         } catch (err) {
           error = { code: err.code, message: err.message };
         }
-        await rest(5); // an unused buffer is deleted in the background
+        await model.quiet(); // an unused buffer is deleted in the background
         did.push({ typed: model.typed.map((t) => t.replace(l.name, 'pane')), submitted: l.pane.submitted, left: l.pane.composer, error, buffers: model.buffers.size });
       }
       assert.deepEqual(did[1], did[0]);
@@ -192,7 +192,7 @@ describe('typing without holding the thread types the same (#4129)', () => {
       const l = lane(model, { composer: nudge('0123456789ab') });
       model._keys = (name, pane, keys, fail) => (keys[0] === '-X' ? fail('not in a mode') : { stdout: '' });
       await assert.rejects(async () => tmux[how](l.name, nudge(), { engineId: 'claude' }), (err) => { texts.push(err.message); return true; });
-      await rest(5);
+      await model.quiet();
       assert.deepEqual([l.pane.submitted, model.buffers.size], [[], 0]);
     }
     assert.match(texts[0], /not fully cleared/);
@@ -206,7 +206,7 @@ describe('typing without holding the thread types the same (#4129)', () => {
     assert.deepEqual([l.pane.composer, l.pane.submitted], ['no enter', []]);
     await assert.rejects(tmux.sendKeysAsync(l.name, ''), /empty text/);
     await assert.rejects(tmux.sendKeysAsync('nobody', 'text'), /does not exist/);
-    await rest(5);
+    await model.quiet();
     assert.equal(model.buffers.size, 0);
   });
 });
@@ -236,7 +236,7 @@ describe('two sends to one pane never mix (#4129)', () => {
       const l = lane(model);
       at(model, command, () => tmux.sendKeys(l.name, 'from the operator', { engineId: 'claude', enterDelay: 1 }));
       await assert.rejects(tmux.sendKeysAsync(l.name, text, options), { code: 'PANE_TAKEN' });
-      await rest(5);
+      await model.quiet();
       assert.deepEqual([l.pane.submitted, l.pane.composer, model.buffers.size], [['from the operator'], '', 0]);
     });
   }
@@ -446,7 +446,8 @@ describe('the monitor while a nudge is being typed (#4129)', () => {
     const look = async () => { wake._internal.tick({ async: true }); await model.quiet(); };
     return {
       l, sent, recorded, look,
-      finish: async (result) => { sent[sent.length - 1].resolve(result); await rest(5); },
+      quiet: () => model.quiet(),
+      finish: async (result) => { sent[sent.length - 1].resolve(result); await model.quiet(); },
       verdict: () => wake.verdictFor(l.session.id).reason
     };
   }
@@ -458,7 +459,7 @@ describe('the monitor while a nudge is being typed (#4129)', () => {
     assert.equal(w.sent[0].options.async, true);
     await w.look();
     wake.requestScan(w.l.session.id, 'mail');
-    await rest(20);
+    await w.quiet();
     assert.deepEqual([w.sent.length, w.recorded], [1, []], 'one line, and nothing recorded before it is in');
     await w.finish({ ok: true, error: null });
     assert.deepEqual([w.verdict(), w.recorded.map((r) => r.outcome)], ['nudged', ['nudged']]);
@@ -495,7 +496,7 @@ describe('the monitor while a nudge is being typed (#4129)', () => {
     await w.look();
     assert.deepEqual(booked, []);
     wake.requestScan(w.l.session.id, 'mail');
-    await rest(5);
+    await w.quiet();
     assert.deepEqual([booked.length, w.sent.length], [1, 1]);
     await w.finish({ ok: true, error: null });
   });
@@ -547,7 +548,7 @@ describe('the line that says a decision was answered (#4129)', () => {
     return {
       sent, ledger, settled,
       look: async () => { wake._internal.tick({ async: true }); await model.quiet(); },
-      finish: async (result) => { sent[sent.length - 1].resolve(result); await rest(20); },
+      finish: async (result) => { sent[sent.length - 1].resolve(result); await model.quiet(); },
       verdict: () => wake.verdictFor(l.session.id).reason
     };
   }
