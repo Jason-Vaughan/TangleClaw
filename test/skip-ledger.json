@@ -126,6 +126,13 @@
       "why": "Both live canaries need an installed Codex CLI whose `--version` is parseable, resolved via PATH or `TC_CODEX_MODERN_BIN`; the runner has no Codex executable. These tests are a flat, single-engine canary (#3583) with no per-engine nesting in their path, so `engine-cli:each` (which reads the engine from the test's own path) always found none and refused as unmeasurable even on a host with codex installed (#3773); `engine-cli:codex` names the engine directly instead.",
       "runsWhere": "any machine with codex installed or TC_CODEX_MODERN_BIN set",
       "requires": ["engine-cli:codex"]
+    },
+    {
+      "id": "action-queue-in-chrome",
+      "match": "^the Action Queue screen in Chrome \\(#3508\\)$",
+      "why": "Opens the dashboard in a real headless Chrome to measure what only a browser can: no sideways scrolling, target sizes and text contrast at three widths and in three themes, keyboard focus, and that a reload keeps the work. A host with no Chrome or Chromium has nothing to open it with.",
+      "runsWhere": "GitHub's Ubuntu runner, which ships Chrome, and any developer machine with Chrome installed. What the screen says and sends is checked on every host by the other half of the same file, on the test DOM.",
+      "requires": ["command:chrome"]
     }
   ]
 }

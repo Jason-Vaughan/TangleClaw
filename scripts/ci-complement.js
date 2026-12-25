@@ -108,6 +108,22 @@ function measureExpect() {
 }
 
 /**
+ * Whether there is a Chrome the browser tests would launch, by the finder they use.
+ *
+ * @returns {boolean}
+ * @throws {Error} When the finder fails for any reason but finding none
+ */
+function measureChrome() {
+  try {
+    require('./qa-browser-helper').resolveChromeBinary();
+    return true;
+  } catch (err) {
+    if (err.code === 'QA_BROWSER_HELPER_NO_CHROME') return false;
+    throw err;
+  }
+}
+
+/**
  * Whether the Prawduct plugin's marketplace checkout is under this user's home.
  * The folder is the one `crossCheckUpstream` in `test/c1-plugin-migration.test.js` is aimed at.
  *
@@ -159,6 +175,7 @@ const MEASUREMENTS = Object.freeze({
   // Required here, not at the top: `lib/caddy.js` loads the store, which `--list` on a broken install should survive.
   'command:caddy': () => require('../lib/caddy').detectCaddy().available === true,
   'command:expect': measureExpect,
+  'command:chrome': measureChrome,
   'path:/bin/zsh': () => fs.existsSync('/bin/zsh'),
   'caddyfile:live': () => fs.existsSync(require('../lib/caddy').getCaddyfilePath()),
   'prawduct:marketplace-checkout': measurePrawductCheckout,

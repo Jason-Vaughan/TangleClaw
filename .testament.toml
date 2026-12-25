@@ -931,6 +931,7 @@ files = [
   "test/master-fleet-provisioning-part2.test.js",
   "test/master-medusa.test.js",
   "test/master.test.js",
+  "test/medusa-queue-ui.test.js",
   "test/medusa-queue.test.js",
   "test/medusa-wake-async.test.js",
   "test/medusa-wake-exchange-proof.test.js",

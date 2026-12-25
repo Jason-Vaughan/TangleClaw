@@ -72,6 +72,7 @@ const LEDGER_REQUIREMENTS = Object.freeze([
   'user:mode-bits-enforced',
   'command:caddy',
   'command:expect',
+  'command:chrome',
   'path:/bin/zsh',
   'caddyfile:live',
   'prawduct:marketplace-checkout',
