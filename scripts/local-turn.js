@@ -1,10 +1,13 @@
 'use strict';
 
 /**
- * One place per machine for a test run that the Testament pool did not take
- * (#3959). When the pool drops out, every checkout that was waiting on it wants
- * to run its suite here at the same moment, and several full suites at once
- * overload the machine. So they take turns.
+ * One place per machine for a wide local test run (#3959, #4200). Several
+ * checkouts share one machine, and several wide runs at once overload it: every
+ * run gets slower, and tests fail that are fine alone. So they take turns.
+ *
+ * Who asks for the place: a tier that the Testament pool did not take or was not
+ * asked to take, the touched tests of Stage 2 (which a push runs), the whole
+ * suite, the soak files, and the tests `scripts/suite-evidence.js` runs here.
  *
  * The place is a write lock on a SQLite file. The operating system holds it and
  * lets go when the process ends, however it ends, so there is no stale lock to
@@ -18,6 +21,22 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { TESTAMENT_BATCH_TIMEOUT_S } = require('./test-tiers');
+
+const ROOT = path.join(__dirname, '..');
+
+/** Longest wait for the place: as long as a run on the pool may take. */
+const LIMIT_MS = 2 * TESTAMENT_BATCH_TIMEOUT_S * 1000;
+
+/**
+ * Set to the lock file's path for everything a run starts while it has the
+ * place. A test that starts one of these runs itself must not wait for the run
+ * it is part of: that one ends only after the test.
+ */
+const HELD_ENV = 'TANGLECLAW_LOCAL_TURN_HELD';
+
+/** Set to `1`, no run takes a turn or waits for one. */
+const OFF_ENV = 'TANGLECLAW_NO_LOCAL_TURN';
 
 /** How long a process waits before it says again what it is waiting for. */
 const REMIND_MS = 60000;
@@ -39,6 +58,21 @@ const SQLITE_BUSY = 5;
  */
 function sharedFile() {
   return path.join('/tmp', `tangleclaw-${process.getuid()}`, 'local-test-run.lock');
+}
+
+/**
+ * The lock file a run in `root` has to use, or null when it takes no turn: in
+ * CI, where nobody shares the machine; when it is switched off; and for a
+ * fixture repository, which runs inside a suite that may have the place itself.
+ *
+ * @param {string} root - The checkout whose tests run
+ * @param {{lockFile?: string}} [seam] - A test's own lock file, or none if it has no `lockFile`
+ * @returns {string|null}
+ */
+function fileFor(root, seam) {
+  if (process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true' || process.env[OFF_ENV] === '1') return null;
+  if (seam) return seam.lockFile || null;
+  return path.resolve(root) === ROOT ? sharedFile() : null;
 }
 
 /**
@@ -99,12 +133,14 @@ function tryLock(db) {
  * @param {object} opts
  * @param {string} opts.what - What is going to run, for the others to read
  * @param {{write: function(string): any}} opts.err - Where the lines go
- * @param {number} opts.limitMs - Longest wait
+ * @param {number} [opts.limitMs] - Longest wait
  * @param {number} [opts.remindMs]
  * @returns {{waited: boolean, release: function(): boolean}} Whether another run
  *   was in the place, and how to leave it: true the first time, if it was held
  */
-function take(file, { what, err, limitMs, remindMs = REMIND_MS }) {
+function take(file, { what, err, limitMs = LIMIT_MS, remindMs = REMIND_MS }) {
+  const outer = process.env[HELD_ENV];
+  if (outer === file) return { waited: false, release: () => false };
   const t0 = Date.now();
   const seconds = () => Math.round((Date.now() - t0) / 1000);
   let db = null;
@@ -127,6 +163,8 @@ function take(file, { what, err, limitMs, remindMs = REMIND_MS }) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS);
     }
     fs.writeFileSync(`${file}.holder`, `${what}, process ${process.pid}, since ${new Date().toISOString()}\n`);
+    process.env[HELD_ENV] = file;
+    if (waited) err.write(`local run: it is this run's turn, after ${seconds()} s\n`);
   } catch (e) {
     err.write(`local run: not taking turns on this machine: ${e.message}\n`);
     if (db) db.close();
@@ -136,6 +174,7 @@ function take(file, { what, err, limitMs, remindMs = REMIND_MS }) {
     waited,
     release() {
       if (!db) return false;
+      if (outer === undefined) delete process.env[HELD_ENV]; else process.env[HELD_ENV] = outer;
       fs.rmSync(`${file}.holder`, { force: true });
       db.close();
       db = null;
@@ -144,4 +183,27 @@ function take(file, { what, err, limitMs, remindMs = REMIND_MS }) {
   };
 }
 
-module.exports = { sharedFile, take };
+/**
+ * Do a wide local run when it is its turn, and leave the place when it is over.
+ *
+ * @template T
+ * @param {string} what - What runs, for the others to read
+ * @param {function(): T} run
+ * @param {object} [io]
+ * @param {string} [io.root] - The checkout whose tests run (this one by default)
+ * @param {{write: function(string): any}} [io.err] - Where the lines about waiting go
+ * @param {{lockFile?: string, turn?: object}} [io.seam] - A test's own lock file and options for {@link take}
+ * @returns {T} What `run` returned
+ */
+function inTurn(what, run, { root = ROOT, err = process.stderr, seam } = {}) {
+  const file = fileFor(root, seam);
+  if (!file) return run();
+  const turn = take(file, { what: `${what} in ${path.resolve(root)}`, err, ...seam?.turn });
+  try {
+    return run();
+  } finally {
+    turn.release();
+  }
+}
+
+module.exports = { HELD_ENV, OFF_ENV, LIMIT_MS, sharedFile, fileFor, take, inTurn };

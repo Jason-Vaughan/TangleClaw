@@ -33,6 +33,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const { compileLedger, DEFAULT_LEDGER, LEDGER_REQUIREMENTS } = require('./test-skip-audit');
+const localTurn = require('./local-turn');
 
 const ROOT = path.join(__dirname, '..');
 const TEST_DIR = path.join(ROOT, 'test');
@@ -460,13 +461,14 @@ function formatList(entries, host) {
 function runTests(patterns, junitPath) {
   const files = fs.readdirSync(TEST_DIR).filter((f) => f.endsWith('.test.js')).sort()
     .map((f) => path.join('test', f));
-  const r = spawnSync(process.execPath, [
+  // Every test file is opened, and the tests that run are the slow ones: it takes its turn (#4200).
+  const r = localTurn.inTurn('the tests CI may skip', () => spawnSync(process.execPath, [
     '--test',
     ...patterns.map((p) => `--test-name-pattern=${p}`),
     '--test-reporter=junit',
     `--test-reporter-destination=${junitPath}`,
     ...files
-  ], { cwd: ROOT, stdio: 'ignore' });
+  ], { cwd: ROOT, stdio: 'ignore' }));
   // A red test is the report's to say, so the exit code is not read. Not starting, or being killed, is.
   if (r.error) return `the test run could not start: ${r.error.message}`;
   if (r.signal) return `the test run was killed by ${r.signal}`;

@@ -24,7 +24,7 @@ const REPO = path.join(__dirname, '..');
 /** Long enough for a process to start on a loaded machine; no test waits it out. */
 const PATIENT = 60000;
 /** What bypasses the pool, and so must not be set here. */
-const BYPASS = ['CI', 'GITHUB_ACTIONS', 'TANGLECLAW_NO_TESTAMENT'];
+const BYPASS = ['CI', 'GITHUB_ACTIONS', 'TANGLECLAW_NO_TESTAMENT', 'TANGLECLAW_NO_LOCAL_TURN'];
 
 const savedEnv = {};
 beforeEach(() => { for (const k of BYPASS) { savedEnv[k] = process.env[k]; delete process.env[k]; } });
@@ -178,12 +178,21 @@ describe('a run that stands in for the pool takes its turn (#3959)', () => {
     assert.deepEqual([verdict, events], [null, ['probe', 'turn', 'probe', 'release', 'run', 'turn']]);
   });
 
-  it('waits for nobody when offload is bypassed', () => {
-    for (const [name, value] of [['CI', 'true'], ['TANGLECLAW_NO_TESTAMENT', '1']]) {
+  it('waits for nobody in CI, or when turns are switched off', () => {
+    for (const [name, value, asks] of [['CI', 'true', []], ['GITHUB_ACTIONS', 'true', []], ['TANGLECLAW_NO_LOCAL_TURN', '1', ['probe']]]) {
       process.env[name] = value;
-      const { verdict, events } = place([], []);
-      assert.deepEqual([verdict, events], [null, []], name);
+      const { verdict, events } = place(asks.map(() => error('no_runner')), []);
+      assert.deepEqual([verdict, events], [null, asks], name);
       delete process.env[name];
+    }
+  });
+
+  it('takes its turn when it is told to run here, and never asks the pool, also after waiting (#4200)', () => {
+    process.env.TANGLECLAW_NO_TESTAMENT = '1';
+    for (const waited of [false, true]) {
+      const { verdict, events, release } = place([], [waited]);
+      release();
+      assert.deepEqual([verdict, events], [null, ['turn', 'release']]);
     }
   });
 
@@ -235,15 +244,17 @@ describe('one local run at a time on a machine, with real processes (#3959)', ()
   }
 
   /**
-   * Run stage 3 on the fixture in a process of its own, as a checkout's hook does.
+   * Run a stage on the fixture in a process of its own, as a checkout's hook does.
    * @param {object} [turn] - Overrides for `local-turn`'s options
+   * @param {string} [name] - The stage
+   * @param {object} [env] - More environment
    * @returns {{pid: number, err: function(): string, exit: Promise<number|null>, waiting: function(): boolean}}
    */
-  function checkout(turn = {}) {
+  function checkout(turn = {}, name = '3', env = {}) {
     const n = started.length;
-    const script = `process.exitCode = require(${JSON.stringify(path.join(REPO, 'scripts', 'test-stage'))}).main(['3', '--junit', ${JSON.stringify(file(`report-${n}.xml`))}],
-      { root: ${JSON.stringify(root)}, testament: ${JSON.stringify({ bin: file('testament'), lockFile: file('own/lock'), turn })} });`;
-    const child = spawn(process.execPath, ['-e', script], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const script = `process.exitCode = require(${JSON.stringify(path.join(REPO, 'scripts', 'test-stage'))}).main([${JSON.stringify(name)}, '--junit', ${JSON.stringify(file(`report-${n}.xml`))}],
+      { root: ${JSON.stringify(root)}, touchedIo: { changed: () => ({ mergeBase: 'x', files: ['test/a.test.js'] }), tests: () => ['test/a.test.js'], graphIo: { ...require(${JSON.stringify(path.join(REPO, 'scripts', '_require-graph'))}).FS_IO, root: ${JSON.stringify(root)} }, ring: [] }, testament: ${JSON.stringify({ bin: file('testament'), lockFile: file('own/lock'), turn })} });`;
+    const child = spawn(process.execPath, ['-e', script], { detached: true, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
     child.stdout.resume();
     child.stderr.on('data', (d) => { err += d; });
@@ -256,7 +267,9 @@ describe('one local run at a time on a machine, with real processes (#3959)', ()
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-pool-outage-'));
     fs.mkdirSync(file('test/helpers'), { recursive: true });
     fs.writeFileSync(file('test/helpers/preload-small.js'), `require(${JSON.stringify(path.join(REPO, 'test', 'helpers', 'preload-small.js'))});\n`);
-    fs.writeFileSync(file('test/tiers.json'), JSON.stringify({ small: ['test/a.test.js'], medium: [], large: [] }));
+    fs.writeFileSync(file('test/tiers.json'), JSON.stringify({ small: ['test/a.test.js'], medium: [], large: ['test/soak.test.js'] }));
+    fs.writeFileSync(file('test/helpers/preload-large.js'), '');
+    fs.writeFileSync(file('test/soak.test.js'), `require('node:test').test('soak', () => require('node:fs').appendFileSync(${JSON.stringify(file('soaks'))}, 'start\\n'));\n`);
     // The suite: it notes its start, looks whether another one is running, and ends once `gate` is there.
     fs.writeFileSync(file('test/a.test.js'), `'use strict';
 const fs = require('node:fs');
@@ -265,9 +278,14 @@ const root = ${JSON.stringify(root)};
 test('one', async () => {
   fs.writeFileSync(root + '/running-' + process.pid, '');
   fs.appendFileSync(root + '/suites', 'start\\n');
+  if (fs.existsSync(root + '/nested.js') && !process.env.NESTED) {
+    const r = require('node:child_process').spawnSync(process.execPath, [root + '/nested.js'], { env: { ...process.env, NESTED: '1' }, encoding: 'utf8', timeout: 20000 });
+    fs.writeFileSync(root + '/nested', JSON.stringify([r.status, r.stderr]));
+  }
   if (fs.readdirSync(root).filter((f) => f.startsWith('running-')).length > 1) fs.appendFileSync(root + '/suites', 'overlap\\n');
   while (!fs.existsSync(root + '/gate')) await new Promise((resolve) => setTimeout(resolve, 20));
   fs.rmSync(root + '/running-' + process.pid);
+  if (fs.existsSync(root + '/red')) throw new Error('red');
 });
 `);
     // The pool: \`up\` says whether it is there, and a run on it ends once \`pool-gate\` is there.
@@ -303,6 +321,89 @@ echo '{"exit_code":0,"report":{"counts":{"passed":1}}}'
     assert.deepEqual(await Promise.all(all.map((p) => p.exit)), [0, 0, 0]);
     assert.deepEqual(lines('suites'), ['start', 'start', 'start'], 'every suite ran, and none beside another');
     assert.equal(count('pool', 'probe'), 5, 'the two that waited asked the pool again');
+  });
+
+  it('every kind of wide run waits for every other: touched tests, a tier, the whole suite, the soak tests (#4200)', async () => {
+    const here = { TANGLECLAW_NO_TESTAMENT: '1' };
+    const first = checkout({}, 'all');
+    await until(() => lines('suites').length === 1, 'the whole suite');
+    const others = [checkout({}, '2'), checkout({}, '3', here), checkout({}, 'soak')];
+    await until(() => others.every((p) => p.err().includes(`waiting for the whole suite in ${root}, process ${first.pid}, `)), 'the others to wait for it');
+    assert.deepEqual([lines('suites'), lines('soaks')], [['start'], ['start']], 'only the first one runs');
+    fs.writeFileSync(file('gate'), '');
+    assert.deepEqual(await Promise.all([first, ...others].map((p) => p.exit)), [0, 0, 0, 0]);
+    assert.deepEqual([lines('suites'), lines('soaks')], [['start', 'start', 'start'], ['start', 'start']], 'each ran, and none beside another');
+    for (const p of others) assert.match(p.err(), /^local run: it is this run's turn, after \d+ s$/m);
+    assert.doesNotMatch(first.err(), /local run/, 'who does not wait says nothing');
+
+    const second = checkout({}, '2');
+    assert.equal(await second.exit, 0);
+    fs.rmSync(file('gate'));
+    const touched = checkout({}, '2');
+    await until(() => count('suites', 'start') === 5, 'the touched tests');
+    const suite = checkout({}, 'all');
+    await until(() => suite.err().includes(`waiting for the touched tests in ${root}, process ${touched.pid}, `), 'the suite to wait for a push');
+    fs.writeFileSync(file('gate'), '');
+    assert.deepEqual([await touched.exit, await suite.exit], [0, 0]);
+  });
+
+  it('no state of the lock skips the tests or turns a red push green (#4200)', async () => {
+    fs.writeFileSync(file('red'), '');
+    const holder = checkout({}, 'all');
+    await until(() => lines('suites').length === 1, 'the holder');
+    let ran = 1;
+    /** Wait for a push's touched tests to have run once, and to be red. */
+    const red = async (p, how) => {
+      assert.equal(await p.exit, 1, `${how}: ${p.err()}`);
+      assert.equal(count('suites', 'start'), ran += 1, `${how}: its tests ran`);
+    };
+    const waiting = checkout({}, '2');
+    await until(() => waiting.waiting(), 'a push to wait');
+    fs.writeFileSync(file('gate'), '');
+    assert.equal(await holder.exit, 1);
+    await red(waiting, 'after waiting');
+    await red(checkout({}, '2'), 'a free place');
+    await red(checkout({}, '2', { TANGLECLAW_NO_LOCAL_TURN: '1' }), 'switched off');
+    await red(checkout({}, '2', { [localTurn.HELD_ENV]: file('own/lock') }), 'inside another run');
+    fs.rmSync(file('gate'));
+    const next = checkout({}, 'all');
+    await until(() => count('suites', 'start') === ran + 1, 'the next holder');
+    ran += 1;
+    const late = checkout({ limitMs: 300 }, '2');
+    await until(() => count('suites', 'start') === ran + 1, 'the push that waited long enough');
+    fs.writeFileSync(file('gate'), '');
+    await red(late, 'after the longest wait');
+    assert.equal(await next.exit, 1);
+    fs.rmSync(file('own'), { recursive: true });
+    fs.writeFileSync(file('own'), 'a file where the folder should be');
+    await red(checkout({}, '2'), 'no usable lock');
+    fs.rmSync(file('red'));
+    assert.equal(await checkout({}, '2').exit, 0, 'and a green one stays green');
+  });
+
+  it('a dead holder blocks no push, neither one that waits already nor a later one (#4200)', async () => {
+    const holder = checkout({}, 'all');
+    await until(() => lines('suites').length === 1, 'the holder');
+    const push = checkout({}, '2');
+    await until(() => push.err().includes(`process ${holder.pid}, `), 'the push to wait for it');
+    process.kill(holder.pid, 'SIGKILL'); // the runner alone: the tests it started run on
+    await until(() => count('suites', 'start') === 2, 'the push to go on');
+    process.kill(-push.pid, 'SIGKILL');
+    await push.exit;
+    assert.match(fs.readFileSync(file('own/lock.holder'), 'utf8'), new RegExp(`process ${push.pid}, `), 'the dead one\'s note is still there');
+    fs.writeFileSync(file('gate'), '');
+    const later = checkout({}, '2');
+    assert.equal(await later.exit, 0);
+    assert.doesNotMatch(later.err(), /local run/, 'it did not wait at all');
+  });
+
+  it('a run started by a test of the run that has the place does not wait for it (#4200)', async () => {
+    fs.writeFileSync(file('gate'), '');
+    fs.writeFileSync(file('nested.js'), `process.exitCode = require(${JSON.stringify(path.join(REPO, 'scripts', 'test-stage'))}).main(['all', '--junit', ${JSON.stringify(file('nested.xml'))}],
+      { root: ${JSON.stringify(root)}, testament: ${JSON.stringify({ lockFile: file('own/lock') })} });`);
+    const p = checkout({}, 'all');
+    assert.equal(await p.exit, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file('nested'), 'utf8')), [0, '']);
   });
 
   it('those that waited go to the pool when it is back, both at once', async () => {
@@ -349,6 +450,70 @@ echo '{"exit_code":0,"report":{"counts":{"passed":1}}}'
     assert.equal(await p.exit, 0);
     assert.match(p.err(), /^local run: not taking turns on this machine: .+$/m);
     assert.deepEqual(lines('suites'), ['start']);
+  });
+});
+
+describe('who takes a turn (#4200)', () => {
+  const REAL = { inTurn: localTurn.inTurn, held: process.env[localTurn.HELD_ENV] };
+  afterEach(() => {
+    localTurn.inTurn = REAL.inTurn;
+    if (REAL.held === undefined) delete process.env[localTurn.HELD_ENV]; else process.env[localTurn.HELD_ENV] = REAL.held;
+  });
+
+  it('a checkout of this repository uses the shared file; a fixture and a test without a lock file use none', () => {
+    const shared = `/tmp/tangleclaw-${process.getuid()}/local-test-run.lock`;
+    assert.equal(localTurn.fileFor(REPO), shared);
+    assert.equal(localTurn.fileFor(`${REPO}/test/..`), shared);
+    assert.equal(localTurn.fileFor(os.tmpdir()), null);
+    assert.equal(localTurn.fileFor(REPO, {}), null);
+    assert.equal(localTurn.fileFor(os.tmpdir(), { lockFile: '/some/lock' }), '/some/lock');
+    for (const name of ['CI', 'GITHUB_ACTIONS']) {
+      process.env[name] = 'true';
+      assert.deepEqual([localTurn.fileFor(REPO), localTurn.fileFor(REPO, { lockFile: '/some/lock' })], [null, null], name);
+      delete process.env[name];
+    }
+    process.env.TANGLECLAW_NO_LOCAL_TURN = '1';
+    assert.equal(localTurn.fileFor(REPO), null);
+  });
+
+  it('marks what it starts, also when the run throws, and takes a place inside another one apart from it', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-local-turn-'));
+    const err = sink();
+    const seam = (name) => ({ err, seam: { lockFile: path.join(dir, name, 'lock'), turn: { limitMs: 0 } } });
+    const mark = () => process.env[localTurn.HELD_ENV];
+    try {
+      delete process.env[localTurn.HELD_ENV];
+      const seen = localTurn.inTurn('one', () => {
+        const outer = mark();
+        const same = localTurn.inTurn('the same place', mark, seam('a'));
+        const other = localTurn.inTurn('another place', mark, seam('b'));
+        return [outer, same, other, mark()].map((f) => path.basename(path.dirname(f)));
+      }, seam('a'));
+      assert.deepEqual([seen, mark(), err.text()], [['a', 'a', 'b', 'a'], undefined, '']);
+      assert.throws(() => localTurn.inTurn('one', () => { throw new Error('red'); }, seam('a')), /^Error: red$/);
+      assert.equal(mark(), undefined);
+      assert.equal(localTurn.inTurn('one', () => 'free again', seam('a')), 'free again');
+      assert.equal(err.text(), '');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('suite evidence takes a turn for what it runs here, and only for that', async () => {
+    const turns = [];
+    localTurn.inTurn = (what) => { turns.push(what); return { status: 0 }; };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-local-turn-'));
+    try {
+      const junitPath = path.join(dir, 'complement.xml');
+      const run = require('../scripts/ci-complement').runComplement({ junitPath });
+      assert.deepEqual([run.stopped, run.problems.length], [null, 1], 'the stand-in wrote no report');
+      const suite = require('../scripts/suite-evidence');
+      assert.equal(await suite.main(['--junit', path.join(dir, 'suite.xml')], { env: {}, stdout: sink() }), 0);
+      assert.equal(await suite.main(['--explain'], { env: {}, stdout: sink() }), 0);
+      assert.deepEqual(turns, ['the tests CI may skip', 'the whole suite']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
