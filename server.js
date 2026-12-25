@@ -1793,6 +1793,15 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
     return true;
   };
   if (refuseIfWrapping()) return;
+  // The update this request waited for may have left a checkout that no server
+  // should start from (#4207). Asked again after the 202 below.
+  const force = !!(body && body.force === true);
+  const updateBroke = () => !force && updateRunner.brokeSince(req.tcReceivedAt);
+  if (updateBroke()) {
+    return errorResponse(res, 409,
+      'Not restarted: the update that was running did not finish and left the checkout in need of a manual recovery. '
+      + 'Restart when that is done.', 'UPDATE_NEEDS_RECOVERY');
+  }
   const mechanism = serverInfo.detectRestartMechanism();
   if (!mechanism) {
     jsonResponse(res, 501, {
@@ -1838,7 +1847,11 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
   setTimeout(async () => {
     // An update can have begun since the 202 (#4207). Restart onto the finished
     // checkout; `force` is the way out if it never ends.
-    while (!(body && body.force === true) && updateGate.isUpdating()) await updateGate.waitUntilFree();
+    while (!force && updateGate.isUpdating()) await updateGate.waitUntilFree();
+    if (updateBroke()) {
+      log.error('The scheduled restart was dropped: an update left the checkout in need of a manual recovery');
+      return;
+    }
     // #2140 — execSync blocked the event loop for up to its own 5s timeout,
     // which kept this process from receiving SIGTERM the instant the restart
     // actually lands, so a successful restart could still spawnSync-ETIMEDOUT
@@ -9159,6 +9172,98 @@ function _updateInTheWay(matched, body) {
 }
 
 /**
+ * The session gate: who is asking, and may they come in. Leaves its answer on
+ * the request (`tcSession`, `tcGateState`, `tcGateActive`). Asked when a request
+ * arrives, and again when one had to wait for an update, because a login can
+ * end meanwhile (#4207).
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {object} asked
+ * @param {string} asked.method - The real method
+ * @param {string} asked.dispatchMethod - The method the routes are matched by
+ * @param {string} asked.pathname - The request's path
+ * @param {boolean} asked.looksLikeBrowser - `_looksLikeBrowser`'s answer
+ * @returns {boolean} False when the request has been refused and answered.
+ */
+function _passSessionGate(req, res, { method, dispatchMethod, pathname, looksLikeBrowser }) {
+  let tcSession = null;
+  const gateState = authGate.resolveGateState(_gateConfig, store.authSessions, _gateIngress,
+    () => _gateFallback(req.socket));
+  // The external GitHub webhook (#2990) carries no TangleClaw session at
+  // all — its own authentication IS the mandatory HMAC-SHA256 signature
+  // _handleGithubWebhook verifies, never this gate's cookie/CSRF model.
+  // Exempted from the challenge below so a real GitHub delivery reaches
+  // that verification instead of a 401 it could never satisfy (Ruling
+  // A610-PR3020-R1-HOLD-RECONCILED, PRR-A 5039bb93) — scoped to a non-
+  // browser POST at the exact Caddy-canonical path, and only while the
+  // gate is already stood down or merely ARMED (ordinary operation);
+  // LOCKED is deliberately excluded, since that state means the operator
+  // chose to shut even external integrations out.
+  const isGithubWebhookRequest = dispatchMethod === 'POST' && !looksLikeBrowser
+    && caddy.caddyCanonicalPath(req.url) === '/api/v6/webhooks/github';
+  const webhookGateExempt = isGithubWebhookRequest
+    && (authGate.standsDown(gateState) || gateState === authGate.GATE_STATES.ARMED);
+  // A phone scanning the slide has no TangleClaw session. The question page
+  // and its submit route are the whole public door: a well-formed code only,
+  // and submit still has to pass the rate limit inside the handler. Skipping
+  // the challenge here does not attach a session and does not admit any other
+  // path. The cross-site write above this block still refuses a foreign page.
+  const audienceQaExempt = tanglelensRoutes.isPublicAudienceRequest(dispatchMethod, pathname);
+  if (!authGate.standsDown(gateState) && !webhookGateExempt && !audienceQaExempt) {
+    // Resolved by the helper `handleUpgrade`'s gate also calls, so the two
+    // transports judge the same facts — see `_gateIdentity`.
+    const identity = _gateIdentity(req, req.socket, pathname);
+    tcSession = identity.session;
+    const verdict = authGate.evaluate({
+      method,
+      rawUrl: req.url,
+      pathname,
+      gateState,
+      session: tcSession,
+      submittedCsrf: authSession.csrfTokenFromRequest(req),
+      // The fleet carve-out (#1418 Critic R-1) — see `authGate.isMachineClient`.
+      machineClient: identity.machineClient
+    });
+    if (verdict.action === 'refuse-csrf') {
+      log.warn('Refused session-authenticated write with no valid CSRF token', {
+        method, path: pathname, username: tcSession.username
+      });
+      errorResponse(res, 403,
+        'This request is missing a valid CSRF token.', 'CSRF_TOKEN_INVALID');
+      return false;
+    }
+    if (verdict.action === 'challenge') {
+      log.info('Unauthenticated request refused', { method, path: pathname, gateState });
+      const setup = verdict.for === 'account-setup';
+      if (verdict.as === 'json') {
+        if (setup) {
+          errorResponse(res, 401,
+            'No account exists yet. Open this address in a browser to create one.', 'ACCOUNT_REQUIRED');
+        } else {
+          errorResponse(res, 401, 'Sign in to continue.', 'UNAUTHENTICATED');
+        }
+        return false;
+      }
+      // 401, not 200: a login page served as a success tells caches and uptime
+      // monitors the request worked. The body is the page a person needs.
+      if (setup) _serveAuthPage(res, 401, 'account-setup.html');
+      else _serveLoginPage(res, 401);
+      return false;
+    }
+  }
+  // Readable by the routes below, which must never re-derive identity: ADR 0016
+  // records that `users.getByName` returns the password hash, so anything
+  // asking "who is this" reads the session and not the user row.
+  req.tcSession = tcSession;
+  // Carried beside the session so a route reads THIS request's decision rather
+  // than asking again. `/api/auth/me` recomputed it, which was both a second
+  // config read and a seam where the two answers could one day disagree.
+  req.tcGateState = gateState;
+  req.tcGateActive = !authGate.standsDown(gateState);
+  return true;
+}
+
+/**
  * The checks every API request passes before its handler runs. Also run again
  * for a request that had to wait for an update.
  * @param {http.IncomingMessage} req
@@ -9272,6 +9377,8 @@ function _admitApiRequest(req, res, matched, method, pathname) {
  */
 async function handleRequest(req, res) {
   const startTime = Date.now();
+  // For a route that must know what happened while it waited (#4207).
+  req.tcReceivedAt = startTime;
   const urlObj = reqUrl(req);
   const pathname = urlObj.pathname;
   const method = req.method.toUpperCase();
@@ -9486,74 +9593,7 @@ async function handleRequest(req, res) {
   // The session is resolved for EVERY request once the gate is live, including
   // ones it then waves through, because the CSRF check needs it and because
   // `/api/auth/me` answers from it.
-  let tcSession = null;
-  const gateState = authGate.resolveGateState(_gateConfig, store.authSessions, _gateIngress,
-    () => _gateFallback(req.socket));
-  // The external GitHub webhook (#2990) carries no TangleClaw session at
-  // all — its own authentication IS the mandatory HMAC-SHA256 signature
-  // _handleGithubWebhook verifies, never this gate's cookie/CSRF model.
-  // Exempted from the challenge below so a real GitHub delivery reaches
-  // that verification instead of a 401 it could never satisfy (Ruling
-  // A610-PR3020-R1-HOLD-RECONCILED, PRR-A 5039bb93) — scoped to a non-
-  // browser POST at the exact Caddy-canonical path, and only while the
-  // gate is already stood down or merely ARMED (ordinary operation);
-  // LOCKED is deliberately excluded, since that state means the operator
-  // chose to shut even external integrations out.
-  const isGithubWebhookRequest = dispatchMethod === 'POST' && !looksLikeBrowser
-    && caddy.caddyCanonicalPath(req.url) === '/api/v6/webhooks/github';
-  const webhookGateExempt = isGithubWebhookRequest
-    && (authGate.standsDown(gateState) || gateState === authGate.GATE_STATES.ARMED);
-  // A phone scanning the slide has no TangleClaw session. The question page
-  // and its submit route are the whole public door: a well-formed code only,
-  // and submit still has to pass the rate limit inside the handler. Skipping
-  // the challenge here does not attach a session and does not admit any other
-  // path. The cross-site write above this block still refuses a foreign page.
-  const audienceQaExempt = tanglelensRoutes.isPublicAudienceRequest(dispatchMethod, pathname);
-  if (!authGate.standsDown(gateState) && !webhookGateExempt && !audienceQaExempt) {
-    // Resolved by the helper `handleUpgrade`'s gate also calls, so the two
-    // transports judge the same facts — see `_gateIdentity`.
-    const identity = _gateIdentity(req, req.socket, pathname);
-    tcSession = identity.session;
-    const verdict = authGate.evaluate({
-      method,
-      rawUrl: req.url,
-      pathname,
-      gateState,
-      session: tcSession,
-      submittedCsrf: authSession.csrfTokenFromRequest(req),
-      // The fleet carve-out (#1418 Critic R-1) — see `authGate.isMachineClient`.
-      machineClient: identity.machineClient
-    });
-    if (verdict.action === 'refuse-csrf') {
-      log.warn('Refused session-authenticated write with no valid CSRF token', {
-        method, path: pathname, username: tcSession.username
-      });
-      return errorResponse(res, 403,
-        'This request is missing a valid CSRF token.', 'CSRF_TOKEN_INVALID');
-    }
-    if (verdict.action === 'challenge') {
-      log.info('Unauthenticated request refused', { method, path: pathname, gateState });
-      const setup = verdict.for === 'account-setup';
-      if (verdict.as === 'json') {
-        return setup
-          ? errorResponse(res, 401,
-            'No account exists yet. Open this address in a browser to create one.', 'ACCOUNT_REQUIRED')
-          : errorResponse(res, 401, 'Sign in to continue.', 'UNAUTHENTICATED');
-      }
-      // 401, not 200: a login page served as a success tells caches and uptime
-      // monitors the request worked. The body is the page a person needs.
-      return setup ? _serveAuthPage(res, 401, 'account-setup.html') : _serveLoginPage(res, 401);
-    }
-  }
-  // Readable by the routes below, which must never re-derive identity: ADR 0016
-  // records that `users.getByName` returns the password hash, so anything
-  // asking "who is this" reads the session and not the user row.
-  req.tcSession = tcSession;
-  // Carried beside the session so a route reads THIS request's decision rather
-  // than asking again. `/api/auth/me` recomputed it, which was both a second
-  // config read and a seam where the two answers could one day disagree.
-  req.tcGateState = gateState;
-  req.tcGateActive = !authGate.standsDown(gateState);
+  if (!_passSessionGate(req, res, { method, dispatchMethod, pathname, looksLikeBrowser })) return;
 
   // The login page itself, on the one path `lib/auth-gate.js` exempts for it.
   // Served whether or not the gate is live, so the path does not blink into
@@ -9561,7 +9601,7 @@ async function handleRequest(req, res) {
   // nothing to sign in to, so the same path answers with the first-account
   // page rather than a login form that can only fail.
   if (dispatchMethod === 'GET' && pathname === '/login') {
-    return gateState === authGate.GATE_STATES.ACCOUNT_REQUIRED
+    return req.tcGateState === authGate.GATE_STATES.ACCOUNT_REQUIRED
       ? _serveAuthPage(res, 200, 'account-setup.html')
       : _serveLoginPage(res, 200);
   }
@@ -9632,6 +9672,7 @@ async function handleRequest(req, res) {
         // The caller may have lost its launch or its login while it waited. What
         // the route asks for itself, it asks from here on.
         if (waited) {
+          if (!_passSessionGate(req, res, { method, dispatchMethod, pathname, looksLikeBrowser })) return;
           binding = _admitApiRequest(req, res, matched, method, pathname);
           if (!binding) return;
         }

@@ -18,6 +18,7 @@ const deployDecisions = require('../lib/deploy-decisions');
 const engines = require('../lib/engines');
 const modelSwitch = require('../lib/model-switch');
 const sessions = require('../lib/sessions');
+const serverInfo = require('../lib/server-info');
 const store = require('../lib/store');
 const gate = require('../lib/update-gate');
 const wrapPipeline = require('../lib/wrap-pipeline');
@@ -25,7 +26,7 @@ const wrapRunRegistry = require('../lib/wrap-run-registry');
 const updateRunner = require('../lib/update-runner');
 const { oneAtATime } = require('../scripts/apply-update');
 const { createServer, _routePatterns } = require('../server');
-const { signInOperator } = require('./_shared-docs-callers');
+const { DEFAULT_OPERATOR, signInOperator } = require('./_shared-docs-callers');
 
 require('./_tmux-guard').installTmuxGuard();
 
@@ -46,6 +47,25 @@ async function send(method, url, body, signal) {
     method, signal, headers: { ...operator, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   });
   return { status: res.status, body: await res.json() };
+}
+
+/**
+ * Let a restart request go through without restarting anything.
+ * @returns {{count: () => number, restore: () => void}} How many restarts were run.
+ */
+function stubRestart() {
+  const ran = path.join(home, 'restarted');
+  const { detectRestartMechanism, confirmRestartMechanism, buildRestartCommand } = serverInfo;
+  serverInfo.detectRestartMechanism = () => 'launchctl';
+  serverInfo.confirmRestartMechanism = () => ({ ok: true, reason: null });
+  serverInfo.buildRestartCommand = () => `echo x >> '${ran}'`;
+  return {
+    count: () => (fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8').trim().split('\n').length : 0),
+    restore: () => {
+      Object.assign(serverInfo, { detectRestartMechanism, confirmRestartMechanism, buildRestartCommand });
+      fs.rmSync(ran, { force: true });
+    }
+  };
 }
 
 /** @returns {Promise<void>} Long enough for a request to arrive and be waiting. */
@@ -125,6 +145,22 @@ describe('the update gate (#4207)', () => {
       gate.acquire()();
     });
 
+    it('is not honoured for a holder that is gone when there is no `ps` to ask', async () => {
+      const holder = spawn('true', { stdio: 'ignore' });
+      await new Promise((resolve) => { holder.on('exit', resolve); });
+      const ps = gate._internal.ps;
+      gate._internal.ps = () => ({ ran: false, out: '' });
+      try {
+        for (const group of [true, false]) {
+          fs.writeFileSync(lockFile(), JSON.stringify({ pid: holder.pid, startedAt: 'some time', group }));
+          assert.equal(gate.isUpdating(), false);
+        }
+        gate.acquire()();
+      } finally {
+        gate._internal.ps = ps;
+      }
+    });
+
     it('counts for the holder when its start time cannot be asked', () => {
       fs.writeFileSync(lockFile(), JSON.stringify({ pid: process.pid, startedAt: 'some time', group: false }));
       gate._internal.startedAt = () => undefined;
@@ -196,6 +232,27 @@ describe('the update gate (#4207)', () => {
       over();
       await new Promise((resolve) => { setTimeout(resolve, 400); });
       assert.equal(store.globalRules.load(), before);
+    });
+
+    it('are refused when the sign-in ended during the wait', async () => {
+      const restarts = stubRestart();
+      try {
+        const before = store.globalRules.load();
+        const waiting = [
+          send('PUT', '/api/rules/global', { content: 'signed out meanwhile' }),
+          send('POST', '/api/server/restart', {})
+        ];
+        await aMoment();
+        assert.ok(store.authSessions.destroyForUser(DEFAULT_OPERATOR.username) > 0);
+        over();
+        for (const { status, body } of await Promise.all(waiting)) assert.deepEqual([status, body.code], [401, 'UNAUTHENTICATED']);
+        await new Promise((resolve) => { setTimeout(resolve, 400); });
+        assert.equal(store.globalRules.load(), before);
+        assert.equal(restarts.count(), 0);
+      } finally {
+        restarts.restore();
+        operator = await signInOperator(server);
+      }
     });
 
     it('are asked everything again after the wait', async () => {
@@ -326,6 +383,42 @@ describe('the update gate (#4207)', () => {
     } finally {
       updateRunner._internal.run = run;
       deployDecisions.afterUpdate = afterUpdate;
+    }
+  });
+
+  it('a restart does not start a checkout that the update left broken', async () => {
+    const restarts = stubRestart();
+    const run = updateRunner._internal.run;
+    let finish;
+    updateRunner._internal.run = (_opts, over) => new Promise((resolve) => {
+      finish = () => { over(); resolve({ ok: false, code: 'recovery-failed', error: 'in the middle' }); };
+    });
+    const later = () => new Promise((resolve) => { setTimeout(resolve, 700); });
+    try {
+      // One that waited, and one that had its 202 just before the update began.
+      let update = send('POST', '/api/update/apply', {});
+      await aMoment();
+      const waiting = send('POST', '/api/server/restart', {});
+      await aMoment();
+      finish();
+      await update;
+      const { status, body } = await waiting;
+      assert.deepEqual([status, body.code], [409, 'UPDATE_NEEDS_RECOVERY']);
+
+      assert.equal((await send('POST', '/api/server/restart', {})).status, 202, 'a restart asked for afterwards is the operator\'s decision');
+      update = send('POST', '/api/update/apply', {});
+      await aMoment();
+      finish();
+      await update;
+      await later();
+      assert.equal(restarts.count(), 0);
+
+      assert.equal((await send('POST', '/api/server/restart', {})).status, 202);
+      await later();
+      assert.equal(restarts.count(), 1);
+    } finally {
+      updateRunner._internal.run = run;
+      restarts.restore();
     }
   });
 

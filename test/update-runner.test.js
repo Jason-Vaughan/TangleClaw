@@ -12,7 +12,7 @@
 
 const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { createRequire } = require('node:module');
@@ -254,11 +254,11 @@ describe('an update beside a working server (#4207)', () => {
   });
 
   it('leaves no part of a copy behind, and moves nothing, when the copy fails', async () => {
-    runner._internal.copyLimitMs = -1;
+    runner._internal.copyLimitMs = 1;
     const tooLong = await runner.applyUpdate();
     assert.equal(tooLong.code, 'reconcile-required');
     assert.equal(tooLong.reconcile[0].reason, 'backup-failed');
-    assert.deepEqual(backups(), []);
+    await until(() => backups().length === 0, 'the late copy to end and be removed');
     await until(() => !gate.isUpdating(), 'the first to end');
 
     // The server goes away in the middle of the copy: the pipe closes.
@@ -275,6 +275,39 @@ describe('an update beside a working server (#4207)', () => {
     assert.deepEqual(backups(), []);
     goOn();
     assert.equal(git('rev-parse', 'HEAD'), startSha);
+  });
+
+  it('gives up on the copy in time when another process holds the database', async () => {
+    const holder = spawn(process.execPath, ['--no-warnings', '-e', `
+      const db = new (require('node:sqlite').DatabaseSync)(process.argv[1]);
+      db.exec('PRAGMA busy_timeout = 5000; BEGIN EXCLUSIVE');
+      process.stdout.write('held');
+      process.stdin.on('data', () => { db.exec('ROLLBACK'); process.exit(0); });`, path.join(home, 'tangleclaw.db')], { stdio: ['pipe', 'pipe', 'inherit'] });
+    await new Promise((resolve) => { holder.stdout.once('data', resolve); });
+    try {
+      runner._internal.copyLimitMs = 500;
+      const asked = Date.now();
+      const result = await runner.applyUpdate();
+      assert.ok(Date.now() - asked < 4000, `answered after ${Date.now() - asked} ms`);
+      assert.equal(result.reconcile[0].reason, 'backup-failed');
+      assert.equal(git('rev-parse', 'HEAD'), startSha);
+      await until(() => !gate.isUpdating(), 'the others to be let go on while the database is still held');
+    } finally {
+      const gone = new Promise((resolve) => { holder.on('exit', resolve); });
+      holder.stdin.write('x');
+      await gone;
+    }
+    await until(() => backups().length === 0, 'the late copy to end and be removed');
+  });
+
+  it('claims nothing about the checkout after a line it could not read', async () => {
+    const mumbles = path.join(root, 'mumbles.js');
+    fs.writeFileSync(mumbles, `require('node:fs').writeSync(3, ${JSON.stringify('{"begun":{"fromSha\n')});`);
+    runner._internal.childPath = mumbles;
+    const result = await runner.applyUpdate();
+    assert.equal(result.code, 'recovery-failed');
+    assert.equal(result.fromSha, null);
+    assert.doesNotMatch(result.error, /as it was/);
   });
 
   it('copies into the backup folder only, and never over a file', async () => {
