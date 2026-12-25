@@ -420,12 +420,20 @@ describe('history index and search — lib/history-search (#3700)', () => {
     assert.equal(r.results[0].ref, 'event:3', `the thrice-mentioning event first, got ${r.results.map((x) => x.ref).join(',')}`);
     for (let i = 1; i < r.results.length; i++) assert.ok(r.results[i].rank >= r.results[i - 1].rank, 'ordered best (most negative bm25) first');
     assert.match(r.results[0].snippet, /\[PortHub\]/, 'snippet marks the match');
+    // One lexical ranker, counted once: a hit's score is its own bm25 and
+    // nothing else, even for the learning and the rule derived from it,
+    // which are each other's neighbours and both match (SGM catch d).
+    for (const x of r.results) { assert.equal(x.hop, 0); assert.equal(x.via, null); assert.equal(x.score, -x.rank, `${x.ref} scored by bm25 alone`); }
+    assert.ok(r.results.some((x) => x.ref === `learning:${learningId}`) && r.results.some((x) => x.ref === `rule:${newRule}`), 'both linked hits are present, unboosted');
   });
 
-  it('several terms are ANDed, and a quoted token with a trailing * matches by prefix', () => {
-    assert.deepEqual(search({ query: 'lease precedes' }).results.map((x) => x.ref), [`learning:${learningId}`]);
+  it('terms are quoted and OR-joined into one bm25 ranking: the record matching every term ranks first, one matching a single term still appears; a trailing * matches by prefix (SGM catch d)', () => {
+    const r = search({ query: 'lease precedes' });
+    assert.equal(r.results[0].ref, `learning:${learningId}`, 'both words: first');
+    assert.ok(r.total >= 2 && r.results.slice(1).every((x) => x.ref !== `learning:${learningId}`), 'the single-word matches follow');
     assert.ok(search({ query: 'leas*' }).total >= 3);
-    assert.equal(historySearch._matchExpression('rebase "PR" #4047 leas*'), '"rebase" "PR" "4047" "leas"*');
+    assert.equal(historySearch._matchExpression('rebase "PR" #4047 leas*'), '"rebase" OR "PR" OR "4047" OR "leas"*');
+    assert.equal(historySearch._matchExpression('say "hi" there'), '"say" OR "hi" OR "there"', 'user quotes never reach FTS5 unescaped');
     assert.equal(historySearch._matchExpression('   '), null);
   });
 
@@ -442,12 +450,14 @@ describe('history index and search — lib/history-search (#3700)', () => {
   });
 
   it('hides superseded and retired entries by default and shows them flagged with --include-superseded', () => {
+    // The only records with these words are the superseded rule and the
+    // superseded handoff (`pub-first`): hidden, the query has no answer.
     assert.equal(search({ query: 'first come' }).abstained.reason, 'no-match');
     assert.equal(search({ query: 'Fridays' }).abstained.reason, 'no-match', 'a rejected rule is retired');
     const shown = search({ query: 'first come', includeSuperseded: true });
-    assert.equal(shown.results.length, 1);
-    const old = shown.results[0];
-    assert.equal(old.ref, `rule:${oldRule}`);
+    const old = shown.results.find((x) => x.ref === `rule:${oldRule}`);
+    assert.ok(old, 'shown on request');
+    assert.ok(shown.results.indexOf(old) >= shown.results.filter((x) => x.state === 'current').length, 'and after every current match');
     assert.equal(old.state, historySearch.STATES.SUPERSEDED);
     assert.equal(old.supersededBy, `rule:${newRule}`);
     assert.deepEqual(old.links.outbound.filter((l) => l.rel === 'superseded_by'), [{ rel: 'superseded_by', kind: 'rule', ref: String(newRule) }]);
@@ -472,7 +482,7 @@ describe('history index and search — lib/history-search (#3700)', () => {
 
   it('indexes handoff decisions with their publication lineage', () => {
     const current = search({ query: 'lease panel registry' });
-    assert.deepEqual(current.results.map((x) => x.ref), ['handoff:pub-second']);
+    assert.equal(current.results[0].ref, 'handoff:pub-second', 'all three words: first');
     assert.equal(current.results[0].state, 'current');
     assert.match(current.results[0].snippet, /Next action/);
     assert.equal(search({ query: 'withdraw oldest' }).abstained.reason, 'no-match', 'the superseded handoff is hidden');
@@ -485,11 +495,11 @@ describe('history index and search — lib/history-search (#3700)', () => {
 
   it('indexes transcripts of every harness through the adapter, with the global rules alongside the project\'s', () => {
     const claude = search({ query: 'rebase leases panel' });
-    assert.deepEqual(claude.results.map((x) => [x.kind, x.ref, x.createdAt]), [['transcript', `session:${sid}:1`, '2026-12-20T00:00:00.000Z']]);
+    assert.deepEqual([claude.results[0].kind, claude.results[0].ref, claude.results[0].createdAt], ['transcript', `session:${sid}:1`, '2026-12-20T00:00:00.000Z']);
     assert.equal(claude.results[0].sessionId, sid);
-    const aider = search({ query: 'porthub.py helper' });
-    assert.deepEqual(aider.results.map((x) => x.ref), ['session:aider-session:3'], 'run header, user turn, then the assistant turn');
-    assert.equal(aider.results[0].sessionId, null, 'a non-numeric sid belongs to no store session');
+    const aider = search({ query: 'helper' }).results.find((x) => x.ref === 'session:aider-session:3');
+    assert.ok(aider, 'run header, user turn, then the assistant turn');
+    assert.equal(aider.sessionId, null, 'a non-numeric sid belongs to no store session');
     assert.equal(search({ query: 'no-verify' }).results[0].title.includes('global'), true);
   });
 
@@ -533,7 +543,8 @@ describe('history index and search — lib/history-search (#3700)', () => {
   it('filters by --since and pages by --limit, reporting the total honestly', () => {
     assert.equal(search({ query: 'rebase', since: '2026-12-21T00:00:00Z' }).abstained.reason, 'no-match');
     assert.equal(search({ query: 'rebase', since: '2026-12-19T00:00:00Z' }).results.length, 2, 'both Claude messages (porter: rebase/rebased) are stamped 2026-12-20');
-    assert.equal(search({ query: 'first come', since: '2026-12-01', includeSuperseded: true }).results.length, 1, 'a bare SQLite timestamp compares against an ISO bound');
+    assert.ok(search({ query: 'first come', since: '2026-12-01', includeSuperseded: true }).results.some((x) => x.ref === `rule:${oldRule}`), 'a bare SQLite timestamp compares against an ISO bound');
+    assert.ok(!search({ query: 'first come', since: '2026-12-02', includeSuperseded: true }).results.some((x) => x.ref === `rule:${oldRule}`), 'and is excluded by a later one');
     const paged = search({ query: 'PortHub', limit: 1 });
     assert.equal(paged.results.length, 1);
     assert.ok(paged.total > 1);
@@ -541,12 +552,88 @@ describe('history index and search — lib/history-search (#3700)', () => {
     assert.equal(search({ query: 'PortHub', limit: 0 }).limit, 1);
   });
 
+  it('lexical trap (SGM catch a): a superseded record that repeats the words three times over never outranks its replacement on a present-tense query, and is kept, flagged and demoted, under includeSuperseded', async () => {
+    db.prepare('INSERT INTO session_rules (project_id, content, status, created_at) VALUES (?, ?, ?, ?)')
+      .run(project.id, 'budget ceiling: the budget ceiling was 100; budget ceiling budget ceiling budget ceiling', 'active', '2026-12-05 00:00:00');
+    const staleRule = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
+    db.prepare('INSERT INTO session_rules (project_id, content, status, replaces_rule_id, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(project.id, 'the budget ceiling is 250', 'active', staleRule, '2026-12-23 00:00:00');
+    const freshRule = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
+    db.prepare("UPDATE session_rules SET superseded_by = ?, status = 'retired' WHERE id = ?").run(freshRule, staleRule);
+    await historySearch.indexProject(db, project);
+    const now = search({ query: 'budget ceiling' });
+    assert.equal(now.results[0].ref, `rule:${freshRule}`, 'the replacement answers the present-tense query');
+    assert.ok(!now.results.some((x) => x.ref === `rule:${staleRule}`), 'the stale record is not offered at all');
+    const all = search({ query: 'budget ceiling', includeSuperseded: true });
+    const stale = all.results.find((x) => x.ref === `rule:${staleRule}`);
+    const fresh = all.results.find((x) => x.ref === `rule:${freshRule}`);
+    assert.ok(stale && fresh, 'both shown on request');
+    assert.ok(stale.rank < fresh.rank, `raw bm25 does prefer the stale record (${stale.rank} vs ${fresh.rank}): the trap is real`);
+    assert.ok(all.results.indexOf(stale) > all.results.indexOf(fresh), 'and lineage, not word count, orders them');
+    assert.equal(stale.state, 'superseded');
+    assert.equal(stale.supersededBy, `rule:${freshRule}`);
+    assert.ok(all.results.indexOf(stale) >= all.results.filter((x) => x.state === 'current').length, 'after every current record');
+    // The lineage pair is never a hop: a query only the replacement matches
+    // does not pull the stale record in through `supersedes`.
+    const only = search({ query: '250', includeSuperseded: true });
+    assert.equal(only.results[0].ref, `rule:${freshRule}`);
+    assert.ok(!only.results.some((x) => x.ref === `rule:${staleRule}`), 'supersedes is shown as a link, not followed as a hop');
+  });
+
+  it('zero-overlap 1-hop promotion (SGM catch b, #132/#144): a record linked to the top hit enters the list at hopSeedWeight × the seed score with no word in common, marked with the seed it came through', async () => {
+    assert.deepEqual([historySearch._internal.hopSeedWeight, historySearch._internal.hopSeeds, historySearch._internal.hopLinksPerSeed], [0.5, 3, 2], 'the parent weight is pinned');
+    db.prepare('INSERT INTO learnings (project_id, content, tier, source_session, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(project.id, 'tool-cobbleset handles the seams; nothing else was needed', 'provisional', sid, '2026-12-21 12:00:00');
+    const cobbleset = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
+    addEvent(db, { projectId: project.id, sessionId: sid, seq: 9, content: `Project Ouzel chose its path, see learning ${cobbleset}`, createdAt: '2026-12-21 12:30:00' });
+    const eventRef = `event:${db.prepare('SELECT max(id) AS id FROM conversation_events WHERE project_id = ?').get(project.id).id}`;
+    await historySearch.indexProject(db, project);
+    const r = search({ query: 'Project Ouzel', limit: 3 });
+    assert.equal(r.results[0].ref, eventRef, 'the seed matches both words');
+    const hop = r.results.find((x) => x.ref === `learning:${cobbleset}`);
+    assert.ok(hop, `the zero-overlap neighbour is in the top-k: ${r.results.map((x) => x.ref).join(',')}`);
+    assert.equal(hop.hop, 1);
+    assert.deepEqual(hop.via, { kind: 'conversation', ref: eventRef, rel: 'mentions' });
+    assert.equal(hop.rank, null, 'no lexical score of its own');
+    assert.equal(hop.score, 0.5 * r.results[0].score, 'exactly half the seed, deterministic');
+    assert.match(hop.snippet, /^tool-cobbleset handles/, 'a snippet cut from the body, since FTS5 has none for it');
+    assert.ok(!historySearch.search(db, { query: 'Project Ouzel', projectIds: [other.id] }).results.some((x) => x.ref === `learning:${cobbleset}`), 'promotion never leaves the scoped project');
+    assert.equal(r.total, search({ query: 'Project Ouzel', limit: 200 }).results.length, 'total counts the promoted record once');
+  });
+
+  it('entity gate (SGM catch c): word-bounded, case-blind, project-scoped, and absent-attribute told apart from absent-entity', async () => {
+    assert.deepEqual(historySearch._mentionedEntities('rule 4930, #40360 and pr 4047 with Session 12').map((e) => [e.kind, e.ref]),
+      [['pr', '4047'], ['issue', '40360'], ['rule', '4930'], ['session', '12']], 'rule 4930 is not rule 493; #40360 is not #4036; lowercase pr and capitalised Session read as the others do');
+    assert.equal(search({ query: `rule ${newRule}0` }).abstained.reason, 'absent-entity', 'a longer number is not the known rule');
+    assert.equal(search({ query: '#40360' }).abstained.reason, 'absent-entity');
+    assert.equal(search({ query: `RULE ${newRule}` }).abstained, null, 'case does not change the entity');
+    assert.equal(search({ query: 'issue #4036 PortHub' }).abstained, null, 'nor does a word before the #');
+    // Scope: an entity recorded only in another project is absent here, with
+    // no hint that it exists elsewhere.
+    addEvent(db, { projectId: other.id, sessionId: otherSid, seq: 9, content: 'the other project filed #777 for its own reasons', createdAt: '2026-12-21 13:00:00' });
+    await historySearch.indexProject(db, other);
+    const leak = search({ query: '#777' });
+    assert.equal(leak.abstained.reason, 'absent-entity');
+    assert.deepEqual(leak.abstained.entities, [{ kind: 'issue', ref: '777' }]);
+    assert.ok(!/other|elsewhere|777 .*project/.test(leak.abstained.detail.replace('issue 777', '')), 'the detail names the entity and nothing about where it lives');
+    assert.equal(historySearch.search(db, { query: '#777', projectIds: [other.id] }).results.length, 1, 'the owning project sees it');
+    // Attribute: the entity is known, the words asked about it are recorded nowhere.
+    const attr = search({ query: `rule ${newRule} kumquat marmalade` });
+    assert.equal(attr.abstained.reason, historySearch.ABSTENTIONS.ABSENT_ATTRIBUTE);
+    assert.deepEqual(attr.abstained.entities, [{ kind: 'rule', ref: String(newRule) }]);
+    assert.deepEqual(attr.abstained.terms, ['kumquat', 'marmalade']);
+    assert.match(attr.abstained.detail, /knows rule \d+, but no record in scope says "kumquat" or "marmalade"/);
+    assert.equal(historySearch._stripEntities(`rule ${newRule} kumquat #4036 marmalade`).trim().replace(/\s+/g, ' '), 'kumquat marmalade');
+    assert.equal(search({ query: '#4036 PortHub' }).abstained, null, 'an attribute that is recorded answers');
+    assert.equal(search({ query: 'kumquat' }).abstained.reason, 'no-match', 'with no entity named, nothing found is a plain no-match');
+  });
+
   it('re-indexes a changed capture from scratch and drops soft-deleted events', async () => {
     writeCapture(project.path, sid, 'claude', claudeLine('user', 'a fresh capture about quotas') + '\n', { capturedAt: '2026-12-24T00:00:00.000Z' });
     db.prepare("UPDATE conversation_events SET deleted_at = datetime('now') WHERE project_id = ? AND seq = 3").run(project.id);
     const counts = await historySearch.indexProject(db, project);
     assert.equal(counts.transcript, 1);
-    assert.equal(search({ query: 'rebase leases panel' }).abstained.reason, 'no-match', 'the old messages are gone');
+    assert.ok(search({ query: 'rebase leases panel' }).results.every((x) => !x.ref.startsWith(`session:${sid}:`)), 'the old messages are gone');
     assert.deepEqual(search({ query: 'quotas' }).results.map((x) => x.ref), [`session:${sid}:1`]);
     assert.equal(db.prepare("SELECT count(*) AS n FROM history_docs WHERE project_id = ? AND ref = 'event:3'").get(project.id).n, 0);
   });
@@ -728,9 +815,9 @@ describe('GET /api/tc/history/search — scoped route (#3700)', () => {
     const absent = await get('q=%2399999', bound);
     assert.equal(absent.status, 200);
     assert.equal(absent.data.abstained.reason, 'absent-entity');
-    const hidden = await get('q=old%20lease%20rule', bound);
+    const hidden = await get('q=old', bound);
     assert.equal(hidden.data.abstained.reason, 'no-match');
-    const shown = await get('q=old%20lease%20rule&includeSuperseded=1', bound);
+    const shown = await get('q=old&includeSuperseded=1', bound);
     assert.equal(shown.data.results.length, 1);
     assert.equal(shown.data.results[0].state, 'superseded');
     assert.equal(shown.data.results[0].supersededBy, 'rule:999');
@@ -803,15 +890,20 @@ describe('tc history search — verb (#3700)', () => {
     const out = tcVerbs.renderHistorySearch({
       project: { name: 'P' }, via: 'own', query: 'port', since: null, total: 3, results: [
         { kind: 'rule', title: 'rule #1 · project · startup · retired', createdAt: '2026-12-01', state: 'superseded', supersededBy: 'rule:2', redacted: false, snippet: 'ports are [first] come', links: { outbound: [{ rel: 'superseded_by', kind: 'rule', ref: '2' }], inbound: [{ rel: 'supersedes', kind: 'rule', ref: 'rule:2' }] } },
-        { kind: 'conversation', title: 'session 1 · turn 2 · assistant', createdAt: '2026-12-20', state: 'current', supersededBy: null, redacted: true, snippet: 'leased [port]\n  [redacted:aws-access-key]', links: { outbound: [], inbound: [] } }
+        { kind: 'conversation', title: 'session 1 · turn 2 · assistant', createdAt: '2026-12-20', state: 'current', supersededBy: null, redacted: true, snippet: 'leased [port]\n  [redacted:aws-access-key]', links: { outbound: [], inbound: [] } },
+        { kind: 'learning', title: 'learning #7 · tier provisional · seen 1×', createdAt: '2026-12-21', state: 'current', supersededBy: null, redacted: false, hop: 1, via: { kind: 'conversation', ref: 'event:9', rel: 'mentions' }, snippet: 'tool-cobbleset handles the seams', links: { outbound: [], inbound: [] } }
       ]
     });
-    assert.match(out, /^3 history result\(s\) for "port" in P \(showing 2 of 3; raise --limit for more\):/);
+    assert.match(out, /^3 history result\(s\) for "port" in P:/);
+    assert.match(out, /\[learning\] learning #7 .*\n {6}tool-cobbleset handles the seams\n {6}via: 1 hop from conversation event:9 \(mentions\); no query word is in this record/);
     assert.match(out, /\[rule\] rule #1 .* \[superseded → rule:2\]/);
     assert.match(out, /links: superseded_by rule 2; ← supersedes by rule rule:2/);
     assert.match(out, /\[conversation\] .* \(redacted\)\n {6}leased \[port\] \[redacted:aws-access-key\]/);
     const absent = tcVerbs.renderHistorySearch({ project: { name: 'P' }, via: 'own', query: '#9', abstained: { reason: 'absent-entity', detail: 'no indexed record mentions issue 9' } });
     assert.match(absent, /No history results for "#9" in P: no indexed record mentions issue 9\./);
     assert.match(absent, /not in this project's recorded history/);
+    const attr = tcVerbs.renderHistorySearch({ project: { name: 'P' }, via: 'own', query: 'rule 9 colour', abstained: { reason: 'absent-attribute', detail: 'the index knows rule 9, but no record in scope says "colour" about anything' } });
+    assert.match(attr, /No history results for "rule 9 colour" in P: the index knows rule 9, but no record in scope says "colour" about anything\./);
+    assert.match(attr, /what the query asks about it is not/);
   });
 });
