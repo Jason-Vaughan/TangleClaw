@@ -593,6 +593,7 @@ files = [
   "test/port-owner-kind-panel.test.js",
   "test/prime-golden.test.js",
   "test/prime-readiness-gate.test.js",
+  "test/prime-short-forms.test.js",
   "test/primer-launch-wiring.test.js",
   "test/profile-reconciler-codex-sqlite.test.js",
   "test/project-tags-shape.test.js",
@@ -711,7 +712,7 @@ openclaw = ["test/clawbridge*", "test/openclaw*", "test/ws*"]
 bridge = ["test/advisory*", "test/bridge*"]
 medusa = ["test/api-medusa*", "test/medusa*"]
 control = ["test/check-watch*", "test/control*", "test/decision*", "test/merge*", "test/permission*"]
-launch = ["test/chunk*", "test/coordinator*", "test/handoff*", "test/launch*", "test/pane*", "test/recovery*", "test/startup*"]
+launch = ["test/chunk*", "test/coordinator*", "test/handoff*", "test/launch*", "test/pane*", "test/prime-short*", "test/recovery*", "test/startup*"]
 session-rules = ["test/session-rule*", "test/session-rules*"]
 sessions = ["test/lifecycle*", "test/master*", "test/orchestration*", "test/profile*", "test/session-wrapper*", "test/workload*"]
 auth = ["test/admin-credential*", "test/api-ingress*", "test/auth*"]
