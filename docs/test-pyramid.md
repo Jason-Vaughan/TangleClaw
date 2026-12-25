@@ -441,6 +441,22 @@ agent-instructions block to `CLAUDE.md`. That is not done here: the block would 
 run its tests through Testament, and the lane rules, not this repository, decide how a gate's
 suite is run.
 
+**A pool outage does not start several suites on one machine (#3959).** Three things hold that:
+
+- After `connection_lost`, from the probe or from the run, `offloadTier` waits 30 seconds and asks
+  the pool once more. Every other answer is taken as it is.
+- The local runs that stand in for the pool take turns. `placeTier` waits for the machine's one
+  place (`scripts/local-turn.js`) and says on `stderr` which run it is waiting for: its tier, its
+  checkout, its process and since when. Whoever had to wait asks the pool again when its turn comes.
+- The place is a write lock on `/tmp/tangleclaw-<uid>/local-test-run.lock`, the same file for every
+  checkout of this user, whatever its `HOME` is. The operating system holds the lock and lets go
+  when the process ends, also after a crash or a `kill -9`, so there is nothing to clear by hand.
+  After a `kill -9` of the runner alone, tests it had started may run on beside the next suite.
+
+The local fallback stays. A run that has waited as long as a pool run may take
+(`TESTAMENT_RUN_TIMEOUT_MS`), or that can't use the lock file, says so and runs anyway. A bypassed
+run (CI, `TANGLECLAW_NO_TESTAMENT=1`) takes no turn and waits for nobody.
+
 **Things a runner changes.** Every project, container or host, sees a narrowed environment on a
 runner (PATH, HOME, locale, temp directory, proxies, certificates and a few prefixes), so a test
 that needs another variable from the machine needs the runner's operator to pass it (`[runner]
