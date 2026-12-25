@@ -9559,6 +9559,9 @@ require('./lib/routes/engine-health-routes').register();
 // deps — same no-deps convention as engines-canary and engine-health above.
 require('./lib/routes/secure-clipboard').register();
 
+// The Medusa action queue (#3508): its routes and its tables are its own.
+require('./lib/medusa-queue-routes').register();
+
 // ── V6 Stage 1 Routes (BRIDGE-2, Car V60-T1-W2-ROUTES) ──
 //
 // First live wiring for the C1 logical-project hierarchy
@@ -14785,6 +14788,8 @@ if (require.main === module) {
     // on a durable trigger: a nudge provably not accepted, or the session
     // recorded as ready again after it.
     medusaWatchdog.start();
+    // Take Medusa messages into the action queue as they come (#3508).
+    require('./lib/medusa-queue').start();
     // Start every registered startupControl adapter (#1825): each probes its
     // engine's version once, so capability resolution never spawns on a
     // request path, recovers the channels and in-flight fires a restart
@@ -14920,6 +14925,7 @@ if (require.main === module) {
     adminUtilitySeats.stopUtilitySeatMonitor();
     activityObserver.stop();
     medusaWatchdog.stop();
+    require('./lib/medusa-queue').stop();
     launchUnready.stop();
     sessions.stopLaunchBlockerSweep();
     require('./lib/routes/engine-health-routes').stopEngineHealthProbeLoop();
