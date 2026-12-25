@@ -2712,7 +2712,15 @@ body.master-popout-mode #masterPanelFullscreenBtn {
    as that block: this must follow the `.dash-bar` / `.dash-actions` base rules. */
 @media (max-width: 900px) {
   .dash-bar { flex-wrap: wrap; row-gap: 4px; }
-  .dash-actions { flex-wrap: wrap; }
+  /* #3923: wrapping the pills needs the row to be given less width than its
+     content first, and the base rule's `flex-shrink: 0` never allows that: a
+     dozen pills measured 778px at 768px, so the row sat on its own line, kept
+     its content width and ran the ⚙ gear 26px past the right edge with a mouse
+     (a touch layout only hid it by zooming the page out to ~900px). The same
+     shrink-and-wrap the ≤760px shell rule uses (#3721): the row takes what the
+     bar gives it and its pills wrap onto a second line. The ≤600px block below
+     still gives the row the whole line. */
+  .dash-actions { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; }
   /* Card row (#1569). Between this breakpoint and the portrait block nothing
      in the row wrapped, and the name was the only item allowed to shrink
      (`flex: 1` is basis 0%: it got what the badges and seven buttons left,
@@ -2911,6 +2919,23 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 .import-banner-item .btn {
   margin-left: auto;
   flex-shrink: 0;
+}
+/* #3924: at 320px the row's text had shrunk to a word per line and the third
+   button (Ignore) still ran 34px past the screen edge: the row did not wrap and
+   its buttons do not shrink. Below the phone-portrait breakpoint (whose block
+   above wraps rather than shrinks, for the same reason) the row wraps: the name
+   and ports on their own line(s), the three buttons together on the next, kept
+   at the right end by the first button's auto margin. The buttons start that
+   line as a group whatever the text's length: `::after` is a zero-height flex
+   item that spans the whole line, sorted (`order`) between the text and the
+   buttons, so no button can stay on the text's line while the others wrap.
+   This block sits after the base rules it overrides at equal specificity, so
+   source order makes it win. */
+@media (max-width: 600px) {
+  .import-banner-item { flex-wrap: wrap; row-gap: 4px; }
+  .import-banner-item::after { content: ''; flex: 1 1 100%; order: 1; }
+  .import-banner-item .btn { order: 2; margin-left: 0; }
+  .import-banner-item .btn:first-of-type { margin-left: auto; }
 }
 
 /* ── Empty State ── */
@@ -4686,6 +4711,25 @@ body::-webkit-scrollbar-thumb:active,
   .v6-platform,
   .v6-whatif,
   .v6-recovery {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 12px;
+    overflow-wrap: anywhere;
+  }
+  /* #3925: the page heading (`.v6-shell-title`, in the shell's own header)
+     and the pane-level lines detailMarkup draws outside any screen root (a
+     loading line, an error, an empty answer) sat at 0px while the roots
+     above start 12px in; so did the overview's cards and a plan preview.
+     The same gutter, so every screen reads as one column. The chat
+     (`.v6-conversation`) lays itself out and is not named here; in a chat
+     the heading is already visually hidden, so this adds nothing there. */
+  .v6-shell-header,
+  .v6-overview,
+  .v6-plan,
+  #v6ShellDetail > .v6-detail-loading,
+  #v6ShellDetail > .v6-detail-error,
+  #v6ShellDetail > .v6-detail-empty {
     box-sizing: border-box;
     min-width: 0;
     max-width: 100%;

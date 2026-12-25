@@ -398,3 +398,90 @@ describe('decision cards read as cards with real buttons (#3815)', () => {
     assert.match(rule('.v6-waiting-on-decision-choice:disabled'), /cursor: progress/);
   });
 });
+
+describe('the Global Settings gear stays on screen in a mouse-driven window below 900px (#3923)', () => {
+  const MEDIUM_QUERY = '@media (max-width: 900px)';
+  const medium = mediaBlocks(STYLE, MEDIUM_QUERY);
+
+  it('the pill row may shrink below its content, so its own flex-wrap can engage, and it sits after the base rule it overrides', () => {
+    // Measured at 768px: twelve pills are 778px wide, so a row that cannot
+    // shrink keeps that width on its own line and runs the gear off screen.
+    expectOverride(STYLE, medium, MEDIUM_QUERY, '.dash-actions', { flex: '0 1 auto', 'min-width': '0', 'flex-wrap': 'wrap' });
+  });
+
+  it('the desktop base rule still refuses to shrink, and the phone-portrait block still gives the row the whole line', () => {
+    const base = STYLE.slice(baseRuleOffset(STYLE, '.dash-actions'));
+    assert.match(base.slice(0, base.indexOf('}')), /flex-shrink: 0;/);
+    const phone = ruleIn(mediaBlocks(STYLE, CLASSIC_PHONE_QUERY), CLASSIC_PHONE_QUERY, '.dash-actions');
+    assert.equal(phone.decls.flex, '1 1 100%');
+    assert.ok(phone.blockStart > medium.find((b) => / \.dash-actions\s*\{/.test(b.body)).start,
+      'the ≤600px rule must follow the ≤900px rule to win at equal specificity');
+  });
+});
+
+describe('the port-lease import banner keeps all three row buttons on a 320px screen (#3924)', () => {
+  const blocks = mediaBlocks(STYLE, CLASSIC_PHONE_QUERY);
+
+  it('each row wraps instead of pushing its last button past the edge, in a block that follows the base rules it overrides', () => {
+    expectOverride(STYLE, blocks, CLASSIC_PHONE_QUERY, '.import-banner-item', { 'flex-wrap': 'wrap' });
+    expectOverride(STYLE, blocks, CLASSIC_PHONE_QUERY, '.import-banner-item .btn', { 'margin-left': '0', order: '2' });
+  });
+
+  it('the three buttons start a fresh line together, at the right end: a full-line item sorted before them, and only the first keeps the auto margin', () => {
+    // Measured on the first cut: with a short ports line, Import stayed beside the
+    // text while Not a project and Ignore wrapped alone to the left.
+    const breaker = ruleIn(blocks, CLASSIC_PHONE_QUERY, '.import-banner-item::after').decls;
+    assert.equal(breaker.flex, '1 1 100%');
+    assert.equal(breaker.order, '1');
+    assert.equal(breaker.content, "''");
+    assert.equal(ruleIn(blocks, CLASSIC_PHONE_QUERY, '.import-banner-item .btn:first-of-type').decls['margin-left'], 'auto');
+  });
+
+  it('a wider screen is unchanged: the base rules still keep the row on one line with non-shrinking buttons', () => {
+    const base = STYLE.slice(baseRuleOffset(STYLE, '.import-banner-item .btn'));
+    assert.match(base.slice(0, base.indexOf('}')), /margin-left: auto;[\s\S]*flex-shrink: 0;/);
+    const row = STYLE.slice(baseRuleOffset(STYLE, '.import-banner-item'));
+    assert.doesNotMatch(row.slice(0, row.indexOf('}')), /flex-wrap/);
+  });
+});
+
+describe('on a phone the page heading and the pane-level status lines share the Settings gutter (#3925)', () => {
+  const SELECTORS = ['.v6-shell-header', '.v6-overview', '.v6-plan',
+    '#v6ShellDetail > .v6-detail-loading', '#v6ShellDetail > .v6-detail-error', '#v6ShellDetail > .v6-detail-empty'];
+  const phoneBlocks = mediaBlocks(STYLE, PHONE_QUERY);
+
+  /**
+   * The rules in `css` whose selector list names `selector` exactly.
+   * @param {string} css
+   * @param {string} selector
+   * @returns {Array<{start: number, decls: string}>}
+   */
+  const exactRules = (css, selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((m) => m[1].split(',').map((x) => x.trim()).includes(selector))
+    .map((m) => ({ start: m.index, decls: m[2] }));
+
+  it('one phone rule gives each of them the 12px gutter, taken out of the width the pane gives them', () => {
+    for (const selector of SELECTORS) {
+      const rules = phoneBlocks.flatMap((b) => exactRules(b.body, selector));
+      assert.equal(rules.length, 1, `${selector} must have one rule inside ${PHONE_QUERY}`);
+      for (const want of [/padding: 0 12px;/, /box-sizing: border-box;/, /min-width: 0;/, /max-width: 100%;/, /overflow-wrap: anywhere;/]) {
+        assert.match(rules[0].decls, want, selector);
+      }
+    }
+  });
+
+  it('the phone rule follows the header\'s base rule, so it wins at equal specificity', () => {
+    const block = phoneBlocks.find((b) => exactRules(b.body, '.v6-shell-header').length);
+    assert.ok(block && block.start > baseRuleOffset(STYLE, '.v6-shell-header'));
+  });
+
+  it('no padding rule outside the phone block reaches them, so a wider screen keeps its layout', () => {
+    const padded = (css, selector) => exactRules(css, selector).filter((r) => /(?<![\w-])padding[\w-]*:/.test(r.decls)).length;
+    const phone = phoneBlocks.map((b) => b.body).join('\n');
+    for (const selector of SELECTORS) assert.equal(padded(STYLE, selector), padded(phone, selector), selector);
+  });
+
+  it('the chat is left to lay itself out: nothing here names its root', () => {
+    for (const b of phoneBlocks) assert.equal(exactRules(b.body, '.v6-conversation').length, 0);
+  });
+});
