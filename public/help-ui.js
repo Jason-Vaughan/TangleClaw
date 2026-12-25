@@ -29,10 +29,12 @@
   });
 
   /**
-   * Controls whose markup one renderer shares between both settings windows, so
-   * their key cannot be written into it: control id to registry key.
+   * Elements that get their anchor here rather than in ui.js's markup: the
+   * model and effort pickers, whose one renderer is shared, and Eval Audit,
+   * whose key ui.js may name only where it asks whether the setting applies.
+   * Element id to registry key.
    */
-  const ANCHOR_BY_ID = Object.freeze({ gsDefaultModel: 'defaultModel', gsDefaultEffort: 'defaultEffort' });
+  const ANCHOR_BY_ID = Object.freeze({ gsDefaultModel: 'defaultModel', gsDefaultEffort: 'defaultEffort', settingsEvalAuditContainer: 'evalAuditMode' });
 
   /** The settings window each scope lives in. */
   const SETTINGS_MODAL = Object.freeze({ global: 'globalSettingsModal', project: 'settingsModal' });
@@ -266,7 +268,6 @@
    * @param {Document} env.document
    * @param {object} env.page - The page's own functions: `openGlobalSettings()`, `openSettings(name)`,
    *   `showGlobalTab(category)`, `showProjectTab(category)`, `projects()`, `settingsProject()`
-   * @param {function(): void} [env.prepare] - Marks the anchors {@link ANCHOR_BY_ID} names
    * @param {function(number): Promise<void>} [env.wait]
    * @param {function(): boolean} [env.reducedMotion]
    * @returns {{plan: function, show: function, end: function, active: function}}
@@ -347,7 +348,6 @@
      */
     async function waitFor(find, mine) {
       for (let i = 0; i < 80 && mine === run; i++) {
-        if (env.prepare) env.prepare();
         const el = find();
         if (el) return el;
         await wait(50);
@@ -780,7 +780,7 @@
     const doc = env.document;
     const win = env.window;
     const privacy = createPrivacyMask(env);
-    const spotlight = createSpotlight({ ...env, prepare: () => markSharedControls(),
+    const spotlight = createSpotlight({ ...env,
       reducedMotion: () => Boolean(win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches) });
     let drawer = null;
     let returnFocus = null;
@@ -788,8 +788,8 @@
     let typing = null;
     let pop = null;
 
-    /** Give the shared model and effort pickers their anchors. */
-    function markSharedControls() {
+    /** Give the elements {@link ANCHOR_BY_ID} names their anchors. */
+    function markById() {
       Object.keys(ANCHOR_BY_ID).forEach((id) => {
         const control = doc.getElementById(id);
         if (control && !control.hasAttribute('data-tc-setting')) control.setAttribute('data-tc-setting', ANCHOR_BY_ID[id]);
@@ -934,7 +934,7 @@
 
     /** Put a `?` beside every anchored setting that has none. */
     function addButtons() {
-      markSharedControls();
+      markById();
       Object.keys(SETTINGS_MODAL).forEach((scope) => {
         const win1 = doc.getElementById(SETTINGS_MODAL[scope]);
         if (!win1) return;

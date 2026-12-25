@@ -2369,7 +2369,7 @@ function openSettings(name, options) {
         <div class="settings-toggles-grid">
           <div id="settingsFeatureIndexContainer" data-tc-setting="featureIndexEnabled"></div>
           <div id="settingsProjectMapContainer" data-tc-setting="projectMapEnabled"></div>
-          <div id="settingsEvalAuditContainer" data-tc-setting="evalAuditMode"></div>
+          <div id="settingsEvalAuditContainer"></div>
           <div id="settingsSubagentParallelizationContainer"></div>
           <div class="form-group" data-tc-setting="acceptFolderTrust">
             <label class="gs-toggle-label">
@@ -7971,9 +7971,9 @@ function _gsShowCategory(category) {
   _gsSetSearchEmptyState(false); // #3664: a direct rail click always leaves search mode, empty-state included
   document.querySelectorAll('.gs-category-section').forEach((section) => {
     section.hidden = section.getAttribute('data-gs-category') !== cat;
-    // A search hides single rows, so leaving it has to bring them back (#3486).
-    section.querySelectorAll('.form-group').forEach((group) => { group.hidden = false; });
   });
+  // A search hides single rows, so leaving it has to bring them back (#3486).
+  document.querySelectorAll('.gs-category-section .form-group').forEach((group) => { group.hidden = false; });
   document.querySelectorAll('.gs-category-rail-item').forEach((item) => {
     const isActive = item.getAttribute('data-gs-category') === cat;
     item.classList.toggle('is-active', isActive);

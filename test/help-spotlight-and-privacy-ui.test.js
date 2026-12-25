@@ -10,6 +10,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const help = require('../public/help-ui.js');
 const { liftDeclaration } = require('./helpers/lift');
 
@@ -164,6 +165,7 @@ describe('#3486 help text', () => {
   it('draws the shapes the manual uses', () => {
     assert.equal(help.renderMarkdown('one\ntwo\n\n- a\n  more\n- b\n1. c\n\n## H\n```\n**raw** <b>\n```\n| A | B |\n|---|---|\n| 1 | 2 |'),
       '<p>one two</p><ul><li>a more</li><li>b</li></ul><ol><li>c</li></ol><h5>H</h5><pre><code>**raw** &lt;b&gt;</code></pre><div class="tc-help-table"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>');
+    assert.equal(help.renderMarkdown('- a\nafter'), '<ul><li>a</li></ul><p>after</p>');
     assert.equal(help.renderMarkdown(null), '');
   });
 
@@ -227,7 +229,7 @@ describe('#3486 reading the help', () => {
 
 describe('#3486 the page', () => {
   it('has a control for every setting "Show me" lists, and lists every control', () => {
-    const inPage = [...UI.matchAll(/data-tc-setting="([A-Za-z]\w*)"/g)].map((m) => m[1]);
+    const inPage = UI.split('data-tc-setting="').slice(1).map((rest) => rest.slice(0, rest.indexOf('"')));
     const listed = [...help.SETTINGS.global, ...help.SETTINGS.project];
     assert.deepEqual([...inPage, ...Object.values(help.ANCHOR_BY_ID)].sort(), [...listed].sort());
     assert.equal(new Set(listed).size, listed.length, 'a bare key names one setting');
@@ -243,8 +245,10 @@ describe('#3486 the page', () => {
 
   it('loads before ui.js, and is cached with it', () => {
     assert.ok(INDEX.indexOf('src="/help-ui.js"') > 0 && INDEX.indexOf('src="/help-ui.js"') < INDEX.indexOf('src="/ui.js"'));
-    const sw = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
-    assert.equal(sw.split("'/help-ui.js'").length, 3, 'STATIC_ASSETS and NETWORK_FIRST_PATHS');
+    const swSrc = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
+    const worker = vm.createContext({ self: { addEventListener() {} } });
+    vm.runInContext(`${swSrc}\n;self.lists = [STATIC_ASSETS, NETWORK_FIRST_PATHS].map((l) => [...l]);`, worker);
+    worker.self.lists.forEach((list) => assert.ok(list.includes('/help-ui.js')));
   });
 
   it('keeps rows the settings search hides hidden, covers rather than blurs, and has 44px targets', () => {
@@ -256,9 +260,11 @@ describe('#3486 the page', () => {
 
   it('brings back the rows a settings search hid when the search is left', () => {
     const row = { hidden: true };
-    const section = { hidden: true, getAttribute: () => 'general', querySelectorAll: () => [row] };
-    const doc = { getElementById: () => null, querySelectorAll: (s) => (s === '.gs-category-section' ? [section] : []) };
-    new Function('document', 'window', `const GS_CATEGORIES=['general']; const GS_HASH_PREFIX='#settings/'; let gsActiveCategory; let _gsReturnHash='#x'; const _gsSetSearchEmptyState=()=>{}; ${liftDeclaration(UI, 'function _gsShowCategory(')}; _gsShowCategory('general');`)(doc, {});
+    const section = { hidden: true, getAttribute: () => 'general' };
+    const doc = { getElementById: () => null, querySelectorAll: (s) => ({ '.gs-category-section': [section], '.gs-category-section .form-group': [row] }[s] || []) };
+    const show = liftDeclaration(UI, 'function _gsShowCategory(');
+    const leaveSearch = new Function('document', 'window', `const GS_CATEGORIES=['general']; const GS_HASH_PREFIX='#settings/'; let gsActiveCategory; let _gsReturnHash='#x'; const _gsSetSearchEmptyState=()=>{}; ${show}; _gsShowCategory('general');`);
+    leaveSearch(doc, {});
     assert.deepEqual([section.hidden, row.hidden], [false, false]);
   });
 });
@@ -302,10 +308,11 @@ describe('#3486 the Help drawer', () => {
     assert.ok(p.$('[data-help-section]') && !p.$('[data-help-topic]'), 'the late topic list did not replace the topic');
   });
 
-  it('asks which project a project setting is wanted in, then goes there', async () => {
+  it('asks which project a project setting is wanted in, then goes there', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const p = page({ answer });
     p.ui.open(); p.$('#helpSearch').value = 'tags';
-    p.doc.send(p.$('#helpSearch'), 'input'); await new Promise((r) => { setTimeout(r, 230); }); await p.settle();
+    p.doc.send(p.$('#helpSearch'), 'input'); t.mock.timers.tick(200); await p.settle();
     assert.match(p.$('#helpBody').textContent, /1 more match is not shown/);
     p.$('[data-help-show="project.tags"]').click();
     const pick = p.$('.tc-help-pick select');
@@ -343,7 +350,7 @@ describe('#3486 the Help drawer', () => {
     assert.match(p.$('.tc-help-pop').textContent, /Set for this project/);
     p.$('[data-help-cite]').click(); await p.settle();
     assert.equal(p.asked.pop(), '/api/v6/help/topic/help-settings');
-    let reached = 0; p.doc.addEventListener('keydown', () => { reached++; });
+    let reached = 0; p.doc.addEventListener('keydown', () => { reached++; }, true);
     p.esc();
     assert.ok(p.$('#settingsModal').classList.contains('open') && !p.$('#helpDrawer').classList.contains('open'));
     assert.equal(reached, 0, 'the settings window never hears that Escape');
@@ -411,7 +418,7 @@ describe('#3486 the privacy mask', () => {
     assert.deepEqual(hits('at C:\\Users\\pat\\x and /home/pat.'), ['C:\\Users\\pat\\x', '/home/pat']);
     assert.deepEqual(hits('/Users/pat/My Work/x'), ['/Users/pat/My Work/x'], 'a path on its own, spaces and all');
     assert.deepEqual(hits('open https://box.tail1.ts.net:8443/plans/1?a=b now, or box.tail1.ts.net'), ['https://box.tail1.ts.net:8443/plans/1?a=b', 'box.tail1.ts.net']);
-    assert.deepEqual(hits('100.101.2.3:80 100.20.2.3 1.100.101.2 http://100.64.0.1'), ['100.101.2.3:80', 'http://100.64.0.1']);
+    assert.deepEqual(hits('100.101.2.3:80 100.20.2.3 100.130.2.3 1.100.101.2 http://100.64.0.1'), ['100.101.2.3:80', 'http://100.64.0.1']);
     assert.deepEqual(hits('mail pat.lee+x@mail.test.org.'), ['pat.lee+x@mail.test.org']);
     assert.deepEqual(hits('Pat and pat, not patch or spat', ['pat']), ['Pat', 'pat']);
     assert.deepEqual(hits('a.b (pat)', ['a.b']), ['a.b']); assert.deepEqual(hits('axb', ['a.b']), []);
@@ -431,7 +438,8 @@ describe('#3486 the privacy mask', () => {
     assert.equal(p.$('[title]').getAttribute('title'), '•••');
     assert.ok(field.classList.contains('tc-private-field') && p.doc.documentElement.classList.contains('tc-privacy-blur') && p.saved.tc_privacyBlur === '1');
     assert.match(p.$('#helpBtn').getAttribute('aria-label') || '', /^$|Help/);
-    const late = add('sam asked den to open /home/sam/x'); add('sam again'); p.doc.flush();
+    add('sam again'); p.doc.flush(); assert.deepEqual(p.covered().sort(), ['pat', 'robin']);
+    const late = add('sam asked den to open /home/sam/x'); p.doc.flush();
     assert.deepEqual(p.covered().filter((t) => !/pat|robin/.test(t)).sort(), ['/home/sam/x', 'den', 'sam', 'sam'], 'a name learned late covers earlier text too');
     late.childNodes[0].data = 'nothing private'; p.doc.changed({ type: 'characterData', target: late.childNodes[0] }); p.doc.flush();
     assert.deepEqual(p.covered().filter((t) => /sam|den/.test(t)), ['sam']);
@@ -442,7 +450,8 @@ describe('#3486 the privacy mask', () => {
     p.ui.privacy.set(false);
     assert.ok(!p.highlights.has('tc-private') && !field.classList.contains('tc-private-field') && p.saved.tc_privacyBlur === '0' && !p.doc.documentElement.classList.contains('tc-privacy-blur'));
     assert.equal(p.$('[title]').getAttribute('title'), '/Users/pat/notes');
-    add('/Users/pat/more'); p.doc.flush(); assert.ok(!p.highlights.has('tc-private'));
+    const after = add('<input value="/Users/pat/more">').children[0]; p.doc.flush();
+    assert.ok(!p.highlights.has('tc-private') && !after.classList.contains('tc-private-field'), 'and it stops watching');
   });
 
   it('watches text, tooltips and values as well as new elements', () => {

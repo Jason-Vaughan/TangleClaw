@@ -79,7 +79,7 @@
            toolbar hides while the Fleet View shows; ui.js wires the click and
            keeps the label in step with the route. -->
       <button type="button" class="dash-action v6-view-toggle" id="v6ViewToggleBtn" aria-label="Switch between Fleet Shell (v6) and Classic View">Fleet Shell (v6)</button>
-      <button class="dash-action" id="masterToggle" data-tc-panel="master" aria-expanded="false" aria-controls="masterPanel"
+      <button class="dash-action" id="masterToggle" aria-expanded="false" aria-controls="masterPanel" data-tc-panel="master"
               title="Project Master — the global assistant above all projects; what it may write is the access level on its control bar">
         &#129504; Master <span class="master-dot" id="masterDot" aria-hidden="true"></span>
       </button>
@@ -87,7 +87,7 @@
            nose mark) plus a bald-dome head arc and a jaw/collar arc beneath —
            the plain two-circle glyph (#2819) read as generic at banner-button
            size with no head context around it. -->
-      <button class="dash-action" id="advisorToggle" data-tc-panel="advisor" aria-expanded="false" aria-controls="advisorPanel"
+      <button class="dash-action" id="advisorToggle" aria-expanded="false" aria-controls="advisorPanel" data-tc-panel="advisor"
               title="Advisor (Morpheus) — a second global role, always zero-privilege: tool-stripped at launch, its own filesystem sandbox, never session launch/kill/wrap or any route outside its own API (#2819)">
         <svg class="advisor-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M4.5 14.5C4.5 8 7.6 3 12 3c4.4 0 7.5 5 7.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -99,27 +99,27 @@
         </svg>
         Advisor <span class="master-dot" id="advisorDot" aria-hidden="true"></span>
       </button>
-      <button class="dash-action" id="portsToggle" data-tc-panel="ports" aria-expanded="false" aria-controls="portsGrid">
+      <button class="dash-action" id="portsToggle" aria-expanded="false" aria-controls="portsGrid" data-tc-panel="ports">
         Ports <span class="dash-badge" id="portsCount">0</span>
       </button>
-      <button class="dash-action" id="usageToggle" data-tc-panel="usage" aria-expanded="false" aria-controls="usagePanel"
+      <button class="dash-action" id="usageToggle" aria-expanded="false" aria-controls="usagePanel" data-tc-panel="usage"
               title="Multi-provider usage &amp; quota window telemetry, the weekly reset schedule, and the recommended Builder model-tier policy">
         Usage
       </button>
-      <button class="dash-action" id="groupsToggle" data-tc-panel="groups" aria-expanded="false" aria-controls="groupsPanel">
+      <button class="dash-action" id="groupsToggle" aria-expanded="false" aria-controls="groupsPanel" data-tc-panel="groups">
         Groups <span class="dash-badge" id="groupsCount">0</span>
       </button>
-      <button class="dash-action" id="openclawToggle" data-tc-panel="openclaw" aria-expanded="false" aria-controls="openclawPanel">
+      <button class="dash-action" id="openclawToggle" aria-expanded="false" aria-controls="openclawPanel" data-tc-panel="openclaw">
         OpenClaw <span class="dash-badge" id="openclawCount">0</span>
       </button>
-      <button class="dash-action" id="auditToggle" data-tc-panel="audit" aria-expanded="false" aria-controls="auditPanel">
+      <button class="dash-action" id="auditToggle" aria-expanded="false" aria-controls="auditPanel" data-tc-panel="audit">
         Audit <span class="dash-badge" id="auditIncidentCount">0</span>
       </button>
-      <button class="dash-action" id="fleetRecoveryToggle" data-tc-panel="recovery" aria-expanded="false" aria-controls="fleetRecoveryPanel"
+      <button class="dash-action" id="fleetRecoveryToggle" aria-expanded="false" aria-controls="fleetRecoveryPanel" data-tc-panel="recovery"
               title="Launches held until an operator clears their recovery, across every project">
         Recovery
       </button>
-      <button class="dash-action" id="rulesToggle" data-tc-panel="rules" aria-expanded="false" aria-controls="rulesPanel">
+      <button class="dash-action" id="rulesToggle" aria-expanded="false" aria-controls="rulesPanel" data-tc-panel="rules">
         Global Rules
       </button>
       <button class="dash-action dash-help" id="helpBtn" data-tc-panel="help" aria-label="Help" aria-haspopup="dialog" title="Help">?</button>
