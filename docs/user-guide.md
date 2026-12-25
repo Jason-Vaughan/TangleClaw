@@ -359,7 +359,7 @@ Rename a project in its Settings while none of its sessions is running. Its Clau
 
 Claude keeps a project's conversations in a folder named after the project's path, with every character but letters and digits turned into `-`. Two projects side by side can therefore share one Claude folder: `my_app` and `my-app` do, and so do `My_App` and `my-app` where the disk ignores letter case, as a Mac's normally does. TangleClaw then moves only the renamed project's own conversations. If it cannot tell whose a conversation is, it leaves it in place and gives you the command to move it yourself.
 
-When the new name already has a Claude folder of its own, TangleClaw refuses the rename and prints the command that moves the conversations into it. The command never overwrites anything: what both folders hold, usually `memory`, stays where it is, and the message names it.
+When the new name already has a Claude folder of its own, TangleClaw refuses the rename and prints the command that moves the conversations into it. The command never overwrites anything: what both folders hold, usually `memory`, stays where it is, and the message names it. Hidden files stay where they are too.
 
 Changing only the letter case of a name (`App` to `app`) is refused on a disk that ignores it, because the new name is already there (#4215).
 

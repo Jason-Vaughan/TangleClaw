@@ -421,7 +421,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const decision = wrc.decideWorkspaceRename(underscore, other, { claudeHome, codexHome });
     assert.deepEqual(decision, { allowed: true, requiresConfirmation: false, warning: null, autoMigratable: ['claude'] });
     const impact = wrc.inspectWorkspaceRenameImpact(underscore, other, { claudeHome, codexHome });
-    assert.match(impact.migrationSteps[0], /^mkdir -p .* && mv .*sess-underscore\.jsonl.* .*\/$/, 'the manual step moves the file, never the shared folder');
+    assert.match(impact.migrationSteps[0], /^mkdir -p .* && mv -n .*sess-underscore\.jsonl.* .*\/$/, 'the manual step moves the file, never the shared folder');
 
     const result = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
     const targetDir = sharedDir(other);
@@ -505,7 +505,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     assert.deepEqual(fs.readdirSync(sharedDir(dash)).sort(), ['sess-old.jsonl', 'sess-spaced.jsonl']);
     assert.equal(second.warnings.length, 1);
     assert.match(second.warnings[0], /^1 Claude Code transcript\(s\) stayed in .*do not say which of the two they belong to/);
-    assert.ok(second.warnings[0].endsWith(`&& mv ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
+    assert.ok(second.warnings[0].endsWith(`&& mv -n ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
   });
 
   it('the same warning is given when the renamed project has no transcript under its own name', () => {
@@ -532,7 +532,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const { warnings } = rename(underscore, other);
     assert.deepEqual(fs.readdirSync(sharedDir(other)), ['sess-new.jsonl']);
     assert.equal(warnings.length, 1);
-    assert.ok(warnings[0].endsWith(`&& mv ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
+    assert.ok(warnings[0].endsWith(`&& mv -n ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
   });
 
   it('a companion folder that could not be moved is named in the warning, and so is its command', (t) => {
@@ -549,7 +549,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const { migrated, warnings } = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
     assert.deepEqual([migrated[0].status, migrated[0].files], ['failed', 1]);
     assert.match(warnings[0], /busy; 1 of 1 transcripts moved, one without the folder that belongs to it/);
-    assert.ok(warnings[0].endsWith(`&& mv ${shellWord(companion)} ${shellWord(sharedDir(other))}/`));
+    assert.ok(warnings[0].endsWith(`&& mv -n ${shellWord(companion)} ${shellWord(sharedDir(other))}/`));
   });
 
   it('a partly failed per-file move reports failed, says how many moved, and leaves a manual step for the rest (never throws)', () => {
@@ -564,7 +564,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const collided = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
     assert.equal(collided.migrated[0].status, 'failed');
     assert.equal(collided.migrated[0].reason, 'target directory already exists');
-    assert.match(collided.warnings[0], /mkdir -p .* && mv .*sess-a\.jsonl/, 'the manual step for a shared source names the files, not the folder');
+    assert.match(collided.warnings[0], /mkdir -p .* && mv -n .*sess-a\.jsonl/, 'the manual step for a shared source names the files, not the folder');
     fs.rmSync(targetDir, { recursive: true, force: true });
 
     const projectsDir = path.join(claudeHome, 'projects');

@@ -99,7 +99,52 @@ describe('the manual step, followed as printed, when the target folder already e
     assert.equal(fs.readFileSync(path.join(folderOf(from), 'memory', 'MEMORY.md'), 'utf8'), 'of from');
   });
 
-  it('says nothing of the kind for a folder two projects share: there the step moves the transcripts alone', () => {
+  /** Put a transcript of this name, with content of its own, into a project's folder. */
+  const sameName = (ws, id, content) => fs.writeFileSync(path.join(folderOf(ws), `${id}.jsonl`), `${JSON.stringify({ type: 'message', cwd: ws, content })}\n`);
+  const contentOf = (ws, id) => JSON.parse(fs.readFileSync(path.join(folderOf(ws), `${id}.jsonl`), 'utf8')).content;
+
+  it('keeps both conversations when a transcript of the same name is in both folders', () => {
+    const { from, to } = bothThere();
+    sameName(from, 'sess-twice', 'of from');
+    sameName(to, 'sess-twice', 'of to');
+    const { migrationSteps } = wrc.inspectWorkspaceRenameImpact(from, to, { claudeHome, codexHome });
+    assert.match(migrationSteps[1], /^Both folders hold sess-twice\.jsonl: /);
+    follow(migrationSteps[0]);
+    assert.deepEqual([contentOf(from, 'sess-twice'), contentOf(to, 'sess-twice')], ['of from', 'of to']);
+    assert.equal(fs.existsSync(path.join(folderOf(to), 'sess-from.jsonl')), true, 'the others did move');
+  });
+
+  it('keeps both out of a folder two projects share, too, and so does the step for transcripts of unknown origin', () => {
+    const [underscore, dash, taken] = ['my_app', 'my-app', 'taken'].map((n) => path.join(tmp, n));
+    for (const p of [underscore, dash]) fs.mkdirSync(p);
+    for (const id of ['sess-own', 'sess-twice']) writeClaudeTranscript(underscore, id);
+    writeClaudeTranscript(dash, 'sess-dash');
+    for (const id of ['sess-unknown', 'sess-unknown-twice']) fs.writeFileSync(path.join(folderOf(dash), `${id}.jsonl`), '{"content":"of the shared folder"}\n');
+    writeClaudeTranscript(taken, 'sess-taken');
+    for (const id of ['sess-twice', 'sess-unknown-twice']) sameName(taken, id, 'of taken');
+
+    const before = wrc.inspectWorkspaceRenameImpact(underscore, taken, { claudeHome, codexHome });
+    assert.match(before.migrationSteps[1], /^Both folders hold sess-twice\.jsonl: /, 'only what this step moves');
+    const [own, unknown] = wrc.migrateEngineStateOnRename(underscore, taken, { claudeHome, codexHome }).warnings;
+    assert.match(own, /Both folders hold sess-twice\.jsonl: .* Resolve manually: /);
+    assert.match(unknown, /Both folders hold sess-unknown-twice\.jsonl: .* move them by hand: /);
+    for (const warning of [own, unknown]) follow(warning.slice(warning.indexOf('mkdir -p ')));
+
+    for (const id of ['sess-twice', 'sess-unknown-twice']) {
+      assert.equal(contentOf(taken, id), 'of taken');
+      assert.equal(fs.existsSync(path.join(folderOf(dash), `${id}.jsonl`)), true, `${id} is still in the shared folder`);
+    }
+    assert.deepEqual(fs.readdirSync(folderOf(taken)).sort(), ['sess-own.jsonl', 'sess-taken.jsonl', 'sess-twice.jsonl', 'sess-unknown-twice.jsonl', 'sess-unknown.jsonl']);
+    assert.deepEqual(fs.readdirSync(folderOf(dash)).sort(), ['sess-dash.jsonl', 'sess-twice.jsonl', 'sess-unknown-twice.jsonl']);
+  });
+
+  it('does not name a hidden file, which the step leaves alone in any case', () => {
+    const { from, to } = bothThere();
+    for (const ws of [from, to]) fs.writeFileSync(path.join(folderOf(ws), '.DS_Store'), '');
+    assert.equal(wrc.inspectWorkspaceRenameImpact(from, to, { claudeHome, codexHome }).migrationSteps.length, 1);
+  });
+
+  it('says nothing about a memory that a folder two projects share keeps: there the step moves the transcripts alone', () => {
     const [underscore, dash, taken] = ['my_app', 'my-app', 'taken'].map((n) => path.join(tmp, n));
     for (const p of [underscore, dash]) fs.mkdirSync(p);
     writeClaudeTranscript(underscore, 'sess-underscore');
