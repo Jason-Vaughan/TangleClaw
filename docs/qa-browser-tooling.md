@@ -55,7 +55,8 @@ own duration:
 4. Run a bounded probe (`Runtime.evaluate`) confirming the loaded page actually
    reports `innerWidth`/`innerHeight`/`devicePixelRatio`/touch/`matchMedia`
    matching the mobile device — failing loudly (`QA_BROWSER_HELPER_EMULATION_MISMATCH`)
-   if it does not.
+   if it does not. When the server refused the page in plain text, the error is
+   `QA_BROWSER_HELPER_PAGE_REFUSED` instead, with the status and the text it sent.
 5. Close its connection and exit. The record this leaves behind is just
    `{ mobile: true }` in the state file — an instruction for later commands,
    not an active, still-emulated tab.
@@ -258,12 +259,17 @@ is the install's local address.
 
 **What the browser can do.** It can open the dashboard and the session pages,
 which say "View only" at the top. Those pages get a short list of facts about the
-server, the projects and their sessions. Everything else is refused: every
+server, the projects and their sessions. Ports, Groups, OpenClaw and Audit are not
+on that list and show 0, which means "not read", not "none". Everything else is refused: every
 change, every WebSocket (so no terminal), every other API route, and other
 services behind the same address. What is in a pane or a chat is not shown, and
 neither are file paths, account names or tokens. The list is in
 `lib/view-session.js`, and what each entry answers is in
 `lib/view-session-answers.js`.
+
+A page that answers 500 with "could not read one of its files" is a finding about
+the install, not about the page: a file under `public/` is missing or cannot be
+read. The server log names it. During an update, try once more first.
 
 **How long it lasts.**
 
@@ -278,6 +284,10 @@ again; the new view-only session ends the one before. The operator can end an
 approval at any moment in the same place in Settings. It also ends when they
 change their password or sign out everywhere, and a view-only session ends with
 the session that collected it. Every step is in the activity log.
+
+A browser that still holds the cookie of an ended session is refused on every
+page, the login page included. Run `collect-view` again, or, to sign in with that
+browser, delete its cookie `tc_view` for that address.
 
 **Where the secrets are.** What `request-view` makes to collect the session with
 is kept in a file in the temporary folder that only your user can read

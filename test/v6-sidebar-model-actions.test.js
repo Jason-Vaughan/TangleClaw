@@ -40,9 +40,36 @@ const { mountShell, loadV6Shell, TWO_GROUP_TREE } = require('./helpers/v6-shell'
 
 const LIVE_ROW = {
   id: 11, name: 'TC-Lane-A', engine: { id: 'claude', name: 'Claude Code' },
-  session: { active: true, status: 'active', wrapping: false, startupReadiness: { state: 'ready' } }
+  session: { active: true, status: 'active', wrapping: false, startedAt: 't1', startupReadiness: { state: 'ready' } }
 };
 const OFFLINE_ROW = { id: 21, name: 'Medusa-PM', engine: { id: 'claude', name: 'Claude Code' }, session: null };
+
+/**
+ * TC-Lane-A live with its popover open, over a page that has the Kill and
+ * Wrap dialogs (#4182).
+ * @param {object} actions - The controller's lane actions.
+ * @param {(doc: object) => void} [prepare] - Run on the document before the popover opens.
+ * @returns {{shell: object, doc: object, root: object, asked: Array<object>, notices: Array<Array<string>>, click: (button: string) => void, trigger: () => void}}
+ *   `asked` holds what the page was asked to confirm.
+ */
+function popover(actions, prepare) {
+  const asked = [];
+  const notices = [];
+  const m = mountShell({
+    tree: TWO_GROUP_TREE,
+    onConfirmKill: (name, request) => asked.push({ dialog: 'kill', name, request }),
+    onConfirmWrap: (name, request) => asked.push({ dialog: 'wrap', name, request }),
+    onNotice: (text, kind) => notices.push([text, kind])
+  });
+  if (prepare) prepare(m.doc);
+  m.shell.setMemberLifecycleActions(actions);
+  m.shell.setProjects([LIVE_ROW]);
+  m.shell.setEngineHealth({ claude: { status: 'operational' } });
+  const trigger = () => m.doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+  trigger();
+  return { shell: m.shell, doc: m.doc, root: m.root, asked, notices, trigger,
+    click: (button) => m.doc.getElementById(`v6MemberAction${button}-m0-0-0`).dispatch('click') };
+}
 
 async function flush() {
   await new Promise((r) => setImmediate(r));
@@ -186,49 +213,138 @@ describe('the quick-action popover (#3606)', () => {
     assert.deepEqual(changed, [['TC-Lane-A', 'codex']]);
   });
 
-  it('Kill is a 2-step confirm: one click arms it, Cancel disarms it, neither fires the action by itself', () => {
-    const killed = [];
-    const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
-    shell.setMemberLifecycleActions({ kill: async (role) => { killed.push(role); return { ok: true, message: `${role} killed.` }; } });
-    shell.setProjects([LIVE_ROW]);
-    shell.setEngineHealth({ claude: { status: 'operational' } });
-    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionKill-m0-0-0').dispatch('click');
-    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionKill-m0-0-0"/, 'the plain Kill button is gone once armed');
-    assert.match(root.innerHTML, /id="v6MemberActionKillConfirm-m0-0-0"/);
-    assert.match(root.innerHTML, /id="v6MemberActionKillCancel-m0-0-0"/);
-    assert.deepEqual(killed, [], 'arming alone never calls the action');
-    doc.getElementById('v6MemberActionKillCancel-m0-0-0').dispatch('click');
-    assert.match(root.innerHTML, /id="v6MemberActionKill-m0-0-0"/, 'Cancel puts the plain Kill button back');
-    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionKillConfirm-m0-0-0"/);
-    assert.deepEqual(killed, [], 'Cancel never calls the action either');
+  it('the first click on Wrap, Wrap & Relaunch, Kill or Kill & Relaunch sends nothing and opens the page\'s dialog (#4182)', async () => {
+    const sent = [];
+    const p = popover({ kill: async () => sent.push('kill'), start: async () => sent.push('start'), relaunchAfterWrap: async () => sent.push('relaunch') });
+    ['Kill', 'KillRelaunch', 'Wrap', 'WrapRelaunch'].forEach((b) => p.click(b));
+    await flush();
+    assert.deepEqual(sent, []);
+    assert.deepEqual(p.asked.map((a) => [a.dialog, a.name, a.request.relaunch, a.request.auto]),
+      [['kill', 'TC-Lane-A', false, undefined], ['kill', 'TC-Lane-A', true, undefined], ['wrap', 'TC-Lane-A', false, true], ['wrap', 'TC-Lane-A', true, false]]);
+    assert.doesNotMatch(p.root.innerHTML, /Confirm Kill/, 'no second confirmation in the popover');
   });
 
-  it('Confirm Kill calls the registered kill action and shows its result inline', async () => {
-    const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
-    shell.setMemberLifecycleActions({ kill: async (role) => ({ ok: true, message: `${role} killed.` }) });
-    shell.setProjects([LIVE_ROW]);
-    shell.setEngineHealth({ claude: { status: 'operational' } });
-    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionKill-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionKillConfirm-m0-0-0').dispatch('click');
-    assert.match(root.innerHTML, /v6-member-actions-status is-pending"[^>]*>[\s\S]*?Killing/, 'pending status shows at once, before the action settles');
+  it('a confirmed Kill passes on the password, the session it was opened for and the dialog\'s signal, and shows its result', async () => {
+    const sent = [];
+    const p = popover({ kill: async (...a) => { sent.push(a); return { ok: true, message: 'x' }; } });
+    p.click('Kill');
+    p.shell.setProjects([Object.assign({}, LIVE_ROW, { session: Object.assign({}, LIVE_ROW.session, { startedAt: 'later' }) })]);
+    const out = await p.asked[0].request.kill('s3cret', 'the signal');
+    assert.equal(out.ok, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['TC-Lane-A', { password: 's3cret', session: { startedAt: 't1', id: {} }, signal: 'the signal' }]]);
+    p.asked[0].request.onKilled();
+    assert.match(p.root.innerHTML, /v6-member-actions-status is-ok"[^>]*>TC-Lane-A was killed\./);
+    assert.doesNotMatch(p.root.innerHTML, /s3cret/);
+  });
+
+  it('Kill & Relaunch starts the lane only once the dialog says that the kill was answered', async () => {
+    const started = [];
+    const checked = [];
+    const p = popover({ kill: async () => ({ ok: true }), start: async (n) => { started.push(n); return { ok: true }; }, check: async (n) => { checked.push(n); return { ok: true }; } });
+    p.click('KillRelaunch');
+    await p.asked[0].request.kill();
+    p.asked[0].request.onUnanswered();
     await flush();
-    assert.match(root.innerHTML, /v6-member-actions-status is-ok"[^>]*>TC-Lane-A killed\./);
+    assert.deepEqual(started, [], 'given up on: never started');
+    assert.deepEqual(checked, ['TC-Lane-A']);
+    p.asked[0].request.onKilled();
+    assert.match(p.root.innerHTML, /was killed\. Starting it again/);
+    await flush();
+    assert.deepEqual(started, ['TC-Lane-A']);
+    assert.match(p.root.innerHTML, /is-ok"[^>]*>TC-Lane-A was killed and started again\./);
+  });
+
+  it('a relaunch that is refused says that the kill happened', async () => {
+    const p = popover({ start: async () => ({ ok: false, message: 'engine not installed' }) });
+    p.click('KillRelaunch');
+    p.asked[0].request.onKilled();
+    await flush();
+    assert.match(p.root.innerHTML, /is-error"[^>]*>TC-Lane-A was killed, but not started again: engine not installed/);
+  });
+
+  it('a confirmed Wrap is checked against its session, and says when it runs and how it ended', async () => {
+    const seen = [];
+    const p = popover({ sameSession: async (...a) => { seen.push(a); return { ok: true }; }, check: async () => ({ ok: true }) });
+    p.click('Wrap');
+    const hooks = p.asked[0].request;
+    assert.equal((await hooks.check('the signal')).ok, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['TC-Lane-A', { session: { startedAt: 't1', id: {} }, signal: 'the signal' }]]);
+    hooks.onStarted('r1');
+    assert.match(p.root.innerHTML, /is-ok"[^>]*>TC-Lane-A is wrapping\./);
+    hooks.onSettled('tests failed');
+    assert.match(p.root.innerHTML, /is-error"[^>]*>TC-Lane-A&#39;s wrap failed: tests failed/);
+    hooks.onSettled(null);
+    assert.match(p.root.innerHTML, /is-ok"[^>]*>TC-Lane-A&#39;s wrap has finished running/);
+  });
+
+  it('Wrap & Relaunch: the lane says that it waits, popover open or closed, until the relaunch is over', async () => {
+    const waits = [];
+    let finish;
+    const p = popover({ check: async () => ({ ok: true }), relaunchAfterWrap: (n, run) => { waits.push([n, run]); return new Promise((r) => { finish = r; }); } });
+    p.click('WrapRelaunch');
+    const hooks = p.asked[0].request;
+    assert.equal(hooks.onSettled, undefined, 'the page does not wait for the same run twice');
+    hooks.onStarted('r1');
+    assert.deepEqual([waits[0][0], waits[0][1].runId, waits[0][1].stopped()], ['TC-Lane-A', 'r1', false]);
+    assert.match(p.root.innerHTML, /id="v6MemberActionsWait-m0-0-0"[^>]*role="status"[\s\S]*?Waiting for TC-Lane-A/);
+    p.trigger();
+    assert.match(p.root.innerHTML, /class="v6-member-actions-wait"[^>]*aria-label="TC-Lane-A starts again after its wrap"/, 'on the lane itself');
+    p.trigger();
+    assert.match(p.root.innerHTML, /id="v6MemberActionsWait-m0-0-0"/, 'and in the popover opened again');
+    finish({ ok: true, message: 'TC-Lane-A was wrapped and started again.' });
+    await flush();
+    assert.doesNotMatch(p.root.innerHTML, /v6MemberActionsWait-|v6-member-actions-wait/);
+    assert.match(p.root.innerHTML, /is-ok"[^>]*>TC-Lane-A was wrapped and started again\./);
+  });
+
+  it('"Don\'t relaunch" stops the waiting', async () => {
+    let run;
+    const p = popover({ check: async () => ({ ok: true }), relaunchAfterWrap: (n, r) => { run = r; return new Promise(() => {}); } });
+    p.click('WrapRelaunch');
+    p.asked[0].request.onStarted('r1');
+    const find = p.doc.getElementById;
+    // As in a browser: what is no longer drawn is not found.
+    p.doc.getElementById = (id) => (id.startsWith('v6MemberAction') && !p.root.innerHTML.includes(`id="${id}"`) ? null : find(id));
+    p.doc.activeElement = p.doc.getElementById('v6MemberActionStopRelaunch-m0-0-0');
+    p.click('StopRelaunch');
+    assert.equal(run.stopped(), true);
+    assert.equal(p.doc.activeElement && p.doc.activeElement.id, 'v6MemberActionWrap-m0-0-0', 'the button is gone, the focus stays in the popover');
+    assert.match(p.root.innerHTML, /id="v6MemberActionsWait-m0-0-0"[\s\S]*?Stopping/);
+    assert.doesNotMatch(p.root.innerHTML, /id="v6MemberActionStopRelaunch-/);
+  });
+
+  it('what came of it is a page notice once the popover is closed', async () => {
+    const p = popover({ check: async () => ({ ok: true }), relaunchAfterWrap: async () => ({ ok: false, message: 'TC-Lane-A was not started again: its wrap was cancelled.' }) });
+    p.click('WrapRelaunch');
+    p.trigger();
+    p.asked[0].request.onStarted('r1');
+    await flush();
+    assert.deepEqual(p.notices, [['TC-Lane-A was not started again: its wrap was cancelled.', 'warn']]);
+  });
+
+  it('the dialog\'s own clicks and Escape leave the popover open behind it; others still close it', () => {
+    const p = popover({}, (doc) => makeDocEventCapable(doc));
+    const inDialog = { closest: (sel) => (sel === '.modal-backdrop' ? {} : null) };
+    p.doc._dispatch('click', { target: inDialog });
+    p.doc._dispatch('keydown', { key: 'Escape', target: inDialog });
+    assert.match(p.root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/);
+    p.doc._dispatch('keydown', { key: 'Escape', target: { closest: () => null } });
+    assert.doesNotMatch(p.root.innerHTML, /id="v6MemberActionsPopover-m0-0-0"/);
   });
 
   it('a failed action surfaces its message inline as an error, not a silent failure', async () => {
     const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
-    shell.setMemberLifecycleActions({ wrap: async () => ({ ok: false, message: 'TC-Lane-A is already wrapping.' }) });
-    shell.setProjects([LIVE_ROW]);
+    shell.setMemberLifecycleActions({ start: async () => ({ ok: false, message: 'Medusa-PM is already running.' }) });
+    shell.setProjects([OFFLINE_ROW]);
     shell.setEngineHealth({ claude: { status: 'operational' } });
-    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionWrap-m0-0-0').dispatch('click');
+    doc.getElementById('v6MemberActionsTrigger-m1-0-0').dispatch('click');
+    doc.getElementById('v6MemberActionStart-m1-0-0').dispatch('click');
+    assert.match(root.innerHTML, /v6-member-actions-status is-pending"[^>]*>[\s\S]*?Starting/, 'pending status shows at once, before the action settles');
     await flush();
-    assert.match(root.innerHTML, /v6-member-actions-status is-error"[^>]*>TC-Lane-A is already wrapping\./);
+    assert.match(root.innerHTML, /v6-member-actions-status is-error"[^>]*>Medusa-PM is already running\./);
   });
 
-  it('no registered action at all is reported as an error, never thrown or swallowed', async () => {
+  it('a page without the dialogs, or no registered action at all, is reported as an error, never thrown or swallowed', async () => {
     const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
     shell.setProjects([LIVE_ROW]);
     shell.setEngineHealth({ claude: { status: 'operational' } });
@@ -238,35 +354,8 @@ describe('the quick-action popover (#3606)', () => {
     assert.match(root.innerHTML, /v6-member-actions-status is-error"[^>]*>No action is registered/);
   });
 
-  it('Wrap & Relaunch and Kill & Relaunch each call their own distinct registered action, by role', async () => {
-    const calls = { wrapAndRelaunch: [], killAndRelaunch: [] };
-    const { shell, doc } = mountShell({ tree: TWO_GROUP_TREE });
-    shell.setMemberLifecycleActions({
-      wrapAndRelaunch: async (role) => { calls.wrapAndRelaunch.push(role); return { ok: true, message: `${role} wrapped and relaunched.` }; },
-      killAndRelaunch: async (role) => { calls.killAndRelaunch.push(role); return { ok: true, message: `${role} killed and relaunched.` }; }
-    });
-    shell.setProjects([LIVE_ROW]);
-    shell.setEngineHealth({ claude: { status: 'operational' } });
-    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionWrapRelaunch-m0-0-0').dispatch('click');
-    await flush();
-    assert.deepEqual(calls.wrapAndRelaunch, ['TC-Lane-A']);
-    assert.deepEqual(calls.killAndRelaunch, []);
-    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click'); // close
-    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click'); // reopen, fresh
-    // #3647: the first click only arms Kill & Relaunch, as Kill's own does.
-    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
-    await flush();
-    assert.deepEqual(calls.killAndRelaunch, []);
-    assert.ok(doc.getElementById('v6MemberActionKillRelaunchConfirm-m0-0-0'), 'the armed confirm control is rendered');
-    doc.getElementById('v6MemberActionKillRelaunchConfirm-m0-0-0').dispatch('click');
-    await flush();
-    assert.deepEqual(calls.killAndRelaunch, ['TC-Lane-A']);
-  });
-
   it('closing the popover clears its own stale status -- reopening starts fresh', async () => {
     const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
-    shell.setMemberLifecycleActions({ wrap: async () => ({ ok: true, message: 'wrapped' }) });
     shell.setProjects([LIVE_ROW]);
     shell.setEngineHealth({ claude: { status: 'operational' } });
     doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
@@ -439,41 +528,6 @@ async function memberActionsController(apiResponses) {
 }
 
 describe('member session lifecycle actions (#3606)', () => {
-  it('wrap sends POST .../wrap with an operator-proof header, auto: true (#3282), and keepSessionRunning left to the server default', async () => {
-    const c = await memberActionsController({
-      '/api/sessions/TC-Lane-A/wrap': { runId: 'run-1' }
-    });
-    const result = await c.actions.wrap('TC-Lane-A');
-    assert.equal(result.ok, true);
-    assert.equal(c.calls.length, 1);
-    assert.equal(c.calls[0].url, '/api/sessions/TC-Lane-A/wrap');
-    assert.equal(c.calls[0].init.method, 'POST');
-    assert.equal(c.calls[0].init.headers['X-TC-Operator-Proof'], 'test-proof');
-    // #3282: "Wrap (Automated)" asks for the one-click mode, and only that.
-    assert.deepEqual(JSON.parse(c.calls[0].init.body), { options: { auto: true } });
-    assert.equal(c.headersCalls, 1);
-  });
-
-  it('wrap surfaces a 409 WRAP_IN_PROGRESS as a plain, actionable message', async () => {
-    const c = await memberActionsController({
-      '/api/sessions/TC-Lane-A/wrap': { __refuse: true, code: 'WRAP_IN_PROGRESS', message: 'already running' }
-    });
-    const result = await c.actions.wrap('TC-Lane-A');
-    assert.equal(result.ok, false);
-    assert.match(result.message, /already wrapping/);
-    // #3282: the automated ask is refused like any other, and the refusal still reaches the popover.
-    assert.deepEqual(JSON.parse(c.calls[0].init.body), { options: { auto: true } });
-  });
-
-  it('wrap surfaces a 409 STRANDED_WRAPS as a plain, actionable message', async () => {
-    const c = await memberActionsController({
-      '/api/sessions/TC-Lane-A/wrap': { __refuse: true, code: 'STRANDED_WRAPS', message: 'stranded' }
-    });
-    const result = await c.actions.wrap('TC-Lane-A');
-    assert.equal(result.ok, false);
-    assert.match(result.message, /stranded wraps/);
-  });
-
   it('start sends POST /api/sessions/:project with an operator-proof header -- PRR-A BLOCKING, #3606 round 2', async () => {
     const c = await memberActionsController({
       '/api/sessions/TC-Lane-A': { ok: true }
@@ -498,46 +552,105 @@ describe('member session lifecycle actions (#3606)', () => {
     assert.match(JSON.parse(c.calls[0].init.body).reason, /#3606/);
   });
 
-  it('killAndRelaunch kills then starts a fresh session with the same role, both with an operator-proof header', async () => {
-    const c = await memberActionsController({
-      '/api/sessions/TC-Lane-A': { ok: true }
-    });
-    const result = await c.actions.killAndRelaunch('TC-Lane-A');
-    assert.equal(result.ok, true);
-    assert.equal(c.calls.length, 2, 'kill, then relaunch -- the same URL, two different methods');
-    assert.equal(c.calls[0].url, '/api/sessions/TC-Lane-A');
-    assert.equal(c.calls[0].init.method, 'DELETE', 'killed first');
-    assert.equal(c.calls[1].url, '/api/sessions/TC-Lane-A');
-    assert.equal(c.calls[1].init.method, 'POST', 'relaunched second -- PRR-A BLOCKING: this used to go through plain startSession/apiMutate with no operator-proof header at all');
-    assert.equal(c.calls[1].init.headers['X-TC-Operator-Proof'], 'test-proof');
+  const STATUS = '/api/sessions/TC-Lane-A/status';
+  const LANE = '/api/sessions/TC-Lane-A';
+
+  it('a kill bound to a session is sent only while the lane still runs that one (#4182)', async () => {
+    const run = async (status, id = 7) => {
+      const c = await memberActionsController({ [STATUS]: status, [LANE]: { ok: true } });
+      const signal = new AbortController().signal;
+      const out = await c.actions.kill('TC-Lane-A', { session: { startedAt: 't1', id: Promise.resolve(id) }, password: 's3cret', signal });
+      const del = c.calls.find((x) => x.init.method === 'DELETE');
+      return { out, del, signal };
+    };
+    const same = await run({ active: true, sessionId: 7, startedAt: 't1' });
+    assert.equal(same.out.ok, true);
+    assert.equal(same.del.init.signal, same.signal, 'the dialog can still take it back');
+    assert.deepEqual(JSON.parse(same.del.init.body).password, 's3cret');
+    assert.equal((await run({ active: null, sessionId: 7, startedAt: 't1' })).out.ok, true, 'a lane whose tmux check timed out can still be killed');
+    for (const [status, why] of [[{ active: true, sessionId: 8, startedAt: 't1' }, /another session/], [{ active: true, startedAt: 't2' }, /another session/], [{ active: false }, /no running session/], [null, /could not be checked/]]) {
+      const r = await run(status);
+      assert.equal(r.out.ok, false);
+      assert.match(r.out.message, why);
+      assert.match(r.out.message, /^Nothing was sent/);
+      assert.equal(r.del, undefined);
+      assert.doesNotMatch(r.out.message, /s3cret/);
+    }
+    assert.equal((await run({ active: true, startedAt: 't1' })).out.ok, true, 'without an id in the answer the start time decides');
+    assert.equal((await run({ active: true, sessionId: 7, startedAt: 't1' }, null)).out.ok, true, 'and without one for the dialog');
+    assert.equal((await run({ active: true, sessionId: 8, startedAt: 't2' }, null)).out.ok, false);
+    const unknown = await memberActionsController({ [STATUS]: { active: true }, [LANE]: { ok: true } });
+    for (const session of [undefined, { startedAt: null, id: Promise.resolve(null) }]) {
+      assert.equal((await unknown.actions.sameSession('TC-Lane-A', { session })).ok, false, 'a session nobody could name matches nothing');
+    }
   });
 
-  it('wrapAndRelaunch waits for the wrap to settle before relaunching', async () => {
-    let statusCalls = 0;
-    const c = await memberActionsController({
-      '/api/sessions/TC-Lane-A/wrap': { runId: 'run-1' },
-      '/api/sessions/TC-Lane-A/wrap/status': () => {
-        statusCalls += 1;
-        return statusCalls < 2 ? { running: true } : { running: false, result: { ok: true } };
-      },
-      '/api/sessions/TC-Lane-A': { ok: true }
-    });
-    const result = await c.actions.wrapAndRelaunch('TC-Lane-A');
-    assert.equal(result.ok, true);
-    assert.ok(statusCalls >= 2, 'polled more than once before treating the wrap as settled');
-    const relaunchCall = c.calls.find((x) => x.url === '/api/sessions/TC-Lane-A' && x.init.method === 'POST');
-    assert.ok(relaunchCall, 'relaunched via a POST to the plain session route once settled');
-    assert.equal(relaunchCall.init.headers['X-TC-Operator-Proof'], 'test-proof', 'PRR-A BLOCKING: the relaunch POST must carry an operator-proof header too');
+  it('a dialog learns the id of the session on screen, and of no other (#4182)', async () => {
+    const id = async (status, startedAt = 't1') => {
+      const c = await memberActionsController({ [STATUS]: status });
+      return (await c.actions.identify('TC-Lane-A', { startedAt })).sessionId;
+    };
+    assert.equal(await id({ active: true, sessionId: 7, startedAt: 't1' }), 7);
+    assert.equal(await id({ active: true, sessionId: 7, startedAt: 't1' }, null), 7, 'nothing on screen named one: the one that runs as the dialog opens');
+    assert.equal(await id({ active: true, sessionId: 8, startedAt: 't2' }), null, 'the lane has moved on since it was drawn');
+    assert.equal(await id({ active: false }), null);
+    assert.equal(await id(null), null);
   });
 
-  it('wrapAndRelaunch reports a failed wrap without ever attempting to relaunch', async () => {
+  it('a lane is started again only on proof that its own run ended its session (#4182)', async () => {
+    const done = { ok: true, sessionOutcome: 'ended' };
+    const run = async (...statuses) => {
+      let polls = 0;
+      const c = await memberActionsController({
+        '/api/sessions/TC-Lane-A/wrap/status': () => { polls += 1; return statuses[Math.min(polls, statuses.length) - 1]; },
+        [STATUS]: { active: false }, [LANE]: { ok: true }
+      });
+      const out = await c.actions.relaunchAfterWrap('TC-Lane-A', { runId: 'r1', stopped: () => false });
+      return { out, polls, post: c.calls.filter((x) => x.init.method === 'POST') };
+    };
+    const running = { runId: 'r1', running: true };
+    const long = await run(...Array(400).fill(running), null, { runId: 'r1', running: false, result: done });
+    assert.deepEqual([long.out.ok, long.polls, long.post.length], [true, 402, 1], 'however long it takes, and through a failed poll');
+    assert.equal((await run(...Array(25).fill([null, null, null, running]).flat(), { runId: 'r1', running: false, result: done })).out.ok, true, 'only ten failed polls in a row end it');
+    assert.equal(long.post[0].url, LANE);
+    assert.equal(long.post[0].init.headers['X-TC-Operator-Proof'], 'test-proof', 'PRR-A BLOCKING: the relaunch POST must carry an operator-proof header too');
+    for (const [status, why] of [
+      [{ runId: 'r2', running: true }, /another one took its place/],
+      [{ runId: null, running: false, result: null }, /no longer known/],
+      [{ runId: 'r1', running: false, stale: true, result: null }, /stopped reporting/],
+      [{ runId: 'r1', running: false, interrupted: true, result: null }, /server restart/],
+      [{ runId: 'r1', running: false, result: { ok: false, outcome: 'cancelled' } }, /cancelled/],
+      [{ runId: 'r1', running: false, result: { ok: false, pipelineResult: {} } }, /blocked/],
+      [{ runId: 'r1', running: false, result: { ok: false, error: 'tests failed' } }, /tests failed/],
+      [{ runId: 'r1', running: false, result: { ok: true, sessionOutcome: null } }, /not ended by the wrap/],
+      [null, /could not be asked/]
+    ]) {
+      const r = await run(running, status);
+      assert.equal(r.out.ok, false, JSON.stringify(status));
+      assert.match(r.out.message, /^TC-Lane-A was not started again: /);
+      assert.match(r.out.message, why);
+      assert.deepEqual(r.post, [], JSON.stringify(status));
+    }
+  });
+
+  it('stops asking about the wrap as soon as the operator no longer waits for it', async () => {
+    let polls = 0;
     const c = await memberActionsController({
-      '/api/sessions/TC-Lane-A/wrap': { runId: 'run-1' },
-      '/api/sessions/TC-Lane-A/wrap/status': { running: false, result: { ok: false, error: 'tests failed' } }
+      '/api/sessions/TC-Lane-A/wrap/status': () => { polls += 1; return { runId: polls > 50 ? 'r2' : 'r1', running: true }; }, [STATUS]: { active: true }
     });
-    const result = await c.actions.wrapAndRelaunch('TC-Lane-A');
-    assert.equal(result.ok, false);
-    assert.match(result.message, /tests failed/);
-    assert.ok(!c.calls.some((x) => x.url === '/api/projects'), 'never reached the relaunch step');
+    const out = await c.actions.relaunchAfterWrap('TC-Lane-A', { runId: 'r1', stopped: () => polls >= 3 });
+    assert.equal(polls, 4, 'three while waiting, and one to look at the lane again');
+    assert.match(out.message, /you asked not to/);
+  });
+
+  it('a relaunch the operator stopped is not sent, even when the wrap has just ended', async () => {
+    let stopped = false;
+    const c = await memberActionsController({
+      '/api/sessions/TC-Lane-A/wrap/status': () => { stopped = true; return { runId: 'r1', running: false, result: { ok: true, sessionOutcome: 'ended' } }; },
+      [STATUS]: { active: false }, [LANE]: { ok: true }
+    });
+    const out = await c.actions.relaunchAfterWrap('TC-Lane-A', { runId: 'r1', stopped: () => stopped });
+    assert.deepEqual({ ok: out.ok, message: out.message }, { ok: true, message: 'TC-Lane-A was not started again: you asked not to.' });
+    assert.ok(!c.calls.some((x) => x.init.method === 'POST'));
   });
 });

@@ -132,6 +132,20 @@ describe('view access in the store (#3836)', () => {
     assert.deepEqual(steps().filter((s) => s.step === 'ended').map((s) => s.by), ['replaced', 'lapsed', 'lapsed']);
   });
 
+  it('takes a secret for one request only, and leaves that one as it was (#4196)', () => {
+    const now = Date.now();
+    const first = ask(caller, now);
+    const repeat = (from, at = now) => access.request({ ...from, reason: 'again', secretHash: sha256(first.secret) }, at);
+    const recorded = steps();
+    assert.equal(repeat(caller), null);
+    assert.equal(repeat(callerOf(other)), null, 'from another project neither');
+    assert.deepEqual(access.listOpen(now).map((r) => [r.id, r.reason, r.state]), [[first.id, 'check the page', 'waiting']]);
+    assert.deepEqual(steps(), recorded, 'nothing happened, so nothing is recorded');
+    access.revoke(first.id, now);
+    assert.equal(repeat(caller), null, 'nor once it has ended');
+    assert.equal(ask(caller, now).id > first.id, true, 'a new secret is a new request');
+  });
+
   it('gives the session only to the project that asked, with the secret it made', () => {
     const asked = ask();
     access.approve(asked.id, signIn, 60);
@@ -196,8 +210,10 @@ describe('view access in the store (#3836)', () => {
   it('approves nothing with a sign-in that has ended', () => {
     const asked = ask();
     store.authSessions.destroyForUser('operator');
-    assert.deepEqual(access.approve(asked.id, signIn, 60), { status: 'stale' });
+    const later = signInAgain();
+    assert.deepEqual(access.approve(asked.id, signIn, 60), { status: 'stale' }, 'another live sign-in of the account does not stand in');
     assert.equal(access.listOpen()[0].state, 'waiting');
+    assert.equal(access.approve(asked.id, later, 60).status, 'approved');
   });
 
   it('replaces the approval before it', () => {

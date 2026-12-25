@@ -164,8 +164,11 @@ From a pane: `tc message send --priority blocking --reason awaiting-ruling <work
   registered the workspace: the role recorded for it, or a name ending in
   `-PM`. A workspace's own name, id or message never sets a label, so a peer on
   another host has none. Neither has a workspace that a project of another kind
-  registered too, as happens when a project folder is copied. The label is for
-  the reader: nothing is allowed or refused because of it.
+  registered too, as happens when a project folder is copied. An inbox message
+  is labelled only when TangleClaw's own record of sends also confirms its
+  sender, by the same check as `fromConfiguredSuperior` and with the same
+  limits ("Limits" below). The label is for the reader: nothing is allowed or
+  refused because of it.
 - **Closing:** the original sender closes an exchange with
   `POST <base>/medusa/exchanges/<exchange-id>/close` (`tc message close`).
   For the Project Master that is its own mount,
@@ -568,7 +571,24 @@ never used.
   the mitigation.
 - **Cross-host exchanges are not supervised.** Normal mail to them is
   untracked, and protected priorities are refused.
-- **Nothing prunes these tables yet.** Retention is #1879.
+- **Some genuine senders cannot be confirmed.** `GET <base>/medusa/messages`
+  marks a message `fromConfiguredSuperior` only when a send on this host's own
+  record confirms it (`docs/session-hierarchy.md`), and `fromRoleLabel` needs the
+  same confirmation. Broadcasts and loop rounds make no exchange, so they read
+  `false` (and `null`). So does, for example, a message
+  - whose Hub answer was lost (`send_unknown`): its exchange never learned the
+    Hub id;
+  - whose send could not be bound to its Hub id after the Hub took it;
+  - still in the inbox after its exchange was removed as history;
+  - sent from another host;
+  - sent to a workspace's name instead of its id: the exchange keeps the name;
+  - sent by the operator from the superior's page while no login is in force.
+
+  `false` or `null` means "not confirmed by our record", never "forged": the
+  reader should ask the sender back.
+- **Finished exchanges are kept for a limited time**, by age and by count per
+  project (`EXCHANGE_RETENTION` in `lib/medusa-exchanges.js`). An exchange that
+  is still open is never removed.
 - **Retraction** is modelled (the `retracted` state and its guarded
   transition) but has no route yet; that is #1873.
 

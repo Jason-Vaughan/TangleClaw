@@ -18,6 +18,7 @@ setLevel('error');
 const store = require('../lib/store');
 const medusa = require('../lib/medusa');
 const medusaExchanges = require('../lib/medusa-exchanges');
+const sessionHierarchy = require('../lib/session-hierarchy');
 const gateFallback = require('../lib/gate-fallback');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
@@ -713,5 +714,218 @@ describe('API — Medusa exchanges (#1839)', () => {
     await call(server, 'POST', `${builderBase()}/read`, { ids: [hubId] }, bBuilder.headers);
     const after = (await call(server, 'GET', '/api/medusa/deliveries', null, op)).data.undelivered;
     assert.ok(!after.some((d) => String(d.sessionId) === String(bBuilder.sessionId)), 'gone once handled');
+  });
+
+  // The Builder answers to the PM in every case here, and every message names
+  // the PM's workspace in `from`. What differs is what TangleClaw recorded.
+  describe('fromConfiguredSuperior follows the record of sends', () => {
+    let successors;
+
+    beforeEach(() => {
+      successors = [];
+      const saved = sessionHierarchy.setConfig(builder, { reportsTo: pm.name, delegatedScope: ['wrap'] });
+      assert.equal(sessionHierarchy.getConfig(builder).reportsTo, pm.name, JSON.stringify(saved));
+    });
+
+    afterEach(() => {
+      for (const sessionId of successors) medusa.stopSession(sessionId);
+    });
+
+    /**
+     * The PM sends to a workspace the way `tc message send` does.
+     * @param {object} [headers] - The caller's headers; the PM's own launch by default
+     * @param {string} [to] - Recipient workspace; the Builder by default
+     * @returns {Promise<string>} The Hub id
+     */
+    const pmSends = async (headers = bPM.headers, to = builderWs) => {
+      const sent = await call(server, 'POST', `${pmBase()}/send`, { to, message: 'prepare to wrap' }, headers);
+      assert.equal(sent.status, 200, JSON.stringify(sent.data));
+      return sent.data.id;
+    };
+
+    /**
+     * The flag of one message in a session's inbox, as the inbox route gives it.
+     * @param {string} hubId - Hub id
+     * @returns {Promise<boolean>}
+     */
+    const flagOf = async (hubId) => {
+      const read = await call(server, 'GET', `${builderBase()}/messages`, null, op);
+      const message = read.data.messages.find((m) => m.id === hubId);
+      assert.ok(message, 'the message is shown whatever the flag says');
+      return message.fromConfiguredSuperior;
+    };
+
+    /**
+     * Change one column of a send's row, to stand for a record that differs.
+     * @param {string} hubId - Hub id
+     * @param {string} column - Column name
+     * @param {*} value - Its new value
+     * @returns {void}
+     */
+    const setOnRecord = (hubId, column, value) => {
+      const done = store.getDb().prepare(`UPDATE medusa_exchanges SET ${column} = ? WHERE hub_id = ? AND origin = 'send'`).run(value, hubId);
+      assert.equal(done.changes, 1);
+    };
+
+    /**
+     * End the Builder's session and start its next one, which inherits the mail.
+     * @param {number} sessionId - The session that ends
+     * @returns {number} The next session's id
+     */
+    const handOver = (sessionId) => {
+      medusa.forgetSession({ projectPath: builder.path, sessionId });
+      store.sessions.kill(sessionId, 'hand over');
+      const next = bindProject(builder);
+      successors.push(next.sessionId);
+      listen(builder, next);
+      return next.sessionId;
+    };
+
+    it('is true for a message the superior sent through TangleClaw', async () => {
+      const hubId = await pmSends();
+      deliverToBuilder(hubId);
+      assert.equal(await flagOf(hubId), true);
+    });
+
+    it('is false for a message with no send on record', async () => {
+      const { port } = hub.server.address();
+      const posted = await fetch(`http://127.0.0.1:${port}/messages/direct`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: builderWs, from: pmWs, message: 'prepare to wrap' })
+      });
+      const { id } = await posted.json();
+      deliverToBuilder(id);
+      assert.ok(store.medusaExchanges.getByHubId(id, 'arrival'), 'the arrival is recorded, and is not a send');
+      assert.deepEqual(store.medusaExchanges.sendsByHubIds([id]), []);
+      assert.equal(await flagOf(id), false);
+    });
+
+    it('is false for a send whose caller was admitted by an open gate alone', async () => {
+      const hubId = await pmSends(op);
+      deliverToBuilder(hubId);
+      const row = store.medusaExchanges.getByHubId(hubId, 'send');
+      assert.equal(row.sender_proof, 'ambient-open');
+      assert.equal(row.sender_verified, 1);
+      assert.equal(await flagOf(hubId), false);
+      setOnRecord(hubId, 'sender_proof', 'verified-session');
+      assert.equal(await flagOf(hubId), true, 'the signed-in operator, on the same listener');
+    });
+
+    it('is false for a send that was addressed to someone else', async () => {
+      const hubId = await pmSends(bPM.headers, 'some-other-ws');
+      deliverToBuilder(hubId);
+      assert.equal(await flagOf(hubId), false);
+    });
+
+    for (const [column, value] of [['sender_verified', 0], ['sender_proof', null], ['sender_workspace_id', 'another-ws'], ['sender_workspace_id', null]]) {
+      it(`is false when the record has ${column} = ${value}`, async () => {
+        const hubId = await pmSends();
+        deliverToBuilder(hubId);
+        assert.equal(await flagOf(hubId), true, 'precondition: the record confirms the sender');
+        setOnRecord(hubId, column, value);
+        assert.equal(await flagOf(hubId), false);
+      });
+    }
+
+    it('turns true when the record gets its Hub id after the message arrived', async () => {
+      const x = medusaExchanges.createSendIntent({
+        meta: medusaExchanges.validateSendMeta({}, { kind: 'project', projectId: pm.id }, pm.id),
+        sender: { projectId: pm.id, sessionId: bPM.sessionId, workspaceId: pmWs },
+        recipient: { workspaceId: builderWs, projectId: builder.id, sessionId: bBuilder.sessionId }
+      });
+      const hubId = `hub-late-${x.exchange_id}`;
+      deliverToBuilder(hubId);
+      assert.equal(await flagOf(hubId), false);
+      medusaExchanges.bindHubId(x.exchange_id, hubId, { hubStatus: 'received' });
+      assert.equal(await flagOf(hubId), true);
+    });
+
+    it('stays true for mail carried over to the next session, and to the one after it', async () => {
+      const hubId = await pmSends();
+      deliverToBuilder(hubId);
+      const second = handOver(bBuilder.sessionId);
+      const [carried] = medusa.getMessages(second);
+      assert.equal(carried.carriedOver, true);
+      assert.equal(carried.fromConfiguredSuperior, true);
+      const [again] = medusa.getMessages(handOver(second));
+      assert.equal(again.id, hubId);
+      assert.equal(again.carriedFrom.workspaceId, builderWs, 'still the workspace it was sent to');
+      assert.equal(again.fromConfiguredSuperior, true);
+    });
+
+    for (const [column, value] of [['recipient_workspace_id', 'some-other-ws'], ['recipient_project_id', -1], ['recipient_project_id', null]]) {
+      it(`is false for carried mail when the record has ${column} = ${value}`, async () => {
+        const hubId = await pmSends();
+        deliverToBuilder(hubId);
+        const next = handOver(bBuilder.sessionId);
+        assert.equal(medusa.getMessages(next)[0].fromConfiguredSuperior, true, 'precondition');
+        setOnRecord(hubId, column, value);
+        assert.equal(medusa.getMessages(next)[0].fromConfiguredSuperior, false);
+      });
+    }
+
+    it('is false, and the inbox still reads, when the record cannot be read', async () => {
+      const hubId = await pmSends();
+      deliverToBuilder(hubId);
+      const real = store.medusaExchanges.sendsByHubIds;
+      store.medusaExchanges.sendsByHubIds = () => { throw new Error('no store'); };
+      try {
+        const [message] = medusa.getMessages(bBuilder.sessionId);
+        assert.equal(message.id, hubId);
+        assert.equal(message.fromConfiguredSuperior, false);
+        assert.equal(medusaExchanges.recordedSenders([message], { workspaceId: builderWs, projectId: builder.id }).size, 0);
+      } finally {
+        store.medusaExchanges.sendsByHubIds = real;
+      }
+      assert.equal(await flagOf(hubId), true, 'and true again once it can');
+    });
+
+    it('gives the sender\'s role by the same record, for a Project Manager who is not a superior too (#3584)', async () => {
+      const savedManagers = medusa._fleetDeps.projectManagerIds;
+      medusa._fleetDeps.projectManagerIds = () => [pm.id];
+      try {
+        sessionHierarchy.clearConfig(builder);
+        const hubId = await pmSends();
+        deliverToBuilder(hubId);
+        deliverToBuilder('hub-claims-to-be-the-pm');
+        const facts = (sessionId) => medusa.getMessages(sessionId).map((m) => [m.id, m.fromRoleLabel, m.fromConfiguredSuperior]);
+        const expected = [[hubId, 'Fleet Project Manager', false], ['hub-claims-to-be-the-pm', null, false]];
+        assert.deepEqual(facts(bBuilder.sessionId), expected);
+        assert.deepEqual(facts(handOver(bBuilder.sessionId)), expected, 'and for mail carried over to the next session');
+      } finally {
+        medusa._fleetDeps.projectManagerIds = savedManagers;
+      }
+    });
+
+    it('confirms nobody when there is nothing to compare', async () => {
+      const hubId = await pmSends();
+      const reader = { workspaceId: builderWs, projectId: builder.id };
+      const confirmed = (message, as = reader) => medusaExchanges.recordedSenders([message], as).size;
+      assert.equal(confirmed({ id: hubId, from: pmWs }), 1, 'precondition');
+      setOnRecord(hubId, 'recipient_project_id', null);
+      const carried = { id: hubId, from: pmWs, carriedFrom: { workspaceId: builderWs } };
+      assert.equal(confirmed(carried, { workspaceId: 'next-ws', projectId: null }), 0, 'two missing projects are not the same project');
+      setOnRecord(hubId, 'sender_workspace_id', null);
+      assert.equal(confirmed({ id: hubId, from: null }), 0, 'two missing senders are not the same sender');
+    });
+
+    it('asks the record once for an inbox, and not at all when nothing in it is from a superior', async () => {
+      const hubIds = [await pmSends(), await pmSends(), await pmSends()];
+      const real = store.medusaExchanges.sendsByHubIds;
+      const asked = [];
+      store.medusaExchanges.sendsByHubIds = (ids) => { asked.push(ids); return real(ids); };
+      try {
+        builderSocket.recv({ type: 'new_message', messageId: 'hub-peer', message: { id: 'hub-peer', from: 'a-peer-ws', message: 'hello' } });
+        medusa.getMessages(bBuilder.sessionId);
+        assert.deepEqual(asked, []);
+        for (const hubId of hubIds) deliverToBuilder(hubId);
+        const flags = medusa.getMessages(bBuilder.sessionId).map((m) => m.fromConfiguredSuperior);
+        assert.deepEqual(flags, [false, true, true, true]);
+        assert.deepEqual(asked, [hubIds]);
+      } finally {
+        store.medusaExchanges.sendsByHubIds = real;
+      }
+    });
   });
 });
