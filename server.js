@@ -142,6 +142,7 @@ const modelStatus = require('./lib/model-status');
 const updateChecker = require('./lib/update-checker');
 const updateApplier = require('./lib/update-applier');
 const serverInfo = require('./lib/server-info');
+const tangleclawHome = require('./lib/tangleclaw-home');
 const behindOrigin = require('./lib/behind-origin');
 const checkoutState = require('./lib/checkout-state');
 const checkoutFreshness = require('./lib/checkout-freshness');
@@ -13084,7 +13085,6 @@ async function _v6SprintGithubActivity(scope = {}) {
   const nativeSprintTracker = require('./lib/native-sprint-tracker');
   const { createSprintWaveRouter } = require('./lib/routes/sprint-wave-routes');
   const roadmapFeed = require('./lib/roadmap-feed');
-  const tangleclawHome = require('./lib/tangleclaw-home');
   const waveRuns = () => new c3Waves.SqliteSchedulerStore(v6Db()).read().runs;
   const sprintWaveDeps = {
     // #3325: `resolveScope` is the one dep every scoped call below is fed
@@ -13745,11 +13745,15 @@ const _V6_ADVISOR_MAX_BYTES = 32 * 1024;
 const _V6_ADVISOR_READ_TOKENS = Math.ceil(_V6_ADVISOR_MAX_BYTES / 4);
 
 /**
- * The roots the advisor may never read inside, all server-owned.
+ * The roots the advisor may never read inside, all server-owned. Both
+ * TangleClaw homes are listed (#3947): the real `~/.tangleclaw`, so the
+ * operator's install stays protected even when `TANGLECLAW_HOME` moves this
+ * server's base elsewhere, and that base itself (`tangleclawHome.baseDir()`),
+ * which is where this server's own state lives.
  * @returns {string[]}
  */
 function _v6AdvisorProtectedRoots() {
-  return [serverInfo.getRepoRoot(), os.homedir(), path.join(os.homedir(), '.tangleclaw'),
+  return [serverInfo.getRepoRoot(), os.homedir(), path.join(os.homedir(), '.tangleclaw'), tangleclawHome.baseDir(),
     '/etc', '/var', '/private/etc', '/private/var', g4Advisor.DEFAULT_ADVISOR_ROOT];
 }
 
