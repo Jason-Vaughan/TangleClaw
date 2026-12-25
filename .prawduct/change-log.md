@@ -41,7 +41,20 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
-## 2026-12-24 — The Leases panel says why a reviewer no longer counts, v6.8.23 W5 PR #3982
+## 2026-12-24 — v6.8.23 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6823 -->
+
+- Compiled 52 changelog fragments, bumped `version.json` to 6.8.23, and wrote the release records.
+- The `CHANGELOG.md` section now links to its release document, so the GitHub Release page reaches the known limits.
+- Corrected notes from the records review: which answers the log names (#4033), two wave labels, and that the Release Lease
+  policy is off by default.
+- The phone shell's test (#4032) read its own changelog fragment, which a release deletes. It now reads the same entry in
+  `CHANGELOG.md` once the fragment is compiled.
+- The document names what to do before the deploy: a checked database backup, because #4048 adds a column and #3963
+  rewrites older project ids in place.
+
+## 2026-12-24 — The Leases panel says why a reviewer no longer counts, v6.8.23 W3 PR #3982
 
 <!-- prawduct: type=fix | scope=leases-problem-reason-3903 -->
 
@@ -196,7 +209,7 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 - Fixed #4001 and #4003. The pinned copy of the last prompt, the start screen, the footer and text not sent yet are told
   apart by where Codex draws them. Dialogs still show.
 
-## 2026-12-24 — Fleet View has a phone-first shell, v6.8.23 W3 PR #4038
+## 2026-12-24 — Fleet View has a phone-first shell, v6.8.23 W2 PR #4038
 
 <!-- prawduct: type=feat | scope=phone-first-shell-4032 -->
 
@@ -262,7 +275,8 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 - Fixed #3963. 28 older items recorded a bare project number, so a query for `lp-114` missed them.
 - **The first ledger read after the deploy repairs them in place:** 22 rows of `114` and 6 of `74`. It runs once per
-  database, changes no item's history and moves no schema version. The database is backed up and checked first.
+  database, changes no item's history and moves no schema version. The database is backed up and checked before
+  the deploy, and the rows are counted before and after.
 
 ## 2026-12-24 — Usage readings match what Claude and Antigravity print now, v6.8.23 W2 PR #3993
 
@@ -344,8 +358,8 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 <!-- prawduct: type=fix | scope=decision-answer-wake-4033 -->
 
 - Fixed #4033. Since v6.8.20 the wake monitor took every lane to be on HOLD, so no answer was ever announced.
-- Answers given before the first start of this version are not announced. The log names those still waiting, as
-  `docs/medusa-delivery.md` describes.
+- Answers given before the first start of this version are not announced. The log names only those the wake
+  monitor had already seen; an answer given just before that start is not in it.
 
 ## 2026-12-24 — The server no longer freezes while several sessions run, v6.8.23 W0 PR #4057
 

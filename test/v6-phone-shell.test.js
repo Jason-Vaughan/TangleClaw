@@ -28,6 +28,18 @@ const { makeDocument } = require('./_mini-dom');
 
 const root = (...p) => path.join(__dirname, '..', ...p);
 const read = (...p) => fs.readFileSync(root(...p), 'utf8');
+/**
+ * This change's changelog entry: its fragment while it waits for a release, and
+ * the same entry in `CHANGELOG.md` once a release has compiled and deleted it.
+ * @returns {string}
+ */
+function changelogEntry() {
+  const fragment = ['changelog.d', '4032.phone-first-fleet-view-shell.added.md'];
+  if (fs.existsSync(root(...fragment))) return read(...fragment);
+  const entries = read('CHANGELOG.md').split(/^(?=- |#)/m).filter((entry) => entry.startsWith('- **Fleet View has a phone-first shell'));
+  assert.equal(entries.length, 1, 'the entry is a waiting fragment or in CHANGELOG.md, once');
+  return entries[0];
+}
 const stripCss = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '');
 
 const SHEET_RAW = read('public', 'v6-phone-shell.css');
@@ -301,14 +313,14 @@ describe('v6 phone shell (#4032) — static contracts', () => {
     assert.ok(read('.testament.toml').includes('test/v6-phone-shell.test.js'), '.testament.toml');
   });
 
-  it('the user guide\'s Mobile Tips and the changelog fragment describe the shell', () => {
+  it('the user guide\'s Mobile Tips and the changelog entry describe the shell', () => {
     const guide = read('docs', 'user-guide.md');
     const tips = guide.slice(guide.indexOf('## Mobile Tips'), guide.indexOf('## Troubleshooting'));
     assert.match(tips, /App Menu/);
     assert.match(tips, /760px/);
-    const fragment = read('changelog.d', '4032.phone-first-fleet-view-shell.added.md');
-    assert.match(fragment, /#4032/);
-    assert.match(fragment, /760px/);
+    const entry = changelogEntry();
+    assert.match(entry, /#4032/);
+    assert.match(entry, /760px/);
   });
 });
 
