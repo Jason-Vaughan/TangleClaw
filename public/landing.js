@@ -3055,25 +3055,40 @@ let wrapTarget = null;
 let wrapInFlight = false;
 
 /**
- * Where a wrap asked for from the Fleet view (#3847) reports to, or null for
- * one from a Classic card. With it the dialog closes as soon as the run has
- * started, so one lane's wrap does not cover the whole fleet until it is done.
- * @type {{onStarted: () => void, onSettled: (failure: string|null) => void}|null}
+ * What a wrap asked for from the v6 view brings with it (#3847, #4182), or
+ * null for one from a Classic card. With it the dialog closes as soon as the
+ * run has started, so one lane's wrap does not cover the whole fleet until it
+ * is done.
+ * @typedef {object} WrapHooks
+ * @property {(runId: string) => void} onStarted
+ * @property {(failure: string|null) => void} [onSettled] - Without it nobody waits for the run here.
+ * @property {() => void} [onUnanswered] - No answer to the start came in time.
+ * @property {(signal: AbortSignal) => Promise<{ok: boolean, message?: string}>} [check]
+ *   Asked right before the wrap is sent; nothing is sent unless it says ok.
+ * @property {boolean} [auto] - Sent as `options.auto`, the one-click mode (#3282).
+ * @property {boolean} [relaunch] - The lane is started again afterwards, so this wrap always ends its session.
  */
+
+/** @type {WrapHooks|null} */
 let wrapHooks = null;
 
 /**
  * Open the Wrap confirmation.
  * @param {string} name - Project name.
- * @param {{onStarted: () => void, onSettled: (failure: string|null) => void}} [hooks] - From the Fleet view (#3847).
+ * @param {WrapHooks} [hooks] - From the v6 view (#3847).
  */
 function openWrapModal(name, hooks) {
   // A wrap still being started holds the dialog; it must not change lanes under it.
   if (wrapInFlight) return;
   wrapTarget = name;
   wrapHooks = hooks || null;
+  const relaunch = Boolean(hooks && hooks.relaunch);
   document.getElementById('wrapText').innerHTML =
-    `Wrap the session for <strong>${esc(name)}</strong>? This runs every wrap step, then ends the session unless you keep it running.`;
+    `Wrap the session for <strong>${esc(name)}</strong>? This runs every wrap step, then ${relaunch
+      ? 'ends the session and starts a new one. Keep this page open until then.'
+      : 'ends the session unless you keep it running.'}`;
+  resetConfirmButtons('wrap', relaunch ? 'Wrap & Relaunch' : 'Wrap');
+  document.getElementById('wrapKeepRunningGroup').classList.toggle('hidden', relaunch);
   document.getElementById('wrapError').classList.add('hidden');
   document.getElementById('wrapPassword').value = '';
   showWrapStranded(null);
@@ -3124,6 +3139,20 @@ function showWrapStranded(items) {
 }
 
 /**
+ * Focus what a wrap refused over stranded wraps needs next (#4241): the tick
+ * that confirms them, or, for one the v6 view asked for, the password first,
+ * because that is emptied on every refusal (#4182).
+ * @param {boolean} emptyPassword
+ * @returns {void}
+ */
+function focusStrandedChoice(emptyPassword) {
+  const password = document.getElementById('wrapPassword');
+  if (emptyPassword) password.value = '';
+  const asked = !document.getElementById('wrapPasswordGroup').classList.contains('hidden');
+  (emptyPassword && asked ? password : document.getElementById('wrapStrandedConfirm')).focus();
+}
+
+/**
  * Enable Wrap only when nothing is waiting on the operator: no wrap in flight,
  * and any listed stranded wraps confirmed.
  */
@@ -3143,9 +3172,27 @@ function syncWrapConfirmButton() {
 function closeWrapModal(force) {
   if (wrapInFlight && force !== true) return;
   document.getElementById('wrapModal').classList.remove('open');
+  document.getElementById('wrapPassword').value = '';
   if (wrapHooks) returnConfirmFocus(document.getElementById('wrapModal'));
   wrapTarget = null;
   wrapHooks = null;
+}
+
+/**
+ * Start a wrap the v6 view asked for (#4182): once its lane has been checked,
+ * and with the operator's proof the view's own requests carry.
+ * @param {string} name - Project name.
+ * @param {object} body
+ * @param {WrapHooks} hooks
+ * @param {AbortSignal} signal
+ * @returns {Promise<{data: object|null, refusal: string|null}>} `data` is the server's answer.
+ */
+async function startCheckedWrap(name, body, hooks, signal) {
+  const headers = await tcOperatorProofHeaders(api);
+  const checked = hooks.check ? await hooks.check(signal) : { ok: true };
+  if (!checked.ok) return { data: null, refusal: checked.message || 'The lane could not be checked. Nothing was sent.' };
+  const data = await api(`/api/sessions/${encodeURIComponent(name)}/wrap`, { method: 'POST', headers, body: JSON.stringify(body), signal });
+  return { data, refusal: null };
 }
 
 /**
@@ -3155,7 +3202,9 @@ function closeWrapModal(force) {
  * (or Cancel / backdrop) is a no-op until the request resolves — preventing
  * a double-click from firing two concurrent wraps. All state is restored in
  * `finally` so a failed or hung wrap re-enables cleanly. No timers — the
- * state tracks the request lifecycle (no timer-driven UI lifecycle).
+ * state tracks the request lifecycle (no timer-driven UI lifecycle), except
+ * that a wrap the v6 view asked for stops waiting for a start that is never
+ * answered (#4182), and says that nothing is known.
  */
 async function confirmWrap() {
   if (!wrapTarget) return;
@@ -3176,7 +3225,9 @@ async function confirmWrap() {
   }
   // #1558 / #1708 — the dialog's answer, sent either way: the operator saw the
   // box, pre-ticked from the project setting, so an untick is a choice too.
-  options.keepSessionRunning = document.getElementById('wrapKeepRunning').checked;
+  // A wrap that is followed by a relaunch (#4182) always ends its session.
+  options.keepSessionRunning = wrapHooks && wrapHooks.relaunch ? false : document.getElementById('wrapKeepRunning').checked;
+  if (wrapHooks && wrapHooks.auto) options.auto = true;
   if (Object.keys(options).length > 0) body.options = options;
 
   const confirmBtn = document.getElementById('wrapConfirmBtn');
@@ -3186,28 +3237,45 @@ async function confirmWrap() {
   confirmBtn.disabled = true;
   cancelBtn.disabled = true;
   confirmBtn.textContent = 'Wrapping…';
+  document.getElementById('wrapError').classList.add('hidden');
+  holdConfirmFocus(document.getElementById('wrapModal'));
+  // Said last, in `finally`: until then the buttons are off and cannot take the focus.
+  let refusal = null;
+  let unanswered = false;
+  let strandedAgain = false;
 
   try {
     const target = wrapTarget;
-    const data = await apiMutate(`/api/sessions/${encodeURIComponent(target)}/wrap`, 'POST', body);
+    const hooks = wrapHooks;
+    const answer = hooks
+      ? await answerInTime((signal) => startCheckedWrap(target, body, hooks, signal))
+      : { data: await apiMutate(`/api/sessions/${encodeURIComponent(target)}/wrap`, 'POST', body), refusal: null };
+    if (answer === NO_ANSWER) {
+      unanswered = true;
+      return;
+    }
+    if (answer.refusal) {
+      refusal = answer.refusal;
+      return;
+    }
+    const data = answer.data;
     if (!data) {
       // #1540: stranded wraps hold the wrap until the operator confirms. The
       // list replaces any earlier one, and Wrap waits for the new tick.
       if (api.lastErrorCode === 'STRANDED_WRAPS' && api.lastBody && Array.isArray(api.lastBody.items)) {
         showWrapStranded(api.lastBody.items);
+        strandedAgain = true;
         return;
       }
       // Failure — surface the server's reason inline and let `finally`
       // re-enable so the operator can fix and retry without reopening.
-      document.getElementById('wrapError').textContent = api.lastError || 'Wrap failed.';
-      document.getElementById('wrapError').classList.remove('hidden');
+      refusal = api.lastError || 'Wrap failed.';
       return;
     }
-    if (wrapHooks) {
-      const hooks = wrapHooks;
-      awaitDashboardWrapFailure(target, data.runId).then(hooks.onSettled);
+    if (hooks) {
+      if (hooks.onSettled) awaitDashboardWrapFailure(target, data.runId).then(hooks.onSettled);
       closeWrapModal(true);
-      hooks.onStarted();
+      hooks.onStarted(data.runId);
       return;
     }
     // The POST answers 202 as soon as the run starts. The modal stays on
@@ -3215,8 +3283,7 @@ async function confirmWrap() {
     // wrap that failed outright still shows its reason here.
     const failure = typeof data.runId === 'string' ? await awaitDashboardWrapFailure(target, data.runId) : null;
     if (failure) {
-      document.getElementById('wrapError').textContent = failure;
-      document.getElementById('wrapError').classList.remove('hidden');
+      refusal = failure;
       await loadProjects();
       return;
     }
@@ -3230,6 +3297,13 @@ async function confirmWrap() {
     // A refused wrap re-enables Wrap, except while listed stranded wraps
     // still wait for the operator's confirmation.
     syncWrapConfirmButton();
+    if (refusal) showStopRefusal('wrap', refusal);
+    if (strandedAgain) focusStrandedChoice(Boolean(wrapHooks));
+    if (unanswered) {
+      const hooks = wrapHooks;
+      showNoAnswer('wrap', `No answer came. The wrap may or may not have started.${hooks.relaunch ? ' The lane will not be started again.' : ''} Check the lane before you try again.`);
+      if (hooks.onUnanswered) hooks.onUnanswered();
+    }
   }
 }
 

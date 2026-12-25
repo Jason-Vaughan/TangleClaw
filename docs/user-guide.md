@@ -355,6 +355,16 @@ engine supports the requested launch mode or silent prime and whether tags are v
 with the chosen name appears while creation is in progress, TangleClaw refuses to write into it;
 choose another name or inspect the folder before trying again.
 
+### Renaming a Project
+
+Rename a project in its Settings while none of its sessions is running. Its Claude conversations come along.
+
+Claude keeps a project's conversations in a folder named after the project's path, with every character but letters and digits turned into `-`. Two projects side by side can therefore share one Claude folder: `my_app` and `my-app` do, and so do `My_App` and `my-app` where the disk ignores letter case, as a Mac's normally does. TangleClaw then moves only the renamed project's own conversations. If it cannot tell whose a conversation is, it leaves it in place and gives you the command to move it yourself.
+
+When the new name already has a Claude folder of its own, TangleClaw refuses the rename and prints the command that moves the conversations into it. The command never overwrites anything: what both folders hold, usually `memory`, stays where it is, and the message names it. Hidden files stay where they are too.
+
+Changing only the letter case of a name (`App` to `app`) is refused on a disk that ignores it, because the new name is already there (#4215).
+
 ### Deleting a Project
 
 Tap the delete button on a project card. If a `deletePassword` is configured, you'll need to enter it. Deletion releases registered ports and removes the project from TangleClaw's database. The project directory itself is preserved on disk.
@@ -761,7 +771,11 @@ Older records never hold anything up. The Project Master is never held up by a p
 
 Tap **Kill** to forcefully terminate a session without wrapping. Use this when a session is stuck or you don't need wrap data. Password required if configured. Kill is also available from the project card on the landing page — look for the stop icon in the card row when a session is active.
 
-**From the Fleet view.** Each running lane on the Fleet & Workspace Overview has its own **Wrap** and **Kill**. Neither acts on the first tap: a dialog names the lane, and asks for the password if one is configured. A wrong password ends nothing, and the dialog stays open so you can correct it. The dialog closes as soon as a wrap has started. The lane then shows the step it is on, and what came of the wrap when it is over. **Kill** stays available during a wrap, in case the wrap is stuck. Once a session has ended, the lane says so and offers **▶ Relaunch**. To relaunch on another engine, pick it in the lane's engine list first. The status icon beside a lane in the sidebar also offers Wrap and Kill, but does not ask for the password, so where one is configured it is refused: use the lane's own buttons.
+**From the Fleet view.** Each running lane on the Fleet & Workspace Overview has its own **Wrap** and **Kill**. Neither acts on the first tap: a dialog names the lane, and asks for the password if one is configured. A wrong password ends nothing, and the dialog stays open so you can correct it. The dialog closes as soon as a wrap has started. The lane then shows the step it is on, and what came of the wrap when it is over. **Kill** stays available during a wrap, in case the wrap is stuck. Once a session has ended, the lane says so and offers **▶ Relaunch**. To relaunch on another engine, pick it in the lane's engine list first. If the lane has started another session since you opened the dialog, nothing is sent and the dialog says so.
+
+**From the sidebar.** The status icon beside a lane opens a small menu. While the lane runs it offers **Wrap (Automated)**, **Wrap & Relaunch**, **Kill & Relaunch** and **Kill**, and each opens the same dialog as the lane's own buttons, password included. **Wrap & Relaunch** starts the lane again only once its wrap has worked and ended the session, however long that takes. Until then the lane shows ↻, and its menu offers **Don't relaunch**. Keep the page open meanwhile: the page does the waiting, so a closed or reloaded page starts nothing. If the wrap is blocked, fails or is cancelled, or the server cannot be asked about it, the lane is not started again and the page says why.
+
+**If no answer comes.** After 30 seconds the dialog says that the session may or may not have ended (or that the wrap may or may not have started), and can be closed. Look at the lane before you try again. Nothing is started again after that.
 
 ### Session Switchboard (Medusa)
 

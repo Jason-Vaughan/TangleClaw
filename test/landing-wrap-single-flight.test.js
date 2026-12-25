@@ -17,7 +17,7 @@ const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { liftBody, liftDeclaration } = require('./helpers/lift');
+const { liftBody, liftDeclaration, stopDialogSource } = require('./helpers/lift');
 const { makeDocument } = require('./_mini-dom');
 
 describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
@@ -35,7 +35,7 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
    * @param {{apiMutateResult?: object|null, apiLastErrorCode?: string, apiLastBody?: object, apiLastError?: string, failure?: string|null}} [opts]
    */
   function harness({ apiMutateResult = { runId: 'r1' }, apiLastErrorCode, apiLastBody, apiLastError, failure = null } = {}) {
-    const { doc, ids } = makeDocument(['wrapModal', 'wrapConfirmBtn', 'wrapCancelBtn', 'wrapPassword', 'wrapKeepRunning', 'wrapError']);
+    const { doc, ids } = makeDocument(['wrapModal', 'wrapConfirmBtn', 'wrapCancelBtn', 'wrapPassword', 'wrapPasswordGroup', 'wrapStrandedConfirm', 'wrapKeepRunning', 'wrapError']);
     ids.wrapModal.classList.add('open');
     ids.wrapConfirmBtn.textContent = 'Wrap';
     const mutateCalls = [];
@@ -58,7 +58,7 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
       showWrapStranded: (items) => strandedCalls.push(items)
     };
     const names = Object.keys(sandbox);
-    const src = 'let wrapInFlight = false;\nlet wrapHooks = null;\n'
+    const src = 'let wrapInFlight = false;\nlet wrapHooks = null;\n' + stopDialogSource()
       + [liftDeclaration(landing, 'function syncWrapConfirmButton('), liftDeclaration(landing, 'function closeWrapModal('),
         liftDeclaration(landing, 'async function confirmWrap(')].join('\n');
     const fns = new Function(...names, `${src}\nreturn { confirmWrap, closeWrapModal, syncWrapConfirmButton, get wrapInFlight() { return wrapInFlight; } };`)(...names.map((k) => sandbox[k]));

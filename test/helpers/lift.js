@@ -95,4 +95,19 @@ function loadJsArg(file = 'landing.js') {
   )();
 }
 
-module.exports = { liftDeclaration, liftBody, loadEsc, loadJsArg };
+/**
+ * What the page's Kill and Wrap dialogs share (#4182), as source to run beside
+ * a lifted `openKill` or `confirmWrap`.
+ * @param {number} [answerMs] - How long they wait for an answer; the page's own time by default.
+ * @returns {string}
+ */
+function stopDialogSource(answerMs) {
+  const ui = _readPublic('ui.js');
+  const shipped = /^const STOP_ANSWER_MS = (\d+);$/m.exec(ui);
+  return [`const STOP_ANSWER_MS = ${answerMs === undefined ? shipped[1] : answerMs};`, "const NO_ANSWER = Symbol('no answer');",
+    ...['function holdConfirmFocus(', 'function showStopRefusal(', 'async function answerInTime(', 'function showNoAnswer(',
+      'function resetConfirmButtons('].map((decl) => liftDeclaration(ui, decl)),
+    liftDeclaration(_readPublic('landing.js'), 'function focusStrandedChoice('), ''].join('\n');
+}
+
+module.exports = { liftDeclaration, liftBody, loadEsc, loadJsArg, stopDialogSource };

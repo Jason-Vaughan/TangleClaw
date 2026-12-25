@@ -530,7 +530,7 @@
    * @param {{activeProjectId?: string, activeFleetId?: string, activeResourceId?: string,
    *   collapsed?: Array<string>|Set<string>, memberInfo?: (seatId: string) => object|null,
    *   rename?: {key?: string|null, draft?: string|null, warning?: string|null},
-   *   memberActions?: {openKey?: string|null, killArmedKey?: string|null, killRelaunchArmedKey?: string|null,
+   *   memberActions?: {openKey?: string|null, relaunchWaitOf?: (role: string) => ({stopped: boolean}|null),
    *     status?: Map<string, {kind: string, message: string}>, engineIdOf?: (seatId: string) => string|null,
    *     portal?: (html: string) => void}}} [opts] -
    *   `memberInfo` gives a member's status indicators (#3053), or null to draw it plain. `rename`
@@ -607,8 +607,7 @@
           role: m.role,
           memberKey,
           open: memberActionsOpt.openKey === memberKey,
-          killArmed: memberActionsOpt.killArmedKey === memberKey,
-          killRelaunchArmed: memberActionsOpt.killRelaunchArmedKey === memberKey,
+          relaunchWait: typeof memberActionsOpt.relaunchWaitOf === 'function' ? memberActionsOpt.relaunchWaitOf(m.role) : null,
           status: (memberActionsOpt.status && memberActionsOpt.status.get(memberKey)) || null,
           engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null,
           portal: typeof memberActionsOpt.portal === 'function' ? memberActionsOpt.portal : null
@@ -2631,6 +2630,10 @@
    * `LIST_SNAPSHOT_MAX_STALE_MS` in lib/projects.js) plus time to deliver it.
    */
   const V6_KNOWN_SESSION_MS = 15000;
+  /** How often a lane waiting to be started again asks for its wrap (#4182). */
+  const V6_WRAP_WAIT_POLL_MS = 3000;
+  /** How many of those in a row may go unanswered before it stops waiting. */
+  const V6_WRAP_WAIT_UNREAD_LIMIT = 10;
 
   /**
    * #3407: Caddy serves this origin over HTTP/1.1, so every browser caps it
@@ -5019,11 +5022,14 @@
      * Whether the blank rows above what starts at `idx` are as many as a sent
      * prompt leaves (#4001, #4002): one of its own and one before the next row,
      * and one more above the next prompt, the composer or a dialog. A reply has
-     * none of its own.
+     * none of its own. Above the messages Codex holds back the gap says nothing
+     * (#4203): Codex takes its Working row away once it draws a reply, so with
+     * no such row in between, what is above them is a reply.
      * @param {number} idx - As {@link nextCodexBlock} gives it.
      * @returns {boolean}
      */
     const hasPromptGap = (idx) => {
+      if (codexHeld !== null && idx === codexHeld.start) return false;
       let blank = 0;
       while (idx - 1 - blank > 0 && !drawnAt(idx - 1 - blank)) blank++;
       const row = drawnAt(idx);
@@ -5401,6 +5407,34 @@
     };
     const codexStatus = engine === 'codex' ? locateCodexStatus() : null;
     /**
+     * Where the messages start that Codex holds back while it works (#4067). It
+     * lists them right above its composer, under up to three headings drawn with
+     * the same `•` as a reply. So they are known by their words and their place:
+     * from such a heading down to the composer, only another one may be drawn
+     * from the left edge. Codex shows no list while a dialog is open.
+     * @returns {{start: number, end: number}|null} From the first heading's row to
+     *   the composer's (`end`, not included), or null when there is no such list.
+     */
+    const locateCodexHeld = () => {
+      const edgeAbove = (idx) => {
+        let at = idx - 1;
+        while (at >= 0 && (!/^\S/.test(drawnAt(at)) || COMPOSER_RULE.test(plainAt(at)))) at--;
+        return at;
+      };
+      const end = edgeAbove(linesArr.length);
+      if (end < 0 || !CODEX_COMPOSER_ROW.test(drawnAt(end))) return null;
+      let start = end;
+      for (let at = edgeAbove(end); at >= 0; at = edgeAbove(at)) {
+        let entry = at + 1;
+        while (entry < start && !CODEX_HELD_ENTRY.test(drawnAt(entry))) entry++;
+        const heading = linesArr.slice(at, entry).map((_, k) => plainAt(at + k)).join('').replace(/\s+/g, '');
+        if (entry === start || !CODEX_HELD_HEADING.test(heading)) break;
+        start = at;
+      }
+      return start < end ? { start, end } : null;
+    };
+    const codexHeld = engine === 'codex' ? locateCodexHeld() : null;
+    /**
      * Where the conversation starts under Codex's start screen (#4003). Codex
      * draws its title once, above everything that is said, so a read that opens
      * with it opens with chrome: the update notice's box if there is one, the
@@ -5469,34 +5503,6 @@
       return !t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t) || LIVE_BACKGROUND_TASK_ROW.test(t)
         || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t));
     };
-    /**
-     * Where the messages start that Codex holds back while it works (#4067). It
-     * lists them right above its composer, under up to three headings drawn with
-     * the same `•` as a reply. So they are known by their words and their place:
-     * from such a heading down to the composer, only another one may be drawn
-     * from the left edge. Codex shows no list while a dialog is open.
-     * @returns {{start: number, end: number}|null} From the first heading's row to
-     *   the composer's (`end`, not included), or null when there is no such list.
-     */
-    const locateCodexHeld = () => {
-      const edgeAbove = (idx) => {
-        let at = idx - 1;
-        while (at >= 0 && (!/^\S/.test(drawnAt(at)) || COMPOSER_RULE.test(plainAt(at)))) at--;
-        return at;
-      };
-      const end = edgeAbove(linesArr.length);
-      if (end < 0 || !CODEX_COMPOSER_ROW.test(drawnAt(end))) return null;
-      let start = end;
-      for (let at = edgeAbove(end); at >= 0; at = edgeAbove(at)) {
-        let entry = at + 1;
-        while (entry < start && !CODEX_HELD_ENTRY.test(drawnAt(entry))) entry++;
-        const heading = linesArr.slice(at, entry).map((_, k) => plainAt(at + k)).join('').replace(/\s+/g, '');
-        if (entry === start || !CODEX_HELD_HEADING.test(heading)) break;
-        start = at;
-      }
-      return start < end ? { start, end } : null;
-    };
-    const codexHeld = engine === 'codex' ? locateCodexHeld() : null;
     /**
      * #3661: the drawn composer box at the bottom of the read, prompt row and
      * wrapped rows alike: the LAST prompt-glyph row whose nearest line above is
@@ -8672,7 +8678,7 @@
    * of that wording to avoid the collision, not a silent one.
    * @param {ReturnType<typeof memberIndicators>} info
    * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
-   *   killArmed: boolean, killRelaunchArmed?: boolean, status: {kind: string, message: string}|null,
+   *   relaunchWait?: {stopped: boolean}|null, status: {kind: string, message: string}|null,
    *   engineId: string|null}} [actionsCtx]
    * @returns {string} HTML.
    */
@@ -8702,7 +8708,7 @@
    * the status bar covered the popover. The shell draws what the portal
    * receives at its own top level, outside the sidebar.
    * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
-   *   killArmed: boolean, killRelaunchArmed?: boolean, status: {kind: string, message: string}|null,
+   *   relaunchWait?: {stopped: boolean}|null, status: {kind: string, message: string}|null,
    *   engineId: string|null, portal?: ((html: string) => void)|null}} ctx
    * @returns {string} HTML.
    */
@@ -8733,6 +8739,8 @@
       + `<button type="button" id="${triggerId}" class="v6-member-actions-trigger" style="${resetStyle}" data-member-actions-trigger="${escapeHtml(ctx.memberKey)}"
         aria-haspopup="true" aria-expanded="${ctx.open ? 'true' : 'false'}" aria-controls="${popoverId}"
         aria-label="${escapeHtml(`Quick actions for ${ctx.role}`)}">${indicatorsHtml}</button>`
+      // #4182: a lane waiting to be started again says so with its popover closed too.
+      + (ctx.relaunchWait ? `<span class="v6-member-actions-wait" role="img" title="Starts again after its wrap" aria-label="${escapeHtml(`${ctx.role} starts again after its wrap`)}">↻</span>` : '')
       + (ctx.open ? portalMemberActionsPopover(memberActionsPopoverMarkup(info, ctx, popoverId), ctx) : '')
       + `</span>`;
   }
@@ -8752,13 +8760,15 @@
 
   /**
    * The quick-action popover itself (#3606): Start while offline; Wrap
-   * (Automated), Wrap & Relaunch, and a 2-step confirmed Kill & Relaunch
-   * and Kill while live; the preserved #3153 engine/model switch either way.
+   * (Automated), Wrap & Relaunch, Kill & Relaunch and Kill while live, each
+   * of which only opens the page's confirmation dialog (#4182); the preserved
+   * #3153 engine/model switch either way. While the lane waits to be started
+   * again after its wrap, it says so and offers to stop waiting.
    * Buttons carry only an id — {@link wireMemberActions} finds them by
    * `idSuffix` the same way every other sidebar row action already does
    * (`v6TreeMemberStart-${idSuffix}` etc.), rather than a `data-*` payload.
    * @param {ReturnType<typeof memberIndicators>} info
-   * @param {{idSuffix: string, role: string, killArmed: boolean, killRelaunchArmed?: boolean,
+   * @param {{idSuffix: string, role: string, relaunchWait?: {stopped: boolean}|null,
    *   status: {kind: string, message: string}|null, engineId: string|null}} ctx
    * @param {string} popoverId
    * @returns {string} HTML.
@@ -8779,20 +8789,20 @@
     const actions = live
       ? `${btn(`v6MemberActionWrap-${idSuffix}`, 'Wrap (Automated)')}`
         + `${btn(`v6MemberActionWrapRelaunch-${idSuffix}`, 'Wrap & Relaunch')}`
-        // #3647: Kill & Relaunch ends a live session just as Kill does, so it
-        // takes the same two steps; a stray click only arms it.
-        + (ctx.killRelaunchArmed
-          ? `${btn(`v6MemberActionKillRelaunchConfirm-${idSuffix}`, 'Confirm Kill & Relaunch', true)}${btn(`v6MemberActionKillRelaunchCancel-${idSuffix}`, 'Cancel')}`
-          : btn(`v6MemberActionKillRelaunch-${idSuffix}`, 'Kill & Relaunch'))
-        + (ctx.killArmed
-          ? `${btn(`v6MemberActionKillConfirm-${idSuffix}`, 'Confirm Kill', true)}${btn(`v6MemberActionKillCancel-${idSuffix}`, 'Cancel')}`
-          : btn(`v6MemberActionKill-${idSuffix}`, 'Kill', true))
+        + btn(`v6MemberActionKillRelaunch-${idSuffix}`, 'Kill & Relaunch')
+        + btn(`v6MemberActionKill-${idSuffix}`, 'Kill', true)
       : btn(`v6MemberActionStart-${idSuffix}`, 'Start');
     const status = ctx.status;
     const statusMarkup = status
       ? `<p id="v6MemberActionsStatus-${idSuffix}" class="v6-member-actions-status is-${escapeHtml(status.kind)}" role="status">${
         status.kind === 'pending' ? v6EllipsisLoadingMarkup(status.message) : escapeHtml(status.message)
       }</p>`
+      : '';
+    const wait = ctx.relaunchWait;
+    const waitMarkup = wait
+      ? `<p id="v6MemberActionsWait-${idSuffix}" class="v6-member-actions-status is-pending" role="status">${v6EllipsisLoadingMarkup(wait.stopped
+        ? 'Stopping' : `Waiting for ${role}'s wrap, to start it again. Keep this page open`)}</p>${
+        wait.stopped ? '' : btn(`v6MemberActionStopRelaunch-${idSuffix}`, 'Don\'t relaunch')}`
       : '';
     // #3606: position:absolute (inline -- see memberActionsTriggerMarkup's
     // own docblock) takes this out of the sidebar row's flex flow entirely,
@@ -8815,8 +8825,19 @@
     return `<div id="${popoverId}" class="v6-member-actions-popover" style="${popoverStyle}" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
       <div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
       ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role }, `Switch engine for ${role}`)}
-      ${statusMarkup}
+      ${waitMarkup}${statusMarkup}
     </div>`;
+  }
+
+  /**
+   * Whether an event's target is inside one of the page's modal dialogs
+   * (#4182). The popover stays open behind the dialog it opened, to show what
+   * came of it, so the dialog's own clicks and Escape must not close it.
+   * @param {*} target
+   * @returns {boolean}
+   */
+  function isInModalDialog(target) {
+    return Boolean(target && typeof target.closest === 'function' && target.closest('.modal-backdrop'));
   }
 
   /**
@@ -10682,8 +10703,9 @@
      * A project row, corrected by a newer answer about its session (#3847).
      * `GET /api/projects` may answer from a list up to 10 seconds old, so right
      * after a kill it can still call that session live, and right after a
-     * launch it can still show none. What is known gives way as soon as the
-     * list agrees, names another session, or could no longer be the older one.
+     * launch it can still show none, or the session before it (#4182). What is
+     * known gives way as soon as the list agrees, names a later session, or
+     * could no longer be the older one.
      * @param {object} row
      * @returns {object}
      */
@@ -10692,9 +10714,11 @@
       if (!known) return row;
       const session = row.session || null;
       const listedLive = Boolean(session && session.active === true);
-      const another = Boolean(listedLive && known.startedAt && session.startedAt && session.startedAt !== known.startedAt);
+      const dated = Boolean(listedLive && known.startedAt && session.startedAt);
+      const another = dated && session.startedAt > known.startedAt;
+      const outdated = dated && session.startedAt < known.startedAt;
       const expired = clock() - known.at > V6_KNOWN_SESSION_MS;
-      if (!expired && !another && listedLive && known.active && known.wrap) {
+      if (!expired && !another && !outdated && listedLive && known.active && known.wrap) {
         const listedWrap = session.wrapping || null;
         if (known.wrap.running && !listedWrap) {
           return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: { step: known.wrap.step, since: known.wrap.since, stale: false } }) });
@@ -10704,11 +10728,12 @@
           return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: false }) });
         }
       }
-      if (expired || listedLive === known.active || another) {
+      if (expired || another || (listedLive === known.active && !outdated)) {
         knownSessions.delete(String(row.name));
         return row;
       }
-      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping: false } : null });
+      const wrapping = known.wrap && known.wrap.running ? { step: known.wrap.step, since: known.wrap.since, stale: false } : false;
+      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping } : null });
     }
 
     async function loadProjects() {
@@ -12591,7 +12616,7 @@
         if (typeof shell.setFolderTrustSetter === 'function') shell.setFolderTrustSetter(setFolderTrust);
         if (typeof shell.setMemberLifecycleActions === 'function') {
           shell.setMemberLifecycleActions({
-            start: startMemberSession, wrap: wrapMember, wrapAndRelaunch: wrapAndRelaunchMember, kill: killMember, killAndRelaunch: killAndRelaunchMember, check: checkMember
+            start: startMemberSession, relaunchAfterWrap, kill: killMember, check: checkMember, identify: identifySession, sameSession: checkSameSession
           });
         }
       }
@@ -13393,58 +13418,76 @@
     }
 
     /**
-     * Start one `POST /api/sessions/:project/wrap` (#3606), with the
-     * operator proof header the sidebar's quick-action popover sends on
-     * every mutating lifecycle call it makes (the issue's own Technical &
-     * Safety Requirements) — distinct from `apiMutate`'s default
-     * (Content-Type only), which the pre-existing `startSession`/
-     * `changeEngine` above still use for their own, already-shipped routes.
-     * @param {string} name
-     * @param {{keepSessionRunning?: boolean, auto?: boolean}} [options]
-     * @returns {Promise<{ok: boolean, message?: string, runId?: string}>}
+     * The id of the session a dialog is being opened for (#4182). The project
+     * list names a session by its start time only, so the lane is asked, and
+     * its id counts only if it is the session the operator was shown.
+     * @param {string} role
+     * @param {{startedAt: string|null}} shown
+     * @returns {Promise<{ok: boolean, sessionId: number|null}>}
      */
-    async function startMemberWrap(name, options) {
-      let res;
-      try {
-        const headers = await operatorHeaders();
-        res = await api(`/api/sessions/${encodeURIComponent(name)}/wrap`, {
-          method: 'POST', headers, body: JSON.stringify({ options: options || {} })
-        });
-      } catch (err) { // prawduct:allow prawduct/broad-except -- a refused operator proof becomes this popover's own error line, never an uncaught rejection
-        return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
-      }
-      if (!res) {
-        const code = api.lastErrorCode;
-        if (code === 'WRAP_IN_PROGRESS') return { ok: false, message: `${name} is already wrapping.` };
-        if (code === 'STRANDED_WRAPS') return { ok: false, message: `${name} has stranded wraps to resolve first — open it directly to review them.` };
-        return { ok: false, message: api.lastError || 'the server refused it' };
-      }
-      return { ok: true, runId: res.runId };
+    async function identifySession(role, shown) {
+      const status = await api(`/api/sessions/${encodeURIComponent(String(role || ''))}/status`);
+      const known = status && status.active !== false && status.sessionId != null
+        && (!shown.startedAt || status.startedAt === shown.startedAt);
+      return { ok: true, sessionId: known ? status.sessionId : null };
     }
 
     /**
-     * Poll `GET /wrap/status` until the run this wrap started is no longer
-     * running (#3606) — bounded, not indefinite, so a wrap that never
-     * settles surfaces its own timeout message rather than hanging the
-     * popover forever. "Wrap & Relaunch" needs this between the wrap and
-     * the relaunch: starting a fresh session while the pipeline might
-     * still be mid-commit/push would race it.
-     * @param {string} name
+     * Whether a lane still runs the session a dialog was opened for (#4182),
+     * asked right before that dialog's kill or wrap is sent. Neither request
+     * can carry a session's id, so it is compared here; the start time only
+     * where an id is missing, and nothing is sent where both are.
+     * @param {string} role
+     * @param {{session: BoundSession, signal?: AbortSignal}} bound
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
-    async function waitForMemberWrapSettled(name) {
-      const deadline = Date.now() + 120000;
-      while (Date.now() < deadline) {
-        await sleep(1500);
+    async function checkSameSession(role, bound) {
+      const name = String(role || '');
+      const shown = bound.session || {};
+      const id = await shown.id;
+      const status = await api(`/api/sessions/${encodeURIComponent(name)}/status`, { signal: bound.signal });
+      if (!status) return { ok: false, message: `Nothing was sent: ${name}'s session could not be checked (${api.lastError || 'no answer'}).` };
+      if (status.active === false) return { ok: false, message: `Nothing was sent: ${name} has no running session any more.` };
+      const same = id != null && status.sessionId != null ? String(status.sessionId) === String(id)
+        : Boolean(shown.startedAt) && status.startedAt === shown.startedAt;
+      if (!same) {
+        return { ok: false, message: `Nothing was sent: ${name} has another session than when this dialog was opened. Close it and look again.` };
+      }
+      return { ok: true };
+    }
+
+    /**
+     * Wait until the wrap run `runId` is over (#3606, #4182), however long it
+     * takes, and say whether it is proven to have worked and ended its
+     * session. Anything less is a reason not to start the lane again:
+     * blocked, cancelled, failed, stale, replaced by another run, lost in a
+     * server restart, or not readable for a while.
+     * @param {string} name
+     * @param {{runId: string, stopped: () => boolean}} run - `stopped`: the operator no longer wants to wait.
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function waitForMemberWrapSettled(name, run) {
+      let unread = 0;
+      while (!run.stopped()) {
+        await sleep(V6_WRAP_WAIT_POLL_MS);
         const status = await api(`/api/sessions/${encodeURIComponent(name)}/wrap/status`);
-        if (!status) return { ok: false, message: api.lastError || 'could not check the wrap\'s status' };
-        if (status.running) continue;
-        if (status.result && status.result.ok === false) {
-          return { ok: false, message: status.result.error || 'the wrap failed' };
+        if (!status) {
+          unread += 1;
+          if (unread >= V6_WRAP_WAIT_UNREAD_LIMIT) return { ok: false, message: 'the server could not be asked about its wrap' };
+          continue;
         }
+        unread = 0;
+        if (status.runId !== run.runId) return { ok: false, message: 'its wrap is no longer known, or another one took its place' };
+        if (status.running) continue;
+        if (status.stale) return { ok: false, message: 'its wrap stopped reporting progress' };
+        const result = status.result;
+        if (!result) return { ok: false, message: 'its wrap did not survive a server restart' };
+        if (result.outcome === 'cancelled') return { ok: false, message: 'its wrap was cancelled' };
+        if (result.ok !== true) return { ok: false, message: result.error || 'its wrap was blocked; its session page has the report' };
+        if (result.sessionOutcome !== 'ended') return { ok: false, message: 'its session was not ended by the wrap' };
         return { ok: true };
       }
-      return { ok: false, message: 'timed out waiting for the wrap to finish' };
+      return { ok: false, message: 'you asked not to' };
     }
 
     /**
@@ -13500,54 +13543,36 @@
     }
 
     /**
-     * Wrap a fleet member in place (#3606 "Wrap (Automated)"): the session
-     * ends unless it is already configured to stay up. Sends `auto: true`
-     * (#3282), the one-click mode the label promises; a credential match or
-     * any other risky choice still stops the run and asks.
+     * Start a fleet member again once the wrap started for it is over (#3606
+     * "Wrap & Relaunch"), and only on proof that this run ended its session.
+     * The page's Wrap dialog started the run.
      * @param {string} role
+     * @param {{runId: string, stopped: () => boolean}} run
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
-    async function wrapMember(role) {
+    async function relaunchAfterWrap(role, run) {
       const name = String(role || '');
-      if (!name) return { ok: false, message: 'No session named.' };
-      const started = await startMemberWrap(name, { auto: true });
-      if (!started.ok) return started;
-      await refresh();
-      return { ok: true, message: `${name} is wrapping.` };
-    }
-
-    /**
-     * Wrap a fleet member and relaunch it fresh once the wrap settles
-     * (#3606 "Wrap & Relaunch") — `keepSessionRunning: false` so the wrap
-     * itself ends the session, then the same operator-proof-carrying
-     * {@link startMemberSession} this popover's own Start button uses
-     * once the pipeline is done with it (PRR-A BLOCKING: relaunching via
-     * the plain `startSession` sent no operator-proof header either).
-     * @param {string} role
-     * @returns {Promise<{ok: boolean, message?: string}>}
-     */
-    async function wrapAndRelaunchMember(role) {
-      const name = String(role || '');
-      if (!name) return { ok: false, message: 'No session named.' };
-      const started = await startMemberWrap(name, { keepSessionRunning: false });
-      if (!started.ok) return started;
-      const settled = await waitForMemberWrapSettled(name);
-      if (!settled.ok) return { ok: false, message: `Wrapped, but ${settled.message || 'the relaunch could not be confirmed'}.` };
+      const settled = await waitForMemberWrapSettled(name, run);
+      if (!settled.ok || run.stopped()) {
+        await checkMember(name);
+        return { ok: run.stopped(), message: `${name} was not started again: ${settled.message || 'you asked not to'}.` };
+      }
       const relaunched = await startMemberSession(name);
-      if (!relaunched.ok) return { ok: false, message: `Wrapped, but not relaunched: ${relaunched.message || 'the server refused it'}` };
-      return { ok: true, message: `${name} wrapped and relaunched.` };
+      if (!relaunched.ok) return { ok: false, message: `${name} was wrapped, but not started again: ${relaunched.message || 'the server refused it'}` };
+      return { ok: true, message: `${name} was wrapped and started again.` };
     }
 
     /**
      * Kill a fleet member's live session (#3606 "Kill") — `DELETE
      * /api/sessions/:project`, operator/Master-only server-side
      * (#2129/A1889/A2073's "never Kill" even for a delegated coordinator),
-     * which is exactly why this popover gates it behind a 2-step confirm
-     * rather than firing on the first click.
+     * which is exactly why the page's Kill dialog asks first.
      * @param {string} role
-     * @param {{password?: string, reason?: string}} [opts] - The delete
-     *   password, which the route asks for where one is set, and what the
-     *   session's record should say ended it (#3847).
+     * @param {{password?: string, reason?: string, session?: BoundSession, signal?: AbortSignal}} [opts] -
+     *   The delete password, which the route asks for where one is set; what
+     *   the session's record should say ended it (#3847);
+     *   the only session this may end, and the dialog's own "no longer
+     *   waiting" (#4182).
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
     async function killMember(role, opts) {
@@ -13558,34 +13583,28 @@
       let res;
       try {
         const headers = await operatorHeaders();
-        res = await api(`/api/sessions/${encodeURIComponent(name)}`, { method: 'DELETE', headers, body: JSON.stringify(body) });
+        if (opts && 'session' in opts) {
+          const same = await checkSameSession(name, opts);
+          if (!same.ok) return same;
+        }
+        const request = { method: 'DELETE', headers, body: JSON.stringify(body) };
+        if (opts && opts.signal) request.signal = opts.signal;
+        res = await api(`/api/sessions/${encodeURIComponent(name)}`, request);
       } catch (err) { // prawduct:allow prawduct/broad-except -- a refused operator proof becomes this popover's own error line, never an uncaught rejection
         return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
       }
       if (!res) return { ok: false, message: api.lastError || 'the server refused it' };
       noteSession(name, false);
-      await refresh();
-      return { ok: true, message: `${name} killed.` };
-    }
-
-    /**
-     * Kill a fleet member and immediately launch a fresh replacement
-     * (#3606 "Kill & Relaunch") — no wrap, no continuity capsule; this is
-     * the blunt option the issue itself asks for distinct from Wrap &
-     * Relaunch, for a session too wedged to wrap cleanly. Relaunches via
-     * {@link startMemberSession} (PRR-A BLOCKING: the plain `startSession`
-     * this used at first sent no operator-proof header either).
-     * @param {string} role
-     * @returns {Promise<{ok: boolean, message?: string}>}
-     */
-    async function killAndRelaunchMember(role) {
-      const name = String(role || '');
-      if (!name) return { ok: false, message: 'No session named.' };
-      const killed = await killMember(name);
-      if (!killed.ok) return killed;
-      const relaunched = await startMemberSession(name);
-      if (!relaunched.ok) return { ok: false, message: `Killed, but not relaunched: ${relaunched.message || 'the server refused it'}` };
-      return { ok: true, message: `${name} killed and relaunched.` };
+      // The answer is what the dialog waits for (#4182), so it does not wait
+      // for the project list, which can take far longer (#4239). What is
+      // known already is shown at once.
+      const shell = getShell();
+      if (shell && Array.isArray(projects)) {
+        projects = projects.map(withKnownSession);
+        showProjects(shell);
+      }
+      refresh();
+      return { ok: true, message: `${name} was killed.` };
     }
 
     /**
@@ -14643,9 +14662,9 @@
     // own to perform.
     let memberActionsOpenKey = null;
     let memberActionsOpenIdSuffix = null;
-    let memberActionsKillArmedKey = null;
-    let memberActionsKillRelaunchArmedKey = null;
     const memberActionsStatusByKey = new Map();
+    // #4182: lanes to be started again once their wrap is over, by role.
+    const memberRelaunchWaits = new Map();
     let memberLifecycleActions = null;
     // #3606 round 2 (PRR-A + PRR-B BLOCKING): the open popover's own
     // document-level Escape/outside-click dismissal listeners, attached
@@ -15277,8 +15296,6 @@
       if (openKey == null) return;
       memberActionsOpenKey = null;
       memberActionsOpenIdSuffix = null;
-      memberActionsKillArmedKey = null;
-      memberActionsKillRelaunchArmedKey = null;
       memberActionsStatusByKey.delete(openKey);
       detachMemberActionsDocListeners();
       render();
@@ -15307,10 +15324,11 @@
       if (typeof doc.addEventListener !== 'function') return;
       const onKeydown = (evt) => {
         if (memberActionsOpenKey == null || !evt || (evt.key !== 'Escape' && evt.key !== 'Esc')) return;
+        if (isInModalDialog(evt.target)) return;
         closeMemberActions({ refocusTrigger: true });
       };
       const onDocClick = (evt) => {
-        if (memberActionsOpenKey == null) return;
+        if (memberActionsOpenKey == null || isInModalDialog(evt && evt.target)) return;
         const idSuffix = memberActionsOpenIdSuffix;
         const popover = idSuffix ? doc.getElementById(`v6MemberActionsPopover-${idSuffix}`) : null;
         const trigger = idSuffix ? doc.getElementById(`v6MemberActionsTrigger-${idSuffix}`) : null;
@@ -15409,8 +15427,6 @@
           }
           memberActionsOpenKey = memberKey;
           memberActionsOpenIdSuffix = idSuffix;
-          memberActionsKillArmedKey = null;
-          memberActionsKillRelaunchArmedKey = null;
           memberActionsStatusByKey.delete(memberKey);
           render();
           attachMemberActionsDocListeners();
@@ -15421,16 +15437,7 @@
           // navigation read as "inoperable": nothing inside ever had focus
           // for a keydown to land on in the first place. Skipped where no
           // real focus model exists (a test harness).
-          // By known id, not `querySelector`: right when the popover has
-          // just opened, Kill is never armed yet (that only happens after
-          // a click inside it), so the first control is always Start
-          // (offline) or Wrap (live) -- and `test/_mini-dom.js`'s id
-          // scanner collapses every real tag to a generic placeholder
-          // (see this file's own top-of-file docblock), so a tag/attribute
-          // selector could never match there even when the real id is
-          // present and correct.
-          const firstControl = doc.getElementById(`v6MemberActionStart-${idSuffix}`)
-            || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
+          const firstControl = firstMemberAction(idSuffix);
           if (firstControl && typeof firstControl.focus === 'function') firstControl.focus();
         });
       }
@@ -15458,70 +15465,20 @@
           runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.start(role), 'Starting…');
         });
       }
-      const wrapBtn = doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
-      if (wrapBtn) {
-        wrapBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.wrap(role), 'Wrapping…');
-        });
-      }
-      const wrapRelaunchBtn = doc.getElementById(`v6MemberActionWrapRelaunch-${idSuffix}`);
-      if (wrapRelaunchBtn) {
-        wrapRelaunchBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.wrapAndRelaunch(role), 'Wrapping and relaunching…');
-        });
-      }
-      const killRelaunchBtn = doc.getElementById(`v6MemberActionKillRelaunch-${idSuffix}`);
-      if (killRelaunchBtn) {
-        killRelaunchBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillRelaunchArmedKey = memberKey;
-          memberActionsKillArmedKey = null;
-          render();
-        });
-      }
-      const killRelaunchConfirmBtn = doc.getElementById(`v6MemberActionKillRelaunchConfirm-${idSuffix}`);
-      if (killRelaunchConfirmBtn) {
-        killRelaunchConfirmBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillRelaunchArmedKey = null;
-          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.killAndRelaunch(role), 'Killing and relaunching…');
-        });
-      }
-      const killRelaunchCancelBtn = doc.getElementById(`v6MemberActionKillRelaunchCancel-${idSuffix}`);
-      if (killRelaunchCancelBtn) {
-        killRelaunchCancelBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillRelaunchArmedKey = null;
-          render();
-        });
-      }
-      const killBtn = doc.getElementById(`v6MemberActionKill-${idSuffix}`);
-      if (killBtn) {
-        killBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillArmedKey = memberKey;
-          memberActionsKillRelaunchArmedKey = null;
-          render();
-        });
-      }
-      const killConfirmBtn = doc.getElementById(`v6MemberActionKillConfirm-${idSuffix}`);
-      if (killConfirmBtn) {
-        killConfirmBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillArmedKey = null;
-          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.kill(role), 'Killing…');
-        });
-      }
-      const killCancelBtn = doc.getElementById(`v6MemberActionKillCancel-${idSuffix}`);
-      if (killCancelBtn) {
-        killCancelBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillArmedKey = null;
-          render();
-        });
-      }
+      /** @param {string} id @param {() => void} act @returns {void} Run `act` on that button's click, where it is drawn. */
+      const onClick = (id, act) => {
+        const el = doc.getElementById(`${id}-${idSuffix}`);
+        if (el) el.addEventListener('click', (evt) => { stop(evt); act(); });
+      };
+      onClick('v6MemberActionWrap', () => askMemberWrap(memberKey, role, false));
+      onClick('v6MemberActionWrapRelaunch', () => askMemberWrap(memberKey, role, true));
+      onClick('v6MemberActionKill', () => askMemberKill(idSuffix, memberKey, role, false));
+      onClick('v6MemberActionKillRelaunch', () => askMemberKill(idSuffix, memberKey, role, true));
+      onClick('v6MemberActionStopRelaunch', () => {
+        const wait = memberRelaunchWaits.get(role);
+        if (wait) wait.stopped = true;
+        render();
+      });
       const engineSelect = doc.getElementById(`v6MemberActionsEngine-${idSuffix}`);
       if (engineSelect && typeof options.onChangeEngine === 'function') {
         engineSelect.addEventListener('change', (evt) => {
@@ -15544,8 +15501,7 @@
      * @returns {Promise<void>}
      */
     async function runMemberAction(memberKey, act, pendingMessage) {
-      memberActionsStatusByKey.set(memberKey, { kind: 'pending', message: pendingMessage });
-      render();
+      setMemberStatus(memberKey, 'pending', pendingMessage);
       let out;
       try {
         out = typeof act === 'function' ? await act() : null;
@@ -15553,8 +15509,155 @@
         out = { ok: false, message: (err && err.message) || 'it failed' };
       }
       const o = out || { ok: false, message: 'No action is registered for this.' };
-      memberActionsStatusByKey.set(memberKey, { kind: o.ok ? 'ok' : 'error', message: String(o.message || (o.ok ? 'Done.' : 'It failed.')) });
+      setMemberStatus(memberKey, o.ok ? 'ok' : 'error', String(o.message || (o.ok ? 'Done.' : 'It failed.')));
+    }
+
+    /**
+     * Show what a popover's action came to (#3606): in the popover while it is
+     * open, otherwise, once it is over, on the page's own notice (#4182).
+     * @param {string} memberKey
+     * @param {'pending'|'ok'|'error'} kind
+     * @param {string} message
+     * @returns {void}
+     */
+    function setMemberStatus(memberKey, kind, message) {
+      if (memberActionsOpenKey === memberKey) memberActionsStatusByKey.set(memberKey, { kind, message });
+      else if (kind !== 'pending') showNotice(message, kind === 'ok' ? 'ok' : 'warn');
       render();
+    }
+
+    /**
+     * The first button of an open popover: Start while offline, Wrap while
+     * live. By known id, not `querySelector`: `test/_mini-dom.js`'s id scanner
+     * collapses every real tag to a generic placeholder, so a tag or attribute
+     * selector could never match there.
+     * @param {string} idSuffix
+     * @returns {HTMLElement|null}
+     */
+    function firstMemberAction(idSuffix) {
+      return doc.getElementById(`v6MemberActionStart-${idSuffix}`) || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
+    }
+
+    /**
+     * Which session a lane is shown to run (#4182), so that a dialog opened
+     * for it ends no other.
+     * @param {string} role
+     * @returns {string|null} When it started, or null when that is not known.
+     */
+    function shownSession(role) {
+      const listed = detail && detail.kind === 'overview' && detail.view && Array.isArray(detail.view.projects) ? detail.view.projects : [];
+      const row = Array.from(projectRows.values()).concat(listed).find((p) => p && p.name === role);
+      return (row && row.session && row.session.startedAt) || null;
+    }
+
+    /**
+     * What names the one session a dialog may end (#4182).
+     * @typedef {object} BoundSession
+     * @property {string|null} startedAt - As the operator was shown it.
+     * @property {Promise<number|null>} id - Null when it could not be read.
+     */
+
+    /**
+     * Name the session a lane is shown to run, as its dialog opens (#4182).
+     * @param {string} role
+     * @returns {BoundSession}
+     */
+    function bindSession(role) {
+      const startedAt = shownSession(role);
+      return { startedAt, id: runLaneAction('identify', role, { startedAt }).then((out) => (out.sessionId == null ? null : out.sessionId)) };
+    }
+
+    /**
+     * Ask the page to confirm a Kill from a lane's popover (#4182), and start
+     * the lane again afterwards if that was the button. The relaunch hangs on
+     * `onKilled`, which the dialog calls only for a kill answered in time.
+     * @param {string} idSuffix
+     * @param {string} memberKey
+     * @param {string} role
+     * @param {boolean} relaunch
+     * @returns {void}
+     */
+    function askMemberKill(idSuffix, memberKey, role, relaunch) {
+      if (typeof options.onConfirmKill !== 'function') {
+        setMemberStatus(memberKey, 'error', 'No action is registered for this.');
+        return;
+      }
+      const session = bindSession(role);
+      options.onConfirmKill(role, {
+        relaunch,
+        // Kill is gone once it has worked; Start stands in its place.
+        focusAfter: `v6MemberActionStart-${idSuffix}`,
+        kill: (password, signal) => runLaneAction('kill', role, { password, session, signal }),
+        onKilled: () => {
+          if (!relaunch) setMemberStatus(memberKey, 'ok', `${role} was killed.`);
+          else runMemberAction(memberKey, () => relaunchKilled(role), `${role} was killed. Starting it again…`);
+        },
+        onUnanswered: () => { runLaneAction('check', role); }
+      });
+    }
+
+    /**
+     * Start a lane again after its kill (#3606 "Kill & Relaunch").
+     * @param {string} role
+     * @returns {Promise<{ok: boolean, message: string}>}
+     */
+    async function relaunchKilled(role) {
+      const out = await runLaneAction('start', role);
+      return out.ok ? { ok: true, message: `${role} was killed and started again.` }
+        : { ok: false, message: `${role} was killed, but not started again: ${out.message || 'the server refused it'}` };
+    }
+
+    /**
+     * Ask the page to confirm a Wrap from a lane's popover (#4182): the
+     * one-click mode the label promises (#3282), or a wrap after which the
+     * lane is started again.
+     * @param {string} memberKey
+     * @param {string} role
+     * @param {boolean} relaunch
+     * @returns {void}
+     */
+    function askMemberWrap(memberKey, role, relaunch) {
+      if (typeof options.onConfirmWrap !== 'function') {
+        setMemberStatus(memberKey, 'error', 'No action is registered for this.');
+        return;
+      }
+      const session = bindSession(role);
+      const hooks = {
+        relaunch,
+        auto: !relaunch,
+        check: (signal) => runLaneAction('sameSession', role, { session, signal }),
+        onStarted: (runId) => {
+          runLaneAction('check', role);
+          if (relaunch) relaunchWhenWrapped(memberKey, role, runId);
+          else setMemberStatus(memberKey, 'ok', `${role} is wrapping.`);
+        },
+        onUnanswered: () => { runLaneAction('check', role); }
+      };
+      if (!relaunch) {
+        hooks.onSettled = (failure) => {
+          setMemberStatus(memberKey, failure ? 'error' : 'ok', failure ? `${role}'s wrap failed: ${failure}`
+            : `${role}'s wrap has finished running. Its session page has the report.`);
+          runLaneAction('check', role);
+        };
+      }
+      options.onConfirmWrap(role, hooks);
+    }
+
+    /**
+     * Start a lane again once its wrap is over (#3606 "Wrap & Relaunch"). The
+     * lane says that it waits, and can be told not to (#4182).
+     * @param {string} memberKey
+     * @param {string} role
+     * @param {string} runId - The run the Wrap dialog started.
+     * @returns {Promise<void>}
+     */
+    async function relaunchWhenWrapped(memberKey, role, runId) {
+      const wait = { stopped: false };
+      memberRelaunchWaits.set(role, wait);
+      render();
+      const out = await runLaneAction('relaunchAfterWrap', role, { runId, stopped: () => wait.stopped });
+      if (memberRelaunchWaits.get(role) === wait) memberRelaunchWaits.delete(role);
+      setMemberStatus(memberKey, out.ok ? 'ok' : 'error', out.message || 'It failed.');
     }
 
     /**
@@ -16305,9 +16408,9 @@
     /**
      * Run one of the controller's lane actions (#3606), turning a missing or
      * a throwing one into an ordinary failed outcome.
-     * @param {'kill'|'start'|'check'} action
+     * @param {'kill'|'start'|'check'|'identify'|'sameSession'|'relaunchAfterWrap'} action
      * @param {string} name
-     * @param {{password?: string, reason?: string}} [opts]
+     * @param {object} [opts] - What that action takes.
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
     async function runLaneAction(action, name, opts) {
@@ -16326,11 +16429,12 @@
      * another try; only a kill that happened is shown on the card.
      * @param {string|number} seatId
      * @param {string} name
-     * @param {string} [password] - The delete password, where one was asked for.
+     * @param {{password?: string, session: BoundSession, signal?: AbortSignal}} sent - The delete
+     *   password, where one was asked for, and what binds this kill to its dialog (#4182).
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
-    async function killFromOverview(seatId, name, password) {
-      const out = await runLaneAction('kill', name, { password, reason: 'Killed from the Fleet view (#3847)' });
+    async function killFromOverview(seatId, name, sent) {
+      const out = await runLaneAction('kill', name, Object.assign({ reason: 'Killed from the Fleet view (#3847)' }, sent));
       if (out.ok) {
         setOverviewStatus(seatId, {
           kind: 'ok', relaunch: true, offlineOnly: true,
@@ -16365,26 +16469,35 @@
     function wireOverviewStopControls(seatId, name) {
       const kill = doc.getElementById(`v6OverviewKill-${seatId}`);
       if (kill && typeof options.onConfirmKill === 'function') {
-        kill.addEventListener('click', () => options.onConfirmKill(name, {
-          kill: (password) => killFromOverview(seatId, name, password),
-          // Kill is gone once it has worked; Relaunch stands where it was.
-          focusAfter: `v6OverviewStart-${seatId}`
-        }));
+        kill.addEventListener('click', () => {
+          const session = bindSession(name);
+          options.onConfirmKill(name, {
+            kill: (password, signal) => killFromOverview(seatId, name, { password, session, signal }),
+            // Kill is gone once it has worked; Relaunch stands where it was.
+            focusAfter: `v6OverviewStart-${seatId}`,
+            onUnanswered: () => { recheckLane(name); }
+          });
+        });
       }
       const wrap = doc.getElementById(`v6OverviewWrap-${seatId}`);
       if (wrap && typeof options.onConfirmWrap === 'function') {
-        wrap.addEventListener('click', () => options.onConfirmWrap(name, {
-          onStarted: () => {
-            setOverviewStatus(seatId, { kind: 'pending', message: `Wrapping ${name}…` });
-            recheckLane(name);
-          },
-          onSettled: (failure) => {
-            setOverviewStatus(seatId, failure
-              ? { kind: 'error', message: `${name}'s wrap failed: ${failure}` }
-              : { kind: 'ok', relaunch: true, message: `${name}'s wrap has finished running. Its session page has the report.` });
-            recheckLane(name);
-          }
-        }));
+        wrap.addEventListener('click', () => {
+          const session = bindSession(name);
+          options.onConfirmWrap(name, {
+            check: (signal) => runLaneAction('sameSession', name, { session, signal }),
+            onStarted: () => {
+              setOverviewStatus(seatId, { kind: 'pending', message: `Wrapping ${name}…` });
+              recheckLane(name);
+            },
+            onSettled: (failure) => {
+              setOverviewStatus(seatId, failure
+                ? { kind: 'error', message: `${name}'s wrap failed: ${failure}` }
+                : { kind: 'ok', relaunch: true, message: `${name}'s wrap has finished running. Its session page has the report.` });
+              recheckLane(name);
+            },
+            onUnanswered: () => { recheckLane(name); }
+          });
+        });
       }
     }
 
@@ -18260,7 +18373,10 @@
       applyInputScrollTop();
       if (raf) raf(applyInputScrollTop);
       if (!saved.focusId) return;
-      const el = doc.getElementById(saved.focusId);
+      // #4182: a popover's button that went away with the state it belonged
+      // to leaves the focus in the popover, not on the page behind.
+      const inPopover = memberActionsOpenIdSuffix && saved.focusId.startsWith('v6MemberAction') && !saved.focusId.startsWith('v6MemberActionsTrigger');
+      const el = doc.getElementById(saved.focusId) || (inPopover ? firstMemberAction(memberActionsOpenIdSuffix) : null);
       if (!el || doc.activeElement === el || typeof el.focus !== 'function') return;
       // #3451: `preventScroll` stops the browser's own native "scroll the
       // newly-focused element into view" from fighting the scrollTop this
@@ -18492,8 +18608,7 @@
             },
             memberActions: {
               openKey: memberActionsOpenKey,
-              killArmedKey: memberActionsKillArmedKey,
-              killRelaunchArmedKey: memberActionsKillRelaunchArmedKey,
+              relaunchWaitOf: (role) => memberRelaunchWaits.get(role) || null,
               status: memberActionsStatusByKey,
               engineIdOf: (seatId) => {
                 const row = projectRows.get(String(seatId));
