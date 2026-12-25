@@ -1903,6 +1903,29 @@ describe('tmux', () => {
       }
     });
 
+    it('capAtDepth takes out of a deep reading what a shallow one answers (#4168)', async () => {
+      try {
+        tmux.createSession(testSession, { command: BARE_BASH });
+        awaitBashPrompt(testSession);
+        // Trimming takes away the blank rows a reading begins with, and some of these begin among them.
+        tmux.sendKeys(testSession, 'for n in 30 70; do for i in $(seq 1 $((90 - n))); do echo; done; for i in $(seq 1 $n); do echo "row $i"; done; done; echo last-row');
+        awaitOutput(testSession, 'last-row');
+        const same = async (what) => {
+          const deep = await tmux.readPaneAsync(testSession, { lines: 80 });
+          assert.ok(deep.above > 15, `${what}: there is something to cut, got ${deep.above}`);
+          for (const lines of [1, 15, 30, 60, 80]) {
+            assert.deepEqual(tmux.capAtDepth(deep, lines), (await tmux.readPaneAsync(testSession, { lines })).cap, `${what}, ${lines} rows`);
+          }
+        };
+        await same('a full screen');
+        tmux.sendKeys(testSession, "printf '\\033[H\\033[2J'; echo cleared");
+        awaitOutput(testSession, 'cleared');
+        await same('a screen that ends in blank rows');
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+
     it('should preserve single quotes in delivered text', () => {
       try {
         tmux.createSession(testSession, { command: BARE_BASH });
