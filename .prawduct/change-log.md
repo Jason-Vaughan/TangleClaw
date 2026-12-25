@@ -41,6 +41,15 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-25 — v6.8.25 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6825 -->
+
+- Compiled 18 changelog fragments, bumped `version.json` to 6.8.25, and wrote the release records.
+- The release document says that the usage totals drop because tokens were counted more than once (#4227, #4233), that no
+  usage data is lost, and that open windows need a reload.
+- It also names what is still open: the shorter server pauses (#4238) and the slow list of archived projects (#4239).
+
 ## 2026-12-25 — Ask for the delete password when a lane is stopped from the sidebar, v6.8.25 W2 PR #4253
 
 <!-- prawduct: type=fix | scope=stop-dialogs-4182 -->

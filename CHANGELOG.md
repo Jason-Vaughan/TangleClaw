@@ -4,6 +4,51 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.25] - 2026-12-25
+
+Known limits, and what to do before and after installing: [the v6.8.25 release document](https://github.com/Jason-Vaughan/TangleClaw/blob/v6.8.25/docs/releases/v6.8.25.md).
+
+### Fixed
+- **A new checkout of a project whose backlog moved to GitHub Issues no longer gets asked to migrate it again (#4165).** When TangleClaw attaches or imports a clone or worktree, registers one in the first-run setup, or sets one up for a fleet, it now writes the one-line `.prawduct/project-state.yaml` that git leaves out of a fresh checkout. It does so only where git ignores that file and `.prawduct/backlog.md` says it is frozen and names the repository. An existing file is never changed.
+- **Checking whether a session's engine is alive keeps to its 5-second limit (#4166).** When tmux was slow to answer, one check could take 10 seconds or more, because each of its two steps was given the full time. A session found alive in time is now reported alive, without its last lines if they could not be read before the limit.
+- **Wrap and Kill in the sidebar ask for the delete password (#4182, #4241)**: the menu behind a lane's status icon now opens the same dialogs as the lane's own buttons for Wrap, Wrap & Relaunch, Kill and Kill & Relaunch. Before, they sent no password, so they were refused wherever one is set. The dialogs also say when no answer came within 30 seconds instead of staying open for good, send nothing if the lane has started another session since they were opened, and put the keyboard back in the password field after a refusal. Wrap & Relaunch no longer gives up after 2 minutes, and can be stopped while it waits.
+- **Wrap & Relaunch no longer starts a lane again after a wrap that stopped reporting (#4182)**: that counted as finished. Now only the lane's own wrap, proven to have worked and ended its session, does.
+- **A kill in the v6 view is confirmed as soon as it is answered (#4182)**: before, it also waited for the project list, which can take far longer. Right after a relaunch, the view no longer falls back to the session before it.
+- **The tick in the Wrap dialog decides whether the session stays (#4182)**: `Wrap (Automated)` in the sidebar used to leave that to the project's own setting. The dialog shows that setting as a tick, as the page last loaded it, and what the tick says is what happens.
+- Renaming a project no longer moves another project's Claude conversations when the two names differ by letter case as well as punctuation (`My_App` beside `my-app`) on a disk that ignores letter case, as a Mac's normally does: only the renamed project's own transcripts move, and renaming `My_App` to `my-app` is allowed instead of being refused with a step that moved a folder onto itself (#4193). TangleClaw asks the disk whether it ignores letter case, so nothing changes where it does not. When a rename is refused because the new name already has a Claude folder of its own, the printed command now moves the conversations into that folder; it used to put one folder inside the other, where they were no longer found. No printed command writes over a conversation any more; the message names what both folders hold.
+- Links in chat messages are darker in the light theme, so they are easier to read (#4194).
+- **View-only access: two clearer answers (#4196).** When a view-only session has ended, the message now says which cookie to delete to sign in with that browser again. A second request with the same secret is refused with a reason instead of an internal error, and the first request stays as it was.
+- In a Codex chat, a reply no longer disappears, or shows as your own words, when Codex lists the messages it is holding back under it and your message has scrolled off the top (#4203).
+- **A view-only page that TangleClaw cannot read now says so (#4209).** When a page file was missing or could not be read, for instance in the middle of an update, a view-only browser got no answer and waited until it gave up. It now gets a short message straight away, and the server log names the file.
+- **Claude usage totals count each reply once (#4227)** — Claude Code writes one log line per part of a reply, each
+  with the token counts of the reply so far, and every line was added up. The usage panel, the usage meter and
+  `tc usage windows` now count each reply once, with its final numbers. A line that a forked subagent's log repeats
+  is not counted again either. The Claude token numbers shown will drop to between about a third and a bit over a
+  half of what they were: that is the correction, no usage data is lost.
+- **A request whose address or page cannot be read is now answered straight away (#4228).** When a file of the dashboard exists but cannot be read, for instance in the middle of an update, the browser now gets a short message instead of waiting, and the server log names the file. An address that cannot be read gets a `400`.
+- **Codex and Grok usage totals count cached tokens once (#4233)** — the input count of these two engines already
+  includes the cached tokens, and the total added them again. The Codex and Grok totals in the usage panel, the usage
+  meter and `tc usage windows` drop to about half and now equal the engines' own totals. That is the correction, no
+  usage data is lost. This fault did not affect the Claude and Antigravity totals.
+- When view-only access is refused because of a wrong password, the server log now also says that it was this action, and which request (#4246).
+- A message is marked as coming from your superior (`fromConfiguredSuperior`)
+  when TangleClaw's own record of sends confirms its sender, and `tc message read`
+  then prints `(your superior, confirmed)` after that sender. A message without
+  those words is not confirmed by the record, which is also so for broadcasts and
+  loop rounds. `tc message read` also indents the further lines of a message,
+  shows control characters as `\uXXXX`, and quotes an id or sender that has
+  unusual characters (#4247).
+- The support scrubber recognises more key names and more kinds of token, and the project advisor does not read `.env` files and key files (#4252).
+
+### Internal
+- `node scripts/run-tests.js <file> …` runs the test files you name or nothing: it refuses an empty
+  or missing file name, and one Node would read as a pattern, where a plain `node --test` can start
+  the whole suite, skip the file or run another. It
+  ends the run's whole process group when the tests finish, run out of time or are stopped (#4162).
+- The activity observer's test of a real tmux pane no longer fails on a busy machine: it waits for tmux to answer instead of allowing one second for five tmux calls, and it now tells a missing pane from a slow tmux (#4183).
+- **The QA browser helper says when a page was refused (#4197).** `open --mobile` reported a viewport mismatch when a view-only session had ended. It now gives the server's status and message. A test also covers that an approval needs the sign-in it was given with, and the docs say that a 0 for Ports, Groups, OpenClaw and Audit on a view-only dashboard means "not read".
+- **Wide local test runs take turns on one machine.** The touched tests a push runs, `test-stage.js` for a whole tier, `all` or `soak`, and the tests `suite-evidence.js` runs locally now wait for each other across checkouts, and say whom they wait for. A run that waited is red when the checkout changed meanwhile, and ends when the command that started it is gone. Before, only a tier that stood in for the Testament pool did. CI waits for nobody; `TANGLECLAW_NO_LOCAL_TURN=1` switches it off. (#4200)
+
 ## [6.8.24] - 2026-12-25
 
 Known limits, and what to do before and after installing: [the v6.8.24 release document](https://github.com/Jason-Vaughan/TangleClaw/blob/v6.8.24/docs/releases/v6.8.24.md).
