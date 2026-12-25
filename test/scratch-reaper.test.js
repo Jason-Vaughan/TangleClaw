@@ -61,12 +61,13 @@ function startTmux(tmuxTmpdir) {
 
 /**
  * Run `check` against a real harness in a process of its own, with a tmux
- * server on its private socket. Every directory of the harness is made inside
- * `dir`, so an empty `dir` means that none is left, and a test that counts
- * `tc-scratch-*` in the shared temporary directory does not see them. Its name
- * is short because a socket path may have about 100 characters.
- * @param {function({dir: string, harness: import('node:child_process').ChildProcess, scratch: object, pids: number[]}): Promise<void>} check -
- *   `scratch` is what the harness gives its callback; `pids` are tmux and its pane.
+ * server on its private socket. The harness makes its directories inside a
+ * folder of this test's own, except that the tmux folder may be elsewhere: a
+ * socket path has a length limit. So the tmux folder is counted by the path the
+ * harness gives for it, and no shared folder is ever listed.
+ * @param {function({harness: import('node:child_process').ChildProcess, scratch: object, pids: number[], left: function(): string[]}): Promise<void>} check -
+ *   `scratch` is what the harness gives its callback; `pids` are tmux and its
+ *   pane; `left()` lists the harness's directories that still exist.
  * @returns {Promise<void>}
  */
 async function withHarness(check) {
@@ -76,33 +77,35 @@ async function withHarness(check) {
     await new Promise(() => { setInterval(() => {}, 1000); }); // busy, as a harness that drives a browser is
   })`], { env: { ...process.env, TMPDIR: dir }, stdio: ['ignore', 'pipe', 'inherit'] });
   let pids = [];
+  let scratch = {};
+  const left = () => [...new Set([...fs.readdirSync(dir).map((name) => path.join(dir, name)), scratch.tmuxTmpdir])].filter((entry) => entry && fs.existsSync(entry));
   try {
-    const scratch = JSON.parse(await new Promise((resolve, reject) => {
+    scratch = JSON.parse(await new Promise((resolve, reject) => {
       harness.stdout.once('data', resolve);
       harness.once('exit', () => reject(new Error('the harness ended before its server was ready')));
     }));
     pids = startTmux(scratch.tmuxTmpdir);
-    assert.equal(fs.readdirSync(dir).length, 4, 'the harness made its four directories');
-    await check({ dir, harness, scratch, pids });
+    assert.equal(left().length, 4, 'the harness made its four directories');
+    await check({ harness, scratch, pids, left });
   } finally {
     for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ } }
     harness.kill('SIGKILL');
-    fs.rmSync(dir, { recursive: true, force: true });
+    for (const entry of [dir, scratch.tmuxTmpdir].filter(Boolean)) fs.rmSync(entry, { recursive: true, force: true });
   }
 }
 
 describe('a scratch harness that is killed (#3928)', { concurrency: true }, () => {
   for (const signal of ['SIGKILL', 'SIGHUP']) {
-    it(`${signal}: the server, its tmux server, the pane and every directory go`, () => withHarness(async ({ dir, harness, scratch, pids }) => {
+    it(`${signal}: the server, its tmux server, the pane and every directory go`, () => withHarness(async ({ harness, scratch, pids, left }) => {
       harness.kill(signal);
-      await until(() => fs.readdirSync(dir).length === 0, 20000);
-      assert.deepEqual(fs.readdirSync(dir), [], 'no directory is left');
+      await until(() => left().length === 0, 20000);
+      assert.deepEqual(left(), [], 'no directory is left');
       assert.deepEqual(pids.map(isAlive), [false, false], 'tmux and its pane are gone');
       await assert.rejects(fetch(scratch.baseUrl), 'the server is gone');
     }));
   }
 
-  it('a scratch home that is gone while the harness lives ends only the server: the harness cleans up itself', () => withHarness(async ({ dir, harness, scratch, pids }) => {
+  it('a scratch home that is gone while the harness lives ends only the server: the harness cleans up itself', () => withHarness(async ({ harness, scratch, pids, left }) => {
     fs.rmSync(scratch.homeDir, { recursive: true, force: true });
     await until(() => fetch(scratch.baseUrl).then(() => false, () => true), 10000);
     await assert.rejects(fetch(scratch.baseUrl), 'the server is gone');
@@ -110,8 +113,8 @@ describe('a scratch harness that is killed (#3928)', { concurrency: true }, () =
     assert.deepEqual(pids.map(isAlive), [true, true], 'tmux is left to the harness');
     assert.ok(fs.existsSync(scratch.projectsDir) && fs.existsSync(scratch.tmuxTmpdir), 'and so are its directories');
     harness.kill('SIGTERM');
-    await until(() => fs.readdirSync(dir).length === 0, 20000);
-    assert.deepEqual([fs.readdirSync(dir), pids.map(isAlive)], [[], [false, false]]);
+    await until(() => left().length === 0, 20000);
+    assert.deepEqual([left(), pids.map(isAlive)], [[], [false, false]]);
   }));
 });
 
