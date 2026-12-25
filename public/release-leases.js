@@ -88,7 +88,7 @@
       .release-leases-panel .rl-card { border: 1px solid var(--border, #333); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: var(--card-bg, #111); }
       .release-leases-panel .rl-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
       .release-leases-panel .rl-row label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 140px; flex: 1 1 140px; }
-      .release-leases-panel input, .release-leases-panel textarea, .release-leases-panel select { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 4px; border: 1px solid var(--border, #333); background: var(--input-bg, #0d0d0d); color: inherit; min-height: 32px; }
+      .release-leases-panel input, .release-leases-panel textarea, .release-leases-panel select { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 4px; border: 1px solid var(--border, #333); background: var(--input-bg, transparent); color: inherit; min-height: 32px; }
       .release-leases-panel select option:disabled { opacity: 0.55; }
       .release-leases-panel .rl-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; }
       .release-leases-panel .rl-badge.on { color: #3fb950; }
@@ -343,7 +343,8 @@
       const tags = [];
       let disabled = false;
       let why = '';
-      if (held.coordinator) tags.push(held.coordinator === 'architect' ? 'Architect' : held.coordinator === 'pm' ? 'PM' : held.coordinator);
+      // The server names the PM role `project-manager`; older rows and tests say `pm`. Both read PM.
+      if (held.coordinator) tags.push(held.coordinator === 'architect' ? 'Architect' : (held.coordinator === 'pm' || held.coordinator === 'project-manager') ? 'PM' : held.coordinator);
       if (held.reviewer) tags.push(held.reviewer.toUpperCase());
       if (kind === 'role') {
         if (held.coordinator === 'architect') { disabled = true; why = 'an Architect may not also be a PRR reviewer'; }
@@ -488,7 +489,10 @@
   function auditHtml(lease) {
     const items = Array.isArray(lease.exercises) ? lease.exercises : [];
     if (items.length === 0) return '<div style="font-size:11px;opacity:.7;">no exercises yet</div>';
-    return `<ul class="rl-audit">${items.map((x) => `<li>${esc(x.recordedAt)} — <code>${esc(x.version)}</code> PR #${esc(x.prNumber)} head <code>${esc(String(x.headSha).slice(0, 12))}</code> by ${esc(x.exercisedByActor || x.exercisedBy)}</li>`).join('')}</ul>`;
+    // The fields `_rowToExercise` (lib/release-leases.js) exposes, and only
+    // those: an earlier cut read `exercisedByActor || exercisedBy`, which no
+    // row carries, and rendered "by undefined" (PRR-B R1 on #4036).
+    return `<ul class="rl-audit">${items.map((x) => `<li>${esc(x.recordedAt)} — <code>${esc(x.version)}</code> PR #${esc(x.prNumber)} head <code>${esc(String(x.headSha).slice(0, 12))}</code> tree <code>${esc(String(x.treeSha).slice(0, 12))}</code> by project ${esc(x.callerProjectId)} for decision <code>${esc(x.decisionId)}</code> (receipts ${esc(x.receiptIds.prrA)}, ${esc(x.receiptIds.prrB)}, ${esc(x.receiptIds.architect)})</li>`).join('')}</ul>`;
   }
 
   /**
@@ -505,7 +509,7 @@
         <td>${(l.allowedVersions || []).map((v) => `<code>${esc(v)}</code>`).join(' ')}</td>
         <td>${esc(l.uses)} / ${esc(l.maxUses)} (${esc(l.remainingUses)} left)</td>
         <td data-expires="${esc(l.expiresAt)}">${esc(formatCountdown(l.expiresAt))}</td>
-        <td>${l.state === 'active' ? `<button type="button" class="btn" data-action="revoke" data-lease-id="${esc(l.leaseId)}"${state.pending ? ' disabled' : ''}>${state.pending === `revoke:${l.leaseId}` ? 'Revoking…' : 'Revoke lease'}</button>` : esc(l.revokedAt ? `revoked ${l.revokedAt}` : '')}</td>
+        <td>${l.state === 'active' ? `<button type="button" class="btn" data-action="revoke" data-lease-id="${esc(l.leaseId)}"${state.pending ? ' disabled' : ''}>${state.pending === `revoke:${l.leaseId}` ? 'Revoking…' : 'Revoke lease'}</button>` : esc(l.revokedAt ? `revoked ${l.revokedAt}${l.revokeReason ? ` — ${l.revokeReason}` : ''}` : '—')}</td>
       </tr>
       <tr><td colspan="7">${auditHtml(l)}</td></tr>`).join('');
     return `

@@ -332,6 +332,43 @@ describe('Release Leases panel (#4036) — wording, dropdowns, feedback, refresh
     assert.match(ui.notice.textContent, /Lease L7 revoked/);
   });
 
+  it('an exercised lease shows the shipped audit line from the fields the server sends, and a revoked lease shows its reason or a dash (PRR-B R1 B1 + N2)', async () => {
+    // THE MUTATION THIS CATCHES: reading a field `_rowToExercise` does not
+    // expose (`exercisedBy`) renders "by undefined" for every exercise.
+    const exercise = { exerciseId: 'X1', leaseId: 'L8', decisionId: 'D-42', callerProjectId: 7, requesterProjectId: 1, prNumber: 4047, headSha: '64d2f6c8b3fb2d62e8e1f25038a3a7286708fd82', treeSha: '575b1650b7f8601766214cfbc603a12edff70b1e', version: 'v6.8.23', receiptIds: { prrA: 'R-A1', prrB: 'R-B1', architect: 'R-ARC1' }, recordedAt: '2026-12-24T19:00:00Z' };
+    const { panel, ui } = loadPanel({
+      'GET /api/release-leases': { ok: true, status: 200, data: { leases: [
+        { leaseId: 'L8', state: 'exhausted', approverProjectName: 'TC-Lane-PM', baseVersion: '6.8.22', allowedVersions: ['v6.8.23'], uses: 1, maxUses: 1, remainingUses: 0, expiresAt: '2099-01-01T00:00:00Z', revokedAt: null, revokeReason: null, exercises: [exercise] },
+        { leaseId: 'L9', state: 'revoked', approverProjectName: 'TC-Lane-PM', baseVersion: '6.8.22', allowedVersions: ['v6.8.23'], uses: 0, maxUses: 1, remainingUses: 1, expiresAt: '2099-01-01T00:00:00Z', revokedAt: '2026-12-24T20:00:00Z', revokeReason: 'wrong approver seat', exercises: [] },
+        { leaseId: 'L10', state: 'revoked', approverProjectName: 'TC-Lane-PM', baseVersion: '6.8.22', allowedVersions: ['v6.8.23'], uses: 0, maxUses: 1, remainingUses: 1, expiresAt: '2099-01-01T00:00:00Z', revokedAt: '2026-12-24T20:30:00Z', revokeReason: null, exercises: [] },
+        { leaseId: 'L11', state: 'expired', approverProjectName: 'TC-Lane-PM', baseVersion: '6.8.22', allowedVersions: ['v6.8.23'], uses: 0, maxUses: 1, remainingUses: 1, expiresAt: '2020-01-01T00:00:00Z', revokedAt: null, revokeReason: null, exercises: [] }
+      ] } }
+    });
+    panel.setOpen(true);
+    await settle(); await settle();
+    const html = ui.leases.innerHTML;
+    assert.match(html, /2026-12-24T19:00:00Z — <code>v6\.8\.23<\/code> PR #4047 head <code>64d2f6c8b3fb<\/code> tree <code>575b1650b7f8<\/code> by project 7 for decision <code>D-42<\/code> \(receipts R-A1, R-B1, R-ARC1\)/);
+    assert.doesNotMatch(html, /undefined/, 'no field the server does not send is read');
+    assert.match(html, /revoked 2026-12-24T20:00:00Z — wrong approver seat/);
+    assert.match(html, /revoked 2026-12-24T20:30:00Z<\/td>/, 'a revoked lease with no reason shows the time alone');
+    assert.match(html, /<td>—<\/td>/, 'an expired, never-revoked lease shows a dash, not an empty cell');
+  });
+
+  it('a coordinator seat the server reports as project-manager is labelled PM, like one reported as pm (PRR-A note)', async () => {
+    const { panel, ui } = loadPanel({
+      'GET /api/coordinator-roles': { ok: true, status: 200, data: { roles: [
+        { projectId: 1, role: 'project-manager', status: 'active' },
+        { projectId: 4, role: 'architect', status: 'active' }
+      ] } }
+    });
+    panel.setOpen(true);
+    await settle(); await settle();
+    const pm = optionsOf(ui.roleSeat).find((o) => /TC-Lane-PM/.test(o.label));
+    assert.ok(pm, 'the PM seat is listed');
+    assert.match(pm.label, /\bPM\b/);
+    assert.doesNotMatch(pm.label, /project-manager/);
+  });
+
   it('bare X.Y.Z versions get their v before the POST, the hint previews it as typed, and anything else is left for the server (addendum #2)', async () => {
     const { panel, ui, server, click } = loadPanel({
       'GET /api/release-leases/policy': { ok: true, status: 200, data: { policy: { policyEnabled: true }, active: true, trustedBase: { version: '6.8.22' } } }
