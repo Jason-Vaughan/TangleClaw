@@ -797,6 +797,7 @@ describe('API — Medusa exchanges (#1839)', () => {
       const { id } = await posted.json();
       deliverToBuilder(id);
       assert.ok(store.medusaExchanges.getByHubId(id, 'arrival'), 'the arrival is recorded, and is not a send');
+      assert.deepEqual(store.medusaExchanges.sendsByHubIds([id]), []);
       assert.equal(await flagOf(id), false);
     });
 

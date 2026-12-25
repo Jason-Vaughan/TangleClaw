@@ -310,7 +310,7 @@ describe('tc verb roster (lib/tc-verbs)', () => {
 
     it('inbox: control characters in a text are shown, not sent to the terminal', () => {
       const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'a\x1b[2Kb\bc\x7fd\u009b1Ae' }] });
-      assert.ok(out.includes('  [m1] from ws-2: a\\u001b[2Kb\\u0008c\\u007fd\\u009b1Ae\n'), out);
+      assert.ok(out.includes('  [m1] from ws-2: a\\u001b[2Kb\\u0008c\\u007fd\\u009b1Ae\n'), JSON.stringify(out).replace(/[\x7f-\x9f]/g, '?'));
     });
 
     it('inbox: an id or a sender outside the usual characters is quoted, with nothing unseen in it', () => {
