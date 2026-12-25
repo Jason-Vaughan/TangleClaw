@@ -12608,7 +12608,7 @@
         if (typeof shell.setFolderTrustSetter === 'function') shell.setFolderTrustSetter(setFolderTrust);
         if (typeof shell.setMemberLifecycleActions === 'function') {
           shell.setMemberLifecycleActions({
-            start: startMemberSession, relaunchAfterWrap, kill: killMember, check: checkMember, sameSession: checkSameSession
+            start: startMemberSession, relaunchAfterWrap, kill: killMember, check: checkMember, identify: identifySession, sameSession: checkSameSession
           });
         }
       }
@@ -13410,20 +13410,39 @@
     }
 
     /**
+     * The id of the session a dialog is being opened for (#4182). The project
+     * list names a session by its start time only, so the lane is asked, and
+     * its id counts only if it is the session the operator was shown.
+     * @param {string} role
+     * @param {{startedAt: string|null}} shown
+     * @returns {Promise<{ok: boolean, sessionId: number|null}>}
+     */
+    async function identifySession(role, shown) {
+      const status = await api(`/api/sessions/${encodeURIComponent(String(role || ''))}/status`);
+      const known = status && status.active !== false && status.sessionId != null
+        && (!shown.startedAt || status.startedAt === shown.startedAt);
+      return { ok: true, sessionId: known ? status.sessionId : null };
+    }
+
+    /**
      * Whether a lane still runs the session a dialog was opened for (#4182),
      * asked right before that dialog's kill or wrap is sent. Neither request
-     * can carry a session's id, so it is compared here, by its start time.
+     * can carry a session's id, so it is compared here; the start time only
+     * where an id is missing, and nothing is sent where both are.
      * @param {string} role
-     * @param {{session: string|null, signal?: AbortSignal}} bound - `session`
-     *   is the start time of the session the operator was shown.
+     * @param {{session: BoundSession, signal?: AbortSignal}} bound
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
     async function checkSameSession(role, bound) {
       const name = String(role || '');
+      const shown = bound.session || {};
+      const id = await shown.id;
       const status = await api(`/api/sessions/${encodeURIComponent(name)}/status`, { signal: bound.signal });
       if (!status) return { ok: false, message: `Nothing was sent: ${name}'s session could not be checked (${api.lastError || 'no answer'}).` };
       if (status.active === false) return { ok: false, message: `Nothing was sent: ${name} has no running session any more.` };
-      if (!bound.session || status.startedAt !== bound.session) {
+      const same = id != null && status.sessionId != null ? String(status.sessionId) === String(id)
+        : Boolean(shown.startedAt) && status.startedAt === shown.startedAt;
+      if (!same) {
         return { ok: false, message: `Nothing was sent: ${name} has another session than when this dialog was opened. Close it and look again.` };
       }
       return { ok: true };
@@ -13541,9 +13560,9 @@
      * (#2129/A1889/A2073's "never Kill" even for a delegated coordinator),
      * which is exactly why the page's Kill dialog asks first.
      * @param {string} role
-     * @param {{password?: string, reason?: string, session?: string|null, signal?: AbortSignal}} [opts] -
+     * @param {{password?: string, reason?: string, session?: BoundSession, signal?: AbortSignal}} [opts] -
      *   The delete password, which the route asks for where one is set; what
-     *   the session's record should say ended it (#3847); the start time of
+     *   the session's record should say ended it (#3847);
      *   the only session this may end, and the dialog's own "no longer
      *   waiting" (#4182).
      * @returns {Promise<{ok: boolean, message?: string}>}
@@ -15522,6 +15541,23 @@
     }
 
     /**
+     * What names the one session a dialog may end (#4182).
+     * @typedef {object} BoundSession
+     * @property {string|null} startedAt - As the operator was shown it.
+     * @property {Promise<number|null>} id - Null when it could not be read.
+     */
+
+    /**
+     * Name the session a lane is shown to run, as its dialog opens (#4182).
+     * @param {string} role
+     * @returns {BoundSession}
+     */
+    function bindSession(role) {
+      const startedAt = shownSession(role);
+      return { startedAt, id: runLaneAction('identify', role, { startedAt }).then((out) => (out.sessionId == null ? null : out.sessionId)) };
+    }
+
+    /**
      * Ask the page to confirm a Kill from a lane's popover (#4182), and start
      * the lane again afterwards if that was the button. The relaunch hangs on
      * `onKilled`, which the dialog calls only for a kill answered in time.
@@ -15536,7 +15572,7 @@
         setMemberStatus(memberKey, 'error', 'No action is registered for this.');
         return;
       }
-      const session = shownSession(role);
+      const session = bindSession(role);
       options.onConfirmKill(role, {
         relaunch,
         // Kill is gone once it has worked; Start stands in its place.
@@ -15575,7 +15611,7 @@
         setMemberStatus(memberKey, 'error', 'No action is registered for this.');
         return;
       }
-      const session = shownSession(role);
+      const session = bindSession(role);
       const hooks = {
         relaunch,
         auto: !relaunch,
@@ -16362,7 +16398,7 @@
     /**
      * Run one of the controller's lane actions (#3606), turning a missing or
      * a throwing one into an ordinary failed outcome.
-     * @param {'kill'|'start'|'check'|'sameSession'|'relaunchAfterWrap'} action
+     * @param {'kill'|'start'|'check'|'identify'|'sameSession'|'relaunchAfterWrap'} action
      * @param {string} name
      * @param {object} [opts] - What that action takes.
      * @returns {Promise<{ok: boolean, message?: string}>}
@@ -16383,7 +16419,7 @@
      * another try; only a kill that happened is shown on the card.
      * @param {string|number} seatId
      * @param {string} name
-     * @param {{password?: string, session: string|null, signal?: AbortSignal}} sent - The delete
+     * @param {{password?: string, session: BoundSession, signal?: AbortSignal}} sent - The delete
      *   password, where one was asked for, and what binds this kill to its dialog (#4182).
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
@@ -16424,7 +16460,7 @@
       const kill = doc.getElementById(`v6OverviewKill-${seatId}`);
       if (kill && typeof options.onConfirmKill === 'function') {
         kill.addEventListener('click', () => {
-          const session = shownSession(name);
+          const session = bindSession(name);
           options.onConfirmKill(name, {
             kill: (password, signal) => killFromOverview(seatId, name, { password, session, signal }),
             // Kill is gone once it has worked; Relaunch stands where it was.
@@ -16436,7 +16472,7 @@
       const wrap = doc.getElementById(`v6OverviewWrap-${seatId}`);
       if (wrap && typeof options.onConfirmWrap === 'function') {
         wrap.addEventListener('click', () => {
-          const session = shownSession(name);
+          const session = bindSession(name);
           options.onConfirmWrap(name, {
             check: (signal) => runLaneAction('sameSession', name, { session, signal }),
             onStarted: () => {

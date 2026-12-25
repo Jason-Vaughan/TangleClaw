@@ -231,7 +231,7 @@ describe('the quick-action popover (#3606)', () => {
     p.shell.setProjects([Object.assign({}, LIVE_ROW, { session: Object.assign({}, LIVE_ROW.session, { startedAt: 'later' }) })]);
     const out = await p.asked[0].request.kill('s3cret', 'the signal');
     assert.equal(out.ok, true);
-    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['TC-Lane-A', { password: 's3cret', session: 't1', signal: 'the signal' }]]);
+    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['TC-Lane-A', { password: 's3cret', session: { startedAt: 't1', id: {} }, signal: 'the signal' }]]);
     p.asked[0].request.onKilled();
     assert.match(p.root.innerHTML, /v6-member-actions-status is-ok"[^>]*>TC-Lane-A was killed\./);
     assert.doesNotMatch(p.root.innerHTML, /s3cret/);
@@ -268,7 +268,7 @@ describe('the quick-action popover (#3606)', () => {
     p.click('Wrap');
     const hooks = p.asked[0].request;
     assert.equal((await hooks.check('the signal')).ok, true);
-    assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['TC-Lane-A', { session: 't1', signal: 'the signal' }]]);
+    assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['TC-Lane-A', { session: { startedAt: 't1', id: {} }, signal: 'the signal' }]]);
     hooks.onStarted('r1');
     assert.match(p.root.innerHTML, /is-ok"[^>]*>TC-Lane-A is wrapping\./);
     hooks.onSettled('tests failed');
@@ -551,19 +551,19 @@ describe('member session lifecycle actions (#3606)', () => {
   const LANE = '/api/sessions/TC-Lane-A';
 
   it('a kill bound to a session is sent only while the lane still runs that one (#4182)', async () => {
-    const run = async (status) => {
+    const run = async (status, id = 7) => {
       const c = await memberActionsController({ [STATUS]: status, [LANE]: { ok: true } });
       const signal = new AbortController().signal;
-      const out = await c.actions.kill('TC-Lane-A', { session: 't1', password: 's3cret', signal });
+      const out = await c.actions.kill('TC-Lane-A', { session: { startedAt: 't1', id: Promise.resolve(id) }, password: 's3cret', signal });
       const del = c.calls.find((x) => x.init.method === 'DELETE');
       return { out, del, signal };
     };
-    const same = await run({ active: true, startedAt: 't1' });
+    const same = await run({ active: true, sessionId: 7, startedAt: 't1' });
     assert.equal(same.out.ok, true);
     assert.equal(same.del.init.signal, same.signal, 'the dialog can still take it back');
     assert.deepEqual(JSON.parse(same.del.init.body).password, 's3cret');
-    assert.equal((await run({ active: null, startedAt: 't1' })).out.ok, true, 'a lane whose tmux check timed out can still be killed');
-    for (const [status, why] of [[{ active: true, startedAt: 't2' }, /another session/], [{ active: false }, /no running session/], [null, /could not be checked/]]) {
+    assert.equal((await run({ active: null, sessionId: 7, startedAt: 't1' })).out.ok, true, 'a lane whose tmux check timed out can still be killed');
+    for (const [status, why] of [[{ active: true, sessionId: 8, startedAt: 't1' }, /another session/], [{ active: true, startedAt: 't2' }, /another session/], [{ active: false }, /no running session/], [null, /could not be checked/]]) {
       const r = await run(status);
       assert.equal(r.out.ok, false);
       assert.match(r.out.message, why);
@@ -571,8 +571,25 @@ describe('member session lifecycle actions (#3606)', () => {
       assert.equal(r.del, undefined);
       assert.doesNotMatch(r.out.message, /s3cret/);
     }
+    assert.equal((await run({ active: true, startedAt: 't1' })).out.ok, true, 'without an id in the answer the start time decides');
+    assert.equal((await run({ active: true, sessionId: 7, startedAt: 't1' }, null)).out.ok, true, 'and without one for the dialog');
+    assert.equal((await run({ active: true, sessionId: 8, startedAt: 't2' }, null)).out.ok, false);
     const unknown = await memberActionsController({ [STATUS]: { active: true }, [LANE]: { ok: true } });
-    assert.equal((await unknown.actions.sameSession('TC-Lane-A', { session: null })).ok, false, 'a session nobody could name matches nothing');
+    for (const session of [undefined, { startedAt: null, id: Promise.resolve(null) }]) {
+      assert.equal((await unknown.actions.sameSession('TC-Lane-A', { session })).ok, false, 'a session nobody could name matches nothing');
+    }
+  });
+
+  it('a dialog learns the id of the session on screen, and of no other (#4182)', async () => {
+    const id = async (status, startedAt = 't1') => {
+      const c = await memberActionsController({ [STATUS]: status });
+      return (await c.actions.identify('TC-Lane-A', { startedAt })).sessionId;
+    };
+    assert.equal(await id({ active: true, sessionId: 7, startedAt: 't1' }), 7);
+    assert.equal(await id({ active: true, sessionId: 7, startedAt: 't1' }, null), 7, 'nothing on screen named one: the one that runs as the dialog opens');
+    assert.equal(await id({ active: true, sessionId: 8, startedAt: 't2' }), null, 'the lane has moved on since it was drawn');
+    assert.equal(await id({ active: false }), null);
+    assert.equal(await id(null), null);
   });
 
   it('a lane is started again only on proof that its own run ended its session (#4182)', async () => {

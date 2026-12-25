@@ -82,10 +82,11 @@ describe('a lane card\'s Wrap and Kill (#3847)', () => {
 
   it('both dialogs are bound to the session on the card, and an unanswered one looks at the lane again (#4182)', async () => {
     const seen = [];
-    const o = overview({ actions: { sameSession: async (...a) => { seen.push(a); return { ok: true }; } } });
+    const o = overview({ actions: { identify: async () => ({ ok: true, sessionId: 7 }), sameSession: async (...a) => { seen.push(a); return { ok: true }; } } });
     o.id('v6OverviewWrap-12').dispatch('click');
     await o.asked.wrap[0].hooks.check('the signal');
-    assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['TC-Lane-PM', { session: 't1', signal: 'the signal' }]]);
+    assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['TC-Lane-PM', { session: { startedAt: 't1', id: {} }, signal: 'the signal' }]]);
+    assert.equal(await seen[0][1].session.id, 7, 'by its id');
     o.id('v6OverviewKill-12').dispatch('click');
     o.asked.wrap[0].hooks.onUnanswered();
     o.asked.kill[0].request.onUnanswered();
@@ -154,7 +155,7 @@ describe('after a confirmed kill (#3847)', () => {
     assert.equal(o.calls.length, 1);
     assert.equal(o.calls[0][0], 'TC-Lane-PM');
     assert.equal(o.calls[0][1].password, 's3cret');
-    assert.equal(o.calls[0][1].session, 't1', 'bound to the session that was on the card (#4182)');
+    assert.equal(o.calls[0][1].session.startedAt, 't1', 'bound to the session that was on the card (#4182)');
     assert.match(o.calls[0][1].reason, /Fleet view/);
     assert.match(o.lane(12), /id="v6OverviewStart-12"[^>]*>▶ Relaunch</);
     assert.match(o.lane(12), /id="v6OverviewEngine-12"/);
