@@ -374,9 +374,20 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
   /** The one folder `my_app` and `my-app` share under the fake `~/.claude`. */
   const sharedDir = (ws) => path.join(claudeHome, 'projects', transcript._encodeDir(ws));
 
+  /** Paths of these projects, each with its folder on disk. */
+  const projectsNamed = (...names) => names.map((name) => {
+    fs.mkdirSync(path.join(tmp, name));
+    return path.join(tmp, name);
+  });
+
+  /** Rename a project's folder on disk, then its engine state, as TangleClaw does. */
+  function rename(from, to) {
+    fs.renameSync(from, to);
+    return wrc.migrateEngineStateOnRename(from, to, { claudeHome, codexHome });
+  }
+
   it('detectOrphanedEngineState counts only the transcripts recorded for THIS path, never the sibling\'s in the same folder', () => {
-    const underscore = path.join(tmp, 'my_app');
-    const dash = path.join(tmp, 'my-app');
+    const [underscore, dash] = projectsNamed('my_app', 'my-app');
     assert.equal(sharedDir(underscore), sharedDir(dash), 'the fixture really does share one folder');
     writeClaudeTranscript(underscore, 'sess-underscore');
     assert.deepEqual(wrc.detectOrphanedEngineState(dash, { claudeHome, codexHome }).hasOrphanRisk, false, 'my-app has no history of its own yet');
@@ -398,8 +409,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
   });
 
   it('renaming one of the pair moves only its own transcripts (with their companion directories); the sibling keeps its history and the folder', () => {
-    const underscore = path.join(tmp, 'my_app');
-    const dash = path.join(tmp, 'my-app');
+    const [underscore, dash] = projectsNamed('my_app', 'my-app');
     const other = path.join(tmp, 'other');
     const mine = writeClaudeTranscript(underscore, 'sess-underscore');
     fs.mkdirSync(mine.slice(0, -'.jsonl'.length)); // Claude's per-session companion dir
@@ -461,9 +471,70 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     assert.equal(fs.existsSync(file), true);
   });
 
-  it('a partly failed per-file move reports failed, says how many moved, and leaves a manual step for the rest (never throws)', () => {
-    const underscore = path.join(tmp, 'my_app');
+  it('two renames in a row, the first between two names Claude spells the same, take the whole history along', () => {
+    const [underscore] = projectsNamed('my_app');
     const dash = path.join(tmp, 'my-app');
+    const other = path.join(tmp, 'other');
+    writeClaudeTranscript(underscore, 'sess-1');
+    writeClaudeTranscript(underscore, 'sess-2');
+    assert.equal(rename(underscore, dash).migrated[0].status, 'unchanged');
+    writeClaudeTranscript(dash, 'sess-3');
+    assert.equal(wrc.detectOrphanedEngineState(dash, { claudeHome, codexHome }).orphanedPaths[0].fileCount, 3, 'the files that still say my_app are my-app\'s now');
+
+    const second = rename(dash, other);
+    assert.deepEqual([second.migrated[0].status, second.warnings], ['migrated', []]);
+    assert.deepEqual(fs.readdirSync(sharedDir(other)).sort(), ['sess-1.jsonl', 'sess-2.jsonl', 'sess-3.jsonl']);
+    assert.equal(fs.existsSync(sharedDir(dash)), false);
+  });
+
+  it('files under a name that is gone stay, with a warning, while a third project shares the folder', () => {
+    const [underscore, spaced] = projectsNamed('my_app', 'my app');
+    const dash = path.join(tmp, 'my-app');
+    const other = path.join(tmp, 'other');
+    writeClaudeTranscript(underscore, 'sess-old');
+    writeClaudeTranscript(spaced, 'sess-spaced');
+    assert.deepEqual(rename(underscore, dash).warnings, []);
+    writeClaudeTranscript(dash, 'sess-new');
+
+    const second = rename(dash, other);
+    assert.equal(second.migrated[0].files, 1);
+    assert.deepEqual(fs.readdirSync(sharedDir(other)), ['sess-new.jsonl']);
+    assert.deepEqual(fs.readdirSync(sharedDir(dash)).sort(), ['sess-old.jsonl', 'sess-spaced.jsonl']);
+    assert.equal(second.warnings.length, 1);
+    assert.match(second.warnings[0], /^1 Claude Code transcript\(s\) stayed in .*recorded under a name that no longer exists/);
+    assert.ok(second.warnings[0].endsWith(`&& mv ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
+  });
+
+  it('the same warning is given when the renamed project has no transcript under its own name', () => {
+    const [underscore, spaced] = projectsNamed('my_app', 'my app');
+    const dash = path.join(tmp, 'my-app');
+    writeClaudeTranscript(underscore, 'sess-old');
+    writeClaudeTranscript(spaced, 'sess-spaced');
+    rename(underscore, dash);
+    const second = rename(dash, path.join(tmp, 'other'));
+    assert.deepEqual([second.migrated, second.warnings.length], [[], 1]);
+    assert.match(second.warnings[0], /stayed in/);
+  });
+
+  it('a companion folder that could not be moved is named in the warning, and so is its command', (t) => {
+    const [underscore, dash] = projectsNamed('my_app', 'my-app');
+    const other = path.join(tmp, 'other');
+    const companion = writeClaudeTranscript(underscore, 'sess-a').slice(0, -'.jsonl'.length);
+    fs.mkdirSync(companion);
+    writeClaudeTranscript(dash, 'sess-dash');
+    const move = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (from === companion) throw new Error('busy');
+      return move(from, to);
+    });
+    const { migrated, warnings } = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
+    assert.deepEqual([migrated[0].status, migrated[0].files], ['failed', 1]);
+    assert.match(warnings[0], /busy; 1 of 1 transcripts moved, one without the folder that belongs to it/);
+    assert.ok(warnings[0].endsWith(`&& mv ${shellWord(companion)} ${shellWord(sharedDir(other))}/`));
+  });
+
+  it('a partly failed per-file move reports failed, says how many moved, and leaves a manual step for the rest (never throws)', () => {
+    const [underscore, dash] = projectsNamed('my_app', 'my-app');
     const other = path.join(tmp, 'other');
     writeClaudeTranscript(underscore, 'sess-a');
     writeClaudeTranscript(underscore, 'sess-b');
