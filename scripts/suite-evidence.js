@@ -701,7 +701,7 @@ async function main(argv, io = {}) {
     ledgerPath: io.ledgerPath || DEFAULT_LEDGER
   };
   const runSuite = io.runSuite
-    || ((args) => localTurn.inTurn('the whole suite', () => spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' })));
+    || ((args) => localTurn.inTurn('the whole suite', () => spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' }), () => ({ status: 1 })));
   let parsed;
   let mode;
   try {

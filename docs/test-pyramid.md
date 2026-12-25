@@ -466,14 +466,25 @@ looks first when the place is free has it.
   from the run, `offloadTier` waits 30 seconds and asks the pool once more. Every other answer is
   taken as it is.
 - A run waits for the machine's one place (`scripts/local-turn.js`) and says on `stderr` which run
-  it is waiting for: what it is, its checkout, its process and since when. It says so again every
-  minute, and when its turn has come. A tier that had to wait asks the pool again first.
+  it is waiting for: what it is, its checkout's folder, its process and since when. It says so again
+  every minute, and when its turn has come. A tier that had to wait asks the pool again first. A
+  waiting run can be stopped at any time and leaves nothing behind. It also ends by itself, red, when
+  the command that started it is gone, or the `git push` behind the hook: keep the shell open that a
+  run in the background was started from.
+- A run that waited goes on only if the checkout still holds what it held before: the same commit
+  and, by content, the same files, new ones included and ignored ones not. Otherwise it is red with
+  "the checkout changed while this run waited; push again": the tests were chosen, and the push was
+  prepared, for what was there before.
+  The gate tests the working tree: a commit pushed from another branch (`git push origin other`) is
+  not looked at, with or without a wait.
 - The place is a write lock on `/tmp/tangleclaw-<uid>/local-test-run.lock`, the same file for every
   checkout of this user, whatever its `HOME` is. The operating system holds the lock and lets go
   when the process ends, also after a crash or a `kill -9`, so there is nothing to clear by hand.
   After a `kill -9` of the runner alone, tests it had started may run on beside the next suite.
-- Whatever a run starts while it has the place finds `TANGLECLAW_LOCAL_TURN_HELD` in its
-  environment and takes no turn of its own: it would wait for the run it is part of.
+- Whatever a run starts finds the run's id in `TANGLECLAW_LOCAL_TURN_HELD` and takes no turn of its
+  own: it would wait for the run it is part of. The id must be the one in the note beside the lock
+  file, so a variable left over from an earlier run skips nothing: the run says so and takes a normal
+  turn. A run that went on without the place marks what it starts too, for as long as it lives.
 
 The local fallback stays. A run that has waited as long as a pool run may take
 (`TESTAMENT_RUN_TIMEOUT_MS`, an hour), or that can't use the lock file, says so and runs anyway.

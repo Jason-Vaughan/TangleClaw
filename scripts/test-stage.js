@@ -337,24 +337,38 @@ function offloadTier(tier, io) {
  * hold the machine's place itself.
  *
  * @param {string} tier
- * @param {{root: string, out: {write: function(string): any}, err: {write: function(string): any}, testament?: object}} io
+ * @param {{root: string, out: {write: function(string): any}, err: {write: function(string): any}, testament?: object,
+ *   changed?: function(): string|null}} io - `changed` from `local-turn.watchTree`, when what is tested was settled earlier
  * @returns {{verdict: number|null, release: function(): any}} The pool's verdict, or null and
- *   what to call when the local run is over
+ *   what to call when the local run is over; 1 when the checkout changed during a wait
  */
 function placeTier(tier, io) {
-  const verdict = offloadTier(tier, io);
   const seam = io.testament;
   const file = localTurn.fileFor(io.root, seam);
+  const changed = file && (io.changed || localTurn.watchTree(io.root));
+  const verdict = offloadTier(tier, io);
   if (verdict !== null || !file) return { verdict, release: () => {} };
-  const nextTurn = () => localTurn.take(file, { what: `the ${tier} suite in ${io.root}`, err: io.err, limitMs: TESTAMENT_RUN_TIMEOUT_MS, ...seam?.turn });
+  const nextTurn = () => localTurn.take(file, { what: localTurn.label(`the ${tier} suite`, io.root), err: io.err, limitMs: TESTAMENT_RUN_TIMEOUT_MS, ...seam?.turn });
   let turn = nextTurn();
-  if (turn.waited && !testamentBypassReason(io.root, io)) {
-    let gaveUp = false;
-    const later = askPool(tier, io, { onReady: () => { gaveUp = turn.release(); } }).verdict;
-    if (later !== null) return { verdict: later, release: () => {} };
-    if (gaveUp) turn = nextTurn();
+  if (!turn.waited) return { verdict: null, release: turn.release };
+  /** Leave the place with a red verdict if the checkout is no longer what it was, or null. */
+  const refusal = () => {
+    const reason = localTurn.refusal({ ...turn, waited: true }, changed); // a lost pool run takes time too
+    if (reason === null) return null;
+    turn.release();
+    io.err.write(`local run: REFUSED: ${reason}\n`);
+    return { verdict: 1, release: () => {} };
+  };
+  const refused = refusal();
+  if (refused || testamentBypassReason(io.root, io)) return refused || { verdict: null, release: turn.release };
+  let gaveUp = false;
+  const later = askPool(tier, io, { onReady: () => { gaveUp = turn.held && turn.release(); } }).verdict;
+  if (later !== null) {
+    turn.release();
+    return { verdict: later, release: () => {} };
   }
-  return { verdict: null, release: turn.release };
+  if (gaveUp) turn = nextTurn();
+  return refusal() || { verdict: null, release: turn.release };
 }
 
 /** What `test_command` declares, split the way the recorder splits it. */
@@ -708,12 +722,13 @@ function parseArgs(argv) {
  * Run one stage and return the process exit code.
  *
  * @param {string[]} argv - Arguments after the script name
- * @param {{stdout?: {write: function(string): any}, stderr?: {write: function(string): any}, root?: string, touchedIo?: object, testament?: object}} [io] - Injection seam: `root` runs
+ * @param {{stdout?: {write: function(string): any}, stderr?: {write: function(string): any}, root?: string, touchedIo?: object, testament?: object, changed?: function(): string|null}} [io] - Injection seam: `root` runs
  *   the test-running stages (2, 3, 4, 5, `all`) against another checkout, which is how the runner is
  *   proved on a fixture repository; `touchedIo` replaces Stage 2's git and file system (`test-touched.repoIo`);
  *   `stderr` is where stages 3-5 route Testament offload progress/fallback diagnostics (`placeTier`),
  *   and every run of tests says whom it waits for (`scripts/local-turn.js`);
  *   `testament` is a test's own pool (`bin`, `spawnSync`, `sleep`) and place (`lockFile`, `turn`);
+ *   `changed` is Stage 2's watch on the checkout, when it hands its tests to stage 3;
  *   Stage 1 is bound to this repository (see `staticSteps`)
  * @returns {number} 0 green, 1 red, 2 usage
  */
@@ -741,7 +756,7 @@ function main(argv, io = {}) {
   const junitPath = parsed.junitPath || path.join(os.tmpdir(), `tc-test-stage-${parsed.stage}-${process.pid}.xml`);
   const turnIo = { root, err: errOut, seam: io.testament };
   if (parsed.stage === 'all') {
-    return localTurn.inTurn('the whole suite', () => runSuite('all (the declared suite)', allArgv(junitPath, parsed.specPath), { root, junitPath, specPath: parsed.specPath, out }), turnIo);
+    return localTurn.inTurn('the whole suite', () => runSuite('all (the declared suite)', allArgv(junitPath, parsed.specPath), { root, junitPath, specPath: parsed.specPath, out }), () => 1, turnIo);
   }
   if (parsed.stage === 'soak') {
     // The nightly/release-only counterpart to `--exclude-soak`: every
@@ -760,7 +775,7 @@ function main(argv, io = {}) {
     const specPath = parsed.specPath === null ? 'stdout' : parsed.specPath;
     const nodeArgv = tierArgv('large', files, junitPath, specPath);
     return localTurn.inTurn('the soak tests', () => runSuite(`stage soak (${files.length} files, no spawn/exec guard, --test-timeout=${LARGE_TIMEOUT_MS})`,
-      nodeArgv, { root, junitPath, specPath, out }), turnIo);
+      nodeArgv, { root, junitPath, specPath, out }), () => 1, turnIo);
   }
   const tier = TIER_OF_STAGE[parsed.stage];
   let files = tiers.loadLedger(path.join(root, 'test', 'tiers.json'))[tier];
@@ -780,7 +795,7 @@ function main(argv, io = {}) {
     out.write(`stage ${parsed.stage} (${tier}${shardLabel}${soakLabel}): REFUSED: the configured selection has no files to run — never report a stage that certified nothing as green\n`);
     return 1;
   }
-  const place = placeTier(tier, { root, out, err: errOut, testament: io.testament });
+  const place = placeTier(tier, { root, out, err: errOut, testament: io.testament, changed: io.changed });
   if (place.verdict !== null) return place.verdict;
   const specPath = parsed.specPath === null ? 'stdout' : parsed.specPath;
   const guard = GUARD_OF_TIER[tier]
@@ -799,7 +814,7 @@ module.exports = {
   STATIC_RING, GUARDED_TIMEOUT_MS, LARGE_TIMEOUT_MS, TIMEOUT_OF_TIER, TIER_OF_STAGE, GUARD_OF_TIER, PRELOAD_OF_TIER, DECLARED_SUITE, STAGES,
   TESTAMENT_RUN_TIMEOUT_MS, POOL_RETRY_WAIT_MS, SOAK_PATTERN,
   allArgv, tierArgv, syntaxCheck, trackedJs, staticSteps, runStatic, runSuite, parseArgs, main,
-  testamentBypassReason, resolveTestamentBin, runTestament, offloadTier, placeTier,
+  testamentBypassReason, resolveTestamentBin, envForAnyRepo, runTestament, offloadTier, placeTier,
   isSoakFile, excludeSoakFiles, soakFiles, shardFiles
 };
 

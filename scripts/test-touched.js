@@ -247,7 +247,8 @@ function report(selection, io) {
  *
  * @param {ReturnType<typeof select>} selection
  * @param {{root: string, out: {write: function(string): any}, ledger: object, junitPath: string,
- *   err?: {write: function(string): any}, testament?: object}} io - `testament` as `test-stage.main` takes it
+ *   err?: {write: function(string): any}, testament?: object, changed?: function(): string|null}} io - `testament` as `test-stage.main`
+ *   takes it; `changed` from `local-turn.watchTree`
  * @returns {number} 0 when every tier ran green, 1 otherwise
  */
 function runSelection(selection, io) {
@@ -265,7 +266,7 @@ function runSelection(selection, io) {
       if (r !== 0) code = 1;
     }
     return code;
-  }, { root: io.root, err: io.err, seam: io.testament });
+  }, () => 1, { root: io.root, err: io.err, seam: io.testament, changed: io.changed });
 }
 
 /**
@@ -303,6 +304,8 @@ function stage2(parsed, seams = {}) {
   const root = seams.root || ROOT;
   const io = seams.io || repoIo(root);
   const ledger = tiers.loadLedger(seams.ledgerPath || path.join(root, 'test', 'tiers.json'));
+  // Before the selection: after a wait, the tests chosen here must still be the ones to run.
+  const changed = parsed.run && localTurn.fileFor(root, seams.testament) ? localTurn.watchTree(root) : undefined;
   const t0 = Date.now();
   const { mergeBase, files } = io.changed(parsed.base);
   const selection = select(files, { root, tests: io.tests(), graphIo: io.graphIo, ring: io.ring });
@@ -313,9 +316,9 @@ function stage2(parsed, seams = {}) {
   const junitPath = parsed.junitPath || path.join(os.tmpdir(), `tc-test-stage-2-${process.pid}`);
   if (!trusted) {
     out.write('stage 2 (touched): running stage 3 whole instead\n');
-    return stage.main(['3', '--junit', `${junitPath}.small.xml`], { stdout: out, stderr: seams.stderr, root, testament: seams.testament });
+    return stage.main(['3', '--junit', `${junitPath}.small.xml`], { stdout: out, stderr: seams.stderr, root, testament: seams.testament, changed });
   }
-  return runSelection(selection, { root, out, err: seams.stderr, ledger, junitPath, testament: seams.testament });
+  return runSelection(selection, { root, out, err: seams.stderr, ledger, junitPath, testament: seams.testament, changed });
 }
 
 /**

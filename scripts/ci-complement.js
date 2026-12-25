@@ -468,7 +468,7 @@ function runTests(patterns, junitPath) {
     '--test-reporter=junit',
     `--test-reporter-destination=${junitPath}`,
     ...files
-  ], { cwd: ROOT, stdio: 'ignore' }));
+  ], { cwd: ROOT, stdio: 'ignore' }), (why) => ({ error: new Error(why) }));
   // A red test is the report's to say, so the exit code is not read. Not starting, or being killed, is.
   if (r.error) return `the test run could not start: ${r.error.message}`;
   if (r.signal) return `the test run was killed by ${r.signal}`;
