@@ -8348,7 +8348,8 @@ p.v6-history-secret {
 .tc-help-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tc-help-head h2 { margin: 0; font-size: 18px; }
 .tc-help-head .btn { min-width: 44px; min-height: 44px; }
-.tc-help-drawer > .form-input { flex-shrink: 0; margin: 8px 0; }
+.tc-help-view { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.tc-help-view > .form-input { flex-shrink: 0; margin: 8px 0; }
 .tc-help-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .tc-help-body h3, .tc-help-body h4, .tc-help-body h5 { margin: 14px 0 4px; }
 .tc-help-body h3 { font-size: 17px; }
@@ -8384,6 +8385,9 @@ p.v6-history-secret {
 .tc-help-pick .btn { margin-top: 8px; }
 .tc-help-note { margin: 4px 0; font-size: 12px; color: var(--text-muted); }
 .tc-help-error { color: var(--danger); }
+/* In the workspace's Help tab the panel scrolls, not the results. */
+#v6HelpTab .tc-help-view { max-width: 760px; }
+#v6HelpTab .tc-help-body { overflow-y: visible; }
 .tc-help-foot { flex-shrink: 0; border-top: 1px solid var(--elevated-bg); padding-top: 4px; }
 .tc-help-switch {
   display: flex;

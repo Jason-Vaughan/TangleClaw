@@ -1,6 +1,7 @@
 /*
- * In-app help for the dashboard (#3486): the `?` Help drawer, the `?` beside
- * each setting, "Show me", and the screen-share privacy mask.
+ * In-app help for the dashboard (#3486): the `?` Help drawer and the
+ * workspace's Help tab, the `?` beside each setting, "Show me", and the
+ * screen-share privacy mask.
  *
  * Reads only. Everything here is a GET against `/api/v6/help/*` (#3485), or
  * against the older `/api/v6/kb/search` when a server does not have those
@@ -774,7 +775,7 @@
    * @param {function} env.fetch
    * @param {object} env.page - See {@link createSpotlight}
    * @param {{getItem: function, setItem: function}|null} env.storage
-   * @returns {{spotlight: object, privacy: object, open: function, close: function}}
+   * @returns {{spotlight: object, privacy: object, open: function, close: function, mountTab: function}}
    */
   function mountHelp(env) {
     const doc = env.document;
@@ -784,8 +785,6 @@
       reducedMotion: () => Boolean(win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches) });
     let drawer = null;
     let returnFocus = null;
-    let turn = 0;
-    let typing = null;
     let pop = null;
 
     /** Give the elements {@link ANCHOR_BY_ID} names their anchors. */
@@ -796,8 +795,113 @@
       });
     }
 
-    /** @param {string} sel @returns {object} */
-    const $ = (sel) => drawer.querySelector(sel);
+    const views = [];
+
+    /**
+     * A search box, what it finds, and the privacy switch: the same view in
+     * the drawer and in the workspace's Help tab.
+     * @param {string} prefix - Keeps the ids of the two apart
+     * @param {function(): void} before - Called before a control is shown
+     * @returns {{el: object, search: object, home: function, topic: function, say: function, stop: function}}
+     */
+    function createView(prefix, before) {
+      const el = doc.createElement('div');
+      el.className = 'tc-help-view';
+      el.innerHTML = `<input type="search" class="form-input" id="${prefix}Search" placeholder="Search the help…" aria-label="Search the help" maxlength="160" autocomplete="off">
+        <div data-help-said></div>
+        <div class="tc-help-body" id="${prefix}Body" aria-live="polite"></div>
+        <div class="tc-help-foot">
+          <button type="button" class="tc-help-switch" role="switch" id="${prefix}Privacy" data-help-privacy aria-checked="${privacy.on()}" aria-describedby="${prefix}PrivacyNote"><span>Hide private details for screen sharing</span><span class="toggle-switch" aria-hidden="true"></span></button>
+          <p class="tc-help-note" id="${prefix}PrivacyNote">Covers folder paths, account and machine names, email addresses and tailnet addresses on this page. It does not cover terminals, pictures or the browser's address bar.</p>
+        </div>`;
+      const find = (sel) => el.querySelector(sel);
+      const search = find('input');
+      const body = find('.tc-help-body');
+      let turn = 0;
+      let typing = null;
+
+      /** @param {string} html @param {number} mine Draw the body, unless something newer was asked for. @returns {boolean} */
+      const draw = (html, mine) => {
+        if (mine !== turn) return false;
+        body.innerHTML = html;
+        body.scrollTop = 0;
+        return true;
+      };
+
+      /** Draw the results for what is typed, or the topic list when nothing is. */
+      async function home() {
+        const mine = ++turn;
+        const query = search.value.trim();
+        const answer = query ? await searchHelp(env.fetch, query) : await readHelp(env.fetch, '/api/v6/help/topics');
+        draw(query ? resultsMarkup(answer, query) : topicsMarkup(answer), mine);
+      }
+
+      /**
+       * Draw one topic, at a section if one is named.
+       * @param {string} slug
+       * @param {string} [anchor]
+       */
+      async function topic(slug, anchor) {
+        const mine = ++turn;
+        const answer = await readHelp(env.fetch, `/api/v6/help/topic/${encodeURIComponent(slug)}`);
+        if (!draw(topicMarkup(answer), mine)) return;
+        const section = Array.from(el.querySelectorAll('[data-help-section]')).find((s) => s.getAttribute('data-help-section') === anchor);
+        const to = section || find('h3') || find('[data-help-back]');
+        if (section) section.scrollIntoView({ block: 'start' });
+        if (to) to.focus({ preventScroll: true });
+      }
+
+      /**
+       * Show a control, asking which project first when that is not clear.
+       * @param {string} target
+       * @param {object} button - The "Show me" that was pressed
+       * @param {string} [project]
+       */
+      function showControl(target, button, project) {
+        const p = spotlight.plan(target, { project });
+        if (p.ok) {
+          before();
+          spotlight.show(target, { project }).then((r) => { if (!r.ok) { open(); drawerView.say(r.message); } });
+          return;
+        }
+        const old = find('.tc-help-pick');
+        if (old) old.remove();
+        const box = doc.createElement('div');
+        box.className = 'tc-help-pick';
+        const many = p.reason === 'project-needed' && p.projects.length > 0;
+        box.innerHTML = `<p role="alert">${esc(p.message)}</p>${many ? `<select class="form-select" aria-label="Project">${p.projects.map((n) => `<option>${esc(n)}</option>`).join('')}</select>
+          <button type="button" class="btn btn-compact" data-help-show="${esc(target)}" data-help-picked>Show me there</button>` : ''}`;
+        button.insertAdjacentElement('afterend', box);
+        if (many) box.querySelector('select').focus();
+      }
+
+      /** @param {string} message Say why something could not be done; an empty one takes it back. */
+      const say = (message) => { find('[data-help-said]').innerHTML = message ? `<p class="tc-help-error" role="alert">${esc(message)}</p>` : ''; };
+
+      /** Drop any answer still on its way. */
+      const stop = () => { turn++; clearTimeout(typing); };
+
+      el.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.hasAttribute('data-help-back')) { home(); search.focus(); }
+        else if (b.hasAttribute('data-help-topic')) topic(b.getAttribute('data-help-topic'), b.getAttribute('data-help-anchor'));
+        else if (b.hasAttribute('data-help-show')) {
+          const picked = b.hasAttribute('data-help-picked') ? b.parentElement.querySelector('select').value : undefined;
+          showControl(b.getAttribute('data-help-show'), picked === undefined ? b : b.parentElement.previousElementSibling, picked);
+        } else if (b.hasAttribute('data-help-privacy')) { privacy.set(!privacy.on()); drawPrivacy(); }
+      });
+      search.addEventListener('input', () => {
+        clearTimeout(typing);
+        typing = setTimeout(home, 200);
+      });
+      const view = { el, search, home, topic, say, stop };
+      views.push(view);
+      return view;
+    }
+
+    let drawerView = null;
+    let tabView = null;
 
     /** Build the drawer the first time it is opened. */
     function build() {
@@ -805,100 +909,33 @@
       drawer.id = 'helpDrawer';
       drawer.className = 'modal-backdrop tc-help-backdrop';
       drawer.innerHTML = `<div class="tc-help-drawer" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
-        <div class="tc-help-head"><h2 id="helpTitle">Help</h2><button type="button" class="btn btn-compact" data-help-close aria-label="Close help">✕</button></div>
-        <input type="search" class="form-input" id="helpSearch" placeholder="Search the help…" aria-label="Search the help" maxlength="160" autocomplete="off">
-        <div class="tc-help-body" id="helpBody" aria-live="polite"></div>
-        <div class="tc-help-foot">
-          <button type="button" class="tc-help-switch" role="switch" id="helpPrivacy" aria-checked="false" aria-describedby="helpPrivacyNote"><span>Hide private details for screen sharing</span><span class="toggle-switch" aria-hidden="true"></span></button>
-          <p class="tc-help-note" id="helpPrivacyNote">Covers folder paths, account and machine names, email addresses and tailnet addresses on this page. It does not cover terminals, pictures or the browser's address bar.</p>
-        </div></div>`;
+        <div class="tc-help-head"><h2 id="helpTitle">Help</h2><button type="button" class="btn btn-compact" data-help-close aria-label="Close help">✕</button></div></div>`;
+      drawerView = createView('help', () => close(false));
+      drawer.querySelector('.tc-help-drawer').appendChild(drawerView.el);
       doc.body.appendChild(drawer);
-      drawer.addEventListener('click', onDrawerClick);
-      $('#helpSearch').addEventListener('input', () => {
-        clearTimeout(typing);
-        typing = setTimeout(home, 200);
-      });
-    }
-
-    /** @param {string} html @param {number} mine Draw the body, unless something newer was asked for. @returns {boolean} */
-    const draw = (html, mine) => {
-      if (mine !== turn) return false;
-      $('#helpBody').innerHTML = html;
-      $('#helpBody').scrollTop = 0;
-      return true;
-    };
-
-    /** Draw the results for what is typed, or the topic list when nothing is. */
-    async function home() {
-      const mine = ++turn;
-      const query = $('#helpSearch').value.trim();
-      const answer = query ? await searchHelp(env.fetch, query) : await readHelp(env.fetch, '/api/v6/help/topics');
-      draw(query ? resultsMarkup(answer, query) : topicsMarkup(answer), mine);
+      drawer.addEventListener('click', (e) => { if (e.target === drawer || e.target.closest('[data-help-close]')) close(true); });
     }
 
     /**
-     * Draw one topic, at a section if one is named.
-     * @param {string} slug
-     * @param {string} [anchor]
+     * Put the Help view in the workspace's Help tab. The shell redraws its
+     * panel when the route changes, so the one view is moved back in and keeps
+     * what was typed and found.
+     * @param {object} place - The tab's empty holder
      */
-    async function topic(slug, anchor) {
-      const mine = ++turn;
-      const answer = await readHelp(env.fetch, `/api/v6/help/topic/${encodeURIComponent(slug)}`);
-      if (!draw(topicMarkup(answer), mine)) return;
-      const section = Array.from(drawer.querySelectorAll('[data-help-section]')).find((s) => s.getAttribute('data-help-section') === anchor);
-      const to = section || $('h3') || $('[data-help-back]');
-      if (section) section.scrollIntoView({ block: 'start' });
-      if (to) to.focus({ preventScroll: true });
-    }
-
-    /**
-     * Show a control, asking which project first when that is not clear.
-     * @param {string} target
-     * @param {object} button - The "Show me" that was pressed
-     * @param {string} [project]
-     */
-    function showFromDrawer(target, button, project) {
-      const p = spotlight.plan(target, { project });
-      if (p.ok) {
-        close(false);
-        spotlight.show(target, { project }).then((r) => { if (!r.ok) tell(r.message); });
-        return;
+    function mountTab(place) {
+      const first = !tabView;
+      if (first) tabView = createView('helpTab', () => {});
+      if (tabView.el.parentElement !== place) {
+        place.innerHTML = '';
+        place.appendChild(tabView.el);
       }
-      const old = drawer.querySelector('.tc-help-pick');
-      if (old) old.remove();
-      const box = doc.createElement('div');
-      box.className = 'tc-help-pick';
-      const many = p.reason === 'project-needed' && p.projects.length > 0;
-      box.innerHTML = `<p role="alert">${esc(p.message)}</p>${many ? `<select class="form-select" aria-label="Project">${p.projects.map((n) => `<option>${esc(n)}</option>`).join('')}</select>
-        <button type="button" class="btn btn-compact" data-help-show="${esc(target)}" data-help-picked>Show me there</button>` : ''}`;
-      button.insertAdjacentElement('afterend', box);
-      if (many) box.querySelector('select').focus();
+      if (first) tabView.home();
     }
 
-    /** @param {string} message Say why nothing could be shown. */
-    function tell(message) {
-      open();
-      $('#helpSearch').insertAdjacentHTML('afterend', `<p class="tc-help-error" role="alert" data-help-said>${esc(message)}</p>`);
-    }
-
-    /** @param {Event} e */
-    function onDrawerClick(e) {
-      if (e.target === drawer) { close(true); return; }
-      const b = e.target.closest('button');
-      if (!b) return;
-      if (b.hasAttribute('data-help-close')) close(true);
-      else if (b.hasAttribute('data-help-back')) { home(); $('#helpSearch').focus(); }
-      else if (b.hasAttribute('data-help-topic')) topic(b.getAttribute('data-help-topic'), b.getAttribute('data-help-anchor'));
-      else if (b.hasAttribute('data-help-show')) {
-        const picked = b.hasAttribute('data-help-picked') ? b.parentElement.querySelector('select').value : undefined;
-        showFromDrawer(b.getAttribute('data-help-show'), picked === undefined ? b : b.parentElement.previousElementSibling, picked);
-      } else if (b.id === 'helpPrivacy') { privacy.set(!privacy.on()); drawPrivacy(); }
-    }
-
-    /** Show the mask's state on its switch and on the `?` button. */
+    /** Show the mask's state on every switch and on the `?` button. */
     function drawPrivacy() {
       const on = privacy.on();
-      if (drawer) $('#helpPrivacy').setAttribute('aria-checked', String(on));
+      views.forEach((v) => v.el.querySelector('[data-help-privacy]').setAttribute('aria-checked', String(on)));
       const button = doc.getElementById('helpBtn');
       if (!button) return;
       button.classList.toggle('is-private', on);
@@ -912,20 +949,18 @@
     function open(citation) {
       if (!drawer) build();
       spotlight.end();
-      drawer.querySelectorAll('[data-help-said]').forEach((n) => n.remove());
+      drawerView.say('');
       if (!drawer.classList.contains('open')) returnFocus = doc.activeElement;
       closePop(false);
       drawer.classList.add('open');
-      drawPrivacy();
       const [slug, anchor] = String(citation || '').split('#');
-      if (slug) { topic(slug, anchor); $('[data-help-close]').focus(); } else { home(); $('#helpSearch').select(); }
+      if (slug) { drawerView.topic(slug, anchor); drawer.querySelector('[data-help-close]').focus(); } else { drawerView.home(); drawerView.search.select(); }
     }
 
     /** @param {boolean} giveBack Close the drawer; whether focus returns to where it was. */
     function close(giveBack) {
       if (!drawer) return;
-      turn++;
-      clearTimeout(typing);
+      drawerView.stop();
       drawer.classList.remove('open');
       if (giveBack && returnFocus && returnFocus.isConnected) returnFocus.focus();
     }
@@ -1040,7 +1075,7 @@
     });
     privacy.restore();
     drawPrivacy();
-    return { spotlight, privacy, open, close };
+    return { spotlight, privacy, open, close, mountTab };
   }
 
   /**
@@ -1077,5 +1112,6 @@
     const help = mountHelp({ document: global.document, window: global, fetch: (url, init) => global.fetch(url, init), page: dashboardPage(), storage: pageStorage() });
     global.tcUiSpotlight = help.spotlight.show;
     global.tcOpenHelp = help.open;
+    global.tcMountHelpTab = help.mountTab;
   }
 })(typeof window !== 'undefined' ? window : globalThis);

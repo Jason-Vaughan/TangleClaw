@@ -1,7 +1,8 @@
 # In-app help
 
 The **?** button at the top of the dashboard opens Help. On a phone in Fleet
-View it is in the `⋮` menu. Help reads; it never changes a setting, and never
+View it is in the `⋮` menu. Fleet View also has the same Help as the last
+workspace tab. Help reads; it never changes a setting, and never
 starts or stops a session.
 
 ## Search

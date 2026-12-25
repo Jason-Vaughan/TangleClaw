@@ -358,6 +358,26 @@ describe('#3486 the Help drawer', () => {
   });
 });
 
+describe('#3486 the workspace Help tab', () => {
+  it('is the same Help, keeps what was typed when the shell draws its panel again, and follows the switch', async () => {
+    const p = page({ answer: (url) => (url === '/api/v6/help/topics' ? { body: { topics: [{ slug: 'a', title: 'A', summary: '' }] } } : null) });
+    const holder = () => { const d = new Node(p.doc, 'div'); d.textContent = 'Help did not load.'; return p.doc.body.appendChild(d); };
+    const one = holder(); p.ui.mountTab(one); await p.settle();
+    assert.ok(one.querySelector('[data-help-topic]'));
+    assert.doesNotMatch(one.textContent, /did not load/);
+    p.$('#helpTabSearch').value = 'half a wo';
+    p.ui.mountTab(one);
+    const two = holder(); one.remove(); p.ui.mountTab(two); await p.settle();
+    assert.equal(two.querySelector('input').value, 'half a wo');
+    assert.equal(p.asked.length, 1, 'and is not read again');
+    p.ui.open();
+    p.$('#helpPrivacy').click();
+    assert.deepEqual(p.doc.querySelectorAll('[data-help-privacy]').map((b) => b.getAttribute('aria-checked')), ['true', 'true']);
+    const ids = p.doc.documentElement.all.map((n) => n.id).filter(Boolean);
+    assert.equal(new Set(ids).size, ids.length, 'no id is used twice');
+  });
+});
+
 describe('#3486 Show me', () => {
   it('knows its targets and refuses anything else', () => {
     const { plan } = page().ui.spotlight;
