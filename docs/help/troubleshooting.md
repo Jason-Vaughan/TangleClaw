@@ -4,15 +4,15 @@ The refusals and stalls an operator meets most, and what each one means.
 
 ## Password prompts and refusals
 
-A destructive action asks for the delete password; a `403 LOGIN_GATE_REQUIRED` means the install is open and the action grants authority, so it needs a signed-in operator; a `409 GATE_FALLBACK` means TangleClaw's login has stood down behind Caddy's. Turn the login on, sign in, and send the request again. Nothing was changed.
+A destructive action asks for the delete password, when one is set. A `403 LOGIN_GATE_REQUIRED` means the install is open and the action grants authority, so it needs a signed-in operator: turn the login on, sign in, and send the request again. A `409 GATE_FALLBACK` means TangleClaw's login has stood down behind Caddy's password: fix the login, then run `node scripts/gate-fallback.js --undo` at a terminal on the machine. In both cases nothing was changed.
 
 ## Port conflicts
 
-Every port goes through PortHub. A `409 PORT_CONFLICT` names the project that holds the port; a `409 PORT_IN_USE` names a process listening without a lease. Pick another port in the same range, or add `adoptListener` when the listener is your own. The port scanner (`portScannerEnabled`) is what finds unleased listeners.
+Every port goes through PortHub. A `409 PORT_CONFLICT` names the project that holds the port; a `409 PORT_IN_USE` names a process listening without a lease. Pick another port in the same range, or add `adoptListener` when the listener is your own. TangleClaw asks the machine about the port at each request, so this works with the port scanner off; the scanner (`portScannerEnabled`) keeps the list of unleased listeners that `GET /api/ports` returns.
 
 ## Folder trust dialogs
 
-An engine that asks whether to trust the project folder blocks the launch until answered. A project with `acceptFolderTrust` on lets TangleClaw answer, using the engine profile's declared keys, only after the dialog is positively observed in the pane. Otherwise the launch waits in the Recovery panel for the operator.
+An engine that asks whether to trust the project folder blocks the launch until answered. With `acceptFolderTrust` on, TangleClaw records the folder as trusted in the engine's own file before the launch, where it can, and answers the dialog with the engine profile's declared keys if it is positively observed in the pane all the same. With it off, the launch waits until someone answers the dialog in the session's terminal.
 
 ## A session that will not wake
 
