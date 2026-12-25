@@ -82,6 +82,22 @@ body.tanglelens-active > :not(#tanglelensStage) {
   background: #182131;
 }
 
+/* A row the presenter can pick is a button. Undo the browser's button look so
+ * it matches the audience's plain row. */
+button.tanglelens-bar,
+button.tanglelens-node {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+button.tanglelens-bar {
+  border: 0;
+  background: none;
+}
+
 .tanglelens-bar-track {
   display: block;
   height: 18px;
@@ -98,6 +114,32 @@ body.tanglelens-active > :not(#tanglelensStage) {
 .tanglelens-node.is-spotlight {
   outline: 3px solid #ffc857;
   background: #2a2416;
+}
+
+/* Focus takes the outline, so a spotlighted row keeps its amber ring as a shadow. */
+button.tanglelens-bar:focus-visible,
+button.tanglelens-node:focus-visible {
+  outline: 3px solid #f4f7fb;
+  outline-offset: 3px;
+}
+
+button.tanglelens-bar.is-spotlight:focus-visible,
+button.tanglelens-node.is-spotlight:focus-visible {
+  box-shadow: 0 0 0 3px #ffc857;
+}
+
+/* The picked row, before and after Spotlight lights it (#3893). Its outline is
+ * taken by focus and by the spotlight, and forced colours drop the amber, so the
+ * tick carries it. The second content keeps the tick from being read out. */
+button.tanglelens-bar[aria-pressed="true"] .tanglelens-bar-label,
+button.tanglelens-node[aria-pressed="true"] .tanglelens-bar-label {
+  color: #ffc857;
+}
+
+button.tanglelens-bar[aria-pressed="true"] .tanglelens-bar-label::before,
+button.tanglelens-node[aria-pressed="true"] .tanglelens-bar-label::before {
+  content: "✓\00a0";
+  content: "✓\00a0" / "";
 }
 
 .tanglelens-answer-card {
@@ -154,7 +196,8 @@ body.tanglelens-active > :not(#tanglelensStage) {
 }
 
 .tanglelens-deck-bar button,
-.tanglelens-thumb {
+.tanglelens-thumb,
+.tanglelens-presenter-qa button {
   border: 1px solid #3d4b63;
   background: #243044;
   color: #f4f7fb;
@@ -162,7 +205,8 @@ body.tanglelens-active > :not(#tanglelensStage) {
   cursor: pointer;
 }
 
-.tanglelens-thumb.is-active {
+.tanglelens-thumb.is-active,
+.tanglelens-presenter-qa [aria-pressed="true"] {
   border-color: #ffc857;
   color: #ffc857;
 }
@@ -181,7 +225,8 @@ body.tanglelens-active > :not(#tanglelensStage) {
 }
 
 .tanglelens-preview-label,
-.tanglelens-private-label {
+.tanglelens-private-label,
+.tanglelens-presenter-qa h2 {
   margin: 0 0 8px;
   font-size: 13px;
   letter-spacing: 0.06em;
@@ -207,6 +252,146 @@ body.tanglelens-active > :not(#tanglelensStage) {
   color: #f4f7fb;
   background: #100e0c;
   border: 1px solid #6a5330;
+}
+
+/* "Live audience questions", under the two panels above (#4042). Its script
+ * names the parts with data attributes, not classes, so these rules do too. */
+.tanglelens-presenter-qa {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 16px;
+  justify-items: start;
+  margin: 0 16px 16px;
+  padding: 16px;
+  background: #10141c;
+  border: 1px solid #2a3344;
+  overflow-wrap: anywhere;
+}
+
+.tanglelens-presenter-qa > h2,
+.tanglelens-presenter-qa > p,
+.tanglelens-presenter-qa > [data-qa-qr] {
+  grid-column: 1 / -1;
+}
+
+.tanglelens-presenter-qa > h2 {
+  margin: 0;
+  font-weight: 400;
+}
+
+/* Holds its line while it is empty, so a message does not move the cards. */
+.tanglelens-presenter-qa > [data-qa-status] {
+  min-height: 1.45em;
+}
+
+/* The script empties and hides these buttons while there is nothing to retry. */
+.tanglelens-presenter-qa > button[aria-hidden="true"] {
+  display: none;
+}
+
+.tanglelens-presenter-qa > [data-qa-qr] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tanglelens-presenter-qa > [data-qa-group] {
+  justify-self: stretch;
+  padding-top: 12px;
+  border-top: 1px solid #2a3344;
+}
+
+/* The first group starts a row, also right after the retry buttons. */
+.tanglelens-presenter-qa > [data-qa-group="drafting"] {
+  grid-column-start: 1;
+}
+
+.tanglelens-presenter-qa h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #9eb0c8;
+}
+
+.tanglelens-presenter-qa article {
+  padding: 12px 14px;
+  border: 1px solid #314158;
+  background: #182131;
+}
+
+.tanglelens-presenter-qa article + article {
+  margin-top: 12px;
+}
+
+.tanglelens-presenter-qa article > * + * {
+  margin-top: 8px;
+}
+
+.tanglelens-presenter-qa [data-qa-name],
+.tanglelens-presenter-qa [data-qa-chart] {
+  font-size: 13px;
+  color: #9eb0c8;
+}
+
+.tanglelens-presenter-qa [data-qa-question] {
+  font-weight: 700;
+}
+
+.tanglelens-presenter-qa [data-qa-draft] {
+  color: #c5d2e4;
+}
+
+.tanglelens-presenter-qa [data-qa-epistemic] {
+  width: fit-content;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: #243044;
+}
+
+.tanglelens-presenter-qa [data-qa-citation] {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 13px;
+  color: #d6ecff;
+  border: 1px solid #314158;
+}
+
+.tanglelens-presenter-qa [data-qa-citation],
+.tanglelens-presenter-qa article > button {
+  margin-right: 8px;
+}
+
+/* No text box stands between the citations and this card's one button. */
+.tanglelens-presenter-qa [data-qa-kind="projected"] > button {
+  display: block;
+}
+
+.tanglelens-presenter-qa input,
+.tanglelens-presenter-qa textarea {
+  padding: 8px;
+  font: inherit;
+  color: #f4f7fb;
+  background: #0c121b;
+  border: 1px solid #3d4b63;
+}
+
+.tanglelens-presenter-qa input {
+  width: 100%;
+  padding: 4px 8px;
+}
+
+.tanglelens-presenter-qa textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+}
+
+/* The note stays on this deck, so it looks like the private panel's own box. */
+.tanglelens-presenter-qa [data-qa-note] {
+  background: #100e0c;
+  border-color: #6a5330;
 }
 
 .tanglelens-stage-slot {
@@ -291,6 +476,13 @@ body.tanglelens-active > :not(#tanglelensStage) {
   width: min(52vh, 420px);
 }
 
+/* That size follows the window. The presenter's preview is lower than its
+ * window, so there the code also has to fit the space left in its box. */
+.tanglelens-deck .tanglelens-stage-slot .tanglelens-qr.is-bumper .tanglelens-qr-svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+
 .tanglelens-qa-card {
   position: absolute;
   left: 24px;
@@ -332,4 +524,62 @@ body.tanglelens-active > :not(#tanglelensStage) {
 
 @media (prefers-reduced-motion: reduce) {
   .tanglelens-qa-card { animation: none; }
+}
+
+/* Four question groups side by side need more room than this. */
+@media (max-width: 1100px) {
+  .tanglelens-presenter-qa {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The presenter's two columns need more room than this (#3900): the preview
+ * shrank and its content covered the private notes. Stack them, preview first.
+ * Every rule here starts at the deck, so none can match in the audience window. */
+@media (max-width: 760px) {
+  .tanglelens-deck-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tanglelens-deck .tanglelens-presenter-qa {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* As tall as its content. Held to 16:9 or 100vh, a long scene would run out
+   * of the canvas and over the private panel below it. */
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-canvas {
+    aspect-ratio: auto;
+    min-height: 0;
+    max-height: none;
+    gap: 10px;
+    padding: 16px 18px;
+    overflow-wrap: anywhere;
+  }
+
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-canvas .tanglelens-headline {
+    min-width: 0;
+    font-size: clamp(20px, 6vw, 28px);
+  }
+
+  /* The label sits above its bar, closer to it than to the bar before. */
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-canvas .tanglelens-bar,
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-canvas .tanglelens-node {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  /* The full-size QR covers the preview, so it has to fit the preview. */
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-qr.is-bumper {
+    gap: 10px;
+    padding: 16px;
+    overflow: hidden;
+  }
+
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-qr.is-bumper .tanglelens-qr-caption {
+    font-size: 18px;
+  }
+
+  .tanglelens-deck .tanglelens-stage-slot .tanglelens-qr.is-bumper .tanglelens-qr-svg {
+    width: min(100%, 160px);
+  }
 }

@@ -11,6 +11,8 @@ const engines = require('../lib/engines');
 const sessions = require('../lib/sessions');
 const tmux = require('../lib/tmux');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('projects — session liveness through real tmux', () => {
   let tmpDir;
   let projectsDir;
@@ -485,23 +487,27 @@ describe('projects — session liveness through real tmux', () => {
 
   describe('launchSession path health (#2401)', () => {
     // Real launchSession(), through every gate (archived/stopped/existing-
-    // session/engine-resolution/stranded-wraps/handoff-preflight/baseline/
-    // real tmux) with nothing mocked except engine *availability* -- the one
-    // gate that would otherwise depend on a real engine binary being on this
-    // machine's PATH, the same stub this file already uses at "resolves
-    // engine availability without taking the blocking path" above. Unlike
+    // session/engine-resolution/stranded-wraps/handoff-preflight/baseline)
+    // with nothing mocked except engine *availability* -- the one gate that
+    // would otherwise depend on a real engine binary being on this machine's
+    // PATH, the same stub this file already uses at "resolves engine
+    // availability without taking the blocking path" above -- and the tmux
+    // session, which would run that engine for real. Unlike
     // unarchiveProject, this is a WARNING, not a refusal (see the comment in
     // lib/sessions.js): ~30 test files across this codebase launch sessions
     // against fixtures that never touch the real filesystem at all, so a
     // blocking check here would have refused the overwhelming majority of
     // them -- confirmed empirically before settling on this design.
     function withEngineAvailable(fn) {
-      const real = engines.detectEngine;
+      const realDetect = engines.detectEngine;
+      const realCreate = tmux.createSession;
       engines.detectEngine = () => ({ available: true });
+      tmux.createSession = () => true;
       try {
         return fn();
       } finally {
-        engines.detectEngine = real;
+        engines.detectEngine = realDetect;
+        tmux.createSession = realCreate;
       }
     }
 

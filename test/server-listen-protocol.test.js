@@ -72,6 +72,24 @@ describe('startup protocol reporting (#616)', () => {
     });
   });
 
+  describe('how long an idle connection stays open (#4041)', () => {
+    const CADDY_REUSES_IDLE_FOR_MS = 120_000; // Caddy's own default, `keepalive` in its reverse_proxy transport
+
+    it('is longer than Caddy reuses one', () => {
+      const server = createServer();
+      assert.equal(server.keepAliveTimeout, 300_000);
+      assert.ok(server.keepAliveTimeout > CADDY_REUSES_IDLE_FOR_MS);
+    });
+
+    it('leaves the limits for a client that never finishes its request as Node sets them', () => {
+      const server = createServer();
+      const plain = http.createServer();
+      assert.equal(server.headersTimeout, plain.headersTimeout);
+      assert.equal(server.requestTimeout, plain.requestTimeout);
+      assert.ok(server.headersTimeout > 0 && server.headersTimeout <= 60_000, 'unfinished headers are cut off within a minute');
+    });
+  });
+
   // The behavioral tests above pin the predicate; they cannot see whether the
   // banner still USES it. The original defect was precisely a correct fallback
   // paired with a banner that read config instead — so re-deriving the scheme

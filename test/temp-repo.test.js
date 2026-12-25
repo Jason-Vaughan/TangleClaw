@@ -109,6 +109,111 @@ describe('test/_temp-repo — initRepo isolates the suite from the machine\'s gi
   });
 });
 
+describe('test/_temp-repo — loading it takes the machine\'s git settings away from the suite (#3929)', () => {
+  let scratch;
+  let hookMarker;
+  let signing;
+  let hooks;
+  let both;
+
+  before(() => {
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-temp-repo-host-'));
+    hookMarker = path.join(scratch, 'hook-ran');
+    const hookDir = path.join(scratch, 'hooks');
+    fs.mkdirSync(hookDir);
+    fs.writeFileSync(path.join(hookDir, 'pre-commit'), `#!/bin/sh\n: > '${hookMarker}'\nexit 1\n`, { mode: 0o755 });
+    // `false` stands for a signing key that nobody is there to unlock.
+    const signs = '[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = /usr/bin/false\n';
+    const runsHook = `[core]\n\thooksPath = ${hookDir}\n`;
+    signing = machineSettings('signing', signs);
+    hooks = machineSettings('hooks', runsHook);
+    both = machineSettings('both', signs + runsHook);
+  });
+
+  after(() => {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+
+  /**
+   * Write a global git config such as a developer machine may have.
+   *
+   * @param {string} name - What the settings do, for the file name
+   * @param {string} text - The file's contents
+   * @returns {string} Its path, for GIT_CONFIG_GLOBAL
+   */
+  function machineSettings(name, text) {
+    const file = path.join(scratch, `${name}.gitconfig`);
+    fs.writeFileSync(file, text);
+    return file;
+  }
+
+  /**
+   * Run git in `dir`, naming the author on the command line as the suite does.
+   *
+   * @param {string} dir - Where to run it
+   * @param {object} env - Environment for git
+   * @param {...string} args - Its arguments
+   * @returns {string} What it printed
+   */
+  function git(dir, env, ...args) {
+    return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@x', ...args],
+      { cwd: dir, env, encoding: 'utf8', stdio: 'pipe' });
+  }
+
+  it('points git at a private file that takes `--global` writes, and turns the system settings off', () => {
+    assert.equal(process.env.GIT_CONFIG_NOSYSTEM, '1');
+    const file = process.env.GIT_CONFIG_GLOBAL;
+    // In the temp folder, so it is never the machine's own ~/.gitconfig.
+    assert.match(path.relative(os.tmpdir(), String(file)), /^tc-temp-repo-gitconfig-[^/\\]+[/\\]gitconfig$/);
+    assert.ok(fs.statSync(file).isFile());
+    // TangleClaw's server makes such a write when it starts, and on /dev/null
+    // it would fail, which is why this is a real file. The throwaway HOME is
+    // for a git older than 2.32: it ignores the variable and writes there.
+    git(scratch, { ...process.env, HOME: scratch }, 'config', '--global', 'tangleclaw.probe', 'written');
+    assert.match(fs.readFileSync(file, 'utf8'), /probe = written/);
+  });
+
+  it('control: on a machine that signs everything, a commit and a tag fail when signing does', (t) => {
+    if (process.platform === 'win32') return t.skip('the settings name a POSIX program');
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: signing };
+    const dir = initRepo(fs.mkdtempSync(path.join(scratch, 'signing-')), [], { env });
+    assert.throws(() => git(dir, env, 'commit', '--allow-empty', '-m', 'x'), /gpg|sign/);
+    git(dir, env, '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'x');
+    assert.throws(() => git(dir, env, 'tag', '-a', 'v1', '-m', 'x'), /gpg|sign/);
+  });
+
+  it('control: on a machine with a global hooks folder, its failing hook runs and stops the commit', (t) => {
+    if (process.platform === 'win32') return t.skip('the hook is a POSIX script');
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: hooks };
+    const dir = initRepo(fs.mkdtempSync(path.join(scratch, 'hooks-')), [], { env });
+    assert.throws(() => git(dir, env, 'commit', '--allow-empty', '-m', 'x'));
+    assert.ok(fs.existsSync(hookMarker), 'the commit failed, but not because of the hook');
+    fs.rmSync(hookMarker);
+  });
+
+  it('a test file that loads the helper on such a machine can commit and tag, and the hook never runs', (t) => {
+    if (process.platform === 'win32') return t.skip('the settings name POSIX programs');
+    // Load the helper afresh with those settings inherited, as a test file
+    // there would. It leaves a sandbox behind that is as good as the first.
+    process.env.GIT_CONFIG_GLOBAL = both;
+    delete require.cache[require.resolve('./_temp-repo')];
+    const fresh = require('./_temp-repo');
+    const dir = fresh.initRepo(fs.mkdtempSync(path.join(scratch, 'isolated-')));
+    git(dir, process.env, 'commit', '--allow-empty', '-m', 'x');
+    git(dir, process.env, 'tag', '-a', 'v1', '-m', 'x');
+    assert.equal(git(dir, process.env, 'tag').trim(), 'v1');
+    assert.equal(fs.existsSync(hookMarker), false, 'the machine\'s hook ran');
+  });
+
+  it('removes its folder from the temp directory when the process ends', () => {
+    const file = execFileSync(process.execPath, ['-e',
+      'require(process.argv[1]); process.stdout.write(process.env.GIT_CONFIG_GLOBAL)',
+      require.resolve('./_temp-repo')], { encoding: 'utf8' });
+    assert.notEqual(file, process.env.GIT_CONFIG_GLOBAL, 'the child has no folder of its own, so the check below proves nothing');
+    assert.equal(fs.existsSync(path.dirname(file)), false, `${path.dirname(file)} is still there`);
+  });
+});
+
 describe('test/ — every `git init` and `git clone` goes through the helper (the #831 family guard)', () => {
   const TEST_DIR = __dirname;
 

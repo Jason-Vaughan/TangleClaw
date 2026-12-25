@@ -26,6 +26,8 @@ const lockfile = require('../lib/handoff-lockfile');
 const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('launch recovery gate (Train 21, #1587)', () => {
   let tmpDir;
   let projectsDir;

@@ -27,6 +27,8 @@ const launchSequence = require('../lib/launch-sequence');
 const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('launch sequence attestation (Train 21, Chunk 02)', () => {
   let tmpDir;
   let projectsDir;
@@ -41,10 +43,16 @@ describe('launch sequence attestation (Train 21, Chunk 02)', () => {
     const config = store.config.load();
     config.projectsDir = projectsDir;
     store.config.save(config);
+    // One test below edits the global rules. The tracked data/global-rules.md
+    // is read by other test files at the same time, so work on a copy (#4073).
+    const rulesCopy = path.join(tmpDir, 'global-rules.md');
+    fs.writeFileSync(rulesCopy, store.globalRules.load());
+    store.globalRules._setBundledGlobalRulesPath(rulesCopy);
     sessions = require('../lib/sessions');
   });
 
   after(() => {
+    store.globalRules._resetBundledGlobalRulesPath();
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });

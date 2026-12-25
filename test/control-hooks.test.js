@@ -20,7 +20,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const hooks = require('../lib/control-hooks');
-const { initRepo } = require('./_temp-repo');
+const { initRepo, cloneRepo } = require('./_temp-repo');
 
 let tmpDir;
 let api;
@@ -60,7 +60,7 @@ srv.listen(0, '127.0.0.1', () => process.stdout.write(String(srv.address().port)
 function repo(name) {
   const dir = fs.mkdtempSync(path.join(tmpDir, `${name}-`));
   initRepo(dir);
-  execSync('git config user.email t@example.com && git config user.name Test && git config commit.gpgsign false', { cwd: dir, shell: '/bin/sh' });
+  execSync('git config user.email t@example.com && git config user.name Test', { cwd: dir, shell: '/bin/sh' });
   fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
   execSync('git add a.txt && git commit --quiet -m init && git branch -M main', { cwd: dir, shell: '/bin/sh' });
   // initRepo uses an empty template, so there is no hooks directory until a test makes one.
@@ -214,6 +214,74 @@ srv.listen(0, '127.0.0.1', () => process.stdout.write(String(srv.address().port)
       setState('asg_wt', 'held');
       assert.equal(tryCommit(wt).ok, false);
       assert.equal(tryCommit(main).ok, true);
+    });
+  });
+
+  describe('which clone a path is in, read from its files alone (#4145)', () => {
+    /**
+     * What git itself says: the common dir when the path is in a linked worktree.
+     * @param {string} dir
+     * @returns {string|null}
+     */
+    function askGit(dir) {
+      try {
+        const where = hooks.locate(dir);
+        return where.isMainWorktree ? null : where.commonDir;
+      } catch {
+        return null;
+      }
+    }
+
+    it('says what git says for every kind of path a project can have', () => {
+      const main = repo('shapes');
+      const base = fs.mkdtempSync(path.join(tmpDir, 'shapes-of-'));
+      const at = (...parts) => path.join(base, ...parts);
+      execSync(`git worktree add -q "${at('linked')}" -b linked`, { cwd: main });
+      const common = fs.realpathSync(path.join(main, '.git'));
+      fs.mkdirSync(at('linked', 'deep', 'er'), { recursive: true });
+      fs.mkdirSync(path.join(main, 'sub'));
+      fs.symlinkSync(at('linked'), at('by-symlink'));
+      // A `.git` directory that is no repository: git looks past it, to the worktree around it.
+      fs.mkdirSync(at('linked', 'odd', '.git'), { recursive: true });
+      // A worktree whose `.git` file names its git dir by a relative path.
+      execSync(`git worktree add -q "${at('relative')}" -b relative`, { cwd: main });
+      const named = fs.readFileSync(at('relative', '.git'), 'utf8').replace(/^gitdir: /, '').trim();
+      fs.writeFileSync(at('relative', '.git'), `gitdir: ${path.relative(at('relative'), named)}\n`);
+      // A submodule: its `.git` is a file too, but it is a clone of its own.
+      fs.mkdirSync(at('module'));
+      cloneRepo(main, at('module'), ['--separate-git-dir', at('module-git')]);
+      fs.mkdirSync(at('plain'));
+      fs.mkdirSync(at('gone'));
+      fs.writeFileSync(at('gone', '.git'), `gitdir: ${at('nowhere')}\n`);
+
+      const expected = {
+        [main]: null,
+        [path.join(main, 'sub')]: null,
+        [at('linked')]: common,
+        [at('linked', 'deep', 'er')]: common,
+        [at('linked', 'odd')]: common,
+        [at('by-symlink')]: common,
+        [at('relative')]: common,
+        [at('module')]: null,
+        [at('plain')]: null,
+        [at('gone')]: null
+      };
+      for (const [dir, want] of Object.entries(expected)) {
+        const label = path.relative(tmpDir, dir);
+        assert.equal(askGit(dir), want, `git, for ${label}`);
+        assert.equal(hooks.linkedWorktreeCommonDir(dir), want, `the files, for ${label}`);
+      }
+    });
+
+    it('locate still answers for a checkout whose path has a line break in it', () => {
+      const dir = path.join(repo('line'), 'a\nb');
+      fs.mkdirSync(dir);
+      initRepo(dir);
+      const where = hooks.locate(dir);
+      assert.equal(where.toplevel, dir);
+      assert.equal(where.gitDir, path.join(dir, '.git'));
+      assert.equal(where.hooksDir, path.join(dir, '.git', 'hooks'));
+      assert.equal(where.isMainWorktree, true);
     });
   });
 

@@ -58,6 +58,13 @@
       "requires": ["platform:darwin"]
     },
     {
+      "id": "macho-closure-real-otool-darwin",
+      "match": "^lib/ttyd-runtime \\(#1245, ADR 0018\\) > defaultDeps\\(\\)\\.verifyClosure \u2014 OS dispatch \\(#2932\\) > (reports the reason otool gives for a non-Mach-O file|still passes a real Mach-O binary that loads only system libraries), through the real host otool \\(#4000\\)$",
+      "why": "Runs lib/macho-closure.js's host path against the real `otool`: current macOS otool answers a file that is not Mach-O with \"is not an object file\" and exit 0 (#4000), which only the real binary can show, and a real Mach-O binary that loads only system libraries must still pass; the runner is Linux and has no otool. The stubbed cases in test/macho-closure.test.js cover the same parser path here.",
+      "runsWhere": "every macOS developer machine \u2014 the platform the owned ttyd runtime and its closure check ship on.",
+      "requires": ["platform:darwin"]
+    },
+    {
       "id": "local-vs-utc-date",
       "match": "^.*todayIsoLocal.* > returns LOCAL date \\(not UTC\\) when the host is in a non-UTC zone.*$",
       "why": "The local-vs-UTC distinction is unobservable on a UTC host, and the runner is UTC.",

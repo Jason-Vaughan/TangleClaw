@@ -21,6 +21,7 @@ const doubles = require('./_exec-results');
 const store = require('../lib/store');
 const stranded = require('../lib/stranded-wraps');
 const check = require('../lib/stranded-check');
+const github = require('./_github-pulls');
 
 const ORIGIN = 'https://github.com/example/sandbox.git';
 const TOKEN_ORIGIN = 'https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/example/sandbox.git';
@@ -35,7 +36,7 @@ const failed = (stderr, exitCode = 1) => ({ exitCode, stdout: '', stderr, error:
  * A fake `execFile` wrapper.
  * - `origin`: URL, or null for no origin
  * - `remoteHeads`: `{branch: sha}` on origin
- * - `openPrs`: open PRs by head
+ * - `openPrs`: PRs by head, open unless `state` says otherwise
  * - `create`: the `gh pr create` result (default: prints PR_URL)
  * - `fail`: `{origin|lsRemote|prList: execResult}`
  * @param {object} scenario
@@ -61,12 +62,11 @@ function fakeExec(scenario) {
       return ok(lines.join(''));
     }
     if (file === 'gh') {
-      assert.equal(args[args.indexOf('--repo') + 1], REPO, 'every gh call is pinned to origin');
-      if (args[0] === 'pr' && args[1] === 'list') {
-        if (fail.prList) return fail.prList;
-        const head = args.find((a) => a.startsWith('--head=')).slice('--head='.length);
-        return ok(JSON.stringify((scenario.openPrs || []).filter((p) => p.headRefName === head)));
-      }
+      const { kind } = github.readOf(args);
+      if (kind === 'branch' && fail.prList) return fail.prList;
+      const read = github.answer(args, (scenario.openPrs || []).map((p) => ({ state: 'OPEN', ...p })), { asked: 'example/sandbox' });
+      if (read) return read;
+      assert.equal(args[args.indexOf('--repo') + 1], REPO, 'opening is pinned to origin');
       if (args[0] === 'pr' && args[1] === 'create') {
         return scenario.create || ok(`\nCreating pull request\n${PR_URL}\n`);
       }
@@ -168,6 +168,15 @@ describe('stranded wraps — open a PR from the cleanup path (#1545)', () => {
       assert.equal(result.ok, true);
       assert.equal(result.item.prOpened.by, null);
       assert.equal(openedRows()[0].detail.headSha, null);
+    });
+
+    it('opens one when the branch only has a pull request closed without merging', async () => {
+      recordFull();
+      const { result } = await openWith({
+        remoteHeads: { 'wrap/1-x': SHA_A }, openPrs: [{ number: 7, state: 'CLOSED', url: 'https://github.com/example/sandbox/pull/7', headRefName: 'wrap/1-x' }]
+      }, { branch: 'wrap/1-x', headSha: SHA_A, confirm: true });
+      assert.equal(result.ok, true);
+      assert.equal(result.prUrl, PR_URL);
     });
 
     it('matches an origin carrying credentials to the recorded remote', async () => {

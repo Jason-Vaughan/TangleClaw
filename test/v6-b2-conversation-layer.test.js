@@ -969,7 +969,7 @@ describe('safeUnfurlFetch (#3139 root causes 2-4, Ruling A827 point 3)', () => {
         fres.statusCode = spec.statusCode;
         fres.headers = spec.headers || {};
         fres.resume = () => {};
-        fres.destroy = () => {};
+        fres.destroy = () => { options.closed = true; };
         cb(fres);
         process.nextTick(() => {
           for (const chunk of spec.chunks || []) fres.emit('data', Buffer.from(chunk));
@@ -1074,5 +1074,53 @@ describe('safeUnfurlFetch (#3139 root causes 2-4, Ruling A827 point 3)', () => {
     };
     const result = await b2.safeUnfurlFetch('https://example.com/down', { deps: { lookup: fakePublicLookup(), request } });
     assert.deepEqual(result, { ok: false, reason: 'FETCH_ERROR' });
+  });
+
+  it('#4041: names its own time limit, before the answer starts and in the middle of it', async () => {
+    for (const answered of [false, true]) {
+      const request = (options, cb) => {
+        const req = new EventEmitter();
+        const fres = Object.assign(new EventEmitter(), { statusCode: 200, headers: { 'content-type': 'text/html' }, destroy() {}, resume() {} });
+        // Destroying a request is what Node reports as an error, on whichever of the two is live by then.
+        req.destroy = () => process.nextTick(() => (answered ? fres : req).emit('error', new Error('aborted')));
+        req.end = () => process.nextTick(() => {
+          if (answered) { cb(fres); fres.emit('data', Buffer.from('<title>Half')); }
+          req.emit('timeout');
+        });
+        return req;
+      };
+      const result = await b2.safeUnfurlFetch('https://example.com/slow', { deps: { lookup: fakePublicLookup(), request } });
+      assert.deepEqual(result, { ok: false, reason: 'TIMEOUT' }, answered ? 'mid-answer' : 'no answer');
+    }
+  });
+
+  it('#4041: does not read a response that names a type other than a page, and still reads one that names none', async () => {
+    const fetchAs = async (contentType) => {
+      const { request, calls } = fakeRequest(() => ({ statusCode: 200, headers: contentType ? { 'content-type': contentType } : {}, chunks: ['<title>Hi</title>'] }));
+      return { result: await b2.safeUnfurlFetch('https://example.com/file', { deps: { lookup: fakePublicLookup(), request } }), closed: calls[0].closed };
+    };
+    for (const type of ['application/pdf', 'application/json; charset=utf-8', 'image/png', 'text/plain', 'application/octet-stream']) {
+      const { result, closed } = await fetchAs(type);
+      assert.deepEqual(result, { ok: false, reason: 'NOT_HTML' }, type);
+      assert.equal(closed, true, `${type}: the rest of it is not downloaded`);
+    }
+    for (const type of ['text/html', 'TEXT/HTML; charset=UTF-8', 'text/html;charset=utf-8', 'application/xhtml+xml', '']) {
+      assert.equal((await fetchAs(type)).result.html, '<title>Hi</title>', type || 'no type at all');
+    }
+  });
+
+  it('#4041: isUnfurlRefusal tells the safety check from a page that could not be fetched', async () => {
+    const refused = {
+      LOOPBACK: 'http://127.0.0.1/x', LINK_LOCAL: 'http://169.254.169.254/x', PRIVATE_RANGE: 'http://10.0.0.5/x',
+      UNSUPPORTED_SCHEME: 'ftp://example.com/x', INVALID_URL: 'not a link'
+    };
+    for (const [reason, url] of Object.entries(refused)) {
+      assert.equal(b2.evaluateUnfurlTargetSafety(url).reason, reason);
+      assert.equal(b2.isUnfurlRefusal(reason), true, reason);
+      assert.equal(b2.isUnfurlRefusal(`RESOLVED_${reason}`), true, `RESOLVED_${reason}`);
+    }
+    for (const miss of ['DNS_LOOKUP_FAILED', 'FETCH_ERROR', 'RESPONSE_ERROR', 'TIMEOUT', 'HTTP_404', 'NOT_HTML', 'TOO_MANY_REDIRECTS', 'INVALID_REDIRECT_TARGET', undefined]) {
+      assert.equal(b2.isUnfurlRefusal(miss), false, String(miss));
+    }
   });
 });

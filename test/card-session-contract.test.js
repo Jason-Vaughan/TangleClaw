@@ -149,8 +149,8 @@ describe('the card session contract (#1311)', () => {
    */
   function killModalText(card) {
     const { document, el } = fakeKillModalDom();
-    const openKill = lift('function openKill(name)', 'openKill', {
-      document, esc, state: { projects: [card], config: {} }, killTarget: null
+    const openKill = lift('function openKill(name, request)', 'openKill', {
+      document, esc, state: { projects: [card], config: {} }, killTarget: null, killRequest: null, killInFlight: false
     });
     openKill(card.name);
     assert.ok(el.killModal.classList.has('open'), 'the modal opened');

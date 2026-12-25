@@ -14,6 +14,8 @@ const { handleRequest, handleUpgrade, createServer } = require('../server');
 const authGate = require('../lib/auth-gate');
 const { bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 // The gate and its three routes driven through the REAL request handler.
 //
 // The module-level tests (`auth-gate.test.js`) prove the rule; these prove the

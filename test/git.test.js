@@ -2,14 +2,61 @@
 
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { execSync } = require('node:child_process');
 const { initRepo, cloneRepo } = require('./_temp-repo');
 const git = require('../lib/git');
+
+/**
+ * Budget for a read that is meant to finish; every such read here passes it. Far
+ * above the default, because these tests check what a repository answers, not how
+ * fast the host is (#3908). A read that tests the budget itself passes its own.
+ * Each `git` call still has its own cap in `lib/git.js`.
+ */
+const AMPLE_BUDGET_MS = 30000;
 
 describe('git', () => {
   afterEach(() => {
     git.clearCache();
   });
+
+  const made = [];
+  afterEach(() => {
+    while (made.length) {
+      const dir = made.pop();
+      // Some fixtures deliberately remove read permission; restore it or the
+      // cleanup fails and leaks the directory.
+      try { execSync(`chmod -R u+rwX ${JSON.stringify(dir)}`); } catch { /* best effort */ }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * Build a repository fixture and return its path.
+   *
+   * Made through `initRepo`, so no template is read: the default template
+   * installs sample hooks, and a fixture that ships hooks is a fixture that
+   * can run them. Identity is set locally because CI runners have no global
+   * git user.
+   *
+   * @param {string} label - Directory prefix, for readable failures.
+   * @param {string[]} steps - Shell commands run in the fixture, in order.
+   * @returns {string} The fixture path.
+   */
+  function repo(label, steps) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `tc-git-${label}-`));
+    made.push(dir);
+    initRepo(dir, ['-b', 'main']);
+    const setup = [
+      'git config user.email t@example.com',
+      'git config user.name Test',
+      ...steps
+    ];
+    execSync(setup.join(' && '), { cwd: dir, encoding: 'utf8', stdio: 'pipe' });
+    return dir;
+  }
 
   describe('isGitRepo', () => {
     it('should return true for a git repository', () => {
@@ -28,7 +75,7 @@ describe('git', () => {
 
   describe('getInfo', () => {
     it('should return git info for a valid repo', () => {
-      const info = git.getInfo(path.join(__dirname, '..'));
+      const info = git.getInfo(path.join(__dirname, '..'), { budgetMs: AMPLE_BUDGET_MS });
       assert.ok(info !== null);
       assert.ok(typeof info.branch === 'string');
       assert.ok(typeof info.dirty === 'boolean');
@@ -37,23 +84,23 @@ describe('git', () => {
     });
 
     it('should return null for non-git directory', () => {
-      const info = git.getInfo('/tmp');
+      const info = git.getInfo('/tmp', { budgetMs: AMPLE_BUDGET_MS });
       assert.equal(info, null);
     });
 
     it('should cache results', () => {
-      const dir = path.join(__dirname, '..');
-      const info1 = git.getInfo(dir);
-      const info2 = git.getInfo(dir);
+      const dir = repo('cached', ['git commit --allow-empty -qm s']);
+      const info1 = git.getInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
+      const info2 = git.getInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
       // Same object reference since it's cached
       assert.equal(info1, info2);
     });
 
     it('should return fresh data after cache clear', () => {
       const dir = path.join(__dirname, '..');
-      const info1 = git.getInfo(dir);
+      const info1 = git.getInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
       git.clearCache();
-      const info2 = git.getInfo(dir);
+      const info2 = git.getInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
       // Different object reference but same data
       assert.notEqual(info1, info2);
       assert.equal(info1.branch, info2.branch);
@@ -63,22 +110,22 @@ describe('git', () => {
   describe('clearCacheFor', () => {
     it('should clear cache for a specific directory', () => {
       const dir = path.join(__dirname, '..');
-      const info1 = git.getInfo(dir);
+      const info1 = git.getInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
       git.clearCacheFor(dir);
-      const info2 = git.getInfo(dir);
+      const info2 = git.getInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
       assert.notEqual(info1, info2);
     });
   });
 
   describe('_fetchInfo', () => {
     it('should return info without caching', () => {
-      const info = git._fetchInfo(path.join(__dirname, '..'));
+      const info = git._fetchInfo(path.join(__dirname, '..'), { budgetMs: AMPLE_BUDGET_MS });
       assert.ok(info !== null);
       assert.ok(info.branch);
     });
 
     it('should return null for non-repo', () => {
-      const info = git._fetchInfo('/tmp');
+      const info = git._fetchInfo('/tmp', { budgetMs: AMPLE_BUDGET_MS });
       assert.equal(info, null);
     });
   });
@@ -89,46 +136,6 @@ describe('git', () => {
   // would assert the author's model of what git prints, which is precisely the
   // thing under test.
   describe('one repository read costs three invocations, not seven (#895)', () => {
-    const fs = require('node:fs');
-    const os = require('node:os');
-    const { execSync } = require('node:child_process');
-
-    const made = [];
-    afterEach(() => {
-      while (made.length) {
-        const dir = made.pop();
-        // Some fixtures deliberately remove read permission; restore it or the
-        // cleanup fails and leaks the directory.
-        try { execSync(`chmod -R u+rwX ${JSON.stringify(dir)}`); } catch { /* best effort */ }
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    });
-
-    /**
-     * Build a repository fixture and return its path.
-     *
-     * Made through `initRepo`, so no template is read: the default template
-     * installs sample hooks, and a fixture that ships hooks is a fixture that
-     * can run them. Identity is set locally because CI runners have no global
-     * git user.
-     *
-     * @param {string} label - Directory prefix, for readable failures.
-     * @param {string[]} steps - Shell commands run in the fixture, in order.
-     * @returns {string} The fixture path.
-     */
-    function repo(label, steps) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), `tc-git-${label}-`));
-      made.push(dir);
-      initRepo(dir, ['-b', 'main']);
-      const setup = [
-        'git config user.email t@example.com',
-        'git config user.name Test',
-        ...steps
-      ];
-      execSync(setup.join(' && '), { cwd: dir, encoding: 'utf8', stdio: 'pipe' });
-      return dir;
-    }
-
     /**
      * Count the `git` invocations one read makes, by wrapping the module's own
      * exec seam. Counting is the claim: the seven calls cost tens of milliseconds
@@ -148,7 +155,7 @@ describe('git', () => {
         commands.push(command);
         return git._exec(command, cwd, timeout);
       };
-      return { info: git._fetchInfo(dir, { execFn }), commands };
+      return { info: git._fetchInfo(dir, { execFn, budgetMs: AMPLE_BUDGET_MS }), commands };
     }
 
     it('reads a healthy repository in three invocations', () => {
@@ -206,7 +213,7 @@ describe('git', () => {
       const dir = repo('unreadable', ['echo a > a.txt', 'git add a.txt', 'git commit -qm s']);
       fs.chmodSync(path.join(dir, '.git', 'index'), 0o000);
 
-      const info = git._fetchInfo(dir);
+      const info = git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
 
       assert.ok(info !== null, 'a repository we cannot read is still a repository');
       assert.equal(info.dirty, null, 'unknown dirtiness must never render as clean');
@@ -241,7 +248,7 @@ describe('git', () => {
       cloneRepo(remote, 'cloned', [], { cwd: parent });
       const dir = path.join(parent, 'cloned');
 
-      const info = git._fetchInfo(dir);
+      const info = git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
       assert.ok(info !== null);
       assert.equal(info.branch, 'main',
         `expected the branch alone, got ${JSON.stringify(info.branch)}`);
@@ -263,7 +270,7 @@ describe('git', () => {
       ]);
       fs.chmodSync(path.join(dir, '.git', 'index'), 0o000);
 
-      const info = git._fetchInfo(dir);
+      const info = git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
 
       assert.ok(info !== null, 'a repository we cannot status is still a repository');
       assert.equal(info.branch, 'main', 'the branch is still answerable without the index');
@@ -290,7 +297,7 @@ describe('git', () => {
       // truthiness must not be handed one when the read was fine.
       const dir = repo('cause-none', ['echo a > a.txt', 'git add a.txt', 'git commit -qm s']);
 
-      const info = git._fetchInfo(dir);
+      const info = git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
 
       assert.deepEqual(info.incomplete, []);
       assert.equal(info.cause, null, 'null, not the string "complete"');
@@ -315,7 +322,7 @@ describe('git', () => {
       try {
         const broken = repo('cause-broken', ['echo a > a.txt', 'git add a.txt', 'git commit -qm s']);
         fs.chmodSync(path.join(broken, '.git', 'index'), 0o000);
-        git._fetchInfo(broken);
+        git._fetchInfo(broken, { budgetMs: AMPLE_BUDGET_MS });
 
         const starved = repo('cause-starved', ['echo a > a.txt', 'git add a.txt', 'git commit -qm s']);
         git._fetchInfo(starved, { budgetMs: 0 });
@@ -353,7 +360,7 @@ describe('git', () => {
         return git._exec(command, cwd, timeout);
       };
       try {
-        git._fetchInfo(dir, { execFn });
+        git._fetchInfo(dir, { execFn, budgetMs: AMPLE_BUDGET_MS });
       } finally {
         setConsoleStream(null);
         setLevel('info');
@@ -369,7 +376,7 @@ describe('git', () => {
     it('a directory that is genuinely not a repository still reads as null', () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-git-plain-'));
       made.push(dir);
-      assert.equal(git._fetchInfo(dir), null);
+      assert.equal(git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS }), null);
     });
 
     it('names a detached HEAD the way the probe it replaced did', () => {
@@ -378,7 +385,7 @@ describe('git', () => {
       ]);
       // `## HEAD (no branch)`. `rev-parse --abbrev-ref HEAD` answered `HEAD`, and
       // callers already read it that way, so the collapse must not change it.
-      assert.equal(git._fetchInfo(dir).branch, 'HEAD');
+      assert.equal(git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS }).branch, 'HEAD');
     });
 
     it('takes the branch name alone when an upstream is tracked', () => {
@@ -393,7 +400,7 @@ describe('git', () => {
       // `## main...origin/main [ahead 1]` — the upstream and the divergence count
       // are dropped. THE MUTATION THIS CATCHES: taking the header verbatim, which
       // renders the branch as `main...origin/main [ahead 1]` on the dashboard.
-      assert.equal(git._fetchInfo(dir).branch, 'main');
+      assert.equal(git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS }).branch, 'main');
     });
 
     it('reports a dirty tree as dirty, and a branch with a slash intact', () => {
@@ -401,7 +408,7 @@ describe('git', () => {
         'git checkout -q -b feat/some-thing', 'echo a > a.txt', 'git add a.txt',
         'git commit -qm s', 'echo untracked > b.txt'
       ]);
-      const info = git._fetchInfo(dir);
+      const info = git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
       assert.equal(info.branch, 'feat/some-thing');
       assert.equal(info.dirty, true);
     });
@@ -417,7 +424,7 @@ describe('git', () => {
         'echo a > a.txt', 'git add a.txt',
         'git commit -qm "100% done" -m "a second paragraph"'
       ]);
-      const info = git._fetchInfo(dir);
+      const info = git._fetchInfo(dir, { budgetMs: AMPLE_BUDGET_MS });
       assert.equal(info.lastCommit, '100% done');
       assert.match(info.lastCommitAge, /ago|second/,
         'the age must be the age, not the rest of the message');
@@ -446,7 +453,7 @@ describe('git', () => {
 
       let info;
       try {
-        info = git._fetchInfo(dir, { execFn });
+        info = git._fetchInfo(dir, { execFn, budgetMs: AMPLE_BUDGET_MS });
       } finally {
         setConsoleStream(null);
         setLevel('info');
@@ -480,7 +487,7 @@ describe('git', () => {
 
   describe('latestTag', () => {
     it('should include latestTag in getInfo result', () => {
-      const info = git.getInfo(path.join(__dirname, '..'));
+      const info = git.getInfo(path.join(__dirname, '..'), { budgetMs: AMPLE_BUDGET_MS });
       assert.ok(info !== null);
       // latestTag is either a string (if tags exist) or null
       assert.ok(info.latestTag === null || typeof info.latestTag === 'string');
@@ -495,7 +502,7 @@ describe('git', () => {
         // Local identity: CI runners ship git with no global user configured
         initRepo(tmp);
         execSync('git config user.email t@example.com && git config user.name Test && git commit --allow-empty -m "init"', { cwd: tmp, encoding: 'utf8' });
-        const info = git._fetchInfo(tmp);
+        const info = git._fetchInfo(tmp, { budgetMs: AMPLE_BUDGET_MS });
         assert.ok(info !== null);
         assert.equal(info.latestTag, null);
       } finally {

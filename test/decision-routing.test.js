@@ -512,6 +512,16 @@ function leaseWorld(opts = {}) {
   const prrB = store.projects.create({ name: `fixture-${n}-PRR-B`, path: fs.mkdtempSync(path.join(tmpDir, 'prrb-')), engine: 'claude' });
   const arc = store.projects.create({ name: `fixture-${n}-Arc`, path: fs.mkdtempSync(path.join(tmpDir, 'arc-')), engine: 'claude' });
   store.coordinatorRoles.grant({ roleId: `role_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, projectId: arc.id, role: 'architect', note: null, now: new Date().toISOString() });
+  // #3848: PRR roles come from the Operator's grant table, never from the
+  // `-PRR-A`/`-PRR-B` name suffix these fixtures still carry. A prior world's
+  // grants are revoked first: one active holder per role.
+  for (const g of releaseLeases.listReviewerRoles()) releaseLeases.revokeReviewerRole(g.projectId, { reason: 'next fixture world' });
+  assert.equal(releaseLeases.grantReviewerRole({ projectId: prrA.id, role: 'prr-a', actor: 'operator' }).ok, true);
+  assert.equal(releaseLeases.grantReviewerRole({ projectId: prrB.id, role: 'prr-b', actor: 'operator' }).ok, true);
+  // #4048: one live lease per (approver, allowed versions, max uses). A prior
+  // world's live lease is revoked first, the way its reviewer grants are above;
+  // no case here exercises an earlier world's lease after minting the next.
+  for (const l of releaseLeases.listLeases({ state: 'active' })) releaseLeases.revokeLease(l.leaseId, { reason: 'next fixture world' });
   const minted = releaseLeases.mintLease({
     approverProjectId: PROJECT_B, allowedVersions: opts.allowedVersions || ['v6.8.21'], maxUses: opts.maxUses || 1, ttlMs: opts.ttlMs || 60 * MINUTE, note: 'fixture'
   });
@@ -764,19 +774,105 @@ describe('release leases (#3831): qualification receipts', () => {
     releaseLeases._internal.resolveReviewerRole = null;
   });
 
-  it('derives the reviewer role from server records only: architect coordinator role, or the fleet roster name', () => {
+  it('derives the reviewer role from server RECORDS only: an architect coordinator role, or an Operator reviewer-role grant — never the project name (#3848, contract change authorized by Arc A6821-W2-2 d96e3b3b)', () => {
     const prrA = store.projects.create({ name: 'TC-Lane-PRR-A', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
     const prrB = store.projects.create({ name: 'tc-lane-prr-b', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
     const arc = store.projects.create({ name: 'TC-Lane-Arc', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
     const builder = store.projects.create({ name: 'TC-Lane-E', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
-    assert.equal(releaseLeases.resolveReviewerRole(prrA.id), 'prr-a');
-    assert.equal(releaseLeases.resolveReviewerRole(prrB.id), 'prr-b');
+    // The name suffix confers NOTHING: these were prr-a / prr-b before #3848.
+    assert.equal(releaseLeases.resolveReviewerRole(prrA.id), null, 'a -PRR-A name alone is not a role');
+    assert.equal(releaseLeases.resolveReviewerRole(prrB.id), null, 'a -prr-b name alone is not a role');
     assert.equal(releaseLeases.resolveReviewerRole(arc.id), null, 'a name alone never makes an architect');
+    // Records do.
+    assert.equal(releaseLeases.grantReviewerRole({ projectId: prrA.id, role: 'prr-a' }).ok, true);
+    assert.equal(releaseLeases.grantReviewerRole({ projectId: builder.id, role: 'prr-b', note: 'any project the Operator names' }).ok, true);
+    assert.equal(releaseLeases.resolveReviewerRole(prrA.id), 'prr-a');
+    assert.equal(releaseLeases.resolveReviewerRole(builder.id), 'prr-b', 'the grant, not the name, decides');
+    assert.equal(releaseLeases.resolveReviewerRole(prrB.id), null, 'still ungranted, whatever it is called');
     store.coordinatorRoles.grant({ roleId: 'role_arc_fixture', projectId: arc.id, role: 'architect', note: null, now: new Date().toISOString() });
     assert.equal(releaseLeases.resolveReviewerRole(arc.id), 'architect');
-    store.coordinatorRoles.grant({ roleId: 'role_pm_fixture', projectId: builder.id, role: 'project-manager', note: null, now: new Date().toISOString() });
-    assert.equal(releaseLeases.resolveReviewerRole(builder.id), null, 'a project-manager is not a reviewer');
+    store.coordinatorRoles.grant({ roleId: 'role_pm_fixture', projectId: prrB.id, role: 'project-manager', note: null, now: new Date().toISOString() });
+    assert.equal(releaseLeases.resolveReviewerRole(prrB.id), null, 'a project-manager is not a reviewer');
     assert.equal(releaseLeases.resolveReviewerRole(999999), null);
+  });
+
+  describe('reviewer-role grants (#3848, A6821-W2-2): one holder per role, one role per project, never an Architect', () => {
+    it('grants, lists, reports readiness, replays an identical grant, and revokes idempotently with history', () => {
+      const a = store.projects.create({ name: 'Rev-One', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
+      const b = store.projects.create({ name: 'Rev-Two', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
+      assert.deepEqual(releaseLeases.reviewerRolesReadiness(), { ready: false, prrA: null, prrB: null });
+      const g1 = releaseLeases.grantReviewerRole({ projectId: a.id, role: 'prr-a', note: 'first', actor: 'jason' });
+      assert.equal(g1.ok, true, JSON.stringify(g1));
+      assert.equal(g1.grant.projectName, 'Rev-One');
+      assert.equal(g1.grant.createdBy, 'operator');
+      assert.equal(g1.grant.createdByActor, 'jason');
+      assert.equal(g1.grant.status, 'active');
+      assert.equal(releaseLeases.reviewerRolesReadiness().ready, false, 'one of two');
+      const again = releaseLeases.grantReviewerRole({ projectId: a.id, role: 'prr-a' });
+      assert.equal(again.replay, true);
+      assert.equal(again.grant.grantId, g1.grant.grantId);
+      const g2 = releaseLeases.grantReviewerRole({ projectId: b.id, role: 'prr-b' });
+      assert.equal(g2.ok, true);
+      const ready = releaseLeases.reviewerRolesReadiness();
+      assert.equal(ready.ready, true);
+      assert.equal(ready.prrA.projectId, a.id);
+      assert.equal(ready.prrB.projectId, b.id);
+      assert.deepEqual(releaseLeases.listReviewerRoles().map((g) => [g.role, g.projectId]), [['prr-a', a.id], ['prr-b', b.id]]);
+      assert.equal(releaseLeases.getReviewerForRole('prr-a').projectId, a.id);
+      assert.equal(releaseLeases.getActiveReviewerRole(b.id).role, 'prr-b');
+
+      const revoked = releaseLeases.revokeReviewerRole(a.id, { actor: 'jason', reason: 'rotation' });
+      assert.equal(revoked.ok, true);
+      assert.equal(revoked.grant.status, 'revoked');
+      assert.equal(revoked.grant.revokedBy, 'jason');
+      assert.equal(revoked.grant.revokeReason, 'rotation');
+      assert.equal(releaseLeases.resolveReviewerRole(a.id), null, 'revoked means gone');
+      assert.equal(releaseLeases.reviewerRolesReadiness().ready, false);
+      const replay = releaseLeases.revokeReviewerRole(a.id, { reason: 'again' });
+      assert.equal(replay.replay, true);
+      assert.equal(replay.grant.revokeReason, 'rotation', 'the replay keeps the original reason');
+      assert.equal(releaseLeases.revokeReviewerRole(a.id + 10000).code, 'RELEASE_REVIEWER_ROLE_NOT_FOUND');
+      assert.equal(releaseLeases.listReviewerRoles({ includeRevoked: true }).length, 2);
+      assert.equal(releaseLeases.listReviewerRoles().length, 1);
+      // The role is free again: a re-grant to another project is a NEW row.
+      const g3 = releaseLeases.grantReviewerRole({ projectId: a.id, role: 'prr-a' });
+      assert.equal(g3.ok, true);
+      assert.notEqual(g3.grant.grantId, g1.grant.grantId);
+      assert.throws(() => store.getDb().prepare('DELETE FROM release_reviewer_roles WHERE grant_id = ?').run(g1.grant.grantId), /never deleted/);
+    });
+
+    it('refuses a second holder of a role, a second role for a project, an Architect project, and malformed input', () => {
+      const a = store.projects.create({ name: 'Rev-A', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
+      const b = store.projects.create({ name: 'Rev-B', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
+      const arc = store.projects.create({ name: 'Rev-Arc', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
+      store.coordinatorRoles.grant({ roleId: 'role_rev_arc', projectId: arc.id, role: 'architect', note: null, now: new Date().toISOString() });
+      assert.equal(releaseLeases.grantReviewerRole({ projectId: a.id, role: 'prr-a' }).ok, true);
+      assert.equal(releaseLeases.grantReviewerRole({ projectId: b.id, role: 'prr-a' }).code, 'RELEASE_REVIEWER_ROLE_TAKEN', 'one holder per role');
+      assert.equal(releaseLeases.grantReviewerRole({ projectId: a.id, role: 'prr-b' }).code, 'RELEASE_REVIEWER_ROLE_CONFLICT', 'one role per project');
+      assert.equal(releaseLeases.grantReviewerRole({ projectId: arc.id, role: 'prr-b' }).code, 'RELEASE_REVIEWER_ROLE_EXCLUSIVE', 'never an Architect');
+      assert.equal(releaseLeases.resolveReviewerRole(arc.id), 'architect');
+      for (const bad of [{ projectId: b.id, role: 'architect' }, { projectId: b.id, role: 'builder' }, { projectId: 999999, role: 'prr-b' }, { projectId: 'x', role: 'prr-b' }, { projectId: b.id, role: 'prr-b', note: 'n'.repeat(501) }]) {
+        assert.equal(releaseLeases.grantReviewerRole(bad).code, 'RELEASE_REVIEWER_ROLE_INVALID', JSON.stringify(bad));
+      }
+      // The schema itself holds the two uniqueness halves, whatever the caller did first.
+      const db = store.getDb();
+      assert.throws(() => db.prepare("INSERT INTO release_reviewer_roles (grant_id, project_id, role, status, created_by, created_at) VALUES ('rrg_x', ?, 'prr-a', 'active', 'operator', 'now')").run(b.id), /UNIQUE/i);
+      assert.throws(() => db.prepare("INSERT INTO release_reviewer_roles (grant_id, project_id, role, status, created_by, created_at) VALUES ('rrg_y', ?, 'prr-b', 'active', 'operator', 'now')").run(a.id), /UNIQUE/i);
+    });
+
+    it('a project that answers from BOTH sources resolves to null: an Architect granted a PRR role out of band holds no role at all', () => {
+      const both = store.projects.create({ name: 'Rev-Both', path: fs.mkdtempSync(path.join(tmpDir, 'r-')), engine: 'claude' });
+      assert.equal(releaseLeases.grantReviewerRole({ projectId: both.id, role: 'prr-a' }).ok, true);
+      assert.equal(releaseLeases.resolveReviewerRole(both.id), 'prr-a');
+      // The coordinator grant is another module's write; exclusivity still holds at read time.
+      store.coordinatorRoles.grant({ roleId: 'role_rev_both', projectId: both.id, role: 'architect', note: null, now: new Date().toISOString() });
+      assert.equal(releaseLeases.resolveReviewerRole(both.id), null, 'two of three roles → refused, never picked from');
+      const r = releaseLeases.recordQualificationReceipt({
+        senderProjectId: both.id, senderSessionId: 1, senderProjectName: 'Rev-Both', reviewerRole: releaseLeases.resolveReviewerRole(both.id) || 'none',
+        prNumber: 1, headSha: HEAD, treeSha: TREE, version: 'v6.8.21', verdict: 'ACCEPT'
+      });
+      assert.equal(r.code, 'RELEASE_RECEIPT_INVALID');
+    });
   });
 
   it('records typed receipts and refuses malformed ones', () => {
@@ -919,17 +1015,24 @@ describe('answerDecisionRequest: delegated release-lease exercise (#3831)', () =
     assert.equal(w.exercise({ proof: withIds({ prrB: otherTree.receiptId }) }).code, 'RELEASE_PROOF_RECEIPT_MISMATCH');
     const otherPr = w.receipt(w.arc, { prNumber: 101 });
     assert.equal(w.exercise({ proof: withIds({ architect: otherPr.receiptId }) }).code, 'RELEASE_PROOF_RECEIPT_MISMATCH');
-    // Self-authored: a receipt the REQUESTER recorded, were the server ever to
-    // recognize it as a reviewer; and one the CALLER (approver) recorded.
-    releaseLeases._internal.resolveReviewerRole = () => 'architect';
+    // Self-authored: a receipt the REQUESTER recorded as a real Architect, and
+    // one the CALLER (approver) recorded as a real Architect — both by actual
+    // coordinator-role grants, so the role recheck passes and the party check
+    // is what refuses.
+    store.coordinatorRoles.grant({ roleId: `role_req_${Date.now()}`, projectId: PROJECT_A, role: 'architect', note: null, now: new Date().toISOString() });
+    store.coordinatorRoles.grant({ roleId: `role_cal_${Date.now()}`, projectId: PROJECT_B, role: 'architect', note: null, now: new Date().toISOString() });
     const byRequester = w.receipt(store.projects.get(PROJECT_A));
     assert.equal(w.exercise({ proof: withIds({ architect: byRequester.receiptId }) }).code, 'RELEASE_PROOF_SELF_AUTHORED');
     const byCaller = w.receipt(store.projects.get(PROJECT_B));
     assert.equal(w.exercise({ proof: withIds({ architect: byCaller.receiptId }) }).code, 'RELEASE_PROOF_SELF_AUTHORED');
-    // Non-distinct: PRR-A's project also holding the architect receipt.
-    const arcByPrrA = w.receipt(w.prrA);
-    releaseLeases._internal.resolveReviewerRole = null;
-    assert.equal(w.exercise({ proof: withIds({ architect: arcByPrrA.receiptId }) }).code, 'RELEASE_PROOF_RECEIPTS_NOT_DISTINCT');
+    // Two legs from one project (#3848): PRR-A's project cannot ALSO be the
+    // architect — a receipt recorded that way fails the exercise-time role
+    // recheck, so no proof can be built from fewer than three projects.
+    const arcByPrrA = releaseLeases.recordQualificationReceipt({
+      senderProjectId: w.prrA.id, senderSessionId: 1, senderProjectName: w.prrA.name, reviewerRole: 'architect',
+      prNumber: 100, headSha: HEAD, treeSha: TREE, version: 'v6.8.21', verdict: 'ACCEPT'
+    }).receipt;
+    assert.equal(w.exercise({ proof: withIds({ architect: arcByPrrA.receiptId }) }).code, 'RELEASE_PROOF_RECEIPT_ROLE_LAPSED');
     // Malformed proof shapes.
     assert.equal(w.exercise({ proof: { ...w.proof, action: 'deploy:prod' } }).code, 'RELEASE_PROOF_MALFORMED');
     assert.equal(w.exercise({ proof: { ...w.proof, receiptIds: { prrA: ids.prrA } } }).code, 'RELEASE_PROOF_MALFORMED');
@@ -1015,6 +1118,57 @@ describe('answerDecisionRequest: delegated release-lease exercise (#3831)', () =
     assert.equal(answered.request.answeredBySurface, 'operator');
     assert.equal(releaseLeases.getLease(w.lease.leaseId).uses, 0);
     assert.equal(releaseLeases.getLease(w.lease.leaseId).exercises.length, 0);
+  });
+});
+
+describe('exercise-time role recheck (#3848, A6821-W2-2 §3): a receipt counts only while its sender holds the role by grant', () => {
+  afterEach(() => {
+    releaseLeases._internal.appRoot = realAppRoot;
+    releaseLeases._internal.now = realLeaseNow;
+    releaseLeases._internal.resolveReviewerRole = null;
+  });
+
+  it('neutralizes a legacy name-derived receipt from an ungranted -PRR-A project without touching the append-only table', () => {
+    bothClocksAt(0);
+    const w = leaseWorld();
+    // An earlier build recorded this from the project NAME; the row is real
+    // and immutable. The project holds no grant.
+    const legacy = store.projects.create({ name: 'Legacy-PRR-A', path: fs.mkdtempSync(path.join(tmpDir, 'l-')), engine: 'claude' });
+    assert.equal(releaseLeases.resolveReviewerRole(legacy.id), null);
+    const row = releaseLeases.recordQualificationReceipt({
+      senderProjectId: legacy.id, senderSessionId: 1, senderProjectName: legacy.name, reviewerRole: 'prr-a',
+      prNumber: 100, headSha: HEAD, treeSha: TREE, version: 'v6.8.21', verdict: 'ACCEPT'
+    }).receipt;
+    const before = store.getDb().prepare('SELECT * FROM release_qualification_receipts WHERE receipt_id = ?').get(row.receiptId);
+    const refused = w.exercise({ proof: { ...w.proof, receiptIds: { ...w.proof.receiptIds, prrA: row.receiptId } } });
+    assert.equal(refused.code, 'RELEASE_PROOF_RECEIPT_ROLE_LAPSED');
+    assert.match(refused.recovery, /Operator grant/);
+    assert.deepEqual(store.getDb().prepare('SELECT * FROM release_qualification_receipts WHERE receipt_id = ?').get(row.receiptId), before, 'the receipt row is untouched');
+    assert.equal(releaseLeases.getLease(w.lease.leaseId).uses, 0);
+    assert.equal(w.exercise().ok, true, 'the granted PRR-A\'s receipt still passes');
+  });
+
+  it('a receipt recorded under a live grant lapses the moment the Operator revokes that grant, and revives if the same project is re-granted', () => {
+    bothClocksAt(0);
+    const w = leaseWorld();
+    releaseLeases.revokeReviewerRole(w.prrB.id, { reason: 'rotated out' });
+    assert.equal(w.exercise().code, 'RELEASE_PROOF_RECEIPT_ROLE_LAPSED');
+    assert.equal(releaseLeases.getLease(w.lease.leaseId).uses, 0);
+    // Granting prr-b to a DIFFERENT project does not revive prrB's receipt.
+    const other = store.projects.create({ name: 'Rev-Other', path: fs.mkdtempSync(path.join(tmpDir, 'l-')), engine: 'claude' });
+    assert.equal(releaseLeases.grantReviewerRole({ projectId: other.id, role: 'prr-b' }).ok, true);
+    assert.equal(w.exercise().code, 'RELEASE_PROOF_RECEIPT_ROLE_LAPSED');
+    releaseLeases.revokeReviewerRole(other.id);
+    assert.equal(releaseLeases.grantReviewerRole({ projectId: w.prrB.id, role: 'prr-b' }).ok, true);
+    assert.equal(w.exercise().ok, true);
+  });
+
+  it('a receipt whose sender later became an Architect too (two roles) is refused', () => {
+    bothClocksAt(0);
+    const w = leaseWorld();
+    store.coordinatorRoles.grant({ roleId: `role_two_${Date.now()}`, projectId: w.prrA.id, role: 'architect', note: null, now: new Date().toISOString() });
+    assert.equal(releaseLeases.resolveReviewerRole(w.prrA.id), null);
+    assert.equal(w.exercise().code, 'RELEASE_PROOF_RECEIPT_ROLE_LAPSED');
   });
 });
 

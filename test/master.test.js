@@ -372,6 +372,8 @@ describe('ensureMasterSession', () => {
     assert.equal(opts.env.TANGLECLAW_ROLE, 'master', 'the actor rides the role var');
     assert.equal(opts.env.TANGLECLAW_PROJECT_ID, undefined,
       'the Master has no project and must not claim one');
+    assert.equal(opts.env.TANGLECLAW_HOME, require('../lib/tangleclaw-home').baseDir(),
+      'the pane uses this install\'s base directory (#4010)');
     assert.match(opts.env.TANGLECLAW_API || '', /^https?:\/\/localhost:\d+$/,
       'the API origin ships like a project pane\'s');
     assert.match(opts.command, /^export PATH="[^"]+\/bin:\$PATH"; /,
@@ -1502,6 +1504,60 @@ describe('readMasterIdentityFreshness — has the RUNNING Master read this? (#96
     assert.equal(probes, 1, `the status read itself must probe once, not ${probes} times`);
     assert.ok(passedProbe && passedProbe.answered,
       'and it must hand that probe on, or the freshness read spawns another tmux');
+  });
+
+  describe('readMasterTokenState — does the RUNNING Master have the current API token? (#3978)', () => {
+    const REPLACED = '2026-12-24T12:00:00.500Z';
+    const second = Math.floor(Date.parse(REPLACED) / 1000);
+    const held = { accessLevel: 'write', apiTokenEnabled: true, apiToken: 'tc_master_x', apiTokenReplacedAt: REPLACED };
+    const started = (createdAt, more) => () => ({ createdAt, answered: true, cause: null, ...more });
+
+    it('compares when the session started with when the token was replaced', () => {
+      const stale = (sessionStart) => master.readMasterTokenState({ master: held }, sessionStart).apiTokenStale;
+      assert.equal(stale(started(second - 3600)), true);
+      assert.equal(stale(started(second)), true, 'the same second is not known to be later, and a restart settles it');
+      assert.equal(stale(started(second + 1)), false);
+      assert.equal(stale(started(null)), false, 'nothing is running');
+      assert.equal(stale(started(null, { answered: false, cause: 'read-timed-out' })), null);
+      assert.equal(stale(started(null, { cause: 'read-failed' })), null);
+      assert.equal(stale(started(null, { cause: 'unparseable' })), null);
+    });
+
+    it('asks nothing of tmux where a restart would not hand the Master a new token', () => {
+      const asked = () => assert.fail('tmux was asked');
+      for (const [why, change] of Object.entries({
+        'never replaced': { apiTokenReplacedAt: undefined },
+        'no write access': { accessLevel: 'read-only' },
+        'switched off': { apiTokenEnabled: false },
+        'no token': { apiToken: undefined }
+      })) {
+        assert.equal(master.readMasterTokenState({ master: { ...held, ...change } }, asked).apiTokenStale, false, why);
+      }
+      assert.deepEqual(master.readMasterTokenState({}, asked),
+        { apiTokenReplaceable: false, apiTokenReplacedAt: null, apiTokenStale: false });
+    });
+
+    it('is part of the status, without the token, for one question about the start time', () => {
+      const home = mk();
+      identityAt(home, 0);
+      let asked = 0;
+      const tmuxLib = Object.assign(fakeTmux({ alive: true }), {
+        sessionCreatedAt: () => { asked += 1; return { createdAt: second - 3600, answered: true, cause: null }; }
+      });
+      const load = store.config.load;
+      store.config.load = () => ({ ...load(), master: held });
+      try {
+        const status = master.getMasterStatus({ home, tmuxLib, enginesLib: availableEngines });
+        assert.equal(status.settings.apiTokenReplaceable, true);
+        assert.equal(status.settings.apiTokenReplacedAt, REPLACED);
+        assert.equal(status.settings.apiTokenStale, true);
+        assert.equal(status.settings.identityStale, true, 'the other check that needs the start time ran too');
+        assert.equal(asked, 1);
+        assert.equal(JSON.stringify(status).includes(held.apiToken), false);
+      } finally {
+        store.config.load = load;
+      }
+    });
   });
 
   describe('#2120 continuity auto-measure', () => {
@@ -3749,12 +3805,12 @@ describe('master API routes over HTTP', () => {
 
   describe('POST /api/master/command (#3696)', () => {
     // Stubbed for the same reason ensure/kill stub their own module function:
-    // reaching the real injectMasterCommand from a test would type into the
+    // reaching the real injectMasterCommandAsync from a test would type into the
     // operator's actual live Master session.
     it('returns 200 {ok: true} on success', async () => {
-      const original = master.injectMasterCommand;
+      const original = master.injectMasterCommandAsync;
       try {
-        master.injectMasterCommand = (command, options) => {
+        master.injectMasterCommandAsync = (command, options) => {
           assert.equal(command, 'status?');
           assert.equal(options.enter, true);
           return { ok: true, error: null };
@@ -3763,21 +3819,21 @@ describe('master API routes over HTTP', () => {
         assert.equal(res.status, 200);
         assert.deepEqual(res.data, { ok: true });
       } finally {
-        master.injectMasterCommand = original;
+        master.injectMasterCommandAsync = original;
       }
     });
 
     it('passes enter: false through unchanged', async () => {
-      const original = master.injectMasterCommand;
+      const original = master.injectMasterCommandAsync;
       try {
-        master.injectMasterCommand = (command, options) => {
+        master.injectMasterCommandAsync = (command, options) => {
           assert.equal(options.enter, false);
           return { ok: true, error: null };
         };
         const res = await request('POST', '/api/master/command', { command: 'partial', enter: false });
         assert.equal(res.status, 200);
       } finally {
-        master.injectMasterCommand = original;
+        master.injectMasterCommandAsync = original;
       }
     });
 
@@ -3791,7 +3847,7 @@ describe('master API routes over HTTP', () => {
       assert.equal(wrongType.data.code, 'BAD_REQUEST');
     });
 
-    // Every refusal code injectMasterCommand can return, mapped to the HTTP
+    // Every refusal code injectMasterCommandAsync can return, mapped to the HTTP
     // status a client actually branches on: BAD_REQUEST (the 4096-char cap)
     // and MASTER_NOT_RUNNING are client-fixable/informational (400/404);
     // MASTER_PANE_BUSY and MASTER_COMPOSER_OCCUPIED are retryable conflicts
@@ -3810,29 +3866,29 @@ describe('master API routes over HTTP', () => {
     };
 
     for (const [code, status] of Object.entries(CODE_TO_STATUS)) {
-      it(`maps injectMasterCommand's ${code} to HTTP ${status}`, async () => {
-        const original = master.injectMasterCommand;
+      it(`maps injectMasterCommandAsync's ${code} to HTTP ${status}`, async () => {
+        const original = master.injectMasterCommandAsync;
         try {
-          master.injectMasterCommand = () => ({ ok: false, code, error: `refused: ${code}` });
+          master.injectMasterCommandAsync = () => ({ ok: false, code, error: `refused: ${code}` });
           const res = await request('POST', '/api/master/command', { command: 'x' });
           assert.equal(res.status, status);
           assert.equal(res.data.code, code);
           assert.equal(res.data.error, `refused: ${code}`);
         } finally {
-          master.injectMasterCommand = original;
+          master.injectMasterCommandAsync = original;
         }
       });
     }
 
     it('falls back to 500 MASTER_COMMAND_FAILED for a refusal carrying no code at all', async () => {
-      const original = master.injectMasterCommand;
+      const original = master.injectMasterCommandAsync;
       try {
-        master.injectMasterCommand = () => ({ ok: false, error: 'something unmapped' });
+        master.injectMasterCommandAsync = () => ({ ok: false, error: 'something unmapped' });
         const res = await request('POST', '/api/master/command', { command: 'x' });
         assert.equal(res.status, 500);
         assert.equal(res.data.code, 'MASTER_COMMAND_FAILED');
       } finally {
-        master.injectMasterCommand = original;
+        master.injectMasterCommandAsync = original;
       }
     });
 

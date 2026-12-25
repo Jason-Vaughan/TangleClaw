@@ -2,6 +2,16 @@
 
 ## Current release
 
+- [v6.8.24 — A Server That Types Without Stopping, Launches That Always Begin, and Phone Layouts](v6.8.24.md)
+
+- [v6.8.23 — A Server That Keeps Answering, a Phone-First Fleet View, and Decisions That Reach People](v6.8.23.md)
+
+- [v6.8.22 — Hands-Off Release Finish, Safer Test Runs, TangleLens and Phone Fixes](v6.8.22.md)
+
+- [v6.8.21 — Waiting-Decision Notices, Reviewer Role Grants, Steadier Layout, and Required Medium Tests](v6.8.21.md)
+
+- [v6.8.20 — Fleet Conversion API, Release Leases, Codex Wake Recovery, and Folder Trust](v6.8.20.md)
+
 - [v6.8.19 — Roadmap Visibility, Browser QA, Launch Reliability, and Fleet UX](v6.8.19.md)
 
 - [v6.8.18 — Decision Surfacing, Admin Fleet, Mobile Reliability, and Governance](v6.8.18.md)

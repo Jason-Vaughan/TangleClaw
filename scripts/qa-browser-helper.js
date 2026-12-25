@@ -67,6 +67,12 @@
  *     node scripts/qa-browser-helper.js close <targetId> [--port <n>]
  *     node scripts/qa-browser-helper.js cleanup
  *     node scripts/qa-browser-helper.js shutdown [--port <n>]
+ *     node scripts/qa-browser-helper.js request-view --reason <text>
+ *     node scripts/qa-browser-helper.js collect-view [--url <address>] [--port <n>]
+ *     node scripts/qa-browser-helper.js end-view
+ *
+ * The last three open the pages of an install that asks for a login, view-only
+ * and only once the operator approved it (#3836, `scripts/qa-view-access.js`).
  *
  * See `docs/qa-browser-tooling.md` for the full walkthrough.
  *
@@ -77,6 +83,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const viewAccess = require('./qa-view-access');
 
 /** The exact viewport #3761's own comment names: a real 375×812 mobile device, 2x density. */
 const MOBILE_VIEWPORT = Object.freeze({
@@ -584,6 +591,136 @@ function _readCmdline(pid, io = {}) {
 }
 
 /**
+ * Every process this user owns, from one read of the process table: what
+ * `shutdown` needs to prove which group a browser leads and to find what
+ * outlived it (#3878). Another user's processes are left out here, so none
+ * can ever become a candidate. `null` means the table could not be read:
+ * callers must take that as "cannot say what is still running", never as
+ * "nothing is".
+ * @param {{platform?: string, uid?: number, readFile?: typeof fs.readFileSync, readdirSync?: typeof fs.readdirSync, execFileSync?: typeof execFileSync}} [io]
+ * @returns {Array<{pid: number, ppid: number, pgid: number, cmdline: string}>|null}
+ */
+function _listProcesses(io = {}) {
+  try {
+    const uid = io.uid ?? process.getuid();
+    const rows = (io.platform || os.platform()) === 'linux' ? _procRows(io) : _psRows(io);
+    const own = rows.filter((r) => r.uid === uid).map(({ pid, ppid, pgid, cmdline }) => ({ pid, ppid, pgid, cmdline }));
+    return own.length > 0 ? own : null; // this process is always there, so an empty table is a failed read
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The process table from `ps`. `-ww` keeps long command lines whole: a
+ * truncated one could lose the profile folder that identifies a process.
+ * @param {{execFileSync?: typeof execFileSync}} io
+ * @returns {Array<{pid: number, ppid: number, pgid: number, uid: number, cmdline: string}>}
+ */
+function _psRows(io) {
+  const execFile = io.execFileSync || execFileSync;
+  const text = execFile('ps', ['-axww', '-o', 'pid=,ppid=,pgid=,uid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return text.split('\n')
+    .map((line) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line))
+    .filter(Boolean)
+    .map(([, pid, ppid, pgid, uid, cmdline]) => ({ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), uid: Number(uid), cmdline }));
+}
+
+/**
+ * The process table from `/proc`, so Linux needs no `ps` installed (the same
+ * choice {@link _readCmdline} makes). The owner comes from `status`, not
+ * from who owns the `/proc/<pid>` folder, which reads as root for a
+ * sandboxed Chrome process.
+ * @param {{readFile?: typeof fs.readFileSync, readdirSync?: typeof fs.readdirSync}} io
+ * @returns {Array<{pid: number, ppid: number, pgid: number, uid: number, cmdline: string}>}
+ */
+function _procRows(io) {
+  const read = (pid, name) => (io.readFile || fs.readFileSync)(`/proc/${pid}/${name}`, 'utf8');
+  const rows = [];
+  for (const pid of (io.readdirSync || fs.readdirSync)('/proc').filter((name) => /^\d+$/.test(name))) {
+    try {
+      const stat = read(pid, 'stat'); // `pid (name) state ppid pgrp ...`, and the name may itself hold ") "
+      const [, ppid, pgid] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      const uid = /^Uid:\s+(\d+)/m.exec(read(pid, 'status'))[1];
+      rows.push({ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), uid: Number(uid), cmdline: read(pid, 'cmdline').split('\0').join(' ') });
+    } catch {
+      // Exited between the listing and this read.
+    }
+  }
+  return rows;
+}
+
+/**
+ * The spellings a profile folder can have in a command line. Chrome resolves
+ * the folder it hands its crash handler, so on macOS a profile recorded as
+ * `/var/folders/...` appears there as `/private/var/folders/...`. Only the
+ * parent is resolved, so this still works once the folder itself is gone.
+ * @param {string|undefined} userDataDir
+ * @param {{realpathSync?: typeof fs.realpathSync}} [io]
+ * @returns {string[]} Empty when nothing was recorded, so nothing can match
+ */
+function _profileSpellings(userDataDir, io = {}) {
+  if (!userDataDir) return [];
+  try {
+    const parent = (io.realpathSync || fs.realpathSync)(path.dirname(userDataDir));
+    return [...new Set([userDataDir, path.join(parent, path.basename(userDataDir))])];
+  } catch {
+    return [userDataDir];
+  }
+}
+
+/**
+ * Whether a command line belongs to the browser started on this profile:
+ * the exact folder, whole, as the value of a `--switch=`. That is how
+ * Chrome's own processes (`--user-data-dir=<dir>`) and its crash handler
+ * (`--database=<dir>/Crashpad`) name it. Never a match on a program's name
+ * or on part of a path (Architect Ruling A5).
+ *
+ * A mere mention is not enough. An agent runs this tool from
+ * `zsh -c '<its whole script>'`, so matching any mention of the folder would
+ * end the very shell that asked for the shutdown.
+ * @param {string} cmdline
+ * @param {string[]} spellings - From {@link _profileSpellings}
+ * @returns {boolean}
+ */
+function _namesProfile(cmdline, spellings) {
+  return spellings.some((dir) => {
+    for (let at = cmdline.indexOf(dir); at !== -1; at = cmdline.indexOf(dir, at + 1)) {
+      const next = cmdline[at + dir.length];
+      if (/(?:^|\s)--[\w-]+=$/.test(cmdline.slice(0, at)) && (next === undefined || /[\s/]/.test(next))) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * The pids in the process group `pid` leads, itself included, or none when
+ * it cannot be shown to lead one: signalling a group is only safe once the
+ * group is known to be that browser's own. Pids 0 and 1 never qualify, since
+ * `kill(-1)` reaches every process this user owns and `kill(-0)` the
+ * caller's own group.
+ * @param {number} pid
+ * @param {Array<{pid: number, pgid: number}>|null} rows
+ * @returns {number[]}
+ */
+function _groupLedBy(pid, rows) {
+  const leader = pid > 1 && (rows || []).find((r) => r.pid === pid);
+  return leader && leader.pgid === pid ? rows.filter((r) => r.pgid === pid).map((r) => r.pid) : [];
+}
+
+/**
+ * This process and everything it runs under, which a sweep must never end.
+ * @param {Array<{pid: number, ppid: number}>} rows
+ * @returns {Set<number>}
+ */
+function _ownLineage(rows) {
+  const parentOf = new Map(rows.map((r) => [r.pid, r.ppid]));
+  const lineage = new Set();
+  for (let pid = process.pid; pid > 1 && !lineage.has(pid); pid = parentOf.get(pid)) lineage.add(pid);
+  return lineage;
+}
+
+/**
  * Append a durable recovery note for a process/resource compensation could
  * not fully resolve (identity unprovable, or still alive after a forced
  * kill) — a SEPARATE, simple append-only log, not the main state file,
@@ -719,8 +856,22 @@ async function launchChrome(opts = {}, io = {}) {
     `--remote-debugging-port=${requestedPort}`,
     `--user-data-dir=${userDataDir}`,
     '--no-first-run', '--no-default-browser-check',
+    // About 20s after launch Chrome starts Google's own updater, which runs in
+    // its own process group, outlives the browser, and keeps the browser's
+    // crash handler alive with it (#3878). A throwaway browser has no
+    // business waking the operator's updater.
+    '--disable-updater-scheduler',
     opts.headless === false ? null : '--headless=new'
   ].filter(Boolean);
+  // Chrome starts a crash handler in a process group of its own, and by
+  // default points it at the operator's REAL Chrome crash folder whatever
+  // `--user-data-dir` says. Nothing on that handler's command line then says
+  // which browser it came from, so `shutdown` could not tell a leaked one
+  // from the operator's own (#3878, seen live on Chrome 159). This variable
+  // moves the crash folder into the throwaway profile, which both names the
+  // profile on the handler's command line and keeps QA crash reports out of
+  // the operator's Chrome data.
+  const env = { ...process.env, BREAKPAD_DUMP_LOCATION: path.join(userDataDir, 'Crashpad') };
   // Node's own `child_process.spawn` reports a bad binary (missing,
   // non-executable) ASYNCHRONOUSLY via an 'error' event on the returned
   // ChildProcess, not by throwing -- an EventEmitter with no 'error'
@@ -734,7 +885,7 @@ async function launchChrome(opts = {}, io = {}) {
   // readiness wait so compensation still runs.
   let child;
   try {
-    child = spawnImpl(bin, args, { stdio: 'ignore', detached: true });
+    child = spawnImpl(bin, args, { stdio: 'ignore', detached: true, env });
   } catch (err) {
     try { rm(userDataDir, { recursive: true, force: true }); } catch { /* best-effort */ }
     throw err;
@@ -1366,6 +1517,93 @@ async function cleanupAllTargets(io = {}) {
 }
 
 /**
+ * One browser's processes, as `shutdown` sees and signals them. Whether a
+ * pid is still this browser's is read again at every question, never
+ * remembered, because a pid can change hands between two looks.
+ *
+ * `list` is where Windows is ruled out: with no process table there is no
+ * group to signal and nothing to sweep, so the caller falls back to the one
+ * pid without a platform check of its own.
+ * @param {{userDataDir?: string}} instance
+ * @param {object} io - The seams {@link shutdownInstance} takes
+ * @returns {{spellings: string[], isAlive: Function, isOurs: Function, remaining: Function, list: Function, end: Function, signaled: () => boolean}}
+ */
+function _browserProcesses(instance, io) {
+  const killImpl = io.killImpl || ((pid, signal) => process.kill(pid, signal));
+  const isAlive = io.isAlive || _isAlive;
+  const readCmdline = io.readCmdline || ((pid) => _readCmdline(pid, io));
+  const listProcesses = io.listProcesses || (() => _listProcesses(io));
+  const posix = (io.platform || os.platform()) !== 'win32';
+  const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const now = io.now || (() => Date.now());
+  const spellings = _profileSpellings(instance.userDataDir, io);
+  let signaled = false;
+
+  /** `null` when the command line cannot be read, which is neither yes nor no. */
+  const isOurs = (pid) => {
+    const cmdline = readCmdline(pid);
+    return cmdline === null ? null : _namesProfile(cmdline, spellings);
+  };
+
+  /**
+   * SIGTERM, a bounded wait, then SIGKILL and a shorter one. Each signal goes
+   * only to a pid confirmed ours at that moment, and SIGKILL only to one that
+   * was given SIGTERM first. Given the `group` a pid leads, the signal goes to
+   * the group and the wait is for all of it.
+   */
+  const end = async (pids, group = []) => {
+    let confirmed = pids;
+    for (const [signal, ms] of [['SIGTERM', 5000], ['SIGKILL', 2000]]) {
+      confirmed = confirmed.filter((pid) => (signal === 'SIGTERM' || isAlive(pid)) && isOurs(pid));
+      for (const pid of confirmed) {
+        signaled = true;
+        try { killImpl(group.length > 0 ? -pid : pid, signal); } catch { /* raced to exit on its own */ }
+      }
+      const awaited = confirmed.length > 0 && group.length > 0 ? group : confirmed;
+      const deadline = now() + ms;
+      while (awaited.some((pid) => isAlive(pid)) && now() < deadline) await wait(100);
+    }
+  };
+
+  return {
+    spellings, isAlive, isOurs, end,
+    /** Of `pids`, those still running and not provably someone else's by now. */
+    remaining: (pids) => pids.filter((pid) => isAlive(pid) && isOurs(pid) !== false),
+    list: () => (posix ? listProcesses() : []),
+    signaled: () => signaled
+  };
+}
+
+/**
+ * End whatever is still running on a browser's profile once the browser
+ * itself is gone, and fill in `reaped`. A process that was in the browser's
+ * group but does not name the profile is never signalled here (Architect
+ * Ruling A5), yet still counts as left over: a group id is not reused while
+ * the group has members, so it can only be that browser's.
+ * @param {ReturnType<typeof _browserProcesses>} browser
+ * @param {number} leader - The browser's own pid, now gone
+ * @param {number[]} group - The group it led when it was signalled, if any
+ * @param {{group: number, swept: number, stillAlive: number[]}} reaped
+ * @returns {Promise<string|null>} Why this is not finished, or `null` when nothing is left
+ */
+async function _sweepLeftovers(browser, leader, group, reaped) {
+  const rows = browser.list();
+  if (rows === null) {
+    reaped.group = group.filter((pid) => !browser.isAlive(pid)).length;
+    return 'leftovers-unprovable';
+  }
+  const inGroup = rows.filter((r) => group.includes(r.pid) && r.pgid === leader).map((r) => r.pid);
+  reaped.group = group.length - inGroup.length;
+  const spared = _ownLineage(rows);
+  const found = rows.filter((r) => !spared.has(r.pid) && _namesProfile(r.cmdline, browser.spellings)).map((r) => r.pid);
+  await browser.end(found);
+  const left = browser.remaining(found);
+  reaped.swept = found.length - left.length;
+  reaped.stillAlive = [...new Set([...left, ...inGroup.filter((pid) => browser.isAlive(pid))])];
+  return reaped.stillAlive.length > 0 ? 'still-alive-after-sigkill' : null;
+}
+
+/**
  * Kill a tracked Chrome instance outright and drop its instance/target
  * records from the state file — but only once its identity is confirmed,
  * and only once it is confirmed dead.
@@ -1385,9 +1623,33 @@ async function cleanupAllTargets(io = {}) {
  * the PID in the gap) SIGKILL, another bounded wait. If it is still alive
  * after that, this refuses to delete its profile directory or drop its
  * record out from under a still-running process, and reports failure.
+ *
+ * Ending the browser is not ending everything it started (#3878: a crash
+ * handler per browser was left running while this reported `terminated`).
+ * So, per Architect Ruling A5:
+ *
+ * 1. The signals go to the browser's whole process GROUP, once it is shown
+ *    to lead one of its own. Otherwise they go to the one pid, as before.
+ * 2. Once the browser is gone, whatever still names this exact profile (see
+ *    {@link _namesProfile}) is ended the same way: confirm, SIGTERM, confirm
+ *    again, SIGKILL. The crash handler needs this step, because Chrome gives
+ *    it a group of its own. This also runs when the browser was already
+ *    dead, because what it started can still be running.
+ *
+ * `shutdown: true` is reported only when nothing confirmed as this browser's
+ * is still running. `signaled` says whether this call sent any signal.
+ * `reaped` counts what ended: `group` in the browser's own group (itself
+ * included), `swept` found afterwards by profile, and `stillAlive` lists the
+ * pids that would not end. It is absent when this stopped before signalling
+ * or looking for anything (`not-tracked`, `state-corrupt`,
+ * `identity-unprovable`). If the process table cannot be read, what is left
+ * is unknown, so the answer is `leftovers-unprovable` and the record is kept
+ * for a retry.
+ *
+ * On Windows, which has no process groups, only the one pid is signalled.
  * @param {number} port
- * @param {{io?: object, killImpl?: (pid: number, signal: string) => void, isAlive?: (pid: number) => boolean, readCmdline?: (pid: number) => (string|null), rmSync?: typeof fs.rmSync, wait?: (ms: number) => Promise<void>, now?: () => number}} [io]
- * @returns {Promise<{shutdown: boolean, signaled: boolean, reason: string, corruptReason?: string}>}
+ * @param {{io?: object, platform?: string, killImpl?: (pid: number, signal: string) => void, isAlive?: (pid: number) => boolean, readCmdline?: (pid: number) => (string|null), listProcesses?: () => (Array<{pid: number, ppid: number, pgid: number, cmdline: string}>|null), realpathSync?: typeof fs.realpathSync, rmSync?: typeof fs.rmSync, wait?: (ms: number) => Promise<void>, now?: () => number}} [io]
+ * @returns {Promise<{shutdown: boolean, signaled: boolean, reason: string, corruptReason?: string, reaped?: {group: number, swept: number, stillAlive: number[]}}>}
  */
 async function shutdownInstance(port, io = {}) {
   const state = readState(io);
@@ -1395,12 +1657,8 @@ async function shutdownInstance(port, io = {}) {
     return { shutdown: false, signaled: false, reason: 'state-corrupt', corruptReason: state.corruptReason };
   }
   const instance = state.instances.find((i) => i.port === port);
-  const killImpl = io.killImpl || ((pid, signal) => process.kill(pid, signal));
-  const isAlive = io.isAlive || _isAlive;
-  const readCmdline = io.readCmdline || ((pid) => _readCmdline(pid, io));
   const rm = io.rmSync || fs.rmSync;
   const wait = io.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-  const now = io.now || (() => Date.now());
 
   // Captured from this initial, pre-signal read — the signal/wait sequence
   // below can take several real seconds, long enough for a CONCURRENT
@@ -1433,39 +1691,41 @@ async function shutdownInstance(port, io = {}) {
     return { shutdown: true, signaled: false, reason: 'not-tracked' };
   }
 
+  const browser = _browserProcesses(instance, io);
+  const reaped = { group: 0, swept: 0, stillAlive: [] };
+  let group = [];
   let reason;
-  if (!isAlive(instance.pid)) {
+  if (!browser.isAlive(instance.pid)) {
     reason = 'already-dead';
   } else {
-    const cmdline = readCmdline(instance.pid);
-    if (cmdline === null) {
+    // Listed before the identity check, so that nothing slow sits between
+    // confirming who holds this pid and signalling it.
+    const rows = browser.list();
+    const ours = browser.isOurs(instance.pid);
+    if (ours === null) {
       return { shutdown: false, signaled: false, reason: 'identity-unprovable' };
     }
-    if (!instance.userDataDir || !cmdline.includes(instance.userDataDir)) {
+    if (!ours) {
       // A different process now holds this PID -- our Chrome already
       // exited on its own. Never signal the current holder.
       reason = 'pid-reused';
     } else {
-      try { killImpl(instance.pid, 'SIGTERM'); } catch { /* raced to exit on its own */ }
-      const termDeadline = now() + 5000;
-      while (isAlive(instance.pid) && now() < termDeadline) await wait(100);
-      if (isAlive(instance.pid)) {
-        const cmdlineNow = readCmdline(instance.pid);
-        if (cmdlineNow !== null && cmdlineNow.includes(instance.userDataDir)) {
-          try { killImpl(instance.pid, 'SIGKILL'); } catch { /* raced to exit on its own */ }
-          const killDeadline = now() + 2000;
-          while (isAlive(instance.pid) && now() < killDeadline) await wait(100);
-        }
-      }
-      if (isAlive(instance.pid)) {
-        return { shutdown: false, signaled: true, reason: 'still-alive-after-sigkill' };
+      group = _groupLedBy(instance.pid, rows);
+      await browser.end([instance.pid], group);
+      if (browser.remaining([instance.pid]).length > 0) {
+        reaped.stillAlive = [instance.pid, ...group.filter((pid) => pid !== instance.pid && browser.isAlive(pid))];
+        reaped.group = Math.max(0, group.length - reaped.stillAlive.length);
+        return { shutdown: false, signaled: browser.signaled(), reason: 'still-alive-after-sigkill', reaped };
       }
       reason = 'terminated';
     }
   }
+  const unfinished = await _sweepLeftovers(browser, instance.pid, group, reaped);
+  if (unfinished) return { shutdown: false, signaled: browser.signaled(), reason: unfinished, reaped };
 
   // Confirmed dead (originally, after our own signals, or PID reuse implying
-  // our process already exited) -- safe to clean up.
+  // our process already exited), and nothing else is left on this profile --
+  // safe to clean up.
   if (instance.userDataDir) {
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
@@ -1477,7 +1737,7 @@ async function shutdownInstance(port, io = {}) {
     }
   }
   await dropRecords();
-  return { shutdown: true, signaled: reason === 'terminated', reason };
+  return { shutdown: true, signaled: browser.signaled(), reason, reaped };
 }
 
 /**
@@ -1509,6 +1769,34 @@ function parseArgv(argv) {
 }
 
 /**
+ * The browser a command works in: the one named, else the last one launched,
+ * else a new one.
+ * @param {Record<string, (string|boolean)>} flags
+ * @returns {Promise<number>} Its debugging port
+ */
+async function _portOrLaunch(flags) {
+  if (flags.port) return Number(flags.port);
+  const { instances } = readState();
+  if (instances.length > 0) return instances[instances.length - 1].port;
+  return (await launchChrome({})).port;
+}
+
+/**
+ * End the view-only session after the browser's own work is done. A server that
+ * cannot be reached must not make that work look failed, and the session ends
+ * by itself within the hour.
+ * @param {{write: Function}} err - Where to say so
+ * @returns {Promise<void>}
+ */
+async function _endViewQuietly(err) {
+  try {
+    if (await viewAccess.endView()) err.write('The view-only session was ended.\n');
+  } catch (e) {
+    err.write(`Could not end the view-only session: ${e.message}. It ends by itself within the hour.\n`);
+  }
+}
+
+/**
  * Run the CLI. Returns an exit code rather than calling `process.exit`
  * directly, so a test can call this without ending the test process.
  * @param {string[]} argv - `process.argv.slice(2)`
@@ -1529,12 +1817,7 @@ async function main(argv, streams = {}) {
       case 'open': {
         const url = positional[0];
         if (!url) { err.write('usage: open <url> [--mobile] [--label <text>] [--port <n>]\n'); return 2; }
-        let port = flags.port ? Number(flags.port) : null;
-        if (!port) {
-          const state = readState();
-          port = state.instances.length > 0 ? state.instances[state.instances.length - 1].port : null;
-        }
-        if (!port) ({ port } = await launchChrome({}));
+        const port = await _portOrLaunch(flags);
         const result = await openTarget(port, url, { mobile: Boolean(flags.mobile), label: flags.label || null });
         out.write(`${JSON.stringify({ port, ...result })}\n`);
         return 0;
@@ -1560,6 +1843,7 @@ async function main(argv, streams = {}) {
       }
       case 'cleanup': {
         const result = await cleanupAllTargets();
+        await _endViewQuietly(err);
         out.write(`${JSON.stringify(result)}\n`);
         return (result.corrupt || result.ambiguous.length > 0) ? 1 : 0;
       }
@@ -1567,11 +1851,28 @@ async function main(argv, streams = {}) {
         const port = flags.port ? Number(flags.port) : null;
         if (!port) { err.write('usage: shutdown --port <n>\n'); return 2; }
         const result = await shutdownInstance(port);
+        await _endViewQuietly(err);
         out.write(`${JSON.stringify(result)}\n`);
         return result.shutdown ? 0 : 1;
       }
+      case 'request-view': {
+        if (typeof flags.reason !== 'string') { err.write('usage: request-view --reason <text>\n'); return 2; }
+        out.write(`${JSON.stringify(await viewAccess.requestView(flags.reason))}\n`);
+        err.write('The operator approves it in Settings, under "View-only access". Then run collect-view.\n');
+        return 0;
+      }
+      case 'collect-view': {
+        const port = await _portOrLaunch(flags);
+        const result = await viewAccess.collectView(port, typeof flags.url === 'string' ? flags.url : null, { connect: connectTarget });
+        out.write(`${JSON.stringify({ port, ...result })}\n`);
+        return 0;
+      }
+      case 'end-view': {
+        out.write(`${JSON.stringify({ ended: await viewAccess.endView() })}\n`);
+        return 0;
+      }
       default:
-        err.write('usage: qa-browser-helper.js <launch|open|screenshot|list|close|cleanup|shutdown> [...]\n');
+        err.write('usage: qa-browser-helper.js <launch|open|screenshot|list|close|cleanup|shutdown|request-view|collect-view|end-view> [...]\n');
         return 2;
     }
   } catch (e) {

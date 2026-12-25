@@ -20,6 +20,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const doubles = require('./_exec-results');
+const github = require('./_github-pulls');
 
 const store = require('../lib/store');
 const stranded = require('../lib/stranded-wraps');
@@ -27,7 +28,7 @@ const check = require('../lib/stranded-check');
 
 const ORIGIN = 'https://github.com/example/sandbox.git';
 const TOKEN_ORIGIN = 'https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/example/sandbox.git';
-const REPO = 'github.com/example/sandbox';
+const NAME = 'example/sandbox';
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
 const SHA_C = 'c'.repeat(40);
@@ -57,8 +58,9 @@ function pr(number, branch, state, rollup = [], sha = SHA_A) {
  *
  * - `origin`: the `origin` URL, or null for none; `originError` for a failed exec.
  * - `branches`: `{branch: sha}` on origin, or `{fail: {...}}` for a failed ls-remote.
- * - `prs`: every PR GitHub has; the search and `--head` reads filter it.
- * - `openFail` / `headFail`: an exec result to return for those reads instead.
+ * - `prs`: every PR GitHub has; the open-list and per-branch reads filter it.
+ * - `renamedTo`: what GitHub calls the repository now, when `origin` has an old name.
+ * - `openFail` / `headFail` / `repoFail` / `checksFail`: an exec result to return for those reads instead.
  * - `hold`: a promise the gh reads wait on, for concurrency cases.
  * @param {object} scenario
  * @returns {{exec: Function, calls: Array<{file: string, args: string[]}>}}
@@ -85,18 +87,13 @@ function fakeExec(scenario) {
     }
     if (file === 'gh') {
       if (scenario.hold) await scenario.hold;
-      const repoAt = args.indexOf('--repo');
-      assert.equal(args[repoAt + 1], scenario.repo || REPO, 'every gh read is pinned to origin');
-      const all = scenario.prs || [];
-      const head = args.find((a) => a.startsWith('--head='));
-      if (head) {
-        if (scenario.headFail) return scenario.headFail;
-        const branch = head.slice('--head='.length);
-        return ok(JSON.stringify(all.filter((p) => p.headRefName === branch)));
-      }
-      if (scenario.openFail) return scenario.openFail;
-      if (scenario.openRaw !== undefined) return ok(scenario.openRaw);
-      return ok(JSON.stringify(all.filter((p) => p.state === 'OPEN' && p.headRefName.startsWith('wrap/'))));
+      const { kind } = github.readOf(args);
+      const failure = { repo: scenario.repoFail, branch: scenario.headFail, open: scenario.openFail, checks: scenario.checksFail }[kind];
+      if (failure) return failure;
+      if (kind === 'open' && scenario.openRaw !== undefined) return ok(scenario.openRaw);
+      if (kind === 'branch' && scenario.headRaw !== undefined) return ok(scenario.headRaw);
+      const answer = github.answer(args, scenario.prs || [], { asked: NAME, name: scenario.renamedTo, pageSize: scenario.pageSize });
+      if (answer) return answer;
     }
     throw new Error(`unexpected exec ${file} ${args.join(' ')}`);
   };
@@ -186,6 +183,7 @@ describe('stranded wraps — GitHub check (#1542, #1543)', () => {
     const kept = [
       ['an open PR with a check still running', [pr(8, 'wrap/1-x', 'OPEN', [PASS, RUNNING])]],
       ['an open PR with no checks at all', [pr(8, 'wrap/1-x', 'OPEN', [])]],
+      ['an open PR whose checks gh prints as null', [pr(8, 'wrap/1-x', 'OPEN', null)]],
       ['an open PR with a failed check', [pr(8, 'wrap/1-x', 'OPEN', [FAIL])]],
       ['a PR closed without merging, branch still there', [pr(8, 'wrap/1-x', 'CLOSED', [PASS])]],
       ['no PR, branch still there', []],
@@ -349,10 +347,72 @@ describe('stranded wraps — GitHub check (#1542, #1543)', () => {
       const fake = fakeExec({ origin: ORIGIN, branches, prs: [] });
       check._internal.exec = fake.exec;
       const result = await check.check(project);
-      const headReads = fake.calls.filter((c) => c.args.some((a) => a.startsWith('--head='))).length;
+      const headReads = fake.calls.filter((c) => github.readOf(c.args).kind === 'branch').length;
       assert.equal(headReads, check._internal.NO_PR_LOOKUP_CAP);
       assert.equal(result.unchecked, 2);
       assert.equal(check.status(project).unchecked, 2);
+    });
+  });
+
+  describe('what a check spends (#4039)', () => {
+    /**
+     * Run a check and list what it asked GitHub.
+     * @param {object} scenario
+     * @returns {Promise<{result: object, reads: object[]}>}
+     */
+    async function reads(scenario) {
+      const fake = fakeExec({ origin: ORIGIN, ...scenario });
+      check._internal.exec = fake.exec;
+      const result = await check.check(project);
+      return { result, reads: fake.calls.filter((c) => c.file === 'gh') };
+    }
+
+    it('uses no GraphQL when no wrap pull request is open', async () => {
+      recordAt('wrap/1-x', SHA_A);
+      const { result, reads: asked } = await reads({
+        branches: { 'wrap/3-z': SHA_C, 'wrap/4-w': SHA_B },
+        prs: [pr(7, 'wrap/1-x', 'MERGED'), pr(4, 'wrap/3-z', 'CLOSED', [], SHA_C), pr(5, 'feat/other', 'OPEN', [FAIL])]
+      });
+      assert.equal(result.ok, true);
+      assert.deepEqual(asked.map((c) => c.args[0]), ['api', 'api', 'api', 'api', 'api']);
+      assert.ok(asked.every((c) => !c.args.includes('graphql')));
+    });
+
+    it('reads the checks of an open wrap pull request only, by the command GitHub counts them with', async () => {
+      const { reads: asked } = await reads({
+        branches: { 'wrap/2-y': SHA_B },
+        prs: [pr(9, 'wrap/2-y', 'OPEN', [FAIL], SHA_B), pr(3, 'wrap/3-z', 'CLOSED'), pr(5, 'feat/other', 'OPEN', [FAIL])]
+      });
+      assert.deepEqual(asked.filter((c) => c.args[0] !== 'api').map((c) => c.args), [
+        ['pr', 'view', '9', '--repo', `github.com/${NAME}`, '--json', 'statusCheckRollup']
+      ]);
+    });
+
+    it('finds an open wrap pull request on a later page', async () => {
+      const { result } = await reads({
+        branches: { 'wrap/2-y': SHA_B }, pageSize: 2,
+        prs: [pr(1, 'feat/a', 'OPEN'), pr(2, 'feat/b', 'OPEN'), pr(9, 'wrap/2-y', 'OPEN', [FAIL], SHA_B)]
+      });
+      assert.deepEqual(result.findings.map((f) => [f.kind, f.prNumber]), [['red-ci', 9]]);
+    });
+
+    it('keeps an item whose repository moved to a new owner, instead of finding no pull request', async () => {
+      recordAt('wrap/1-x', SHA_A);
+      const { result } = await reads({ renamedTo: 'new-owner/sandbox', branches: {}, prs: [pr(8, 'wrap/1-x', 'OPEN', [RUNNING])] });
+      assert.equal(result.ok, true);
+      assert.deepEqual(result.cleared, []);
+      assert.deepEqual(listed(), ['wrap/1-x']);
+    });
+
+    it('tells a merged pull request from one closed without merging', async () => {
+      recordAt('wrap/1-x', SHA_A);
+      recordAt('wrap/2-y', SHA_B);
+      const { result } = await reads({
+        branches: { 'wrap/1-x': SHA_A, 'wrap/2-y': SHA_B },
+        prs: [pr(7, 'wrap/1-x', 'MERGED'), pr(8, 'wrap/2-y', 'CLOSED', [], SHA_B)]
+      });
+      assert.deepEqual(result.cleared.map((c) => [c.branch, c.reason]), [['wrap/1-x', 'merged']]);
+      assert.deepEqual(listed(), ['wrap/2-y']);
     });
   });
 
@@ -362,6 +422,13 @@ describe('stranded wraps — GitHub check (#1542, #1543)', () => {
       ['gh is not signed in', { openFail: { exitCode: 4, stdout: '', stderr: 'To get started with GitHub CLI, please run:  gh auth login', error: new Error('exit 4') } }, /gh auth login/],
       ['gh timed out', { openFail: doubles.stopped() }, /timed out/],
       ['gh printed something unparseable', { openRaw: 'not json' }, /could not parse/],
+      ['gh printed nothing for the open pull requests', { openRaw: '' }, /could not parse/],
+      ['gh printed nothing for one branch', { headRaw: '\n' }, /could not parse/],
+      ['gh answered with an error object instead of a list', { headRaw: '{"message":"Not Found"}\n' }, /expected a list/],
+      ['the repository name could not be read', { repoFail: { exitCode: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)', error: new Error('exit 1') } }, /HTTP 404/],
+      ['the repository name came back empty', { repoFail: { exitCode: 0, stdout: '\n', stderr: '', error: null } }, /expected owner\/name/],
+      ['the checks of an open wrap PR could not be read', { checksFail: { exitCode: 1, stdout: '', stderr: 'API rate limit already exceeded', error: new Error('exit 1') } }, /rate limit/],
+      ['the checks came back without a list', { checksFail: { exitCode: 0, stdout: '{}', stderr: '', error: null } }, /expected the checks/],
       ['the per-branch read failed', { headFail: { exitCode: 1, stdout: '', stderr: 'error connecting to api.github.com', error: new Error('exit 1') } }, /error connecting/],
       ['ls-remote failed', { branches: { fail: { exitCode: 128, stdout: '', stderr: 'fatal: unable to access \'https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/x\': Could not resolve host', error: new Error('exit 128') } } }, /Could not resolve host/],
       ['git is not installed', { originError: doubles.notFound('git') }, /git is not installed/]

@@ -6,6 +6,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { loadV6Shell, plain, makeFakeWindow, makeStorage } = require('./helpers/v6-shell');
+const { liftDeclaration } = require('./helpers/lift');
+
+const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
 
 describe('rich link unfurling & local reference cards (#3107, Rulings A809/A811)', () => {
   const G = loadV6Shell();
@@ -832,9 +835,24 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     assert.match(G.tcV6WorkspaceModeBarMarkup('bogus'), /id="v6WorkspaceMode-chat" class="v6-workspace-mode is-active"/);
   });
 
+  /**
+   * Have a drawing set `hidden` on the regions it draws hidden, as a browser
+   * does; the test DOM keeps ids, not attributes.
+   * @param {object} root - An element `withIdParsingInnerHTML` prepared.
+   * @param {object} doc
+   * @returns {void}
+   */
+  function honourHiddenAttribute(root, doc) {
+    const drawn = Object.getOwnPropertyDescriptor(root, 'innerHTML');
+    Object.defineProperty(root, 'innerHTML', { configurable: true, get: drawn.get, set(v) {
+      drawn.set.call(root, v);
+      for (const m of String(v).matchAll(/<\w+ [^>]*\bid="([\w-]+)"[^>]*? hidden>/g)) doc.getElementById(m[1]).hidden = true;
+    } });
+  }
+
   /** A shell in a conversation (unless `noChat`), its keydown listeners caught, with a viewer storage and its window. */
-  function mount(seed, extra) {
-    const { doc } = makeDocument([]);
+  function mount(seed, extra, ids) {
+    const { doc } = makeDocument(ids || []);
     const keydowns = new Map();
     const realRegister = doc._register;
     doc._register = (el) => {
@@ -847,6 +865,7 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     const root = doc.createElement('div');
     root.id = 'v6ShellRoot';
     withIdParsingInnerHTML(root, doc);
+    honourHiddenAttribute(root, doc);
     doc.body.appendChild(root);
     const storage = makeStorage(seed);
     const win = makeFakeWindow('#/projects/tc-lane');
@@ -1000,6 +1019,55 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     assert.equal(header.hidden, true, 'hidden in a data mode');
     m.doc.getElementById('v6WorkspaceMode-chat').dispatch('click');
     assert.equal(header.hidden, false, 'shown again on Chat');
+  });
+
+  /**
+   * A shell that docks a fresh header at each drawing, as ui.js's `onRender`
+   * does, under ui.js's own drawer toggles.
+   * @returns {object} `mount`'s result, plus the bar, the toggles, and how the last header was docked.
+   */
+  function mountDocked() {
+    const page = {};
+    const onRender = () => {
+      if (!page.doc) return;
+      const header = Object.assign(page.doc.createElement('header'), { className: 'v6-chat-header' });
+      page.doc.getElementById('v6ShellMain').appendChild(header);
+      G.tcV6TuckAdminControls(page.doc, true);
+      page.dockedHidden = header.hidden;
+    };
+    Object.assign(page, mount(undefined, { noChat: true, onRender }, ['masterPanel', 'masterToggle', 'advisorPanel', 'advisorToggle']));
+    page.bar = page.doc.createElement('div');
+    page.doc.body.appendChild(page.bar).className = 'dash-bar';
+    page.header = () => page.bar.querySelector('.v6-chat-header');
+    page.doc.querySelector = (sel) => ({ '.dash-bar': page.bar, '.dash-bar .v6-chat-header': page.header() }[sel] || null);
+    page.drawers = new Function('document', 'tcV6DockedChatHeaderHidden', `const state = {};
+      const ensureMasterAttached = () => {}; const ensureAdvisorAttached = ensureMasterAttached;
+      ${liftDeclaration(UI_SRC, 'function syncV6DockedChatHeader()')}
+      ${liftDeclaration(UI_SRC, 'function toggleMaster()')}
+      ${liftDeclaration(UI_SRC, 'function toggleAdvisor()')}
+      return { toggleMaster, toggleAdvisor };`)(page.doc, G.tcV6DockedChatHeaderHidden);
+    page.shell.setDetail(page.chatOf(1));
+    return page;
+  }
+
+  it('hides the docked header for an open drawer or a tab that hides the chat, whichever of its three setters ran last (#3843, #3425)', () => {
+    const m = mountDocked();
+    for (const drawer of ['toggleMaster', 'toggleAdvisor']) {
+      for (const mode of MODES) {
+        m.doc.getElementById(`v6WorkspaceMode-${mode}`).dispatch('click');
+        assert.equal(m.header().hidden, mode !== 'chat', `switched to ${mode}`);
+        m.drawers[drawer]();
+        assert.equal(m.header().hidden, true, `${drawer} opened on ${mode}`);
+        m.header().stale = true;
+        m.shell.setDetail(m.chatOf(1));
+        assert.equal(m.header().stale, undefined, 'the redraw docked a fresh header');
+        assert.deepEqual([m.dockedHidden, m.header().hidden], [true, true], `${mode} redrawn under the drawer`);
+        m.drawers[drawer]();
+        assert.equal(m.header().hidden, mode !== 'chat', `${drawer} closed on ${mode}`);
+        m.shell.setDetail(m.chatOf(1));
+        assert.deepEqual([m.dockedHidden, m.header().hidden], [mode !== 'chat', mode !== 'chat'], `${mode} redrawn`);
+      }
+    }
   });
 
   it('styles the tabs as 44px targets that scroll sideways on a narrow screen and mark the chosen one', () => {

@@ -4,10 +4,37 @@
 // Covers: capture/snapshot semantics, no-git fallback, dirty-vs-clean
 // transitions, commit-ahead counting, defensive shapes.
 
-const { describe, it, beforeEach } = require('node:test');
+const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
 const serverInfo = require('../lib/server-info');
+
+/**
+ * Let one function answer for `git`: at boot, where the module waits for it,
+ * and later, where it does not.
+ * @param {function(string): string} answer - Gets the command line; returns what `git` prints, or throws.
+ */
+function stubGit(answer) {
+  serverInfo._internal.execSync = answer;
+  serverInfo._internal.execFile = (file, args, _options, done) => {
+    let failure = null;
+    let printed = '';
+    try {
+      printed = answer([file, ...args.filter((arg) => arg !== '--no-optional-locks')].join(' '));
+    } catch (err) {
+      failure = err;
+    }
+    setImmediate(() => done(failure, printed));
+  };
+}
+
+/**
+ * The state as both routes read it: ask `git`, then build the snapshot.
+ * @returns {Promise<object>}
+ */
+async function infoNow() {
+  return serverInfo.getServerInfo({ disk: await serverInfo.readDiskCommit() });
+}
 
 describe('lib/server-info (#199 stale-server detection)', () => {
   let origInternal;
@@ -74,11 +101,11 @@ describe('lib/server-info (#199 stale-server detection)', () => {
   });
 
   describe('getServerInfo — clean (in-sync) state', () => {
-    it('isStale=false when startup SHA matches current disk SHA', () => {
-      serverInfo._internal.execSync = () => 'same-sha\n';
+    it('isStale=false when startup SHA matches current disk SHA', async () => {
+      stubGit(() => 'same-sha\n');
       try {
         serverInfo.captureStartup();
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         assert.equal(info.startupSha, 'same-sha');
         assert.equal(info.currentDiskSha, 'same-sha');
         assert.equal(info.isStale, false);
@@ -88,11 +115,11 @@ describe('lib/server-info (#199 stale-server detection)', () => {
       }
     });
 
-    it('isStale=false when both SHAs are null (no-git fallback)', () => {
-      serverInfo._internal.execSync = () => { throw new Error('not a git repo'); };
+    it('isStale=false when both SHAs are null (no-git fallback)', async () => {
+      stubGit(() => { throw new Error('not a git repo'); });
       try {
         serverInfo.captureStartup();
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         assert.equal(info.startupSha, null);
         assert.equal(info.currentDiskSha, null);
         assert.equal(info.isStale, false,
@@ -118,18 +145,18 @@ describe('lib/server-info (#199 stale-server detection)', () => {
   });
 
   describe('getServerInfo — stale state (disk advanced)', () => {
-    it('isStale=true when current disk SHA differs from startup', () => {
+    it('isStale=true when current disk SHA differs from startup', async () => {
       let call = 0;
-      serverInfo._internal.execSync = (cmd) => {
+      stubGit((cmd) => {
         call++;
         if (cmd.includes('rev-list')) return '3\n';
         // First call → startup, second → current disk
         return call <= 1 ? 'startup-sha\n' : 'disk-sha\n';
-      };
+      });
       try {
         serverInfo.captureStartup();
         // Reset call counter for the snapshot reads
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         assert.equal(info.startupSha, 'startup-sha');
         assert.notEqual(info.currentDiskSha, 'startup-sha');
         assert.equal(info.isStale, true);
@@ -139,9 +166,9 @@ describe('lib/server-info (#199 stale-server detection)', () => {
       }
     });
 
-    it('commitsAhead reflects the rev-list count', () => {
+    it('commitsAhead reflects the rev-list count', async () => {
       let phase = 'startup';
-      serverInfo._internal.execSync = (cmd) => {
+      stubGit((cmd) => {
         if (phase === 'startup') {
           phase = 'after-startup';
           return 'old\n';
@@ -149,19 +176,19 @@ describe('lib/server-info (#199 stale-server detection)', () => {
         if (cmd.startsWith('git rev-parse')) return 'new\n';
         if (cmd.includes('rev-list')) return '7\n';
         return '';
-      };
+      });
       try {
         serverInfo.captureStartup();
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         assert.equal(info.commitsAhead, 7);
       } finally {
         restoreInternal();
       }
     });
 
-    it('commitsAhead falls back to 0 when rev-list fails (defensive)', () => {
+    it('commitsAhead falls back to 0 when rev-list fails (defensive)', async () => {
       let phase = 'startup';
-      serverInfo._internal.execSync = (cmd) => {
+      stubGit((cmd) => {
         if (phase === 'startup') {
           phase = 'after-startup';
           return 'old\n';
@@ -169,10 +196,10 @@ describe('lib/server-info (#199 stale-server detection)', () => {
         if (cmd.startsWith('git rev-parse')) return 'new\n';
         if (cmd.includes('rev-list')) throw new Error('exec failed');
         return '';
-      };
+      });
       try {
         serverInfo.captureStartup();
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         // Stale is still true (SHAs differ) but commit count degrades gracefully.
         assert.equal(info.isStale, true);
         assert.equal(info.commitsAhead, 0);
@@ -181,9 +208,9 @@ describe('lib/server-info (#199 stale-server detection)', () => {
       }
     });
 
-    it('commitsAhead is 0 when rev-list output is non-numeric (defensive)', () => {
+    it('commitsAhead is 0 when rev-list output is non-numeric (defensive)', async () => {
       let phase = 'startup';
-      serverInfo._internal.execSync = (cmd) => {
+      stubGit((cmd) => {
         if (phase === 'startup') {
           phase = 'after-startup';
           return 'old\n';
@@ -191,10 +218,10 @@ describe('lib/server-info (#199 stale-server detection)', () => {
         if (cmd.startsWith('git rev-parse')) return 'new\n';
         if (cmd.includes('rev-list')) return 'garbage\n';
         return '';
-      };
+      });
       try {
         serverInfo.captureStartup();
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         assert.equal(info.commitsAhead, 0);
       } finally {
         restoreInternal();
@@ -203,11 +230,11 @@ describe('lib/server-info (#199 stale-server detection)', () => {
   });
 
   describe('getServerInfo — degraded states', () => {
-    it('returns null fields when captureStartup was never called', () => {
+    it('returns null fields when captureStartup was never called', async () => {
       // No captureStartup() — fresh after _resetForTest.
-      serverInfo._internal.execSync = () => 'whatever\n';
+      stubGit(() => 'whatever\n');
       try {
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         assert.equal(info.startupSha, null);
         assert.equal(info.startedAt, null);
         assert.equal(info.uptimeSeconds, null);
@@ -217,18 +244,18 @@ describe('lib/server-info (#199 stale-server detection)', () => {
       }
     });
 
-    it('isStale=null (unknown) when startup was captured but current disk read fails (#1118)', () => {
+    it('isStale=null (unknown) when startup was captured but current disk read fails (#1118)', async () => {
       let phase = 'startup';
-      serverInfo._internal.execSync = (cmd) => {
+      stubGit((cmd) => {
         if (phase === 'startup') {
           phase = 'after-startup';
           return 'startup-sha\n';
         }
         throw new Error('git removed mid-runtime');
-      };
+      });
       try {
         serverInfo.captureStartup();
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         assert.equal(info.startupSha, 'startup-sha');
         assert.equal(info.currentDiskSha, null);
         assert.equal(info.isStale, null,
@@ -241,11 +268,11 @@ describe('lib/server-info (#199 stale-server detection)', () => {
   });
 
   describe('detached HEAD + mid-runtime degraded modes', () => {
-    it('detached HEAD: SHA is still detectable and stale state surfaces correctly', () => {
+    it('detached HEAD: SHA is still detectable and stale state surfaces correctly', async () => {
       // Detached HEAD returns a real SHA from `git rev-parse HEAD` — the
       // commit just isn't on a branch. The detection logic doesn't care.
       let phase = 'startup';
-      serverInfo._internal.execSync = (cmd) => {
+      stubGit((cmd) => {
         if (phase === 'startup') {
           phase = 'after-startup';
           return 'detached-startup-sha\n';
@@ -253,10 +280,10 @@ describe('lib/server-info (#199 stale-server detection)', () => {
         if (cmd.startsWith('git rev-parse')) return 'detached-disk-sha\n';
         if (cmd.includes('rev-list')) return '2\n';
         return '';
-      };
+      });
       try {
         serverInfo.captureStartup();
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         assert.equal(info.startupSha, 'detached-startup-sha');
         assert.equal(info.currentDiskSha, 'detached-disk-sha');
         assert.equal(info.isStale, true);
@@ -265,9 +292,9 @@ describe('lib/server-info (#199 stale-server detection)', () => {
       }
     });
 
-    it('exec timeout mid-runtime falls through the same catch as ENOENT — no crash', () => {
+    it('exec timeout mid-runtime falls through the same catch as ENOENT — no crash', async () => {
       let phase = 'startup';
-      serverInfo._internal.execSync = (cmd) => {
+      stubGit((cmd) => {
         if (phase === 'startup') {
           phase = 'after-startup';
           return 'old-sha\n';
@@ -275,12 +302,12 @@ describe('lib/server-info (#199 stale-server detection)', () => {
         const err = new Error('timeout');
         err.code = 'ETIMEDOUT';
         throw err;
-      };
+      });
       try {
         serverInfo.captureStartup();
         // Should not throw — both currentDiskSha lookups (one for SHA, one
         // for rev-list) degrade to null/0.
-        const info = serverInfo.getServerInfo();
+        const info = await infoNow();
         assert.equal(info.startupSha, 'old-sha');
         assert.equal(info.currentDiskSha, null);
         assert.equal(info.isStale, null,
@@ -293,20 +320,34 @@ describe('lib/server-info (#199 stale-server detection)', () => {
   });
 
   describe('_countCommitsAhead — pure helper', () => {
-    it('returns 0 when either SHA is null/empty', () => {
-      assert.equal(serverInfo._countCommitsAhead(null, 'abc'), 0);
-      assert.equal(serverInfo._countCommitsAhead('abc', null), 0);
-      assert.equal(serverInfo._countCommitsAhead('', 'abc'), 0);
-      assert.equal(serverInfo._countCommitsAhead(null, null), 0);
+    it('returns 0 when either SHA is null/empty', async () => {
+      stubGit(() => '5\n');
+      try {
+        assert.equal(await serverInfo._countCommitsAhead(null, 'abc'), 0);
+        assert.equal(await serverInfo._countCommitsAhead('abc', null), 0);
+        assert.equal(await serverInfo._countCommitsAhead('', 'abc'), 0);
+        assert.equal(await serverInfo._countCommitsAhead(null, null), 0);
+      } finally {
+        restoreInternal();
+      }
     });
 
-    it('returns 0 when SHAs match (no advancement)', () => {
-      // Doesn't even call execSync — early-return short-circuits.
+    it('returns 0 when SHAs match (no advancement)', async () => {
+      // Doesn't even ask git — early-return short-circuits.
       let called = false;
-      serverInfo._internal.execSync = () => { called = true; return '5\n'; };
+      stubGit(() => { called = true; return '5\n'; });
       try {
-        assert.equal(serverInfo._countCommitsAhead('abc', 'abc'), 0);
+        assert.equal(await serverInfo._countCommitsAhead('abc', 'abc'), 0);
         assert.equal(called, false, 'identical SHAs must not shell out');
+      } finally {
+        restoreInternal();
+      }
+    });
+
+    it('returns 0 when git failed, whatever it had printed', async () => {
+      serverInfo._internal.execFile = (_file, _args, _options, done) => done(new Error('killed'), '5\n');
+      try {
+        assert.equal(await serverInfo._countCommitsAhead('abc', 'def'), 0);
       } finally {
         restoreInternal();
       }
@@ -887,16 +928,16 @@ describe('#1118 — boot-time SHA capture failure must not silently disable dete
     Object.assign(serverInfo._internal, origInternal);
   }
 
-  it('a boot probe failure with a working later probe recovers a late baseline — never a permanently latched null', () => {
+  it('a boot probe failure with a working later probe recovers a late baseline — never a permanently latched null', async () => {
     let boot = true;
-    serverInfo._internal.execSync = (cmd) => {
+    stubGit((cmd) => {
       if (boot) { boot = false; const e = new Error('timeout'); e.code = 'ETIMEDOUT'; throw e; }
       if (String(cmd).includes('rev-list')) return '1\n';
       return 'recovered-sha\n';
-    };
+    });
     try {
       serverInfo.captureStartup();
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.startupSha, 'recovered-sha', 'the first successful probe becomes the baseline');
       assert.equal(info.shaBaselineSource, 'late', 'a recovered baseline must say it is late, not pretend it is from boot');
       assert.equal(info.isStale, false);
@@ -905,19 +946,19 @@ describe('#1118 — boot-time SHA capture failure must not silently disable dete
     }
   });
 
-  it('after late recovery, a subsequent disk move IS detected — detection stops being dead', () => {
+  it('after late recovery, a subsequent disk move IS detected — detection stops being dead', async () => {
     let phase = 'boot';
-    serverInfo._internal.execSync = (cmd) => {
+    stubGit((cmd) => {
       if (phase === 'boot') { phase = 'recover'; throw new Error('transient exec failure'); }
       if (String(cmd).includes('rev-list')) return '2\n';
       if (phase === 'recover') { phase = 'moved'; return 'baseline-sha\n'; }
       return 'moved-sha\n';
-    };
+    });
     try {
       serverInfo.captureStartup();
-      const first = serverInfo.getServerInfo();
+      const first = await infoNow();
       assert.equal(first.isStale, false);
-      const second = serverInfo.getServerInfo();
+      const second = await infoNow();
       assert.equal(second.isStale, true, 'the recovered baseline must catch later merges');
       assert.equal(second.commitsAhead, 2);
     } finally {
@@ -925,11 +966,11 @@ describe('#1118 — boot-time SHA capture failure must not silently disable dete
     }
   });
 
-  it('boot failure with probes still failing reports isStale=null with a reason — never a confident false', () => {
-    serverInfo._internal.execSync = () => { const e = new Error('timeout'); e.code = 'ETIMEDOUT'; throw e; };
+  it('boot failure with probes still failing reports isStale=null with a reason — never a confident false', async () => {
+    stubGit(() => { const e = new Error('timeout'); e.code = 'ETIMEDOUT'; throw e; });
     try {
       serverInfo.captureStartup();
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.isStale, null, 'the live-install #1118 state: unknown rendered as unknown, not as all-clear');
       assert.match(String(info.staleUnknownReason), /failed at boot/);
       assert.equal(info.shaBaselineSource, null);
@@ -938,25 +979,25 @@ describe('#1118 — boot-time SHA capture failure must not silently disable dete
     }
   });
 
-  it('version signal still outranks SHA-unknown: a release on disk reports stale even while git fails', () => {
-    serverInfo._internal.execSync = () => { throw new Error('exec failure'); };
+  it('version signal still outranks SHA-unknown: a release on disk reports stale even while git fails', async () => {
+    stubGit(() => { throw new Error('exec failure'); });
     let v = '5.14.0';
     serverInfo._internal.readFileSync = () => JSON.stringify({ version: v });
     try {
       serverInfo.captureStartup();
       v = '5.14.1';
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.isStale, true, 'a positive signal wins over an unknown one');
     } finally {
       restore();
     }
   });
 
-  it('the designed no-git fallback stays a quiet false — not unknown', () => {
-    serverInfo._internal.execSync = () => { throw new Error('fatal: not a git repository (or any of the parent directories): .git'); };
+  it('the designed no-git fallback stays a quiet false — not unknown', async () => {
+    stubGit(() => { throw new Error('fatal: not a git repository (or any of the parent directories): .git'); });
     try {
       serverInfo.captureStartup();
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.isStale, false, 'tarball installs opted out by design must not warn forever');
       assert.equal(info.staleUnknownReason, null);
     } finally {
@@ -992,15 +1033,15 @@ describe('version-based staleness (independent of git)', () => {
     serverInfo._internal.readFileSync = () => JSON.stringify({ version: v });
   }
 
-  it('reports stale when version.json moved even though git detection fails', () => {
+  it('reports stale when version.json moved even though git detection fails', async () => {
     // The case that matters: a self-update rewrote version.json, the restart
     // did not take, and git is unavailable — so the SHA check cannot fire.
-    serverInfo._internal.execSync = () => { throw new Error('git unavailable'); };
+    stubGit(() => { throw new Error('git unavailable'); });
     stubVersion('4.32.0');
     try {
       serverInfo.captureStartup();
       stubVersion('4.32.1');
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.isStale, true, 'disk moved but no banner would show');
       assert.equal(info.runningVersion, '4.32.0');
       assert.equal(info.diskVersion, '4.32.1');
@@ -1010,12 +1051,12 @@ describe('version-based staleness (independent of git)', () => {
     }
   });
 
-  it('is not stale when the version is unchanged and git agrees', () => {
-    serverInfo._internal.execSync = () => 'samesha\n';
+  it('is not stale when the version is unchanged and git agrees', async () => {
+    stubGit(() => 'samesha\n');
     stubVersion('4.32.1');
     try {
       serverInfo.captureStartup();
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.isStale, false);
       assert.equal(info.runningVersion, '4.32.1');
       assert.equal(info.diskVersion, '4.32.1');
@@ -1024,18 +1065,18 @@ describe('version-based staleness (independent of git)', () => {
     }
   });
 
-  it('still reports stale from the SHA check when the version is unchanged', () => {
+  it('still reports stale from the SHA check when the version is unchanged', async () => {
     // A merge that does not bump the version must keep the original signal.
     let n = 0;
-    serverInfo._internal.execSync = (cmd) => {
+    stubGit((cmd) => {
       if (String(cmd).includes('rev-list')) return '3\n';
       n += 1;
       return n === 1 ? 'oldsha\n' : 'newsha\n';
-    };
+    });
     stubVersion('4.32.1');
     try {
       serverInfo.captureStartup();
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.isStale, true);
       assert.equal(info.commitsAhead, 3);
     } finally {
@@ -1043,15 +1084,15 @@ describe('version-based staleness (independent of git)', () => {
     }
   });
 
-  it('reports unknown (not fresh) when git probes fail and the version cannot be read at all (#1118)', () => {
+  it('reports unknown (not fresh) when git probes fail and the version cannot be read at all (#1118)', async () => {
     // 'no git' does not say "not a git repository" — it is a *failure*, not
     // the designed no-git fallback, so with the version signal also blind
     // the honest answer is "cannot tell".
-    serverInfo._internal.execSync = () => { throw new Error('no git'); };
+    stubGit(() => { throw new Error('no git'); });
     serverInfo._internal.readFileSync = () => { throw new Error('no version.json'); };
     try {
       serverInfo.captureStartup();
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.isStale, null, 'unknown state must not render as a fact in either direction');
       assert.equal(info.runningVersion, null);
       assert.equal(info.diskVersion, null);
@@ -1060,18 +1101,197 @@ describe('version-based staleness (independent of git)', () => {
     }
   });
 
-  it('tolerates malformed version.json without throwing', () => {
-    serverInfo._internal.execSync = () => { throw new Error('no git'); };
+  it('tolerates malformed version.json without throwing', async () => {
+    stubGit(() => { throw new Error('no git'); });
     serverInfo._internal.readFileSync = () => '{ not json';
     try {
       serverInfo.captureStartup();
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.diskVersion, null);
       assert.equal(info.isStale, null,
         'a failed git probe plus an unreadable version is unknown, not fresh (#1118)');
     } finally {
       restore();
     }
+  });
+});
+
+// #3995: `git` used to be asked through `execSync`, on the request itself, so
+// every other request and all terminal traffic waited with it.
+describe('asking git does not hold the server (#3995)', () => {
+  const { before, after } = require('node:test');
+  const childProcess = require('node:child_process');
+  const fsMod = require('node:fs');
+  const osMod = require('node:os');
+  const pathMod = require('node:path');
+  const http = require('node:http');
+  const store = require('../lib/store');
+  const systemHealth = require('../lib/system-health');
+  const { createServer } = require('../server');
+  const STARTED_ON = '1'.repeat(40);
+  const ON_DISK = '2'.repeat(40);
+  const QUESTIONS = ['rev-parse', 'rev-list'];
+  let origInternal;
+  let server;
+  let port;
+  let tempDir;
+
+  before(async () => {
+    tempDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'tangleclaw-server-info-3995-'));
+    store._setBasePath(tempDir);
+    store.init();
+    server = createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', () => { port = server.address().port; resolve(); }));
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+    fsMod.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    origInternal = { ...serverInfo._internal };
+    serverInfo.__unsafeResetForTest();
+    serverInfo._internal.execSync = () => `${STARTED_ON}\n`;
+    serverInfo.captureStartup();
+  });
+
+  afterEach(() => {
+    Object.assign(serverInfo._internal, origInternal);
+    serverInfo.__unsafeResetForTest();
+    systemHealth._reset();
+  });
+
+  /**
+   * GET a path from the test server, on a connection of its own: a reused one
+   * may just have been closed by the server when the host stalls.
+   * @param {string} urlPath
+   * @returns {Promise<{status: number, data: object}>}
+   */
+  function get(urlPath) {
+    return new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: urlPath, agent: false }, (res) => {
+        let text = '';
+        res.on('data', (chunk) => { text += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(text) }));
+      }).on('error', reject);
+    });
+  }
+
+  /**
+   * Ask a route for its answer, and make another request during each question to `git`.
+   *
+   * `git` is a stand-in here, but a real program: for each question it notes
+   * its process id and then waits to be released. So this measures no time,
+   * which a busy host would spoil. The other request was either answered while
+   * that program was still running, or it was not.
+   * @param {string} route - The route that needs `git`.
+   * @param {Function} execFile - How the program is started.
+   * @param {number} patience - Seconds until the stand-in gives up and fails.
+   * @returns {Promise<{served: string[], data: object}>} The questions during
+   *   which the other request was answered, and the route's own answer.
+   */
+  async function servedDuring(route, execFile, patience) {
+    const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'tangleclaw-slow-git-'));
+    const file = (name) => pathMod.join(dir, name);
+    const release = (question) => fsMod.writeFileSync(file(`${question}.go`), '');
+    fsMod.writeFileSync(file('rev-parse.says'), `${ON_DISK}\n`);
+    fsMod.writeFileSync(file('rev-list.says'), '3\n');
+    fsMod.writeFileSync(file('git'), `#!/bin/sh
+echo $$ > "${dir}/new" && mv "${dir}/new" "${dir}/$2.pid"
+giveUpAt=$(($(date +%s) + ${patience}))
+until [ -e "${dir}/$2.go" ] || [ "$(date +%s)" -ge $giveUpAt ]; do sleep 0.05; done
+[ -e "${dir}/$2.go" ] && cat "${dir}/$2.says"
+`, { mode: 0o755 });
+    // Only these questions reach the stand-in, no other git call of the server.
+    // And it decides itself when it ends, not the time limit of the question.
+    serverInfo._internal.execFile = (_git, args, options, done) => execFile(file('git'), args, { ...options, timeout: 0 }, done);
+    // Of the health report, only the row that needs git runs for real.
+    systemHealth._setProbes({ platform: () => 'win32', diskWarningThresholdPercent: () => 0, medusaListenerCount: () => 0 });
+    let answered = false;
+    const answer = get(route).finally(() => { answered = true; });
+    try {
+      const served = [];
+      for (const question of QUESTIONS) {
+        while (!answered && !fsMod.existsSync(file(`${question}.pid`))) await new Promise((resolve) => setTimeout(resolve, 10));
+        if (answered) break;
+        assert.equal((await get('/api/version')).status, 200);
+        try {
+          process.kill(Number(fsMod.readFileSync(file(`${question}.pid`), 'utf8')), 0);
+          served.push(question);
+        } catch { /* that program had already ended */ }
+        release(question);
+      }
+      const { status, data } = await answer;
+      assert.equal(status, 200);
+      return { served, data };
+    } finally {
+      // Whatever failed above, let a waiting stand-in end before its folder goes.
+      QUESTIONS.forEach(release);
+      await answer.catch(() => {});
+      fsMod.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  /** `execFile` as it must not be: it returns only when the program has ended. */
+  function blockingExecFile(file, args, options, done) {
+    let printed;
+    try {
+      printed = childProcess.execFileSync(file, args, options);
+    } catch (err) {
+      return done(err, '');
+    }
+    return done(null, printed);
+  }
+
+  it('GET /api/server-info: other requests are served during every question — the mutation this catches is execSync back on this path', async () => {
+    const { served, data } = await servedDuring('/api/server-info', childProcess.execFile, 30);
+    assert.deepEqual(served, QUESTIONS);
+    assert.deepEqual([data.isStale, data.startupSha, data.currentDiskSha, data.commitsAhead], [true, STARTED_ON, ON_DISK, 3]);
+  });
+
+  it('GET /api/system/health: other requests are served during every question', async () => {
+    const { served, data } = await servedDuring('/api/system/health', childProcess.execFile, 30);
+    assert.deepEqual(served, QUESTIONS);
+    const row = data.conditions.find((condition) => condition.id === 'stale-server');
+    assert.equal(row.state, 'fired');
+    assert.match(row.detail, /^running 1111111, disk is at 2222222 \(3 commits ahead\)/);
+  });
+
+  for (const route of ['/api/server-info', '/api/system/health']) {
+    it(`control: with a blocking git, no other request is served during GET ${route}`, async () => {
+      assert.deepEqual((await servedDuring(route, blockingExecFile, 1)).served, []);
+    });
+  }
+
+  it('asks in the checkout the server runs from, with a time limit, and counts only when the commit moved', async () => {
+    const asked = [];
+    let head = ON_DISK;
+    serverInfo._internal.execFile = (file, args, options, done) => {
+      asked.push([file, ...args, `in ${options.cwd}`, `limit ${options.timeout}`].join(' '));
+      setImmediate(() => done(null, args.includes('rev-list') ? '3\n' : `${head}\n`));
+    };
+    serverInfo._internal.repoRoot = '/where/the/server/runs';
+    const where = 'in /where/the/server/runs limit 5000';
+    assert.deepEqual(await serverInfo.readDiskCommit(), { sha: ON_DISK, error: null, commitsAhead: 3 });
+    assert.deepEqual(asked, [
+      `git --no-optional-locks rev-parse HEAD ${where}`,
+      `git --no-optional-locks rev-list ${STARTED_ON}..${ON_DISK} --count ${where}`
+    ]);
+    asked.length = 0;
+    head = STARTED_ON;
+    assert.deepEqual(await serverInfo.readDiskCommit(), { sha: STARTED_ON, error: null, commitsAhead: 0 });
+    assert.deepEqual(asked, [`git --no-optional-locks rev-parse HEAD ${where}`]);
+  });
+
+  it('getServerInfo runs no program: without an answer from git it says unknown, not clear', () => {
+    const ran = [];
+    for (const seam of ['execSync', 'execFile']) serverInfo._internal[seam] = () => { ran.push(seam); return ''; };
+    const info = serverInfo.getServerInfo();
+    assert.deepEqual(ran, []);
+    assert.deepEqual([info.startupSha, info.currentDiskSha, info.isStale, info.commitsAhead], [STARTED_ON, null, null, 0]);
+    assert.match(info.staleUnknownReason, /current git SHA read failed/);
   });
 });
 
@@ -1225,9 +1445,9 @@ describe('getServerInfo carries checkoutCoupling (#1672)', () => {
     }
   });
 
-  it('never changes isStale/currentDiskSha/startupSha — coupling is informational only', () => {
+  it('never changes isStale/currentDiskSha/startupSha — coupling is informational only', async () => {
     serverInfo.__unsafeResetForTest();
-    serverInfo._internal.execSync = () => 'same-sha\n';
+    stubGit(() => 'same-sha\n');
     serverInfo._internal.describeServerRootCoupling = () => ({
       checkout: { primary: '/fake/primary', isWorktree: false },
       isLinkedWorktree: false,
@@ -1237,7 +1457,7 @@ describe('getServerInfo carries checkoutCoupling (#1672)', () => {
     });
     try {
       serverInfo.captureStartup();
-      const info = serverInfo.getServerInfo();
+      const info = await infoNow();
       assert.equal(info.isStale, false);
       assert.equal(info.startupSha, 'same-sha');
       assert.equal(info.currentDiskSha, 'same-sha');

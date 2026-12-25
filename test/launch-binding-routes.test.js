@@ -156,6 +156,7 @@ describe('launch-binding guard: every mutating route is guarded or listed (#2233
 // review, and not by registering a route.
 const SIGNED_IN_OPERATOR = Object.freeze([
   'DELETE /api/release-leases/:leaseId',
+  'DELETE /api/release-leases/reviewer-roles/:projectId',
   'DELETE /api/session-rules/:id',
   'POST /api/caddy-drift/resolve',
   'POST /api/control/assignments/:id/close',
@@ -173,6 +174,9 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   // spellings sit in their alphabetical places below.
   'POST /api/release-leases',
   'POST /api/release-leases/:leaseId/revoke',
+  // #3848: reviewer-role grant/revoke decide who may sign a receipt leg.
+  'POST /api/release-leases/reviewer-roles',
+  'POST /api/release-leases/reviewer-roles/:projectId/revoke',
   'POST /api/rules/global/reset',
   // #3366: rotates the TangleClaw service token — GET /api/service-token
   // is a non-mutating route and sits outside this list by construction

@@ -34,6 +34,12 @@ const { PROJECT_FACTS_TIMEOUT_MS } = require('../lib/project-facts');
 const REPO_ROOT = path.join(__dirname, '..');
 /** Long enough that a cap always wins the race, never the sleep. */
 const STALL_SECONDS = 30;
+/**
+ * Budget for a read that is meant to finish. Far above the default, because
+ * these reads prove what a healthy repository answers, not how fast the host is
+ * (#3892). Each `git` call still has its own cap in `lib/git.js`.
+ */
+const HEALTHY_BUDGET_MS = 30000;
 /** Restored after the one test that turns the log level down. */
 const priorLogLevel = getLevel();
 
@@ -92,6 +98,22 @@ function restoreGit() {
 }
 
 describe('git info budget (#891)', () => {
+  /** A tiny clean repository with one commit, for the reads meant to finish. */
+  let healthyRepo = null;
+
+  before(() => {
+    // Named before git runs, so `after` removes it even when the setup fails.
+    healthyRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-git-healthy-'));
+    // Nothing is read from the host's git configuration, identity included.
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull };
+    initRepo(healthyRepo, ['-b', 'main'], { env });
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@example.com', 'commit', '--allow-empty', '-q', '-m', 'first commit'], { cwd: healthyRepo, env });
+  });
+
+  after(() => {
+    if (healthyRepo) fs.rmSync(healthyRepo, { recursive: true, force: true });
+  });
+
   afterEach(() => {
     restoreGit();
     git.clearCache();
@@ -244,18 +266,20 @@ describe('git info budget (#891)', () => {
 
   describe('a healthy repository is unaffected', () => {
     it('establishes every field and reports nothing incomplete', () => {
-      const info = git._fetchInfo(REPO_ROOT);
+      const info = git._fetchInfo(healthyRepo, { budgetMs: HEALTHY_BUDGET_MS });
 
       assert.ok(info !== null);
       assert.deepEqual(info.incomplete, []);
-      assert.equal(typeof info.branch, 'string');
-      assert.equal(typeof info.dirty, 'boolean');
-      assert.equal(typeof info.lastCommit, 'string');
-      assert.equal(typeof info.lastCommitAge, 'string');
+      assert.equal(info.cause, null);
+      assert.equal(info.branch, 'main');
+      assert.equal(info.dirty, false);
+      assert.match(info.headSha, /^[0-9a-f]{40,64}$/);
+      assert.equal(info.lastCommit, 'first commit');
+      assert.match(info.lastCommitAge, /\S/);
     });
 
     it('still returns null for a directory that is not a repository', () => {
-      assert.equal(git._fetchInfo(os.tmpdir()), null);
+      assert.equal(git._fetchInfo(os.tmpdir(), { budgetMs: HEALTHY_BUDGET_MS }), null);
     });
   });
 
@@ -273,8 +297,8 @@ describe('git info budget (#891)', () => {
     });
 
     it('caches a complete reading as before', () => {
-      const first = git.getInfo(REPO_ROOT);
-      const second = git.getInfo(REPO_ROOT);
+      const first = git.getInfo(healthyRepo, { budgetMs: HEALTHY_BUDGET_MS });
+      const second = git.getInfo(healthyRepo, { budgetMs: HEALTHY_BUDGET_MS });
       assert.equal(first, second);
     });
   });
@@ -286,18 +310,18 @@ describe('git info budget (#891)', () => {
       // reading recorded there is indistinguishable afterwards from a measured
       // one — identity is the assertion because a cached answer is the SAME
       // object, so equal contents would pass either way.
-      const cached = git.getInfo(REPO_ROOT);
-      assert.equal(git.getInfo(REPO_ROOT), cached, 'precondition: the entry is cached');
+      const cached = git.getInfo(healthyRepo, { budgetMs: HEALTHY_BUDGET_MS });
+      assert.equal(git.getInfo(healthyRepo, { budgetMs: HEALTHY_BUDGET_MS }), cached, 'precondition: the entry is cached');
 
-      const fresh = git.getInfo(REPO_ROOT, { fresh: true });
+      const fresh = git.getInfo(healthyRepo, { fresh: true, budgetMs: HEALTHY_BUDGET_MS });
       assert.notEqual(fresh, cached, 'a fresh read must not be served from the cache');
     });
 
     it('leaves the refreshed reading in the cache for everyone else', () => {
       // A fresh read that bypassed the cache entirely would make the next
       // poller pay for a full re-read, so it refreshes rather than skips.
-      const fresh = git.getInfo(REPO_ROOT, { fresh: true });
-      assert.equal(git.getInfo(REPO_ROOT), fresh);
+      const fresh = git.getInfo(healthyRepo, { fresh: true, budgetMs: HEALTHY_BUDGET_MS });
+      assert.equal(git.getInfo(healthyRepo, { budgetMs: HEALTHY_BUDGET_MS }), fresh);
     });
   });
 
@@ -436,7 +460,7 @@ describe('git info budget — an empty budget never becomes an unbounded spawn (
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-git-nocommit-'));
     try {
       initRepo(empty);
-      const info = git._fetchInfo(empty);
+      const info = git._fetchInfo(empty, { budgetMs: HEALTHY_BUDGET_MS });
 
       assert.ok(info !== null, 'an initialised repository is a repository');
       assert.deepEqual(info.incomplete, [],

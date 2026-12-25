@@ -9,7 +9,7 @@
 // default or TCC-authorized socket, which is the exact incident (#1574,
 // 2026-11-08T22:24:16.633Z) this guard exists to stop.
 
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -20,7 +20,7 @@ const tmuxGuard = require('../lib/tmux-guard');
 const mergeRoleGuard = require('../lib/merge-role-guard');
 const { uniqueSessionName } = require('./_tmux-session-names');
 const tmux = require('../lib/tmux');
-const { installTmuxGuard, removeTmuxGuard, reapFixtureSessions } = require('./_tmux-guard');
+const { installTmuxGuard, standInForTmux, removeTmuxGuard, reapFixtureSessions } = require('./_tmux-guard');
 
 /**
  * Tests for the #902 tmux guard itself.
@@ -77,6 +77,23 @@ describe('tmux guard (#902)', () => {
 
     removeTmuxGuard();
     assert.equal(tmux.createSession, real, 'the real implementation must come back');
+  });
+
+  it('covers a launch into a protected folder, which starts its session without createSession (#4008)', () => {
+    const real = tmux.createSessionWithTccBootstrap;
+    const launch = () => tmux.createSessionWithTccBootstrap('some-fixture', { cwd: path.join(os.homedir(), 'Documents') });
+    installTmuxGuard();
+    // First, so a guard that stops covering this fails here and never reaches the real one below.
+    assert.notEqual(tmux.createSessionWithTccBootstrap, real, 'the launch must be replaced while the guard is installed');
+    assert.throws(launch, /#902 guard/);
+
+    const poison = tmux.createSession;
+    tmux.createSession = () => true;
+    assert.equal(launch(), true, 'a test\'s own createSession stub decides this launch too');
+    tmux.createSession = poison;
+
+    removeTmuxGuard();
+    assert.equal(tmux.createSessionWithTccBootstrap, real, 'the real implementation must come back');
   });
 
   it('is idempotent — a second install does not capture the poison as the original', () => {
@@ -208,6 +225,32 @@ describe('tmux-guard: exported vocabulary', () => {
   });
 });
 
+describe('standInForTmux (#4008)', () => {
+  before(installTmuxGuard);
+  after(removeTmuxGuard);
+
+  describe('in a block that calls it', () => {
+    standInForTmux();
+
+    it('a launch succeeds, and its session is live until something ends it', () => {
+      assert.equal(tmux.createSessionWithTccBootstrap('ended', {}), true);
+      assert.equal(tmux.hasSession('ended'), true);
+      assert.equal(tmux.probeSession('ended').live, true);
+      tmux.killSession('ended');
+      assert.equal(tmux.hasSession('ended'), false);
+      tmux.createSession('left-over');
+    });
+
+    it('a test does not see the sessions of the one before', () => {
+      assert.equal(tmux.hasSession('left-over'), false);
+    });
+  });
+
+  it('gives the guard back after the block', () => {
+    assert.throws(() => tmux.createSession('some-fixture'), /#902 guard/);
+  });
+});
+
 describe('tmux-guard: evaluateTmuxKillGuard (#2946)', () => {
   it('refuses input that is not an object with a string commandText', () => {
     for (const bad of [undefined, null, {}, { commandText: 123 }]) {
@@ -316,8 +359,19 @@ describe('tmux-guard: evaluateTmuxKillGuard (#2946)', () => {
     // alone reports "not the real one" (true) here, which is NOT the same
     // as "safe to kill": an arbitrary existing directory elsewhere on the
     // filesystem could host a real, important, named server.
-    const nonTempDir = fs.mkdtempSync(path.join(os.homedir(), '.tc-guard-nontemp-'));
+    //
+    // It lives inside this checkout, not under os.homedir() (#4087): a lane
+    // runs its tests with HOME fenced to a mktemp directory, which puts the
+    // home under /var/folders or /tmp -- exactly the verified-test-root
+    // shape the guard rightly allows -- so a home-rooted fixture turned this
+    // case red for a reason that had nothing to do with the guard. The
+    // precondition below says so plainly if the checkout itself is ever
+    // under a temp root, where this case cannot be proved.
+    const nonTempDir = fs.mkdtempSync(path.join(__dirname, '.tc-guard-nontemp-'));
     try {
+      const real = fs.realpathSync(nonTempDir);
+      assert.equal(/^\/(private\/)?(tmp|var\/folders)(\/|$)/.test(real), false,
+        `this case needs a directory outside every temp root, but the checkout itself is under one: ${real}`);
       for (const basename of ['default', 'tangleclaw-tcc-authorized']) {
         const r = tmuxGuard.evaluateTmuxKillGuard({ commandText: `tmux -S ${path.join(nonTempDir, basename)} kill-server` });
         assert.equal(r.ok, false, basename);
@@ -494,18 +548,20 @@ describe('#2946: lib/merge-role-guard.js#createRoleGuardWrapperScripts also writ
   });
 });
 
+/**
+ * Remove the comments that have a line to themselves, so prose about a command
+ * or a call is never read as one. A block comment counts only where a line
+ * opens with it: a path such as `lib/*.js` in a string or a line comment would
+ * otherwise hide the code after it.
+ * @param {string} src
+ * @returns {string}
+ */
+function stripComments(src) {
+  return src.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, '').replace(/^[ \t]*\/\/.*$/gm, '');
+}
+
 describe('static scan: every real tmux kill-server invocation in the suite is an isolated one (#2946, PM Ruling A506-W2HF-SCOPE-R1 item 4)', () => {
   const TEST_DIR = path.join(__dirname);
-
-  /**
-   * Remove comments so prose that quotes `kill-server` (a doc string, an
-   * assertion against help text) is never read as a real invocation.
-   * @param {string} src
-   * @returns {string}
-   */
-  function stripComments(src) {
-    return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  }
 
   /**
    * Every test file whose source names `kill-server` as a QUOTED literal
@@ -532,7 +588,8 @@ describe('static scan: every real tmux kill-server invocation in the suite is an
     'tmux-tcc.test.js': 'every kill-server targets `-L <socket>` where <socket> is tmux.TCC_SOCKET or a sibling, both set per-test from uniqueSessionName() (the __tc_test_ convention)',
     'tmux-pane-start-commands.test.js': 'its onSocket() helper always injects `-L socket` where socket = `tc-test-panes-${process.pid}`, never the default',
     'tmux-named-paste-buffer.test.js': 'its t() helper always injects `-S privateSocket`, where privateSocket is realpath-verified (before/after hooks) to live under this file\'s own fresh mkdtemp root, never the real default directory',
-    'tmux.test.js': 'its t() helper follows the identical realpath-verified-private-root pattern as tmux-named-paste-buffer.test.js'
+    'tmux.test.js': 'its t() helper follows the identical realpath-verified-private-root pattern as tmux-named-paste-buffer.test.js',
+    'with-scratch-server.test.js': 'its tmuxAt() helper always injects `-S <sock>`, where sock is `<tmuxTmpdir>/tmux-<uid>/default` under the harness\'s own fresh mkdtemp root (the production-equivalent scratch socket, which the wrapper allows) or `<tc-scratch-probe-*>/default` under the test\'s own fresh mkdtemp root; its seam-driven tests never run tmux at all (the literal appears only in the fake execFile\'s argv matching and in assertions)'
   });
 
   it('knows every test file that invokes kill-server for real, and each one is on the verified-safe list', () => {
@@ -551,5 +608,160 @@ describe('static scan: every real tmux kill-server invocation in the suite is an
       assert.ok(fs.existsSync(full), `${file} is in VERIFIED_SAFE but no longer exists`);
       assert.ok(invokesKillServer(stripComments(fs.readFileSync(full, 'utf8'))), `${file} is in VERIFIED_SAFE but no longer invokes kill-server -- remove the entry`);
     }
+  });
+});
+
+/**
+ * A launch runs the real engine wherever one is installed. CI has none, so a
+ * test that reaches one by accident passes there and leaves a live session on a
+ * developer's machine (#4008). Reading the source finds it on any machine.
+ *
+ * It sees whether a file installs the guard, not where: one installed for a
+ * single block vouches for the whole file. And the guard works only in the
+ * test's own process, not in a server the test starts as another one.
+ */
+describe('static scan: every test file that can start a session installs the guard (#4008)', () => {
+  const LIB_DIR = path.join(__dirname, '..', 'lib');
+
+  // The server, sessions and master modules are loaded all over the suite, so a
+  // file that loads one of them has to name a launch as well: one of these calls,
+  // or a POST to one of these routes.
+  const LAUNCH_CALLS = ['launchSession', 'launchSessionAsync', 'ensureMasterSession', 'wrapMasterSession', 'bootMaster'];
+  const LAUNCH_ROUTES = [
+    '/api/sessions/:project',
+    '/api/sessions/:project/engine-failover',
+    '/api/sessions/:project/switch-model',
+    '/api/sessions/:project/recover-retired-model',
+    '/api/sessions/:project/lifecycle-handoff/:handoffId/launch-replacement',
+    '/api/master/ensure',
+    '/api/master/wrap',
+    '/api/master/utility-seats/ensure',
+    '/api/master/utility-seats/:key/ensure',
+    '/api/master/utility-seats/monitor/start',
+    '/api/advisor/launch',
+    '/api/tc/rotation/relaunch',
+    '/api/usage/refresh'
+  ];
+
+  // Files that can start a session and keep from doing it without the guard,
+  // each read to confirm it. Nothing checks these reasons, so prefer the guard.
+  const OWN_PROTECTION = Object.freeze({
+    'api-bridge-gateway.test.js': 'its beforeEach replaces the gateway\'s Master, the launch tests replace the gateway\'s launch, and its one direct launch names a project that does not exist',
+    'bridge-candidates.test.js': 'it pins the Master as live (test/_master-liveness.js), so a gateway tick never starts one',
+    'master.test.js': 'every Master launch in it is handed a stand-in tmux',
+    'tc-cli.test.js': 'both of its launches replace createSession',
+    'tc-verbs.test.js': 'it names the launch route only to check what tc would ask for, and no server gets the request',
+    'usage-windows.test.js': 'every probe in it that opens a session is handed a stand-in tmux'
+  });
+
+  /**
+   * @param {string} name - A module's path below the repo root, as a regex source
+   * @returns {RegExp} Matches code that requires it
+   */
+  const requires = (name) => new RegExp(`require\\(\\s*['"](?:\\.\\./)+${name}(?:\\.js)?['"]\\s*\\)`);
+
+  const COMMON_MODULE = requires('(?:server|lib/(?:sessions|master|routes/[\\w-]+))');
+  const LAUNCH_CALL = new RegExp(`\\b(${LAUNCH_CALLS.join('|')})\\s*\\(`);
+  const ROUTES = LAUNCH_ROUTES.map((route) => ({
+    route, named: new RegExp(`${route.replace(/:\w+/g, '(?:\\$\\{[^}]*\\}|[^/\'"`?\\s]+)')}(?=['"\`?])`)
+  }));
+
+  // Every other module that starts sessions does it under some other name (a tick,
+  // an advance), so loading one is enough. Read from the source, so a module that
+  // begins to start sessions counts from then on.
+  const LAUNCHERS = fs.readdirSync(LIB_DIR)
+    .filter((f) => f.endsWith('.js') && !['sessions.js', 'master.js', 'tmux.js'].includes(f))
+    .filter((f) => /(?<!function )\b(?:createSession|launchSession|ensureMasterSession)\(/.test(stripComments(fs.readFileSync(path.join(LIB_DIR, f), 'utf8'))))
+    .map((f) => ({ file: `lib/${f}`, loaded: requires(`lib/${path.basename(f, '.js')}`) }));
+
+  /**
+   * How a test file can start a session.
+   * @param {string} code - Its code, from {@link codeOf}
+   * @returns {string|null} Null when it can't
+   */
+  function howItLaunches(code) {
+    const launcher = LAUNCHERS.find((m) => m.loaded.test(code));
+    if (launcher) return `loads ${launcher.file}`;
+    if (!COMMON_MODULE.test(code)) return null;
+    const call = LAUNCH_CALL.exec(code);
+    if (call) return `calls ${call[1]}`;
+    const posted = /['"`]POST['"`]/.test(code) && ROUTES.find((r) => r.named.test(code));
+    return posted ? `posts to ${posted.route}` : null;
+  }
+
+  /**
+   * A test file's code, with that of the test helpers it loads: the launch or
+   * the guard may sit in either.
+   * @param {string} file - Absolute path
+   * @param {Set<string>} [seen] - Files already read
+   * @returns {string}
+   */
+  function codeOf(file, seen = new Set()) {
+    seen.add(file);
+    const code = stripComments(fs.readFileSync(file, 'utf8'));
+    const helpers = [...code.matchAll(/require\(\s*['"](\.{1,2}\/[^'"]+?)(?:\.js)?['"]\s*\)/g)]
+      .map((m) => `${path.resolve(path.dirname(file), m[1])}.js`)
+      .filter((f) => f.startsWith(__dirname + path.sep) && path.basename(f) !== '_tmux-guard.js' && fs.existsSync(f));
+    return [code, ...helpers.filter((f) => !seen.has(f)).map((f) => codeOf(f, seen))].join('\n');
+  }
+
+  /**
+   * @param {string} code - From {@link codeOf}
+   * @returns {boolean} Whether the file, or a helper it loads, installs the guard
+   */
+  const isGuarded = (code) => /\binstallTmuxGuard\(\)/.test(code);
+
+  it('flags every large test file that can start a session without the guard', () => {
+    const { small, medium } = require('./tiers.json');
+    // Those two tiers refuse every child process, so CI already fails a launch there.
+    const refused = new Set([...small, ...medium]);
+    const unguarded = fs.readdirSync(__dirname)
+      .filter((f) => f.endsWith('.test.js') && !refused.has(`test/${f}`) && !OWN_PROTECTION[f])
+      .map((f) => ({ f, code: codeOf(path.join(__dirname, f)) }))
+      .filter(({ code }) => howItLaunches(code) && !isGuarded(code))
+      .map(({ f, code }) => `${f} ${howItLaunches(code)}`);
+    assert.deepEqual(unguarded, [],
+      'each of these can start a real engine in a real tmux session that outlives the run. Below the file\'s requires, add\n' +
+      '    require(\'./_tmux-guard\').installTmuxGuard();\n' +
+      'and where a launch has to succeed, replace tmux.createSession or call standInForTmux() from the same helper');
+  });
+
+  it('every OWN_PROTECTION entry still can start a session and still has no guard', () => {
+    for (const file of Object.keys(OWN_PROTECTION)) {
+      const full = path.join(__dirname, file);
+      assert.ok(fs.existsSync(full), `${file} is in OWN_PROTECTION but no longer exists`);
+      const code = codeOf(full);
+      assert.ok(howItLaunches(code) && !isGuarded(code), `${file} no longer needs its OWN_PROTECTION entry -- remove it`);
+    }
+  });
+
+  it('every call and route it looks for still exists', () => {
+    const read = (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8'));
+    const product = [...read(LIB_DIR), ...read(path.join(LIB_DIR, 'routes')), fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8')].join('\n');
+    for (const name of LAUNCH_CALLS) assert.match(product, new RegExp(`function ${name}\\(`), `${name} is gone or renamed`);
+    for (const route of LAUNCH_ROUTES) assert.ok(product.includes(`route('POST', '${route}'`), `POST ${route} is gone or renamed`);
+    assert.ok(LAUNCHERS.length > 0, 'the search of lib/ found no module that starts sessions');
+  });
+
+  it('reads a launch the way a test writes one, and nothing else as one', () => {
+    const server = "const { createServer } = require('../server');\n";
+    const sessions = "const sessions = require('../lib/sessions');\n";
+    const launches = {
+      'a direct call': `${sessions}sessions.launchSession('demo');`,
+      'a call after a path that looks like a comment': `${sessions}const all = 'lib/*.js';\nsessions.launchSession('demo');\n/** Later. */`,
+      'a POST to the launch route': `${server}await request('POST', '/api/sessions/demo');`,
+      'the same with a computed name': `${server}await request('POST', \`/api/sessions/\${encodeURIComponent(name)}\`, {});`,
+      'a POST to a route further down': `${server}await request('POST', \`/api/sessions/\${name}/switch-model\`, {});`,
+      'a module that launches from a tick': "const gateway = require('../lib/bridge-gateway');"
+    };
+    for (const [what, code] of Object.entries(launches)) assert.ok(howItLaunches(stripComments(code)), what);
+
+    const harmless = {
+      'a launch only described': `${sessions}// sessions.launchSession('demo') would start one\n/* so would launchSession('x') */`,
+      'the launch route only read': `${server}await request('GET', '/api/sessions/demo');`,
+      'a POST to a route that launches nothing': `${server}await request('POST', '/api/sessions/demo/wrap');`,
+      'browser code that has a function of that name': "const src = read('public/landing.js');\nlaunchSession('demo');"
+    };
+    for (const [what, code] of Object.entries(harmless)) assert.equal(howItLaunches(stripComments(code)), null, what);
   });
 });

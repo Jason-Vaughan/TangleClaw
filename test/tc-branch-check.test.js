@@ -15,6 +15,7 @@ const path = require('node:path');
 const childProcess = require('node:child_process');
 
 const { VERB_ROSTER, BRANCH_VERDICT_EXIT, receiptVerbLabel, renderUsage } = require('../lib/tc-verbs');
+const { baseDir } = require('../lib/tangleclaw-home');
 const { outsidePane } = require('./_tc-env');
 const { initRepo, cloneRepo } = require('./_temp-repo');
 
@@ -154,19 +155,20 @@ describe('tc branch check (bin/tc against a real repository)', () => {
     git(dir, 'checkout', '-q', '-b', 'main');
     fs.writeFileSync(path.join(dir, 'README.md'), 'x\n');
     git(dir, 'add', '.');
-    git(dir, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init');
+    git(dir, 'commit', '-q', '-m', 'init');
     git(dir, 'push', '-q', '-u', 'origin', 'main');
     git(dir, 'checkout', '-q', '-b', 'feat');
     fs.writeFileSync(path.join(dir, 'wrap.md'), 'wrap\n');
     git(dir, 'add', '.');
-    git(dir, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'wrap');
+    git(dir, 'commit', '-q', '-m', 'wrap');
     const wrap = git(dir, 'rev-parse', 'HEAD');
     git(dir, 'checkout', '-q', 'main');
 
     // The child must really spawn git, so it must not inherit the test
-    // runner's marker that makes the default git seam refuse to.
+    // runner's marker that makes the default git seam refuse to. That marker is
+    // also what sends a child to a temporary base directory, so it is named here.
     const { NODE_TEST_CONTEXT: _drop, TANGLECLAW_LAUNCH_ID: _l, ...env } = outsidePane(process.env);
-    const opts = { cwd: dir, encoding: 'utf8', env: { ...env, TANGLECLAW_API: 'http://127.0.0.1:9' } };
+    const opts = { cwd: dir, encoding: 'utf8', env: { ...env, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: 'http://127.0.0.1:9' } };
 
     const first = childProcess.spawnSync(process.execPath, [TC, 'branch', 'check', 'feat'], opts);
     assert.equal(first.status, 3, first.stderr);

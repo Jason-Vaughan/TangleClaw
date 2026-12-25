@@ -33,6 +33,8 @@ const strandedCheck = require('../lib/stranded-check');
 const { handleRequest } = require('../server');
 const { operatorHeaders, sendAs } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('the launch 201 carries privateTempRoot, launchMode and isolationOverride on every launch path (#2171, #2484)', () => {
   let tempDir;
   let prevBase;

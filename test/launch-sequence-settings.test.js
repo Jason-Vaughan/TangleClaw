@@ -24,6 +24,8 @@ const projectConfig = require('../lib/project-config');
 const projects = require('../lib/projects');
 const { standInCodex, detectWithCodex } = require('./_codex-launchable');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('launch-sequence settings (Train 21, Chunk 02)', () => {
   let tmpDir;
   let projectsDir;
