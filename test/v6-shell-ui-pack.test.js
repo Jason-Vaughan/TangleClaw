@@ -411,71 +411,27 @@ describe('a Docs deep link matches the document it names, however it is spelled 
 });
 
 describe('Kill & Relaunch takes two steps, like Kill (#3647)', () => {
-  /**
-   * A mounted sidebar with TC-Lane-A live and its quick-action popover open.
-   * @returns {{doc: object, root: object, calls: object}}
-   */
-  function openPopover() {
-    const calls = { kill: [], killAndRelaunch: [] };
-    const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
+  it('the first click only asks the page to confirm; it runs once, when the dialog says so (#4182)', async () => {
+    const asked = [];
+    const calls = [];
+    const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE, onConfirmKill: (name, request) => asked.push([name, request]) });
     shell.setMemberLifecycleActions({
-      kill: async (role) => { calls.kill.push(role); return { ok: true, message: 'killed' }; },
-      killAndRelaunch: async (role) => { calls.killAndRelaunch.push(role); return { ok: true, message: 'relaunched' }; }
+      kill: async (role) => { calls.push(['kill', role]); return { ok: true }; },
+      start: async (role) => { calls.push(['start', role]); return { ok: true }; }
     });
     shell.setProjects([LIVE_ROW]);
     shell.setEngineHealth({ claude: { status: 'operational' } });
     doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
-    return { doc, root, calls };
-  }
-
-  it('the first click only arms it: nothing runs, and Confirm and Cancel replace it', async () => {
-    const { doc, root, calls } = openPopover();
     doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
     await flush();
-    assert.deepEqual(calls.killAndRelaunch, []);
-    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunchConfirm-m0-0-0" class="btn btn-secondary btn-small v6-member-actions-btn btn-danger">Confirm Kill &amp; Relaunch<\/button>/);
-    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunchCancel-m0-0-0"/);
-    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionKillRelaunch-m0-0-0"/);
-  });
-
-  it('Confirm runs it once, by role', async () => {
-    const { doc, calls } = openPopover();
-    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionKillRelaunchConfirm-m0-0-0').dispatch('click');
+    assert.deepEqual(calls, []);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0][0], 'TC-Lane-A');
+    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunch-m0-0-0"/);
+    await asked[0][1].kill();
+    asked[0][1].onKilled();
     await flush();
-    assert.deepEqual(calls.killAndRelaunch, ['TC-Lane-A']);
-    assert.deepEqual(calls.kill, []);
-  });
-
-  it('Cancel disarms it without running anything', async () => {
-    const { doc, root, calls } = openPopover();
-    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionKillRelaunchCancel-m0-0-0').dispatch('click');
-    await flush();
-    assert.deepEqual(calls.killAndRelaunch, []);
-    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunch-m0-0-0"/);
-  });
-
-  it('only one of Kill and Kill & Relaunch is armed at a time', () => {
-    const { doc, root } = openPopover();
-    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionKill-m0-0-0').dispatch('click');
-    assert.match(root.innerHTML, /id="v6MemberActionKillConfirm-m0-0-0"/);
-    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunch-m0-0-0"/);
-    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionKillRelaunchConfirm-m0-0-0"/);
-    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
-    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunchConfirm-m0-0-0"/);
-    assert.match(root.innerHTML, /id="v6MemberActionKill-m0-0-0"/);
-    assert.doesNotMatch(root.innerHTML, /id="v6MemberActionKillConfirm-m0-0-0"/);
-  });
-
-  it('closing and reopening the popover starts disarmed', () => {
-    const { doc, root } = openPopover();
-    doc.getElementById('v6MemberActionKillRelaunch-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
-    doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
-    assert.match(root.innerHTML, /id="v6MemberActionKillRelaunch-m0-0-0"/);
-    assert.doesNotMatch(root.innerHTML, /KillRelaunchConfirm/);
+    assert.deepEqual(calls, [['kill', 'TC-Lane-A'], ['start', 'TC-Lane-A']]);
   });
 });
 
@@ -532,19 +488,16 @@ describe('the quick-action popover paints over the composer and status bar, from
    * @returns {{doc: object, root: object, win: object, shell: object, fire: Function, calls: object}}
    */
   function openBottomRow() {
-    const calls = { killAndRelaunch: [] };
-    const { shell, doc, root, win } = mountShell({ tree: TWO_GROUP_TREE });
+    const asked = [];
+    const { shell, doc, root, win } = mountShell({ tree: TWO_GROUP_TREE, onConfirmKill: (name) => asked.push(name) });
     const docListeners = {};
     doc.addEventListener = (type, fn) => { (docListeners[type] || (docListeners[type] = [])).push(fn); };
     doc.removeEventListener = (type, fn) => { docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn); };
     const fire = (type, evt) => (docListeners[type] || []).slice().forEach((fn) => fn(evt || { type }));
-    shell.setMemberLifecycleActions({
-      killAndRelaunch: async (role) => { calls.killAndRelaunch.push(role); return { ok: true, message: 'relaunched' }; }
-    });
     shell.setProjects([LIVE_ROW, MEDUSA_LIVE]);
     shell.setEngineHealth({ claude: { status: 'operational' } });
     doc.getElementById('v6MemberActionsTrigger-m1-0-0').dispatch('click');
-    return { doc, root, win, shell, fire, calls };
+    return { doc, root, win, shell, fire, asked };
   }
 
   /**
@@ -618,16 +571,10 @@ describe('the quick-action popover paints over the composer and status bar, from
     assert.equal(popover.style.top, undefined, 'the detached listeners never placed it');
   });
 
-  it('keeps #3647\'s two-step Kill & Relaunch: armed in the overlay, confirmed once, by role', async () => {
-    const { doc, root, calls } = openBottomRow();
+  it('its buttons work from the overlay: Kill & Relaunch asks the page, by role (#4182)', () => {
+    const { doc, asked } = openBottomRow();
     doc.getElementById('v6MemberActionKillRelaunch-m1-0-0').dispatch('click');
-    await flush();
-    assert.deepEqual(calls.killAndRelaunch, [], 'the first click only arms it');
-    const html = root.innerHTML;
-    assert.ok(html.indexOf('id="v6MemberActionKillRelaunchConfirm-m1-0-0"') > html.indexOf('</nav>'), 'Confirm is in the overlay');
-    doc.getElementById('v6MemberActionKillRelaunchConfirm-m1-0-0').dispatch('click');
-    await flush();
-    assert.deepEqual(calls.killAndRelaunch, ['Medusa-PM']);
+    assert.deepEqual(asked, ['Medusa-PM']);
   });
 
   it('inside the open mobile drawer, it is drawn after the drawer, so it paints over it on the same layer', () => {

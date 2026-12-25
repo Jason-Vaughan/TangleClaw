@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { mountShell, loadV6Shell } = require('./helpers/v6-shell');
-const { liftDeclaration } = require('./helpers/lift');
+const { liftDeclaration, stopDialogSource } = require('./helpers/lift');
 const { makeDocument } = require('./_mini-dom');
 
 /** @param {string} file @returns {string} A shipped page script's source. */
@@ -43,7 +43,7 @@ async function flush() {
  */
 function overview(o = {}) {
   const asked = { kill: [], wrap: [], checked: [], started: [], notices: [] };
-  const rows = [row(11, 'TC-Lane-A', null), row(12, 'TC-Lane-PM', o.session === undefined ? live() : o.session, o.engine)];
+  const rows = [row(11, 'TC-Lane-A', null), row(12, 'TC-Lane-PM', o.session === undefined ? live({ startedAt: 't1' }) : o.session, o.engine)];
   const m = mountShell(Object.assign({
     initialHash: '#/overview',
     onConfirmKill: (name, request) => asked.kill.push({ name, request }),
@@ -78,6 +78,18 @@ describe('a lane card\'s Wrap and Kill (#3847)', () => {
     assert.equal(o.asked.kill[0].name, 'TC-Lane-PM');
     assert.equal(o.asked.kill[0].request.focusAfter, 'v6OverviewStart-12');
     assert.deepEqual(killed, []);
+  });
+
+  it('both dialogs are bound to the session on the card, and an unanswered one looks at the lane again (#4182)', async () => {
+    const seen = [];
+    const o = overview({ actions: { sameSession: async (...a) => { seen.push(a); return { ok: true }; } } });
+    o.id('v6OverviewWrap-12').dispatch('click');
+    await o.asked.wrap[0].hooks.check('the signal');
+    assert.deepEqual(JSON.parse(JSON.stringify(seen)), [['TC-Lane-PM', { session: 't1', signal: 'the signal' }]]);
+    o.id('v6OverviewKill-12').dispatch('click');
+    o.asked.wrap[0].hooks.onUnanswered();
+    o.asked.kill[0].request.onUnanswered();
+    assert.deepEqual(o.asked.checked, ['TC-Lane-PM', 'TC-Lane-PM']);
   });
 
   it('a click on Wrap wraps nothing: it only asks the page to confirm', async () => {
@@ -142,6 +154,7 @@ describe('after a confirmed kill (#3847)', () => {
     assert.equal(o.calls.length, 1);
     assert.equal(o.calls[0][0], 'TC-Lane-PM');
     assert.equal(o.calls[0][1].password, 's3cret');
+    assert.equal(o.calls[0][1].session, 't1', 'bound to the session that was on the card (#4182)');
     assert.match(o.calls[0][1].reason, /Fleet view/);
     assert.match(o.lane(12), /id="v6OverviewStart-12"[^>]*>▶ Relaunch</);
     assert.match(o.lane(12), /id="v6OverviewEngine-12"/);
@@ -366,6 +379,15 @@ describe('the controller\'s kill, and a refused engine switch (#3847)', () => {
     assert.deepEqual(failed.shown.at(-1), [['TC-Lane-PM', true, 't7']]);
   });
 
+  it('a kill is answered without waiting for the project list, which can take far longer (#4239)', async () => {
+    let slow = false;
+    const c = await controller({ answer: (url, method) => (url === '/api/projects' ? (slow ? new Promise(() => {}) : listed(live({ startedAt: 't7' }))) : method === 'DELETE' ? { ok: true, sessionId: 7 } : undefined) });
+    slow = true;
+    const out = await Promise.race([c.actions().kill('TC-Lane-PM'), flush().then(() => 'still waiting')]);
+    assert.equal(out.ok, true);
+    assert.deepEqual(c.shown.at(-1), [['TC-Lane-PM', null, null]], 'and what it means is shown at once');
+  });
+
   it('sends the delete password with the operator\'s proof, and none when none was given', async () => {
     const c = await controller();
     await c.actions().kill('TC-Lane-PM', { password: 's3cret', reason: 'why' });
@@ -389,7 +411,8 @@ describe('the controller\'s kill, and a refused engine switch (#3847)', () => {
 describe('the page\'s Kill dialog, asked for by the Fleet view (#3847)', () => {
   /**
    * The real dialog functions over a mini DOM.
-   * @param {{protected?: boolean}} [o] @returns {object}
+   * @param {{protected?: boolean, answerMs?: number, refuse?: string}} [o] - `refuse`: what the
+   *   server says to the page's own kill. @returns {object}
    */
   function dialog(o = {}) {
     const { doc, ids } = makeDocument(['killModal', 'killText', 'killError', 'killPassword', 'killPasswordGroup', 'killConfirmBtn', 'killCancelBtn', 'opener', 'v6OverviewStart-12']);
@@ -400,6 +423,7 @@ describe('the page\'s Kill dialog, asked for by the Fleet view (#3847)', () => {
     ids.killPasswordGroup.classList.add('hidden');
     const fetched = [];
     const killSource = `let killTarget = null, killRequest = null, killInFlight = false
+      ${stopDialogSource(o.answerMs)}
       ${liftDeclaration(UI, 'function focusConfirmDialog(')}
       ${liftDeclaration(UI, 'function returnConfirmFocus(')}
       ${liftDeclaration(UI, 'function openKill(')}
@@ -409,7 +433,7 @@ describe('the page\'s Kill dialog, asked for by the Fleet view (#3847)', () => {
       return { openKill, closeKill, confirmKill }`;
     const fns = new Function('document', 'state', 'esc', 'tcFetch', 'loadProjects', killSource)(doc,
       { projects: [{ name: 'TC-Lane-PM', session: { sessionMode: 'tmux' } }], config: { deleteProtected: Boolean(o.protected) } },
-      (v) => String(v), async (...a) => { fetched.push(a); return { ok: true }; }, async () => {});
+      (v) => String(v), async (...a) => { fetched.push(a); return { ok: !o.refuse, json: async () => ({ error: o.refuse }) }; }, async () => {});
     const isOpen = () => ids.killModal.classList.contains('open');
     return Object.assign(fns, { doc, ids, box, fetched, isOpen });
   }
@@ -460,6 +484,99 @@ describe('the page\'s Kill dialog, asked for by the Fleet view (#3847)', () => {
     assert.deepEqual(d.fetched, [], 'the page\'s own kill was not sent as well');
   });
 
+  it('after a wrong password the focus is on the emptied field, ready to type (#4241)', async () => {
+    const d = dialog({ protected: true });
+    let during;
+    d.openKill('TC-Lane-PM', { kill: async () => { during = d.doc.activeElement; return { ok: false, message: 'Incorrect password' }; } });
+    d.ids.killPassword.value = 'wrong';
+    d.ids.killConfirmBtn.focus();
+    await d.confirmKill();
+    assert.equal(during, d.box, 'the disabled button does not drop it while the kill is under way');
+    assert.equal(d.doc.activeElement, d.ids.killPassword);
+    assert.equal(d.ids.killPassword.value, '');
+  });
+
+  it('a refusal that is not about a password leaves the focus on Kill, where none is asked for', async () => {
+    const d = dialog();
+    d.openKill('TC-Lane-PM', { kill: async () => ({ ok: false, message: 'tmux busy' }) });
+    await d.confirmKill();
+    assert.equal(d.doc.activeElement, d.ids.killConfirmBtn);
+    assert.equal(d.ids.killPasswordGroup.classList.contains('hidden'), true);
+  });
+
+  it('the server decides whether a password is needed: its refusal shows the field the page had left out', async () => {
+    const d = dialog();
+    d.openKill('TC-Lane-PM', { kill: async () => ({ ok: false, message: 'Password required for this operation' }) });
+    await d.confirmKill();
+    assert.equal(d.ids.killPasswordGroup.classList.contains('hidden'), false);
+    assert.equal(d.doc.activeElement, d.ids.killPassword);
+  });
+
+  it('a Classic card\'s refused kill gets the focus back the same way', async () => {
+    const d = dialog({ protected: true, refuse: 'Incorrect password' });
+    d.openKill('TC-Lane-PM');
+    d.ids.killPassword.value = 'wrong';
+    await d.confirmKill();
+    assert.equal(d.ids.killError.textContent, 'Incorrect password');
+    assert.equal(d.doc.activeElement, d.ids.killPassword);
+  });
+
+  it('Kill & Relaunch says so, and starts nothing before the kill has worked and the dialog has closed', async () => {
+    const d = dialog();
+    const log = [];
+    d.openKill('TC-Lane-PM', { relaunch: true, kill: async () => { log.push('kill'); return { ok: log.length > 1, message: 'busy' }; }, onKilled: () => log.push(`killed, open: ${d.isOpen()}`) });
+    assert.match(d.ids.killText.innerHTML, /A new session is then started/);
+    assert.equal(d.ids.killConfirmBtn.textContent, 'Kill & Relaunch');
+    await d.confirmKill();
+    assert.deepEqual(log, ['kill'], 'refused: nothing follows');
+    await d.confirmKill();
+    assert.deepEqual(log, ['kill', 'kill', 'killed, open: false']);
+    d.openKill('TC-Lane-A', { kill: async () => ({ ok: true }) });
+    assert.doesNotMatch(d.ids.killText.innerHTML, /new session/);
+    assert.equal(d.ids.killConfirmBtn.textContent, 'Kill');
+  });
+
+  it('a kill that is never answered (#4182): says that nothing is known, takes the request back, and can only be closed', async () => {
+    const d = dialog({ protected: true, answerMs: 5 });
+    const log = [];
+    let signal;
+    let answer;
+    d.openKill('TC-Lane-PM', { relaunch: true, kill: (pw, s) => { signal = s; return new Promise((r) => { answer = r; }); }, onKilled: () => log.push('killed'), onUnanswered: () => log.push('unanswered') });
+    d.ids.killPassword.value = 's3cret';
+    await d.confirmKill();
+    assert.equal(signal.aborted, true, 'a request still queued in the browser is never sent');
+    assert.ok(d.isOpen());
+    assert.match(d.ids.killError.textContent, /^No answer came\. The session may or may not have ended\. No new one will be started\./);
+    assert.doesNotMatch(d.ids.killError.textContent, /fail/i);
+    assert.equal(d.ids.killConfirmBtn.classList.contains('hidden'), true);
+    assert.equal(d.ids.killPasswordGroup.classList.contains('hidden'), true);
+    assert.equal(d.ids.killPassword.value, '');
+    assert.equal(d.ids.killCancelBtn.textContent, 'Close');
+    assert.equal(d.doc.activeElement, d.ids.killCancelBtn);
+    d.closeKill();
+    assert.equal(d.isOpen(), false);
+    d.openKill('TC-Lane-A', { kill: async () => ({ ok: true }) });
+    assert.equal(d.ids.killConfirmBtn.classList.contains('hidden'), false);
+    assert.equal(d.ids.killCancelBtn.textContent, 'Cancel');
+    answer({ ok: true });
+    await flush();
+    assert.ok(d.isOpen(), 'an answer that comes later leaves a newer dialog alone');
+    assert.match(d.ids.killText.innerHTML, /TC-Lane-A/);
+    assert.deepEqual(log, ['unanswered'], 'and starts nothing');
+  });
+
+  it('waits 30 seconds for an answer', () => {
+    assert.match(UI, /^const STOP_ANSWER_MS = 30000;$/m);
+  });
+
+  it('forgets the password when it closes', () => {
+    const d = dialog({ protected: true });
+    d.openKill('TC-Lane-PM', { kill: async () => ({ ok: true }) });
+    d.ids.killPassword.value = 's3cret';
+    d.closeKill();
+    assert.equal(d.ids.killPassword.value, '');
+  });
+
   it('sends one kill however often it is clicked, and cannot be closed or moved to another lane meanwhile', async () => {
     const d = dialog();
     let kills = 0;
@@ -493,30 +610,36 @@ describe('the page\'s Kill dialog, asked for by the Fleet view (#3847)', () => {
 describe('the page\'s Wrap dialog, asked for by the Fleet view (#3847)', () => {
   /**
    * The real Wrap dialog functions over a mini DOM.
-   * @param {object|null} answer - What the wrap POST answers.
+   * @param {object|null|Promise<object>} answer - What the wrap POST answers.
+   * @param {{answerMs?: number, code?: string, items?: Array<object>, says?: string}} [o] - The refusal for a null answer.
    * @returns {object}
    */
-  function dialog(answer) {
-    const { doc, ids } = makeDocument(['wrapModal', 'wrapText', 'wrapConfirmBtn', 'wrapCancelBtn', 'wrapPassword', 'wrapPasswordGroup', 'wrapKeepRunning', 'wrapError']);
+  function dialog(answer, o = {}) {
+    const { doc, ids } = makeDocument(['wrapModal', 'wrapText', 'wrapConfirmBtn', 'wrapCancelBtn', 'wrapPassword', 'wrapPasswordGroup', 'wrapKeepRunning', 'wrapKeepRunningGroup', 'wrapStrandedConfirm', 'wrapError']);
     const sent = [];
     const log = [];
     let settle;
-    const api = { lastError: 'Incorrect password' };
+    /** @param {string} url @param {object} init @returns {Promise<object|null>} */
+    const api = async (url, init) => { sent.push([url, init.method, JSON.parse(init.body), init]); return answer; };
+    Object.assign(api, { lastError: o.says || 'Incorrect password', lastErrorCode: o.code, lastBody: { items: o.items } });
     const wrapSource = `let wrapTarget = null, wrapInFlight = false, wrapHooks = null, wrapStrandedItems = null
+      ${stopDialogSource(o.answerMs)}
+      ${liftDeclaration(LANDING, 'async function startCheckedWrap(')}
       ${liftDeclaration(LANDING, 'function openWrapModal(')}
       ${liftDeclaration(LANDING, 'function closeWrapModal(')}
       ${liftDeclaration(LANDING, 'function syncWrapConfirmButton(')}
       ${liftDeclaration(LANDING, 'async function confirmWrap(')}
-      return { openWrapModal, confirmWrap }`;
+      return { openWrapModal, closeWrapModal, confirmWrap }`;
     const scope = {
       document: doc, api, state: { projects: [], config: { deleteProtected: true } }, esc: (v) => String(v),
       showWrapStranded: () => {}, tcStrandedKeys: (x) => x, loadProjects: async () => { log.push('reloaded'); },
       apiMutate: async (...a) => { sent.push(a); return answer; },
+      tcOperatorProofHeaders: async () => ({ 'X-TC-Operator-Proof': 'proof' }),
       awaitDashboardWrapFailure: () => new Promise((r) => { settle = r; }),
       focusConfirmDialog: () => log.push('focus in'), returnConfirmFocus: () => log.push('focus back')
     };
     const fns = new Function(...Object.keys(scope), wrapSource)(...Object.values(scope));
-    return Object.assign(fns, { ids, sent, log, settle: (v) => settle(v), isOpen: () => ids.wrapModal.classList.contains('open') });
+    return Object.assign(fns, { doc, ids, sent, log, settle: (v) => settle(v), isOpen: () => ids.wrapModal.classList.contains('open') });
   }
 
   it('closes as soon as the run has started, and reports how it settled later', async () => {
@@ -541,6 +664,84 @@ describe('the page\'s Wrap dialog, asked for by the Fleet view (#3847)', () => {
     assert.ok(d.isOpen());
     assert.equal(d.ids.wrapError.textContent, 'Incorrect password');
     assert.equal(d.log.includes('started'), false);
+  });
+
+  it('carries the operator\'s proof, and asks about the lane right before it is sent (#4182)', async () => {
+    const d = dialog({ runId: 'r1' });
+    let asked;
+    d.openWrapModal('TC-Lane-PM', { auto: true, check: async (signal) => { asked = signal; assert.equal(d.sent.length, 0); return { ok: true }; }, onStarted: (id) => d.log.push(id) });
+    await d.confirmWrap();
+    const [url, method, body, init] = d.sent[0];
+    assert.deepEqual([url, method, init.headers['X-TC-Operator-Proof']], ['/api/sessions/TC-Lane-PM/wrap', 'POST', 'proof']);
+    assert.deepEqual(body, { options: { keepSessionRunning: false, auto: true } });
+    assert.equal(init.signal, asked);
+    assert.equal(d.log.at(-1), 'r1', 'the run is named to whoever asked');
+  });
+
+  it('a lane that has another session by now gets no wrap, and the dialog says so', async () => {
+    const d = dialog({ runId: 'r1' });
+    d.openWrapModal('TC-Lane-PM', { check: async () => ({ ok: false, message: 'Nothing was sent: another session' }), onStarted: () => d.log.push('started') });
+    await d.confirmWrap();
+    assert.deepEqual(d.sent, []);
+    assert.equal(d.ids.wrapError.textContent, 'Nothing was sent: another session');
+    assert.ok(d.isOpen());
+    assert.equal(d.log.includes('started'), false);
+  });
+
+  it('Wrap & Relaunch always ends the session, and does not offer to keep it', async () => {
+    const d = dialog({ runId: 'r1' });
+    d.openWrapModal('TC-Lane-PM', { relaunch: true, onStarted: () => {} });
+    assert.match(d.ids.wrapText.innerHTML, /ends the session and starts a new one\. Keep this page open/);
+    assert.equal(d.ids.wrapKeepRunningGroup.classList.contains('hidden'), true);
+    assert.equal(d.ids.wrapConfirmBtn.textContent, 'Wrap & Relaunch');
+    d.ids.wrapKeepRunning.checked = true;
+    await d.confirmWrap();
+    assert.deepEqual(d.sent[0][2], { options: { keepSessionRunning: false } });
+    d.openWrapModal('TC-Lane-A', { onStarted: () => {} });
+    assert.equal(d.ids.wrapKeepRunningGroup.classList.contains('hidden'), false);
+    assert.equal(d.ids.wrapConfirmBtn.textContent, 'Wrap');
+  });
+
+  it('after a refusal the password is emptied and has the focus (#4241)', async () => {
+    const d = dialog(null);
+    d.openWrapModal('TC-Lane-PM', { onStarted: () => {} });
+    d.ids.wrapPassword.value = 'wrong';
+    await d.confirmWrap();
+    assert.equal(d.ids.wrapPassword.value, '');
+    assert.equal(d.ids.wrapConfirmBtn.disabled, false);
+    assert.equal(d.doc.activeElement, d.ids.wrapPassword);
+  });
+
+  it('a refusal over stranded wraps asks for the password again too', async () => {
+    const d = dialog(null, { code: 'STRANDED_WRAPS', items: [{}] });
+    d.openWrapModal('TC-Lane-PM', { onStarted: () => {} });
+    d.ids.wrapPassword.value = 's3cret';
+    await d.confirmWrap();
+    assert.equal(d.ids.wrapPassword.value, '');
+    assert.equal(d.doc.activeElement, d.ids.wrapPassword);
+    const classic = dialog(null, { code: 'STRANDED_WRAPS', items: [{}] });
+    classic.openWrapModal('TC-Lane-PM');
+    classic.ids.wrapPassword.value = 's3cret';
+    await classic.confirmWrap();
+    assert.equal(classic.ids.wrapPassword.value, 's3cret', 'a Classic card\'s wrap goes on as before');
+    assert.equal(classic.doc.activeElement, classic.ids.wrapStrandedConfirm);
+  });
+
+  it('a start that is never answered (#4182): says that nothing is known, takes the request back, and can only be closed', async () => {
+    let answer;
+    const d = dialog(new Promise((r) => { answer = r; }), { answerMs: 5 });
+    d.openWrapModal('TC-Lane-PM', { relaunch: true, onStarted: () => d.log.push('started'), onUnanswered: () => d.log.push('unanswered') });
+    await d.confirmWrap();
+    assert.equal(d.sent[0][3].signal.aborted, true);
+    assert.match(d.ids.wrapError.textContent, /^No answer came\. The wrap may or may not have started\. The lane will not be started again\./);
+    assert.equal(d.ids.wrapConfirmBtn.classList.contains('hidden'), true);
+    assert.equal(d.doc.activeElement, d.ids.wrapCancelBtn);
+    d.closeWrapModal();
+    assert.equal(d.isOpen(), false);
+    answer({ runId: 'r1' });
+    await flush();
+    assert.equal(d.log.includes('started'), false);
+    assert.ok(d.log.includes('unanswered'));
   });
 
   it('does not change lanes while a wrap it sent is unanswered', async () => {
