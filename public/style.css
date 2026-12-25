@@ -4580,6 +4580,15 @@ body::-webkit-scrollbar-thumb:active,
 }
 .v6-overview-member.is-live .v6-overview-member-status { color: #56d364; }
 .v6-overview-member.is-offline .v6-overview-member-status { opacity: 0.65; }
+/* #3847: what a lane's Wrap, Kill or Relaunch came to, on a line of its own under its controls. */
+.v6-overview-lane-status {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+.v6-overview-lane-status.is-error { color: var(--danger); }
+.v6-overview-member .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .v6-open-hood {
   display: inline-block;
   margin-bottom: 12px;

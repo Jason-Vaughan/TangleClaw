@@ -2022,14 +2022,65 @@ async function confirmDelete() {
 
 let killTarget = null;
 
-function openKill(name) {
+/**
+ * What a kill asked for from the Fleet view brings with it (#3847), or null
+ * for one from a Classic card. `kill` ends the session and says how it went;
+ * `focusAfter` is the control to focus when the one that opened the dialog
+ * has gone.
+ * @type {{kill: (password?: string) => Promise<{ok: boolean, message?: string}>, focusAfter?: string}|null}
+ */
+let killRequest = null;
+
+/** True while a kill is on its way, so it is sent once and the dialog stays until it is answered. */
+let killInFlight = false;
+
+/**
+ * Move focus into a confirmation dialog as it opens (#3847), so Escape and
+ * Tab (which act only on the dialog holding focus) work from the keyboard.
+ * @param {HTMLElement} modal - The `.modal-backdrop`, just opened.
+ * @returns {void}
+ */
+function focusConfirmDialog(modal) {
+  modal._tcReturnFocus = document.activeElement || null;
+  const dialogEl = modal.querySelector('[role="dialog"]');
+  if (!dialogEl) return;
+  dialogEl.setAttribute('tabindex', '-1');
+  dialogEl.focus({ preventScroll: true });
+}
+
+/**
+ * Give focus back to whatever opened a confirmation dialog (#3847). A redraw
+ * behind it may have replaced that control, so it is looked up again by id;
+ * one that has gone gives way to `fallbackId`.
+ * @param {HTMLElement} modal
+ * @param {string} [fallbackId]
+ * @returns {void}
+ */
+function returnConfirmFocus(modal, fallbackId) {
+  const opener = modal._tcReturnFocus || null;
+  modal._tcReturnFocus = null;
+  if (!opener) return;
+  const back = opener.isConnected ? opener
+    : (opener.id && document.getElementById(opener.id)) || (fallbackId && document.getElementById(fallbackId)) || null;
+  if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
+}
+
+/**
+ * Open the Kill confirmation.
+ * @param {string} name - Project name.
+ * @param {{kill: (password?: string) => Promise<{ok: boolean, message?: string}>, focusAfter?: string}} [request]
+ *   - From the Fleet view (#3847): what to run instead of this page's own kill.
+ */
+function openKill(name, request) {
+  if (killInFlight) return;
   killTarget = name;
+  killRequest = request && typeof request.kill === 'function' ? request : null;
   const modal = document.getElementById('killModal');
   const proj = state.projects.find(p => p.name === name);
   const isWebui = proj && proj.session && proj.session.sessionMode === 'webui';
   const modeText = isWebui ? 'tears down the SSH tunnel' : 'terminates the tmux session';
   document.getElementById('killText').innerHTML =
-    `Kill the active session for <strong>${esc(name)}</strong>? This ${modeText} immediately.`;
+    `Kill the active session for <strong>${esc(name)}</strong>? This ${modeText} immediately${killRequest ? ', without a wrap' : ''}.`;
   document.getElementById('killError').classList.add('hidden');
   document.getElementById('killPassword').value = '';
 
@@ -2040,15 +2091,53 @@ function openKill(name) {
     pwGroup.classList.add('hidden');
   }
   modal.classList.add('open');
+  if (killRequest) focusConfirmDialog(modal);
 }
 
+/** Close the Kill confirmation, unless a kill it sent is still unanswered. */
 function closeKill() {
-  document.getElementById('killModal').classList.remove('open');
+  if (killInFlight) return;
+  const modal = document.getElementById('killModal');
+  modal.classList.remove('open');
+  if (killRequest) returnConfirmFocus(modal, killRequest.focusAfter);
   killTarget = null;
+  killRequest = null;
 }
 
+/**
+ * Run the kill the Fleet view asked for (#3847). A refusal is shown here and
+ * the dialog stays open, so a mistyped password can be corrected.
+ * @returns {Promise<void>}
+ */
+async function confirmRequestedKill() {
+  if (killInFlight) return;
+  const buttons = ['killConfirmBtn', 'killCancelBtn'].map((id) => document.getElementById(id));
+  const errorEl = document.getElementById('killError');
+  errorEl.classList.add('hidden');
+  killInFlight = true;
+  buttons.forEach((b) => { b.disabled = true; });
+  let out;
+  try {
+    out = await killRequest.kill(document.getElementById('killPassword').value || undefined);
+  } finally {
+    killInFlight = false;
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+  if (!out || !out.ok) {
+    errorEl.textContent = (out && out.message) || 'Kill failed.';
+    errorEl.classList.remove('hidden');
+    return;
+  }
+  closeKill();
+}
+
+/** Kill the session the open dialog names. */
 async function confirmKill() {
   if (!killTarget) return;
+  if (killRequest) {
+    await confirmRequestedKill();
+    return;
+  }
 
   const pw = document.getElementById('killPassword').value;
   const body = { reason: 'Killed from landing page' };
@@ -12511,6 +12600,9 @@ if (typeof window.tcCreateV6Shell === 'function') {
     onOpenFleetSettings(groupId, name) { openFleetSettings(groupId, name); },
     onRefreshChat() { v6Live.refresh(); },
     onOpenProjectSettings(projectName) { openSettings(projectName); },
+    // #3847: a Fleet view lane's Kill and Wrap ask in this page's own dialogs.
+    onConfirmKill(projectName, request) { openKill(projectName, request); },
+    onConfirmWrap(projectName, hooks) { openWrapModal(projectName, hooks); },
     // #3153: the inline engine picker (chat control bar, sidebar and
     // overview rows) — a direct `PATCH /api/projects/:name`, same request
     // the full Settings modal's own save already sends, without opening it.
