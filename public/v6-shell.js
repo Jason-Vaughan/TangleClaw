@@ -3161,7 +3161,9 @@
     else if (tab === 'fleetSpec') {
       body = wizardFleetSpecMarkup(form.fleetSpec, w.bundledFleetSpecs, w.ecosystemDirectory, w.fleetSpecPreview, w.fleetSpecExport, w.exportableFleets);
     } else body = wizardTemplatesMarkup(templates, w.templateId, w.plan, form.templates);
-    return `<div class="v6-wizard">${tabs}${status}${body}</div>`;
+    // #3695: the guided interview, drawn by public/fleet-interview.js.
+    const interview = tab === 'templates' || tab === 'convert' ? '<div id="v6FleetInterview"></div>' : '';
+    return `<div class="v6-wizard">${tabs}${status}${interview}${body}</div>`;
   }
 
   /**
@@ -13234,6 +13236,20 @@
     }
 
     /**
+     * The guided interview (#3695) made a fleet: refresh the sidebar, and
+     * with a name also leave the Wizard for that project's chat.
+     * @param {string|null} name
+     * @returns {Promise<void>}
+     */
+    async function fleetCreated(name) {
+      const shell = getShell();
+      if (!shell) return;
+      if (name) { await afterWizardAction(shell, name); return; }
+      await loadProjects();
+      showProjects(shell);
+    }
+
+    /**
      * Workflow A (#3114): a standalone single-session workspace project,
      * created fresh (`POST /api/projects`) or attached from an existing
      * path (`POST /api/projects/attach`).
@@ -13564,7 +13580,7 @@
       handleRoute, launchTemplate, enterHash, sendChat, sendQueuedImmediately, changeDelegate, refresh, attachFiles, removeAttachment,
       startSession, startFleet, treeLinkClicked, renameProject, changeEngine, loadHistory, openHistorySession,
       viewOfflineHistory, returnToStartCard, startFleetMembers, releaseHold, answerDecision, refreshChatControl,
-      createWorkspaceProject, convertToFleet, provisionFleet, requestUnfurl,
+      createWorkspaceProject, convertToFleet, fleetCreated, provisionFleet, requestUnfurl,
       loadBundledFleetSpecs, requestValidateFleetSpec, applyFleetSpec, exportFleetSpec,
       getProjects() { return projects; }
     };
@@ -15872,6 +15888,14 @@
         });
       });
       wireConvertExtras();
+      const interview = doc.getElementById('v6FleetInterview');
+      if (interview && win && typeof win.tcMountFleetInterview === 'function') {
+        win.tcMountFleetInterview(interview, {
+          sources: standaloneProjectsNow(), names: [...projectRows.values()].map((r) => r && r.name).filter(Boolean), engines: WIZARD_ENGINES,
+          onCreated: (name) => { if (typeof options.onFleetCreated === 'function') options.onFleetCreated(name); },
+          onManual: (form) => { wizardForm.convert = form; wizardTab = 'convert'; wizardStatus = null; render(); }
+        });
+      }
       const standaloneForm = doc.getElementById('v6WizardStandaloneForm');
       if (standaloneForm) {
         standaloneForm.addEventListener('submit', (evt) => {
@@ -17470,8 +17494,9 @@
       const peekEl = doc.getElementById('v6ChatPeek');
       const inputEl = doc.getElementById('v6ChatInput');
       // #3741: a folder-trust save redraws Settings. Back at the top, a phone
-      // would show neither the switch nor the reason it was not saved.
-      const settingsScroll = doc.getElementById('v6FolderTrustTitle')
+      // would show neither the switch nor the reason it was not saved. The same
+      // goes for the question or plan open in the fleet interview (#3695).
+      const settingsScroll = doc.getElementById('v6FolderTrustTitle') || doc.getElementById('v6fiTitle')
         ? Object.fromEntries(['v6ShellMain', 'v6ShellDetail'].map((id) => [id, (doc.getElementById(id) || {}).scrollTop || 0]))
         : null;
       return {
@@ -17494,7 +17519,7 @@
     function restoreViewState(saved) {
       const sidebar = doc.getElementById('v6ShellSidebar');
       if (sidebar && saved.scrollTop) sidebar.scrollTop = saved.scrollTop;
-      if (saved.settingsScroll && doc.getElementById('v6FolderTrustTitle')) {
+      if (saved.settingsScroll && (doc.getElementById('v6FolderTrustTitle') || doc.getElementById('v6fiTitle'))) {
         Object.entries(saved.settingsScroll).forEach(([id, top]) => {
           const el = doc.getElementById(id);
           if (el) el.scrollTop = top;

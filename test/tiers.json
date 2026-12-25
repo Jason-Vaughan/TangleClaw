@@ -258,6 +258,7 @@
     "test/settings-tailscale-mode-render.test.js",
     "test/setup-credential.test.js",
     "test/setup-engine-picker.test.js",
+    "test/setup-interview-ui.test.js",
     "test/setup-wizard-dir-error.test.js",
     "test/setup-wizard-engines.test.js",
     "test/setup-wizard-git-unknown.test.js",
