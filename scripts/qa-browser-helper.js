@@ -993,10 +993,13 @@ function _waitForEvent(conn, method, timeoutMs = 10000) {
  * regression (emulation applied but not actually in effect on the loaded
  * page) fails loudly instead of silently shipping a desktop-shaped
  * "mobile" check (Architect Ruling A6819-W1D Finding B3).
+ *
+ * A refusal in plain text has no viewport of its own, so it fails this check
+ * too. Then what the server answered is the news, not the emulation (#4197).
  * @param {{send: (method: string, params?: object) => Promise<object>}} conn
  * @param {{probeTimeoutMs?: number, setTimeoutImpl?: typeof setTimeout, clearTimeoutImpl?: typeof clearTimeout}} [options]
  * @returns {Promise<void>}
- * @throws {Error} `QA_BROWSER_HELPER_EMULATION_MISMATCH` / `QA_BROWSER_HELPER_PROBE_TIMEOUT`
+ * @throws {Error} `QA_BROWSER_HELPER_EMULATION_MISMATCH` / `QA_BROWSER_HELPER_PAGE_REFUSED` / `QA_BROWSER_HELPER_PROBE_TIMEOUT`
  */
 async function _assertMobileViewport(conn, options = {}) {
   const timeoutMs = options.probeTimeoutMs ?? 5000;
@@ -1004,7 +1007,9 @@ async function _assertMobileViewport(conn, options = {}) {
   const clearTimeoutImpl = options.clearTimeoutImpl || clearTimeout;
   const expression = 'JSON.stringify({w: window.innerWidth, h: window.innerHeight, '
     + 'dpr: window.devicePixelRatio, touch: ("ontouchstart" in window), '
-    + 'mq: window.matchMedia("(max-width: 390px)").matches})';
+    + 'mq: window.matchMedia("(max-width: 390px)").matches, '
+    + 'status: (performance.getEntriesByType("navigation")[0] || {}).responseStatus, '
+    + 'text: document.body ? document.body.innerText.slice(0, 300) : ""})';
   let timer;
   const timeoutPromise = new Promise((_, reject) => {
     timer = setTimeoutImpl(() => {
@@ -1019,12 +1024,17 @@ async function _assertMobileViewport(conn, options = {}) {
   } finally {
     clearTimeoutImpl(timer);
   }
-  const actual = JSON.parse(evalResult.result.value);
+  const { status, text, ...actual } = JSON.parse(evalResult.result.value);
   const expected = {
     w: MOBILE_VIEWPORT.width, h: MOBILE_VIEWPORT.height, dpr: MOBILE_VIEWPORT.deviceScaleFactor,
     touch: true, mq: true
   };
   const mismatches = Object.keys(expected).filter((k) => actual[k] !== expected[k]);
+  if (mismatches.length > 0 && status >= 400) {
+    const err = new Error(`The page was not shown. The server answered HTTP ${status}: ${JSON.stringify(text)}`);
+    err.code = 'QA_BROWSER_HELPER_PAGE_REFUSED';
+    throw err;
+  }
   if (mismatches.length > 0) {
     const err = new Error(
       `Mobile emulation did not take effect on the loaded page: expected ${JSON.stringify(expected)}, `
