@@ -141,7 +141,7 @@
 .beacon-toast-secondary {
   background: none;
   border: none;
-  color: var(--primary);
+  color: var(--primary-text, #8BC34A);
   font-family: inherit;
   font-size: 12px;
   cursor: pointer;

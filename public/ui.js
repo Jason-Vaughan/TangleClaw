@@ -2118,9 +2118,9 @@ function pathHealthBadgeHtml(project) {
   }
   const pathBadge = project.exists === false
     ? `<span style="color:var(--danger)">&#10007; Path missing</span>`
-    : `<span style="color:var(--primary)">&#10003; Path OK</span>`;
+    : `<span style="color:var(--primary-text)">&#10003; Path OK</span>`;
   const gitBadge = project.git
-    ? `<span style="color:var(--primary)">&#10003; Git repository${project.git.branch ? ` (${esc(project.git.branch)})` : ''}</span>`
+    ? `<span style="color:var(--primary-text)">&#10003; Git repository${project.git.branch ? ` (${esc(project.git.branch)})` : ''}</span>`
     : `<span style="opacity:0.7">Not a git repository</span>`;
   return `${pathBadge} &middot; ${gitBadge}`;
 }

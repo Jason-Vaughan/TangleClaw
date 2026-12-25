@@ -328,11 +328,11 @@
   outline-offset: 2px;
 }
 .banner-btn.active {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text, #8BC34A);
+  color: var(--primary-text, #8BC34A);
 }
 .banner-btn.btn-wrap {
-  color: var(--primary);
+  color: var(--primary-text, #8BC34A);
   border-color: var(--primary-dark);
 }
 .banner-btn.btn-wrap:active {
@@ -359,7 +359,7 @@
   color: #fff;
 }
 .banner-btn.btn-launch {
-  color: var(--primary);
+  color: var(--primary-text, #8BC34A);
   border-color: var(--primary-dark);
 }
 .banner-btn.btn-launch:active {
@@ -479,7 +479,7 @@
 }
 .master-access-seg.is-on {
   background: rgba(139, 195, 74, 0.14);
-  color: var(--primary, #8BC34A);
+  color: var(--primary-text, #8BC34A);
   font-weight: 700;
 }
 .master-access-toggle.is-write { border-color: var(--danger-dark, #C62828); }
@@ -634,7 +634,7 @@
   color: var(--text-muted);
 }
 .group-popover-member.current {
-  color: var(--primary);
+  color: var(--primary-text, #8BC34A);
   font-weight: 600;
 }
 .medusa-heads {
@@ -959,7 +959,7 @@
 }
 .advisor-settings-saved {
   font-size: 12px;
-  color: var(--primary);
+  color: var(--primary-text, #8BC34A);
 }
 /* #2874 — separates engine/model/autoStart from the Discord advisory fields
    below it within the one strip, without a second collapsible section. */

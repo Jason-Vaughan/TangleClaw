@@ -33,7 +33,7 @@ const THEMES = [':root', '[data-theme="light"]', '[data-theme="high-contrast"]']
 const SURFACES = ['--bg', '--card-bg', '--elevated-bg'];
 // Semantic text tokens that must be readable wherever they are used. Not the
 // surfaces themselves, and not decorative accents that never carry text.
-const TEXT_TOKENS = ['--warning', '--danger', '--text', '--text-muted'];
+const TEXT_TOKENS = ['--warning', '--danger', '--text', '--text-muted', '--primary-text'];
 const FLOOR = 4.5;
 
 /*
@@ -249,5 +249,68 @@ describe('v6 shell internal scroll and chat reachability (#3173)', () => {
 
   it('caps the composer\'s drag-resize the same way, with its own scroll for taller content', () => {
     assert.match(css, /\.v6-chat-input \{[^}]*max-height: 30vh;[^}]*overflow-y: auto;[^}]*resize: vertical;/s);
+  });
+});
+
+/*
+ * #4096: `--primary` fills backgrounds, dots and outlines, and as text it is
+ * 2.1:1 on the Light theme's white card. `--primary-text` is the same green
+ * darkened there. Reads the rules, not the cascade: a rule may keep a bright
+ * green for its text only when a Light rule for the same element replaces it,
+ * or when the rule sets its own fixed background.
+ */
+describe('green text is readable in every theme (#4096)', () => {
+  const RULES = ['style.css', 'session.css', 'shared-controls.css', 'beacon.css'].flatMap((sheet) => {
+    const src = fs.readFileSync(path.join(PUB, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    return [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .map((m) => ({ selectors: m[1].split(',').map((s) => s.trim()), body: m[2] }));
+  });
+  const LIGHT = '[data-theme="light"] ';
+  /** The rule's fixed `#rrggbb` text colour, when that is a green the Light theme's white card cannot carry. */
+  const fixedGreen = ({ body }) => {
+    const hex = (body.match(/(?:^|[;\s])color:\s*(#[0-9a-f]{6})\b/i) || [])[1];
+    if (!hex || contrast(hex, '#FFFFFF') >= FLOOR) return false;
+    const [red, green, blue] = hex.slice(1).match(/../g).map((pair) => parseInt(pair, 16));
+    return green > red * 1.08 && green > blue * 1.08;
+  };
+  /** Every rule whose `color` is the given token or tokens. */
+  const usersOf = (tokens) => RULES.filter((r) => new RegExp(`(?:^|[;\\s])color:\\s*var\\((?:${tokens})\\s*[,)]`).test(r.body));
+
+  it('uses no bright green for text without a Light replacement', () => {
+    const readable = RULES.filter((r) => /(?:^|[;\s])color:/.test(r.body) && !fixedGreen(r));
+    const replaced = new Set(readable.flatMap((r) => r.selectors)
+      .filter((s) => s.startsWith(LIGHT)).map((s) => s.slice(LIGHT.length)));
+    const ownDarkGround = (r) => /background:\s*#[0-9a-f]{6}\s*(?:;|$)/i.test(r.body);
+    const bright = [...usersOf('--primary|--primary-bright|--tc-venom-green'), ...RULES.filter((r) => fixedGreen(r) && !ownDarkGround(r))].flatMap((r) => r.selectors);
+    assert.ok(bright.length > 15, `the scan finds the rules that keep one (found ${bright.length})`);
+    assert.deepEqual(bright.filter((s) => !replaced.has(s)), []);
+  });
+
+  it('keeps it above the floor on the green tints it sits on', () => {
+    const tints = usersOf('--primary-text').map((r) => r.body.match(/background:\s*rgba\(139, 195, 74, ([\d.]+)\)/)).filter(Boolean).map((m) => Number(m[1]));
+    assert.ok(tints.length >= 10, `read the tinted rules (found ${tints.length})`);
+    const alpha = Math.max(...tints);
+    for (const sheet of SHEETS) {
+      const src = fs.readFileSync(path.join(PUB, sheet), 'utf8');
+      for (const theme of THEMES) {
+        const tokens = { ...themeTokens(src, ':root'), ...themeTokens(src, theme) };
+        for (const surface of SURFACES) {
+          const under = tokens[surface].slice(1).match(/../g).map((pair) => parseInt(pair, 16));
+          const tinted = '#' + [139, 195, 74].map((v, i) => Math.round(v * alpha + under[i] * (1 - alpha)).toString(16).padStart(2, '0')).join('');
+          const ratio = contrast(tokens['--primary-text'], tinted);
+          assert.ok(ratio >= FLOOR, `${sheet} ${theme} over ${surface}: ${ratio.toFixed(2)}:1`);
+        }
+      }
+    }
+  });
+
+  it('leaves the green unchanged where the theme is dark', () => {
+    for (const sheet of SHEETS) {
+      const src = fs.readFileSync(path.join(PUB, sheet), 'utf8');
+      for (const theme of [':root', '[data-theme="high-contrast"]']) {
+        const tokens = themeTokens(src, theme);
+        assert.equal(tokens['--primary-text'], tokens['--primary'], `${sheet} ${theme}`);
+      }
+    }
   });
 });
