@@ -60,6 +60,11 @@ function fixtureRepo(o = {}) {
   return root;
 }
 
+/** Export with the private-name check left out on purpose, unless a test names some. */
+const exportKb = (options) => exporter.exportPublicHelpKb({ privateNames: false, ...options });
+/** The same for a bundle built in memory. */
+const buildKb = (options) => exporter.buildBundle({ privateNames: false, ...options });
+
 /** Run the CLI as a child process. */
 function cli(args, opts = {}) {
   const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', ...opts });
@@ -146,13 +151,30 @@ describe('allowlists and validators', () => {
       },
       'web-address': {
         leak: ['https://tangle.acme-corp.dev/login', 'https://www.notion.so/acme/Plan-0a1b', '[the sheet](https://docs.google.com/document/d/1AbC/edit)', 'https://claude.ai/artifact/abc', 'HTTP://ACME-CORP.DEV', 'wss://acme-corp.dev/socket', '[x](//acme-corp.dev/x)', 'https:\\\\acme-corp.dev',
-          'https://example.com.acme-corp.dev/', 'https://example.com@acme-corp.dev/', 'https://notexample.com', 'http://127.0.0.1.acme-corp.dev', 'http://192.168.1.7:3102', 'https://<name>.acme-corp.dev', 'http://[fd00::a:1]:3102/'],
-        pass: ['http://localhost:3102', 'open https://docs.example.com:8443/a?b=c#d.', '`https://example.org`', '**https://example.net**', '(http://127.0.0.1:3102)', 'http://192.0.2.10/x', 'http://[::1]:3102/', 'starts with `https://`', 'and/or', '// a comment', 'a//b']
+          'https://example.com.acme-corp.dev/', 'https://example.com@acme-corp.dev/', 'https://notexample.com', 'http://127.0.0.1.acme-corp.dev', 'http://192.168.1.7:3102', 'https://<name>.acme-corp.dev', 'http://[fd00::a:1]:3102/', 'https:acme-corp.dev/x'],
+        pass: ['http://localhost:3102', 'open https://docs.example.com:8443/a?b=c#d.', '`https://example.org`', '**https://example.net**', '(http://127.0.0.1:3102)', 'http://192.0.2.10/x', 'http://[::1]:3102/', 'starts with `https://`', 'use https: or http:', 'and/or', '// a comment', 'a//b']
       },
       'tangleclaw-path': {
         leak: ['.tangleclaw/plans/acme-merger-2026.md', '.tangleclaw/memories/alex-salary.md', '.tangleclaw/priming/acme.md', '.tangleclaw/plans/../tangleclaw.db', '.tangleclaw/plans/..', '.tangleclaw/../x', '.tangleclaw/plans/été.md', '.tangleclaw/project.json/x', '.TANGLECLAW/plans/acme.md'],
         pass: ['`.tangleclaw/`', '.tangleclaw/plans', '.tangleclaw/plans/, .tangleclaw/priming/ and .tangleclaw/memories/.', '.tangleclaw/project.json:', '`.tangleclaw/plans/<name>.md`']
       },
+      'credential-value': {
+        leak: ['export GITHUB_TOKEN=q8Zr71LmXw2', 'DB_PASSWORD=invented1invented1', 'AWS_SECRET_ACCESS_KEY=abc/def+ghi', '"serviceToken": "0a1b2c3d"', "deletePassword: 'invented one'", 'x-api-key-2: abc', 'API_TOKENS=abc,def', 'secrets: Xy12', 'DB_PASSWORD=<your password>invented', 'DB_PASSWORD=12345678', '{\\"loginToken\\": \\"abc\\"}'],
+        pass: ['GITHUB_TOKEN=<your token>', '`DB_PASSWORD=<password>`', '"serviceToken": "<token>"', 'GITHUB_TOKEN=$TOKEN', 'GITHUB_TOKEN="${TOKEN}"', 'serviceTokenEnabled: true', '"deletePassword": null', 'secrets: the names only', 'maxTokens: 4,096', 'the service token', 'a password hash']
+      },
+      'service-key': {
+        leak: ['tcsk_Ab12Cd34Ef56', 'tc_master_Ab12Cd34', 'bht_Ab12Cd34', 'mbk_Ab12Cd34', 'tskey-auth-kAb12Cd34', `sk_${'live'}_Ab12Cd34Ef56`, 'glpat-Ab12Cd34Ef56', `npm_${'Ab12'.repeat(9)}`, `hf_${'Ab12'.repeat(8)}`, `AIza${'Ab12'.repeat(9)}`, `xapp-1-${'Ab12'.repeat(3)}`],
+        pass: ['tcsk_', 'tskey-auth-<key>', 'npm_config_registry', 'global-settings', 'sk_live_<key>']
+      },
+      'telegram-token': { leak: [`123456789:${'Ab1_-'.repeat(7)}`], pass: ['at 12:30:45', '123456:abc'] },
+      'discord-token': { leak: [`${'Ab12'.repeat(6)}.Ab12Cd.${'Ab-_1'.repeat(6)}`], pass: ['a.b.c', 'settings.local.json'] },
+      'password-hash': { leak: [`$2a$14$${'Ab./1'.repeat(10)}`, '$argon2id$v=19$m=65536,t=3,p=4$YWJj'], pass: ['costs $2', '$HOME', '$1 and $2'] },
+      'long-hex': { leak: ['0a1b2c3d'.repeat(8), '0A1B2C3D'.repeat(4)], pass: ['0a1b2c3', '0a1b2c3d'.repeat(3), 'a'.repeat(31)] },
+      bearer: { leak: ['Bearer QwErTyUiOpAsDfG', 'Bearer ABCDEFGH', 'bearer abc123'], pass: ['a bearer token', 'Bearer service', 'Bearer <your token>'] },
+      'html-comment': { leak: ['<!-- ask Alex -->', 'a <!--\nTODO\n--> b', '<!-- never closed', '<!-- tc:video videos/a.mp4 --> <!-- more -->', '<!-- tc:video videos/a.mp4 ask Alex -->'], pass: ['<!-- tc:video videos/a.mp4 -->', 'a <- b', 'x --> y'] },
+      'user-at-host': { leak: ['ssh deploy@buildbox', 'scp x root@build-box.acme:/x', 'deploy@10.1.2.3'], pass: ['ssh deploy@example.com.', 'me@localhost', 'npm i left-pad@1.3.0', '@scope/name', 'at @ once'] },
+      'host-and-port': { leak: ['buildbox:3102', 'on build.acme-corp.dev:443.', '"nas:22"'], pass: ['localhost:3102', 'tc.example.com:8443', 'port 3102', 'at 13:03', 'a:b', 'step 1:20', 'gemma3:27b'] },
+      'home-path': { leak: ['C:\\Users\\alex\\x'], pass: ['C:\\Windows'] },
       'fleet-lane-id': { leak: ['TC-Lane', 'TC-LANE-E', 'the TC-Lanes'], pass: ['a lane', 'tc-lanelet'] },
       'workspace-id': {
         leak: ['acme-portal-0a1b2c3d', 'to `acme-0A1B2C3D`', 'project-master-0a1b2c3d'],
@@ -198,7 +220,7 @@ describe('allowlists and validators', () => {
     assert.equal(exporter.validateVideoUrl('https://videos.example.com/intro.mp4'), 'https://videos.example.com/intro.mp4');
     assert.equal(exporter.validateVideoUrl('videos/intro.mp4'), 'videos/intro.mp4');
     assert.equal(exporter.validateVideoUrl('/docs/videos/intro.mp4'), '/docs/videos/intro.mp4');
-    for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html;base64,AAAA', 'http://videos.example.com/x.mp4', '//evil.example/x.mp4', '../x.mp4', 'videos/../../x.mp4', 'https://', 'file:///etc/passwd', ' https://ok.example.com', 'a b.mp4', '', 42]) {
+    for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html;base64,AAAA', 'http://videos.example.com/x.mp4', '//evil.example/x.mp4', '../x.mp4', 'videos/../../x.mp4', 'https://', 'https:example.com/a', 'https:/example.com/a', 'https://localhost:3102/v', 'https://127.0.0.1/v', 'https://[::1]/v', 'https://2130706433/v', 'https://me@videos.example.com/v', 'file:///etc/passwd', ' https://ok.example.com', 'a b.mp4', '', 42]) {
       assert.throws(() => exporter.validateVideoUrl(bad), (e) => e instanceof exporter.ExportRefused && e.code === 'BAD_VIDEO_URL', String(bad));
     }
   });
@@ -243,14 +265,14 @@ describe('output target vetting (Arc §5)', () => {
     const root = fixtureRepo();
     const out = path.join(tmp(), 'bundle');
     fs.mkdirSync(out);
-    exporter.exportPublicHelpKb({ out, root, version: '6.9.0' });
-    assert.throws(() => exporter.exportPublicHelpKb({ out, root, version: '6.9.0' }), (e) => e.code === 'BAD_TARGET' && /missing or empty/.test(e.message));
+    exportKb({ out, root, version: '6.9.0' });
+    assert.throws(() => exportKb({ out, root, version: '6.9.0' }), (e) => e.code === 'BAD_TARGET' && /missing or empty/.test(e.message));
     const repo = path.join(tmp(), 'repo');
     fs.mkdirSync(repo);
     const linked = tmp();
     fs.symlinkSync(repo, path.join(linked, 'pages'));
     for (const forceTmpTarget of [false, true]) {
-      assert.throws(() => exporter.exportPublicHelpKb({ out: linked, root, version: '6.9.0', forceTmpTarget }), (e) => e.code === 'BAD_TARGET');
+      assert.throws(() => exportKb({ out: linked, root, version: '6.9.0', forceTmpTarget }), (e) => e.code === 'BAD_TARGET');
     }
     assert.throws(() => exporter.writeBundle(linked, { 'pages/x.md': 'x' }), (e) => e.code === 'EEXIST', 'nor does the writer follow the link');
     assert.deepEqual(fs.readdirSync(repo), []);
@@ -283,7 +305,7 @@ describe('end to end over a synthetic repository', () => {
   it('exports only the manifest\'s docs/help pages plus the registry; the private page is never in the bundle', () => {
     const root = fixtureRepo();
     const out = path.join(tmp(), 'bundle');
-    const result = exporter.exportPublicHelpKb({ out, root, version: '6.9.0' });
+    const result = exportKb({ out, root, version: '6.9.0' });
     assert.deepEqual(result.files, ['bundle.json', 'manifest.json', 'pages/help-getting-around.md', 'pages/help-ports.md', 'pages/settings-registry-global.md', 'pages/settings-registry-project.md', 'search-index.json', 'settings-registry.json']);
     const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
     assert.deepEqual(manifest.pages.map((p) => p.id), ['help-getting-around', 'help-ports', 'settings-registry-global', 'settings-registry-project']);
@@ -297,7 +319,7 @@ describe('end to end over a synthetic repository', () => {
   it('search-index.json is in parity with lib/help-index.js: same sections, same citations, same slugs, same order (Arc §4)', () => {
     const root = fixtureRepo();
     const out = path.join(tmp(), 'bundle');
-    exporter.exportPublicHelpKb({ out, root, version: '6.9.0' });
+    exportKb({ out, root, version: '6.9.0' });
     const index = JSON.parse(fs.readFileSync(path.join(out, 'search-index.json'), 'utf8'));
     const manifest = require('../lib/product-manual').readManualManifest(path.join(root, 'docs/manual-manifest.json'));
     const helpOnly = { ...manifest, pages: manifest.pages.filter((p) => p.path.startsWith('docs/help/')) };
@@ -320,26 +342,30 @@ describe('end to end over a synthetic repository', () => {
     const root = fixtureRepo();
     const a = path.join(tmp(), 'a');
     const b = path.join(tmp(), 'b');
-    const first = exporter.exportPublicHelpKb({ out: a, root, version: '6.9.0' });
-    exporter.exportPublicHelpKb({ out: b, root, version: '6.9.0' });
+    const first = exportKb({ out: a, root, version: '6.9.0' });
+    exportKb({ out: b, root, version: '6.9.0' });
     for (const f of first.files) assert.equal(fs.readFileSync(path.join(a, f), 'utf8'), fs.readFileSync(path.join(b, f), 'utf8'), f);
     assert.ok(!('generatedAt' in JSON.parse(fs.readFileSync(path.join(a, 'bundle.json'), 'utf8'))));
     const c = path.join(tmp(), 'c');
-    exporter.exportPublicHelpKb({ out: c, root, version: '6.9.0', stamp: true });
+    exportKb({ out: c, root, version: '6.9.0', stamp: true });
     assert.match(JSON.parse(fs.readFileSync(path.join(c, 'bundle.json'), 'utf8')).generatedAt, /^\d{4}-\d{2}-\d{2}T/);
   });
 
   it('video slots: from a --videos map or a page marker, validated; a bad URL refuses the export', () => {
     const root = fixtureRepo({ pages: { 'tour.md': '# Tour\n\n<!-- tc:video https://videos.example.com/tour.mp4 -->\n\n## Start\n\nWatch the tour.\n', 'plain.md': '# Plain\n\n## One\n\nText.\n' } });
     const out = path.join(tmp(), 'bundle');
-    exporter.exportPublicHelpKb({ out, root, version: '6.9.0', videos: { 'help-plain': 'videos/plain.mp4' } });
+    exportKb({ out, root, version: '6.9.0', videos: { 'help-plain': 'videos/plain.mp4' } });
     const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
     assert.equal(manifest.pages.find((p) => p.id === 'help-tour').videoUrl, 'https://videos.example.com/tour.mp4');
     assert.equal(manifest.pages.find((p) => p.id === 'help-plain').videoUrl, 'videos/plain.mp4');
-    assert.throws(() => exporter.exportPublicHelpKb({ out: path.join(tmp(), 'x'), root, version: '6.9.0', videos: { 'help-plain': 'javascript:alert(1)' } }), (e) => e.code === 'BAD_VIDEO_URL');
+    assert.throws(() => exportKb({ out: path.join(tmp(), 'x'), root, version: '6.9.0', videos: { 'help-plain': 'javascript:alert(1)' } }), (e) => e.code === 'BAD_VIDEO_URL');
+    for (const id of ['help-plian', 'settings-registry-global']) {
+      assert.throws(() => buildKb({ root, version: '6.9.0', videos: { [id]: 'videos/plain.mp4' } }), (e) => e.code === 'BAD_VIDEO_PAGE' && e.message.includes(id), 'a video for no page is a mistake, not a no-op');
+    }
+    assert.throws(() => buildKb({ root, version: '6.9.0', videos: { 'help-plain': 'https://videos.acme-corp.dev/x.mp4' } }), (e) => e.code === 'LEAK', 'a video host is held to the same list');
     const evil = fixtureRepo({ pages: { 'tour.md': '# Tour\n\n<!-- tc:video data:text/html,x -->\n\n## Start\n\nText.\n' } });
     const target = path.join(tmp(), 'y');
-    assert.throws(() => exporter.exportPublicHelpKb({ out: target, root: evil, version: '6.9.0' }), (e) => e.code === 'BAD_VIDEO_URL');
+    assert.throws(() => exportKb({ out: target, root: evil, version: '6.9.0' }), (e) => e.code === 'BAD_VIDEO_URL');
     assert.ok(!fs.existsSync(path.join(target, 'manifest.json')), 'nothing was written');
   });
 
@@ -375,7 +401,7 @@ describe('end to end over a synthetic repository', () => {
     };
     for (const id of ['../../escaped', 'help/ports', 'Help-Ports', 'help.ports', 'help ports', 'help-ports\n', 'settings-registry-global']) {
       const out = path.join(tmp(), 'a', 'bundle');
-      assert.throws(() => exporter.exportPublicHelpKb({ out, root: withId(id), version: '6.9.0' }), (e) => e.code === 'BAD_INPUT' && /page id/.test(e.message), id);
+      assert.throws(() => exportKb({ out, root: withId(id), version: '6.9.0' }), (e) => e.code === 'BAD_INPUT' && /page id/.test(e.message), id);
       assert.ok(!fs.existsSync(path.dirname(out)), `${id}: nothing was written`);
     }
     assert.equal(exporter.resolveInputs(withId('help-ports-2')).pages.length, 2);
@@ -391,15 +417,21 @@ describe('end to end over a synthetic repository', () => {
     const registry = structuredClone(REAL_REGISTRY);
     registry.description = 'One line\ntc-lane-a';
     const root = fixtureRepo({ registry });
-    assert.throws(() => exporter.buildBundle({ root, version: '6.9.0' }), (e) => {
+    assert.throws(() => buildKb({ root, version: '6.9.0' }), (e) => {
       assert.deepEqual(e.details.leaks, [{ file: 'settings-registry.json', detector: 'fleet-lane-id', sample: 'tc-lane-a' }]);
       return e.code === 'LEAK';
     });
   });
 
+  it('exports the forms a guide should use instead, at the end of a line too', () => {
+    const lines = ['Run `export GITHUB_TOKEN=<your token>`', 'or DB_PASSWORD=<password>', 'or GITHUB_TOKEN=$TOKEN', 'Set serviceTokenEnabled: true', 'Open http://localhost:3102', 'or https://tc.example.com:8443.', 'Use ssh deploy@example.com', 'See .tangleclaw/plans/', 'and .tangleclaw/project.json', 'Send a bearer token'];
+    const { files } = buildKb({ root: fixtureRepo({ pages: { 'forms.md': `# Forms\n\n## All\n\n${lines.join('\n')}\n` } }), version: '6.9.0' });
+    for (const line of lines) assert.ok(files['pages/help-forms.md'].includes(line));
+  });
+
   it('refuses private names that name nothing to look for', () => {
     const root = fixtureRepo();
-    for (const privateNames of [[], ['TangleClaw', 'PortHub'], null]) {
+    for (const privateNames of [[], ['TangleClaw', 'PortHub'], null, undefined]) {
       assert.throws(() => exporter.buildBundle({ root, version: '6.9.0', privateNames }), (e) => e.code === 'USAGE', JSON.stringify(privateNames));
     }
   });
@@ -420,13 +452,15 @@ describe('end to end over a synthetic repository', () => {
       ['a coordinator project', '# Fleet\n\n## Who\n\nAsk TangleClaw-Architect.\n', 'fleet-project'],
       ['another workspace id', '# Fleet\n\n## Who\n\nSend it to acme-0a1b2c3d.\n', 'workspace-id'],
       ['an address of the install', '# Host\n\n## Which\n\nOpen https://tangle.acme-corp.dev/login.\n', 'web-address'],
+      ['a password', '# Setup\n\n## Database\n\nRun `export DB_PASSWORD=invented1invented1`.\n', 'credential-value'],
+      ['a comment', '# Notes\n\n## One\n\n<!-- ask Alex -->\n\nText.\n', 'html-comment'],
       ['a plan', '# Plans\n\n## Where\n\nSee .tangleclaw/plans/acme-merger.md.\n', 'tangleclaw-path'],
       ['a private project', '# Work\n\n## What\n\nAs in the acme-portal project.\n', 'private-name']
     ];
     for (const [label, md, detector] of cases) {
       const root = fixtureRepo({ pages: { 'leaky.md': md } });
       const out = path.join(tmp(), 'bundle');
-      assert.throws(() => exporter.exportPublicHelpKb({ out, root, version: '6.9.0', privateNames: ['Acme Portal'] }), (e) => {
+      assert.throws(() => exportKb({ out, root, version: '6.9.0', privateNames: ['Acme Portal'] }), (e) => {
         return e instanceof exporter.ExportRefused && e.code === 'LEAK' && e.details.leaks.some((l) => l.detector === detector && l.file === 'pages/help-leaky.md');
       }, label);
       assert.ok(!fs.existsSync(path.join(out, 'manifest.json')), `${label}: nothing was written`);
@@ -437,7 +471,7 @@ describe('end to end over a synthetic repository', () => {
     const leakyRegistry = JSON.parse(JSON.stringify(REAL_REGISTRY));
     leakyRegistry.entries.find((e) => e.key === 'theme').summary = 'Set by TC-Lane-PM for everyone.';
     const root = fixtureRepo({ registry: leakyRegistry });
-    assert.throws(() => exporter.exportPublicHelpKb({ out: path.join(tmp(), 'bundle'), root, version: '6.9.0' }), (e) => e.code === 'LEAK' && e.details.leaks.some((l) => l.file === 'settings-registry.json'));
+    assert.throws(() => exportKb({ out: path.join(tmp(), 'bundle'), root, version: '6.9.0' }), (e) => e.code === 'LEAK' && e.details.leaks.some((l) => l.file === 'settings-registry.json'));
   });
 
   it('fails closed on a registry whose secret or internal entry carries a value (Arc §2), using the registry\'s real fields', () => {
@@ -450,12 +484,12 @@ describe('end to end over a synthetic repository', () => {
       const out = path.join(tmp(), 'bundle');
       // #3484's own validator refuses such a registry at load; and should a
       // registry ever get past it, sanitizeRegistryEntry refuses again.
-      assert.throws(() => exporter.exportPublicHelpKb({ out, root, version: '6.9.0' }), (e) => e instanceof helpIndex.HelpIndexError || e.code === 'REGISTRY_SECRET_VALUE', `${key}.${field}`);
+      assert.throws(() => exportKb({ out, root, version: '6.9.0' }), (e) => e instanceof helpIndex.HelpIndexError || e.code === 'REGISTRY_SECRET_VALUE', `${key}.${field}`);
       assert.ok(!fs.existsSync(path.join(out, 'manifest.json')));
     }
     const root = fixtureRepo();
     const out = path.join(tmp(), 'bundle');
-    exporter.exportPublicHelpKb({ out, root, version: '6.9.0' });
+    exportKb({ out, root, version: '6.9.0' });
     const exported = JSON.parse(fs.readFileSync(path.join(out, 'settings-registry.json'), 'utf8'));
     for (const e of exported.entries.filter((x) => x.secret || x.exposure === 'internal')) {
       assert.ok(!('default' in e) && !('value' in e) && !('exampleSecret' in e), e.key);
@@ -471,7 +505,7 @@ describe('this repository\'s own help KB exports cleanly', () => {
   after(() => { fs.rmSync(path.dirname(out), { recursive: true, force: true }); });
 
   it('exports every field of the registry, and leaves out only the source file an exclusion names', () => {
-    const { files } = exporter.buildBundle({ root: ROOT, version: '6.9.0' });
+    const { files } = buildKb({ root: ROOT, version: '6.9.0' });
     const expected = structuredClone(REAL_REGISTRY);
     for (const exclusion of expected.exclusions) delete exclusion.unusedModule;
     assert.deepEqual(JSON.parse(files['settings-registry.json']), expected);
@@ -479,7 +513,7 @@ describe('this repository\'s own help KB exports cleanly', () => {
   });
 
   it('exports docs/help/*.md and the registry with zero leaks, and the bundle search index matches the in-product index for those pages', () => {
-    const result = exporter.exportPublicHelpKb({ out, root: ROOT, version: '6.9.0' });
+    const result = exportKb({ out, root: ROOT, version: '6.9.0' });
     assert.equal(result.pages, 9, 'seven help pages + two virtual registry pages');
     const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
     assert.deepEqual(manifest.pages.filter((p) => !p.virtual).map((p) => p.id).sort(),
@@ -507,10 +541,12 @@ describe('the command line', () => {
       assert.match(r.stderr, /--no-private-names to export without that check/);
     }
     const none = path.join(tmp(), 'none.json');
-    fs.writeFileSync(none, '[]');
-    const unnamed = cli([...target(), '--private-names', none]);
-    assert.equal(unnamed.status, exporter.EXIT.USAGE);
-    assert.match(unnamed.stderr, /nothing to look for/);
+    for (const [content, why] of [['[]', /nothing to look for/], ['false', /must be a JSON array/]]) {
+      fs.writeFileSync(none, content);
+      const unnamed = cli([...target(), '--private-names', none]);
+      assert.equal(unnamed.status, exporter.EXIT.USAGE);
+      assert.match(unnamed.stderr, why);
+    }
     assert.match(cli(['--help']).stdout, /machine and account names/);
     const named = cli([...target(), '--private-names', names]);
     assert.equal(named.status, exporter.EXIT.REFUSED);

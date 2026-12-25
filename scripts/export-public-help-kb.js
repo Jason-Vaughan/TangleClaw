@@ -33,8 +33,9 @@
  *   and workspace identifiers, `.tangleclaw/` paths outside the documented
  *   product paths, exchange and session ids, home-relative, temp and other
  *   one-machine paths, private-network host names and IPv6 addresses,
- *   Discord and Slack addresses, and every web address whose host is not a
- *   documented example. The values of the JSON files are checked as they are
+ *   Discord and Slack addresses, every web address, `user@host` and `host:port`
+ *   whose host is not a documented example, a value beside a credential's name,
+ *   keys known by their form, and HTML comments. The values of the JSON files are checked as they are
  *   and again as the bytes written, where a line break reads `\n`. Any hit
  *   outside the documented allowlist ({@link PUBLIC_EXAMPLE_HOSTS},
  *   {@link PUBLIC_TANGLECLAW_PATHS}, {@link PUBLIC_HOME_PATHS},
@@ -50,6 +51,10 @@
  *   The command line refuses to run without that file unless
  *   `--no-private-names` says it was left out on purpose.
  *
+ * Not covered, so read the pages before publishing: people's names, a private
+ * name missing from the list, a host name in prose with no scheme, user or port
+ * (`acme-corp.dev`), and a key with neither a known form nor a name beside it.
+ *
  * One parser, one slug source (Arc condition 4): sections and anchors come
  * from `lib/help-index.js#buildHelpSnapshot` over `lib/v6/f1-knowledge-base.js`,
  * the same call the in-product search uses; this script derives no slug of
@@ -63,7 +68,8 @@
  * directory. Nothing is published. Output is deterministic by default:
  * no timestamps unless `--stamp` asks for one, and then only in
  * `bundle.json`. A `videoUrl` is accepted only as `https://…` or a relative
- * path with no `..`, `//` or scheme; `javascript:` and `data:` are refused.
+ * path with no `..`, `//` or scheme; `javascript:` and `data:` are refused, and
+ * so is a page id that is not in the export.
  *
  * Usage:
  *   node scripts/export-public-help-kb.js --out <dir> (--private-names <json> | --no-private-names)
@@ -143,12 +149,31 @@ const EXPORT_DETECTORS = Object.freeze([
       return rest === '' || PUBLIC_TANGLECLAW_PATHS.includes(rest);
     }
   },
+  // A name that holds a word for a credential, whatever is joined to it
+  // (`DB_PASSWORD`, `"serviceToken"`), with a value beside it.
+  {
+    name: 'credential-value',
+    pattern: /(?<![\w-])[\w-]*(?:token|password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w-]*\\?["'`]?\s*[:=]\s*(?:<[^<>\n]*>[^\s"'`\\]*|\\?["'`][^"'`\n]*|[^\s"'`\\]+)/gi,
+    allow: isNamedNotShown
+  },
+  // Keys known by their form, wherever they stand.
+  { name: 'service-key', pattern: /\b(?:(?:tcsk_|tc_master_|bht_|mbk_|tskey-[a-z]+-|[srp]k_(?:live|test)_|whsec_|gl(?:pat|oas|soat|dt|rt|cbt|ptt|ft|imt|agent)-|xapp-|xox[a-z]-|GOCSPX-)[\w-]{8,}|(?:npm_|hf_|AIza)[\w-]{20,})/g, allow: () => false },
+  { name: 'telegram-token', pattern: /(?<!\d)\d{6,12}:[\w-]{30,}/g, allow: () => false },
+  { name: 'discord-token', pattern: /(?<![\w-])[\w-]{23,28}\.[\w-]{6}\.[\w-]{27,}/g, allow: () => false },
+  { name: 'password-hash', pattern: /\$(?:2[abxy]?|argon2[a-z]*|scrypt|[156])\$[\w./$,=+-]{8,}/g, allow: () => false },
+  { name: 'long-hex', pattern: /(?<![0-9a-z])[0-9a-f]{32,}(?![0-9a-z])/gi, allow: () => false },
+  // A reader of the page does not see a comment; a reader of its source does.
+  // Only this script's own video marker passes.
+  { name: 'html-comment', pattern: /<!--[\s\S]*?(?:-->|$)/g, allow: (m) => /^<!--\s*tc:video\s+[^\s<>]+\s*-->$/.test(m) },
+  // `deploy@buildbox`, and `buildbox:3102`. `name@1.2.3` is a version.
+  { name: 'user-at-host', pattern: /(?<![\w.@/-])[\w.+-]+@\w[\w.-]*/g, allow: (m) => isPublicHost(m.split('@')[1]) || /@\d+(?:\.\d+){1,2}\.?$/.test(m) },
+  { name: 'host-and-port', pattern: /(?<![\w./@:-])[a-z][\w-]*(?:\.[\w-]+)*:\d{2,5}(?!\w)/gi, allow: (m) => isPublicHost(m.split(':')[0]) },
   // Any address with a host, `//host.name` included. Which hosts belong to an
   // install or a private document cannot be told by looking, so only the
   // documented examples pass.
   {
     name: 'web-address',
-    pattern: /(?:\bhttps?:[\\/]+|\b[a-z][\w+.-]*:\/\/+|(?<![\w:\\/.])\/\/(?=[\w-]+\.[a-z]))(?![\\/\s"'`)]|$)[^\s\\/?#"'`<>()|]*/gi,
+    pattern: /(?:\bhttps?:[\\/]*|\b[a-z][\w+.-]*:\/\/+|(?<![\w:\\/.])\/\/(?=[\w-]+\.[a-z]))(?![\\/\s"'`)]|$)[^\s\\/?#"'`<>()|]*/gi,
     allow: isPublicWebAddress
   },
   // The address is the credential: whoever has it can post. A documented
@@ -223,11 +248,38 @@ function isPublicExampleHost(host) {
  * @returns {boolean}
  */
 function isPublicWebAddress(address) {
-  const authority = address.replace(/^[^\\/]*[\\/]+/, '');
+  const authority = address.replace(/^(?:[a-z][\w+.-]*:)?[\\/]*/i, '');
   if (/^\[::1\](?::\d+)?[.,;:!*_]*$/.test(authority)) return true;
   // Marks after the address belong to the sentence around it.
-  const host = authority.replace(/[.,;:!*_~\]]+$/, '').replace(/:\d+$/, '');
-  return isPublicExampleHost(host) || isAllowlistedIp(host);
+  return isPublicHost(authority.replace(/[.,;:!*_~\]]+$/, '').replace(/:\d+$/, ''));
+}
+
+/**
+ * Whether a host, by name or IPv4 address, is a documented public example.
+ * @param {string} host - A full stop after it ends the sentence
+ * @returns {boolean}
+ */
+function isPublicHost(host) {
+  const h = host.replace(/\.$/, '');
+  return isPublicExampleHost(h) || isAllowlistedIp(h);
+}
+
+/**
+ * Whether a `credential-value` match names a credential without showing one:
+ * a placeholder in angle brackets, a reference to a variable, or a value that
+ * says yes, no or nothing. A bare `password` or `secret` is left to
+ * `findSecrets`, which knows the bundle's own forms of it; `secrets: the names`
+ * and `tokens: 4096` are prose and a count.
+ * @param {string} match - A name, `:` or `=`, and a value
+ * @returns {boolean}
+ */
+function isNamedNotShown(match) {
+  const [, name, sep, raw] = /^([\w-]+)(\\?["'`]?\s*[:=]\s*)([\s\S]*)$/.exec(match);
+  if (/^(?:token|password|passwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret)$/i.test(name)) return true;
+  const value = raw.replace(/^\\?["'`]/, '').replace(/[\\,;.)\]}]+$/, '');
+  if (/^(?:<[a-z][a-z _-]*>|\$\{?[A-Z_][A-Z0-9_]*|\$|true|false|null|)$/i.test(value)) return true;
+  if (/^(?:secret|token|password|credential)s$/i.test(name)) return /:\s+$/.test(sep) && /^[a-z]{1,15}$/.test(value);
+  return /tokens$/i.test(name) && /^[\d.,]+[km]?$/i.test(value);
 }
 
 /**
@@ -259,7 +311,7 @@ function isStructuralAllowance(detector, match) {
     if (lines[0] === 'Secret: the value is never shown, returned or logged' && lines.slice(1).every((l) => l === '' || l.startsWith('- '))) return true;
     return false;
   }
-  if (detector === 'bearer') return /^bearer\s+[a-z]{1,15}$/i.test(match.trim());
+  if (detector === 'bearer') return /^[Bb]earer\s+[a-z]{1,15}$/.test(match.trim());
   return false;
 }
 
@@ -319,8 +371,7 @@ function findLeaks(text, privateNames = []) {
   for (const pattern of privateNames) {
     for (const m of s.matchAll(pattern)) findings.push({ detector: 'private-name', sample: m[0].slice(0, 60) });
   }
-  // IPv6 loopback is allowed; any other IPv6 literal in prose is a leak. The
-  // scrubber has no IPv6 detector, so this one is the exporter's.
+  // IPv6 loopback is allowed; any other IPv6 literal in prose is a leak.
   for (const m of s.matchAll(/\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\b/gi)) {
     if (m[0] === '::1') continue;
     if (/^(?:\d{1,2}:){2}\d{1,2}$/.test(m[0])) continue; // a clock time, not an address
@@ -335,7 +386,7 @@ function findLeaks(text, privateNames = []) {
 }
 
 /**
- * Validate a video URL: `https://` with a host, or a relative path with no
+ * Validate a video URL: `https://` with a public host by name, or a relative path with no
  * `..` segment, no leading `//`, and no scheme. Everything else is refused,
  * `javascript:` and `data:` by name.
  * @param {*} url
@@ -353,7 +404,10 @@ function validateVideoUrl(url) {
     }
     let parsed;
     try { parsed = new URL(url); } catch { throw new ExportRefused('BAD_VIDEO_URL', `videoUrl is not a valid URL: ${url}`); }
-    if (parsed.protocol !== 'https:' || !parsed.hostname) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must be https:// with a host: ${url}`);
+    if (!/^https:\/\/[^/]/i.test(url) || !parsed.hostname) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must be https:// with a host: ${url}`);
+    if (parsed.username || parsed.password || /(?:^|\.)localhost$|^\[|^[\d.]+$/.test(parsed.hostname)) {
+      throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must name a public host, without a user name: ${url}`);
+    }
     return url;
   }
   if (url.startsWith('//')) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must not be protocol-relative: ${url}`);
@@ -483,21 +537,24 @@ function _textsIn(value) {
 
 /**
  * Build the whole bundle in memory. Nothing is written here, so a refusal
- * anywhere leaves no partial bundle behind. `privateNames` left out means
- * nobody asked for that check; a list with nothing to look for is refused,
- * because the export would pass as checked.
- * @param {{root: string, version: string, videos?: Record<string, string>, privateNames?: string[], stamp?: boolean}} options
+ * anywhere leaves no partial bundle behind. `privateNames: false` exports
+ * without that check on purpose; no list, or one with nothing to look for, is
+ * refused, because the export would pass as checked.
+ * @param {{root: string, version: string, videos?: Record<string, string>, privateNames: string[]|false, stamp?: boolean}} options
  * @returns {{files: Record<string, string>, snapshot: object, leaks: never[]}} `files` maps bundle-relative path -> contents
- * @throws {ExportRefused} `LEAK`, `REGISTRY_SECRET_VALUE`, `BAD_VIDEO_URL`, `BAD_INPUT`, `USAGE`
+ * @throws {ExportRefused} `LEAK`, `REGISTRY_SECRET_VALUE`, `BAD_VIDEO_URL`, `BAD_VIDEO_PAGE`, `BAD_INPUT`, `USAGE`
  */
 function buildBundle(options) {
-  const privateNames = options.privateNames === undefined ? [] : privateNamePatterns(options.privateNames);
-  if (options.privateNames !== undefined && privateNames.length === 0) {
+  const privateNames = options.privateNames === false ? [] : privateNamePatterns(options.privateNames);
+  if (options.privateNames !== false && privateNames.length === 0) {
     throw new ExportRefused('USAGE', 'the private names hold nothing to look for; list this install\'s project, machine and account names, or use --no-private-names');
   }
   const { manifest, helpManifest, pages, registry } = resolveInputs(options.root);
   const contents = {};
   for (const page of pages) contents[page.path] = fs.readFileSync(page.file, 'utf8');
+  for (const id of Object.keys(options.videos || {})) {
+    if (!pages.some((page) => page.id === id)) throw new ExportRefused('BAD_VIDEO_PAGE', `--videos names no help page of this export: ${id}`);
+  }
   // One snapshot, through #3484's own composition: help pages + the registry's virtual pages.
   const snapshot = helpIndex.buildHelpSnapshot(helpManifest, contents, registry, options.version);
   if (snapshot.missingPages.length > 0) throw new ExportRefused('BAD_INPUT', `pages without text: ${snapshot.missingPages.join(', ')}`);
@@ -618,7 +675,7 @@ function writeBundle(outDir, files) {
 
 /**
  * The whole export: resolve inputs, build, vet the target, write.
- * @param {{out: string, root?: string, version?: string, videos?: Record<string, string>, privateNames?: string[], stamp?: boolean, forceTmpTarget?: boolean}} options
+ * @param {{out: string, root?: string, version?: string, videos?: Record<string, string>, privateNames: string[]|false, stamp?: boolean, forceTmpTarget?: boolean}} options
  * @returns {{outDir: string, files: string[], sections: number, pages: number}}
  */
 function exportPublicHelpKb(options) {
@@ -679,13 +736,14 @@ function main(argv, io) {
     if (Boolean(opts.privateNamesFile) === opts.noPrivateNames) {
       throw new ExportRefused('USAGE', 'give --private-names <json>, a JSON array of this install\'s project, machine and account names, so that a page naming one is refused; or --no-private-names to export without that check');
     }
-    const privateNames = opts.privateNamesFile ? JSON.parse(fs.readFileSync(path.resolve(opts.privateNamesFile), 'utf8')) : undefined;
+    const privateNames = opts.privateNamesFile ? JSON.parse(fs.readFileSync(path.resolve(opts.privateNamesFile), 'utf8')) : false;
     let videos;
     if (opts.videosFile) {
       const parsed = JSON.parse(fs.readFileSync(path.resolve(opts.videosFile), 'utf8'));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new ExportRefused('USAGE', '--videos must be a JSON object of pageId -> url');
       videos = parsed;
     }
+    if (privateNames === false && !opts.noPrivateNames) throw new ExportRefused('USAGE', 'the private names must be a JSON array of strings');
     const result = exportPublicHelpKb({ out: opts.out, root: opts.root, version: opts.version, videos, privateNames, stamp: opts.stamp, forceTmpTarget: opts.forceTmpTarget });
     io.stdout(`exported ${result.pages} page(s), ${result.sections} section(s) to ${result.outDir}\n${result.files.map((f) => `  ${f}`).join('\n')}\n`);
     return EXIT.OK;
@@ -715,6 +773,7 @@ module.exports = {
   isAllowlistedIp,
   isPublicExampleHost,
   isPublicWebAddress,
+  isNamedNotShown,
   isStructuralAllowance,
   privateNamePatterns,
   findLeaks,
