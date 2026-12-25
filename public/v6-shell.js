@@ -4291,6 +4291,16 @@
    * only once the title itself has scrolled off.
    */
   const CODEX_START_ROW = /^(?:permissions: |To get started, describe a task\b|\/(?:init|status|permissions|model|review) - )/;
+  /**
+   * The row Codex draws above its composer while it works (#4028), from the left
+   * edge: `• Working (1m 05s • esc to interrupt)`. Codex can name what it is
+   * doing instead of `Working`, use another key, and add a note after a `·`.
+   */
+  const CODEX_STATUS_ROW = /^(?:[•◦\u2800-\u28FF] )?(\S.*?) \((?:\d+h )?(?:\d+m )?\d+s • [^()]+ to interrupt\)(?: · .*)?$/;
+  /** The heading over the messages Codex holds back while it works, drawn between that row and the composer (#4028). */
+  const CODEX_HELD_ROW = /^• (?:Messages to be submitted |Queued follow-up inputs)/;
+  /** The key hints a Codex dialog ends with (#4002). */
+  const CODEX_KEY_HINT = /\b(?:enter|esc) to \w/i;
 
   /**
    * Claude Code's usage notice ("You've used 89% of your weekly limit ·
@@ -4899,20 +4909,21 @@
      * the indented rows under those are not the operator's. Both tests read
      * only where the row is drawn, never its words:
      * - A blank row is directly above it. Codex draws one above every sent
-     *   prompt. The one-line copy of an earlier prompt that it pins to the
-     *   pane's top row ({@link isPinnedCodexCopy}) has no row above it. A sent
-     *   prompt on the read's first row has none either, and fails this test
-     *   too (#4002).
-     * - Another `›` row is below it, at the left edge. Codex keeps its
-     *   composer at the bottom of the pane, or a dialog's menu in its place,
-     *   so the last `›` row is unsent text or a menu option, and what is
-     *   under it is the status bar or the rest of the menu.
+     *   prompt. On the read's first row the server has trimmed it off, so
+     *   there the row must not be the one-line copy of an earlier prompt that
+     *   Codex pins to the pane's top row ({@link isPinnedCodexCopy}, #4002).
+     * - It is above Codex's composer, or above the dialog drawn in its place.
+     *   When neither is found, another `›` row is below it, at the left edge:
+     *   the last `›` row is unsent text or a menu option, and what is under it
+     *   is the status bar or the rest of the menu.
      * A row that fails either test gets no structural boundary.
      * @param {number} idx
      * @returns {boolean}
      */
     const isSentCodexPrompt = (idx) => {
-      if (idx === 0 || drawnAt(idx - 1)) return false;
+      if (idx === 0 ? isPinnedCodexCopy() : drawnAt(idx - 1)) return false;
+      if (codexComposer !== null) return idx < codexComposer.start;
+      if (codexDialog !== null) return idx < codexDialog;
       for (let j = idx + 1; j < linesArr.length; j++) {
         if (CODEX_PROMPT_ROW.test(drawnAt(j))) return true;
       }
@@ -4936,11 +4947,56 @@
      */
     const isPinnedCodexCopy = () => {
       if (/…$/.test(drawnAt(0))) return true;
-      const next = nextEdge(1);
+      return !hasPromptGap(nextCodexBlock(1));
+    };
+    /**
+     * Where the next thing Codex draws starts, at or after `idx`: the first row
+     * at the left edge, or the dialog in the composer's place, which is indented.
+     * @param {number} idx
+     * @returns {number} Its index, or the read's length when there is none.
+     */
+    const nextCodexBlock = (idx) => {
+      const edge = nextEdge(idx);
+      return codexDialog !== null && codexDialog >= idx && codexDialog < edge ? codexDialog : edge;
+    };
+    /**
+     * Whether the blank rows above what starts at `idx` are as many as a sent
+     * prompt leaves (#4001, #4002): one of its own and one before the next row,
+     * and one more above the next prompt, the composer or a dialog. A reply has
+     * none of its own.
+     * @param {number} idx - As {@link nextCodexBlock} gives it.
+     * @returns {boolean}
+     */
+    const hasPromptGap = (idx) => {
       let blank = 0;
-      while (next - 1 - blank > 0 && !drawnAt(next - 1 - blank)) blank++;
-      const row = drawnAt(next);
-      return blank < (CODEX_COMPOSER_ROW.test(row) || COMPOSER_RULE.test(row) ? 3 : 2);
+      while (idx - 1 - blank > 0 && !drawnAt(idx - 1 - blank)) blank++;
+      const row = drawnAt(idx);
+      return blank >= (idx === codexDialog || CODEX_COMPOSER_ROW.test(row) || COMPOSER_RULE.test(row) ? 3 : 2);
+    };
+    /**
+     * A text's letters and digits alone, to find the rows of a message in its
+     * record (#4002): Codex wraps a message anywhere and draws its Markdown
+     * without the marks.
+     * @param {string} text
+     * @returns {string}
+     */
+    const bare = (text) => String(text).replace(/[^\p{L}\p{N}]+/gu, '');
+    /**
+     * Whether the `›` row on the read's first row opens a recorded message that
+     * goes on below it (#4002). Codex builds its pinned copy from the whole
+     * prompt, so a row that holds only the start of the message, and has the
+     * message's next words under it, is the message itself.
+     * @param {string} said - The row's text.
+     * @param {string|null} message - The recorded message it matched, if any.
+     * @returns {boolean}
+     */
+    const opensLongerMessage = (said, message) => {
+      const start = bare(said);
+      if (!message || !start || !bare(message).startsWith(start)) return false;
+      let next = 1;
+      while (next < linesArr.length && !drawnAt(next)) next++;
+      const under = /^\s/.test(drawnAt(next)) && next !== codexDialog ? bare(drawnAt(next)) : '';
+      return Boolean(under) && bare(message).startsWith(start + under);
     };
     /**
      * Whether the first non-blank row after `idx` is indented: a blank row
@@ -4952,7 +5008,7 @@
     const nextNonBlankIndented = (idx) => {
       for (let j = idx + 1; j < linesArr.length; j++) {
         const row = drawnAt(j);
-        if (row) return /^\s/.test(row);
+        if (row) return /^\s/.test(row) && j !== codexDialog;
       }
       return false;
     };
@@ -5246,6 +5302,49 @@
     const codexComposer = engine === 'codex' ? locateCodexComposer() : null;
     if (codexComposer !== null) composerDraft = vouchedDraft(codexComposer.text);
     /**
+     * Where the question or form starts that Codex draws in its composer's place
+     * (#4002). All of it is indented, its own `›` too, so nothing at the left
+     * edge ends the sent prompt above it. Its last row holds its key hints, and
+     * two blank rows or more set it apart from what is above.
+     * @returns {number|null} Its first row, or null when the read ends in
+     *   anything else, a menu at the left edge included.
+     */
+    const locateCodexDialog = () => {
+      let i = linesArr.length - 1;
+      while (i >= 0 && !drawnAt(i)) i--;
+      if (codexComposer !== null || !CODEX_KEY_HINT.test(drawnAt(i))) return null;
+      let asks = false;
+      for (; i > 0 && !/^\S/.test(drawnAt(i)); i--) {
+        if (/^\s+›/.test(drawnAt(i))) asks = true;
+        if (asks && !drawnAt(i) && !drawnAt(i - 1)) return i + 1;
+      }
+      return null;
+    };
+    const codexDialog = engine === 'codex' ? locateCodexDialog() : null;
+    /**
+     * Codex's status row (#4028), by its form and its place: the last thing above
+     * the composer, but for the messages Codex holds back. None of what is drawn
+     * from there down to the composer is a message.
+     * @returns {{start: number, end: number, label: string}|null} Its rows, `end`
+     *   not included, and what Codex says it is doing.
+     */
+    const locateCodexStatus = () => {
+      let belowComposer = codexComposer === null;
+      for (let i = codexComposer === null ? linesArr.length - 1 : codexComposer.start - 1; i >= 0; i--) {
+        const row = drawnAt(i);
+        const status = CODEX_STATUS_ROW.exec(row);
+        if (status) {
+          let end = i + 1;
+          while (codexComposer === null ? drawnAt(end) : end < codexComposer.start) end++;
+          return { start: i, end, label: status[1] };
+        }
+        if (belowComposer && CODEX_COMPOSER_ROW.test(row)) belowComposer = false;
+        else if (/^[•›]/.test(row) && !CODEX_HELD_ROW.test(row)) return null;
+      }
+      return null;
+    };
+    const codexStatus = engine === 'codex' ? locateCodexStatus() : null;
+    /**
      * Where the conversation starts under Codex's start screen (#4003). Codex
      * draws its title once, above everything that is said, so a read that opens
      * with it opens with chrome: the update notice's box if there is one, the
@@ -5278,7 +5377,35 @@
       const isMenu = CODEX_PROMPT_ROW.test(row) && !isComposer && !isSentCodexPrompt(edge);
       return row && !isMenu ? edge : below;
     };
-    const conversationFrom = engine === 'codex' ? locateConversation() : 0;
+    /**
+     * Where the conversation goes on when the read opens with the end of a prompt
+     * whose `›` row has scrolled off (#4002). Codex pins its one-line copy once the
+     * whole prompt has scrolled off, so rows that open a read without one are a
+     * prompt's when they end as a recorded message does, or leave a prompt's gap
+     * ({@link hasPromptGap}) above a `•` row or a dialog. Three things look alike:
+     * - A reply comes first, from its `•` row, while only blank rows of the prompt
+     *   are above it. Codex can leave the same gap between it and the status row,
+     *   and it can repeat the prompt's last words. So for a row with a mark of
+     *   Codex's own, neither the gap above the status row nor the record counts.
+     * - A proposed plan leaves the same gap above the composer, and stays there. So
+     *   above the composer, or the next prompt, only the record counts.
+     * - Codex before 0.161 pins no copy, so any part of a reply can come first. It
+     *   leaves a smaller gap.
+     * The rows are left out, because they say that a prompt was sent, not who sent
+     * it, the operator or the switchboard.
+     * @returns {number} The index of the first row to read.
+     */
+    const locatePromptEnd = () => {
+      const first = drawnAt(0);
+      if (CODEX_PROMPT_ROW.test(first)) return 0;
+      const isMarked = /^[•■✗]/.test(first);
+      const next = nextCodexBlock(1);
+      const isReply = isMarked && codexStatus !== null && next === codexStatus.start;
+      if (!isReply && (next === codexDialog || /^•/.test(drawnAt(next))) && hasPromptGap(next)) return next;
+      const end = isMarked ? '' : bare(linesArr.slice(0, next).map((_, i) => plainAt(i)).join(''));
+      return end && known.some((message) => bare(message).endsWith(end)) ? next : 0;
+    };
+    const conversationFrom = engine === 'codex' ? locateConversation() || locatePromptEnd() : 0;
     // Chrome that may sit under a composer: blank lines, rules, status bars,
     // background task rows, footer hints.
     const isChromeAt = (i) => {
@@ -5357,6 +5484,7 @@
     }
     linesArr.forEach((raw, idx) => {
       if (typeof raw !== 'string' || idx < conversationFrom) return;
+      if (codexStatus !== null && idx >= codexStatus.start && idx < codexStatus.end) return;
       // eslint-disable-next-line no-control-regex
       const line = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\s+$/, '');
       const text = line.trim();
@@ -5424,6 +5552,30 @@
         }
         return;
       }
+      const indented = /^\s/.test(line);
+      // #3883 (A1): the first non-blank column-0 row ends the Codex paste
+      // echo, whatever it is (a `• ` reply, a tool row, the status bar, the
+      // composer, the next `›` prompt row, which sets it again below). So does
+      // a dialog, which has no such row (#4002).
+      if (codexPromptRows && !indented) codexPromptRows = false;
+      if (idx === codexDialog) {
+        codexPromptRows = false;
+        echo = null;
+      }
+      // #3883 (A1): an indented row under a sent Codex `›` prompt row is the
+      // operator's turn whatever its text — checked ahead of every content
+      // test, tool marker and noise rule below, so a pasted bullet, URL or
+      // hashtag row is never read as the assistant's, and a pasted switchboard
+      // notice or "Suggested prompt:" is not acted on (#4002). A row that is
+      // itself a whole line of ANOTHER recorded message is left to #3355 below
+      // (two queued messages coalesced under one prompt row).
+      if (codexPromptRows && (!knownLines.has(text) || (echo && echo.includes(squash(text))))) {
+        if (echo) return;
+        if (block === 'prompt' && promptTurn) {
+          appendPromptRow(text);
+          return;
+        }
+      }
       // #3413 D2 (PM Ruling V674-R2): an EXPLICIT "Suggested prompt:" /
       // "Next prompt:" marker, checked against the raw line directly since
       // it need not carry a prompt glyph at all (PM's own regex makes the
@@ -5434,11 +5586,6 @@
         suggestedPrompt = explicitSuggestion[1].trim() || suggestedPrompt;
         return;
       }
-      const indented = /^\s/.test(line);
-      // #3883 (A1): the first non-blank column-0 row ends the Codex paste
-      // echo, whatever it is (a `• ` reply, a tool row, the status bar, the
-      // composer, the next `›` prompt row, which sets it again below).
-      if (codexPromptRows && !indented) codexPromptRows = false;
       // #3374 follow-up (Operator-reported live grok-test capture): Grok
       // indents EVERYTHING it draws by a fixed number of spaces — its own
       // echoed prompt, its empty composer box, and its real replies —
@@ -5521,13 +5668,18 @@
           menuActive = false;
           answered = true;
           woken = false;
+          echo = recordedAs(said);
+          // #4002: on the first row, the record can tell what the blank rows
+          // cannot: the message goes on below, or this row is all of it.
+          const isCodexTop = engine === 'codex' && idx === 0 && CODEX_PROMPT_ROW.test(text);
+          const goesOn = isCodexTop && opensLongerMessage(said, echo);
+          const isWhole = isCodexTop && sent.includes(squash(said));
           // #3883 (A1/A3): Codex AND its own `›` glyph, both required, and
           // only for a prompt already sent (A1-R2).
-          codexPromptRows = engine === 'codex' && CODEX_PROMPT_ROW.test(text) && isSentCodexPrompt(idx);
+          codexPromptRows = engine === 'codex' && CODEX_PROMPT_ROW.test(text) && (goesOn || (!isWhole && isSentCodexPrompt(idx)));
           // #4001: the copy of the last prompt that Codex pins to the top row.
           // Cut short, it is matched with its recorded message by what is left.
-          const pinnedCopy = engine === 'codex' && idx === 0 && CODEX_PROMPT_ROW.test(text) && isPinnedCodexCopy();
-          echo = recordedAs(said);
+          const pinnedCopy = isCodexTop && !goesOn && isPinnedCodexCopy();
           const cutCopy = pinnedCopy && !echo && said.endsWith('…');
           if (cutCopy) echo = recordedAs(said.slice(0, -1));
           echoCut = Boolean(echo) && /\[Full prompt \(\d+ chars\) saved to: /.test(original(echo));
@@ -5580,19 +5732,6 @@
           if (cutCopy || (pinnedCopy && echo === squash(said))) echo = null;
         }
         return;
-      }
-      // #3883 (A1): an indented row under a sent Codex `›` prompt row is the
-      // operator's turn whatever its text — checked ahead of every content
-      // test, tool marker and noise rule below, so a pasted bullet, URL or
-      // hashtag row is never read as the assistant's. A row that is itself a
-      // whole line of ANOTHER recorded message is left to #3355 below (two
-      // queued messages coalesced under one prompt row).
-      if (codexPromptRows && indented && !knownLines.has(text)) {
-        if (echo) return;
-        if (block === 'prompt' && promptTurn) {
-          appendPromptRow(text);
-          return;
-        }
       }
       // The rest of a recorded message the pane is still echoing.
       // A prompt recorded only in part goes on, indented, past what the
@@ -5783,6 +5922,9 @@
       }
       appendReplyLine(replyText, hadBullet);
     });
+    // #4028: Codex keeps its idle hint ("? for shortcuts") under the composer
+    // while it works, so the status row has the last word.
+    if (codexStatus !== null) activity = codexStatus.label;
     flush();
     let last = turns[turns.length - 1];
     // #3413 D2 rule (b) (PM Ruling V674-R2): a dangling, UNRECORDED user
