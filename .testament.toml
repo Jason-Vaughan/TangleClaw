@@ -1075,6 +1075,7 @@ files = [
   "test/tc-verbs.test.js",
   "test/temp-repo.test.js",
   "test/test-skip-audit.test.js",
+  "test/test-stage-pool-outage.test.js",
   "test/test-stage.test.js",
   "test/test-tiers.test.js",
   "test/tmux-draft-capture.test.js",
