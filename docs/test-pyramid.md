@@ -137,6 +137,38 @@ Stages 3, 4 and 5 together are exactly `test/*.test.js` (pinned by `test/test-st
 runs nothing and says so, because `node --test` with no files discovers its own, which would be
 the whole suite.
 
+## Running a few files yourself: `scripts/run-tests.js`
+
+```bash
+node scripts/run-tests.js test/exec.test.js test/exec-timeout.test.js
+node scripts/run-tests.js --timeout 120 --test-name-pattern='group' test/exec.test.js
+```
+
+It runs `node --test` on the files you name, and is the safer of the two in a script (#4162):
+
+- **It runs those files or nothing.** `node --test` without a file looks for test files itself, which
+  here is the whole suite, and it leaves out a missing file without a word when another one exists.
+  It also reads a name as a pattern: with `a[1].test.js` and `a1.test.js` side by side, naming the
+  first runs the second. This refuses no file, an empty name, a missing file, a folder, a pattern the
+  shell did not expand, a name with `*`, `?`, `[`, `]`, `{`, `}`, `\`, `+(`, `@(` or `!(` in it, and a
+  relative path through `node_modules`, which Node leaves out. It gives every reason and exit code 2,
+  before anything starts.
+- **It leaves nothing running.** The run has a process group of its own, and the whole group is
+  ended when the tests finish, when the time is up (`--timeout`, in seconds; 600 if you don't say)
+  and when a signal stops it: Ctrl-C, Ctrl-\, SIGTERM, SIGHUP, SIGALRM or SIGUSR2. What ignores the
+  request to stop is killed 0.2 s later, so that the script is done before TangleClaw's own
+  `execShell`, which allows 0.5 s, kills the script itself. It says when it had to end something the
+  tests left.
+
+Any `--test-…` option goes to Node unchanged; write its value with `=`. The exit code is the test
+runner's own, or 124 when the time was up, 128 plus the signal's number when it was stopped, and 1
+when the tests passed but what they left could not be ended.
+
+It can't help with three things. When any other signal ends the script (`kill -9`, a crash), the tests
+run on. While the script is paused (Ctrl-Z), the tests go on and the time limit waits until you
+continue it. And a process that a test puts in a group of its own (`detached: true`, a tmux server)
+is outside the run's group, so that test has to end it. It takes no turn (below, #3959) and is not suite evidence.
+
 ## A documentation-only pull request: Stage 1 and CI, no suite slot
 
 A pull request that changes only documentation does not take `SUITE_SLOT` or run `all` locally.
@@ -446,21 +478,63 @@ agent-instructions block to `CLAUDE.md`. That is not done here: the block would 
 run its tests through Testament, and the lane rules, not this repository, decide how a gate's
 suite is run.
 
-**A pool outage does not start several suites on one machine (#3959).** Three things hold that:
+**Wide local runs take turns, one at a time on a machine (#3959, #4200).** Several checkouts
+share one machine, and several wide runs at once slow every one of them and make tests fail that
+are fine alone. These take a turn:
 
-- After `connection_lost`, from the probe or from the run, `offloadTier` waits 30 seconds and asks
-  the pool once more. Every other answer is taken as it is.
-- The local runs that stand in for the pool take turns. `placeTier` waits for the machine's one
-  place (`scripts/local-turn.js`) and says on `stderr` which run it is waiting for: its tier, its
-  checkout, its process and since when. Whoever had to wait asks the pool again when its turn comes.
+| Run | What it takes a turn for |
+|---|---|
+| `test-stage.js 2`, and so `git push` with the pre-push gate | the touched tests, all their tiers in one turn; Stage 1 and the selection wait for nobody |
+| `test-stage.js 3`, `4`, `5` | the tier, when the pool did not take it or `TANGLECLAW_NO_TESTAMENT=1` keeps it here |
+| `test-stage.js all`, `test-stage.js soak` | the run |
+| `suite-evidence.js`, `ci-evidence.js`, `ci-complement.js` | the tests CI may skip; reading CI's result and its reports waits for nobody |
+| `suite-evidence.js` in local mode | the whole suite |
+
+CI takes no turn, and `TANGLECLAW_NO_LOCAL_TURN=1` switches it off for a run. A plain
+`node --test <file>` takes none either. Turns are not handed out in the order of asking: whoever
+looks first when the place is free has it.
+
+- A pool outage does not start several suites here: after `connection_lost`, from the probe or
+  from the run, `offloadTier` waits 30 seconds and asks the pool once more. Every other answer is
+  taken as it is.
+- A run waits for the machine's one place (`scripts/local-turn.js`) and says on `stderr` which run
+  it is waiting for: what it is, its checkout's folder, its process and since when. It says so again
+  every minute, and when its turn has come. A tier that had to wait asks the pool again first. A
+  waiting run can be stopped at any time and leaves nothing behind. It also ends by itself, red, when
+  the command that started it is gone, or the `git push` behind the hook: keep the shell open that a
+  run in the background was started from.
+- A run that waited goes on only if the checkout still holds what it held before: the same commit
+  and, by content, the same files, new ones included and ignored ones not. Otherwise it is red with
+  "the checkout changed while this run waited; push again": the tests were chosen, and the push was
+  prepared, for what was there before.
+  The gate tests the working tree: a commit pushed from another branch (`git push origin other`) is
+  not looked at, with or without a wait.
 - The place is a write lock on `/tmp/tangleclaw-<uid>/local-test-run.lock`, the same file for every
   checkout of this user, whatever its `HOME` is. The operating system holds the lock and lets go
   when the process ends, also after a crash or a `kill -9`, so there is nothing to clear by hand.
   After a `kill -9` of the runner alone, tests it had started may run on beside the next suite.
+- Whatever a run starts finds the run's id in `TANGLECLAW_LOCAL_TURN_HELD` and takes no turn of its
+  own: it would wait for the run it is part of. The id must be the one in the note beside the lock
+  file, so a variable left over from an earlier run skips nothing: the run says so and takes a normal
+  turn. A run that went on without the place marks what it starts too, for as long as it lives.
 
 The local fallback stays. A run that has waited as long as a pool run may take
-(`TESTAMENT_RUN_TIMEOUT_MS`), or that can't use the lock file, says so and runs anyway. A bypassed
-run (CI, `TANGLECLAW_NO_TESTAMENT=1`) takes no turn and waits for nobody.
+(`TESTAMENT_RUN_TIMEOUT_MS`, an hour), or that can't use the lock file, says so and runs anyway.
+
+The lock only ever decides when a run starts, never whether it runs: a push's tests run and count in
+every case, also after a wait that was given up. A holder that has died holds nobody up. One that is
+alive and stuck holds the others up for that hour at most, and a tier for two: if it gives the place
+away for the pool and then loses the pool run, it waits anew. End the stuck run, or push again with
+`TANGLECLAW_NO_LOCAL_TURN=1`; the run then says that it takes no turn.
+
+**A push over SSH needs a sign of life while it waits.** Git connects to GitHub before it runs the
+pre-push hook, and GitHub closed an idle SSH connection after about 6 minutes. The push then fails
+although its tests are green, and has to start again. Set this once per clone, not in
+`~/.ssh/config`, which is the user's own:
+
+```sh
+git config core.sshCommand "ssh -o ServerAliveInterval=30"
+```
 
 **Things a runner changes.** Every project, container or host, sees a narrowed environment on a
 runner (PATH, HOME, locale, temp directory, proxies, certificates and a few prefixes), so a test

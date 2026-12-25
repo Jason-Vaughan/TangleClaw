@@ -669,6 +669,14 @@ describe('activity observer scope (ADR 0020 §5, §8)', () => {
   });
 });
 
+/**
+ * The time a read of a real pane gets here, where what it answers matters and
+ * not how fast. One read is five tmux calls, and on a loaded machine each can
+ * take a third of a second, so the observer's own second is not enough (#4183).
+ * Only a tmux that hangs reaches this.
+ */
+const ANSWER_TIMEOUT = 60000;
+
 describe('captureAsync against a real tmux pane', () => {
   let hasTmux = true;
   try { execFileSync('tmux', ['-V'], { stdio: 'ignore' }); } catch { hasTmux = false; }
@@ -680,17 +688,18 @@ describe('captureAsync against a real tmux pane', () => {
 
   it('captures a live pane asynchronously and refuses a missing one', { skip: hasTmux ? false : 'tmux not installed' }, async () => {
     const name = uniqueSessionName('observer');
-    execFileSync('tmux', ['new-session', '-d', '-s', name, '-x', '80', '-y', '10', 'sh -c "echo observer-probe; sleep 30"']);
+    execFileSync('tmux', ['new-session', '-d', '-s', name, '-x', '80', '-y', '10', 'sh -c "echo observer-probe; exec sleep 600"']);
     try {
-      let cap;
-      for (let k = 0; k < 20; k++) {
-        cap = await captureAsync(name, 1000);
-        if (cap.lines.join('\n').includes('observer-probe')) break;
+      const until = Date.now() + ANSWER_TIMEOUT;
+      let cap = await captureAsync(name, ANSWER_TIMEOUT);
+      while (!cap.lines.join('\n').includes('observer-probe') && Date.now() < until) {
         await new Promise((r) => setTimeout(r, 50));
+        cap = await captureAsync(name, ANSWER_TIMEOUT);
       }
       assert.ok(cap.lines.join('\n').includes('observer-probe'));
       assert.ok(cap.cursor === null || Number.isInteger(cap.cursor.y));
-      await assert.rejects(captureAsync(`${name}-missing`, 1000));
+      await assert.rejects(captureAsync(`${name}-missing`, ANSWER_TIMEOUT), (err) => /does not exist/.test(err.message) && !err.tcTimedOut,
+        'refused because it is missing, not because tmux was slow');
     } finally {
       execFileSync('tmux', ['kill-session', '-t', `=${name}`]);
     }
