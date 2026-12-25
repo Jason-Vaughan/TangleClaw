@@ -8,19 +8,26 @@ its proposal.*
 
 ## What CI runs
 
-One job, `test`, in `.github/workflows/test.yml`: the whole suite (`node --test 'test/*.test.js'`)
-on a Linux runner with no engine CLI, no Caddy and a UTC clock. After the suite,
-`scripts/test-skip-audit.js` reads the run's junit report and fails the job on any skipped test
-the ledger does not name.
+`.github/workflows/test.yml` runs the suite on Linux runners with no engine CLI, no Caddy and a UTC
+clock. It splits the suite over four jobs that run at the same time (#3488): `test-small`,
+`test-medium`, `test-large-1` and `test-large-2`, the large tier being cut in two. On a pull request
+that changes only docs and records, one job runs in their place: `test-records`, with Stage 1, the
+`FEATURES.md` index check and the features-index, changelog and release tests. The paths that count
+as docs and records are listed in `scripts/docs-records-only-diff.js`.
 
-So a green `test` check means: every test that could run on that runner passed, and every test
-that did not run there is one the repository has agreed may not.
+The `test` job comes last and runs no tests itself. It fails when a job before it failed or was
+cancelled, or when a report that should have arrived did not. Then `scripts/test-skip-audit.js`
+reads the reports and fails the job on any skipped test the ledger does not name.
+
+So on a code change a green `test` check means: every test those four jobs ran passed, and every
+test they skipped is one the repository has agreed may be skipped there. On a docs-only pull
+request it means that for `test-records` alone, and says nothing about the rest of the suite.
 
 ## What CI does not run
 
-The list is `test/skip-ledger.json`, and only that file. It is not repeated here, because a second
-copy would drift from the one CI enforces. Each entry there names a tier of tests by a pattern over
-the test's full path, and says:
+The tests CI skips are listed in `test/skip-ledger.json`, and only in that file. The list is not
+repeated here, because a second copy would drift from the one CI enforces. Each entry there names a
+tier of tests by a pattern over the test's full path, and says:
 
 | Field | What it holds | Read by |
 |---|---|---|
@@ -40,6 +47,15 @@ node scripts/test-skip-audit.js test-results.xml
 
 A green badge never claims the tests the ledger names. They are only ever run on a machine that has
 what they need.
+
+### The soak tests
+
+CI also leaves out the soak tests, the files named `*soak*.test.js`, because they are too slow to
+run on every pull request. All four jobs pass `--exclude-soak`, so these files are never loaded.
+They appear in no report, which is why neither the audit nor the ledger mentions them. They run
+every day on `main` (`.github/workflows/soak-nightly.yml`), and on the commit a release is cut from
+before it is published (`.github/workflows/release.yml`). A green `test` check says nothing about
+them, and the complement below does not run them either. `node scripts/test-stage.js soak` does.
 
 ## The `requires` field
 
@@ -282,11 +298,12 @@ Every field is one the run read. None has a default, and a reading that lacks on
 
 ### What the file does not prove
 
-- **That the `test` job ran the suite.** The file shows that a GitHub Actions job named `test`, in
-  the workflow it names, concluded with success on the commit. It does not read the workflow's
-  definition, so it does not show that the job's steps were the suite and the skip audit and not
-  something else given the same name. That rests on `.github/workflows/test.yml` as it was at the
-  commit, which a reviewer can read.
+- **That CI ran the suite.** The file shows that a GitHub Actions job named `test`, in the workflow
+  it names, concluded with success on the commit. It does not say whether the jobs before it were
+  the four tier jobs or `test-records`. Nor does it read the workflow's definition, so it does not
+  show that those jobs ran the suite and `test` the skip audit, and not something else given the
+  same name. That rests on `.github/workflows/test.yml` as it was at the commit, which a reviewer
+  can read.
 - **That the complement covered a machine other than this one.** It records what this machine
   measured and ran. An entry not expected here is named as such, with the measurement.
 - **Anything about a later commit.** It is for one commit and one tree.
@@ -300,16 +317,15 @@ node scripts/suite-evidence.js --explain                                        
 ```
 
 This is the command the gate could be pointed at, written so that pointing the gate at it changes
-nothing until the environment says otherwise. **It is declared nowhere today.** `test_command` in
-`.prawduct/project-state.yaml` still names `node --test …`, `test/suite-evidence.test.js` pins that
-it does, and CI runs `node --test` itself and uploads `test-results.xml` as the `test-results`
-artifact (pinned `actions/upload-artifact` step added at W2-CUT, #2371), which the same test pins.
-Those pins are what make the cutover visible: it cannot ride in without changing them.
+nothing until the environment says otherwise. Step 3 of
+[What has to happen, in this order](#what-has-to-happen-in-this-order) says where it has been
+declared. CI never runs it: its jobs run the tests directly and upload their reports as artifacts,
+and `test/suite-evidence.test.js` pins both.
 
-**Local mode**, the default with `TANGLECLAW_SUITE_EVIDENCE` unset, hands node the declared
-`test_command` with `{junit_xml}` filled in, argument for argument (`scripts/test-stage.js` owns
-that argument list; the two are pinned equal), and exits with the suite's code. A gate that ran
-this would record exactly what it records today.
+**Local mode**, the default with `TANGLECLAW_SUITE_EVIDENCE` unset, runs the whole suite here:
+`node --test`, with its junit report going to `<path>`, over `test/*.test.js`, argument for argument
+(`scripts/test-stage.js` owns that argument list; the two are pinned equal), and exits with the
+suite's code. A gate that ran this would record exactly what it records today.
 
 **CI mode**, with `TANGLECLAW_SUITE_EVIDENCE=ci`, treats the green CI run on the exact head commit
 as the suite, and this command is what establishes it. It reads every one of the ten facts the
@@ -318,28 +334,48 @@ evidence command above reads, through that command's own step functions, in the 
 | # | The fact | Read by |
 |---|---|---|
 | 1 to 8 | the tree, the remote, the repository, the `test` check, its job, its run, the base, the ledger | `scripts/ci-evidence.js`, steps 1 to 8 of its table above |
-| artifact | CI's junit report exists as the run's `test-results` artifact, of this run and this commit, not expired, not empty; it is downloaded through `gh run download`, and it is the whole green report of one run (it carries the runner's summary, the summary adds up, the report obeys the identity `lib/test-results.js` pins, and nothing in it is red) | this command |
+| artifact | the run carries exactly the artifacts expected of it ([below](#the-artifacts-it-expects)), each once, of this run and this commit, not expired, not empty; each is downloaded through `gh run download`, and holds the whole green report of one run (it carries the runner's summary, the summary adds up, the report obeys the identity `lib/test-results.js` pins, and nothing in it is red); no two of the reports are byte for byte the same | this command |
 | 9 | the complement, run by this command, is green | `scripts/ci-evidence.js`, step 9, the complement writing its own junit report |
 | 10 | nothing moved while it ran | `scripts/ci-evidence.js`, step 10 |
 
-The artifact is read before the complement runs: the complement is a wide run, and there is no
-point starting it for a report that cannot exist. Any other value of the variable refuses rather
-than picking a mode.
+The artifacts are read before the complement runs: the complement is a wide run, and there is no
+point starting it for a report that is missing or red. Any other value of the variable refuses
+rather than picking a mode.
 
 **It fails closed, and there is no synthetic report in any path.** The first fact that does not
 hold, and an artifact that does not exist, is a named `REFUSED:` line; nothing is written at
 `<path>`, and a gate that ran this reads red. A report whose structure is invented is
 not evidence, so nothing stands in for CI's own.
 
-`--explain` reads facts 1 to 8 and lists the artifact, printing each as it holds or refuses, says
+`--explain` reads facts 1 to 8 and lists the artifacts, printing each as it holds or refuses, says
 that 9 and 10 need the run, and ends with the verdict the run would reach. It downloads nothing
 and runs nothing; its exit code is 0 because its answer is its text.
 
+### The artifacts it expects
+
+Which artifacts a run must carry depends on which jobs ran:
+
+| Mode | Jobs | Artifacts |
+|---|---|---|
+| `code` | the four tier jobs | `test-results-small`, `test-results-medium`, `test-results-large-1`, `test-results-large-2` |
+| `docs` | `test-records` alone | `test-results-records` |
+
+Each holds one junit report, `<artifact name>.xml`. The list is `expectedReports` in
+`scripts/require-test-reports.js`, and the workflow's `test` job checks every run against it too.
+
+The command reads the mode from the names. Those that are `test-results` or start with
+`test-results-` must be exactly one of the two sets: one missing, one extra or a mix of both
+refuses. Artifacts with any other name are ignored. `test-results` is the single artifact CI
+uploaded before #3488. It is in neither set, so a run that has it is refused: there is no fallback.
+
+In `docs` mode the merged report holds the records tests and the complement, not the suite.
+
 ### The merged report
 
-When every fact holds, `<path>` receives one junit document: every `<testsuite>` of CI's report,
-verbatim, then every one of the complement's, then one more suite, `suite-evidence: binding`,
-whose `<property>` elements carry the facts that bind the two to the commit:
+When every fact holds, `<path>` receives one junit document: every `<testsuite>` of each of CI's
+reports, verbatim and in the order listed above, then every one of the complement's, then one more
+suite, `suite-evidence: binding`, whose `<property>` elements carry the facts that bind them all to
+the commit:
 
 | Property | Value |
 |---|---|
@@ -348,26 +384,44 @@ whose `<property>` elements carry the facts that bind the two to the commit:
 | `workflow_name`, `workflow_run_id`, `workflow_event` | the job's workflow, its run, `push` or `pull_request` |
 | `base_branch`, `base_tip` | the base bound, and the tip of it that is inside HEAD |
 | `ledger_path`, `ledger_sha256` | the skip ledger and the digest of its bytes |
-| `artifact_id`, `artifact_name` | the artifact downloaded |
+| `mode` | `code` or `docs`, as above |
+| `shard_artifact_names`, `shard_artifact_ids` | the artifacts downloaded: their names and their ids, each a comma-separated list in the same order |
+| `exempt_red_policy`, `exempt_red_source`, `exempt_red_fail`, `exempt_red_cancelled` | always `none-v1`, `none`, `0` and `0`: no report was allowed to be red ([below](#no-report-may-be-red)) |
 | `complement_entries_ran`, `complement_entries_total` | how many ledger entries ran here |
 | `read_at` | when the report was written |
 
-The two reports' own trailing summary comments are dropped and one trailer is written for the
-whole: each counter is the sum of the two runs', and `suites` is one more for the binding suite,
-which is a node of the document and counted as one. So the merged document obeys the same identity
-each part does (testcases + testsuites == tests + suites), `lib/test-results.js` reads it as one
+Each report's own trailing summary comments are dropped and one trailer is written for the whole:
+each counter is the sum over all the reports, and `suites` is one more for the binding suite, which
+is a node of the document and counted as one. So the merged document obeys the same identity each
+part does (testcases + testsuites == tests + suites), `lib/test-results.js` reads it as one
 green run, and the skip audit's walker reads its cases. The runner's `tests` of the whole is the
 canonical count, as everywhere else; the leaf count is printed beside it. The file is written whole
 or not at all.
 
+### No report may be red
+
+One red report refuses the whole, whichever job it is from. The four `exempt_red_*` properties say
+so in the merged report itself: `none-v1`, `none`, `0` and `0` mean that nothing was exempted. They
+are written out because `scripts/record-test-run.js`, which runs this command and hands the result
+to Prawduct, reads them on every CI-mode report, a green one included. It refuses the report unless:
+
+- it has exactly one `suite-evidence: binding` suite;
+- that suite's properties are well formed, and none appears twice;
+- `mode` is `code` or `docs`;
+- all four exemption properties are there, with exactly those values.
+
+A report whose policy is `medium-tier-v1` is from before #3873. A red medium report was let through
+then, and the two counts said how many of its tests had failed or been cancelled. That form is now
+refused.
+
 ### What it does not prove
 
-The same three things the evidence file does not: that the `test` job ran the suite (a reviewer
-reads the workflow at the exact commit, and from the cutover on, that it uploads the report); that
-the complement covered a machine other than this one; anything about a later commit. One more: it
-does not read the artifact's provenance beyond GitHub's own record that it belongs to that run of
-that commit. The workflow step that uploads it is what makes the artifact CI's own report, which
-is why that step is part of the cutover and not of this command.
+The same three things the evidence file does not: that CI ran the suite (a reviewer reads the
+workflow at the exact commit: what each job runs, that it uploads its report, and that `test` waits
+for all of them); that the complement covered a machine other than this one; anything about a later
+commit. Two more. It does not cover the soak tests, which neither CI's jobs nor the complement
+runs. And it does not read an artifact's provenance beyond GitHub's own record that it belongs to
+that run of that commit: the workflow steps that upload the reports are what make them CI's own.
 
 ## The `W<N>-REC` invocation contract: `scripts/verify-features-index.js`
 
@@ -407,6 +461,9 @@ and `.prawduct/project-state.yaml` are outside every lane row and are edited by 
 and until the Operator lands the cutover below, `scripts/suite-evidence.js` is declared nowhere and
 refuses on every run. A lane runs the full local suite as its rules say today, and nobody records
 CI's result as suite evidence by hand.
+
+This section was written when CI uploaded one artifact, `test-results`; read that name here as every
+artifact [CI mode now expects](#the-artifacts-it-expects).
 
 What changed since this section was first written: Prawduct no longer has to change first. Its
 gate runs the declared `test_command` and reads the report that command writes at `{junit_xml}`,
