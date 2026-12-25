@@ -3998,8 +3998,9 @@ function renderFleetSettingsPanel(model) {
       <h4 id="fleetUnavailableHeading">Not available with the current fleet API</h4>
       <ul class="form-hint">
         <li><strong>Separate Chat Delegate chain.</strong> The fleet settings store one succession chain, so the Decider chain above is also the Chat Delegate chain.</li>
-        <li><strong>Role groups</strong> for fleet rules and seat configuration. Configure seats individually or with the bulk apply below. The role groups under Quota &amp; Model Load Balancing are for balancing only.</li>
+        <li><strong>Role groups</strong> (configure Builders, Reviewers and other groups at once) and their inherited rules. Configure seats individually or with the bulk apply below.</li>
       </ul>
+      <div class="form-hint">The role groups under Quota &amp; Model Load Balancing are for balancing only.</div>
     </section>
     <section class="fleet-settings-section" aria-labelledby="fleetRosterHeading">
       <h4 id="fleetRosterHeading">Members</h4>
