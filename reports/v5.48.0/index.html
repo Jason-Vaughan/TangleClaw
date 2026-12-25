@@ -23,6 +23,11 @@
   <link rel="icon" type="image/png" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/logo-icon.png" />
   <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
   <!-- TANGLECLAW_OG_META_END -->
+  <meta property="og:title" content="TangleClaw Sprint v5.48.0 — Live Sprint Progress" />
+  <meta property="og:description" content="Live wave and gate telemetry for TangleClaw v5.48.0." />
+  <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
   <style>
     :root {
       --bg: #070b14;
@@ -485,7 +490,7 @@
         <div class="brand-badge">TC</div>
         <div>
           <div style="font-size:0.94rem;">TangleClaw Live Sprint Tracker</div>
-          <div style="font-size:0.72rem;color:var(--text-dim);font-weight:500;">v5.48.0 · Stored data that stays bounded · Live Sync 2026-10-30 08:42:24 UTC</div>
+          <div style="font-size:0.72rem;color:var(--text-dim);font-weight:500;">v5.48.0 · Stored data that stays bounded · Live Sync 2026-12-25 03:00:35 UTC</div>
         </div>
       </div>
       <nav class="nav-links" id="navLinks">
@@ -511,7 +516,7 @@
     <section class="hero" id="overview">
       <div class="hero-top">
         <div>
-          <div class="eyebrow">📡 LIVE SPRINT IN PROGRESS · AUTO-SYNCED FROM LANE_QUEUE.MD (2026-10-30 08:42:24 UTC)</div>
+          <div class="eyebrow">📡 LIVE SPRINT IN PROGRESS · AUTO-SYNCED FROM LANE_QUEUE.MD (2026-12-25 03:00:35 UTC)</div>
           <h1>v5.48.0: Stored data that stays bounded — Live Multi-Agent Wave &amp; Gate Tracker</h1>
           <p class="hero-subtitle">
             Sprint <strong>v5.48.0</strong> (<em>"Stored data that stays bounded"</em>) is currently <strong>in progress</strong> (ACTIVE — CO-SIGNED (A485-COSIGN-20261030T0140Z / A485-R1-COSIGN / A485-R2-COSIGN / A485-R3-COSIGN)).
@@ -528,7 +533,7 @@
       <div id="plain-english" class="subcard" style="margin:22px 0;padding:22px 24px;border:1.5px solid rgba(56,189,248,0.45);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));border-radius:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
           <span class="pillar-num" style="color:var(--accent2);font-size:0.8rem;letter-spacing:0.08em;">📖 PLAIN-ENGLISH SUMMARY · WHAT WE ARE BUILDING &amp; LIVE SPRINT PROGRESS (NO JARGON)</span>
-          <span class="badge badge-cyan">Live Sprint Tracker · Updated 2026-10-30 08:42:24 UTC</span>
+          <span class="badge badge-cyan">Live Sprint Tracker · Updated 2026-12-25 03:00:35 UTC</span>
         </div>
         <h3 style="margin:0 0 12px;font-size:1.22rem;color:var(--text);">What Sprint v5.48.0 Is Building — and Where Each Wave Stands Right Now</h3>
         <div class="grid-2" style="gap:18px;">
@@ -548,13 +553,6 @@
       </div>
 
       <div class="kpi-grid">
-        <!-- TANGLECLAW_ADE_KPI_START -->
-        <div class="kpi-card">
-          <div class="kpi-label">Autonomous Delivery Efficiency (ADE)</div>
-          <div class="kpi-value" style="color:var(--cyan,#38bdf8)">2.93/hr · ADE 0.44</div>
-          <div class="kpi-meta kpi-sub">Throughput: <code>2.93 closed/hr</code> (<code>T_eng=2.73h</code>) · Allocated: <code>$0.84/issue</code> (<code>$6.72</code> pool · <code>$1.82/kLOC</code>) · Legacy ADE_v1: <code>0.44</code></div>
-        </div>
-        <!-- TANGLECLAW_ADE_KPI_END -->
         <div class="kpi-card">
           <div class="kpi-label">Sprint Version</div>
           <div class="kpi-value" style="color:var(--accent2)">v5.48.0</div>
@@ -586,15 +584,19 @@
           <div class="kpi-meta"><code>TC-Lane-INT</code>, <code>PRR-A</code>, <code>PRR-B</code> calibrated to <code>medium</code> effort</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Live Sync Snapshot</div>
-          <div class="kpi-value" style="color:var(--accent2)">15m / Hook</div>
-          <div class="kpi-meta">Updated 2026-10-30 08:42:24 UTC via <code>sync-live-sprint.py</code></div>
+          <div class="kpi-label">Total Run Time (Start → Finish)</div>
+          <div class="kpi-value" style="color:var(--green)">Live (In Progress)</div>
+          <div class="kpi-meta">v5.48.0 Autonomous Sprint Train · Updated 2026-12-25 03:00:35 UTC</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">4-Gate Governance</div>
           <div class="kpi-value" style="color:var(--green)">Enforced</div>
           <div class="kpi-meta"><code>I-Gate</code> · <code>B-Gate</code> · <code>A-Gate</code> · <code>O-Gate</code> active on all waves</div>
         </div>
+      </div>
+      <div id="ade-efficiency-card" data-ade-locked="true" class="subcard" style="margin:18px 0;padding:18px 22px;border:1.5px solid rgba(56,189,248,0.45);border-radius:12px;">
+        <h3>Autonomous Delivery Efficiency (ADE) — Live Measurement Pending Gate 4</h3>
+        <p>This live report tracks the inputs continuously. The Observer records the canonical throughput, cost, and ADE formula once the sprint reaches its final Gate 4 evidence boundary.</p>
       </div>
     </section>
 
@@ -628,7 +630,7 @@
       <div class="svg-wrap">
         <div class="svg-caption">
           <span>Figure 1.1 — TangleClaw 10-Lane Autonomous Fleet Architecture (Sprint v5.48.0)</span>
-          <span>Live Sync: 2026-10-30 08:42:24 UTC</span>
+          <span>Live Sync: 2026-12-25 03:00:35 UTC</span>
         </div>
         <svg viewBox="0 0 980 330" width="100%" height="auto" role="img" aria-label="Multi-Agent Fleet Topology">
           <rect x="0" y="0" width="980" height="330" rx="12" fill="#0b1120" />
@@ -654,19 +656,6 @@
     </section>
 
     <section class="section" id="velocity">
-      <!-- TANGLECLAW_ADE_BANNER_START -->
-      <div id="ade-efficiency-card" class="subcard" style="margin:18px 0;padding:18px 22px;border:1.5px solid rgba(56,189,248,0.45);background:linear-gradient(135deg,rgba(15,23,42,0.95),rgba(14,116,144,0.16));border-radius:12px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
-          <span style="color:#38bdf8;font-weight:700;font-size:0.82rem;letter-spacing:0.06em;">📐 AUTONOMOUS DELIVERY EFFICIENCY (ADE) · ORTHOGONAL THROUGHPUT, ALLOCATED COST &amp; LEGACY ADE_v1</span>
-          <span class="badge badge-green" style="font-size:0.78rem;">Throughput = 2.93 Issues/Hr · Allocated = $0.84/Issue ($1.82/kLOC) · Legacy ADE_v1 = 0.44</span>
-        </div>
-        <div style="font-size:0.90rem;color:#e2e8f0;line-height:1.56;">
-          <strong>1. Orthogonal Efficiency Metrics (Primary Standard):</strong> <strong>Throughput</strong> = <code>W_closed / T_eng = 8 / 2.73h = <strong>2.93 closed issues/hr</strong></code> · <strong>Unit Allocated Cost</strong> = <code>C_alloc / W_closed = $6.72 / 8 = <strong>$0.84/closed issue</strong></code> (<code>$1.82/kLOC</code> across <code>+3,690</code> insertions) · <strong>Quality</strong> = <code>100% True Merges</code>.<br/>
-          <strong>2. Disclosed Legacy Composite Index (<code>ADE_v1</code>):</strong> <code>ADE_v1 = W_closed / (T_eng × C_alloc) = 8 / (2.73h × $6.72) = <strong>0.44</strong></code>. <em>Dimensional Note:</em> Because <code>C_alloc = $2.46/hr × T_eng</code>, <code>ADE_v1 = W / (2.46 × T_eng²)</code> scales as <code>1/T²</code> (units: <code>issues · hr⁻² · $⁻¹</code>); therefore <code>ADE_v1</code> is always evaluated on the full engineering window (<code>T_eng = 2.73h</code>, never a pipelined merge tail) alongside scale-invariant Throughput (<code>2.93 issues/hr</code>).<br/>
-          <strong>3. 3-Tier Operating Cost Basis:</strong> <strong>Tier 1 (Measured Marginal Cash):</strong> <code>$0.00</code> per-run API fee + <code>~$0.07</code> M3 Ultra wall power · <strong>Tier 2 (Allocated Subscription Pool):</strong> <code>$6.72</code> pro-rata allocation (<code>$440/mo ÷ 178.8 active hrs = $2.46/hr × 2.73h</code>; calendar-hour reference <code>$1.67</code> @ <code>$0.611/hr</code>) · <strong>Tier 3 (Hypothetical API Shadow Estimate):</strong> <code>~$94</code> (unmetered estimate across <code>~6.5M</code> tokens → <code>14.0×</code> subscription compression).
-        </div>
-      </div>
-      <!-- TANGLECLAW_ADE_BANNER_END -->
       <div class="section-header">
         <div>
           <span class="section-tag">Section 02 · Live Wave Velocity &amp; Execution Timeline</span>
@@ -684,7 +673,7 @@
           <text x="30" y="45" fill="#38bdf8" font-size="13" font-weight="700">Sprint v5.48.0 Live Wave Progress (0/9 Merged · 0 In Review)</text>
           <rect x="30" y="70" width="900" height="32" rx="8" fill="#1e293b" />
           <rect x="30" y="70" width="24" height="32" rx="8" fill="#22c55e" />
-          <text x="30" y="135" fill="#94a3b8" font-size="11.5">Last synced from LANE_QUEUE.md at 2026-10-30 08:42:24 UTC</text>
+          <text x="30" y="135" fill="#94a3b8" font-size="11.5">Last synced from LANE_QUEUE.md at 2026-12-25 03:00:35 UTC</text>
         </svg>
       </div>
       <div class="table-wrap">
@@ -723,7 +712,7 @@
       <div class="svg-wrap">
         <div class="svg-caption">
           <span>Figure 3.1 — Deliverables Breakdown by Wave State (v5.48.0)</span>
-          <span>Updated 2026-10-30 08:42:24 UTC</span>
+          <span>Updated 2026-12-25 03:00:35 UTC</span>
         </div>
         <svg viewBox="0 0 960 180" width="100%" height="auto" role="img" aria-label="Deliverables Status Chart">
           <rect x="0" y="0" width="960" height="180" rx="10" fill="#0b1120" />
@@ -862,22 +851,22 @@
           </div>
         </div>
         <div>
-          <h3 style="margin-bottom:12px;color:var(--amber);">⚠️ What Didn't Work Previously &amp; Active Fixes Enforced Now</h3>
+          <h3 style="margin-bottom:12px;color:var(--amber);">⚠️ What Didn't Work Previously &amp; Feed-Forward Fixes in v5.48.0</h3>
           <div class="pm-item warn">
-            <h4>1. Hardcoded Issue Ceiling (&lt; 2600) &amp; Missing Audit Entries Hid Live Progress</h4>
-            <p>Previously, <code>reconcile-milestones.py</code> filtered out issues <code>&gt;= 2600</code> and omitted full-release <code>progress_audits</code> entries. <strong>Fix / Guardrail (Rule #283.5):</strong> Removed the issue number ceiling and wired full-release <code>progress_audits</code> + <code>sync-live-sprint.py</code> into <code>sync-board.sh</code>.</p>
+            <h4>1. Per-Version Chartering &amp; Non-Boilerplate Sprint Reports (v5.48.0)</h4>
+            <p>Each version in the 5-version autonomous train (<code>v5.57.0 → v5.61.0</code>) authors and co-signs a dedicated version charter (<code>A494–A498</code>). <strong>Fix / Guardrail:</strong> Gate 0/Gate 4 enforces a co-signed charter incorporating the prior version's empirical post-mortem and feed-forward plan.</p>
           </div>
           <div class="pm-item warn">
-            <h4>2. Interactive Permission Prompts Stalled Unattended Builder Lanes</h4>
-            <p>Builders in interactive permission mode could park on selector dialogs. <strong>Fix / Guardrail (Rule #291):</strong> Verified <code>bypassPermissions</code> mode across all 4 Builder lanes before Wave 1 start gate.</p>
+            <h4>2. Deterministic Inter-Version Drain, Clone Reset &amp; Double-Enter /clear</h4>
+            <p>At every version boundary, all Medusa queues drain to zero and idle clones reset to <code>main</code>. <strong>Fix / Guardrail:</strong> Codex/Claude/AGY lanes run <code>/clear</code> (with double-<code>Enter</code> on Codex TUI panes) verified at <code>contextRemainingPct: 100</code>.</p>
           </div>
           <div class="pm-item warn">
-            <h4>3. High-Effort Codex Quota Burn Across Multi-Wave Sprints</h4>
-            <p>Running Codex reviewers and integrator on max effort burned weekly quota early. <strong>Fix / Guardrail:</strong> Standardized <code>TC-Lane-INT</code>, <code>PRR-A</code>, and <code>PRR-B</code> on <code>medium</code> effort.</p>
+            <h4>3. True Merge Commits Only (Rule #282) &amp; Remote Testament 0.34.0 Pool (Guardrail 10)</h4>
+            <p>100% of PRs merge via <code>gh pr merge --merge</code> (verified 2-parent merge commit) by <code>TC-Lane-INT</code> after passing Remote Testament <code>0.34.0</code> pool execution.</p>
           </div>
           <div class="pm-item warn">
-            <h4>4. Mid-Sprint Context Compaction Degraded Late-Wave Turn Speed</h4>
-            <p>Long multi-wave sessions risked auto-compaction during W3/W4. <strong>Fix / Guardrail (Rule #291 cl. 5):</strong> Enforce inter-wave <code>tc finalize</code> + fresh relaunch between waves once branches are merged and deleted.</p>
+            <h4>4. Cross-Version Builder Pipelining (Guardrail 06)</h4>
+            <p>Idle Builder lanes (<code>TC-Lane-A..D</code>) immediately pipeline file-disjoint Wave 1 cars from Version N+1 while Version N completes Gate 3/4 release and report verification.</p>
           </div>
         </div>
       </div>
@@ -934,22 +923,22 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td>1</td><td>Operator Interventions &amp; Causes</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>2</td><td>Dispatch-to-Merge Timing Breakdown</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>3</td><td>Active vs Allowed Builders &amp; Parallelism</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>4</td><td>Forced Re-Syncs / Rebases When main Moves</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>5</td><td>Open PR Age Since Current main</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>6</td><td>CI Red After Ready (#2595 Pre-Push Hook)</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>7</td><td>PRR Review Rounds &amp; Findings by Severity</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>8</td><td>Post-Merge Defects on main</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>9</td><td>Clears, Retries &amp; Stalls</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>10</td><td>Wrong Triage / Scope Fields</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>11</td><td>Rule Breaches &amp; Governance Discipline</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>12</td><td>Unlabelled PRs, Dirty Clones &amp; Worktrees</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>13</td><td>Release-Status Lag &amp; Finish-Line Honesty</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>14</td><td>Conflict Resolution Time</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>15</td><td>Wakes, Tokens &amp; Turns by Role &amp; Model</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
-            <tr><td>16</td><td>4 End-of-Sprint Maintenance Gates</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-10-30 08:42:24 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>1</td><td>Operator Interventions &amp; Causes</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>2</td><td>Dispatch-to-Merge Timing Breakdown</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>3</td><td>Active vs Allowed Builders &amp; Parallelism</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>4</td><td>Forced Re-Syncs / Rebases When main Moves</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>5</td><td>Open PR Age Since Current main</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>6</td><td>CI Red After Ready (#2595 Pre-Push Hook)</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>7</td><td>PRR Review Rounds &amp; Findings by Severity</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>8</td><td>Post-Merge Defects on main</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>9</td><td>Clears, Retries &amp; Stalls</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>10</td><td>Wrong Triage / Scope Fields</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>11</td><td>Rule Breaches &amp; Governance Discipline</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>12</td><td>Unlabelled PRs, Dirty Clones &amp; Worktrees</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>13</td><td>Release-Status Lag &amp; Finish-Line Honesty</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>14</td><td>Conflict Resolution Time</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>15</td><td>Wakes, Tokens &amp; Turns by Role &amp; Model</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
+            <tr><td>16</td><td>4 End-of-Sprint Maintenance Gates</td><td><span class="badge badge-cyan">LIVE TRACKING</span></td><td>Tracked live during Sprint <code>v5.48.0</code> (0/9 cars merged as of 2026-12-25 03:00:35 UTC). Final empirical values locked at W4-REL O-Gate.</td></tr>
           </tbody>
         </table>
       </div>
@@ -987,7 +976,7 @@
             </div>
             <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
               <div>Lane: <code>TC-Lane-A (#1515, tc-lane-a-e623ea9e) / TC-Lane-PRR-A (#1512)</code></div>
-              <div>Updated: <code>2026-10-30 08:42:24 UTC</code></div>
+              <div>Updated: <code>2026-12-25 03:00:35 UTC</code></div>
             </div>
           </div>
           <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
@@ -1003,7 +992,7 @@
             </div>
             <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
               <div>Lane: <code>TC-Lane-B (#1509, tc-lane-b-fd83d18e) / TC-Lane-PRR-B (#1513)</code></div>
-              <div>Updated: <code>2026-10-30 08:42:24 UTC</code></div>
+              <div>Updated: <code>2026-12-25 03:00:35 UTC</code></div>
             </div>
           </div>
           <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
@@ -1019,7 +1008,7 @@
             </div>
             <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
               <div>Lane: <code>TC-Lane-C (#1516, tc-lane-c-ed8f546e) / TC-Lane-PRR-A (#1512)</code></div>
-              <div>Updated: <code>2026-10-30 08:42:24 UTC</code></div>
+              <div>Updated: <code>2026-12-25 03:00:35 UTC</code></div>
             </div>
           </div>
           <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
@@ -1035,7 +1024,7 @@
             </div>
             <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
               <div>Lane: <code>TC-Lane-D (#1510, tc-lane-d-98613e14) / TC-Lane-PRR-B (#1513)</code></div>
-              <div>Updated: <code>2026-10-30 08:42:24 UTC</code></div>
+              <div>Updated: <code>2026-12-25 03:00:35 UTC</code></div>
             </div>
           </div>
           <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
@@ -1051,7 +1040,7 @@
             </div>
             <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
               <div>Lane: <code>TC-Lane-A / TC-Lane-PRR-A</code></div>
-              <div>Updated: <code>2026-10-30 08:42:24 UTC</code></div>
+              <div>Updated: <code>2026-12-25 03:00:35 UTC</code></div>
             </div>
           </div>
           <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
@@ -1067,7 +1056,7 @@
             </div>
             <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
               <div>Lane: <code>TC-Lane-B / TC-Lane-PRR-B</code></div>
-              <div>Updated: <code>2026-10-30 08:42:24 UTC</code></div>
+              <div>Updated: <code>2026-12-25 03:00:35 UTC</code></div>
             </div>
           </div>
           <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
@@ -1083,7 +1072,7 @@
             </div>
             <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
               <div>Lane: <code>TC-Lane-C / TC-Lane-PRR-A</code></div>
-              <div>Updated: <code>2026-10-30 08:42:24 UTC</code></div>
+              <div>Updated: <code>2026-12-25 03:00:35 UTC</code></div>
             </div>
           </div>
           <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
@@ -1099,7 +1088,7 @@
             </div>
             <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
               <div>Lane: <code>TC-Lane-D / TC-Lane-PRR-B</code></div>
-              <div>Updated: <code>2026-10-30 08:42:24 UTC</code></div>
+              <div>Updated: <code>2026-12-25 03:00:35 UTC</code></div>
             </div>
           </div>
           <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
@@ -1115,7 +1104,7 @@
             </div>
             <div style="text-align:right;font-size:0.78rem;color:var(--text-dim);">
               <div>Lane: <code>Records Reconciliation / TC-Lane-INT</code></div>
-              <div>Updated: <code>2026-10-30 08:42:24 UTC</code></div>
+              <div>Updated: <code>2026-12-25 03:00:35 UTC</code></div>
             </div>
           </div>
           <p style="font-size:0.86rem;color:var(--text-muted);margin:8px 0;">
@@ -1135,9 +1124,9 @@
       </div>
       <div class="grid-3">
         <div class="subcard">
-          <span class="pillar-num">GUARDRAIL 01 · PRE-EDIT BASE-SHA VERIFICATION</span>
-          <h4>Verify Local HEAD Matches Charter Base SHA Before Any Edit</h4>
-          <p>Builders verify <code>git rev-parse HEAD</code> matches the wave base SHA before touching any file.</p>
+          <span class="pillar-num">GUARDRAIL 01 · PER-VERSION CHARTER CO-SIGN (A494–A498)</span>
+          <h4>Dedicated Version Charter Co-Signed by PM &amp; Architect at Gate 0</h4>
+          <p>Every leg of the <code>v5.57.0 → v5.61.0</code> train starts from a co-signed charter on verified <code>main</code> HEAD.</p>
         </div>
         <div class="subcard">
           <span class="pillar-num">GUARDRAIL 02 · INTER-WAVE SESSION RESET (RULE #291 CL. 5)</span>
@@ -1172,7 +1161,7 @@
     <div class="container">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
         <div>
-          <strong>TangleClaw Sprint v5.48.0 Live Progress &amp; Telemetry Report</strong> · Auto-Synced by <code>sync-live-sprint.py</code> (2026-10-30 08:42:24 UTC)
+          <strong>TangleClaw Sprint v5.48.0 Live Progress &amp; Telemetry Report</strong> · Auto-Synced by <code>sync-live-sprint.py</code> (2026-12-25 03:00:35 UTC)
         </div>
         <div>
           <a href="../" style="color:var(--accent2);">← All Sprint Reports</a>
