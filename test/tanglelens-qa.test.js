@@ -323,6 +323,7 @@ describe('tanglelens audience Q&A (#3431)', () => {
     const queued = door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
     assert.equal(queued.status, 200);
     assert.equal(queued.body.questions.length, 1);
+    assert.deepEqual(queued.body.session, { code: 'NPQRST', status: 'open', reportId: 'v6.7.5' }, 'the code after the rotate');
     const dto = queued.body.questions[0];
     assertDto(dto, true);
     assert.equal(dto.participantName, 'Ada');
@@ -350,6 +351,7 @@ describe('tanglelens audience Q&A (#3431)', () => {
     assert.equal(late.body.code, 'SESSION_CLOSED');
     const still = door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
     assert.equal(still.body.questions.length, 1);
+    assert.deepEqual(still.body.session, { code: 'NPQRST', status: 'closed', reportId: 'v6.7.5' });
     const rotateClosed = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'rotate' });
     assert.equal(rotateClosed.status, 409);
     assert.equal(rotateClosed.body.code, 'NO_SESSION');
@@ -379,7 +381,7 @@ describe('tanglelens audience Q&A (#3431)', () => {
     assert.equal(name.status, 400);
     assert.equal(name.body.code, 'NAME_INVALID');
     // An empty queue does not say NO_SESSION: a session is open here.
-    assert.deepEqual(door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body, { questions: [] });
+    assert.deepEqual(door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body, { questions: [], session: { code, status: 'open', reportId: 'v6.7.5' } });
 
     const started = door.calls.length;
     const trap = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.7'), { code }, {
