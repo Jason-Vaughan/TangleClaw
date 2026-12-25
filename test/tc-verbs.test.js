@@ -2676,6 +2676,74 @@ describe('tc usage windows — surfaces a partial scan honestly (#2766 BLOCKING 
   });
 });
 
+describe('tc usage windows — percentages are labelled as remaining, and the probe\'s sub-tiers ride along (#3570)', () => {
+  const usageVerb = VERB_ROSTER.find((v) => v.id === 'usage');
+  const body = (calibration) => ({
+    resetSchedule: { nextWeeklyResetAt: '2026-11-06T14:00:00.000Z', hoursUntilWeeklyReset: 12.3 },
+    byProviderModel: { claude: {}, codex: {}, antigravity: {} },
+    calibration,
+    recommendedPolicy: { window: 'use-it-or-lose-it', recommendedModels: ['bounded'], reservedModels: [], reason: 'test reason' }
+  });
+  const probeUsage = {
+    claude: {
+      provider: 'claude', status: 'configured', weeklyRemainingPct: 72, weeklyResetAt: '2026-11-06T14:00:00.000Z', fiveHourRemainingPct: 90, fiveHourResetAt: null,
+      subTiers: { fable: { weeklyRemainingPct: 40, weeklyResetAt: '2026-11-06T14:00:00.000Z', fiveHourRemainingPct: null, fiveHourResetAt: null } },
+      observedAt: '2026-11-05T10:00:00.000Z', source: 'cli', error: null
+    },
+    codex: { provider: 'codex', status: 'not-configured', weeklyRemainingPct: null, fiveHourRemainingPct: null, subTiers: {}, observedAt: '2026-11-05T10:00:00.000Z', error: 'no auth' },
+    antigravity: null
+  };
+  /** A ctx whose getJson answers the windows route and, separately, the probe route. */
+  const ctxFor = (calibration, probe) => ({
+    argv: ['windows'],
+    getJson: async (url) => {
+      if (url.startsWith('/api/usage/windows')) return body(calibration);
+      if (url === '/api/usage/probe') { if (probe instanceof Error) throw probe; return probe; }
+      throw new Error(`unexpected GET ${url}`);
+    }
+  });
+
+  it('says "remaining" after every calibration percentage, and prints an em dash with no % sign for one not on file', async () => {
+    const res = await usageVerb.run(ctxFor({ claude: { provider: 'claude', weeklyPct: 80, fiveHourPct: null, calibratedAt: Date.UTC(2026, 10, 5, 9) }, codex: null, antigravity: null }, { usage: {} }));
+    assert.equal(res.code, 0);
+    assert.match(res.stdout, /^claude calibration: weekly 80% remaining · 5h — \(as of 2026-11-05T09:00:00\.000Z\)$/m);
+    assert.doesNotMatch(res.stdout, /—%/, 'a missing percentage never reads as a number');
+    assert.doesNotMatch(res.stdout, /\d+%(?! remaining)/, 'no bare percentage anywhere in the output');
+  });
+
+  it('prints the latest probe\'s remaining capacity per configured provider, with one indented line per sub-tier, and nothing for a provider whose probe is not configured', async () => {
+    const res = await usageVerb.run(ctxFor({ claude: null, codex: null, antigravity: null }, { usage: probeUsage }));
+    assert.equal(res.code, 0);
+    assert.match(res.stdout, /^claude probe: weekly 72% remaining \(resets 2026-11-06T14:00:00\.000Z\) · 5h 90% remaining \(as of 2026-11-05T10:00:00\.000Z\)$/m);
+    assert.match(res.stdout, /^  fable: weekly 40% remaining \(resets 2026-11-06T14:00:00\.000Z\) · 5h —$/m, 'claude.subTiers.fable is shown, never dropped');
+    assert.doesNotMatch(res.stdout, /^codex probe:/m, 'a not-configured probe is explained by tc usage probe, not here');
+    assert.doesNotMatch(res.stdout, /^antigravity probe:/m);
+    const lines = res.stdout.split('\n');
+    assert.ok(lines.indexOf('  fable: weekly 40% remaining (resets 2026-11-06T14:00:00.000Z) · 5h —') === lines.findIndex((l) => l.startsWith('claude probe:')) + 1, 'the sub-tier line follows its provider');
+    assert.ok(lines.findIndex((l) => l.startsWith('claude probe:')) < lines.findIndex((l) => l.startsWith('Recommended policy:')), 'the probe sits with the calibration, before the policy');
+  });
+
+  it('still prints the windows when the probe read fails or answers an unexpected shape — the probe is best-effort', async () => {
+    const failed = await usageVerb.run(ctxFor({ claude: null, codex: null, antigravity: null }, Object.assign(new Error('refused'), { body: { code: 'NOPE', error: 'no' } })));
+    assert.equal(failed.code, 0);
+    assert.match(failed.stdout, /^Weekly reset:/);
+    assert.doesNotMatch(failed.stdout, /probe:/);
+    const odd = await usageVerb.run(ctxFor({ claude: null, codex: null, antigravity: null }, { something: 'else' }));
+    assert.equal(odd.code, 0);
+    assert.doesNotMatch(odd.stdout, /probe:/);
+  });
+
+  it('asks the probe route exactly once, after the windows route, and only for the windows subverb', async () => {
+    const calls = [];
+    const ctx = { argv: ['windows'], getJson: async (url) => { calls.push(url); return url === '/api/usage/probe' ? { usage: {} } : body({ claude: null, codex: null, antigravity: null }); } };
+    await usageVerb.run(ctx);
+    assert.deepEqual(calls, ['/api/usage/windows', '/api/usage/probe']);
+    const probeCalls = [];
+    await usageVerb.run({ argv: ['probe'], getJson: async (url) => { probeCalls.push(url); return { usage: {} }; } });
+    assert.deepEqual(probeCalls, ['/api/usage/probe'], 'tc usage probe is unchanged');
+  });
+});
+
 // scripts/stage-tc-cli.js (#3347, KZ-v667-07): no dedicated test file, per
 // the car's own dispatch, so this repo's test/tiers.json and .testament.toml
 // need no new entry -- these tests live here instead.
