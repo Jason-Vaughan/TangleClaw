@@ -63,6 +63,19 @@ describe('lib/macho-closure (#1245, ADR 0018)', () => {
       assert.deepEqual(parseOtoolL(text), ['@rpath/libfoo.dylib', '/usr/lib/libSystem.B.dylib']);
     });
 
+    it('refuses the exit-0 "is not an object file" answer current otool gives a non-Mach-O file, and empty output, instead of reading an empty dependency list (#4000)', () => {
+      // llvm-otool (cctools-1040) prints this and exits 0 for README.md; the
+      // header is the only line, and it is not a `<path>:` header.
+      assert.throws(() => parseOtoolL('README.md: is not an object file\n'), /is not an object file/);
+      assert.throws(() => parseOtoolL(''), /printed nothing/);
+      assert.throws(() => parseOtoolL('\n\n'), /printed nothing/);
+    });
+
+    it('still reads a fat file\'s per-architecture header, and a header followed by no dependencies', () => {
+      assert.deepEqual(parseOtoolL('/bin/ls (architecture arm64):\n\t/usr/lib/libutil.dylib (compatibility version 1.0.0, current version 1.0.0)\n'), ['/usr/lib/libutil.dylib']);
+      assert.deepEqual(parseOtoolL('/x/static:\n'), []);
+    });
+
     it('reads LC_RPATH entries and nothing else', () => {
       const text = 'Load command 1\n      cmd LC_LOAD_DYLIB\n name /usr/lib/x (offset 24)\n' + otoolRpaths(['@loader_path/../lib', '/opt/homebrew/lib']);
       assert.deepEqual(parseRpaths(text), ['@loader_path/../lib', '/opt/homebrew/lib']);
@@ -141,6 +154,19 @@ describe('lib/macho-closure (#1245, ADR 0018)', () => {
       const r = verifyClosure('/nowhere/ttyd', { ...probes({}), bundleDir: '/nowhere' });
       assert.equal(r.ok, false);
       assert.match(r.violations[0].reason, /could not read the image/);
+    });
+
+    it('reports a file otool answers "is not an object file" (exit 0) as unreadable, never as a clean empty closure (#4000)', () => {
+      const text = '/Users/op/.tangleclaw/bin/README.md: is not an object file\n';
+      const r = verifyClosure('/Users/op/.tangleclaw/bin/README.md', {
+        bundleDir: BUNDLE, otoolL: () => text, otooll: () => text, dylibId: () => null, exists: () => true
+      });
+      assert.equal(r.ok, false);
+      assert.deepEqual(r.graph, [], 'nothing was read into the graph');
+      assert.equal(r.violations.length, 1);
+      assert.equal(r.violations[0].image, '/Users/op/.tangleclaw/bin/README.md');
+      assert.equal(r.violations[0].ref, '/Users/op/.tangleclaw/bin/README.md');
+      assert.match(r.violations[0].reason, /^could not read the image: otool -L: .*is not an object file$/);
     });
 
     it('terminates on a dependency cycle inside the bundle', () => {
