@@ -426,6 +426,7 @@ describe('view-only access over the wire (#3836)', () => {
           const logged = lines.filter((line) => line.includes(code));
           assert.equal(logged.length, 1, `${urlPath}: ${lines.join('')}`);
           assert.match(logged[0], /\[ERROR\]/);
+          assert.doesNotMatch(logged[0], /alpha/, 'the log names the file, not the address (#4228)');
         }
         assert.equal((await ask0('GET', '/landing.js', cookie)).status, 403, 'a file that is not there is refused, as before');
       } finally {

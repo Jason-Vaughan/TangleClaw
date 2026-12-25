@@ -186,6 +186,7 @@ const authIdentity = require('./lib/auth-identity');
 const authSession = require('./lib/auth-session');
 const authGate = require('./lib/auth-gate');
 const viewSession = require('./lib/view-session');
+const requestBoundary = require('./lib/request-boundary');
 const gateFallback = require('./lib/gate-fallback');
 const ingressDoor = require('./lib/ingress-door');
 const recoveryCodes = require('./lib/recovery-codes');
@@ -259,6 +260,7 @@ const transcript = require('./lib/transcript');
 const v6Crypto = require('node:crypto');
 
 const log = createLogger('server');
+const boundary = requestBoundary.createBoundary(log);
 
 // The body-size constants, the route table and the response, body and query
 // helpers live in the kernel every route module shares (#2248).
@@ -883,6 +885,25 @@ function controlJobSubject(projectName) {
 // ── Static File Serving ──
 
 /**
+ * Read a file below `public/`. A read that fails names the file, which Node's
+ * own error does not always do (a folder in a file's place gives no path), so
+ * the log can say which one it was.
+ * @param {string} filePath - Absolute path below `PUBLIC_DIR`
+ * @param {string} [encoding] - As for `fs.readFileSync`
+ * @returns {Buffer|string}
+ * @throws {Error} With `code` and `publicFile`, the path below `public/`
+ */
+function _readPublicFile(filePath, encoding) {
+  try {
+    return fs.readFileSync(filePath, encoding);
+  } catch (err) {
+    const publicFile = path.relative(PUBLIC_DIR, filePath);
+    throw Object.assign(new Error(`public/${publicFile} could not be read (${err.code})`, { cause: err }),
+      { code: err.code, publicFile });
+  }
+}
+
+/**
  * Serve a static file from the public directory.
  * @param {http.ServerResponse} res
  * @param {string} pathname - URL path
@@ -908,7 +929,7 @@ function serveStatic(res, pathname) {
 
   const ext = path.extname(filePath).toLowerCase();
   const contentType = CONTENT_TYPES[ext] || 'application/octet-stream';
-  const content = fs.readFileSync(filePath);
+  const content = _readPublicFile(filePath);
 
   res.writeHead(200, {
     'Content-Type': contentType,
@@ -8554,9 +8575,9 @@ function _gateIdentity(req, socket, pathname) {
 
 /**
  * Percent-decode one path segment of an upgrade target, or `null` when it is
- * not valid percent-encoding (`%E0`). `decodeURIComponent` throws on that, and
- * in the 'upgrade' listener a throw strands the socket; the callers treat
- * `null` as "no such connection", which closes it.
+ * not valid percent-encoding (`%E0`). `requestBoundary.readTarget` has refused
+ * such an address already; the callers treat `null` as "no such connection",
+ * which closes the socket.
  *
  * @param {string} segment - Raw path segment
  * @returns {string|null}
@@ -8660,10 +8681,47 @@ function _sanitizeOpenclawDirectHeaders(headers) {
  * @param {Buffer} head
  */
 function handleUpgrade(req, socket, head) {
+  // This is the server's 'upgrade' listener: a failure that left it would reach
+  // the process-level logger and leave the client's socket open. An address
+  // that cannot be read names no target this server could answer, so that
+  // socket is closed too.
+  try {
+    _dispatchUpgrade(req, socket, head, requestBoundary.readTarget(req));
+  } catch (err) { // prawduct:allow prawduct/broad-except -- the outer edge of every upgrade: nothing above this closes the socket, so every failure must close it here
+    boundary.close(socket, err);
+  }
+}
+
+/**
+ * Wrap a step that runs after `handleUpgrade` has returned, so that a failure
+ * in it closes the client's socket as well.
+ * @param {import('net').Socket} socket - The client's socket
+ * @param {() => void} step
+ * @returns {() => void}
+ */
+function _laterInUpgrade(socket, step) {
+  return () => {
+    try {
+      step();
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the same edge, for a step the outer catch has already returned from
+      boundary.close(socket, err);
+    }
+  };
+}
+
+/**
+ * Judge one upgrade and connect it to the program it asks for.
+ * @param {http.IncomingMessage} req
+ * @param {import('net').Socket} socket
+ * @param {Buffer} head
+ * @param {URL} urlObj - The address, as `requestBoundary.readTarget` read it
+ * @returns {void}
+ */
+function _dispatchUpgrade(req, socket, head, urlObj) {
   // Deleted before any guard or branch, as on the HTTP path — the upgrade
   // proxies copy request headers to ttyd and the gateway, so a header left here
   // would also travel upstream.
-  _refuseInboundIdentity(req, req.url);
+  _refuseInboundIdentity(req, urlObj.pathname);
 
   // A view-only session opens no socket: every socket here is a way to type.
   // Judged before the gate, for the reason `handleRequest` gives (#3836).
@@ -8672,21 +8730,6 @@ function handleUpgrade(req, socket, head) {
     log.info('Refused a WebSocket upgrade from a view-only session', { live: action === 'allow' });
     socket.on('error', () => socket.destroy());
     socket.end(action === 'allow' ? UPGRADE_VIEW_ONLY_RESPONSE : UPGRADE_UNAUTHORIZED_RESPONSE, () => socket.destroy());
-    return;
-  }
-
-  // Everything below runs inside the server's 'upgrade' listener, where a throw
-  // is caught by no request handler: it reaches the process-level logger and
-  // leaves the client's socket open. `reqUrl` throws on a Host header `new URL`
-  // cannot parse (`Host: a b`), and it runs before any guard — so a caller with
-  // no session at all controls whether it throws. Such a request names no
-  // target this server could answer, so it is closed.
-  let urlObj;
-  try {
-    urlObj = reqUrl(req);
-  } catch (err) {
-    log.warn('Refused a WebSocket upgrade with an unparseable target', { error: err.message });
-    socket.destroy();
     return;
   }
 
@@ -8797,7 +8840,7 @@ function handleUpgrade(req, socket, head) {
       // #254 Issue B — sanitized, unconditionally, before this connection's
       // own request is built.
       const sanitizedHeaders = _sanitizeOpenclawDirectHeaders(req.headers);
-      const proxySocket = net.connect(resolved.localPort, '127.0.0.1', () => {
+      const proxySocket = net.connect(resolved.localPort, '127.0.0.1', _laterInUpgrade(socket, () => {
         const reqHeaders = _openclawWsRequestLines(
           sanitizedHeaders, targetUrl, resolved.localPort, resolved.conn.gatewayToken
         );
@@ -8809,7 +8852,7 @@ function handleUpgrade(req, socket, head) {
 
         proxySocket.pipe(socket);
         socket.pipe(proxySocket);
-      });
+      }));
 
       proxySocket.on('error', () => socket.destroy());
       socket.on('error', () => proxySocket.destroy());
@@ -8835,7 +8878,7 @@ function handleUpgrade(req, socket, head) {
       const targetUrl = '/' + subPath + (urlObj.search || '');
 
       const net = require('node:net');
-      const proxySocket = net.connect(resolved.localPort, '127.0.0.1', () => {
+      const proxySocket = net.connect(resolved.localPort, '127.0.0.1', _laterInUpgrade(socket, () => {
         const reqHeaders = _openclawWsRequestLines(
           req.headers, targetUrl, resolved.localPort, resolved.conn.gatewayToken
         );
@@ -8847,7 +8890,7 @@ function handleUpgrade(req, socket, head) {
 
         proxySocket.pipe(socket);
         socket.pipe(proxySocket);
-      });
+      }));
 
       proxySocket.on('error', () => socket.destroy());
       socket.on('error', () => proxySocket.destroy());
@@ -8864,11 +8907,10 @@ function handleUpgrade(req, socket, head) {
     return;
   }
 
-  // Guarded, because this runs inside the server's 'upgrade' listener: a throw
-  // here is not caught by any request handler, reaches the process-level
-  // `uncaughtException` logger, and leaves the client's socket open with
-  // nothing on the other end. A config that cannot be read has no ttyd target
-  // to name, so the only honest answer is to close the socket.
+  // Guarded for a log line of its own: `handleUpgrade` would close the socket
+  // as well, but could not say that the config was the cause. A config that
+  // cannot be read has no ttyd target to name, so closing is the only honest
+  // answer.
   let config;
   try {
     config = store.config.load();
@@ -8886,7 +8928,7 @@ function handleUpgrade(req, socket, head) {
   const net = require('node:net');
   // caddy mode → Unix socket; direct mode → TCP host:port. net.connect accepts
   // a socket path (string) or (port, host).
-  const onProxyConnect = () => {
+  const onProxyConnect = _laterInUpgrade(socket, () => {
     // Build the upgrade request to forward to ttyd. TangleClaw's own cookies are
     // stripped first (ADR 0016 OQ1), the same rule `proxyToTtyd` applies on
     // HTTP: ttyd has no use for them, and this socket is a shell.
@@ -8907,11 +8949,29 @@ function handleUpgrade(req, socket, head) {
     // Pipe data bidirectionally
     proxySocket.pipe(socket);
     socket.pipe(proxySocket);
-  };
+  });
 
   const proxySocket = target.socketPath
     ? net.connect(target.socketPath, onProxyConnect)
     : net.connect(target.port, target.host, onProxyConnect);
+
+  // Each socket closes with the other. Tied together before anything below can
+  // fail: a failure closes the client's socket, and this takes ttyd's with it.
+  proxySocket.on('error', () => {
+    socket.destroy();
+  });
+
+  socket.on('error', () => {
+    proxySocket.destroy();
+  });
+
+  socket.on('close', () => {
+    proxySocket.destroy();
+  });
+
+  proxySocket.on('close', () => {
+    socket.destroy();
+  });
 
   // #3332: a terminal socket sitting idle between keystrokes was seen
   // flapping disconnected/reconnected under Nagle-induced latency and a dead
@@ -8939,22 +8999,6 @@ function handleUpgrade(req, socket, head) {
   // Counts the terminal attach when ttyd accepts the upgrade, and its detach
   // on close, for release-candidate certification's PTY-use target (#1949).
   ptyActivity.trackTerminalConnection(socket, proxySocket);
-
-  proxySocket.on('error', () => {
-    socket.destroy();
-  });
-
-  socket.on('error', () => {
-    proxySocket.destroy();
-  });
-
-  socket.on('close', () => {
-    proxySocket.destroy();
-  });
-
-  proxySocket.on('close', () => {
-    socket.destroy();
-  });
 }
 
 // ── Version Helper ──
@@ -9070,8 +9114,8 @@ async function _answerViewRequest(req, res, { method, pathname, startTime }) {
       const page = viewSession.pageFor(pathname);
       if (page) _serveViewPage(res, page);
       else if (!serveStatic(res, pathname)) return refuse(viewSession.refusal());
-    } catch (err) { // prawduct:allow prawduct/broad-except -- the boundary of this request, as above: nothing further up answers, so the browser would wait until it gives up (#4209)
-      log.error('A view-only page could not be served', { path: pathname, error: err.message, stack: err.stack });
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the boundary of this request, as above, with an answer of its own that says what to look for (#4209)
+      boundary.record(err);
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end('This page cannot be shown: TangleClaw could not read one of its files. The server log says which one.');
       return;
@@ -9090,7 +9134,7 @@ async function _answerViewRequest(req, res, { method, pathname, startTime }) {
  * @returns {void}
  */
 function _serveViewPage(res, file) {
-  const html = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8').replace(/<body[^>]*>/, (body) => `${body}\n`
+  const html = _readPublicFile(path.join(PUBLIC_DIR, file), 'utf8').replace(/<body[^>]*>/, (body) => `${body}\n`
     + '  <div class="view-only-banner" role="status">View only. Nothing can be changed from here.</div>');
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store'
@@ -9101,13 +9145,32 @@ function _serveViewPage(res, file) {
 // ── Request Handler ──
 
 /**
- * Main HTTP request handler.
+ * Main HTTP request handler: the outer edge of every request.
+ *
+ * Node calls this directly and answers nothing itself when it fails. Whatever
+ * goes wrong inside, the first read of the address included, gets its answer
+ * here.
  * @param {http.IncomingMessage} req
  * @param {http.ServerResponse} res
+ * @returns {Promise<void>} Never rejects for a failed request
  */
 async function handleRequest(req, res) {
+  try {
+    await _dispatchRequest(req, res, requestBoundary.readTarget(req));
+  } catch (err) { // prawduct:allow prawduct/broad-except -- the outer edge of every request: nothing above this answers, so every failure must be answered here
+    boundary.answer(req, res, err);
+  }
+}
+
+/**
+ * Judge one request and hand it to the route, page or proxy that answers it.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {URL} urlObj - The address, as `requestBoundary.readTarget` read it
+ * @returns {Promise<void>}
+ */
+async function _dispatchRequest(req, res, urlObj) {
   const startTime = Date.now();
-  const urlObj = reqUrl(req);
   const pathname = urlObj.pathname;
   const method = req.method.toUpperCase();
 
@@ -9630,9 +9693,8 @@ async function handleRequest(req, res) {
   // dashboard gates it too. No route-level gate is added because none of the
   // pages have one — the perimeter is the gate.
   if (dispatchMethod === 'GET' && pathname.startsWith('/plans/')) {
-    // Outside the `/api/` branch there is no route try/catch, so a renderer
-    // failure here (a pathological plan, a read race) would leave the
-    // response open forever. Answer with a 500 page instead.
+    // Caught here for a page of its own: a renderer failure (a pathological
+    // plan, a read race) says that the plan file itself is unchanged.
     try {
       servePlanPage(res, pathname);
     } catch (err) {
@@ -9661,7 +9723,8 @@ async function handleRequest(req, res) {
         await matched.handler(req, res, matched.params, null);
       } catch (err) {
         log.error('Audience question page failed', { path: pathname, error: err.message, stack: err.stack });
-        if (!res.headersSent) errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
+        if (res.headersSent) throw err; // half sent: `handleRequest` cuts the connection
+        errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
       }
       const duration = Date.now() - startTime;
       log.info(`${method} ${pathname}`, { status: res.statusCode, duration: `${duration}ms` });

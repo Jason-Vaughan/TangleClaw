@@ -1,0 +1,471 @@
+'use strict';
+
+/*
+ * The outer edge of every request (#4228): an address or a page that cannot be
+ * read is answered at once, before any login check, and without saying why.
+ * Driven over raw sockets, because an HTTP client would repair or refuse these
+ * addresses itself. A request that gets no answer runs into the time limit of the
+ * block it stands in.
+ */
+
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { setConsoleStream } = require('../lib/logger');
+const store = require('../lib/store');
+const authGate = require('../lib/auth-gate');
+const authSession = require('../lib/auth-session');
+const ptyActivity = require('../lib/pty-activity');
+const boundary = require('../lib/request-boundary');
+const { createServer, route } = require('../server');
+
+require('./_tmux-guard').installTmuxGuard();
+
+/** Text that must never turn up in an answer or in the log. */
+const MARK = 'zq7-only-in-the-request';
+
+/** How long the whole block over the wire may take. A request without an answer would never end. */
+const WIRE_LIMIT_MS = 30000;
+
+/** An answer too long to leave in one go: cutting its connection right after `end` would lose the rest. */
+const WHOLE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * A stand-in for a request: all that reading an address looks at.
+ * @param {string} url
+ * @param {string} [host]
+ * @returns {object}
+ */
+function asked(url, host = 'localhost:3102') {
+  return { url, headers: { host } };
+}
+
+describe('reading the address of a request', () => {
+  /**
+   * The part that could not be read, or null when all of it could.
+   * @param {string} url
+   * @param {string} [host]
+   * @returns {string|null}
+   */
+  function unreadable(url, host) {
+    try {
+      boundary.readTarget(asked(url, host));
+      return null;
+    } catch (err) {
+      assert.ok(err instanceof boundary.UnreadableTargetError, err.stack);
+      return err.part;
+    }
+  }
+
+  it('names the part that cannot be read', () => {
+    for (const [url, part] of [
+      ['//', 'address'], ['//x/y', 'address'], ['/\\x/y', 'address'], ['/\t/x/y', 'address'], ['/.//x', 'address'],
+      ['//localhost:3102/x', 'address'], ['http://', 'address'], ['http://h//a', 'address'],
+      ['/a%zz', 'path'], ['/%E9', 'path'], ['/api/x/%', 'path'], ['/openclaw/%zz/a', 'path'],
+      ['/openclaw-direct/%zz', 'path'], ['/a?x=%zz', 'query'], ['/a?100%', 'query']
+    ]) assert.equal(unreadable(url), part, url);
+    for (const host of ['a b', '[::1', 'h:99999', '%zz']) assert.equal(unreadable('/a', host), 'host', host);
+  });
+
+  it('reads what is only unusual', () => {
+    for (const url of ['/', '/a%20b?x=%C3%A9', '/api%2Fhealth', '/x/../login', '/a//b', '*', 'http://h/a', '/a#%zz']) {
+      assert.equal(unreadable(url), null, url);
+    }
+    assert.equal(boundary.readTarget({ url: '/a?b=c', headers: {} }).pathname, '/a', 'without a Host');
+  });
+
+  it('leaves to a proxied program what only that program reads', () => {
+    for (const url of ['/terminal/%zz?a=%', '/terminal?a=%', '/openclaw/p/%zz?a=100%', '/openclaw-direct/c/%zz?a=100%']) {
+      assert.equal(unreadable(url), null, url);
+    }
+    for (const url of ['/terminals/%zz', '/openclaw-view/%zz', '/openclaw/?a=%']) assert.notEqual(unreadable(url), null, url);
+  });
+});
+
+describe('what the log says about a failure', () => {
+  it('gives a code and a place, never the message', () => {
+    const err = new TypeError(`${MARK}\n    at spoofed (${path.join(__dirname, '..')}/${MARK}.js:1:1)`);
+    const facts = boundary.describeFailure(err);
+    assert.equal(facts.code, 'TypeError');
+    assert.match(facts.place, /^test\/request-boundary\.test\.js:\d+$/);
+    assert.doesNotMatch(JSON.stringify(facts), new RegExp(MARK));
+  });
+
+  it('names the file below public/ instead of a place', () => {
+    const err = Object.assign(new Error('x'), { code: 'EACCES', publicFile: 'style.css' });
+    assert.deepEqual(boundary.describeFailure(err), { code: 'EACCES', file: 'style.css' });
+  });
+
+  it('copes with anything that can be thrown', () => {
+    for (const thrown of [undefined, null, 'text', 7, {}, { code: `${MARK} x`, message: 'm', stack: 'other' }]) {
+      assert.deepEqual(boundary.describeFailure(thrown), { code: 'unknown' });
+    }
+  });
+
+  it('writes one line per kind and minute, with the count since the last one', () => {
+    const lines = [];
+    let clock = 0;
+    const record = boundary.createFailureLog({ warn: (m, f) => lines.push([m, f]) }, () => clock);
+    for (let i = 0; i < 5; i += 1) record('warn', 'refused', { part: 'path' });
+    record('warn', 'refused', { part: 'host' });
+    assert.deepEqual(lines, [['refused', { part: 'path', count: 1 }], ['refused', { part: 'host', count: 1 }]]);
+    clock = boundary.LOG_WINDOW_MS - 1;
+    record('warn', 'refused', { part: 'path' });
+    assert.equal(lines.length, 2, 'still within the minute');
+    clock = boundary.LOG_WINDOW_MS;
+    record('warn', 'refused', { part: 'path' });
+    assert.deepEqual(lines[2], ['refused', { part: 'path', count: 6 }]);
+  });
+
+  it('puts the kinds beyond its limit on one line', () => {
+    const lines = [];
+    const record = boundary.createFailureLog({ error: (m, f) => lines.push(f) }, () => 0);
+    for (let i = 0; i < boundary.MAX_LOG_KINDS + 20; i += 1) record('error', 'failed', { place: `x.js:${i}` });
+    assert.equal(lines.length, boundary.MAX_LOG_KINDS + 1);
+  });
+});
+
+describe('a request that cannot be served, over the wire (#4228)', { timeout: WIRE_LIMIT_MS }, () => {
+  let tmpDir;
+  let prevBase;
+  let server;
+  let port;
+  const lines = [];
+  const accepted = [];
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(String(reason && reason.stack));
+
+  before(async () => {
+    prevBase = store._getBasePath();
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-request-boundary-'));
+    store.close();
+    store._setBasePath(path.join(tmpDir, 'store'));
+    store.init();
+    setConsoleStream({ write: (line) => lines.push(line) });
+    process.on('unhandledRejection', onRejection);
+    process.on('uncaughtException', onRejection);
+
+    route('GET', '/api/boundary-test/half', async (_req, res) => {
+      res.writeHead(200, { 'Content-Length': 100 });
+      await new Promise((resolve) => { res.write('half', resolve); });
+      throw new Error(MARK);
+    });
+    route('GET', '/api/boundary-test/whole', (_req, res) => {
+      res.writeHead(200, { 'Content-Length': WHOLE_BYTES });
+      res.end(Buffer.alloc(WHOLE_BYTES, 'w'));
+      throw new Error(MARK);
+    });
+    route('GET', '/ssot/boundary-test/fails/here', async (_req, res) => {
+      res.setHeader('Set-Cookie', 'left=over');
+      res.setHeader('Content-Length', '9999');
+      throw new Error(MARK);
+    });
+
+    server = createServer();
+    server.on('connection', (socket) => accepted.push(socket));
+    await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    port = server.address().port;
+  });
+
+  after(async () => {
+    // Upgraded sockets are no longer the server's to close, and one that a
+    // failed test left open would keep this file from ending.
+    for (const socket of accepted) socket.destroy();
+    await new Promise((resolve) => { server.close(resolve); });
+    setConsoleStream(null);
+    process.removeListener('unhandledRejection', onRejection);
+    process.removeListener('uncaughtException', onRejection);
+    store.close();
+    store._setBasePath(prevBase);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => setLogin(false));
+
+  afterEach(() => {
+    assert.deepEqual(rejections.splice(0), [], 'no failure may leave the handler');
+  });
+
+  /**
+   * Turn TangleClaw's own login on, with an account, or off.
+   * @param {boolean} on
+   * @returns {void}
+   */
+  function setLogin(on) {
+    if (on && store.users.list().length === 0) store.users.create('rosie', 'correct-horse-battery');
+    const cfg = store.config.load();
+    cfg.authEnabled = on;
+    store.config.save(cfg);
+  }
+
+  /**
+   * One request as raw text, marked as a browser marks it.
+   * @param {string} target - Written into the request line as it is
+   * @param {object} [opts]
+   * @param {string} [opts.method]
+   * @param {string} [opts.host]
+   * @param {Object<string,string|null>} [opts.headers] - `null` leaves one out
+   * @param {string} [opts.body]
+   * @returns {string}
+   */
+  function requestText(target, { method = 'GET', host = 'localhost:3102', headers = {}, body = '' } = {}) {
+    const all = { Host: host, 'Sec-Fetch-Site': 'same-origin', ...headers };
+    if (body) Object.assign(all, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+    const headerLines = Object.entries(all).filter(([, v]) => v !== null).map(([k, v]) => `${k}: ${v}\r\n`);
+    return `${method} ${target} HTTP/1.1\r\n${headerLines.join('')}\r\n${body}`;
+  }
+
+  /**
+   * Send raw text and collect what comes back until the server closes.
+   * @param {string} text
+   * @returns {Promise<string>}
+   */
+  function untilClosed(text) {
+    return new Promise((resolve) => {
+      const chunks = [];
+      const socket = net.connect(port, '127.0.0.1', () => socket.write(text));
+      socket.on('data', (chunk) => chunks.push(chunk));
+      socket.on('error', () => {});
+      socket.on('close', () => resolve(Buffer.concat(chunks).toString('latin1')));
+    });
+  }
+
+  /**
+   * Ask for something on a connection that is to stay open, then for an
+   * ordinary file on the same connection.
+   * @param {string} target
+   * @returns {Promise<string[]>} Every answer that came before it closed
+   */
+  async function askTwice(target) {
+    const raw = await untilClosed(requestText(target, { headers: { Connection: 'keep-alive' } })
+      + requestText('/manifest.json', { headers: { Connection: 'close' } }));
+    return raw.split(/(?=HTTP\/1\.1 \d{3} )/);
+  }
+
+  /**
+   * One request and its parsed answer. Asks the server to close afterwards.
+   * @param {string} target
+   * @param {object} [opts] - As for `requestText`
+   * @returns {Promise<{status: number, head: string, body: string}>}
+   */
+  async function ask(target, opts = {}) {
+    const raw = await untilClosed(requestText(target, { ...opts, headers: { Connection: 'close', ...opts.headers } }));
+    const at = raw.indexOf('\r\n\r\n');
+    return { status: Number(raw.split(' ')[1]), head: raw.slice(0, at), body: raw.slice(at + 4) };
+  }
+
+  /** Every address here cannot be read, whoever asks and whatever it names. */
+  const UNREADABLE = [
+    ['//', {}], [`//${MARK}/api/health`, {}], [`/\\${MARK}/`, {}], ['http://', {}],
+    ['/', { host: `${MARK} b` }], ['/api/health', { host: `[${MARK}` }],
+    [`/api/${MARK}/%zz`, {}], ['/api/projects/%zz', {}], [`/ssot/${MARK}/%zz`, {}], ['/ssot/boundary-test/%zz', {}],
+    [`/openclaw/%zz${MARK}/x`, {}], [`/openclaw-direct/%zz${MARK}/x`, {}],
+    [`/api/health?${MARK}=%zz`, {}], [`/?${MARK}=%zz`, {}], [`/${MARK}%zz`, {}]
+  ];
+
+  for (const login of [false, true]) {
+    describe(login ? 'with login on, signed out' : 'without login', () => {
+      beforeEach(() => setLogin(login));
+
+      for (const [target, opts] of UNREADABLE) {
+        it(`answers ${target.replace(MARK, 'x')}${opts.host ? ' under a bad Host' : ''} with 400`, async () => {
+          const got = await ask(target, opts);
+          assert.equal(got.status, 400);
+          assert.doesNotMatch(got.head + got.body, new RegExp(MARK));
+          assert.doesNotMatch(got.head, /set-cookie/i);
+          if (target === 'http://') return; // Node's own parser may refuse this one first
+          assert.match(got.body, /This address cannot be read\./);
+          for (const header of [/^Connection: close$/m, /^Cache-Control: no-store$/m, /^X-Content-Type-Options: nosniff$/m]) {
+            assert.match(got.head.replace(/\r/g, ''), header);
+          }
+        });
+      }
+
+      it('answers JSON to an API call and plain text to a page', async () => {
+        const api = await ask('/api/health?a=%zz');
+        assert.match(api.head, /Content-Type: application\/json/);
+        assert.deepEqual(JSON.parse(api.body), { error: 'This address cannot be read.', code: 'BAD_REQUEST' });
+        assert.match((await ask('/a%zz')).head, /Content-Type: text\/plain/);
+      });
+
+      it('then serves an ordinary request', async () => {
+        await ask('//');
+        assert.equal((await ask('/manifest.json')).status, 200);
+        assert.equal((await ask('/')).status, login ? 401 : 200);
+      });
+    });
+  }
+
+  it('refuses before anybody is let in, and does nothing', async () => {
+    setLogin(true);
+    // Not marked as a browser: that check would ask Tailscale for this host's
+    // names, and a test of this tier starts no other program.
+    const signIn = {
+      method: 'POST', headers: { 'Sec-Fetch-Site': null },
+      body: JSON.stringify({ username: 'rosie', password: 'correct-horse-battery' })
+    };
+    const count = () => store.getDb().prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n;
+    const before = count();
+    const refused = await ask('/api/auth/login?a=%zz', signIn);
+    assert.equal(refused.status, 400);
+    assert.doesNotMatch(refused.head, /set-cookie/i);
+    assert.equal(count(), before, 'nobody was signed in');
+    const taken = await ask('/api/auth/login', signIn);
+    assert.equal(taken.status, 200, 'the same request with a readable address signs in');
+    assert.equal(count(), before + 1);
+  });
+
+  it('refuses ahead of every check that a readable address meets', async () => {
+    const crossSite = { method: 'POST', headers: { 'Sec-Fetch-Site': 'cross-site' } };
+    const viewOnly = { headers: { Cookie: `tc_view=${'a'.repeat(64)}` } };
+    assert.equal((await ask('/api/health', crossSite)).status, 403);
+    assert.equal((await ask('/api/health?a=%zz', crossSite)).status, 400);
+    assert.notEqual((await ask('/api/health', viewOnly)).status, 200);
+    assert.equal((await ask('/api/health?a=%zz', viewOnly)).status, 400);
+  });
+
+  it('closes a connection that was to be kept open, after the 400', async () => {
+    const refused = await askTwice('//');
+    assert.equal(refused.length, 1, 'nothing more is served on it');
+    assert.match(refused[0], /^HTTP\/1\.1 400 /);
+    assert.equal((await askTwice('/manifest.json')).length, 2, 'an ordinary answer keeps it open');
+  });
+
+  it('answers a page and a file it cannot read, and names the file only in the log', async (t) => {
+    const read = fs.readFileSync;
+    const denied = new Set(['index.html', 'session.html', 'style.css']);
+    t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+      if (denied.has(path.basename(String(file)))) {
+        throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' });
+      }
+      return read(file, ...rest);
+    });
+    for (const [target, file] of [['/', 'index.html'], ['/session/alpha', 'session.html'], ['/style.css', 'style.css']]) {
+      lines.length = 0;
+      const got = await ask(target);
+      assert.equal(got.status, 500, target);
+      assert.match(got.head, /Content-Type: text\/plain/);
+      assert.match(got.body, /^This page cannot be shown/);
+      assert.doesNotMatch(got.body, /EACCES|public|\.css|\.html/, target);
+      const logged = lines.filter((line) => line.includes('[ERROR]'));
+      assert.equal(logged.length, 1, lines.join(''));
+      assert.ok(logged[0].includes('EACCES') && logged[0].includes(file), logged[0]);
+    }
+    setLogin(true);
+    assert.equal((await ask('/style.css')).status, 401, 'who is not signed in is still asked to sign in first');
+    setLogin(false);
+    assert.equal((await ask('/not-there.css')).status, 404, 'a missing file is no fault');
+    t.mock.restoreAll();
+    assert.equal((await ask('/')).status, 200, 'and the page is back when its file is');
+  });
+
+  it('gives any other failure a clean 500', async () => {
+    lines.length = 0;
+    const got = await ask('/ssot/boundary-test/fails/here');
+    assert.equal(got.status, 500);
+    assert.doesNotMatch(got.head, /left=over|9999/, 'nothing of the unfinished answer travels with it');
+    assert.doesNotMatch(got.head + got.body + lines.join(''), new RegExp(MARK));
+    assert.match(lines.join(''), /request-boundary\.test\.js:\d+/, 'the log says where');
+    const head = await ask('/ssot/boundary-test/fails/here', { method: 'HEAD' });
+    assert.equal(head.status, 500);
+    assert.equal(head.body, '');
+  });
+
+  it('cuts an answer that broke off, and leaves a finished one alone', async () => {
+    const half = await askTwice('/api/boundary-test/half');
+    assert.equal(half.length, 1, 'nothing more is served on its connection');
+    assert.match(half[0], /half$/);
+    const whole = await ask('/api/boundary-test/whole');
+    assert.equal(whole.status, 200);
+    assert.equal(whole.body.length, WHOLE_BYTES);
+  });
+
+  it('cuts a question page that broke off after its first line', async (t) => {
+    t.mock.method(http.ServerResponse.prototype, 'end', () => { throw new Error(MARK); }, { times: 1 });
+    assert.equal(await untilClosed(requestText('/qa/ABCDEF')), '');
+    assert.match((await ask('/qa/ABCDEF')).head, /Content-Type: text\/html/, 'the page itself is served');
+  });
+
+  it('writes no more than one line a minute for each kind of address, and never the address', async () => {
+    lines.length = 0;
+    for (let i = 0; i < 3; i += 1) for (const [target, opts] of UNREADABLE) await ask(target, opts);
+    const text = lines.join('');
+    assert.doesNotMatch(text, new RegExp(MARK));
+    for (const part of ['address', 'host', 'path', 'query']) {
+      const own = lines.filter((line) => line.includes('Refused a request') && line.includes(`"${part}"`));
+      assert.ok(own.length <= 1, `${part}: ${own.join('')}`);
+    }
+  });
+
+  describe('a WebSocket upgrade', () => {
+    let upstream;
+    let upstreamSockets;
+    let seen;
+
+    beforeEach(async () => {
+      upstreamSockets = [];
+      seen = [];
+      upstream = http.createServer((req, res) => { seen.push(req.url); res.end('from the program behind'); });
+      upstream.on('connection', (socket) => upstreamSockets.push(socket));
+      await new Promise((resolve) => { upstream.listen(0, '127.0.0.1', resolve); });
+      const cfg = store.config.load();
+      cfg.ttydPort = upstream.address().port;
+      store.config.save(cfg);
+    });
+
+    afterEach(async () => {
+      upstream.closeAllConnections();
+      await new Promise((resolve) => { upstream.close(resolve); });
+    });
+
+    /**
+     * An upgrade request as raw text.
+     * @param {string} target
+     * @param {string} [host]
+     * @returns {string}
+     */
+    function upgradeText(target, host) {
+      return requestText(target, { host, headers: { Connection: 'Upgrade', Upgrade: 'websocket' } });
+    }
+
+    it('closes without an answer when its address cannot be read', async () => {
+      for (const [target, host] of [
+        ['//', undefined], [`//${MARK}/terminal/ws`, undefined], ['/terminal/ws', 'a b'],
+        ['/openclaw/%zz/ws', undefined], ['/openclaw-direct/%zz/ws', undefined], ['/a?b=%zz', undefined]
+      ]) assert.equal(await untilClosed(upgradeText(target, host)), '', target);
+      assert.equal(upstreamSockets.length, 0);
+    });
+
+    it('closes when a check fails', async (t) => {
+      t.mock.method(authGate, 'evaluateUpgrade', () => { throw new Error(MARK); });
+      assert.equal(await untilClosed(upgradeText('/terminal/ws')), '');
+      assert.equal(upstreamSockets.length, 0);
+    });
+
+    it('closes both ends when it fails after the connection was opened', async (t) => {
+      let toTerminal;
+      let fails;
+      t.mock.method(ptyActivity, 'trackTerminalConnection', (_client, proxied) => {
+        toTerminal = proxied;
+        if (fails === 'at once') throw new Error(MARK);
+      });
+      const later = t.mock.method(authSession, 'stripOwnCookiesFromHeaders', () => { throw new Error(MARK); });
+      for (fails of ['at once', 'once connected']) {
+        assert.equal(await untilClosed(upgradeText('/terminal/ws')), '', fails);
+        if (!toTerminal.destroyed) await new Promise((resolve) => { toTerminal.once('close', resolve); });
+      }
+      assert.equal(later.mock.callCount(), 1, 'the second one got as far as the terminal');
+      assert.doesNotMatch(lines.join(''), new RegExp(MARK));
+    });
+
+    it('passes on unread what belongs to the program behind a proxy', async () => {
+      const got = await ask('/terminal/a%zz?b=100%');
+      assert.equal(got.status, 200);
+      assert.deepEqual(seen, ['/a%zz?b=100%']);
+    });
+  });
+});
