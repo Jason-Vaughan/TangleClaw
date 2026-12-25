@@ -437,7 +437,7 @@ function findLeaks(text, privateNames = []) {
 }
 
 /**
- * Validate a video URL: `https://` with a public host by name, or a relative path with no
+ * Validate a video URL: `https://` with a host on {@link PUBLIC_EXAMPLE_HOSTS}, or a relative path with no
  * `..` segment, no leading `//`, and no scheme. Everything else is refused,
  * `javascript:` and `data:` by name.
  * @param {*} url
@@ -458,6 +458,9 @@ function validateVideoUrl(url) {
     if (!/^https:\/\/[^/]/i.test(url) || !parsed.hostname) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must be https:// with a host: ${url}`);
     if (parsed.username || parsed.password || /(?:^|\.)localhost$|^\[|^[\d.]+$/.test(parsed.hostname)) {
       throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must name a public host, without a user name: ${url}`);
+    }
+    if (!isPublicHost(parsed.hostname)) {
+      throw new ExportRefused('BAD_VIDEO_URL', `videoUrl host ${parsed.hostname} is not on PUBLIC_EXAMPLE_HOSTS in this script; add it there in a reviewed change: ${url}`);
     }
     return url;
   }

@@ -374,7 +374,7 @@ describe('end to end over a synthetic repository', () => {
     for (const id of ['help-plian', 'settings-registry-global']) {
       assert.throws(() => buildKb({ root, version: '6.9.0', videos: { [id]: 'videos/plain.mp4' } }), (e) => e.code === 'BAD_VIDEO_PAGE' && e.message.includes(id), 'a video for no page is a mistake, not a no-op');
     }
-    assert.throws(() => buildKb({ root, version: '6.9.0', videos: { 'help-plain': 'https://videos.acme-corp.dev/x.mp4' } }), (e) => e.code === 'LEAK', 'a video host is held to the same list');
+    assert.throws(() => buildKb({ root, version: '6.9.0', videos: { 'help-plain': 'https://videos.acme-corp.dev/x.mp4' } }), (e) => e.code === 'BAD_VIDEO_URL' && /videos\.acme-corp\.dev is not on PUBLIC_EXAMPLE_HOSTS/.test(e.message), 'a video host is held to the same list, and the refusal says where to add it');
     const evil = fixtureRepo({ pages: { 'tour.md': '# Tour\n\n<!-- tc:video data:text/html,x -->\n\n## Start\n\nText.\n' } });
     const target = path.join(tmp(), 'y');
     assert.throws(() => exportKb({ out: target, root: evil, version: '6.9.0' }), (e) => e.code === 'BAD_VIDEO_URL');
