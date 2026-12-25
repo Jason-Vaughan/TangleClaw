@@ -133,6 +133,7 @@ const adminUtilitySeats = require('./lib/admin-utility-seats');
 const startupPrompt = require('./lib/startup-prompt');
 const startupControl = require('./lib/startup-control');
 const projectView = require('./lib/project-view');
+const projectListDelivery = require('./lib/project-list-delivery');
 const actions = require('./lib/actions');
 const porthub = require('./lib/porthub');
 const uploads = require('./lib/uploads');
@@ -5218,7 +5219,12 @@ route('GET', '/api/projects', async (req, res) => {
   // of names and engines. What they may not read is another project's
   // workspace, so each row is shaped for the caller (#1739).
   const access = projectsReader(req);
-  jsonResponse(res, 200, {
+  // #4072: polled by every open dashboard, and megabytes for the operator of a
+  // large fleet (each whole row carries its engine's client payload), so it
+  // travels gzip-compressed when accepted, with a weak ETag, and as a bodiless
+  // 304 to a poll that already holds this exact list. The JSON a consumer
+  // parses is unchanged.
+  await projectListDelivery.sendJson(req, res, 200, {
     projects: list.map((project) => projectView.shapeProject(access, project)),
     scan: projectView.shapeScan(access, scan)
   });
