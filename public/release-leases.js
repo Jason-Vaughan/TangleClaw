@@ -94,27 +94,32 @@
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
+    // Red, orange and grey come from the page's theme. The themes have no green for
+    // "ok", so the panel has one, darker in the light theme (#4088).
     style.textContent = `
-      .release-leases-panel { max-height: 0; overflow: hidden; transition: max-height 0.3s ease, padding 0.3s ease; padding: 0 16px; }
+      .release-leases-panel { --rl-ok: #3fb950; max-height: 0; overflow: hidden; transition: max-height 0.3s ease, padding 0.3s ease; padding: 0 16px; }
+      [data-theme="light"] .release-leases-panel { --rl-ok: #1a7431; }
       .release-leases-panel.open { max-height: 80vh; padding-top: 4px; padding-bottom: 12px; overflow-y: auto; }
       .release-leases-panel h3 { font-size: 14px; margin: 8px 0 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .release-leases-panel .rl-card { border: 1px solid var(--border, #333); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: var(--card-bg, #111); }
       .release-leases-panel .rl-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
       .release-leases-panel .rl-row label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 140px; flex: 1 1 140px; }
-      .release-leases-panel input, .release-leases-panel textarea, .release-leases-panel select { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 4px; border: 1px solid var(--border, #333); background: var(--input-bg, transparent); color: inherit; min-height: 32px; }
+      .release-leases-panel input, .release-leases-panel textarea, .release-leases-panel select { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 4px; border: 1px solid var(--border, #333); background: var(--input-bg, transparent); color: inherit; min-height: 44px; }
+      .release-leases-panel input::placeholder, .release-leases-panel textarea::placeholder { color: var(--text-muted); opacity: 1; }
+      [data-theme="light"] .release-leases-panel .btn-primary:not(:active) { color: var(--rl-ok); border-color: var(--rl-ok); }
       .release-leases-panel select option:disabled { opacity: 0.55; }
       .release-leases-panel .rl-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; }
-      .release-leases-panel .rl-badge.on { color: #3fb950; }
-      .release-leases-panel .rl-badge.off { color: #f0883e; }
-      .release-leases-panel .rl-badge.active { color: #3fb950; }
-      .release-leases-panel .rl-badge.revoked, .release-leases-panel .rl-badge.expired, .release-leases-panel .rl-badge.exhausted { color: #8b949e; }
+      .release-leases-panel .rl-badge.on { color: var(--rl-ok); }
+      .release-leases-panel .rl-badge.off { color: var(--warning); }
+      .release-leases-panel .rl-badge.active { color: var(--rl-ok); }
+      .release-leases-panel .rl-badge.revoked, .release-leases-panel .rl-badge.expired, .release-leases-panel .rl-badge.exhausted { color: var(--text-muted); }
       .release-leases-panel .rl-table-wrap { overflow-x: auto; }
       .release-leases-panel table { border-collapse: collapse; font-size: 12px; min-width: 640px; width: 100%; }
       .release-leases-panel th, .release-leases-panel td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border, #333); vertical-align: top; }
       .release-leases-panel code { font-size: 11px; word-break: break-all; }
       .release-leases-panel .rl-notice { font-size: 12px; margin: 6px 0; }
-      .release-leases-panel .rl-notice.error { color: #f85149; }
-      .release-leases-panel .rl-notice.ok { color: #3fb950; }
+      .release-leases-panel .rl-notice.error { color: var(--danger); }
+      .release-leases-panel .rl-notice.ok { color: var(--rl-ok); }
       .release-leases-panel .rl-notice:empty { display: none; }
       .release-leases-panel .rl-audit { margin: 4px 0 0 0; padding-left: 16px; font-size: 11px; }
       .release-leases-panel .rl-hint { font-size: 11px; opacity: 0.75; }
