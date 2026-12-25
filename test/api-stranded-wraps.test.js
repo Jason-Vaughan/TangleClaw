@@ -17,6 +17,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const doubles = require('./_exec-results');
+const github = require('./_github-pulls');
 
 const store = require('../lib/store');
 const authSession = require('../lib/auth-session');
@@ -84,10 +85,9 @@ describe('stranded-wraps API (#868, #1538)', () => {
     if (file === 'git' && args[0] === 'remote') return ok(`${REMOTE}\n`);
     if (file === 'git') return ok('');
     if (hold) await hold;
-    if (args.includes('--head=wrap/1-x')) {
-      return ok(JSON.stringify([{ number: 7, state: 'MERGED', headRefName: 'wrap/1-x', headRefOid: SHA, url: 'https://github.com/example/sandbox/pull/7', statusCheckRollup: [] }]));
-    }
-    return ok('[]');
+    return github.answer(args, [
+      { number: 7, state: 'MERGED', headRefName: 'wrap/1-x', headRefOid: SHA, url: 'https://github.com/example/sandbox/pull/7', statusCheckRollup: [] }
+    ], { asked: 'example/sandbox' });
   };
 
   function mockRes() {
@@ -351,7 +351,7 @@ describe('stranded-wraps API (#868, #1538)', () => {
       const exec = async (file, args) => {
         if (file === 'git' && args[0] === 'remote') return ok(`${REMOTE}\n`);
         if (file === 'git' && args[0] === 'ls-remote') return ok(`${SHA}\trefs/heads/wrap/1-x\n`);
-        if (args[1] === 'list') return ok('[]');
+        if (args[0] === 'api') return github.answer(args, [], { asked: 'example/sandbox' });
         if (args[1] === 'create') {
           creates.push(args);
           return create || ok(`${PR_URL}\n`);
