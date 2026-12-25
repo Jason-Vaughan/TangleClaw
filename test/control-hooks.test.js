@@ -20,7 +20,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const hooks = require('../lib/control-hooks');
-const { initRepo } = require('./_temp-repo');
+const { initRepo, cloneRepo } = require('./_temp-repo');
 
 let tmpDir;
 let api;
@@ -249,7 +249,7 @@ srv.listen(0, '127.0.0.1', () => process.stdout.write(String(srv.address().port)
       fs.writeFileSync(at('relative', '.git'), `gitdir: ${path.relative(at('relative'), named)}\n`);
       // A submodule: its `.git` is a file too, but it is a clone of its own.
       fs.mkdirSync(at('module'));
-      execSync(`git clone -q --separate-git-dir "${at('module-git')}" "${main}" "${at('module')}" 2>/dev/null`, { shell: '/bin/sh' });
+      cloneRepo(main, at('module'), ['--separate-git-dir', at('module-git')]);
       fs.mkdirSync(at('plain'));
       fs.mkdirSync(at('gone'));
       fs.writeFileSync(at('gone', '.git'), `gitdir: ${at('nowhere')}\n`);
