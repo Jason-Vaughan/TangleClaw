@@ -205,6 +205,7 @@ files = [
   "test/public-behavior-guard.test.js",
   "test/qa-browser-helper-lock.test.js",
   "test/qa-browser-helper.test.js",
+  "test/qa-view-access.test.js",
   "test/readme-version-pins.test.js",
   "test/reconnect-policy.test.js",
   "test/record-test-run.test.js",
@@ -401,6 +402,8 @@ files = [
   "test/v6-usage-popover-and-composer-layout.test.js",
   "test/v6-uth-traffic-filter.test.js",
   "test/verify-intake-traceability.test.js",
+  "test/view-access-panel.test.js",
+  "test/view-session.test.js",
   "test/visual-viewport-layout.test.js",
   "test/workflow-action-pins.test.js",
   "test/workflow-queue-trigger.test.js",
@@ -450,7 +453,7 @@ control = ["test/check*", "test/control*", "test/interactive*", "test/merge-queu
 launch = ["test/chunk*", "test/ecosystem*", "test/feature-index*", "test/handoff*", "test/launch*", "test/launchagent*", "test/managed*", "test/provenance*", "test/recovery*", "test/session-reentry*", "test/startup*"]
 session-rules = ["test/rule*", "test/session-rules*", "test/team*"]
 sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/jsonl*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/usage*", "test/workload*", "test/workspace*"]
-auth = ["test/auth-gate*", "test/auth-identity*", "test/auth-session*", "test/auth-status*", "test/bind-policy*", "test/gate*", "test/ingress*", "test/open-install*", "test/password*", "test/secret*", "test/service*", "test/setup-credential*", "test/ssh*"]
+auth = ["test/auth-gate*", "test/auth-identity*", "test/auth-session*", "test/auth-status*", "test/bind-policy*", "test/gate*", "test/ingress*", "test/open-install*", "test/password*", "test/secret*", "test/service*", "test/setup-credential*", "test/ssh*", "test/view*"]
 setup = ["test/caddy*", "test/path*", "test/pidfile*", "test/remote-ca*", "test/scratch*", "test/setup-engine*", "test/setup-wizard*", "test/tailscale*"]
 projects = ["test/git-hooks*", "test/plan*", "test/project*", "test/projects*", "test/stranded*"]
 engines = ["test/engine*", "test/model*"]
@@ -650,6 +653,7 @@ files = [
   "test/store-shared-doc-prefs-migration.test.js",
   "test/store-shareddocs.test.js",
   "test/store-users.test.js",
+  "test/store-view-access.test.js",
   "test/store.test.js",
   "test/stranded-open-pr.test.js",
   "test/stranded-wraps.test.js",
@@ -789,6 +793,7 @@ files = [
   "test/api-stranded-wraps.test.js",
   "test/api-system.test.js",
   "test/api-uploads.test.js",
+  "test/api-view-access.test.js",
   "test/api-wrap-handback.test.js",
   "test/api-wrap-pr-status.test.js",
   "test/api-wrap-status.test.js",
@@ -1159,7 +1164,7 @@ control = ["test/api-control*", "test/check-watch*", "test/control*", "test/depl
 launch = ["test/api-chunk*", "test/api-coordinator*", "test/api-launch*", "test/api-recovery*", "test/codex-compat*", "test/handoff*", "test/launch*", "test/legacy*", "test/prime-hook*", "test/provenance*", "test/recorded*", "test/recovery*", "test/startup*"]
 session-rules = ["test/api-session-rules*", "test/rule-receipt*", "test/session-rule*", "test/session-rules*"]
 sessions = ["test/activity*", "test/advisor-discord*", "test/advisor.test.js", "test/api-continuity*", "test/api-lifecycle*", "test/api-session-finalize*", "test/api-sessions*", "test/api-uploads*", "test/condition*", "test/exec*", "test/http-settle*", "test/master*", "test/model-switch*", "test/profile*", "test/secure*", "test/session-clipboard*", "test/session-hierarchy*", "test/session-leftovers*", "test/session-lifecycle*", "test/session-model*", "test/session-ownership*", "test/session-status*", "test/sessions-launch*", "test/sessions-prime*", "test/sessions-retry*", "test/sessions-silent*", "test/sessions-standalone*", "test/sessions-switch*", "test/sessions-webui*", "test/sessions-wrap*", "test/tmux*", "test/ttyd*", "test/usage*", "test/workload*"]
-auth = ["test/api-auth*", "test/api-gate*", "test/api-service*", "test/auth-credential*", "test/auth-gate*", "test/bind*", "test/gate-fallback*", "test/setup-credential*"]
+auth = ["test/api-auth*", "test/api-gate*", "test/api-service*", "test/api-view*", "test/auth-credential*", "test/auth-gate*", "test/bind*", "test/gate-fallback*", "test/setup-credential*"]
 setup = ["test/api-setup*", "test/caddy*", "test/host*", "test/https*", "test/port-scanner*", "test/setup-ingress*", "test/setup-provisioning*", "test/setup-scan*", "test/setup-wizard*", "test/tangleclaw*"]
 projects = ["test/actions*", "test/api-actions*", "test/api-plan*", "test/api-projects*", "test/api-stranded*", "test/dir*", "test/git-template*", "test/project*", "test/projects*", "test/ssot*", "test/stranded*", "test/workspace*"]
 engines = ["test/aider-agent*", "test/aider-task*", "test/engine*", "test/engines*", "test/subagent*"]

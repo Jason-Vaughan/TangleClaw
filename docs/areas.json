@@ -193,6 +193,9 @@
       "label": "area:auth",
       "why": "Operator accounts, sign-in, recovery codes, service and install tokens, the gates and fallback.",
       "paths": [
+        "lib/routes/view-access.js",
+        "lib/store/view-access.js",
+        "lib/view-session*.js",
         "lib/auth-*.js",
         "lib/password.js",
         "lib/admin-credential.js",

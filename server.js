@@ -181,6 +181,7 @@ const usageWindows = require('./lib/usage-windows');
 const authIdentity = require('./lib/auth-identity');
 const authSession = require('./lib/auth-session');
 const authGate = require('./lib/auth-gate');
+const viewSession = require('./lib/view-session');
 const gateFallback = require('./lib/gate-fallback');
 const ingressDoor = require('./lib/ingress-door');
 const recoveryCodes = require('./lib/recovery-codes');
@@ -2627,6 +2628,7 @@ route('POST', '/api/auth/logout-everywhere', (req, res) => {
   });
   if (!session) return;
   const ended = store.authSessions.destroyForUser(session.username);
+  store.viewAccess.endForApprover(session.userId);
   log.warn('Signed out everywhere', { username: session.username, sessionsEnded: ended });
   const secure = authSession.isSecureRequest(req);
   res.setHeader('Set-Cookie', [
@@ -2634,6 +2636,11 @@ route('POST', '/api/auth/logout-everywhere', (req, res) => {
     authSession.clearCsrfCookie({ secure })
   ]);
   jsonResponse(res, 200, { ok: true, sessionsEnded: ended });
+});
+
+// View-only access: asking for it, approving it, collecting it (#3836).
+require('./lib/routes/view-access').register({
+  requireSignedInOperator: _requireSignedInOperator, withHashSlot: _withHashSlot
 });
 
 // GET /api/auth/me — who this request is, and whether a login is required.
@@ -8351,6 +8358,10 @@ function _isSameOriginUpgrade(origin, host) {
 const UPGRADE_UNAUTHORIZED_RESPONSE =
   'HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n';
 
+// What a view-only session's upgrade is answered with: it is known, and may not.
+const UPGRADE_VIEW_ONLY_RESPONSE =
+  'HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n';
+
 /**
  * Whether a request carries the markers only a browser sends.
  *
@@ -8589,6 +8600,16 @@ function handleUpgrade(req, socket, head) {
   // proxies copy request headers to ttyd and the gateway, so a header left here
   // would also travel upstream.
   _refuseInboundIdentity(req, req.url);
+
+  // A view-only session opens no socket: every socket here is a way to type.
+  // Judged before the gate, for the reason `handleRequest` gives (#3836).
+  if (viewSession.isViewRequest(req)) {
+    const { action } = _judgeViewRequest(req, 'GET').verdict;
+    log.info('Refused a WebSocket upgrade from a view-only session', { live: action === 'allow' });
+    socket.on('error', () => socket.destroy());
+    socket.end(action === 'allow' ? UPGRADE_VIEW_ONLY_RESPONSE : UPGRADE_UNAUTHORIZED_RESPONSE, () => socket.destroy());
+    return;
+  }
 
   // Everything below runs inside the server's 'upgrade' listener, where a throw
   // is caught by no request handler: it reaches the process-level logger and
@@ -8911,6 +8932,101 @@ function _getVersion() {
   }
 }
 
+// ── View-only sessions (#3836) ──
+
+const _viewAnswers = require('./lib/view-session-answers').build({ version: _getVersion, health: _readServerHealth });
+
+/**
+ * Judge a request that carries the view-only cookie, and take every other
+ * identity off it on the way.
+ * @param {http.IncomingMessage} req
+ * @param {string} method - Upper case
+ * @returns {{gateState: string, verdict: object}} The verdict of `viewSession.judge`
+ */
+function _judgeViewRequest(req, method) {
+  const values = viewSession.cookieValues(req.headers.cookie);
+  viewSession.dropOtherIdentity(req.headers);
+  req.tcSession = null;
+  req.tcGateActive = true;
+  const gateState = authGate.resolveGateState(_gateConfig, store.authSessions, _gateIngress,
+    () => _gateFallback(req.socket));
+  const verdict = viewSession.judge({
+    values, method, loginInForce: gateState === authGate.GATE_STATES.ARMED, resolve: (token) => store.viewAccess.resolve(token)
+  });
+  return { gateState, verdict };
+}
+
+/**
+ * Answer a request that carries the view-only cookie, from start to end: one of
+ * the two pages, a file of `public/`, or a read that has a view-only answer.
+ * Everything else is refused, a path nobody serves included.
+ *
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {object} asked
+ * @param {string} asked.method - Upper case
+ * @param {string} asked.pathname
+ * @param {number} asked.startTime - Epoch ms, for the log line
+ * @returns {Promise<void>}
+ */
+async function _answerViewRequest(req, res, { method, pathname, startTime }) {
+  const { gateState, verdict } = _judgeViewRequest(req, method);
+  const isApi = pathname.startsWith('/api/');
+  /**
+   * Refuse: JSON for a page's own calls, a plain sentence for a person.
+   * @param {object} refusal
+   * @returns {void}
+   */
+  const refuse = (refusal) => {
+    log.info('Refused a view-only request', {
+      method, path: pathname, code: refusal.code, gateState, ...(refusal.error ? { error: refusal.error } : {})
+    });
+    if (isApi) return errorResponse(res, refusal.status, refusal.message, refusal.code);
+    res.writeHead(refusal.status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(refusal.message);
+  };
+  if (verdict.action !== 'allow') return refuse(verdict);
+
+  if (isApi) {
+    let body;
+    try {
+      const matched = matchRoute('GET', pathname);
+      const answer = matched && Object.hasOwn(_viewAnswers, matched.pattern) ? _viewAnswers[matched.pattern] : null;
+      if (!answer) return refuse(viewSession.refusal());
+      body = await answer(matched.params);
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the boundary of this request: whatever an answer threw, the caller gets a response and no detail of it
+      log.error('A view-only answer failed', { path: pathname, error: err.message, stack: err.stack });
+      return errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    if (body === null) errorResponse(res, 404, 'Not found', 'NOT_FOUND');
+    else jsonResponse(res, 200, body);
+  } else {
+    const page = viewSession.pageFor(pathname);
+    if (page) _serveViewPage(res, page);
+    else if (!serveStatic(res, pathname)) return refuse(viewSession.refusal());
+  }
+  log.info(`${method} ${pathname}`, {
+    status: res.statusCode, duration: `${Date.now() - startTime}ms`, viewSession: verdict.session.requestId
+  });
+}
+
+/**
+ * Serve one of the two pages with a line at the top saying that it only looks.
+ * Written into the page by the server, so it is there whatever the scripts do.
+ * @param {http.ServerResponse} res
+ * @param {string} file - `/index.html` or `/session.html`
+ * @returns {void}
+ */
+function _serveViewPage(res, file) {
+  const html = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8').replace(/<body[^>]*>/, (body) => `${body}\n`
+    + '  <div class="view-only-banner" role="status">View only. Nothing can be changed from here.</div>');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store'
+  });
+  res.end(html);
+}
+
 // ── Request Handler ──
 
 /**
@@ -8957,6 +9073,11 @@ async function handleRequest(req, res) {
   // An inbound identity header is deleted before anything reads the request —
   // identity is the session's (ADR 0016 OQ2). See `authIdentity.refuseInboundIdentity`.
   _refuseInboundIdentity(req, pathname);
+
+  // A request with the view-only cookie is judged by that rule alone and never
+  // comes back here. Ahead of the gate and all it exempts, because those let a
+  // request through on what it is not: a gate that stands down asks nobody.
+  if (viewSession.isViewRequest(req)) return _answerViewRequest(req, res, { method, pathname, startTime });
 
   // Reject state-changing requests a browser tells us came from another site.
   //
