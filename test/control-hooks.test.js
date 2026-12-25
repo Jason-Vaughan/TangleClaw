@@ -217,6 +217,74 @@ srv.listen(0, '127.0.0.1', () => process.stdout.write(String(srv.address().port)
     });
   });
 
+  describe('which clone a path is in, read from its files alone (#4145)', () => {
+    /**
+     * What git itself says: the common dir when the path is in a linked worktree.
+     * @param {string} dir
+     * @returns {string|null}
+     */
+    function askGit(dir) {
+      try {
+        const where = hooks.locate(dir);
+        return where.isMainWorktree ? null : where.commonDir;
+      } catch {
+        return null;
+      }
+    }
+
+    it('says what git says for every kind of path a project can have', () => {
+      const main = repo('shapes');
+      const base = fs.mkdtempSync(path.join(tmpDir, 'shapes-of-'));
+      const at = (...parts) => path.join(base, ...parts);
+      execSync(`git worktree add -q "${at('linked')}" -b linked`, { cwd: main });
+      const common = fs.realpathSync(path.join(main, '.git'));
+      fs.mkdirSync(at('linked', 'deep', 'er'), { recursive: true });
+      fs.mkdirSync(path.join(main, 'sub'));
+      fs.symlinkSync(at('linked'), at('by-symlink'));
+      // A `.git` directory that is no repository: git looks past it, to the worktree around it.
+      fs.mkdirSync(at('linked', 'odd', '.git'), { recursive: true });
+      // A worktree whose `.git` file names its git dir by a relative path.
+      execSync(`git worktree add -q "${at('relative')}" -b relative`, { cwd: main });
+      const named = fs.readFileSync(at('relative', '.git'), 'utf8').replace(/^gitdir: /, '').trim();
+      fs.writeFileSync(at('relative', '.git'), `gitdir: ${path.relative(at('relative'), named)}\n`);
+      // A submodule: its `.git` is a file too, but it is a clone of its own.
+      fs.mkdirSync(at('module'));
+      execSync(`git clone -q --separate-git-dir "${at('module-git')}" "${main}" "${at('module')}" 2>/dev/null`, { shell: '/bin/sh' });
+      fs.mkdirSync(at('plain'));
+      fs.mkdirSync(at('gone'));
+      fs.writeFileSync(at('gone', '.git'), `gitdir: ${at('nowhere')}\n`);
+
+      const expected = {
+        [main]: null,
+        [path.join(main, 'sub')]: null,
+        [at('linked')]: common,
+        [at('linked', 'deep', 'er')]: common,
+        [at('linked', 'odd')]: common,
+        [at('by-symlink')]: common,
+        [at('relative')]: common,
+        [at('module')]: null,
+        [at('plain')]: null,
+        [at('gone')]: null
+      };
+      for (const [dir, want] of Object.entries(expected)) {
+        const label = path.relative(tmpDir, dir);
+        assert.equal(askGit(dir), want, `git, for ${label}`);
+        assert.equal(hooks.linkedWorktreeCommonDir(dir), want, `the files, for ${label}`);
+      }
+    });
+
+    it('locate still answers for a checkout whose path has a line break in it', () => {
+      const dir = path.join(repo('line'), 'a\nb');
+      fs.mkdirSync(dir);
+      initRepo(dir);
+      const where = hooks.locate(dir);
+      assert.equal(where.toplevel, dir);
+      assert.equal(where.gitDir, path.join(dir, '.git'));
+      assert.equal(where.hooksDir, path.join(dir, '.git', 'hooks'));
+      assert.equal(where.isMainWorktree, true);
+    });
+  });
+
   describe('chaining a foreign hook', () => {
     it('a regular-file hook is kept byte-identical with its mode, runs after the check, and its exit status is its own', () => {
       const dir = repo('chain');
