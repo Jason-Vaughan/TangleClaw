@@ -233,8 +233,9 @@ describe('tanglelens audience Q&A (#3431)', () => {
     const demo = stranger.hit('GET', '/api/v6/tanglelens/qa/queue', {
       headers: { 'x-tangleclaw-live-demo': 'live-demo-token-3431' }
     });
-    assert.equal(demo.status, 404);
+    assert.equal(demo.status, 200);
     assert.equal(demo.body.code, 'NO_SESSION');
+    assert.deepEqual(demo.body.questions, []);
   });
 
   it('mints a six-character code for a real report and refuses a second open session', () => {
@@ -377,7 +378,8 @@ describe('tanglelens audience Q&A (#3431)', () => {
     });
     assert.equal(name.status, 400);
     assert.equal(name.body.code, 'NAME_INVALID');
-    assert.equal(door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body.questions.length, 0);
+    // An empty queue does not say NO_SESSION: a session is open here.
+    assert.deepEqual(door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body, { questions: [] });
 
     const started = door.calls.length;
     const trap = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.7'), { code }, {

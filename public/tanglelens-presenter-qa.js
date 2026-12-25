@@ -400,6 +400,8 @@
     const noteText = {};
     let pinDraft = null;
     let forgetLocalId = '';
+    // The audience code in the stored note, as this window last read or wrote it.
+    let notedCode = '';
     let timer = null;
     if (storage && typeof storage.getItem === 'function') {
       try {
@@ -407,8 +409,9 @@
         if (saved && typeof saved === 'object') {
           const savedReport = typeof saved.reportId === 'string' ? saved.reportId : '';
           const switched = Boolean(urlReportId) && savedReport !== urlReportId;
+          notedCode = typeof saved.code === 'string' ? saved.code : '';
           session = {
-            code: switched ? '' : (typeof saved.code === 'string' ? saved.code : ''),
+            code: switched ? '' : notedCode,
             status: switched ? 'closed' : (saved.status === 'open' ? 'open' : 'closed'),
             reportId: urlReportId || savedReport,
             qrMode: normalizeQrMode(saved.qrMode)
@@ -483,6 +486,7 @@
           reportId: session.reportId,
           qrMode: session.qrMode
         }));
+        notedCode = session.code;
         return true;
       } catch (err) { // prawduct:allow prawduct/broad-except -- a full or blocked store must not throw out of the action
         setStatus('This browser refused to store the audience session.');
@@ -497,6 +501,7 @@
       if (!storage || typeof storage.removeItem !== 'function') return remember();
       try {
         storage.removeItem(STORAGE_KEY);
+        notedCode = '';
         return true;
       } catch (err) { // prawduct:allow prawduct/broad-except -- a blocked store must not throw out of a refresh
         setStatus('This browser refused to store the audience session.');
@@ -725,11 +730,14 @@
       const generation = bumpQueue();
       const queued = await ask('GET', '/api/v6/tanglelens/qa/queue');
       if (generation !== queueGeneration) return;
-      if (!queued || queued.status === 404) {
+      // The code says it, not the status: a server not yet restarted after an
+      // update still answers 404 here.
+      if (!queued || (queued.body && queued.body.code === 'NO_SESSION')) {
         questions = [];
         session.code = '';
         session.status = 'closed';
-        forgetStored();
+        // A note without a code is the QR mode picked for the next session.
+        if (notedCode) forgetStored();
         paintQueue();
         return;
       }
@@ -865,6 +873,8 @@
       }
       recoverOpen = false;
       session = { code: opened.body.code, status: 'open', reportId, qrMode: session.qrMode };
+      // A poll sent before this session existed would answer that there is none.
+      bumpQueue();
       const stored = remember();
       const ok = await publish();
       if (ok && stored) setStatus(`Audience code ${session.code} is on the stage as ${QR_LABELS[session.qrMode]}.`);
