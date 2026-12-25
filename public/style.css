@@ -7012,19 +7012,19 @@ p.v6-history-secret {
     line-height: 1.3;
   }
   /* The footer status bar and usage meter both `flex-wrap: wrap` by
-     default, which is exactly the multi-row growth #3452 flags — the same
-     fix as the workspace tab strip: one compact scrollable row instead of
-     several wrapped ones. The decorative watermark word is non-essential
-     branding, dropped here to give the two telemetry rows the space back. */
+     default, which is exactly the multi-row growth #3452 flags. On a phone
+     the footer is one line that scrolls sideways across the full width
+     (#4160): the footer is the only scroller, and nothing in it shrinks, so
+     every reading is reached with one swipe. The decorative watermark word
+     is non-essential branding, dropped here to give the readings its space. */
   .v6-shell-watermark.has-status {
     flex-wrap: nowrap;
-    overflow-x: hidden;
+    overflow-x: auto;
+    overflow-y: hidden;
   }
   .v6-shell-status-bar {
     flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    min-width: 0;
+    flex-shrink: 0;
   }
   /* #3973: a long Health reading wrapped inside its chip and made the footer
      taller. On one line its first word fits at 320px, and the rest scrolls. */
@@ -7050,28 +7050,15 @@ p.v6-history-secret {
   .v6-shell-status-bar .dash-stat-up {
     white-space: nowrap;
   }
-  /* PRR-A browser Round 1, item 2: `.v6-usage-slot` is a flex item of
-     `.v6-shell-watermark.has-status` with no `min-width` of its own, so it
-     defaults to `min-width: auto` — refusing to shrink below its content's
-     (the meter's) natural width (451px measured) regardless of the
-     footer's actual allocation (260px measured). `min-width: 0` here is
-     what lets the meter's own `max-width: 100%`/`overflow-x: auto` below
-     actually engage against the real available width, instead of never
-     being tested against anything smaller than the content itself. */
   .v6-usage-slot {
-    min-width: 0;
-    max-width: 100%;
+    flex-shrink: 0;
   }
   .v6-usage-meter {
     flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    max-width: 100%;
-    min-width: 0;
   }
   /* Each pill must neither wrap its own text nor shrink below it — either
-     would hide the overflow inside the pill instead of in the meter's own
-     horizontal scroll, which is where #3452 wants it. */
+     would hide the overflow inside the pill instead of in the footer's
+     horizontal scroll (#3452, #4160). */
   .v6-usage-pill {
     white-space: nowrap;
     flex-shrink: 0;
@@ -7149,6 +7136,22 @@ p.v6-history-secret {
   max-height: min(88vh, 880px);
   overflow-y: auto;
 }
+/* #4160: on a phone the footer scrolls, and a scroller clips whatever is
+   positioned inside it, so there the breakdown takes its place from the
+   screen instead: full width, just above the footer strip. */
+@media (max-width: 760px) {
+  .v6-usage-popover {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+    min-width: 0;
+    max-width: none;
+    /* `100%`, not a viewport unit: with the keyboard up, the page itself is
+       what a fixed box is measured against (see `data-tc-keyboard`). */
+    max-height: calc(100% - 56px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+}
 .v6-usage-popover[hidden] {
   display: none;
 }
@@ -7169,6 +7172,36 @@ p.v6-history-secret {
 }
 .v6-usage-input {
   width: 4.5em;
+}
+/* #4160: a phone is too narrow for the readings and the "Set % left" inputs
+   side by side, so the inputs get a line of their own under the readings.
+   The table is one grid, so each heading stays over its number whatever the
+   numbers are. */
+@media (max-width: 760px) {
+  .v6-usage-table {
+    display: grid;
+    grid-template-columns: repeat(6, auto);
+    align-items: baseline;
+  }
+  .v6-usage-table thead,
+  .v6-usage-table tbody,
+  .v6-usage-table tr {
+    display: contents;
+  }
+  .v6-usage-table th,
+  .v6-usage-table td {
+    padding: 3px;
+    font-size: 0.9em;
+  }
+  .v6-usage-table th:last-child {
+    display: none;
+  }
+  .v6-usage-table td:last-child {
+    grid-column: 1 / -1;
+  }
+  .v6-usage-input {
+    width: 6.5em;
+  }
 }
 .v6-usage-status.is-error {
   color: #f85149;

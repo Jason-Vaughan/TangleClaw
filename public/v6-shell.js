@@ -3251,7 +3251,7 @@
     // redraw it alone.
     const meter = typeof usage === 'string' && usage ? `<div id="v6EngineUsageSlot" class="v6-usage-slot">${usage}</div>` : '';
     if (!status && !meter) return showWatermark ? '<footer class="v6-shell-watermark" aria-hidden="true">TangleClaw</footer>' : '';
-    return `<footer class="v6-shell-watermark has-status">${status}${meter}${showWatermark ? '<span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw</span>' : ''}</footer>`;
+    return `<footer id="v6ShellFooter" class="v6-shell-watermark has-status">${status}${meter}${showWatermark ? '<span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw</span>' : ''}</footer>`;
   }
 
   /**
@@ -16790,7 +16790,7 @@
         if (el) el.value = typed[id];
       });
       const back = focusId ? doc.getElementById(focusId) : null;
-      if (back && typeof back.focus === 'function') back.focus();
+      if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
       wireUsage();
     }
 
@@ -16813,7 +16813,7 @@
           usageOpen = false;
           paintUsage();
           const m = doc.getElementById('v6EngineUsageMeter');
-          if (m && typeof m.focus === 'function') m.focus();
+          if (m && typeof m.focus === 'function') m.focus({ preventScroll: true });
         });
       }
       const meter = doc.getElementById('v6EngineUsageMeter');
@@ -16822,7 +16822,9 @@
           usageOpen = !usageOpen;
           paintUsage();
           const again = doc.getElementById('v6EngineUsageMeter');
-          if (again && typeof again.focus === 'function') again.focus();
+          // #4160: the meter is wider than a phone, so a plain focus would
+          // slide the footer strip away from where the finger is.
+          if (again && typeof again.focus === 'function') again.focus({ preventScroll: true });
         });
       }
       USAGE_ENGINES.forEach(({ key, name }) => {
@@ -17536,8 +17538,8 @@
       render();
     }
 
-    /** The rows a phone scrolls sideways (#4023): the workspace tabs, the status bar and its usage line. */
-    const SIDEWAYS_ROWS = ['v6WorkspaceModeBar', 'v6ShellStatusBar', 'v6EngineUsageMeter'];
+    /** The rows a phone scrolls sideways (#4023): the workspace tabs, and the footer as one strip (#4160). */
+    const SIDEWAYS_ROWS = ['v6WorkspaceModeBar', 'v6ShellFooter'];
 
     /** @returns {Array<[string, number]>} How far each of {@link SIDEWAYS_ROWS} is scrolled. */
     function captureSidewaysScroll() {

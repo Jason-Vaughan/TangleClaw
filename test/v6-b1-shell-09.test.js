@@ -400,7 +400,7 @@ describe('the usage meter (#3085, Contract A753-1; grown to 4 engines by #3374)'
   it('renders in the footer even before telemetry, in chat and outside it, and opens in place', () => {
     const m = mountMeter();
     // #3117: the (empty, pre-telemetry) #v6ShellStatusBar now precedes the usage slot.
-    assert.match(m.root.innerHTML, /<footer class="v6-shell-watermark has-status"><div id="v6ShellStatusBar"[^>]*><\/div><div id="v6EngineUsageSlot" class="v6-usage-slot"><button type="button" id="v6EngineUsageMeter"/);
+    assert.match(m.root.innerHTML, /<footer id="v6ShellFooter" class="v6-shell-watermark has-status"><div id="v6ShellStatusBar"[^>]*><\/div><div id="v6EngineUsageSlot" class="v6-usage-slot"><button type="button" id="v6EngineUsageMeter"/);
     m.doc.getElementById('v6EngineUsageMeter').dispatch('click');
     assert.match(m.doc.getElementById('v6EngineUsageSlot').innerHTML, /aria-expanded="true"/);
     assert.doesNotMatch(m.doc.getElementById('v6EngineUsageSlot').innerHTML, /v6EngineUsagePopover"[^>]*hidden/);
