@@ -27,6 +27,18 @@ const store = require('../lib/store');
 
 require('./_tmux-guard').installTmuxGuard();
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
+/**
+ * Let a paste that a timer has just asked for finish: it no longer holds the
+ * thread, so it is over a few turns after the timer.
+ * @returns {Promise<void>}
+ */
+async function typed() {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => { setImmediate(resolve); });
+}
+
 describe('startup session-rule delivery (#595)', () => {
   let tmpDir;
   let projectsDir;
@@ -536,7 +548,7 @@ describe('startup session-rule delivery (#595)', () => {
       }
     });
 
-    it('records the deferred tmux-paste delivery only once the paste actually fires', (t) => {
+    it('records the deferred tmux-paste delivery only once the paste actually fires', async (t) => {
       // The paste channel runs on a background timer, long after launchSession
       // returns. Recording it at launch would assert delivery that has not
       // happened yet — so the ledger must stay empty until the timer runs.
@@ -575,6 +587,7 @@ describe('startup session-rule delivery (#595)', () => {
         );
 
         t.mock.timers.tick(60_000);
+        await typed();
 
         const rows = store.sessionRuleDeliveries.listForSession(result.session.id);
         assert.equal(rows.length, 1);
@@ -599,7 +612,7 @@ describe('startup session-rule delivery (#595)', () => {
       }
     });
 
-    it('a Claude launch whose boot watch saw the prompt pastes at once, and the row still reads unverified (#2128)', (t) => {
+    it('a Claude launch whose boot watch saw the prompt pastes at once, and the row still reads unverified (#2128)', async (t) => {
       // Seeing a prompt row is weaker than the settled at-rest marker that
       // `delivered` is reserved for, so the watch changes WHEN the paste goes
       // out and what the row says about it, never whether it claims delivery.
@@ -627,6 +640,7 @@ describe('startup session-rule delivery (#595)', () => {
         const result = sessions.launchSession(launched.name);
         assert.equal(result.error, null);
         t.mock.timers.tick(1);
+        await typed();
         elapsed = 1;
         assert.equal(pastedAt, 0, 'the fixed startup delay is not waited out a second time');
 
@@ -1038,7 +1052,7 @@ describe('startup session-rule delivery (#595)', () => {
       }
     });
 
-    it('records a failed paste with the reason instead of silently losing it', (t) => {
+    it('records a failed paste with the reason instead of silently losing it', async (t) => {
       const tmux = require('../lib/tmux');
       const enginesModule = require('../lib/engines');
       let created = false;
@@ -1067,6 +1081,7 @@ describe('startup session-rule delivery (#595)', () => {
       try {
         const result = sessions.launchSession(launched.name);
         t.mock.timers.tick(60_000);
+        await typed();
 
         const rows = store.sessionRuleDeliveries.listForSession(result.session.id);
         assert.equal(rows.length, 1);

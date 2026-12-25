@@ -136,12 +136,14 @@ describe('the gate state is wired into the boot notice, the settings bind state 
     for (const call of calls) assert.match(call, /_gateIngress(\)|,\s*\(\))/, call);
   });
 
-  it('lets only the request and upgrade gates weigh the fallback marker, each with its own socket (#1420)', () => {
+  it('lets only what judges a connection weigh the fallback marker, each with its own socket (#1420)', () => {
     // The marker is honoured per listener, read from the socket's server, so it
-    // belongs where a socket exists. Boot-time reads and the settings view keep
+    // belongs where a socket exists: the request gate, the upgrade gate, and the
+    // view-only rule, which runs ahead of both (#3836). Boot-time reads and the settings view keep
     // the enforcing state they would report without it.
     const withFallback = SERVER_SRC.match(/_gateIngress,\s*\(\) => _gateFallback\([^)]*\)\)/g) || [];
     assert.deepEqual(withFallback.map((c) => c.replace(/\s+/g, ' ')).sort(), [
+      '_gateIngress, () => _gateFallback(req.socket))',
       '_gateIngress, () => _gateFallback(req.socket))',
       '_gateIngress, () => _gateFallback(socket))'
     ]);

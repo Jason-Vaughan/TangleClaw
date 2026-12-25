@@ -157,6 +157,14 @@ would require one on every code change is recorded in full, as a proposal the Op
 on, under the same heading in `docs/release-process.md`; the text there is the one text, and this
 section only points at it.
 
+## A test never names a waiting fragment
+
+A release deletes every fragment, so a test that reads one by name fails on the release commit
+(#4116). `scripts/test-fragment-name-guard.js`, one of Stage 1's hygiene guards, refuses any file
+under `test/` that names a fragment waiting in `changelog.d/`. A test that has to prove its own entry
+looks it up by issue number: through `readFragments(root)` while it waits, and in `CHANGELOG.md`
+once it is released. An invented name in a temp directory is fine.
+
 ## What the module never touches
 
 `lib/changelog-fragments.js` has no write path. Compilation returns new text

@@ -10,6 +10,8 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+// #4066: the one source of truth for Claude's project-folder encoding; never hand-spelled here.
+const transcript = require('../lib/transcript');
 
 require('./_tmux-guard').installTmuxGuard();
 
@@ -462,6 +464,16 @@ describe('stored launch blockers are kept true when nothing reads them (#2451)',
       assert.deepEqual(sessions.reconcileDeferredFirstTurnsOnRestart(), { flagged: 0 });
       assert.equal(store.activity.query({ sessionId: session.id, eventType: 'launch.kickoff' }).length, 1, 'untouched -- not duplicated');
       assert.deepEqual(store.activity.query({ sessionId: session.id, eventType: sessions.FIRST_TURN_DROPPED_ON_RESTART_EVENT }), []);
+    });
+
+    it('a kickoff that gave up on a busy pane typed nothing, so its first turn is still reported as dropped (#4144)', () => {
+      const { session } = live({ carrier: 'rules', pasteOwed: false, kickoffOwed: true });
+      store.activity.log({
+        projectId: store.sessions.get(session.id).projectId, sessionId: session.id,
+        eventType: 'launch.kickoff', detail: { observed: 'pane-busy', reason: 'pane-writing', digestChanges: 118, watchedMs: 571000 }
+      });
+      assert.deepEqual(sessions.reconcileDeferredFirstTurnsOnRestart(), { flagged: 1 });
+      assert.equal(store.activity.query({ sessionId: session.id, eventType: sessions.FIRST_TURN_DROPPED_ON_RESTART_EVENT }).length, 1);
     });
 
     it('a kickoff genuinely sent, but the PASTE is still owed and unresolved: still flagged, for the paste -- the kickoff receipt is not touched', () => {
@@ -1383,6 +1395,15 @@ describe('private temp root in the pane environment (#1904)', () => {
     assert.equal(operator.CLAUDE_CODE_TMPDIR, '/operator/choice', 'a profile that names the variable keeps it');
   });
 
+  it('gives the pane this install\'s base directory, which a profile can still replace (#4010)', () => {
+    const { baseDir } = require('../lib/tangleclaw-home');
+    const env = sessions._paneEnvironment(project, { launch: { env: {} } }, 'launch-1', null);
+    assert.equal(env.TANGLECLAW_HOME, baseDir());
+
+    const operator = sessions._paneEnvironment(project, { launch: { env: { TANGLECLAW_HOME: '/operator/choice' } } }, 'launch-1', null);
+    assert.equal(operator.TANGLECLAW_HOME, '/operator/choice');
+  });
+
   it('adds nothing when no root applies', () => {
     const env = sessions._paneEnvironment(project, { launch: { env: {} } }, 'launch-1', null);
     assert.equal(env.CLAUDE_CODE_TMPDIR, undefined);
@@ -1544,7 +1565,7 @@ describe('#3216 R5: snapshotExistingSessionIdsAsync matches the sync version exa
 
   it('colliding: the project\'s own encoded directory also holds a DIFFERENT project\'s session (a different cwd) — only the real match is included, by either version', async () => {
     const projectPath = '/Users/jasonvaughan/colliding-project';
-    const dir = path.join(claudeHome, 'projects', projectPath.replace(/[/.]/g, '-'));
+    const dir = path.join(claudeHome, 'projects', transcript._encodeDir(projectPath));
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'session-mine.jsonl'), `${JSON.stringify({ cwd: projectPath })}\n`);
     fs.writeFileSync(path.join(dir, 'session-other.jsonl'), `${JSON.stringify({ cwd: '/Users/jasonvaughan/a-different-real-path' })}\n`);
@@ -1556,7 +1577,7 @@ describe('#3216 R5: snapshotExistingSessionIdsAsync matches the sync version exa
 
   it('alternate/split: this project\'s own real history is split between its expected encoded directory and a totally differently-named one (e.g. an older Claude Code encoding scheme) — BOTH ids are found, by either version', async () => {
     const projectPath = '/Users/jasonvaughan/split-history-project';
-    const expectedDir = path.join(claudeHome, 'projects', projectPath.replace(/[/.]/g, '-'));
+    const expectedDir = path.join(claudeHome, 'projects', transcript._encodeDir(projectPath));
     fs.mkdirSync(expectedDir, { recursive: true });
     fs.writeFileSync(path.join(expectedDir, 'session-A.jsonl'), `${JSON.stringify({ cwd: projectPath })}\n`);
     const altDir = path.join(claudeHome, 'projects', 'totally-unrelated-old-encoding');

@@ -14,9 +14,11 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 /**
- * @returns {object} The sandbox, carrying every `tc*` global api-helper exports.
+ * @param {{loops?: boolean}} [opts] - `loops` also runs `medusa-loops-ui.js`
+ *   after it, in the same sandbox, as a page that links both does.
+ * @returns {object} The sandbox, carrying every `tc*` global they export.
  */
-module.exports = function loadApiHelperGlobals() {
+module.exports = function loadApiHelperGlobals({ loops = false } = {}) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
   // `vm.createContext` gives an isolated global with no timers of its own —
   // Node's real `setTimeout`/`clearTimeout` are not inherited automatically.
@@ -29,5 +31,6 @@ module.exports = function loadApiHelperGlobals() {
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(src, sandbox);
+  if (loops) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'medusa-loops-ui.js'), 'utf8'), sandbox);
   return sandbox;
 };

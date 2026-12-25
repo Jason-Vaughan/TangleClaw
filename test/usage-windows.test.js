@@ -238,6 +238,58 @@ describe('lib/usage-windows — parseClaudeTranscripts', () => {
     const records = uw.parseClaudeTranscripts('/nonexistent/path/for/this/test');
     assert.deepEqual(records, []);
   });
+
+  it('skips a synthetic assistant line (model "<synthetic>", Claude Code\'s own authoring) while the real turns around it still count (#4074)', () => {
+    withTmpDir((dir) => {
+      const projectDir = path.join(dir, 'some-project-slug');
+      fs.mkdirSync(projectDir);
+      // The synthetic line as Claude Code writes it (verified against this
+      // machine's own transcripts): type assistant, a timestamp, a text
+      // content block, an all-zero usage block -- everything the parser
+      // would otherwise accept as a turn.
+      const synthetic = JSON.stringify({
+        type: 'assistant',
+        timestamp: '2026-10-28T12:00:02.000Z',
+        message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'API Error: Request timed out.' }], usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+      });
+      const lines = [
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: '2026-10-28T12:00:01.000Z',
+          message: { model: 'claude-sonnet-5', usage: { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+        }),
+        synthetic,
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: '2026-10-28T12:00:03.000Z',
+          message: { model: 'claude-opus-5', usage: { input_tokens: 1, output_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+        })
+      ];
+      fs.writeFileSync(path.join(projectDir, 'abc.jsonl'), lines.join('\n') + '\n');
+      const records = uw.parseClaudeTranscripts(dir);
+      assert.deepEqual(records.map((r) => r.model), ['claude-sonnet-5', 'claude-opus-5'], 'the synthetic line is not a record; the real turns on either side are');
+      assert.equal(records.some((r) => r.model === '<synthetic>'), false);
+      assert.equal(records[0].inputTokens + records[1].inputTokens, 11, 'the real turns\' tokens are untouched');
+    });
+  });
+
+  it('never lists "<synthetic>" as a Claude model in the composed windows (#4074)', () => {
+    withTmpDir((dir) => {
+      const projectDir = path.join(dir, 'claude', 'p');
+      fs.mkdirSync(projectDir, { recursive: true });
+      const nowMs = uw.pacificWallClockToUtcMs(2026, 10, 28, 12, 0);
+      fs.writeFileSync(path.join(projectDir, 'a.jsonl'), [
+        JSON.stringify({ type: 'assistant', timestamp: new Date(nowMs - 60000).toISOString(), message: { model: 'claude-sonnet-5', usage: { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } }),
+        JSON.stringify({ type: 'assistant', timestamp: new Date(nowMs - 30000).toISOString(), message: { model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } })
+      ].join('\n') + '\n');
+      const result = uw.getUsageWindows({
+        claudeProjectsDir: projectDir, codexSessionsDir: path.join(dir, 'no-codex-here'), antigravityBrainDir: path.join(dir, 'no-antigravity-here'),
+        nowMs, sprintStartMs: null
+      });
+      assert.deepEqual(Object.keys(result.byProviderModel.claude), ['claude-sonnet-5']);
+      assert.equal(result.byProviderModel.claude['claude-sonnet-5'].fiveHour.totalTokens, 30);
+    });
+  });
 });
 
 describe('lib/usage-windows — parseCodexSessions', () => {
@@ -2373,7 +2425,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
 
   describe('refreshUsageProbe — grok (disposable utility-session prober, #3381)', () => {
     /**
-     * Same shape as the codex `fakeTmux` above, plus `sendKeys` (grok's
+     * Same shape as the codex `fakeTmux` above, plus `sendKeysAsync` (grok's
      * probe sends `/usage` as text, not a raw key) and `createdCommand`
      * recorded directly so a test can assert the launch flags without
      * reaching into `calls.created.options`.
@@ -2389,7 +2441,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
         createSession: (name, options) => { calls.created = { name, options }; },
         killSession: (name) => { calls.killed.push(name); },
         sendRawKey: (name, key) => { calls.rawKeys.push(key); },
-        sendKeys: (name, text) => { calls.sentKeys.push(text); },
+        sendKeysAsync: async (name, text) => { calls.sentKeys.push(text); },
         readPaneAsync: () => {
           const lines = paneSequence[Math.min(reads, paneSequence.length - 1)].split('\n');
           reads += 1;
@@ -2573,7 +2625,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
         createSession: () => {},
         killSession: () => {},
         sendRawKey: () => {},
-        sendKeys: () => {},
+        sendKeysAsync: async () => {},
         // Grok and Codex each run their own disposable utility session
         // (#3373/#3381) and share this one mock — keyed by session name so
         // both get a pane shaped for their own parser.

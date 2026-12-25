@@ -281,3 +281,21 @@ describe('TangleLens presenter question block (#4042)', () => {
     assert.equal(wide[`${QA} > [data-qa-status]`]['min-height'], `${line}em`);
   });
 });
+
+describe('TangleLens picked metric row (#3893)', () => {
+  const PICKED = 'button.tanglelens-bar[aria-pressed="true"] .tanglelens-bar-label, button.tanglelens-node[aria-pressed="true"] .tanglelens-bar-label';
+  const TICK = PICKED.split(', ').map((selector) => `${selector}::before`).join(', ');
+
+  it('has the colour of a chosen thumbnail and a tick, which also shows without colours', () => {
+    assert.equal(wide[PICKED].color, wide[`.tanglelens-thumb.is-active, ${QA} [aria-pressed="true"]`].color);
+    assert.match(wide[TICK].content, /^"\u2713\\00a0"/);
+    assert.match(wide[TICK].content, /\/ ""$/, 'a screen reader says pressed, not the tick as well');
+    assert.match(CSS, /::before \{\s*content: "\u2713\\00a0";\s*content: /, 'a browser that does not know the silent form still shows the tick');
+  });
+
+  it('leaves the outline to focus and to the spotlight', () => {
+    const rules = Object.entries(wide).filter(([selector]) => selector.includes('[aria-pressed="true"] .tanglelens-bar-label'));
+    assert.equal(rules.length, 2);
+    for (const [selector, rule] of rules) assert.deepEqual(Object.keys(rule).filter((name) => /outline|shadow|background/.test(name)), [], selector);
+  });
+});

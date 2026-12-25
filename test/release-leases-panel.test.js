@@ -220,6 +220,50 @@ describe('Release Leases panel (#4036) — wording, dropdowns, feedback, refresh
     assert.equal(ui.mintVersions.value, 'v6.8.23, v6.8.24');
   });
 
+  it('a refresh that brings the same seat list leaves the dropdown DOM untouched; a changed list rebuilds it once (#4151)', async () => {
+    const { panel, ui, state } = loadPanel();
+    panel.setOpen(true);
+    await settle(); await settle();
+    // The double has no removeChild (clearChildren truncates childNodes), so a
+    // rebuild shows as appends plus new node identities; a no-op as neither.
+    const watch = (select) => {
+      const counts = { append: 0 };
+      const append = select.appendChild.bind(select);
+      select.appendChild = (child) => { counts.append += 1; return append(child); };
+      return counts;
+    };
+    const nodesOf = (select) => select.childNodes.slice();
+    const approverBefore = nodesOf(ui.mintApprover);
+    const seatBefore = nodesOf(ui.roleSeat);
+    assert.ok(approverBefore.length > 1 && seatBefore.length > 1, 'both dropdowns were populated by the first paint');
+    const approverWrites = watch(ui.mintApprover);
+    const seatWrites = watch(ui.roleSeat);
+    ui.mintApprover.value = '2';
+    // The 30 s poll: same answers, same list.
+    await panel.refresh();
+    await panel.refresh();
+    assert.deepEqual(approverWrites, { append: 0 }, 'an unchanged approver list is not rebuilt');
+    assert.deepEqual(seatWrites, { append: 0 }, 'an unchanged seat list is not rebuilt');
+    assert.ok(nodesOf(ui.mintApprover).every((n, i) => n === approverBefore[i]), 'the very same option nodes are still there');
+    assert.ok(nodesOf(ui.roleSeat).every((n, i) => n === seatBefore[i]));
+    assert.equal(ui.mintApprover.value, '2', 'and the selection stands');
+    // A seat joins: the list differs, so the options are rebuilt, once per dropdown.
+    state.seats.push({ id: 7, name: 'TC-Lane-B', engine: 'codex' });
+    panel._paint();
+    assert.ok(approverWrites.append > 0, 'a changed list is rebuilt');
+    assert.ok(nodesOf(ui.mintApprover).every((n) => !approverBefore.includes(n)), 'with fresh option nodes');
+    assert.ok(optionsOf(ui.mintApprover).some((o) => o.value === '7' && o.label.startsWith('TC-Lane-B')), 'with the new seat offered');
+    assert.equal(ui.mintApprover.value, '2', 'the selection survives the rebuild');
+    const afterRebuild = { ...approverWrites };
+    panel._paint();
+    assert.deepEqual(approverWrites, afterRebuild, 'and the next paint of the same list is again a no-op');
+    // A changed label (a seat gains a role) is a change too, even with the same values.
+    state.coordinatorRoles.push({ projectId: 7, role: 'architect', status: 'active' });
+    panel._paint();
+    assert.ok(approverWrites.append > afterRebuild.append, 'a label or eligibility change rebuilds');
+    assert.ok(optionsOf(ui.mintApprover).some((o) => o.value === '7' && o.disabled), 'and the new Architect is greyed');
+  });
+
   it('granting a role: the seat id from the dropdown is sent, the button says it is working and the form is disabled until the answer, then a toast, an inline confirmation, a cleared form and a re-read', async () => {
     const { panel, ui, server, toasts, state, click } = loadPanel();
     panel.setOpen(true);

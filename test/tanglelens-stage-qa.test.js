@@ -527,6 +527,75 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
   });
 });
 
+describe('TangleLens presenter shows which metric is picked (#3893)', () => {
+  const G = loadStage();
+  /** @returns {object[]} The chart's rows, top to bottom, buttons or not. */
+  const rowsOf = (root) => root.querySelector('.tanglelens-chart').childNodes.filter((row) => row.getAttribute('data-key') !== null);
+  /** @returns {Array<string|null>} Each row's `aria-pressed`. */
+  const pressed = (root) => rowsOf(root).map((row) => row.getAttribute('aria-pressed'));
+  const click = (root, sel, index) => root.querySelectorAll(sel)[index || 0].dispatch('click');
+
+  for (const [kind, scene, sel] of [['bar', 0, '.tanglelens-bar'], ['node', 1, '.tanglelens-node']]) {
+    it(`marks one ${kind} at a time, at once, and keeps the focus on it`, () => {
+      const { doc, stage } = mount(G, 'presenter');
+      const root = stage.root;
+      for (let i = 0; i < scene; i += 1) click(root, '.tanglelens-next');
+      const rows = root.querySelectorAll(sel);
+      const off = rows.map(() => 'false');
+      const only = (index) => off.map((value, i) => (i === index ? 'true' : value));
+      assert.ok(rows.length > 1);
+      assert.deepEqual(pressed(root), off, 'nothing is picked at first');
+      rows[1].focus();
+      rows[1].dispatch('click');
+      assert.deepEqual(pressed(root), only(1));
+      assert.ok(root.querySelectorAll(sel)[1] === rows[1] && doc.activeElement === rows[1], 'the row is not drawn again');
+      assert.equal(root.querySelector('.is-spotlight'), null, 'a pick alone lights nothing');
+      rows[0].dispatch('click');
+      assert.deepEqual(pressed(root), only(0));
+      rows[0].dispatch('click');
+      assert.deepEqual(pressed(root), only(0), 'picking it again keeps it');
+      click(root, '.tanglelens-spotlight');
+      assert.deepEqual(pressed(root), only(0), 'the mark is still there once the row is lit');
+      click(root, '.tanglelens-reset');
+      assert.deepEqual(pressed(root), off);
+      stage.destroy();
+    });
+  }
+
+  it('never marks a row in the audience window', () => {
+    const hub = channelHub();
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory }).stage;
+    const audience = mount(G, 'audience', { channelFactory: hub.factory }).stage;
+    click(presenter.root, '.tanglelens-bar', 1);
+    click(presenter.root, '.tanglelens-spotlight');
+    assert.ok(audience.root.querySelector('.is-spotlight'), 'the audience follows');
+    assert.ok(rowsOf(audience.root).length > 1);
+    assert.ok(pressed(audience.root).every((value) => value === null));
+    assert.equal(JSON.stringify(presenter.getState().spotlight).includes('pressed'), false);
+    presenter.destroy();
+    audience.destroy();
+  });
+
+  it('does not take a pick along to another scene that has a metric of the same name', () => {
+    const { stage } = mount(G, 'presenter');
+    const root = stage.root;
+    click(root, '.tanglelens-preset');
+    const deck = G.tcTangleLensMeetupPreset();
+    const itemsOf = (scene) => scene.chart.nodes || scene.chart.series;
+    const having = deck.map((scene, i) => i).filter((i) => itemsOf(deck[i]).some((item) => item.key === 'review'));
+    assert.equal(having.length, 2, 'the deck has the name twice');
+    const [from, to] = having;
+    click(root, '.tanglelens-thumb', from);
+    rowsOf(root).find((row) => row.getAttribute('data-key') === 'review').dispatch('click');
+    assert.ok(pressed(root).includes('true'));
+    click(root, '.tanglelens-thumb', to);
+    assert.equal(pressed(root).includes('true'), false, 'nothing is picked on the new chart');
+    click(root, '.tanglelens-spotlight');
+    assert.equal(root.querySelector('.is-spotlight').getAttribute('data-key'), String(itemsOf(deck[to])[0].key), 'so Spotlight lights the first metric');
+    stage.destroy();
+  });
+});
+
 describe('TangleLens relay polling keeps the presenter pick (#3863)', () => {
   const G = loadStage();
   const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -576,6 +645,7 @@ describe('TangleLens relay polling keeps the presenter pick (#3863)', () => {
     // Compare nodes as booleans: a failed assert.equal would print the whole linked tree.
     assert.ok(p.rows().every((row, i) => row === before[i]), 'the same row nodes are still mounted');
     assert.ok(p.doc.activeElement === last, 'focus stays on the picked row');
+    assert.equal(last.getAttribute('aria-pressed'), 'true');
     assert.equal(p.stage.getState().revision, 3);
     assert.equal(p.spotlit(), last.getAttribute('data-key'));
     p.stage.destroy();
@@ -588,6 +658,7 @@ describe('TangleLens relay polling keeps the presenter pick (#3863)', () => {
     p.relay.state = p.relay.at(0, 4);
     await p.poll();
     assert.ok(p.rows()[p.rows().length - 1] !== last, 'a new clock redraws the chart');
+    assert.equal(p.rows()[p.rows().length - 1].getAttribute('aria-pressed'), 'true', 'and the mark with it');
     assert.equal(p.spotlit(), last.getAttribute('data-key'));
     p.stage.destroy();
   });
@@ -608,6 +679,7 @@ describe('TangleLens relay polling keeps the presenter pick (#3863)', () => {
       p.relay.state = p.relay.at(0, 5, { scenes: scenes });
       await p.poll();
       assert.equal(p.rows()[nodes.length - 1].getAttribute('data-key'), String(key), why);
+      assert.ok(p.rows().every((row) => row.getAttribute('aria-pressed') === 'false'), why + ': no row is marked');
       assert.equal(p.spotlit(), String(nodes[0].key), why + ': Spotlight falls back to the first metric');
       p.stage.destroy();
     }

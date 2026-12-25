@@ -255,6 +255,50 @@ same time, and returns. Each answer is judged when it arrives:
 - **Judging an answer asks tmux nothing**, so a wedged tmux server cannot hold
   the server through it.
 
+**Typing does not hold the server either (#4129).** A nudge is a dozen or more
+tmux commands and a pause of half a second between the pasted line and its
+Enter. The commands run in the background and the pause is a timer, so the
+server answers requests while any number of sessions are being woken. What the
+held server used to guarantee is asked for instead:
+
+- **What may be typed is decided again** on a fresh reading of the pane, right
+  before the first keystroke and right before the paste. A HOLD, a wrap, a
+  startup dialog or the end of the session in between refuses the line. Both
+  looks judge a pane at the same depth, so output that has scrolled away
+  cannot refuse at the second look what the first one allowed (#4168).
+- **One such line per pane.** A second one is refused, and nothing of it is
+  typed. Text somebody asked for, such as from the command bar, waits for the
+  line under way and follows it. A single key that TangleClaw sends itself goes
+  first: a line not yet pasted is given up and tried again later, and one
+  already pasted gets its Enter before the key.
+- **A session being typed into is not looked at**, and its verdict is recorded
+  when the outcome is known. Requested looks take turns, one per session, with
+  the server free to answer in between.
+- **A server that stops** sends the Enter a pasted line still waits for.
+
+The check whether a line was taken reads the pane in the background too. Only
+the recovery of a lost Enter still holds the server, for a few tmux commands.
+
+**Nor does anything else TangleClaw types (#4139):** the command bar, the
+Project Master's and the Advisor's, a launch's paste and kickoff, the unready,
+workload, pause and recovery nudges, the wrap's prompts and its hand-back, and
+the `/clear` and `/model` of a rotation or a reconciliation. The guards above
+hold for them, and two more:
+
+- **Text that was asked for goes in, in the order it was asked for.** It waits
+  for its turn in the pane, and starts over when a key takes the pane before its
+  paste, still ahead of what was asked for after it. A key from the command bar waits the same way. A nudge does not wait:
+  its monitor looks at the pane again later.
+- **What the sender decided is asked again** together with the rest. A session
+  that has begun to read gets no kickoff, one that has attested or reported gets
+  no nudge, a lane that took up work is not cleared, and text for a session that
+  has ended is not typed into the next one in the same pane.
+
+A server that stops types nothing that still waits, and gives whoever sent the
+last line up to 5 seconds to record it. What still holds the server for a tmux
+command or two is a single key, and the look a kickoff or a nudge takes at a
+pane before it decides to type.
+
 **Something happening asks for a look (#2086).** The monitor does not wait
 for its timer when one of these is recorded for a session: mail arrives, its
 listener returns to `listening`, its project's wrap finishes, or its
@@ -296,9 +340,10 @@ and it passes every gate a nudge passes.
   or been replaced is dropped.
 - **Answers from before announcing worked are not announced (#4033).** v6.8.20
   to v6.8.22 withheld every answer. The first start of a later version records
-  its time in `decision_resume_floor`, once per database, drops the answers
-  still waiting and names them in the log. If a session still needs one of
-  them, tell it yourself.
+  its time in `decision_resume_floor`, once per database, and announces no
+  answer given before it. The log names only those the monitor had already
+  seen. An answer given after its last look before that start is dropped
+  without a log line. If a session still needs one of them, tell it yourself.
 
 ## What a held wake means
 
