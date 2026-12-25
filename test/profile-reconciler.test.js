@@ -35,10 +35,10 @@ beforeEach(() => {
   reconciler._resetForTests();
 });
 
-/** A fake tmux seam for CONTROL sends only — `sendKeys` records every call. Observation no longer goes through tmux at all (round 5). */
+/** A fake tmux seam for CONTROL sends only — `sendKeysAsync` records every call. Observation no longer goes through tmux at all (round 5). */
 function fakeTmux() {
   const sent = [];
-  return { sent, tmux: { sendKeys(session, text) { sent.push({ session, text }); } } };
+  return { sent, tmux: { sendKeysAsync(session, text) { sent.push({ session, text }); } } };
 }
 
 /**
@@ -252,6 +252,24 @@ describe('reconcile: clear requires a fresh safe-to-clear checkpoint', () => {
     });
     assert.equal(sent2.some((s) => s.text === '/clear'), false, 'the consumed checkpoint must not authorize a second /clear');
   });
+
+  it('one checkpoint clears once when a second reconciliation comes while the /clear is typed, and is given back when it was not (#4139)', async () => {
+    const reconcile = (sendKeysAsync) => reconciler.reconcile('r1', 'session-r1', {
+      tmux: { sendKeysAsync }, currentGeneration: 'g1', readTrustedActiveProfile: fakeObserved({ engine: 'claude', model: 'claude-opus-4-8' })
+    });
+    reconciler.setDesiredProfile('r1', { engine: 'claude', model: 'claude-opus-5-5' });
+    reconciler.recordCheckpoint('r1', { safeToClear: true, generation: 'g1' });
+    await reconcile(async () => { throw new Error('no such pane'); });
+    assert.equal(reconciler.getCheckpoint('r1').generation, 'g1', 'nothing was cleared, so it still holds');
+
+    const clears = [];
+    const slow = async (_session, text) => {
+      if (text === '/clear') clears.push(text);
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+    };
+    await Promise.all([reconcile(slow), reconcile(slow)]);
+    assert.deepEqual([clears, reconciler.getCheckpoint('r1')], [['/clear'], null]);
+  });
 });
 
 describe('reconcile: deps.requireClear (PRR-A Round 4 on PR #2762, #2598)', () => {
@@ -287,7 +305,7 @@ describe('reconcile: deps.requireClear (PRR-A Round 4 on PR #2762, #2598)', () =
   it('refuses immediately when requireClear is set and the clear adapter call itself throws', async () => {
     reconciler.setDesiredProfile('r1', { engine: 'claude', model: 'claude-opus-5-5' });
     reconciler.recordCheckpoint('r1', { safeToClear: true, generation: 'g1' });
-    const tmux = { sendKeys: () => { throw new Error('tmux session gone'); } };
+    const tmux = { sendKeysAsync: async () => { throw new Error('tmux session gone'); } };
     const result = await reconciler.reconcile('r1', 'session-r1', {
       tmux, currentGeneration: 'g1', requireClear: true,
       readTrustedActiveProfile: fakeObserved({ engine: 'claude', model: 'claude-opus-5-5' })
@@ -334,7 +352,7 @@ describe('reconcile: deps.postControlPollAttempts / deps.postControlPollMs (PRR-
     reconciler.recordCheckpoint('r1', { safeToClear: true, generation: 'g1' });
     const { tmux, sent } = fakeTmux();
     const sleepCalls = [];
-    // Simulates `tmux.sendKeys` returning before the CLI flushed its
+    // Simulates `tmux.sendKeysAsync` returning before the CLI flushed its
     // record: the FIRST post-control poll attempt still sees the old
     // model, and only the SECOND one sees the switch actually land.
     const result = await reconciler.reconcile('r1', 'session-r1', {
@@ -495,7 +513,7 @@ describe('reconcile: fail closed on an unverified or mismatched result', () => {
     reconciler.setDesiredProfile('r1', { engine: 'claude', model: 'claude-opus-5-5' });
     reconciler.recordCheckpoint('r1', { safeToClear: true, generation: 'g1' });
     const tmux = {
-      sendKeys(session, text) {
+      sendKeysAsync(session, text) {
         if (text.startsWith('/model')) throw new Error('pane is not accepting input');
       }
     };
@@ -964,7 +982,7 @@ describe('reconcile with only raw pane-text observation stays held (PRR-A round 
     // nothing in production ever falls back to parsing the pane again.
     reconciler.setDesiredProfile('r1', { engine: 'claude', model: 'desired-model' });
     const tmux = {
-      sendKeys() {},
+      sendKeysAsync() {},
       capturePane() { return { lines: ['────', 'Model: desired-model', '>'] }; }
     };
     const result = await reconciler.reconcile('r1', 'session-r1', { tmux, claudeHome: path.join(os.tmpdir(), 'tc-nonexistent-claude-home') });
@@ -1514,6 +1532,46 @@ describe('_readClaudeActiveModel', () => {
       assert.equal(result, null);
     });
   });
+
+  describe('a message Claude Code wrote itself (#4056)', () => {
+    const startedAtMs = startedAtMsAgo(10000);
+    const at = (ms, row) => ({ cwd: '/project', timestamp: new Date(startedAtMs + ms).toISOString(), ...row });
+    const answer = (ms, model) => at(ms, { type: 'assistant', message: { model, stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] } });
+    /** What Claude Code v2.1.283 records in place of an answer when a request fails. */
+    const failed = (ms) => at(ms, {
+      type: 'assistant', isApiErrorMessage: true, error: 'server_error',
+      message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'API Error' }] }
+    });
+    const activeModel = (rows) => {
+      writeTranscript('-project/session.jsonl', rows);
+      return reconciler._readClaudeActiveModel({ claudeHome: tmpHome, projectPath: '/project', startedAtMs });
+    };
+
+    it('leaves the model before it in effect, however many there are', () => {
+      assert.deepEqual(activeModel([answer(200, 'claude-opus-5-6'), failed(300), failed(400)]), { engine: 'claude', model: 'claude-opus-5-6' });
+    });
+
+    it('leaves an accepted /model switch in effect too', () => {
+      assert.deepEqual(activeModel([
+        answer(200, 'claude-opus-5-6'),
+        at(300, { type: 'user', uuid: 'ask', message: { content: '<command-name>/model</command-name>\n<command-args>claude-sonnet-5-6</command-args>' } }),
+        at(301, { type: 'user', uuid: 'told', parentUuid: 'ask', message: { content: '<local-command-stdout>Set model to `Sonnet 5.6`</local-command-stdout>' } }),
+        failed(400)
+      ]), { engine: 'claude', model: 'claude-sonnet-5-6' });
+    });
+
+    it('makes the check after a launch wait, not type /model, while no answer has named a model', async () => {
+      const { sent, tmux: fake } = fakeTmux();
+      reconciler.setDesiredProfile('r1', { engine: 'claude', model: 'claude-opus-5-6' });
+      const check = () => reconciler.reconcile('r1', 's', { tmux: fake, claudeHome: tmpHome, projectPath: '/project', startedAtMs, onlyMutateOnMismatch: true });
+
+      assert.equal(activeModel([failed(200)]), null, 'not known yet');
+      assert.equal((await check()).unobserved, true);
+      activeModel([failed(200), answer(300, 'claude-opus-5-6'), failed(400)]);
+      assert.equal((await check()).state, 'verified');
+      assert.deepEqual(sent, [], 'nothing was typed into the session');
+    });
+  });
 });
 
 describe('_observeViaTrustedSource', () => {
@@ -1574,7 +1632,7 @@ describe('sessions._verifyModelAfterLaunch — production wiring converges a ses
 
   it('converges a mismatch by sending the real explicit /model control and re-observing', async () => {
     const sent = [];
-    const tmux = { sendKeys(session, text) { sent.push(text); } };
+    const tmux = { sendKeysAsync(session, text) { sent.push(text); } };
     const readTrustedActiveProfile = fakeObserved([
       { engine: 'claude', model: 'claude-opus-4-8' },
       { engine: 'claude', model: 'claude-opus-5-5' }
@@ -1936,7 +1994,7 @@ describe('sessions._verifyModelAfterLaunch — PRR-A round 7 regressions on PR #
 /*
  * PRR-A round 6 on PR #2757: `_scheduleModelReconciliation`'s bounded
  * observation retry. A `null`/unobserved first check must hold quietly (no
- * mutating `tmux.sendKeys` call, exactly the gap BLOCKING 2 closes) and, if
+ * mutating `tmux.sendKeysAsync` call, exactly the gap BLOCKING 2 closes) and, if
  * the structured record appears before the retry budget runs out, converge
  * to `verified` and release `_modelAdmissionBlock` — proven here with real
  * `delayMs`/`maxAttempts` so the test runs deterministically without the
@@ -2252,10 +2310,10 @@ describe('model admission (lib/sessions.js, PRR-A finding 1 round 2)', () => {
     it('PRR-A finding 1, round 3: startupReadiness and injectCommand both hold on that same in-memory-pending-despite-a-throwing-store case', async () => {
       const realQuery = store.activity.query;
       const realHasSession = tmux.hasSession;
-      const realSendKeys = tmux.sendKeys;
+      const realSendKeys = tmux.sendKeysAsync;
       store.activity.query = () => { throw new Error('store is unavailable'); };
       tmux.hasSession = () => true;
-      tmux.sendKeys = () => {};
+      tmux.sendKeysAsync = () => {};
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-admission-'));
       try {
         store._setBasePath(path.join(tmpDir, 'tangleclaw'));
@@ -2277,7 +2335,7 @@ describe('model admission (lib/sessions.js, PRR-A finding 1 round 2)', () => {
       } finally {
         store.activity.query = realQuery;
         tmux.hasSession = realHasSession;
-        tmux.sendKeys = realSendKeys;
+        tmux.sendKeysAsync = realSendKeys;
         store.close();
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }

@@ -461,6 +461,51 @@ describe('the periodic medusa_deliveries sweep runs independent of record() (#27
     assert.deepEqual(pruned, []);
   });
 
+  it('trims the rows of no session once per sweep, not once per project (#4130)', () => {
+    // That trim reads the whole ledger. Repeated for each of 144 projects it
+    // held the server's thread for over a second after every restart.
+    const store = require('../lib/store');
+    const quiet = { channel: 'none', outcome: 'skipped', skipReason: 'x' };
+    const ended = ['a', 'b', 'c'].map((name) => {
+      const project = store.projects.create({ name: `sweep-once-${name}`, path: `/tmp/sweep-once-${name}`, engine: 'claude' });
+      const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: `fake-sweep-once-${name}` });
+      for (let i = 0; i < 3; i++) store.medusaDeliveries.record({ ...quiet, sessionId: session.id, messageKey: `${name}${i}` });
+      store.sessions.kill(session.id, 'test: sweep once');
+      return { project, session };
+    });
+    for (let i = 0; i < 4; i++) store.medusaDeliveries.record({ ...quiet, sessionId: `orphan-sweep-${i}`, messageKey: `o${i}` });
+    const { pruneMedusaDeliveries, pruneUnattachedMedusaDeliveries } = saved;
+    installDormantWorld({ listProjects: () => ended.map(({ project }) => project), pruneMedusaDeliveries });
+    wake._internal.pruneUnattachedMedusaDeliveries = pruneUnattachedMedusaDeliveries;
+
+    const db = store.getDb();
+    const { prepare } = db;
+    let trims = 0;
+    db.prepare = function (sql) {
+      if (/^\s*DELETE FROM medusa_deliveries/.test(sql) && /NOT EXISTS/.test(sql)) trims += 1;
+      return prepare.call(this, sql);
+    };
+    store.medusaDeliveries._setRetention({ endedSessionRows: 1, unattachedEndedRows: 2 });
+    try {
+      wake._internal.tick();
+    } finally {
+      delete db.prepare;
+      store.medusaDeliveries._setRetention({ endedSessionRows: 10, unattachedEndedRows: 200 });
+    }
+    assert.equal(trims, 1, 'three projects, one trim of the whole ledger');
+    for (const { session } of ended) assert.equal(store.medusaDeliveries.listForSession(session.id).length, 1, 'every project is still swept');
+    const left = [0, 1, 2, 3].filter((i) => store.medusaDeliveries.listForSession(`orphan-sweep-${i}`).length > 0);
+    assert.deepEqual(left, [2, 3], 'and the rows of no session are still capped, oldest first');
+  });
+
+  it('a failing trim or project costs neither the other nor the tick (#4130)', () => {
+    let trims = 0;
+    installDormantWorld({ pruneMedusaDeliveries: () => { throw new Error('db busy'); } });
+    wake._internal.pruneUnattachedMedusaDeliveries = () => { trims += 1; throw new Error('db busy'); };
+    assert.doesNotThrow(() => wake._internal.tick());
+    assert.equal(trims, 1, 'the trim runs although every project failed');
+  });
+
   it('still runs the ordinary per-session scan on the same tick (not a replacement for it)', () => {
     const sessions = [{ id: 1, projectId: 10, sessionMode: 'webui', tmuxSession: null, engineId: 'claude' }];
     const { pruned } = installDormantWorld({ listProjects: () => [{ id: 10 }], listLiveAll: () => sessions });

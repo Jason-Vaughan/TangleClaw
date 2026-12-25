@@ -21,8 +21,8 @@ TangleClaw uses a layered configuration system: global config for system-wide se
 Everything in the table above that begins `~/.tangleclaw/` hangs off one base
 directory, derived in one place (`lib/tangleclaw-home.js`). Set `TANGLECLAW_HOME`
 to move all of it at once — the database, `config.json`, engine and orchestration
-profiles, logs, the PID file, master state, the git template, and the ttyd attach
-script:
+profiles, logs, the PID file, master state, the git template, the ttyd attach
+script, memory backups, and the workspaces a wrap falls back to:
 
 ```bash
 TANGLECLAW_HOME=/tmp/tc-rehearsal node server.js
@@ -33,8 +33,15 @@ value above the database is at `/tmp/tc-rehearsal/tangleclaw.db`, with no
 `.tangleclaw` segment appended. A blank value is ignored rather than treated as
 the current directory. Unset, the base directory is `~/.tangleclaw`.
 
-**What it does not move.** The variable is read by the Node process and by
-nothing else, so two families stay put:
+**Sessions follow the server that started them (#4010).** Every project session,
+the Project Master and the advisor are given the variable, so `tc` in the session
+uses the same base directory as the server. It is empty when the server has no
+override. An engine profile's `launch.env` can still replace it. TangleClaw's own
+test suite, run in a session that has the variable set, uses that base directory
+too, instead of a temporary one.
+
+**What it does not move.** The variable is read by TangleClaw's own Node
+processes and by nothing else, so two families stay put, and one cache does too:
 
 *The ingress, which is machine-global by construction* — the launchd jobs under
 `~/Library/LaunchAgents` (launchd reads a fixed per-user location, and the job
@@ -48,6 +55,11 @@ their stderr logs and Caddy's data directory. These are **state**, not ingress,
 and that is why they are called out separately: applying the variable to an
 installed service would put `tangleclaw.log` under the new base and
 `server.err.log` under the old one.
+
+*The ttyd build cache* — `~/.tangleclaw/cache/ttyd-build` is shared by every
+install on purpose. It holds only downloads that are checked against their pinned
+digest on every use, so a scratch install need not fetch them again. Use
+`scripts/build-ttyd.js --cache DIR` for another folder.
 
 **So use it for a scratch process, not for a second install.** Running
 `node server.js` or the test suite under an override is what it is for. Running
@@ -239,6 +251,9 @@ install and cutover says so. To return to the fix, unset the variable and follow
 ## Global Configuration (`config.json`)
 
 Auto-created on first run with defaults. Editable directly or via `PATCH /api/config`.
+A `PATCH` changes only the settings it names, and what follows from them, on the config as it is
+stored at that moment. When the stored settings it was decided on change while it is being checked,
+it saves nothing and answers 409 `CONFIG_CHANGED`: read the config again and repeat the request.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -821,7 +836,7 @@ Anything else is refused: `403 LAUNCH_BINDING_REQUIRED` when the request carries
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/projects` | GET | List projects (filterable). Shaped for the caller (#1739): the operator and the bound Project Master see every row whole, a bound project sees its own whole, and every other row is the public projection `{id, name, registered, archived, tags, engine: {id, name}, session: {active, status, startedAt}, restricted: true}`; `scan` then omits `dir` and `hint`. Each whole row carries `stranded` — `{total, unacknowledged, grandfathered, blocking, github}` — or `stranded: null` with `strandedError` when the records could not be read (#1541). `github` is the latest GitHub check's counts: `{state, lastOkAt, lastAttemptAt, reason, redCi, noPr, unchecked}` (#1542, #1543). Each project also carries `sessionHealth` (#1544): `null` when a session is active or the latest one did not end `killed` or `crashed`; otherwise `{scope: 'session', sessionId, status, endedAt, state, checkedAt, reason, newPaths, newPathCount, unpushed, snapshotComplete}`, where `state` is `left-work` (paths changed that were not changed at launch, or commits since launch on no remote-tracking ref), `clean`, `unknown` (with `reason`), or `checking` (read in the background; the next poll has it). `newPaths` holds at most five; `snapshotComplete: false` means the launch list was not captured or was truncated, so every changed path counts. A store that cannot be read gives `state: 'unknown'` with `status: null` |
+| `/api/projects` | GET | List projects (filterable). Shaped for the caller (#1739): the operator and the bound Project Master see every row whole, a bound project sees its own whole, and every other row is the public projection `{id, name, registered, archived, tags, engine: {id, name}, session: {active, status, startedAt}, restricted: true}`; `scan` then omits `dir` and `hint`. Each whole row carries `stranded` — `{total, unacknowledged, grandfathered, blocking, github}` — or `stranded: null` with `strandedError` when the records could not be read (#1541). `github` is the latest GitHub check's counts: `{state, lastOkAt, lastAttemptAt, reason, redCi, noPr, unchecked}` (#1542, #1543). Each project also carries `sessionHealth` (#1544): `null` when a session is active or the latest one did not end `killed` or `crashed`; otherwise `{scope: 'session', sessionId, status, endedAt, state, checkedAt, reason, newPaths, newPathCount, unpushed, snapshotComplete}`, where `state` is `left-work` (paths changed that were not changed at launch, or commits since launch on no remote-tracking ref), `clean`, `unknown` (with `reason`), or `checking` (read in the background; the next poll has it). `newPaths` holds at most five; `snapshotComplete: false` means the launch list was not captured or was truncated, so every changed path counts. A store that cannot be read gives `state: 'unknown'` with `status: null` Each engine's client payload (capabilities, launch modes, commands, install, config format) travels once per response in a top-level `engines` map keyed by engine id, and a whole row's `engine` keeps `id`, `name`, `available` and `pluginGoverned`; `tcHydrateProjectEngines` (public/api-helper.js) folds the map back into each row in the browser (#4075). |
 | `/api/projects/:name` | GET | Single project detail, shaped for the caller like the list (#1739) |
 | `/api/projects` | POST | Create project. Operator-only (#1752) |
 | `/api/projects/attach` | POST | Attach existing directory as project. Operator-only (#1752) |

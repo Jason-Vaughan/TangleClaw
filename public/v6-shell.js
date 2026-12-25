@@ -10410,7 +10410,10 @@
     }
 
     async function loadProjects() {
-      const data = await api('/api/projects');
+      // #4075: rows arrive with their engine payload hoisted into `engines`;
+      // api-helper.js folds it back before anything here reads a row.
+      const fetched = await api('/api/projects');
+      const data = typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(fetched) : fetched;
       if (data && Array.isArray(data.projects)) {
         // #3405: `lib/projects.js` returns `_unknownSession` (`session.active
         // === null`) when a single `tmux list-sessions` poll times out

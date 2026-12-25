@@ -471,7 +471,7 @@ A newly launched session finishes its startup steps before TangleClaw treats it 
 
 Read the launch sequence in its stated order: banner, sequence, freshness and attestation, then propose the first action and stop. The prime, kickoff, and attestation pages use this same ordering (#1693). `tc start ready` is the fence after the steps have been read and acknowledged at the current revision. The attestation must state the preflight verdict shown in step 3; if it does not match, reread that step rather than guessing. READY records a durable receipt, and a later rule or shared-document drift is recorded as a separate reconciliation without changing the original READY (#1877, #2191).
 
-In **Launch readiness**, the unready monitor shows its latest verdict and time beside the nudge count. A verdict such as `pane-busy` explains why no nudge was sent; `nudged` and `already-nudged` distinguish delivery from a repeat check (#1596). For a pull-pointer prime that contains no rule text, the panel still shows whether its paste was delivered, rejected, timed out, withheld before the readiness gate, or lost its pane. That paste outcome is separate from the rule-delivery ledger (#1597).
+In **Launch readiness**, the unready monitor shows its latest verdict and time beside the nudge count. A verdict such as `pane-busy` explains why no nudge was sent; `nudged` and `already-nudged` distinguish delivery from a repeat check (#1596). Before that, TangleClaw asks a new session to read its launch context as soon as its screen stands still. It keeps looking for that moment until the unready window opens, 10 minutes after the launch by default (#4144). For a pull-pointer prime that contains no rule text, the panel still shows whether its paste was delivered, rejected, timed out, withheld before the readiness gate, or lost its pane. That paste outcome is separate from the rule-delivery ledger (#1597).
 
 If a handoff is damaged, corrupt, behind, or unclassified, the launch row shows the warning even when there is no applicable launch sequence. An active session in operator-cleared recovery offers **Clear recovery** to the operator; an ended session keeps the explanation but has no Clear button because clearing it cannot resume an ended session. A new session has its own launch and recovery decision (#1623).
 
@@ -1434,8 +1434,10 @@ servers and permission rules run.
 - Claude Code asks once per repository, so a later launch into the same folder is not affected.
 - If a launch stops at some other menu (a confirmation TangleClaw has no name for), it also types
   nothing and the launch's first turn is recorded as withheld with `pane_not_at_prompt`. Answer
-  the menu in the terminal, then type to start the session. The same happens if text was already
-  typed at the prompt when the launch's first turn was due.
+  the menu in the terminal, then type to start the session. The same happens if someone
+  had already typed at the prompt when the launch's first turn was due. Text nobody typed there (a
+  terminal's own reply such as `[?1;2c`, or a switchboard line that lost its Enter) is cleared away
+  instead, and the first turn is sent.
 - A later command or switchboard wake is also withheld with `pane_not_at_prompt` while a positively
   identified selector row is selected. Answer or close the menu in the terminal before retrying.
 

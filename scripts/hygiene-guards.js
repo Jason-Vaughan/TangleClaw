@@ -16,8 +16,9 @@
  * the slower scans run):
  *   1. test-skip-static-guard   zero-tolerance: no .only/.todo/un-ledgered .skip
  *   2. test-size-guard          ratchet: no test/*.test.js over 1,500 lines
- *   3. test-soak-duration-guard ratchet: no small/medium real-timer wait
- *   4. public-behavior-guard    ratchet: no new public/*.js regex-only reader
+ *   3. test-fragment-name-guard zero-tolerance: no test names a waiting changelog fragment
+ *   4. test-soak-duration-guard ratchet: no small/medium real-timer wait
+ *   5. public-behavior-guard    ratchet: no new public/*.js regex-only reader
  *
  * Usage: node scripts/hygiene-guards.js            every guard's report
  *        node scripts/hygiene-guards.js --check    Stage 1: exit 1 if any guard's --check fails
@@ -26,6 +27,7 @@
 const GUARDS = Object.freeze([
   { name: 'test-skip-static-guard', module: require('./test-skip-static-guard') },
   { name: 'test-size-guard', module: require('./test-size-guard') },
+  { name: 'test-fragment-name-guard', module: require('./test-fragment-name-guard') },
   { name: 'test-soak-duration-guard', module: require('./test-soak-duration-guard') },
   { name: 'public-behavior-guard', module: require('./public-behavior-guard') }
 ]);

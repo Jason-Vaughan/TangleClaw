@@ -112,6 +112,7 @@
         "lib/session-reentry.js",
         "lib/ecosystem-primer.js",
         "lib/prime-hook-output.js",
+        "lib/prime-short-forms.js",
         "lib/coordinator-rotation.js",
         "lib/chunk-boundary.js",
         "lib/chunk-boundary-http.js",
@@ -223,6 +224,7 @@
         "lib/pidfile.js",
         "lib/tangleclaw-home.js",
         "lib/scratch-home-defaults.js",
+        "lib/scratch-reaper.js",
         "lib/path-tokens.js"
       ]
     },
@@ -351,7 +353,8 @@
       "label": "area:config",
       "why": "The global config routes: the settings read and save, with the secret redaction, bind state, protected roots and Master-settings validation they carry.",
       "paths": [
-        "lib/routes/config.js"
+        "lib/routes/config.js",
+        "lib/config-write.js"
       ]
     },
     "settings-parity": {

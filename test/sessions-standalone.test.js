@@ -464,6 +464,16 @@ describe('stored launch blockers are kept true when nothing reads them (#2451)',
       assert.deepEqual(store.activity.query({ sessionId: session.id, eventType: sessions.FIRST_TURN_DROPPED_ON_RESTART_EVENT }), []);
     });
 
+    it('a kickoff that gave up on a busy pane typed nothing, so its first turn is still reported as dropped (#4144)', () => {
+      const { session } = live({ carrier: 'rules', pasteOwed: false, kickoffOwed: true });
+      store.activity.log({
+        projectId: store.sessions.get(session.id).projectId, sessionId: session.id,
+        eventType: 'launch.kickoff', detail: { observed: 'pane-busy', reason: 'pane-writing', digestChanges: 118, watchedMs: 571000 }
+      });
+      assert.deepEqual(sessions.reconcileDeferredFirstTurnsOnRestart(), { flagged: 1 });
+      assert.equal(store.activity.query({ sessionId: session.id, eventType: sessions.FIRST_TURN_DROPPED_ON_RESTART_EVENT }).length, 1);
+    });
+
     it('a kickoff genuinely sent, but the PASTE is still owed and unresolved: still flagged, for the paste -- the kickoff receipt is not touched', () => {
       const { project, session } = live({ carrier: 'rules', pasteOwed: true, kickoffOwed: true });
       store.activity.log({
@@ -1381,6 +1391,15 @@ describe('private temp root in the pane environment (#1904)', () => {
 
     const operator = sessions._paneEnvironment(project, { launch: { env: { CLAUDE_CODE_TMPDIR: '/operator/choice' } } }, 'launch-1', null, tempEnv);
     assert.equal(operator.CLAUDE_CODE_TMPDIR, '/operator/choice', 'a profile that names the variable keeps it');
+  });
+
+  it('gives the pane this install\'s base directory, which a profile can still replace (#4010)', () => {
+    const { baseDir } = require('../lib/tangleclaw-home');
+    const env = sessions._paneEnvironment(project, { launch: { env: {} } }, 'launch-1', null);
+    assert.equal(env.TANGLECLAW_HOME, baseDir());
+
+    const operator = sessions._paneEnvironment(project, { launch: { env: { TANGLECLAW_HOME: '/operator/choice' } } }, 'launch-1', null);
+    assert.equal(operator.TANGLECLAW_HOME, '/operator/choice');
   });
 
   it('adds nothing when no root applies', () => {

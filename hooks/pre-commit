@@ -4,6 +4,10 @@
 
 set -euo pipefail
 
+# Git points this hook at the commit being made (GIT_INDEX_FILE, and GIT_DIR in a
+# linked worktree). A test that makes its own repository must not work on it (#4092).
+unset $(git rev-parse --local-env-vars)
+
 echo "Running test suite..."
 node --test 'test/*.test.js'
 echo "All tests passed."

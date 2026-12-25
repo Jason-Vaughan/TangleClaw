@@ -17,6 +17,7 @@ if (Number.isFinite(_nodeMajor) && _nodeMajor < 22) {
 
 const { createLogger, setLevel, initFileLogging } = require('./lib/logger');
 const store = require('./lib/store');
+const configWrite = require('./lib/config-write');
 const { ruleLabel } = require('./lib/rule-label');
 const rulesRefresh = require('./lib/session-rules-refresh');
 
@@ -133,6 +134,7 @@ const adminUtilitySeats = require('./lib/admin-utility-seats');
 const startupPrompt = require('./lib/startup-prompt');
 const startupControl = require('./lib/startup-control');
 const projectView = require('./lib/project-view');
+const projectListDelivery = require('./lib/project-list-delivery');
 const actions = require('./lib/actions');
 const porthub = require('./lib/porthub');
 const uploads = require('./lib/uploads');
@@ -147,6 +149,7 @@ const tangleclawHome = require('./lib/tangleclaw-home');
 const behindOrigin = require('./lib/behind-origin');
 const checkoutState = require('./lib/checkout-state');
 const checkoutFreshness = require('./lib/checkout-freshness');
+const launchWarmup = require('./lib/launch-warmup');
 const checkoutFleet = require('./lib/checkout-fleet');
 const launchIsolationInventory = require('./lib/launch-isolation-inventory');
 const bindPolicy = require('./lib/bind-policy');
@@ -1201,22 +1204,11 @@ async function _readServerHealth() {
 
 // GET /api/health
 route('GET', '/api/health', async (_req, res) => {
-  // tmux is reported here but does not count towards the verdict. The check is
-  // synchronous, so it runs before the ttyd connection starts its clock.
-  let tmuxStatus = 'unavailable';
-  try {
-    require('node:child_process').execSync('tmux list-sessions 2>/dev/null', { timeout: 2000 });
-    tmuxStatus = 'ok';
-  } catch {
-    try {
-      require('node:child_process').execSync('which tmux', { timeout: 1000 });
-      tmuxStatus = 'ok';
-    } catch {
-      tmuxStatus = 'unavailable';
-    }
-  }
-
-  const { status, services } = await _readServerHealth();
+  // tmux is reported here but does not count towards the verdict.
+  const [{ status, services }, tmuxStatus] = await Promise.all([
+    _readServerHealth(),
+    tmux.canRunAsync().then((ok) => (ok ? 'ok' : 'unavailable'))
+  ]);
   jsonResponse(res, services.database === 'ok' ? 200 : 503, {
     status,
     version: _getVersion(),
@@ -1319,7 +1311,7 @@ route('POST', '/api/dashboard/boot', (_req, res, _params, body) => {
 // #2120 — `remainingPercent` (0-100), or `usedBytes`+`capacityBytes` as a
 // pane-buffer-size estimate, are optional continuity-handoff inputs; omitted
 // entirely, the continuity signal reads `unmeasured` rather than a false `ok`.
-route('GET', '/api/master/status', (req, res) => {
+route('GET', '/api/master/status', async (req, res) => {
   const query = parseQuery(reqUrl(req).search);
   const continuityReading = {};
   const remainingPercent = Number(query.remainingPercent);
@@ -1332,7 +1324,7 @@ route('GET', '/api/master/status', (req, res) => {
     && Number.isFinite(usedBytes) && Number.isFinite(capacityBytes)) {
     continuityReading.paneBuffer = { usedBytes, capacityBytes };
   }
-  jsonResponse(res, 200, master.getMasterStatus({ continuityReading }));
+  jsonResponse(res, 200, await master.getMasterStatusAsync({ continuityReading }));
 });
 
 // POST /api/master/ensure — idempotent create-or-noop. Regenerates the
@@ -1387,15 +1379,15 @@ route('POST', '/api/master/kill', (req, res) => {
 // `iframe.contentWindow.term.paste(text + '\r')` hack sending `\r` inside
 // bracketed paste that a TUI reads as a newline, not Submit — never
 // independently verified against a live ttyd session. This reuses
-// `master.injectMasterCommand`'s own composer preflight + tmux send-keys +
+// `master.injectMasterCommandAsync`'s own composer preflight + tmux send-keys +
 // separate `Enter` delivery, the server-side pipeline `/api/sessions/:project/
 // command` already gives a project session (`lib/sessions.js#injectCommand`),
 // for a target that has no session row of its own to check admission against.
-route('POST', '/api/master/command', (req, res, _params, body) => {
+route('POST', '/api/master/command', async (req, res, _params, body) => {
   if (!operatorProjectCaller(req, res, 'type into the Project Master')) return;
   const command = body && typeof body.command === 'string' ? body.command : null;
   if (!command) return errorResponse(res, 400, 'command is required', 'BAD_REQUEST');
-  const result = master.injectMasterCommand(command, { enter: body.enter !== false });
+  const result = await master.injectMasterCommandAsync(command, { enter: body.enter !== false, queue: true });
   if (!result.ok) {
     const retryable = result.code === 'MASTER_PANE_BUSY' || result.code === 'MASTER_COMPOSER_OCCUPIED';
     const status = result.code === 'BAD_REQUEST' ? 400 : result.code === 'MASTER_NOT_RUNNING' ? 404 : retryable ? 409 : 500;
@@ -1412,8 +1404,8 @@ route('POST', '/api/master/command', (req, res, _params, body) => {
 
 // GET /api/advisor/status — is the Advisor session alive? Truth from tmux,
 // same discipline as GET /api/master/status.
-route('GET', '/api/advisor/status', (req, res) => {
-  jsonResponse(res, 200, advisor.getAdvisorStatus());
+route('GET', '/api/advisor/status', async (req, res) => {
+  jsonResponse(res, 200, await advisor.getAdvisorStatusAsync());
 });
 
 // GET /api/advisor/settings — the stored engine/model/autoStart, for the
@@ -1522,11 +1514,11 @@ route('GET', '/api/advisor/peek', (req, res) => {
 
 // POST /api/advisor/send — type one chat message into the running Advisor
 // (#3470). The one sender the native chat uses; operator-only.
-route('POST', '/api/advisor/send', (req, res, _params, body) => {
+route('POST', '/api/advisor/send', async (req, res, _params, body) => {
   if (_refuseAdvisorSelfChat(req, res)) return;
   if (!operatorProjectCaller(req, res, 'send to the Advisor')) return;
   const text = body && typeof body === 'object' ? body.text : undefined;
-  const result = advisor.sendToAdvisor(text);
+  const result = await advisor.sendToAdvisor(text);
   if (!result.ok) {
     const status = result.code === 'BAD_REQUEST' ? 400 : result.code === 'ADVISOR_NOT_RUNNING' ? 409 : 503;
     return errorResponse(res, status, result.error, result.code);
@@ -1570,7 +1562,7 @@ route('GET', '/api/master/authority', (_req, res) => {
 // disagreeing — masterAuthority.applyOperatorAuthorityChange itself refuses
 // a contradiction). The operator only: the Master cannot grant itself
 // standing fleet-mutation authority (#2132 acceptance criterion 2).
-route('POST', '/api/master/authority', (req, res, _params, body) => {
+route('POST', '/api/master/authority', async (req, res, _params, body) => {
   // PRR-B BLOCKING (on PR #2789, same class Ruling A491-W2A-R8 already
   // closed for PATCH /api/config's sibling transition): a project session
   // on an open install could forge the dashboard's shape (an Origin header,
@@ -1580,36 +1572,46 @@ route('POST', '/api/master/authority', (req, res, _params, body) => {
   // refuses any caller carrying a launch-binding header outright, first.
   const proof = _requireOperatorWriteExcludingLaunchBinding(req, res, _masterAuthorityProofOptions('change the Project Master\'s lifecycle authority'));
   if (!proof) return;
-  const config = store.config.load();
-  // `load()` shallow-spreads `DEFAULT_CONFIG` under a config that has no
-  // `master` key of its own (a fresh install, or a config.json saved before
-  // `master` ever existed on it) — so `config.master`, left untouched, can be
-  // the literal shared `DEFAULT_CONFIG.master` object. `applyOperatorAuthorityChange`
-  // mutates `config.master` in place; breaking the reference here, before that
-  // call, is what keeps a stored transition from corrupting every future
-  // config.load() for the life of this process.
-  if (config.master && typeof config.master === 'object') config.master = { ...config.master };
-  const previousAccessLevel = masterAuthority.getAuthorityState(config).accessLevel;
-  let next;
+  // Takes its turn after a settings save in progress, when it has to.
+  const arrived = store.config.load();
+  const releaseConfig = await configWrite.acquire({ maxWaitMs: masterAuthority.configWaitMs(arrived, body || {}) });
   try {
-    next = masterAuthority.applyOperatorAuthorityChange(config, {
-      accessLevel: body ? body.accessLevel : undefined,
-      toggleState: body ? body.toggleState : undefined,
-      actor: proof.actor || 'operator'
-    });
-  } catch (err) {
-    if (err.code === 'AUTHORITY_BAD_REQUEST') {
-      return errorResponse(res, 400, err.message, err.code);
+    const config = store.config.load();
+    if (masterAuthority.isOvertaken(config, body || {}, arrived)) {
+      return errorResponse(res, 409, configWrite.CHANGED_MESSAGE, 'CONFIG_CHANGED');
     }
-    throw err;
+    // `load()` shallow-spreads `DEFAULT_CONFIG` under a config that has no
+    // `master` key of its own (a fresh install, or a config.json saved before
+    // `master` ever existed on it) — so `config.master`, left untouched, can be
+    // the literal shared `DEFAULT_CONFIG.master` object. `applyOperatorAuthorityChange`
+    // mutates `config.master` in place; breaking the reference here, before that
+    // call, is what keeps a stored transition from corrupting every future
+    // config.load() for the life of this process.
+    if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+    const previousAccessLevel = masterAuthority.getAuthorityState(config).accessLevel;
+    let next;
+    try {
+      next = masterAuthority.applyOperatorAuthorityChange(config, {
+        accessLevel: body ? body.accessLevel : undefined,
+        toggleState: body ? body.toggleState : undefined,
+        actor: proof.actor || 'operator'
+      });
+    } catch (err) {
+      if (err.code === 'AUTHORITY_BAD_REQUEST') {
+        return errorResponse(res, 400, err.message, err.code);
+      }
+      throw err;
+    }
+    masterAuthority.ensureApiTokenWhenEnabled(config);
+    store.config.save(config);
+    // Regenerate the Master's own file-write guard only when the level actually
+    // moved — `applyMasterAccessLevel` is a no-op when the Master has never been
+    // launched, but still touches disk and can throw when it has.
+    if (next.accessLevel !== previousAccessLevel) master.applyMasterAccessLevel(next.accessLevel);
+    jsonResponse(res, 200, next);
+  } finally {
+    releaseConfig();
   }
-  masterAuthority.ensureApiTokenWhenEnabled(config);
-  store.config.save(config);
-  // Regenerate the Master's own file-write guard only when the level actually
-  // moved — `applyMasterAccessLevel` is a no-op when the Master has never been
-  // launched, but still touches disk and can throw when it has.
-  if (next.accessLevel !== previousAccessLevel) master.applyMasterAccessLevel(next.accessLevel);
-  jsonResponse(res, 200, next);
 });
 
 // POST /api/master/api-token/rotate — put a new Master API token in place of
@@ -1650,31 +1652,41 @@ route('GET', '/api/master/fleet-provisioning', (_req, res) => {
 // lists, never the standing lifecycle authority `/api/master/authority`
 // governs, and never blanket operator mode — the Master cannot grant this
 // to itself, same as the lifecycle gate (#2132 acceptance criterion 2).
-route('POST', '/api/master/fleet-provisioning', (req, res, _params, body) => {
+route('POST', '/api/master/fleet-provisioning', async (req, res, _params, body) => {
   const proof = _requireOperatorWriteExcludingLaunchBinding(req, res,
     _masterAuthorityProofOptions('change Admin-PM\'s fleet-provisioning grant'));
   if (!proof) return;
   if (!body || typeof body.enabled !== 'boolean') {
     return errorResponse(res, 400, 'enabled (boolean) is required', 'BAD_REQUEST');
   }
-  const config = store.config.load();
-  // Same reference-break reasoning as `/api/master/authority` above: avoid
-  // mutating a shared `DEFAULT_CONFIG.master` object in place.
-  if (config.master && typeof config.master === 'object') config.master = { ...config.master };
-  let next;
+  // Takes its turn after a settings save in progress, when it has to.
+  const arrived = store.config.load();
+  const releaseConfig = await configWrite.acquire({ maxWaitMs: masterAuthority.configWaitMs(arrived, body || {}) });
   try {
-    next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
-      enabled: body.enabled,
-      actor: proof.actor || 'operator'
-    });
-  } catch (err) {
-    if (err.code === 'AUTHORITY_BAD_REQUEST') {
-      return errorResponse(res, 400, err.message, err.code);
+    const config = store.config.load();
+    if (masterAuthority.isOvertaken(config, body || {}, arrived)) {
+      return errorResponse(res, 409, configWrite.CHANGED_MESSAGE, 'CONFIG_CHANGED');
     }
-    throw err;
+    // Same reference-break reasoning as `/api/master/authority` above: avoid
+    // mutating a shared `DEFAULT_CONFIG.master` object in place.
+    if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+    let next;
+    try {
+      next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
+        enabled: body.enabled,
+        actor: proof.actor || 'operator'
+      });
+    } catch (err) {
+      if (err.code === 'AUTHORITY_BAD_REQUEST') {
+        return errorResponse(res, 400, err.message, err.code);
+      }
+      throw err;
+    }
+    store.config.save(config);
+    jsonResponse(res, 200, next);
+  } finally {
+    releaseConfig();
   }
-  store.config.save(config);
-  jsonResponse(res, 200, next);
 });
 
 // POST /api/master/workspace-relocation/plan — dry-run plan for moving one
@@ -3532,7 +3544,7 @@ route('GET', '/api/checkouts', (req, res) => {
 // unverified / no-rules / unaware) with a `basis` saying in words what the state rests
 // on. The dashboard polls it; the Project Master queries it — the surface the
 // 2026-08-18 carrier regression lacked.
-route('GET', '/api/awareness', (req, res) => {
+route('GET', '/api/awareness', async (req, res) => {
   const perRaw = Number(reqUrl(req).searchParams.get('sessionsPerProject'));
   const projects = store.awarenessReceipts.fleetAwareness(
     Number.isInteger(perRaw) && perRaw > 0 ? { sessionsPerProject: perRaw } : {}
@@ -3548,7 +3560,7 @@ route('GET', '/api/awareness', (req, res) => {
       'not-running': 'no Master session is running — nothing launched, nothing to be aware (master only)',
       unknown: 'tmux could not answer for the Master — said so rather than guessed (master only)'
     },
-    master: master.getMasterAwareness(),
+    master: await master.getMasterAwarenessAsync(),
     projects
   });
 });
@@ -5218,8 +5230,20 @@ route('GET', '/api/projects', async (req, res) => {
   // of names and engines. What they may not read is another project's
   // workspace, so each row is shaped for the caller (#1739).
   const access = projectsReader(req);
-  jsonResponse(res, 200, {
-    projects: list.map((project) => projectView.shapeProject(access, project)),
+  // #4072: polled by every open dashboard, and megabytes for the operator of a
+  // large fleet (each whole row carries its engine's client payload), so it
+  // travels gzip-compressed when accepted, with a weak ETag, and as a bodiless
+  // 304 to a poll that already holds this exact list. The JSON a consumer
+  // parses is unchanged.
+  // #4075: each engine's client payload (86% of a whole row, identical for
+  // every project on that engine) travels once, in `engines`, keyed by id;
+  // a whole row's `engine` keeps its identity, `available` and the
+  // per-project `pluginGoverned`. `tcHydrateProjectEngines` in the browser
+  // folds the map back into each row before any reader sees it.
+  const hoisted = projectView.hoistEngines(list.map((project) => projectView.shapeProject(access, project)));
+  await projectListDelivery.sendJson(req, res, 200, {
+    projects: hoisted.projects,
+    engines: hoisted.engines,
     scan: projectView.shapeScan(access, scan)
   });
 });
@@ -7041,19 +7065,19 @@ medusa.setArrivalObserver(({ sessionKey, workspaceId, message }) => {
  * Register one control route.
  * @param {string} method - HTTP method
  * @param {string} pattern - Route pattern
- * @param {(req: object, params: object, body: object) => {status: number, body: object, notify: (object|null)}} fn - Handler
+ * @param {(req: object, params: object, body: object) => ({status: number, body: object, notify: (object|null)}|Promise<object>)} fn - Handler
  * @param {string|null} [gatedAction] - The coordinator epoch gate action this route is (#2032), or null
  * @param {object} [options] - The route's registration options, passed to `route`
  * @returns {void}
  */
 function controlRoute(method, pattern, fn, gatedAction = null, options) {
-  route(method, pattern, (req, res, params, body) => {
+  route(method, pattern, async (req, res, params, body) => {
     // #2032: a coordinator bound to a rotation epoch issues control only from
     // its bound replacement thread; while reconciling, only the ack.
     if (gatedAction && coordinatorGateRefused(req, res, _callerProjectId(req), gatedAction)) return;
     let out;
     try {
-      out = fn(req, params, body);
+      out = await fn(req, params, body);
     } catch (err) { // prawduct:allow prawduct/broad-except -- a control command that did not commit must never read as accepted: a ControlError keeps its own status, and anything else (the store threw) is the fail-closed 503
       if (err instanceof controlState.ControlError) {
         return errorResponse(res, err.status, err.message, err.code, err.details);
@@ -14754,6 +14778,9 @@ if (require.main === module) {
     // Measure from here on how long the server stands still (#4035), for the
     // health route and the footer.
     serverPauses.start();
+    // Read ahead what the first launch would otherwise hold the server to read
+    // (#4150). Fire-and-forget, a few files at a time.
+    launchWarmup.readSessionFiles();
     // Start OpenClaw tunnel liveness monitor (#294) — auto-recreates tunnels
     // that die out from under an open Web UI so they self-heal without a
     // manual re-launch.
@@ -14943,7 +14970,11 @@ if (require.main === module) {
     // Shared-doc notices already on their way are given a bounded moment to
     // settle, so a planned restart does not leave them `interrupted`; one that
     // outlasts it is swept at the next boot, as a crash would leave it.
-    sharedDocRecord.drain(SHUTDOWN_NOTICE_DRAIN_MS).finally(() => {
+    // So is text being typed into a pane: whoever sent it still has to record it.
+    // Settled twice, because a send that was still looking at its pane the first
+    // time may have started to type since.
+    const settled = () => Promise.race([tmux.settleSends(), new Promise((resolve) => { setTimeout(resolve, SHUTDOWN_NOTICE_DRAIN_MS); })]);
+    Promise.allSettled([sharedDocRecord.drain(SHUTDOWN_NOTICE_DRAIN_MS), settled()]).then(settled).finally(() => {
       store.close();
       process.exit(0);
     });
@@ -14996,11 +15027,14 @@ if (require.main === module) {
   // for the parent harness dying without running its cleanup -- a SIGKILL'd
   // harness never reaches its `finally`, so this child is reparented to PID
   // 1 and would otherwise run forever against a since-removed TANGLECLAW_HOME.
+  // #3928: nor does anything else then stop the scratch tmux server, so a dead
+  // harness (this process has another parent) also starts the cleanup. A home
+  // that is gone while the harness lives is the harness's own to clean up after.
   const scratchParentPid = process.env.TANGLECLAW_SCRATCH_PARENT_PID
     ? Number(process.env.TANGLECLAW_SCRATCH_PARENT_PID)
     : null;
   if (Number.isSafeInteger(scratchParentPid) && scratchParentPid > 0) {
-    setInterval(() => {
+    const watchdog = setInterval(() => {
       let parentAlive = true;
       try {
         process.kill(scratchParentPid, 0);
@@ -15009,9 +15043,12 @@ if (require.main === module) {
       }
       const homeGone = Boolean(process.env.TANGLECLAW_HOME) && !fs.existsSync(process.env.TANGLECLAW_HOME);
       if (process.ppid === 1 || !parentAlive || homeGone) {
-        process.exit(1);
+        if (process.ppid === scratchParentPid) process.exit(1);
+        clearInterval(watchdog);
+        require('./lib/scratch-reaper').start(() => process.exit(1));
       }
-    }, 1000).unref();
+    }, 1000);
+    watchdog.unref();
   }
 }
 
