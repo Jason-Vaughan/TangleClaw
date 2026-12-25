@@ -905,6 +905,7 @@ Each `POST` here needs an identified caller (see "Who may write" above). A servi
 | `/api/groups/:id/members` | GET | List group members |
 | `/api/groups/:id/members` | POST | Add member to group |
 | `/api/groups/:id/members/:projectId` | DELETE | Remove member from group |
+| `/api/v6/fleets/:groupId/settings` | GET | A fleet's decider chain, failover policy and fleet rules, as **⚙ Fleet Settings** shows them. The operator only. With a login in force: a signed-in session and its CSRF token. On an install with no login (#4134): the dashboard's page token, on a request that came from this server's own dashboard under a host name it serves. A browser sends no `Origin` on its own page's `GET`, so without one `Sec-Fetch-Site` must say `same-origin`, or, where the browser does not send that either (plain HTTP by address), the `Referer` must name this host. Anything else is `403 CROSS_SITE_FORBIDDEN`, and a local process is `403 OPERATOR_REQUIRED`. The `PATCH` on the same address always needs an `Origin` |
 | `/api/shared-docs` | GET | List shared documents |
 | `/api/shared-docs` | POST | Register a shared document |
 | `/api/shared-docs/:id` | GET | Get shared document details |

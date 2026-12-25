@@ -265,8 +265,8 @@ const { route, matchRoute, _routePatterns, jsonResponse, errorResponse, parseBod
 // bound once here; function declarations hoist, so the three are already
 // defined when this line runs.
 const callers = require('./lib/routes/_callers');
-callers._bind({ _gateIdentity, _isSameOriginClear, _refuseDuringFallback });
-const { _callerProjectId, _operatorProofOf, _requireOperatorWrite, _requireOperatorWriteExcludingLaunchBinding, coordinatorGateRefused, _hasDelegatedLifecycleAuthority } = callers;
+callers._bind({ _gateIdentity, _isSameOriginClear, _isSameOriginRead, _refuseDuringFallback });
+const { _callerProjectId, _operatorProofOf, _requireOperatorPageRead, _requireOperatorWrite, _requireOperatorWriteExcludingLaunchBinding, coordinatorGateRefused, _hasDelegatedLifecycleAuthority } = callers;
 const fleetProvisioner = require('./lib/fleet-provisioner');
 
 // The OpenClaw connection, tunnel and approval routes live in their own module
@@ -2323,6 +2323,43 @@ function _isSameOriginClear(req, what = 'A recovery clear') {
       error: 'That host is not a name this install serves.'
     };
   }
+  return { ok: true };
+}
+
+/**
+ * Whether a `GET` on an install with no login came from this server's own
+ * dashboard (#4134).
+ *
+ * `_isSameOriginClear` cannot answer that for a read: browsers put no `Origin`
+ * on a same-origin `GET`, so it refuses the dashboard's own. A request that does
+ * carry an `Origin` is still asked exactly that. Without one, the browser's
+ * `Sec-Fetch-Site` decides, and only `same-origin` will do. A browser sends that
+ * header to HTTPS and to localhost only, so a dashboard opened by address on
+ * plain HTTP has neither, and there the `Referer` must name this host. It is
+ * never asked once `Sec-Fetch-Site` has said something else.
+ *
+ * The allowed-host check holds for all three, for the reason given there: a name
+ * an attacker points at this machine makes `Host` agree with the rest.
+ *
+ * For a read alone. A write always carries an `Origin`, so one without it is
+ * refused, and nothing here may soften that.
+ * @param {http.IncomingMessage} req - The request
+ * @param {string} what - The read being attempted, for the refusal message.
+ * @returns {{ok: true}|{ok: false, error: string, code: string}}
+ */
+function _isSameOriginRead(req, what) {
+  const { origin, host, referer, 'sec-fetch-site': site } = req.headers;
+  if (origin !== undefined) return _isSameOriginClear(req, what);
+  const refuse = (code, error) => ({ ok: false, code, error });
+  const own = `${what} must come from this server's own dashboard`;
+  if (site !== undefined) {
+    if (site !== 'same-origin') return refuse('CROSS_SITE_FORBIDDEN', `${own}; this request reported itself as "${site}".`);
+  } else if (!referer) {
+    return refuse('CROSS_SITE_FORBIDDEN', `${own}, and this request did not say which page sent it.`);
+  } else if (!host || !_isSameOriginUpgrade(referer, host)) {
+    return refuse('CROSS_SITE_FORBIDDEN', `${own}; the page that sent it is not on "${host || 'this host'}".`);
+  }
+  if (!_hostIsAllowed(host)) return refuse('HOST_NOT_ALLOWED', 'That host is not a name this install serves.');
   return { ok: true };
 }
 
@@ -13277,11 +13314,12 @@ async function _v6SprintGithubActivity(scope = {}) {
 // -- registered through this route table, like the sprint-wave router above,
 // so they get the launch-binding floor, body parsing and size limits every
 // route here gets. Each is operator-only through the router's mandatory
-// `authorizeOperator`, which is `_requireOperatorWrite` here: GET included,
-// because what it serves is the operator's governance and the router asks the
-// same proof of all three. `successionDeps` is left to lib/fleet-succession.js's
-// own defaults (the real store, the real liveness probe, and
-// lib/projects.js#updateProject for each seat).
+// `authorizeOperator`: GET included, because what it serves is the operator's
+// governance. It is `_requireOperatorPageRead` here, which is
+// `_requireOperatorWrite` for everything but a GET on an install with no login,
+// where a browser sends no Origin to check (#4134). `successionDeps` is left to
+// lib/fleet-succession.js's own defaults (the real store, the real liveness
+// probe, and lib/projects.js#updateProject for each seat).
 //
 // #3742 adds POST /api/v6/fleets/convert, whose two callers (a signed-in
 // operator, or a Fleet Coordinator's verified launch) the router tells apart
@@ -13302,7 +13340,7 @@ const FLEET_GOVERNANCE_PATTERNS = new Set([
   const fleetGovernance = createV6FleetsRouter({
     resolveCaller: (req) => sharedDocsAccess.resolveAccess(req),
     coordinatorRefused: (req, res, projectId) => coordinatorGateRefused(req, res, projectId, 'control-mutate'),
-    authorizeOperator: (req, res, action) => _requireOperatorWrite(req, res, {
+    authorizeOperator: (req, res, action) => _requireOperatorPageRead(req, res, {
       logEvent: 'Refused a fleet governance request',
       logContext: { action },
       fallbackAction: action,
