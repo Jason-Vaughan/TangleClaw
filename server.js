@@ -107,6 +107,7 @@ const engineModels = require('./lib/engine-models');
 const engineTabs = require('./lib/engine-tabs');
 const tmux = require('./lib/tmux');
 const projects = require('./lib/projects');
+const projectPrawductState = require('./lib/project-prawduct-state');
 const sessions = require('./lib/sessions');
 const launchSequence = require('./lib/launch-sequence');
 const launchRecoveryClear = require('./lib/launch-recovery-clear');
@@ -5643,7 +5644,7 @@ route('POST', '/api/projects', (req, res, _params, body) => {
 });
 
 // POST /api/projects/import — Register existing project directories
-route('POST', '/api/projects/import', (req, res, _params, body) => {
+route('POST', '/api/projects/import', async (req, res, _params, body) => {
   // Additive #3697: Admin-PM may import under its fleet-provisioning grant.
   const importAdmission = masterProvisioningOrOperatorCaller(req, res, 'import projects', 'project-import');
   if (!importAdmission.admitted) return;
@@ -5734,6 +5735,8 @@ route('POST', '/api/projects/import', (req, res, _params, body) => {
       }
 
       imported.push(name);
+      const seeded = await projectPrawductState.seedPrawductStateIfNeeded(projPath); // #4165
+      warnings.push(...seeded.errors.map((reason) => `"${name}": ${reason}`));
     } catch (err) {
       warnings.push(`Failed to import "${name}": ${err.message}`);
     }
@@ -9063,9 +9066,16 @@ async function _answerViewRequest(req, res, { method, pathname, startTime }) {
     if (body === null) errorResponse(res, 404, 'Not found', 'NOT_FOUND');
     else jsonResponse(res, 200, body);
   } else {
-    const page = viewSession.pageFor(pathname);
-    if (page) _serveViewPage(res, page);
-    else if (!serveStatic(res, pathname)) return refuse(viewSession.refusal());
+    try {
+      const page = viewSession.pageFor(pathname);
+      if (page) _serveViewPage(res, page);
+      else if (!serveStatic(res, pathname)) return refuse(viewSession.refusal());
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the boundary of this request, as above: nothing further up answers, so the browser would wait until it gives up (#4209)
+      log.error('A view-only page could not be served', { path: pathname, error: err.message, stack: err.stack });
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('This page cannot be shown: TangleClaw could not read one of its files. The server log says which one.');
+      return;
+    }
   }
   log.info(`${method} ${pathname}`, {
     status: res.statusCode, duration: `${Date.now() - startTime}ms`, viewSession: verdict.session.requestId

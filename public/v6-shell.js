@@ -5016,11 +5016,14 @@
      * Whether the blank rows above what starts at `idx` are as many as a sent
      * prompt leaves (#4001, #4002): one of its own and one before the next row,
      * and one more above the next prompt, the composer or a dialog. A reply has
-     * none of its own.
+     * none of its own. Above the messages Codex holds back the gap says nothing
+     * (#4203): Codex takes its Working row away once it draws a reply, so with
+     * no such row in between, what is above them is a reply.
      * @param {number} idx - As {@link nextCodexBlock} gives it.
      * @returns {boolean}
      */
     const hasPromptGap = (idx) => {
+      if (codexHeld !== null && idx === codexHeld.start) return false;
       let blank = 0;
       while (idx - 1 - blank > 0 && !drawnAt(idx - 1 - blank)) blank++;
       const row = drawnAt(idx);
@@ -5398,6 +5401,34 @@
     };
     const codexStatus = engine === 'codex' ? locateCodexStatus() : null;
     /**
+     * Where the messages start that Codex holds back while it works (#4067). It
+     * lists them right above its composer, under up to three headings drawn with
+     * the same `•` as a reply. So they are known by their words and their place:
+     * from such a heading down to the composer, only another one may be drawn
+     * from the left edge. Codex shows no list while a dialog is open.
+     * @returns {{start: number, end: number}|null} From the first heading's row to
+     *   the composer's (`end`, not included), or null when there is no such list.
+     */
+    const locateCodexHeld = () => {
+      const edgeAbove = (idx) => {
+        let at = idx - 1;
+        while (at >= 0 && (!/^\S/.test(drawnAt(at)) || COMPOSER_RULE.test(plainAt(at)))) at--;
+        return at;
+      };
+      const end = edgeAbove(linesArr.length);
+      if (end < 0 || !CODEX_COMPOSER_ROW.test(drawnAt(end))) return null;
+      let start = end;
+      for (let at = edgeAbove(end); at >= 0; at = edgeAbove(at)) {
+        let entry = at + 1;
+        while (entry < start && !CODEX_HELD_ENTRY.test(drawnAt(entry))) entry++;
+        const heading = linesArr.slice(at, entry).map((_, k) => plainAt(at + k)).join('').replace(/\s+/g, '');
+        if (entry === start || !CODEX_HELD_HEADING.test(heading)) break;
+        start = at;
+      }
+      return start < end ? { start, end } : null;
+    };
+    const codexHeld = engine === 'codex' ? locateCodexHeld() : null;
+    /**
      * Where the conversation starts under Codex's start screen (#4003). Codex
      * draws its title once, above everything that is said, so a read that opens
      * with it opens with chrome: the update notice's box if there is one, the
@@ -5466,34 +5497,6 @@
       return !t || COMPOSER_RULE.test(t) || CODEX_STATUS_BAR.test(t) || LIVE_BACKGROUND_TASK_ROW.test(t)
         || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t));
     };
-    /**
-     * Where the messages start that Codex holds back while it works (#4067). It
-     * lists them right above its composer, under up to three headings drawn with
-     * the same `•` as a reply. So they are known by their words and their place:
-     * from such a heading down to the composer, only another one may be drawn
-     * from the left edge. Codex shows no list while a dialog is open.
-     * @returns {{start: number, end: number}|null} From the first heading's row to
-     *   the composer's (`end`, not included), or null when there is no such list.
-     */
-    const locateCodexHeld = () => {
-      const edgeAbove = (idx) => {
-        let at = idx - 1;
-        while (at >= 0 && (!/^\S/.test(drawnAt(at)) || COMPOSER_RULE.test(plainAt(at)))) at--;
-        return at;
-      };
-      const end = edgeAbove(linesArr.length);
-      if (end < 0 || !CODEX_COMPOSER_ROW.test(drawnAt(end))) return null;
-      let start = end;
-      for (let at = edgeAbove(end); at >= 0; at = edgeAbove(at)) {
-        let entry = at + 1;
-        while (entry < start && !CODEX_HELD_ENTRY.test(drawnAt(entry))) entry++;
-        const heading = linesArr.slice(at, entry).map((_, k) => plainAt(at + k)).join('').replace(/\s+/g, '');
-        if (entry === start || !CODEX_HELD_HEADING.test(heading)) break;
-        start = at;
-      }
-      return start < end ? { start, end } : null;
-    };
-    const codexHeld = engine === 'codex' ? locateCodexHeld() : null;
     /**
      * #3661: the drawn composer box at the bottom of the read, prompt row and
      * wrapped rows alike: the LAST prompt-glyph row whose nearest line above is

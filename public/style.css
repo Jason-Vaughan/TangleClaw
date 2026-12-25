@@ -6725,8 +6725,9 @@ p.v6-history-secret {
   text-decoration: underline;
   overflow-wrap: anywhere;
 }
+/* #4194: #0969da is 4.3:1 on the tint of a message. */
 [data-theme="light"] .v6-chat-link {
-  color: #0969da;
+  color: var(--root-accent);
 }
 /* #4106: a link with no colour of its own gets the browser's link colour, and
    `color-scheme: dark` makes that the pale one meant for dark pages. `:where()`
