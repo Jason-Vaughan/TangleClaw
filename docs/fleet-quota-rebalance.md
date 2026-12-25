@@ -5,9 +5,30 @@ the quota returns. `lib/fleet-quota-balancer.js` decides, from the fleet's polic
 quota readings. `lib/fleet-rebalance-executor.js` carries the moves out. A fleet's seats are its
 member projects, and a seat id is the project id as a string.
 
-**Status.** Off until a fleet's own policy turns it on. There is no screen for it yet (#3482). The
-quota readings come from `readQuotaHeadroom()` (#3483). In a version without it nothing moves, and
-the preview says so.
+**Status.** Off until a fleet's own policy turns it on. The quota readings come from
+`readQuotaHeadroom()` (#3483). In a version without it nothing moves, and the preview says so.
+
+## In the dashboard
+
+Open **⚙ Fleet Settings** of a fleet and go to **Quota & Model Load Balancing**.
+
+- **Choose what to configure:** the whole fleet, a role group, or a seat inside one. A seat follows its
+  role group, and the role group follows the whole fleet. Each setting says where its value comes from,
+  and *Use inherited* goes back to that value. Role groups are made here, and are for balancing only.
+- **Set** the primary engine and model, the ordered fallback chain, the quota levels at which seats
+  move away and back, *Restore on reset*, the cooldown, the priority, and how much of a role group may
+  move. Levels are the percentage of quota still left. Tick *No quota limit* for an engine that has no
+  quota, such as a local model. Without a reading and without that tick, an engine never counts as
+  having room.
+- **Save balancing policy** saves these settings. *Save Fleet Settings* does not. If someone else changed
+  the policy in the meantime, nothing is saved and your changes stay on screen.
+- **The plan** lists the moves TangleClaw would make under the saved policy, why each other seat stays,
+  and the next time a moved seat may go back. *Apply Recommended Rebalance* queues that plan.
+- **Pin** and **Pin until reset**, on a seat, work at once.
+
+Settings that have no control there (`maxTelemetryAgeMinutes`, the priorities each level reaches, a
+target's effort and account, and the `global` layer) are kept when you save. Change them with the
+routes below.
 
 ## Modes
 

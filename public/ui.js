@@ -3745,13 +3745,35 @@ function describeSeatSuccessionRole(projectId, read) {
  * @returns {Promise<object|null>}
  */
 async function fetchFleetSettings(groupId) {
-  // The route asks the same operator proof of this read as of its writes
+  return fleetGovernanceRead(`/api/v6/fleets/${encodeURIComponent(groupId)}/settings`);
+}
+
+/**
+ * Send a fleet governance read with the operator proof the routes require.
+ * @param {string} url
+ * @returns {Promise<object|null>}
+ */
+async function fleetGovernanceRead(url) {
+  // The routes ask the same operator proof of a read as of a write
   // (`lib/routes/v6-fleets.js`): the page token on an install with no login,
   // and the CSRF token on a signed-in one, which `api()` adds only to writes.
   const headers = await tcOperatorProofHeaders(api);
   const csrf = tcCsrfToken();
   if (csrf) headers['X-CSRF-Token'] = csrf;
-  return api(`/api/v6/fleets/${encodeURIComponent(groupId)}/settings`, { headers });
+  return api(url, { headers });
+}
+
+/**
+ * The calls of the quota balancing section (`public/fleet-balancer-ui.js`), with
+ * the refusal beside the answer instead of in `api.lastError`.
+ * @param {string} url
+ * @param {string} [method] - A write when given.
+ * @param {object} [body]
+ * @returns {Promise<{ok: boolean, data?: object, error?: string, code?: string}>}
+ */
+async function fleetBalancerCall(url, method, body) {
+  const data = method ? await fleetGovernanceWrite(url, method, body) : await fleetGovernanceRead(url);
+  return data ? { ok: true, data } : { ok: false, error: api.lastError, code: api.lastErrorCode };
 }
 
 /**
@@ -3978,6 +4000,7 @@ function renderFleetSettingsPanel(model) {
         <li><strong>Separate Chat Delegate chain.</strong> The fleet settings store one succession chain, so the Decider chain above is also the Chat Delegate chain.</li>
         <li><strong>Role groups</strong> (configure Builders, Reviewers and other groups at once) and their inherited rules. Configure seats individually or with the bulk apply below.</li>
       </ul>
+      <div class="form-hint">The role groups under Quota &amp; Model Load Balancing are for balancing only.</div>
     </section>
     <section class="fleet-settings-section" aria-labelledby="fleetRosterHeading">
       <h4 id="fleetRosterHeading">Members</h4>
@@ -4076,6 +4099,7 @@ function ensureFleetSettingsModal() {
     <div class="modal-content fleet-settings-modal" role="dialog" aria-modal="true" aria-labelledby="fleetSettingsTitle">
       <h3 class="modal-title" id="fleetSettingsTitle">⚙ Fleet Settings</h3>
       <div class="fleet-settings-body" id="fleetSettingsBody"></div>
+      <div id="fleetBalancerMount"></div>
       <div class="modal-actions">
         <button type="button" class="btn" data-action="fleet-close">Close</button>
         <button type="button" class="btn btn-primary" id="fleetSettingsSaveBtn" data-action="fleet-save" disabled>Save Fleet Settings</button>
@@ -4106,6 +4130,11 @@ async function openFleetSettings(groupId, name) {
   fleetSettingsState.saving = true;
   paintFleetSettings();
   modal.classList.add('open');
+  // Beside the repainted body, not in it: a repaint would drop its unsaved changes.
+  const balancerMount = document.getElementById('fleetBalancerMount');
+  if (window.tcFleetBalancer && balancerMount) {
+    window.tcFleetBalancer.open(balancerMount, { groupId, engines: state.engines || [], engineOptions: buildEngineOptions, call: fleetBalancerCall });
+  }
   const [read, roster] = await Promise.all([
     fetchFleetSettings(groupId).then((r) => ({ r, err: r ? null : api.lastError })),
     api(`/api/groups/${encodeURIComponent(groupId)}/members`).then((r) => ({ r, err: r ? null : api.lastError }))
@@ -4123,6 +4152,7 @@ async function openFleetSettings(groupId, name) {
 function closeFleetSettings() {
   const modal = document.getElementById('fleetSettingsModal');
   if (modal) modal.classList.remove('open');
+  if (window.tcFleetBalancer) window.tcFleetBalancer.close();
   fleetSettingsState = null;
 }
 

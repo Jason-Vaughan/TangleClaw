@@ -89,6 +89,7 @@ files = [
   "test/extension-rule-values.test.js",
   "test/feature-index-prime.test.js",
   "test/features-index.test.js",
+  "test/fleet-balancer-ui.test.js",
   "test/fleet-quota-balancer.test.js",
   "test/fleet-sdlc-policy.test.js",
   "test/fleet-workload-view.test.js",
