@@ -513,13 +513,13 @@ under its cursor is "No, exit". A line ending in Enter typed into that screen en
   declared dialog is there. An unknown screen must never cost a healthy launch its first turn.
 
 Every later text send TangleClaw makes into the pane is refused with the code while the dialog is
-up. The refusal is in `tmux.sendKeys`, where text sends converge, so it covers the command bar, a
-wake nudge, a coordinator's command, a wrap's content prompt and the Critic action. What it covers
-depends on what the send names. A send that names the session's engine, which a test requires of
-every caller in `lib/`, has the pane read against that engine's declared dialogs. A send that
-names none cannot be read that way and is refused only while a blocker is already recorded for
-the pane's session. A raw key (`tmux.sendRawKey`) is not checked there; the launch guards its own
-before each pre-key.
+up. The refusal is in `tmux.sendKeys` and in `tmux.sendKeysAsync`, which sends without holding the
+server (#4129). Text sends converge on those two, so it covers the command bar, a wake nudge, a
+coordinator's command, a wrap's content prompt and the Critic action. What it covers depends on what
+the send names. A send that names the session's engine, which a test requires of every caller in
+`lib/`, has the pane read against that engine's declared dialogs. A send that names none cannot be
+read that way and is refused only while a blocker is already recorded for the pane's session. A raw
+key (`tmux.sendRawKey`) is not checked there; the launch guards its own before each pre-key.
 
 The rule is that a send goes ahead only on positive evidence, or when nothing stands against it.
 One function states it (`withholdFor` in `lib/startup-dialog.js`) and both the injection path and

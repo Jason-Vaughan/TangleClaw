@@ -177,8 +177,8 @@ A read's answer arrives after the tick that asked for it, so nothing that tick d
 - **Judging an answer asks tmux nothing.** A project session is re-read from the store. The Master
   has no store row, and its record is rebuilt without probing its pane again: the read that just
   answered probed that exact pane itself, without blocking.
-- **Assessment and injection happen in the same turn** as the answer, so the pane is as fresh
-  when it is typed into as it was on the blocking path.
+- **The pane is read once more for the typing itself (#4129).** Whether the line may go in is
+  decided again in the same turn as the first keystroke, and again in the same turn as the paste.
 - **One read per session at a time.** A tick that finds a read still in flight starts no second
   one.
 - **A tick that got no look at a pane is not an observation of it.** A timeout, a failed read, a
@@ -192,6 +192,11 @@ A read's answer arrives after the tick that asked for it, so nothing that tick d
 
 What still blocks, as it did before: a tick probes the Master's pane once with one tmux command,
 and typing a nudge is synchronous.
+
+Since #4129 typing a nudge no longer blocks. tmux is asked in the background, and Enter follows
+the paste on a timer. "Typing does not hold the server either" in
+[medusa-delivery.md](medusa-delivery.md) says what guards it. The figures on this page are from
+before that change.
 
 ## What the first measurement got wrong
 
