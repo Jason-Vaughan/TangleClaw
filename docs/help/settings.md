@@ -4,13 +4,13 @@ Where TangleClaw's settings live, how to change them, and which ones need care. 
 
 ## Global settings
 
-Global settings live in `config.json` under the TangleClaw home directory and apply to every project on the install. Read them with `GET /api/config` and change them with `PATCH /api/config`, or from the dashboard's gear menu (Settings). Most take effect at once; the port and binding settings (`serverPort`, `ttydPort`, `bindAllInterfaces`) take effect after a restart.
+Global settings live in `config.json` under the TangleClaw home directory and apply to every project on the install. Each entry says how its setting is changed and names the routes that really return and save it. Most are read with `GET /api/config` and changed with `PATCH /api/config`, or from the dashboard's gear menu (Settings). `PATCH /api/config` answers 200 for a field it does not store, so a 200 alone does not mean a setting was saved: read it back. Most settings take effect at once; the port and binding settings (`serverPort`, `ttydPort`, `bindAllInterfaces`) and the few read once at start (`logLevel`, `updateCheckIntervalMs`, `modelStatusIntervalMs`) take effect after a restart.
 
-The registry classifies each global setting by exposure: `ui` settings have a dashboard control, `api` settings are set through the routes only, and `internal` settings are written by TangleClaw itself and are listed for completeness, never as something to edit.
+The registry classifies each setting by exposure: `ui` settings have a dashboard control, `api` settings are set through the routes only, `file` settings are set by hand in the file the entry names because no settings route saves them, and `internal` settings are written by TangleClaw itself and are listed for completeness, never as something to edit. Each setting also carries a risk level: `safe` (reversible from the same control), `sensitive` (changes who can reach TangleClaw or its machine, what runs or is spent on your behalf, or a credential) or `destructive` (can lose data or end work that cannot be resumed; no setting carries this today). An entry with no stored default says so, and its text says what happens while the setting is absent.
 
 ## Project settings
 
-Project settings live in the project's own `.tangleclaw/project.json` and apply to that project's sessions. Read them with `GET /api/projects/:name` and change them with `PATCH /api/projects/:name`, or from Project Settings (the gear on a project card or the `#/settings` route in the Fleet Shell). A project's own session can read and write that file directly, so a project setting is never a security boundary against the project itself.
+Project settings live in the project's own `.tangleclaw/project.json` and apply to that project's sessions. Most are changed with `PATCH /api/projects/:name`, or from Project Settings (the gear on a project card or the `#/settings` route in the Fleet Shell). `GET /api/projects/:name` returns many of them, not all: an entry that does not name it can be read only in the file. Some settings, such as `testCommand`, are set only by hand in that file, and `PATCH` ignores them without saying so. A project's own session can read and write that file directly, so a project setting is never a security boundary against the project itself.
 
 ## Secrets and internal values
 
