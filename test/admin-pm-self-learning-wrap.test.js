@@ -6,6 +6,7 @@
 
 const { describe, it, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -19,6 +20,7 @@ const store = require('../lib/store');
 const master = require('../lib/master');
 const learnings = require('../lib/admin-learnings');
 const f3 = require('../lib/v6/f3-support-diagnostic-scrubber');
+const { mintLaunchId } = require('../lib/launch-sequence');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject, sendAs } = require('./_shared-docs-callers');
 require('./_tmux-guard').installTmuxGuard();
@@ -125,6 +127,21 @@ describe('redaction', () => {
     const plain = 'Admin-PM restarts multi-lane work for V690-W3-A-self-learning-wrap, see #3500';
     assert.equal(learnings.redact(plain), plain);
     assert.equal(learnings.redact('Admin-Master'), 'Admin-Master', 'the name it is shown under (#3584)');
+  });
+
+  it('removes launch ids, with or without a digit in them', () => {
+    assert.match(mintLaunchId(), /^[A-Za-z0-9_-]{21}[AQgw]$/, 'the shape the ids below have');
+    // Derived from a counter, so the same 5,000 ids are tried on every run.
+    const ids = Array.from({ length: 5000 }, (_, i) => crypto.createHash('sha256').update(`launch ${i}`).digest().subarray(0, 16).toString('base64url'));
+    assert.ok(ids.filter((id) => !/\d/.test(id)).length > 100, 'some hold no digit');
+    assert.deepEqual(ids.filter((id) => learnings.redact(`the launch ${id} ended, see launch-${id}.log`).includes(id)), []);
+  });
+
+  it('keeps names as long as a launch id', () => {
+    for (const name of ['createSessionWithTccBootstrap', 'tcCreateMasterSettings', 'renderProjectMapToggle', 'v6ChatVerbosityThoughts',
+      '_migrateLaunchBlockerV58', 'withIdParsingInnerHTML', 'VRF-1271-hint-wrapping', 'V6812-LA-C4-tmux-probe-shim', 'TANGLECLAW_LAUNCH_ID_missing']) {
+      assert.equal(learnings.redact(`see ${name} there`), `see ${name} there`);
+    }
   });
 
   it('is not evaded by an invisible character inside a token', () => {
@@ -372,7 +389,7 @@ describe('the wrap', () => {
     assert.deepEqual(atRelaunch, { capsule: true, learnings: true });
     assert.equal(result.learning.ok, true);
     assert.equal(result.learning.written.learnings.entries, 1);
-    const digest = require('node:crypto').createHash('sha256').update(read(FILES.LEARNINGS)).digest('hex');
+    const digest = crypto.createHash('sha256').update(read(FILES.LEARNINGS)).digest('hex');
     assert.equal(result.learning.written.learnings.digest, digest);
   });
 
