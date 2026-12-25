@@ -23,6 +23,8 @@ const { createV6FleetsRouter } = require('../lib/routes/v6-fleets');
 const fleetRebalance = require('../lib/fleet-rebalance-executor');
 const { bindProject, sendAs, signInOperator } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const HOST = 'localhost:3102';
 
 describe('fleet governance routes are mounted, operator-only (#3463 prerequisite, #3460)', () => {
