@@ -279,6 +279,9 @@ describe('engines, limits and the mode (#3482)', () => {
     await s.press('fb-down-0');
     assert.equal(s.doc.activeElement.id, 'fb-up-1', 'the focus follows the one that moved');
     assert.match(s.control('fb-path').text, /Claude Code · opus → then Aider · monad → then Codex/);
+    await s.press('fb-up-1');
+    assert.equal(s.doc.activeElement.id, 'fb-down-0', 'and never rests on a button that is off');
+    await s.press('fb-down-0');
     await s.press('fb-add-fallback');
     assert.equal(s.doc.activeElement.id, 'fb-engine-2');
     await s.choose('fb-engine-2', 'claude');
