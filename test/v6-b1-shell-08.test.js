@@ -1368,6 +1368,15 @@ describe('the workspace data panels (#3086, Rulings A760, A761, A774)', () => {
     return { live, scripts, timers, win, urls, panels, page, load: (mode) => loader(mode) };
   }
 
+  it('reads nothing for the Help tab, which help-ui.js fills itself (#3486)', async () => {
+    const c = controller();
+    await c.live.handleRoute(null);
+    const before = c.urls.length;
+    c.load('help');
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual([c.urls.slice(before), c.panels], [[], []]);
+  });
+
   it('adds the sprint UI script once, draws with it when it loads, and never adds it twice', async () => {
     const c = controller();
     await c.live.handleRoute(null);
